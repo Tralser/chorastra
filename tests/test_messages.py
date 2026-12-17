@@ -36,7 +36,231 @@ class ShellText(HTMLParser):
             self.labels.append(data.strip())
 
 
+def js_tokens(source):
+    """Tokenize JS code into (kind, text, line) skipping comments and regex literals."""
+    tokens = []
+    i = 0
+    line = 1
+    n = len(source)
+    prev_kind = "punct"
+    prev_val = ""
+    regex_after = set("([{:;,=!?&|+-*%^~<>")
+
+    while i < n:
+        ch = source[i]
+        if ch in " \t\r\n":
+            if ch == "\n":
+                line += 1
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and source[i + 1] == "/":
+            i += 2
+            while i < n and source[i] != "\n":
+                i += 1
+            continue
+        if ch == "/" and i + 1 < n and source[i + 1] == "*":
+            i += 2
+            while i + 1 < n and not (source[i] == "*" and source[i + 1] == "/"):
+                if source[i] == "\n":
+                    line += 1
+                i += 1
+            i += 2
+            continue
+        if ch in ("'", '"'):
+            start_line = line
+            quote = ch
+            i += 1
+            buf = []
+            while i < n and source[i] != quote:
+                if source[i] == "\\" and i + 1 < n:
+                    nxt = source[i + 1]
+                    if nxt == "\n":
+                        line += 1
+                    buf.append(source[i:i + 2])
+                    i += 2
+                else:
+                    if source[i] == "\n":
+                        line += 1
+                    buf.append(source[i])
+                    i += 1
+            i += 1
+            val = "".join(buf)
+            tokens.append(("str", val, start_line))
+            prev_kind, prev_val = "str", val
+            continue
+        if ch == "`":
+            start_line = line
+            i += 1
+            buf = []
+            while i < n and source[i] != "`":
+                if source[i] == "\\" and i + 1 < n:
+                    if source[i + 1] == "\n":
+                        line += 1
+                    buf.append(source[i:i + 2])
+                    i += 2
+                elif source[i] == "$" and i + 1 < n and source[i + 1] == "{":
+                    if buf:
+                        tokens.append(("tpl", "".join(buf), start_line))
+                        buf = []
+                    tokens.append(("punct", "${", line))
+                    i += 2
+                    depth = 1
+                    sub_start = i
+                    while i < n and depth > 0:
+                        if source[i] == "\n":
+                            line += 1
+                        if source[i] in ("'", '"'):
+                            q = source[i]
+                            i += 1
+                            while i < n and source[i] != q:
+                                if source[i] == "\\" and i + 1 < n:
+                                    i += 2
+                                else:
+                                    i += 1
+                            i += 1
+                        elif source[i] == "`":
+                            i += 1
+                            while i < n and source[i] != "`":
+                                if source[i] == "\\" and i + 1 < n:
+                                    i += 2
+                                else:
+                                    i += 1
+                            i += 1
+                        elif source[i] == "{":
+                            depth += 1
+                            i += 1
+                        elif source[i] == "}":
+                            depth -= 1
+                            if depth == 0:
+                                break
+                            i += 1
+                        else:
+                            i += 1
+                    tokens.extend(js_tokens(source[sub_start:i]))
+                    tokens.append(("punct", "}", line))
+                    i += 1
+                    start_line = line
+                else:
+                    if source[i] == "\n":
+                        line += 1
+                    buf.append(source[i])
+                    i += 1
+            i += 1
+            if buf:
+                tokens.append(("tpl", "".join(buf), start_line))
+            prev_kind, prev_val = "tpl", ""
+            continue
+        if ch == "/" and (prev_kind == "punct" and (not prev_val or prev_val[-1] in regex_after)
+                          or prev_val in ("return", "case", "throw", "typeof", "in", "of")):
+            i += 1
+            in_class = False
+            while i < n:
+                if source[i] == "\\" and i + 1 < n:
+                    i += 2
+                elif source[i] == "[":
+                    in_class = True
+                    i += 1
+                elif source[i] == "]":
+                    in_class = False
+                    i += 1
+                elif source[i] == "/" and not in_class:
+                    i += 1
+                    while i < n and source[i].isalpha():
+                        i += 1
+                    break
+                else:
+                    i += 1
+            prev_kind, prev_val = "regex", ""
+            continue
+        if ch.isalpha() or ch in "_$":
+            j = i + 1
+            while j < n and (source[j].isalnum() or source[j] in "_$"):
+                j += 1
+            val = source[i:j]
+            tokens.append(("id", val, line))
+            prev_kind, prev_val = "id", val
+            i = j
+            continue
+        if ch.isdigit():
+            j = i + 1
+            while j < n and (source[j].isalnum() or source[j] == "."):
+                j += 1
+            val = source[i:j]
+            tokens.append(("num", val, line))
+            prev_kind, prev_val = "num", val
+            i = j
+            continue
+        tokens.append(("punct", ch, line))
+        prev_kind, prev_val = "punct", ch
+        i += 1
+    return tokens
+
+
+def uncatalogued_js_strings(source, allowed=()):
+    """Find string/template literals in JS that look like uncatalogued user-visible prose."""
+    allowed_set = set(allowed)
+    toks = js_tokens(source)
+    findings = []
+    spanish_chars = re.compile(r"[áéíóúüñÁÉÍÓÚÜÑ¿¡«»]")
+    prose = re.compile(r"[A-Za-zÀ-ÿ]{2,}\s+[A-Za-zÀ-ÿ]{2,}")
+    shortcut = re.compile(r"^(?:Ctrl|Alt|Shift|Enter|Esc|Tab|F\d+|Space|[A-Z]|[,+ ])+$")
+    for idx, (kind, val, line) in enumerate(toks):
+        if kind not in ("str", "tpl"):
+            continue
+        # Skip CSS style blocks
+        if "\n" in val and ("{" in val and "}" in val and ":" in val and ";" in val):
+            continue
+        stripped = val.strip()
+        if not stripped or stripped in allowed_set:
+            continue
+        # Identify CSS className / 2nd arg of el(tag, cls, ...)
+        prev1 = toks[idx - 1][1] if idx >= 1 else ""
+        prev2 = toks[idx - 2][1] if idx >= 2 else ""
+        prev3 = toks[idx - 3][1] if idx >= 3 else ""
+        prev4 = toks[idx - 4][1] if idx >= 4 else ""
+        prev5 = toks[idx - 5][1] if idx >= 5 else ""
+        is_class = (prev2 == "className" and prev1 == "=") or (prev4 == "el" and prev3 == "(" and prev1 == ",")
+        if is_class and re.fullmatch(r"[a-z0-9_\- ]+", stripped):
+            continue
+        # Skip technical identifiers, URLs, selectors, format strings
+        if stripped.startswith(("/", "#", ".", "[", "http", "application/", "text/", "data-", "lang-", "rv-", "pal-")):
+            continue
+        if spanish_chars.search(stripped):
+            findings.append((line, stripped))
+            continue
+        if prose.search(stripped):
+            if shortcut.fullmatch(stripped):
+                continue
+            if re.fullmatch(r"[a-z0-9_.\-/: ]+", stripped) and any(
+                c in stripped for c in ("--", "==", "&&", "||", "=>", "()", "[]")
+            ):
+                continue
+            findings.append((line, stripped))
+            continue
+        # Check single-word literals directly passed to visible UI sinks
+        is_el_text = (prev5 == "el" and prev4 == "(" and prev1 == ",")
+        if (prev2 in ("textContent", "title", "placeholder") and prev1 == "="
+                or prev2 in ("say", "ask", "confirm", "prompt", "ghostBtn", "mainBtn", "byLine", "button", "btn", "setTitle", "setLive")
+                and prev1 == "("
+                or is_el_text):
+            if re.search(r"[A-Za-zÀ-ÿ]{2,}", stripped) and not shortcut.fullmatch(stripped) and not re.fullmatch(r"[a-z0-9_]+:[a-z0-9_]+", stripped):
+                findings.append((line, stripped))
+    return findings
+
+
 class TestMessages(unittest.TestCase):
+    def test_catalogue_keys_and_placeholders_match(self):
+        en = messages.catalog("en")
+        es = messages.catalog("es")
+        self.assertEqual(en.keys(), es.keys())
+        placeholder = re.compile(r"\{([a-z_]+)\}")
+        for key in en:
+            self.assertEqual(
+                set(placeholder.findall(en[key])),
+                set(placeholder.findall(es[key])),
+                f"Mismatched placeholders for {key}",
+            )
+
     def test_static_shells_use_catalogue_for_visible_strings(self):
         template = ui.PAGE.read_text(encoding="utf-8")
         parser = ShellText()
@@ -55,6 +279,37 @@ class TestMessages(unittest.TestCase):
         self.assertEqual(set(re.findall(r'(?:uiText|reviewText|mdText)\("([a-z_]+)"', scripts)) - keys, set())
         self.assertIn("New chat", messages.page(template, "en"))
         self.assertIn("Chat nuevo", messages.page(template, "es"))
+
+    def test_v2_and_md_scripts_have_no_uncatalogued_visible_strings(self):
+        v2_allowed = {
+            "use strict",
+            "Agy Claude",
+            "Qwen 4B",
+            "Qwen IQ4",
+            "translate(380 118)",
+            "M6 34 A25 25 0 0 1 56 34",
+            "Weekly Limit Remaining",
+            r"\n\nPlan aprobado:",
+            "diff --git ",
+            "noopener noreferrer",
+            "pre code",
+            "input.pname",
+            "button:not(:disabled)",
+            "Synodia",
+            " · Synodia",
+            "Synodia · ",
+            "KB",
+            "B",
+            " s",
+            " min",
+            " K",
+            " %",
+            "403",
+        }
+        v2_findings = uncatalogued_js_strings(ui.V2_JS.read_text(encoding="utf-8"), v2_allowed)
+        self.assertEqual(v2_findings, [], f"Uncatalogued strings in ui_v2.js: {v2_findings}")
+        md_findings = uncatalogued_js_strings(ui.MD_JS.read_text(encoding="utf-8"), {"use strict", "noopener noreferrer"})
+        self.assertEqual(md_findings, [], f"Uncatalogued strings in ui_md.js: {md_findings}")
 
     def test_core_parser_help_uses_catalogue(self):
         tree = ast.parse(Path(cli.__file__).read_text(encoding="utf-8"))

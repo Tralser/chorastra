@@ -33,11 +33,10 @@ class Pagina(unittest.TestCase):
         for copy in ("Chat nuevo", "Buscar en los chats", "Proyectos", "Ajustes", "Proyecto", "Panel", ">Chat<",
                      ">Plan<", ">Agente<", ">Auto<", "Cambios", "Cuotas", "terminado", "trabajando"):
             self.assertIn(copy, self.html)
-        for copy in ("Aprobar y ejecutar", "Revisar cambios", "Detener el plan", "Leer ahora", "propone un plan",
-                     "Uno o varios; varios responden en consilio", "Synodia elige según la tarea y la cuota",
-                     "hacerlo como plan", "Quién trabaja", "Instrucciones",
-                     "Conocimiento", "Local libre"):
-            self.assertIn(copy, self.js)
+        for key in ("approve_and_run", "review_changes", "stop_plan", "check_now", "who_proposes_plan",
+                    "menu_chat_heading", "auto_chat_desc", "switch_to_plan", "who_works", "instructions",
+                    "knowledge", "local_free"):
+            self.assertIn(f'uiText("{key}"', self.js)
         for key in ("apply_selection", "discard_copy"):
             self.assertIn(key, ui.REVIEW_JS.read_text(encoding="utf-8"))
         self.assertIn("border-radius: 2px", self.html)
@@ -250,7 +249,7 @@ class D44(unittest.TestCase):
         js = Pagina.js
         for s in ('function chatItems(', 'function projectItems(', 'function orchMenu(', 'function panelThreads(',
                   'chatState(p, s, "eliminado")', 'function backToChat(', 'uiText("back_to_chat")', 'data-tab="hilos"',
-                  '"solo de pago"', '"solo locales"', 'function modeGuide(', "Qwen 35B en Strata"):
+                  'uiText("pool_paid_opt")', 'uiText("pool_local_opt")', 'function modeGuide(', 'uiText("strata_tooltip")'):
             self.assertIn(s, js + Pagina.html)
         self.assertIn('id="orchBtn"', Pagina.html)
         self.assertIn('id="ctx"', Pagina.html)
@@ -291,9 +290,9 @@ class ServidorD44(Servidor):
 class D46(unittest.TestCase):
     def test_js(self):
         js, html = Pagina.js, Pagina.html
-        for x in ("function consilioEntry(", 'el("div", "cards")', "Es la mejor", 'core.onclick = () => openThreads(null)',
-                  "function loadHealth(", "Cada cambio se guarda al tocarlo", '"Quién orquesta"', '"Si se queda sin cuota"',
-                  '"Opciones de este turno"', 'b.onclick = () => lastChat(p) ? openChat(p, lastChat(p)) : openHome(p)'):
+        for x in ("function consilioEntry(", 'el("div", "cards")', 'uiText("best_answer")', 'core.onclick = () => openThreads(null)',
+                  "function loadHealth(", 'uiText("settings_lead"', 'uiText("who_orchestrates")', 'uiText("if_out_of_quota")',
+                  'uiText("turn_options")', 'b.onclick = () => lastChat(p) ? openChat(p, lastChat(p)) : openHome(p)'):
             self.assertIn(x, js)
         self.assertNotIn("¿Te sirve?", js)                       # nada de preguntas bajo cada respuesta
         self.assertNotIn('"Guardar los ajustes"', js)            # cada ajuste se guarda al tocarlo
@@ -308,7 +307,9 @@ class D46(unittest.TestCase):
             self.skipTest("Node no instalado para la prueba de JavaScript")
         start = Pagina.js.index("function consilioEntry(")
         end = Pagina.js.index("function planEntry(", start)
-        harness = '''
+        from synodia import messages
+        harness = messages.browser_script("es") + '''
+const uiText = (key, values) => globalThis.synodiaLocale.text(key, values);
 const assert = require("node:assert/strict");
 const LIVE = [], QUOTA = [];
 function el(tag, cls, text) {
@@ -348,7 +349,9 @@ assert.deepEqual(turnEls(empty, 1, null, null), []);
         js = Pagina.js
         start = js.index("const openAnswerDetails")
         end = js.index("function openComparison", start)
-        harness = r"""
+        from synodia import messages
+        harness = messages.browser_script("es") + r"""
+const uiText = (key, values) => globalThis.synodiaLocale.text(key, values);
 const assert = require("node:assert/strict");
 function el(tag, cls, text) {
   return {tag, cls, text, dataset: {}, children: [], append(...items) { this.children.push(...items); }};
@@ -395,7 +398,9 @@ assert.deepEqual(untagged.detail.children[0].children[1].children.map(n=>n.text)
         js = Pagina.js
         start = js.index("const openAnswerDetails")
         end = js.index("function answerEl", start)
-        harness = r"""
+        from synodia import messages
+        harness = messages.browser_script("es") + r"""
+const uiText = (key, values) => globalThis.synodiaLocale.text(key, values);
 const assert = require("node:assert/strict");
 function el(tag, cls, text) {
   return {tagName:tag.toUpperCase(), cls, textContent:text, children:[], dataset:{}, classList:{contains: name=>cls === name},
