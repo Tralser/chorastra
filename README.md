@@ -55,6 +55,21 @@ Some of this works today and some is still ahead. [Project status](#project-stat
 | An agent edits the files you are working on. | Agents work in an isolated copy. You review the diff and apply only the files or hunks you want. |
 | The model that wrote the answer also judges it. | A different model can audit the result, or several can answer independently. |
 
+## What makes Synodia different
+
+There are already good tools for orchestrating AI, and Synodia doesn't try to replace them. It focuses on a few
+things we haven't found together in one place:
+
+| Focus | What it means |
+|---|---|
+| **The plans you already pay for** | Synodia works through the official command-line clients of Claude, Codex and Antigravity, with your own sign-in. It needs no API keys and adds no per-token bill. |
+| **Every quota in one view** | It reads each plan's remaining quota, at no token cost, and takes it into account before sending work. |
+| **One memory across vendors** | A project's brief, decisions and notes travel with the work, whichever company's model is doing it. |
+| **Cost before you send** | You see the overhead of each provider and the size of your context before a single token is spent. |
+| **Coordination at zero tokens** | Routing, memory selection and diffs are plain code. Models are used only for the work itself. |
+| **Rules first** | Respecting each provider's terms and limits is a design rule, not an afterthought. |
+| **Small and local** | No server, no telemetry, no Python packages: one folder on your computer. |
+
 ## What you can do
 
 | Mode | What happens | Good for |
@@ -181,7 +196,9 @@ its own changes, makes them in an isolated copy and tests them before they are a
 is also a test of Synodia.
 
 It is still very early. Parts of it change from week to week, and some of what this page describes is still a plan.
-Other tools with similar goals exist, and more will appear. We believe in this one, and we will see it through.
+We know there are other options, and more will appear. Synodia isn't here to compete with them. It's here to add
+something that may not exist yet. It's also built for the simple joy of creating something we care about.
+It's made with love and care, and we will see it through.
 
 ## Project status
 
