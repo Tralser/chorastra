@@ -1,0 +1,103 @@
+"""Provider readiness and explicit, local setup changes."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
+from . import adapters, orquesta
+from .local_models import OLLAMA_URL, discover_ollama, profiles
+from .models import windows
+from .policy import PolicyError, load_config
+from .router import local_up
+
+CLIENTS = {
+    "codex": (("login", "status"), "codex login", "https://developers.openai.com/codex/cli/"),
+    "claude": (("auth", "status"), "claude auth login", "https://code.claude.com/docs/en/setup"),
+    "agy": (("login", "--status"), "agy login", "https://antigravity.google/docs/install/"),
+}
+_SAVE_LOCK = threading.Lock()
+
+
+def _client_status(name, args):
+    try:
+        exe = adapters.native_exe(name)
+    except ValueError:
+        return "missing"
+    try:
+        result = subprocess.run([exe, *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL, timeout=5, env=adapters.clean_env(),
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    return {0: "ready", 1: "signed_out"}.get(result.returncode, "unknown")
+
+
+def inspect(store, cfg):
+    registry = adapters.registry(cfg)
+    with ThreadPoolExecutor(max_workers=len(CLIENTS)) as pool:
+        probes = {name: pool.submit(_client_status, name, args) for name, (args, _, _) in CLIENTS.items()}
+        paid = [{"name": name, "status": probes[name].result(), "login": login, "install": install,
+                 "enabled": cfg["allow_commercial"] and cfg["providers"].get(name, {}).get("enabled") is True,
+                 "windows": windows(store, name, registry[name].family)} for name, (_, login, install) in CLIENTS.items()]
+    local = [{**entry, "ready": entry["name"] in registry and local_up(registry[entry["name"]])
+              and cfg["providers"].get(entry["name"], {}).get("enabled") is True} for entry in profiles(cfg)]
+    try:
+        detected = discover_ollama()
+    except PolicyError:
+        detected = []
+    ready = [row["name"] for row in local if row["ready"]]
+    ready += [row["name"] for row in paid if row["status"] == "ready" and row["enabled"]]
+    return {"clients": paid, "local": local, "detected": detected, "ready": ready,
+            "allow_commercial": cfg["allow_commercial"]}
+
+
+def _save(path, values):
+    """Update a guarded local setting after preserving its previous version."""
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    raw.update(values)
+    storage = path.parent / "backups"
+    storage.mkdir(exist_ok=True)
+    fd, backup = tempfile.mkstemp(dir=storage, prefix="provider-setup-", suffix=".json")
+    os.close(fd)
+    shutil.copyfile(path, backup)
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as f:
+        json.dump(raw, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    os.replace(f.name, path)
+
+
+def select_local(home, model):
+    if not isinstance(model, str) or not model or model not in discover_ollama():
+        raise PolicyError("Choose an Ollama model from the detected list.")
+    with _SAVE_LOCK:
+        cfg = load_config(home)
+        entries = profiles(cfg)
+        existing = next((x for x in entries if x["style"] == "ollama" and x["model"] == model
+                         and x["url"] == OLLAMA_URL + "/api/chat"), None)
+        if existing:
+            return existing["name"]
+        name = "ollama-" + hashlib.sha256(model.encode()).hexdigest()[:10]
+        entries.append({"name": name, "url": OLLAMA_URL, "model": model, "style": "ollama", "vision": False})
+        profiles({"local_models": entries})
+        _save(home / "config.json", {"local_models": entries})
+        return name
+
+
+def configure_paid(home, enabled):
+    if type(enabled) is not bool:
+        raise PolicyError("Paid provider permission must be a JSON boolean.")
+    with _SAVE_LOCK:
+        load_config(home)
+        _save(home / "config.json", {"allow_commercial": enabled})
+
+
+def select_orchestrator(home, status, project, name):
+    if name not in status["ready"]:
+        raise PolicyError("Choose a ready provider as the default orchestrator.")
+    return orquesta.set_(home, project, cadena=[name])

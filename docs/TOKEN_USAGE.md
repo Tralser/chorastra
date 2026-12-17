@@ -1,0 +1,81 @@
+# Token usage
+
+Figures in this guide come from one machine in December 2026, with small samples.
+
+## How usage is measured
+
+Usage data comes from `.state/synodia.db`, which records the token counts reported by each client. You can
+regenerate the tables locally with `python -B -m synodia consumo` or `synodia consumo --por modelo`. None of
+the measurements below spent extra commercial tokens.
+
+Fixed input per call is calculated as the median reported input minus `prompt / 4`. This estimates the tokens
+each client adds on its own (system prompt, tool definitions, and built-in instructions) before your prompt.
+Local models spend no commercial quota; their cost is time.
+
+## What each mode costs
+
+The table below shows the eight configured providers and their measured cost per call:
+
+| Provider | Model | Type | Calls (successes) | Fixed input per call | Median input | Median output |
+|---|---|---|---|---|---|---|
+| `codex` | client choice | commercial | 13 (13/13) | ~8,715 | 10,511 | 233 |
+| `agy` | `gemini-4-hydrogen` | commercial | 64 (49/64) | ~13,322 | 15,438 | 5,794 |
+| `agy-claude` | `claude-sonnet-5-5` | commercial | 1 (1/1) | ~19,410 | 19,639 | 66 |
+| `claude` | `sonnet` | commercial | 8 (7/8) | ~2,645 | 4,694 | 4 |
+| `ollama` | `qwen3.5:9b` | local | 15 (15/15) | 0 | 35 | 46 |
+| `qwen-iq4` | `qwen4-35b-a3b-ud-iq4_xs` | local (Strata) | 3 (2/3) | 0 | 308 | 112 |
+| `qwen-4b` | `qwen3.5:4b` | local | 10 (10/10) | 0 | 121 | 54 |
+| `gpt-oss` | `gpt-oss:20b` | local | 3 (3/3) | 0 | 73 | 81 |
+
+Sample sizes are small. Fixed input for `claude` and `codex` counts only calls made in lean mode (2 and 9 calls).
+Before lean mode it was ~5,430 for `claude` and ~13,538 for `codex`.
+
+Per call, `claude` adds the least of the commercial providers and `agy-claude` the most, so `agy-claude` stays out
+of auto mode. Among the local models, `qwen-iq4` (3 s median) and `qwen-4b` (8 s) are the fastest, and `gpt-oss`
+(42 s) is the slowest.
+
+Main findings, from the first round of measurements:
+
+- **Fixed cost dominates.** In `query` with `agy`, ~77% of median input is fixed (12.4K of 16.2K). In
+  `delegation` with `agy`, 98% is fixed (12.7K per attempt for 303 prompt tokens). In `chat` with `agy-claude`,
+  99% is fixed.
+- **Reasoning dominates Antigravity (`agy`) output.** 87% of output in `query` (30,604 of 35,078 tokens) is
+  reasoning. With `--effort low`, output dropped 63% (1,206 output tokens instead of 3,289 on a
+  bounded question). The most expensive single case (24K output) used `medium` effort.
+- **A council costs the sum of fixed costs.** Calling `agy` and `agy-claude` together costs ~31.8K input tokens
+  before the first word. In one council, `codex` used its read tools to explore the repository and reached
+  66.9K input (63K cached) for a 332-character question.
+- **Resuming costs more than a fresh turn.** Resuming a session in `agy` cost 17.5K input tokens versus 13.9K
+  for a new query.
+- **Synodia's own context is bounded.** The memory brief weighs ~810 tokens (3,241 characters), session history
+  is capped at 2,000 characters (~500 tokens), and `--find` context is capped at 60,000 characters (largest
+  recorded prompt: 22,360 characters).
+
+## What Synodia does about it
+
+| Feature or command | What it does | Measured or calculated saving |
+|---|---|---|
+| `synodia consumo` | Reports usage tables by model and by mode from `.state/synodia.db`. | Measures spend locally (0 tokens). |
+| `ask --estimar` and `previsto:` | Shows measured fixed cost plus `prompt / 4` per provider before sending. | Prevents expensive calls by mistake (0 tokens). |
+| `ask "p1" --y "p2" --y "p3"` | Sends multiple numbered questions in a single call. | Calculated: `(N−1) × fixed`. Three questions to `agy` save ~24.9K (from ~37.3K fixed to ~12.4K). |
+| Router by fixed cost | Under `-p auto`, among commercial providers of equal quality, picks the lowest fixed cost (in thousands), then quota. | Calculated: a short question sent to `claude` instead of `agy` saves ~10.7K fixed tokens. Only acts when `auto_commercial` is `true` (off by default). |
+| Claude lean mode (`claude_lean`) | On by default. Disables slash commands, dynamic system prompt sections, `CLAUDE.md` files, auto memory, git instructions, bundled skills, and the Claude API skill per call. | Measured (1 sample): fixed cost drops from ~5,430 to ~2,640 (−51%), with 649 tokens read from cache. |
+| Codex without `AGENTS.md` | Passes `-c project_doc_max_bytes=0` so `codex` does not load repo instructions or explore the repo. | Calculated: ~1K per call minimum; up to ~50K in the council that explored the repo. |
+| Lean Codex (`CODEX_LEAN_ARGS`) | On by default. Disables plugins, apps, tool suggestions, sleep tool, subagents, and bundled/system skills per call while keeping shell, images, and reasoning. | Measured locally (0 tokens): prompt drops 18% without user config (47.9K → 39.2K characters) and 30% with it (70.8K → 49.5K), roughly 2–4K tokens per call. |
+| Custom Claude prompt (`claude_system_prompt`) | Off by default. Replaces Claude Code's agent prompt with a short custom prompt. | Estimated: most of the fixed prompt (may change response style). |
+
+## How to spend less
+
+- **Use local models for bounded tasks.** `ollama` (`qwen3.5:9b`, 21 s median) and `qwen-4b` (8 s median) spend
+  hundreds of tokens and no commercial quota.
+- **Check estimates first.** Run `ask --estimar` before large commercial calls and `synodia consumo` to see
+  where quota goes.
+- **Group related questions.** Use `--y` to pay the fixed input cost once for several questions.
+- **Lower effort on bounded questions.** Pass `--effort low` to `agy` when deep reasoning is not needed.
+- **Prefer fresh queries over resuming.** In `agy`, starting a new query is cheaper than `--continue`.
+- **Skip resending context when not needed.** Use `follow --no-context` for critique or synthesis when the
+  previous response is enough.
+- **Keep lean modes enabled.** `claude_lean` and lean Codex are on by default; reserve `agy-claude` (~19.4K
+  fixed cost) for explicit fallback when needed.
+- **Keep prompts focused.** Synodia already caps memory briefs, session history, and `--find` context, so
+  fixed client overhead is the main driver of commercial spend.

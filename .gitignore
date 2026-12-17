@@ -1,0 +1,8 @@
+.state/
+__pycache__/
+*.pyc
+
+# Local, private configuration. Create each file from its .example.
+.env*
+!.env*.example
+privado/

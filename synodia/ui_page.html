@@ -1,0 +1,1203 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Synodia · orquestador local</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>
+  /* F5b · dirección A «Consola» (D24): paneles de terminal con el título en el borde, la voz del orquestador
+     en ámbar y la actividad en vivo en cian. Solo fuentes del sistema (la CSP no admite recursos externos). */
+  :root {
+    --bg: #0e1621; --pane: #121c28; --raise: #172332; --edge: #26364a; --tx: #d3dbe3; --dim: #7d8b9a;
+    --amber: #f0b046; --live: #4fd1c5; --ok: #7cc68b; --bad: #ef6b5b; --warn: #e0a33a; --idle: #4b5868;
+    --mono: "Cascadia Mono", "Cascadia Code", Consolas, monospace;
+    --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+    --fg: var(--tx); --line: var(--edge); --bg2: var(--raise);     /* alias que usaba V5a sin definir */
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--tx); font: 13px/1.5 var(--mono); }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { background: none; border: 1px solid var(--edge); border-radius: 2px; padding: 1px 9px; cursor: pointer; }
+  button:hover { border-color: var(--dim); }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+  input[type=text], select { background: var(--pane); border: 1px solid var(--edge); border-radius: 2px; padding: 3px 6px; }
+  .dim { color: var(--dim); }
+  .prose { font: 14px/1.6 var(--sans); white-space: pre-wrap; word-break: break-word; margin: 0; }
+
+  #grid { display: grid; height: calc(100% - 26px); grid-template-columns: 290px minmax(0, 1fr) 400px;
+    grid-template-rows: minmax(0, 1fr) minmax(0, 370px); gap: 14px 8px; padding: 14px 8px 8px; }
+  .pane { position: relative; border: 1px solid var(--edge); border-radius: 3px; min-height: 0; min-width: 0;
+    display: flex; flex-direction: column; }
+  .pane > .t { position: absolute; top: -1px; left: 10px; transform: translateY(-50%); background: var(--bg);
+    padding: 0 6px; color: var(--dim); white-space: nowrap; max-width: calc(100% - 20px); overflow: hidden;
+    text-overflow: ellipsis; z-index: 1; }
+  .pane > .t b { color: var(--tx); font-weight: 600; }
+  .pane > .t .n { color: var(--amber); }
+  .body { flex: 1; min-height: 0; overflow: auto; padding: 14px 12px 10px; }
+  #p-proj, #p-chat { grid-row: 1 / 3; }
+
+  /* proyectos */
+  .newsess { display: grid; grid-template-columns: 1fr 1fr auto; gap: 4px; margin-bottom: 12px; }
+  .newsess input { min-width: 0; }
+  .tree { list-style: none; margin: 0; padding: 0; }
+  .tree .proj { color: var(--amber); margin: 10px 0 2px; }
+  .tree .proj:first-child { margin-top: 0; }
+  .tree button.item { display: block; width: 100%; text-align: left; border: 0; padding: 3px 6px 3px 16px;
+    border-radius: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tree button.item:hover { background: var(--pane); }
+  .tree button.item.sel { background: #1b2a3b; box-shadow: inset 2px 0 var(--amber); }
+  .tree .meta { color: var(--dim); font-size: 12px; padding-left: 16px; }
+  .hist { list-style: none; margin: 2px 0 4px 16px; padding: 0; font-size: 12px; color: var(--dim); }
+  .hist li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .g { display: inline-block; width: 14px; }
+
+  /* conversación */
+  #log { flex: 1; min-height: 0; overflow: auto; padding: 16px 20px; }
+  .turn { margin: 0 0 30px; max-width: 900px; }
+  .sep { display: flex; align-items: center; gap: 10px; font-size: 11.5px; color: var(--dim); margin-bottom: 8px; }
+  .sep i { flex: 1; border-top: 1px solid var(--edge); }
+  .sep .n { color: var(--amber); }
+  .sep .v.ok { color: var(--ok); } .sep .v.bad { color: var(--bad); } .sep .v.run { color: var(--live); }
+  .you { color: #fff; background: var(--raise); padding: 7px 12px; border-radius: 2px; }
+  .orq { color: var(--amber); margin: 8px 0; padding-left: 14px; font-size: 12px; }
+  .orq::before { content: "◆ "; margin-left: -14px; }
+  .orq span { color: var(--dim); }
+  .answers { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+  .ans { border-left: 2px solid var(--edge); padding: 2px 0 2px 12px; min-width: 0; }
+  .ans.ok { border-color: var(--ok); } .ans.run { border-color: var(--live); } .ans.bad { border-color: var(--bad); }
+  .ans .h { font-size: 12px; color: var(--dim); }
+  .ans .h b { color: var(--tx); font-weight: 600; }
+  .ans .prose { color: #c4ccd5; margin-top: 3px; }
+  .ans.run .prose { color: var(--live); }
+  /* V5b: markdown de las respuestas (ui_md.js) */
+  .prose.md { white-space: normal; }
+  .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
+  .md p, .md ul, .md ol, .md blockquote, .md table, .md .codeblock { margin: 0 0 8px; }
+  .md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { font-size: 14.5px; margin: 12px 0 6px; color: var(--tx); }
+  .md h1 { font-size: 16px; } .md h2 { font-size: 15px; }
+  .md ul, .md ol { padding-left: 22px; } .md li > p { margin: 0 0 2px; }
+  .md li input[type=checkbox] { margin: 0 6px 0 -18px; vertical-align: -2px; }
+  .md blockquote { border-left: 2px solid var(--edge); padding-left: 10px; color: var(--dim); }
+  .md hr { border: 0; border-top: 1px solid var(--edge); }
+  .md a { color: var(--live); }
+  .md code { font: 12.5px var(--mono); background: var(--raise); padding: 1px 4px; border-radius: 3px; }
+  .md .codeblock { border: 1px solid var(--edge); border-radius: 4px; background: var(--bg); overflow: hidden; }
+  .md .cb-h { display: flex; justify-content: space-between; align-items: center; font: 11.5px var(--mono);
+    color: var(--dim); padding: 2px 4px 2px 10px; border-bottom: 1px solid var(--edge); background: var(--raise); }
+  .md .cb-h button { font-size: 11.5px; padding: 1px 8px; }
+  .md pre { margin: 0; padding: 8px 10px; overflow-x: auto; white-space: pre; }
+  .md pre code { background: none; padding: 0; font-size: 12.5px; color: var(--tx); }
+  .md table { border-collapse: collapse; display: block; overflow-x: auto; font-size: 13px; }
+  .md th, .md td { border: 1px solid var(--edge); padding: 3px 8px; }
+  .md th { background: var(--raise); }
+  .ans.run .md { color: #c4ccd5; }
+  .md .cursor { color: var(--live); }     /* fijo: sin animaciones CSS (reposo ≤ 1 % de un núcleo) */
+  .sep .from { color: var(--idle); }
+  #c-where .edit { color: var(--amber); }
+  .act { font-size: 12px; color: var(--dim); margin-top: 8px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .act .lbl { margin-right: 2px; }
+  .empty { color: var(--dim); max-width: 62ch; font: 14px/1.6 var(--sans); }
+  .check { font-size: 12.5px; margin: 2px 0; }
+  .card { border-left: 2px solid var(--edge); padding: 4px 0 4px 12px; margin: 10px 0; }
+
+  /* compositor */
+  #composer { border-top: 1px solid var(--edge); padding: 8px 20px 10px; }
+  #c-where { font-size: 12px; color: var(--dim); }
+  .prompt { display: flex; gap: 8px; align-items: flex-start; margin-top: 4px; }
+  .prompt::before { content: "›"; color: var(--amber); line-height: 1.6; }
+  #c-prompt { flex: 1; background: none; border: 0; resize: vertical; min-height: 44px; max-height: 40vh;
+    font: 14px/1.6 var(--sans); caret-color: var(--amber); padding: 0; }
+  #c-prompt:focus-visible { outline: none; }
+  #c-prompt::placeholder { color: var(--dim); }
+  .opts { display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--dim); margin-top: 6px; }
+  .opts label { display: inline-flex; gap: 4px; align-items: center; }
+  .opts label.on { color: var(--tx); }
+  /* selector de modelos: una línea («a: auto (reglas) ▾») que despliega la lista hacia arriba */
+  #c-pick { position: relative; }
+  #c-adv summary { cursor: pointer; color: var(--dim); }
+  #c-adv .advrow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 4px 0; }
+  #c-model { flex: 0 1 260px; }
+  #c-y { flex: 1 1 100%; background: var(--pane); border: 1px solid var(--edge); border-radius: 2px; padding: 3px 6px; resize: vertical; }
+  #q-refresh { font-size: 11px; padding: 0 6px; margin-left: 6px; }
+  #c-pick summary { cursor: pointer; list-style: none; color: var(--tx); padding: 2px 8px; border: 1px solid var(--edge); border-radius: 2px; }
+  #c-pick summary::-webkit-details-marker { display: none; }
+  #c-pick[open] summary { border-color: var(--amber); }
+  #c-to { color: var(--amber); }
+  #c-provs { position: absolute; bottom: calc(100% + 6px); left: 0; z-index: 3; background: var(--pane); border: 1px solid var(--edge);
+    padding: 8px 12px; display: grid; grid-template-columns: repeat(2, minmax(150px, auto)); gap: 2px 22px; box-shadow: 0 -8px 24px #0009; }
+  #c-provs .grp { grid-column: 1 / -1; color: var(--dim); margin-top: 8px; border-bottom: 1px solid var(--edge); }
+  #c-provs .grp:first-child { margin-top: 0; }
+  #c-provs label { justify-content: space-between; gap: 12px; padding: 1px 0; }
+  #c-provs label.full { grid-column: 1 / -1; justify-content: flex-start; }
+  #c-provs .hint { color: var(--dim); }
+  #c-provs .hint.low { color: var(--bad); }
+  #c-repo { display: none; gap: 8px; align-items: center; margin-top: 6px; font-size: 12px; color: var(--dim); }
+  #c-repo.on { display: flex; }
+  #c-repo input[type=text] { flex: 1; }
+  #c-send { border-color: var(--amber); color: var(--amber); margin-left: auto; }
+  #c-msg { color: var(--warn); font-size: 12px; }
+  #c-imgs { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+  #c-imgs button { padding: 0 4px; font-size: 11px; }
+
+  /* red */
+  #g { flex: 1; min-height: 0; width: 100%; display: block; }
+  #tip { position: absolute; pointer-events: none; background: #0a1119f0; border: 1px solid var(--edge);
+    padding: 5px 8px; font-size: 12px; display: none; max-width: 300px; z-index: 2; }
+
+  /* cuotas */
+  .q { display: grid; grid-template-columns: 96px 1fr; gap: 1px 8px; font-size: 12px; margin-bottom: 10px; }
+  .q .name { grid-row: span 4; }
+  .q .name small { display: block; color: var(--dim); word-break: break-all; }
+  .q .meter { white-space: pre; color: var(--dim); }
+  .q .meter em { font-style: normal; color: var(--ok); }
+  .q .meter em.low { color: var(--bad); }
+  .q .cost, .q .warnline { color: var(--dim); }
+  .q .warnline { color: var(--warn); }
+  .local { font-size: 12px; color: var(--dim); border-top: 1px dashed var(--edge); padding-top: 8px; }
+
+  /* barra de estado */
+  #status { height: 26px; display: flex; font-size: 12px; background: #0a1119; border-top: 1px solid var(--edge); }
+  #status > * { padding: 4px 12px; border: 0; border-right: 1px solid var(--edge); border-radius: 0; color: var(--dim); white-space: nowrap; }
+  #status .brand { background: var(--amber); color: #1a1205; font-weight: 700; display: flex; align-items: center; gap: 6px; }
+  #status .brand svg { width: 14px; height: 14px; }
+  #status #s-procs { flex: 1; overflow: hidden; min-width: 0; }
+  #s-procs i { font-style: normal; margin-right: 14px; }
+  #s-procs i.run { color: var(--live); }
+  #s-health.ok { color: var(--ok); } #s-health.warn { color: var(--warn); } #s-health.bad { color: var(--bad); }
+  .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: var(--idle); }
+  .dot.run { background: var(--live); }
+
+  .proj-btn { all: unset; cursor: pointer; color: inherit; font: inherit; }
+  .proj-btn:hover { color: var(--accent); }
+  #p-search { width: 100%; box-sizing: border-box; background: var(--bg); color: var(--fg); border: 1px solid var(--line); padding: 4px 6px; font: inherit; margin-bottom: 6px; }
+  #p-results { display: flex; flex-direction: column; gap: 3px; margin-bottom: 8px; }
+  #p-results button { text-align: left; background: var(--bg2); border: 1px solid var(--line); color: var(--fg); padding: 4px 6px; font: inherit; cursor: pointer; }
+  #p-results button:hover { border-color: var(--accent); }
+  .chat-acts { margin-left: auto; display: inline-flex; gap: 6px; }
+  .chat-acts button { font-size: 11px; padding: 1px 6px; }
+  /* V5c: soltar archivos, panel lateral de resultados, ajustes y atajos (sin animaciones: reposo ≤ 1 %) */
+  #composer.drop { outline: 2px dashed var(--live); outline-offset: -4px; }
+  .proj-view.drop { outline: 2px dashed var(--live); }
+  #side, #keys { position: fixed; right: 8px; z-index: 40; background: var(--pane); border: 1px solid var(--edge);
+    box-shadow: -6px 0 18px rgba(0, 0, 0, .35); }
+  #side { top: 14px; bottom: 34px; width: 380px; max-width: 94vw; display: flex; flex-direction: column; }
+  #side[hidden], #keys[hidden] { display: none; }
+  #side .hd { display: flex; gap: 8px; align-items: baseline; padding: 6px 10px; border-bottom: 1px solid var(--edge); }
+  #side .hd .dim { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #side-list { list-style: none; margin: 0; padding: 4px 10px; overflow: auto; flex: 1; }
+  #side-list li { padding: 6px 0; border-bottom: 1px dashed var(--edge); display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+  #side-list .obj { flex-basis: 100%; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #side-list .plus { color: var(--ok); } #side-list .minus { color: var(--bad); }
+  #keys { bottom: 34px; padding: 8px 14px; } #keys td { padding: 2px 10px 2px 0; } #keys kbd { color: var(--amber); font: inherit; }
+  .settings { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 12px; align-items: center; }
+  .settings input[type=text] { width: 100%; } .settings button { justify-self: start; }
+  .proj-view { display: flex; flex-direction: column; gap: 10px; padding: 8px 0; }
+  .proj-view textarea { width: 100%; box-sizing: border-box; background: var(--bg); color: var(--fg); border: 1px solid var(--line); padding: 8px; font: inherit; resize: vertical; }
+  .proj-view ul { margin: 0; padding-left: 18px; }
+
+  @media (max-width: 1100px) {
+    #grid { grid-template-columns: 240px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 300px 360px; height: auto; min-height: calc(100% - 26px); }
+    #p-proj { grid-row: 1 / 2; } #p-chat { grid-row: 1 / 2; height: 78vh; }
+    #p-net, #p-quota { grid-column: span 2; }
+    #status { position: sticky; bottom: 0; }
+  }
+  @media (max-width: 700px) {
+    #grid { grid-template-columns: 1fr; } #p-proj, #p-net, #p-quota { grid-column: auto; } #p-proj { max-height: 40vh; }
+    #status .hide-sm { display: none; }
+  }
+</style>
+</head>
+<body>
+<div id="grid">
+  <section class="pane" id="p-proj" aria-label="Proyectos">
+    <span class="t"><b>proyectos</b> <span class="n" id="t-proj"></span></span>
+    <div class="body">
+      <input type="search" id="p-search" placeholder="buscar en chats… (Esc limpia)" aria-label="buscar en chats">
+      <div id="p-results" aria-live="polite"></div>
+      <div class="newsess">
+        <input type="text" id="c-proj" value="general" aria-label="proyecto" title="proyecto (p. ej. synodia, casa, estudio)">
+        <input type="text" id="c-name" placeholder="sesión" aria-label="nombre de la sesión (opcional)">
+        <button id="c-new" title="Crea la sesión y la abre">Crear</button>
+      </div>
+      <ul class="tree" id="tree"></ul>
+    </div>
+  </section>
+  <section class="pane" id="p-chat" aria-label="Conversación">
+    <span class="t" id="t-chat"><b>synodia</b></span>
+    <div id="log"><p class="empty">Conectando…</p></div>
+    <div id="composer">
+      <div id="c-where"></div>
+      <div class="prompt"><textarea id="c-prompt" rows="2" aria-label="mensaje" placeholder="Escribe tu mensaje… (Ctrl+Enter envía)"></textarea></div>
+      <div class="opts">
+        <details id="c-pick"><summary title="a qué modelos enviar"><span class="dim">a:</span> <span id="c-to">auto (reglas)</span> ▾</summary>
+          <div id="c-provs" role="group" aria-label="a quién enviar"></div></details>
+        <select id="c-data" title="clase de datos" aria-label="clase de datos">
+          <option value="personal">datos: personal</option><option value="public">datos: público</option>
+          <option value="synthetic">datos: sintético</option><option value="work">datos: laboral (solo local)</option>
+        </select>
+        <select id="c-effort" title="esfuerzo de razonamiento" aria-label="esfuerzo">
+          <option value="">esfuerzo: por regla</option><option value="low">esfuerzo: bajo</option>
+          <option value="medium">esfuerzo: medio</option><option value="high">esfuerzo: alto</option>
+          <option value="xhigh">esfuerzo: muy alto</option><option value="max">esfuerzo: máximo</option>
+        </select>
+        <label title="adjunta el paquete de memoria del proyecto según la pregunta"><input type="checkbox" id="c-mem"> memoria del proyecto</label>
+        <label title="contexto de un repositorio: fragmentos elegidos y mapa"><input type="checkbox" id="c-ctx"> contexto de repo</label>
+        <select id="c-budget" title="presupuesto de historial de la sesión (V3): cuánto de la conversación va al modelo" aria-label="presupuesto de historial">
+          <option value="">historial: por defecto</option><option value="economico">historial: económico</option>
+          <option value="normal">historial: normal</option><option value="profundo">historial: profundo</option></select>
+        <button id="c-imgbtn" type="button" title="imágenes png, jpg o webp (máx. 4 de 5 MB, solo a modelos con visión) o texto (.md .py .txt…, máx. 5 de 200 KB). También arrastrar y soltar, o Ctrl+V">+ adjuntar</button>
+        <input type="file" id="c-img" accept="image/png,image/jpeg,image/webp,.md,.txt,.py,.json,.csv,.toml,.yaml,.yml,.html,.js,.ts,.css,.sql" multiple hidden>
+        <span id="c-imgs" aria-label="imágenes adjuntas"></span>
+        <span id="c-msg" role="status"></span>
+        <button id="c-send">Enviar</button>
+      </div>
+      <div id="c-repo">
+        <input type="text" id="c-repopath" placeholder="ruta del repositorio" aria-label="ruta del repositorio">
+        <label><input type="checkbox" id="c-find" checked> fragmentos (--find auto)</label>
+        <label><input type="checkbox" id="c-map"> mapa</label>
+      </div>
+      <details id="c-adv"><summary>más opciones…</summary><div class="advrow">
+        <input type="text" id="c-model" placeholder="modelo concreto (solo con un proveedor)" aria-label="modelo concreto">
+        <label title="usa la reserva de cuota (normalmente protegida)"><input type="checkbox" id="c-reserve"> usar la reserva</label>
+        <textarea id="c-y" rows="2" aria-label="otras preguntas en la misma llamada" placeholder="otras preguntas en la MISMA llamada, una por línea (--y: un solo costo fijo)"></textarea>
+      </div></details>
+      <details id="c-agent"><summary>agente en carpeta…</summary><div id="c-agent-form"></div></details>
+    </div>
+  </section>
+  <section class="pane" id="p-net" aria-label="Red de operaciones">
+    <span class="t"><b>red</b> · operaciones reales <span class="n" id="t-net"></span></span>
+    <canvas id="g" role="img" aria-label="Red: núcleo, tareas recientes y modelos; cada hilo es un intento real"></canvas>
+    <div id="tip"></div>
+  </section>
+  <section class="pane" id="p-quota" aria-label="Cuotas">
+    <span class="t"><b>cuotas</b> · costo fijo por llamada <button id="q-refresh" title="lee las cuotas de todos los modelos ahora (models --refresh, 0 tokens)">refrescar</button></span>
+    <div class="body" id="quotas"></div>
+  </section>
+</div>
+<footer id="status">
+  <span class="brand"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="20" fill="none" stroke="#1a1205" stroke-width="7"/>
+    <circle cx="32" cy="32" r="9" fill="#1a1205"/><circle cx="46.1" cy="17.9" r="9.5" fill="#f0b046"/><circle cx="46.1" cy="17.9" r="6" fill="#1a1205"/></svg>synodia</span>
+  <span id="s-live"><i class="dot"></i>conectando…</span>
+  <span id="s-procs"></span>
+  <span id="s-pol" class="hide-sm"></span>
+  <span id="s-u7" class="hide-sm"></span>
+  <span id="s-seq" class="hide-sm"></span>
+  <button id="s-pal" title="todas las acciones: plan, agentes, memoria, informes… (Ctrl+K)">acciones</button>
+  <button id="s-side" title="resultados y cambios de este chat (Ctrl+B)">panel</button>
+  <button id="s-keys" title="atajos de teclado (F1)">atajos</button>
+  <button id="s-health" title="chequeo sin tokens: abre el detalle">salud…</button>
+</footer>
+<aside id="side" hidden aria-label="Resultados y cambios">
+  <div class="hd"><b>resultados</b><span class="dim" id="side-sub"></span><button id="side-x" aria-label="cerrar panel">✕</button></div>
+  <ul id="side-list"></ul>
+</aside>
+<div id="keys" hidden role="dialog" aria-label="Atajos de teclado"><table id="keys-t"></table></div>
+
+<script src="/md.js"></script>
+<script>
+"use strict";
+// El token llega en el fragmento de la URL (#t=…), que el navegador no envía al servidor; se guarda en la
+// pestaña y se borra de la barra de direcciones.
+const TOKEN = (() => {
+  const m = location.hash.match(/t=([\w-]+)/);
+  if (m) { sessionStorage.setItem("orqToken", m[1]); history.replaceState(null, "", location.pathname + location.search); }
+  return sessionStorage.getItem("orqToken") || "";
+})();
+// Pegar la URL con #t= en una pestaña ya abierta solo cambia el fragmento: se recarga para tomar el token.
+addEventListener("hashchange", () => { if (/t=[\w-]+/.test(location.hash)) location.reload(); });
+const COLORS = { running: "--live", starting: "--live", queued: "--live", succeeded: "--ok", completed: "--ok",
+  failed: "--bad", timeout: "--bad", interrupted: "--bad", cancelled: "--idle", rate_limited: "--warn",
+  waiting_quota: "--warn", partial: "--warn" };
+const GLYPH = { completed: "✓", succeeded: "✓", failed: "✗", timeout: "✗", interrupted: "✗", cancelled: "–",
+  waiting_quota: "◷", rate_limited: "◷", partial: "◐", running: "◉", starting: "◉", queued: "◌" };
+const KIND = { ask: "consulta", council: "consilio", delegate: "delegada", synthesize: "síntesis", critique: "crítica", compare: "comparación", agent: "agente" };
+const LIVE = ["running", "starting", "queued"];
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const color = s => css(COLORS[s] || "--idle");
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls;
+  if (text != null) e.textContent = text; return e; };
+const fmt = n => n == null ? "?" : n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + "K" : String(Math.round(n));
+const hhmm = t => new Date(t * 1000).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
+const when = t => { const d = new Date(t * 1000), now = new Date();
+  return (d.toDateString() === now.toDateString() ? "" : d.toLocaleDateString("es", { day: "numeric", month: "short" }) + " ") + hhmm(t); };
+const secs = t => Math.max(0, Math.round(Date.now() / 1000 - t));
+
+// Texto de una respuesta: **negrita** como <b>, todo lo demás como texto (nunca innerHTML con datos).
+function prose(text, cls) {
+  const p = el("div", "prose" + (cls ? " " + cls : ""));
+  String(text || "").split(/(\*\*[^*\n]+\*\*)/).forEach(s => {
+    if (/^\*\*[^*\n]+\*\*$/.test(s)) p.append(el("b", null, s.slice(2, -2))); else if (s) p.append(s); });
+  return p;
+}
+
+let S = null, stateAt = 0, seq = 0, sessions = [], view = { kind: "empty" }, lastChange = -Infinity, pollTimer = null, healthAt = 0, tick = null;
+
+async function api(path, body) {
+  const raw = body instanceof Blob;      // imagen: bytes crudos (D26)
+  const opt = body ? { method: "POST", headers: { "Content-Type": raw ? (body.type || "application/octet-stream") : "application/json",
+    "X-Synodia-Token": TOKEN }, body: raw ? body : JSON.stringify(body) } : { headers: { "X-Synodia-Token": TOKEN } };
+  const r = await fetch(path, opt);
+  if (r.status === 403) {        // token de otra ejecución de `synodia ui`: no se reutiliza
+    sessionStorage.removeItem("orqToken"); setLive("sin token: abre la URL que imprime `synodia ui`"); throw new Error("403"); }
+  let data;
+  try { data = await r.json(); } catch (e) { data = { error: `respuesta no válida del servidor (${r.status})` }; }
+  return [r.status, data];
+}
+const showErr = r => { $("c-msg").textContent = (r && (r.error || r.out)) || "error"; };
+
+let refreshSeq = 0;
+async function refresh() {
+  const my = ++refreshSeq;
+  const [c1, st] = await api("/api/state");
+  const [code, rows] = await api("/api/sessions");
+  if (my !== refreshSeq || c1 !== 200) return;          // una respuesta vieja nunca pisa a una más nueva
+  S = st; seq = Math.max(seq, st.seq || 0); stateAt = Date.now();
+  if (code === 200) sessions = rows;
+  if (view.kind === "empty" && sessions.length) view = { kind: "session", project: sessions[0].project, session: sessions[0].session };
+  renderStatus(); renderProviders(); renderTree(); renderQuotas(); layout(); draw(); renderCenter(); notifyDone();
+  if (!healthAt || Date.now() - healthAt > 60000) { healthAt = Date.now(); loadHealth(false); }
+}
+
+const busy = () => S && S.attempts.some(a => LIVE.includes(a.status));
+let polling = false, pollAgain = false;
+async function poll() {
+  if (polling) { pollAgain = true; return; }       // un solo sondeo a la vez: nunca dos cadenas de temporizadores
+  polling = true; clearTimeout(pollTimer);
+  try {
+    const [, evs] = await api("/api/events?since=" + seq);
+    if (evs.length) {
+      for (const e of evs) { seq = Math.max(seq, e.seq); if (e.task_id) flashes[e.task_id] = performance.now(); }
+      lastChange = performance.now();
+      await refresh();
+    } else if (Date.now() - stateAt > 60000) await refresh();   // V3: cuotas leídas solas y su antigüedad
+    $("s-seq").textContent = "evento " + seq;
+  } catch (e) { if (e.message !== "403") setLive("sin conexión con synodia ui"); } finally { polling = false; }
+  if (pollAgain) { pollAgain = false; return poll(); }
+  if (document.hidden && !(notifyOn && busy())) return;   // oculta: cero sondeo, salvo para avisar del fin (V5c)
+  const recent = performance.now() - lastChange < 30000;
+  pollTimer = setTimeout(poll, document.hidden ? 5000 : busy() || recent ? 1200 : 4000);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { poll(); draw(); } });
+
+/* ---------- barra de estado ---------- */
+function setLive(text, running) {
+  const s = $("s-live"); s.textContent = ""; const d = el("i", "dot" + (running ? " run" : "")); s.append(d, text);
+}
+function renderStatus() {
+  const live = S.attempts.filter(a => LIVE.includes(a.status));
+  setLive(live.length ? `${live.length} hilo${live.length > 1 ? "s" : ""} en curso` : "en reposo", live.length > 0);
+  const procs = $("s-procs"); procs.textContent = "";
+  for (const a of live) { const i = el("i", "run", `◉ ${a.provider} `); const t = el("span", "elapsed"); t.dataset.start = a.started_at || "";
+    t.textContent = a.started_at ? secs(a.started_at) + " s" : "en cola"; i.append(t); procs.append(i); }
+  for (const [k, u] of Object.entries(S.usage7d).sort((a, b) => (b[1].attempts || 0) - (a[1].attempts || 0)).slice(0, 7))
+    procs.append(el("i", null, `${k} ${u.succeeded}/${u.attempts}`));
+  procs.title = "7 días: intentos correctos / intentos por modelo";
+  const p = S.policy;
+  $("s-pol").textContent = `comercial ${p.allow_commercial ? "permitido" : "bloqueado"} · auto ${p.auto_commercial ? "sí" : "no"}`;
+  let inp = 0, out = 0;
+  for (const pr of S.providers) if (pr.commercial) { const u = S.usage7d[pr.name] || {}; inp += u.input_total || 0; out += u.output || 0; }
+  $("s-u7").textContent = `7 d comercial: ${fmt(inp)} entrada · ${fmt(out)} salida`;
+  // Reloj de «pensando… N s»: un intervalo de 1 s solo mientras haya algo en curso; en reposo, ninguno.
+  if (live.length && !tick) tick = setInterval(() => { if (document.hidden) return;
+    document.querySelectorAll(".elapsed").forEach(e => { if (e.dataset.start) e.textContent = secs(+e.dataset.start) + " s"; }); }, 1000);
+  if (!live.length && tick) { clearInterval(tick); tick = null; }
+}
+
+/* ---------- proyectos, sesiones e historial breve ---------- */
+// Rehace un contenedor sin perder el foco del teclado: el elemento enfocado se reencuentra por su data-k.
+function keepFocus(box, build) {
+  const a = document.activeElement, k = a && box.contains(a) ? a.dataset.k : null;
+  build();
+  if (k) { const n = [...box.querySelectorAll("[data-k]")].find(x => x.dataset.k === k); if (n) n.focus({ preventScroll: true }); }
+}
+function renderTree() { if (S) keepFocus($("tree"), buildTree); }
+function buildTree() {
+  const ul = $("tree"); ul.textContent = "";
+  const projects = [...new Set(sessions.map(s => s.project))].sort();
+  $("t-proj").textContent = projects.length ? `· ${projects.length}` : "";
+  for (const pj of projects) {
+    const pjLi = el("li", "proj");
+    const pjBtn = el("button", "proj-btn", "▾ " + pj);
+    pjBtn.dataset.k = "p:" + pj;
+    pjBtn.onclick = () => openProject(pj);
+    pjLi.append(pjBtn);
+    ul.append(pjLi);
+    for (const s of sessions.filter(x => x.project === pj).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.last - a.last)) {
+      const sel = view.kind === "session" && view.project === s.project && view.session === s.session;
+      const label = s.title || s.session;
+      const pin = s.pinned ? "★ " : "";
+      const li = el("li"); const b = el("button", "item" + (sel ? " sel" : ""), (sel ? "● " : "○ ") + pin + label);
+      b.title = s.title ? `${s.session} — ${s.title}` : s.session; b.dataset.k = `s:${s.project}/${s.session}`; if (sel) b.setAttribute("aria-current", "true");
+      b.onclick = () => openSession(s.project, s.session); li.append(b);
+      li.append(el("div", "meta", `${s.n} turno${s.n === 1 ? "" : "s"} · ${when(s.last)}`));
+      if (sel && s.recent) { const h = el("ul", "hist");
+        for (const r of s.recent) { const x = el("li"); const g = el("span", "g", GLYPH[r.status] || "·"); g.style.color = color(r.status);
+          x.append(g, r.objective); x.title = r.objective; h.append(x); }
+        li.append(h); }
+      ul.append(li);
+    }
+  }
+  const loose = S.tasks.filter(t => !t.session);
+  if (loose.length) {
+    const pj = el("li", "proj"); pj.append("▾ sin sesión ", el("span", "dim", `(${loose.length})`)); ul.append(pj);
+    for (const t of loose.slice(0, 20)) {
+      const li = el("li"); const sel = view.kind === "task" && view.id === t.id;
+      const b = el("button", "item" + (sel ? " sel" : "")); const g = el("span", "g", GLYPH[t.status] || "·"); g.style.color = color(t.status);
+      b.append(g, `${KIND[t.kind] || t.kind} · ${t.objective}`); b.title = `${when(t.created_at)} · ${t.objective}`;
+      b.dataset.k = "t:" + t.id; if (sel) b.setAttribute("aria-current", "true");
+      b.onclick = () => openTask(t.id); li.append(b); ul.append(li);
+    }
+  }
+  if (!projects.length && !loose.length) ul.append(el("li", "dim", "Sin actividad todavía. Crea una sesión arriba."));
+}
+
+/* ---------- panel central: sesión, tarea o salud ---------- */
+function openSession(project, session) { view = { kind: "session", project, session }; renderTree(); renderCenter(true); }
+function openProject(project) { view = { kind: "project", project }; renderTree(); renderCenter(true); }
+function openTask(id) { view = { kind: "task", id }; renderTree(); draw(); renderCenter(true); }
+function openHealth() { view = { kind: "health" }; renderTree(); renderCenter(true); }
+
+function setTitle(main, extra) { const t = $("t-chat"); t.textContent = ""; t.append(el("b", null, main)); if (extra) t.append(" · " + extra); }
+function whereLine() {
+  if (editing && (view.kind !== "session" || view.project !== editing.project || view.session !== editing.session)) editing = null;
+  $("c-where").textContent = view.kind === "session" ? `en ${view.project} / ${view.session}` :
+    view.kind === "project" ? `en ${view.project}: al enviar se crea un chat nuevo` : "sin sesión: la consulta queda suelta";
+  if (editing) $("c-where").append(" · ", el("span", "edit", `editando el turno #${editing.n}: al enviar se crea una rama (Esc cancela)`));
+  $("c-mem").disabled = $("c-budget").disabled = !["session", "project"].includes(view.kind);
+}
+
+/* ---------- V5b: markdown, texto en vivo y ramas (editar, reintentar, bifurcar) ---------- */
+let editing = null;
+const liveText = {};             // texto en vivo por intento, para no repintar si no cambió
+function answerEl(text, live) {
+  const d = window.Md ? Md.render(String(text || ""), {}) : prose(text);
+  d.classList.add("prose", "md");
+  if (live) d.append(el("span", "cursor", "▍"));
+  return d;
+}
+function liveBox(aid, tid, text) {
+  const b = answerEl(text, true); b.dataset.stream = aid; b.dataset.task = tid; return b;
+}
+let streamTimer = null, streaming = false;
+async function streamTick() {
+  clearTimeout(streamTimer); streamTimer = null;
+  if (streaming) return;
+  const boxes = [...document.querySelectorAll("[data-stream]")];
+  if (!boxes.length) return;
+  if (document.hidden) { streamTimer = setTimeout(streamTick, 2000); return; }
+  streaming = true;
+  try {
+    for (const tid of new Set(boxes.map(b => b.dataset.task))) {
+      const [code, r] = await api("/api/ask/stream?task=" + encodeURIComponent(tid));
+      if (code !== 200) continue;
+      for (const a of r.attempts) {
+        if (!a.live || !a.text || liveText[a.id] === a.text) continue;
+        liveText[a.id] = a.text;
+        const box = document.querySelector(`[data-stream="${CSS.escape(a.id)}"]`);
+        if (!box) continue;
+        const log = $("log"), keep = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+        box.replaceWith(liveBox(a.id, tid, a.text));
+        if (keep) log.scrollTop = log.scrollHeight;
+      }
+    }
+  } catch (e) { /* sin conexión: el sondeo general lo indica */ } finally { streaming = false; }
+  if (document.querySelector("[data-stream]")) streamTimer = setTimeout(streamTick, 700);
+}
+async function fork(task, include) {
+  const [code, r] = await api("/api/fork", { project: view.project, session: view.session, task, include });
+  if (code !== 200) { showErr(r); return null; }
+  return r;
+}
+async function branchHere(t) {                 // bifurcar: rama que hereda hasta este turno, sin gastar nada
+  const r = await fork(t.id, true); if (!r) return;
+  view = { kind: "session", project: r.project, session: r.session }; editing = null;
+  await refresh(); renderCenter(true); $("c-prompt").focus();
+}
+function startEdit(t, n) {
+  editing = { task: t.id, n, project: view.project, session: view.session };
+  $("c-prompt").value = t.objective; $("c-prompt").focus(); whereLine();
+}
+async function retry(t) {                      // reintentar: rama hasta el turno anterior y la misma pregunta
+  const provs = [...new Set(t.attempts.map(a => a.provider))];
+  if (!confirm(`¿Reintentar el turno con ${provs.join(" + ")}? Se crea una rama y se vuelve a gastar su cuota.`)) return;
+  const r = await fork(t.id, false); if (!r) return;
+  const o = t.orq || {}, body = { prompt: t.objective, providers: provs, data: o.data || "personal",
+    project: r.project, session: r.session, memory: $("c-mem").checked };
+  if (o.effort) body.effort = o.effort;
+  const [code, x] = await api("/api/ask", body);
+  view = { kind: "session", project: r.project, session: r.session };
+  if (code !== 202) showErr(x);
+  await refresh(); renderCenter(true); poll();
+}
+
+let centerSeq = 0, pendingScroll = false;
+async function renderCenter(scroll) {
+  const my = ++centerSeq, log = $("log");
+  pendingScroll = pendingScroll || !!scroll;       // un refresco no anula el desplazamiento que pidió el usuario
+  whereLine();
+  const keep = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
+  let nodes = [];
+  if (view.kind === "session") {
+    const [code, turns] = await api(`/api/session?project=${encodeURIComponent(view.project)}&session=${encodeURIComponent(view.session)}`);
+    if (code !== 200 || my !== centerSeq) return;
+    const cur = sessions.find(x => x.project === view.project && x.session === view.session) || {};
+    setTitle(`${view.project} / ${cur.title || view.session}`, `${turns.length} turno${turns.length === 1 ? "" : "s"}`);
+    const acts = el("span", "chat-acts");
+    acts.append(
+      btn("Renombrar", async () => {
+        const t = prompt("Nuevo título para la sesión:", cur.title || view.session);
+        if (t === null || !t.trim()) return;
+        const [c, r] = await api("/api/chat", { project: view.project, session: view.session, title: t.trim() });
+        if (c !== 200) showErr(r); else await refresh();
+      }, "chat:rename"),
+      btn(cur.pinned ? "Desfijar" : "Fijar", async () => {
+        const [c, r] = await api("/api/chat", { project: view.project, session: view.session, pinned: !cur.pinned });
+        if (c !== 200) showErr(r); else await refresh();
+      }, "chat:pin"),
+      btn("Exportar", async () => {
+        const resp = await fetch(`/api/export?project=${encodeURIComponent(view.project)}&session=${encodeURIComponent(view.session)}`,
+          { headers: { "X-Synodia-Token": TOKEN } });
+        if (!resp.ok) { showErr({ error: `error al exportar (${resp.status})` }); return; }
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url; a.download = `${view.project}-${view.session}.md`;
+        document.body.appendChild(a); a.click(); a.remove();
+        URL.revokeObjectURL(url);
+      }, "chat:export")
+    );
+    $("t-chat").append(acts);
+    nodes = turns.length ? turns.map((t, i) => turnEl(t, i + 1)) : [el("p", "empty", "Sesión nueva: escribe el primer mensaje abajo.")];
+  } else if (view.kind === "project") {
+    if (!scroll && log.dataset.proj === view.project) { renderSide(); return; }    // V5c: un refresco no pisa lo que se edita
+    const [code, d] = await api(`/api/project?project=${encodeURIComponent(view.project)}`);
+    if (code !== 200 || my !== centerSeq) return;
+    setTitle(`proyecto · ${view.project}`);
+    const box = el("div", "proj-view");
+    const ta = el("textarea"); ta.rows = 10; ta.value = d.instrucciones || ""; ta.placeholder = "Instrucciones del proyecto…";
+    const row = el("div", "act"); const msg = el("span", "dim");
+    row.append(btn("Guardar", async () => {
+      const [c, r] = await api("/api/project", { project: view.project, instrucciones: ta.value });
+      if (c !== 200) showErr(r); else msg.textContent = `Guardado (${r.chars} caracteres)`;
+    }, "proj:save"), msg);
+    box.append(el("b", null, "Instrucciones"), ta, row, el("b", null, "Conocimiento"));
+    if (d.conocimiento && d.conocimiento.length) {
+      const ul = el("ul");
+      for (const f of d.conocimiento) ul.append(el("li", null, `${f.nombre} (${f.bytes} B)`));
+      box.append(ul);
+    } else {
+      box.append(el("p", "dim", `Sin archivos. Se añaden con: synodia proyecto ${view.project} --agregar RUTA`));
+    }
+    box.append(el("p", "dim know-msg", "Suelta aquí archivos de texto para agregarlos al conocimiento (se rechazan credenciales)."),
+      el("b", null, "Ajustes del proyecto"), settingsEl(view.project));
+    nodes = [box];
+  } else if (view.kind === "task") {
+    const [code, d] = await api("/api/task/" + encodeURIComponent(view.id));
+    if (code !== 200 || my !== centerSeq) return;
+    const t = { ...d.task, orq: d.task.meta || {}, attempts: d.attempts };
+    setTitle(`${KIND[t.kind] || t.kind} suelta`, t.id); nodes = [turnEl(t, null)];
+  } else if (view.kind === "health") {
+    const [code, h] = await api("/api/health");
+    if (code !== 200 || my !== centerSeq) return;
+    setTitle("salud", "chequeo sin tokens"); nodes = healthEls(h); paintHealth(h);
+  } else {
+    setTitle("synodia");
+    nodes = [el("p", "empty", "Crea una sesión a la izquierda o escribe abajo para una consulta suelta. Cada turno muestra qué decidió " +
+      "el orquestador (a quién envió, por qué, qué contexto y memoria adjuntó y cuánto costó) y la respuesta de cada modelo.")];
+  }
+  keepFocus(log, () => { log.textContent = ""; log.append(...nodes); });
+  log.dataset.proj = view.kind === "project" ? view.project : "";
+  renderSide();
+  if (pendingScroll || keep) log.scrollTop = log.scrollHeight;
+  pendingScroll = false;
+  if (!streamTimer && document.querySelector("[data-stream]")) streamTick();
+}
+
+function orqLine(t) {
+  const o = t.orq || {}, parts = [], ms = o.models || {};
+  const provs = t.attempts.map(a => a.provider + (ms[a.provider] && ms[a.provider].model
+    ? ` (${ms[a.provider].model}, ${ms[a.provider].source})` : "")).join(" + ");
+  parts.push(t.attempts.length > 1 ? `consilio en paralelo: ${provs}` : `enviado a ${provs}`);
+  if (o.route && o.route.length) { const r = o.route.filter(x => x.startsWith("elegido")); if (r.length) parts.push("por regla: " + r.join("; ")); }
+  if (o.session_history && o.session_history.tasks && o.session_history.tasks.length)
+    parts.push(`historial por capas${o.session_history.presupuesto ? " " + o.session_history.presupuesto : ""}: ${o.session_history.tasks.length} turno(s) literales o recuperados` +
+      (o.session_history.resumen ? ` + resumen de ${o.session_history.resumen.covered}` : "") + ` (~${Math.round(o.session_history.chars / 4)} tokens)`);
+  if (o.memory) parts.push(`memoria de ${o.memory.project}: ${o.memory.notes.length} nota(s)`);
+  if (o.selection) parts.push(`contexto: ${o.selection.chosen} fragmento(s) (${(o.selection.terms || []).join(", ")})`);
+  else if (o.context_refs && o.context_refs.length) parts.push(`contexto: ${o.context_refs.length} referencia(s)`);
+  if (o.images && o.images.length) parts.push(`imágenes: ${o.images.length}`);
+  parts.push(`datos ${o.data || "?"}`); if (o.effort) parts.push(`esfuerzo ${o.effort}`);
+  let inp = 0, out = 0; for (const a of t.attempts) { inp += (a.usage || {}).input_total || 0; out += (a.usage || {}).output || 0; }
+  parts.push(`costo ${fmt(inp)} entrada · ${fmt(out)} salida`);
+  return parts.join(" · ");
+}
+
+function turnEl(t, n) {
+  const d = el("article", "turn"), o = t.orq || {};
+  const sep = el("div", "sep");
+  if (n != null) sep.append(el("span", "n", "#" + n));
+  sep.append(el("span", null, `${when(t.created_at)} · ${KIND[t.kind] || t.kind}`));
+  if (t.from_session) sep.append(el("span", "from", `de ${t.from_session}`));
+  sep.append(el("i"));
+  const live = LIVE.includes(t.status);
+  sep.append(o.verdict ? el("span", "v " + (o.verdict === "aceptada" ? "ok" : "bad"), `${o.verdict === "aceptada" ? "✓" : "✗"} ${o.verdict} por ${o.verdict_by || "humano"}`)
+    : live ? el("span", "v run", "◉ en curso") : el("span", "v", t.status === "completed" ? "sin veredicto" : `${GLYPH[t.status] || ""} ${t.status}`));
+  d.append(sep, prose(t.objective, "you"));
+  const ol = el("div", "orq", "synodia "); ol.append(el("span", null, "· " + orqLine(t))); d.append(ol);
+  const box = el("div", "answers");
+  for (const a of t.attempts) {
+    const run = LIVE.includes(a.status), ok = a.status === "succeeded";
+    const c = el("div", "ans " + (run ? "run" : ok ? "ok" : "bad")), u = a.usage || {};
+    const h = el("div", "h"); h.append(el("b", null, a.provider + (a.simulated ? " (simulado)" : "")));
+    if (a.model) h.append(` · ${a.model}`);
+    if (run) { const st = ((S && S.attempts.find(x => x.id === a.id)) || {}).started_at; const e = el("span", "elapsed");
+      if (st) { e.dataset.start = st; e.textContent = secs(st) + " s"; } else e.textContent = "en cola";
+      h.append(" · pensando… ", e); }
+    else h.append(` · ${a.duration_s ?? "?"} s · ${fmt(u.input_total)} → ${fmt(u.output)}` + (u.input_cached ? ` (caché ${fmt(u.input_cached)})` : ""));
+    c.append(h, run ? liveBox(a.id, t.id, liveText[a.id] || "")
+      : a.output ? answerEl(a.output) : prose(a.error_class ? `[${a.error_class}] ${(a.error || "").slice(0, 500)}` : ""));
+    if (t.attempts.length > 1 && ok) {                    // veredicto por respuesta en consilio
+      const av = (o.attempt_verdicts || {})[a.id], r = el("div", "act");
+      if (av) r.append(el("span", null, `${av.value} por ${av.by}`));
+      else { r.append(el("span", "lbl", "¿esta respuesta sirve?"));
+        r.append(btn("Sí", () => verdict(t.id, "aceptada", a.id), `${a.id}:si`), btn("No", () => verdict(t.id, "rechazada", a.id), `${a.id}:no`)); }
+      c.append(r);
+    }
+    box.append(c);
+  }
+  d.append(box);
+  const act = el("div", "act");
+  if (t.kind === "agent") act.append(btn("Revisar cambios", () => { if (window.Review) Review.open(t.id); }, `${t.id}:revisar`));
+  if (t.kind === "agent" && ["plan", "preguntar", "lectura"].includes(o.modo) && t.status === "completed" && !o.discarded)
+    act.append(btn("Aprobar plan", () => approvePlan(t.id), `${t.id}:plan`));
+  if (!o.verdict && ["completed", "partial"].includes(t.status)) act.append(el("span", "lbl", "¿Te sirve?"),
+    btn("Aceptar", () => verdict(t.id, "aceptada"), `${t.id}:si`), btn("Rechazar", () => verdict(t.id, "rechazada"), `${t.id}:no`));
+  if (live) act.append(btn("Detener", () => cancel(t.id), `${t.id}:cancelar`));
+  if (n != null && view.kind === "session" && !live && t.kind === "ask") act.append(
+    btn("Editar", () => startEdit(t, n), `${t.id}:editar`),
+    btn("Reintentar", () => retry(t), `${t.id}:reintentar`),
+    btn("Bifurcar", () => branchHere(t), `${t.id}:bifurcar`));
+  if (act.childNodes.length) d.append(act);
+  return d;
+}
+const btn = (label, fn, key) => { const b = el("button", null, label); if (key) b.dataset.k = key;
+  b.onclick = async () => { b.disabled = true; $("c-msg").textContent = "";
+    try { await fn(); } catch (e) { showErr({ error: String(e.message || e) }); } finally { b.disabled = false; } };
+  return b; };
+
+async function verdict(id, value, attempt) {
+  const [code, r] = await api("/api/verdict", attempt ? { task: id, value, attempt } : { task: id, value });
+  if (code !== 200) showErr(r);
+  await renderCenter();
+}
+async function approvePlan(id) {        // V2: ejecuta el plan en modo edición, en una copia nueva
+  if (!confirm("¿Aprobar este plan y ejecutarlo en modo edición (en una copia de trabajo)?")) return;
+  const [code, r] = await api("/api/approve-plan", { task: id }); if (code !== 202) showErr(r); await poll(); }
+async function cancel(id) { const [code, r] = await api("/api/cancel", { task: id }); if (code !== 200) showErr(r); await poll(); }
+async function memory(id, action) { const [code, r] = await api("/api/memory", { id, action }); if (code !== 200) showErr(r); await renderCenter(); }
+
+/* ---------- salud y memoria propuesta ---------- */
+function paintHealth(h) {
+  const warn = h.checks.filter(c => c.s !== "ok").length, fail = h.checks.some(c => c.s === "fallo");
+  const b = $("s-health"); b.className = fail ? "bad" : warn ? "warn" : "ok";
+  b.textContent = (fail ? "salud: fallo" : warn ? `salud: ${warn} aviso(s)` : "salud ok") + (h.pending.length ? ` · ${h.pending.length} propuesta(s)` : "");
+}
+async function loadHealth(show) { const [code, h] = await api("/api/health"); if (code === 200) paintHealth(h); if (show) openHealth(); }
+function healthEls(h) {
+  const out = [];
+  for (const c of h.checks) { const d = el("div", "check", `${c.s === "ok" ? "✓" : c.s === "fallo" ? "✗" : "!"} ${c.what}: ${c.detail}`);
+    d.style.color = c.s === "ok" ? "var(--ok)" : c.s === "fallo" ? "var(--bad)" : "var(--warn)"; out.push(d); }
+  const sep = el("div", "sep"); sep.style.marginTop = "18px"; sep.append(el("span", null, `memoria propuesta por agentes (${h.pending.length})`), el("i")); out.push(sep);
+  if (!h.pending.length) out.push(el("div", "dim", "Nada pendiente."));
+  for (const n of h.pending) {
+    const c = el("div", "card"); c.append(el("div", "dim", `[${n.id}] ${n.kind} · ${n.project} · de ${n.source || "?"}`), prose(n.text));
+    const r = el("div", "act");
+    r.append(btn("Aceptar", () => memory(n.id, "accept"), `m${n.id}:si`), btn("Rechazar", () => memory(n.id, "reject"), `m${n.id}:no`));
+    c.append(r); out.push(c);
+  }
+  return out;
+}
+$("s-health").onclick = () => loadHealth(true);
+
+/* ---------- compositor ---------- */
+function renderProviders() { keepFocus($("c-provs"), buildProviders); }
+function buildProviders() {
+  const box = $("c-provs"), checked = new Set([...box.querySelectorAll("input:checked")].map(i => i.value)), first = !box.children.length;
+  box.textContent = "";
+  const add = (value, text, hint, low, full) => {
+    const l = el("label", full ? "full" : ""), i = el("input"), name = el("span"); i.type = "checkbox"; i.value = value; i.dataset.k = "p:" + value;
+    i.checked = checked.has(value) || (first && value === "auto");
+    i.onchange = () => pick(value, i.checked); name.append(i, " " + text); l.append(name);
+    if (hint) l.append(el("span", "hint" + (low ? " low" : ""), hint));
+    box.append(l); };
+  add("auto", "auto (reglas)", "elige según la pregunta", false, true);
+  const inst = S.providers.filter(p => p.installed);
+  if (inst.some(p => p.commercial)) box.append(el("div", "grp", "comerciales"));
+  for (const p of inst.filter(x => x.commercial)) {
+    const rem = (p.windows || []).length ? Math.min(...p.windows.map(w => w.remaining)) : null;    // la ventana que más limita
+    const hint = p.confirmed === false ? "sin confirmar" : p.reserve ? "reserva" : rem != null ? `${Math.round(rem)}%` : "sin dato";
+    add(p.name, p.name, hint, p.reserve || p.confirmed === false || (rem != null && rem <= 5));
+  }
+  if (inst.some(p => !p.commercial)) box.append(el("div", "grp", "locales · sin cuota"));
+  for (const p of inst.filter(x => !x.commercial)) add(p.name, p.name);
+  showPicked();
+}
+// «auto» excluye a los demás y viceversa; sin ninguno marcado se vuelve a auto.
+function pick(value, on) {
+  const all = [...$("c-provs").querySelectorAll("input")];
+  if (on) all.forEach(i => { if (value === "auto" ? i.value !== "auto" : i.value === "auto") i.checked = false; });
+  if (!all.some(i => i.checked)) all.find(i => i.value === "auto").checked = true;
+  showPicked();
+}
+function showPicked() {
+  const sel = [...$("c-provs").querySelectorAll("input:checked")].map(i => i.value);
+  $("c-to").textContent = sel.includes("auto") || !sel.length ? "auto (reglas)"
+    : sel.length > 3 ? `${sel.slice(0, 2).join(" + ")} + ${sel.length - 2} más` : sel.join(" + ");
+}
+document.addEventListener("click", e => { const d = $("c-pick"); if (d.open && !d.contains(e.target)) d.open = false; });
+$("c-pick").addEventListener("keydown", e => { if (e.key === "Escape") { $("c-pick").open = false; $("c-pick").querySelector("summary").focus(); } });
+$("c-ctx").onchange = () => $("c-repo").classList.toggle("on", $("c-ctx").checked);
+
+async function send() {
+  const msg = $("c-msg"); msg.textContent = "";
+  const provs = [...$("c-provs").querySelectorAll("input:checked")].map(i => i.value);
+  const providers = provs.includes("auto") ? ["auto"] : provs;
+  if (!providers.length) { msg.textContent = "Elige al menos un modelo o auto."; return; }
+  const prompt = $("c-prompt").value.trim(); if (!prompt) return;
+  const body = { prompt, providers, data: $("c-data").value, effort: $("c-effort").value };
+  if (view.kind === "project") { view = { kind: "session", project: view.project, session: newSessionName() }; renderTree(); }  // V5c
+  if (editing) {                       // V5b: editar = rama hasta el turno anterior + el mensaje nuevo allí
+    $("c-send").disabled = true;
+    try { const r = await fork(editing.task, false); if (!r) return; view = { kind: "session", project: r.project, session: r.session }; }
+    finally { $("c-send").disabled = false; }
+    editing = null;
+  }
+  if (view.kind === "session") Object.assign(body, { project: view.project, session: view.session, memory: $("c-mem").checked });
+  if (view.kind === "session" && $("c-budget").value) body.presupuesto = $("c-budget").value;
+  if (imgs.length) body.images = imgs.map(i => i.sha);
+  if (files.length) body.files = files.map(f => f.sha);
+  const model = $("c-model").value.trim(), more = $("c-y").value.split("\n").map(s => s.trim()).filter(Boolean);
+  if (model) body.model = model;
+  if (more.length) body.y = more;
+  if ($("c-reserve").checked) body.use_reserve = true;
+  if ($("c-ctx").checked) Object.assign(body, { find: $("c-find").checked, map: $("c-map").checked, repo: $("c-repopath").value.trim() || null });
+  $("c-send").disabled = true;
+  try {
+    const [code, r] = await api("/api/ask", body);
+    if (code !== 202) { msg.textContent = r.error || "error"; return; }
+    $("c-prompt").value = ""; imgs = []; files = []; paintImgs(); lastChange = performance.now();
+    if (view.kind !== "session") msg.textContent = "Enviada: aparece en «sin sesión».";
+    await refresh(); poll();
+  } catch (e) { showErr({ error: String(e.message || e) }); } finally { $("c-send").disabled = false; }
+}
+$("c-send").onclick = send;
+// D26: imágenes adjuntas. Se suben al pulsar (o pegar) y el envío solo lleva su hash.
+let imgs = [];
+function paintImgs() {
+  const box = $("c-imgs"); box.textContent = "";
+  for (const im of imgs) {
+    const b = document.createElement("button"); b.type = "button"; b.title = "quitar " + im.name;
+    b.textContent = `${im.name} ×`; b.onclick = () => { imgs = imgs.filter(x => x !== im); paintImgs(); };
+    box.appendChild(b);
+  }
+  for (const f of files) {
+    const b = document.createElement("button"); b.type = "button"; b.title = "quitar " + f.name;
+    b.textContent = `▤ ${f.name} ×`; b.onclick = () => { files = files.filter(x => x !== f); paintImgs(); };
+    box.appendChild(b);
+  }
+}
+async function addImages(files) {
+  const msg = $("c-msg"); msg.textContent = "";
+  for (const f of files) {
+    if (imgs.length >= 4) { msg.textContent = "Máximo 4 imágenes."; break; }
+    if (f.size > 5000000) { msg.textContent = `${f.name}: supera 5 MB.`; continue; }
+    try {
+      const [code, r] = await api("/api/image", f);
+      if (code !== 200) { msg.textContent = `${f.name}: ${r.error || "rechazada"}`; continue; }
+      if (!imgs.some(x => x.sha === r.sha256_16)) imgs.push({ sha: r.sha256_16, name: f.name || "captura" });
+    } catch (e) { showErr({ error: String(e.message || e) }); }
+  }
+  paintImgs();
+}
+$("c-imgbtn").onclick = () => $("c-img").click();
+$("c-img").onchange = async () => { await addFiles([...$("c-img").files]); $("c-img").value = ""; };
+$("c-prompt").addEventListener("paste", e => {
+  const list = [...(e.clipboardData || {}).files || []];
+  if (list.length) { e.preventDefault(); addFiles(list); }
+});
+$("c-prompt").addEventListener("keydown", e => {
+  if (e.key === "Enter" && e.ctrlKey) send();
+  else if (e.key === "Escape" && editing) { e.preventDefault(); editing = null; $("c-prompt").value = ""; whereLine(); }
+});
+function newSessionName() {
+  const now = new Date(), pad = n => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
+$("c-new").onclick = () => {
+  const proj = $("c-proj").value.trim() || "general";
+  const name = $("c-name").value.trim() || newSessionName();
+  $("c-name").value = ""; openSession(proj, name); $("c-prompt").focus();
+};
+
+/* ---------- V5c: adjuntar texto y arrastrar y soltar ---------- */
+let files = [];                  // texto adjunto, subido por /api/attach; el envío solo lleva su hash (como D26)
+const IMG_RE = /^image\/(png|jpeg|webp)$/;
+const hasFiles = e => [...((e.dataTransfer || {}).types || [])].includes("Files");
+async function uploadText(f, project) {
+  if (f.size > 200000) throw new Error(`${f.name}: supera 200 KB`);
+  const q = project ? "?project=" + encodeURIComponent(project) : "";
+  const r = await fetch("/api/attach" + q, { method: "POST", body: f, headers: { "Content-Type": "application/octet-stream",
+    "X-Synodia-Token": TOKEN, "X-Nombre": encodeURIComponent(f.name || "") } });
+  let d; try { d = await r.json(); } catch (e) { d = { error: `respuesta no válida (${r.status})` }; }
+  if (r.status !== 200) throw new Error(`${f.name}: ${d.error || "rechazado"}`);
+  return d;
+}
+async function addFiles(list) {
+  const msg = $("c-msg"); msg.textContent = "";
+  const ims = list.filter(f => IMG_RE.test(f.type)), txt = list.filter(f => !IMG_RE.test(f.type));
+  if (ims.length) await addImages(ims);
+  for (const f of txt) {
+    if (files.length >= 5) { msg.textContent = "Máximo 5 archivos de texto."; break; }
+    try { const d = await uploadText(f); if (!files.some(x => x.sha === d.sha256_16)) files.push({ sha: d.sha256_16, name: d.nombre }); }
+    catch (e) { msg.textContent = String(e.message || e); }
+  }
+  paintImgs();
+}
+async function addKnowledge(list) {        // soltar sobre la vista de proyecto = conocimiento del proyecto
+  const out = [];
+  for (const f of list) {
+    try { await uploadText(f, view.project); out.push(`${f.name}: agregado`); } catch (e) { out.push(String(e.message || e)); }
+  }
+  $("log").dataset.proj = ""; await renderCenter();
+  const n = document.querySelector(".know-msg"); if (n) n.textContent = out.join(" · ");
+}
+let dragDepth = 0;
+const dropOn = on => { $("composer").classList.toggle("drop", on); const pv = document.querySelector(".proj-view"); if (pv) pv.classList.toggle("drop", on); };
+$("p-chat").addEventListener("dragenter", e => { if (hasFiles(e)) { e.preventDefault(); dragDepth++; dropOn(true); } });
+$("p-chat").addEventListener("dragleave", e => { if (hasFiles(e) && --dragDepth <= 0) { dragDepth = 0; dropOn(false); } });
+$("p-chat").addEventListener("drop", e => {
+  if (!hasFiles(e)) return;
+  e.preventDefault(); dragDepth = 0; dropOn(false);
+  const list = [...e.dataTransfer.files], pv = e.target.closest && e.target.closest(".proj-view");
+  if (view.kind === "project" && pv) addKnowledge(list.filter(f => !IMG_RE.test(f.type)));
+  else addFiles(list);
+});
+addEventListener("dragover", e => { if (hasFiles(e)) e.preventDefault(); });     // soltar fuera no abre el archivo
+addEventListener("drop", e => { if (hasFiles(e)) e.preventDefault(); });
+$("c-budget").value = localStorage.getItem("orqBudget") || "";
+$("c-budget").onchange = () => localStorage.setItem("orqBudget", $("c-budget").value);
+
+/* ---------- V5c: panel lateral de resultados y cambios ---------- */
+const changesCache = {};          // tarea de agente terminada → {plus, minus, n}; solo se pide con el panel abierto
+function toggleSide(on) {
+  const s = $("side"); s.hidden = on === undefined ? !s.hidden : !on;
+  if (!s.hidden) renderSide();
+}
+function inView(t) {
+  if (view.kind === "session") return t.project === view.project && t.session === view.session;
+  if (view.kind === "project") return t.project === view.project;
+  return true;
+}
+function renderSide() {
+  if ($("side").hidden || !S) return;
+  $("side-sub").textContent = view.kind === "session" ? `${view.project} / ${view.session}` : view.kind === "project" ? view.project : "recientes";
+  keepFocus($("side-list"), buildSide);
+}
+function buildSide() {
+  const ul = $("side-list"); ul.textContent = "";
+  const rows = S.tasks.filter(inView).slice(0, 25);
+  if (!rows.length) { ul.append(el("li", "dim", "Sin resultados en esta vista.")); return; }
+  for (const t of rows) {
+    const li = el("li"), atts = S.attempts.filter(a => a.task_id === t.id);
+    const g = el("span", null, GLYPH[t.status] || "·"); g.style.color = color(t.status);
+    const tok = atts.reduce((n, a) => n + ((a.usage || {}).input_total || 0) + ((a.usage || {}).output || 0), 0);
+    li.append(g, el("b", null, KIND[t.kind] || t.kind), el("span", "dim", when(t.created_at)),
+      el("span", "dim", atts.map(a => a.provider).join(", ")), el("span", "dim", tok ? fmt(tok) + " tok" : ""));
+    if (t.kind === "agent") {
+      const c = changesCache[t.id], sp = el("span");
+      if (c) sp.append(el("span", "plus", "+" + c.plus), " ", el("span", "minus", "−" + c.minus), el("span", "dim", ` ${c.n} arch.`));
+      else if (!LIVE.includes(t.status)) loadChanges(t.id);
+      li.append(sp, btn("cambios", () => { if (window.Review) Review.open(t.id); }, `side:${t.id}:rv`));
+    }
+    li.append(btn("ver", () => t.session ? openSession(t.project || "general", t.session) : openTask(t.id), `side:${t.id}:ver`),
+      el("span", "obj", t.objective || ""));
+    ul.append(li);
+  }
+}
+async function loadChanges(id) {
+  changesCache[id] = { plus: "…", minus: "…", n: "" };
+  const [code, d] = await api("/api/changes?task=" + encodeURIComponent(id));
+  const fs = code === 200 ? d.files || [] : [];
+  changesCache[id] = { plus: fs.reduce((n, f) => n + (f.plus || 0), 0), minus: fs.reduce((n, f) => n + (f.minus || 0), 0), n: fs.length };
+  renderSide();
+}
+$("s-side").onclick = () => toggleSide();
+$("side-x").onclick = () => toggleSide(false);
+
+/* ---------- V5c: ajustes del proyecto (modo de permisos V2, umbral, cadena V4, historial V3) ---------- */
+const MODE_TXT = { preguntar: "preguntar siempre", lectura: "lectura automática", edicion: "edición automática en copia", plan: "solo plan" };
+function settingsEl(project) {
+  const box = el("div", "settings"), msg = el("span", "dim");
+  box.append(el("span", "dim", "Cargando ajustes…"));
+  api("/api/settings?project=" + encodeURIComponent(project)).then(([code, d]) => {
+    box.textContent = "";
+    if (code !== 200) { box.append(el("span", "dim", d.error || "error")); return; }
+    const modo = el("select"); for (const m of d.modos) { const o = el("option", null, MODE_TXT[m] || m); o.value = m; modo.append(o); }
+    modo.value = d.permisos.modo;
+    const umbral = el("input"); umbral.type = "text"; umbral.inputMode = "numeric"; umbral.value = d.permisos.umbral_tokens ?? "";
+    umbral.placeholder = "sin umbral";
+    const cadena = el("input"); cadena.type = "text"; cadena.value = d.orquestacion.cadena.join(", ");
+    const ejec = el("input"); ejec.type = "text"; ejec.value = d.orquestacion.ejecutores.join(", ");
+    const lista = v => v.split(",").map(x => x.trim()).filter(Boolean);
+    const notif = el("input"); notif.type = "checkbox"; notif.checked = notifyOn;
+    const nlab = el("label"); nlab.append(notif, " con la ventana oculta (de este equipo)");
+    notif.onchange = async () => {
+      if (notif.checked && "Notification" in window && Notification.permission !== "granted") await Notification.requestPermission();
+      notifyOn = notif.checked && "Notification" in window && Notification.permission === "granted";
+      notif.checked = notifyOn; localStorage.setItem("orqNotify", notifyOn ? "1" : "0");
+    };
+    box.append(el("span", null, "Modo de permisos"), modo, el("span", null, "Umbral de gasto (tokens)"), umbral,
+      el("span", null, "Orquestador (cadena)"), cadena, el("span", null, "Ejecutores"), ejec,
+      el("span", null, "Historial por defecto"), el("span", "dim", `${d.presupuesto} (config.session_budget); cada chat lo cambia en el compositor`),
+      el("span", null, "Avisar al terminar"), nlab, el("span"),
+      btn("Guardar ajustes", async () => {
+        const u = umbral.value.trim();
+        if (u && !/^\d+$/.test(u)) { msg.textContent = "El umbral debe ser un entero."; return; }
+        const [c, r] = await api("/api/settings", { project, modo: modo.value, umbral_tokens: u ? Number(u) : null,
+          cadena: lista(cadena.value), ejecutores: lista(ejec.value) });
+        msg.textContent = c === 200 ? `Guardado: ${MODE_TXT[r.permisos.modo]} · ${r.orquestacion.cadena.join(" → ")}` : (r.error || "error");
+      }, "proj:settings"));
+    box.append(el("span"), msg);
+    modo.title = "lectura: solo lee · edición: escribe en una copia que revisas antes de aplicar · plan: propone sin ejecutar · preguntar: aprueba cada paso. Aplicar a la carpeta real siempre pregunta.";
+  });
+  return box;
+}
+
+/* ---------- V5c: atajos y avisos ---------- */
+const KEYS = [["Ctrl+Enter", "enviar"], ["Esc", "detener la respuesta en curso de este chat (o cancelar la edición)"],
+  ["Ctrl+K", "paleta: cualquier acción de Synodia"], ["Ctrl+Shift+F", "buscar en chats"], ["Alt+N", "chat nuevo en el proyecto actual"], ["Ctrl+B", "panel de resultados y cambios"],
+  ["Ctrl+,", "ajustes del proyecto"], ["F1", "esta ayuda"]];
+for (const [k, d] of KEYS) { const tr = el("tr"); const td = el("td"); td.append(el("kbd", null, k)); tr.append(td, el("td", null, d)); $("keys-t").append(tr); }
+const curProject = () => view.project || $("c-proj").value.trim() || "general";
+function stopCurrent() {
+  const ids = view.kind === "task" ? [view.id] : S ? S.tasks.filter(t => view.kind === "session" && inView(t)).map(t => t.id) : [];
+  const live = S ? S.attempts.filter(a => ids.includes(a.task_id) && LIVE.includes(a.status)).map(a => a.task_id) : [];
+  if (live.length) cancel(live[0]);
+}
+$("s-keys").onclick = () => { $("keys").hidden = !$("keys").hidden; };
+$("s-pal").onclick = () => { if (window.Palette) Palette.open(view.kind === "task" ? { task: view.id } : {}); };
+$("q-refresh").onclick = async () => {        // D41: models --refresh desde la app (lectura sin tokens)
+  const b = $("q-refresh"); b.disabled = true; b.textContent = "leyendo…";
+  try { const [st, r] = await api("/api/run", { id: "models", args: { refresh: true } });
+    b.title = st === 200 && r.ok ? "leído " + new Date().toLocaleTimeString() : (r.error || r.out || "error").slice(-300);
+    await refresh(); }
+  finally { b.disabled = false; b.textContent = "refrescar"; }
+};
+document.addEventListener("keydown", e => {
+  if (e.defaultPrevented || document.querySelector(".rv-dr")) return;     // la revisión tiene sus propias teclas
+  const k = e.key.length === 1 ? e.key.toLowerCase() : e.key, ctrl = e.ctrlKey || e.metaKey;
+  if (ctrl && !e.altKey && k === "k") { e.preventDefault(); if (window.Palette) Palette.open(view.kind === "task" ? { task: view.id } : {}); }
+  else if (ctrl && e.shiftKey && !e.altKey && k === "f") { e.preventDefault(); $("p-search").focus(); $("p-search").select(); }
+  else if (e.altKey && !ctrl && k === "n") { e.preventDefault(); openSession(curProject(), newSessionName()); $("c-prompt").focus(); }
+  else if (ctrl && !e.altKey && k === "b") { e.preventDefault(); toggleSide(); }
+  else if (ctrl && !e.altKey && k === ",") { e.preventDefault(); openProject(curProject()); }
+  else if (k === "F1") { e.preventDefault(); $("keys").hidden = !$("keys").hidden; }
+  else if (k === "Escape") {
+    if (!$("keys").hidden) { $("keys").hidden = true; return; }
+    if (!$("side").hidden && $("side").contains(document.activeElement)) { toggleSide(false); return; }
+    const a = document.activeElement;
+    if (a === document.body || a === $("c-prompt")) stopCurrent();        // nunca desde otros campos (buscar, ajustes)
+  }
+});
+let notifyOn = localStorage.getItem("orqNotify") === "1" && "Notification" in window && Notification.permission === "granted";
+let wasLive = null;
+function notifyDone() {        // sin sondeo extra en reposo: con la ventana oculta solo se sondea mientras hay algo en curso
+  const live = new Set(S.attempts.filter(a => LIVE.includes(a.status)).map(a => a.task_id));
+  if (wasLive && notifyOn && document.hidden)
+    for (const id of wasLive) {
+      const t = S.tasks.find(x => x.id === id);
+      if (live.has(id) || !t) continue;
+      const n = new Notification(`Synodia · ${KIND[t.kind] || t.kind} ${GLYPH[t.status] || ""}`, { body: (t.objective || "").slice(0, 140), tag: id });
+      n.onclick = () => { window.focus(); if (t.session) openSession(t.project || "general", t.session); else openTask(id); n.close(); };
+    }
+  wasLive = live;
+}
+
+/* ---------- cuotas por modelo ---------- */
+function renderQuotas() {
+  const box = $("quotas"); box.textContent = "";
+  const bar = r => { const n = Math.round(Math.max(0, Math.min(100, r)) / 10); return "█".repeat(n) + "░".repeat(10 - n); };
+  for (const p of S.providers.filter(x => x.commercial)) {
+    const q = el("div", "q"), u = S.usage7d[p.name] || {};
+    const nm = el("div", "name", p.name); nm.append(el("small", null, p.default_model || "modelo por defecto")); q.append(nm);
+    for (const w of p.windows || []) {
+      const m = el("div", "meter", (w.window === "semanal" ? "sem " : " 5h ")); const e = el("em", w.remaining <= 5 ? "low" : "", bar(w.remaining));
+      m.append(e, ` ${String(Math.round(w.remaining)).padStart(3)}%` + (w.left ? `  ↻ ${w.left}` : ""));
+      if (p.name === "claude") m.append(` · hace ${Math.max(0, w.age_min)} min`);
+      m.title = `${w.window} ${w.remaining}%` + (w.resets_at ? ` · renueva ${w.resets_at}` : "") + (w.source ? ` · fuente: ${w.source}` : "");
+      q.append(m);
+    }
+    if (!(p.windows || []).length) q.append(el("div", "warnline", "cuota: sin dato oficial"));
+    else {                       // V3: antigüedad de la lectura; Claude solo se actualiza al llamarlo
+      const age = Math.min(...p.windows.map(w => w.age_min ?? 0));
+      const auto = S.cuotas_auto && (S.cuotas_auto.lecturas || {})[p.name];
+      const a = el("div", "cost", `leída hace ${age < 1 ? "<1" : age} min` + (p.name === "claude" ? " · se actualiza al llamarlo"
+        : S.cuotas_auto ? ` · auto cada ${Math.round(S.cuotas_auto.intervalo_s / 60)} min` : ""));
+      if (auto && !auto.ok) { a.className = "warnline"; a.title = auto.error || ""; a.textContent += " · última lectura falló"; }
+      q.append(a);
+    }
+    if (p.name === "claude") {
+      const button = el("button", null, "Corregir cuota");
+      button.type = "button";
+      button.onclick = () => Palette.open({ command: "quota-set", onSuccess: refresh,
+        args: { provider: "claude", window: "Weekly Limit Remaining" } });
+      q.append(el("div", "warnline", p.quota_needs_confirmation
+        ? "Cuota por confirmar. Auto omite Claude hasta tener una lectura reciente."
+        : "El uso directo en Claude puede cambiar esta cuota."), button);
+    }
+    q.append(el("div", "cost", (p.fixed ? `~${fmt(p.fixed.tokens)} fijos/llamada · ` : "") + `7 d ${u.attempts || 0} int · ${fmt(u.input_total)} entrada`));
+    if (p.confirmed === false) q.append(el("div", "warnline", "cuenta sin confirmar"));
+    else if (p.reserve) q.append(el("div", "warnline", "en reserva: solo con --use-reserve"));
+    box.append(q);
+  }
+  const loc = S.providers.filter(x => !x.commercial && x.installed);
+  const l = el("div", "local"); l.append(el("span", null, `${loc.length} modelos locales`), " sin cuota: " + loc.map(x => x.name).join(", "));
+  box.append(l);
+}
+
+/* ---------- red: núcleo → tareas → modelos; cada hilo es un intento real ---------- */
+const cv = $("g"), cx = cv.getContext("2d"); let W = 0, H = 0, nodes = [], edges = [], anim = null, hover = null;
+const flashes = {};
+function resize() {
+  const r = cv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  if (!r.width || !r.height) return;
+  W = r.width; H = r.height; cv.width = Math.round(W * d); cv.height = Math.round(H * d); cx.setTransform(d, 0, 0, d, 0, 0);
+  layout(); draw();
+}
+new ResizeObserver(resize).observe(cv);       // solo cuando cambia el tamaño del panel: sin sondeo
+
+function layout() {
+  if (!S || !W) return;
+  nodes = []; edges = [];
+  const cxm = W / 2, cym = H / 2, R = Math.min(W, H) * 0.38, r = Math.min(W, H) * 0.19;
+  const core = { id: "core", kind: "core", x: cxm, y: cym, rad: 20 }; nodes.push(core);
+  const tasks = S.tasks.slice(0, 18), shown = new Set(tasks.map(t => t.id));
+  const provs = S.providers.filter(p => p.installed || (S.usage7d[p.name] || {}).attempts), pmap = {};
+  for (const a of S.attempts)                 // todo intento visible tiene su nodo, aunque el modelo no esté registrado
+    if (shown.has(a.task_id) && !provs.some(p => p.name === a.provider))
+      provs.push({ name: a.provider, installed: true, commercial: false, adhoc: true });
+  provs.forEach((p, i) => {
+    const ang = -Math.PI / 2 + i * 2 * Math.PI / provs.length, u = S.usage7d[p.name] || {};
+    const n = { id: p.name, kind: "prov", p, x: cxm + R * Math.cos(ang), y: cym + R * Math.sin(ang),
+      rad: 7 + Math.min(10, Math.log10(1 + (u.input_total || 0)) * 1.6), label: p.name };
+    pmap[p.name] = n; nodes.push(n);
+  });
+  tasks.forEach((t, i) => {
+    const ang = -Math.PI / 2 + (i + 0.5) * 2 * Math.PI / Math.max(tasks.length, 1);
+    const n = { id: t.id, kind: "task", t, x: cxm + r * Math.cos(ang), y: cym + r * Math.sin(ang), rad: LIVE.includes(t.status) ? 5 : 3.5 };
+    nodes.push(n); edges.push({ a: core, b: n, faint: true });
+    for (const a of S.attempts.filter(x => x.task_id === t.id)) {
+      const pn = pmap[a.provider]; if (!pn) continue;
+      edges.push({ a: n, b: pn, status: a.status, w: 0.8 + Math.min(3.5, Math.log10(1 + ((a.usage || {}).input_total || 0)) * 0.7), att: a,
+        bend: [(n.x + pn.x) / 2 + (cym - n.y) * .15, (n.y + pn.y) / 2 + (n.x - cxm) * .15] });
+    }
+  });
+  $("t-net").textContent = `· ${tasks.length} tareas · ${edges.filter(e => e.att).length} intentos`;
+}
+
+function draw(now) {
+  if (!W || !S) return;
+  now = now || performance.now();
+  cx.clearRect(0, 0, W, H);
+  let animating = false;
+  const amber = css("--amber"), live = css("--live");
+  for (const e of edges) {
+    cx.beginPath(); cx.moveTo(e.a.x, e.a.y);
+    if (e.faint) { cx.globalAlpha = .16; cx.strokeStyle = amber; cx.lineWidth = 1; cx.lineTo(e.b.x, e.b.y); cx.stroke(); continue; }
+    const run = LIVE.includes(e.status);
+    cx.globalAlpha = run ? .9 : .42; cx.strokeStyle = color(e.status); cx.lineWidth = e.w;
+    cx.quadraticCurveTo(e.bend[0], e.bend[1], e.b.x, e.b.y); cx.stroke();
+    if (run) {                                                      // pulso: intento en curso
+      animating = true; cx.globalAlpha = 1; cx.fillStyle = live;
+      for (let k = 0; k < 3; k++) { const f = ((now / 1300) + k / 3) % 1, g = 1 - f;
+        const x = g * g * e.a.x + 2 * g * f * e.bend[0] + f * f * e.b.x, y = g * g * e.a.y + 2 * g * f * e.bend[1] + f * f * e.b.y;
+        cx.beginPath(); cx.arc(x, y, 2.4, 0, 7); cx.fill(); }
+    }
+  }
+  cx.globalAlpha = 1;
+  const orbit = animating;          // con hilos en vivo el modelo del logo gira; en reposo queda quieto
+  for (const n of nodes) {
+    const fl = flashes[n.id] ? now - flashes[n.id] : 1e9;
+    if (fl < 1600) { animating = true; cx.globalAlpha = 1 - fl / 1600; cx.strokeStyle = live; cx.lineWidth = 2;
+      cx.beginPath(); cx.arc(n.x, n.y, n.rad + 4 + fl / 80, 0, 7); cx.stroke(); cx.globalAlpha = 1; }
+    else if (flashes[n.id]) delete flashes[n.id];
+    if (n.kind === "core") { drawOrbit(n.x, n.y, orbit ? now / 1500 : 0, amber, live); continue; }
+    if (n.kind === "task") { cx.fillStyle = color(n.t.status); cx.beginPath(); cx.arc(n.x, n.y, n.rad, 0, 7); cx.fill();
+      if (view.kind === "task" && view.id === n.id) { cx.strokeStyle = "#fff"; cx.lineWidth = 1.5; cx.beginPath(); cx.arc(n.x, n.y, n.rad + 3, 0, 7); cx.stroke(); }
+      continue; }
+    const p = n.p;
+    cx.fillStyle = css("--pane"); cx.lineWidth = 1.5;
+    cx.strokeStyle = !p.installed ? css("--idle") : p.commercial && p.confirmed === false ? css("--bad") : p.reserve ? css("--warn") : p.commercial ? amber : css("--dim");
+    cx.beginPath(); cx.arc(n.x, n.y, n.rad, 0, 7); cx.fill(); cx.stroke();
+    cx.fillStyle = css("--dim"); cx.font = "11px " + css("--mono"); cx.textAlign = "center";
+    cx.fillText(n.label, n.x, n.y + n.rad + 13);
+  }
+  // Solo se anima mientras haya algo vivo (pulsos o destellos); en reposo no se pide ningún cuadro.
+  if (animating && !document.hidden && !anim) anim = requestAnimationFrame(t => { anim = null; draw(t); });
+}
+
+// El núcleo de la red es el logo «Órbita» (D24): anillo, núcleo y un modelo en órbita.
+function drawOrbit(x, y, turn, amber, live) {
+  const R0 = 18, a = -Math.PI / 4 + turn, sx = x + R0 * Math.cos(a), sy = y + R0 * Math.sin(a), bg = css("--bg");
+  cx.fillStyle = bg; cx.beginPath(); cx.arc(x, y, R0 + 3, 0, 7); cx.fill();      // los hilos no cruzan el logo
+  cx.strokeStyle = amber; cx.lineWidth = 4.5; cx.beginPath(); cx.arc(x, y, R0, 0, 7); cx.stroke();
+  cx.fillStyle = amber; cx.beginPath(); cx.arc(x, y, 8, 0, 7); cx.fill();
+  cx.fillStyle = bg; cx.beginPath(); cx.arc(sx, sy, 7.4, 0, 7); cx.fill();
+  cx.fillStyle = live; cx.beginPath(); cx.arc(sx, sy, 5.2, 0, 7); cx.fill();
+}
+
+cv.addEventListener("mousemove", ev => {
+  const b = cv.getBoundingClientRect(), x = ev.clientX - b.left, y = ev.clientY - b.top, tip = $("tip");
+  hover = nodes.find(n => n.kind !== "core" && (n.x - x) ** 2 + (n.y - y) ** 2 < (n.rad + 5) ** 2) || null;
+  if (!hover) { tip.style.display = "none"; cv.style.cursor = "default"; return; }
+  cv.style.cursor = hover.kind === "task" ? "pointer" : "default";
+  tip.textContent = hover.kind === "task" ? `${KIND[hover.t.kind] || hover.t.kind} · ${hover.t.status} · ${when(hover.t.created_at)} — ${hover.t.objective.slice(0, 140)}`
+    : `${hover.p.name} · ${hover.p.commercial ? "comercial" : "local"}` + (hover.p.remaining != null ? ` · ${hover.p.remaining}%` : "")
+      + (hover.p.account ? ` · cuenta ${hover.p.account}` : "");
+  tip.style.left = Math.min(x + 14, W - 200) + "px"; tip.style.top = (y + 10) + "px"; tip.style.display = "block";
+});
+cv.addEventListener("mouseleave", () => { $("tip").style.display = "none"; });
+cv.addEventListener("click", () => { if (!hover || hover.kind !== "task") return;
+  const t = hover.t; if (t.session) openSession(t.project, t.session); else openTask(t.id); });
+
+let searchTimer = null;
+$("p-search").addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  const q = $("p-search").value.trim(), box = $("p-results");
+  if (q.length < 2) { box.textContent = ""; return; }
+  searchTimer = setTimeout(async () => {
+    const [code, hits] = await api("/api/search?q=" + encodeURIComponent(q));
+    box.textContent = "";
+    if (code !== 200 || !Array.isArray(hits)) return;
+    if (!hits.length) { box.append(el("span", "dim", "Sin resultados.")); return; }
+    for (const h of hits) {
+      const b = el("button", null, `${h.project}/${h.session} · ${h.campo}: ${h.fragmento}`);
+      b.onclick = () => { openSession(h.project, h.session); };
+      box.append(b);
+    }
+  }, 250);
+});
+$("p-search").addEventListener("keydown", ev => {
+  if (ev.key === "Escape") { clearTimeout(searchTimer); $("p-search").value = ""; $("p-results").textContent = ""; }
+});
+
+addEventListener("DOMContentLoaded", () => { if (window.Review && $("c-agent-form")) Review.agentForm($("c-agent-form")); });
+refresh().then(poll).catch(e => { if (e.message !== "403") setLive("sin conexión con synodia ui"); });
+</script>
+<script src="/review.js"></script>
+<script src="/palette.js"></script>
+</body>
+</html>

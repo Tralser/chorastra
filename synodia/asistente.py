@@ -1,0 +1,371 @@
+"""Asistente de proyecto nuevo: diagnóstico y aplicación guiada (0 tokens, solo stdlib)."""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+from .policy import PolicyError, is_protected
+
+IGNORED_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".state"}
+ALLOWED_ROOT_MD = {"README", "AGENTS", "CLAUDE", "GEMINI", "RELEVO", "CHANGELOG", "LICENSE"}
+MAX_DEPTH = 3
+MAX_ENTRIES = 5000
+MAX_ROOT_FILES = 12
+MAX_AGENTS_LINES = 60
+
+AGENTS_TEMPLATE = """# Proyecto
+
+Qué es: (describe brevemente el proyecto).
+
+## Cómo retomar
+
+Lee la ficha de la tarea en `tasks/` y, si no basta, `RELEVO.md` (estado generado).
+
+## Reglas
+
+- Un solo archivo de instrucciones: `AGENTS.md` (≤ 60 líneas).
+- No crear `CLAUDE.md` al lado de `AGENTS.md`.
+- Las guías largas van en `docs/` y se enlazan desde aquí; no se copian.
+
+## Índice
+
+- `docs/DECISIONES.md` — decisiones de diseño numeradas.
+- `tasks/` — fichas de trabajo (`<ID>.json`).
+- `tests/` — pruebas unitarias.
+"""
+
+GITIGNORE_TEMPLATE = """.state/
+.env
+__pycache__/
+*.pyc
+.venv/
+"""
+
+DECISIONES_TEMPLATE = """# Decisiones
+
+## D1. Estructura inicial del proyecto
+
+- **Contexto:** Se inicia el proyecto siguiendo la estructura recomendada.
+- **Decisión:** Mantener `AGENTS.md` corto (≤ 60 líneas), fichas en `tasks/` y decisiones en `docs/DECISIONES.md`.
+- **Consecuencia:** Menor consumo de contexto y trazabilidad clara.
+"""
+
+EJEMPLO_TASK = {
+    "id": "EJEMPLO",
+    "objetivo": "Definir la primera tarea del proyecto",
+    "alcance": "Acotar los archivos y el resultado esperado",
+    "archivos": ["AGENTS.md", "docs/DECISIONES.md"],
+    "aceptacion": ["Pruebas unitarias pasando"],
+    "permisos": {"leer": True, "escribir": True, "ejecutar": False},
+    "proximo_paso": "Editar esta ficha con los datos reales de la tarea",
+}
+
+
+def _scan_tree(root: Path) -> tuple[list[Path], list[Path]]:
+    """Recorre hasta MAX_DEPTH niveles y MAX_ENTRIES entradas ignorando IGNORED_DIRS."""
+    files: list[Path] = []
+    dirs: list[Path] = []
+    if not root.exists() or not root.is_dir():
+        return files, dirs
+
+    stack: list[tuple[Path, int]] = [(root, 0)]
+    seen = 0
+    while stack and seen < MAX_ENTRIES:
+        current, depth = stack.pop()
+        if depth >= MAX_DEPTH:
+            continue
+        try:
+            entries = sorted(current.iterdir(), key=lambda p: p.name)
+        except OSError:
+            continue
+        for entry in entries:
+            if seen >= MAX_ENTRIES:
+                break
+            seen += 1
+            if entry.is_dir():
+                if entry.name in IGNORED_DIRS:
+                    continue
+                dirs.append(entry)
+                stack.append((entry, depth + 1))
+            else:
+                files.append(entry)
+    return files, dirs
+
+
+def _line_count(path: Path) -> int:
+    try:
+        return len(path.read_text(encoding="utf-8", errors="replace").splitlines())
+    except OSError:
+        return 0
+
+
+def diagnosticar(carpeta: str | Path) -> dict:
+    """Inspecciona una carpeta sin modificar nada y devuelve diagnóstico y propuestas."""
+    root = Path(carpeta).resolve()
+    exists = root.exists() and root.is_dir()
+
+    if not exists:
+        files: list[Path] = []
+        dirs: list[Path] = []
+    else:
+        files, dirs = _scan_tree(root)
+
+    visible_files = [f for f in files if not f.name.startswith(".")]
+    root_files = [f for f in files if f.parent == root]
+
+    agents_path = root / "AGENTS.md"
+    has_agents = agents_path.is_file()
+    agents_lines = _line_count(agents_path) if has_agents else 0
+    has_claude = (root / "CLAUDE.md").is_file()
+    has_git = (root / ".git").exists()
+    gitignore_path = root / ".gitignore"
+    has_gitignore = gitignore_path.is_file()
+    has_docs = (root / "docs").is_dir()
+    has_decisiones = (root / "docs" / "DECISIONES.md").is_file()
+    tasks_dir = root / "tasks"
+    has_tasks_json = tasks_dir.is_dir() and any(
+        p.is_file() and p.suffix.lower() == ".json" for p in tasks_dir.iterdir()
+    )
+    has_tests = (root / "tests").is_dir()
+
+    loose_md = [
+        f for f in root_files
+        if f.suffix.lower() == ".md" and f.stem.upper() not in ALLOWED_ROOT_MD
+    ]
+    loose_tests = [
+        f for f in root_files
+        if f.name.startswith("test_") and f.suffix.lower() == ".py"
+    ]
+    too_many_root_files = len(root_files) > MAX_ROOT_FILES
+    has_desorden = bool(loose_md or loose_tests or too_many_root_files)
+
+    if not exists or (len(visible_files) <= 3 and not has_agents):
+        estado = "nueva"
+    elif has_agents and agents_lines <= MAX_AGENTS_LINES and has_git and has_gitignore and has_docs and not has_desorden:
+        estado = "ordenada"
+    else:
+        estado = "desordenada"
+
+    hallazgos: list[dict] = []
+    if not has_agents:
+        hallazgos.append({"ok": False, "texto": "Falta AGENTS.md en la raíz."})
+    elif agents_lines > MAX_AGENTS_LINES:
+        hallazgos.append({"ok": False, "texto": f"AGENTS.md tiene {agents_lines} líneas (máximo recomendado: {MAX_AGENTS_LINES})."})
+    else:
+        hallazgos.append({"ok": True, "texto": f"AGENTS.md presente ({agents_lines} líneas)."})
+
+    if has_agents and has_claude:
+        hallazgos.append({"ok": False, "texto": "Hay CLAUDE.md junto a AGENTS.md (dos fuentes de instrucciones)."})
+
+    hallazgos.append({
+        "ok": has_git,
+        "texto": "Repositorio Git inicializado (.git)." if has_git else "Falta inicializar Git (.git).",
+    })
+
+    if not has_gitignore:
+        hallazgos.append({"ok": False, "texto": "Falta .gitignore."})
+    else:
+        gi_text = gitignore_path.read_text(encoding="utf-8", errors="replace")
+        missing_gi = [pat for pat in (".state/", ".env") if pat not in gi_text]
+        if missing_gi:
+            hallazgos.append({"ok": False, "texto": f".gitignore no ignora: {', '.join(missing_gi)}."})
+        else:
+            hallazgos.append({"ok": True, "texto": ".gitignore presente e ignora .state/ y .env."})
+
+    hallazgos.append({
+        "ok": has_decisiones,
+        "texto": "docs/DECISIONES.md presente." if has_decisiones else "Falta docs/DECISIONES.md.",
+    })
+    hallazgos.append({
+        "ok": has_tasks_json,
+        "texto": "tasks/ contiene fichas .json." if has_tasks_json else "Falta tasks/ con fichas .json.",
+    })
+    hallazgos.append({
+        "ok": has_tests,
+        "texto": "Carpeta tests/ presente." if has_tests else "Falta carpeta tests/.",
+    })
+
+    if has_desorden:
+        detalles = []
+        if too_many_root_files:
+            detalles.append(f"{len(root_files)} archivos sueltos en la raíz (> {MAX_ROOT_FILES})")
+        if loose_md:
+            detalles.append(f"{len(loose_md)} .md sueltos")
+        if loose_tests:
+            detalles.append(f"{len(loose_tests)} test_*.py en la raíz")
+        hallazgos.append({"ok": False, "texto": "Desorden en la raíz: " + "; ".join(detalles) + "."})
+    else:
+        hallazgos.append({"ok": True, "texto": "Raíz sin desorden."})
+
+    propuestas: list[dict] = []
+
+    def add_prop(tipo: str, ruta: str, motivo: str, **extra) -> None:
+        item = {"n": len(propuestas) + 1, "tipo": tipo, "ruta": ruta, "motivo": motivo}
+        item.update(extra)
+        propuestas.append(item)
+
+    if not has_agents:
+        add_prop("crear", "AGENTS.md", "Falta el índice de instrucciones del proyecto.", contenido=AGENTS_TEMPLATE)
+    if not has_gitignore:
+        add_prop("crear", ".gitignore", "Falta .gitignore para excluir estado y secretos.", contenido=GITIGNORE_TEMPLATE)
+    if not has_decisiones:
+        add_prop("crear", "docs/DECISIONES.md", "Falta el registro de decisiones.", contenido=DECISIONES_TEMPLATE)
+    if not (root / "tasks" / "EJEMPLO.json").exists() and not has_tasks_json:
+        add_prop(
+            "crear",
+            "tasks/EJEMPLO.json",
+            "Falta una ficha de ejemplo en tasks/.",
+            contenido=json.dumps(EJEMPLO_TASK, indent=2, ensure_ascii=False) + "\n",
+        )
+    if not has_git:
+        add_prop("git_init", ".git", "Inicializar repositorio Git.")
+
+    for md in loose_md:
+        add_prop(
+            "mover",
+            f"docs/{md.name}",
+            f"Mover {md.name} suelto en la raíz a docs/.",
+            origen=md.name,
+            destino=f"docs/{md.name}",
+        )
+    for tf in loose_tests:
+        add_prop(
+            "mover",
+            f"tests/{tf.name}",
+            f"Mover {tf.name} suelto en la raíz a tests/.",
+            origen=tf.name,
+            destino=f"tests/{tf.name}",
+        )
+
+    return {
+        "carpeta": str(root),
+        "estado": estado,
+        "hallazgos": hallazgos,
+        "propuestas": propuestas,
+    }
+
+
+def _dentro(root: Path, rel: str) -> Path:
+    """Ruta de una propuesta, siempre dentro de la carpeta (una propuesta manipulada no escapa)."""
+    dest = (root / rel).resolve()
+    if dest != root and root not in dest.parents:
+        raise PolicyError(f"Ruta fuera de la carpeta: {rel}")
+    return dest
+
+
+def aplicar(carpeta: str | Path, diag: dict, aprobadas: set[int]) -> list[dict]:
+    """Ejecuta solo las propuestas aprobadas sin sobrescribir archivos existentes."""
+    root = Path(carpeta).resolve()
+    if is_protected(root):
+        raise PolicyError(f"Carpeta protegida: {root}")
+    resultados: list[dict] = []
+
+    for prop in diag.get("propuestas", []):
+        n = prop["n"]
+        if n not in aprobadas:
+            continue
+        tipo = prop["tipo"]
+
+        if tipo == "crear":
+            dest = _dentro(root, prop["ruta"])
+            if dest.exists():
+                resultados.append({"n": n, "hecho": False, "detalle": f"Omitido: {prop['ruta']} ya existe."})
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(prop["contenido"], encoding="utf-8")
+            resultados.append({"n": n, "hecho": True, "detalle": f"Creado {prop['ruta']}."})
+
+        elif tipo == "mover":
+            src = _dentro(root, prop["origen"])
+            dest = _dentro(root, prop["destino"])
+            if not src.exists():
+                resultados.append({"n": n, "hecho": False, "detalle": f"Omitido: no existe {prop['origen']}."})
+                continue
+            if dest.exists():
+                resultados.append({"n": n, "hecho": False, "detalle": f"Omitido: destino {prop['destino']} ya existe."})
+                continue
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(src), str(dest))
+            resultados.append({"n": n, "hecho": True, "detalle": f"Movido {prop['origen']} -> {prop['destino']}."})
+
+        elif tipo == "git_init":
+            root.mkdir(parents=True, exist_ok=True)
+            try:
+                proc = subprocess.run(
+                    ["git", "init"],
+                    cwd=str(root),
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    stdin=subprocess.DEVNULL,
+                    timeout=15,
+                )
+            except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+                resultados.append({"n": n, "hecho": False, "detalle": f"Error al ejecutar git init: {exc}"})
+                continue
+            if proc.returncode == 0:
+                resultados.append({"n": n, "hecho": True, "detalle": "Repositorio Git inicializado."})
+            else:
+                err = (proc.stderr or proc.stdout or "").strip()
+                resultados.append({"n": n, "hecho": False, "detalle": f"git init falló: {err}"})
+
+        else:
+            resultados.append({"n": n, "hecho": False, "detalle": f"Tipo desconocido: {tipo}"})
+
+    return resultados
+
+
+def _parse_aprobar(raw: str | None) -> set[int]:
+    if not raw:
+        return set()
+    out: set[int] = set()
+    for part in raw.split(","):
+        part = part.strip()
+        if not (part.isascii() and part.isdigit()):
+            raise PolicyError(f"--aprobar espera números separados por comas: {raw!r}")
+        out.add(int(part))
+    return out
+
+
+def cmd_nuevo(args) -> int:
+    diag = diagnosticar(args.carpeta)
+    print(f"Carpeta: {diag['carpeta']}")
+    print(f"Estado: {diag['estado']}")
+    print("Hallazgos:")
+    for h in diag["hallazgos"]:
+        marca = "✓" if h["ok"] else "✗"
+        print(f"  {marca} {h['texto']}")
+    print("Propuestas:")
+    if not diag["propuestas"]:
+        print("  (ninguna)")
+    for p in diag["propuestas"]:
+        print(f"  [{p['n']}] {p['tipo']} {p['ruta']} — {p['motivo']}")
+
+    aprobadas = _parse_aprobar(args.aprobar)
+    desconocidas = aprobadas - {p["n"] for p in diag["propuestas"]}
+    if desconocidas:
+        raise PolicyError(f"Propuestas inexistentes: {sorted(desconocidas)}")
+    if args.si and not aprobadas:
+        print("Aviso: --si sin --aprobar; no se escribió nada.")
+        return 0
+    if args.aprobar and not args.si:
+        print("Aviso: se indicó --aprobar sin --si; no se escribió nada.")
+        return 0
+    if args.si and aprobadas:
+        res = aplicar(args.carpeta, diag, aprobadas)
+        print("Resultado:")
+        for r in res:
+            marca = "✓" if r["hecho"] else "✗"
+            print(f"  [{r['n']}] {marca} {r['detalle']}")
+    return 0
+
+
+def register(subparsers) -> None:
+    p = subparsers.add_parser("nuevo", help="diagnostica y prepara un proyecto nuevo o desordenado (0 tokens)")
+    p.add_argument("carpeta", help="ruta de la carpeta del proyecto")
+    p.add_argument("--aprobar", help="números de propuestas a aplicar separados por coma (ej. 1,2)")
+    p.add_argument("--si", action="store_true", help="confirma la escritura de las propuestas aprobadas")
+    p.set_defaults(fn=cmd_nuevo)

@@ -1,0 +1,506 @@
+"""D43: interfaz v2 «Planetario». La página se sirve en / y la «Consola» en /clasica; es autocontenida (CSP
+'self'), sin HTML inyectado y sin animaciones en reposo; el agente entra en el chat con --session; y los nombres
+de chat con espacio y hora («2026-12-17 09:30») valen también en el catálogo de acciones."""
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from synodia import ui, ui_cmds
+from synodia.store import Store
+
+ROOT = Path(__file__).resolve().parent.parent
+PROVS = {"codex", "claude", "agy", "ollama"}
+
+
+class Pagina(unittest.TestCase):
+    html = ui.PAGE.read_text(encoding="utf-8")
+    js = ui.V2_JS.read_text(encoding="utf-8")
+
+    def test_es_la_maqueta_aprobada(self):
+        self.assertEqual(ui.PAGE.name, "ui_v2.html")
+        for token in ("#080c17", "#0c1324", "#c9a45c", "#e8e1d2", "#a89a7c", "#6f6754", "#f0b046", "#5ad2c6",
+                      "#9cc98a", "#e8735e", '"Sitka Heading"', "Bahnschrift", '"Cascadia Code"'):
+            self.assertIn(token, self.html)
+        for copy in ("Chat nuevo", "Buscar en los chats", "Proyectos", "Ajustes", "Proyecto", "Panel", ">Chat<",
+                     ">Plan<", ">Agente<", ">Auto<", "Cambios", "Cuotas", "terminado", "trabajando"):
+            self.assertIn(copy, self.html)
+        for copy in ("Aprobar y ejecutar", "Revisar cambios", "Detener el plan", "Leer ahora", "propone un plan",
+                     "Uno o varios; varios responden en consilio", "Synodia elige según la tarea y la cuota",
+                     "hacerlo como plan", "Quién trabaja", "Instrucciones",
+                     "Conocimiento", "Local libre"):
+            self.assertIn(copy, self.js)
+        for copy in ("Aplicar selección", "Descartar copia"):
+            self.assertIn(copy, ui.REVIEW_JS.read_text(encoding="utf-8"))
+        self.assertIn("border-radius: 2px", self.html)
+
+    def test_autocontenida_y_sin_html_inyectado(self):
+        self.assertIsNone(re.search(r"https?://(?!www\.w3\.org/2000/svg)|@import|url\((?!#)", self.html + self.js))
+        scripts = re.findall(r"<script([^>]*)>", self.html)
+        self.assertEqual(scripts, [' src="/md.js"', ' src="/v2.js"', ' src="/review.js"', ' src="/palette.js"'])
+        self.assertIsNone(re.search(r"<link(?! rel=\"icon\" href=\"/favicon.svg\")", self.html))
+        self.assertNotIn("innerHTML", self.html + self.js)
+        self.assertNotIn("insertAdjacentHTML", self.js)
+        self.assertNotIn("eval(", self.js)
+
+    def test_cero_animaciones_en_reposo(self):
+        # D44: hay movimiento continuo, pero solo en reglas que existen mientras algo trabaja, y nunca con
+        # «reducir movimiento»; en reposo, nada se mueve.
+        moving = re.search(r"@media \(prefers-reduced-motion: no-preference\) \{(.*?)\n  \}\n", self.html, re.S)
+        self.assertIsNotNone(moving)
+        rest = self.html.replace(moving.group(0), "")
+        self.assertNotIn("@keyframes", rest)
+        self.assertNotIn("animation", rest)
+        for sel in re.findall(r"^\s*([^@{}\n][^{}\n]*?)\s*\{[^{}]*animation:", moving.group(1), re.M):
+            self.assertTrue(".working" in sel or ".live" in sel, sel)
+        self.assertIn('$("orrery").classList.toggle("working", working.length > 0)', self.js)
+        self.assertNotIn("requestAnimationFrame", self.js)
+        self.assertEqual(self.js.count("setInterval("), 1)                 # el reloj de «N s»...
+        self.assertIn("if (!live && tick) { clearInterval(tick); tick = null; }", self.js)   # ...se apaga en reposo
+        self.assertIn("if (polling) { pollAgain = true; return; }", self.js)       # una sola cadena de sondeo
+        self.assertIn("if (document.hidden && !(notifyOn && busy())) return;", self.js)  # oculta: sin sondeo
+        self.assertIn("if (my !== refreshSeq || c1 !== 200) return;", self.js)  # respuesta vieja no pisa estado
+        self.assertIn('sessionStorage.removeItem("orqToken")', self.js)
+        self.assertIn("function keepFocus(", self.js)
+
+    def test_globales_que_usan_revision_y_paleta(self):
+        for g in ("\nasync function api(", "\nasync function poll(", "\nfunction showErr("):
+            self.assertIn(g, self.js)
+
+    def test_nada_que_se_elige_se_escribe(self):
+        # modelos, carpeta y ajustes se eligen: no hay campos de texto para ellos
+        self.assertNotIn('id="c-model"', self.html)
+        self.assertIn("/api/dirs", self.js)
+        self.assertEqual(re.findall(r'<input type="(\w+)"', self.html), ["search", "file"])
+        self.assertIn('run("plan-ejecutar", { tarea: tid })', self.js)
+
+    def test_herramientas_dentro_del_compositor(self):
+        # Contexto y Auditar viven en la barra del compositor, no sueltos bajo él
+        composer = self.html[self.html.index('<div class="composer" id="composer">'):self.html.index('<p class="hint" id="hint"')]
+        for marca in ('id="contextPreview"', 'id="auditBtn"', 'id="auditControls"'):
+            self.assertIn(marca, composer)
+        self.assertNotIn("<details id=\"auditControls\"", self.html)
+        self.assertNotIn('$("auditControls").open', self.js)
+        # los botones de copiar de Antes/Después llevan estilo propio (sin el gris del navegador)
+        self.assertIn(".proposal-copy button { margin-left: 5px; background: none;", self.html)
+        # el panel no cambia de ancho al cambiar de pestaña y las pestañas van en una fila
+        self.assertNotIn(".panel.open.reviewing { width: clamp", self.html)
+        self.assertIn(".tabs { display: flex; flex-wrap: nowrap;", self.html)
+
+    def test_modelos_se_eligen_y_contexto_sin_capas_vacias(self):
+        from synodia import adapters as ad
+        from support_env import LOCAL_MODELS
+        reg = ad.registry({"local_models": LOCAL_MODELS})
+        self.assertEqual(ad.model_options(reg["claude"]), ["sonnet", "opus", "haiku"])
+        self.assertTrue(ad.model_options(reg["agy"]) and all(m.startswith("gemini-") for m in ad.model_options(reg["agy"])))
+        self.assertTrue(all(m.startswith("claude-") for m in ad.model_options(reg["agy-claude"])))
+        self.assertEqual(ad.model_options(reg["codex"]), [])        # elige su cliente
+        self.assertEqual(ad.model_options(reg["ollama"]), [])       # el proveedor ya es un modelo
+        self.assertIn('<select id="solveModel">', self.html)
+        self.assertIn('<select id="auditModel">', self.html)
+        self.assertIn("filter(([, n]) => n > 0)", self.js)
+        self.assertIn('.fold[aria-pressed="true"] svg { transform: rotate(180deg); }', self.html)
+
+    def test_sintaxis(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("node no está instalado")
+        for f in ("ui_v2.js", "ui_review.js", "ui_palette.js"):
+            r = subprocess.run([node, "--check", str(ROOT / "synodia" / f)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, f + r.stderr)
+
+
+class Catalogo(unittest.TestCase):
+    def test_nombres_de_chat_con_hora(self):
+        argv = ui_cmds.build("plan", {"objetivo": "x", "project": "synodia", "session": "2026-12-17 09:30"}, PROVS)
+        self.assertIn("--session=2026-12-17 09:30", argv)
+        argv = ui_cmds.build("agente", {"carpeta": str(ROOT), "tarea_txt": "x", "provider": "agy", "proyecto": "synodia",
+                                        "session": "Diseño: v2"}, PROVS)
+        self.assertIn("--session=Diseño: v2", argv)
+        for bad in ("-x", " ", "a/b", "a\\b", "x" * 61, "a\tb"):
+            with self.assertRaises(ValueError, msg=bad):
+                ui_cmds.build("plan", {"objetivo": "x", "session": bad}, PROVS)
+
+
+class Servidor(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(self.tmp.name)
+        self.srv, url = ui.make_server(0, self.home)
+        self.base, self.tok = url.split("/#")[0], url.split("#t=")[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.srv.shutdown(); self.srv.server_close(); self.tmp.cleanup()
+
+    def get(self, path, token=True):
+        req = urllib.request.Request(self.base + path, headers={"X-Synodia-Token": self.tok} if token else {})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status, r.headers.get("Content-Type"), r.read().decode("utf-8")
+
+    def test_rutas(self):
+        st, ct, body = self.get("/", token=False)
+        self.assertEqual((st, ct.split(";")[0]), (200, "text/html"))
+        self.assertIn('id="sky"', body)
+        st, ct, body = self.get("/clasica", token=False)
+        self.assertIn('id="p-proj"', body)
+        st, ct, body = self.get("/v2.js", token=False)
+        self.assertEqual(ct.split(";")[0], "text/javascript")
+        self.assertIn("function renderOrrery", body)
+
+    def test_plan_visible_en_el_chat(self):
+        st = Store(self.home / "synodia.db")
+        tid, _ = st.create_task("plan", "Rediseñar", [{"provider": "fake", "model": None, "simulated": True,
+                                                       "prompt_sha": "0" * 16, "prompt_chars": 1}],
+                                meta={"data": "personal", "project": "p", "session": "2026-12-17 09:30"})
+        plan = {"pasos": [{"n": 1, "ejecutor": "fake", "tarea": "maqueta", "valido": True, "motivo": None}]}
+        st.set_meta(tid, "orquesta.plan", plan=plan, orquestador="fake")
+        _, _, body = self.get("/api/session?project=p&session=" + urllib.request.quote("2026-12-17 09:30"))
+        turn = json.loads(body)[0]
+        self.assertEqual((turn["kind"], turn["orq"]["plan"], turn["orq"]["orquestador"]), ("plan", plan, "fake"))
+        _, _, body = self.get("/api/task/" + tid)
+        self.assertEqual(json.loads(body)["task"]["meta"]["plan"], plan)
+
+
+class AgenteEnElChat(unittest.TestCase):
+    def test_session_en_la_meta(self):
+        sys.path.insert(0, str(ROOT / "tests"))
+        from test_agent import FakeAgentAdapter, _git, _init_repo
+        from synodia import agent
+        from synodia.sessions import turns
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); repo, home = root / "repo", root / "home"
+            home.mkdir(); _init_repo(repo)
+            (repo / "README.md").write_text("hola\n", encoding="utf-8")
+            _git(repo, "add", "-A"); _git(repo, "commit", "-m", "init")
+            store = Store(home / "synodia.db")
+            cfg = {"providers": {"fake": {"enabled": True, "data": ["personal"]}}, "allow_commercial": False}
+            tid = agent.run_agent(store, cfg, home, repo, "Crea hola.txt", "fake", adapter=FakeAgentAdapter(),
+                                  proyecto="synodia", session="2026-12-17 09:30")
+            self.assertEqual([t["id"] for t in turns(store, "synodia", "2026-12-17 09:30")], [tid])
+            agent.workcopy.discard(agent.info_of(store, tid))
+            sin = agent.run_agent(store, cfg, home, repo, "Otra", "fake", adapter=FakeAgentAdapter())
+            meta = json.loads(store.task(sin)[0]["meta"])
+            self.assertNotIn("session", meta)                     # sin sesión, como antes
+            agent.workcopy.discard(agent.info_of(store, sin))
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class D44(unittest.TestCase):
+    """Ventanas de consola, papelera de chats, «solo locales» y el JS nuevo."""
+
+    def test_sin_ventanas(self):
+        from synodia import sin_ventanas as sw
+        self.assertEqual(sw.flags(0), sw.NO_WINDOW)
+        self.assertEqual(sw.flags(0x200), 0x200 | sw.NO_WINDOW)          # se suma a las que ya hubiera
+        self.assertEqual(sw.flags(0x10), 0x10)                          # consola propia pedida: no se toca
+        self.assertEqual(sw.flags(0x8), 0x8)                            # proceso separado: no se toca
+        if sys.platform == "win32":
+            self.assertTrue(sw.instalar(forzar=True))
+            self.assertTrue(sw.instalar(forzar=True))                   # una sola vez
+            r = subprocess.run([sys.executable, "-c", "print(7)"], capture_output=True, text=True)
+            self.assertEqual(r.stdout.strip(), "7")                     # la salida capturada no cambia
+
+    def test_archivar_y_papelera(self):
+        from synodia import proyectos
+        from synodia.policy import PolicyError
+        with tempfile.TemporaryDirectory() as d:
+            st = Store(Path(d) / "s.db")
+            proyectos.fijar(st, "p", "a", True)
+            proyectos.archivar(st, "p", "a", "eliminado")
+            m = proyectos.meta_sesiones(st)[("p", "a")]
+            self.assertEqual((m["estado"], m["pinned"]), ("eliminado", False))    # fuera de la vista, sin fijar
+            proyectos.archivar(st, "p", "a", None)
+            self.assertIsNone(proyectos.meta_sesiones(st)[("p", "a")]["estado"])
+            with self.assertRaises(PolicyError):
+                proyectos.archivar(st, "p", "a", "borrado")
+
+    def test_base_anterior_se_migra(self):
+        from synodia import proyectos
+        with tempfile.TemporaryDirectory() as d:
+            st = Store(Path(d) / "s.db")
+            with st.tx() as c:                                          # la tabla como era antes de D44
+                c.execute("DROP TABLE IF EXISTS session_meta")
+                c.execute("CREATE TABLE session_meta (project TEXT NOT NULL, session TEXT NOT NULL, title TEXT, "
+                          "pinned INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL, PRIMARY KEY(project, session))")
+                c.execute("INSERT INTO session_meta VALUES ('p', 'a', 't', 1, 0)")
+            self.assertEqual(proyectos.meta_sesiones(st)[("p", "a")], {"title": "t", "pinned": True, "estado": None})
+
+    def test_prefer_solo_con_auto(self):
+        argv = ui.ask_argv({"prompt": "hola", "providers": ["auto"], "prefer": "local"})
+        self.assertEqual(argv[argv.index("--prefer") + 1], "local")
+        with self.assertRaises(ValueError):
+            ui.ask_argv({"prompt": "hola", "providers": ["claude"], "prefer": "local"})
+        with self.assertRaises(ValueError):
+            ui.ask_argv({"prompt": "hola", "providers": ["auto"], "prefer": "x"})
+
+    def test_js(self):
+        js = Pagina.js
+        for s in ('function chatItems(', 'function projectItems(', 'function orchMenu(', 'function panelThreads(',
+                  'chatState(p, s, "eliminado")', 'function backToChat(', '"Volver al chat"', 'data-tab="hilos"',
+                  '"solo de pago"', '"solo locales"', 'function modeGuide(', "Qwen 35B en Strata"):
+            self.assertIn(s, js + Pagina.html)
+        self.assertIn('id="orchBtn"', Pagina.html)
+        self.assertIn('id="ctx"', Pagina.html)
+
+
+class ServidorD44(Servidor):
+    def post(self, path, body):
+        req = urllib.request.Request(self.base + path, data=json.dumps(body).encode(), method="POST",
+                                     headers={"X-Synodia-Token": self.tok, "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, json.loads(e.read())
+
+    def test_rutas(self):        # heredada; aquí solo interesa la papelera
+        pass
+
+    def test_plan_visible_en_el_chat(self):
+        pass
+
+    def test_chat_a_la_papelera_y_de_vuelta(self):
+        st = Store(self.home / "synodia.db")
+        st.create_task("ask", "hola", [{"provider": "fake", "model": None, "simulated": True, "prompt_sha": "0" * 16,
+                                       "prompt_chars": 1}], meta={"data": "personal", "project": "p", "session": "s1"})
+        code, r = self.post("/api/chat", {"project": "p", "session": "s1", "estado": "eliminado"})
+        self.assertEqual((code, r["estado"]), (200, "eliminado"))
+        rows = json.loads(self.get("/api/sessions")[2])
+        self.assertEqual([x["estado"] for x in rows if x["session"] == "s1"], ["eliminado"])
+        self.assertEqual(len(st.query("SELECT id FROM tasks")), 1)      # la tarea sigue: el gasto no se pierde
+        code, r = self.post("/api/chat", {"project": "p", "session": "s1", "estado": None})
+        self.assertEqual((code, r["estado"]), (200, None))
+        code, r = self.post("/api/chat", {"project": "p", "session": "s1", "estado": "x"})
+        self.assertEqual(code, 400)
+
+
+class D46(unittest.TestCase):
+    def test_js(self):
+        js, html = Pagina.js, Pagina.html
+        for x in ("function consilioEntry(", 'el("div", "cards")', "Es la mejor", 'core.onclick = () => openThreads(null)',
+                  "function loadHealth(", "Cada cambio se guarda al tocarlo", '"Quién orquesta"', '"Si se queda sin cuota"',
+                  '"Opciones de este turno"', 'b.onclick = () => lastChat(p) ? openChat(p, lastChat(p)) : openHome(p)'):
+            self.assertIn(x, js)
+        self.assertNotIn("¿Te sirve?", js)                       # nada de preguntas bajo cada respuesta
+        self.assertNotIn('"Guardar los ajustes"', js)            # cada ajuste se guarda al tocarlo
+        for x in (".cards {", ".ocard", ".prow"):
+            self.assertIn(x, html)
+
+    def test_consilio_no_vuelve_a_pedir_veredicto_sobre_una_respuesta_descartada(self):
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node no instalado para la prueba de JavaScript")
+        start = Pagina.js.index("function consilioEntry(")
+        end = Pagina.js.index("function planEntry(", start)
+        harness = '''
+const assert = require("node:assert/strict");
+const LIVE = [], QUOTA = [];
+function el(tag, cls, text) {
+  return {tag, cls, text, dataset: {}, childNodes: [], append(...nodes) { this.childNodes.push(...nodes); }};
+}
+const entry = () => { const e = el("article"), body = el("div"); e.append(body); return [e, body]; };
+const byLine = () => el("div");
+const costSpan = () => el("span"), orqTitle = () => "", nice = n => n, tokens = () => 0;
+const answerEl = t => el("p", "", t), ghostBtn = t => el("button", "", t);
+const turnActs = () => null, memoEl = () => null;
+'''
+        cases = '''
+const attempts = ["a", "b"].map(id => ({id, provider:id, status:"succeeded", output:"respuesta"}));
+function collect(node) { return [node, ...node.childNodes.flatMap(collect)]; }
+const nodes = consilioEntry({id:"T", attempts, orq:{attempt_verdicts:{a:{value:"rechazada"}}}});
+assert.equal(collect(nodes).filter(n => n.text === "descartada").length, 1);
+assert.equal(collect(nodes).filter(n => n.text === "Es la mejor").length, 1);
+const rejected = consilioEntry({id:"T", attempts, orq:{attempt_verdicts:{a:{value:"rechazada"},b:{value:"rechazada"}}}});
+assert.equal(collect(rejected).filter(n => n.text === "descartada").length, 2);
+assert.equal(collect(rejected).filter(n => n.text === "Es la mejor" || n.cls === "chelp").length, 0);
+const empty = {kind:"critique", status:"completed", attempts:[],
+  orq:{automatic_audit:true, audit:{status:"pending"}}};
+assert.deepEqual(turnEls(empty, 1, null, null), []);
+'''
+        turns = Pagina.js[Pagina.js.index("function turnEls("):Pagina.js.index("function answerEntry(")]
+        result = subprocess.run([node], input=harness + turns + Pagina.js[start:end] + cases,
+                                capture_output=True, text=True, encoding="utf-8", timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+
+    def test_code_and_diff_are_folded_with_honest_counts(self):
+        import shutil
+        import subprocess
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node no instalado para la prueba de JavaScript")
+        js = Pagina.js
+        start = js.index("const openAnswerDetails")
+        end = js.index("function openComparison", start)
+        harness = r"""
+const assert = require("node:assert/strict");
+function el(tag, cls, text) {
+  return {tag, cls, text, dataset: {}, children: [], append(...items) { this.children.push(...items); }};
+}
+const window = {Md:true};
+const Md = {render(text) {
+  const code = {textContent:text, classList: {contains: k => k === "lang-diff" && text.startsWith("@@")},
+    children: [], replaceChildren() { this.children = []; }, append(...items) { this.children.push(...items); }};
+  const block = {querySelector: () => code, replaceWith(detail) { view.detail = detail; }};
+  const view = {querySelectorAll: () => [block], code};
+  return view;
+}};
+"""
+        cases = r"""
+const plain = answerEl("a\nb", false, "plain");
+assert.equal(plain.detail.tag, "details");
+assert.equal(plain.detail.open, false);
+assert.equal(plain.detail.children[0].children[0], "Código · 2 líneas");
+const patch = answerEl("@@\n--- a/x\n+++ b/x\n-quitar\n+agregar\n", false, "diff");
+const summary = patch.detail.children[0];
+assert.deepEqual(summary.children[1].children.map(n=>n.text), ["+1", "−1"]);
+assert.deepEqual(patch.code.children.filter(n=>n.cls).map(n=>n.cls), ["diff-del", "diff-add"]);
+patch.detail.open = true;
+patch.detail.ontoggle();
+assert.equal(answerEl("@@\n+agregar", false, "diff").detail.open, true);
+assert.equal(answerEl("@@\n+agregar").detail, undefined);
+const untagged = answerEl("--- a/x\n+++ b/x\n@@ -1 +1 @@\n--- quitado\n+++ agregado", false, "untagged");
+assert.deepEqual(untagged.detail.children[0].children[1].children.map(n=>n.text), ["+1", "−1"]);
+"""
+        result = subprocess.run([node], input=harness + js[start:end] + cases,
+                                capture_output=True, text=True, encoding="utf-8", timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_comparison_opens_in_the_existing_side_panel(self):
+        self.assertNotIn('id="answerDialog"', Pagina.html)
+        self.assertIn("grid-template-columns: minmax(0, 1fr)", Pagina.html)
+        self.assertIn('openComparison(tid) { openPanel("cambios", tid)', Pagina.js)
+        self.assertIn('Review?.mount(p, tid,', Pagina.js)
+
+    def test_answer_proposal_groups_before_and_after_and_counts_only_changed_lines(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node no instalado para la prueba de JavaScript")
+        js = Pagina.js
+        start = js.index("const openAnswerDetails")
+        end = js.index("function answerEl", start)
+        harness = r"""
+const assert = require("node:assert/strict");
+function el(tag, cls, text) {
+  return {tagName:tag.toUpperCase(), cls, textContent:text, children:[], dataset:{}, classList:{contains: name=>cls === name},
+    append(...nodes) { this.children.push(...nodes); },
+    querySelector(selector) { return selector === "pre code" ? this.children[0] : null; },
+    replaceWith(card) { this.card = card; },
+    remove() { this.removed = true; }
+  };
+}
+const fenced = text => {
+  const block = el("div", "codeblock");
+  block.append(el("code", "", text));
+  return block;
+};
+"""
+        cases = r"""
+const heading = el("h3", "", "CAMBIO: src/app.py");
+const beforeLabel = el("p", "", "Antes:");
+const before = fenced("import sys\nold()\n");
+const afterLabel = el("p", "", "Después:");
+const after = fenced("import sys\nnew()\nextra()\n");
+const second = el("h3", "", "CAMBIO: src/app.py");
+const secondBefore = fenced("antes()");
+const secondAfter = fenced("despues()");
+const fullHeading = el("h3", "", "ARCHIVO: tests/test_app.py");
+const full = fenced("import unittest\n\n");
+const other = fenced("ejemplo()");
+const group = answerProposals({children:[heading, beforeLabel, before, afterLabel, after,
+  second, beforeLabel, secondBefore, afterLabel, secondAfter, fullHeading, full, other]}, "turn");
+assert.equal(heading.card, group);
+assert.equal(group.open, false);
+assert.deepEqual(group.children[0].children.filter(n=>n.tagName).slice(0,2).map(n=>n.textContent), ["2 archivos", "1 completo"]);
+assert.equal(group.children[1].children.length, 2);
+const [card, complete] = group.children[1].children;
+assert.equal(card.open, false);
+assert.equal(card.children[0].children[0].textContent, "src/app.py");
+assert.deepEqual(card.children[0].children.find(n=>n.cls === "delta").children.map(n=>n.textContent), ["+3", "−2"]);
+assert.deepEqual(card.children[2].children.map(n=>n.cls), ["", "diff-del", "diff-add", "diff-add"]);
+assert.deepEqual(card.children[4].children.map(n=>n.cls), ["diff-del", "diff-add"]);
+assert.deepEqual(complete.children[0].children.filter(n=>n.tagName).map(n=>n.textContent), ["tests/test_app.py", "Archivo completo · 2 líneas"]);
+assert.equal(complete.children[1], full);
+assert.ok([beforeLabel, before, afterLabel, after].every(n=>n.removed));
+assert.equal(other.removed, undefined);
+assert.equal(answerProposals({children:[heading, beforeLabel, before, other]}, "partial"), null);
+"""
+        result = subprocess.run([node], input=harness + js[start:end] + cases,
+                                capture_output=True, text=True, encoding="utf-8", timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_review_mounts_one_collapsed_card_and_renders_unified_lines(self):
+        node = shutil.which("node")
+        if not node:
+            self.skipTest("Node no instalado para la prueba de JavaScript")
+        js = ui.REVIEW_JS.read_text(encoding="utf-8")
+        harness = r"""
+const assert = require("node:assert/strict");
+class Element {
+  constructor(tag, cls, text) {
+    Object.assign(this, {tag, cls, textContent: text, children: [], attrs: {}, style: {setProperty() {}}});
+    this.classList = {remove() {}};
+  }
+  append(...items) { this.children.push(...items); }
+  appendChild(item) { this.append(item); }
+  replaceChildren(...items) { this.children = items; }
+  setAttribute(key, value) { this.attrs[key] = value; }
+  querySelector() { return null; }
+}
+const el = (tag, cls, text) => new Element(tag, cls, text);
+const window = {};
+const document = {
+  body: el("body"), head: el("head"), getElementById: () => null,
+  createElement: el, createTextNode: text => text,
+  createDocumentFragment: () => el("fragment"),
+  addEventListener() {}, removeEventListener() {},
+};
+const file = {path:"app.py", plus:1, minus:1, hunks:[
+  {id:0, header:"@@ -4,2 +4,2 @@", old_start:4, new_start:4,
+   lines:[[" ", "import sys"], ["-", "old()"], ["+", "new()"]]}
+]};
+const api = async path => path.startsWith("/api/changes")
+  ? [200, {files:[file]}] : [200, {live:false}];
+const all = (root, pred) => root && typeof root === "object"
+  ? [...(pred(root) ? [root] : []), ...root.children.flatMap(n => all(n, pred))] : [];
+"""
+        cases = r"""
+(async () => {
+  const host = el("div");
+  window.Review.mount(host, "T-agent", false);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(document.body.children.length, 0);
+  const [review] = host.children;
+  assert.equal(review.attrs.role, undefined);
+  const cards = all(review, n => n.cls === "rv-card");
+  assert.equal(cards.length, 1);
+  const [card] = cards;
+  assert.equal(card.tag, "details");
+  assert.equal(card.open, false);
+  assert.deepEqual(card.children[0].children.slice(-2).map(n => n.textContent), ["+1", "−1"]);
+  const lines = all(card, n => n.cls?.startsWith("rv-line "));
+  assert.deepEqual(lines.map(n => n.cls), ["rv-line ctx", "rv-line del rv-chg", "rv-line add rv-chg"]);
+  assert.deepEqual(lines.map(n => n.children[2].textContent), [" ", "−", "+"]);
+  card.open = true;
+  window.Review.mount(host, "T-agent", false);
+  assert.equal(host.children[0], review);
+  assert.equal(card.open, true);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+        result = subprocess.run([node], input=harness + js + cases,
+                                capture_output=True, text=True, encoding="utf-8", timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)

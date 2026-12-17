@@ -1,0 +1,237 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from .policy import PolicyError
+
+# Extra input per call, measured with the same minimal query with and without the tool (D37). None = unmeasured:
+# Claude is not measured from a Claude session (the self-call guard prevents it) and MCP depends on the server.
+COSTO_FIJO: dict[str, dict[str, int | None]] = {
+    "claude": {"web": None, "mcp": None},
+    "codex": {"web": 1348},        # 8.563 → 9.911 (T-20261216-203009-30887d / -203014-939045), n=1
+}
+
+_PROVEEDORES_CON_HERRAMIENTAS = frozenset(COSTO_FIJO)
+
+_GH_LECTURA: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("pr", "list"),
+        ("pr", "view"),
+        ("pr", "checks"),
+        ("pr", "diff"),
+        ("issue", "list"),
+        ("issue", "view"),
+        ("run", "list"),
+        ("run", "view"),
+        ("repo", "view"),
+    }
+)
+
+_GH_IRREVERSIBLE: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("pr", "create"),
+        ("pr", "merge"),
+        ("pr", "comment"),
+        ("pr", "close"),
+        ("pr", "edit"),
+        ("issue", "create"),
+        ("issue", "comment"),
+        ("issue", "close"),
+        ("issue", "edit"),
+        ("run", "rerun"),
+        ("run", "cancel"),
+    }
+)
+
+
+def _validar_lista_str(valor: object, nombre: str) -> list[str]:
+    if not isinstance(valor, list) or any(not isinstance(item, str) for item in valor):
+        raise PolicyError(f"{nombre} debe ser una lista de str")
+    return valor
+
+
+def _parse_pedidas(provider: str, pedidas: list[str] | None) -> tuple[bool, str | None, list[str]]:
+    if not isinstance(provider, str) or not provider:
+        raise PolicyError("provider debe ser un str no vacío")
+
+    if pedidas is None:
+        lista: list[str] = []
+    else:
+        lista = _validar_lista_str(pedidas, "pedidas")
+
+    if provider not in _PROVEEDORES_CON_HERRAMIENTAS:
+        if lista:
+            raise PolicyError(f"{provider} no admite herramientas por llamada")
+        return False, None, []
+
+    quiere_web = False
+    mcp_ruta: str | None = None
+    claves: list[str] = []
+    vistas: set[str] = set()
+
+    for item in lista:
+        if item == "web":
+            if "web" in vistas:
+                raise PolicyError("Herramienta repetida: web")
+            vistas.add("web")
+            quiere_web = True
+            claves.append("web")
+        elif item.startswith("mcp:"):
+            if provider != "claude":
+                raise PolicyError(f"{provider} no admite herramientas mcp:")
+            if "mcp" in vistas:
+                raise PolicyError("Herramienta repetida: mcp")
+            ruta = item[4:]
+            if not ruta or not ruta.endswith(".json"):
+                raise PolicyError(f"Ruta MCP inválida (debe terminar en .json): {ruta!r}")
+            vistas.add("mcp")
+            mcp_ruta = ruta
+            claves.append("mcp")
+        else:
+            raise PolicyError(f"Herramienta desconocida: {item!r}")
+
+    return quiere_web, mcp_ruta, claves
+
+
+def flags(provider: str, pedidas: list[str] | None) -> list[str]:
+    """Returns the tool flags for the given client, all off by default."""
+    quiere_web, mcp_ruta, _ = _parse_pedidas(provider, pedidas)
+
+    if provider not in _PROVEEDORES_CON_HERRAMIENTAS:
+        return []
+
+    if provider == "claude":
+        if quiere_web:
+            argv = [
+                "--tools",
+                "WebSearch,WebFetch",
+                "--allowedTools",
+                "WebSearch,WebFetch",
+                "--strict-mcp-config",
+            ]
+        else:
+            argv = ["--tools", "", "--strict-mcp-config"]
+
+        if mcp_ruta is not None:
+            if not Path(mcp_ruta).is_file():
+                raise PolicyError(f"Archivo MCP inexistente: {mcp_ruta}")
+            argv.extend(["--mcp-config", mcp_ruta])
+        return argv
+
+    if quiere_web:
+        return ["-c", 'web_search="live"']
+    return ["-c", 'web_search="disabled"']
+
+
+def aviso(provider: str, pedidas: list[str] | None) -> str:
+    """Returns the fixed input cost notice per call, or '' if nothing was requested."""
+    _, _, claves = _parse_pedidas(provider, pedidas)
+    if not claves:
+        return ""
+
+    lineas: list[str] = []
+    for clave in claves:
+        tokens = COSTO_FIJO[provider][clave]
+        if tokens is None:
+            lineas.append(f"{clave} en {provider}: tokens de entrada fijos por llamada (sin medir)")
+        else:
+            miles = f"{tokens:,}".replace(",", ".")
+            lineas.append(
+                f"{clave} en {provider}: +~{miles} tokens de entrada fijos por llamada (medido)"
+            )
+    return "\n".join(lineas)
+
+
+def auditar(argv: list[str], provider: str, pedidas: list[str] | None) -> list[str]:
+    """Checks a built argv against the requested tools and returns any violations."""
+    _validar_lista_str(argv, "argv")
+    quiere_web, mcp_ruta, _ = _parse_pedidas(provider, pedidas)
+    quiere_mcp = mcp_ruta is not None
+    infracciones: list[str] = []
+
+    if provider == "claude":
+        esperado_tools = "WebSearch,WebFetch" if quiere_web else ""
+        tools_vistos = 0
+        for idx, arg in enumerate(argv):
+            if arg == "--tools":
+                tools_vistos += 1
+                if idx + 1 >= len(argv):
+                    infracciones.append("--tools sin valor")
+                elif argv[idx + 1] != esperado_tools:
+                    infracciones.append(
+                        f"--tools debe ser {esperado_tools!r}, no {argv[idx + 1]!r}"
+                    )
+            elif arg.startswith("--tools="):
+                tools_vistos += 1
+                val = arg.split("=", 1)[1]
+                if val != esperado_tools:
+                    infracciones.append(f"--tools debe ser {esperado_tools!r}, no {val!r}")
+
+        if tools_vistos == 0:
+            infracciones.append("falta --tools")
+
+        tiene_mcp_config = any(
+            arg == "--mcp-config" or arg.startswith("--mcp-config=") for arg in argv
+        )
+        if tiene_mcp_config and not quiere_mcp:
+            infracciones.append("--mcp-config presente sin haber pedido mcp:")
+
+        if "--strict-mcp-config" not in argv:
+            infracciones.append("falta --strict-mcp-config")
+
+        if "--dangerously-skip-permissions" in argv:
+            infracciones.append("prohibido --dangerously-skip-permissions")
+
+    elif provider == "codex":
+        tiene_disabled = 'web_search="disabled"' in argv
+        tiene_live = 'web_search="live"' in argv
+
+        if tiene_live and not quiere_web:
+            infracciones.append('web_search="live" presente sin haber pedido web')
+
+        if quiere_web:
+            if not (tiene_disabled or tiene_live):
+                infracciones.append('falta web_search="disabled" o web_search="live"')
+        elif not tiene_disabled:
+            infracciones.append('falta web_search="disabled"')
+
+        if "--search" in argv:
+            infracciones.append("prohibido --search")
+
+        for idx, arg in enumerate(argv):
+            if arg == "-s":
+                if idx + 1 >= len(argv) or argv[idx + 1] != "read-only":
+                    infracciones.append("-s debe ir seguido de read-only")
+            elif arg.startswith("-s="):
+                if arg.split("=", 1)[1] != "read-only":
+                    infracciones.append("-s debe ir seguido de read-only")
+
+    return infracciones
+
+
+def es_irreversible(args: list[str]) -> bool:
+    """Indicates whether the gh subcommand represented by (args[0], args[1]) is irreversible."""
+    if not isinstance(args, list) or len(args) < 2 or any(not isinstance(a, str) for a in args):
+        return False
+    return (args[0], args[1]) in _GH_IRREVERSIBLE
+
+
+def gh_argv(args: list[str], si: bool = False) -> list[str]:
+    """Builds ['gh', *args] applying the read-only/irreversibility policy."""
+    _validar_lista_str(args, "args")
+    if not isinstance(si, bool):
+        raise PolicyError("si debe ser un booleano literal")
+    if len(args) < 2:
+        raise PolicyError("Se requiere al menos grupo y subcomando de gh")
+    if any(arg == "--web" or arg.startswith("--web=") for arg in args):
+        raise PolicyError("Flag prohibido en gh: --web")
+
+    par = (args[0], args[1])
+    if par in _GH_LECTURA:
+        return ["gh", *args]
+    if par in _GH_IRREVERSIBLE:
+        if not si:
+            raise PolicyError(f"gh {par[0]} {par[1]} es irreversible: requiere --si")
+        return ["gh", *args]
+
+    raise PolicyError(f"Subcomando de gh no permitido: {' '.join(par)}")

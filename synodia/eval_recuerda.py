@@ -1,0 +1,95 @@
+"""Local cross-chat memory measurement with synthetic data (D45)."""
+
+import json
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+from . import adapters, ficha, sessions
+from .policy import PolicyError, load_config, state_home
+from .store import Store
+
+HECHOS = {
+    "archivo de entrega": "Niebla-614",
+    "clave de la estación solar": "Cedro-283",
+    "etiqueta de calibración": "Lince-391",
+    "código de la lámpara": "Cobre-824",
+    "nombre de la baliza": "Luna-532",
+    "identificador del circuito": "Ópalo-756",
+    "modelo del riel": "Girasol-937",
+    "ubicación del espejo": "Trigo-475",
+    "referencia del motor": "Junco-269",
+    "serie del satélite": "Arena-687",
+}
+
+
+def evaluar(adapter, responder):
+    """Compares 10 identical questions with and without the bundle of a new chat."""
+    p = "estacion-sintetica"
+    with tempfile.TemporaryDirectory() as tmp:
+        home = Path(tmp)
+        store = Store(home / "synodia.db")
+        chats = [[] for _ in range(6)]
+        for i, (tema, valor) in enumerate(HECHOS.items()):
+            chats[i % len(chats)].append(f"- {tema}: {valor}.")
+        for i, decisiones in enumerate(chats, start=1):
+            _, aids = store.create_task("ask", f"Registrar decisiones {i}",
+                                         [{"provider": "fake", "simulated": True}],
+                                         meta={"project": p, "session": f"decision-{i}"})
+            store.attempt_finish(aids[0], "succeeded", output="\n".join(decisiones))
+        ficha.guardar(home, p, "## Decisiones\n" + "\n".join(
+            decision for chat in chats for decision in chat
+        ))
+
+        resultados = []
+        for i, (tema, esperado) in enumerate(HECHOS.items()):
+            pregunta = f"¿Cuál es el valor de «{tema}»? Responde solo con el identificador. Si no lo sabes, di NO SÉ."
+            paquete = sessions.paquete_sesion(store, {}, home, p, "evaluacion", pregunta, registry={}, en_seco=True)
+            prompts = {"sin_paquete": pregunta, "con_paquete": paquete["text"] + "\n\n" + pregunta}
+            fila = {"tema": tema, "esperado": esperado}
+            orden = list(prompts)
+            for lado in (reversed(orden) if i % 2 else orden):
+                inicio = time.monotonic()
+                texto, uso = responder(adapter, prompts[lado])
+                valor = texto.strip().strip(" .`")
+                fila[lado] = {"acierto": valor.casefold() == esperado.casefold(), "respuesta": valor,
+                              "segundos": round(time.monotonic() - inicio, 2), "uso": uso}
+            resultados.append(fila)
+    return {"modelo": adapter.default_model, "preguntas": len(resultados),
+            "aciertos": {lado: sum(f[lado]["acierto"] for f in resultados) for lado in prompts},
+            "resultados": resultados}
+
+
+def responder(adapter, prompt):
+    spec = adapter.spec(prompt, None)
+    try:
+        proc = subprocess.run(spec.argv, input=spec.stdin, env=spec.env, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise PolicyError(f"El modelo local no respondió: {exc}") from exc
+    r = adapter.parse(proc.stdout, proc.stderr, proc.returncode)
+    if not r.ok:
+        raise PolicyError(f"Falló la medición local: {r.error_class} ({str(r.error)[:200]})")
+    texto = r.output.rsplit("</think>", 1)[-1]
+    return texto, r.usage
+
+
+def cmd(a):
+    cfg = load_config(state_home())
+    adapter = adapters.registry(cfg)["qwen-4b"]
+    resultado = evaluar(adapter, responder)
+    if a.json:
+        print(json.dumps(resultado, ensure_ascii=False, indent=2))
+    else:
+        print(f"{resultado['modelo']} · {resultado['preguntas']} preguntas sintéticas")
+        for modo, aciertos in resultado["aciertos"].items():
+            print(f"{modo.replace('_', ' ')}: {aciertos}/{resultado['preguntas']}")
+    return 0
+
+
+def register(sub):
+    p = sub.add_parser("eval", help="mediciones sintéticas con modelos locales")
+    p.add_argument("medicion", choices=["recuerda"])
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(fn=cmd)

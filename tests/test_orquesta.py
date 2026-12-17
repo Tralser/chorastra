@@ -1,0 +1,280 @@
+from datetime import datetime
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from synodia import orquesta  # noqa: E402
+from synodia.policy import PolicyError  # noqa: E402
+
+
+class TestOrquestaConfig(unittest.TestCase):
+    def test_get_sin_archivo_devuelve_copias_de_defecto(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg1 = orquesta.get(tmp, "mi-proyecto")
+            self.assertEqual(cfg1, orquesta.DEFECTO)
+            cfg1["cadena"].append("extra")
+            cfg1["ejecutores"].clear()
+
+            cfg2 = orquesta.get(tmp, "mi-proyecto")
+            self.assertEqual(cfg2, orquesta.DEFECTO)
+            self.assertEqual(orquesta.DEFECTO["cadena"], ["claude", "codex", "agy", "ollama"])
+            self.assertEqual(orquesta.DEFECTO["ejecutores"], ["agy", "ollama"])
+
+    def test_set_y_get_redondo_y_parcial(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            guardado = orquesta.set_(
+                tmp,
+                "Proyecto: Alfa-1",
+                cadena=["codex", "claude"],
+                ejecutores=["ollama"],
+            )
+            self.assertEqual(guardado, {"cadena": ["codex", "claude"], "ejecutores": ["ollama"]})
+            self.assertEqual(orquesta.get(tmp, "Proyecto: Alfa-1"), guardado)
+
+            parcial = orquesta.set_(tmp, "Proyecto: Alfa-1", cadena=["agy"])
+            self.assertEqual(parcial, {"cadena": ["agy"], "ejecutores": ["ollama"]})
+            self.assertEqual(orquesta.get(tmp, "Proyecto: Alfa-1"), parcial)
+
+    def test_validacion_policy_error(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(PolicyError):
+                orquesta.set_(tmp, "Mi_Proyecto", cadena=["BadName"])
+            with self.assertRaises(PolicyError):
+                orquesta.set_(tmp, "Mi_Proyecto", cadena=["claude", "claude"])
+            with self.assertRaises(PolicyError):
+                orquesta.set_(tmp, "Mi_Proyecto", cadena=[])
+            with self.assertRaises(PolicyError):
+                orquesta.set_(tmp, "Mi_Proyecto", ejecutores=[])
+            with self.assertRaises(PolicyError):
+                orquesta.set_(tmp, "Mi_Proyecto", cadena=[f"p{i}" for i in range(9)])
+            with self.assertRaises(PolicyError):
+                orquesta.set_(
+                    tmp,
+                    "Mi_Proyecto",
+                    cadena=["claude", "otro"],
+                    nombres_validos={"claude", "codex"},
+                )
+            for proyecto_invalido in ("", "-mal", "mal/ruta", "a" * 61, "salto\nlinea"):
+                with self.assertRaises(PolicyError):
+                    orquesta.set_(tmp, proyecto_invalido, cadena=["claude"])
+
+    def test_json_roto_y_no_objeto(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ruta = Path(tmp) / "orquestacion.json"
+            ruta.write_text("{json roto", encoding="utf-8")
+            with self.assertRaises(PolicyError):
+                orquesta.load(tmp)
+
+            ruta.write_text('["no", "objeto"]', encoding="utf-8")
+            with self.assertRaises(PolicyError):
+                orquesta.load(tmp)
+
+    def test_escritura_atomica_sin_temporales(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            orquesta.set_(home, "proj", cadena=["claude"])
+            archivos = [p.name for p in home.iterdir()]
+            self.assertEqual(archivos, ["orquestacion.json"])
+
+            with patch("synodia.orquesta.os.replace", side_effect=OSError("fallo simulado")):
+                with self.assertRaises(OSError):
+                    orquesta.set_(home, "proj", cadena=["codex"])
+
+            self.assertEqual([p.name for p in home.iterdir()], ["orquestacion.json"])
+            self.assertEqual(orquesta.get(home, "proj")["cadena"], ["claude"])
+
+
+class TestDisponiblesYRelevable(unittest.TestCase):
+    def test_disponibles_motivos_y_orden(self) -> None:
+        ahora = 1_700_000_000.0
+        futuro = ahora + 3600.0
+        pasado = ahora - 60.0
+        hhmm_futuro = datetime.fromtimestamp(futuro).strftime("%H:%M")
+
+        estado = {
+            "a": {"instalado": False, "habilitado": True, "admite_datos": True, "reserva": False, "limitado_hasta": None},
+            "b": {"instalado": True, "habilitado": False, "admite_datos": True, "reserva": False, "limitado_hasta": None},
+            "c": {"instalado": True, "habilitado": True, "admite_datos": False, "reserva": False, "limitado_hasta": None},
+            "d": {"instalado": True, "habilitado": True, "admite_datos": True, "reserva": True, "limitado_hasta": None},
+            "e": {"instalado": True, "habilitado": True, "admite_datos": True, "reserva": False, "limitado_hasta": futuro},
+            "f": {"instalado": True, "habilitado": True, "admite_datos": True, "reserva": False, "limitado_hasta": pasado},
+            "h": {"instalado": True, "habilitado": True, "admite_datos": True, "reserva": False, "limitado_hasta": None},
+        }
+        cadena = ["a", "b", "c", "d", "e", "f", "g", "h"]
+        usables, saltados = orquesta.disponibles(cadena, estado, ahora)
+
+        self.assertEqual(usables, ["f", "h"])
+        self.assertEqual(
+            saltados,
+            [
+                ("a", "no instalado"),
+                ("b", "no habilitado"),
+                ("c", "no admite estos datos"),
+                ("d", "en reserva de cuota"),
+                ("e", f"limitado hasta {hhmm_futuro}"),
+                ("g", "sin estado"),
+            ],
+        )
+
+    def test_relevable_tabla_completa(self) -> None:
+        casos = [
+            ("rate_limited", None, True),
+            ("rate_limited", "policy", True),
+            ("timeout", None, True),
+            ("failed", "rate_limited", True),
+            ("failed", "provider_error", True),
+            ("failed", "parse_error", True),
+            ("failed", None, True),
+            ("failed", "policy", False),
+            ("succeeded", None, False),
+            ("cancelled", None, False),
+            ("interrupted", None, False),
+        ]
+        for status, error_class, esperado in casos:
+            with self.subTest(status=status, error_class=error_class):
+                self.assertEqual(orquesta.relevable(status, error_class), esperado)
+
+
+class TestPromptYParsePlan(unittest.TestCase):
+    def test_prompt_plan_determinista_y_sin_paquete(self) -> None:
+        p1 = orquesta.prompt_plan("", "Crear módulo", ["agy", "ollama"])
+        p2 = orquesta.prompt_plan("", "Crear módulo", ["agy", "ollama"])
+        self.assertEqual(p1, p2)
+        self.assertTrue(p1.startswith(orquesta.PLAN_RULE))
+        self.assertEqual(
+            p1,
+            f"{orquesta.PLAN_RULE}\n\n"
+            "## Ejecutores disponibles\n- agy\n- ollama\n\n"
+            "## Objetivo\nCrear módulo",
+        )
+
+        con_paquete = orquesta.prompt_plan("CONTEXTO FIJO\nlinea 2", "Crear módulo", ["agy"])
+        self.assertIn("\n\nCONTEXTO FIJO\nlinea 2\n\n## Ejecutores disponibles", con_paquete)
+
+    def test_parse_plan_formatos_errores_y_recorte(self) -> None:
+        texto = "\n".join(
+            [
+                "Introducción ignorada",
+                "- PASO 1 | agy | Primera tarea",
+                "* **paso 2** | ollama |   Segunda tarea con | barra",
+                "**PASO 3 | desconocido | Tercera tarea**",
+                "Paso 4 | agy |   ",
+                "RIESGOS: Posible latencia",
+            ]
+        )
+        res = orquesta.parse_plan(texto, ["agy", "ollama"])
+        self.assertEqual(res["riesgos"], "Posible latencia")
+        self.assertEqual(
+            res["pasos"],
+            [
+                {"n": 1, "ejecutor": "agy", "tarea": "Primera tarea", "valido": True, "motivo": None},
+                {"n": 2, "ejecutor": "ollama", "tarea": "Segunda tarea con | barra", "valido": True, "motivo": None},
+                {
+                    "n": 3,
+                    "ejecutor": "desconocido",
+                    "tarea": "Tercera tarea",
+                    "valido": False,
+                    "motivo": "ejecutor no permitido: desconocido",
+                },
+                {"n": 4, "ejecutor": "agy", "tarea": "", "valido": False, "motivo": "tarea vacía"},
+            ],
+        )
+
+        nueve = "\n".join(f"PASO {i} | agy | Tarea {i}" for i in range(1, 10))
+        res_recorte = orquesta.parse_plan(nueve + "\nRIESGOS: Tiempo", ["agy"])
+        self.assertEqual(len(res_recorte["pasos"]), 8)
+        self.assertEqual(res_recorte["pasos"][-1]["n"], 8)
+        self.assertEqual(res_recorte["riesgos"], "Tiempo (plan recortado a 8 pasos)")
+
+        res_recorte_sin_riesgos = orquesta.parse_plan(nueve, ["agy"])
+        self.assertEqual(len(res_recorte_sin_riesgos["pasos"]), 8)
+        self.assertEqual(res_recorte_sin_riesgos["riesgos"], "(plan recortado a 8 pasos)")
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class TestRelevoIntegrado(unittest.TestCase):
+    """Claude: puerta de V4 con proveedores simulados (sin comerciales ni tokens)."""
+
+    def setUp(self):
+        import tempfile as _tf
+        from synodia.store import Store
+        self.tmp = _tf.TemporaryDirectory()
+        self.home = Path(self.tmp.name)
+        self.store = Store(self.home / "synodia.db")
+        self.cfg = {"providers": {}, "allow_commercial": False, "timeout_s": 60, "session_summarizer": None}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def pedir(self, cadena, ejecutores=("fake", "codex")):
+        from synodia.orquestar import pedir_plan
+        dichos = []
+        tid, plan = pedir_plan(self.store, self.cfg, self.home, "añade pruebas", "p", None, "personal",
+                               list(cadena), list(ejecutores), say=dichos.append)
+        return tid, plan, dichos
+
+    def test_cuota_agotada_releva_con_el_mismo_paquete_sin_repreguntar(self):
+        tid, plan, dichos = self.pedir(["fake:ratelimit", "fake:fail", "fake:plan"])
+        _, atts = self.store.task(tid)
+        self.assertEqual([a["status"] for a in atts], ["rate_limited", "failed", "succeeded"])
+        self.assertEqual(len({a["prompt_sha"] for a in atts}), 1)          # mismo paquete en cada eslabón
+        self.assertEqual(sum(1 for a in atts if a["superseded_by"]), 2)
+        import json as _j
+        meta = _j.loads(self.store.task(tid)[0]["meta"])
+        self.assertEqual([r["a"] for r in meta["orquestacion"]["relevos"]], ["fake:fail", "fake:plan"])
+        self.assertEqual(meta["orquestador"], "fake:plan")
+        self.assertEqual([(p["n"], p["valido"]) for p in plan["pasos"]], [(1, True), (2, True)])
+        self.assertEqual(plan["riesgos"], "ninguno")
+        self.assertEqual(sum("relevo del orquestador" in d for d in dichos), 2)
+
+    def test_proveedor_fuera_de_la_cadena_nunca_entra_y_sin_relevo_falla_claro(self):
+        from synodia.policy import PolicyError
+        with self.assertRaises(PolicyError) as e:
+            self.pedir(["fake:ratelimit"])
+        self.assertIn("no queda relevo", str(e.exception))
+        tid = self.store.query("SELECT id FROM tasks WHERE kind='plan'")[0]["id"]
+        self.assertEqual({a["provider"] for a in self.store.task(tid)[1]}, {"fake:ratelimit"})
+
+    def test_sin_comerciales_planifica_el_local_y_los_saltados_quedan_explicados(self):
+        from synodia.orquestar import pedir_plan
+        dichos = []
+        # claude y codex no están habilitados en esta config: se saltan con motivo; planifica el simulado local.
+        tid, plan = pedir_plan(self.store, self.cfg, self.home, "x", "p", None, "work", ["claude", "codex", "fake:plan"],
+                               ["fake"], say=dichos.append)
+        self.assertTrue(any(d.startswith("orquestador claude saltado") for d in dichos))
+        self.assertEqual(self.store.task(tid)[1][0]["provider"], "fake:plan")
+
+    def test_el_orquestador_no_puede_invocar_synodia(self):
+        import json as _j
+        tid, plan, _ = self.pedir(["fake:nest-plan"])
+        out = self.store.task(tid)[1][0]["output"]
+        self.assertTrue(out.startswith("rc=") and not out.startswith("rc=0"), out)
+        self.assertIn("anidamiento", out)
+        self.assertEqual(plan["pasos"], [])
+        self.assertEqual(len(self.store.query("SELECT id FROM tasks WHERE kind='plan'")), 1)
+
+    def test_ejecutar_sin_si_no_lanza_y_con_si_lanza_cada_paso_valido_via_synodia(self):
+        from synodia.orquestar import ejecutar
+        tid, plan, _ = self.pedir(["fake:plan"], ejecutores=("fake",))
+        lanzados = []
+
+        class R:
+            returncode = 0
+
+        def run(argv, stdin=None):
+            lanzados.append(argv)
+            return R()
+        self.assertEqual(ejecutar(self.store, tid, None, False, say=lambda m: None, run=run), 3)
+        self.assertEqual(lanzados, [])
+        self.assertEqual(ejecutar(self.store, tid, None, True, say=lambda m: None, run=run), 0)
+        self.assertEqual(len(lanzados), 1)                              # el paso 2 (codex) no está permitido
+        self.assertEqual(lanzados[0][4:9], ["ask", "-p", "fake", "--data", "personal"])
+        self.assertEqual(lanzados[0][-2:], ["--", "escribe la prueba"])

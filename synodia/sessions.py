@@ -1,0 +1,128 @@
+"""Projects and sessions (D19): group requests as a conversation without resending the full history.
+
+Each task carries meta.project and meta.session. The full history stays local; when continuing a session,
+the V3 layered package (`capas.py`) is attached: project memory, summary made by a local model, literal
+turns, and older retrieved turns. What is attached, layer by layer, is recorded on the task for measurement.
+"""
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+
+NAME_RE = re.compile(r"^[\w][\w .:-]{0,59}$", re.UNICODE)
+
+
+def valid(name: str | None) -> bool:
+    return bool(name) and bool(NAME_RE.match(name))
+
+
+def answer_of(store, task_id: str) -> tuple[str | None, str | None]:
+    """Effective answer: that of the single succeeded attempt; in council, the first succeeded by arrival order."""
+    rows = store.query("SELECT provider, output FROM attempts WHERE task_id=? AND status='succeeded' AND "
+                       "superseded_by IS NULL ORDER BY ended_at", (task_id,))
+    return (rows[0]["provider"], rows[0]["output"] or "") if rows else (None, None)
+
+
+def turns(store, project: str, session: str) -> list[dict]:
+    """Session turns in order. If it is a branch (V5b), prepends those inherited from its parent with `from_session`."""
+    from .ramas import heredados
+
+    def propios(s):
+        return store.query("SELECT id, kind, status, objective, meta, created_at FROM tasks WHERE "
+                           "json_extract(meta,'$.project')=? AND json_extract(meta,'$.session')=? ORDER BY created_at",
+                           (project, s))
+    return heredados(store, project, session, propios) + propios(session)
+
+
+def listing(store) -> list[dict]:
+    """Projects with their sessions, most recent first, with the brief history of each (F5b)."""
+    rows = store.query(
+        "SELECT json_extract(meta,'$.project') project, json_extract(meta,'$.session') session, count(*) n, "
+        "min(created_at) first, max(created_at) last FROM tasks WHERE json_extract(meta,'$.session') IS NOT NULL "
+        "GROUP BY project, session ORDER BY last DESC")
+    for r in rows:
+        objs = store.query("SELECT objective, status FROM tasks WHERE json_extract(meta,'$.project')=? AND "
+                           "json_extract(meta,'$.session')=? ORDER BY created_at", (r["project"], r["session"]))
+        r["title"] = objs[0]["objective"][:80] if objs else r["session"]
+        r["recent"] = [{"objective": o["objective"][:80], "status": o["status"]} for o in reversed(objs[-3:])]
+    vistos = {(r["project"], r["session"]) for r in rows}
+    for f in store.query("SELECT project, session, parent, created_at FROM session_fork ORDER BY created_at DESC"):
+        if (f["project"], f["session"]) not in vistos:       # newly created branch, still without its own turns
+            rows.insert(0, {"project": f["project"], "session": f["session"], "n": 0, "first": f["created_at"],
+                            "last": f["created_at"], "title": f["session"], "recent": []})
+    parents = {(f["project"], f["session"]): f["parent"] for f in store.query("SELECT project, session, parent FROM session_fork")}
+    for r in rows:
+        r["parent"] = parents.get((r["project"], r["session"]))
+    return rows
+
+
+# --- V3 (note 91): layered memory ------------------------------------------------------------------------------
+RESUMIDOR_RULE = ("Actualiza el resumen de una conversación de trabajo. Escribe en español, en viñetas breves, como "
+                  "máximo {max} caracteres: decisiones, hechos comprobados, nombres de archivos y funciones, cifras y "
+                  "pendientes. Solo lo que dicen los turnos: no deduzcas ni inventes. Sin preámbulo ni comentarios.\n\nResumen previo:\n{previo}\n\nTurnos nuevos:\n{turnos}")
+
+
+def turnos_capas(store, project: str, session: str) -> list[dict]:
+    """Useful session turns (excluding rejected and failed), complete, in order: the entire local history."""
+    out = []
+    for t in turns(store, project, session):
+        meta = json.loads(t["meta"] or "{}")
+        if meta.get("verdict") == "rechazada" or t["status"] not in ("completed", "partial"):
+            continue
+        prov, ans = answer_of(store, t["id"])
+        if ans is not None:
+            out.append({"id": t["id"], "q": t["objective"], "a": ans.strip(), "prov": prov or ""})
+    return out
+
+
+def resumidor_local(adapter, timeout_s: float = 180):
+    """Summarizer using a local model (0 commercial tokens). If it fails, capas uses the extractive one and records it."""
+    if adapter.commercial:
+        raise ValueError("el resumidor de sesión debe ser local")
+
+    def resumir(previo: str, turnos: list[dict], max_chars: int) -> tuple[str, str]:
+        cuerpo = "\n\n".join(f"Usuario: {t['q'][:2000]}\nRespuesta: {t['a'][:4000]}" for t in turnos)
+        sp = adapter.spec(RESUMIDOR_RULE.format(max=max_chars, previo=previo or "(vacío)", turnos=cuerpo), None)
+        r = subprocess.run(sp.argv, input=sp.stdin, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", env=sp.env, timeout=timeout_s)
+        res = adapter.parse(r.stdout, r.stderr, r.returncode)
+        if not res.ok:
+            raise RuntimeError(f"{adapter.name}: {res.error_class} {str(res.error)[:200]}")
+        texto = re.sub(r"<think>.*?</think>", "", res.output, flags=re.S).strip()
+        return texto, f"local:{adapter.name}"
+    return resumir
+
+
+NOTAS_CHARS = 1500     # D45: open project notes (objective, rules, blockers, next actions)
+
+
+def memoria_proyecto(home, project: str, store=None, pregunta: str = "") -> str:
+    """Stable project layer (D45): instructions + live brief + open notes. Goes first in the package, alike
+    in Chat, Plan, and Agent, so any project chat knows what was decided in the others. No models."""
+    from .proyectos import leer_instrucciones
+    from .ficha import leer as leer_ficha
+    partes = []
+    inst = leer_instrucciones(home, project).strip()
+    if inst:
+        partes.append(f"### Instrucciones del proyecto\n{inst}")
+    fic = leer_ficha(home, project).strip()
+    if fic:
+        partes.append(f"### Ficha del proyecto (dónde estamos)\n{fic}")
+    if store is not None:
+        from .memory import brief
+        b = brief(store, project, pregunta or None, NOTAS_CHARS)
+        if b["included"] and b["text"].strip():
+            partes.append(f"### Notas del proyecto\n{b['text'].strip()}")
+    return "\n\n".join(partes)
+
+
+def paquete_sesion(store, cfg: dict, home, project: str, session: str, pregunta: str,
+                   presupuesto: str | None = None, registry: dict | None = None, *, en_seco: bool = False) -> dict:
+    from .capas import paquete
+    reg = registry if registry is not None else __import__("synodia.adapters", fromlist=["x"]).registry(cfg)
+    nombre = cfg.get("session_summarizer", "qwen-4b")
+    resumidor = resumidor_local(reg[nombre]) if nombre and nombre in reg and not reg[nombre].commercial else None
+    return paquete(store, project, session, pregunta, turnos_capas(store, project, session),
+                   presupuesto or cfg.get("session_budget", "normal"), memoria_proyecto(home, project, store, pregunta),
+                   resumidor, en_seco=en_seco)

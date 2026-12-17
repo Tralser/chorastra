@@ -1,0 +1,718 @@
+"""Pruebas de la ficha viva por proyecto. D45, paso 2."""
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import Mock
+
+from synodia import ficha
+from synodia.policy import PolicyError
+from synodia.proyectos import carpeta
+
+
+class TestFicha(unittest.TestCase):
+    def setUp(self):
+        self.temporal = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporal.cleanup)
+
+        self.home = Path(self.temporal.name)
+        self.p = "prueba"
+
+        self.base = ficha.render(
+            {
+                "Objetivo": "- Mantener el contexto del proyecto.",
+                "Decisiones": "- Usar un modelo local.",
+                "Hecho": "- Crear el proyecto.",
+                "Pendiente": "- Revisar las pruebas.",
+                "Archivos clave": "- synodia/ficha.py",
+                "Reglas": "- No enviar datos al exterior.",
+            }
+        )
+
+        self.eventos = [
+            {
+                "tipo": "plan",
+                "objetivo": "Implementar la ficha. Revisar el resultado.",
+                "resultado": "Implementación terminada.",
+            }
+        ]
+
+    def test_constantes(self):
+        self.assertEqual(
+            ficha.SECCIONES,
+            (
+                "Objetivo",
+                "Decisiones",
+                "Hecho",
+                "Pendiente",
+                "Archivos clave",
+                "Reglas",
+            ),
+        )
+        self.assertEqual(ficha.MAX_CHARS, 2500)
+
+        prompt = ficha.PROMPT_RESUMIDOR.format(max_chars=2500)
+        self.assertIn("2500", prompt)
+
+        posiciones = [
+            prompt.index(f"## {nombre}")
+            for nombre in ficha.SECCIONES
+        ]
+        self.assertEqual(posiciones, sorted(posiciones))
+
+    def test_parse_secciones_conocidas_y_desconocidas(self):
+        texto = (
+            "Texto introductorio.\n"
+            "## Objetivo\n"
+            "- Primer objetivo.\n"
+            "- Segundo objetivo.\n\n"
+            "## Desconocida\n"
+            "- Este contenido debe ignorarse.\n\n"
+            "## Reglas\n"
+            "- Trabajar en local.\n"
+        )
+
+        secciones = ficha.parse(texto)
+
+        self.assertEqual(tuple(secciones), ficha.SECCIONES)
+        self.assertEqual(
+            secciones["Objetivo"],
+            "- Primer objetivo.\n- Segundo objetivo.",
+        )
+        self.assertEqual(secciones["Reglas"], "- Trabajar en local.")
+        self.assertEqual(secciones["Decisiones"], "")
+        self.assertEqual(secciones["Hecho"], "")
+        self.assertEqual(secciones["Pendiente"], "")
+        self.assertEqual(secciones["Archivos clave"], "")
+        self.assertNotIn("Desconocida", secciones)
+        self.assertNotIn("ignorarse", ficha.render(secciones))
+
+    def test_parse_vacio(self):
+        self.assertEqual(
+            ficha.parse(""),
+            {nombre: "" for nombre in ficha.SECCIONES},
+        )
+
+    def test_render_orden_y_formato(self):
+        secciones = {
+            "Reglas": "- Regla.",
+            "Archivos clave": "- archivo.py",
+            "Pendiente": "- Pendiente.",
+            "Hecho": "- Terminado.",
+            "Decisiones": "- Decisión.",
+            "Objetivo": "- Objetivo.",
+        }
+
+        esperado = (
+            "## Objetivo\n- Objetivo.\n\n"
+            "## Decisiones\n- Decisión.\n\n"
+            "## Hecho\n- Terminado.\n\n"
+            "## Pendiente\n- Pendiente.\n\n"
+            "## Archivos clave\n- archivo.py\n\n"
+            "## Reglas\n- Regla."
+        )
+
+        self.assertEqual(ficha.render(secciones), esperado)
+        self.assertEqual(ficha.parse(esperado), secciones)
+        self.assertEqual(ficha.render(ficha.parse(esperado)), esperado)
+        self.assertFalse(esperado.endswith("\n"))
+
+    def test_render_incluye_secciones_vacias(self):
+        texto = ficha.render({"Objetivo": "- Uno."})
+
+        for nombre in ficha.SECCIONES:
+            self.assertIn(f"## {nombre}", texto)
+
+        self.assertEqual(ficha.parse(texto)["Objetivo"], "- Uno.")
+        self.assertEqual(ficha.parse(texto)["Reglas"], "")
+        self.assertFalse(texto.endswith("\n"))
+        self.assertEqual(ficha.render(ficha.parse(texto)), texto)
+
+    def test_render_recorta_sin_cortar_lineas(self):
+        originales = [
+            f"- Línea {i:03d} " + "x" * 100
+            for i in range(60)
+        ]
+
+        texto = ficha.render(
+            {
+                "Objetivo": "- Conservar este objetivo.",
+                "Hecho": "\n".join(originales),
+                "Reglas": "- Conservar esta regla.",
+            }
+        )
+
+        self.assertLessEqual(len(texto), ficha.MAX_CHARS)
+
+        secciones = ficha.parse(texto)
+        resultado = secciones["Hecho"].splitlines()
+
+        self.assertEqual(resultado[-1], "…")
+        self.assertEqual(resultado[:-1], originales[:len(resultado) - 1])
+        self.assertLess(len(resultado) - 1, len(originales))
+        self.assertEqual(
+            secciones["Objetivo"],
+            "- Conservar este objetivo.",
+        )
+        self.assertEqual(secciones["Reglas"], "- Conservar esta regla.")
+        self.assertEqual(ficha.render(secciones), texto)
+
+    def test_render_linea_individual_demasiado_larga(self):
+        texto = ficha.render(
+            {
+                "Objetivo": "- Objetivo breve.",
+                "Hecho": "x" * 5000,
+            }
+        )
+
+        self.assertLessEqual(len(texto), ficha.MAX_CHARS)
+        self.assertEqual(ficha.parse(texto)["Hecho"], "…")
+        self.assertEqual(
+            ficha.parse(texto)["Objetivo"],
+            "- Objetivo breve.",
+        )
+
+    def test_render_recorta_varias_secciones(self):
+        texto = ficha.render(
+            {
+                "Decisiones": "\n".join(
+                    f"- D{i} " + "d" * 100 for i in range(30)
+                ),
+                "Hecho": "\n".join(
+                    f"- H{i} " + "h" * 100 for i in range(30)
+                ),
+                "Reglas": "- Regla breve.",
+            }
+        )
+
+        secciones = ficha.parse(texto)
+        self.assertLessEqual(len(texto), ficha.MAX_CHARS)
+        self.assertTrue(secciones["Decisiones"].endswith("…"))
+        self.assertTrue(secciones["Hecho"].endswith("…"))
+        self.assertEqual(secciones["Reglas"], "- Regla breve.")
+
+    def test_lectura_inicial(self):
+        self.assertEqual(ficha.leer(self.home, self.p), "")
+        self.assertEqual(ficha.historial(self.home, self.p), [])
+        self.assertIsNone(ficha.propuesta(self.home, self.p))
+
+    def test_guardar_normaliza_y_valida(self):
+        texto = "## Objetivo\n- Una tarea.\n\n## Otra\n- Ignorar."
+        resultado = ficha.guardar(self.home, self.p, texto)
+
+        esperada = ficha.render({"Objetivo": "- Una tarea."})
+
+        self.assertEqual(ficha.leer(self.home, self.p), esperada)
+        self.assertEqual(resultado["chars"], len(esperada))
+        self.assertEqual(resultado["fuente"], "humano")
+        self.assertRegex(
+            resultado["version"],
+            r"^\d{8}-\d{6}-\d{6}$",
+        )
+
+        with self.assertRaises(TypeError):
+            ficha.guardar(self.home, self.p, None)
+
+        self.assertEqual(ficha.leer(self.home, self.p), esperada)
+
+    def test_guardar_dos_veces_conserva_anterior(self):
+        ficha.guardar(self.home, self.p, self.base)
+        self.assertEqual(ficha.historial(self.home, self.p), [])
+
+        nueva = ficha.render({"Objetivo": "- Nuevo objetivo."})
+        resultado = ficha.guardar(
+            self.home,
+            self.p,
+            nueva,
+            fuente="qwen-4b",
+        )
+
+        versiones = ficha.historial(self.home, self.p)
+
+        self.assertEqual(len(versiones), 1)
+        self.assertEqual(versiones[0]["chars"], len(self.base))
+        self.assertEqual(
+            ficha.leer_version(
+                self.home,
+                self.p,
+                versiones[0]["version"],
+            ),
+            self.base,
+        )
+        self.assertEqual(ficha.leer(self.home, self.p), nueva)
+        self.assertEqual(resultado["fuente"], "qwen-4b")
+        self.assertEqual(resultado["chars"], len(nueva))
+
+    def test_leer_version_invalida(self):
+        versiones = [
+            "",
+            "../ficha",
+            "../../secreto",
+            "20261217-123456",
+            "20261217-123456-123456.md",
+            "20261217-123456-123456\n",
+            "20261217-123456-123456/otro",
+            None,
+        ]
+
+        for version in versiones:
+            with self.subTest(version=version):
+                with self.assertRaises(PolicyError):
+                    ficha.leer_version(self.home, self.p, version)
+
+    def test_historial_maximo_30_versiones(self):
+        guardadas = []
+
+        for i in range(36):
+            texto = ficha.render({"Objetivo": f"- Versión {i}."})
+            guardadas.append(texto)
+            ficha.guardar(self.home, self.p, texto)
+
+        versiones = ficha.historial(self.home, self.p)
+
+        self.assertEqual(len(versiones), 30)
+
+        nombres = [entrada["version"] for entrada in versiones]
+        self.assertEqual(nombres, sorted(nombres, reverse=True))
+        self.assertEqual(len(set(nombres)), 30)
+
+        recuperadas = [
+            ficha.leer_version(self.home, self.p, version)
+            for version in nombres
+        ]
+
+        self.assertEqual(recuperadas, list(reversed(guardadas[-31:-1])))
+        self.assertEqual(ficha.leer(self.home, self.p), guardadas[-1])
+
+    def test_borrado_anterior_vacia(self):
+        self.assertEqual(ficha.borrado("", self.base), 0.0)
+        self.assertEqual(
+            ficha.borrado(ficha.render({}), self.base),
+            0.0,
+        )
+
+    def test_borrado_cincuenta_por_ciento(self):
+        anterior = "## Hecho\n- Configuración.\n- Pruebas."
+        nueva = "## Hecho\n- configuracion."
+
+        self.assertEqual(ficha.borrado(anterior, nueva), 0.5)
+
+    def test_borrado_ignora_cabeceras_y_movimientos(self):
+        anterior = "## Pendiente\n- Revisar código.\n\n"
+        nueva = "## Hecho\n- REVISAR CODIGO."
+
+        self.assertEqual(ficha.borrado(anterior, nueva), 0.0)
+        self.assertEqual(ficha.borrado(anterior, ""), 1.0)
+
+    def test_actualizar_sin_resumidor(self):
+        ficha.guardar(self.home, self.p, self.base)
+
+        resultado = ficha.actualizar(
+            self.home,
+            self.p,
+            self.eventos,
+        )
+
+        actual = ficha.leer(self.home, self.p)
+        secciones = ficha.parse(actual)
+        anteriores = ficha.parse(self.base)
+
+        self.assertEqual(resultado["estado"], "aplicada")
+        self.assertEqual(resultado["fuente"], "extractivo")
+        self.assertIsNone(resultado["error"])          # sin modelo no es un fallo
+        self.assertEqual(resultado["chars"], len(actual))
+        self.assertIn(
+            "- plan: Implementar la ficha.",
+            secciones["Hecho"],
+        )
+        self.assertNotIn("Revisar el resultado.", secciones["Hecho"])
+
+        for nombre in ficha.SECCIONES:
+            if nombre != "Hecho":
+                self.assertEqual(secciones[nombre], anteriores[nombre])
+
+        repetido = ficha.actualizar(
+            self.home,
+            self.p,
+            self.eventos,
+        )
+
+        self.assertEqual(repetido["estado"], "igual")
+        self.assertEqual(repetido["fuente"], "extractivo")
+        self.assertEqual(ficha.leer(self.home, self.p), actual)
+        self.assertEqual(
+            secciones["Hecho"].count("- plan: Implementar la ficha."),
+            1,
+        )
+        self.assertEqual(len(ficha.historial(self.home, self.p)), 1)
+
+    def test_extractivo_varios_eventos_y_limite_objetivo(self):
+        eventos = [
+            {
+                "tipo": "agente",
+                "objetivo": "A" * 300,
+                "resultado": "Completado.",
+            },
+            {
+                "tipo": "chat",
+                "objetivo": "Resolver la duda. Segunda frase.",
+                "resultado": "Sirvió.",
+            },
+            {
+                "tipo": "chat",
+                "objetivo": "Resolver la duda. Otra frase.",
+                "resultado": "Sirvió.",
+            },
+        ]
+
+        resultado = ficha.actualizar(self.home, self.p, eventos)
+        hecho = ficha.parse(ficha.leer(self.home, self.p))["Hecho"]
+
+        self.assertEqual(resultado["estado"], "aplicada")
+        self.assertEqual(
+            hecho.splitlines(),
+            [
+                "- agente: " + "A" * 160,
+                "- chat: Resolver la duda.",
+            ],
+        )
+
+    def test_actualizar_con_resumidor_conservador(self):
+        ficha.guardar(self.home, self.p, self.base)
+
+        secciones = ficha.parse(self.base)
+        secciones["Hecho"] += "\n- Implementar la ficha."
+        esperada = ficha.render(secciones)
+
+        resumidor = Mock(return_value=(esperada, "qwen-4b"))
+
+        resultado = ficha.actualizar(
+            self.home,
+            self.p,
+            self.eventos,
+            resumidor=resumidor,
+        )
+
+        resumidor.assert_called_once_with(
+            self.base,
+            [
+                {
+                    "objective": "Implementar la ficha. Revisar el resultado.",
+                    "answer": "Implementación terminada.",
+                    "kind": "plan",
+                }
+            ],
+            ficha.MAX_CHARS,
+        )
+
+        self.assertEqual(
+            resultado,
+            {
+                "estado": "aplicada",
+                "fuente": "qwen-4b",
+                "error": None,
+                "chars": len(esperada),
+            },
+        )
+        self.assertEqual(ficha.leer(self.home, self.p), esperada)
+        self.assertIsNone(ficha.propuesta(self.home, self.p))
+
+    def test_actualizar_recorta_resultado_a_1500(self):
+        eventos = [
+            {
+                "tipo": "agente",
+                "objetivo": "Realizar tarea.",
+                "resultado": "x" * 2000,
+            }
+        ]
+
+        resumidor = Mock(return_value=(self.base, "qwen-4b"))
+
+        ficha.actualizar(
+            self.home,
+            self.p,
+            eventos,
+            resumidor=resumidor,
+        )
+
+        resumidor.assert_called_once_with(
+            "",
+            [
+                {
+                    "objective": "Realizar tarea.",
+                    "answer": "x" * 1500,
+                    "kind": "agente",
+                }
+            ],
+            ficha.MAX_CHARS,
+        )
+        self.assertEqual(len(eventos[0]["resultado"]), 2000)
+
+    def test_actualizar_resumidor_sin_cambios(self):
+        ficha.guardar(self.home, self.p, self.base)
+        resumidor = Mock(return_value=(self.base, "qwen-4b"))
+
+        resultado = ficha.actualizar(
+            self.home,
+            self.p,
+            self.eventos,
+            resumidor=resumidor,
+        )
+
+        self.assertEqual(
+            resultado,
+            {
+                "estado": "igual",
+                "fuente": "qwen-4b",
+                "error": None,
+                "chars": len(self.base),
+            },
+        )
+        self.assertEqual(ficha.historial(self.home, self.p), [])
+        self.assertIsNone(ficha.propuesta(self.home, self.p))
+
+    def test_actualizar_borrado_excesivo_y_aceptar(self):
+        ficha.guardar(self.home, self.p, self.base)
+
+        reducida = ficha.render(
+            {"Objetivo": "- Mantener el contexto del proyecto."}
+        )
+        resumidor = Mock(return_value=(reducida, "qwen-4b"))
+
+        resultado = ficha.actualizar(
+            self.home,
+            self.p,
+            self.eventos,
+            resumidor=resumidor,
+        )
+
+        self.assertGreater(ficha.borrado(self.base, reducida), 0.20)
+        self.assertEqual(
+            resultado,
+            {
+                "estado": "propuesta",
+                "fuente": "qwen-4b",
+                "error": None,
+                "chars": len(reducida),
+            },
+        )
+        self.assertEqual(ficha.leer(self.home, self.p), self.base)
+        self.assertEqual(ficha.propuesta(self.home, self.p), reducida)
+        self.assertEqual(ficha.historial(self.home, self.p), [])
+
+        aceptada = ficha.aceptar_propuesta(self.home, self.p)
+
+        self.assertEqual(aceptada["fuente"], "propuesta")
+        self.assertEqual(aceptada["chars"], len(reducida))
+        self.assertEqual(ficha.leer(self.home, self.p), reducida)
+        self.assertIsNone(ficha.propuesta(self.home, self.p))
+
+        versiones = ficha.historial(self.home, self.p)
+        self.assertEqual(len(versiones), 1)
+        self.assertEqual(
+            ficha.leer_version(
+                self.home,
+                self.p,
+                versiones[0]["version"],
+            ),
+            self.base,
+        )
+
+    def test_descartar_propuesta(self):
+        ficha.guardar(self.home, self.p, self.base)
+        reducida = ficha.render({"Hecho": "- Otra tarea."})
+        resumidor = Mock(return_value=(reducida, "qwen-4b"))
+
+        ficha.actualizar(
+            self.home,
+            self.p,
+            self.eventos,
+            resumidor=resumidor,
+        )
+
+        self.assertEqual(ficha.propuesta(self.home, self.p), reducida)
+
+        ficha.descartar_propuesta(self.home, self.p)
+        ficha.descartar_propuesta(self.home, self.p)
+
+        self.assertIsNone(ficha.propuesta(self.home, self.p))
+        self.assertEqual(ficha.leer(self.home, self.p), self.base)
+
+    def test_borrado_exactamente_20_por_ciento_se_aplica(self):
+        anterior = ficha.render(
+            {"Hecho": "\n".join(f"- Tarea {i}." for i in range(5))}
+        )
+        nueva = ficha.render(
+            {"Hecho": "\n".join(f"- Tarea {i}." for i in range(4))}
+        )
+
+        ficha.guardar(self.home, self.p, anterior)
+        resumidor = Mock(return_value=(nueva, "qwen-4b"))
+
+        resultado = ficha.actualizar(
+            self.home,
+            self.p,
+            self.eventos,
+            resumidor=resumidor,
+        )
+
+        self.assertEqual(ficha.borrado(anterior, nueva), 0.20)
+        self.assertEqual(resultado["estado"], "aplicada")
+        self.assertEqual(ficha.leer(self.home, self.p), nueva)
+        self.assertIsNone(ficha.propuesta(self.home, self.p))
+
+    def test_actualizar_resumidor_con_excepcion(self):
+        ficha.guardar(self.home, self.p, self.base)
+        resumidor = Mock(side_effect=RuntimeError("Modelo no disponible."))
+
+        resultado = ficha.actualizar(
+            self.home,
+            self.p,
+            self.eventos,
+            resumidor=resumidor,
+        )
+
+        actual = ficha.leer(self.home, self.p)
+
+        self.assertEqual(resultado["estado"], "aplicada")
+        self.assertEqual(resultado["fuente"], "extractivo")
+        self.assertTrue(resultado["error"])
+        self.assertIn("Modelo no disponible", resultado["error"])
+        self.assertEqual(resultado["chars"], len(actual))
+        self.assertIn("- plan: Implementar la ficha.", actual)
+        self.assertIn("- Usar un modelo local.", actual)
+
+    def test_actualizar_resumidor_vacio(self):
+        respuestas = [
+            "",
+            "   \n",
+            "Texto sin secciones conocidas.",
+            "## Desconocida\n- Algo.",
+            ficha.render({}),
+        ]
+
+        for i, respuesta in enumerate(respuestas):
+            with self.subTest(respuesta=respuesta):
+                proyecto = f"prueba{i}"
+                resumidor = Mock(return_value=(respuesta, "qwen-4b"))
+
+                resultado = ficha.actualizar(
+                    self.home,
+                    proyecto,
+                    self.eventos,
+                    resumidor=resumidor,
+                )
+
+                self.assertEqual(resultado["estado"], "aplicada")
+                self.assertEqual(resultado["fuente"], "extractivo")
+                self.assertTrue(resultado["error"])
+                self.assertIn(
+                    "- plan: Implementar la ficha.",
+                    ficha.leer(self.home, proyecto),
+                )
+
+    def test_aislamiento_entre_proyectos(self):
+        otro = "otro"
+        ficha.guardar(self.home, self.p, self.base)
+
+        otra_ficha = ficha.render({"Objetivo": "- Otro proyecto."})
+        ficha.guardar(self.home, otro, otra_ficha)
+
+        resumidor = Mock(
+            return_value=(ficha.render({"Hecho": "- Cambio."}), "qwen-4b")
+        )
+
+        ficha.actualizar(
+            self.home,
+            self.p,
+            self.eventos,
+            resumidor=resumidor,
+        )
+
+        self.assertIsNotNone(ficha.propuesta(self.home, self.p))
+        self.assertIsNone(ficha.propuesta(self.home, otro))
+        self.assertEqual(ficha.leer(self.home, otro), otra_ficha)
+        self.assertEqual(ficha.historial(self.home, otro), [])
+
+    def test_archivos_en_carpeta_del_proyecto(self):
+        ficha.guardar(self.home, self.p, self.base)
+        ficha.guardar(self.home, self.p, self.base)
+
+        base = carpeta(self.home, self.p)
+
+        self.assertTrue((base / "ficha.md").is_file())
+        self.assertTrue((base / "ficha_hist").is_dir())
+        self.assertEqual(len(list((base / "ficha_hist").glob("*.md"))), 1)
+        self.assertEqual(list(base.rglob("*.tmp")), [])
+
+
+
+class TestEvalRecuerda(unittest.TestCase):
+    def test_two_independent_conditions_with_synthetic_project(self):
+        from types import SimpleNamespace
+        from synodia.eval_recuerda import HECHOS, evaluar
+
+        def responder(adapter, prompt):
+            for tema, valor in HECHOS.items():
+                if f"«{tema}»" in prompt:
+                    return (valor if valor in prompt else "NO SÉ"), {}
+            self.fail("Pregunta sintética desconocida")
+
+        result = evaluar(SimpleNamespace(default_model="fake"), responder)
+        self.assertEqual(result["preguntas"], 10)
+        self.assertEqual(result["aciertos"], {"con_paquete": 10, "sin_paquete": 0})
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class TestPaqueteDeProyecto(unittest.TestCase):
+    """D45, paso 3: instrucciones + ficha + notas abiertas van juntas a Chat, Plan y Agente."""
+
+    def test_memoria_proyecto_compone_las_tres_capas(self):
+        from synodia import proyectos
+        from synodia.sessions import memoria_proyecto
+        from synodia.store import Store
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d)
+            st = Store(home / "s.db")
+            self.assertEqual(memoria_proyecto(home, "p", st, "x"), "")
+            proyectos.guardar_instrucciones(home, "p", "Responde breve.")
+            ficha.guardar(home, "p", "## Decisiones\n- La UI vive en ui_v2.js")
+            st.add_note("rule", "Preserve protected folders", project="p")
+            st.add_note("rule", "Nota de otro proyecto", project="q")
+            m = memoria_proyecto(home, "p", st, "interfaz")
+            self.assertLess(m.index("Responde breve."), m.index("La UI vive en ui_v2.js"))
+            self.assertLess(m.index("La UI vive en ui_v2.js"), m.index("Preserve protected folders"))
+            self.assertNotIn("otro proyecto", m)                       # nada se filtra entre proyectos
+            self.assertEqual(memoria_proyecto(home, "p"), m.split("\n\n### Notas")[0])   # sin store, sin notas
+
+
+class TestAgenteRecibeLaMemoria(unittest.TestCase):
+    def test_prompt_del_agente_lleva_ficha(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from test_agent import FakeAgentAdapter, _git, _init_repo
+        from synodia import agent
+        from synodia.store import Store
+
+        class Espia(FakeAgentAdapter):
+            visto = None
+
+            def spec(self, prompt, *a, **k):
+                Espia.visto = prompt
+                return super().spec(prompt, *a, **k)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp); repo, home = root / "repo", root / "home"
+            home.mkdir(); _init_repo(repo)
+            (repo / "README.md").write_text("hola\n", encoding="utf-8")
+            _git(repo, "add", "-A"); _git(repo, "commit", "-m", "init")
+            ficha.guardar(home, "p", "## Pendiente\n- Integrar el paquete de proyecto")
+            store = Store(home / "synodia.db")
+            cfg = {"providers": {"fake": {"enabled": True, "data": ["personal"]}}, "allow_commercial": False}
+            tid = agent.run_agent(store, cfg, home, repo, "Crea hola.txt", "fake", adapter=Espia(), proyecto="p")
+            self.assertIn("Integrar el paquete de proyecto", Espia.visto)
+            self.assertIn("## Tarea\nCrea hola.txt", Espia.visto)
+            agent.workcopy.discard(agent.info_of(store, tid))

@@ -1,0 +1,223 @@
+"""V4 (note 88): Synodia requests the plan from the user's chain orchestrator and executes it itself.
+
+The orchestrator responds in text mode, without tools, and never launches Synodia (D13). If it fails due to quota,
+timeout, or provider error, the role passes to the next one in the chain **that the user set**, with the same prompt
+(same V3 package, same hash). No provider outside the chain enters this path (D32). If no commercial provider
+remains, the last local link (e.g. ollama) keeps planning, and the deterministic core (routing, memory, quotas)
+does not depend on any model.
+"""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import time
+
+from . import adapters as ad
+from . import orquesta
+from .policy import PolicyError, admit
+
+
+def estado_de(store, cfg, reg: dict, nombres: list[str], data: str) -> tuple[dict, dict]:
+    """(state for orquesta.disponibles, adapters) for each name in the chain. 0 tokens."""
+    from .router import reserve_state
+    from .cli import resolve_adapters
+    estado, adapters = {}, {}
+    for n in nombres:
+        try:
+            (x,) = resolve_adapters([n], reg)
+        except PolicyError:
+            continue                                   # no state: disponibles() skips it with reason
+        adapters[n] = x
+        e = {"instalado": x.simulated or x.available(), "habilitado": True, "admite_datos": True,
+             "reserva": False, "limitado_hasta": None}
+        if not x.simulated:
+            try:
+                admit(cfg, x, data)
+            except PolicyError as err:
+                msg = str(err)
+                e["habilitado" if ("habilitado" in msg or "allow_commercial" in msg) else "admite_datos"] = False
+            if x.commercial:
+                rem, _ = reserve_state(store, cfg, x)
+                e["reserva"] = rem is not None and rem <= cfg.get("quota_reserve_pct", 5)
+        estado[n] = e
+    return estado, adapters
+
+
+def pedir_plan(store, cfg, home, objetivo: str, project: str, session: str | None, data: str,
+               cadena: list[str], ejecutores: list[str], presupuesto: str | None = None,
+               timeout_s: float | None = None, use_reserve: bool = False, say=print) -> tuple[str, dict]:
+    """Creates the `plan` task, walks the chain with handoff, and returns (task_id, parsed plan)."""
+    from .cli import pick_model, pre_send_checks
+    from .runner import run_attempt
+    from .sessions import memoria_proyecto, paquete_sesion
+    reg = ad.registry(cfg)
+    estado, adapters = estado_de(store, cfg, reg, cadena, data)
+    usables, saltados = orquesta.disponibles(cadena, estado, time.time())
+    for n, motivo in saltados:
+        say(f"orquestador {n} saltado: {motivo}")
+    if not usables:
+        raise PolicyError("Ningún orquestador de la cadena está disponible (" +
+                          "; ".join(f"{n}: {m}" for n, m in saltados) + "). Añade uno local al final de la cadena.")
+    hist = None
+    if session:
+        pk = paquete_sesion(store, cfg, home, project, session, objetivo, presupuesto)
+        texto = pk["text"]
+        hist = {"tasks": pk["literal_ids"] + pk["recuperados_ids"], "chars": pk["chars"], "capas": pk["capas"],
+                "presupuesto": pk["presupuesto"], "resumen": pk["resumen"], "completo_chars": pk["completo_chars"]}
+    else:
+        texto = memoria_proyecto(home, project, store, objetivo)
+        texto = f"## Memoria del proyecto\n{texto}" if texto else ""
+    prompt = orquesta.prompt_plan(texto, objetivo, ejecutores)
+    import hashlib
+    sha = hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:16]
+    primero = adapters[usables[0]]
+    model, _ = pick_model(cfg, primero, "plan", None, None)
+    tid, (aid,) = store.create_task(
+        "plan", objetivo, [{"provider": primero.name, "model": model, "simulated": primero.simulated,
+                            "prompt_sha": sha, "prompt_chars": len(prompt)}],
+        meta={"data": data, "prompt": prompt, "project": project, "session": session, "session_history": hist,
+              "orquestacion": {"cadena": cadena, "ejecutores": ejecutores, "saltados": saltados, "relevos": []}})
+    relevos, i = [], 0
+    while True:
+        x = adapters[usables[i]]
+        try:
+            if x.commercial and not x.simulated:
+                pre_send_checks(store, cfg, x, use_reserve)
+            run_attempt(store, tid, aid, x, prompt, model, home / "runs" / aid, timeout_s or cfg["timeout_s"])
+        except PolicyError as e:     # e.g. unconfirmed account or spend cap: treated as unavailable
+            store.attempt_finish(aid, "failed", error_class="policy", error=str(e))
+            say(f"orquestador {x.name} no enviado: {e}")
+        _, atts = store.task(tid)
+        att = next(r for r in atts if r["id"] == aid)
+        if att["status"] == "succeeded":
+            break
+        siguiente = i + 1
+        relevable = orquesta.relevable(att["status"], att["error_class"]) or att["error_class"] == "policy"
+        if not relevable or siguiente >= len(usables):
+            store.set_meta(tid, "orquesta.sin_relevo", orquestacion={"cadena": cadena, "ejecutores": ejecutores,
+                                                                     "saltados": saltados, "relevos": relevos})
+            raise PolicyError(f"El orquestador {x.name} terminó en {att['status']} ({att['error_class']}) y no "
+                              f"queda relevo en la cadena. Tarea {tid}.")
+        nuevo = adapters[usables[siguiente]]
+        model, _ = pick_model(cfg, nuevo, "plan", None, None)
+        _, aid = store.supersede(aid, nuevo.name, model, nuevo.simulated)
+        relevos.append({"de": x.name, "a": nuevo.name, "motivo": f"{att['status']}/{att['error_class']}",
+                        "prompt_sha": sha})
+        store.set_meta(tid, "orquesta.relevo", orquestacion={"cadena": cadena, "ejecutores": ejecutores,
+                                                             "saltados": saltados, "relevos": relevos})
+        say(f"relevo del orquestador: {x.name} ({att['status']}) → {nuevo.name}, mismo paquete (sha {sha})")
+        i = siguiente
+    plan = orquesta.parse_plan(att["output"] or "", ejecutores)
+    store.set_meta(tid, "orquesta.plan", plan=plan, orquestador=att["provider"])
+    return tid, plan
+
+
+def ejecutar_argv(paso: dict, project: str, session: str | None, data: str) -> list[str]:
+    argv = [sys.executable, "-B", "-m", "synodia", "ask", "-p", paso["ejecutor"], "--data", data,
+            "--project", project]
+    if session:
+        argv += ["--session", session]
+    return argv + ["--", paso["tarea"]]
+
+
+def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=print,
+             run=subprocess.run, home=None) -> int:
+    """Synodia (not the orchestrator) launches each valid step with `synodia ask` in the session. Without --si, only prints."""
+    t, _ = store.task(tid)
+    if not t or t["kind"] != "plan":
+        raise PolicyError(f"{tid} no es una tarea de plan")
+    meta = json.loads(t["meta"])
+    plan = meta.get("plan") or {}
+    validos = [p for p in plan.get("pasos", []) if p["valido"]]
+    pasos = [p for p in validos if not pasos_elegidos or p["n"] in pasos_elegidos]
+    if not pasos:
+        raise PolicyError("El plan no tiene pasos válidos que ejecutar.")
+    for p in pasos:
+        say(f"paso {p['n']} → {p['ejecutor']}: {p['tarea']}")
+    if not si:
+        say("(sin --si no se ejecuta nada: cada paso gasta la cuota de su ejecutor)")
+        return 3
+    from .permisos import record
+    record(store, tid, "plan", "cli", pasos=[p["n"] for p in pasos])
+    for p in pasos:
+        r = run(ejecutar_argv(p, meta.get("project") or "general", meta.get("session"), meta.get("data", "personal")),
+                stdin=subprocess.DEVNULL)
+        if r.returncode != 0:
+            say(f"paso {p['n']} terminó con código {r.returncode}; se detiene la ejecución del plan")
+            return r.returncode
+    if len(pasos) == len(validos):
+        store.set_meta(tid, "plan.ejecutado", ejecutado=True)
+        if home is not None:
+            from .ficha_cli import al_terminar
+            al_terminar(store, home, tid)
+    return 0
+
+
+# --- CLI -----------------------------------------------------------------------------------------------------------
+def _lista(s: str | None) -> list[str] | None:
+    return [x.strip() for x in s.split(",") if x.strip()] if s else None
+
+
+def cmd_orquestador(a) -> int:
+    from .cli import ctx
+    home, _, cfg = ctx()
+    if a.cadena or a.ejecutores:
+        validos = set(ad.registry(cfg))
+        orquesta.set_(home, a.proyecto, cadena=_lista(a.cadena), ejecutores=_lista(a.ejecutores),
+                      nombres_validos=validos)
+    r = orquesta.get(home, a.proyecto)
+    print(f"{a.proyecto}: orquesta {' → '.join(r['cadena'])} · ejecutan {', '.join(r['ejecutores'])}")
+    return 0
+
+
+def cmd_plan(a) -> int:
+    from .cli import ctx
+    from .guard import check_nesting
+    from .sessions import valid
+    home, store, cfg = ctx()
+    check_nesting(store)                       # D13: a Synodia attempt cannot request plans
+    if a.args[0] == "ejecutar":
+        if len(a.args) != 2:
+            raise PolicyError("Uso: synodia plan ejecutar <tarea> [--paso N] [--si]")
+        return ejecutar(store, a.args[1], a.paso, a.si, home=home)
+    a.objetivo = " ".join(a.args).strip()
+    if not a.objetivo or not valid(a.project) or (a.session and not valid(a.session)):
+        raise PolicyError("Uso: synodia plan \"objetivo\" --project P [--session S]")
+    roles = orquesta.get(home, a.project)
+    cadena = _lista(a.cadena) or roles["cadena"]           # --cadena: only for this call (and tests)
+    tid, plan = pedir_plan(store, cfg, home, a.objetivo, a.project, a.session, a.data, cadena, roles["ejecutores"]
+                           if not a.ejecutores else _lista(a.ejecutores), a.presupuesto, a.timeout, a.use_reserve,
+                           say=lambda m: print(m, file=sys.stderr))
+    t, atts = store.task(tid)
+    quien = next(x["provider"] for x in atts if x["status"] == "succeeded")
+    print(f"plan {tid} (orquestó {quien}):")
+    for p in plan["pasos"]:
+        print(f"  {p['n']}. [{p['ejecutor']}] {p['tarea']}" + ("" if p["valido"] else f"  ✗ {p['motivo']}"))
+    if plan.get("riesgos"):
+        print(f"  riesgos: {plan['riesgos']}")
+    if not plan["pasos"]:
+        print("  (el orquestador no devolvió pasos con el formato pedido)")
+    print(f"ejecutar: synodia plan ejecutar {tid} --si")
+    return 0 if plan["pasos"] else 3
+
+
+def register(sub) -> None:
+    x = sub.add_parser("orquestador", help="quién orquesta (cadena de respaldo) y quién ejecuta, por proyecto (V4)")
+    x.add_argument("proyecto", nargs="?", default="general")
+    x.add_argument("--cadena", help="p. ej. claude,codex,agy,ollama: relevo en ese orden, y solo entre ellos")
+    x.add_argument("--ejecutores", help="p. ej. agy,ollama")
+    x.set_defaults(fn=cmd_orquestador)
+    x = sub.add_parser("plan", help="pide un plan al orquestador (con relevo por la cadena) y lo ejecuta Synodia (V4)")
+    x.add_argument("args", nargs="+", metavar="OBJETIVO | ejecutar TAREA",
+                   help="objetivo del plan, o «ejecutar <tarea>» para lanzar sus pasos")
+    x.add_argument("--project", default="general"); x.add_argument("--session")
+    x.add_argument("--data", default="personal")
+    x.add_argument("--presupuesto", choices=["economico", "normal", "profundo"])
+    x.add_argument("--cadena", help="sustituye la cadena del proyecto solo en esta llamada")
+    x.add_argument("--ejecutores")
+    x.add_argument("--timeout", type=float)
+    x.add_argument("--use-reserve", action="store_true")
+    x.add_argument("--paso", type=int, action="append", help="ejecutar: solo ese paso (repetible)")
+    x.add_argument("--si", action="store_true", help="ejecutar: lanza los pasos (gasta cuota de cada ejecutor)")
+    x.set_defaults(fn=cmd_plan)

@@ -1,0 +1,218 @@
+<p align="center">
+  <img src="docs/assets/hero.svg" alt="Synodia: the AIs you already have, working as one team. An orrery with Claude, Codex, Gemini and local models orbiting Synodia." width="100%">
+</p>
+
+<p align="center">
+  <a href="#our-goal">Our goal</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#what-you-can-do">What you can do</a> ·
+  <a href="#what-a-call-really-costs">Token costs</a> ·
+  <a href="#safe-by-default">Safety</a> ·
+  <a href="#project-status">Status</a> ·
+  <a href="#documentation">Docs</a>
+</p>
+
+**Synodia is a desktop app and CLI that coordinates the AI plans and local models you already have.** It sends
+each piece of work to Claude, Codex, Gemini or a model on your own machine. It keeps the project's memory across
+all of them, and it estimates what a call will cost before you send it.
+
+It runs on your computer, uses each provider's official client with your own sign-in, and needs no API keys and
+no Python packages.
+
+> *Synodía* (συνοδία) is Greek for a company of people travelling together.
+
+## Our goal
+
+**Get the most good work out of the AI you already have, with the fewest tokens and no loss of quality.**
+
+Today every AI lives in its own app, with its own memory, limits and habits. You end up as the go-between: copying
+context from one to another, watching quotas and checking the results. Synodia aims to take over that job and be the
+one place where you plan, build and review with all of them.
+
+What we want it to be:
+
+- **One workspace for every AI.** Paid plans and local models work side by side on the same projects, with the same
+  memory.
+- **Yours to arrange.** Any capable model can lead, and any other can do the work. Changing one never means starting
+  again.
+- **Careful with tokens.** Ordinary code does everything that doesn't need a model. Paid calls are for the work that
+  deserves them.
+- **Worth trusting.** You can see what was sent, what it cost and what changed, and you have the last word before
+  anything touches your files.
+- **Easy for anyone.** Everything works from the app, without a terminal, with whichever AIs you have, even if they
+  are all free and local.
+- **Built with itself.** Synodia is developed using Synodia, so we run into its problems before you do.
+
+Some of this works today and some is still ahead. [Project status](#project-status) shows which is which.
+
+## Why Synodia
+
+| When you use several AIs by hand | With Synodia |
+|---|---|
+| One plan runs out midweek while another renews with most of its quota unused. | Every quota is on one screen, with its reset time, so you can send work where there is room. |
+| Each new chat starts from zero, and you explain the project again. | Projects keep a living brief, decisions and notes. Every model receives the parts that matter for the task. |
+| A one-line question quietly costs thousands of tokens. | You see the measured overhead of each provider and the size of your context before sending. |
+| An agent edits the files you are working on. | Agents work in an isolated copy. You review the diff and apply only the files or hunks you want. |
+| The model that wrote the answer also judges it. | A different model can audit the result, or several can answer independently. |
+
+## What you can do
+
+| Mode | What happens | Good for |
+|---|---|---|
+| **Chat** | One model answers, with the project's memory attached. | Everyday questions |
+| **Council** | Several models answer the same question without seeing each other. You pick the best answer. | Decisions with no obvious answer |
+| **Audit** | One model solves the task and another reviews the solution. | Work you can't afford to get wrong |
+| **Plan** | An orchestrator model proposes the steps. You approve them, and Synodia runs them. | Larger goals |
+| **Agent** | Claude, Codex or Gemini edits a copy of your folder. You review, test, apply and commit. | Changing real code |
+
+The orchestrator is a role, not a product. Choose who plans and who executes for each project, and set the order
+of replacements if one runs out of quota.
+
+## How it works
+
+```mermaid
+flowchart LR
+    you([You]) --> syn{{Synodia}}
+    mem[(Project memory)] <--> syn
+    syn --> loc[Local models]
+    syn --> cl[Claude]
+    syn --> cx[Codex]
+    syn --> ge[Gemini]
+    loc & cl & cx & ge --> res[Answers, or changes<br>in an isolated copy]
+    res -->|you review| proj([Your project])
+```
+
+Routing, memory selection, quota tracking and diffs are ordinary code. They spend no tokens. Models are called
+only for the work itself.
+
+## What a call really costs
+
+Every official client adds its own instructions and tools to each request. This is that overhead, measured on real
+calls as reported input tokens minus the estimated prompt:
+
+| Provider | Fixed input tokens per call | Calls measured |
+|---|---:|---:|
+| Local models | ~0 | 30 |
+| Claude | ~2,600 | 2 |
+| Codex | ~8,700 | 9 |
+| Gemini, through Antigravity | ~13,300 | 49 |
+
+These are medians from one machine in December 2026. Some samples are small, and clients change. Run
+`python -m synodia models` to see the figures for your own calls. [Token usage](docs/TOKEN_USAGE.md) explains
+how they are measured and what Synodia does to lower them.
+
+## Quick start
+
+You need Python, Git and at least one of the providers below. Synodia is developed and tested on Windows 11 with
+Python 3.15.
+
+```powershell
+git clone https://github.com/Tralser/synodia.git
+cd synodia
+python -m synodia check     # what is installed and ready; spends no tokens
+python -m synodia app       # open the app
+```
+
+**Start free, with a local model.** Install [Ollama](https://ollama.com), pull a model, and list the available IDs:
+
+```powershell
+ollama pull qwen3.5:9b
+python -m synodia local-models --discover
+```
+
+In `.state/config.json`, add a profile to `local_models`. Use the model ID returned by discovery.
+
+```json
+{
+  "local_models": [
+    {"name": "ollama", "url": "http://127.0.0.1:11434", "model": "qwen3.5:9b", "style": "ollama", "vision": true}
+  ]
+}
+```
+
+You can also add a detected Ollama model under **Settings → Models**. Keep the other settings in the file.
+With an OpenAI-compatible local server, use style `openai` and its
+loopback URL. Then run `python -m synodia ask "Explain Git worktrees in two sentences" -p ollama`.
+
+**Add the plans you pay for.** Open **Settings → Models** to see which clients need installation or sign-in.
+After signing in with the official client, allow explicit paid provider use there or set
+`"allow_commercial": true` in `.state/config.json`. Synodia starts with paid use turned off.
+
+```powershell
+python -m synodia ask "Review this design" -p codex -p claude                # a council of two
+python -m synodia agente . "Add a test for the parser" -p agy --modo edicion  # an agent in a copy
+```
+
+### Providers
+
+| Provider | Official client | Cost | Agent mode | Quota reading |
+|---|---|---|:---:|---|
+| Claude | Claude Code (`claude`) | Your plan | Yes | When Claude reports it, or entered by you |
+| Codex | Codex CLI (`codex`) | Your plan | Yes | Automatic |
+| Gemini | Antigravity CLI (`agy`) | Your plan | Yes | Automatic |
+| Local models | Ollama | Free | No | Not needed |
+
+## Safe by default
+
+- **Paid use is opt-in.** Paid providers start disabled. Letting Synodia choose them automatically is a second,
+  separate setting.
+- **No surprise API bills.** API keys in your environment are removed before a client starts, so work stays on the
+  plan you signed in to.
+- **Your files stay yours.** Agents work in a copy, and nothing reaches your folder until you apply it.
+- **Spending has brakes.** Synodia keeps a 5% quota reserve and allows up to 15 paid calls in 10 minutes. You can
+  change both.
+- **Private by design.** There is no Synodia server and no telemetry. The app listens only on your own machine, and
+  history stays in a local SQLite file. A prompt goes only to the provider you send it to.
+- **Work data stays local.** Anything you mark as `work` is never sent to a personal paid plan.
+
+### Respecting every provider's rules
+
+Synodia helps you get more from the plans you pay for, **within each provider's terms and limits**. It uses official
+clients only. It never handles your credentials, rotates accounts or works around a quota: when a provider says
+stop, Synodia stops. Read the full [provider policy](docs/PROVIDER_POLICY.md).
+
+Synodia is an independent project. It is not affiliated with or endorsed by Anthropic, OpenAI or Google.
+
+## About this project
+
+Synodia is an independent side project, built with the help of the same AIs it coordinates. Claude, Codex and Gemini
+write, review and test much of its code. Since the app became usable, that work runs through Synodia itself: it plans
+its own changes, makes them in an isolated copy and tests them before they are applied. Every improvement to Synodia
+is also a test of Synodia.
+
+It is still very early. Parts of it change from week to week, and some of what this page describes is still a plan.
+Other tools with similar goals exist, and more will appear. We believe in this one, and we will see it through.
+
+## Project status
+
+| Area | Status |
+|---|---|
+| Chat, council, audit, plan and agent modes | Working |
+| Project memory, quotas and diff review | Working |
+| Testing and committing an agent's changes from the app | Working |
+| English interface, with a complete Spanish version | In progress: the app and CLI messages are still in Spanish |
+| Choosing any local model, including LM Studio and llama.cpp | Next |
+| Guided first run and one-step install | Next |
+| macOS and Linux | Not tested yet |
+
+## Documentation
+
+| Guide | What it covers |
+|---|---|
+| [App guide](docs/APP_GUIDE.md) | Using the app, panel by panel |
+| [Interface](docs/INTERFACE.md) | How the app maps to the CLI |
+| [Token usage](docs/TOKEN_USAGE.md) | What each mode costs and how it was measured |
+| [Provider policy](docs/PROVIDER_POLICY.md) | How Synodia respects each provider's rules |
+
+## Contributions
+
+Synodia is open source so that anyone can download it, use it and read how it works. It is developed by its author
+alone, so pull requests and other code contributions are not accepted. If something doesn't work or you have an
+idea, you're welcome to [open an issue](https://github.com/Tralser/synodia/issues).
+
+## License
+
+Copyright 2026 Tralser. Synodia is licensed under the [Apache License 2.0](LICENSE).
+
+Claude, Codex, Gemini, Ollama and the other names mentioned here are trademarks of their owners. The licence does
+not grant permission to use the Synodia name or logo to suggest endorsement.

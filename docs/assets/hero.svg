@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 460" role="img" aria-labelledby="t d">
+  <title id="t">Synodia</title>
+  <desc id="d">An orrery: Synodia at the centre, with Claude, Codex, Gemini and local models travelling around it in their own orbits.</desc>
+  <defs>
+    <radialGradient id="sky" cx="72%" cy="42%" r="85%">
+      <stop offset="0" stop-color="#1b2c55"/>
+      <stop offset=".5" stop-color="#0e1629"/>
+      <stop offset="1" stop-color="#080c17"/>
+    </radialGradient>
+    <radialGradient id="glow">
+      <stop offset="0" stop-color="#f0b046" stop-opacity=".34"/>
+      <stop offset="1" stop-color="#f0b046" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1280" height="460" rx="14" fill="url(#sky)"/>
+
+  <g fill="#e8e1d2">
+    <g opacity=".55">
+      <circle cx="78" cy="66" r="1.2"/><circle cx="236" cy="38" r="1"/><circle cx="402" cy="84" r="1.3"/>
+      <circle cx="548" cy="42" r="1"/><circle cx="604" cy="404" r="1.2"/><circle cx="688" cy="64" r="1.1"/>
+      <circle cx="1178" cy="60" r="1.3"/><circle cx="1236" cy="168" r="1"/><circle cx="1216" cy="386" r="1.2"/>
+      <circle cx="1010" cy="34" r="1"/><circle cx="470" cy="426" r="1"/><circle cx="54" cy="402" r="1.1"/>
+    </g>
+    <g opacity=".28">
+      <circle cx="160" cy="112" r="1"/><circle cx="322" cy="30" r="1"/><circle cx="620" cy="126" r="1"/>
+      <circle cx="846" cy="30" r="1"/><circle cx="1120" cy="430" r="1"/><circle cx="730" cy="420" r="1"/>
+      <circle cx="300" cy="430" r="1"/><circle cx="1252" cy="280" r="1"/>
+    </g>
+  </g>
+
+  <g transform="translate(924 232)">
+    <circle r="150" fill="url(#glow)"/>
+    <g fill="none" stroke="#c9a45c">
+      <ellipse rx="112" ry="56" stroke-opacity=".62" stroke-width="1.4"/>
+      <ellipse rx="204" ry="106" stroke-opacity=".44" stroke-width="1.2" stroke-dasharray="1.5 7" stroke-linecap="round"/>
+      <ellipse rx="300" ry="158" stroke-opacity=".34" stroke-width="1.2"/>
+    </g>
+
+    <path d="M0 0 91 -33" stroke="#c9a45c" stroke-opacity=".75" stroke-width="1.3"/>
+    <path d="M0 0 -156 68" stroke="#5ad2c6" stroke-opacity=".85" stroke-width="1.3" stroke-dasharray="5 5"/>
+    <path d="M0 0 144 75" stroke="#c9a45c" stroke-opacity=".45" stroke-width="1.3"/>
+
+    <circle r="22" fill="none" stroke="#f0b046" stroke-width="5"/>
+    <circle r="9" fill="#f0b046"/>
+    <circle cx="15.6" cy="-15.6" r="8.4" fill="#0e1629"/>
+    <circle cx="15.6" cy="-15.6" r="5.8" fill="#5ad2c6"/>
+
+    <g font-family="Georgia, 'Times New Roman', serif">
+      <circle cx="91" cy="-33" r="10" fill="#c9a45c"/>
+      <text x="110" y="-34" font-size="20" font-weight="700" fill="#e8e1d2">Claude</text>
+      <text x="110" y="-14" font-size="15" font-style="italic" fill="#b8aa8b">plans</text>
+
+      <circle cx="-156" cy="68" r="17" fill="none" stroke="#5ad2c6" stroke-opacity=".35" stroke-width="5"/>
+      <circle cx="-156" cy="68" r="10" fill="#5ad2c6"/>
+      <text x="-156" y="108" font-size="20" font-weight="700" text-anchor="middle" fill="#e8e1d2">Codex</text>
+      <text x="-156" y="128" font-size="15" font-style="italic" text-anchor="middle" fill="#8fe0d7">working</text>
+
+      <circle cx="144" cy="75" r="9" fill="#c9a45c"/>
+      <text x="162" y="80" font-size="20" font-weight="700" fill="#e8e1d2">Gemini</text>
+      <text x="162" y="100" font-size="15" font-style="italic" fill="#b8aa8b">reviews</text>
+
+      <circle cx="-178" cy="-127" r="7.5" fill="#0e1629" stroke="#c9a45c" stroke-width="1.8"/>
+      <text x="-160" y="-129" font-size="20" font-weight="700" fill="#e8e1d2">Local models</text>
+      <text x="-160" y="-109" font-size="15" font-style="italic" fill="#b8aa8b">free and private</text>
+    </g>
+  </g>
+
+  <g font-family="Georgia, 'Times New Roman', serif">
+    <text x="72" y="216" font-size="92" font-weight="700" fill="#e8e1d2">Synodia</text>
+    <text x="77" y="268" font-size="27" fill="#d9c597">The AIs you already have,</text>
+    <text x="77" y="302" font-size="27" fill="#d9c597">working as one team.</text>
+  </g>
+</svg>
