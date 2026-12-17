@@ -2,7 +2,5 @@
 __pycache__/
 *.pyc
 
-# Local, private configuration. Create each file from its .example.
+# Local configuration
 .env*
-!.env*.example
-privado/
