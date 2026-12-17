@@ -303,10 +303,14 @@ class Handler(BaseHTTPRequestHandler):
         if not self._host_ok():
             return self._send(421, {"error": "host no permitido"})
         u = urlparse(self.path)
-        if u.path == "/":
-            return self._send(200, PAGE.read_bytes(), "text/html; charset=utf-8")
-        if u.path == "/clasica":
-            return self._send(200, CLASSIC.read_bytes(), "text/html; charset=utf-8")
+        if u.path in ("/", "/clasica", "/messages.js"):
+            from .messages import browser_script, installation_language, page
+            code = installation_language(self.server.home)
+            if u.path == "/messages.js":
+                return self._send(200, browser_script(code).encode("utf-8"), "text/javascript; charset=utf-8")
+            template = CLASSIC if u.path == "/clasica" else PAGE
+            return self._send(200, page(template.read_text(encoding="utf-8"), code).encode("utf-8"),
+                              "text/html; charset=utf-8")
         if u.path == "/v2.js":
             return self._send(200, V2_JS.read_bytes(), "text/javascript; charset=utf-8")
         if u.path == "/favicon.svg":
@@ -643,6 +647,9 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(200, provider_setup.select_orchestrator(home, status, body.get("project"), body.get("name")))
                 if action == "paid":
                     provider_setup.configure_paid(home, body.get("enabled"))
+                    return self._send(200, {"ok": True})
+                if action == "language":
+                    provider_setup.configure_language(home, body.get("language"))
                     return self._send(200, {"ok": True})
                 raise ValueError("Unknown provider setup action.")
             if u == "/api/fork":         # V5b: rama para editar, reintentar o bifurcar (0 tokens)

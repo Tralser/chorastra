@@ -21,7 +21,8 @@ PROVS = {"codex", "claude", "agy", "ollama"}
 
 
 class Pagina(unittest.TestCase):
-    html = ui.PAGE.read_text(encoding="utf-8")
+    from synodia.messages import page
+    html = page(ui.PAGE.read_text(encoding="utf-8"), "es")
     js = ui.V2_JS.read_text(encoding="utf-8")
 
     def test_es_la_maqueta_aprobada(self):
@@ -37,14 +38,15 @@ class Pagina(unittest.TestCase):
                      "hacerlo como plan", "Quién trabaja", "Instrucciones",
                      "Conocimiento", "Local libre"):
             self.assertIn(copy, self.js)
-        for copy in ("Aplicar selección", "Descartar copia"):
-            self.assertIn(copy, ui.REVIEW_JS.read_text(encoding="utf-8"))
+        for key in ("apply_selection", "discard_copy"):
+            self.assertIn(key, ui.REVIEW_JS.read_text(encoding="utf-8"))
         self.assertIn("border-radius: 2px", self.html)
 
     def test_autocontenida_y_sin_html_inyectado(self):
         self.assertIsNone(re.search(r"https?://(?!www\.w3\.org/2000/svg)|@import|url\((?!#)", self.html + self.js))
         scripts = re.findall(r"<script([^>]*)>", self.html)
-        self.assertEqual(scripts, [' src="/md.js"', ' src="/v2.js"', ' src="/review.js"', ' src="/palette.js"'])
+        self.assertEqual(scripts, [' src="/messages.js"', ' src="/md.js"', ' src="/v2.js"',
+                                   ' src="/review.js"', ' src="/palette.js"'])
         self.assertIsNone(re.search(r"<link(?! rel=\"icon\" href=\"/favicon.svg\")", self.html))
         self.assertNotIn("innerHTML", self.html + self.js)
         self.assertNotIn("insertAdjacentHTML", self.js)
@@ -247,7 +249,7 @@ class D44(unittest.TestCase):
     def test_js(self):
         js = Pagina.js
         for s in ('function chatItems(', 'function projectItems(', 'function orchMenu(', 'function panelThreads(',
-                  'chatState(p, s, "eliminado")', 'function backToChat(', '"Volver al chat"', 'data-tab="hilos"',
+                  'chatState(p, s, "eliminado")', 'function backToChat(', 'uiText("back_to_chat")', 'data-tab="hilos"',
                   '"solo de pago"', '"solo locales"', 'function modeGuide(', "Qwen 35B en Strata"):
             self.assertIn(s, js + Pagina.html)
         self.assertIn('id="orchBtn"', Pagina.html)

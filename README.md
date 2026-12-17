@@ -190,7 +190,7 @@ Other tools with similar goals exist, and more will appear. We believe in this o
 | Chat, council, audit, plan and agent modes | Working |
 | Project memory, quotas and diff review | Working |
 | Testing and committing an agent's changes from the app | Working |
-| English interface, with a complete Spanish version | In progress: the app and CLI messages are still in Spanish |
+| English and Spanish interface | Settings can switch languages. Both app shells, provider setup, change review controls and core CLI help are bilingual. Remaining app messages and CLI output are being migrated. |
 | Choosing any local model, including LM Studio and llama.cpp | Next |
 | Guided first run and one-step install | Next |
 | macOS and Linux | Not tested yet |

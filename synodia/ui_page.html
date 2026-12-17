@@ -1,9 +1,9 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="{{document_language}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Synodia · orquestador local</title>
+<title>{{classic_title}}</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>
   /* F5b · dirección A «Consola» (D24): paneles de terminal con el título en el borde, la voz del orquestador
@@ -211,90 +211,91 @@
 </head>
 <body>
 <div id="grid">
-  <section class="pane" id="p-proj" aria-label="Proyectos">
-    <span class="t"><b>proyectos</b> <span class="n" id="t-proj"></span></span>
+  <section class="pane" id="p-proj" aria-label="{{projects}}">
+    <span class="t"><b>{{classic_projects}}</b> <span class="n" id="t-proj"></span></span>
     <div class="body">
-      <input type="search" id="p-search" placeholder="buscar en chats… (Esc limpia)" aria-label="buscar en chats">
+      <input type="search" id="p-search" placeholder="{{classic_search_placeholder}}" aria-label="{{classic_search}}">
       <div id="p-results" aria-live="polite"></div>
       <div class="newsess">
-        <input type="text" id="c-proj" value="general" aria-label="proyecto" title="proyecto (p. ej. synodia, casa, estudio)">
-        <input type="text" id="c-name" placeholder="sesión" aria-label="nombre de la sesión (opcional)">
-        <button id="c-new" title="Crea la sesión y la abre">Crear</button>
+        <input type="text" id="c-proj" value="general" aria-label="{{classic_project}}" title="{{classic_project_example}}">
+        <input type="text" id="c-name" placeholder="{{classic_session}}" aria-label="{{classic_session_name}}">
+        <button id="c-new" title="{{classic_create_session}}">{{classic_create}}</button>
       </div>
       <ul class="tree" id="tree"></ul>
     </div>
   </section>
-  <section class="pane" id="p-chat" aria-label="Conversación">
+  <section class="pane" id="p-chat" aria-label="{{classic_conversation}}">
     <span class="t" id="t-chat"><b>synodia</b></span>
-    <div id="log"><p class="empty">Conectando…</p></div>
+    <div id="log"><p class="empty">{{classic_connecting}}</p></div>
     <div id="composer">
       <div id="c-where"></div>
-      <div class="prompt"><textarea id="c-prompt" rows="2" aria-label="mensaje" placeholder="Escribe tu mensaje… (Ctrl+Enter envía)"></textarea></div>
+      <div class="prompt"><textarea id="c-prompt" rows="2" aria-label="{{classic_message}}" placeholder="{{classic_prompt}}"></textarea></div>
       <div class="opts">
-        <details id="c-pick"><summary title="a qué modelos enviar"><span class="dim">a:</span> <span id="c-to">auto (reglas)</span> ▾</summary>
-          <div id="c-provs" role="group" aria-label="a quién enviar"></div></details>
-        <select id="c-data" title="clase de datos" aria-label="clase de datos">
-          <option value="personal">datos: personal</option><option value="public">datos: público</option>
-          <option value="synthetic">datos: sintético</option><option value="work">datos: laboral (solo local)</option>
+        <details id="c-pick"><summary title="{{classic_choose_models_title}}"><span class="dim">{{classic_to}}</span> <span id="c-to">{{classic_auto}}</span> ▾</summary>
+          <div id="c-provs" role="group" aria-label="{{classic_recipients}}"></div></details>
+        <select id="c-data" title="{{classic_data}}" aria-label="{{classic_data}}">
+          <option value="personal">{{data_personal}}</option><option value="public">{{data_public}}</option>
+          <option value="synthetic">{{data_synthetic}}</option><option value="work">{{classic_data_work}}</option>
         </select>
-        <select id="c-effort" title="esfuerzo de razonamiento" aria-label="esfuerzo">
-          <option value="">esfuerzo: por regla</option><option value="low">esfuerzo: bajo</option>
-          <option value="medium">esfuerzo: medio</option><option value="high">esfuerzo: alto</option>
-          <option value="xhigh">esfuerzo: muy alto</option><option value="max">esfuerzo: máximo</option>
+        <select id="c-effort" title="{{classic_reasoning_effort}}" aria-label="{{classic_effort}}">
+          <option value="">{{effort_default}}</option><option value="low">{{effort_low}}</option>
+          <option value="medium">{{effort_medium}}</option><option value="high">{{effort_high}}</option>
+          <option value="xhigh">{{classic_effort_xhigh}}</option><option value="max">{{classic_effort_max}}</option>
         </select>
-        <label title="adjunta el paquete de memoria del proyecto según la pregunta"><input type="checkbox" id="c-mem"> memoria del proyecto</label>
-        <label title="contexto de un repositorio: fragmentos elegidos y mapa"><input type="checkbox" id="c-ctx"> contexto de repo</label>
-        <select id="c-budget" title="presupuesto de historial de la sesión (V3): cuánto de la conversación va al modelo" aria-label="presupuesto de historial">
-          <option value="">historial: por defecto</option><option value="economico">historial: económico</option>
-          <option value="normal">historial: normal</option><option value="profundo">historial: profundo</option></select>
-        <button id="c-imgbtn" type="button" title="imágenes png, jpg o webp (máx. 4 de 5 MB, solo a modelos con visión) o texto (.md .py .txt…, máx. 5 de 200 KB). También arrastrar y soltar, o Ctrl+V">+ adjuntar</button>
+        <label title="{{classic_project_memory_tooltip}}"><input type="checkbox" id="c-mem"> {{classic_project_memory}}</label>
+        <label title="{{classic_repo_context_tooltip}}"><input type="checkbox" id="c-ctx"> {{classic_repo_context}}</label>
+        <select id="c-budget" title="{{classic_history_tooltip}}" aria-label="{{classic_history_budget}}">
+          <option value="">{{classic_history_default}}</option><option value="economico">{{classic_history_economic}}</option>
+          <option value="normal">{{classic_history_normal}}</option><option value="profundo">{{classic_history_deep}}</option></select>
+        <button id="c-imgbtn" type="button" title="{{classic_attachment_formats}}">{{classic_attach}}</button>
         <input type="file" id="c-img" accept="image/png,image/jpeg,image/webp,.md,.txt,.py,.json,.csv,.toml,.yaml,.yml,.html,.js,.ts,.css,.sql" multiple hidden>
-        <span id="c-imgs" aria-label="imágenes adjuntas"></span>
+        <span id="c-imgs" aria-label="{{classic_images}}"></span>
         <span id="c-msg" role="status"></span>
-        <button id="c-send">Enviar</button>
+        <button id="c-send">{{classic_send}}</button>
       </div>
       <div id="c-repo">
-        <input type="text" id="c-repopath" placeholder="ruta del repositorio" aria-label="ruta del repositorio">
-        <label><input type="checkbox" id="c-find" checked> fragmentos (--find auto)</label>
-        <label><input type="checkbox" id="c-map"> mapa</label>
+        <input type="text" id="c-repopath" placeholder="{{classic_repo_path}}" aria-label="{{classic_repo_path}}">
+        <label><input type="checkbox" id="c-find" checked> {{classic_excerpts}}</label>
+        <label><input type="checkbox" id="c-map"> {{classic_map}}</label>
       </div>
-      <details id="c-adv"><summary>más opciones…</summary><div class="advrow">
-        <input type="text" id="c-model" placeholder="modelo concreto (solo con un proveedor)" aria-label="modelo concreto">
-        <label title="usa la reserva de cuota (normalmente protegida)"><input type="checkbox" id="c-reserve"> usar la reserva</label>
-        <textarea id="c-y" rows="2" aria-label="otras preguntas en la misma llamada" placeholder="otras preguntas en la MISMA llamada, una por línea (--y: un solo costo fijo)"></textarea>
+      <details id="c-adv"><summary>{{classic_more}}</summary><div class="advrow">
+        <input type="text" id="c-model" placeholder="{{classic_model_placeholder}}" aria-label="{{classic_exact_model}}">
+        <label title="{{classic_quota_reserve_tooltip}}"><input type="checkbox" id="c-reserve"> {{classic_quota_reserve}}</label>
+        <textarea id="c-y" rows="2" aria-label="{{classic_other_questions}}" placeholder="{{classic_other_questions_placeholder}}"></textarea>
       </div></details>
-      <details id="c-agent"><summary>agente en carpeta…</summary><div id="c-agent-form"></div></details>
+      <details id="c-agent"><summary>{{classic_agent}}</summary><div id="c-agent-form"></div></details>
     </div>
   </section>
-  <section class="pane" id="p-net" aria-label="Red de operaciones">
-    <span class="t"><b>red</b> · operaciones reales <span class="n" id="t-net"></span></span>
-    <canvas id="g" role="img" aria-label="Red: núcleo, tareas recientes y modelos; cada hilo es un intento real"></canvas>
+  <section class="pane" id="p-net" aria-label="{{classic_operations}}">
+    <span class="t"><b>{{classic_graph}}</b> {{classic_real_operations}} <span class="n" id="t-net"></span></span>
+    <canvas id="g" role="img" aria-label="{{classic_graph_details}}"></canvas>
     <div id="tip"></div>
   </section>
-  <section class="pane" id="p-quota" aria-label="Cuotas">
-    <span class="t"><b>cuotas</b> · costo fijo por llamada <button id="q-refresh" title="lee las cuotas de todos los modelos ahora (models --refresh, 0 tokens)">refrescar</button></span>
+  <section class="pane" id="p-quota" aria-label="{{quotas}}">
+    <span class="t"><b>{{classic_quotas}}</b> {{classic_fixed_cost}} <button id="q-refresh" title="{{classic_refresh_quota}}">{{classic_refresh}}</button></span>
     <div class="body" id="quotas"></div>
   </section>
 </div>
 <footer id="status">
   <span class="brand"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="20" fill="none" stroke="#1a1205" stroke-width="7"/>
     <circle cx="32" cy="32" r="9" fill="#1a1205"/><circle cx="46.1" cy="17.9" r="9.5" fill="#f0b046"/><circle cx="46.1" cy="17.9" r="6" fill="#1a1205"/></svg>synodia</span>
-  <span id="s-live"><i class="dot"></i>conectando…</span>
+  <span id="s-live"><i class="dot"></i>{{connecting}}</span>
   <span id="s-procs"></span>
   <span id="s-pol" class="hide-sm"></span>
   <span id="s-u7" class="hide-sm"></span>
   <span id="s-seq" class="hide-sm"></span>
-  <button id="s-pal" title="todas las acciones: plan, agentes, memoria, informes… (Ctrl+K)">acciones</button>
-  <button id="s-side" title="resultados y cambios de este chat (Ctrl+B)">panel</button>
-  <button id="s-keys" title="atajos de teclado (F1)">atajos</button>
-  <button id="s-health" title="chequeo sin tokens: abre el detalle">salud…</button>
+  <button id="s-pal" title="{{classic_actions_tooltip}}">{{classic_actions}}</button>
+  <button id="s-side" title="{{classic_chat_results}}">{{classic_panel}}</button>
+  <button id="s-keys" title="{{classic_shortcuts_tooltip}}">{{classic_shortcuts}}</button>
+  <button id="s-health" title="{{classic_health_tooltip}}">{{classic_health}}</button>
 </footer>
-<aside id="side" hidden aria-label="Resultados y cambios">
-  <div class="hd"><b>resultados</b><span class="dim" id="side-sub"></span><button id="side-x" aria-label="cerrar panel">✕</button></div>
+<aside id="side" hidden aria-label="{{classic_results_and_changes}}">
+  <div class="hd"><b>{{classic_results}}</b><span class="dim" id="side-sub"></span><button id="side-x" aria-label="{{classic_close_panel}}">✕</button></div>
   <ul id="side-list"></ul>
 </aside>
-<div id="keys" hidden role="dialog" aria-label="Atajos de teclado"><table id="keys-t"></table></div>
+<div id="keys" hidden role="dialog" aria-label="{{keyboard_shortcuts}}"><table id="keys-t"></table></div>
 
+<script src="/messages.js"></script>
 <script src="/md.js"></script>
 <script>
 "use strict";

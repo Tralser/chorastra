@@ -1,5 +1,6 @@
 (function (root) {
   "use strict";
+  const mdText = (key, values) => globalThis.synodiaLocale?.text(key, values) ?? key;
 
   var MAX_PROF = 8; // Límite de anidación para listas y citas
   var RE_LANG = /^[\w+#.-]{0,20}$/;
@@ -970,23 +971,23 @@
     var btn = document.createElement("button");
     btn.type = "button";
     btn.className = "copy";
-    btn.textContent = "Copiar";
+    btn.textContent = mdText("copy_code");
 
     var timer = null;
     btn.addEventListener("click", function () {
       if (timer) clearTimeout(timer);
       var ok = function () {
-        btn.textContent = "Copiado";
+        btn.textContent = mdText("copied_code");
         timer = setTimeout(function () {
-          btn.textContent = "Copiar";
+          btn.textContent = mdText("copy_code");
           timer = null;
         }, 1500);
         if (opts && typeof opts.onCopy === "function") opts.onCopy(b.text);
       };
       var fail = function () {
-        btn.textContent = "No se pudo copiar";
+        btn.textContent = mdText("copy_failed");
         timer = setTimeout(function () {
-          btn.textContent = "Copiar";
+          btn.textContent = mdText("copy_code");
           timer = null;
         }, 1500);
       };

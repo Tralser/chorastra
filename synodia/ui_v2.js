@@ -1,4 +1,5 @@
 "use strict";
+const uiText = (key, values) => globalThis.synodiaLocale.text(key, values);
 /* Synodia · interfaz v2, dirección «Planetario» (D43). Lógica de la página ui_v2.html.
    - Los datos entran como texto o nodos, nunca como HTML.
    - Sin animaciones: en reposo no hay temporizadores de dibujo; el sondeo (1,2–4 s) solo corre con la ventana
@@ -35,11 +36,11 @@ const PCOLORS = ["#f0b046", "#8fb3e8", "#c49ae0", "#9cc98a", "#5ad2c6", "#e8735e
 const projColor = name => { let h = 0; for (const c of String(name)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return PCOLORS[h % PCOLORS.length]; };
 
 /* ---------- formato ---------- */
-const kfmt = n => n == null ? "?" : n >= 1000 ? (n / 1000).toLocaleString("es", { maximumFractionDigits: n >= 10000 ? 0 : 1 }) + " K" : String(Math.round(n));
+const kfmt = n => n == null ? "?" : n >= 1000 ? (n / 1000).toLocaleString(globalThis.synodiaLocale.language, { maximumFractionDigits: n >= 10000 ? 0 : 1 }) + " K" : String(Math.round(n));
 const dur = s => s == null ? "" : s < 60 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`;
-const hhmm = t => new Date(t * 1000).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
+const hhmm = t => new Date(t * 1000).toLocaleTimeString(globalThis.synodiaLocale.language, { hour: "2-digit", minute: "2-digit" });
 const today = t => new Date(t * 1000).toDateString() === new Date().toDateString();
-const dshort = t => new Date(t * 1000).toLocaleDateString("es", { day: "numeric", month: "short" });
+const dshort = t => new Date(t * 1000).toLocaleDateString(globalThis.synodiaLocale.language, { day: "numeric", month: "short" });
 function ago(t) {
   const s = Date.now() / 1000 - t;
   if (s < 120) return "ahora";
@@ -115,7 +116,7 @@ async function poll() {
     const [, evs] = await api("/api/events?since=" + seq);
     if (evs.length) { for (const e of evs) seq = Math.max(seq, e.seq); lastChange = performance.now(); await refresh(); }
     else if (Date.now() - stateAt > 60000) await refresh();     // cuotas leídas solas y su antigüedad
-  } catch (e) { if (e.message !== "403") $("where").textContent = "sin conexión con Synodia"; } finally { polling = false; }
+  } catch (e) { if (e.message !== "403") $("where").textContent = uiText("connection_failed"); } finally { polling = false; }
   if (pollAgain) { pollAgain = false; return poll(); }
   if (document.hidden && !(notifyOn && busy())) return;          // oculta: cero sondeo, salvo para avisar del fin
   const recent = performance.now() - lastChange < 30000;
@@ -166,43 +167,64 @@ async function loadProviderSetup() {
 }
 function providerControls(project) {
   const block = el("section"), output = el("p", "note");
-  block.append(el("h2", null, "Models"), output);
+  block.append(el("h2", null, uiText("model_settings")), output);
+  const localeRow = el("label", "acts-row"), localeSelect = el("select");
+  for (const [value, key] of [["en", "english"], ["es", "spanish"]]) {
+    const option = el("option", null, uiText(key));
+    option.value = value;
+    localeSelect.append(option);
+  }
+  localeSelect.value = globalThis.synodiaLocale.language;
+  localeSelect.onchange = async () => {
+    localeSelect.disabled = true;
+    try {
+      const [code, result] = await api("/api/provider-setup", { action: "language", language: localeSelect.value });
+      if (code !== 200) throw Error(result.error || uiText("save_failed"));
+      location.reload();
+    } catch (error) {
+      output.textContent = error.message;
+      localeSelect.value = globalThis.synodiaLocale.language;
+      localeSelect.disabled = false;
+    }
+  };
+  localeRow.append(uiText("language"), localeSelect);
+  block.append(localeRow);
   const paint = async (initial) => {
     block.querySelector(".provider-options")?.remove();
-    output.textContent = "Checking installed providers…";
+    output.textContent = uiText("checking_providers");
     try {
       const data = initial || await loadProviderSetup();
-      if (!data) throw Error("Provider setup is unavailable.");
+      if (!data) throw Error(uiText("setup_unavailable"));
       output.textContent = "";
       const options = el("div", "provider-options");
       const save = async payload => {
         const [code, result] = await api("/api/provider-setup", { ...payload, project });
-        if (code !== 200) { output.textContent = result.error || "Could not save the model setting."; return; }
+        if (code !== 200) { output.textContent = result.error || uiText("save_failed"); return; }
         await ensureSettings(project, true);
         await paint();
       };
-      if (!data.ready.length) options.append(el("p", "lead", "Connect a local model or sign in to a provider."));
+      if (!data.ready.length) options.append(el("p", "lead", uiText("connect_provider")));
       for (const provider of data.clients) {
         const line = el("p", "note", nice(provider.name) + " · ");
         if (provider.status === "missing") {
-          const link = el("a", null, "Installation instructions");
+          const link = el("a", null, uiText("install_instructions"));
           link.href = provider.install; link.target = "_blank"; link.rel = "noopener noreferrer";
           line.append(link);
         } else if (provider.status === "signed_out") line.append(el("code", null, provider.login));
-        else if (provider.status === "ready") line.append(provider.enabled ? "Ready" : "Signed in · paid usage disabled",
+        else if (provider.status === "ready") line.append(provider.enabled ? uiText("ready") : uiText("paid_disabled"),
           ...provider.windows.map(w => el("small", null, ` · ${windowText(w)}`)));
-        else line.append("Sign-in status unavailable");
+        else line.append(uiText("status_unknown"));
         options.append(line);
       }
       const paid = el("label"), check = el("input");
       check.type = "checkbox"; check.checked = data.allow_commercial;
       check.onchange = async () => {
-        if (check.checked && !confirm("Enable explicit use of paid providers for this installation?")) { check.checked = false; return; }
+        if (check.checked && !confirm(uiText("confirm_paid"))) { check.checked = false; return; }
         await save({ action: "paid", enabled: check.checked });
       };
-      paid.append(check, " Allow explicit paid provider use");
+      paid.append(check, " ", uiText("allow_paid"));
       options.append(paid);
-      for (const local of data.local) options.append(el("p", "note", `${local.name} · ${local.model} · ${local.ready ? "Ready" : "Unavailable"}`));
+      for (const local of data.local) options.append(el("p", "note", `${local.name} · ${local.model} · ${local.ready ? uiText("ready") : uiText("unavailable")}`));
       function selectAction(label, values, action, field) {
         if (!values.length) return;
         const row = el("div", "acts-row"), select = el("select");
@@ -211,13 +233,13 @@ function providerControls(project) {
         row.append(select, mainBtn(label, () => save({ action, [field]: select.value }), "", `setup:${action}`));
         options.append(row);
       }
-      selectAction("Add Ollama model", data.detected, "local", "model");
-      selectAction("Set project orchestrator", data.ready, "orchestrator", "name");
-      options.append(ghostBtn("Check again", () => paint(), "setup:refresh"));
+      selectAction(uiText("add_ollama_model"), data.detected, "local", "model");
+      selectAction(uiText("choose_orchestrator"), data.ready, "orchestrator", "name");
+      options.append(ghostBtn(uiText("check_again"), () => paint(), "setup:refresh"));
       block.append(options);
     } catch (e) { output.textContent = e.message; }
   };
-  block.append(ghostBtn("Configure models", () => paint(), "setup:open"));
+  block.append(ghostBtn(uiText("configure_models"), () => paint(), "setup:open"));
   if (providerSetup && !providerSetup.ready.length) paint(providerSetup);
   return block;
 }
@@ -264,7 +286,7 @@ function renderSide() {               // un proyecto nuevo a medio escribir no s
 }
 function buildTree() {
   const nav = $("tree"); nav.textContent = "";
-  nav.append(el("h2", null, "Proyectos"));
+  nav.append(el("h2", null, uiText("projects")));
   for (const p of projects()) {
     const box = el("div", "proj"), cur = view.project === p, list = chatsOf(p);
     const b = el("button", "pb" + (cur ? " cur" : "")); b.type = "button"; b.dataset.k = "p:" + p;
@@ -283,13 +305,13 @@ function buildTree() {
       }
       for (const s of shown) {
         const li = el("li"), cb = el("button"); cb.type = "button"; cb.dataset.k = `s:${p}/${s.session}`;
-        cb.append(el("span", null, s.title || (s.n ? s.session : "Chat nuevo")));
+        cb.append(el("span", null, s.title || (s.n ? s.session : uiText("new_chat"))));
         cb.title = s.title && s.title !== s.session ? `${s.title} (${s.session})` : s.session;
         if (s.session === sel) cb.setAttribute("aria-current", "page");
-        if (liveSession(p, s.session)) { const i = el("i", "live"); i.title = "un modelo trabajando"; cb.append(i); }
-        else if (s.pinned) cb.append(el("span", "pinmark", "fijado"));
+        if (liveSession(p, s.session)) { const i = el("i", "live"); i.title = uiText("active_model"); cb.append(i); }
+        else if (s.pinned) cb.append(el("span", "pinmark", uiText("pinned")));
         cb.onclick = () => openChat(p, s.session);
-        li.append(cb, wheel(`sw:${p}/${s.session}`, "Opciones del chat", () => chatItems(p, s))); ul.append(li);
+        li.append(cb, wheel(`sw:${p}/${s.session}`, uiText("chat_options"), () => chatItems(p, s))); ul.append(li);
       }
       if (list.length > shown.length) {
         const li = el("li"), mb = el("button", "more"); mb.type = "button"; mb.dataset.k = "more:" + p;
@@ -300,9 +322,9 @@ function buildTree() {
     nav.append(box);
   }
   const np = el("div", "proj"), nb = el("button", "pb newp"); nb.type = "button"; nb.dataset.k = "newproj";
-  const o = icon("o-proj", "o"); o.style.color = "var(--faint)"; nb.append(o, el("span", null, "Proyecto nuevo…"));
+  const o = icon("o-proj", "o"); o.style.color = "var(--faint)"; nb.append(o, el("span", null, uiText("new_project")));
   nb.onclick = () => {
-    const inp = el("input", "pname"); inp.placeholder = "nombre del proyecto"; inp.setAttribute("aria-label", "Nombre del proyecto nuevo");
+    const inp = el("input", "pname"); inp.placeholder = uiText("project_name"); inp.setAttribute("aria-label", uiText("new_project_name"));
     inp.maxLength = 60; np.append(inp); nb.hidden = true; inp.focus();
     let closed = false;
     const done = ok => { if (closed) return; closed = true; const v = inp.value.trim(); inp.remove(); nb.hidden = false;
@@ -389,7 +411,7 @@ function planOf(list) {            // último plan del chat y el estado de sus p
 }
 function chatStatus() {
   const pl = planOf(turns);
-  if (pl && pl.live) return "el orquestador prepara el plan";
+  if (pl && pl.live) return uiText("preparing_plan");
   if (pl && pl.approvedAt) {
     const on = pl.steps.findIndex(s => s.state === "on");
     if (on >= 0) return `plan en el paso ${on + 1} de ${pl.steps.length}`;
@@ -398,28 +420,28 @@ function chatStatus() {
   }
   const live = [...new Set(turns.flatMap(t => t.attempts.filter(a => LIVE.includes(a.status)).map(a => nice(a.provider))))];
   if (live.length) return `${live.join(" y ")} ${live.length > 1 ? "trabajan" : "trabajando"}`;
-  if (pl && !pl.approvedAt && pl.valid) return "plan pendiente de tu aprobación";
-  return turns.length ? `${turns.length} turno${turns.length > 1 ? "s" : ""}` : "chat nuevo";
+  if (pl && !pl.approvedAt && pl.valid) return uiText("plan_waits_approval");
+  return turns.length ? `${turns.length} turno${turns.length > 1 ? "s" : ""}` : uiText("status_new_chat");
 }
 function renderTop() {
   if ($("title").querySelector("input")) return;          // se está renombrando: no pisar
   const n = chatsOf(view.project).length;
   if (view.kind === "chat") {
     const s = curSession();
-    $("title").textContent = s.title || (s.n ? view.session : "Chat nuevo");
+    $("title").textContent = s.title || (s.n ? view.session : uiText("new_chat"));
     $("title").title = view.session;
     $("where").textContent = `${view.project}, ${chatStatus()}`;
   } else if (view.kind === "home") {
     $("title").textContent = view.project; $("title").title = "";
     $("where").textContent = `proyecto, ${n} chat${n === 1 ? "" : "s"}`;
   } else {
-    $("title").textContent = "Ajustes"; $("title").title = "";
+    $("title").textContent = uiText("settings"); $("title").title = "";
     $("where").textContent = `del proyecto ${view.project}`;
   }
   $("moreBtn").hidden = view.kind !== "chat" || !curSession().n;
   const away = view.kind !== "chat", hb = $("homeBtn");      // fuera del chat, el mismo botón vuelve al planetario
-  hb.textContent = ""; hb.append(icon(away ? "o-proj" : "i-proj"), away ? "Volver al chat" : "Proyecto");
-  hb.title = away ? "Volver al último chat de este proyecto" : `Inicio del proyecto ${view.project}`;
+  hb.textContent = ""; hb.append(icon(away ? "o-proj" : "i-proj"), away ? uiText("back_to_chat") : uiText("project"));
+  hb.title = away ? uiText("back_to_project_chat") : `Inicio del proyecto ${view.project}`;
   document.title = view.kind === "chat" ? `${$("title").textContent} · Synodia` : `${view.project} · Synodia`;
 }
 $("homeBtn").onclick = () => view.kind === "chat" ? openHome(view.project) : backToChat(view.project);
@@ -585,16 +607,16 @@ function renderOrrery() {
   const folded = store.get("orqFold", false);
   $("orrery").classList.toggle("folded", folded);
   $("fold").setAttribute("aria-pressed", String(folded));
-  $("fold").title = folded ? "Desplegar el planetario" : "Plegar el planetario";
+  $("fold").title = folded ? uiText("unfold_planetarium") : uiText("fold_planetarium");
   const list = planets();
   const working = list.filter(x => x.state === "on").map(x => nice(x.name));
   $("fsum").hidden = !folded;
-  $("fsum").textContent = working.length ? `${working.join(", ")} trabajando` : "en reposo";
+  $("fsum").textContent = working.length ? `${working.join(", ")} trabajando` : uiText("idle");
   $("orrery").classList.toggle("working", working.length > 0);   // el movimiento continuo, solo mientras alguien trabaja
   svg.append(skyEl());
   const g = sv("g", { transform: "translate(380 118)" });
   ORBITS.forEach((o, i) => g.append(sv("ellipse", { class: "ring" + (i === 1 ? " ticks" : ""), rx: o.rx, ry: o.ry })));
-  g.append(sv("text", { class: "k", x: 96, y: -30 }, "orquesta"), sv("text", { class: "k", x: 176, y: -60 }, "ejecutan"),
+  g.append(sv("text", { class: "k", x: 96, y: -30 }, uiText("orchestrates")), sv("text", { class: "k", x: 176, y: -60 }, uiText("executors")),
     sv("text", { class: "k", x: 262, y: -80 }, "local"));
   const used = [0, 0, 0], pos = [];
   for (const x of list) {
@@ -606,10 +628,10 @@ function renderOrrery() {
     else if (x.state === "ok") g.append(sv("line", { x1: 0, y1: 0, x2: px, y2: py, stroke: x.orch ? "#f0b046" : "#c9a45c", "stroke-opacity": x.orch ? .5 : .75 }));
     else if (x.state === "bad") g.append(sv("line", { x1: 0, y1: 0, x2: px, y2: py, stroke: "#e8735e", "stroke-opacity": .45, "stroke-dasharray": "2 4" }));
   }
-  const core = sv("g", { class: "core", tabindex: "0", role: "button", "aria-label": "Resumen del chat" });
+  const core = sv("g", { class: "core", tabindex: "0", role: "button", "aria-label": uiText("chat_summary") });
   core.append(sv("circle", { r: 30, fill: "transparent" }), sv("circle", { r: 18, fill: "none", stroke: "#e8e1d2", "stroke-width": 3.5 }),
     sv("circle", { r: 6.5, fill: "#e8e1d2" }), sv("circle", { cx: 12.7, cy: -12.7, r: 6, fill: "#f0b046" }),
-    sv("title", null, "Resumen del chat: quién hizo qué, tokens y tiempo"));
+    sv("title", null, uiText("chat_summary_details")));
   core.onclick = () => openThreads(null);                 // D46: el núcleo es el chat entero
   core.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openThreads(null); } };
   g.append(core);
@@ -628,7 +650,7 @@ function renderOrrery() {
     const ly = edge ? Math.min(84, py + r + 14) : Math.max(-104, Math.min(96, py - 2));
     if (!x.ghost) pg.append(sv("text", { class: "lbl", x: lx, y: ly, "text-anchor": anchor }, nice(x.name)));
     pg.append(sv("text", { class: "sub", x: lx, y: x.ghost ? ly : ly + 14, "text-anchor": anchor }, x.sub));
-    const role = x.ghost ? "modelos locales, sin cuota" : x.orch ? "orquesta" : x.ring === 1 ? "ejecuta" : "local, sin cuota";
+    const role = x.ghost ? uiText("local_models_no_quota") : x.orch ? uiText("orchestrates") : x.ring === 1 ? uiText("executes") : uiText("local_no_quota");
     const rem = x.p ? remaining(x.p) : null;
     pg.append(sv("title", null, `${x.ghost ? "Local" : nice(x.name)} · ${role}${rem != null ? ` · cuota ${Math.round(rem)} %` : ""} · ${x.sub}`));
     const show = () => x.ghost ? openPanel("cuotas") : openThreads(x.name);       // D44: el planeta abre sus hilos
@@ -638,8 +660,8 @@ function renderOrrery() {
   }
   svg.append(g);
   const orch = crewOf(view.project).cadena[0], ob = $("orchBtn");
-  ob.textContent = ""; ob.append(el("span", "k", "orquestador"), orch ? nice(orch) : "ninguno", icon("i-down"));
-  ob.title = "Cambiar quién orquesta este proyecto";
+  ob.textContent = ""; ob.append(el("span", "k", uiText("orchestrator")), orch ? nice(orch) : uiText("none"), icon("i-down"));
+  ob.title = uiText("change_orchestrator");
 }
 $("orchBtn").onclick = e => { e.stopPropagation(); orchMenu($("orchBtn"), view.project); };
 function orchMenu(anchor, p) {             // quién orquesta, en un clic; el resto de la cadena queda como relevo
@@ -922,8 +944,8 @@ function renderLog(scroll) {
   if (seenKey !== turnsKey) { seenKey = turnsKey; seen = new Set(nodes.flatMap(keys)); }   // al abrir un chat, nada entra animado
   for (const n of nodes) if (keys(n).some(k => !seen.has(k))) n.classList.add("fresh");
   for (const n of nodes) keys(n).forEach(k => seen.add(k));
-  if (!nodes.length) nodes.push(el("p", "empty", turnsKey ? "Escribe abajo para empezar. Chat responde; Plan reparte un trabajo en pasos; Agente trabaja en una copia de una carpeta."
-    : "Chat nuevo. Escribe abajo para empezar: Chat responde; Plan reparte un trabajo en pasos; Agente trabaja en una copia de una carpeta."));
+  if (!nodes.length) nodes.push(el("p", "empty", turnsKey ? uiText("empty_chat")
+    : uiText("new_empty_chat")));
   keepFocus(log, () => { log.textContent = ""; log.append(...nodes); });
   if (scroll || keep) box.scrollTop = box.scrollHeight;
   if (!streamTimer && document.querySelector("[data-stream]")) streamTick();
@@ -1219,16 +1241,14 @@ function approveAgentPlan(tid) {
    Compositor: Chat · Plan · Agente, «con Auto», carpeta, adjuntos
    ===================================================================================================== */
 const MODES = {
-  chat: ["Escribe tu pregunta", "Chat: responde el modelo elegido. Si tu mensaje parece un trabajo, Synodia te ofrece hacerlo como plan."],
-  plan: ["Describe el objetivo", "Plan: el orquestador propone los pasos y quién hace cada uno. Nada se ejecuta sin tu aprobación."],
-  agente: ["Qué debe hacer el agente en la carpeta", "Agente: trabaja en una copia de la carpeta elegida; revisas los cambios antes de aplicarlos."],
+  chat: [uiText("prompt_chat"), uiText("hint_chat")],
+  plan: [uiText("prompt_plan"), uiText("hint_plan")],
+  agente: [uiText("prompt_agent"), uiText("hint_agent")],
 };
-// D44: para qué sirve cada modo, en el título de su botón y en «¿cuál uso?»
 const MODE_HELP = {
-  chat: "Chat: preguntas, explicaciones, revisar un texto o un solo archivo adjunto. Lo más barato y rápido.",
-  plan: "Plan: un trabajo de varios pasos o que reparte modelos. El orquestador propone los pasos; tú apruebas antes de gastar.",
-  agente: "Agente: cambios en varios archivos de una carpeta (arreglar un fallo, refactorizar, explorar un repositorio). " +
-    "Es el modo más caro: lee mucho contexto en cada paso. Para un solo archivo, mejor Chat con el archivo adjunto.",
+  chat: uiText("help_chat"),
+  plan: uiText("help_plan"),
+  agente: uiText("help_agent"),
 };
 document.querySelectorAll(".modes button").forEach(b => { b.title = MODE_HELP[b.dataset.mode]; });
 function setMode(m) {
@@ -1851,12 +1871,12 @@ function panelChanges(p) {
         if (!group) continue;
         const list = el("div", "md");
         list.append(group);
-        keepFocus(p, () => p.replaceChildren(el("h3", null, "Cambios propuestos"),
+        keepFocus(p, () => p.replaceChildren(el("h3", null, uiText("proposed_changes")),
           el("p", "lead", `De una respuesta de ${nice(a.provider)} en este chat.`), list));
         return;
       }
     }
-    p.replaceChildren(el("h3", null, "Sin cambios"), el("p", "lead", "Aquí puedes revisar lo que un agente hizo en una copia antes de aplicarlo."));
+    p.replaceChildren(el("h3", null, uiText("no_changes")), el("p", "lead", uiText("review_before_applying")));
     return;
   }
   const task = agents.find(t => t.id === tid) || S.tasks.find(t => t.id === tid);
@@ -1887,8 +1907,8 @@ function backAt(w) {
   const t = w.resets_at ? Date.parse(w.resets_at) : NaN;
   if (isNaN(t)) return w.left ? `vuelve en ${w.left}` : "";
   const d = new Date(t), h = (t - Date.now()) / 36e5;
-  if (h < 20) return `vuelve a las ${d.toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" })}`;
-  return `vuelve el ${d.toLocaleDateString("es", { weekday: "long" })}`;
+  if (h < 20) return `vuelve a las ${d.toLocaleTimeString(globalThis.synodiaLocale.language, { hour: "2-digit", minute: "2-digit" })}`;
+  return `vuelve el ${d.toLocaleDateString(globalThis.synodiaLocale.language, { weekday: "long" })}`;
 }
 function windowText(w) {
   const name = w.window === "semanal" ? "semana" : /5/.test(w.window) ? "ventana de 5 horas" : w.window;
@@ -2118,7 +2138,7 @@ function paintHealth() {
 }
 function settingsEl() {
   const p = view.project, wrap = el("div", "home one settings"), sec = el("section");
-  if (!settingsCache[p]) { sec.append(el("p", "muted", "Leyendo los ajustes…")); ensureSettings(p).then(() => { $("v-page").dataset.k = ""; renderPage(); }); wrap.append(sec); return wrap; }
+  if (!settingsCache[p]) { sec.append(el("p", "muted", uiText("reading_settings"))); ensureSettings(p).then(() => { $("v-page").dataset.k = ""; renderPage(); }); wrap.append(sec); return wrap; }
   const msg = el("p", "note");
   const info = n => S.providers.find(q => q.name === n) || {};
   const sorted = () => [...settingsCache[p].proveedores].sort((a, b) => !!info(b).commercial - !!info(a).commercial
@@ -2141,7 +2161,7 @@ function settingsEl() {
       const pr = info(n), r = remaining(pr), b = el("button", "ocard"); b.type = "button"; b.dataset.k = "so:" + n;
       b.setAttribute("aria-pressed", String(n === cur));
       const d = el("span", "dial" + (isLow(r) ? " low" : "")); d.append(dialSvg(pr.commercial ? r : null, 34, 21));
-      const t = el("span"); t.append(el("span", "nm", nice(n)), el("span", "sb", n === cur ? "orquesta ahora" : pr.commercial ? (r != null ? `cuota ${Math.round(r)} %` : "de pago") : "local, sin cuota"));
+      const t = el("span"); t.append(el("span", "nm", nice(n)), el("span", "sb", n === cur ? "orquesta ahora" : pr.commercial ? (r != null ? `cuota ${Math.round(r)} %` : "de pago") : uiText("local_no_quota")));
       b.append(d, t);
       b.onclick = () => n !== cur && save({ cadena: [n, ...cad.filter(x => x !== n)] }, x => `${nice(x.orquestacion.cadena[0])} orquesta`);
       g.append(b);
@@ -2153,7 +2173,7 @@ function settingsEl() {
     cad.slice(1).forEach((n, i) => {
       const li = el("li"); li.append(el("span", "ord", `${i + 2}.`), el("span", "nm", nice(n)));
       if (i > 0) li.append(ghostBtn("subir", () => { const c = [...cad]; [c[i], c[i + 1]] = [c[i + 1], c[i]]; return save({ cadena: c }, x => "relevo " + x.orquestacion.cadena.slice(1).map(nice).join(" → ")); }, `rl:up:${n}`));
-      li.append(ghostBtn("quitar", () => save({ cadena: cad.filter(x => x !== n) }, x => "relevo " + (x.orquestacion.cadena.slice(1).map(nice).join(" → ") || "ninguno")), `rl:x:${n}`));
+      li.append(ghostBtn("quitar", () => save({ cadena: cad.filter(x => x !== n) }, x => "relevo " + (x.orquestacion.cadena.slice(1).map(nice).join(" → ") || uiText("none"))), `rl:x:${n}`));
       rl.append(li);
     });
     if (cad.length < 2) rl.append(el("li", "muted", "Sin relevo: si se queda sin cuota, el plan espera."));
@@ -2270,4 +2290,4 @@ paintChips();
 refresh().then(async () => {
   paintFolder(); paintHint(); poll();
   if (!sessions.length && (await loadProviderSetup())?.ready.length === 0 && view.kind !== "settings") openSettings();
-}).catch(e => { if (e.message !== "403") $("where").textContent = "sin conexión con Synodia"; });
+}).catch(e => { if (e.message !== "403") $("where").textContent = uiText("connection_failed"); });

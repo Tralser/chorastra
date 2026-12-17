@@ -847,7 +847,7 @@ class TestUi(Base):
         page = PAGE.read_text(encoding="utf-8")
         for pane in ('id="p-proj"', 'id="p-chat"', 'id="p-net"', 'id="p-quota"', 'id="status"'):   # D24: dirección A
             self.assertIn(pane, page)
-        self.assertIsNone(re.search(r"https?://|@import|url\(|<script[^>]+src=(?!\"/(?:review|md|palette)\.js\")|<link(?! rel=\"icon\" href=\"/favicon.svg\")", page))  # CSP 'self': nada externo
+        self.assertIsNone(re.search(r"https?://|@import|url\(|<script[^>]+src=(?!\"/(?:review|md|palette|messages)\.js\")|<link(?! rel=\"icon\" href=\"/favicon.svg\")", page))
         self.assertNotIn(".innerHTML =", page)                     # los datos entran como texto, nunca como HTML
         self.assertIn('<details id="c-pick">', page)               # selector de modelos plegado en una línea
 

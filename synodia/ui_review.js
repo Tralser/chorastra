@@ -1,5 +1,6 @@
 (() => {
   "use strict";
+  const reviewText = (key, values) => globalThis.synodiaLocale?.text(key, values) ?? key;
 
   const CSS = `
     .rv-bd { position: fixed; inset: 0; background: rgba(8, 12, 23, .72); z-index: 50; }
@@ -223,13 +224,13 @@
   }
 
   function testLabel(result) {
-    return !result ? "Pruebas sin ejecutar" : result.rc === 0 ? "Pruebas aprobadas" : "Pruebas fallidas";
+    return !result ? reviewText("tests_not_run") : result.rc === 0 ? reviewText("tests_passed") : reviewText("tests_failed");
   }
 
   function testAction(taskId, scope, saved, onResult) {
     injectCss();
     const box = el("div", "rv-pruebas");
-    const button = el("button", "ghost", scope === "copia" ? "Probar copia" : "Probar carpeta real");
+    const button = el("button", "ghost", scope === "copia" ? reviewText("test_copy") : reviewText("test_live_folder"));
     button.type = "button";
     const display = el("div");
     display.setAttribute("aria-live", "polite");
@@ -239,28 +240,28 @@
       display.append(el("div", result.rc === 0 ? "ok" : "bad", `${testLabel(result)} · ${result.duracion} s`));
       if (result.salida) {
         const detail = el("details");
-        detail.append(el("summary", null, "Salida de las pruebas"), el("pre", null, result.salida));
+        detail.append(el("summary", null, reviewText("test_output")), el("pre", null, result.salida));
         display.append(detail);
       }
     };
     show(saved);
     button.onclick = async () => {
       button.disabled = true;
-      display.textContent = "Ejecutando pruebas…";
+      display.textContent = reviewText("running_tests");
       try {
         const request = { task: taskId, scope };
         let [code, data] = await api("/api/pruebas", request);
         if (code !== 200) throw Error(data.error);
         if (!data.resultado) {
-          if (!data.sugerencia) throw Error("Configura un comando de pruebas en Ajustes del proyecto.");
-          if (!confirm(`¿Guardar este comando de pruebas para el proyecto ${data.project}?\n${JSON.stringify(data.sugerencia)}`)) {
+          if (!data.sugerencia) throw Error(reviewText("configure_tests"));
+          if (!confirm(reviewText("confirm_test_command", {project: data.project, command: JSON.stringify(data.sugerencia)}))) {
             show(saved);
             return;
           }
           const [status, settings] = await api("/api/settings", { project: data.project, pruebas: data.sugerencia });
           if (status !== 200) throw Error(settings.error);
           [code, data] = await api("/api/pruebas", request);
-          if (code !== 200 || !data.resultado) throw Error(data.error || "No se pudieron ejecutar las pruebas.");
+          if (code !== 200 || !data.resultado) throw Error(data.error || reviewText("test_failed_to_run"));
         }
         saved = data.resultado;
         show(saved);
@@ -290,22 +291,22 @@
 
   function restartAction(tid) {
     const box = el("div", "rv-pruebas");
-    const status = el("div", null, "Synodia cambió su propio código: reinicia para usarlo.");
-    const action = el("button", "ghost", "Reiniciar");
+    const status = el("div", null, reviewText("restart_notice"));
+    const action = el("button", "ghost", reviewText("restart"));
     action.type = "button";
     let force = false, retry = false;
     action.onclick = async () => {
-      if (!confirm(retry ? "¿Volver a iniciar el servidor?" : force ? "¿Reiniciar de todos modos?" : "¿Probar y reiniciar Synodia si pasa?")) return;
+      if (!confirm(retry ? reviewText("restart_server_question") : force ? reviewText("force_restart_question") : reviewText("test_restart_question"))) return;
       action.disabled = true;
-      status.textContent = retry || force ? "Reiniciando…" : "Probando antes de reiniciar…";
+      status.textContent = retry || force ? reviewText("restarting") : reviewText("testing_restart");
       try {
         const [code, result] = await api(retry ? "/api/app-retry" : "/api/app-restart", { task: tid, force, confirm: true });
         if (code === 200 && result.ready) { location.reload(); return; }
-        status.textContent = result.error || "Synodia no pudo reiniciar.";
+        status.textContent = result.error || reviewText("restart_failed");
         if (result.resultado?.salida) status.append(el("pre", null, result.resultado.salida));
         force = result.force_allowed === true;
         retry = code === 200 && result.ready === false;
-        action.textContent = retry ? "Volver a intentar" : force ? "Reiniciar de todos modos" : "Reiniciar";
+        action.textContent = retry ? reviewText("retry") : force ? reviewText("restart_anyway") : reviewText("restart");
       } catch (e) {
         status.textContent = e.message;
       } finally {
@@ -320,9 +321,9 @@
     if (committed) return el("div", "rv-msg ok", `Commit ${committed.sha.slice(0, 12)}`);
     const detail = el("details");
     detail.append(el("summary", null, "Commit"));
-    const input = el("textarea"), button = el("button", "ghost", "Revisar commit");
+    const input = el("textarea"), button = el("button", "ghost", reviewText("review_commit"));
     input.value = (objective || "Aplica los cambios de la tarea").trim().split(/\r?\n/, 1)[0].slice(0, 100);
-    input.setAttribute("aria-label", "Mensaje de commit");
+    input.setAttribute("aria-label", reviewText("commit_message"));
     button.type = "button";
     button.onclick = async () => {
       const args = { tarea: tid, mensaje: input.value.trim() };
@@ -348,20 +349,20 @@
     let minus = 0;
     for (const f of files) { plus += f.plus || 0; minus += f.minus || 0; }
     st.topRow.textContent = "";
-    st.topRow.append(el("span", "rv-title", "Cambios"));
+    st.topRow.append(el("span", "rv-title", reviewText("changes")));
     st.topRow.append(el("span", "rv-badge", data.mode === "worktree" ? "worktree" : "copia"));
     const tot = el("span", "rv-badge");
     tot.append(el("span", "rv-plus", `+${plus}`), " ", el("span", "rv-minus", `−${minus}`));
     st.topRow.append(tot);
-    if (data.discarded) st.topRow.append(el("span", "rv-badge bad", "descartada"));
+    if (data.discarded) st.topRow.append(el("span", "rv-badge bad", reviewText("discarded")));
     else {
       const nApp = appliedCount(data.applied);
       if (nApp > 0) st.topRow.append(el("span", "rv-badge ok", `aplicado (${nApp})`));
     }
-    if (st.streamLive) st.topRow.append(el("span", "rv-badge live", "en vivo"));
+    if (st.streamLive) st.topRow.append(el("span", "rv-badge live", reviewText("live")));
     st.topRow.append(st.closeBtn);
 
-    st.metaRow.textContent = `carpeta real: ${data.folder || "?"}`;
+    st.metaRow.textContent = reviewText("real_folder", {folder: data.folder || "?"});
     const dirty = data.dirty || [];
     if (dirty.length) {
       st.dirtyRow.hidden = false;
@@ -388,7 +389,7 @@
     st.discardBtn.disabled = disabled;
 
     if (!files.length) {
-      st.changesBox.append(el("div", "rv-box rv-empty", data.discarded ? "Copia de trabajo descartada." : "Sin cambios respecto a la base."));
+      st.changesBox.append(el("div", "rv-box rv-empty", data.discarded ? reviewText("copy_discarded") : reviewText("no_base_changes")));
       return;
     }
 
@@ -402,7 +403,7 @@
       fCb.type = "checkbox";
       fCb.checked = true;
       fCb.disabled = disabled;
-      fCb.setAttribute("aria-label", `Seleccionar ${f.path}`);
+      fCb.setAttribute("aria-label", reviewText("select_file", {path: f.path}));
 
       const hunkControls = [];
       fCb.onchange = () => {
@@ -431,9 +432,9 @@
       diffBox.append(top);
 
       if (f.binary) {
-        card.append(el("div", "rv-empty", "Archivo binario (solo aplicación completa)."));
+        card.append(el("div", "rv-empty", reviewText("binary_full")));
       } else if (!f.hunks?.length) {
-        card.append(el("div", "rv-empty", "Cambio sin líneas de texto."));
+        card.append(el("div", "rv-empty", reviewText("no_line_changes")));
       } else {
         let chgIdx = 0;
         for (const h of f.hunks || []) {
@@ -443,7 +444,7 @@
           hCb.type = "checkbox";
           hCb.checked = true;
           hCb.disabled = disabled;
-          hCb.setAttribute("aria-label", `Bloque ${h.id} de ${f.path}`);
+          hCb.setAttribute("aria-label", reviewText("select_hunk", {id: h.id, path: f.path}));
           hCb.onchange = syncFromHunks;
           hunkControls.push({ id: h.id, cb: hCb });
           hh.append(hCb, el("span", null, h.header));
@@ -513,12 +514,12 @@
       if (st !== cur || request !== cur.changeRequest) return;
       if (code === 404 && st.streamLive) {
         st.changesBox.textContent = "";
-        st.changesBox.append(el("div", "rv-box rv-empty", "Preparando copia de trabajo…"));
+        st.changesBox.append(el("div", "rv-box rv-empty", reviewText("preparing_copy")));
         return;
       }
       if (code !== 200) {
         st.changesBox.textContent = "";
-        st.changesBox.append(el("div", "rv-box rv-empty", (data && data.error) || "No se pudieron cargar los cambios."));
+        st.changesBox.append(el("div", "rv-box rv-empty", (data && data.error) || reviewText("cannot_load_changes")));
         return;
       }
       renderChanges(data, animate);
@@ -540,7 +541,7 @@
       if (code !== 200) {
         cur.streamLive = false;
         cur.streamDot.className = "rv-badge";
-        cur.streamDot.textContent = "sin eventos";
+        cur.streamDot.textContent = reviewText("no_events");
         return;
       }
       const lines = res.lines || [];
@@ -558,12 +559,12 @@
         cur.wasLive = true;
         cur.streamBox.hidden = false;
         cur.streamDot.className = "rv-badge live";
-        cur.streamDot.textContent = "en vivo";
+        cur.streamDot.textContent = reviewText("live");
         if (cur.data) renderHeader(cur.data);
         if (!document.hidden) cur.streamTimer = setTimeout(pollStream, 700);
       } else {
         cur.streamDot.className = "rv-badge";
-        cur.streamDot.textContent = "finalizado";
+        cur.streamDot.textContent = reviewText("event_finished");
         cur.streamBox.open = false;
         if (cur.wasLive || prevLive) {
           cur.wasLive = false;
@@ -614,10 +615,10 @@
     st.conflictsList.textContent = "";
     if (!files) {
       st.resMsg.className = "rv-msg bad";
-      st.resMsg.textContent = "Selecciona al menos un archivo o bloque.";
+      st.resMsg.textContent = reviewText("select_changes");
       return;
     }
-    if (!confirm(`¿Aplicar ${files} archivo(s) (${hunks} bloque(s)) a ${st.data.folder}?\n${testLabel(st.data.pruebas?.copia)}.`)) return;
+    if (!confirm(reviewText("confirm_apply", {files, hunks, folder: st.data.folder, tests: testLabel(st.data.pruebas?.copia)}))) return;
     st.applyBtn.disabled = true;
     st.discardBtn.disabled = true;
     try {
@@ -636,9 +637,9 @@
       st.resMsg.className = "rv-msg " + (applied.length ? "ok" : conflicts.length ? "bad" : "");
       st.resMsg.textContent = applied.length
         ? `Aplicados (${applied.length}): ${applied.join(", ")} (+${res.plus || 0} −${res.minus || 0})`
-        : "No se aplicaron archivos.";
+        : reviewText("no_files_applied");
       for (const c of conflicts) {
-        st.conflictsList.append(el("li", null, `Conflicto en ${c.path}: ${c.reason}`));
+        st.conflictsList.append(el("li", null, reviewText("change_conflict", c)));
       }
       if (st.data && applied.length) {
         st.data.applied = applied;
@@ -667,7 +668,7 @@
     st.resMsg.className = "rv-msg";
     st.resMsg.textContent = "";
     st.conflictsList.textContent = "";
-    if (!confirm(`¿Descartar y borrar la copia de trabajo de ${st.taskId}?`)) return;
+    if (!confirm(reviewText("confirm_discard", {task: st.taskId}))) return;
     st.applyBtn.disabled = true;
     st.discardBtn.disabled = true;
     try {
@@ -682,7 +683,7 @@
         return;
       }
       st.resMsg.className = "rv-msg ok";
-      st.resMsg.textContent = "Copia de trabajo descartada.";
+      st.resMsg.textContent = reviewText("copy_discarded");
       await loadChanges(st.taskId, false);
       if (typeof poll === "function") poll();
     } catch (e) {
@@ -714,7 +715,7 @@
     close();
 
     const dr = el(host ? "section" : "aside", host ? "rv-dr rv-inline" : "rv-dr");
-    dr.setAttribute("aria-label", "Revisión de cambios");
+    dr.setAttribute("aria-label", reviewText("change_review"));
     const bd = host ? null : el("div", "rv-bd");
     if (!host) {
       dr.setAttribute("role", "dialog");
@@ -725,11 +726,11 @@
     const topRow = el("div", "rv-top");
     const closeBtn = el("button", "rv-close", "✕");
     closeBtn.type = "button";
-    closeBtn.setAttribute("aria-label", "Cerrar revisión");
+    closeBtn.setAttribute("aria-label", reviewText("close_review"));
     closeBtn.onclick = close;
     closeBtn.hidden = Boolean(host);
-    topRow.append(el("span", "rv-title", "Cambios"), closeBtn);
-    const metaRow = el("div", "rv-meta", "Cargando…");
+    topRow.append(el("span", "rv-title", reviewText("changes")), closeBtn);
+    const metaRow = el("div", "rv-meta", reviewText("loading"));
     const dirtyRow = el("div", "rv-dirty");
     dirtyRow.hidden = true;
     hd.append(topRow, metaRow, dirtyRow);
@@ -740,24 +741,24 @@
     streamBox.open = live;
     const streamHead = el("summary", "rv-box-h");
     const streamDot = el("span", "rv-badge", "eventos");
-    streamHead.append(el("span", null, "Eventos del agente"), streamDot);
+    streamHead.append(el("span", null, reviewText("agent_events")), streamDot);
     const streamList = el("ul", "rv-stream");
     streamBox.append(streamHead, streamList);
     const changesBox = el("div", "rv-changes");
-    changesBox.append(el("div", "rv-box rv-empty", live ? "Los cambios estarán disponibles al terminar." : "Cargando cambios…"));
+    changesBox.append(el("div", "rv-box rv-empty", live ? reviewText("changes_when_complete") : reviewText("loading_changes")));
     body.append(streamBox, changesBox);
 
     const ft = el("div", "rv-ft");
     const actions = el("div", "rv-actions");
-    const applyBtn = el("button", "rv-apply", "Aplicar selección");
+    const applyBtn = el("button", "rv-apply", reviewText("apply_selection"));
     applyBtn.type = "button";
     applyBtn.disabled = true;
     applyBtn.onclick = doApply;
-    const discardBtn = el("button", "rv-discard", "Descartar copia");
+    const discardBtn = el("button", "rv-discard", reviewText("discard_copy"));
     discardBtn.type = "button";
     discardBtn.disabled = true;
     discardBtn.onclick = doDiscard;
-    const closeFootBtn = el("button", null, "Cerrar");
+    const closeFootBtn = el("button", null, reviewText("close"));
     closeFootBtn.type = "button";
     closeFootBtn.onclick = close;
     actions.append(applyBtn, discardBtn);
@@ -828,11 +829,11 @@
     const row1 = el("div", "rv-form-row");
     const folderIn = document.createElement("input");
     folderIn.type = "text";
-    folderIn.placeholder = "carpeta de trabajo (repositorio o directorio)";
-    folderIn.setAttribute("aria-label", "carpeta para el agente");
+    folderIn.placeholder = reviewText("agent_folder_placeholder");
+    folderIn.setAttribute("aria-label", reviewText("agent_folder"));
 
     const provSel = document.createElement("select");
-    provSel.setAttribute("aria-label", "proveedor de agente");
+    provSel.setAttribute("aria-label", reviewText("agent_provider"));
     for (const p of ["claude", "agy", "codex"]) {
       const opt = document.createElement("option");
       opt.value = p;
@@ -841,8 +842,8 @@
     }
 
     const dataSel = document.createElement("select");
-    dataSel.setAttribute("aria-label", "clase de datos del agente");
-    for (const [val, lbl] of [["personal", "datos: personal"], ["public", "datos: público"], ["synthetic", "datos: sintético"], ["work", "datos: laboral"]]) {
+    dataSel.setAttribute("aria-label", reviewText("agent_data_class"));
+    for (const [val, lbl] of [["personal", reviewText("data_personal")], ["public", reviewText("data_public")], ["synthetic", reviewText("data_synthetic")], ["work", reviewText("data_work")]]) {
       const opt = document.createElement("option");
       opt.value = val;
       opt.textContent = lbl;
@@ -850,8 +851,8 @@
     }
 
     const effSel = document.createElement("select");
-    effSel.setAttribute("aria-label", "esfuerzo del agente");
-    for (const [val, lbl] of [["", "esfuerzo: por regla"], ["low", "esfuerzo: bajo"], ["medium", "esfuerzo: medio"], ["high", "esfuerzo: alto"]]) {
+    effSel.setAttribute("aria-label", reviewText("agent_effort"));
+    for (const [val, lbl] of [["", reviewText("effort_default")], ["low", reviewText("effort_low")], ["medium", reviewText("effort_medium")], ["high", reviewText("effort_high")]]) {
       const opt = document.createElement("option");
       opt.value = val;
       opt.textContent = lbl;
@@ -862,13 +863,13 @@
 
     const taskIn = document.createElement("textarea");
     taskIn.rows = 2;
-    taskIn.placeholder = "tarea para el agente en esa carpeta…";
-    taskIn.setAttribute("aria-label", "tarea del agente");
+    taskIn.placeholder = reviewText("agent_task_placeholder");
+    taskIn.setAttribute("aria-label", reviewText("agent_task"));
 
     const row2 = el("div", "rv-form-row");
     const msg = el("span", "rv-form-msg");
     msg.setAttribute("role", "status");
-    const goBtn = el("button", "rv-form-go", "Lanzar agente");
+    const goBtn = el("button", "rv-form-go", reviewText("launch_agent"));
     goBtn.type = "button";
 
     goBtn.onclick = async () => {
@@ -876,8 +877,8 @@
       msg.textContent = "";
       const folder = folderIn.value.trim();
       const task = taskIn.value.trim();
-      if (!folder) { msg.textContent = "Indica una carpeta."; folderIn.focus(); return; }
-      if (!task) { msg.textContent = "Escribe la tarea para el agente."; taskIn.focus(); return; }
+      if (!folder) { msg.textContent = reviewText("enter_folder"); folderIn.focus(); return; }
+      if (!task) { msg.textContent = reviewText("enter_agent_task"); taskIn.focus(); return; }
       goBtn.disabled = true;
       try {
         const [code, r] = await api("/api/agent", {
@@ -888,12 +889,12 @@
           effort: effSel.value,
         });
         if (code !== 202) {
-          msg.textContent = (r && r.error) || "error al lanzar agente";
+          msg.textContent = (r && r.error) || reviewText("agent_start_error");
           return;
         }
         taskIn.value = "";
         msg.className = "rv-form-msg ok";
-        msg.textContent = "Agente lanzado: aparece en «sin sesión».";
+        msg.textContent = reviewText("agent_outside_session");
         if (typeof poll === "function") poll();
       } catch (e) {
         msg.textContent = String(e.message || e);

@@ -97,6 +97,14 @@ def configure_paid(home, enabled):
         _save(home / "config.json", {"allow_commercial": enabled})
 
 
+def configure_language(home, value):
+    if value not in ("en", "es"):
+        raise PolicyError("Choose English or Spanish.")
+    with _SAVE_LOCK:
+        load_config(home)
+        _save(home / "config.json", {"language": value})
+
+
 def select_orchestrator(home, status, project, name):
     if name not in status["ready"]:
         raise PolicyError("Choose a ready provider as the default orchestrator.")

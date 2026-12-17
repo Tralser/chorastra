@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="{{document_language}}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -560,19 +560,19 @@
 
 <div class="app">
   <!-- ======================= barra lateral ======================= -->
-  <aside class="side" aria-label="Proyectos y chats">
+  <aside class="side" aria-label="{{projects_and_chats}}">
     <div class="brand">
       <svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="20" fill="none" stroke="#e8e1d2" stroke-width="4"/><circle cx="32" cy="32" r="7.5" fill="#e8e1d2"/><circle cx="46.1" cy="17.9" r="8.5" fill="#f0b046"/><circle cx="46.1" cy="17.9" r="4.5" fill="#0c1324"/></svg>
       Synodia
     </div>
-    <button class="new" type="button" id="newChat"><span class="plus">+</span>Chat nuevo<kbd>Alt N</kbd></button>
-    <label class="find"><svg><use href="#i-search"/></svg><input type="search" id="q" placeholder="Buscar en los chats" aria-label="Buscar en los chats"></label>
+    <button class="new" type="button" id="newChat"><span class="plus">+</span>{{new_chat}}<kbd>Alt N</kbd></button>
+    <label class="find"><svg><use href="#i-search"/></svg><input type="search" id="q" placeholder="{{search_chats}}" aria-label="{{search_chats}}"></label>
     <div class="results" id="results" hidden aria-live="polite"></div>
-    <nav class="tree" id="tree" aria-label="Proyectos"></nav>
-    <button class="dials" type="button" id="dials" title="Cuotas: abre el detalle"></button>
+    <nav class="tree" id="tree" aria-label="{{projects}}"></nav>
+    <button class="dials" type="button" id="dials" title="{{quota_details}}"></button>
     <div class="foot">
-      <button type="button" id="settingsBtn" title="Ajustes del proyecto (Ctrl ,)"><svg><use href="#i-gear"/></svg>Ajustes</button>
-      <button type="button" class="k" id="palBtn" title="Todas las acciones de Synodia"><kbd>Ctrl K</kbd></button>
+      <button type="button" id="settingsBtn" title="{{project_settings}}"><svg><use href="#i-gear"/></svg>{{settings}}</button>
+      <button type="button" class="k" id="palBtn" title="{{all_actions}}"><kbd>Ctrl K</kbd></button>
     </div>
   </aside>
 
@@ -580,27 +580,27 @@
   <main class="main" id="main">
     <div class="top">
       <h1 id="title">Synodia</h1>
-      <span class="where" id="where">conectando…</span>
+      <span class="where" id="where">{{connecting}}</span>
       <div class="acts">
-        <button class="ghost" type="button" id="moreBtn" aria-label="Más acciones del chat" aria-expanded="false" hidden><svg><use href="#i-dots"/></svg></button>
+        <button class="ghost" type="button" id="moreBtn" aria-label="{{more_chat_actions}}" aria-expanded="false" hidden><svg><use href="#i-dots"/></svg></button>
         <div class="menu down" id="moreMenu" hidden></div>
         <div class="menu ctx" id="ctx" role="menu" hidden></div>
-        <button class="ghost" type="button" id="homeBtn"><svg><use href="#i-proj"/></svg>Proyecto</button>
-        <button class="ghost" type="button" id="toggle" aria-pressed="false" title="Panel (Ctrl B)"><svg><use href="#i-panel"/></svg>Panel</button>
+        <button class="ghost" type="button" id="homeBtn"><svg><use href="#i-proj"/></svg>{{project}}</button>
+        <button class="ghost" type="button" id="toggle" aria-pressed="false" title="{{panel_shortcut}}"><svg><use href="#i-panel"/></svg>{{panel}}</button>
       </div>
     </div>
 
     <!-- ---------- vista chat ---------- -->
     <div id="v-chat" style="display:contents">
-      <div class="orrery" id="orrery" aria-label="Planetario del chat: quién orquesta, quién ejecuta y quién trabaja ahora">
-        <svg class="sky" id="sky" viewBox="0 0 760 230" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Planetario del chat"></svg>
-        <div class="legend"><span><i style="color:#c9a45c"></i>terminado</span><span><i style="color:#5ad2c6;border-top-style:dashed"></i>trabajando</span></div>
-        <button class="ghost fold" type="button" id="fold" aria-pressed="false" title="Plegar el planetario"><svg><use href="#i-fold"/></svg></button>
+      <div class="orrery" id="orrery" aria-label="{{planetarium_details}}">
+        <svg class="sky" id="sky" viewBox="0 0 760 230" preserveAspectRatio="xMidYMid meet" role="img" aria-label="{{planetarium}}"></svg>
+        <div class="legend"><span><i style="color:#c9a45c"></i>{{complete}}</span><span><i style="color:#5ad2c6;border-top-style:dashed"></i>{{working}}</span></div>
+        <button class="ghost fold" type="button" id="fold" aria-pressed="false" title="{{fold_planetarium}}"><svg><use href="#i-fold"/></svg></button>
         <span class="fsum" id="fsum" hidden></span>
         <button class="orch" type="button" id="orchBtn" aria-haspopup="true" aria-expanded="false"></button>
       </div>
       <div class="scroll" id="scroll">
-        <div class="log" id="log"><p class="empty">Conectando con Synodia…</p></div>
+        <div class="log" id="log"><p class="empty">{{connecting_synodia}}</p></div>
       </div>
     </div>
 
@@ -609,60 +609,61 @@
 
     <!-- ---------- compositor ---------- -->
     <div class="composer" id="composer">
-      <div class="gate" id="gate" hidden role="alertdialog" aria-label="Confirmación"></div>
-      <div class="chips" id="chips" hidden aria-label="Adjuntos"></div>
-      <textarea id="prompt" rows="2" aria-label="Mensaje"></textarea>
+      <div class="gate" id="gate" hidden role="alertdialog" aria-label="{{confirmation}}"></div>
+      <div class="chips" id="chips" hidden aria-label="{{attachments}}"></div>
+      <textarea id="prompt" rows="2" aria-label="{{message}}"></textarea>
       <div class="audit" id="auditControls" hidden>
         <div class="audit-fields">
-          <label>Auditor <select id="auditProvider"><option value="">Elegir proveedor</option></select></label>
-          <label>Modelo del ejecutor <select id="solveModel"></select></label>
-          <label>Modelo del auditor <select id="auditModel"></select></label>
+          <label>{{auditor}} <select id="auditProvider"><option value="">{{choose_provider}}</option></select></label>
+          <label>{{executor_model}} <select id="solveModel"></select></label>
+          <label>{{auditor_model}} <select id="auditModel"></select></label>
         </div>
         <p id="auditNote"></p>
       </div>
       <div class="bar">
-        <div class="modes" role="group" aria-label="Modo">
-          <button type="button" data-mode="chat" aria-pressed="true">Chat</button>
-          <button type="button" data-mode="plan" aria-pressed="false">Plan</button>
-          <button type="button" data-mode="agente" aria-pressed="false">Agente</button>
+        <div class="modes" role="group" aria-label="{{mode}}">
+          <button type="button" data-mode="chat" aria-pressed="true">{{chat}}</button>
+          <button type="button" data-mode="plan" aria-pressed="false">{{plan}}</button>
+          <button type="button" data-mode="agente" aria-pressed="false">{{agent}}</button>
         </div>
         <div class="pick">
-          <button class="sel" type="button" id="mbtn" aria-expanded="false" aria-haspopup="true"><span class="k">con</span><span id="mlabel">Auto</span><svg><use href="#i-down"/></svg></button>
+          <button class="sel" type="button" id="mbtn" aria-expanded="false" aria-haspopup="true"><span class="k">{{with}}</span><span id="mlabel">{{auto}}</span><svg><use href="#i-down"/></svg></button>
           <div class="menu" id="menu" hidden></div>
         </div>
         <div class="pick">
-          <button class="sel" type="button" id="folder" hidden aria-expanded="false" aria-haspopup="true"><span class="k">en</span><span id="flabel">elige la carpeta</span><svg><use href="#i-down"/></svg></button>
+          <button class="sel" type="button" id="folder" hidden aria-expanded="false" aria-haspopup="true"><span class="k">{{in}}</span><span id="flabel">{{choose_folder}}</span><svg><use href="#i-down"/></svg></button>
           <div class="menu" id="fmenu" hidden></div>
         </div>
-        <button class="sel" type="button" id="clip" aria-label="Adjuntar archivos" title="Imágenes png, jpg o webp (hasta 4 de 5 MB) o texto (hasta 5 de 200 KB). También arrastrar y soltar, o pegar"><svg style="width:16px;height:16px"><use href="#i-clip"/></svg></button>
-        <button class="sel tool" type="button" id="contextPreview" title="Qué contexto recibirá el modelo (0 tokens)">Contexto</button>
-        <button class="sel tool" type="button" id="auditBtn" aria-pressed="false" title="Un modelo resuelve y otro audita la solución">Auditar</button>
+        <button class="sel" type="button" id="clip" aria-label="{{attach_files}}" title="{{attachment_formats}}"><svg style="width:16px;height:16px"><use href="#i-clip"/></svg></button>
+        <button class="sel tool" type="button" id="contextPreview" title="{{context_preview}}">{{context}}</button>
+        <button class="sel tool" type="button" id="auditBtn" aria-pressed="false" title="{{audit_preview}}">{{audit}}</button>
         <input type="file" id="file" accept="image/png,image/jpeg,image/webp,.md,.txt,.py,.json,.csv,.toml,.yaml,.yml,.html,.js,.ts,.css,.sql" multiple hidden>
-        <button class="send" type="button" id="send" aria-label="Enviar (Enter)"><svg><use href="#o-send"/></svg></button>
+        <button class="send" type="button" id="send" aria-label="{{send}}"><svg><use href="#o-send"/></svg></button>
       </div>
     </div>
     <p class="hint" id="hint" role="status"></p>
   </main>
 
   <!-- ======================= panel derecho ======================= -->
-  <aside class="panel" id="panel" aria-label="Panel" inert>
+  <aside class="panel" id="panel" aria-label="{{panel}}" inert>
     <div class="pin">
       <div class="ptop">
         <div class="tabs" role="tablist">
-          <button role="tab" type="button" data-tab="plan" aria-selected="true">Plan</button>
-          <button role="tab" type="button" data-tab="hilos" aria-selected="false">Hilos</button>
-          <button role="tab" type="button" data-tab="cambios" aria-selected="false">Cambios</button>
-          <button role="tab" type="button" data-tab="contexto" aria-selected="false">Contexto</button>
-          <button role="tab" type="button" data-tab="cuotas" aria-selected="false">Cuotas</button>
+          <button role="tab" type="button" data-tab="plan" aria-selected="true">{{plan}}</button>
+          <button role="tab" type="button" data-tab="hilos" aria-selected="false">{{threads}}</button>
+          <button role="tab" type="button" data-tab="cambios" aria-selected="false">{{changes}}</button>
+          <button role="tab" type="button" data-tab="contexto" aria-selected="false">{{context}}</button>
+          <button role="tab" type="button" data-tab="cuotas" aria-selected="false">{{quotas}}</button>
         </div>
-        <button class="ghost" type="button" id="close" aria-label="Cerrar el panel"><svg><use href="#i-x"/></svg></button>
+        <button class="ghost" type="button" id="close" aria-label="{{close_panel}}"><svg><use href="#i-x"/></svg></button>
       </div>
       <div class="pbody" id="pbody" role="tabpanel"></div>
     </div>
   </aside>
 </div>
-<div class="keys" id="keys" hidden role="dialog" aria-label="Atajos de teclado"><h4>Atajos</h4><table id="keysT"></table></div>
+<div class="keys" id="keys" hidden role="dialog" aria-label="{{keyboard_shortcuts}}"><h4>{{shortcuts}}</h4><table id="keysT"></table></div>
 
+<script src="/messages.js"></script>
 <script src="/md.js"></script>
 <script src="/v2.js"></script>
 <script src="/review.js"></script>
