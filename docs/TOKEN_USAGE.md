@@ -5,7 +5,7 @@ Figures in this guide come from one machine in December 2026, with small samples
 ## How usage is measured
 
 Usage data comes from `.state/synodia.db`, which records the token counts reported by each client. You can
-regenerate the tables locally with `python -B -m synodia consumo` or `synodia consumo --por modelo`. None of
+regenerate the tables locally with `python -B -m synodia usage` or `synodia usage --by model`. None of
 the measurements below spent extra commercial tokens.
 
 Fixed input per call is calculated as the median reported input minus `prompt / 4`. This estimates the tokens
@@ -23,7 +23,7 @@ The table below shows the eight configured providers and their measured cost per
 | `agy-claude` | `claude-sonnet-5-5` | commercial | 1 (1/1) | ~19,410 | 19,639 | 66 |
 | `claude` | `sonnet` | commercial | 8 (7/8) | ~2,645 | 4,694 | 4 |
 | `ollama` | `qwen3.5:9b` | local | 15 (15/15) | 0 | 35 | 46 |
-| `qwen-iq4` | `qwen4-35b-a3b-ud-iq4_xs` | local (Strata) | 3 (2/3) | 0 | 308 | 112 |
+| `qwen-iq4` | `qwen4-35b-a3b-ud-iq4_xs` | local (on-demand) | 3 (2/3) | 0 | 308 | 112 |
 | `qwen-4b` | `qwen3.5:4b` | local | 10 (10/10) | 0 | 121 | 54 |
 | `gpt-oss` | `gpt-oss:20b` | local | 3 (3/3) | 0 | 73 | 81 |
 
@@ -55,9 +55,9 @@ Main findings, from the first round of measurements:
 
 | Feature or command | What it does | Measured or calculated saving |
 |---|---|---|
-| `synodia consumo` | Reports usage tables by model and by mode from `.state/synodia.db`. | Measures spend locally (0 tokens). |
-| `ask --estimar` and `previsto:` | Shows measured fixed cost plus `prompt / 4` per provider before sending. | Prevents expensive calls by mistake (0 tokens). |
-| `ask "p1" --y "p2" --y "p3"` | Sends multiple numbered questions in a single call. | Calculated: `(N−1) × fixed`. Three questions to `agy` save ~24.9K (from ~37.3K fixed to ~12.4K). |
+| `synodia usage` | Reports usage tables by model and by mode from `.state/synodia.db`. | Measures spend locally (0 tokens). |
+| `ask --estimate` | Shows measured fixed cost plus `prompt / 4` per provider before sending. | Prevents expensive calls by mistake (0 tokens). |
+| `ask "p1" --and "p2" --and "p3"` | Sends multiple numbered questions in a single call. | Calculated: `(N−1) × fixed`. Three questions to `agy` save ~24.9K (from ~37.3K fixed to ~12.4K). |
 | Router by fixed cost | Under `-p auto`, among commercial providers of equal quality, picks the lowest fixed cost (in thousands), then quota. | Calculated: a short question sent to `claude` instead of `agy` saves ~10.7K fixed tokens. Only acts when `auto_commercial` is `true` (off by default). |
 | Claude lean mode (`claude_lean`) | On by default. Disables slash commands, dynamic system prompt sections, `CLAUDE.md` files, auto memory, git instructions, bundled skills, and the Claude API skill per call. | Measured (1 sample): fixed cost drops from ~5,430 to ~2,640 (−51%), with 649 tokens read from cache. |
 | Codex without `AGENTS.md` | Passes `-c project_doc_max_bytes=0` so `codex` does not load repo instructions or explore the repo. | Calculated: ~1K per call minimum; up to ~50K in the council that explored the repo. |
@@ -68,9 +68,9 @@ Main findings, from the first round of measurements:
 
 - **Use local models for bounded tasks.** `ollama` (`qwen3.5:9b`, 21 s median) and `qwen-4b` (8 s median) spend
   hundreds of tokens and no commercial quota.
-- **Check estimates first.** Run `ask --estimar` before large commercial calls and `synodia consumo` to see
+- **Check estimates first.** Run `ask --estimate` before large commercial calls and `synodia usage` to see
   where quota goes.
-- **Group related questions.** Use `--y` to pay the fixed input cost once for several questions.
+- **Group related questions.** Use `--and` to pay the fixed input cost once for several questions.
 - **Lower effort on bounded questions.** Pass `--effort low` to `agy` when deep reasoning is not needed.
 - **Prefer fresh queries over resuming.** In `agy`, starting a new query is cheaper than `--continue`.
 - **Skip resending context when not needed.** Use `follow --no-context` for critique or synthesis when the

@@ -155,7 +155,7 @@ After signing in with the official client, allow explicit paid provider use ther
 
 ```powershell
 python -m synodia ask "Review this design" -p codex -p claude                # a council of two
-python -m synodia agente . "Add a test for the parser" -p agy --modo edicion  # an agent in a copy
+python -m synodia agent . "Add a test for the parser" -p agy --mode edit     # an agent in a copy
 ```
 
 ### Providers
