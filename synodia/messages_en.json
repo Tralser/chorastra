@@ -437,7 +437,7 @@
   "cli_err_note_usage": "Usage: note add <{kinds}> \"text\" [--ref R] [--project P]",
   "cli_err_ollama_detected_hint": "No 'ollama' profile yet. Run 'synodia local-models --discover' or 'synodia local-models add {first}' (Ollama has {models}), or use Settings -> Models.",
   "cli_err_ollama_existing_hint": "No 'ollama' profile yet. Use '-p {first}' ({names}), run 'synodia local-models --discover', or add one in Settings -> Models.",
-  "cli_err_ollama_unconfigured": "No 'ollama' profile yet. Run 'synodia local-models --discover' or 'synodia local-models add <model>', or add one in Settings -> Models.",
+  "cli_err_ollama_unconfigured": "No 'ollama' profile yet. Run 'synodia local-models --discover', 'synodia local-models add <model>', or use Settings -> Models.",
   "cli_err_provider_missing": "Provider {name} does not exist",
   "cli_err_quota_range": "--remaining must be a percentage between 0 and 100",
   "cli_err_quota_usage": "Usage: quota set <provider> --remaining <percent> [--window W] [--resets ISO]",

@@ -222,9 +222,10 @@ class TestCliBugsRegression(unittest.TestCase):
     def test_17_ollama_unconfigured_explains_how_to_add_profile(self) -> None:
         _write_cfg(self.home, "en")
         rc, _, err = _run_cli(self.home, ["ask", "Explain Git", "-p", "ollama"])
+        flat = " ".join(err.split())
         self.assertEqual(rc, 2)
-        self.assertIn("local-models --discover", err)
-        self.assertIn("Settings -> Models", err)
+        self.assertIn("local-models --discover", flat)
+        self.assertIn("Settings -> Models", flat)
 
     def test_18_empty_listings_print_explicit_empty_state(self) -> None:
         _write_cfg(self.home, "en")
