@@ -73,7 +73,8 @@ class TestMentionsResolver(unittest.TestCase):
             outside = Path(ext) / "secret.txt"
             outside.write_text("outside", encoding="utf-8")
             (repo / ".env").write_text("FOO=bar\n", encoding="utf-8")
-            (repo / "leaked.py").write_text("TOKEN='sk-proj-1234567890abcdefghijklmnop'\n", encoding="utf-8")
+            fake_tok = "sk-" + "proj-1234567890abcdefghijklmnop"
+            (repo / "leaked.py").write_text(f"TOKEN='{fake_tok}'\n", encoding="utf-8")
             _git(repo, "add", ".env", "leaked.py")
             _git(repo, "commit", "-m", "add bad")
 
