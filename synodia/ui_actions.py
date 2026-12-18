@@ -1,0 +1,170 @@
+"""Request validation and local write helpers for the web interface."""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from . import adapters as ad
+from . import messages, proyectos
+from .policy import state_home
+
+PROVIDER_RE = r"^[a-z0-9-]{1,20}$"
+
+
+def ask_argv(body: dict, home: Path | None = None) -> list[str]:
+    import re
+    prompt = str(body.get("prompt") or "").strip()
+    if not prompt:
+        raise ValueError(messages.text("ui_err_prompt_empty", home=home))
+    if len(prompt) > 20000:
+        raise ValueError(messages.text("ui_err_prompt_too_long", home=home, max="20,000"))
+    provs = body.get("providers")
+    if not isinstance(provs, list) or not provs or len(provs) > 6 or \
+            not all(isinstance(p, str) and re.match(PROVIDER_RE, p) for p in provs):
+        raise ValueError("proveedores inválidos")
+    argv = [sys.executable, "-B", "-m", "synodia", "ask", "--json"]
+    for p in provs:
+        argv += ["-p", p]
+    data = body.get("data") or "personal"
+    if data not in ("public", "synthetic", "personal", "work"):
+        raise ValueError("clase de datos inválida")
+    argv += ["--data", data]
+    prefer = body.get("prefer")
+    if prefer is not None:           # with -p auto, "local only" ranks local providers first
+        if prefer not in ("auto", "local", "commercial") or provs != ["auto"]:
+            raise ValueError("prefer inválido (auto, local o commercial, solo con auto)")
+        argv += ["--prefer", prefer]
+    repo = body.get("repo")
+    if body.get("find"):
+        argv += ["--find", "auto"]
+    if body.get("map"):
+        argv += ["--map"]
+    if repo:
+        if not Path(repo).is_dir():
+            raise ValueError("repo inexistente")
+        argv += ["--repo", str(Path(repo).resolve())]
+    if body.get("effort") in ("none", "low", "medium", "high", "xhigh", "max"):
+        argv += ["--effort", body["effort"]]
+    model = body.get("model")                    # specific model (the CLI requires a single provider)
+    if model:
+        if not (isinstance(model, str) and re.match(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,59}$", model)):
+            raise ValueError("modelo inválido")
+        argv += ["--model", model]
+    auditor, audit_model = body.get("auditor"), body.get("auditor_model")
+    if auditor == "":
+        auditor = None
+    if audit_model == "":
+        audit_model = None
+    if auditor is not None:
+        if (not isinstance(auditor, str) or not re.fullmatch(PROVIDER_RE, auditor) or auditor == "auto"
+                or len(provs) != 1 or provs[0] == "auto"):
+            raise ValueError("la auditoría requiere un ejecutor y un auditor explícitos")
+        argv += ["--auditor", auditor]
+    if audit_model is not None:
+        if not auditor or not isinstance(audit_model, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,59}", audit_model):
+            raise ValueError("modelo de auditoría inválido")
+        argv += ["--auditor-model", audit_model]
+    more = body.get("y") or []                   # extra questions in the same call (single fixed cost)
+    if not (isinstance(more, list) and len(more) <= 8 and all(isinstance(q, str) and 0 < len(q.strip()) <= 4000
+                                                              and "\x00" not in q for q in more)):
+        raise ValueError("preguntas agrupadas inválidas")
+    for q in more:
+        argv += [f"--and={q.strip()}"]
+    if body.get("use_reserve") is True:
+        argv += ["--use-reserve"]
+    if body.get("session"):                      # project and session (grouped conversation)
+        from .sessions import valid
+        proj = body.get("project") or "general"
+        if not (valid(body["session"]) and valid(proj)):
+            raise ValueError("proyecto o sesión inválidos")
+        argv += ["--project", proj, "--session", body["session"]]
+        if body.get("memory"):
+            argv += ["--memory", proj]
+        if body.get("presupuesto") in ("economico", "normal", "profundo", "economic", "deep"):      # layered history budget
+            argv += ["--history-budget", body["presupuesto"]]
+    for path in image_paths(body.get("images"), home):     # uploaded earlier via /api/image
+        argv += ["--image", str(path)]
+    if body.get("files"):                                  # text dropped in chat, uploaded via /api/attach
+        from .adjuntos import rutas
+        for path in rutas(home or state_home(), body["files"]):
+            argv += ["-f", str(path)]
+    return argv + ["--", prompt]          # a prompt starting with "-" must not be parsed as an option
+
+
+def settings_get(home: Path, cfg: dict, proj: str) -> dict:
+    """Project settings editable from the UI (permission mode, spend threshold, and orchestrator chain)
+    plus the default session budget. Local read, 0 tokens."""
+    from . import orquesta, permisos
+    if not isinstance(proj, str) or not proj:
+        raise ValueError("proyecto obligatorio")
+    return {"project": proj, "permisos": permisos.get(home, proj), "modos": list(permisos.MODES),
+            "orquestacion": orquesta.get(home, proj), "proveedores": sorted(ad.registry(cfg)),
+            "presupuesto": cfg.get("session_budget", "normal")}
+
+
+def settings_post(home: Path, cfg: dict, body: dict) -> dict:
+    """Writes only the provided fields, each with its module's validation (and atomic write)."""
+    from . import orquesta, permisos
+    proj = body.get("project")
+    if not isinstance(proj, str) or not proj:
+        raise ValueError("proyecto obligatorio")
+    perm = {k: body[k] for k in ("modo", "umbral_tokens", "pruebas", "pruebas_timeout_s") if k in body}
+    if perm:
+        permisos.set_(home, proj, **perm)
+    if "cadena" in body or "ejecutores" in body:
+        orquesta.set_(home, proj, cadena=body.get("cadena"), ejecutores=body.get("ejecutores"),
+                      nombres_validos=set(ad.registry(cfg)))
+    if not perm and "cadena" not in body and "ejecutores" not in body:
+        raise ValueError("nada que cambiar")
+    return settings_get(home, cfg, proj)
+
+
+def save_attachment(raw: bytes, name_q: str, home: Path, proj: str | None) -> dict:
+    """Saves a text file dropped in chat. With `proj`, also adds it to the project knowledge base
+    (same credential filter as the CLI)."""
+    from urllib.parse import unquote
+    from .adjuntos import guardar, ruta
+    r = guardar(home, unquote(name_q or ""), raw)
+    if proj:
+        r["conocimiento"] = proyectos.agregar_conocimiento(home, proj, ruta(home, r["sha256_16"]))
+    return r
+
+
+IMAGE_EXT = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
+
+
+def save_image(raw: bytes, home: Path) -> dict:
+    """The page does not know filesystem paths; uploaded images are stored by hash in .state/adjuntos
+    (never in the database), and `ask --imagen` validates and records them just like a CLI path."""
+    from .images import MAX_IMAGE_BYTES, sniff
+    import hashlib
+    mime = sniff(raw)
+    if not mime or len(raw) > MAX_IMAGE_BYTES:
+        raise ValueError(f"se espera PNG, JPEG o WebP de hasta {MAX_IMAGE_BYTES} bytes")
+    sha = hashlib.sha256(raw).hexdigest()[:16]
+    d = home / "adjuntos"
+    d.mkdir(exist_ok=True)
+    f = d / (sha + IMAGE_EXT[mime])
+    if not f.exists():
+        f.write_bytes(raw)
+    return {"sha256_16": sha, "mime": mime, "bytes": len(raw)}
+
+
+def image_paths(shas, home: Path) -> list[Path]:
+    import re
+    from .images import MAX_IMAGES
+    if not shas:
+        return []
+    if home is None:
+        raise ValueError("sin carpeta de estado para resolver imágenes")
+    if not isinstance(shas, list) or len(shas) > MAX_IMAGES or \
+            not all(isinstance(x, str) and re.fullmatch(r"[0-9a-f]{16}", x) for x in shas):
+        raise ValueError(f"imágenes inválidas (máximo {MAX_IMAGES}, por hash)")
+    out = []
+    for sha in shas:
+        found = [home / "adjuntos" / (sha + ext) for ext in IMAGE_EXT.values()]
+        found = [f for f in found if f.is_file()]
+        if not found:
+            raise ValueError(f"imagen {sha} no adjuntada; súbela de nuevo")
+        out.append(found[0])
+    return out
