@@ -129,15 +129,20 @@ class TestCliBugsRegression(unittest.TestCase):
             self.assertLessEqual(len(line), 80, line)
 
         st = Store(self.home / "synodia.db")
-        # Exercise real models.overview() output (not only synthetic rows).
-        real_rows = models.overview(st, cfg_en)
-        rendered_real_en = models.render(real_rows, cfg_en, theme=th80)
-        self.assertIn("paid usage disabled", rendered_real_en)
-        self.assertNotIn("elección del cliente", rendered_real_en)
-        rendered_real_es = models.render(models.overview(st, cfg_es), cfg_es, theme=th80)
-        self.assertIn("uso de pago desactivado", rendered_real_es)
-        for line in rendered_real_es.splitlines():
-            self.assertLessEqual(term.visible_len(line), 80, line)
+        # Exercise real models.overview() output deterministically (regardless of installed clients on CI).
+        with (
+            mock.patch("synodia.adapters.Codex.available", return_value=True),
+            mock.patch("synodia.adapters.Claude.available", return_value=True),
+            mock.patch("synodia.adapters.Antigravity.available", return_value=True),
+        ):
+            real_rows = models.overview(st, cfg_en)
+            rendered_real_en = models.render(real_rows, cfg_en, theme=th80)
+            self.assertIn("paid usage disabled", rendered_real_en)
+            self.assertNotIn("elección del cliente", rendered_real_en)
+            rendered_real_es = models.render(models.overview(st, cfg_es), cfg_es, theme=th80)
+            self.assertIn("uso de pago desactivado", rendered_real_es)
+            for line in rendered_real_es.splitlines():
+                self.assertLessEqual(term.visible_len(line), 80, line)
         check_es, _ = health.render_check(st, cfg_es, theme=th80)
         sys_lines = [ln for ln in check_es.splitlines() if ln.strip().startswith("○ ")]
         detail_cols = set()
