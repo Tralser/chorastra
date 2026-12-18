@@ -399,10 +399,19 @@ def estimate_text(store, cfg, home: Path, cmd: dict, args: dict) -> str:
     if not names and cmd["id"] == "plan":
         names = orquesta.get(home, args.get("project") or "general")["cadena"][:1]
     reg = ad.registry(cfg)
-    rows = [estimate(store, reg[n], len(str(args.get(text_field) or "")) + 2000) for n in names if n in reg]
+    prompt_chars = len(str(args.get(text_field) or "")) + 2000
+    if cmd["id"] == "follow" and args.get("tarea") and args.get("op") in ("critique", "synthesize"):
+        t, att = store.task(args["tarea"])
+        if t:
+            from .stages import review_prompt
+            try:
+                prompt_chars = len(review_prompt(args["op"], t, att, with_context=not args.get("no_context")))
+            except ValueError:
+                pass
+    rows = [estimate(store, reg[n], prompt_chars) for n in names if n in reg]
     if not rows:
         return messages.message(cfg, "cmd_est_by_rule")
-    return render_estimate(rows)
+    return render_estimate(rows, cfg)
 
 
 def run_sync(argv: list[str], env: dict, cwd: Path, timeout: float = 60) -> dict:

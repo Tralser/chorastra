@@ -313,6 +313,49 @@ def apply_project_init(folder: str, approved, confirm, cfg: dict) -> dict:
     }
 
 
+def estimate_context_providers(
+    st: Store,
+    cfg: dict,
+    home: Path,
+    proj: str,
+    mode: str,
+    providers,
+    total_chars: int,
+    images_count: int = 0,
+) -> list[dict]:
+    """Compute measured fixed + prompt/context input token estimates (0 tokens)."""
+    from . import orquesta
+    from .consumo import estimate
+    from .images import TOKENS_PER_IMAGE_MAX
+    reg = ad.registry(cfg)
+    chosen: list[str] = []
+    if isinstance(providers, list):
+        for name in providers:
+            if isinstance(name, str) and name in reg and name not in chosen:
+                chosen.append(name)
+    if not chosen:
+        if mode == "plan":
+            chain = orquesta.get(home, proj).get("cadena") or []
+            chosen = [n for n in chain[:1] if n in reg]
+        elif mode == "chat":
+            try:
+                from .router import route
+                routed, _ = route(st, cfg, reg, "personal", n=1, kind="ask", images=images_count)
+                chosen = [a.name for a in routed if a.name in reg]
+            except PolicyError:
+                chosen = []
+    img_tokens = max(0, int(images_count)) * TOKENS_PER_IMAGE_MAX
+    rows = []
+    for name in chosen:
+        row = estimate(st, reg[name], total_chars)
+        if img_tokens:
+            row["prompt"] += img_tokens
+            if row["total"] is not None:
+                row["total"] += img_tokens
+        rows.append(row)
+    return rows
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "synodia-ui"
 
@@ -534,6 +577,13 @@ class Handler(BaseHTTPRequestHandler):
             pend = st.query("SELECT id, kind, project, source, text FROM notes WHERE state='proposed' ORDER BY id")
             return self._send(200, {"checks": [{"s": s, "what": w, "detail": d} for s, w, d in rows],
                                     "pending": pend})
+        if u.path == "/api/compare":      # deterministic 0-token comparison of parallel council answers
+            from .stages import compare
+            tid = parse_qs(u.query).get("task", [""])[0]
+            t, att = st.task(tid)
+            if not t:
+                return self._send(404, {"error": "no existe"})
+            return self._send(200, compare(t, att))
         if u.path.startswith("/api/task/"):
             t, att = st.task(u.path.rsplit("/", 1)[-1])
             if not t:
@@ -642,6 +692,13 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Proyecto, sesión, mensaje o modo inválido")
                 if budget is not None and not isinstance(budget, str):
                     raise ValueError("Presupuesto inválido")
+                providers = body.get("providers")
+                if providers is not None and (not isinstance(providers, list) or len(providers) > 8
+                                              or not all(isinstance(x, str) for x in providers)):
+                    raise ValueError("Proveedores inválidos")
+                images_count = body.get("images", 0)
+                if type(images_count) is not int or not 0 <= images_count <= 4:
+                    raise ValueError("Imágenes inválidas")
                 home, st = self.server.home, self._store()
                 cfg = load_config(home)
                 if mode != "agente" and sess:
@@ -654,8 +711,13 @@ class Handler(BaseHTTPRequestHandler):
                 if mode == "chat":
                     kn = proyectos.seleccionar_conocimiento(home, proj, prompt, cfg.get("knowledge_char_budget", 4000))
                     layers["conocimiento"] = kn["chars"]
+                ctx_chars = pk["chars"] + layers.get("conocimiento", 0)
+                estimates = estimate_context_providers(
+                    st, cfg, home, proj, mode, providers, len(prompt) + ctx_chars, images_count
+                )
                 return self._send(200, {
-                    "capas": layers, "chars": pk["chars"] + layers.get("conocimiento", 0),
+                    "capas": layers, "chars": ctx_chars, "prompt_chars": len(prompt),
+                    "estimates": estimates,
                     "turnos_plegados": pk.get("turnos_plegados", 0),
                     "plegado_estimado": pk.get("plegado_estimado", False),
                 })

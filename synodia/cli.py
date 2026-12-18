@@ -1350,15 +1350,18 @@ def cmd_follow(a):
     except ValueError as e:
         raise PolicyError(str(e))
     model, _ = pick_model(cfg, adapter, a.op, a.model, a.effort)
-    task, attempts = _run_review(store, home, cfg, a.op, t, adapter, model, prompt, data, a.effort, a.timeout)
+    src_session = {k: meta[k] for k in ("project", "session") if meta.get(k)} or None
+    task, attempts = _run_review(store, home, cfg, a.op, t, adapter, model, prompt, data, a.effort, a.timeout,
+                                 session=src_session, automatic_audit=False)
     show(task, attempts, a.json, cfg=cfg)
     return 0 if task["status"] == "completed" else 3
 
 
 def _run_review(store, home, cfg, op, source, adapter, model, prompt, data, effort, timeout,
-                *, imgs=None, session=None):
+                *, imgs=None, session=None, automatic_audit=None):
     served = start_local([adapter], cfg)
-    automatic_audit = session is not None
+    if automatic_audit is None:
+        automatic_audit = session is not None
     try:
         tid, aids = store.create_task(op, f"{'Auditoría' if automatic_audit else op} de {source['id']}", [{
             "provider": adapter.name, "model": model, "simulated": adapter.simulated,
