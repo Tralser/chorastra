@@ -42,6 +42,39 @@ def pick_model(cfg, adapter, kind, user_model, effort):
     return m, (src if wanted else ("predeterminado" if m else "cliente"))
 
 
+def _missing_local_hint(name: str, reg: dict, cfg) -> str:
+    """Explain how to configure an unconfigured local provider (`ollama`, `lmstudio`, `llamacpp`)."""
+    from . import local_models
+    if name == "ollama":
+        existing = [k for k, v in reg.items() if isinstance(v, ad.HttpLocal) and v.style == "ollama"]
+        if existing:
+            return msg_text("cli_err_ollama_existing_hint", cfg, names=", ".join(existing), first=existing[0])
+        try:
+            detected = local_models.discover_ollama(timeout=1.0)
+        except PolicyError:
+            detected = []
+        if detected:
+            return msg_text("cli_err_ollama_detected_hint", cfg, models=", ".join(detected[:3]), first=detected[0])
+        return msg_text("cli_err_ollama_unconfigured", cfg)
+    urls = {"lmstudio": local_models.LMSTUDIO_URL, "llamacpp": local_models.LLAMACPP_URL}
+    if name in urls:
+        try:
+            detected = local_models.discover_openai(urls[name], timeout=1.0)
+        except PolicyError:
+            detected = []
+        if detected:
+            return msg_text(
+                "cli_err_local_engine_detected_hint",
+                cfg,
+                engine=name,
+                label=local_models.ENGINE_LABELS[name],
+                models=", ".join(detected[:3]),
+                first=detected[0],
+            )
+        return msg_text("cli_err_local_engine_unconfigured", cfg, engine=name)
+    return msg_text("cli_err_unknown_provider", cfg, name=name)
+
+
 def resolve_adapters(names, reg, cfg=None):
     out = []
     for n in names:
@@ -50,8 +83,8 @@ def resolve_adapters(names, reg, cfg=None):
             out.append(ad.Fake(n, beh or "ok"))
         elif n in reg:
             out.append(reg[n])
-        elif n == "ollama":
-            raise PolicyError(msg_text("cli_err_ollama_unconfigured", cfg))
+        elif n in ("ollama", "lmstudio", "llamacpp"):
+            raise PolicyError(_missing_local_hint(n, reg, cfg))
         else:
             raise PolicyError(msg_text("cli_err_unknown_provider", cfg, name=n))
     return out
@@ -865,25 +898,140 @@ def cmd_models(a):
 
 
 def cmd_local_models(a):
-    from .local_models import discover_ollama, profiles
-    _, _, cfg = ctx()
-    data = discover_ollama(a.discover) if a.discover else profiles(cfg)
-    if getattr(a, "json", False):
-        print(json.dumps(data, indent=2, ensure_ascii=False))
-        return
+    from .local_models import add_profile, discover_all, discover_url, profiles, remove_profile, test_profile
+    home, _, cfg = ctx()
     th = term.current()
-    title = msg_text("cli_local_models_discovered" if a.discover else "cli_local_models_title", cfg)
-    out = [th.header(title, msg_text("cli_zero_tokens", cfg)), ""]
+    raw_action = (getattr(a, "action", None) or "").strip().lower()
+    action_aliases = {
+        "": "discover" if getattr(a, "discover", None) else "list",
+        "list": "list",
+        "listar": "list",
+        "discover": "discover",
+        "descubrir": "discover",
+        "add": "add",
+        "agregar": "add",
+        "anadir": "add",
+        "añadir": "add",
+        "remove": "remove",
+        "rm": "remove",
+        "quitar": "remove",
+        "test": "test",
+        "probar": "test",
+    }
+    action = action_aliases.get(raw_action)
+    if action is None:
+        raise PolicyError(msg_text("cli_local_models_err_action", cfg, action=a.action))
+
+    as_json = bool(getattr(a, "json", False))
+
+    if action == "discover":
+        custom_url = None
+        if getattr(a, "discover", None) and a.discover != "__ALL__":
+            custom_url = a.discover
+        elif getattr(a, "target", None):
+            custom_url = a.target
+        found = discover_url(custom_url, cfg=cfg) if custom_url else discover_all()
+        if as_json:
+            print(json.dumps(found, indent=2, ensure_ascii=False))
+            return 0
+        out = [th.header(msg_text("cli_local_models_discovered", cfg), msg_text("cli_zero_tokens", cfg)), ""]
+        if not found:
+            out.extend(th.wrap_item(th.icon("off"), "", msg_text("cli_local_models_discover_empty", cfg),
+                                    name_width=0, detail_color="muted"))
+        else:
+            for item in found:
+                detail = f"{item['model']} {th.sym('dot')} {item['url']}"
+                out.extend(th.wrap_item(th.icon("local"), item["label"], detail,
+                                        name_width=10, name_color="cyan", detail_color="cream"))
+            out.extend(["", *th.summary_lines(msg_text("cli_local_models_add_hint", cfg), color="muted")])
+        print("\n".join(out))
+        return 0
+
+    if action == "add":
+        target = getattr(a, "target", None)
+        if not target:
+            raise PolicyError(msg_text("cli_local_models_err_need_model", cfg))
+        entry = add_profile(
+            home,
+            target,
+            name=getattr(a, "name", None),
+            url=getattr(a, "url", None),
+            style=getattr(a, "style", None),
+            vision=bool(getattr(a, "vision", False)),
+            cfg=cfg,
+        )
+        if as_json:
+            print(json.dumps(entry, indent=2, ensure_ascii=False))
+            return 0
+        out = [
+            th.header(msg_text("cli_local_models_title", cfg), entry["name"]),
+            "",
+            *th.wrap_item(
+                th.icon("local"),
+                entry["name"],
+                msg_text("cli_local_models_added", cfg, name=entry["name"], model=entry["model"],
+                         style=entry["style"], url=entry["url"]),
+                name_width=12,
+                name_color="cyan",
+                detail_color="cream",
+            ),
+            "",
+            *th.summary_lines(msg_text("cli_local_models_added_next", cfg, name=entry["name"]), color="muted"),
+        ]
+        print("\n".join(out))
+        return 0
+
+    if action == "remove":
+        target = getattr(a, "target", None)
+        if not target:
+            raise PolicyError(msg_text("cli_local_models_err_need_name", cfg, action="remove"))
+        removed = remove_profile(home, target, cfg=cfg)
+        if as_json:
+            print(json.dumps(removed, indent=2, ensure_ascii=False))
+            return 0
+        out = [
+            th.header(msg_text("cli_local_models_title", cfg), removed["name"]),
+            "",
+            *th.summary_lines(msg_text("cli_local_models_removed", cfg, name=removed["name"]), color="cyan"),
+        ]
+        print("\n".join(out))
+        return 0
+
+    if action == "test":
+        target = getattr(a, "target", None)
+        if not target:
+            raise PolicyError(msg_text("cli_local_models_err_need_name", cfg, action="test"))
+        res = test_profile(cfg, target)
+        if as_json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+            return 0 if res["ok"] else 1
+        out = [th.header(msg_text("cli_local_models_test_title", cfg), res["name"]), ""]
+        if res["ok"]:
+            detail = msg_text("cli_local_models_test_ok", cfg, secs=res["elapsed_s"], reply=res["reply"])
+            out.extend(th.wrap_item(th.icon("local"), res["name"], detail,
+                                    name_width=12, name_color="cyan", detail_color="cream"))
+        else:
+            detail = msg_text("cli_local_models_test_fail", cfg, secs=res["elapsed_s"], error=res["error"] or "")
+            out.extend(th.wrap_item(th.icon("error"), res["name"], detail,
+                                    name_width=12, name_color="error", detail_color="warn"))
+        print("\n".join(out))
+        return 0 if res["ok"] else 1
+
+    # action == "list"
+    data = profiles(cfg)
+    if as_json:
+        print(json.dumps(data, indent=2, ensure_ascii=False))
+        return 0
+    out = [th.header(msg_text("cli_local_models_title", cfg), msg_text("cli_zero_tokens", cfg)), ""]
     if not data:
         out.append(th.item(th.icon("off"), msg_text("cli_local_models_empty", cfg), name_width=1, name_color="muted"))
-    elif a.discover:
-        for name in data:
-            out.extend(th.wrap_item(th.icon("local"), "", str(name), name_width=0, detail_color="cream"))
+        out.extend(["", *th.summary_lines(msg_text("cli_local_models_empty_hint", cfg), color="muted")])
     else:
         for entry in data:
-            detail = f"{entry.get('model') or '-'} {th.sym('dot')} {entry.get('api') or '-'} {th.sym('dot')} {entry.get('url') or '-'}"
-            out.extend(th.wrap_item(th.icon("local"), entry["name"], detail, name_width=12, detail_color="muted"))
+            detail = f"{entry.get('model') or '-'} {th.sym('dot')} {entry.get('style') or '-'} {th.sym('dot')} {entry.get('url') or '-'}"
+            out.extend(th.wrap_item(th.icon("local"), entry["name"], detail, name_width=12, name_color="cyan", detail_color="muted"))
     print("\n".join(out))
+    return 0
 
 
 def cmd_note(a):
@@ -1772,8 +1920,14 @@ def main(argv=None):
     x.set_defaults(fn=cmd_app)
     from . import agent                     # agent, changes, apply, discard, approve-plan, permissions, approvals
     local = s.add_parser("local-models", help=labels["cli_help_local_models"])
-    local.add_argument("--discover", nargs="?", const="http://127.0.0.1:11434", metavar="URL")
-    local.add_argument("--json", action="store_true")
+    local.add_argument("action", nargs="?", help=labels["cli_help_local_models_action"])
+    local.add_argument("target", nargs="?", help=labels["cli_help_local_models_target"])
+    local.add_argument("--name", help=labels["cli_help_local_models_name"])
+    local.add_argument("--url", help=labels["cli_help_local_models_url"])
+    local.add_argument("--style", choices=["ollama", "openai"], help=labels["cli_help_local_models_style"])
+    local.add_argument("--vision", action="store_true", help=labels["cli_help_local_models_vision"])
+    local.add_argument("--discover", nargs="?", const="__ALL__", metavar="URL", help=labels["cli_help_local_models_discover"])
+    local.add_argument("--json", action="store_true", help=labels["cli_help_local_models_json"])
     local.set_defaults(fn=cmd_local_models)
     agent.register(s)
     from . import commit_tarea

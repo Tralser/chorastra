@@ -16,9 +16,15 @@ def _nice_client(name: str) -> str:
     return _CLIENT_NAMES.get(name, name)
 
 
-def _unconfigured_ollama(data: dict) -> list[str]:
-    configured = {row.get("model") for row in data.get("local", []) if row.get("style") == "ollama"}
-    return [m for m in data.get("detected", []) if m not in configured]
+def _unconfigured_local(data: dict) -> list[dict]:
+    configured = {(row.get("style"), row.get("model")) for row in data.get("local", [])}
+    items = data.get("detected_local")
+    if items is None:
+        items = [
+            {"engine": "ollama", "label": "Ollama", "style": "ollama", "model": m}
+            for m in data.get("detected", [])
+        ]
+    return [item for item in items if (item.get("style"), item.get("model")) not in configured]
 
 
 def next_step_message(data: dict, cfg: dict) -> str:
@@ -27,9 +33,12 @@ def next_step_message(data: dict, cfg: dict) -> str:
     ready = data.get("ready") or []
     if ready:
         return t("cli_setup_next_ready", provider=ready[0])
-    extra_ollama = _unconfigured_ollama(data)
-    if extra_ollama:
-        return t("cli_setup_next_add_local", model=extra_ollama[0])
+    extra_local = _unconfigured_local(data)
+    if extra_local:
+        first = extra_local[0]
+        if first.get("engine") == "ollama":
+            return t("cli_setup_next_add_local", model=first["model"])
+        return t("cli_local_models_add_hint")
     signed_in_off = [c for c in data.get("clients", []) if c["status"] == "ready" and not c["enabled"]]
     if signed_in_off:
         return t("cli_setup_next_enable_paid")
@@ -72,11 +81,11 @@ def render_setup(data: dict, cfg: dict, *, theme: term.Theme | None = None) -> s
     ]
 
     local_rows = data.get("local") or []
-    extra_ollama = _unconfigured_ollama(data)
-    if not local_rows and not extra_ollama:
+    extra_local = _unconfigured_local(data)
+    if not local_rows and not extra_local:
         lines.extend(th.wrap_item(
             th.icon("off"),
-            "Ollama",
+            "Local",
             t("cli_setup_ollama_none"),
             name_width=10,
             name_color="muted",
@@ -94,11 +103,17 @@ def render_setup(data: dict, cfg: dict, *, theme: term.Theme | None = None) -> s
                 name_color="cyan" if ok else "muted",
                 detail_color="cream" if ok else "warn",
             ))
-        for model in extra_ollama:
+        for item in extra_local:
+            model = item["model"]
+            detail = (
+                t("cli_setup_ollama_detected", model=model)
+                if item.get("engine") == "ollama"
+                else t("cli_setup_local_detected", engine=item.get("label", item.get("engine", "Local")), model=model)
+            )
             lines.extend(th.wrap_item(
                 th.icon("warn"),
                 model,
-                t("cli_setup_ollama_detected", model=model),
+                detail,
                 name_width=14,
                 name_color="brass",
                 detail_color="cream",
@@ -158,7 +173,7 @@ def _interactive_steps(home, store: Store, cfg: dict, data: dict, *, input_fn=in
         print(messages.text("cli_setup_invalid_choice", cfg))
 
     t = lambda key, **kw: messages.text(key, cfg, **kw)
-    extra_ollama = _unconfigured_ollama(data)
+    extra_ollama = [item["model"] for item in _unconfigured_local(data) if item.get("engine") == "ollama"]
     if extra_ollama:
         for idx, model in enumerate(extra_ollama, 1):
             print(f"  [{idx}] {model}")

@@ -11,7 +11,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from . import adapters, orquesta
-from .local_models import OLLAMA_URL, discover_ollama, profiles
+from .local_models import LLAMACPP_URL, LMSTUDIO_URL, OLLAMA_URL, discover_ollama, discover_openai, profiles
 from .models import windows
 from .policy import PolicyError, load_config
 from .router import local_up
@@ -38,23 +38,49 @@ def _client_status(name, args):
     return {0: "ready", 1: "signed_out"}.get(result.returncode, "unknown")
 
 
+def _safe_openai(url: str) -> list[str]:
+    try:
+        return discover_openai(url, timeout=1.0)
+    except PolicyError:
+        return []
+
+
 def inspect(store, cfg):
     registry = adapters.registry(cfg)
-    with ThreadPoolExecutor(max_workers=len(CLIENTS)) as pool:
+    with ThreadPoolExecutor(max_workers=len(CLIENTS) + 3) as pool:
         probes = {name: pool.submit(_client_status, name, args) for name, (args, _, _) in CLIENTS.items()}
+        ollama_fut = pool.submit(_safe_ollama)
+        lms_fut = pool.submit(_safe_openai, LMSTUDIO_URL)
+        llama_fut = pool.submit(_safe_openai, LLAMACPP_URL)
         paid = [{"name": name, "status": probes[name].result(), "login": login, "install": install,
                  "enabled": cfg["allow_commercial"] and cfg["providers"].get(name, {}).get("enabled") is True,
                  "windows": windows(store, name, registry[name].family)} for name, (_, login, install) in CLIENTS.items()]
+        detected = ollama_fut.result()
+        lms_models = lms_fut.result()
+        llama_models = llama_fut.result()
     local = [{**entry, "ready": entry["name"] in registry and local_up(registry[entry["name"]])
               and cfg["providers"].get(entry["name"], {}).get("enabled") is True} for entry in profiles(cfg)]
-    try:
-        detected = discover_ollama()
-    except PolicyError:
-        detected = []
+    detected_local = [
+        {"engine": "ollama", "label": "Ollama", "style": "ollama", "url": OLLAMA_URL, "model": m}
+        for m in detected
+    ] + [
+        {"engine": "lmstudio", "label": "LM Studio", "style": "openai", "url": LMSTUDIO_URL, "model": m}
+        for m in lms_models
+    ] + [
+        {"engine": "llamacpp", "label": "llama.cpp", "style": "openai", "url": LLAMACPP_URL, "model": m}
+        for m in llama_models
+    ]
     ready = [row["name"] for row in local if row["ready"]]
     ready += [row["name"] for row in paid if row["status"] == "ready" and row["enabled"]]
-    return {"clients": paid, "local": local, "detected": detected, "ready": ready,
-            "allow_commercial": cfg["allow_commercial"]}
+    return {"clients": paid, "local": local, "detected": detected, "detected_local": detected_local,
+            "ready": ready, "allow_commercial": cfg["allow_commercial"]}
+
+
+def _safe_ollama() -> list[str]:
+    try:
+        return discover_ollama()
+    except PolicyError:
+        return []
 
 
 def _save(path, values):
