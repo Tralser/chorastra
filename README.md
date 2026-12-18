@@ -207,7 +207,7 @@ It's made with love and care, and we will see it through.
 | Chat, council, audit, plan and agent modes | Working |
 | Project memory, quotas and diff review | Working |
 | Testing and committing an agent's changes from the app | Working |
-| English and Spanish interface | Settings can switch languages. Both app shells, provider setup, change review controls and core CLI help are bilingual. Remaining app messages and CLI output are being migrated. |
+| English and Spanish interface | Working |
 | Choosing any local model, including LM Studio and llama.cpp | Next |
 | Guided first run and one-step install | Next |
 | macOS and Linux | Not tested yet |
