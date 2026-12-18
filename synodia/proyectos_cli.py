@@ -10,9 +10,34 @@ from .policy import PolicyError
 
 def cmd_proyecto(a) -> int:
     from .cli import ctx
-    home, _, cfg = ctx()
+    home, store, cfg = ctx()
     th = term.current()
     t = lambda key, **kw: messages.text(key, cfg, **kw)
+    if getattr(a, "export_bundle", None):
+        from . import bundle
+        if a.si:
+            preview, dest, nbytes = bundle.export_bundle_file(home, store, a.proyecto, a.export_bundle, cfg=cfg)
+            print(bundle.render_preview(preview, None, cfg=cfg, theme=th))
+            print("")
+            print("\n".join(th.summary_lines(t("cli_bundle_written", path=dest, bytes=nbytes), color="cyan")))
+        else:
+            preview = bundle.preview_export(home, store, a.proyecto, cfg=cfg)
+            print(bundle.render_preview(preview, a.export_bundle, cfg=cfg, theme=th))
+        return 0
+    if getattr(a, "import_bundle", None):
+        from . import bundle
+        res = bundle.import_bundle(home, store, a.import_bundle, target_project=a.proyecto, cfg=cfg)
+        out = [
+            th.header(t("cli_bundle_imported_title"), res["project"]),
+            "",
+            *th.summary_lines(
+                t("cli_bundle_imported_summary", project=res["project"], knowledge=res["knowledge_added"],
+                  notes=res["notes_added"], turns=res["turns_added"], sessions=res["sessions_imported"]),
+                color="cyan",
+            ),
+        ]
+        print("\n".join(out))
+        return 0
     out = [th.header(t("cli_project_title"), a.proyecto), ""]
     if a.instrucciones is not None:
         texto = sys.stdin.read() if a.instrucciones == "-" else Path(a.instrucciones).read_text(encoding="utf-8")
@@ -103,6 +128,12 @@ def register(sub) -> None:
     x.add_argument("--agregar", dest="agregar", action="append", help=argparse.SUPPRESS)
     x.add_argument("--remove", dest="quitar", action="append", metavar="NAME")
     x.add_argument("--quitar", dest="quitar", action="append", help=argparse.SUPPRESS)
+    x.add_argument("--export-bundle", dest="export_bundle", metavar="FILE.zip", help=labels["cli_help_project_export_bundle"])
+    x.add_argument("--exportar-paquete", dest="export_bundle", help=argparse.SUPPRESS)
+    x.add_argument("--import-bundle", dest="import_bundle", metavar="FILE.zip", help=labels["cli_help_project_import_bundle"])
+    x.add_argument("--importar-paquete", dest="import_bundle", help=argparse.SUPPRESS)
+    x.add_argument("--yes", dest="si", action="store_true", help=labels["cli_help_project_yes"])
+    x.add_argument("--si", dest="si", action="store_true", help=argparse.SUPPRESS)
     x.set_defaults(fn=cmd_proyecto)
 
     x = sub.add_parser("chat", help=labels["cli_help_chat"])
