@@ -203,6 +203,32 @@ class TestLocalModelsCliAndDiscovery(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn(dead_url, out)
 
+    def test_malformed_json_from_local_server_is_handled_cleanly(self):
+        class BrokenHandler(http.server.BaseHTTPRequestHandler):
+            def log_message(self, fmt, *args):
+                pass
+
+            def do_GET(self):
+                body = b"<html>not json</html>"
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        srv = http.server.HTTPServer(("127.0.0.1", 0), BrokenHandler)
+        url = f"http://127.0.0.1:{srv.server_address[1]}"
+        th = threading.Thread(target=srv.serve_forever, daemon=True)
+        th.start()
+        try:
+            with self.assertRaises(PolicyError):
+                local_models.discover_ollama(url=url, timeout=2.0)
+            with self.assertRaises(PolicyError):
+                local_models.discover_openai(url, timeout=2.0)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
     def test_ask_p_ollama_and_lmstudio_explain_how_to_add_profile(self):
         # Case A: Ollama running -> suggests exact `synodia local-models add <model>`
         with patch.object(local_models, "discover_ollama", return_value=["qwen3.5:9b"]):

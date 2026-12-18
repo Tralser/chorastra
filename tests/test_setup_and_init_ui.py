@@ -243,10 +243,26 @@ class TestProjectInitEndpoints(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(data["language"], "en")
 
-        js = (Path(__file__).resolve().parent.parent / "synodia" / "ui_v2.js").read_text(encoding="utf-8")
-        self.assertIn("function welcomeEl()", js)
-        self.assertIn("function projectFolderEl(", js)
-        self.assertNotIn('confirm(uiText("confirm_paid"))', js)
+        from ui_js_harness import node_available, run_ui_v2_probe
+        if not node_available():
+            self.skipTest("node is not installed")
+        probe = run_ui_v2_probe(r"""
+view = { kind: "welcome", project: "demo" };
+const w = welcomeEl();
+const pf = projectFolderEl("demo");
+console.log(JSON.stringify({
+  welcomeClass: w.className,
+  welcomeChildren: w.children.length,
+  folderId: pf.id,
+  folderProject: pf.dataset.project,
+  confirmCalls: __getConfirmCalls(),
+}));
+""")
+        self.assertEqual(probe["welcomeClass"], "wizard")
+        self.assertGreaterEqual(probe["welcomeChildren"], 4)
+        self.assertEqual(probe["folderId"], "projFolderBox")
+        self.assertEqual(probe["folderProject"], "demo")
+        self.assertEqual(probe["confirmCalls"], 0)
 
 
 if __name__ == "__main__":

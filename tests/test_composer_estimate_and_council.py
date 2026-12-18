@@ -130,6 +130,14 @@ class TestComposerEstimateAndCouncilActions(unittest.TestCase):
         })
         self.assertEqual(code, 400)
 
+        # Auto selection (providers=[]) still returns valid estimate structure
+        code, auto_ctx = self._req("/api/context", {
+            "project": "demo", "session": None, "prompt": "x" * 80, "mode": "chat", "providers": [], "images": 0,
+        })
+        self.assertEqual(code, 200)
+        self.assertEqual(auto_ctx["prompt_chars"], 80)
+        self.assertIsInstance(auto_ctx["estimates"], list)
+
     def test_compare_endpoint_returns_deterministic_council_comparison(self):
         q = urllib.parse.urlencode({"task": self.council_id})
         code, _ = self._req("/api/compare?" + q, with_token=False)
@@ -178,6 +186,27 @@ class TestComposerEstimateAndCouncilActions(unittest.TestCase):
         self.assertEqual(meta["project"], "demo")
         self.assertEqual(meta["session"], "2026-12-18 10:00")
         self.assertFalse(meta["automatic_audit"])
+
+        # Critique op also previews measured cost and attaches to the source chat session
+        code, crit_prev = self._req("/api/run", {
+            "id": "follow",
+            "args": {"tarea": self.council_id, "op": "critique", "by": "claude"},
+        })
+        self.assertEqual(code, 200)
+        self.assertTrue(crit_prev["confirm"])
+        self.assertIn("3,000", crit_prev["preview"])
+        with (
+            patch.dict(os.environ, {"SYNODIA_HOME": str(self.home), "NO_COLOR": "1"}),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            rc = cli.main(["--plain", "follow", self.council_id, "--op", "critique", "--by", "fake:ok"])
+        self.assertEqual(rc, 0)
+        crit_rows = self.store.query(
+            "SELECT kind, meta FROM tasks WHERE parent_id=? AND kind='critique'", (self.council_id,)
+        )
+        self.assertEqual(len(crit_rows), 1)
+        self.assertEqual(json.loads(crit_rows[0]["meta"])["session"], "2026-12-18 10:00")
 
 
 if __name__ == "__main__":

@@ -192,6 +192,33 @@ class TestProjectBundle(unittest.TestCase):
         self.assertEqual(res["knowledge_skipped"], 1)
         self.assertEqual([k["nombre"] for k in proyectos.listar_conocimiento(self.dst_home, "safe")], ["good.md"])
 
+        # ZIP symlink entry (mode 0o120000) is rejected
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("manifest.json", json.dumps({"format": bundle.BUNDLE_FORMAT, "schema_version": 1, "project": "sym"}))
+            zi = zipfile.ZipInfo("knowledge/link.md")
+            zi.external_attr = 0o120777 << 16
+            zf.writestr(zi, "/etc/passwd")
+        with self.assertRaises(PolicyError):
+            bundle.import_bundle(self.dst_home, self.dst_store, buf.getvalue())
+
+        # Too many entries rejected
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("manifest.json", json.dumps({"format": bundle.BUNDLE_FORMAT, "schema_version": 1, "project": "many"}))
+            for i in range(bundle.MAX_ENTRIES + 1):
+                zf.writestr(f"knowledge/f{i}.md", "x")
+        with self.assertRaises(PolicyError):
+            bundle.import_bundle(self.dst_home, self.dst_store, buf.getvalue())
+
+        # Declared uncompressed size above MAX_UNCOMPRESSED_BYTES rejected
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr("manifest.json", json.dumps({"format": bundle.BUNDLE_FORMAT, "schema_version": 1, "project": "bomb"}))
+            zf.writestr("knowledge/big.md", b"a" * (bundle.MAX_UNCOMPRESSED_BYTES + 1024))
+        with self.assertRaises(PolicyError):
+            bundle.import_bundle(self.dst_home, self.dst_store, buf.getvalue())
+
     def test_preview_renderer_fits_80_and_120_cols_en_es_ascii(self):
         preview = bundle.preview_export(self.src_home, self.src_store, "demo", user_home=self.fake_user_home)
         for lang in ("en", "es"):

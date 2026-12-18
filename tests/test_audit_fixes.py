@@ -172,44 +172,126 @@ class TestUiAndAccessibilityFixes(unittest.TestCase):
             self.assertGreaterEqual(ratio, 4.5, f"--idle {idle} vs {bg} contrast {ratio:.2f} < 4.5")
 
     def test_accessibility_and_ui_guards_in_markup_and_js(self):
+        from html.parser import HTMLParser
+        import shutil
+        from ui_js_harness import node_available, run_ui_v2_probe
+
         v2_html = (ROOT / "synodia" / "ui_v2.html").read_text(encoding="utf-8")
-        v2_js = (ROOT / "synodia" / "ui_v2.js").read_text(encoding="utf-8")
 
-        # High #2: Escape closes #ctx and role="menuitem" + arrow nav exist
-        self.assertIn('["menu", "fmenu", "moreMenu", "ctx"]', v2_js)
-        self.assertIn('setAttribute("role", "menuitem")', v2_js)
-        self.assertIn("function menuKeyNav(", v2_js)
+        class MarkupInspector(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.by_id = {}
+                self.skip_hrefs = []
+                self.aria_controls = set()
 
-        # High #3: #sky uses role="group" (not role="img") and planets have aria-label
-        self.assertIn('id="sky"', v2_html)
-        self.assertNotIn('id="sky" viewBox="0 0 760 230" preserveAspectRatio="xMidYMid meet" role="img"', v2_html)
-        self.assertIn('role="group"', v2_html)
-        self.assertIn('pg.setAttribute("aria-label", pLabel)', v2_js)
+            def handle_starttag(self, tag, attrs):
+                d = {k: v for k, v in attrs}
+                if "id" in d:
+                    self.by_id[d["id"]] = (tag, d)
+                if d.get("class") == "skip" and "href" in d:
+                    self.skip_hrefs.append(d["href"])
+                if "aria-controls" in d:
+                    self.aria_controls.add(d["aria-controls"])
 
-        # High #4: #keys and #gate have aria-modal="true", close button, and Tab trap
-        self.assertIn('id="keys" hidden role="dialog" aria-modal="true"', v2_html)
-        self.assertIn('id="gate" hidden role="alertdialog" aria-modal="true"', v2_html)
-        self.assertIn('id="keysClose"', v2_html)
-        self.assertIn("function trapFocus(", v2_js)
+        insp = MarkupInspector()
+        insp.feed(v2_html)
 
-        # High #5: visible focus rings on .find, .clist li, .orrery, and 2px global outline
-        self.assertIn(".find:focus-within", v2_html)
-        self.assertIn(".clist li:focus-visible", v2_html)
-        self.assertIn(".orrery .planet:focus-visible", v2_html)
-        self.assertIn(":focus-visible { outline: 2px solid var(--amber);", v2_html)
+        # Structural ARIA and landmark checks on parsed HTML
+        self.assertEqual(insp.by_id["sky"][1].get("role"), "group")
+        self.assertEqual(insp.by_id["keys"][1].get("role"), "dialog")
+        self.assertEqual(insp.by_id["keys"][1].get("aria-modal"), "true")
+        self.assertIn("keysClose", insp.by_id)
+        self.assertEqual(insp.by_id["gate"][1].get("role"), "alertdialog")
+        self.assertEqual(insp.by_id["gate"][1].get("aria-modal"), "true")
+        self.assertEqual(insp.by_id["log"][1].get("role"), "log")
+        self.assertEqual(insp.by_id["log"][1].get("aria-live"), "polite")
+        self.assertIn("#main", insp.skip_hrefs)
+        self.assertIn("pbody", insp.aria_controls)
+        self.assertIn("aria-pressed", insp.by_id["fold"][1])
+        self.assertTrue(insp.by_id["fold"][1].get("aria-label"))
+        self.assertTrue(insp.by_id["palBtn"][1].get("aria-label"))
+        self.assertTrue(insp.by_id["dials"][1].get("aria-label"))
 
-        # Medium #6, #7, #8, #9, #11
-        self.assertIn('class="skip" href="#main"', v2_html)
-        self.assertIn('aria-controls="pbody"', v2_html)
-        self.assertIn('id="log" role="log" aria-live="polite"', v2_html)
-        self.assertIn('id="fold" aria-pressed="false" aria-label=', v2_html)
-        self.assertIn('id="palBtn" aria-label=', v2_html)
-        self.assertIn('id="dials" aria-label=', v2_html)
+        # Focus-ring and wrapping CSS rules (whitespace-normalized)
+        flat_css = " ".join(v2_html.split())
+        for rule in (".find:focus-within", ".clist li:focus-visible", ".orrery .planet:focus-visible",
+                     ":focus-visible { outline: 2px solid var(--amber);", ".set > .seg { justify-self: start; flex-wrap: wrap;"):
+            self.assertIn(rule, flat_css)
 
-        # UI bug: ctxMenu guards empty items, .set > .seg wraps, choose_model used in fillModels
-        self.assertIn("if (again || !items || !items.length) return;", v2_js)
-        self.assertIn(".set > .seg { justify-self: start; flex-wrap: wrap;", v2_html)
-        self.assertIn('uiText("choose_model")', v2_js)
+        if not node_available():
+            self.skipTest("node is not installed")
+
+        # Syntax check all frontend JS files
+        for js_name in ("ui_v2.js", "ui_review.js", "ui_palette.js", "ui_md.js"):
+            proc = subprocess.run(["node", "--check", str(ROOT / "synodia" / js_name)], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, f"{js_name}: {proc.stderr}")
+
+        # Execute real ui_v2.js handlers for focus trap, menu keyboard nav, ctxMenu guards, and Escape dismissal
+        result = run_ui_v2_probe(r"""
+const box = document.createElement("div");
+const b1 = document.createElement("button");
+const b2 = document.createElement("button");
+const b3 = document.createElement("button");
+b2.disabled = true;
+box.append(b1, b2, b3);
+
+b3.focus();
+let preventedTab = false;
+trapFocus(box, { key: "Tab", shiftKey: false, preventDefault() { preventedTab = true; } });
+const wrappedForward = document.activeElement === b1 && preventedTab;
+
+let preventedShift = false;
+trapFocus(box, { key: "Tab", shiftKey: true, preventDefault() { preventedShift = true; } });
+const wrappedBackward = document.activeElement === b3 && preventedShift;
+
+let preventedOther = false;
+trapFocus(box, { key: "Enter", shiftKey: false, preventDefault() { preventedOther = true; } });
+const ignoredNonTab = !preventedOther;
+
+// menuKeyNav skips disabled items and supports ArrowDown/ArrowUp/Home/End
+const menu = document.createElement("div");
+fillMenu(menu, [{ label: "First", fn() {} }, { label: "Second", fn() {} }]);
+const roleItems = menu.querySelectorAll("button").map(b => b.getAttribute("role"));
+menu.children[0].focus();
+menuKeyNav(menu, { key: "ArrowDown", preventDefault() {} });
+const movedDown = document.activeElement === menu.children[1];
+menuKeyNav(menu, { key: "Home", preventDefault() {} });
+const movedHome = document.activeElement === menu.children[0];
+menuKeyNav(menu, { key: "End", preventDefault() {} });
+const movedEnd = document.activeElement === menu.children[1];
+menuKeyNav(menu, { key: "ArrowUp", preventDefault() {} });
+const movedUp = document.activeElement === menu.children[0];
+
+// ctxMenu ignores empty items, opens with items, and Escape closes it restoring focus
+const anchor = document.createElement("button");
+anchor.focus();
+$("ctx").hidden = true;
+ctxMenu(anchor, []);
+const stayedHiddenOnEmpty = $("ctx").hidden === true;
+
+ctxMenu(anchor, [{ label: "Rename", fn() {} }]);
+const openedWithItems = $("ctx").hidden === false && anchor.getAttribute("aria-expanded") === "true";
+document.dispatchEvent({ type: "keydown", key: "Escape", preventDefault() {}, stopPropagation() {} });
+const escapeClosedCtx = $("ctx").hidden === true && document.activeElement === anchor;
+
+console.log(JSON.stringify({
+  wrappedForward, wrappedBackward, ignoredNonTab,
+  roleItems, movedDown, movedHome, movedEnd, movedUp,
+  stayedHiddenOnEmpty, openedWithItems, escapeClosedCtx,
+}));
+""")
+        self.assertTrue(result["wrappedForward"])
+        self.assertTrue(result["wrappedBackward"])
+        self.assertTrue(result["ignoredNonTab"])
+        self.assertEqual(result["roleItems"], ["menuitem", "menuitem"])
+        self.assertTrue(result["movedDown"])
+        self.assertTrue(result["movedHome"])
+        self.assertTrue(result["movedEnd"])
+        self.assertTrue(result["movedUp"])
+        self.assertTrue(result["stayedHiddenOnEmpty"])
+        self.assertTrue(result["openedWithItems"])
+        self.assertTrue(result["escapeClosedCtx"])
 
 
 if __name__ == "__main__":

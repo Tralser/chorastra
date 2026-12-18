@@ -115,16 +115,30 @@ class TestMetricsAndQuotaActions(unittest.TestCase):
         _add_real_task(self.store, provider="ollama", created_at=now - 9000, input_total=600, output=70, verdict="aceptada")
         # 1 older local task 15 days ago (only in 30d window)
         _add_real_task(self.store, provider="ollama", created_at=now - 15 * 86400, input_total=700, output=60, verdict="aceptada")
+        # 1 unreviewed real task within 7 days (counts in real_tasks and unreviewed, not judged)
+        _add_real_task(self.store, provider="ollama", created_at=now - 1800, input_total=450, output=50, verdict=None)
+        # 1 simulated attempt within 7 days (must be completely excluded from metrics)
+        sim_tid, sim_aids = self.store.create_task(
+            "ask", "simulated", [{"provider": "fake", "model": "fake", "simulated": True, "prompt_sha": "s1", "prompt_chars": 100}],
+            meta={"data": "synthetic", "verdict": "aceptada"},
+        )
+        with self.store.tx() as c:
+            c.execute(
+                "UPDATE attempts SET status='succeeded', started_at=?, ended_at=?, duration_s=0.1, usage=?, output='ok' WHERE id=?",
+                (now - 600, now - 599, json.dumps({"input_total": 99999, "output": 99999}), sim_aids[0]),
+            )
+            c.execute("UPDATE tasks SET status='completed', created_at=?, updated_at=? WHERE id=?", (now - 600, now - 599, sim_tid))
 
         code, m7 = self._req("/api/metrics?days=7")
         self.assertEqual(code, 200)
-        self.assertEqual(m7["quality"]["real_tasks"], 4)
+        self.assertEqual(m7["quality"]["real_tasks"], 5)
         self.assertEqual(m7["quality"]["accepted"], 3)
         self.assertEqual(m7["quality"]["rejected"], 1)
+        self.assertEqual(m7["quality"]["unreviewed"], 1)
         self.assertEqual(m7["quality"]["accept_rate_pct"], 75)
-        self.assertEqual(m7["balance"]["local_calls"], 2)
+        self.assertEqual(m7["balance"]["local_calls"], 3)
         self.assertEqual(m7["balance"]["paid_calls"], 2)
-        self.assertEqual(m7["balance"]["local_share_pct"], 50)
+        self.assertEqual(m7["balance"]["local_share_pct"], 60)
         self.assertEqual(m7["quality"]["commercial_in_total"], 6200)
         self.assertTrue(any(fc["provider"] == "claude" and fc["tokens"] == 3000 for fc in m7["fixed_costs"]))
         self.assertTrue(any(row["mode_label"] == "chat" and row["provider"] == "claude" for row in m7["modes"]))
@@ -133,11 +147,12 @@ class TestMetricsAndQuotaActions(unittest.TestCase):
         provider_setup.configure_language(self.home, "es")
         code, m30 = self._req("/api/metrics?days=30")
         self.assertEqual(code, 200)
-        self.assertEqual(m30["quality"]["real_tasks"], 5)
+        self.assertEqual(m30["quality"]["real_tasks"], 6)
         self.assertEqual(m30["quality"]["accepted"], 4)
+        self.assertEqual(m30["quality"]["unreviewed"], 1)
         self.assertEqual(m30["quality"]["accept_rate_pct"], 80)
-        self.assertEqual(m30["balance"]["local_calls"], 3)
-        self.assertEqual(m30["balance"]["local_share_pct"], 60)
+        self.assertEqual(m30["balance"]["local_calls"], 4)
+        self.assertEqual(m30["balance"]["local_share_pct"], 67)
         self.assertTrue(any(row["mode_label"] == "consulta" and row["provider"] == "ollama" for row in m30["modes"]))
 
     def test_account_confirm_action_runs_zero_tokens(self):

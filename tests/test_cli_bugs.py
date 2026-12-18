@@ -64,15 +64,25 @@ class TestCliBugsRegression(unittest.TestCase):
             policy.load_config(self.home)
 
     def test_02_estimate_works_when_paid_disabled_but_blocks_work_data(self) -> None:
-        _write_cfg(self.home, "en", allow_commercial=False)
-        rc, out, err = _run_cli(self.home, ["ask", "Explain Git worktrees", "-p", "codex", "--estimate"])
-        self.assertEqual(rc, 0, err)
-        self.assertIn("paid usage is disabled", err)
-        self.assertEqual(Store(self.home / "synodia.db").query("SELECT count(*) n FROM tasks")[0]["n"], 0)
+        cases = (
+            ("en", "paid usage is disabled", "estimated:", "unmeasured fixed cost", "does not allow 'work' data"),
+            ("es", "el uso de pago está desactivado", "previsto:", "fijo sin medir", "no admite datos 'work'"),
+        )
+        for lang, disabled_msg, prefix, fixed_msg, work_msg in cases:
+            with self.subTest(lang=lang):
+                _write_cfg(self.home, lang, allow_commercial=False)
+                rc, _, err = _run_cli(self.home, ["ask", "Explain Git worktrees", "-p", "codex", "--estimate"])
+                flat = " ".join(err.split())
+                self.assertEqual(rc, 0, err)
+                self.assertIn(disabled_msg, flat.lower())
+                self.assertIn(prefix, flat)
+                self.assertIn("codex:", flat)
+                self.assertIn(fixed_msg, flat)
+                self.assertEqual(Store(self.home / "synodia.db").query("SELECT count(*) n FROM tasks")[0]["n"], 0)
 
-        rc_work, _, err_work = _run_cli(self.home, ["ask", "Internal doc", "-p", "codex", "--data", "work", "--estimate"])
-        self.assertEqual(rc_work, 2)
-        self.assertIn("does not allow 'work' data", err_work)
+                rc_work, _, err_work = _run_cli(self.home, ["ask", "Internal doc", "-p", "codex", "--data", "work", "--estimate"])
+                self.assertEqual(rc_work, 2)
+                self.assertIn(work_msg, " ".join(err_work.split()))
 
     def test_03_context_accepts_find_flag_and_positional(self) -> None:
         _write_cfg(self.home, "en")
@@ -119,6 +129,15 @@ class TestCliBugsRegression(unittest.TestCase):
             self.assertLessEqual(len(line), 80, line)
 
         st = Store(self.home / "synodia.db")
+        # Exercise real models.overview() output (not only synthetic rows).
+        real_rows = models.overview(st, cfg_en)
+        rendered_real_en = models.render(real_rows, cfg_en, theme=th80)
+        self.assertIn("paid usage disabled", rendered_real_en)
+        self.assertNotIn("elección del cliente", rendered_real_en)
+        rendered_real_es = models.render(models.overview(st, cfg_es), cfg_es, theme=th80)
+        self.assertIn("uso de pago desactivado", rendered_real_es)
+        for line in rendered_real_es.splitlines():
+            self.assertLessEqual(term.visible_len(line), 80, line)
         check_es, _ = health.render_check(st, cfg_es, theme=th80)
         sys_lines = [ln for ln in check_es.splitlines() if ln.strip().startswith("○ ")]
         detail_cols = set()
@@ -220,12 +239,18 @@ class TestCliBugsRegression(unittest.TestCase):
         self.assertNotIn("active", out)
 
     def test_17_ollama_unconfigured_explains_how_to_add_profile(self) -> None:
-        _write_cfg(self.home, "en")
-        rc, _, err = _run_cli(self.home, ["ask", "Explain Git", "-p", "ollama"])
-        flat = " ".join(err.split())
-        self.assertEqual(rc, 2)
-        self.assertIn("local-models --discover", flat)
-        self.assertIn("Settings -> Models", flat)
+        cases = (
+            ("en", "local-models --discover", "Settings -> Models"),
+            ("es", "local-models --discover", "Ajustes -> Modelos"),
+        )
+        for lang, cmd_hint, settings_hint in cases:
+            with self.subTest(lang=lang):
+                _write_cfg(self.home, lang)
+                rc, _, err = _run_cli(self.home, ["ask", "Explain Git", "-p", "ollama"])
+                flat = " ".join(err.split())
+                self.assertEqual(rc, 2)
+                self.assertIn(cmd_hint, flat)
+                self.assertIn(settings_hint, flat)
 
     def test_18_empty_listings_print_explicit_empty_state(self) -> None:
         _write_cfg(self.home, "en")
