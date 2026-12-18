@@ -24,9 +24,41 @@ The sidebar brings together projects and chats. Each project has its own brief, 
 ## Quotas, projects, and memory
 
 - **Quotas.** Click the dials in the sidebar. **Read now** (Leer ahora) queries Codex and Antigravity. The age next to the percentage indicates when it was observed.
-- **Claude.** Check the figure in **Claude → Settings → Usage**, then click **Update quota** (Corregir cuota) in Synodia. The form asks for the remaining percentage, the window, and, if you know it, the reset date. Auto skips Claude while its quota is unconfirmed.
+- **Claude.** Check the figure in **Claude → Settings → Usage**, then click **Update quota** (Corregir cuota) in Synodia. The form asks for the remaining percentage, the window, and, if you know it, the reset date. Auto skips Claude while its quota is unconfirmed. To have Claude Code keep that figure current by itself, turn on its [status line](#claude-code-status-line).
 - **Projects.** Use **New project…** (Proyecto nuevo…) in the sidebar. In **Project** (Proyecto) you can change the instructions, review the added knowledge, and open **Where we are** (Dónde estamos).
 - **Brief and notes.** **Where we are** (Dónde estamos) lets you edit the project brief, view its versions, and update it with the local model. When a response proposes saving something, use **Remember** (Recordar) or **Discard** (Descartar) below that response.
+
+## Claude Code status line
+
+`synodia statusline claude` prints one line for Claude Code's status bar and saves the 5-hour and weekly quota that Claude Code reports, so **Quotas**, `synodia models` and Auto see them without a call to Claude and without spending tokens:
+
+```text
+◉ Synodia · Opus 4.7 · 5 h 66% left · week 88% left · context 22% used
+```
+
+Synodia never edits Claude's settings, so you turn it on yourself:
+
+1. Install the command so it works from any folder. Use an editable install, so the status line and the app share the same data folder: run `pip install -e .` in your clone of the repository.
+2. Add this to your user settings file for Claude Code (`~/.claude/settings.json`; create the file if it does not exist, and keep any other keys it has):
+
+   ```json
+   {
+     "statusLine": {
+       "type": "command",
+       "command": "synodia statusline claude"
+     }
+   }
+   ```
+
+3. Restart Claude Code. The line appears after its first response. Claude Code includes the quota only for Claude.ai subscriptions, and may leave it out until a session's first response; until then the line shows just the model.
+
+Good to know:
+
+- It uses the language of the interface (`synodia settings language en|es`). It respects `NO_COLOR`. Add `--plain` to the command for no color and ASCII symbols only: `synodia statusline claude --plain`.
+- A window that is missing or `null` is left out. Without any quota data the line still shows the model, and an unreadable input prints just `Synodia`. It always exits with code 0, so it never breaks Claude Code's bar.
+- It reads only what Claude Code sends on standard input and writes only to Synodia's own database. It never opens Claude's settings or credentials. An unchanged reading is stored again at most every two minutes.
+- It answers in about 70 ms on the development machine, because it does not load the rest of the command-line interface.
+- Try it by hand without touching your quota data: `'{"model":{"display_name":"Test"}}' | synodia statusline claude` (PowerShell).
 
 ## Shortcuts
 
