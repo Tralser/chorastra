@@ -551,12 +551,24 @@ def cmd_context(a):
     if a.json:
         print(json.dumps(sel, ensure_ascii=False, indent=2))
         return
-    print(msg_text("cli_context_header", cfg, chars=sel["chars"], budget=sel["budget"], terms=sel["terms"]))
-    for c in sel["chosen"]:
-        print(f"  + {c['spec']:<40} {c['label']:<28} {','.join(c['terms'])}")
-    omitted_tag = msg_text("cli_omitted_tag", cfg)
-    for c in sel["omitted"]:
-        print(f"  - {c['spec']:<40} {c['label']:<28} {omitted_tag}")
+    th = term.current()
+    out = [
+        th.header(msg_text("cli_context_title", cfg), msg_text("cli_zero_tokens", cfg)),
+        "",
+        *th.wrap(msg_text("cli_context_header", cfg, chars=sel["chars"], budget=sel["budget"], terms=sel["terms"]), indent=2, color="muted"),
+    ]
+    if sel["chosen"]:
+        out.extend(["", th.section(msg_text("cli_context_chosen_section", cfg))])
+        for c in sel["chosen"]:
+            detail = f"{c['label']} {th.sym('dot')} {','.join(c['terms'])}"
+            out.extend(th.wrap_item(th.icon("local"), c["spec"], detail, name_width=24, name_color="cyan", detail_color="muted"))
+    if sel["omitted"]:
+        out.extend(["", th.section(msg_text("cli_context_omitted_section", cfg))])
+        omitted_tag = msg_text("cli_omitted_tag", cfg)
+        for c in sel["omitted"]:
+            detail = f"{c['label']} {th.sym('dot')} {omitted_tag}"
+            out.extend(th.wrap_item(th.icon("off"), c["spec"], detail, name_width=24, name_color="muted", detail_color="faint"))
+    print("\n".join(out))
 
 
 def cmd_show(a):
@@ -567,12 +579,27 @@ def cmd_show(a):
     show(t, att, a.json, cfg=cfg)
 
 
+def render_sessions(rows: list[dict], cfg=None, *, theme: term.Theme | None = None) -> str:
+    th = term.current() if theme is None else theme
+    out = [th.header(msg_text("cli_sessions_title", cfg), str(len(rows))), ""]
+    if not rows:
+        out.append(th.item(th.icon("off"), msg_text("cli_sessions_empty", cfg), name_width=1, name_color="muted"))
+        return "\n".join(out)
+    for r in rows:
+        where = f"{r['project']}/{r['session']}"
+        turns = msg_text("cli_sessions_turns", cfg, count=r["n"])
+        title = " ".join((r.get("title") or "").split())
+        detail = f"{turns} {th.sym('dot')} {title}" if title else turns
+        out.extend(th.wrap_item(th.icon("local"), where, detail, name_width=22, name_color="brass", detail_color="cream"))
+    out.append("")
+    out.extend(th.summary_lines(f"{len(rows)} {msg_text('cli_sessions_title', cfg)}", color="cream"))
+    return "\n".join(out)
+
+
 def cmd_sessions(a):
     from .sessions import listing
     _, store, cfg = ctx()
-    for r in listing(store):
-        print(msg_text("cli_session_row", cfg, project=r["project"], session=r["session"],
-                       count=r["n"], title=r["title"][:60]))
+    print(render_sessions(listing(store), cfg, theme=term.current()))
 
 
 def render_list(rows: list[dict], cfg=None, *, pending: bool = False, theme: term.Theme | None = None) -> str:
@@ -631,13 +658,26 @@ def cmd_list(a):
 
 def cmd_cancel(a):
     _, store, cfg = ctx()
-    print(msg_text("cli_cancel_requested", cfg) if store.request_cancel(a.task) else msg_text("cli_task_missing", cfg))
+    th = term.current()
+    ok = store.request_cancel(a.task)
+    msg = msg_text("cli_cancel_requested", cfg) if ok else msg_text("cli_task_missing", cfg)
+    print("\n".join([
+        th.header(msg_text("cli_cancel_title", cfg), a.task),
+        "",
+        *th.summary_lines(msg, color="cyan" if ok else "warn"),
+    ]))
 
 
 def cmd_reconcile(a):
     _, store, cfg = ctx()
+    th = term.current()
     fixed = store.reconcile(pid_alive)
-    print(msg_text("cli_reconciled", cfg, count=len(fixed), items=", ".join(fixed) or "-"))
+    msg = msg_text("cli_reconciled", cfg, count=len(fixed), items=", ".join(fixed) or "-")
+    print("\n".join([
+        th.header(msg_text("cli_reconcile_title", cfg), msg_text("cli_zero_tokens", cfg)),
+        "",
+        *th.summary_lines(msg, color="warn" if fixed else "cyan"),
+    ]))
 
 
 def reserve_guard(store, cfg, adapter, use_reserve):
@@ -813,41 +853,91 @@ def cmd_models(a):
 def cmd_local_models(a):
     from .local_models import discover_ollama, profiles
     _, _, cfg = ctx()
-    print(json.dumps(discover_ollama(a.discover) if a.discover else profiles(cfg), indent=2, ensure_ascii=False))
+    data = discover_ollama(a.discover) if a.discover else profiles(cfg)
+    if getattr(a, "json", False):
+        print(json.dumps(data, indent=2, ensure_ascii=False))
+        return
+    th = term.current()
+    title = msg_text("cli_local_models_discovered" if a.discover else "cli_local_models_title", cfg)
+    out = [th.header(title, msg_text("cli_zero_tokens", cfg)), ""]
+    if not data:
+        out.append(th.item(th.icon("off"), msg_text("cli_local_models_empty", cfg), name_width=1, name_color="muted"))
+    elif a.discover:
+        for name in data:
+            out.extend(th.wrap_item(th.icon("local"), "", str(name), name_width=0, detail_color="cream"))
+    else:
+        for entry in data:
+            detail = f"{entry.get('model') or '-'} {th.sym('dot')} {entry.get('api') or '-'} {th.sym('dot')} {entry.get('url') or '-'}"
+            out.extend(th.wrap_item(th.icon("local"), entry["name"], detail, name_width=12, detail_color="muted"))
+    print("\n".join(out))
 
 
 def cmd_note(a):
     from .memory import KINDS
     _, store, cfg = ctx()
+    th = term.current()
     if a.action == "add":
         if a.kind not in KINDS or not a.text:
             raise PolicyError(msg_text("cli_err_note_usage", cfg, kinds="|".join(KINDS)))
-        print(store.add_note(a.kind, a.text, a.ref, project=a.project))
+        nid = store.add_note(a.kind, a.text, a.ref, project=a.project)
+        print("\n".join([
+            th.header(msg_text("cli_note_title", cfg), a.project),
+            "",
+            *th.summary_lines(msg_text("cli_note_added", cfg, id=nid), color="cyan"),
+        ]))
     elif a.action == "close":
-        print(store.close_note(int(a.kind)))
+        ok = store.close_note(int(a.kind))
+        print("\n".join([
+            th.header(msg_text("cli_note_title", cfg), f"#{a.kind}"),
+            "",
+            *th.summary_lines(msg_text("cli_note_closed", cfg, id=a.kind) if ok else msg_text("cli_none_paren", cfg),
+                              color="cyan" if ok else "muted"),
+        ]))
     elif a.action == "show":
         closed = msg_text("cli_closed_suffix", cfg)
-        for n in store.query("SELECT * FROM notes WHERE id=?", (int(a.kind),)):
-            print(f"[{n['id']}] {n['kind']} · {n['project']} · {n['state']}"
-                  f"{closed if n['closed_at'] else ''}\n{n['text']}" + (f"\nref: {n['ref']}" if n["ref"] else ""))
+        rows = store.query("SELECT * FROM notes WHERE id=?", (int(a.kind),))
+        out = [th.header(msg_text("cli_note_title", cfg), f"#{a.kind}"), ""]
+        if not rows:
+            out.append(th.item(th.icon("off"), msg_text("cli_none_paren", cfg), name_width=1, name_color="muted"))
+        for n in rows:
+            meta = f"{n['kind']} {th.sym('dot')} {n['project']} {th.sym('dot')} {n['state']}{closed if n['closed_at'] else ''}"
+            out.extend(th.wrap_item(th.status_icon(n["state"]), f"[{n['id']}]", meta, name_width=6, name_color="brass", detail_color="muted"))
+            out.extend(th.wrap(n["text"], indent=4, color="cream"))
+            if n["ref"]:
+                out.extend(th.wrap(f"ref: {n['ref']}", indent=4, color="muted"))
+        print("\n".join(out))
     else:
-        for n in store.query("SELECT * FROM notes WHERE closed_at IS NULL AND state='active' AND project IN (?, 'global') "
-                             "ORDER BY kind, id", (a.project,)):
-            print(f"[{n['id']}] {n['kind']}: {n['text']}")
+        rows = store.query("SELECT * FROM notes WHERE closed_at IS NULL AND state='active' AND project IN (?, 'global') "
+                           "ORDER BY kind, id", (a.project,))
+        out = [th.header(msg_text("cli_note_title", cfg), a.project), ""]
+        if not rows:
+            out.append(th.item(th.icon("off"), msg_text("cli_note_empty", cfg), name_width=1, name_color="muted"))
+        for n in rows:
+            out.extend(th.wrap_item(th.icon("local"), f"[{n['id']}] {n['kind']}", n["text"], name_width=15, name_color="brass", detail_color="cream"))
+        print("\n".join(out))
 
 
 def cmd_local(a):
-    """Keep a Strata model running until Ctrl+C (long sessions: avoids reloading on every command)."""
+    """Keep a local launcher model running until Ctrl+C (long sessions: avoids reloading on every command)."""
     from .localserve import ensure_up
     _, _, cfg = ctx()
+    th = term.current()
     x = ad.registry(cfg).get(a.name)
     if x is None:
         raise PolicyError(msg_text("cli_err_provider_missing", cfg, name=a.name))
     s = ensure_up(x, cfg)
     if not s:
-        print(msg_text("cli_local_already_up", cfg, name=a.name))
+        print("\n".join([
+            th.header(msg_text("cli_local_title", cfg), a.name),
+            "",
+            *th.summary_lines(msg_text("cli_local_already_up", cfg, name=a.name), color="cyan"),
+        ]))
         return 0
-    print(msg_text("cli_local_running", cfg, name=a.name, address=s.address))
+    print("\n".join([
+        th.header(msg_text("cli_local_title", cfg), a.name),
+        "",
+        *th.wrap_item(th.icon("local"), a.name, msg_text("cli_local_running", cfg, name=a.name, address=s.address), name_width=10, detail_color="cyan"),
+    ]))
     try:
         s.proc.wait()
     except KeyboardInterrupt:
@@ -1007,7 +1097,10 @@ def cmd_delegate(a):
 
 def cmd_account(a):
     """User-declared account label per provider. No credentials and no user system."""
+    from .models import display_name
     _, store, cfg = ctx()
+    th = term.current()
+    out = [th.header(msg_text("cli_account_title", cfg), msg_text("cli_zero_tokens", cfg)), ""]
     if a.action == "set":
         if not (a.provider and a.label):
             raise PolicyError(msg_text("cli_err_account_usage", cfg))
@@ -1017,18 +1110,25 @@ def cmd_account(a):
             fp = acc.get("fingerprint")
             cur = store.account("agy")
         if cur and cur["confirmed"] and cur["label"] == a.label and (fp is None or cur["fingerprint"] == fp):
-            print(msg_text("cli_account_unchanged", cfg, provider=a.provider, label=a.label))
+            out.extend(th.wrap(msg_text("cli_account_unchanged", cfg, provider=a.provider, label=a.label), indent=2, color="muted"))
+            out.append("")
         else:   # an account change resets observed quota: the previous one belonged to another account
             store.record_account(a.provider, a.label, fp, True, "declarada por el usuario")
     for prov in ("agy", "codex"):
         acc = store.account(prov)
+        label = display_name(prov)
         if acc:
-            st = msg_text("cli_account_confirmed", cfg) if acc["confirmed"] else msg_text("cli_account_unconfirmed", cfg)
-            print(f"{prov:<6} {acc['label'] or '-':<12} {st:<14} {acc['source']}")
+            confirmed = bool(acc["confirmed"])
+            st = msg_text("cli_account_confirmed", cfg) if confirmed else msg_text("cli_account_unconfirmed", cfg)
+            detail = f"{acc['label'] or '-'} {th.sym('dot')} {st} {th.sym('dot')} {acc['source']}"
+            out.extend(th.wrap_item(th.icon("paid" if confirmed else "warn"), label, detail, name_width=10,
+                                    detail_color="cyan" if confirmed else "warn"))
         else:
             undeclared = msg_text("cli_account_undeclared", cfg)
             hint = msg_text("cli_account_declare_hint", cfg, provider=prov)
-            print(f"{prov:<6} {'-':<12} {undeclared:<14} {hint}")
+            detail = f"{undeclared} {th.sym('dot')} {hint}"
+            out.extend(th.wrap_item(th.icon("off"), label, detail, name_width=10, name_color="muted", detail_color="muted"))
+    print("\n".join(out))
 
 
 def cmd_follow(a):
@@ -1042,7 +1142,21 @@ def cmd_follow(a):
     if not t:
         raise PolicyError(msg_text("cli_err_task_not_found", cfg, task=a.task))
     if a.op == "compare":
-        print(json.dumps(compare(t, att), ensure_ascii=False, indent=2))
+        cmp = compare(t, att)
+        if a.json:
+            print(json.dumps(cmp, ensure_ascii=False, indent=2))
+            return 0
+        th = term.current()
+        out = [th.header(msg_text("cli_compare_title", cfg), t["id"]), ""]
+        for ans in cmp.get("answers", []):
+            meta = f"{ans.get('chars', 0)} chars {th.sym('dot')} {ans.get('duration_s')}s"
+            out.extend(th.wrap_item(th.icon("local"), ans.get("provider", ""), meta, name_width=12, detail_color="muted"))
+        if cmp.get("shared"):
+            out.extend(["", *th.kv("shared", ", ".join(cmp["shared"]), label_width=10, value_color="cyan")])
+        for prov, uniq in (cmp.get("unique") or {}).items():
+            if uniq:
+                out.extend(th.kv(prov, ", ".join(uniq), label_width=10, value_color="muted"))
+        print("\n".join(out))
         return 0
     if not a.by:
         raise PolicyError(msg_text("cli_err_follow_by", cfg, op=a.op))
@@ -1093,7 +1207,9 @@ def cmd_map(a):
     if a.write:
         out = Path(a.write)
         out.write_text(text, encoding="utf-8")
-        print(msg_text("cli_map_written", path=out, chars=len(text)), file=sys.stderr)
+        err_th = term.current(sys.stderr)
+        for line in err_th.summary_lines(msg_text("cli_map_written", path=out, chars=len(text)), color="cyan"):
+            print(line, file=sys.stderr)
     else:
         print(text)
 
@@ -1120,6 +1236,7 @@ def cmd_verdict(a):
     """Verdict on a task, from a human or Claude. Stored separately; the human verdict takes precedence if
     present. Claude's verdict requires a note so judgments from Synodia's builder remain auditable."""
     home, store, cfg = ctx()
+    th = term.current()
     t, _ = store.task(a.task)
     if not t:
         raise PolicyError(msg_text("cli_err_task_not_found", cfg, task=a.task))
@@ -1132,10 +1249,20 @@ def cmd_verdict(a):
         av = meta.get("attempt_verdicts") or {}
         prev = av.get(a.attempt) or {}
         if a.by == "claude" and prev.get("by") == "humano":
-            print(msg_text("cli_human_verdict_kept", cfg, attempt=a.attempt, value=prev["value"])); return
+            print("\n".join([
+                th.header(msg_text("cli_verdict_title", cfg), a.task),
+                "",
+                *th.summary_lines(msg_text("cli_human_verdict_kept", cfg, attempt=a.attempt, value=prev["value"]), color="warn"),
+            ]))
+            return
         av[a.attempt] = {"value": a.value, "by": a.by, "note": a.note}
         store.set_meta(a.task, "attempt.verdict", attempt_verdicts=av)
-        print(f"{a.task}/{a.attempt}: {a.value} ({a.by})"); return
+        print("\n".join([
+            th.header(msg_text("cli_verdict_title", cfg), a.task),
+            "",
+            *th.summary_lines(f"{a.task}/{a.attempt}: {a.value} ({a.by})", color="cyan"),
+        ]))
+        return
     human = a.value if a.by == "humano" else meta.get("verdict_humano")
     effective, by = (human, "humano") if human else (a.value, "claude")
     store.set_meta(a.task, "task.verdict", **{f"verdict_{a.by}": a.value, f"verdict_{a.by}_note": a.note,
@@ -1143,8 +1270,13 @@ def cmd_verdict(a):
     if effective == "aceptada":
         from .ficha_cli import al_terminar
         al_terminar(store, home, a.task)
-    print(msg_text("cli_verdict_saved", cfg, task=a.task, value=a.value, by=a.by) if by == a.by
-          else msg_text("cli_verdict_human_kept", cfg, task=a.task, value=a.value, by=a.by, effective=effective))
+    msg = (msg_text("cli_verdict_saved", cfg, task=a.task, value=a.value, by=a.by) if by == a.by
+           else msg_text("cli_verdict_human_kept", cfg, task=a.task, value=a.value, by=a.by, effective=effective))
+    print("\n".join([
+        th.header(msg_text("cli_verdict_title", cfg), a.task),
+        "",
+        *th.summary_lines(msg, color="cyan" if by == a.by else "warn"),
+    ]))
 
 
 def cmd_dismiss(a):
@@ -1156,7 +1288,12 @@ def cmd_dismiss(a):
     if t["status"] not in ("failed", "partial", "waiting_quota"):
         raise PolicyError(msg_text("cli_err_dismiss_status", cfg))
     store.set_meta(a.task, "task.dismissed", dismissed=a.reason)
-    print(msg_text("cli_task_dismissed", cfg, task=a.task, reason=a.reason))
+    th = term.current()
+    print("\n".join([
+        th.header(msg_text("cli_dismiss_title", cfg), a.task),
+        "",
+        *th.summary_lines(msg_text("cli_task_dismissed", cfg, task=a.task, reason=a.reason), color="cyan"),
+    ]))
 
 
 def cmd_ui(a):
@@ -1169,7 +1306,12 @@ def cmd_app(a):
     try:
         if a.shortcut is not None:
             folder = Path(a.shortcut) if a.shortcut else app.desktop()
-            print(msg_text("cli_shortcut_created", path=app.create_shortcut(folder, state_home())))
+            th = term.current()
+            print("\n".join([
+                th.header(msg_text("cli_app_title", cfg=None)),
+                "",
+                *th.summary_lines(msg_text("cli_shortcut_created", path=app.create_shortcut(folder, state_home())), color="cyan"),
+            ]))
             return 0
         return app.run_app(a.port)
     except (SystemExit, OSError) as e:
@@ -1184,7 +1326,12 @@ def cmd_handoff(a):
         private = ROOT / "privado"
         path = (private if private.is_dir() else ROOT) / "RELEVO.md"
         path.write_text(text, encoding="utf-8")
-        print(msg_text("cli_handoff_written", cfg, path=path))
+        th = term.current()
+        print("\n".join([
+            th.header(msg_text("cli_handoff_title", cfg), msg_text("cli_zero_tokens", cfg)),
+            "",
+            *th.summary_lines(msg_text("cli_handoff_written", cfg, path=path), color="cyan"),
+        ]))
     else:
         print(text)
 
@@ -1328,6 +1475,7 @@ def main(argv=None):
     from . import agent                     # agente, cambios, aplicar, descartar
     local = s.add_parser("local-models", help=labels["cli_help_local_models"])
     local.add_argument("--discover", nargs="?", const="http://127.0.0.1:11434", metavar="URL")
+    local.add_argument("--json", action="store_true")
     local.set_defaults(fn=cmd_local_models)
     agent.register(s)
     from . import commit_tarea

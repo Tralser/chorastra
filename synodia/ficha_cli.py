@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import ficha, messages, sessions, sin_ventanas
+from . import ficha, messages, sessions, sin_ventanas, term
 from .policy import PolicyError
 from .proyectos import carpeta
 
@@ -373,8 +373,24 @@ def cmd_ficha(a) -> int:
 
     if a.json:
         print(json.dumps(resultado, ensure_ascii=False))
-    else:
+    elif a.accion == "ver" and a.version is not None:
         print(mensaje)
+    else:
+        th = term.current()
+        head_right = f"{p} · {a.accion}"
+        out = [th.header(messages.text("cli_ficha_title", cfg), head_right), ""]
+        if a.accion == "historial":
+            if resultado:
+                for v in resultado:
+                    out.extend(th.wrap_item(th.icon("local"), "", messages.text("version_chars", cfg, version=v["version"], chars=v["chars"]), name_width=0, detail_color="cream"))
+            else:
+                out.append(th.item(th.icon("off"), mensaje, name_width=1, name_color="muted"))
+        elif a.accion in ("actualizar", "aceptar", "descartar"):
+            tone = "warn" if a.accion == "actualizar" and resultado.get("error") else "cyan"
+            out.extend(th.summary_lines(mensaje, color=tone))
+        else:
+            out.extend(th.wrap(mensaje, indent=2, color="cream"))
+        print("\n".join(out))
     return 0
 
 

@@ -77,16 +77,26 @@ def responder(adapter, prompt):
 
 
 def cmd(a):
-    from . import messages
+    from . import messages, term
     cfg = load_config(state_home())
     adapter = adapters.registry(cfg)["qwen-4b"]
     resultado = evaluar(adapter, responder)
     if a.json:
         print(json.dumps(resultado, ensure_ascii=False, indent=2))
     else:
-        print(messages.text("cli_eval_header", cfg, model=resultado["modelo"], count=resultado["preguntas"]))
+        th = term.current()
+        total = resultado["preguntas"]
+        out = [
+            th.header(messages.text("cli_eval_title", cfg), resultado["modelo"]),
+            "",
+            *th.wrap(messages.text("cli_eval_header", cfg, model=resultado["modelo"], count=total), indent=2, color="muted"),
+            "",
+        ]
         for modo, aciertos in resultado["aciertos"].items():
-            print(f"{modo.replace('_', ' ')}: {aciertos}/{resultado['preguntas']}")
+            pct = (aciertos / total * 100.0) if total else 0.0
+            meter = th.quota_meter(pct, reserve=50.0)
+            out.append(th.item(th.icon("local"), modo.replace("_", " "), f"{meter}  {aciertos}/{total}", name_width=14))
+        print("\n".join(out))
     return 0
 
 

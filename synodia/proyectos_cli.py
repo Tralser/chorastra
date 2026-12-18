@@ -4,32 +4,46 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from . import messages, proyectos as pj
+from . import messages, proyectos as pj, term
 from .policy import PolicyError
 
 
 def cmd_proyecto(a) -> int:
     from .cli import ctx
     home, _, cfg = ctx()
+    th = term.current()
+    t = lambda key, **kw: messages.text(key, cfg, **kw)
+    out = [th.header(t("cli_project_title"), a.proyecto), ""]
     if a.instrucciones is not None:
         texto = sys.stdin.read() if a.instrucciones == "-" else Path(a.instrucciones).read_text(encoding="utf-8")
         pj.guardar_instrucciones(home, a.proyecto, texto)
     for ruta in a.agregar or []:
         r = pj.agregar_conocimiento(home, a.proyecto, Path(ruta))
-        print(messages.text("cli_proj_knowledge_added", cfg, name=r["nombre"], bytes=r["bytes"]))
+        out.extend(th.wrap_item(th.icon("local"), "", t("cli_proj_knowledge_added", name=r["nombre"], bytes=r["bytes"]), name_width=0, detail_color="cyan"))
     for nombre in a.quitar or []:
-        status = messages.text("cli_proj_removed", cfg) if pj.quitar_conocimiento(home, a.proyecto, nombre) else messages.text("cli_proj_not_found", cfg)
-        print(f"{nombre}: {status}")
+        ok = pj.quitar_conocimiento(home, a.proyecto, nombre)
+        status = t("cli_proj_removed") if ok else t("cli_proj_not_found")
+        out.extend(th.wrap_item(th.icon("local") if ok else th.icon("warn"), nombre, status, name_width=14, detail_color="cyan" if ok else "warn"))
     ins = pj.leer_instrucciones(home, a.proyecto)
-    print(messages.text("cli_proj_summary", cfg, project=a.proyecto, chars=len(ins), folder=pj.carpeta(home, a.proyecto)))
-    for k in pj.listar_conocimiento(home, a.proyecto):
-        print(f"  - {k['nombre']:<40} {k['bytes']:>8} B  sha256:{k['sha256_16']}")
+    out.extend(th.kv(t("cli_project_label_instructions"), f"{len(ins)}", label_width=14, value_color="cream"))
+    out.extend(th.kv(t("cli_project_label_folder"), str(pj.carpeta(home, a.proyecto)), label_width=14, value_color="muted"))
+    out.extend(["", th.section(t("cli_project_knowledge_section"))])
+    items = pj.listar_conocimiento(home, a.proyecto)
+    if not items:
+        out.append(th.item(th.icon("off"), t("cli_project_no_knowledge"), name_width=1, name_color="muted"))
+    for k in items:
+        meta = f"{k['bytes']} B {th.sym('dot')} sha256:{k['sha256_16']}"
+        out.extend(th.wrap_item(th.icon("local"), k["nombre"], meta, name_width=24, detail_color="muted"))
+    print("\n".join(out))
     return 0
 
 
 def cmd_chat(a) -> int:
     from .cli import ctx
     _, store, cfg = ctx()
+    th = term.current()
+    t = lambda key, **kw: messages.text(key, cfg, **kw)
+    out = [th.header(t("cli_chat_title"), f"{a.proyecto}/{a.sesion}"), ""]
     if a.titulo:
         pj.renombrar(store, a.proyecto, a.sesion, a.titulo)
     if a.fijar is not None:
@@ -37,27 +51,44 @@ def cmd_chat(a) -> int:
     if a.exportar:
         destino = Path(a.exportar)
         if destino.exists():
-            raise PolicyError(messages.text("cli_chat_err_exists", cfg, path=destino))
+            raise PolicyError(t("cli_chat_err_exists", path=destino))
         destino.write_text(pj.exportar(store, a.proyecto, a.sesion), encoding="utf-8")
-        print(messages.text("cli_chat_exported", cfg, path=destino))
+        out.extend(th.wrap_item(th.icon("local"), "", t("cli_chat_exported", path=destino), name_width=0, detail_color="cyan"))
     if a.rama:          # edit/retry (without --incluir) or branch (with --incluir) from a turn
         from .ramas import bifurcar
         r = bifurcar(store, a.proyecto, a.sesion, a.rama, a.incluir)
-        print(messages.text("cli_chat_branched", cfg, project=a.proyecto, session=r["session"],
-                            title=r["title"], count=r["heredados"], source=a.sesion))
+        out.extend(th.summary_lines(t("cli_chat_branched", project=a.proyecto, session=r["session"],
+                                      title=r["title"], count=r["heredados"], source=a.sesion), color="cyan"))
+        print("\n".join(out))
         return 0
     m = pj.meta_sesiones(store).get((a.proyecto, a.sesion), {})
-    pinned = messages.text("cli_chat_pinned_suffix", cfg) if m.get("pinned") else ""
-    print(messages.text("cli_chat_summary", cfg, project=a.proyecto, session=a.sesion,
-                        title=m.get("title") or a.sesion, pinned=pinned))
+    pinned = t("cli_chat_pinned_suffix") if m.get("pinned") else ""
+    out.extend(th.summary_lines(t("cli_chat_summary", project=a.proyecto, session=a.sesion,
+                                  title=m.get("title") or a.sesion, pinned=pinned), color="cream"))
+    print("\n".join(out))
     return 0
 
 
 def cmd_buscar(a) -> int:
     from .cli import ctx
-    _, store, _ = ctx()
-    for h in pj.buscar(store, a.texto, a.project, a.n):
-        print(f"{h['project']}/{h['session']} [{h['campo']}] {h['task_id'] or ''}  {h['fragmento']}")
+    _, store, cfg = ctx()
+    th = term.current()
+    t = lambda key, **kw: messages.text(key, cfg, **kw)
+    hits = pj.buscar(store, a.texto, a.project, a.n)
+    count_key = "cli_search_count_one" if len(hits) == 1 else "cli_search_count_other"
+    out = [th.header(t("cli_search_title"), t(count_key, count=len(hits))), ""]
+    if not hits:
+        out.append(th.item(th.icon("off"), t("cli_search_empty"), name_width=1, name_color="muted"))
+        print("\n".join(out))
+        return 0
+    for h in hits:
+        where = f"{h['project']}/{h['session']}"
+        meta = f"[{h['campo']}]" + (f" {h['task_id']}" if h["task_id"] else "")
+        out.extend(th.wrap_item(th.icon("local"), where, meta, name_width=20, name_color="brass", detail_color="muted"))
+        out.extend(th.wrap(h["fragmento"], indent=4, color="cream"))
+    out.append("")
+    out.extend(th.summary_lines(t(count_key, count=len(hits)), color="cream"))
+    print("\n".join(out))
     return 0
 
 

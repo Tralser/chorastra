@@ -332,36 +332,49 @@ def _parse_aprobar(raw: str | None) -> set[int]:
 
 
 def cmd_nuevo(args) -> int:
-    from . import messages
+    from . import messages, term
+    th = term.current()
     diag = diagnosticar(args.carpeta)
-    print(messages.text("cli_new_folder", folder=diag["carpeta"]))
-    print(messages.text("cli_new_status", status=diag["estado"]))
-    print(messages.text("cli_new_findings"))
+    out = [
+        th.header(messages.text("cli_new_title"), diag["estado"]),
+        "",
+        *th.wrap(messages.text("cli_new_folder", folder=diag["carpeta"]), indent=2, color="muted"),
+        *th.wrap(messages.text("cli_new_status", status=diag["estado"]), indent=2, color=th.status_tone(diag["estado"])),
+        "",
+        th.section(messages.text("cli_new_findings")),
+    ]
     for h in diag["hallazgos"]:
-        marca = "✓" if h["ok"] else "✗"
-        print(f"  {marca} {h['texto']}")
-    print(messages.text("cli_new_proposals"))
+        icon = th.icon("local") if h["ok"] else th.icon("error")
+        out.extend(th.wrap_item(icon, "", h["texto"], name_width=0, detail_color="cream" if h["ok"] else "warn"))
+    out.extend(["", th.section(messages.text("cli_new_proposals"))])
     if not diag["propuestas"]:
-        print(messages.text("cli_new_none"))
+        out.append(th.item(th.icon("off"), messages.text("cli_new_none").strip(), name_width=1, name_color="muted"))
     for p in diag["propuestas"]:
-        print(f"  [{p['n']}] {p['tipo']} {p['ruta']} — {p['motivo']}")
+        detail = f"{p['tipo']} {p['ruta']} {th.sym('dot')} {p['motivo']}"
+        out.extend(th.wrap_item(th.icon("warn"), f"[{p['n']}]", detail, name_width=4, name_color="brass", detail_color="cream"))
 
     aprobadas = _parse_aprobar(args.aprobar)
     desconocidas = aprobadas - {p["n"] for p in diag["propuestas"]}
     if desconocidas:
         raise PolicyError(messages.text("cli_new_err_unknown_proposals", items=sorted(desconocidas)))
     if args.si and not aprobadas:
-        print(messages.text("cli_new_warn_yes_no_approve"))
+        out.append("")
+        out.extend(th.wrap(messages.text("cli_new_warn_yes_no_approve"), indent=2, color="warn"))
+        print("\n".join(out))
         return 0
     if args.aprobar and not args.si:
-        print(messages.text("cli_new_warn_approve_no_yes"))
+        out.append("")
+        out.extend(th.wrap(messages.text("cli_new_warn_approve_no_yes"), indent=2, color="warn"))
+        print("\n".join(out))
         return 0
     if args.si and aprobadas:
         res = aplicar(args.carpeta, diag, aprobadas)
-        print(messages.text("cli_new_result"))
+        out.extend(["", th.section(messages.text("cli_new_result"))])
         for r in res:
-            marca = "✓" if r["hecho"] else "✗"
-            print(f"  [{r['n']}] {marca} {r['detalle']}")
+            icon = th.icon("local") if r["hecho"] else th.icon("error")
+            out.extend(th.wrap_item(icon, f"[{r['n']}]", r["detalle"], name_width=4, name_color="brass",
+                                    detail_color="cyan" if r["hecho"] else "error"))
+    print("\n".join(out))
     return 0
 
 
