@@ -1336,12 +1336,139 @@ def cmd_handoff(a):
         print(text)
 
 
+HELP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("cli_help_group_start", ("app", "ui", "check", "models", "nuevo")),
+    ("cli_help_group_ask", ("ask", "show", "list", "follow", "context", "verdict", "reassign", "cancel", "dismiss")),
+    ("cli_help_group_agents", ("agente", "cambios", "aplicar", "descartar", "commit-tarea", "delegate", "plan", "orquestador", "aprobar-plan", "permisos", "aprobaciones")),
+    ("cli_help_group_projects", ("proyecto", "ficha", "sessions", "chat", "buscar", "memory", "note", "map", "gh")),
+    ("cli_help_group_quotas", ("quota", "consumo", "report", "account", "herramientas")),
+    ("cli_help_group_maintenance", ("reconcile", "local", "local-models", "eval", "handoff")),
+)
+
+
+def render_help(
+    labels: dict[str, str],
+    cmd_helps: dict[str, str],
+    *,
+    theme: term.Theme | None = None,
+) -> str:
+    """Render Planetarium grouped help for `synodia --help` (80 and 120 cols, EN/ES, ASCII-safe)."""
+    th = term.current() if theme is None else theme
+    lines = [
+        th.header(labels["cli_help_usage_line"]),
+        "",
+        *th.wrap(labels["cli_help_tagline"], indent=2, color="muted"),
+    ]
+
+    cmd_col = 14
+    seen: set[str] = set()
+    for group_key, names in HELP_GROUPS:
+        present = [n for n in names if n in cmd_helps]
+        if not present:
+            continue
+        lines.append("")
+        lines.append(th.section(labels[group_key]))
+        for name in present:
+            seen.add(name)
+            desc = cmd_helps[name]
+            pad = max(2, cmd_col - len(name))
+            head = f"  {th.style(name, 'cyan')}{' ' * pad}"
+            avail = th.width - (2 + len(name) + pad)
+            if avail >= 20 and len(th.safe(desc)) <= avail:
+                lines.append(f"{head}{th.style(desc, 'cream')}")
+            else:
+                lines.extend(th.wrap_item(th.icon("local"), name, desc, name_width=12, name_color="cyan", detail_color="cream"))
+
+    extras = [n for n in cmd_helps if n not in seen]
+    if extras:
+        lines.append("")
+        lines.append(th.section(labels["cli_help_group_maintenance"]))
+        for name in extras:
+            lines.extend(th.wrap_item(th.icon("local"), name, cmd_helps[name], name_width=12, name_color="cyan", detail_color="cream"))
+
+    lines.append("")
+    lines.append(th.section(labels["cli_help_section_symbols"]))
+    sym_pairs = [
+        (th.icon("brand"), labels["cli_help_sym_brand"]),
+        (th.icon("paid"), labels["cli_help_sym_paid"]),
+        (th.icon("local"), labels["cli_help_sym_local"]),
+        (th.icon("warn"), labels["cli_help_sym_warn"]),
+        (th.icon("off"), labels["cli_help_sym_off"]),
+        (th.icon("error"), labels["cli_help_sym_error"]),
+        (th.icon("summary"), labels["cli_help_sym_summary"]),
+    ]
+    # Pack symbol legend cleanly across lines without exceeding th.width.
+    sep = f"  {th.style(th.sym('dot'), 'faint')}  "
+    sep_w = term.visible_len(sep)
+    cur = "  "
+    cur_w = 2
+    for icon, lbl in sym_pairs:
+        piece = f"{icon} {th.style(lbl, 'muted')}"
+        pw = term.visible_len(piece)
+        if cur_w > 2 and cur_w + sep_w + pw > th.width:
+            lines.append(cur)
+            cur = f"  {piece}"
+            cur_w = 2 + pw
+        else:
+            if cur_w > 2:
+                cur += sep + piece
+                cur_w += sep_w + pw
+            else:
+                cur += piece
+                cur_w += pw
+    if cur_w > 2:
+        lines.append(cur)
+
+    lines.append("")
+    lines.append(th.section(labels["cli_help_group_options"]))
+    lines.extend(th.kv("--plain", labels["cli_help_plain"], label_width=13, value_color="muted"))
+    lines.extend(th.kv("-h, --help", labels["cli_help_opt_help"], label_width=13, value_color="muted"))
+
+    lines.append("")
+    lines.append(th.section(labels["cli_help_section_example"]))
+    examples = [
+        ("synodia check", labels["cli_help_ex_check"]),
+        (labels["cli_help_ex_ask_cmd"], labels["cli_help_ex_ask"]),
+        ("synodia app", labels["cli_help_ex_app"]),
+    ]
+    ex_w = 36
+    for cmd_s, desc in examples:
+        if 2 + ex_w + 2 + len(th.safe(desc)) <= th.width:
+            pad = " " * max(2, ex_w - len(cmd_s))
+            lines.append(f"  {th.style(cmd_s, 'brass')}{pad}{th.style(desc, 'muted')}")
+        else:
+            lines.extend(th.wrap(cmd_s, indent=2, color="brass"))
+            lines.extend(th.wrap(desc, indent=4, color="muted"))
+
+    lines.append("")
+    lines.extend(th.summary_lines(labels["cli_help_footer"], color="cream"))
+    return "\n".join(lines) + "\n"
+
+
+class _PlanetariumParser(argparse.ArgumentParser):
+    """Root ArgumentParser that renders Planetarium grouped help on `synodia --help`."""
+
+    def __init__(self, *args, labels: dict[str, str] | None = None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._synodia_labels = labels
+        self._synodia_sub = None
+
+    def format_help(self) -> str:
+        if self._synodia_labels is None or self._synodia_sub is None:
+            return super().format_help()
+        cmd_helps: dict[str, str] = {}
+        for action in self._synodia_sub._choices_actions:
+            cmd_helps[action.dest] = action.help or ""
+        return render_help(self._synodia_labels, cmd_helps, theme=term.current())
+
+
 def main(argv=None):
     from . import term
     labels = msg_catalog(installation_language())
-    p = argparse.ArgumentParser(prog="synodia", description=labels["cli_description"])
+    p = _PlanetariumParser(prog="synodia", description=labels["cli_description"], labels=labels)
     p.add_argument("--plain", action="store_true", help=labels["cli_help_plain"])
     s = p.add_subparsers(dest="cmd", required=True)
+    p._synodia_sub = s
     q = s.add_parser("ask", help=labels["cli_help_ask"])
     q.add_argument("prompt")
     q.add_argument("-p", "--provider", action="append",
@@ -1494,13 +1621,16 @@ def main(argv=None):
     raw_args = list(sys.argv[1:] if argv is None else argv)
     # Allow --plain anywhere on the command line (except inside `synodia gh` passthrough args).
     first_pos = next((tok for tok in raw_args if not tok.startswith("-")), None)
+    want_plain = False
     if "--plain" in raw_args and first_pos != "gh":
         sep_idx = raw_args.index("--") if "--" in raw_args else len(raw_args)
         if "--plain" in raw_args[:sep_idx]:
+            want_plain = True
             raw_args = ["--plain"] + [t for i, t in enumerate(raw_args) if not (i < sep_idx and t == "--plain")]
-    a = p.parse_args(raw_args)
-    prev_plain = term.set_plain(bool(getattr(a, "plain", False)))
+    prev_plain = term.set_plain(want_plain)
     try:
+        a = p.parse_args(raw_args)
+        term.set_plain(bool(getattr(a, "plain", False)))
         return a.fn(a) or 0
     except PolicyError as e:
         err_th = term.current(sys.stderr)
