@@ -75,7 +75,7 @@ things we haven't found together in one place:
 | Mode | What happens | Good for |
 |---|---|---|
 | **Chat** | One model answers, with the project's memory attached. | Everyday questions |
-| **Council** | Several models answer the same question without seeing each other. You pick the best answer. | Decisions with no obvious answer |
+| **Council** | Several models answer the same question without seeing each other. You can pick the best answer, compare, critique or synthesize them. | Decisions with no obvious answer |
 | **Audit** | One model solves the task and another reviews the solution. | Work you can't afford to get wrong |
 | **Plan** | An orchestrator model proposes the steps. You approve them, and Synodia runs them. | Larger goals |
 | **Agent** | Claude, Codex or Gemini edits a copy of your folder. You review, test, apply and commit. | Changing real code |
@@ -124,40 +124,44 @@ developed on Windows 11 and tested on Windows and Linux in CI.
 ```powershell
 git clone https://github.com/Tralser/synodia.git
 cd synodia
-python -m synodia check                  # what is installed and ready; spends no tokens
-python -m synodia app                    # open the desktop app
+python -m synodia setup                  # guided first-run check (0 tokens)
+python -m synodia check                  # providers, quotas and health (0 tokens)
+python -m synodia app                    # desktop window (Windows/Edge); use `python -m synodia ui --open` on Linux or other browsers
 python -m synodia settings language en   # optional: switch CLI and app language (en or es)
 ```
 
 To use the shorter `synodia` command directly instead of `python -m synodia`, install the package locally with
 `pip install .` (no external dependencies are installed).
 
-**Start free, with a local model.** Install [Ollama](https://ollama.com), pull a model, and list the available IDs:
+<p align="center">
+  <img src="docs/assets/cli-check.png" alt="Output of python -m synodia check showing paid plan quotas, a local Ollama model, and system health at zero tokens (example data)." width="82%">
+</p>
+<p align="center"><em><code>python -m synodia check</code> — providers, quotas, local models and system health at zero tokens (example data).</em></p>
+
+<p align="center">
+  <img src="docs/assets/app.png" alt="Synodia desktop app in English showing the planetary orrery, side-by-side Council answers from Claude and Codex, live quota gauges, and usage metrics (example data)." width="100%">
+</p>
+<p align="center"><em>The Synodia app — project chats, planetary orrery, side-by-side Council answers, live quotas and usage metrics (example data).</em></p>
+
+**Start free, with a local model.** Install [Ollama](https://ollama.com) (or start LM Studio or `llama.cpp` locally), pull a model, discover it and register it as a profile:
 
 ```powershell
 ollama pull qwen3.5:9b
-python -m synodia local-models --discover
+python -m synodia local-models discover
+python -m synodia local-models add qwen3.5:9b --name ollama
+python -m synodia local-models test ollama
 ```
 
-In `.state/config.json`, add a profile to `local_models` (or copy `config.example.json`). Omitted keys fall back to
-safe defaults with paid usage turned off. Use the model ID returned by discovery:
-
-```json
-{
-  "local_models": [
-    {"name": "ollama", "url": "http://127.0.0.1:11434", "model": "qwen3.5:9b", "style": "ollama", "vision": true}
-  ]
-}
-```
-
-You can also add a detected Ollama model under **Settings → Models**. With an OpenAI-compatible local server, use
-style `openai` and its loopback URL. Once configured, run:
+You can also add detected local models under **Settings → Models**, or configure `local_models` directly in
+`.state/config.json` (see `config.example.json`; omitted keys fall back to safe defaults with paid usage turned off).
+With an OpenAI-compatible local server such as LM Studio or `llama.cpp`, pass `--style openai --url http://127.0.0.1:1234`.
+Once configured, run:
 
 ```powershell
 python -m synodia ask "Explain Git worktrees in two sentences" -p ollama
 ```
 
-**Add the plans you pay for.** Open **Settings → Models** to see which clients need installation or sign-in.
+**Add the plans you pay for.** Run `python -m synodia setup` or open **Settings → Models** to see which clients need installation or sign-in.
 You can preview token overhead at any time without spending tokens (`python -m synodia ask "Explain Git worktrees" -p codex --estimate`).
 After signing in with the official client, allow explicit paid provider use in **Settings → Models** or set
 `"allow_commercial": true` in `.state/config.json`. Synodia starts with paid use turned off.
@@ -174,7 +178,7 @@ python -m synodia agent . "Add a test for the parser" -p agy --mode edit     # a
 | Claude | Claude Code (`claude`) | Your plan | Yes | When Claude reports it, or entered by you |
 | Codex | Codex CLI (`codex`) | Your plan | Yes | Automatic |
 | Gemini | Antigravity CLI (`agy`) | Your plan | Yes | Automatic |
-| Local models | Ollama | Free | No | Not needed |
+| Local models | Ollama, LM Studio, llama.cpp (or any OpenAI-compatible local server) | Free | No | Not needed |
 
 ## Safe by default
 
@@ -214,12 +218,13 @@ It's made with love and care, and we will see it through.
 | Area | Status |
 |---|---|
 | Chat, council, audit, plan and agent modes | Working |
-| Project memory, quotas and diff review | Working |
+| Project memory, quotas, usage metrics, diff review and project export/import | Working |
 | Testing and committing an agent's changes from the app | Working |
 | English and Spanish interface | Working |
-| Choosing any local model, including LM Studio and llama.cpp | Next |
-| Guided first run and one-step install | Next |
-| macOS and Linux | Not tested yet |
+| Guided first run and local models (Ollama, LM Studio, llama.cpp) | Working |
+| Standalone installer (beyond `pip install .`) | Next |
+| Linux | Unit tests pass in CI; web UI works via `synodia ui` (`synodia app` uses Edge on Windows) |
+| macOS | Not tested yet |
 
 ## Documentation
 
