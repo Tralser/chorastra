@@ -17,6 +17,11 @@ from synodia import (
     agent,
     asistente,
     cli,
+    cli_admin,
+    cli_ask,
+    cli_common,
+    cli_help,
+    cli_tasks,
     commit_tarea,
     consumo,
     eval_recuerda,
@@ -444,6 +449,11 @@ class TestMessages(unittest.TestCase):
     def test_cli_handlers_have_no_uncatalogued_prose(self):
         cli_modules = (
             cli,
+            cli_common,
+            cli_ask,
+            cli_tasks,
+            cli_admin,
+            cli_help,
             agent,
             commit_tarea,
             orquestar,
