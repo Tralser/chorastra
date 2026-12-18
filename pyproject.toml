@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "synodia"
+version = "0.1.0"
+description = "Local AI orchestrator for coordinating paid plans and local models."
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.15"
+dependencies = []
+
+[project.scripts]
+synodia = "synodia.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["synodia*"]
+
+[tool.setuptools.package-data]
+synodia = ["*.html", "*.js", "*.json", "*.svg"]

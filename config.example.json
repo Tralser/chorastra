@@ -1,0 +1,41 @@
+{
+  "language": "en",
+  "allow_commercial": false,
+  "auto_commercial": false,
+  "context_char_budget": 60000,
+  "quota_reserve_pct": 5,
+  "timeout_s": 600,
+  "session_budget": "normal",
+  "local_models": [
+    {
+      "name": "ollama",
+      "url": "http://127.0.0.1:11434",
+      "model": "qwen3.5:9b",
+      "style": "ollama",
+      "vision": true
+    }
+  ],
+  "providers": {
+    "ollama": {
+      "enabled": true,
+      "data": ["public", "synthetic", "personal", "work"]
+    },
+    "codex": {
+      "enabled": true,
+      "data": ["public", "synthetic", "personal"]
+    },
+    "agy": {
+      "enabled": true,
+      "data": ["public", "synthetic", "personal"]
+    },
+    "agy-claude": {
+      "enabled": true,
+      "data": ["public", "synthetic", "personal"],
+      "auto": false
+    },
+    "claude": {
+      "enabled": true,
+      "data": ["public", "synthetic", "personal"]
+    }
+  }
+}
