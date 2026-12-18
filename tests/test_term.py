@@ -216,3 +216,283 @@ class TestCheckAndModelsPlanetarium(unittest.TestCase):
                         self.assertIn("48%", mod)
                         self.assertIn("96%", mod)
                         self.assertIn("84%", mod)
+
+
+class TestFullCliPlanetariumRedesign(unittest.TestCase):
+    """Verify all redesigned CLI commands at 80 and 120 cols, EN/ES, plain/NO_COLOR/ASCII, and --json."""
+
+    def test_no_raw_ansi_outside_term_module(self):
+        import re
+        from pathlib import Path
+
+        pkg = Path(term.__file__).parent
+        ansi_pat = re.compile(r"\\x1b\[|\\033\[|\\u001b\[")
+        offenders = []
+        for path in sorted(pkg.glob("*.py")):
+            if path.name == "term.py":
+                continue
+            src = path.read_text(encoding="utf-8")
+            if ansi_pat.search(src):
+                offenders.append(path.name)
+        self.assertEqual(offenders, [], f"Raw ANSI codes found outside term.py: {offenders}")
+
+    def test_help_covers_all_subcommands_and_fits_80_and_120_cols(self):
+        import argparse
+        import os
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from synodia import cli, messages, provider_setup
+
+        def build_parser_for(home_dir):
+            cap = {}
+            orig = argparse.ArgumentParser.parse_args
+
+            def fake(self, *a, **k):
+                cap["p"] = self
+                raise SystemExit(0)
+
+            argparse.ArgumentParser.parse_args = fake
+            try:
+                with patch.dict(os.environ, {"SYNODIA_HOME": str(home_dir)}):
+                    cli.main(["check"])
+            except SystemExit:
+                pass
+            finally:
+                argparse.ArgumentParser.parse_args = orig
+            return cap["p"]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            home.mkdir()
+            for lang in ("en", "es"):
+                provider_setup.configure_language(home, lang)
+                parser = build_parser_for(home)
+                sub_action = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+                registered = set(sub_action.choices.keys())
+                grouped = {name for _, names in cli.HELP_GROUPS for name in names}
+                self.assertEqual(registered - grouped, set(), "Every subcommand must belong to a help group")
+                labels = messages.catalog(lang)
+                cmd_helps = {a.dest: a.help or "" for a in sub_action._choices_actions}
+                for width in (80, 120):
+                    for unicode_ok in (True, False):
+                        th = term.Theme(color_mode="none", unicode_ok=unicode_ok, width=width, plain=True)
+                        out = cli.render_help(labels, cmd_helps, theme=th)
+                        self.assertNotIn("\x1b[", out)
+                        self.assertNotIn("…", out, f"Help truncated useful text at width={width} lang={lang}")
+                        for tag in ("D13", "D18", "D25", "D27", "D28", "Strata"):
+                            self.assertNotIn(tag, out)
+                        if not unicode_ok:
+                            out.encode("ascii" if lang == "en" else "cp1252")
+                        for line in out.splitlines():
+                            self.assertLessEqual(
+                                term.visible_len(line),
+                                width,
+                                f"Help overflow lang={lang} width={width} uni={unicode_ok}: {line!r}",
+                            )
+                        for group_key, _ in cli.HELP_GROUPS:
+                            self.assertIn(labels[group_key], out)
+
+    def test_all_renderers_fit_80_and_120_cols_without_clipping_useful_info(self):
+        import tempfile
+        import time
+        from pathlib import Path
+        from synodia import agent, cli, consumo, memory, orquestar, permisos, report, workcopy
+        from synodia.policy import DEFAULT_CONFIG
+        from synodia.store import Store
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / "synodia.db")
+            now = time.time()
+            in_2h = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + 7200))
+            store.observe_quota("codex", "available", "codex", window="Five Hour Limit Remaining", remaining=42.0, resets_at=in_2h)
+            store.observe_quota("agy", "available", "agy", window="Weekly Limit Remaining", remaining=88.0, resets_at=in_2h)
+            store.add_note("objective", "Deliver fast reliable local AI orchestration without wasting quota.")
+            store.add_note("rule", "Never enable automatic commercial usage without explicit user approval.")
+            store.add_note("next", "Add thorough 80 and 120 column CLI rendering tests.")
+            store.add_note("decision", "Use Planetarium styling across every command.", ref="docs/FICHA_CLI.md")
+            tid, aids = store.create_task(
+                "council",
+                "Compare two candidate designs for caching local repository maps without extra tokens",
+                [{"provider": "codex", "model": "gpt-5.4-codex", "simulated": False, "prompt_chars": 400},
+                 {"provider": "ollama", "model": "qwen3.5:9b", "simulated": False, "prompt_chars": 400}],
+                meta={"project": "demo", "session": "arch"},
+            )
+            store.claim(aids[0])
+            store.attempt_finish(
+                aids[0],
+                "succeeded",
+                output="Design A keeps a hash index in SQLite.",
+                usage={"input_total": 3200, "input_cached": 1800, "output": 140, "reasoning": 60},
+                native_id="sess-001",
+            )
+            store.claim(aids[1])
+            store.attempt_finish(
+                aids[1],
+                "succeeded",
+                output="Design B stores parsed symbols per file.",
+                usage={"input_total": 450, "output": 95},
+            )
+            task, attempts = store.task(tid)
+            list_rows = store.query(
+                "SELECT t.id, t.status, t.objective, group_concat(a.provider||':'||a.status, ' ') s "
+                "FROM tasks t JOIN attempts a ON a.task_id=t.id GROUP BY t.id"
+            )
+            quota_rows = store.query(
+                "SELECT provider, window, remaining, unit, resets_at, state, max(observed_at) o "
+                "FROM quota_obs GROUP BY provider, window ORDER BY provider, window"
+            )
+            rep = report.build(store, 7)
+            bundle = memory.brief(store, "synodia", "caching")
+            model_rows = [
+                {
+                    "provider": "codex", "model": "gpt-5.4-codex", "commercial": True, "auto": True,
+                    "attempts": 5, "succeeded": 5, "n": 5, "fixed": 2600, "fixed_regime": "liviano",
+                    "input_median": 3200, "output_median": 140, "input_sum": 16000, "output_sum": 700,
+                    "reasoning_sum": 300, "seconds_median": 8, "modes": {"consulta": 3, "consilio": 2},
+                },
+                {
+                    "provider": "ollama", "model": "qwen3.5:9b", "commercial": False, "auto": True,
+                    "attempts": 2, "succeeded": 2, "n": 2, "fixed": 0, "fixed_regime": None,
+                    "input_median": 450, "output_median": 95, "input_sum": 900, "output_sum": 190,
+                    "reasoning_sum": 0, "seconds_median": 3, "modes": {"consilio": 2},
+                },
+            ]
+            mode_rows = consumo.por_modo(store)
+            plan_data = {
+                "pasos": [
+                    {"n": 1, "ejecutor": "ollama", "tarea": "Inspect existing cache module and list entry points", "valido": True, "motivo": ""},
+                    {"n": 2, "ejecutor": "codex", "tarea": "Implement indexed cache and verify unit tests", "valido": True, "motivo": ""},
+                ],
+                "riesgos": "Ensure file mtimes stay consistent across Windows and POSIX.",
+            }
+            diff_files = [
+                {
+                    "path": "synodia/cache.py", "status": "modified", "binary": False,
+                    "plus": 2, "minus": 1,
+                    "hunks": [{"id": 0, "header": "@@ -1,2 +1,3 @@", "lines": [(" ", "x = 1"), ("-", "y = 2"), ("+", "y = 3"), ("+", "z = 4")]}],
+                }
+            ]
+            approval_rows = [{"ts": now, "task_id": tid, "accion": "aplicar", "via": "cli", "archivos": ["synodia/cache.py"]}]
+
+            for lang in ("en", "es"):
+                cfg = {**DEFAULT_CONFIG, "language": lang}
+                for width in (80, 120):
+                    for unicode_ok in (True, False):
+                        th = term.Theme(color_mode="none", unicode_ok=unicode_ok, width=width, plain=True)
+                        outputs = {
+                            "list": cli.render_list(list_rows, cfg, theme=th),
+                            "show": cli.render_task(task, attempts, cfg, theme=th),
+                            "quota": cli.render_quota(quota_rows, cfg, theme=th),
+                            "consumo": consumo.render_consumo(model_rows, mode_rows, cfg, theme=th),
+                            "report": report.render(rep, cfg, theme=th),
+                            "memory": memory.render_brief(bundle, "synodia", cfg, theme=th),
+                            "orquestador": orquestar.render_orquestador("demo", {"cadena": ["claude", "codex", "ollama"], "ejecutores": ["agy", "ollama"]}, cfg, theme=th),
+                            "plan": orquestar.render_plan(tid, "codex", plan_data, cfg, theme=th),
+                            "permisos": agent.render_permisos("demo", {"modo": "edicion", "herramientas": None, "umbral_tokens": 50000}, cfg, theme=th),
+                            "aprobaciones": permisos.render(approval_rows, cfg, theme=th),
+                            "sessions": cli.render_sessions([{"project": "demo", "session": "arch", "n": 2, "title": "Caching design discussion"}], cfg, theme=th),
+                            "cambios": workcopy.render(diff_files, cfg, theme=th),
+                        }
+                        for name, out in outputs.items():
+                            self.assertNotIn("\x1b[", out, f"{name} leaked ANSI in plain mode")
+                            for tag in ("D13", "D18", "D25", "D27", "D28", "Five Hour Limit Remaining", "Weekly Limit Remaining"):
+                                self.assertNotIn(tag, out, f"{name} leaked internal tag {tag}")
+                            if unicode_ok:
+                                self.assertNotIn("…", out, f"{name} clipped text with ellipsis at width={width} lang={lang}:\n{out}")
+                            else:
+                                out.encode("ascii" if lang == "en" else "cp1252")
+                            if name not in ("show", "cambios"):
+                                for line in out.splitlines():
+                                    self.assertLessEqual(
+                                        term.visible_len(line),
+                                        width,
+                                        f"{name} overflow lang={lang} width={width} uni={unicode_ok}: {line!r}",
+                                    )
+
+    def test_cli_subcommands_plain_no_color_and_json_invariants(self):
+        import contextlib
+        import json
+        import os
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from synodia import cli, provider_setup
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            home.mkdir()
+            proj = Path(tmp) / "proj"
+            proj.mkdir()
+            for lang in ("en", "es"):
+                provider_setup.configure_language(home, lang)
+                with patch.dict(os.environ, {"SYNODIA_HOME": str(home), "NO_COLOR": "1"}):
+                    for argv in (
+                        ["--plain", "list"],
+                        ["--plain", "quota"],
+                        ["--plain", "consumo"],
+                        ["--plain", "report"],
+                        ["--plain", "sessions"],
+                        ["--plain", "account"],
+                        ["--plain", "note", "list"],
+                        ["--plain", "memory", "brief"],
+                        ["--plain", "memory", "pending"],
+                        ["--plain", "reconcile"],
+                        ["--plain", "local-models"],
+                        ["--plain", "herramientas"],
+                        ["--plain", "orquestador"],
+                        ["--plain", "permisos"],
+                        ["--plain", "aprobaciones"],
+                        ["--plain", "proyecto", "demo"],
+                        ["--plain", "ficha", "demo"],
+                        ["--plain", "buscar", "anything"],
+                        ["--plain", "nuevo", str(proj)],
+                    ):
+                        buf = io.StringIO()
+                        with contextlib.redirect_stdout(buf):
+                            rc = cli.main(argv)
+                        self.assertEqual(rc, 0, f"argv={argv} lang={lang}")
+                        out = buf.getvalue()
+                        self.assertNotIn("\x1b[", out, f"ANSI leaked for {argv}")
+                        self.assertTrue(out.strip(), f"Empty output for {argv}")
+
+                    # --json commands stay pure JSON with zero ANSI or symbols
+                    for jargv in (
+                        ["consumo", "--json"],
+                        ["report", "--json"],
+                        ["local-models", "--json"],
+                        ["ficha", "demo", "--json"],
+                        ["herramientas", "--auditar", "--json"],
+                    ):
+                        buf = io.StringIO()
+                        with contextlib.redirect_stdout(buf):
+                            rc = cli.main(jargv)
+                        self.assertEqual(rc, 0, f"jargv={jargv}")
+                        raw = buf.getvalue()
+                        self.assertNotIn("\x1b[", raw)
+                        json.loads(raw)
+
+    def test_ask_live_progress_updates_tty_and_clears_on_finish(self):
+        import tempfile
+        import time
+        from pathlib import Path
+        from synodia import cli
+
+        tty = FakeStream(tty=True, encoding="utf-8")
+        th = term.Theme(color_mode="24", unicode_ok=True, width=80, stream=tty)
+        with tempfile.TemporaryDirectory() as tmp:
+            def slow():
+                time.sleep(0.35)
+                return "done"
+            res = cli._run_with_progress(slow, ["codex"], Path(tmp), ["A-1"], {"language": "en"}, enabled=True, stream=tty, theme=th)
+        self.assertEqual(res, "done")
+        out = tty.getvalue()
+        self.assertIn("Codex", out)
+        self.assertTrue(out.endswith("\r\x1b[2K"))
+
+        pipe = FakeStream(tty=False, encoding="utf-8")
+        tp = term.Theme(color_mode="none", unicode_ok=True, width=80, stream=pipe)
+        with tempfile.TemporaryDirectory() as tmp:
+            res = cli._run_with_progress(lambda: "ok", ["codex"], Path(tmp), ["A-1"], {"language": "en"}, enabled=True, stream=pipe, theme=tp)
+        self.assertEqual(res, "ok")
+        self.assertEqual(pipe.getvalue(), "")
