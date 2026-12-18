@@ -40,7 +40,7 @@ class TestHerramientas(unittest.TestCase):
             cfg.write_text("{invalid json no se lee", encoding="utf-8")
             self.assertEqual(
                 flags("claude", [f"mcp:{cfg}"]),
-                ["--tools", "", "--strict-mcp-config", "--mcp-config", str(cfg)],
+                ["--tools", "", "--strict-mcp-config", "--mcp-config", str(cfg.resolve())],
             )
             self.assertEqual(
                 flags("claude", ["web", f"mcp:{cfg}"]),
@@ -51,7 +51,7 @@ class TestHerramientas(unittest.TestCase):
                     "WebSearch,WebFetch",
                     "--strict-mcp-config",
                     "--mcp-config",
-                    str(cfg),
+                    str(cfg.resolve()),
                 ],
             )
 
