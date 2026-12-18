@@ -72,15 +72,16 @@ def estimate(store, adapter, prompt_chars: int) -> dict:
             "regime": fc.get("regime") if fc else None}
 
 
-def route_cost(store, name: str) -> tuple[float, str]:
+def route_cost(store, name: str, cfg=None) -> tuple[float, str]:
     """Router sort key among commercial providers of equal quality: measured fixed cost in thousands of
     tokens (differences under 1K do not outweigh quota). Unmeasured goes behind."""
     from .models import fixed_cost
+    t = lambda key, **kw: messages.text(key, cfg, **kw)
     fc = fixed_cost(store, name)
     if not fc:
-        return float("inf"), "coste fijo sin medir"
-    old = " (antes del modo liviano)" if fc.get("regime") == "anterior" else ""
-    return round(fc["tokens"] / 1000), f"coste fijo ~{fc['tokens']:,} tokens/llamada{old}"
+        return float("inf"), t("router_cost_unmeasured")
+    old = t("consumo_est_old_regime") if fc.get("regime") == "anterior" else ""
+    return round(fc["tokens"] / 1000), t("router_cost_fixed", tokens=fc["tokens"]) + old
 
 
 def render_estimate(rows: list[dict], cfg=None) -> str:

@@ -106,7 +106,7 @@ class TestDisponiblesYRelevable(unittest.TestCase):
             "h": {"instalado": True, "habilitado": True, "admite_datos": True, "reserva": False, "limitado_hasta": None},
         }
         cadena = ["a", "b", "c", "d", "e", "f", "g", "h"]
-        usables, saltados = orquesta.disponibles(cadena, estado, ahora)
+        usables, saltados = orquesta.disponibles(cadena, estado, ahora, cfg={"language": "es"})
 
         self.assertEqual(usables, ["f", "h"])
         self.assertEqual(

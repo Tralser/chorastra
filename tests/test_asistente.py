@@ -144,7 +144,8 @@ class TestAsistente(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertEqual(antes, _snapshot(self.root))
         from synodia import messages
-        self.assertIn(messages.text("cli_new_status", status="nueva"), buf.getvalue())
+        expected_status = messages.text("init_status_new")
+        self.assertIn(messages.text("cli_new_status", status=expected_status), buf.getvalue())
 
     def test_14_cli_con_aprobar_y_si_aplica_solo_esa(self) -> None:
         buf = io.StringIO()

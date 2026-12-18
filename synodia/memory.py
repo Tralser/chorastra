@@ -51,9 +51,10 @@ def migrate(c):
             c.execute(f"ALTER TABLE notes ADD COLUMN {col}")
 
 
-def _line(n) -> str:
+def _line(n, cfg=None) -> str:
+    from . import messages
     keep = n["kind"] in ("objective", "rule") or len(n["text"]) <= LINE_MAX   # keep full objective and rules
-    text = n["text"] if keep else n["text"][:LINE_MAX - 1].rstrip() + "… (recortada)"
+    text = n["text"] if keep else n["text"][:LINE_MAX - 1].rstrip() + messages.text("memory_brief_truncated", cfg)
     return f"- [{n['id']}] {text}" + (f" ({n['ref']})" if n["ref"] else "")
 
 
@@ -69,8 +70,10 @@ def _ranges(ids: list[int]) -> str:
     return ", ".join(out)
 
 
-def brief(store, project="synodia", task=None, budget=3000, evidence_max=4) -> dict:
+def brief(store, project="synodia", task=None, budget=3000, evidence_max=4, cfg=None) -> dict:
     """Character-budgeted memory bundle. Returns text, included ids, and omitted ids."""
+    from . import messages
+    t = lambda key, **kw: messages.text(key, cfg, **kw)
     rows = store.query("SELECT * FROM notes WHERE closed_at IS NULL AND state='active' AND project IN (?, 'global') "
                        "ORDER BY id", (project,))
     want = terms(task) if task else set()
@@ -90,11 +93,10 @@ def brief(store, project="synodia", task=None, budget=3000, evidence_max=4) -> d
         evidence = sorted(evidence, key=lambda n: -n["id"])[:evidence_max]
     picked += decisions + evidence
 
-    header = (f"# Memoria de {project} (Synodia)\n"
-              f"Paquete selectivo: amplía una nota con `python -m synodia note show <id>`.")
+    header = t("memory_brief_header", project=project)
     used, body, sections, included = len(header), {}, {}, []
     for n in picked:
-        line = _line(n)
+        line = _line(n, cfg)
         if used + len(line) + 1 > budget and n["kind"] not in ("objective", "rule"):
             continue
         body.setdefault(n["kind"], []).append(line)
@@ -107,15 +109,15 @@ def brief(store, project="synodia", task=None, budget=3000, evidence_max=4) -> d
     parts = [header]
     for kind in KINDS:
         if body.get(kind):
-            parts += [f"\n## {TITLES[kind]}"] + body[kind]
+            parts += [f"\n## {t(f'cli_memory_kind_{kind}')}"] + body[kind]
     omitted_groups: dict[str, list[int]] = {}
     if omitted:
         for i in omitted:
             omitted_groups.setdefault(kind_of[i], []).append(i)
-        parts.append(f"\nNo incluidas ({len(omitted)}; pídelas por id si hacen falta): "
-                     + "; ".join(f"{k} {_ranges(v)}" for k, v in omitted_groups.items()))
+        parts.append("\n" + t("memory_brief_omitted", count=len(omitted),
+                              items="; ".join(f"{k} {_ranges(v)}" for k, v in omitted_groups.items())))
     if pending:
-        parts.append(f"Propuestas de agentes sin aceptar: {pending} (no se usan hasta `synodia memory accept`).")
+        parts.append(t("memory_brief_pending", count=pending))
     text = "\n".join(parts)
     return {"text": text, "included": included, "omitted": omitted, "chars": len(text),
             "tokens_est": len(text) // 4, "notes_total": len(rows),

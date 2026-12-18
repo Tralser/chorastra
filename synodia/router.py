@@ -170,11 +170,11 @@ def refresh_codex(store) -> list[dict]:
     return rows
 
 
-def account_guard(store, adapter):
+def account_guard(store, adapter, cfg=None):
     acc = store.account(getattr(adapter, "account_key", adapter.name))
     if acc and not acc["confirmed"]:
-        raise PolicyError(f"Cuenta de {adapter.name} sin confirmar ({acc['source']}). Comprueba con qué cuenta "
-                          f"está abierto el cliente y declárala: synodia account set {adapter.name} <etiqueta>.")
+        from . import messages
+        raise PolicyError(messages.text("router_err_account_unconfirmed", cfg, provider=adapter.name, source=acc["source"]))
 
 
 def drop_superseded(rows: list[dict], provider: str) -> list[dict]:
@@ -261,19 +261,21 @@ def route(store, cfg, registry: dict, data: str, n: int = 1, prefer: str = "auto
     """Select n providers and explain each exclusion and the ranking. prefer: auto | local | commercial.
     Within each group, sorts by measured quality in this mode (verdicts) and then by speed; excludes
     a provider with proven low quality (>=5 verdicts, <50%). With no data, everything scores 0.5 and other factors decide."""
+    from . import messages
     from .quality import stats, low_quality
     from .consumo import route_cost
     from .localserve import configured_launcher
+    t = lambda key, **kw: messages.text(key, cfg, **kw)
     launchable = set()
     q = stats(store, kind)
     def qtxt(name):
         s = q.get(name)
-        return f"{s['aceptadas']}/{s['juzgadas']} aceptadas en {kind}, {s['seg_mediana']} s" if s else "sin veredictos"
+        return t("router_reason_quality_stats", accepted=s["aceptadas"], judged=s["juzgadas"], kind=kind, secs=s["seg_mediana"]) if s else t("router_reason_no_verdicts")
     reasons, ok = [], []
     reserve = cfg.get("quota_reserve_pct", 5)
     for name, ad in registry.items():
         if not ad.available():
-            reasons.append(f"{name}: cliente no instalado")
+            reasons.append(f"{name}: {t('router_reason_not_installed')}")
             continue
         try:
             admit(cfg, ad, data, images)     # with images, providers without vision are excluded with a reason
@@ -281,32 +283,32 @@ def route(store, cfg, registry: dict, data: str, n: int = 1, prefer: str = "auto
             reasons.append(f"{name}: {e}")
             continue
         if not in_auto(cfg, name):
-            reasons.append(f"{name}: fuera del modo auto; elígelo con -p {name}")
+            reasons.append(f"{name}: {t('router_reason_out_of_auto', name=name)}")
             continue
         if low_quality(q.get(name)):
-            reasons.append(f"{name}: calidad baja medida ({qtxt(name)}); elígelo con -p {name} si lo quieres")
+            reasons.append(f"{name}: {t('router_reason_low_quality', quality=qtxt(name), name=name)}")
             continue
         score = -(q[name]["puntaje"]) if name in q else -0.5
         speed = (q.get(name) or {}).get("seg_mediana") or 1e6
         if ad.commercial:
             if cfg.get("auto_commercial") is not True:
-                reasons.append(f"{name}: comercial y config.auto_commercial no es true (elígelo con -p {name})")
+                reasons.append(f"{name}: {t('router_reason_auto_commercial_off', name=name)}")
                 continue
             acc = store.account(ad.account_key)
             if acc and not acc["confirmed"]:
-                reasons.append(f"{name}: cuenta sin confirmar")
+                reasons.append(f"{name}: {t('router_reason_unconfirmed_account')}")
                 continue
             rem, win = reserve_state(store, cfg, ad)
             if rem is not None and rem <= reserve:
-                reasons.append(f"{name}: en reserva ({rem:g}% en {win})")
+                reasons.append(f"{name}: {t('router_reason_in_reserve', rem=f'{rem:g}', window=win)}")
                 continue
             if name == "claude" and claude_quota_needs_confirmation(store):
-                reasons.append(f"{name}: cuota por confirmar (elígelo con -p {name})")
+                reasons.append(f"{name}: {t('router_reason_claude_unconfirmed', name=name)}")
                 continue
-            cost, cost_txt = route_cost(store, name)    # at equal quality, prefer the lower fixed cost
+            cost, cost_txt = route_cost(store, name, cfg)    # at equal quality, prefer the lower fixed cost
+            quota_s = t("router_reason_observed_quota", rem=f"{rem:g}") if rem is not None else t("router_reason_unknown_quota")
             ok.append((0 if prefer != "local" else 2, score, (cost, -(rem if rem is not None else -1)), name, ad,
-                       (f"{name}: cuota observada {rem:g}%" if rem is not None else f"{name}: cuota desconocida")
-                       + f"; {cost_txt}; {qtxt(name)}"))
+                       f"{name}: {quota_s}; {cost_txt}; {qtxt(name)}"))
         else:
             if getattr(ad, "cloud_free", False):
                 from .cli import wait_free_limit
@@ -316,18 +318,18 @@ def route(store, cfg, registry: dict, data: str, n: int = 1, prefer: str = "auto
                     reasons.append(f"{name}: {e}")
                     continue
                 ok.append((1 if prefer != "local" else 0, score, speed, name, ad,
-                           f"{name}: nube gratuita (solo datos públicos/sintéticos); {qtxt(name)}"))
+                           f"{name}: {t('router_reason_free_cloud')}; {qtxt(name)}"))
                 continue
             launcher = configured_launcher(cfg, name)
             if launcher:
                 launchable.add(name)
             if not local_up(ad):
                 if not launcher or not launcher[0].is_file():
-                    reasons.append(f"{name}: servidor local apagado")
+                    reasons.append(f"{name}: {t('router_reason_local_down')}")
                     continue
                 speed += 35          # Strata on demand: ~30-40 s startup
             ok.append((1 if prefer != "local" else 0, score, speed, name, ad,
-                       f"{name}: local, sin coste de cuota; {qtxt(name)}"))
+                       f"{name}: {t('router_reason_local_free')}; {qtxt(name)}"))
     if prefer == "commercial":
         ok = [x for x in ok if x[4].commercial]
     ok.sort(key=lambda x: (x[0], x[1], x[2], x[3]))
@@ -340,7 +342,7 @@ def route(store, cfg, registry: dict, data: str, n: int = 1, prefer: str = "auto
                 continue
             strata = True
         chosen.append(x)
-    reasons += [f"elegido {x[5]}" for x in chosen] + [f"disponible no elegido: {x[3]}" for x in ok if x not in chosen]
+    reasons += [t("router_reason_chosen", detail=x[5]) for x in chosen] + [t("router_reason_not_chosen", name=x[3]) for x in ok if x not in chosen]
     if not chosen:
-        raise PolicyError("Ningún proveedor admisible: " + "; ".join(reasons))
+        raise PolicyError(t("router_err_no_provider", reasons="; ".join(reasons)))
     return [x[4] for x in chosen], reasons

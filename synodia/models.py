@@ -197,16 +197,20 @@ def render(
         th.section(t("cli_section_paid")),
     ]
     installed = 0
+    allow_comm = cfg.get("allow_commercial") if isinstance(cfg, dict) else None
+    prov_cfgs = (cfg.get("providers") or {}) if isinstance(cfg, dict) else {}
     for r in rows:
         wins = ordered_windows(r.get("windows") or [])
         is_inst = r.get("installed", True)
         if is_inst:
             installed += 1
+        prov_enabled = prov_cfgs.get(r["provider"], {}).get("enabled", True) is True if prov_cfgs else True
+        paid_disabled = (allow_comm is False) or (not prov_enabled)
         low = any(w["remaining"] < reserve_pct for w in wins)
         if not is_inst:
             icon = th.icon("off")
             name_color = "muted"
-        elif low:
+        elif low or paid_disabled:
             icon = th.icon("warn")
             name_color = "cream"
         else:
@@ -217,9 +221,16 @@ def render(
             lines.append(th.item(icon, name, format_window_line(wins[0], th, cfg, reserve=reserve_pct), name_color=name_color))
             for extra in wins[1:]:
                 lines.append(th.subitem(format_window_line(extra, th, cfg, reserve=reserve_pct)))
+            if paid_disabled:
+                lines.extend(th.wrap(t("paid_disabled"), indent=17, color="warn"))
         else:
-            status = t("models_no_obs") if is_inst else t("cli_models_not_installed")
-            lines.append(th.item(icon, name, th.style(status, "muted"), name_color=name_color))
+            if not is_inst:
+                status = th.style(t("cli_models_not_installed"), "muted")
+            elif paid_disabled:
+                status = th.style(t("paid_disabled"), "warn")
+            else:
+                status = th.style(t("models_no_obs"), "muted")
+            lines.append(th.item(icon, name, status, name_color=name_color))
 
         default_model = (
             t("cli_model_client_choice")
@@ -246,5 +257,5 @@ def render(
     lines.append("")
     summary_left = th.style(t("cli_models_summary", installed=installed, total=len(rows)), "cream")
     summary_right = th.style(t("cli_models_refresh_hint"), "muted")
-    lines.append(th.summary(f"{summary_left}  {th.style(th.sym('dot'), 'faint')}  {summary_right}"))
+    lines.extend(th.summary_lines(f"{summary_left}  {th.style(th.sym('dot'), 'faint')}  {summary_right}"))
     return "\n".join(lines)

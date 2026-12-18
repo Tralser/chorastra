@@ -507,7 +507,7 @@ class TestMessages(unittest.TestCase):
                     buf = io.StringIO()
                     with contextlib.redirect_stdout(buf):
                         rc = cli.main(["cancel", "T-nonexistent"])
-                    self.assertEqual(rc, 0)
+                    self.assertEqual(rc, 2)
                     self.assertIn(cat["cli_task_missing"], buf.getvalue())
 
                     buf = io.StringIO()

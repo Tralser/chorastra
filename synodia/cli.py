@@ -42,7 +42,7 @@ def pick_model(cfg, adapter, kind, user_model, effort):
     return m, (src if wanted else ("predeterminado" if m else "cliente"))
 
 
-def resolve_adapters(names, reg):
+def resolve_adapters(names, reg, cfg=None):
     out = []
     for n in names:
         if n.startswith("fake"):   # fake[:behavior] -- tests only, marked as simulated
@@ -50,8 +50,10 @@ def resolve_adapters(names, reg):
             out.append(ad.Fake(n, beh or "ok"))
         elif n in reg:
             out.append(reg[n])
+        elif n == "ollama":
+            raise PolicyError(msg_text("cli_err_ollama_unconfigured", cfg))
         else:
-            raise PolicyError(msg_text("cli_err_unknown_provider", name=n))
+            raise PolicyError(msg_text("cli_err_unknown_provider", cfg, name=n))
     return out
 
 
@@ -96,11 +98,14 @@ def cmd_ask(a):
     if a.auditor:
         if len(a.provider) != 1 or a.provider[0] == "auto" or resume:
             raise PolicyError(msg_text("cli_err_audit_needs_explicit", cfg))
-        (auditor,) = resolve_adapters([a.auditor], ad.registry(cfg))
-        check_vision(auditor, len(imgs))
+        (auditor,) = resolve_adapters([a.auditor], ad.registry(cfg), cfg)
+        check_vision(auditor, len(imgs), cfg)
         if not auditor.simulated:
-            admit(cfg, auditor, a.data, len(imgs))
-            pre_send_checks(store, cfg, auditor, a.use_reserve, allow_self=a.allow_self)
+            admit(cfg, auditor, a.data, len(imgs), allow_disabled_commercial=bool(a.estimate_only))
+            if not a.estimate_only:
+                pre_send_checks(store, cfg, auditor, a.use_reserve, allow_self=a.allow_self)
+            elif auditor.commercial and cfg.get("allow_commercial") is not True:
+                print(msg_text("cli_estimate_paid_disabled_note", cfg, provider=auditor.name), file=sys.stderr)
     route_reasons = None
     if a.provider[0] == "auto":
         from .router import route
@@ -112,7 +117,7 @@ def cmd_ask(a):
                                        kind="council" if n > 1 else "ask", images=len(imgs))
         print(msg_text("cli_routed", cfg, reasons="; ".join(route_reasons)), file=sys.stderr)
     else:
-        adapters = resolve_adapters(a.provider, ad.registry(cfg))
+        adapters = resolve_adapters(a.provider, ad.registry(cfg), cfg)
     from .images import TOKENS_PER_IMAGE_MAX, prompt_note
     if a.herramienta:                    # enabled for this call only, warning about fixed overhead first
         from .herramientas import aviso, flags
@@ -121,12 +126,15 @@ def cmd_ask(a):
             x.herramientas = list(a.herramienta)
             print(aviso(x.name, a.herramienta), file=sys.stderr)
     for x in adapters:
-        check_vision(x, len(imgs))
+        check_vision(x, len(imgs), cfg)
         if not x.simulated:
-            admit(cfg, x, a.data, len(imgs))
-            pre_send_checks(store, cfg, x, a.use_reserve, allow_self=a.allow_self,
-                            planned=sum(1 for y in adapters if y.commercial),   # upper bound: prompt + context
-                            est_tokens=(len(a.prompt) + 60000) // 4 + TOKENS_PER_IMAGE_MAX * len(imgs))
+            admit(cfg, x, a.data, len(imgs), allow_disabled_commercial=bool(a.estimate_only))
+            if not a.estimate_only:
+                pre_send_checks(store, cfg, x, a.use_reserve, allow_self=a.allow_self,
+                                planned=sum(1 for y in adapters if y.commercial),   # upper bound: prompt + context
+                                est_tokens=(len(a.prompt) + 60000) // 4 + TOKENS_PER_IMAGE_MAX * len(imgs))
+            elif x.commercial and cfg.get("allow_commercial") is not True:
+                print(msg_text("cli_estimate_paid_disabled_note", cfg, provider=x.name), file=sys.stderr)
     files, selection = list(a.file or []), None
     destinations = [*adapters, auditor] if auditor else adapters
     budget = context_budget(cfg, destinations, a.prompt)
@@ -192,7 +200,7 @@ def cmd_ask(a):
     memo = None
     if a.memory:
         from .memory import brief, MEMORY_RULE
-        memo = brief(store, a.memory, a.prompt, cfg.get("memory_char_budget", 3000))
+        memo = brief(store, a.memory, a.prompt, cfg.get("memory_char_budget", 3000), cfg=cfg)
         prompt += f"\n\n{memo['text']}{MEMORY_RULE}"
         print(msg_text("cli_memory_attached", cfg, included=len(memo["included"]), total=memo["notes_total"],
                        tokens=memo["tokens_est"]), file=sys.stderr)
@@ -546,8 +554,11 @@ def cmd_context(a):
     """Preview the context package. Pure tool: calls no model."""
     from .context import select
     _, _, cfg = ctx()
+    spec = getattr(a, "find_opt", None) or a.find
+    if not spec:
+        raise PolicyError(msg_text("cli_context_err_missing_find", cfg))
     repo = Path(a.repo or ".").resolve()
-    sel = select(repo, find_terms(a.find, a.question or "", repo), a.budget or cfg["context_char_budget"])
+    sel = select(repo, find_terms(spec, a.question or "", repo), a.budget or cfg["context_char_budget"])
     if a.json:
         print(json.dumps(sel, ensure_ascii=False, indent=2))
         return
@@ -666,6 +677,7 @@ def cmd_cancel(a):
         "",
         *th.summary_lines(msg, color="cyan" if ok else "warn"),
     ]))
+    return 0 if ok else 2
 
 
 def cmd_reconcile(a):
@@ -756,19 +768,20 @@ def pre_send_checks(store, cfg, adapter, use_reserve, refreshed=False, allow_sel
     if adapter.account_key == "agy" and cfg.get("account_check", True) and not refreshed:
         refresh_agy_safe(store, cfg.get("account_check_ttl_s", 60), required=True)
     from .router import account_guard
-    account_guard(store, adapter)
+    account_guard(store, adapter, cfg)
     reserve_guard(store, cfg, adapter, use_reserve)
 
 
 def render_quota(rows: list[dict], cfg=None, *, reserve_pct: float = 5.0, theme: term.Theme | None = None) -> str:
     """Render recorded quota observations in Planetarium style with bars and clean window labels."""
-    from .models import display_name, format_window_line, short_window_label
+    from .models import display_name, format_reset, format_window_line, short_window_label
     th = term.current() if theme is None else theme
     lines = [th.header(msg_text("cli_quota_title", cfg), msg_text("cli_zero_tokens", cfg)), ""]
     if not rows:
         lines.append(th.item(th.icon("off"), msg_text("cli_quota_empty", cfg), name_width=1, name_color="muted"))
         return "\n".join(lines)
     unknown = msg_text("cli_unknown_word", cfg)
+    state_keys = {"available": "cli_quota_state_available", "limited": "cli_quota_state_limited"}
     grouped: dict[str, list[dict]] = {}
     for q in rows:
         grouped.setdefault(q["provider"], []).append(q)
@@ -792,9 +805,10 @@ def render_quota(rows: list[dict], cfg=None, *, reserve_pct: float = 5.0, theme:
             else:
                 wlabel = short_window_label(q["window"] or "cuota", cfg)
                 rem = f"{q['remaining']}{q['unit'] or ''}" if q["remaining"] is not None else unknown
-                parts = [wlabel, q["state"], rem]
+                qstate = msg_text(state_keys[q["state"]], cfg) if q["state"] in state_keys else q["state"]
+                parts = [wlabel, qstate, rem]
                 if q["resets_at"]:
-                    parts.append(q["resets_at"])
+                    parts.append(format_reset(q["resets_at"], cfg) or q["resets_at"])
                 detail = f" {th.sym('dot')} ".join(parts)
                 if idx == 0:
                     lines.extend(th.wrap_item(icon, label, detail, name_width=12, detail_color="muted"))
@@ -895,25 +909,31 @@ def cmd_note(a):
         ]))
     elif a.action == "show":
         closed = msg_text("cli_closed_suffix", cfg)
+        kind_keys = {k: f"cli_memory_kind_{k}" for k in KINDS}
+        state_keys = {"active": "cli_note_state_active", "proposed": "cli_note_state_proposed", "rejected": "cli_note_state_rejected"}
         rows = store.query("SELECT * FROM notes WHERE id=?", (int(a.kind),))
         out = [th.header(msg_text("cli_note_title", cfg), f"#{a.kind}"), ""]
         if not rows:
             out.append(th.item(th.icon("off"), msg_text("cli_none_paren", cfg), name_width=1, name_color="muted"))
         for n in rows:
-            meta = f"{n['kind']} {th.sym('dot')} {n['project']} {th.sym('dot')} {n['state']}{closed if n['closed_at'] else ''}"
+            klabel = msg_text(kind_keys[n["kind"]], cfg).lower() if n["kind"] in kind_keys else n["kind"]
+            slabel = msg_text(state_keys[n["state"]], cfg) if n["state"] in state_keys else n["state"]
+            meta = f"{klabel} {th.sym('dot')} {n['project']} {th.sym('dot')} {slabel}{closed if n['closed_at'] else ''}"
             out.extend(th.wrap_item(th.status_icon(n["state"]), f"[{n['id']}]", meta, name_width=6, name_color="brass", detail_color="muted"))
             out.extend(th.wrap(n["text"], indent=4, color="cream"))
             if n["ref"]:
                 out.extend(th.wrap(f"ref: {n['ref']}", indent=4, color="muted"))
         print("\n".join(out))
     else:
+        kind_keys = {k: f"cli_memory_kind_{k}" for k in KINDS}
         rows = store.query("SELECT * FROM notes WHERE closed_at IS NULL AND state='active' AND project IN (?, 'global') "
                            "ORDER BY kind, id", (a.project,))
         out = [th.header(msg_text("cli_note_title", cfg), a.project), ""]
         if not rows:
             out.append(th.item(th.icon("off"), msg_text("cli_note_empty", cfg), name_width=1, name_color="muted"))
         for n in rows:
-            out.extend(th.wrap_item(th.icon("local"), f"[{n['id']}] {n['kind']}", n["text"], name_width=15, name_color="brass", detail_color="cream"))
+            klabel = msg_text(kind_keys[n["kind"]], cfg).lower() if n["kind"] in kind_keys else n["kind"]
+            out.extend(th.wrap_item(th.icon("local"), f"[{n['id']}] {klabel}", n["text"], name_width=15, name_color="brass", detail_color="cream"))
         print("\n".join(out))
 
 
@@ -963,7 +983,7 @@ def cmd_memory(a):
     _, store, cfg = ctx()
     th = term.current()
     if a.action == "brief":
-        b = brief(store, a.project, a.task, a.budget)
+        b = brief(store, a.project, a.task, a.budget, cfg=cfg)
         print(render_brief(b, a.project, cfg, theme=th))
     elif a.action == "pending":
         rows = store.query("SELECT * FROM notes WHERE state='proposed' ORDER BY id")
@@ -1095,6 +1115,15 @@ def cmd_delegate(a):
     return 0 if t["status"] == "completed" else 3
 
 
+_ACCOUNT_SOURCE_KEYS = {
+    "primera observación: falta declarar la cuenta": "account_src_first",
+    "huella asociada a la cuenta declarada": "account_src_linked",
+    "ventana semanal renovada": "account_src_renewed",
+    "la renovación semanal cambió antes de cumplirse: posible cambio de cuenta": "account_src_changed",
+    "declarada por el usuario": "account_src_declared",
+}
+
+
 def cmd_account(a):
     """User-declared account label per provider. No credentials and no user system."""
     from .models import display_name
@@ -1120,7 +1149,9 @@ def cmd_account(a):
         if acc:
             confirmed = bool(acc["confirmed"])
             st = msg_text("cli_account_confirmed", cfg) if confirmed else msg_text("cli_account_unconfirmed", cfg)
-            detail = f"{acc['label'] or '-'} {th.sym('dot')} {st} {th.sym('dot')} {acc['source']}"
+            src_key = _ACCOUNT_SOURCE_KEYS.get(acc["source"])
+            src = msg_text(src_key, cfg) if src_key else acc["source"]
+            detail = f"{acc['label'] or '-'} {th.sym('dot')} {st} {th.sym('dot')} {src}"
             out.extend(th.wrap_item(th.icon("paid" if confirmed else "warn"), label, detail, name_width=10,
                                     detail_color="cyan" if confirmed else "warn"))
         else:
@@ -1319,9 +1350,58 @@ def cmd_app(a):
         return 1
 
 
+def cmd_settings(a):
+    """View global settings or update CLI/UI language (`synodia settings language en|es`)."""
+    from . import messages, provider_setup
+    from .local_models import profiles
+    home, _, cfg = ctx()
+    th = term.current()
+    key = (a.key or "").strip().lower()
+    if key in ("language", "idioma"):
+        if a.value is None:
+            lang = messages.language(cfg)
+            print("\n".join([
+                th.header(msg_text("cli_settings_title", cfg), msg_text("cli_zero_tokens", cfg)),
+                "",
+                *th.kv(msg_text("cli_settings_label_language", cfg), lang, label_width=14, value_color="cyan"),
+                "",
+                *th.summary_lines(msg_text("cli_settings_language_hint", cfg), color="muted"),
+            ]))
+            return 0
+        val = a.value.strip().lower()
+        if val not in ("en", "es"):
+            raise PolicyError(msg_text("cli_settings_err_language", cfg, value=a.value))
+        provider_setup.configure_language(home, val)
+        new_cfg = load_config(home)
+        print("\n".join([
+            th.header(msg_text("cli_settings_title", new_cfg), msg_text("cli_zero_tokens", new_cfg)),
+            "",
+            *th.summary_lines(msg_text("cli_settings_language_saved", new_cfg, language=val), color="cyan"),
+        ]))
+        return 0
+    if key:
+        raise PolicyError(msg_text("cli_settings_err_unknown", cfg, setting=a.key))
+    lang = messages.language(cfg)
+    enabled = msg_text("cli_settings_enabled", cfg)
+    disabled = msg_text("cli_settings_disabled", cfg)
+    out = [
+        th.header(msg_text("cli_settings_title", cfg), msg_text("cli_zero_tokens", cfg)),
+        "",
+        *th.kv(msg_text("cli_settings_label_language", cfg), lang, label_width=16, value_color="cyan"),
+        *th.kv(msg_text("cli_settings_label_paid", cfg), enabled if cfg.get("allow_commercial") else disabled, label_width=16, value_color="cream" if cfg.get("allow_commercial") else "muted"),
+        *th.kv(msg_text("cli_settings_label_auto_paid", cfg), enabled if cfg.get("auto_commercial") else disabled, label_width=16, value_color="cream" if cfg.get("auto_commercial") else "muted"),
+        *th.kv(msg_text("cli_settings_label_local", cfg), str(len(profiles(cfg))), label_width=16, value_color="cream"),
+        *th.kv(msg_text("cli_settings_label_config", cfg), str(home / "config.json"), label_width=16, value_color="muted"),
+        "",
+        *th.summary_lines(msg_text("cli_settings_language_hint", cfg), color="muted"),
+    ]
+    print("\n".join(out))
+    return 0
+
+
 def cmd_handoff(a):
     _, store, cfg = ctx()
-    text = render(store, ROOT)
+    text = render(store, ROOT, cfg=cfg)
     if a.write:
         private = ROOT / "privado"
         path = (private if private.is_dir() else ROOT) / "RELEVO.md"
@@ -1337,7 +1417,7 @@ def cmd_handoff(a):
 
 
 HELP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("cli_help_group_start", ("app", "ui", "check", "models", "init")),
+    ("cli_help_group_start", ("app", "ui", "check", "models", "settings", "init")),
     ("cli_help_group_ask", ("ask", "show", "list", "follow", "context", "verdict", "reassign", "cancel", "dismiss")),
     ("cli_help_group_agents", ("agent", "changes", "apply", "discard", "commit-task", "delegate", "plan", "orchestrator", "approve-plan", "permissions", "approvals")),
     ("cli_help_group_projects", ("project", "brief", "sessions", "chat", "search", "memory", "note", "map", "gh")),
@@ -1346,7 +1426,7 @@ HELP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 ESSENTIAL_COMMANDS: frozenset[str] = frozenset({
-    "app", "ui", "check", "models", "init",
+    "app", "ui", "check", "models", "settings", "init",
     "ask", "show", "list",
     "agent", "changes", "apply", "plan",
     "brief", "memory",
@@ -1354,6 +1434,7 @@ ESSENTIAL_COMMANDS: frozenset[str] = frozenset({
 })
 
 SPANISH_COMMAND_ALIASES: dict[str, str] = {
+    "ajustes": "settings",
     "agente": "agent",
     "cambios": "changes",
     "aplicar": "apply",
@@ -1580,7 +1661,9 @@ def main(argv=None):
     q.set_defaults(fn=cmd_ask)
 
     x = s.add_parser("context", help=labels["cli_help_context"])
-    x.add_argument("find", help=labels["cli_help_context_terms"]); x.add_argument("--question")
+    x.add_argument("find", nargs="?", help=labels["cli_help_context_terms"])
+    x.add_argument("--find", dest="find_opt", metavar="TERMS", help=labels["cli_help_context_terms"])
+    x.add_argument("--question")
     x.add_argument("--repo"); x.add_argument("--budget", type=int)
     x.add_argument("--json", action="store_true"); x.set_defaults(fn=cmd_context)
     x = s.add_parser("show", help=labels["cli_help_show"]); x.add_argument("task"); x.add_argument("--json", action="store_true"); x.set_defaults(fn=cmd_show)
@@ -1614,6 +1697,10 @@ def main(argv=None):
     x.add_argument("name", choices=["qwen-iq4"]); x.set_defaults(fn=cmd_local)
     x = s.add_parser("check", help=labels["cli_help_check"])
     x.set_defaults(fn=cmd_check)
+    x = s.add_parser("settings", aliases=["ajustes"], help=labels["cli_help_settings"])
+    x.add_argument("key", nargs="?", metavar="SETTING", help=labels["cli_help_settings_key"])
+    x.add_argument("value", nargs="?", metavar="VALUE", help=labels["cli_help_settings_value"])
+    x.set_defaults(fn=cmd_settings)
     x = s.add_parser("memory", help=labels["cli_help_memory"])
     x.add_argument("action", choices=["brief", "pending", "accept", "reject"])
     x.add_argument("task", nargs="?", help=labels["cli_help_memory_task"])

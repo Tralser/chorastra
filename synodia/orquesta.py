@@ -179,31 +179,34 @@ def disponibles(
     cadena: Iterable[str],
     estado: Mapping[str, Mapping[str, object]],
     ahora: float,
+    cfg: Mapping[str, object] | None = None,
 ) -> tuple[list[str], list[tuple[str, str]]]:
+    from . import messages
+    t = lambda key, **kw: messages.text(key, cfg, **kw)
     usables: list[str] = []
     saltados: list[tuple[str, str]] = []
 
     for nombre in cadena:
         info = estado.get(nombre)
         if not isinstance(info, Mapping):
-            saltados.append((nombre, "sin estado"))
+            saltados.append((nombre, t("orq_skip_no_status")))
             continue
         if not info.get("instalado", False):
-            saltados.append((nombre, "no instalado"))
+            saltados.append((nombre, t("orq_skip_not_installed")))
             continue
         if not info.get("habilitado", False):
-            saltados.append((nombre, "no habilitado"))
+            saltados.append((nombre, t("orq_skip_disabled")))
             continue
         if not info.get("admite_datos", False):
-            saltados.append((nombre, "no admite estos datos"))
+            saltados.append((nombre, t("orq_skip_data")))
             continue
         if info.get("reserva", False):
-            saltados.append((nombre, "en reserva de cuota"))
+            saltados.append((nombre, t("orq_skip_reserve")))
             continue
         limitado_hasta = info.get("limitado_hasta")
         if isinstance(limitado_hasta, (int, float)) and limitado_hasta > ahora:
             hhmm = datetime.fromtimestamp(limitado_hasta).strftime("%H:%M")
-            saltados.append((nombre, f"limitado hasta {hhmm}"))
+            saltados.append((nombre, t("orq_skip_limited_until", hhmm=hhmm)))
             continue
         usables.append(nombre)
 

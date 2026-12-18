@@ -12,8 +12,8 @@ AUTHORS = {"codex": ("Codex", "openai.com"), "claude": ("Claude", "anthropic.com
            "agy": ("Gemini", "google.com")}
 
 
-def prepare(store, tid: str) -> tuple[Path, list[str], dict, str]:
-    info = agent.info_of(store, tid)
+def prepare(store, tid: str, cfg=None) -> tuple[Path, list[str], dict, str]:
+    info = agent.info_of(store, tid, cfg)
     task, attempts = store.task(tid)
     meta = json.loads(task["meta"])
     root = Path(info["folder"]).resolve()
@@ -61,8 +61,8 @@ def details(root: Path, paths: list[str], meta: dict, *, theme: term.Theme | Non
     return "\n".join(lines)
 
 
-def commit(store, tid: str, message: str | None, confirmed: bool) -> str:
-    root, paths, meta, trailer = prepare(store, tid)
+def commit(store, tid: str, message: str | None, confirmed: bool, cfg=None) -> str:
+    root, paths, meta, trailer = prepare(store, tid, cfg)
     if not confirmed:
         return details(root, paths, meta)
     if not isinstance(message, str) or not message.strip() or len(message) > 4000 or "\x00" in message:
@@ -88,12 +88,12 @@ def commit(store, tid: str, message: str | None, confirmed: bool) -> str:
 
 def command(args) -> int:
     from .cli import ctx
-    _, store, _ = ctx()
+    _, store, cfg = ctx()
     try:
-        out = commit(store, args.task, args.mensaje, args.si)
+        out = commit(store, args.task, args.mensaje, args.si, cfg=cfg)
         if args.si:
             th = term.current()
-            print("\n".join([th.header(messages.text("cli_commit_title"), args.task), "", *th.summary_lines(out, color="cyan")]))
+            print("\n".join([th.header(messages.text("cli_commit_title", cfg), args.task), "", *th.summary_lines(out, color="cyan")]))
         else:
             print(out)
     except (RuntimeError, OSError) as exc:

@@ -566,6 +566,7 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
             (["usage", "--by", "mode"], ["consumo", "--por", "modo"]),
             (["tools", "--audit", "--days", "5"], ["herramientas", "--auditar", "--dias", "5"]),
             (["init", ".", "--approve", "1,2", "--yes"], ["nuevo", ".", "--aprobar", "1,2", "--si"]),
+            (["settings", "language", "en"], ["ajustes", "language", "en"]),
             # Shared/English commands with Spanish option/value aliases:
             (["ask", "hi", "--tool", "web", "--image", "a.png", "--history-budget", "economic", "--no-history", "--and", "q2", "--estimate"],
              ["ask", "hi", "--herramienta", "web", "--imagen", "a.png", "--presupuesto", "economico", "--sin-historial", "--y", "q2", "--estimar"]),

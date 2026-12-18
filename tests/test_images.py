@@ -98,7 +98,7 @@ class TestVisionPolicy(Base):
         admit(cfg, reg["ollama"], "work", images=1)          # local with vision: allows work data
         admit(cfg, reg["gpt-oss"], "work", images=0)
         for name in ("gpt-oss", "agy", "agy-claude"):
-            with self.assertRaisesRegex(PolicyError, "no tiene visión", msg=name):
+            with self.assertRaisesRegex(PolicyError, messages.text("policy_err_no_vision", cfg, provider=name), msg=name):
                 admit(cfg, reg[name], "public", images=1)
         cfg["allow_commercial"] = True
         admit(cfg, reg["claude"], "synthetic", images=2)
@@ -114,8 +114,9 @@ class TestVisionPolicy(Base):
         with mock.patch("synodia.router.local_up", return_value=True):
             chosen, why = route(store, cfg, reg, "public", images=1)
             self.assertEqual([x.name for x in chosen], ["vidente"])
-            self.assertIn("ciego: ciego no tiene visión: no recibe imágenes", why)
-            with self.assertRaisesRegex(PolicyError, "Ningún proveedor"):
+            self.assertIn(f"ciego: {messages.text('policy_err_no_vision', cfg, provider='ciego')}", why)
+            no_prov_prefix = messages.text("router_err_no_provider", cfg, reasons="").rstrip(": ")
+            with self.assertRaisesRegex(PolicyError, no_prov_prefix):
                 route(store, cfg, {"ciego": reg["ciego"]}, "public", images=1)
             chosen, _ = route(store, cfg, reg, "public")         # without images, both are valid
             self.assertEqual(len(chosen), 1)
@@ -213,7 +214,7 @@ class TestRunnerAndCli(Base):
         (home / "config.json").write_text(json.dumps(self.cfg()), encoding="utf-8")
         p = self.cli("ask", "x", "-p", "gpt-oss", "--imagen", str(self.png))
         self.assertNotEqual(p.returncode, 0)
-        self.assertIn("gpt-oss no tiene visión", p.stderr)
+        self.assertIn(messages.text("policy_err_no_vision", self.cfg(), provider="gpt-oss"), p.stderr)
         txt = self.home / "nota.png"
         txt.write_text("no soy imagen", encoding="utf-8")
         p = self.cli("ask", "x", "-p", "fake", "--imagen", str(txt))

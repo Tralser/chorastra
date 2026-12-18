@@ -84,15 +84,26 @@ class PolicyError(ValueError):
 
 
 def load_config(home: Path) -> dict:
+    from . import messages
     p = home / "config.json"
     if not p.exists():
         p.write_text(json.dumps(DEFAULT_CONFIG, indent=2, ensure_ascii=False), encoding="utf-8")
-    cfg = json.loads(p.read_text(encoding="utf-8"))
-    if not isinstance(cfg, dict) or not isinstance(cfg.get("providers"), dict):
-        raise PolicyError("config.json debe ser un objeto con 'providers' como objeto")
+    try:
+        cfg = json.loads(p.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as e:
+        raise PolicyError(messages.text("policy_err_config_json", error=e)) from e
+    if not isinstance(cfg, dict):
+        raise PolicyError(messages.text("policy_err_config_providers"))
+    # Fill omitted top-level keys with safe defaults without ever weakening explicit type checks.
+    defaults = json.loads(json.dumps(DEFAULT_CONFIG))
+    for key, val in defaults.items():
+        if key not in cfg:
+            cfg[key] = val
+    if not isinstance(cfg.get("providers"), dict):
+        raise PolicyError(messages.text("policy_err_config_providers", cfg))
     for key in ("allow_commercial", "auto_commercial"):
         if type(cfg.get(key)) is not bool:
-            raise PolicyError(f"config.{key} debe ser true o false (JSON), no {cfg.get(key)!r}")
+            raise PolicyError(messages.text("policy_err_config_bool", cfg, setting=key, value=repr(cfg.get(key))))
     cfg.setdefault("quota_reserve_pct", 5)
     # Default model by work type ("*" = any). -m always wins. Without an entry, the
     # client chooses (recorded as client choice).
@@ -102,45 +113,47 @@ def load_config(home: Path) -> dict:
         "agy-claude": {"*": "claude-sonnet-5-5"},
     })
     if type(cfg["quota_reserve_pct"]) not in (int, float) or not 0 <= cfg["quota_reserve_pct"] <= 100:
-        raise PolicyError("config.quota_reserve_pct debe ser un número entre 0 y 100")
+        raise PolicyError(messages.text("policy_err_config_reserve", cfg))
     for key in ("context_char_budget", "timeout_s"):
         if type(cfg.get(key)) not in (int, float) or cfg[key] <= 0:
-            raise PolicyError(f"config.{key} debe ser un número positivo")
+            raise PolicyError(messages.text("policy_err_config_positive", cfg, setting=key))
     for name, prov in cfg["providers"].items():
         if not isinstance(prov, dict) or type(prov.get("enabled")) is not bool:
-            raise PolicyError(f"providers.{name}.enabled debe ser booleano JSON")
+            raise PolicyError(messages.text("policy_err_provider_bool", cfg, name=name, field="enabled"))
         if "auto" in prov and type(prov["auto"]) is not bool:
-            raise PolicyError(f"providers.{name}.auto debe ser booleano JSON")
+            raise PolicyError(messages.text("policy_err_provider_bool", cfg, name=name, field="auto"))
         data = prov.get("data")
         if not isinstance(data, list) or any(d not in DATA_CLASSES for d in data):
-            raise PolicyError(f"providers.{name}.data debe ser una lista de {DATA_CLASSES}")
+            raise PolicyError(messages.text("policy_err_provider_data", cfg, name=name, classes=DATA_CLASSES))
     from .local_models import profiles
     for model in profiles(cfg):
         cfg["providers"].setdefault(model["name"], {"enabled": True, "data": list(DATA_CLASSES)})
     return cfg
 
 
-def check_vision(adapter, images: int) -> None:
+def check_vision(adapter, images: int, cfg: dict | None = None) -> None:
     """Contract rule, also enforced for simulated adapters: images only go to a vision-capable adapter."""
     if images and not getattr(adapter, "vision", False):
-        raise PolicyError(f"{adapter.name} no tiene visión: no recibe imágenes")
+        from . import messages
+        raise PolicyError(messages.text("policy_err_no_vision", cfg, provider=adapter.name))
 
 
-def admit(cfg: dict, adapter, data_class: str, images: int = 0):
+def admit(cfg: dict, adapter, data_class: str, images: int = 0, *, allow_disabled_commercial: bool = False):
     """Raise PolicyError if the attempt is not authorized. No implicit exceptions.
     `images` is the number of attached images: only a vision-capable adapter may receive them."""
+    from . import messages
     if data_class not in DATA_CLASSES:
-        raise PolicyError(f"Clasificación de datos desconocida: {data_class!r}")
-    check_vision(adapter, images)
+        raise PolicyError(messages.text("policy_err_unknown_data", cfg, data=repr(data_class)))
+    check_vision(adapter, images, cfg)
     prov = cfg.get("providers", {}).get(adapter.name)
     if prov is None or prov.get("enabled") is not True:
-        raise PolicyError(f"Proveedor {adapter.name} no habilitado en config.json")
-    if adapter.commercial and cfg.get("allow_commercial") is not True:
-        raise PolicyError(f"{adapter.name} es comercial y config.allow_commercial no es true")
+        raise PolicyError(messages.text("policy_err_provider_disabled", cfg, provider=adapter.name))
+    if adapter.commercial and cfg.get("allow_commercial") is not True and not allow_disabled_commercial:
+        raise PolicyError(messages.text("policy_err_commercial_disabled", cfg, provider=adapter.name))
     if getattr(adapter, "cloud_free", False) and data_class not in ("public", "synthetic"):
-        raise PolicyError(f"{adapter.name} es nube gratuita de terceros: solo datos públicos o sintéticos")
+        raise PolicyError(messages.text("policy_err_cloud_free_data", cfg, provider=adapter.name))
     if not isinstance(prov.get("data"), list) or data_class not in prov["data"]:
-        raise PolicyError(f"{adapter.name} no admite datos '{data_class}'")
+        raise PolicyError(messages.text("policy_err_data_not_allowed", cfg, provider=adapter.name, data=data_class))
 
 
 def build_context(files: list[str], budget: int) -> tuple[str, list[dict]]:

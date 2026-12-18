@@ -53,7 +53,7 @@ def pedir_plan(store, cfg, home, objetivo: str, project: str, session: str | Non
     from .sessions import memoria_proyecto, paquete_sesion
     reg = ad.registry(cfg)
     estado, adapters = estado_de(store, cfg, reg, cadena, data)
-    usables, saltados = orquesta.disponibles(cadena, estado, time.time())
+    usables, saltados = orquesta.disponibles(cadena, estado, time.time(), cfg=cfg)
     for n, motivo in saltados:
         say(messages.text("cli_orq_skipped", cfg, provider=n, reason=motivo))
     if not usables:

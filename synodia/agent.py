@@ -240,7 +240,7 @@ def approve_plan(store, cfg: dict, home: Path, tid: str, via: str = "cli", adapt
     att = attempts[-1] if attempts else None
     if not att or att["status"] != "succeeded" or not att.get("output"):
         raise PolicyError(f"El plan de {tid} no terminó bien: no hay nada que aprobar.")
-    info = info_of(store, tid)
+    info = info_of(store, tid, cfg)
     folder = Path(info["folder"]) / info["rel"] if info.get("rel") else Path(info["folder"])
     new = run_agent(store, cfg, home, folder, f"{task['objective']}\n\nPlan aprobado:\n{att['output']}",
                     att["provider"], data=meta.get("data", "personal"), adapter=adapter,
@@ -252,14 +252,15 @@ def approve_plan(store, cfg: dict, home: Path, tid: str, via: str = "cli", adapt
     return new
 
 
-def info_of(store, tid: str) -> dict:
+def info_of(store, tid: str, cfg=None) -> dict:
     """The working copy metadata (`workcopy`) for an agent task."""
+    from .messages import text as msg_text
     task, _ = store.task(tid)
     if not task:
-        raise PolicyError(f"Tarea no encontrada: {tid}")
+        raise PolicyError(msg_text("cli_err_task_not_found", cfg, task=tid))
     wc = json.loads(task.get("meta") or "{}").get("workcopy")
     if task.get("kind") != "agent" or not isinstance(wc, dict) or not wc.get("work"):
-        raise PolicyError(f"La tarea {tid} no corresponde a un agente con copia de trabajo.")
+        raise PolicyError(msg_text("agent_err_not_workcopy", cfg, task=tid))
     return wc
 
 
@@ -332,7 +333,7 @@ def _cmd_agente(args) -> int:
             err_th = term.current(sys.stderr)
             for line in err_th.wrap(msg_text("cli_agent_error", cfg, error=row["error"]), indent=2, color="error"):
                 print(line, file=sys.stderr)
-    info = info_of(store, tid)
+    info = info_of(store, tid, cfg)
     if info.get("dirty"):
         err_th = term.current(sys.stderr)
         for line in err_th.wrap(msg_text("cli_agent_dirty_warn", cfg, files=", ".join(info["dirty"])), indent=2, color="warn"):
@@ -346,7 +347,7 @@ def _cmd_agente(args) -> int:
 def _cmd_cambios(args) -> int:
     from .messages import text as msg_text
     store, cfg, _ = _cli_env(args)
-    info = info_of(store, args.tarea)
+    info = info_of(store, args.tarea, cfg)
     files = workcopy.changes(info)
     if args.json:
         print(json.dumps(files, ensure_ascii=False, indent=2))
@@ -359,7 +360,7 @@ def _cmd_cambios(args) -> int:
 def _cmd_aplicar(args) -> int:
     from .messages import text as msg_text
     store, cfg, _ = _cli_env(args)
-    info = info_of(store, args.tarea)
+    info = info_of(store, args.tarea, cfg)
     files = workcopy.changes(info)
     selection = _parse_selection(files, args.archivo, args.bloque)
     th = term.current()
@@ -393,7 +394,7 @@ def _cmd_aplicar(args) -> int:
 def _cmd_descartar(args) -> int:
     from .messages import text as msg_text
     store, cfg, _ = _cli_env(args)
-    info = info_of(store, args.tarea)
+    info = info_of(store, args.tarea, cfg)
     th = term.current()
     if not args.si:                              # deleting the copy is irreversible: always prompt
         out = [
@@ -431,12 +432,15 @@ def _cmd_aprobar_plan(args) -> int:
 def render_permisos(proyecto: str, cfgp: dict, cfg=None, *, theme: term.Theme | None = None) -> str:
     from .messages import text as msg_text
     th = term.current() if theme is None else theme
+    mode_keys = {"preguntar": "cli_perm_mode_ask", "lectura": "cli_perm_mode_read",
+                 "edicion": "cli_perm_mode_edit", "plan": "cli_perm_mode_plan"}
+    mode_label = msg_text(mode_keys[cfgp["modo"]], cfg) if cfgp["modo"] in mode_keys else cfgp["modo"]
     tools = ",".join(cfgp["herramientas"]) if cfgp["herramientas"] else msg_text("cli_perm_all_tools", cfg)
     threshold = str(cfgp["umbral_tokens"]) if cfgp["umbral_tokens"] is not None else msg_text("no_threshold", cfg)
     lines = [
         th.header(msg_text("cli_perm_title", cfg), proyecto),
         "",
-        *th.kv(msg_text("cli_perm_label_mode", cfg), cfgp["modo"], label_width=13, value_color="cyan"),
+        *th.kv(msg_text("cli_perm_label_mode", cfg), mode_label, label_width=13, value_color="cyan"),
         *th.kv(msg_text("cli_perm_label_tools", cfg), tools, label_width=13, value_color="cream"),
         *th.kv(msg_text("cli_perm_label_threshold", cfg), threshold, label_width=13, value_color="cream"),
         "",

@@ -101,8 +101,10 @@ def _line_count(path: Path) -> int:
         return 0
 
 
-def diagnosticar(carpeta: str | Path) -> dict:
+def diagnosticar(carpeta: str | Path, cfg=None) -> dict:
     """Inspects a folder without modifying anything and returns findings and proposals."""
+    from . import messages
+    t = lambda key, **kw: messages.text(key, cfg, **kw)
     root = Path(carpeta).resolve()
     exists = root.exists() and root.is_dir()
 
@@ -150,54 +152,54 @@ def diagnosticar(carpeta: str | Path) -> dict:
 
     hallazgos: list[dict] = []
     if not has_agents:
-        hallazgos.append({"ok": False, "texto": "Falta AGENTS.md en la raíz."})
+        hallazgos.append({"ok": False, "texto": t("init_find_no_agents")})
     elif agents_lines > MAX_AGENTS_LINES:
-        hallazgos.append({"ok": False, "texto": f"AGENTS.md tiene {agents_lines} líneas (máximo recomendado: {MAX_AGENTS_LINES})."})
+        hallazgos.append({"ok": False, "texto": t("init_find_agents_long", lines=agents_lines, max=MAX_AGENTS_LINES)})
     else:
-        hallazgos.append({"ok": True, "texto": f"AGENTS.md presente ({agents_lines} líneas)."})
+        hallazgos.append({"ok": True, "texto": t("init_find_agents_ok", lines=agents_lines)})
 
     if has_agents and has_claude:
-        hallazgos.append({"ok": False, "texto": "Hay CLAUDE.md junto a AGENTS.md (dos fuentes de instrucciones)."})
+        hallazgos.append({"ok": False, "texto": t("init_find_claude_dup")})
 
     hallazgos.append({
         "ok": has_git,
-        "texto": "Repositorio Git inicializado (.git)." if has_git else "Falta inicializar Git (.git).",
+        "texto": t("init_find_git_ok") if has_git else t("init_find_git_missing"),
     })
 
     if not has_gitignore:
-        hallazgos.append({"ok": False, "texto": "Falta .gitignore."})
+        hallazgos.append({"ok": False, "texto": t("init_find_gitignore_missing")})
     else:
         gi_text = gitignore_path.read_text(encoding="utf-8", errors="replace")
         missing_gi = [pat for pat in (".state/", ".env") if pat not in gi_text]
         if missing_gi:
-            hallazgos.append({"ok": False, "texto": f".gitignore no ignora: {', '.join(missing_gi)}."})
+            hallazgos.append({"ok": False, "texto": t("init_find_gitignore_incomplete", missing=", ".join(missing_gi))})
         else:
-            hallazgos.append({"ok": True, "texto": ".gitignore presente e ignora .state/ y .env."})
+            hallazgos.append({"ok": True, "texto": t("init_find_gitignore_ok")})
 
     hallazgos.append({
         "ok": has_decisiones,
-        "texto": "docs/DECISIONES.md presente." if has_decisiones else "Falta docs/DECISIONES.md.",
+        "texto": t("init_find_decisions_ok") if has_decisiones else t("init_find_decisions_missing"),
     })
     hallazgos.append({
         "ok": has_tasks_json,
-        "texto": "tasks/ contiene fichas .json." if has_tasks_json else "Falta tasks/ con fichas .json.",
+        "texto": t("init_find_tasks_ok") if has_tasks_json else t("init_find_tasks_missing"),
     })
     hallazgos.append({
         "ok": has_tests,
-        "texto": "Carpeta tests/ presente." if has_tests else "Falta carpeta tests/.",
+        "texto": t("init_find_tests_ok") if has_tests else t("init_find_tests_missing"),
     })
 
     if has_desorden:
         detalles = []
         if too_many_root_files:
-            detalles.append(f"{len(root_files)} archivos sueltos en la raíz (> {MAX_ROOT_FILES})")
+            detalles.append(t("init_mess_files", count=len(root_files), max=MAX_ROOT_FILES))
         if loose_md:
-            detalles.append(f"{len(loose_md)} .md sueltos")
+            detalles.append(t("init_mess_md", count=len(loose_md)))
         if loose_tests:
-            detalles.append(f"{len(loose_tests)} test_*.py en la raíz")
-        hallazgos.append({"ok": False, "texto": "Desorden en la raíz: " + "; ".join(detalles) + "."})
+            detalles.append(t("init_mess_tests", count=len(loose_tests)))
+        hallazgos.append({"ok": False, "texto": t("init_find_root_mess", details="; ".join(detalles))})
     else:
-        hallazgos.append({"ok": True, "texto": "Raíz sin desorden."})
+        hallazgos.append({"ok": True, "texto": t("init_find_root_ok")})
 
     propuestas: list[dict] = []
 
@@ -207,26 +209,26 @@ def diagnosticar(carpeta: str | Path) -> dict:
         propuestas.append(item)
 
     if not has_agents:
-        add_prop("crear", "AGENTS.md", "Falta el índice de instrucciones del proyecto.", contenido=AGENTS_TEMPLATE)
+        add_prop("crear", "AGENTS.md", t("init_prop_agents"), contenido=AGENTS_TEMPLATE)
     if not has_gitignore:
-        add_prop("crear", ".gitignore", "Falta .gitignore para excluir estado y secretos.", contenido=GITIGNORE_TEMPLATE)
+        add_prop("crear", ".gitignore", t("init_prop_gitignore"), contenido=GITIGNORE_TEMPLATE)
     if not has_decisiones:
-        add_prop("crear", "docs/DECISIONES.md", "Falta el registro de decisiones.", contenido=DECISIONES_TEMPLATE)
+        add_prop("crear", "docs/DECISIONES.md", t("init_prop_decisions"), contenido=DECISIONES_TEMPLATE)
     if not (root / "tasks" / "EJEMPLO.json").exists() and not has_tasks_json:
         add_prop(
             "crear",
             "tasks/EJEMPLO.json",
-            "Falta una ficha de ejemplo en tasks/.",
+            t("init_prop_example_task"),
             contenido=json.dumps(EJEMPLO_TASK, indent=2, ensure_ascii=False) + "\n",
         )
     if not has_git:
-        add_prop("git_init", ".git", "Inicializar repositorio Git.")
+        add_prop("git_init", ".git", t("init_prop_git_init"))
 
     for md in loose_md:
         add_prop(
             "mover",
             f"docs/{md.name}",
-            f"Mover {md.name} suelto en la raíz a docs/.",
+            t("init_prop_move_md", name=md.name),
             origen=md.name,
             destino=f"docs/{md.name}",
         )
@@ -234,7 +236,7 @@ def diagnosticar(carpeta: str | Path) -> dict:
         add_prop(
             "mover",
             f"tests/{tf.name}",
-            f"Mover {tf.name} suelto en la raíz a tests/.",
+            t("init_prop_move_test", name=tf.name),
             origen=tf.name,
             destino=f"tests/{tf.name}",
         )
@@ -255,8 +257,10 @@ def _dentro(root: Path, rel: str) -> Path:
     return dest
 
 
-def aplicar(carpeta: str | Path, diag: dict, aprobadas: set[int]) -> list[dict]:
+def aplicar(carpeta: str | Path, diag: dict, aprobadas: set[int], cfg=None) -> list[dict]:
     """Applies only approved proposals without overwriting existing files."""
+    from . import messages
+    t = lambda key, **kw: messages.text(key, cfg, **kw)
     root = Path(carpeta).resolve()
     if is_protected(root):
         raise PolicyError(f"Carpeta protegida: {root}")
@@ -271,24 +275,24 @@ def aplicar(carpeta: str | Path, diag: dict, aprobadas: set[int]) -> list[dict]:
         if tipo == "crear":
             dest = _dentro(root, prop["ruta"])
             if dest.exists():
-                resultados.append({"n": n, "hecho": False, "detalle": f"Omitido: {prop['ruta']} ya existe."})
+                resultados.append({"n": n, "hecho": False, "detalle": t("init_res_exists", path=prop["ruta"])})
                 continue
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text(prop["contenido"], encoding="utf-8")
-            resultados.append({"n": n, "hecho": True, "detalle": f"Creado {prop['ruta']}."})
+            resultados.append({"n": n, "hecho": True, "detalle": t("init_res_created", path=prop["ruta"])})
 
         elif tipo == "mover":
             src = _dentro(root, prop["origen"])
             dest = _dentro(root, prop["destino"])
             if not src.exists():
-                resultados.append({"n": n, "hecho": False, "detalle": f"Omitido: no existe {prop['origen']}."})
+                resultados.append({"n": n, "hecho": False, "detalle": t("init_res_missing_src", path=prop["origen"])})
                 continue
             if dest.exists():
-                resultados.append({"n": n, "hecho": False, "detalle": f"Omitido: destino {prop['destino']} ya existe."})
+                resultados.append({"n": n, "hecho": False, "detalle": t("init_res_dest_exists", path=prop["destino"])})
                 continue
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(str(src), str(dest))
-            resultados.append({"n": n, "hecho": True, "detalle": f"Movido {prop['origen']} -> {prop['destino']}."})
+            resultados.append({"n": n, "hecho": True, "detalle": t("init_res_moved", src=prop["origen"], dest=prop["destino"])})
 
         elif tipo == "git_init":
             root.mkdir(parents=True, exist_ok=True)
@@ -304,21 +308,21 @@ def aplicar(carpeta: str | Path, diag: dict, aprobadas: set[int]) -> list[dict]:
                     timeout=15,
                 )
             except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
-                resultados.append({"n": n, "hecho": False, "detalle": f"Error al ejecutar git init: {exc}"})
+                resultados.append({"n": n, "hecho": False, "detalle": t("init_res_git_err", error=exc)})
                 continue
             if proc.returncode == 0:
-                resultados.append({"n": n, "hecho": True, "detalle": "Repositorio Git inicializado."})
+                resultados.append({"n": n, "hecho": True, "detalle": t("init_res_git_ok")})
             else:
                 err = (proc.stderr or proc.stdout or "").strip()
-                resultados.append({"n": n, "hecho": False, "detalle": f"git init falló: {err}"})
+                resultados.append({"n": n, "hecho": False, "detalle": t("init_res_git_fail", error=err)})
 
         else:
-            resultados.append({"n": n, "hecho": False, "detalle": f"Tipo desconocido: {tipo}"})
+            resultados.append({"n": n, "hecho": False, "detalle": t("init_res_unknown_type", kind=tipo)})
 
     return resultados
 
 
-def _parse_aprobar(raw: str | None) -> set[int]:
+def _parse_aprobar(raw: str | None, cfg=None) -> set[int]:
     if not raw:
         return set()
     from . import messages
@@ -326,50 +330,59 @@ def _parse_aprobar(raw: str | None) -> set[int]:
     for part in raw.split(","):
         part = part.strip()
         if not (part.isascii() and part.isdigit()):
-            raise PolicyError(messages.text("cli_new_err_approve_fmt", raw=repr(raw)))
+            raise PolicyError(messages.text("cli_new_err_approve_fmt", cfg, raw=repr(raw)))
         out.add(int(part))
     return out
 
 
+_STATUS_KEYS = {"nueva": "init_status_new", "ordenada": "init_status_tidy", "desordenada": "init_status_untidy"}
+_TYPE_KEYS = {"crear": "init_prop_type_create", "mover": "init_prop_type_move", "git_init": "init_prop_type_git_init"}
+
+
 def cmd_nuevo(args) -> int:
     from . import messages, term
+    from .policy import load_config, state_home
+    cfg = load_config(state_home())
+    t = lambda key, **kw: messages.text(key, cfg, **kw)
     th = term.current()
-    diag = diagnosticar(args.carpeta)
+    diag = diagnosticar(args.carpeta, cfg=cfg)
+    status_label = t(_STATUS_KEYS[diag["estado"]]) if diag["estado"] in _STATUS_KEYS else diag["estado"]
     out = [
-        th.header(messages.text("cli_new_title"), diag["estado"]),
+        th.header(t("cli_new_title"), status_label),
         "",
-        *th.wrap(messages.text("cli_new_folder", folder=diag["carpeta"]), indent=2, color="muted"),
-        *th.wrap(messages.text("cli_new_status", status=diag["estado"]), indent=2, color=th.status_tone(diag["estado"])),
+        *th.wrap(t("cli_new_folder", folder=diag["carpeta"]), indent=2, color="muted"),
+        *th.wrap(t("cli_new_status", status=status_label), indent=2, color=th.status_tone(diag["estado"])),
         "",
-        th.section(messages.text("cli_new_findings")),
+        th.section(t("cli_new_findings")),
     ]
     for h in diag["hallazgos"]:
         icon = th.icon("local") if h["ok"] else th.icon("error")
         out.extend(th.wrap_item(icon, "", h["texto"], name_width=0, detail_color="cream" if h["ok"] else "warn"))
-    out.extend(["", th.section(messages.text("cli_new_proposals"))])
+    out.extend(["", th.section(t("cli_new_proposals"))])
     if not diag["propuestas"]:
-        out.append(th.item(th.icon("off"), messages.text("cli_new_none").strip(), name_width=1, name_color="muted"))
+        out.append(th.item(th.icon("off"), t("cli_new_none").strip(), name_width=1, name_color="muted"))
     for p in diag["propuestas"]:
-        detail = f"{p['tipo']} {p['ruta']} {th.sym('dot')} {p['motivo']}"
+        tlabel = t(_TYPE_KEYS[p["tipo"]]) if p["tipo"] in _TYPE_KEYS else p["tipo"]
+        detail = f"{tlabel} {p['ruta']} {th.sym('dot')} {p['motivo']}"
         out.extend(th.wrap_item(th.icon("warn"), f"[{p['n']}]", detail, name_width=4, name_color="brass", detail_color="cream"))
 
-    aprobadas = _parse_aprobar(args.aprobar)
+    aprobadas = _parse_aprobar(args.aprobar, cfg)
     desconocidas = aprobadas - {p["n"] for p in diag["propuestas"]}
     if desconocidas:
-        raise PolicyError(messages.text("cli_new_err_unknown_proposals", items=sorted(desconocidas)))
+        raise PolicyError(t("cli_new_err_unknown_proposals", items=sorted(desconocidas)))
     if args.si and not aprobadas:
         out.append("")
-        out.extend(th.wrap(messages.text("cli_new_warn_yes_no_approve"), indent=2, color="warn"))
+        out.extend(th.wrap(t("cli_new_warn_yes_no_approve"), indent=2, color="warn"))
         print("\n".join(out))
         return 0
     if args.aprobar and not args.si:
         out.append("")
-        out.extend(th.wrap(messages.text("cli_new_warn_approve_no_yes"), indent=2, color="warn"))
+        out.extend(th.wrap(t("cli_new_warn_approve_no_yes"), indent=2, color="warn"))
         print("\n".join(out))
         return 0
     if args.si and aprobadas:
-        res = aplicar(args.carpeta, diag, aprobadas)
-        out.extend(["", th.section(messages.text("cli_new_result"))])
+        res = aplicar(args.carpeta, diag, aprobadas, cfg=cfg)
+        out.extend(["", th.section(t("cli_new_result"))])
         for r in res:
             icon = th.icon("local") if r["hecho"] else th.icon("error")
             out.extend(th.wrap_item(icon, f"[{r['n']}]", r["detalle"], name_width=4, name_color="brass",

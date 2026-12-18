@@ -192,17 +192,19 @@ class TestRouteByFixedCost(Base):
         self.real("c2", 5500)
         self.store.observe_quota("c1", "available", "t", window="w", unit="%", remaining=90)
         self.store.observe_quota("c2", "available", "t", window="w", unit="%", remaining=40)
+        from synodia import messages
         chosen, why = route(self.store, self.cfg(), reg, "personal", n=2)
         self.assertEqual([x.name for x in chosen], ["c2", "c1"])
-        self.assertTrue(any("coste fijo ~5,490" in r for r in why), why)
+        self.assertTrue(any(messages.text("router_cost_fixed", self.cfg(), tokens=5490) in r for r in why), why)
 
     def test_unmeasured_cost_goes_after_measured_and_quota_breaks_ties(self):
+        from synodia import messages
         from synodia.router import route
         reg = {"c1": ad.Fake("c1", commercial=True), "c2": ad.Fake("c2", commercial=True)}
         self.real("c1", 12400)
         chosen, why = route(self.store, self.cfg(), reg, "personal", n=2)
         self.assertEqual([x.name for x in chosen], ["c1", "c2"])
-        self.assertTrue(any("c2" in r and "sin medir" in r for r in why), why)
+        self.assertTrue(any("c2" in r and messages.text("router_cost_unmeasured", self.cfg()) in r for r in why), why)
 
     def test_prefer_commercial_does_not_crash(self):
         from synodia.router import route

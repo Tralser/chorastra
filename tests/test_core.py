@@ -506,9 +506,11 @@ class TestQualityRouting(Base):
         reg = {n: ad.Fake(n, commercial=True) for n in ("c1", "c2", "c3")}
         self._judge("c1", ["rechazada"] * 4 + ["aceptada"])       # 1/5: proven low quality
         self._judge("c2", ["aceptada"] * 2)                       # small sample, good acceptance
+        from synodia import messages
         chosen, why = route(self.store, cfg, reg, "personal", n=2)
         self.assertEqual([x.name for x in chosen], ["c2", "c3"])
-        self.assertTrue(any("c1: calidad baja medida" in r for r in why))
+        low_prefix = messages.text("router_reason_low_quality", cfg, quality="", name="c1").split("(", 1)[0]
+        self.assertTrue(any(f"c1: {low_prefix}" in r for r in why))
 
 
 class TestAttemptVerdicts(Base):
@@ -997,8 +999,9 @@ class TestMemory(Base):
         self.assertNotIn("otro proyecto", b["text"])
         self.assertIn("normalizar_espacios", b["text"])
         self.assertNotIn("Claude turno nuevo", b["text"])                 # evidence unrelated to the task
+        from synodia import messages
         self.assertTrue(b["omitted"])                                      # explicit omissions by id
-        self.assertIn("No incluidas", b["text"])
+        self.assertIn(messages.text("memory_brief_omitted", count=len(b["omitted"]), items="").split("(")[0], b["text"])
 
     def test_brief_respects_budget_but_keeps_objective_and_rules(self):
         from synodia.memory import brief
@@ -1037,8 +1040,9 @@ class TestMemory(Base):
         b = brief(self.store, "synodia", "¿Qué dice D15?")
         self.assertIn(regla.strip(), b["text"])                               # full rule preserved
         self.assertIn("D15 fija", b["text"])
+        from synodia import messages
         self.assertRegex(b["text"], r"decision \d+")                          # omission includes kind
-        self.assertIn("Propuestas de agentes sin aceptar: 1", b["text"])
+        self.assertIn(messages.text("memory_brief_pending", count=1), b["text"])
 
     def test_old_database_is_migrated(self):
         import sqlite3

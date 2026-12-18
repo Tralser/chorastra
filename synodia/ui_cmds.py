@@ -228,7 +228,8 @@ BY_ID = {c["id"]: c for c in CATALOG}
 for _old, _new in _ID_ALIASES.items():
     BY_ID[_old] = BY_ID[_new]
 EXCLUDED = {"ui": "es esta misma ventana", "app": "es esta misma ventana",
-            "local": "servidor hasta Ctrl+C; las consultas ya levantan el lanzador local bajo demanda"}
+            "local": "servidor hasta Ctrl+C; las consultas ya levantan el lanzador local bajo demanda",
+            "settings": "managed in the Settings screen (Ctrl+,)"}
 
 # Same names accepted by the CLI for projects and sessions (sessions.valid), e.g. "2026-01-15 09:30";
 # they start with a letter or digit, so they are never parsed as options, and pass in argv without a shell.

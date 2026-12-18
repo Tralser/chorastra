@@ -763,8 +763,7 @@ def start_quota_reader(srv):
 def serve(port: int = DEFAULT_PORT, home: Path | None = None, open_browser: bool = False):
     srv, url = make_server(port, home)
     start_quota_reader(srv)
-    print(f"synodia ui en {url}\n(solo loopback; la URL incluye el token de esta sesión: no la compartas; Ctrl+C cierra)",
-          flush=True)
+    print(messages.text("ui_server_listening", home=srv.home, url=url), flush=True)
     if open_browser:
         import webbrowser
         webbrowser.open(url)

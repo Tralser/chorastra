@@ -275,7 +275,8 @@ def render_check(
 
     # System diagnostics (database, burst limit, handoff/orphans, memory, 7-day quality)
     sys_lines: list[str] = []
-    sys_name_w = 15
+    sys_keys = ("health_what_db", "health_what_burst", "health_what_handoff", "health_what_memory", "health_what_quality")
+    sys_name_w = max(15, max(len(t(k)) for k in sys_keys) + 1)
     db_ok = list(store.query("PRAGMA quick_check")[0].values())[0]
     if db_ok == "ok":
         sys_lines.extend(th.wrap_item(th.icon("local"), t("health_what_db"), t("cli_check_db_ok"), name_width=sys_name_w, detail_color="muted"))

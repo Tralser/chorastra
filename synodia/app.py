@@ -59,15 +59,16 @@ def lock_held(profile: Path) -> bool:
 
 def run_app(port: int = DEFAULT_PORT, home: Path | None = None, edge: Path | None = None,
             popen=subprocess.Popen, poll_s: float = LOCK_POLL_S, say=print) -> int:
+    from . import messages
+    home = home or state_home()
     edge = edge or find_edge()
     if not edge:
-        raise SystemExit("No encontré Microsoft Edge (msedge.exe). Usa `synodia ui --open` para abrirla en el navegador.")
+        raise SystemExit(messages.text("app_err_no_edge", home=home))
     from .app_supervisor import spawn
-    home = home or state_home()
     try:
         srv, url = spawn(port, home)
     except OSError as e:
-        raise SystemExit(f"No pude abrir el puerto {port}: ¿ya hay una Synodia abierta? Ciérrala o usa --port. ({e})")
+        raise SystemExit(messages.text("app_err_port_busy", home=home, port=port, error=e))
     worker = threading.Thread(target=srv.serve_forever, name="synodia-app", daemon=True)
     worker.start()
     profile = home / "app-edge"
@@ -76,7 +77,7 @@ def run_app(port: int = DEFAULT_PORT, home: Path | None = None, edge: Path | Non
     try:
         proc = popen(edge_argv(edge, url, profile, first_run),
                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        say(f"synodia app: ventana abierta (Edge, perfil {profile}); el servidor se cierra con la ventana.")
+        say(messages.text("app_window_opened", home=home, profile=profile))
         proc.wait()
         while lock_held(profile):          # window is held by another Edge instance using this profile
             time.sleep(poll_s)
@@ -165,19 +166,20 @@ def gui_python() -> Path:
 
 def create_shortcut(folder: Path, home: Path, name: str = "Synodia.lnk") -> Path:
     """Create `<folder>/Synodia.lnk` launching `pythonw -B -m synodia app` from the repo. Does not overwrite."""
+    from . import messages
     if os.name != "nt":
-        raise SystemExit("El acceso directo .lnk solo existe en Windows.")
+        raise SystemExit(messages.text("app_err_shortcut_win", home=home))
     lnk = Path(folder) / name
     if lnk.exists():
-        raise SystemExit(f"Ya existe {lnk}; no lo sobrescribo. Bórralo tú si quieres recrearlo.")
+        raise SystemExit(messages.text("app_err_shortcut_exists", home=home, path=lnk))
     if not Path(folder).is_dir():
-        raise SystemExit(f"No existe la carpeta {folder}.")
+        raise SystemExit(messages.text("app_err_folder_missing", home=home, folder=folder))
     ico = write_icon(home / "synodia.ico")
     env = {**os.environ, "SYN_LNK": str(lnk), "SYN_EXE": str(gui_python()), "SYN_ROOT": str(ROOT), "SYN_ICO": str(ico)}
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", LNK_SCRIPT], env=env,
                        capture_output=True, text=True, timeout=60)
     if r.returncode or not lnk.exists():
-        raise SystemExit(f"No se pudo crear el acceso directo: {(r.stderr or r.stdout).strip()[:300]}")
+        raise SystemExit(messages.text("app_err_shortcut_failed", home=home, detail=(r.stderr or r.stdout).strip()[:300]))
     return lnk
 
 

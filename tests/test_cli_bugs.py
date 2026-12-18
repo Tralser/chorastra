@@ -1,0 +1,263 @@
+"""Regression tests for clean-install CLI bugs, localization, and settings command."""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+
+from support_env import override_env
+
+from synodia import app, asistente, cli, handoff, health, memory, messages, models, orquesta, policy, term
+from synodia.store import Store
+
+
+def _write_cfg(home: Path, lang: str = "en", **extra) -> dict:
+    cfg = json.loads(json.dumps(policy.DEFAULT_CONFIG))
+    cfg["language"] = lang
+    cfg.update(extra)
+    (home / "config.json").write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    return cfg
+
+
+def _run_cli(home: Path, argv: list[str]) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    with override_env("SYNODIA_HOME", str(home)), \
+            contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        rc = cli.main(argv)
+    return rc, out.getvalue(), err.getvalue()
+
+
+class TestCliBugsRegression(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.home = Path(self._tmp.name)
+
+    def test_01_partial_config_fills_safe_defaults_and_rejects_bad_types(self) -> None:
+        (self.home / "config.json").write_text(
+            json.dumps({
+                "language": "en",
+                "local_models": [
+                    {"name": "ollama", "url": "http://127.0.0.1:11434", "model": "qwen3.5:9b", "style": "ollama", "vision": True}
+                ],
+            }),
+            encoding="utf-8",
+        )
+        cfg = policy.load_config(self.home)
+        self.assertIs(cfg["allow_commercial"], False)
+        self.assertIs(cfg["auto_commercial"], False)
+        self.assertIn("ollama", cfg["providers"])
+        self.assertIn("codex", cfg["providers"])
+
+        (self.home / "config.json").write_text("{broken", encoding="utf-8")
+        with self.assertRaises(policy.PolicyError):
+            policy.load_config(self.home)
+
+    def test_02_estimate_works_when_paid_disabled_but_blocks_work_data(self) -> None:
+        _write_cfg(self.home, "en", allow_commercial=False)
+        rc, out, err = _run_cli(self.home, ["ask", "Explain Git worktrees", "-p", "codex", "--estimate"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("paid usage is disabled", err)
+        self.assertEqual(Store(self.home / "synodia.db").query("SELECT count(*) n FROM tasks")[0]["n"], 0)
+
+        rc_work, _, err_work = _run_cli(self.home, ["ask", "Internal doc", "-p", "codex", "--data", "work", "--estimate"])
+        self.assertEqual(rc_work, 2)
+        self.assertIn("does not allow 'work' data", err_work)
+
+    def test_03_context_accepts_find_flag_and_positional(self) -> None:
+        _write_cfg(self.home, "en")
+        repo = self.home / "repo"
+        repo.mkdir()
+        (repo / "sample.py").write_text("def alpha_beta():\n    return 1\n", encoding="utf-8")
+        for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"]):
+            subprocess.run(["git", "-C", str(repo), *args], check=True, stdin=subprocess.DEVNULL)
+
+        rc1, out1, err1 = _run_cli(self.home, ["context", "--find", "alpha_beta", "--repo", str(repo)])
+        self.assertEqual(rc1, 0, err1)
+        self.assertIn("sample.py:1-2", out1)
+
+        rc2, out2, err2 = _run_cli(self.home, ["context", "alpha_beta", "--repo", str(repo)])
+        self.assertEqual(rc2, 0, err2)
+        self.assertIn("sample.py:1-2", out2)
+
+        rc3, _, err3 = _run_cli(self.home, ["context", "--repo", str(repo)])
+        self.assertEqual(rc3, 2)
+        self.assertIn("synodia context auto", err3)
+
+    def test_04_cancel_missing_task_returns_nonzero(self) -> None:
+        _write_cfg(self.home, "en")
+        rc, out, _ = _run_cli(self.home, ["cancel", "T-nonexistent"])
+        self.assertEqual(rc, 2)
+        self.assertIn("task not found", out)
+
+    def test_05_and_06_models_and_check_coherence_alignment_and_80_cols(self) -> None:
+        cfg_en = _write_cfg(self.home, "en", allow_commercial=False)
+        rows = [
+            {"provider": "codex", "family": "codex", "installed": True, "default_model": "elección del cliente", "windows": [], "note": None, "fixed": None},
+            {"provider": "claude", "family": "claude", "installed": True, "default_model": "sonnet", "windows": [], "note": None, "fixed": None},
+        ]
+        th80 = term.Theme(color_mode="none", unicode_ok=True, width=80)
+        rendered_en = models.render(rows, cfg_en, theme=th80)
+        self.assertIn("◐", rendered_en)
+        self.assertIn("paid usage disabled", rendered_en)
+        self.assertNotIn("●", rendered_en)
+
+        cfg_es = _write_cfg(self.home, "es", allow_commercial=False)
+        rendered_es = models.render(rows, cfg_es, theme=th80)
+        self.assertNotIn("…", rendered_es)
+        for line in rendered_es.splitlines():
+            self.assertLessEqual(len(line), 80, line)
+
+        st = Store(self.home / "synodia.db")
+        check_es, _ = health.render_check(st, cfg_es, theme=th80)
+        sys_lines = [ln for ln in check_es.splitlines() if ln.strip().startswith("○ ")]
+        detail_cols = set()
+        for ln in sys_lines:
+            # Find start of detail text after at least two spaces following the label.
+            after_icon = ln.split("○ ", 1)[1]
+            label, sep, _ = after_icon.partition("  ")
+            if sep:
+                idx = ln.find(label) + len(label)
+                while idx < len(ln) and ln[idx] == " ":
+                    idx += 1
+                detail_cols.add(idx)
+        self.assertEqual(len(detail_cols), 1, f"Misaligned System columns in ES check:\n{check_es}")
+
+    def test_07_to_15_english_localization_across_cli_modules(self) -> None:
+        cfg_en = _write_cfg(self.home, "en", allow_commercial=False)
+
+        # #7 policy.py
+        rc, _, err = _run_cli(self.home, ["ask", "Review", "-p", "codex"])
+        self.assertEqual(rc, 2)
+        self.assertIn("paid provider and config.allow_commercial is not true", err)
+
+        # #8 router.py
+        rc, _, err = _run_cli(self.home, ["ask", "Review", "-p", "auto"])
+        self.assertEqual(rc, 2)
+        self.assertIn("No eligible provider", err)
+
+        # #9 orquesta.py skip reasons
+        usables, skipped = orquesta.disponibles(
+            ["a", "b", "c"],
+            {"a": {"instalado": True, "habilitado": False, "admite_datos": True, "reserva": False}},
+            0.0,
+            cfg=cfg_en,
+        )
+        self.assertEqual(usables, [])
+        self.assertEqual(skipped[0], ("a", "disabled"))
+        self.assertEqual(skipped[1], ("b", "no status"))
+
+        # #10 asistente.py (`synodia init`)
+        empty_dir = self.home / "proj"
+        empty_dir.mkdir()
+        rc, out, err = _run_cli(self.home, ["init", str(empty_dir)])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("Status: new", out)
+        self.assertIn("Missing AGENTS.md at project root.", out)
+        self.assertNotIn("Falta AGENTS.md", out)
+
+        # #11 memory.py brief()
+        st = Store(self.home / "synodia.db")
+        st.add_note("decision", "Keep core dependency-free", project="demo")
+        st.add_note("next", "pending item", project="demo", state="proposed")
+        bundle = memory.brief(st, "demo", "other", cfg=cfg_en)
+        self.assertIn("# Memory for demo (Synodia)", bundle["text"])
+        self.assertIn("Not included", bundle["text"])
+        self.assertIn("Unaccepted agent proposals: 1", bundle["text"])
+
+        # #12 handoff.py
+        md = handoff.render(st, ROOT, cfg=cfg_en)
+        self.assertIn("# Handoff", md)
+        self.assertIn("## Repository", md)
+        self.assertIn("## Observed quota", md)
+        self.assertNotIn("# Relevo", md)
+
+        # #13 agent.info_of (`changes` and `commit-task`)
+        for cmd in ("changes", "commit-task"):
+            rc, _, err = _run_cli(self.home, [cmd, "T-nonexistent"])
+            self.assertEqual(rc, 2)
+            self.assertIn("Task T-nonexistent does not exist", err)
+
+        # #14 account note translation
+        st.record_account("agy", "", "fp-1", False, "primera observación: falta declarar la cuenta")
+        rc, out, _ = _run_cli(self.home, ["account"])
+        self.assertEqual(rc, 0)
+        self.assertIn("first observation: account label not declared", out)
+        self.assertNotIn("primera observación", out)
+
+        # #15 app.py error message
+        with self.assertRaises(SystemExit) as cm:
+            if app.os.name == "nt":
+                app.create_shortcut(self.home / "does-not-exist", self.home)
+            else:
+                app.create_shortcut(self.home, self.home)
+        if app.os.name == "nt":
+            self.assertIn("Folder does not exist", str(cm.exception))
+        else:
+            self.assertIn("only available on Windows", str(cm.exception))
+
+        # #16 minor items: permissions mode EN, note show ES, quota state ES
+        rc, out, _ = _run_cli(self.home, ["permissions", "demo"])
+        self.assertEqual(rc, 0)
+        self.assertIn("ask", out)
+        self.assertNotIn("preguntar", out)
+
+        _write_cfg(self.home, "es")
+        nid = st.add_note("decision", "nota es", project="synodia")
+        rc, out, _ = _run_cli(self.home, ["note", "show", str(nid)])
+        self.assertEqual(rc, 0)
+        self.assertIn("activa", out)
+        self.assertNotIn("active", out)
+
+    def test_17_ollama_unconfigured_explains_how_to_add_profile(self) -> None:
+        _write_cfg(self.home, "en")
+        rc, _, err = _run_cli(self.home, ["ask", "Explain Git", "-p", "ollama"])
+        self.assertEqual(rc, 2)
+        self.assertIn("local-models --discover", err)
+        self.assertIn("Settings -> Models", err)
+
+    def test_18_empty_listings_print_explicit_empty_state(self) -> None:
+        _write_cfg(self.home, "en")
+        for argv in (["list"], ["sessions"], ["note", "list"], ["search", "hello"]):
+            rc, out, _ = _run_cli(self.home, argv)
+            self.assertEqual(rc, 0)
+            self.assertTrue(out.strip(), argv)
+
+    def test_19_settings_command_reads_and_updates_language(self) -> None:
+        _write_cfg(self.home, "es")
+        rc, out, err = _run_cli(self.home, ["settings"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("Idioma", out)
+        self.assertIn("es", out)
+
+        rc, out, err = _run_cli(self.home, ["settings", "language", "en"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("Language set to en.", out)
+        self.assertEqual(policy.load_config(self.home)["language"], "en")
+
+        rc, out, err = _run_cli(self.home, ["ajustes", "language", "es"])
+        self.assertEqual(rc, 0, err)
+        self.assertIn("Idioma cambiado a es.", out)
+        self.assertEqual(policy.load_config(self.home)["language"], "es")
+
+        rc_bad, _, err_bad = _run_cli(self.home, ["settings", "language", "fr"])
+        self.assertEqual(rc_bad, 2)
+        self.assertIn("fr", err_bad)
+
+        rc_unk, _, err_unk = _run_cli(self.home, ["settings", "unknown_key"])
+        self.assertEqual(rc_unk, 2)
+        self.assertIn("unknown_key", err_unk)
+
+
+if __name__ == "__main__":
+    unittest.main()

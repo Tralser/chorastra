@@ -177,9 +177,10 @@ class TestRunApp(AppBase):
         s.bind(("127.0.0.1", 0))
         s.listen(1)
         try:
+            from synodia import messages
             with self.assertRaises(SystemExit) as e:
                 app.run_app(port=s.getsockname()[1], home=self.home, edge=Path("msedge.exe"), popen=self.popen)
-            self.assertIn("ya hay una Synodia abierta", str(e.exception))
+            self.assertIn(messages.text("app_err_port_busy", home=self.home, port=s.getsockname()[1], error="").split("(")[0], str(e.exception))
         finally:
             s.close()
 
@@ -238,7 +239,7 @@ class TestShortcut(AppBase):
             self.assertTrue(info["i"].startswith(str(self.home / "synodia.ico")))
             with mock.patch.object(app, "alert") as alert:
                 self.assertEqual(main(["app", "--acceso-directo", str(self.dir)]), 1)
-            self.assertIn("no lo sobrescribo", alert.call_args[0][0])
+            self.assertIn(messages.text("app_err_shortcut_exists", home=self.home, path=lnk).split(".")[0], alert.call_args[0][0])
 
 
 if __name__ == "__main__":

@@ -57,7 +57,9 @@ def headline(text: str, limit: int = 90) -> str:
     head = text[:m.start()] if m and m.start() >= 12 else text
     return head if len(head) <= limit else head[:limit - 1].rstrip() + "…"
 
-def render(store: Store, root: Path) -> str:
+def render(store: Store, root: Path, cfg=None) -> str:
+    from . import messages
+    t = lambda key, **kw: messages.text(key, cfg, **kw)
     now = time.strftime("%Y-%m-%d %H:%M")
     notes = store.query("SELECT * FROM notes WHERE closed_at IS NULL AND state='active' "
                         "AND project IN ('synodia','global') ORDER BY kind, id")
@@ -68,40 +70,41 @@ def render(store: Store, root: Path) -> str:
                          "ORDER BY t.created_at DESC LIMIT 10")
     quota = store.query("SELECT provider, window, remaining, unit, resets_at, state, source, "
                         "max(observed_at) AS observed_at FROM quota_obs WHERE provider NOT LIKE 'fake%' GROUP BY provider, window ORDER BY provider")
-    out = [f"# Relevo — generado {now}", "",
-           "Generado por `python -m synodia handoff` desde `.state/synodia.db` y Git. No editar a mano: añade notas con",
-           "`python -m synodia note add <decision|next|blocker|evidence> \"texto\"` y regenera.", "",
-           "## Repositorio", "",
-           f"- Ruta: `{root}`",
-           f"- Rama y HEAD: `{git(root, 'rev-parse', '--abbrev-ref', 'HEAD')}` @ `{git(root, 'rev-parse', '--short', 'HEAD')}`",
-           "- Cambios sin commit:", "", "```", git(root, "status", "--short") or "(limpio)", "```", ""]
-    for kind, title in (("objective", "Objetivo"), ("rule", "Reglas"), ("next", "Próximas acciones"), ("blocker", "Bloqueos"), ("decision", "Decisiones vigentes"),
-                        ("evidence", "Evidencia registrada")):
+    none_line = t("handoff_none")
+    out = [t("handoff_title", now=now), "",
+           t("handoff_intro"), "",
+           t("handoff_sec_repo"), "",
+           t("handoff_repo_path", root=root),
+           t("handoff_repo_head", branch=git(root, "rev-parse", "--abbrev-ref", "HEAD"), head=git(root, "rev-parse", "--short", "HEAD")),
+           t("handoff_repo_dirty"), "", "```", git(root, "status", "--short") or t("handoff_clean"), "```", ""]
+    for kind in ("objective", "rule", "next", "blocker", "decision", "evidence"):
+        title = t(f"cli_memory_kind_{kind}")
         items = [n for n in notes if n["kind"] == kind]
         if kind == "evidence":      # id and headline only; full text is retrieved with `synodia note show <id>`
-            out += [f"## {title} (texto completo: `synodia note show <id>`)", ""] + (
-                [f"- [{n['id']}] {headline(n['text'])}" for n in items] or ["- (ninguna)"]) + [""]
+            out += [t("handoff_evidence_heading", title=title), ""] + (
+                [f"- [{n['id']}] {headline(n['text'])}" for n in items] or [none_line]) + [""]
             continue
         out += [f"## {title}", ""] + ([f"- [{n['id']}] {n['text']}" + (f" ({n['ref']})" if n["ref"] else "")
-                                       for n in items] or ["- (ninguna)"]) + [""]
-    out += ["## Tareas abiertas", ""] + ([f"- `{t['id']}` {t['kind']} **{t['status']}**: {t['objective'][:90]}"
-                                          for t in open_tasks] or ["- (ninguna)"]) + [""]
-    out += ["## Últimas tareas", ""] + [f"- `{t['id']}` **{t['status']}** [{t['att']}] {t['objective'][:70]}"
-                                        for t in recent] + [""]
-    out += ["## Consumo observado (intentos reales, sin simulados)", "",
-            "| Proveedor | Intentos | OK | Entrada | En caché | Sin caché | Salida | Campos desconocidos |",
+                                       for n in items] or [none_line]) + [""]
+    out += [t("handoff_sec_open_tasks"), ""] + ([f"- `{tk['id']}` {tk['kind']} **{tk['status']}**: {tk['objective'][:90]}"
+                                                 for tk in open_tasks] or [none_line]) + [""]
+    out += [t("handoff_sec_recent_tasks"), ""] + [f"- `{tk['id']}` **{tk['status']}** [{tk['att']}] {tk['objective'][:70]}"
+                                                  for tk in recent] + [""]
+    out += [t("handoff_sec_usage"), "",
+            t("handoff_usage_cols"),
             "|---|---:|---:|---:|---:|---:|---:|---|"]
+    unknown = t("cli_unknown_word")
     def cell(a, f):
         v = a[f]
-        return "desconocido" if v is None else (f"≥{v}" if f in a["partial_fields"] else str(v))
+        return unknown if v is None else (f"≥{v}" if f in a["partial_fields"] else str(v))
     for p, a in sorted(usage_by_provider(store).items()):
         out.append(f"| {p} | {a['attempts']} | {a['succeeded']} | " + " | ".join(cell(a, f) for f in
                    ("input_total", "input_cached", "input_uncached", "output")) +
                    f" | {', '.join(a['unknown_fields']) or '-'} |")
-    out += ["", "## Cuota observada", ""]
+    out += ["", t("handoff_sec_quota"), ""]
     out += [f"- {q['provider']} · {q['window'] or '-'}: {q['state']}"
-            + (f", {q['remaining']}{q['unit'] or ''} restante" if q["remaining"] is not None else "")
-            + (f", renueva {q['resets_at']}" if q["resets_at"] else "")
-            + f" (fuente {q['source']}, {time.strftime('%Y-%m-%d %H:%M', time.localtime(q['observed_at']))})"
-            for q in quota] or ["- Sin observaciones. Desconocida."]
+            + (t("handoff_quota_remaining", remaining=q["remaining"], unit=q["unit"] or "") if q["remaining"] is not None else "")
+            + (t("handoff_quota_resets", when=q["resets_at"]) if q["resets_at"] else "")
+            + t("handoff_quota_source", source=q["source"], when=time.strftime("%Y-%m-%d %H:%M", time.localtime(q["observed_at"])))
+            for q in quota] or [t("handoff_quota_none")]
     return "\n".join(out) + "\n"
