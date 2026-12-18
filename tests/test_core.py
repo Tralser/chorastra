@@ -449,9 +449,11 @@ class TestAccountsAndRouting(Base):
         cfg["auto_commercial"] = True
         self.store.observe_quota("c1", "available", "t", window="w", unit="%", remaining=3)
         self.store.observe_quota("c2", "available", "t", window="w", unit="%", remaining=40)
+        from synodia import messages
         chosen, why = route(self.store, cfg, reg, "personal", n=2)
         self.assertEqual([x.name for x in chosen], ["c2"])          # c1 in reserve (3% <= 5%)
-        self.assertTrue(any("c1: en reserva" in r for r in why))
+        reserve_prefix = messages.text("router_reason_in_reserve", cfg, rem="3", window="w").split("(")[0]
+        self.assertTrue(any(f"c1: {reserve_prefix}" in r for r in why))
         with self.assertRaises(PolicyError):
             route(self.store, cfg, reg, "work")                     # work data: commercial providers denied
 
@@ -473,9 +475,10 @@ class TestAccountsAndRouting(Base):
         with patch("synodia.store.time.time", return_value=now - CLAUDE_AUTO_MAX_AGE_S - 2):
             self.store.observe_quota("claude", "available", "test", window=window, remaining=68)
 
+        from synodia import messages
         chosen, why = route(self.store, cfg, registry, "personal", n=2)
         self.assertEqual([x.name for x in chosen], ["other"])
-        self.assertIn("claude: cuota por confirmar", "\n".join(why))
+        self.assertIn(f"claude: {messages.text('router_reason_claude_unconfirmed', cfg, name='claude')}", "\n".join(why))
         reserve_guard(self.store, cfg, claude, False)
         claude_ui = next(p for p in state(self.store, cfg)["providers"] if p["name"] == "claude")
         self.assertTrue(claude_ui["quota_needs_confirmation"])
