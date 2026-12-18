@@ -433,12 +433,13 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
                 store, cfg, home, repo, "Crea hola.txt", "fake", adapter=FakeAgentAdapter()
             )
 
+            from synodia import messages
             from synodia.cli import main
             with override_env("SYNODIA_HOME", str(home)), \
                     contextlib.redirect_stdout(io.StringIO()) as out:
                 rc = main(["aplicar", tid])
             self.assertEqual(rc, 3)
-            self.assertIn("hola.txt: archivo completo", out.getvalue())
+            self.assertIn(f"hola.txt: {messages.text('cli_apply_full_file', home=home)}", out.getvalue())
             self.assertFalse((repo / "hola.txt").exists())
             workcopy.discard(agent.info_of(store, tid))
 
@@ -501,15 +502,17 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
             self.assertIn("no tiene commits", str(e.exception))
 
     def test_agent_specs_limit_tools_to_the_copy(self):
-        c = agent.ClaudeAgent().spec("t", None, cwd="C:/copia")
-        self.assertEqual((c.cwd, c.live), ("C:/copia", True))
-        self.assertEqual(c.argv[c.argv.index("--tools") + 1], "Read,Edit,Write,Glob,Grep")
-        self.assertEqual(c.argv[c.argv.index("--permission-mode") + 1], "acceptEdits")
-        self.assertIn("--strict-mcp-config", c.argv)
-        g = agent.AgyAgent().spec("t", None, cwd="C:/copia")
-        self.assertEqual(g.argv[g.argv.index("--mode") + 1], "accept-edits")
-        self.assertIn("--sandbox", g.argv)
-        self.assertEqual((g.cwd, g.live), ("C:/copia", True))
+        with mock.patch.object(agent, "native_exe", side_effect=lambda name: name), \
+                mock.patch("synodia.adapters.native_exe", side_effect=lambda name: name):
+            c = agent.ClaudeAgent().spec("t", None, cwd="C:/copia")
+            self.assertEqual((c.cwd, c.live), ("C:/copia", True))
+            self.assertEqual(c.argv[c.argv.index("--tools") + 1], "Read,Edit,Write,Glob,Grep")
+            self.assertEqual(c.argv[c.argv.index("--permission-mode") + 1], "acceptEdits")
+            self.assertIn("--strict-mcp-config", c.argv)
+            g = agent.AgyAgent().spec("t", None, cwd="C:/copia")
+            self.assertEqual(g.argv[g.argv.index("--mode") + 1], "accept-edits")
+            self.assertIn("--sandbox", g.argv)
+            self.assertEqual((g.cwd, g.live), ("C:/copia", True))
 
 
     # Trimmed real sample from `agy -p --output-format stream-json`.

@@ -220,11 +220,12 @@ class TestIcon(unittest.TestCase):
 @unittest.skipUnless(os.name == "nt", "acceso directo .lnk solo en Windows")
 class TestShortcut(AppBase):
     def test_cli_creates_shortcut_that_launches_app_and_never_overwrites(self):
+        from synodia import messages
         from synodia.cli import main
         with override_env("SYNODIA_HOME", str(self.home)):
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(main(["app", "--acceso-directo", str(self.dir)]), 0)
-            self.assertIn("acceso directo creado", out.getvalue())
+            self.assertIn(messages.text("cli_shortcut_created", home=self.home, path="").split(":", 1)[0], out.getvalue())
             lnk = self.dir / "Synodia.lnk"
             read = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:L); "
                     "@{t=$s.TargetPath; a=$s.Arguments; w=$s.WorkingDirectory; i=$s.IconLocation} | ConvertTo-Json")

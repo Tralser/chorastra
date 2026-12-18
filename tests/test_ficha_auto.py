@@ -6,6 +6,7 @@ import argparse
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -18,7 +19,7 @@ from unittest.mock import Mock, patch
 
 from support_env import override_env
 
-from synodia import ficha, ficha_cli, sin_ventanas
+from synodia import ficha, ficha_cli, messages, sin_ventanas
 from synodia.policy import PolicyError
 from synodia.proyectos import carpeta
 from synodia.store import Store
@@ -569,7 +570,7 @@ class TestFichaAuto(unittest.TestCase):
         ruta = carpeta(self.home, "p") / "ficha_propuesta.md"
         ruta.write_text("## Objetivo\n- Nuevo", encoding="utf-8")
 
-        self.assertIn("100.0 %", self.orden("p", "ver"))
+        self.assertIn("100.0", self.orden("p", "ver"))
         vista = json.loads(self.orden("p", "--json"))
         self.assertEqual(vista["borrado_pct"], 100.0)
         self.assertIn("Nuevo", vista["propuesta"])
@@ -586,9 +587,10 @@ class TestFichaAuto(unittest.TestCase):
         self.assertIn("Nuevo", ficha.leer(self.home, "p"))
 
     def test_cli_sin_propuesta_y_proyecto_invalido(self):
+        expected_err = re.escape(messages.text("cli_ficha_err_no_proposal", {}, project="p"))
         for accion in ("aceptar", "descartar"):
             with self.subTest(accion=accion):
-                with self.assertRaisesRegex(PolicyError, "No hay propuesta pendiente"):
+                with self.assertRaisesRegex(PolicyError, expected_err):
                     self.orden("p", accion)
 
         with self.assertRaises(PolicyError):

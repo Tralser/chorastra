@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -38,6 +39,9 @@ class Base(unittest.TestCase):
 
 
 class TestClaudeLean(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(mock.patch.object(ad, "native_exe", side_effect=lambda name: name))
+
     def test_lean_by_default_adds_flags_and_env(self):
         spec = ad.Claude().spec("hola", "sonnet", effort="low")
         self.assertIn("--disable-slash-commands", spec.argv)
@@ -74,6 +78,9 @@ class TestClaudeLean(unittest.TestCase):
 
 
 class TestCodexLean(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(mock.patch.object(ad, "native_exe", side_effect=lambda name: name))
+
     def test_new_exec_skips_repo_agents_md(self):
         argv = ad.Codex().spec("hola", None, effort="low").argv
         self.assertIn("project_doc_max_bytes=0", argv)

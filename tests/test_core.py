@@ -1066,16 +1066,18 @@ class TestHealthAndReport(Base):
         self.assertEqual(rep["por_modo"]["council"]["entrada_comercial"], 5000)
 
     def test_check_flags_orphans_relevables_and_dismiss(self):
+        from synodia import messages
         from synodia.health import checks
         from synodia.policy import DEFAULT_CONFIG
+        what_handoff = messages.text("health_what_handoff", DEFAULT_CONFIG)
         tid, aids = self.store.create_task("ask", "x", [{"provider": "agy", "simulated": False}])
         self.store.claim(aids[0]); self.store.attempt_running(aids[0], 4)
         self.store.attempt_finish(aids[0], "rate_limited", error_class="rate_limited")
-        rows = {w: d for s, w, d in checks(self.store, DEFAULT_CONFIG) if w == "relevo"}
-        self.assertIn("1 tarea", rows["relevo"])
+        rows = {w: d for s, w, d in checks(self.store, DEFAULT_CONFIG) if w == what_handoff}
+        self.assertIn(messages.text("health_reassignable_detail", DEFAULT_CONFIG, count=1, ids=""), rows[what_handoff])
         self.store.set_meta(tid, "task.dismissed", dismissed="resuelto")
-        rows = {w: d for s, w, d in checks(self.store, DEFAULT_CONFIG) if w == "relevo"}
-        self.assertIn("0 tarea", rows["relevo"])
+        rows = {w: d for s, w, d in checks(self.store, DEFAULT_CONFIG) if w == what_handoff}
+        self.assertIn(messages.text("health_reassignable_detail", DEFAULT_CONFIG, count=0, ids=""), rows[what_handoff])
         tid2, aids2 = self.store.create_task("ask", "y", [{"provider": "agy", "simulated": False}])
         self.store.claim(aids2[0]); self.store.attempt_running(aids2[0], 999999)   # non-existent PID
         st = [(s, d) for s, w, d in checks(self.store, DEFAULT_CONFIG) if "reconcile" in d]
@@ -1193,10 +1195,14 @@ class TestSpanishSymbols(unittest.TestCase):
             with override_env("SYNODIA_HOME", str(home)), \
                     contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 rc = main(["context", "auto", "--question", "¿Cuándo reserva cuota y guarda evento?", "--repo", str(repo)])
+            from synodia import messages
             self.assertEqual(rc, 0, err.getvalue())
-            self.assertIn("símbolos elegidos por la pregunta (sin modelo): reserva_cuota=5, evento_uso=3",
+            self.assertIn(messages.text("cli_symbols_chosen", {}, scored="reserva_cuota=5, evento_uso=3"),
                           err.getvalue())
-            self.assertIn("términos ['reserva_cuota', 'evento_uso']", out.getvalue())
+            expected_terms = messages.text(
+                "cli_context_header", {}, chars=0, budget=0, terms="['reserva_cuota', 'evento_uso']"
+            ).split("·", 1)[1].strip()
+            self.assertIn(expected_terms, out.getvalue())
 
 
 class TestProviderParserFixtures(unittest.TestCase):

@@ -10,6 +10,7 @@ import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -113,7 +114,8 @@ class TestParciales(unittest.TestCase):
         self.assertEqual(ad.Claude().partial(raw), "Hola")
         sin = json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "Entero"}]}})
         self.assertEqual(ad.Claude().partial(sin), "Entero")
-        self.assertIn("--include-partial-messages", ad.Claude().spec("x", None).argv)
+        with mock.patch.object(ad, "native_exe", side_effect=lambda name: name):
+            self.assertIn("--include-partial-messages", ad.Claude().spec("x", None).argv)
 
     def test_codex_agy_y_local(self):
         raw = json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "uno"}})

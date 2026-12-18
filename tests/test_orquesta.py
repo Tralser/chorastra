@@ -8,7 +8,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from synodia import orquesta  # noqa: E402
+from synodia import messages, orquesta  # noqa: E402
 from synodia.policy import PolicyError  # noqa: E402
 
 
@@ -233,14 +233,27 @@ class TestRelevoIntegrado(unittest.TestCase):
         self.assertEqual(meta["orquestador"], "fake:plan")
         self.assertEqual([(p["n"], p["valido"]) for p in plan["pasos"]], [(1, True), (2, True)])
         self.assertEqual(plan["riesgos"], "ninguno")
-        self.assertEqual(sum("relevo del orquestador" in d for d in dichos), 2)
+        handoff_prefix = messages.text(
+            "cli_orq_handoff", self.cfg, from_provider="", status="", to_provider="", sha=""
+        ).split(":", 1)[0]
+        self.assertEqual(sum(handoff_prefix in d for d in dichos), 2)
 
     def test_proveedor_fuera_de_la_cadena_nunca_entra_y_sin_relevo_falla_claro(self):
         from synodia.policy import PolicyError
         with self.assertRaises(PolicyError) as e:
             self.pedir(["fake:ratelimit"])
-        self.assertIn("no queda relevo", str(e.exception))
         tid = self.store.query("SELECT id FROM tasks WHERE kind='plan'")[0]["id"]
+        self.assertEqual(
+            str(e.exception),
+            messages.text(
+                "cli_orq_no_fallback",
+                self.cfg,
+                provider="fake:ratelimit",
+                status="rate_limited",
+                error_class="rate_limited",
+                task=tid,
+            ),
+        )
         self.assertEqual({a["provider"] for a in self.store.task(tid)[1]}, {"fake:ratelimit"})
 
     def test_sin_comerciales_planifica_el_local_y_los_saltados_quedan_explicados(self):
@@ -249,7 +262,8 @@ class TestRelevoIntegrado(unittest.TestCase):
         # claude and codex are not enabled in this config: skipped with a reason; the local simulated provider plans.
         tid, plan = pedir_plan(self.store, self.cfg, self.home, "x", "p", None, "work", ["claude", "codex", "fake:plan"],
                                ["fake"], say=dichos.append)
-        self.assertTrue(any(d.startswith("orquestador claude saltado") for d in dichos))
+        skipped_prefix = messages.text("cli_orq_skipped", self.cfg, provider="claude", reason="").rstrip()
+        self.assertTrue(any(d.startswith(skipped_prefix) for d in dichos))
         self.assertEqual(self.store.task(tid)[1][0]["provider"], "fake:plan")
 
     def test_el_orquestador_no_puede_invocar_synodia(self):

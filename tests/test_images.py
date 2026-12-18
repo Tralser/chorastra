@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT))
 from support_env import LOCAL_MODELS, config_with_local_models
 
 from synodia import adapters as ad  # noqa: E402
-from synodia import httpcall  # noqa: E402
+from synodia import httpcall, messages  # noqa: E402
 from synodia.images import load_images, prompt_note, read_image, sniff  # noqa: E402
 from synodia.policy import DEFAULT_CONFIG, PolicyError, admit  # noqa: E402
 from synodia.runner import run_task  # noqa: E402
@@ -195,7 +195,7 @@ class TestRunnerAndCli(Base):
     def test_cli_records_hash_and_never_stores_image_bytes(self):
         p = self.cli("ask", "describe", "-p", "fake", "--imagen", str(self.png), "--json")
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("imágenes: sintetica.png image/png", p.stderr)
+        self.assertIn(messages.text("cli_images_attached", {}, items="sintetica.png image/png"), p.stderr)
         store = Store(self.home / "cli" / "synodia.db")
         (row,) = store.query("SELECT meta FROM tasks")
         meta = json.loads(row["meta"])

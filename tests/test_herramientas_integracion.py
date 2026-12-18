@@ -18,6 +18,7 @@ from support_env import override_env
 
 from synodia import adapters as ad  # noqa: E402
 from synodia import herramientas as hr  # noqa: E402
+from synodia import messages  # noqa: E402
 from synodia.cli import main as cli_main  # noqa: E402
 from synodia.herramientas_cli import auditoria  # noqa: E402
 from synodia.runner import write_argv  # noqa: E402
@@ -28,7 +29,8 @@ class TestHerramientasIntegracion(unittest.TestCase):
     def _argv(self, cls, pedidas=None, **kw):
         x = cls()
         x.herramientas = pedidas
-        return x.spec("hola", None, **kw).argv
+        with mock.patch.object(ad, "native_exe", side_effect=lambda name: name):
+            return x.spec("hola", None, **kw).argv
 
     def test_por_defecto_todo_apagado_en_el_argv_real(self):
         claude, codex = self._argv(ad.Claude), self._argv(ad.Codex)
@@ -109,7 +111,7 @@ class TestHerramientasIntegracion(unittest.TestCase):
                 with redirect_stderr(err):
                     rc_sin_auditar = cli_main(["herramientas", "--json"])
                 self.assertEqual(rc_sin_auditar, 2)
-                self.assertIn("--json requiere --audit", err.getvalue())
+                self.assertIn(messages.text("cli_tools_err_json_needs_audit", home=home), err.getvalue())
 
 
 if __name__ == "__main__":
