@@ -62,34 +62,38 @@ def evaluar(adapter, responder):
 
 
 def responder(adapter, prompt):
+    from . import messages
     spec = adapter.spec(prompt, None)
     try:
         proc = subprocess.run(spec.argv, input=spec.stdin, env=spec.env, capture_output=True, text=True,
                               encoding="utf-8", errors="replace", timeout=120)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise PolicyError(f"El modelo local no respondió: {exc}") from exc
+        raise PolicyError(messages.text("cli_eval_err_no_reply", error=exc)) from exc
     r = adapter.parse(proc.stdout, proc.stderr, proc.returncode)
     if not r.ok:
-        raise PolicyError(f"Falló la medición local: {r.error_class} ({str(r.error)[:200]})")
+        raise PolicyError(messages.text("cli_eval_err_failed", error_class=r.error_class, error=str(r.error)[:200]))
     texto = r.output.rsplit("</think>", 1)[-1]
     return texto, r.usage
 
 
 def cmd(a):
+    from . import messages
     cfg = load_config(state_home())
     adapter = adapters.registry(cfg)["qwen-4b"]
     resultado = evaluar(adapter, responder)
     if a.json:
         print(json.dumps(resultado, ensure_ascii=False, indent=2))
     else:
-        print(f"{resultado['modelo']} · {resultado['preguntas']} preguntas sintéticas")
+        print(messages.text("cli_eval_header", cfg, model=resultado["modelo"], count=resultado["preguntas"]))
         for modo, aciertos in resultado["aciertos"].items():
             print(f"{modo.replace('_', ' ')}: {aciertos}/{resultado['preguntas']}")
     return 0
 
 
 def register(sub):
-    p = sub.add_parser("eval", help="mediciones sintéticas con modelos locales")
+    from . import messages
+    labels = messages.catalog(messages.installation_language())
+    p = sub.add_parser("eval", help=labels["cli_help_eval"])
     p.add_argument("medicion", choices=["recuerda"])
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd)

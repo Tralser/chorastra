@@ -5,7 +5,7 @@ import json
 import tempfile
 from pathlib import Path
 
-from . import agent, pruebas, workcopy
+from . import agent, messages, pruebas, workcopy
 from .policy import PolicyError, is_protected
 
 AUTHORS = {"codex": ("Codex", "openai.com"), "claude": ("Claude", "anthropic.com"),
@@ -19,15 +19,15 @@ def prepare(store, tid: str) -> tuple[Path, list[str], dict, str]:
     root = Path(info["folder"]).resolve()
     paths = (meta.get("applied") or {}).get("applied") or []
     if not paths or info["mode"] != "worktree" or is_protected(root):
-        raise PolicyError("Se necesita una tarea aplicada a un repositorio Git.")
+        raise PolicyError(messages.text("cli_commit_err_need_git"))
     if meta.get("commit"):
-        raise PolicyError("La tarea ya tiene un commit registrado.")
+        raise PolicyError(messages.text("cli_commit_err_already"))
     top = workcopy._git_checked(root, "rev-parse", "--show-toplevel").stdout.strip()
     if Path(top).resolve() != root:
-        raise PolicyError("La raíz Git no coincide con la carpeta de la tarea.")
+        raise PolicyError(messages.text("cli_commit_err_root"))
     paths = list(dict.fromkeys(workcopy._validate_target(root, path)[0] for path in paths))
     if any(any(part.casefold() == ".git" for part in Path(path).parts) for path in paths):
-        raise PolicyError("Los metadatos de Git no se incluyen en un commit de tarea.")
+        raise PolicyError(messages.text("cli_commit_err_git_meta"))
     author = next((a for a in reversed(attempts) if a["status"] == "succeeded"), {})
     name, domain = AUTHORS.get(author.get("provider"), ("Synodia", "localhost"))
     model = str(author.get("model") or "").split("\n", 1)[0].strip().replace("<", "").replace(">", "").replace("\r", "")
@@ -39,13 +39,19 @@ def prepare(store, tid: str) -> tuple[Path, list[str], dict, str]:
 def details(root: Path, paths: list[str], meta: dict) -> str:
     branch = workcopy._git_checked(root, "branch", "--show-current").stdout.strip()
     result = pruebas.status(meta, "real")
-    tests = "sin ejecutar" if result is None else "aprobadas" if result["rc"] == 0 else "fallidas"
+    tests = (messages.text("cli_commit_tests_none") if result is None
+             else messages.text("cli_commit_tests_ok") if result["rc"] == 0
+             else messages.text("cli_commit_tests_fail"))
     status = workcopy._git_checked(root, "status", "--porcelain=v1", "--no-renames", "-z").stdout.split("\x00")
     other = [row for row in status if row and row[3:] not in paths]
-    lines = [f"Rama: {branch or 'HEAD separado'}", f"Pruebas de la carpeta real: {tests}.", "Archivos:"]
+    lines = [
+        messages.text("cli_commit_branch", branch=branch or messages.text("cli_commit_detached")),
+        messages.text("cli_commit_tests", tests=tests),
+        messages.text("cli_commit_files"),
+    ]
     lines.extend(f"  {path}" for path in paths)
     if other:
-        lines.append(f"Hay {len(other)} cambios ajenos que quedarán fuera.")
+        lines.append(messages.text("cli_commit_other_changes", count=len(other)))
     return "\n".join(lines)
 
 
@@ -54,13 +60,13 @@ def commit(store, tid: str, message: str | None, confirmed: bool) -> str:
     if not confirmed:
         return details(root, paths, meta)
     if not isinstance(message, str) or not message.strip() or len(message) > 4000 or "\x00" in message:
-        raise PolicyError("Escribe un mensaje de commit válido.")
+        raise PolicyError(messages.text("cli_commit_err_message"))
     if any(line.lstrip().lower().startswith("co-authored-by:") for line in message.splitlines()):
-        raise PolicyError("Synodia agrega la autoría al mensaje de la tarea.")
+        raise PolicyError(messages.text("cli_commit_err_coauthor"))
     git = workcopy._git_checked
     staged = git(root, "--literal-pathspecs", "diff", "--cached", "--name-only", "-z", "--", *paths).stdout
     if staged:
-        raise PolicyError("Hay archivos de esta tarea en el índice. Resuelve esa selección antes del commit.")
+        raise PolicyError(messages.text("cli_commit_err_staged"))
     git(root, "--literal-pathspecs", "add", "--", *paths)
     try:
         with tempfile.TemporaryDirectory(prefix="synodia-hooks-") as hooks:
@@ -71,7 +77,7 @@ def commit(store, tid: str, message: str | None, confirmed: bool) -> str:
         raise
     sha = git(root, "rev-parse", "HEAD").stdout.strip()
     store.set_meta(tid, "agent.commit", commit={"sha": sha, "archivos": paths})
-    return f"Commit {sha[:12]} guardado."
+    return messages.text("cli_commit_saved", sha=sha[:12])
 
 
 def command(args) -> int:
@@ -85,7 +91,8 @@ def command(args) -> int:
 
 
 def register(subparsers) -> None:
-    parser = subparsers.add_parser("commit-tarea", help="commit local de los archivos aplicados por una tarea")
+    labels = messages.catalog(messages.installation_language())
+    parser = subparsers.add_parser("commit-tarea", help=labels["cli_help_commit_task"])
     parser.add_argument("task")
     parser.add_argument("--mensaje")
     parser.add_argument("--si", action="store_true")

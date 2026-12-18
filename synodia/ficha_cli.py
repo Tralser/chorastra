@@ -12,7 +12,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import ficha, sessions, sin_ventanas
+from . import ficha, messages, sessions, sin_ventanas
 from .policy import PolicyError
 from .proyectos import carpeta
 
@@ -169,7 +169,7 @@ def guardar_manual(home, store, p: str, texto: str, anterior: str) -> dict | Non
     originales = Counter(line.strip() for line in texto.splitlines() if line.strip())
     conservadas = Counter(line.strip() for line in normalizada.splitlines() if line.strip())
     if originales - conservadas:
-        raise PolicyError("La ficha perdería contenido. Revisa sus secciones y el límite de caracteres.")
+        raise PolicyError(messages.text("cli_ficha_err_loss", home=home))
     ruta = carpeta(home, p) / "ficha.lock"
     propio = _adquirir_cerrojo(store, ruta)
     if propio is None:
@@ -185,7 +185,7 @@ def guardar_manual(home, store, p: str, texto: str, anterior: str) -> dict | Non
 def actualizar_pendientes(home, store, cfg, p, registry=None) -> dict:
     """Actualiza la ficha con hasta diez eventos pendientes del proyecto."""
     if not sessions.valid(p):
-        raise PolicyError("Nombre de proyecto inválido.")
+        raise PolicyError(messages.text("cli_ficha_err_project", cfg))
 
     sin_eventos = {"estado": "sin_eventos", "eventos": 0}
     if not elegibles(store, p, limite=1):
@@ -289,9 +289,9 @@ def cmd_ficha(a) -> int:
 
     p = a.proyecto
     if not sessions.valid(p):
-        raise PolicyError("Nombre de proyecto inválido.")
+        raise PolicyError(messages.text("cli_ficha_err_project"))
     if a.version is not None and a.accion != "ver":
-        raise PolicyError("--version solo se admite con la acción ver.")
+        raise PolicyError(messages.text("cli_ficha_err_version_action"))
 
     home, store, cfg = ctx()
 
@@ -301,7 +301,7 @@ def cmd_ficha(a) -> int:
                 texto = ficha.leer_version(home, p, a.version)
             except FileNotFoundError:
                 raise PolicyError(
-                    f"No existe la versión {a.version} de la ficha de {p}."
+                    messages.text("cli_ficha_err_version_missing", cfg, version=a.version, project=p)
                 ) from None
             resultado = {
                 "proyecto": p,
@@ -317,57 +317,60 @@ def cmd_ficha(a) -> int:
                 "texto": texto,
                 "propuesta": pendiente,
             }
-            mensaje = texto or f"El proyecto {p} todavía no tiene ficha."
+            mensaje = texto or messages.text("cli_ficha_empty", cfg, project=p)
             if pendiente is not None:
                 porcentaje = ficha.borrado(texto, pendiente) * 100
                 resultado["borrado_pct"] = porcentaje
-                mensaje += (
-                    f"\n\nPropuesta pendiente: elimina el {porcentaje:.1f} % "
-                    "de las líneas de contenido de la ficha actual."
-                )
+                mensaje += messages.text("cli_ficha_pending_proposal", cfg, pct=porcentaje)
 
     elif a.accion == "actualizar":
         resultado = actualizar_pendientes(home, store, cfg, p)
         estado = resultado["estado"]
         n = resultado["eventos"]
         fuente = resultado.get("fuente")
-        detalle = f"{n} evento{'s' if n != 1 else ''}"
+        detalle = messages.text(
+            "cli_ficha_events_one" if n == 1 else "cli_ficha_events_other",
+            cfg,
+            count=n,
+        )
         if fuente:
             detalle = f"{fuente}, {detalle}"
-        mensaje = f"ficha de {p}: {estado} ({detalle})"
+        mensaje = messages.text("cli_ficha_updated", cfg, project=p, state=estado, detail=detalle)
         if resultado.get("error"):
-            mensaje += f" · fallo del resumidor: {resultado['error']}"
+            mensaje += messages.text("cli_ficha_summarizer_err", cfg, error=resultado["error"])
 
     elif a.accion == "historial":
         resultado = ficha.historial(home, p)
         mensaje = "\n".join(
-            f"{v['version']} · {v['chars']} caracteres"
+            messages.text("version_chars", cfg, version=v["version"], chars=v["chars"])
             for v in resultado
-        ) or f"Sin versiones anteriores de la ficha de {p}."
+        ) or messages.text("cli_ficha_no_history", cfg, project=p)
 
     elif a.accion in ("aceptar", "descartar"):
         if ficha.propuesta(home, p) is None:
-            raise PolicyError(f"No hay propuesta pendiente para {p}.")
+            raise PolicyError(messages.text("cli_ficha_err_no_proposal", cfg, project=p))
 
         if a.accion == "aceptar":
             try:
                 datos = ficha.aceptar_propuesta(home, p)
             except FileNotFoundError:
                 raise PolicyError(
-                    f"No hay propuesta pendiente para {p}."
+                    messages.text("cli_ficha_err_no_proposal", cfg, project=p)
                 ) from None
             resultado = {"estado": "aceptada", **datos}
-            mensaje = (
-                f"ficha de {p}: propuesta aceptada "
-                f"({datos['chars']} caracteres)"
+            mensaje = messages.text(
+                "cli_ficha_proposal_accepted",
+                cfg,
+                project=p,
+                chars=datos["chars"],
             )
         else:
             ficha.descartar_propuesta(home, p)
             resultado = {"estado": "descartada"}
-            mensaje = f"ficha de {p}: propuesta descartada"
+            mensaje = messages.text("cli_ficha_proposal_discarded", cfg, project=p)
 
     else:
-        raise PolicyError(f"Acción de ficha inválida: {a.accion}")
+        raise PolicyError(messages.text("cli_ficha_err_action", cfg, action=a.accion))
 
     if a.json:
         print(json.dumps(resultado, ensure_ascii=False))
@@ -377,8 +380,9 @@ def cmd_ficha(a) -> int:
 
 
 def register(sub) -> None:
-    """Registra la orden synodia ficha."""
-    x = sub.add_parser("ficha", help="consulta y actualiza la ficha viva del proyecto")
+    """Register the `synodia ficha` subcommand."""
+    labels = messages.catalog(messages.installation_language())
+    x = sub.add_parser("ficha", help=labels["cli_help_ficha"])
     x.add_argument("proyecto", metavar="P")
     x.add_argument(
         "accion",
@@ -386,6 +390,6 @@ def register(sub) -> None:
         default="ver",
         choices=("ver", "actualizar", "historial", "aceptar", "descartar"),
     )
-    x.add_argument("--version", metavar="V", help="muestra una versión histórica")
-    x.add_argument("--json", action="store_true", help="imprime el resultado en JSON")
+    x.add_argument("--version", metavar="V", help=labels["cli_help_ficha_version"])
+    x.add_argument("--json", action="store_true", help=labels["cli_help_ficha_json"])
     x.set_defaults(fn=cmd_ficha)

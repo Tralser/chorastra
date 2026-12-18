@@ -290,11 +290,12 @@ def _parse_selection(files: list[dict], archivos: list[str], bloques: list[str])
 
 
 def _cmd_agente(args) -> int:
+    from .messages import text as msg_text
     store, cfg, home = _cli_env(args)
     if args.session:
         from .sessions import valid
         if not (valid(args.session) and valid(args.proyecto)):
-            raise PolicyError("proyecto o sesión inválidos")
+            raise PolicyError(msg_text("cli_err_invalid_project_or_session", cfg))
     tid = run_agent(
         store,
         cfg,
@@ -318,15 +319,16 @@ def _cmd_agente(args) -> int:
     )
     if rows:
         row = rows[0]
-        print(f"Estado: {row['status']}")
+        print(msg_text("cli_agent_status", cfg, status=row["status"]))
         u = json.loads(row["usage"]) if row["usage"] else {}
         if u:
-            print(f"Tokens: entrada {u.get('input_total')} (caché {u.get('input_cached')}), salida {u.get('output')}")
+            print(msg_text("cli_agent_tokens", cfg, input=u.get("input_total"),
+                           cached=u.get("input_cached"), output=u.get("output")))
         if row["error"]:
-            print(f"Error: {row['error']}", file=sys.stderr)
+            print(msg_text("cli_agent_error", cfg, error=row["error"]), file=sys.stderr)
     info = info_of(store, tid)
     if info.get("dirty"):
-        print(f"Aviso: cambios previos sin commit no están en la copia: {', '.join(info['dirty'])}", file=sys.stderr)
+        print(msg_text("cli_agent_dirty_warn", cfg, files=", ".join(info["dirty"])), file=sys.stderr)
     print(workcopy.render(workcopy.changes(info)))
     return 0 if (rows and rows[0]["status"] == "succeeded") else 1
 
@@ -343,50 +345,54 @@ def _cmd_cambios(args) -> int:
 
 
 def _cmd_aplicar(args) -> int:
-    store, _, _ = _cli_env(args)
+    from .messages import text as msg_text
+    store, cfg, _ = _cli_env(args)
     info = info_of(store, args.tarea)
     files = workcopy.changes(info)
     selection = _parse_selection(files, args.archivo, args.bloque)
     if not args.si:
         if not selection:
-            print("No hay cambios para aplicar.")
+            print(msg_text("cli_apply_no_changes", cfg))
         else:
-            print("Vista previa (usa --si para aplicar):")
+            print(msg_text("cli_apply_preview_header", cfg))
             for path, sel in selection.items():
-                desc = "archivo completo" if sel is None else f"bloques {sel}"
+                desc = msg_text("cli_apply_full_file", cfg) if sel is None else msg_text("cli_apply_blocks", cfg, blocks=sel)
                 print(f"  {path}: {desc}")
         return 3
     res = workcopy.apply(info, selection)
     store.set_meta(args.tarea, "agent.applied", applied=res)
     permisos.record(store, args.tarea, "aplicar", "cli", archivos=res["applied"])
-    print(f"Aplicados: {len(res['applied'])} (+{res['plus']} -{res['minus']})")
+    print(msg_text("cli_apply_done", cfg, count=len(res["applied"]), plus=res["plus"], minus=res["minus"]))
     for c in res["conflicts"]:
-        print(f"Conflicto en {c['path']}: {c['reason']}", file=sys.stderr)
+        print(msg_text("cli_apply_conflict", cfg, path=c["path"], reason=c["reason"]), file=sys.stderr)
     return 1 if res["conflicts"] else 0
 
 
 def _cmd_descartar(args) -> int:
-    store, _, _ = _cli_env(args)
+    from .messages import text as msg_text
+    store, cfg, _ = _cli_env(args)
     info = info_of(store, args.tarea)
     if not args.si:                              # borrar la copia es irreversible: siempre se pregunta (V2)
-        print(f"Borraría la copia {info['work']} (usa --si para descartar).")
+        print(msg_text("cli_discard_preview", cfg, work=info["work"]))
         return 3
     workcopy.discard(info)
     store.set_meta(args.tarea, "agent.discarded", discarded=True)
     permisos.record(store, args.tarea, "descartar", "cli")
-    print(f"Copia descartada para {args.tarea}")
+    print(msg_text("cli_discard_done", cfg, task=args.tarea))
     return 0
 
 
 def _cmd_aprobar_plan(args) -> int:
+    from .messages import text as msg_text
     store, cfg, home = _cli_env(args)
     new = approve_plan(store, cfg, home, args.tarea, confirmo_gasto=args.confirmo_gasto)
-    print(f"plan aprobado; ejecución en {new}")
+    print(msg_text("cli_plan_approved_run", cfg, task=new))
     return 0
 
 
 def _cmd_permisos(args) -> int:
-    _, _, home = _cli_env(args)
+    from .messages import text as msg_text
+    _, cfg, home = _cli_env(args)
     cambios = {}
     if args.modo:
         cambios["modo"] = args.modo
@@ -395,9 +401,9 @@ def _cmd_permisos(args) -> int:
     if args.umbral:
         cambios["umbral_tokens"] = None if args.umbral == "sin" else int(args.umbral)
     cfgp = permisos.set_(home, args.proyecto, **cambios) if cambios else permisos.get(home, args.proyecto)
-    tools = ",".join(cfgp["herramientas"]) if cfgp["herramientas"] else "todas las del modo"
-    print(f"{args.proyecto}: modo {cfgp['modo']} · herramientas {tools} · umbral "
-          f"{cfgp['umbral_tokens'] if cfgp['umbral_tokens'] is not None else 'sin umbral'} tokens")
+    tools = ",".join(cfgp["herramientas"]) if cfgp["herramientas"] else msg_text("cli_perm_all_tools", cfg)
+    threshold = cfgp["umbral_tokens"] if cfgp["umbral_tokens"] is not None else msg_text("no_threshold", cfg)
+    print(msg_text("cli_perm_summary", cfg, project=args.proyecto, mode=cfgp["modo"], tools=tools, threshold=threshold))
     for prov in AGENTS:
         print(f"  {prov}: {' '.join(permisos.flags(prov, cfgp['modo'], cfgp['herramientas'] if prov == 'claude' else None))}")
     return 0
@@ -411,7 +417,9 @@ def _cmd_aprobaciones(args) -> int:
 
 def register(sub) -> None:
     """Registra los subcomandos de agente en el parser principal de la CLI."""
-    p_ag = sub.add_parser("agente", help="Ejecuta un agente en una copia de trabajo aislada")
+    from .messages import catalog, installation_language
+    labels = catalog(installation_language())
+    p_ag = sub.add_parser("agente", help=labels["cli_help_agent"])
     p_ag.add_argument("carpeta")
     p_ag.add_argument("tarea")
     p_ag.add_argument("-p", "--provider", choices=sorted(AGENTS), default="claude")
@@ -420,38 +428,38 @@ def register(sub) -> None:
     p_ag.add_argument("--data", default="personal")
     p_ag.add_argument("--timeout", type=float, default=1800)
     p_ag.add_argument("--proyecto", default="general")
-    p_ag.add_argument("--session", help="sesión del chat donde aparece la tarea (D43)")
-    p_ag.add_argument("--modo", choices=permisos.MODES, help="por defecto, el del proyecto (synodia permisos)")
-    p_ag.add_argument("--confirmo-gasto", action="store_true", help="acepta superar el umbral de gasto del proyecto")
+    p_ag.add_argument("--session", help=labels["cli_help_agent_session"])
+    p_ag.add_argument("--modo", choices=permisos.MODES, help=labels["cli_help_agent_mode"])
+    p_ag.add_argument("--confirmo-gasto", action="store_true", help=labels["cli_help_agent_confirm_spend"])
     p_ag.set_defaults(fn=_cmd_agente)
 
-    p_ch = sub.add_parser("cambios", help="Muestra los cambios de una tarea de agente")
+    p_ch = sub.add_parser("cambios", help=labels["cli_help_changes"])
     p_ch.add_argument("tarea")
     p_ch.add_argument("--json", action="store_true")
     p_ch.set_defaults(fn=_cmd_cambios)
 
-    p_ap = sub.add_parser("aplicar", help="Aplica los cambios de una tarea a la carpeta real")
+    p_ap = sub.add_parser("aplicar", help=labels["cli_help_apply"])
     p_ap.add_argument("tarea")
     p_ap.add_argument("--archivo", action="append", default=[])
     p_ap.add_argument("--bloque", action="append", default=[])
     p_ap.add_argument("--si", action="store_true")
     p_ap.set_defaults(fn=_cmd_aplicar)
 
-    p_ds = sub.add_parser("descartar", help="Descarta y elimina la copia de trabajo")
+    p_ds = sub.add_parser("descartar", help=labels["cli_help_discard"])
     p_ds.add_argument("tarea")
     p_ds.add_argument("--si", action="store_true")
     p_ds.set_defaults(fn=_cmd_descartar)
 
-    x = sub.add_parser("aprobar-plan", help="«preguntar»: aprueba el plan y lo ejecuta en modo edición (V2)")
+    x = sub.add_parser("aprobar-plan", help=labels["cli_help_approve_plan"])
     x.add_argument("tarea")
     x.add_argument("--confirmo-gasto", action="store_true")
     x.set_defaults(fn=_cmd_aprobar_plan)
-    x = sub.add_parser("permisos", help="modo, herramientas y umbral de gasto del proyecto (V2)")
+    x = sub.add_parser("permisos", help=labels["cli_help_permissions"])
     x.add_argument("proyecto", nargs="?", default="general")
     x.add_argument("--modo", choices=permisos.MODES)
-    x.add_argument("--herramientas", help="lista separada por comas de " + ",".join(permisos.CLAUDE_TOOLS) + " o 'todas'")
-    x.add_argument("--umbral", help="tokens previstos por llamada que exigen confirmación, o 'sin'")
+    x.add_argument("--herramientas", help=labels["cli_help_permissions_tools"])
+    x.add_argument("--umbral", help=labels["cli_help_permissions_threshold"])
     x.set_defaults(fn=_cmd_permisos)
-    x = sub.add_parser("aprobaciones", help="registro de aprobaciones humanas (V2)")
+    x = sub.add_parser("aprobaciones", help=labels["cli_help_approvals"])
     x.add_argument("--dias", type=float, default=7)
     x.set_defaults(fn=_cmd_aprobaciones)

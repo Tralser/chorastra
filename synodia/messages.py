@@ -28,6 +28,13 @@ def message(config, key):
     return catalog(language(config))[key]
 
 
+def text(key, config=None, home=None, **values):
+    """Render a catalogued message for the given config or installation language."""
+    code = language(config) if isinstance(config, dict) else installation_language(home)
+    template = catalog(code)[key]
+    return template.format(**values) if values else template
+
+
 def installation_language(home=None):
     """Resolve the CLI language without creating or changing the installation config."""
     from .policy import default_state

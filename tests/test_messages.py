@@ -1,4 +1,7 @@
 """Check catalogue parity and guard the migrated Planetarium shell."""
+import contextlib
+import io
+import os
 import re
 import ast
 import json
@@ -10,7 +13,21 @@ from html.parser import HTMLParser
 from pathlib import Path
 from unittest.mock import patch
 
-from synodia import cli, messages, provider_setup, ui, ui_cmds
+from synodia import (
+    agent,
+    asistente,
+    cli,
+    commit_tarea,
+    eval_recuerda,
+    ficha_cli,
+    herramientas_cli,
+    messages,
+    orquestar,
+    provider_setup,
+    proyectos_cli,
+    ui,
+    ui_cmds,
+)
 from synodia.policy import load_config
 
 
@@ -253,7 +270,7 @@ class TestMessages(unittest.TestCase):
         en = messages.catalog("en")
         es = messages.catalog("es")
         self.assertEqual(en.keys(), es.keys())
-        placeholder = re.compile(r"\{([a-z_]+)\}")
+        placeholder = re.compile(r"\{([a-z_]+)(?::[^}]*)?\}")
         for key in en:
             self.assertEqual(
                 set(placeholder.findall(en[key])),
@@ -355,12 +372,158 @@ class TestMessages(unittest.TestCase):
         self.assertNotEqual(by_en["models"]["title"], by_es["models"]["title"])
 
     def test_core_parser_help_uses_catalogue(self):
-        tree = ast.parse(Path(cli.__file__).read_text(encoding="utf-8"))
-        main = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "main")
         catalogue = messages.catalog("en")
-        for keyword in (node for node in ast.walk(main) if isinstance(node, ast.keyword) and node.arg == "help"):
-            self.assertIsInstance(keyword.value, ast.Subscript)
-            self.assertIn(keyword.value.slice.value, catalogue)
+        targets = [
+            (cli, "main"),
+            (agent, "register"),
+            (commit_tarea, "register"),
+            (orquestar, "register"),
+            (proyectos_cli, "register"),
+            (ficha_cli, "register"),
+            (eval_recuerda, "register"),
+            (asistente, "register"),
+            (herramientas_cli, "register"),
+        ]
+        for module, fn_name in targets:
+            tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+            fn = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == fn_name)
+            for node in ast.walk(fn):
+                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "add_parser":
+                    help_kw = [kw for kw in node.keywords if kw.arg == "help"]
+                    self.assertEqual(len(help_kw), 1, f"{module.__name__}.{fn_name}: add_parser missing help")
+                if isinstance(node, ast.keyword) and node.arg == "help":
+                    self.assertIsInstance(node.value, ast.Subscript, f"{module.__name__}.{fn_name}: help not subscript")
+                    self.assertIn(node.value.slice.value, catalogue, f"{module.__name__}.{fn_name}: unknown key")
+
+    def test_python_message_keys_exist_in_catalogue(self):
+        catalogue = messages.catalog("en")
+        pkg_dir = Path(messages.__file__).parent
+        missing = []
+        for path in sorted(pkg_dir.glob("*.py")):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call) or not node.args:
+                    continue
+                is_msg_call = (
+                    isinstance(node.func, ast.Name) and node.func.id in ("msg_text", "text")
+                ) or (
+                    isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "text"
+                    and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == "messages"
+                )
+                if not is_msg_call:
+                    continue
+                arg = node.args[0]
+                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                    if arg.value not in catalogue:
+                        missing.append((path.name, node.lineno, arg.value))
+                elif isinstance(arg, ast.IfExp):
+                    for branch in (arg.body, arg.orelse):
+                        if isinstance(branch, ast.Constant) and isinstance(branch.value, str):
+                            if branch.value not in catalogue:
+                                missing.append((path.name, node.lineno, branch.value))
+        self.assertEqual(missing, [], f"Unknown message keys in Python modules: {missing}")
+
+    def test_cli_handlers_have_no_uncatalogued_prose(self):
+        cli_modules = (
+            cli,
+            agent,
+            commit_tarea,
+            orquestar,
+            proyectos_cli,
+            ficha_cli,
+            eval_recuerda,
+            asistente,
+            herramientas_cli,
+        )
+        spanish_chars = re.compile(r"[áéíóúüñÁÉÍÓÚÜÑ¿¡«»]")
+        prose = re.compile(r"[A-Za-zÀ-ÿ]{2,}\s+[A-Za-zÀ-ÿ]{2,}")
+
+        def literal_parts(expr):
+            if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+                return [expr.value]
+            if isinstance(expr, ast.JoinedStr):
+                return [v.value for v in expr.values if isinstance(v, ast.Constant) and isinstance(v.value, str)]
+            if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
+                return literal_parts(expr.left) + literal_parts(expr.right)
+            if isinstance(expr, ast.IfExp):
+                return literal_parts(expr.body) + literal_parts(expr.orelse)
+            return []
+
+        findings = []
+        for module in cli_modules:
+            tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+            for fn in (n for n in tree.body if isinstance(n, ast.FunctionDef)):
+                if not (fn.name.startswith(("cmd_", "_cmd_")) or fn.name in ("main", "guardar_manual", "actualizar_pendientes", "prepare", "details", "commit", "pedir_plan", "ejecutar", "responder", "_parse_aprobar")):
+                    continue
+                for node in ast.walk(fn):
+                    exprs = []
+                    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "print":
+                        exprs.extend(node.args)
+                    elif isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call):
+                        if isinstance(node.exc.func, ast.Name) and node.exc.func.id == "PolicyError":
+                            exprs.extend(node.exc.args)
+                    for expr in exprs:
+                        for text in literal_parts(expr):
+                            stripped = text.strip()
+                            if not stripped:
+                                continue
+                            if spanish_chars.search(stripped) or prose.search(stripped):
+                                findings.append((Path(module.__file__).name, fn.name, node.lineno, stripped))
+        self.assertEqual(findings, [], f"Uncatalogued CLI prose: {findings}")
+
+    def test_cli_help_and_outputs_follow_configured_language(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            for lang in ("en", "es"):
+                provider_setup.configure_language(home, lang)
+                cat = messages.catalog(lang)
+                with patch.dict(os.environ, {"SYNODIA_HOME": str(home)}):
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        with self.assertRaises(SystemExit) as cm:
+                            cli.main(["--help"])
+                    self.assertEqual(cm.exception.code, 0)
+                    self.assertIn(cat["cli_help_show"], buf.getvalue())
+                    self.assertIn(cat["cli_help_ficha"], buf.getvalue())
+
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        rc = cli.main(["cancel", "T-nonexistent"])
+                    self.assertEqual(rc, 0)
+                    self.assertIn(cat["cli_task_missing"], buf.getvalue())
+
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        rc = cli.main(["memory", "pending"])
+                    self.assertEqual(rc, 0)
+                    self.assertIn(messages.catalog(lang)["cli_memory_no_proposals"], buf.getvalue())
+
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        rc = cli.main(["ficha", "demo", "ver"])
+                    self.assertEqual(rc, 0)
+                    self.assertIn(messages.catalog(lang)["cli_ficha_empty"].format(project="demo"), buf.getvalue())
+
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        rc = cli.main(["herramientas"])
+                    self.assertEqual(rc, 0)
+                    self.assertIn(messages.catalog(lang)["cli_tools_header"], buf.getvalue())
+
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        rc = cli.main(["permisos", "demo"])
+                    self.assertEqual(rc, 0)
+                    self.assertIn(messages.catalog(lang)["cli_perm_all_tools"], buf.getvalue())
+
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        with self.assertRaises(SystemExit) as cm:
+                            cli.main(["ficha", "--help"])
+                    self.assertEqual(cm.exception.code, 0)
+                    self.assertIn(messages.catalog(lang)["cli_help_ficha_version"], buf.getvalue())
 
     def test_system_language_and_explicit_setting(self):
         with patch("synodia.messages.locale.getlocale", return_value=("Spanish_Chile", "UTF-8")):

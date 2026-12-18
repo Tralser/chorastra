@@ -321,42 +321,44 @@ def aplicar(carpeta: str | Path, diag: dict, aprobadas: set[int]) -> list[dict]:
 def _parse_aprobar(raw: str | None) -> set[int]:
     if not raw:
         return set()
+    from . import messages
     out: set[int] = set()
     for part in raw.split(","):
         part = part.strip()
         if not (part.isascii() and part.isdigit()):
-            raise PolicyError(f"--aprobar espera números separados por comas: {raw!r}")
+            raise PolicyError(messages.text("cli_new_err_approve_fmt", raw=repr(raw)))
         out.add(int(part))
     return out
 
 
 def cmd_nuevo(args) -> int:
+    from . import messages
     diag = diagnosticar(args.carpeta)
-    print(f"Carpeta: {diag['carpeta']}")
-    print(f"Estado: {diag['estado']}")
-    print("Hallazgos:")
+    print(messages.text("cli_new_folder", folder=diag["carpeta"]))
+    print(messages.text("cli_new_status", status=diag["estado"]))
+    print(messages.text("cli_new_findings"))
     for h in diag["hallazgos"]:
         marca = "✓" if h["ok"] else "✗"
         print(f"  {marca} {h['texto']}")
-    print("Propuestas:")
+    print(messages.text("cli_new_proposals"))
     if not diag["propuestas"]:
-        print("  (ninguna)")
+        print(messages.text("cli_new_none"))
     for p in diag["propuestas"]:
         print(f"  [{p['n']}] {p['tipo']} {p['ruta']} — {p['motivo']}")
 
     aprobadas = _parse_aprobar(args.aprobar)
     desconocidas = aprobadas - {p["n"] for p in diag["propuestas"]}
     if desconocidas:
-        raise PolicyError(f"Propuestas inexistentes: {sorted(desconocidas)}")
+        raise PolicyError(messages.text("cli_new_err_unknown_proposals", items=sorted(desconocidas)))
     if args.si and not aprobadas:
-        print("Aviso: --si sin --aprobar; no se escribió nada.")
+        print(messages.text("cli_new_warn_yes_no_approve"))
         return 0
     if args.aprobar and not args.si:
-        print("Aviso: se indicó --aprobar sin --si; no se escribió nada.")
+        print(messages.text("cli_new_warn_approve_no_yes"))
         return 0
     if args.si and aprobadas:
         res = aplicar(args.carpeta, diag, aprobadas)
-        print("Resultado:")
+        print(messages.text("cli_new_result"))
         for r in res:
             marca = "✓" if r["hecho"] else "✗"
             print(f"  [{r['n']}] {marca} {r['detalle']}")
@@ -364,8 +366,10 @@ def cmd_nuevo(args) -> int:
 
 
 def register(subparsers) -> None:
-    p = subparsers.add_parser("nuevo", help="diagnostica y prepara un proyecto nuevo o desordenado (0 tokens)")
-    p.add_argument("carpeta", help="ruta de la carpeta del proyecto")
-    p.add_argument("--aprobar", help="números de propuestas a aplicar separados por coma (ej. 1,2)")
-    p.add_argument("--si", action="store_true", help="confirma la escritura de las propuestas aprobadas")
+    from . import messages
+    labels = messages.catalog(messages.installation_language())
+    p = subparsers.add_parser("nuevo", help=labels["cli_help_new"])
+    p.add_argument("carpeta", help=labels["cli_help_new_folder"])
+    p.add_argument("--aprobar", help=labels["cli_help_new_approve"])
+    p.add_argument("--si", action="store_true", help=labels["cli_help_new_yes"])
     p.set_defaults(fn=cmd_nuevo)
