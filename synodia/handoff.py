@@ -59,7 +59,9 @@ def headline(text: str, limit: int = 90) -> str:
 
 def render(store: Store, root: Path, cfg=None) -> str:
     from . import messages
+    from .bundle import sanitize_text
     t = lambda key, **kw: messages.text(key, cfg, **kw)
+    state_dir = store.path.parent
     now = time.strftime("%Y-%m-%d %H:%M")
     notes = store.query("SELECT * FROM notes WHERE closed_at IS NULL AND state='active' "
                         "AND project IN ('synodia','global') ORDER BY kind, id")
@@ -74,7 +76,7 @@ def render(store: Store, root: Path, cfg=None) -> str:
     out = [t("handoff_title", now=now), "",
            t("handoff_intro"), "",
            t("handoff_sec_repo"), "",
-           t("handoff_repo_path", root=root),
+           t("handoff_repo_path", root=Path(root).name or "repo"),
            t("handoff_repo_head", branch=git(root, "rev-parse", "--abbrev-ref", "HEAD"), head=git(root, "rev-parse", "--short", "HEAD")),
            t("handoff_repo_dirty"), "", "```", git(root, "status", "--short") or t("handoff_clean"), "```", ""]
     for kind in ("objective", "rule", "next", "blocker", "decision", "evidence"):
@@ -107,4 +109,4 @@ def render(store: Store, root: Path, cfg=None) -> str:
             + (t("handoff_quota_resets", when=q["resets_at"]) if q["resets_at"] else "")
             + t("handoff_quota_source", source=q["source"], when=time.strftime("%Y-%m-%d %H:%M", time.localtime(q["observed_at"])))
             for q in quota] or [t("handoff_quota_none")]
-    return "\n".join(out) + "\n"
+    return sanitize_text("\n".join(out) + "\n", state_dir)[0]

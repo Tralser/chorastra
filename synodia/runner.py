@@ -125,10 +125,22 @@ def run_attempt(store: Store, task_id: str, attempt_id: str, adapter: Adapter, p
 
 
 def write_argv(workdir: Path, argv: list[str], prompt: str) -> None:
-    """Writes `argv.json` with the client arguments. The prompt (agy receives it as an argument) and any
-    long value are replaced by their size: what determines tools and permissions remains, not the content."""
-    red = [f"<{len(x)} caracteres>" if (prompt and prompt in x and len(x) > 40) or len(x) > 400 else x for x in argv]
-    (workdir / "argv.json").write_text(json.dumps(red, ensure_ascii=False), encoding="utf-8")
+    """Writes `argv.json` with the client arguments. Prompts (of any length) and sensitive flag values
+    (--mcp-config, -i, agy -p) are replaced by their size so only tool/permission flags remain."""
+    from .policy import harden_posix
+    red: list[str] = []
+    prev = ""
+    for x in argv:
+        if prev in ("--mcp-config", "-i") or (prev == "-p" and not x.startswith("-")):
+            red.append(f"<{len(x)} caracteres>")
+        elif (prompt and prompt in x) or len(x) > 400:
+            red.append(f"<{len(x)} caracteres>")
+        else:
+            red.append(x)
+        prev = x
+    out_path = workdir / "argv.json"
+    out_path.write_text(json.dumps(red, ensure_ascii=False), encoding="utf-8")
+    harden_posix(out_path, 0o600)
 
 
 def _run_attempt(store, task_id, attempt_id, adapter, prompt, model, workdir, timeout_s, opts=None):
@@ -144,7 +156,9 @@ def _run_attempt(store, task_id, attempt_id, adapter, prompt, model, workdir, ti
     except ValueError as e:
         store.attempt_finish(attempt_id, "failed", error_class="admission", error=str(e))
         return
-    workdir.mkdir(parents=True, exist_ok=True)
+    workdir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    from .policy import harden_posix
+    harden_posix(workdir, 0o700)
     write_argv(workdir, spec.argv, prompt)              # recorded argv (without the prompt) for tool auditing
     adapter.prepare(workdir)
     # Suspended start: the process enters its Job before running anything.
@@ -173,6 +187,7 @@ def _run_attempt(store, task_id, attempt_id, adapter, prompt, model, workdir, ti
         out_lines: list[str] = []
         err_parts: list[str] = []
         stream_file = (workdir / "stream.jsonl").open("a", encoding="utf-8")
+        harden_posix(workdir / "stream.jsonl", 0o600)
 
         def _read_stdout():
             try:
@@ -238,6 +253,8 @@ def _run_attempt(store, task_id, attempt_id, adapter, prompt, model, workdir, ti
         job.close()
     (workdir / "stdout.txt").write_text(out or "", encoding="utf-8")
     (workdir / "stderr.txt").write_text(err or "", encoding="utf-8")
+    harden_posix(workdir / "stdout.txt", 0o600)
+    harden_posix(workdir / "stderr.txt", 0o600)
     if ended:
         store.attempt_finish(attempt_id, ended, error_class=ended, exit_code=proc.returncode,
                              error=f"Intento detenido ({ended}); proceso {proc.pid} terminado. {err or ''}"[:2000])

@@ -90,9 +90,18 @@ def select(repo: Path, terms: list[str], budget: int) -> dict:
     lines_of: dict[str, list[str]] = {}
     for term in terms:
         for rel, ln in grep(repo, term):
-            if rel not in tracked or is_protected(repo / rel):
-                continue
             full = repo / rel
+            if rel not in tracked or is_protected(full):
+                continue
+            cur = repo
+            is_link = False
+            for part in Path(rel).parts:
+                cur = cur / part
+                if cur.is_symlink():
+                    is_link = True
+                    break
+            if is_link or not full.resolve().is_relative_to(repo) or is_protected(full.resolve()):
+                continue
             if full.stat().st_size > MAX_FILE_BYTES:
                 continue
             if rel not in lines_of:

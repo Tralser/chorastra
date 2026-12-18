@@ -153,18 +153,19 @@ _CREDENCIAL_NOMBRE = re.compile(r"(^\.env|^id_(rsa|ed25519|ecdsa)|credential|sec
 
 
 def _parece_credencial(src: Path) -> bool:
-    partes = {x.casefold() for x in src.resolve().parts}
-    return bool(partes & _CREDENCIAL_PARTES) or bool(_CREDENCIAL_NOMBRE.search(src.name))
+    from .policy import is_credential_path
+    return is_credential_path(src)
 
 
 def agregar_conocimiento(home: str | Path, p: str, origen: str | Path) -> dict:
     base = carpeta(home, p)
     src = Path(origen)
+    src_res = src.resolve()
     if not src.is_file():
         raise PolicyError(f"Archivo de origen inexistente: {src}")
 
     from .policy import is_protected
-    if is_protected(src) or _parece_credencial(src):
+    if is_protected(src) or is_protected(src_res) or _parece_credencial(src_res):
         raise PolicyError(f"{src.name} está protegido (posibles credenciales): no se agrega como conocimiento")
     ext = src.suffix.lower()
     if ext not in EXTENSIONES_CONOCIMIENTO:
@@ -184,9 +185,13 @@ def agregar_conocimiento(home: str | Path, p: str, origen: str | Path) -> dict:
     if b"\x00" in raw:
         raise PolicyError("El archivo contiene bytes nulos y no es texto válido")
     try:
-        raw.decode("utf-8")
+        decoded = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise PolicyError("El archivo no es UTF-8 válido") from exc
+    from .bundle import contains_secret
+    from . import messages
+    if contains_secret(decoded):
+        raise PolicyError(messages.text("sec_secret_content_rejected", name=src.name, home=Path(home)))
 
     sha = _sha256_bytes(raw)
     sha_16 = sha[:16]
@@ -632,12 +637,15 @@ def buscar(
     return aciertos[:limite]
 
 
-def exportar(store, p: str, s: str) -> str:
+def exportar(store, p: str, s: str, *, home: Path | None = None) -> str:
+    from .bundle import sanitize_text
     _validar_nombre(p, "Proyecto")
     _validar_nombre(s, "Sesión")
+    state_dir = Path(home) if home is not None else store.path.parent
 
     meta = meta_sesiones(store).get((p, s))
-    titulo = meta["title"] if meta and meta.get("title") else s
+    raw_titulo = meta["title"] if meta and meta.get("title") else s
+    titulo, _, _ = sanitize_text(raw_titulo, state_dir)
 
     lineas = [
         f"# {titulo}",
@@ -647,8 +655,9 @@ def exportar(store, p: str, s: str) -> str:
 
     for indice, turno in enumerate(turns(store, p, s), start=1):
         fecha = _formatear_fecha_local(turno.get("created_at"))
-        pregunta = turno.get("objective") or ""
-        prov, output = answer_of(store, turno["id"])
+        pregunta, _, _ = sanitize_text(turno.get("objective") or "", state_dir)
+        prov, raw_output = answer_of(store, turno["id"])
+        output = sanitize_text(raw_output, state_dir)[0] if raw_output is not None else None
 
         lineas.extend(
             [

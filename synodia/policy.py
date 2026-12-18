@@ -4,8 +4,35 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from functools import lru_cache
 from pathlib import Path
+
+_CREDENTIAL_PARTS = frozenset({
+    ".ssh", ".aws", ".gnupg", ".azure", ".kube", ".docker", "secrets", "credentials", ".state",
+})
+_CREDENTIAL_NAME_RE = re.compile(
+    r"(^\.env|^id_(rsa|ed25519|ecdsa)|credential|secret|token|password|passwd|"
+    r"\.pem$|\.key$|auth\.json$|\.netrc$|\.npmrc$|\.pypirc$)",
+    re.IGNORECASE,
+)
+
+
+def is_credential_path(path: Path) -> bool:
+    """Return True if a path (resolved) looks like a credential directory, .state, or secret file."""
+    resolved = path.resolve()
+    parts = {part.casefold() for part in resolved.parts}
+    return bool(parts & _CREDENTIAL_PARTS) or bool(_CREDENTIAL_NAME_RE.search(resolved.name))
+
+
+def harden_posix(path: Path, mode: int) -> None:
+    """Apply restrictive file/directory permissions on POSIX hosts; no-op on Windows."""
+    if os.name == "nt":
+        return
+    try:
+        os.chmod(path, mode)
+    except OSError:
+        pass
 
 DATA_CLASSES = ("public", "synthetic", "personal", "work")
 DEFAULT_CONFIG = {
@@ -167,9 +194,13 @@ def build_context(files: list[str], budget: int) -> tuple[str, list[dict]]:
             nums = tail.split("-", 1)
             if len(nums) == 2 and all(x.isascii() and x.isdigit() for x in nums):
                 path, rng = head, (int(nums[0]), int(nums[1]))
-        p = Path(path).resolve()
-        if is_protected(p):
+        raw_p = Path(path)
+        p = raw_p.resolve()
+        if is_protected(raw_p) or is_protected(p):
             raise PolicyError(f"Ruta protegida: {p}")
+        if is_credential_path(p):
+            from . import messages
+            raise PolicyError(messages.text("sec_credential_file_rejected", name=p.name))
         if not p.is_file():
             raise PolicyError(f"No es un archivo: {p}")
         if p.stat().st_size > MAX_FILE_BYTES:
@@ -184,6 +215,10 @@ def build_context(files: list[str], budget: int) -> tuple[str, list[dict]]:
         if not (1 <= a <= b <= max(len(lines), 1)):
             raise PolicyError(f"Rango {a}-{b} inválido para {p.name} ({len(lines)} líneas).")
         body = "\n".join(lines[a - 1:b])
+        from .bundle import contains_secret
+        if contains_secret(body):
+            from . import messages
+            raise PolicyError(messages.text("sec_secret_content_rejected", name=p.name))
         block = f"--- {p.name} (líneas {a}-{b}, sha256:{sha}) ---\n{body}"
         total += len(block) + 2
         if total > budget:
@@ -199,5 +234,6 @@ def prompt_sha(text: str) -> str:
 
 def state_home() -> Path:
     h = Path(os.environ.get("SYNODIA_HOME") or default_state())
-    h.mkdir(parents=True, exist_ok=True)
+    h.mkdir(parents=True, exist_ok=True, mode=0o700)
+    harden_posix(h, 0o700)
     return h

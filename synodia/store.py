@@ -72,10 +72,13 @@ def new_id(prefix: str) -> str:
 class Store:
     def __init__(self, path: Path | str | None = None):
         self.path = Path(path) if path else default_db()
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        from .policy import harden_posix
+        harden_posix(self.path.parent, 0o700)
         try:
             with self.conn() as c:
                 c.executescript(SCHEMA)
+                harden_posix(self.path, 0o600)
                 cols = {r[1] for r in c.execute("PRAGMA table_info(attempts)")}
                 for col in ("owner_pid INTEGER", "superseded_by TEXT"):   # migration from earlier databases
                     if col.split()[0] not in cols:

@@ -64,7 +64,14 @@ def build_map(repo: Path, max_symbols: int = 14) -> str:
     current_dir = None
     for rel in files:
         p = repo / rel
-        if is_protected(p) or not p.is_file():
+        cur = repo
+        is_link = False
+        for part in Path(rel).parts:
+            cur = cur / part
+            if cur.is_symlink():
+                is_link = True
+                break
+        if is_link or not p.resolve().is_relative_to(repo) or is_protected(p) or is_protected(p.resolve()) or not p.is_file():
             continue
         d = str(Path(rel).parent).replace("\\", "/")
         if d != current_dir:

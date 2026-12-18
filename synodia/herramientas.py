@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
-from .policy import PolicyError
+from . import messages
+from .policy import PolicyError, is_protected
 
 # Extra input per call, measured with the same minimal query with and without the tool. None = unmeasured:
 # Claude is not measured from a Claude session (the self-call guard prevents it) and MCP depends on the server.
@@ -113,9 +115,15 @@ def flags(provider: str, pedidas: list[str] | None) -> list[str]:
             argv = ["--tools", "", "--strict-mcp-config"]
 
         if mcp_ruta is not None:
-            if not Path(mcp_ruta).is_file():
-                raise PolicyError(f"Archivo MCP inexistente: {mcp_ruta}")
-            argv.extend(["--mcp-config", mcp_ruta])
+            if "\x00" in mcp_ruta or mcp_ruta.lstrip().startswith("-"):
+                raise PolicyError(messages.text("sec_mcp_path_rejected", path=mcp_ruta))
+            raw_mcp = Path(mcp_ruta)
+            if raw_mcp.is_symlink():
+                raise PolicyError(messages.text("sec_mcp_path_rejected", path=mcp_ruta))
+            resolved_mcp = raw_mcp.resolve()
+            if is_protected(resolved_mcp) or resolved_mcp.suffix.lower() != ".json" or not resolved_mcp.is_file():
+                raise PolicyError(messages.text("sec_mcp_path_rejected", path=mcp_ruta))
+            argv.extend(["--mcp-config", str(resolved_mcp)])
         return argv
 
     if quiere_web:
@@ -223,8 +231,15 @@ def gh_argv(args: list[str], si: bool = False) -> list[str]:
         raise PolicyError("si debe ser un booleano literal")
     if len(args) < 2:
         raise PolicyError("Se requiere al menos grupo y subcomando de gh")
-    if any(arg == "--web" or arg.startswith("--web=") for arg in args):
-        raise PolicyError("Flag prohibido en gh: --web")
+    pre_dd = args[:args.index("--")] if "--" in args else args
+    if any(
+        arg == "--web"
+        or arg.startswith("--web=")
+        or arg == "-w"
+        or (re.fullmatch(r"-[A-Za-z]+", arg) is not None and "w" in arg[1:])
+        for arg in pre_dd
+    ):
+        raise PolicyError(messages.text("sec_gh_web_forbidden"))
 
     par = (args[0], args[1])
     if par in _GH_LECTURA:

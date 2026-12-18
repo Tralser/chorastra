@@ -27,6 +27,26 @@ BLOCKED_ENV = {"CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_API_KEY", "OPENAI_
 RATE_LIMIT = re.compile(r"\b429\b|rate.?limit|usage.?limit|quota|too many requests|limit (?:reached|exceeded)"
                         r"|resource.?exhausted", re.I)
 AGY_ARG_LIMIT = 30000  # practical Windows command-line length limit (32,767)
+SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
+ALLOWED_EFFORTS = frozenset({"none", "low", "medium", "high", "xhigh", "max"})
+
+
+def validate_cli_token(value: str | None, field: str) -> str | None:
+    """Reject identifiers (model, resume) that start with '-' or contain unsafe characters."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or not SAFE_ID_RE.match(value):
+        raise ValueError(f"Invalid {field}: {value!r}")
+    return value
+
+
+def validate_effort(effort: str | None) -> str | None:
+    """Restrict reasoning effort to the documented closed set."""
+    if effort is None:
+        return None
+    if not isinstance(effort, str) or effort not in ALLOWED_EFFORTS:
+        raise ValueError(f"Invalid effort: {effort!r}")
+    return effort
 
 
 @dataclass
@@ -148,6 +168,9 @@ class Codex(Adapter):
         return shutil.which("codex") is not None
 
     def spec(self, prompt, model, resume=None, effort=None, images=None, *, permissions=None):
+        validate_cli_token(model, "model")
+        validate_cli_token(resume, "resume")
+        validate_effort(effort)
         imgs = []
         for ref in images or []:     # codex reads the file itself (-i): verify the hash right before
             read_image(ref)
@@ -262,6 +285,9 @@ class Antigravity(Adapter):
         return shutil.which("agy") is not None
 
     def spec(self, prompt, model, resume=None, effort=None):
+        validate_cli_token(model, "model")
+        validate_cli_token(resume, "resume")
+        validate_effort(effort)
         if "\x00" in prompt:
             raise ValueError("El prompt contiene un byte nulo.")
         # A prompt starting with "/" or "-" would be parsed as a command or flag: prepend a neutral prefix.
@@ -358,6 +384,9 @@ class Claude(Adapter):
         return find_exe("claude") is not None
 
     def spec(self, prompt, model, resume=None, effort=None, images=None):
+        validate_cli_token(model, "model")
+        validate_cli_token(resume, "resume")
+        validate_effort(effort)
         # stream-json (+ --verbose, required) to receive rate_limit_event with subscription quota.
         argv = [native_exe("claude"), "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "plan",
                 *tool_flags("claude", self.herramientas),     # --tools "" and no MCP, except requested tools
