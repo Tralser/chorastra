@@ -201,15 +201,15 @@ def render_check(
             if not x.available():
                 warnings += 1
                 hint = client_info["install"] if client_info and client_info.get("status") == "missing" else t("health_not_in_path")
-                paid_lines.append(th.item(th.icon("off"), label, th.style(hint, "muted"), name_color="muted"))
+                paid_lines.extend(th.wrap_item(th.icon("off"), label, hint, name_color="muted", detail_color="muted"))
                 continue
             if x.account_key in inside:
                 warnings += 1
-                paid_lines.append(th.item(th.icon("warn"), label, th.style(t("health_self_call_blocked"), "warn")))
+                paid_lines.extend(th.wrap_item(th.icon("warn"), label, t("health_self_call_blocked"), detail_color="warn"))
                 continue
             if client_info and client_info.get("status") == "signed_out":
                 warnings += 1
-                paid_lines.append(th.item(th.icon("warn"), label, th.style(client_info["login"], "warn")))
+                paid_lines.extend(th.wrap_item(th.icon("warn"), label, client_info["login"], detail_color="warn"))
                 continue
 
             wins = ordered_windows(windows(store, x.account_key, x.family))
@@ -241,12 +241,12 @@ def render_check(
                 lim = last and last[0]["error"] and "limit" in (last[0]["error"] or "")
                 if lim:
                     warnings += 1
-                    free_lines.append(th.item(th.icon("warn"), name, th.style(t("health_free_limited", error=last[0]["error"]), "warn")))
+                    free_lines.extend(th.wrap_item(th.icon("warn"), name, t("health_free_limited", error=last[0]["error"]), detail_color="warn"))
                 else:
-                    free_lines.append(th.item(th.icon("local"), name, th.style(t("health_free_ready"), "muted")))
+                    free_lines.extend(th.wrap_item(th.icon("local"), name, t("health_free_ready"), detail_color="muted"))
             else:
                 warnings += 1
-                free_lines.append(th.item(th.icon("off"), name, th.style(t("health_not_installed"), "muted"), name_color="muted"))
+                free_lines.extend(th.wrap_item(th.icon("off"), name, t("health_not_installed"), name_color="muted", detail_color="muted"))
         else:
             launcher = configured_launcher(cfg, name)
             if launcher:
@@ -269,18 +269,19 @@ def render_check(
         local_ready -= len(strata_ready) - 1
 
     if setup and setup.get("detected"):
-        local_lines.append(
-            th.line(th.style(f"{t('detected_ollama')}: {', '.join(setup['detected'])}", "muted"), indent=4)
+        local_lines.extend(
+            th.wrap(f"{t('detected_ollama')}: {', '.join(setup['detected'])}", indent=4, color="muted")
         )
 
     # System diagnostics (database, burst limit, handoff/orphans, memory, 7-day quality)
     sys_lines: list[str] = []
+    sys_name_w = 15
     db_ok = list(store.query("PRAGMA quick_check")[0].values())[0]
     if db_ok == "ok":
-        sys_lines.append(th.item(th.icon("local"), t("health_what_db"), th.style(t("cli_check_db_ok"), "muted")))
+        sys_lines.extend(th.wrap_item(th.icon("local"), t("health_what_db"), t("cli_check_db_ok"), name_width=sys_name_w, detail_color="muted"))
     else:
         errors += 1
-        sys_lines.append(th.item(th.icon("error"), t("health_what_db"), th.style(t("cli_check_db_err", detail=db_ok), "error")))
+        sys_lines.extend(th.wrap_item(th.icon("error"), t("health_what_db"), t("cli_check_db_err", detail=db_ok), name_width=sys_name_w, detail_color="error"))
 
     window_s, limit = cfg.get("burst_window_s", 600), cfg.get("burst_max_commercial", 15)
     comm = tuple(n for n, x in reg.items() if x.commercial) or ("",)
@@ -291,11 +292,13 @@ def render_check(
     burst_warn = burst_n >= limit
     if burst_warn:
         warnings += 1
-    sys_lines.append(
-        th.item(
+    sys_lines.extend(
+        th.wrap_item(
             th.icon("warn") if burst_warn else th.icon("local"),
             t("health_what_burst"),
-            th.style(t("health_burst_detail", count=burst_n, limit=limit, mins=window_s // 60), "warn" if burst_warn else "muted"),
+            t("health_burst_detail", count=burst_n, limit=limit, mins=window_s // 60),
+            name_width=sys_name_w,
+            detail_color="warn" if burst_warn else "muted",
         )
     )
 
@@ -303,7 +306,7 @@ def render_check(
     orphans = [r["id"] for r in running if not _alive(r["pid"] if r["status"] == "running" else r["owner_pid"])]
     if orphans:
         warnings += 1
-        sys_lines.append(th.item(th.icon("warn"), t("health_what_handoff"), th.style(t("health_orphans_detail", count=len(orphans)), "warn")))
+        sys_lines.extend(th.wrap_item(th.icon("warn"), t("health_what_handoff"), t("health_orphans_detail", count=len(orphans)), name_width=sys_name_w, detail_color="warn"))
     relev = store.query(
         "SELECT DISTINCT t.id FROM tasks t JOIN attempts a ON a.task_id=t.id WHERE a.simulated=0 AND "
         "t.status IN ('partial','failed','waiting_quota') AND a.status IN ('failed','rate_limited','timeout',"
@@ -314,19 +317,21 @@ def render_check(
     if relev:
         warnings += 1
         ids = f": {', '.join(r['id'] for r in relev[:3])}"
-        sys_lines.append(th.item(th.icon("warn"), t("health_what_handoff"), th.style(t("health_reassignable_detail", count=len(relev), ids=ids), "warn")))
+        sys_lines.extend(th.wrap_item(th.icon("warn"), t("health_what_handoff"), t("health_reassignable_detail", count=len(relev), ids=ids), name_width=sys_name_w, detail_color="warn"))
     elif not orphans:
-        sys_lines.append(th.item(th.icon("local"), t("health_what_handoff"), th.style(t("cli_check_handoff_ok"), "muted")))
+        sys_lines.extend(th.wrap_item(th.icon("local"), t("health_what_handoff"), t("cli_check_handoff_ok"), name_width=sys_name_w, detail_color="muted"))
 
     pend = store.query("SELECT count(*) n FROM notes WHERE state='proposed'")[0]["n"]
     block = store.query("SELECT count(*) n FROM notes WHERE kind='blocker' AND closed_at IS NULL AND state='active'")[0]["n"]
     if pend:
         warnings += 1
-    sys_lines.append(
-        th.item(
+    sys_lines.extend(
+        th.wrap_item(
             th.icon("warn") if pend else th.icon("local"),
             t("health_what_memory"),
-            th.style(t("health_memory_detail", pending=pend, blockers=block), "warn" if pend else "muted"),
+            t("health_memory_detail", pending=pend, blockers=block),
+            name_width=sys_name_w,
+            detail_color="warn" if pend else "muted",
         )
     )
 
@@ -334,14 +339,13 @@ def render_check(
     unrev = rep["completadas_sin_revisar"]
     if unrev:
         warnings += 1
-    sys_lines.append(
-        th.item(
+    sys_lines.extend(
+        th.wrap_item(
             th.icon("warn") if unrev else th.icon("local"),
             t("health_what_quality"),
-            th.style(
-                t("health_quality_detail", accepted=rep["aceptadas"], rejected=rep["rechazadas"], unreviewed=unrev, hint=""),
-                "warn" if unrev else "muted",
-            ),
+            t("health_quality_detail", accepted=rep["aceptadas"], rejected=rep["rechazadas"], unreviewed=unrev, hint=""),
+            name_width=sys_name_w,
+            detail_color="warn" if unrev else "muted",
         )
     )
 

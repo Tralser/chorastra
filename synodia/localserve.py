@@ -85,7 +85,7 @@ def ensure_up(adapter, cfg, timeout_s=200, up=None) -> Served | None:
     if not configured or up(adapter):
         return None
     if os.name != "nt":
-        raise PolicyError("El arranque de Strata bajo demanda solo está implementado en Windows.")
+        raise PolicyError("On-demand local launcher startup is only implemented on Windows.")
     launcher, profile = configured
     if not launcher.is_file():
         raise PolicyError(f"{adapter.name} is offline and has no available local launcher.")
@@ -113,16 +113,16 @@ def ensure_up(adapter, cfg, timeout_s=200, up=None) -> Served | None:
     reader = threading.Thread(target=lambda: lines.extend(proc.stdout), daemon=True)
     reader.start()
     t0 = time.monotonic()
-    print(f"levantando {adapter.name} con Strata (puede tardar ~1-2 min la primera carga)…", file=sys.stderr)
+    print(f"starting {adapter.name} locally (first load may take ~1-2 min)...", file=sys.stderr)
     while time.monotonic() - t0 < timeout_s:
         if any(l.startswith("http://127.0.0.1") for l in lines) and up(adapter):
             served.address = next(l.strip() for l in lines if l.startswith("http://127.0.0.1"))
-            print(f"{adapter.name} listo en {round(time.monotonic() - t0)} s", file=sys.stderr)
+            print(f"{adapter.name} ready in {round(time.monotonic() - t0)} s", file=sys.stderr)
             return served
         if proc.poll() is not None:
             reason = (proc.stderr.read() or "".join(lines)).strip()[-400:]
             served.close()
-            raise PolicyError(f"Strata no arrancó: {reason or 'sin motivo informado'}")
+            raise PolicyError(f"Local launcher did not start: {reason or 'no reason reported'}")
         time.sleep(1)
     served.close()
-    raise PolicyError(f"Strata no quedó listo en {timeout_s} s.")
+    raise PolicyError(f"Local launcher was not ready within {timeout_s} s.")

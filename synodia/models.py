@@ -229,19 +229,19 @@ def render(
         meta_parts = [t("cli_models_default_short", model=default_model)]
         if r.get("fixed"):
             meta_parts.append(t("cli_models_fixed_short", tokens=r["fixed"]["tokens"], n=r["fixed"]["n"]))
-        lines.append(th.subitem(th.style(f" {th.sym('dot')} ".join(meta_parts), "muted")))
+        lines.extend(th.wrap(f" {th.sym('dot')} ".join(meta_parts), indent=17, color="muted"))
 
         note_key = NOTE_KEYS.get(r["provider"])
         note = t(note_key) if note_key else r.get("note")
         if note:
-            lines.append(th.subitem(th.style(note, "faint")))
+            lines.extend(th.wrap(note, indent=17, color="faint"))
 
     if families:
         lines.append("")
         lines.append(th.section(t("cli_section_families")))
         for fam, ms in families.items():
-            lines.append(th.line(th.style(fam, "cream")))
-            lines.append(th.line(th.style(", ".join(ms), "muted"), indent=4))
+            lines.extend(th.wrap(fam, indent=2, color="cream"))
+            lines.extend(th.wrap(", ".join(ms), indent=4, color="muted"))
 
     lines.append("")
     summary_left = th.style(t("cli_models_summary", installed=installed, total=len(rows)), "cream")

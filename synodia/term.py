@@ -9,6 +9,7 @@ import os
 import re
 import shutil
 import sys
+import textwrap
 from typing import Iterable, Sequence
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
@@ -67,6 +68,14 @@ DEFAULT_ICON_COLORS: dict[str, str] = {
 
 _UNICODE_PROBE = "".join(UNICODE_SYMBOLS.values()) + "▐█▌░"
 _ASCII_FALLBACK_TRANS = str.maketrans({
+    "◉": "*",
+    "●": "*",
+    "○": "o",
+    "◐": "~",
+    "◌": "-",
+    "✗": "x",
+    "✓": "v",
+    "✦": "*",
     "·": "|",
     "…": "...",
     "→": "->",
@@ -78,6 +87,7 @@ _ASCII_FALLBACK_TRANS = str.maketrans({
     "“": '"',
     "”": '"',
     "≥": ">=",
+    "×": "x",
 })
 _PLAIN = False
 
@@ -214,12 +224,41 @@ class Theme:
         cols = terminal_width(target, width=width)
         return cls(color_mode=mode, unicode_ok=uni, width=cols, stream=target, plain=use_plain)
 
+    def safe(self, text: str) -> str:
+        """Replace non-ASCII glyphs with ASCII equivalents when unicode_ok is False."""
+        if self.unicode_ok or not text:
+            return text
+        return text.translate(_ASCII_FALLBACK_TRANS)
+
     def sym(self, name: str) -> str:
         """Return a fixed symbol (Unicode or ASCII fallback)."""
         return self._symbols[name]
 
+    def status_icon(self, status: str) -> str:
+        """Return a Planetarium icon reflecting a task, attempt, or check status."""
+        st = (status or "").strip().lower()
+        if st in ("completed", "succeeded", "ok", "active", "accepted", "aceptada", "available", "confirmed", "passed", "ordenada"):
+            return self.icon("local")
+        if st in ("running", "starting", "queued", "partial", "waiting_quota", "limited", "proposed", "pending", "warn", "aviso", "desordenada", "nueva"):
+            return self.icon("warn")
+        if st in ("failed", "error", "timeout", "rate_limited", "interrupted", "rejected", "rechazada", "fallo", "conflict"):
+            return self.icon("error")
+        return self.icon("off")
+
+    def status_tone(self, status: str) -> str:
+        """Return the palette tone matching a status string."""
+        st = (status or "").strip().lower()
+        if st in ("completed", "succeeded", "ok", "active", "accepted", "aceptada", "available", "confirmed", "passed", "ordenada"):
+            return "cyan"
+        if st in ("running", "starting", "queued", "partial", "waiting_quota", "limited", "proposed", "pending", "warn", "aviso", "desordenada", "nueva"):
+            return "warn"
+        if st in ("failed", "error", "timeout", "rate_limited", "interrupted", "rejected", "rechazada", "fallo", "conflict"):
+            return "error"
+        return "muted"
+
     def style(self, text: str, color: str | None = None, *, bold: bool = False, dim: bool = False) -> str:
         """Wrap text in 24-bit or 16-color ANSI SGR codes when color is enabled."""
+        text = self.safe(text)
         if not text or self.color_mode == "none":
             return text
         codes: list[str] = []
@@ -350,6 +389,131 @@ class Theme:
             return ""
         return self.truncate(f"{' ' * indent}{text}")
 
+    def wrap(
+        self,
+        text: str,
+        *,
+        indent: int = 2,
+        subindent: int | None = None,
+        color: str | None = None,
+        bold: bool = False,
+        dim: bool = False,
+    ) -> list[str]:
+        """Wrap plain text cleanly to terminal width without dropping information."""
+        clean = self.safe(text or "")
+        if not clean:
+            return []
+        first_ind = " " * max(0, indent)
+        cont_ind = " " * max(0, indent if subindent is None else subindent)
+        out: list[str] = []
+        for para in clean.splitlines():
+            if not para.strip():
+                out.append("")
+                continue
+            avail = max(12, self.width - len(first_ind))
+            chunks = textwrap.wrap(
+                para,
+                width=self.width,
+                initial_indent=first_ind,
+                subsequent_indent=cont_ind,
+                break_long_words=True,
+                break_on_hyphens=False,
+                drop_whitespace=True,
+                replace_whitespace=False,
+            )
+            if not chunks:
+                chunks = [first_ind]
+            for chunk in chunks:
+                prefix_len = len(first_ind) if chunk.startswith(first_ind) and len(out) == 0 else len(cont_ind)
+                if len(chunk) > self.width and avail >= 12:
+                    prefix = chunk[:prefix_len]
+                    body = chunk[prefix_len:]
+                    out.append(prefix + self.style(body, color, bold=bold, dim=dim))
+                else:
+                    lead = len(chunk) - len(chunk.lstrip(" "))
+                    out.append(chunk[:lead] + self.style(chunk[lead:], color, bold=bold, dim=dim))
+        return out
+
+    def wrap_item(
+        self,
+        symbol: str,
+        name: str,
+        detail: str = "",
+        *,
+        name_width: int = 12,
+        indent: int = 2,
+        name_color: str = "cream",
+        detail_color: str | None = None,
+    ) -> list[str]:
+        """Render an aligned item row, wrapping long plain detail onto continuation lines instead of clipping."""
+        safe_name = self.safe(name)
+        pad = max(1, name_width - visible_len(safe_name))
+        head = f"{' ' * indent}{symbol} {self.style(safe_name, name_color)}{' ' * pad}"
+        if not detail:
+            return [head.rstrip()]
+        detail_col = visible_len(head) + 1
+        # If detail already carries ANSI escapes and fits, keep it verbatim.
+        if "\x1b[" in detail:
+            combined = f"{head} {self.safe(detail)}"
+            if visible_len(combined) <= self.width:
+                return [combined]
+            return [head.rstrip(), f"{' ' * (indent + 2)}{self.safe(detail)}"]
+        clean_detail = self.safe(detail)
+        avail = self.width - detail_col
+        if avail >= 22:
+            wrapped = textwrap.wrap(
+                clean_detail,
+                width=avail,
+                break_long_words=True,
+                break_on_hyphens=False,
+            ) or [""]
+            lines = [f"{head} {self.style(wrapped[0], detail_color)}"]
+            cont_prefix = " " * detail_col
+            for extra in wrapped[1:]:
+                lines.append(f"{cont_prefix}{self.style(extra, detail_color)}")
+            return lines
+        # Narrow column: place wrapped detail underneath with 4-space indent so nothing gets squeezed.
+        lines = [head.rstrip()]
+        lines.extend(self.wrap(clean_detail, indent=indent + 2, color=detail_color))
+        return lines
+
+    def kv(
+        self,
+        label: str,
+        value: str,
+        *,
+        label_width: int = 14,
+        indent: int = 2,
+        value_color: str = "cream",
+    ) -> list[str]:
+        """Render an aligned key-value pair that wraps cleanly to terminal width."""
+        safe_label = self.safe(label)
+        pad = max(1, label_width - visible_len(safe_label))
+        head = f"{' ' * indent}{self.style(safe_label, 'muted')}{' ' * pad}"
+        col = visible_len(head) + 1
+        clean_val = self.safe(value)
+        if "\x1b[" in clean_val:
+            combined = f"{head} {clean_val}"
+            if visible_len(combined) <= self.width:
+                return [combined]
+            return [head.rstrip(), f"{' ' * (indent + 2)}{clean_val}"]
+        avail = self.width - col
+        if avail >= 20:
+            wrapped = textwrap.wrap(
+                clean_val,
+                width=avail,
+                break_long_words=True,
+                break_on_hyphens=False,
+            ) or [""]
+            lines = [f"{head} {self.style(wrapped[0], value_color)}"]
+            cont_prefix = " " * col
+            for extra in wrapped[1:]:
+                lines.append(f"{cont_prefix}{self.style(extra, value_color)}")
+            return lines
+        lines = [head.rstrip()]
+        lines.extend(self.wrap(clean_val, indent=indent + 2, color=value_color))
+        return lines
+
     def item(self, symbol: str, name: str, detail: str = "", *, name_width: int = 12, indent: int = 2,
              name_color: str = "cream") -> str:
         """Render an aligned item row: indent + symbol + padded name + detail."""
@@ -367,6 +531,22 @@ class Theme:
     def summary(self, text: str) -> str:
         """Render the final Planetarium summary footer."""
         return self.truncate(f"  {self.icon('summary')} {text}")
+
+    def summary_lines(self, text: str, *, color: str | None = None) -> list[str]:
+        """Render the final Planetarium summary footer, wrapping cleanly if needed."""
+        head = f"  {self.icon('summary')} "
+        if "\x1b[" in text:
+            combined = f"{head}{self.safe(text)}"
+            if visible_len(combined) <= self.width:
+                return [combined]
+            return [self.truncate(combined)]
+        clean = self.safe(text)
+        avail = max(16, self.width - 4)
+        wrapped = textwrap.wrap(clean, width=avail, break_long_words=True, break_on_hyphens=False) or [""]
+        lines = [f"{head}{self.style(wrapped[0], color)}"]
+        for extra in wrapped[1:]:
+            lines.append(f"    {self.style(extra, color)}")
+        return lines
 
     def table(
         self,

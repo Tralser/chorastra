@@ -281,7 +281,7 @@ def route(store, cfg, registry: dict, data: str, n: int = 1, prefer: str = "auto
             reasons.append(f"{name}: {e}")
             continue
         if not in_auto(cfg, name):
-            reasons.append(f"{name}: fuera del modo auto (D27); elígelo con -p {name}")
+            reasons.append(f"{name}: fuera del modo auto; elígelo con -p {name}")
             continue
         if low_quality(q.get(name)):
             reasons.append(f"{name}: calidad baja medida ({qtxt(name)}); elígelo con -p {name} si lo quieres")
