@@ -232,7 +232,7 @@ class TestUiAgent(unittest.TestCase):
             self.assertIn('<script src="/review.js"></script>', html)
             self.assertIn("Review.open", html)
             self.assertIn("Review.agentForm", html)
-            self.assertIn('agent: "agente"', html)
+            self.assertIn('agent: "kind_agent"', html)
 
             node = shutil.which("node")
             if not node:

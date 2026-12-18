@@ -318,11 +318,11 @@
   }
 
   function commitAction(tid, objective, committed) {
-    if (committed) return el("div", "rv-msg ok", `Commit ${committed.sha.slice(0, 12)}`);
+    if (committed) return el("div", "rv-msg ok", `${reviewText("commit_label")} ${committed.sha.slice(0, 12)}`);
     const detail = el("details");
-    detail.append(el("summary", null, "Commit"));
+    detail.append(el("summary", null, reviewText("commit_label")));
     const input = el("textarea"), button = el("button", "ghost", reviewText("review_commit"));
-    input.value = (objective || "Aplica los cambios de la tarea").trim().split(/\r?\n/, 1)[0].slice(0, 100);
+    input.value = (objective || reviewText("default_commit_message")).trim().split(/\r?\n/, 1)[0].slice(0, 100);
     input.setAttribute("aria-label", reviewText("commit_message"));
     button.type = "button";
     button.onclick = async () => {
@@ -350,14 +350,14 @@
     for (const f of files) { plus += f.plus || 0; minus += f.minus || 0; }
     st.topRow.textContent = "";
     st.topRow.append(el("span", "rv-title", reviewText("changes")));
-    st.topRow.append(el("span", "rv-badge", data.mode === "worktree" ? "worktree" : "copia"));
+    st.topRow.append(el("span", "rv-badge", data.mode === "worktree" ? reviewText("mode_worktree") : reviewText("mode_copy")));
     const tot = el("span", "rv-badge");
     tot.append(el("span", "rv-plus", `+${plus}`), " ", el("span", "rv-minus", `−${minus}`));
     st.topRow.append(tot);
     if (data.discarded) st.topRow.append(el("span", "rv-badge bad", reviewText("discarded")));
     else {
       const nApp = appliedCount(data.applied);
-      if (nApp > 0) st.topRow.append(el("span", "rv-badge ok", `aplicado (${nApp})`));
+      if (nApp > 0) st.topRow.append(el("span", "rv-badge ok", reviewText("applied_count", { count: nApp })));
     }
     if (st.streamLive) st.topRow.append(el("span", "rv-badge live", reviewText("live")));
     st.topRow.append(st.closeBtn);
@@ -367,7 +367,7 @@
     if (dirty.length) {
       st.dirtyRow.hidden = false;
       const sample = dirty.slice(0, 5).join(", ") + (dirty.length > 5 ? ` (+${dirty.length - 5})` : "");
-      st.dirtyRow.textContent = `⚠ cambios previos sin commit no están en la copia: ${sample}`;
+      st.dirtyRow.textContent = reviewText("dirty_copy_warning", { files: sample });
     } else {
       st.dirtyRow.hidden = true;
       st.dirtyRow.textContent = "";
@@ -425,7 +425,7 @@
       const top = el("div", "rv-card-top"), card = el("details", "rv-card"), dh = el("summary", "rv-dh");
       card.open = previous.get(f.path)?.card.open ?? false;
       dh.append(el("span", `rv-st ${ch}`, ch), el("span", "rv-dh-path", f.path));
-      if (f.binary) dh.append(el("span", "rv-bin", "binario"));
+      if (f.binary) dh.append(el("span", "rv-bin", reviewText("binary")));
       dh.append(el("span", "rv-plus", `+${f.plus}`), el("span", "rv-minus", `−${f.minus}`));
       card.append(dh);
       top.append(fCb, card);
@@ -629,14 +629,14 @@
       }
       if (code !== 200) {
         st.resMsg.className = "rv-msg bad";
-        st.resMsg.textContent = (res && res.error) || "Error al aplicar cambios.";
+        st.resMsg.textContent = (res && res.error) || reviewText("apply_changes_error");
         return;
       }
       const applied = res.applied || [];
       const conflicts = res.conflicts || [];
       st.resMsg.className = "rv-msg " + (applied.length ? "ok" : conflicts.length ? "bad" : "");
       st.resMsg.textContent = applied.length
-        ? `Aplicados (${applied.length}): ${applied.join(", ")} (+${res.plus || 0} −${res.minus || 0})`
+        ? reviewText("applied_summary", { count: applied.length, files: applied.join(", "), plus: res.plus || 0, minus: res.minus || 0 })
         : reviewText("no_files_applied");
       for (const c of conflicts) {
         st.conflictsList.append(el("li", null, reviewText("change_conflict", c)));
@@ -679,7 +679,7 @@
       }
       if (code !== 200) {
         st.resMsg.className = "rv-msg bad";
-        st.resMsg.textContent = (res && res.error) || "Error al descartar copia.";
+        st.resMsg.textContent = (res && res.error) || reviewText("discard_copy_error");
         return;
       }
       st.resMsg.className = "rv-msg ok";
@@ -740,7 +740,7 @@
     streamBox.hidden = true;
     streamBox.open = live;
     const streamHead = el("summary", "rv-box-h");
-    const streamDot = el("span", "rv-badge", "eventos");
+    const streamDot = el("span", "rv-badge", reviewText("events_badge"));
     streamHead.append(el("span", null, reviewText("agent_events")), streamDot);
     const streamList = el("ul", "rv-stream");
     streamBox.append(streamHead, streamList);
@@ -837,7 +837,7 @@
     for (const p of ["claude", "agy", "codex"]) {
       const opt = document.createElement("option");
       opt.value = p;
-      opt.textContent = `agente: ${p}`;
+      opt.textContent = reviewText("agent_provider_option", { provider: p });
       provSel.append(opt);
     }
 

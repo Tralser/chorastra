@@ -20,7 +20,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import adapters as ad
-from . import ficha, proyectos, sessions, ui_agent, ui_cmds
+from . import ficha, messages, proyectos, sessions, ui_agent, ui_cmds
 from .handoff import usage_by_provider
 from .policy import PolicyError, load_config, state_home
 from .store import Store
@@ -356,10 +356,12 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 return self._send(400, {"error": str(e)})
         if u.path == "/api/commands":     # D41: catálogo de acciones para la paleta (Ctrl+K)
-            return self._send(200, ui_cmds.catalog(sorted(ad.registry(load_config(self.server.home)))))
+            cfg = load_config(self.server.home)
+            return self._send(200, ui_cmds.catalog(sorted(ad.registry(cfg)), lang=messages.language(cfg)))
         if u.path == "/api/dirs":         # D41: selector de carpeta, solo lectura
             try:
-                return self._send(200, ui_cmds.list_dirs(parse_qs(u.query).get("path", [""])[0] or None))
+                lang = messages.language(load_config(self.server.home))
+                return self._send(200, ui_cmds.list_dirs(parse_qs(u.query).get("path", [""])[0] or None, lang=lang))
             except ValueError as e:
                 return self._send(400, {"error": str(e)})
         if u.path == "/api/state":
@@ -505,23 +507,25 @@ class Handler(BaseHTTPRequestHandler):
 
     def _run(self, body: dict):
         cfg = load_config(self.server.home)
+        lang = messages.language(cfg)
+        tr = messages.catalog(lang)
         provs = set(ad.registry(cfg))
         cid, args, confirmed = body.get("id"), body.get("args") or {}, body.get("confirm") is True
         cmd = ui_cmds.BY_ID.get(cid) if isinstance(cid, str) else None
         if not cmd:
-            raise ValueError("acción desconocida")
-        argv = ui_cmds.build(cid, args, provs, confirmed)
+            raise ValueError(tr["cmd_err_unknown_action"])
+        argv = ui_cmds.build(cid, args, provs, confirmed, lang=lang)
         env, timeout = self._child_env(), cmd.get("timeout", 60)
         if ui_cmds.needs_confirm(cmd, args) and not confirmed:
             if cmd["preview"] == "dry":            # la CLI en seco: sin --si solo muestra lo que haría
                 prev = ui_cmds.run_sync(argv, env, ROOT, timeout)["out"]
             elif cmd["preview"] == "estimar":      # ask --estimar: 0 tokens
-                prev = ui_cmds.run_sync(ui_cmds.build(cid, args, provs, extra=["--estimar"]), env, ROOT, timeout)["out"]
+                prev = ui_cmds.run_sync(ui_cmds.build(cid, args, provs, extra=["--estimar"], lang=lang), env, ROOT, timeout)["out"]
             elif cmd["preview"] == "estimate":
                 prev = ui_cmds.estimate_text(self._store(), cfg, self.server.home, cmd, args)
             else:
-                prev = "Gasta la cuota del proveedor elegido."
-            return self._send(200, {"confirm": True, "risk": cmd["risk"], "title": cmd["title"], "preview": prev})
+                prev = tr["cmd_preview_spends_quota"]
+            return self._send(200, {"confirm": True, "risk": cmd["risk"], "title": tr.get(cmd["title"], cmd["title"]), "preview": prev})
         if cmd["run"] == "launch":
             return self._launch(argv)
         return self._send(200, ui_cmds.run_sync(argv, env, ROOT, timeout))

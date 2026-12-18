@@ -1,5 +1,6 @@
 (function () {
   "use strict";
+  const paletteText = (key, values) => globalThis.synodiaLocale?.text(key, values) ?? key;
 
   let dialog;
   let content;
@@ -45,7 +46,7 @@
       : await api(path, body);
 
     if (status < 200 || status >= 300 || data?.error) {
-      throw new Error(data?.error || `Error HTTP ${status}`);
+      throw new Error(data?.error || paletteText("http_error", { status }));
     }
 
     return data;
@@ -457,11 +458,11 @@
     dialog.setAttribute("aria-labelledby", "synodia-palette-title");
 
     const header = el("div", "pal-header");
-    title = el("h2", "", "Paleta de comandos");
+    title = el("h2", "", paletteText("command_palette"));
     title.id = "synodia-palette-title";
 
     const dismiss = button("Esc", close);
-    dismiss.setAttribute("aria-label", "Cerrar paleta");
+    dismiss.setAttribute("aria-label", paletteText("close_palette"));
 
     header.append(title, dismiss);
     content = el("div", "pal-content");
@@ -522,7 +523,7 @@
     if (!commandsPromise) {
       commandsPromise = request("/api/commands").then((data) => {
         if (!Array.isArray(data?.commands)) {
-          throw new Error("Respuesta de comandos no válida.");
+          throw new Error(paletteText("invalid_commands_response"));
         }
         return data.commands;
       });
@@ -534,18 +535,18 @@
   async function showCommands() {
     const token = ++generation;
     folderClose = null;
-    title.textContent = "Paleta de comandos";
+    title.textContent = paletteText("command_palette");
     content.replaceChildren();
     content.scrollTop = 0;
 
     const searchBox = el("div", "pal-search");
     const search = el("input");
     search.type = "search";
-    search.placeholder = "Buscar por título, grupo o id…";
+    search.placeholder = paletteText("palette_search_placeholder");
     search.autocomplete = "off";
     search.spellcheck = false;
     search.value = searchValue;
-    search.setAttribute("aria-label", "Buscar comandos");
+    search.setAttribute("aria-label", paletteText("palette_search_aria"));
     search.setAttribute("role", "combobox");
     search.setAttribute("aria-autocomplete", "list");
     search.setAttribute("aria-expanded", "true");
@@ -556,9 +557,9 @@
     const list = el("div");
     list.id = "synodia-palette-list";
     list.setAttribute("role", "listbox");
-    list.setAttribute("aria-label", "Comandos");
+    list.setAttribute("aria-label", paletteText("palette_commands_aria"));
 
-    const status = el("p", "pal-muted", "Cargando comandos…");
+    const status = el("p", "pal-muted", paletteText("loading_commands"));
     status.setAttribute("role", "status");
 
     content.append(searchBox, list, status);
@@ -613,7 +614,7 @@
 
         if (!terms.every((term) => haystack.includes(term))) continue;
 
-        const group = command.group || "Otros";
+        const group = command.group || paletteText("palette_group_other");
         if (!groups.has(group)) groups.set(group, []);
         groups.get(group).push(command);
       }
@@ -662,7 +663,7 @@
         list.appendChild(group);
       }
 
-      status.textContent = items.length ? "" : "Sin resultados.";
+      status.textContent = items.length ? "" : paletteText("no_results");
       status.hidden = items.length > 0;
 
       const remembered = items.findIndex(
@@ -783,7 +784,7 @@
       function validate() {
         inputs[0].setCustomValidity(
           field.req && !inputs.some((input) => input.checked)
-            ? "Selecciona al menos una opción."
+            ? paletteText("select_at_least_one")
             : ""
         );
       }
@@ -827,7 +828,7 @@
         control = el("select");
 
         if (!field.req || initial == null || initial === "") {
-          const empty = el("option", "", "Seleccionar…");
+          const empty = el("option", "", paletteText("select_placeholder"));
           empty.value = "";
           control.appendChild(empty);
         }
@@ -845,7 +846,7 @@
         control.rows = field.t === "multi" ? 5 : 4;
 
         if (field.t === "multi") {
-          control.placeholder = "Un valor por línea";
+          control.placeholder = paletteText("one_value_per_line");
           control.value = defaultList(initial, field.join).join("\n");
           read = () => control.value
             .split(/\r?\n/)
@@ -878,7 +879,7 @@
 
       if (field.t === "folder") {
         const row = el("div", "pal-row");
-        const choose = button("elegir…", () => {
+        const choose = button(paletteText("choose_ellipsis"), () => {
           showFolders(control, choose, formView);
         });
 
@@ -902,7 +903,7 @@
       const validate = () => {
         control.setCustomValidity(
           control.value && !control.value.trim()
-            ? "Introduce un valor."
+            ? paletteText("enter_value")
             : ""
         );
       };
@@ -937,8 +938,8 @@
     });
 
     const actions = el("div", "pal-actions");
-    const back = button("← Volver", showCommands, "pal-back");
-    const run = el("button", "pal-primary", "Ejecutar");
+    const back = button(paletteText("palette_back"), showCommands, "pal-back");
+    const run = el("button", "pal-primary", paletteText("run_action"));
     run.type = "submit";
 
     actions.append(back, run);
@@ -983,7 +984,7 @@
       const heading = el("h3", "", data.title || command.title || command.id);
       heading.id = "synodia-palette-confirm-title";
 
-      const risk = el("p", "pal-risk", cost ? "gasta cuota" : "irreversible");
+      const risk = el("p", "pal-risk", cost ? paletteText("risk_quota") : paletteText("risk_irreversible"));
       risk.id = "synodia-palette-confirm-risk";
 
       const preview = el("pre", "", Array.isArray(data.preview)
@@ -991,8 +992,8 @@
         : data.preview ?? "");
 
       const buttons = el("div", "pal-actions");
-      const cancel = button("Cancelar", cancelConfirmation);
-      const confirm = button("Confirmar", () => {
+      const cancel = button(paletteText("cancel"), cancelConfirmation);
+      const confirm = button(paletteText("confirm"), () => {
         if (busy) return;
         confirming = false;
         execute(args, true);
@@ -1010,7 +1011,7 @@
 
       if (data.started) {
         output.appendChild(
-          el("p", "pal-success", "en marcha: aparece en la lista de tareas")
+          el("p", "pal-success", paletteText("command_started"))
         );
       } else {
         const result = el(
@@ -1032,7 +1033,7 @@
 
         if (task !== undefined && task !== null && task !== "") {
           const reviewActions = el("div", "pal-actions");
-          const review = button("abrir revisión", () => {
+          const review = button(paletteText("open_review"), () => {
             close();
             if (typeof openComparison === "function") openComparison(task);
             else window.Review.open(task);
@@ -1050,7 +1051,7 @@
       if (busy || !active(token)) return;
 
       setBusy(true);
-      output.replaceChildren(el("p", "pal-muted", "Ejecutando…"));
+      output.replaceChildren(el("p", "pal-muted", paletteText("running")));
 
       const body = { id: command.id, args };
       if (confirmed) body.confirm = true;
@@ -1065,7 +1066,7 @@
         }
 
         if (!data || typeof data !== "object") {
-          throw new Error("Respuesta de ejecución no válida.");
+          throw new Error(paletteText("invalid_run_response"));
         }
 
         setBusy(false);
@@ -1144,20 +1145,20 @@
     let selected = null;
 
     formView.hidden = true;
-    title.textContent = "Elegir carpeta";
+    title.textContent = paletteText("choose_folder_cap");
 
     const browser = el("section", "pal-stack");
     const toolbar = el("div", "pal-row");
-    const up = button("↑ Subir", () => {});
-    const home = button("Inicio", () => {});
+    const up = button(paletteText("folder_up"), () => {});
+    const home = button(paletteText("folder_home"), () => {});
     const roots = el("div", "pal-roots");
     const path = el("p", "pal-path");
     const dirs = el("div", "pal-dirs");
     const status = el("div");
     const actions = el("div", "pal-actions");
 
-    path.setAttribute("aria-label", "Carpeta actual");
-    dirs.setAttribute("aria-label", "Subcarpetas");
+    path.setAttribute("aria-label", paletteText("current_folder_aria"));
+    dirs.setAttribute("aria-label", paletteText("subfolders_aria"));
     status.setAttribute("role", "status");
 
     let parentPath = null;
@@ -1183,8 +1184,8 @@
 
     folderClose = dismiss;
 
-    const cancel = button("Cancelar", dismiss, "pal-back");
-    const use = button("usar esta", () => {
+    const cancel = button(paletteText("cancel"), dismiss, "pal-back");
+    const use = button(paletteText("use_this_folder"), () => {
       if (use.disabled) return;
       input.value = currentPath;
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -1212,7 +1213,7 @@
       home.disabled = true;
       use.disabled = true;
       dirs.replaceChildren();
-      status.replaceChildren(el("p", "pal-muted", "Cargando carpetas…"));
+      status.replaceChildren(el("p", "pal-muted", paletteText("loading_folders")));
       browser.setAttribute("aria-busy", "true");
 
       try {
@@ -1223,7 +1224,7 @@
         if (!valid(sequence)) return;
 
         if (typeof data?.path !== "string" || !Array.isArray(data.dirs)) {
-          throw new Error("Respuesta de carpetas no válida.");
+          throw new Error(paletteText("invalid_folders_response"));
         }
 
         currentPath = data.path;
@@ -1284,10 +1285,10 @@
         }
 
         if (!data.dirs.length) {
-          dirs.appendChild(el("p", "pal-muted", "Sin subcarpetas."));
+          dirs.appendChild(el("p", "pal-muted", paletteText("no_subfolders")));
         } else {
           status.appendChild(
-            el("p", "pal-muted", "Doble clic o Enter para entrar.")
+            el("p", "pal-muted", paletteText("folder_enter_hint"))
           );
         }
 
@@ -1300,8 +1301,8 @@
         path.textContent = String(destination ?? "");
         showError(status, error);
 
-        const retry = button("Reintentar", () => navigate(destination));
-        const start = button("Ir al inicio", () => navigate(""));
+        const retry = button(paletteText("retry_short"), () => navigate(destination));
+        const start = button(paletteText("go_to_home"), () => navigate(""));
         const recovery = el("div", "pal-actions");
 
         recovery.append(start, retry);

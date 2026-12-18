@@ -10,7 +10,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from unittest.mock import patch
 
-from synodia import cli, messages, provider_setup, ui
+from synodia import cli, messages, provider_setup, ui, ui_cmds
 from synodia.policy import load_config
 
 
@@ -219,7 +219,7 @@ def uncatalogued_js_strings(source, allowed=()):
         prev3 = toks[idx - 3][1] if idx >= 3 else ""
         prev4 = toks[idx - 4][1] if idx >= 4 else ""
         prev5 = toks[idx - 5][1] if idx >= 5 else ""
-        is_class = (prev2 == "className" and prev1 == "=") or (prev4 == "el" and prev3 == "(" and prev1 == ",")
+        is_class = (prev2 in ("className", "cls") and prev1 == "=") or (prev4 == "el" and prev3 == "(" and prev1 == ",")
         if is_class and re.fullmatch(r"[a-z0-9_\- ]+", stripped):
             continue
         # Skip technical identifiers, URLs, selectors, format strings
@@ -275,12 +275,14 @@ class TestMessages(unittest.TestCase):
         self.assertEqual({value for value in classic.labels if re.search(r"[A-Za-zÀ-ÿ]", value)}
                          - approved - {"synodia"}, set())
         self.assertEqual(keys, messages.catalog("es").keys())
-        scripts = "\n".join(path.read_text(encoding="utf-8") for path in (ui.V2_JS, ui.REVIEW_JS, ui.MD_JS))
-        self.assertEqual(set(re.findall(r'(?:uiText|reviewText|mdText)\("([a-z_]+)"', scripts)) - keys, set())
+        scripts = "\n".join(path.read_text(encoding="utf-8") for path in (ui.V2_JS, ui.REVIEW_JS, ui.MD_JS, ui.PALETTE_JS))
+        classic_script = re.search(r"<script>(.*?)</script>", ui.CLASSIC.read_text(encoding="utf-8"), re.S).group(1)
+        all_scripts = scripts + "\n" + classic_script
+        self.assertEqual(set(re.findall(r'(?:uiText|reviewText|mdText|paletteText|classicText)\("([a-z_]+)"', all_scripts)) - keys, set())
         self.assertIn("New chat", messages.page(template, "en"))
         self.assertIn("Chat nuevo", messages.page(template, "es"))
 
-    def test_v2_and_md_scripts_have_no_uncatalogued_visible_strings(self):
+    def test_all_ui_scripts_have_no_uncatalogued_visible_strings(self):
         v2_allowed = {
             "use strict",
             "Agy Claude",
@@ -310,6 +312,47 @@ class TestMessages(unittest.TestCase):
         self.assertEqual(v2_findings, [], f"Uncatalogued strings in ui_v2.js: {v2_findings}")
         md_findings = uncatalogued_js_strings(ui.MD_JS.read_text(encoding="utf-8"), {"use strict", "noopener noreferrer"})
         self.assertEqual(md_findings, [], f"Uncatalogued strings in ui_md.js: {md_findings}")
+        pal_findings = uncatalogued_js_strings(ui.PALETTE_JS.read_text(encoding="utf-8"), {"use strict"})
+        self.assertEqual(pal_findings, [], f"Uncatalogued strings in ui_palette.js: {pal_findings}")
+        rev_allowed = {
+            "use strict",
+            'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+        }
+        rev_findings = uncatalogued_js_strings(ui.REVIEW_JS.read_text(encoding="utf-8"), rev_allowed)
+        self.assertEqual(rev_findings, [], f"Uncatalogued strings in ui_review.js: {rev_findings}")
+        classic_script = re.search(r"<script>(.*?)</script>", ui.CLASSIC.read_text(encoding="utf-8"), re.S).group(1)
+        classic_allowed = {
+            "use strict",
+            "synodia",
+            "Synodia",
+            "Synodia · ",
+            "Weekly Limit Remaining",
+            "11px ",
+            "403",
+            " s",
+            "KB",
+            "B",
+        }
+        classic_findings = uncatalogued_js_strings(classic_script, classic_allowed)
+        self.assertEqual(classic_findings, [], f"Uncatalogued strings in ui_page.html script: {classic_findings}")
+
+    def test_command_palette_catalog_uses_message_catalog(self):
+        en = messages.catalog("en")
+        es = messages.catalog("es")
+        for cmd in ui_cmds.CATALOG:
+            self.assertIn(cmd["group"], en, cmd["id"])
+            self.assertIn(cmd["title"], en, cmd["id"])
+            if cmd["help"]:
+                self.assertIn(cmd["help"], en, cmd["id"])
+            for field in cmd["fields"]:
+                self.assertIn(field["label"], en, f"{cmd['id']}.{field['n']}")
+        cat_en = ui_cmds.catalog(["ollama"], lang="en")
+        cat_es = ui_cmds.catalog(["ollama"], lang="es")
+        by_en = {c["id"]: c for c in cat_en["commands"]}
+        by_es = {c["id"]: c for c in cat_es["commands"]}
+        self.assertEqual(by_en["models"]["title"], en["cmd_title_models"])
+        self.assertEqual(by_es["models"]["title"], es["cmd_title_models"])
+        self.assertNotEqual(by_en["models"]["title"], by_es["models"]["title"])
 
     def test_core_parser_help_uses_catalogue(self):
         tree = ast.parse(Path(cli.__file__).read_text(encoding="utf-8"))

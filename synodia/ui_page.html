@@ -299,6 +299,7 @@
 <script src="/md.js"></script>
 <script>
 "use strict";
+const classicText = (key, values) => globalThis.synodiaLocale.text(key, values);
 // El token llega en el fragmento de la URL (#t=…), que el navegador no envía al servidor; se guarda en la
 // pestaña y se borra de la barra de direcciones.
 const TOKEN = (() => {
@@ -313,7 +314,8 @@ const COLORS = { running: "--live", starting: "--live", queued: "--live", succee
   waiting_quota: "--warn", partial: "--warn" };
 const GLYPH = { completed: "✓", succeeded: "✓", failed: "✗", timeout: "✗", interrupted: "✗", cancelled: "–",
   waiting_quota: "◷", rate_limited: "◷", partial: "◐", running: "◉", starting: "◉", queued: "◌" };
-const KIND = { ask: "consulta", council: "consilio", delegate: "delegada", synthesize: "síntesis", critique: "crítica", compare: "comparación", agent: "agente" };
+const KIND = { ask: "kind_ask", council: "kind_council", delegate: "kind_delegate", synthesize: "kind_synthesize", critique: "kind_critique", compare: "kind_compare", agent: "kind_agent" };
+const kindLabel = k => KIND[k] ? classicText(KIND[k]) : k;
 const LIVE = ["running", "starting", "queued"];
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const color = s => css(COLORS[s] || "--idle");
@@ -321,9 +323,9 @@ const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls;
   if (text != null) e.textContent = text; return e; };
 const fmt = n => n == null ? "?" : n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + "K" : String(Math.round(n));
-const hhmm = t => new Date(t * 1000).toLocaleTimeString("es", { hour: "2-digit", minute: "2-digit" });
+const hhmm = t => new Date(t * 1000).toLocaleTimeString(globalThis.synodiaLocale.language, { hour: "2-digit", minute: "2-digit" });
 const when = t => { const d = new Date(t * 1000), now = new Date();
-  return (d.toDateString() === now.toDateString() ? "" : d.toLocaleDateString("es", { day: "numeric", month: "short" }) + " ") + hhmm(t); };
+  return (d.toDateString() === now.toDateString() ? "" : d.toLocaleDateString(globalThis.synodiaLocale.language, { day: "numeric", month: "short" }) + " ") + hhmm(t); };
 const secs = t => Math.max(0, Math.round(Date.now() / 1000 - t));
 
 // Texto de una respuesta: **negrita** como <b>, todo lo demás como texto (nunca innerHTML con datos).
@@ -342,12 +344,12 @@ async function api(path, body) {
     "X-Synodia-Token": TOKEN }, body: raw ? body : JSON.stringify(body) } : { headers: { "X-Synodia-Token": TOKEN } };
   const r = await fetch(path, opt);
   if (r.status === 403) {        // token de otra ejecución de `synodia ui`: no se reutiliza
-    sessionStorage.removeItem("orqToken"); setLive("sin token: abre la URL que imprime `synodia ui`"); throw new Error("403"); }
+    sessionStorage.removeItem("orqToken"); setLive(classicText("no_token_ui")); throw new Error("403"); }
   let data;
-  try { data = await r.json(); } catch (e) { data = { error: `respuesta no válida del servidor (${r.status})` }; }
+  try { data = await r.json(); } catch (e) { data = { error: classicText("invalid_server_response", { status: r.status }) }; }
   return [r.status, data];
 }
-const showErr = r => { $("c-msg").textContent = (r && (r.error || r.out)) || "error"; };
+const showErr = r => { $("c-msg").textContent = (r && (r.error || r.out)) || classicText("error_generic"); };
 
 let refreshSeq = 0;
 async function refresh() {
@@ -374,8 +376,8 @@ async function poll() {
       lastChange = performance.now();
       await refresh();
     } else if (Date.now() - stateAt > 60000) await refresh();   // V3: cuotas leídas solas y su antigüedad
-    $("s-seq").textContent = "evento " + seq;
-  } catch (e) { if (e.message !== "403") setLive("sin conexión con synodia ui"); } finally { polling = false; }
+    $("s-seq").textContent = classicText("classic_event_seq", { seq });
+  } catch (e) { if (e.message !== "403") setLive(classicText("classic_connection_failed")); } finally { polling = false; }
   if (pollAgain) { pollAgain = false; return poll(); }
   if (document.hidden && !(notifyOn && busy())) return;   // oculta: cero sondeo, salvo para avisar del fin (V5c)
   const recent = performance.now() - lastChange < 30000;
@@ -389,18 +391,21 @@ function setLive(text, running) {
 }
 function renderStatus() {
   const live = S.attempts.filter(a => LIVE.includes(a.status));
-  setLive(live.length ? `${live.length} hilo${live.length > 1 ? "s" : ""} en curso` : "en reposo", live.length > 0);
+  setLive(live.length ? classicText(live.length === 1 ? "classic_threads_running_one" : "classic_threads_running_other", { count: live.length }) : classicText("idle"), live.length > 0);
   const procs = $("s-procs"); procs.textContent = "";
   for (const a of live) { const i = el("i", "run", `◉ ${a.provider} `); const t = el("span", "elapsed"); t.dataset.start = a.started_at || "";
-    t.textContent = a.started_at ? secs(a.started_at) + " s" : "en cola"; i.append(t); procs.append(i); }
+    t.textContent = a.started_at ? secs(a.started_at) + " s" : classicText("queued"); i.append(t); procs.append(i); }
   for (const [k, u] of Object.entries(S.usage7d).sort((a, b) => (b[1].attempts || 0) - (a[1].attempts || 0)).slice(0, 7))
     procs.append(el("i", null, `${k} ${u.succeeded}/${u.attempts}`));
-  procs.title = "7 días: intentos correctos / intentos por modelo";
+  procs.title = classicText("classic_usage_tooltip");
   const p = S.policy;
-  $("s-pol").textContent = `comercial ${p.allow_commercial ? "permitido" : "bloqueado"} · auto ${p.auto_commercial ? "sí" : "no"}`;
+  $("s-pol").textContent = classicText("classic_policy_status", {
+    commercial: p.allow_commercial ? classicText("classic_allowed") : classicText("classic_blocked"),
+    auto: p.auto_commercial ? classicText("classic_yes_lower") : classicText("classic_no_lower"),
+  });
   let inp = 0, out = 0;
   for (const pr of S.providers) if (pr.commercial) { const u = S.usage7d[pr.name] || {}; inp += u.input_total || 0; out += u.output || 0; }
-  $("s-u7").textContent = `7 d comercial: ${fmt(inp)} entrada · ${fmt(out)} salida`;
+  $("s-u7").textContent = classicText("classic_commercial_usage", { input: fmt(inp), output: fmt(out) });
   // Reloj de «pensando… N s»: un intervalo de 1 s solo mientras haya algo en curso; en reposo, ninguno.
   if (live.length && !tick) tick = setInterval(() => { if (document.hidden) return;
     document.querySelectorAll(".elapsed").forEach(e => { if (e.dataset.start) e.textContent = secs(+e.dataset.start) + " s"; }); }, 1000);
@@ -433,7 +438,7 @@ function buildTree() {
       const li = el("li"); const b = el("button", "item" + (sel ? " sel" : ""), (sel ? "● " : "○ ") + pin + label);
       b.title = s.title ? `${s.session} — ${s.title}` : s.session; b.dataset.k = `s:${s.project}/${s.session}`; if (sel) b.setAttribute("aria-current", "true");
       b.onclick = () => openSession(s.project, s.session); li.append(b);
-      li.append(el("div", "meta", `${s.n} turno${s.n === 1 ? "" : "s"} · ${when(s.last)}`));
+      li.append(el("div", "meta", `${classicText(s.n === 1 ? "turns_one" : "turns_other", { count: s.n })} · ${when(s.last)}`));
       if (sel && s.recent) { const h = el("ul", "hist");
         for (const r of s.recent) { const x = el("li"); const g = el("span", "g", GLYPH[r.status] || "·"); g.style.color = color(r.status);
           x.append(g, r.objective); x.title = r.objective; h.append(x); }
@@ -443,16 +448,16 @@ function buildTree() {
   }
   const loose = S.tasks.filter(t => !t.session);
   if (loose.length) {
-    const pj = el("li", "proj"); pj.append("▾ sin sesión ", el("span", "dim", `(${loose.length})`)); ul.append(pj);
+    const pj = el("li", "proj"); pj.append(`▾ ${classicText("classic_no_session")} `, el("span", "dim", `(${loose.length})`)); ul.append(pj);
     for (const t of loose.slice(0, 20)) {
       const li = el("li"); const sel = view.kind === "task" && view.id === t.id;
       const b = el("button", "item" + (sel ? " sel" : "")); const g = el("span", "g", GLYPH[t.status] || "·"); g.style.color = color(t.status);
-      b.append(g, `${KIND[t.kind] || t.kind} · ${t.objective}`); b.title = `${when(t.created_at)} · ${t.objective}`;
+      b.append(g, `${kindLabel(t.kind)} · ${t.objective}`); b.title = `${when(t.created_at)} · ${t.objective}`;
       b.dataset.k = "t:" + t.id; if (sel) b.setAttribute("aria-current", "true");
       b.onclick = () => openTask(t.id); li.append(b); ul.append(li);
     }
   }
-  if (!projects.length && !loose.length) ul.append(el("li", "dim", "Sin actividad todavía. Crea una sesión arriba."));
+  if (!projects.length && !loose.length) ul.append(el("li", "dim", classicText("classic_no_activity")));
 }
 
 /* ---------- panel central: sesión, tarea o salud ---------- */
@@ -464,9 +469,9 @@ function openHealth() { view = { kind: "health" }; renderTree(); renderCenter(tr
 function setTitle(main, extra) { const t = $("t-chat"); t.textContent = ""; t.append(el("b", null, main)); if (extra) t.append(" · " + extra); }
 function whereLine() {
   if (editing && (view.kind !== "session" || view.project !== editing.project || view.session !== editing.session)) editing = null;
-  $("c-where").textContent = view.kind === "session" ? `en ${view.project} / ${view.session}` :
-    view.kind === "project" ? `en ${view.project}: al enviar se crea un chat nuevo` : "sin sesión: la consulta queda suelta";
-  if (editing) $("c-where").append(" · ", el("span", "edit", `editando el turno #${editing.n}: al enviar se crea una rama (Esc cancela)`));
+  $("c-where").textContent = view.kind === "session" ? classicText("classic_where_session", { project: view.project, session: view.session }) :
+    view.kind === "project" ? classicText("classic_where_project", { project: view.project }) : classicText("classic_where_loose");
+  if (editing) $("c-where").append(" · ", el("span", "edit", classicText("classic_editing_turn", { turn: editing.n })));
   $("c-mem").disabled = $("c-budget").disabled = !["session", "project"].includes(view.kind);
 }
 
@@ -523,7 +528,7 @@ function startEdit(t, n) {
 }
 async function retry(t) {                      // reintentar: rama hasta el turno anterior y la misma pregunta
   const provs = [...new Set(t.attempts.map(a => a.provider))];
-  if (!confirm(`¿Reintentar el turno con ${provs.join(" + ")}? Se crea una rama y se vuelve a gastar su cuota.`)) return;
+  if (!confirm(classicText("classic_retry_confirm", { providers: provs.join(" + ") }))) return;
   const r = await fork(t.id, false); if (!r) return;
   const o = t.orq || {}, body = { prompt: t.objective, providers: provs, data: o.data || "personal",
     project: r.project, session: r.session, memory: $("c-mem").checked };
@@ -545,23 +550,23 @@ async function renderCenter(scroll) {
     const [code, turns] = await api(`/api/session?project=${encodeURIComponent(view.project)}&session=${encodeURIComponent(view.session)}`);
     if (code !== 200 || my !== centerSeq) return;
     const cur = sessions.find(x => x.project === view.project && x.session === view.session) || {};
-    setTitle(`${view.project} / ${cur.title || view.session}`, `${turns.length} turno${turns.length === 1 ? "" : "s"}`);
+    setTitle(`${view.project} / ${cur.title || view.session}`, classicText(turns.length === 1 ? "turns_one" : "turns_other", { count: turns.length }));
     const acts = el("span", "chat-acts");
     acts.append(
-      btn("Renombrar", async () => {
-        const t = prompt("Nuevo título para la sesión:", cur.title || view.session);
+      btn(classicText("rename"), async () => {
+        const t = prompt(classicText("classic_rename_prompt"), cur.title || view.session);
         if (t === null || !t.trim()) return;
         const [c, r] = await api("/api/chat", { project: view.project, session: view.session, title: t.trim() });
         if (c !== 200) showErr(r); else await refresh();
       }, "chat:rename"),
-      btn(cur.pinned ? "Desfijar" : "Fijar", async () => {
+      btn(cur.pinned ? classicText("classic_unpin_short") : classicText("classic_pin_short"), async () => {
         const [c, r] = await api("/api/chat", { project: view.project, session: view.session, pinned: !cur.pinned });
         if (c !== 200) showErr(r); else await refresh();
       }, "chat:pin"),
-      btn("Exportar", async () => {
+      btn(classicText("export"), async () => {
         const resp = await fetch(`/api/export?project=${encodeURIComponent(view.project)}&session=${encodeURIComponent(view.session)}`,
           { headers: { "X-Synodia-Token": TOKEN } });
-        if (!resp.ok) { showErr({ error: `error al exportar (${resp.status})` }); return; }
+        if (!resp.ok) { showErr({ error: classicText("export_failed", { status: resp.status }) }); return; }
         const blob = await resp.blob();
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
@@ -571,43 +576,42 @@ async function renderCenter(scroll) {
       }, "chat:export")
     );
     $("t-chat").append(acts);
-    nodes = turns.length ? turns.map((t, i) => turnEl(t, i + 1)) : [el("p", "empty", "Sesión nueva: escribe el primer mensaje abajo.")];
+    nodes = turns.length ? turns.map((t, i) => turnEl(t, i + 1)) : [el("p", "empty", classicText("classic_new_session_empty"))];
   } else if (view.kind === "project") {
     if (!scroll && log.dataset.proj === view.project) { renderSide(); return; }    // V5c: un refresco no pisa lo que se edita
     const [code, d] = await api(`/api/project?project=${encodeURIComponent(view.project)}`);
     if (code !== 200 || my !== centerSeq) return;
-    setTitle(`proyecto · ${view.project}`);
+    setTitle(classicText("classic_project_header", { project: view.project }));
     const box = el("div", "proj-view");
-    const ta = el("textarea"); ta.rows = 10; ta.value = d.instrucciones || ""; ta.placeholder = "Instrucciones del proyecto…";
+    const ta = el("textarea"); ta.rows = 10; ta.value = d.instrucciones || ""; ta.placeholder = classicText("classic_instructions_placeholder");
     const row = el("div", "act"); const msg = el("span", "dim");
-    row.append(btn("Guardar", async () => {
+    row.append(btn(classicText("save"), async () => {
       const [c, r] = await api("/api/project", { project: view.project, instrucciones: ta.value });
-      if (c !== 200) showErr(r); else msg.textContent = `Guardado (${r.chars} caracteres)`;
+      if (c !== 200) showErr(r); else msg.textContent = classicText("classic_saved_chars", { chars: r.chars });
     }, "proj:save"), msg);
-    box.append(el("b", null, "Instrucciones"), ta, row, el("b", null, "Conocimiento"));
+    box.append(el("b", null, classicText("instructions")), ta, row, el("b", null, classicText("knowledge")));
     if (d.conocimiento && d.conocimiento.length) {
       const ul = el("ul");
       for (const f of d.conocimiento) ul.append(el("li", null, `${f.nombre} (${f.bytes} B)`));
       box.append(ul);
     } else {
-      box.append(el("p", "dim", `Sin archivos. Se añaden con: synodia proyecto ${view.project} --agregar RUTA`));
+      box.append(el("p", "dim", classicText("classic_no_knowledge_cli", { project: view.project })));
     }
-    box.append(el("p", "dim know-msg", "Suelta aquí archivos de texto para agregarlos al conocimiento (se rechazan credenciales)."),
-      el("b", null, "Ajustes del proyecto"), settingsEl(view.project));
+    box.append(el("p", "dim know-msg", classicText("classic_drop_knowledge")),
+      el("b", null, classicText("project_settings_short")), settingsEl(view.project));
     nodes = [box];
   } else if (view.kind === "task") {
     const [code, d] = await api("/api/task/" + encodeURIComponent(view.id));
     if (code !== 200 || my !== centerSeq) return;
     const t = { ...d.task, orq: d.task.meta || {}, attempts: d.attempts };
-    setTitle(`${KIND[t.kind] || t.kind} suelta`, t.id); nodes = [turnEl(t, null)];
+    setTitle(classicText("classic_loose_task", { kind: kindLabel(t.kind) }), t.id); nodes = [turnEl(t, null)];
   } else if (view.kind === "health") {
     const [code, h] = await api("/api/health");
     if (code !== 200 || my !== centerSeq) return;
-    setTitle("salud", "chequeo sin tokens"); nodes = healthEls(h); paintHealth(h);
+    setTitle(classicText("classic_health_title"), classicText("classic_health_subtitle")); nodes = healthEls(h); paintHealth(h);
   } else {
     setTitle("synodia");
-    nodes = [el("p", "empty", "Crea una sesión a la izquierda o escribe abajo para una consulta suelta. Cada turno muestra qué decidió " +
-      "el orquestador (a quién envió, por qué, qué contexto y memoria adjuntó y cuánto costó) y la respuesta de cada modelo.")];
+    nodes = [el("p", "empty", classicText("classic_empty_welcome"))];
   }
   keepFocus(log, () => { log.textContent = ""; log.append(...nodes); });
   log.dataset.proj = view.kind === "project" ? view.project : "";
@@ -621,66 +625,76 @@ function orqLine(t) {
   const o = t.orq || {}, parts = [], ms = o.models || {};
   const provs = t.attempts.map(a => a.provider + (ms[a.provider] && ms[a.provider].model
     ? ` (${ms[a.provider].model}, ${ms[a.provider].source})` : "")).join(" + ");
-  parts.push(t.attempts.length > 1 ? `consilio en paralelo: ${provs}` : `enviado a ${provs}`);
-  if (o.route && o.route.length) { const r = o.route.filter(x => x.startsWith("elegido")); if (r.length) parts.push("por regla: " + r.join("; ")); }
+  parts.push(t.attempts.length > 1 ? classicText("classic_orq_council", { providers: provs }) : classicText("classic_orq_sent_to", { providers: provs }));
+  if (o.route && o.route.length) { const r = o.route.filter(x => x.startsWith("elegido")); if (r.length) parts.push(classicText("orq_by_rule", { rules: r.join("; ") })); }
   if (o.session_history && o.session_history.tasks && o.session_history.tasks.length)
-    parts.push(`historial por capas${o.session_history.presupuesto ? " " + o.session_history.presupuesto : ""}: ${o.session_history.tasks.length} turno(s) literales o recuperados` +
-      (o.session_history.resumen ? ` + resumen de ${o.session_history.resumen.covered}` : "") + ` (~${Math.round(o.session_history.chars / 4)} tokens)`);
-  if (o.memory) parts.push(`memoria de ${o.memory.project}: ${o.memory.notes.length} nota(s)`);
-  if (o.selection) parts.push(`contexto: ${o.selection.chosen} fragmento(s) (${(o.selection.terms || []).join(", ")})`);
-  else if (o.context_refs && o.context_refs.length) parts.push(`contexto: ${o.context_refs.length} referencia(s)`);
-  if (o.images && o.images.length) parts.push(`imágenes: ${o.images.length}`);
-  parts.push(`datos ${o.data || "?"}`); if (o.effort) parts.push(`esfuerzo ${o.effort}`);
+    parts.push(classicText("classic_orq_history_layers", {
+      budget: o.session_history.presupuesto ? " " + o.session_history.presupuesto : "",
+      count: o.session_history.tasks.length,
+      summary: o.session_history.resumen ? classicText("classic_orq_summary_covered", { count: o.session_history.resumen.covered }) : "",
+      tokens: Math.round(o.session_history.chars / 4),
+    }));
+  if (o.memory) parts.push(classicText("classic_orq_memory_notes", { project: o.memory.project, count: o.memory.notes.length }));
+  if (o.selection) parts.push(classicText("classic_orq_context_terms", { count: o.selection.chosen, terms: (o.selection.terms || []).join(", ") }));
+  else if (o.context_refs && o.context_refs.length) parts.push(classicText("classic_orq_context_refs", { count: o.context_refs.length }));
+  if (o.images && o.images.length) parts.push(classicText("classic_orq_images", { count: o.images.length }));
+  parts.push(classicText("orq_data", { data: o.data || "?" })); if (o.effort) parts.push(classicText("orq_effort", { effort: o.effort }));
   let inp = 0, out = 0; for (const a of t.attempts) { inp += (a.usage || {}).input_total || 0; out += (a.usage || {}).output || 0; }
-  parts.push(`costo ${fmt(inp)} entrada · ${fmt(out)} salida`);
+  parts.push(classicText("classic_orq_cost", { input: fmt(inp), output: fmt(out) }));
   return parts.join(" · ");
 }
 
+function verdictWord(v) {
+  return v === "aceptada" ? classicText("classic_verdict_accepted") : v === "rechazada" ? classicText("classic_verdict_rejected") : v;
+}
+function byWord(by) {
+  return !by || by === "humano" ? classicText("classic_by_human") : by;
+}
 function turnEl(t, n) {
   const d = el("article", "turn"), o = t.orq || {};
   const sep = el("div", "sep");
   if (n != null) sep.append(el("span", "n", "#" + n));
-  sep.append(el("span", null, `${when(t.created_at)} · ${KIND[t.kind] || t.kind}`));
-  if (t.from_session) sep.append(el("span", "from", `de ${t.from_session}`));
+  sep.append(el("span", null, `${when(t.created_at)} · ${kindLabel(t.kind)}`));
+  if (t.from_session) sep.append(el("span", "from", classicText("tag_from_session", { session: t.from_session })));
   sep.append(el("i"));
   const live = LIVE.includes(t.status);
-  sep.append(o.verdict ? el("span", "v " + (o.verdict === "aceptada" ? "ok" : "bad"), `${o.verdict === "aceptada" ? "✓" : "✗"} ${o.verdict} por ${o.verdict_by || "humano"}`)
-    : live ? el("span", "v run", "◉ en curso") : el("span", "v", t.status === "completed" ? "sin veredicto" : `${GLYPH[t.status] || ""} ${t.status}`));
+  sep.append(o.verdict ? el("span", "v " + (o.verdict === "aceptada" ? "ok" : "bad"), `${o.verdict === "aceptada" ? "✓" : "✗"} ${classicText("classic_verdict_by", { value: verdictWord(o.verdict), by: byWord(o.verdict_by) })}`)
+    : live ? el("span", "v run", classicText("classic_running")) : el("span", "v", t.status === "completed" ? classicText("classic_no_verdict") : `${GLYPH[t.status] || ""} ${t.status}`));
   d.append(sep, prose(t.objective, "you"));
   const ol = el("div", "orq", "synodia "); ol.append(el("span", null, "· " + orqLine(t))); d.append(ol);
   const box = el("div", "answers");
   for (const a of t.attempts) {
     const run = LIVE.includes(a.status), ok = a.status === "succeeded";
     const c = el("div", "ans " + (run ? "run" : ok ? "ok" : "bad")), u = a.usage || {};
-    const h = el("div", "h"); h.append(el("b", null, a.provider + (a.simulated ? " (simulado)" : "")));
+    const h = el("div", "h"); h.append(el("b", null, a.provider + (a.simulated ? classicText("simulated_suffix") : "")));
     if (a.model) h.append(` · ${a.model}`);
     if (run) { const st = ((S && S.attempts.find(x => x.id === a.id)) || {}).started_at; const e = el("span", "elapsed");
-      if (st) { e.dataset.start = st; e.textContent = secs(st) + " s"; } else e.textContent = "en cola";
-      h.append(" · pensando… ", e); }
-    else h.append(` · ${a.duration_s ?? "?"} s · ${fmt(u.input_total)} → ${fmt(u.output)}` + (u.input_cached ? ` (caché ${fmt(u.input_cached)})` : ""));
+      if (st) { e.dataset.start = st; e.textContent = secs(st) + " s"; } else e.textContent = classicText("queued");
+      h.append(classicText("classic_thinking_inline"), e); }
+    else h.append(` · ${a.duration_s ?? "?"} s · ${fmt(u.input_total)} → ${fmt(u.output)}` + (u.input_cached ? classicText("classic_cached_inline", { cached: fmt(u.input_cached) }) : ""));
     c.append(h, run ? liveBox(a.id, t.id, liveText[a.id] || "")
       : a.output ? answerEl(a.output) : prose(a.error_class ? `[${a.error_class}] ${(a.error || "").slice(0, 500)}` : ""));
     if (t.attempts.length > 1 && ok) {                    // veredicto por respuesta en consilio
       const av = (o.attempt_verdicts || {})[a.id], r = el("div", "act");
-      if (av) r.append(el("span", null, `${av.value} por ${av.by}`));
-      else { r.append(el("span", "lbl", "¿esta respuesta sirve?"));
-        r.append(btn("Sí", () => verdict(t.id, "aceptada", a.id), `${a.id}:si`), btn("No", () => verdict(t.id, "rechazada", a.id), `${a.id}:no`)); }
+      if (av) r.append(el("span", null, classicText("classic_verdict_by", { value: verdictWord(av.value), by: byWord(av.by) })));
+      else { r.append(el("span", "lbl", classicText("is_this_helpful")));
+        r.append(btn(classicText("yes"), () => verdict(t.id, "aceptada", a.id), `${a.id}:si`), btn(classicText("no"), () => verdict(t.id, "rechazada", a.id), `${a.id}:no`)); }
       c.append(r);
     }
     box.append(c);
   }
   d.append(box);
   const act = el("div", "act");
-  if (t.kind === "agent") act.append(btn("Revisar cambios", () => { if (window.Review) Review.open(t.id); }, `${t.id}:revisar`));
+  if (t.kind === "agent") act.append(btn(classicText("review_changes"), () => { if (window.Review) Review.open(t.id); }, `${t.id}:revisar`));
   if (t.kind === "agent" && ["plan", "preguntar", "lectura"].includes(o.modo) && t.status === "completed" && !o.discarded)
-    act.append(btn("Aprobar plan", () => approvePlan(t.id), `${t.id}:plan`));
-  if (!o.verdict && ["completed", "partial"].includes(t.status)) act.append(el("span", "lbl", "¿Te sirve?"),
-    btn("Aceptar", () => verdict(t.id, "aceptada"), `${t.id}:si`), btn("Rechazar", () => verdict(t.id, "rechazada"), `${t.id}:no`));
-  if (live) act.append(btn("Detener", () => cancel(t.id), `${t.id}:cancelar`));
+    act.append(btn(classicText("classic_approve_plan"), () => approvePlan(t.id), `${t.id}:plan`));
+  if (!o.verdict && ["completed", "partial"].includes(t.status)) act.append(el("span", "lbl", classicText("classic_helpful_q")),
+    btn(classicText("accept"), () => verdict(t.id, "aceptada"), `${t.id}:si`), btn(classicText("reject"), () => verdict(t.id, "rechazada"), `${t.id}:no`));
+  if (live) act.append(btn(classicText("stop"), () => cancel(t.id), `${t.id}:cancelar`));
   if (n != null && view.kind === "session" && !live && t.kind === "ask") act.append(
-    btn("Editar", () => startEdit(t, n), `${t.id}:editar`),
-    btn("Reintentar", () => retry(t), `${t.id}:reintentar`),
-    btn("Bifurcar", () => branchHere(t), `${t.id}:bifurcar`));
+    btn(classicText("edit"), () => startEdit(t, n), `${t.id}:editar`),
+    btn(classicText("retry_short"), () => retry(t), `${t.id}:reintentar`),
+    btn(classicText("fork"), () => branchHere(t), `${t.id}:bifurcar`));
   if (act.childNodes.length) d.append(act);
   return d;
 }
@@ -695,7 +709,7 @@ async function verdict(id, value, attempt) {
   await renderCenter();
 }
 async function approvePlan(id) {        // V2: ejecuta el plan en modo edición, en una copia nueva
-  if (!confirm("¿Aprobar este plan y ejecutarlo en modo edición (en una copia de trabajo)?")) return;
+  if (!confirm(classicText("classic_approve_plan_confirm"))) return;
   const [code, r] = await api("/api/approve-plan", { task: id }); if (code !== 202) showErr(r); await poll(); }
 async function cancel(id) { const [code, r] = await api("/api/cancel", { task: id }); if (code !== 200) showErr(r); await poll(); }
 async function memory(id, action) { const [code, r] = await api("/api/memory", { id, action }); if (code !== 200) showErr(r); await renderCenter(); }
@@ -704,19 +718,19 @@ async function memory(id, action) { const [code, r] = await api("/api/memory", {
 function paintHealth(h) {
   const warn = h.checks.filter(c => c.s !== "ok").length, fail = h.checks.some(c => c.s === "fallo");
   const b = $("s-health"); b.className = fail ? "bad" : warn ? "warn" : "ok";
-  b.textContent = (fail ? "salud: fallo" : warn ? `salud: ${warn} aviso(s)` : "salud ok") + (h.pending.length ? ` · ${h.pending.length} propuesta(s)` : "");
+  b.textContent = (fail ? classicText("classic_health_fail") : warn ? classicText("classic_health_warn", { count: warn }) : classicText("classic_health_ok")) + (h.pending.length ? classicText("classic_health_proposals", { count: h.pending.length }) : "");
 }
 async function loadHealth(show) { const [code, h] = await api("/api/health"); if (code === 200) paintHealth(h); if (show) openHealth(); }
 function healthEls(h) {
   const out = [];
   for (const c of h.checks) { const d = el("div", "check", `${c.s === "ok" ? "✓" : c.s === "fallo" ? "✗" : "!"} ${c.what}: ${c.detail}`);
     d.style.color = c.s === "ok" ? "var(--ok)" : c.s === "fallo" ? "var(--bad)" : "var(--warn)"; out.push(d); }
-  const sep = el("div", "sep"); sep.style.marginTop = "18px"; sep.append(el("span", null, `memoria propuesta por agentes (${h.pending.length})`), el("i")); out.push(sep);
-  if (!h.pending.length) out.push(el("div", "dim", "Nada pendiente."));
+  const sep = el("div", "sep"); sep.style.marginTop = "18px"; sep.append(el("span", null, classicText("classic_proposed_memory", { count: h.pending.length })), el("i")); out.push(sep);
+  if (!h.pending.length) out.push(el("div", "dim", classicText("nothing_pending")));
   for (const n of h.pending) {
-    const c = el("div", "card"); c.append(el("div", "dim", `[${n.id}] ${n.kind} · ${n.project} · de ${n.source || "?"}`), prose(n.text));
+    const c = el("div", "card"); c.append(el("div", "dim", `[${n.id}] ${classicText("proposal_meta", { kind: n.kind, project: n.project, source: n.source || "?" })}`), prose(n.text));
     const r = el("div", "act");
-    r.append(btn("Aceptar", () => memory(n.id, "accept"), `m${n.id}:si`), btn("Rechazar", () => memory(n.id, "reject"), `m${n.id}:no`));
+    r.append(btn(classicText("accept"), () => memory(n.id, "accept"), `m${n.id}:si`), btn(classicText("reject"), () => memory(n.id, "reject"), `m${n.id}:no`));
     c.append(r); out.push(c);
   }
   return out;
@@ -734,15 +748,15 @@ function buildProviders() {
     i.onchange = () => pick(value, i.checked); name.append(i, " " + text); l.append(name);
     if (hint) l.append(el("span", "hint" + (low ? " low" : ""), hint));
     box.append(l); };
-  add("auto", "auto (reglas)", "elige según la pregunta", false, true);
+  add("auto", classicText("classic_auto"), classicText("classic_auto_hint"), false, true);
   const inst = S.providers.filter(p => p.installed);
-  if (inst.some(p => p.commercial)) box.append(el("div", "grp", "comerciales"));
+  if (inst.some(p => p.commercial)) box.append(el("div", "grp", classicText("classic_paid_group")));
   for (const p of inst.filter(x => x.commercial)) {
     const rem = (p.windows || []).length ? Math.min(...p.windows.map(w => w.remaining)) : null;    // la ventana que más limita
-    const hint = p.confirmed === false ? "sin confirmar" : p.reserve ? "reserva" : rem != null ? `${Math.round(rem)}%` : "sin dato";
+    const hint = p.confirmed === false ? classicText("classic_unconfirmed_short") : p.reserve ? classicText("classic_reserve_short") : rem != null ? `${Math.round(rem)}%` : classicText("no_data");
     add(p.name, p.name, hint, p.reserve || p.confirmed === false || (rem != null && rem <= 5));
   }
-  if (inst.some(p => !p.commercial)) box.append(el("div", "grp", "locales · sin cuota"));
+  if (inst.some(p => !p.commercial)) box.append(el("div", "grp", classicText("classic_local_group")));
   for (const p of inst.filter(x => !x.commercial)) add(p.name, p.name);
   showPicked();
 }
@@ -755,8 +769,8 @@ function pick(value, on) {
 }
 function showPicked() {
   const sel = [...$("c-provs").querySelectorAll("input:checked")].map(i => i.value);
-  $("c-to").textContent = sel.includes("auto") || !sel.length ? "auto (reglas)"
-    : sel.length > 3 ? `${sel.slice(0, 2).join(" + ")} + ${sel.length - 2} más` : sel.join(" + ");
+  $("c-to").textContent = sel.includes("auto") || !sel.length ? classicText("classic_auto")
+    : sel.length > 3 ? classicText("classic_more_providers", { shown: sel.slice(0, 2).join(" + "), more: sel.length - 2 }) : sel.join(" + ");
 }
 document.addEventListener("click", e => { const d = $("c-pick"); if (d.open && !d.contains(e.target)) d.open = false; });
 $("c-pick").addEventListener("keydown", e => { if (e.key === "Escape") { $("c-pick").open = false; $("c-pick").querySelector("summary").focus(); } });
@@ -766,7 +780,7 @@ async function send() {
   const msg = $("c-msg"); msg.textContent = "";
   const provs = [...$("c-provs").querySelectorAll("input:checked")].map(i => i.value);
   const providers = provs.includes("auto") ? ["auto"] : provs;
-  if (!providers.length) { msg.textContent = "Elige al menos un modelo o auto."; return; }
+  if (!providers.length) { msg.textContent = classicText("classic_pick_provider_err"); return; }
   const prompt = $("c-prompt").value.trim(); if (!prompt) return;
   const body = { prompt, providers, data: $("c-data").value, effort: $("c-effort").value };
   if (view.kind === "project") { view = { kind: "session", project: view.project, session: newSessionName() }; renderTree(); }  // V5c
@@ -788,9 +802,9 @@ async function send() {
   $("c-send").disabled = true;
   try {
     const [code, r] = await api("/api/ask", body);
-    if (code !== 202) { msg.textContent = r.error || "error"; return; }
+    if (code !== 202) { msg.textContent = r.error || classicText("error_generic"); return; }
     $("c-prompt").value = ""; imgs = []; files = []; paintImgs(); lastChange = performance.now();
-    if (view.kind !== "session") msg.textContent = "Enviada: aparece en «sin sesión».";
+    if (view.kind !== "session") msg.textContent = classicText("classic_sent_no_session");
     await refresh(); poll();
   } catch (e) { showErr({ error: String(e.message || e) }); } finally { $("c-send").disabled = false; }
 }
@@ -800,12 +814,12 @@ let imgs = [];
 function paintImgs() {
   const box = $("c-imgs"); box.textContent = "";
   for (const im of imgs) {
-    const b = document.createElement("button"); b.type = "button"; b.title = "quitar " + im.name;
+    const b = document.createElement("button"); b.type = "button"; b.title = classicText("remove_item", { name: im.name });
     b.textContent = `${im.name} ×`; b.onclick = () => { imgs = imgs.filter(x => x !== im); paintImgs(); };
     box.appendChild(b);
   }
   for (const f of files) {
-    const b = document.createElement("button"); b.type = "button"; b.title = "quitar " + f.name;
+    const b = document.createElement("button"); b.type = "button"; b.title = classicText("remove_item", { name: f.name });
     b.textContent = `▤ ${f.name} ×`; b.onclick = () => { files = files.filter(x => x !== f); paintImgs(); };
     box.appendChild(b);
   }
@@ -813,12 +827,12 @@ function paintImgs() {
 async function addImages(files) {
   const msg = $("c-msg"); msg.textContent = "";
   for (const f of files) {
-    if (imgs.length >= 4) { msg.textContent = "Máximo 4 imágenes."; break; }
-    if (f.size > 5000000) { msg.textContent = `${f.name}: supera 5 MB.`; continue; }
+    if (imgs.length >= 4) { msg.textContent = classicText("max_images"); break; }
+    if (f.size > 5000000) { msg.textContent = classicText("file_too_large_image", { name: f.name }); continue; }
     try {
       const [code, r] = await api("/api/image", f);
-      if (code !== 200) { msg.textContent = `${f.name}: ${r.error || "rechazada"}`; continue; }
-      if (!imgs.some(x => x.sha === r.sha256_16)) imgs.push({ sha: r.sha256_16, name: f.name || "captura" });
+      if (code !== 200) { msg.textContent = `${f.name}: ${r.error || classicText("rejected_fem")}`; continue; }
+      if (!imgs.some(x => x.sha === r.sha256_16)) imgs.push({ sha: r.sha256_16, name: f.name || classicText("screenshot_name") });
     } catch (e) { showErr({ error: String(e.message || e) }); }
   }
   paintImgs();
@@ -848,12 +862,12 @@ let files = [];                  // texto adjunto, subido por /api/attach; el en
 const IMG_RE = /^image\/(png|jpeg|webp)$/;
 const hasFiles = e => [...((e.dataTransfer || {}).types || [])].includes("Files");
 async function uploadText(f, project) {
-  if (f.size > 200000) throw new Error(`${f.name}: supera 200 KB`);
+  if (f.size > 200000) throw new Error(classicText("file_too_large_text", { name: f.name }));
   const q = project ? "?project=" + encodeURIComponent(project) : "";
   const r = await fetch("/api/attach" + q, { method: "POST", body: f, headers: { "Content-Type": "application/octet-stream",
     "X-Synodia-Token": TOKEN, "X-Nombre": encodeURIComponent(f.name || "") } });
-  let d; try { d = await r.json(); } catch (e) { d = { error: `respuesta no válida (${r.status})` }; }
-  if (r.status !== 200) throw new Error(`${f.name}: ${d.error || "rechazado"}`);
+  let d; try { d = await r.json(); } catch (e) { d = { error: classicText("invalid_response", { status: r.status }) }; }
+  if (r.status !== 200) throw new Error(`${f.name}: ${d.error || classicText("rejected")}`);
   return d;
 }
 async function addFiles(list) {
@@ -861,7 +875,7 @@ async function addFiles(list) {
   const ims = list.filter(f => IMG_RE.test(f.type)), txt = list.filter(f => !IMG_RE.test(f.type));
   if (ims.length) await addImages(ims);
   for (const f of txt) {
-    if (files.length >= 5) { msg.textContent = "Máximo 5 archivos de texto."; break; }
+    if (files.length >= 5) { msg.textContent = classicText("max_text_files"); break; }
     try { const d = await uploadText(f); if (!files.some(x => x.sha === d.sha256_16)) files.push({ sha: d.sha256_16, name: d.nombre }); }
     catch (e) { msg.textContent = String(e.message || e); }
   }
@@ -870,7 +884,7 @@ async function addFiles(list) {
 async function addKnowledge(list) {        // soltar sobre la vista de proyecto = conocimiento del proyecto
   const out = [];
   for (const f of list) {
-    try { await uploadText(f, view.project); out.push(`${f.name}: agregado`); } catch (e) { out.push(String(e.message || e)); }
+    try { await uploadText(f, view.project); out.push(classicText("file_added", { name: f.name })); } catch (e) { out.push(String(e.message || e)); }
   }
   $("log").dataset.proj = ""; await renderCenter();
   const n = document.querySelector(".know-msg"); if (n) n.textContent = out.join(" · ");
@@ -904,26 +918,26 @@ function inView(t) {
 }
 function renderSide() {
   if ($("side").hidden || !S) return;
-  $("side-sub").textContent = view.kind === "session" ? `${view.project} / ${view.session}` : view.kind === "project" ? view.project : "recientes";
+  $("side-sub").textContent = view.kind === "session" ? `${view.project} / ${view.session}` : view.kind === "project" ? view.project : classicText("classic_recent");
   keepFocus($("side-list"), buildSide);
 }
 function buildSide() {
   const ul = $("side-list"); ul.textContent = "";
   const rows = S.tasks.filter(inView).slice(0, 25);
-  if (!rows.length) { ul.append(el("li", "dim", "Sin resultados en esta vista.")); return; }
+  if (!rows.length) { ul.append(el("li", "dim", classicText("classic_side_empty"))); return; }
   for (const t of rows) {
     const li = el("li"), atts = S.attempts.filter(a => a.task_id === t.id);
     const g = el("span", null, GLYPH[t.status] || "·"); g.style.color = color(t.status);
     const tok = atts.reduce((n, a) => n + ((a.usage || {}).input_total || 0) + ((a.usage || {}).output || 0), 0);
-    li.append(g, el("b", null, KIND[t.kind] || t.kind), el("span", "dim", when(t.created_at)),
-      el("span", "dim", atts.map(a => a.provider).join(", ")), el("span", "dim", tok ? fmt(tok) + " tok" : ""));
+    li.append(g, el("b", null, kindLabel(t.kind)), el("span", "dim", when(t.created_at)),
+      el("span", "dim", atts.map(a => a.provider).join(", ")), el("span", "dim", tok ? classicText("classic_tok_short", { count: fmt(tok) }) : ""));
     if (t.kind === "agent") {
       const c = changesCache[t.id], sp = el("span");
-      if (c) sp.append(el("span", "plus", "+" + c.plus), " ", el("span", "minus", "−" + c.minus), el("span", "dim", ` ${c.n} arch.`));
+      if (c) sp.append(el("span", "plus", "+" + c.plus), " ", el("span", "minus", "−" + c.minus), el("span", "dim", classicText("classic_files_short", { count: c.n })));
       else if (!LIVE.includes(t.status)) loadChanges(t.id);
-      li.append(sp, btn("cambios", () => { if (window.Review) Review.open(t.id); }, `side:${t.id}:rv`));
+      li.append(sp, btn(classicText("classic_changes_btn"), () => { if (window.Review) Review.open(t.id); }, `side:${t.id}:rv`));
     }
-    li.append(btn("ver", () => t.session ? openSession(t.project || "general", t.session) : openTask(t.id), `side:${t.id}:ver`),
+    li.append(btn(classicText("classic_view_btn"), () => t.session ? openSession(t.project || "general", t.session) : openTask(t.id), `side:${t.id}:ver`),
       el("span", "obj", t.objective || ""));
     ul.append(li);
   }
@@ -939,48 +953,49 @@ $("s-side").onclick = () => toggleSide();
 $("side-x").onclick = () => toggleSide(false);
 
 /* ---------- V5c: ajustes del proyecto (modo de permisos V2, umbral, cadena V4, historial V3) ---------- */
-const MODE_TXT = { preguntar: "preguntar siempre", lectura: "lectura automática", edicion: "edición automática en copia", plan: "solo plan" };
+const MODE_TXT = { preguntar: "classic_mode_ask", lectura: "classic_mode_read", edicion: "classic_mode_edit", plan: "classic_mode_plan" };
+const modeLabel = m => MODE_TXT[m] ? classicText(MODE_TXT[m]) : m;
 function settingsEl(project) {
   const box = el("div", "settings"), msg = el("span", "dim");
-  box.append(el("span", "dim", "Cargando ajustes…"));
+  box.append(el("span", "dim", classicText("reading_settings")));
   api("/api/settings?project=" + encodeURIComponent(project)).then(([code, d]) => {
     box.textContent = "";
-    if (code !== 200) { box.append(el("span", "dim", d.error || "error")); return; }
-    const modo = el("select"); for (const m of d.modos) { const o = el("option", null, MODE_TXT[m] || m); o.value = m; modo.append(o); }
+    if (code !== 200) { box.append(el("span", "dim", d.error || classicText("error_generic"))); return; }
+    const modo = el("select"); for (const m of d.modos) { const o = el("option", null, modeLabel(m)); o.value = m; modo.append(o); }
     modo.value = d.permisos.modo;
     const umbral = el("input"); umbral.type = "text"; umbral.inputMode = "numeric"; umbral.value = d.permisos.umbral_tokens ?? "";
-    umbral.placeholder = "sin umbral";
+    umbral.placeholder = classicText("no_threshold");
     const cadena = el("input"); cadena.type = "text"; cadena.value = d.orquestacion.cadena.join(", ");
     const ejec = el("input"); ejec.type = "text"; ejec.value = d.orquestacion.ejecutores.join(", ");
     const lista = v => v.split(",").map(x => x.trim()).filter(Boolean);
     const notif = el("input"); notif.type = "checkbox"; notif.checked = notifyOn;
-    const nlab = el("label"); nlab.append(notif, " con la ventana oculta (de este equipo)");
+    const nlab = el("label"); nlab.append(notif, " ", classicText("classic_notify_hidden"));
     notif.onchange = async () => {
       if (notif.checked && "Notification" in window && Notification.permission !== "granted") await Notification.requestPermission();
       notifyOn = notif.checked && "Notification" in window && Notification.permission === "granted";
       notif.checked = notifyOn; localStorage.setItem("orqNotify", notifyOn ? "1" : "0");
     };
-    box.append(el("span", null, "Modo de permisos"), modo, el("span", null, "Umbral de gasto (tokens)"), umbral,
-      el("span", null, "Orquestador (cadena)"), cadena, el("span", null, "Ejecutores"), ejec,
-      el("span", null, "Historial por defecto"), el("span", "dim", `${d.presupuesto} (config.session_budget); cada chat lo cambia en el compositor`),
-      el("span", null, "Avisar al terminar"), nlab, el("span"),
-      btn("Guardar ajustes", async () => {
+    box.append(el("span", null, classicText("classic_perm_mode")), modo, el("span", null, classicText("classic_spend_threshold")), umbral,
+      el("span", null, classicText("classic_orchestrator_chain")), cadena, el("span", null, classicText("executors_cap")), ejec,
+      el("span", null, classicText("classic_default_history")), el("span", "dim", classicText("classic_default_history_val", { budget: d.presupuesto })),
+      el("span", null, classicText("classic_notify_label")), nlab, el("span"),
+      btn(classicText("classic_save_settings"), async () => {
         const u = umbral.value.trim();
-        if (u && !/^\d+$/.test(u)) { msg.textContent = "El umbral debe ser un entero."; return; }
+        if (u && !/^\d+$/.test(u)) { msg.textContent = classicText("classic_threshold_int_err"); return; }
         const [c, r] = await api("/api/settings", { project, modo: modo.value, umbral_tokens: u ? Number(u) : null,
           cadena: lista(cadena.value), ejecutores: lista(ejec.value) });
-        msg.textContent = c === 200 ? `Guardado: ${MODE_TXT[r.permisos.modo]} · ${r.orquestacion.cadena.join(" → ")}` : (r.error || "error");
+        msg.textContent = c === 200 ? classicText("saved_detail", { detail: `${modeLabel(r.permisos.modo)} · ${r.orquestacion.cadena.join(" → ")}` }) : (r.error || classicText("error_generic"));
       }, "proj:settings"));
     box.append(el("span"), msg);
-    modo.title = "lectura: solo lee · edición: escribe en una copia que revisas antes de aplicar · plan: propone sin ejecutar · preguntar: aprueba cada paso. Aplicar a la carpeta real siempre pregunta.";
+    modo.title = classicText("classic_perm_mode_tooltip");
   });
   return box;
 }
 
 /* ---------- V5c: atajos y avisos ---------- */
-const KEYS = [["Ctrl+Enter", "enviar"], ["Esc", "detener la respuesta en curso de este chat (o cancelar la edición)"],
-  ["Ctrl+K", "paleta: cualquier acción de Synodia"], ["Ctrl+Shift+F", "buscar en chats"], ["Alt+N", "chat nuevo en el proyecto actual"], ["Ctrl+B", "panel de resultados y cambios"],
-  ["Ctrl+,", "ajustes del proyecto"], ["F1", "esta ayuda"]];
+const KEYS = [["Ctrl+Enter", classicText("classic_key_send")], ["Esc", classicText("classic_key_esc")],
+  ["Ctrl+K", classicText("classic_key_palette")], ["Ctrl+Shift+F", classicText("key_search")], ["Alt+N", classicText("classic_key_new_chat")], ["Ctrl+B", classicText("classic_key_panel")],
+  ["Ctrl+,", classicText("classic_key_settings")], ["F1", classicText("classic_key_help")]];
 for (const [k, d] of KEYS) { const tr = el("tr"); const td = el("td"); td.append(el("kbd", null, k)); tr.append(td, el("td", null, d)); $("keys-t").append(tr); }
 const curProject = () => view.project || $("c-proj").value.trim() || "general";
 function stopCurrent() {
@@ -991,11 +1006,11 @@ function stopCurrent() {
 $("s-keys").onclick = () => { $("keys").hidden = !$("keys").hidden; };
 $("s-pal").onclick = () => { if (window.Palette) Palette.open(view.kind === "task" ? { task: view.id } : {}); };
 $("q-refresh").onclick = async () => {        // D41: models --refresh desde la app (lectura sin tokens)
-  const b = $("q-refresh"); b.disabled = true; b.textContent = "leyendo…";
+  const b = $("q-refresh"); b.disabled = true; b.textContent = classicText("reading");
   try { const [st, r] = await api("/api/run", { id: "models", args: { refresh: true } });
-    b.title = st === 200 && r.ok ? "leído " + new Date().toLocaleTimeString() : (r.error || r.out || "error").slice(-300);
+    b.title = st === 200 && r.ok ? classicText("classic_read_at", { time: new Date().toLocaleTimeString(globalThis.synodiaLocale.language) }) : (r.error || r.out || classicText("error_generic")).slice(-300);
     await refresh(); }
-  finally { b.disabled = false; b.textContent = "refrescar"; }
+  finally { b.disabled = false; b.textContent = classicText("classic_refresh"); }
 };
 document.addEventListener("keydown", e => {
   if (e.defaultPrevented || document.querySelector(".rv-dr")) return;     // la revisión tiene sus propias teclas
@@ -1021,7 +1036,7 @@ function notifyDone() {        // sin sondeo extra en reposo: con la ventana ocu
     for (const id of wasLive) {
       const t = S.tasks.find(x => x.id === id);
       if (live.has(id) || !t) continue;
-      const n = new Notification(`Synodia · ${KIND[t.kind] || t.kind} ${GLYPH[t.status] || ""}`, { body: (t.objective || "").slice(0, 140), tag: id });
+      const n = new Notification(`Synodia · ${kindLabel(t.kind)} ${GLYPH[t.status] || ""}`, { body: (t.objective || "").slice(0, 140), tag: id });
       n.onclick = () => { window.focus(); if (t.session) openSession(t.project || "general", t.session); else openTask(id); n.close(); };
     }
   wasLive = live;
@@ -1033,39 +1048,39 @@ function renderQuotas() {
   const bar = r => { const n = Math.round(Math.max(0, Math.min(100, r)) / 10); return "█".repeat(n) + "░".repeat(10 - n); };
   for (const p of S.providers.filter(x => x.commercial)) {
     const q = el("div", "q"), u = S.usage7d[p.name] || {};
-    const nm = el("div", "name", p.name); nm.append(el("small", null, p.default_model || "modelo por defecto")); q.append(nm);
+    const nm = el("div", "name", p.name); nm.append(el("small", null, p.default_model || classicText("classic_default_model"))); q.append(nm);
     for (const w of p.windows || []) {
-      const m = el("div", "meter", (w.window === "semanal" ? "sem " : " 5h ")); const e = el("em", w.remaining <= 5 ? "low" : "", bar(w.remaining));
+      const m = el("div", "meter", (w.window === "semanal" ? classicText("classic_window_week_short") : classicText("classic_window_five_short"))); const e = el("em", w.remaining <= 5 ? "low" : "", bar(w.remaining));
       m.append(e, ` ${String(Math.round(w.remaining)).padStart(3)}%` + (w.left ? `  ↻ ${w.left}` : ""));
-      if (p.name === "claude") m.append(` · hace ${Math.max(0, w.age_min)} min`);
-      m.title = `${w.window} ${w.remaining}%` + (w.resets_at ? ` · renueva ${w.resets_at}` : "") + (w.source ? ` · fuente: ${w.source}` : "");
+      if (p.name === "claude") m.append(` · ${classicText("time_min_ago", { count: Math.max(0, w.age_min) })}`);
+      m.title = `${w.window} ${w.remaining}%` + (w.resets_at ? classicText("classic_resets_meta", { at: w.resets_at }) : "") + (w.source ? classicText("classic_source_meta", { source: w.source }) : "");
       q.append(m);
     }
-    if (!(p.windows || []).length) q.append(el("div", "warnline", "cuota: sin dato oficial"));
+    if (!(p.windows || []).length) q.append(el("div", "warnline", classicText("classic_quota_missing")));
     else {                       // V3: antigüedad de la lectura; Claude solo se actualiza al llamarlo
       const age = Math.min(...p.windows.map(w => w.age_min ?? 0));
       const auto = S.cuotas_auto && (S.cuotas_auto.lecturas || {})[p.name];
-      const a = el("div", "cost", `leída hace ${age < 1 ? "<1" : age} min` + (p.name === "claude" ? " · se actualiza al llamarlo"
-        : S.cuotas_auto ? ` · auto cada ${Math.round(S.cuotas_auto.intervalo_s / 60)} min` : ""));
-      if (auto && !auto.ok) { a.className = "warnline"; a.title = auto.error || ""; a.textContent += " · última lectura falló"; }
+      const a = el("div", "cost", classicText("classic_read_ago", { age: age < 1 ? "<1" : age }) + (p.name === "claude" ? classicText("classic_updates_on_call")
+        : S.cuotas_auto ? classicText("classic_auto_every", { mins: Math.round(S.cuotas_auto.intervalo_s / 60) }) : ""));
+      if (auto && !auto.ok) { a.className = "warnline"; a.title = auto.error || ""; a.textContent += classicText("classic_last_read_failed"); }
       q.append(a);
     }
     if (p.name === "claude") {
-      const button = el("button", null, "Corregir cuota");
+      const button = el("button", null, classicText("fix_quota"));
       button.type = "button";
       button.onclick = () => Palette.open({ command: "quota-set", onSuccess: refresh,
         args: { provider: "claude", window: "Weekly Limit Remaining" } });
       q.append(el("div", "warnline", p.quota_needs_confirmation
-        ? "Cuota por confirmar. Auto omite Claude hasta tener una lectura reciente."
-        : "El uso directo en Claude puede cambiar esta cuota."), button);
+        ? classicText("claude_quota_unconfirmed")
+        : classicText("claude_direct_use_note")), button);
     }
-    q.append(el("div", "cost", (p.fixed ? `~${fmt(p.fixed.tokens)} fijos/llamada · ` : "") + `7 d ${u.attempts || 0} int · ${fmt(u.input_total)} entrada`));
-    if (p.confirmed === false) q.append(el("div", "warnline", "cuenta sin confirmar"));
-    else if (p.reserve) q.append(el("div", "warnline", "en reserva: solo con --use-reserve"));
+    q.append(el("div", "cost", (p.fixed ? classicText("classic_fixed_per_call", { tokens: fmt(p.fixed.tokens) }) : "") + classicText("classic_week_summary", { attempts: u.attempts || 0, input: fmt(u.input_total) })));
+    if (p.confirmed === false) q.append(el("div", "warnline", classicText("account_unconfirmed")));
+    else if (p.reserve) q.append(el("div", "warnline", classicText("classic_reserve_cli")));
     box.append(q);
   }
   const loc = S.providers.filter(x => !x.commercial && x.installed);
-  const l = el("div", "local"); l.append(el("span", null, `${loc.length} modelos locales`), " sin cuota: " + loc.map(x => x.name).join(", "));
+  const l = el("div", "local"); l.append(el("span", null, classicText("classic_local_models_count", { count: loc.length })), classicText("classic_no_quota_list", { providers: loc.map(x => x.name).join(", ") }));
   box.append(l);
 }
 
@@ -1106,7 +1121,7 @@ function layout() {
         bend: [(n.x + pn.x) / 2 + (cym - n.y) * .15, (n.y + pn.y) / 2 + (n.x - cxm) * .15] });
     }
   });
-  $("t-net").textContent = `· ${tasks.length} tareas · ${edges.filter(e => e.att).length} intentos`;
+  $("t-net").textContent = classicText("classic_net_summary", { tasks: tasks.length, attempts: edges.filter(e => e.att).length });
 }
 
 function draw(now) {
@@ -1165,9 +1180,9 @@ cv.addEventListener("mousemove", ev => {
   hover = nodes.find(n => n.kind !== "core" && (n.x - x) ** 2 + (n.y - y) ** 2 < (n.rad + 5) ** 2) || null;
   if (!hover) { tip.style.display = "none"; cv.style.cursor = "default"; return; }
   cv.style.cursor = hover.kind === "task" ? "pointer" : "default";
-  tip.textContent = hover.kind === "task" ? `${KIND[hover.t.kind] || hover.t.kind} · ${hover.t.status} · ${when(hover.t.created_at)} — ${hover.t.objective.slice(0, 140)}`
-    : `${hover.p.name} · ${hover.p.commercial ? "comercial" : "local"}` + (hover.p.remaining != null ? ` · ${hover.p.remaining}%` : "")
-      + (hover.p.account ? ` · cuenta ${hover.p.account}` : "");
+  tip.textContent = hover.kind === "task" ? `${kindLabel(hover.t.kind)} · ${hover.t.status} · ${when(hover.t.created_at)} — ${hover.t.objective.slice(0, 140)}`
+    : `${hover.p.name} · ${hover.p.commercial ? classicText("classic_commercial_word") : classicText("local_label")}` + (hover.p.remaining != null ? ` · ${hover.p.remaining}%` : "")
+      + (hover.p.account ? classicText("classic_account_meta", { account: hover.p.account }) : "");
   tip.style.left = Math.min(x + 14, W - 200) + "px"; tip.style.top = (y + 10) + "px"; tip.style.display = "block";
 });
 cv.addEventListener("mouseleave", () => { $("tip").style.display = "none"; });
@@ -1183,7 +1198,7 @@ $("p-search").addEventListener("input", () => {
     const [code, hits] = await api("/api/search?q=" + encodeURIComponent(q));
     box.textContent = "";
     if (code !== 200 || !Array.isArray(hits)) return;
-    if (!hits.length) { box.append(el("span", "dim", "Sin resultados.")); return; }
+    if (!hits.length) { box.append(el("span", "dim", classicText("no_results"))); return; }
     for (const h of hits) {
       const b = el("button", null, `${h.project}/${h.session} · ${h.campo}: ${h.fragmento}`);
       b.onclick = () => { openSession(h.project, h.session); };
@@ -1196,7 +1211,7 @@ $("p-search").addEventListener("keydown", ev => {
 });
 
 addEventListener("DOMContentLoaded", () => { if (window.Review && $("c-agent-form")) Review.agentForm($("c-agent-form")); });
-refresh().then(poll).catch(e => { if (e.message !== "403") setLive("sin conexión con synodia ui"); });
+refresh().then(poll).catch(e => { if (e.message !== "403") setLive(classicText("classic_connection_failed")); });
 </script>
 <script src="/review.js"></script>
 <script src="/palette.js"></script>
