@@ -97,61 +97,78 @@ def cmd_ask(a):
                                 est_tokens=(len(a.prompt) + 60000) // 4 + TOKENS_PER_IMAGE_MAX * len(imgs))
             elif x.commercial and cfg.get("allow_commercial") is not True:
                 print(msg_text("cli_estimate_paid_disabled_note", cfg, provider=x.name), file=sys.stderr)
+    excluded = set(getattr(a, "exclude", None) or ())
+    if a.no_history:
+        excluded.add("history")
     files, selection = list(a.file or []), None
     destinations = [*adapters, auditor] if auditor else adapters
     budget = context_budget(cfg, destinations, a.prompt)
     if budget < cfg["context_char_budget"]:
         print(msg_text("cli_context_capped_agy", cfg, budget=budget), file=sys.stderr)
-    if a.find and a.find.strip().lower() == "auto":
-        from .context import QUOTED, CODEISH
-        if not (QUOTED.findall(a.prompt) + CODEISH.findall(a.prompt)):
-            chosen = _choose_symbols(a.prompt, Path(a.repo or ".").resolve())
-            if chosen:
-                a.find = ",".join(chosen)
-            else:
-                print(msg_text("cli_no_clear_symbols", cfg), file=sys.stderr)
-                a.find, a.map = None, True
-    if a.find:
-        from .context import select
-        repo = Path(a.repo or ".").resolve()
-        selection = select(repo, find_terms(a.find, a.prompt, repo), min(a.budget or budget, budget))
-        files += [str(repo / c["spec"]) for c in selection["chosen"]]
-        if selection["omitted"]:
-            print(msg_text("cli_omitted_budget", cfg, count=len(selection["omitted"]),
-                           specs=", ".join(o["spec"] for o in selection["omitted"])), file=sys.stderr)
-    if a.map:
-        from .structure import build_map
-        mp = home / "maps" / "mapa.md"
-        mp.parent.mkdir(parents=True, exist_ok=True)
-        mp.write_text(build_map(Path(a.repo or ".")), encoding="utf-8")
-        files.insert(0, str(mp))
-    context, refs = build_context(files, budget)
-    if selection and selection["omitted"]:
-        context += "\n\nOmitido por presupuesto (pídelo si lo necesitas): " + \
-                   ", ".join(o["spec"] for o in selection["omitted"])
+    mention_res = {"items": [], "text": "", "total_chars": 0}
+    repo_root = Path(a.repo or ".").resolve()
+    if "files" not in excluded:
+        from .mentions import resolve_mentions
+        if a.find and a.find.strip().lower() == "auto":
+            from .context import QUOTED, CODEISH
+            if not (QUOTED.findall(a.prompt) + CODEISH.findall(a.prompt)):
+                chosen = _choose_symbols(a.prompt, repo_root)
+                if chosen:
+                    a.find = ",".join(chosen)
+                else:
+                    print(msg_text("cli_no_clear_symbols", cfg), file=sys.stderr)
+                    a.find, a.map = None, True
+        if a.find:
+            from .context import select
+            selection = select(repo_root, find_terms(a.find, a.prompt, repo_root), min(a.budget or budget, budget))
+            files += [str(repo_root / c["spec"]) for c in selection["chosen"]]
+            if selection["omitted"]:
+                print(msg_text("cli_omitted_budget", cfg, count=len(selection["omitted"]),
+                               specs=", ".join(o["spec"] for o in selection["omitted"])), file=sys.stderr)
+        if a.map:
+            from .structure import build_map
+            mp = home / "maps" / "mapa.md"
+            mp.parent.mkdir(parents=True, exist_ok=True)
+            mp.write_text(build_map(Path(a.repo or ".")), encoding="utf-8")
+            files.insert(0, str(mp))
+        mention_res = resolve_mentions(a.prompt, repo_root, budget, cfg, strict=True)
+        if mention_res["items"]:
+            attached = ", ".join(f"{m['raw']} (~{m['tokens']} tok)" for m in mention_res["items"])
+            print(msg_text("cli_mentions_attached", cfg, items=attached), file=sys.stderr)
+        context, refs = build_context(files, max(0, budget - mention_res["total_chars"]) if mention_res["total_chars"] else budget)
+        if mention_res["text"]:
+            context = f"{context}\n\n{mention_res['text']}" if context else mention_res["text"]
+            for m in mention_res["items"]:
+                if m["chars"]:
+                    refs.append({"mention": m["raw"], "path": m.get("path"), "chars": m["chars"]})
+        if selection and selection["omitted"]:
+            context += "\n\nOmitido por presupuesto (pídelo si lo necesitas): " + \
+                       ", ".join(o["spec"] for o in selection["omitted"])
+    else:
+        context, refs = "", []
+    files_chars = len(context)
     prompt = a.prompt + (CONTEXT_RULE + f"\n\nContexto adjunto (referencias verificables):\n{context}"
                          if context else "") + (prompt_note(imgs) if imgs else "")
     hist = None
+    inst_chars = mem_chars = kn_chars = hist_chars = 0
     if a.session:                     # bounded session summary, not the full history
-        from .sessions import valid
+        from .sessions import memoria_partes, memoria_proyecto, valid
         if not (valid(a.session) and valid(a.project)):
             raise PolicyError(msg_text("cli_err_invalid_project_or_session", cfg))
-        if not a.no_history:          # layered memory; full history stays local
+        mparts = memoria_partes(home, a.project, store, a.prompt)
+        inst_chars = len(mparts["instructions"])
+        mem_chars = len("\n\n".join(x for x in (mparts["brief"], mparts["memory"]) if x))
+        prefix_parts = []
+        if "history" not in excluded:          # layered memory; full history stays local
             from .capas import ratio
             from .sessions import paquete_sesion
-            pk = paquete_sesion(store, cfg, home, a.project, a.session, a.prompt, a.presupuesto)
+            pk = paquete_sesion(store, cfg, home, a.project, a.session, a.prompt, a.presupuesto, exclude=excluded)
+            hist_chars = sum(v for k, v in pk["capas"].items() if k != "memoria")
             hist = {"tasks": pk["literal_ids"] + pk["recuperados_ids"], "chars": pk["chars"], "capas": pk["capas"],
                     "presupuesto": pk["presupuesto"], "resumen": pk["resumen"], "completo_chars": pk["completo_chars"],
                     "resumen_error": pk.get("resumen_error")}
-            from .proyectos import seleccionar_conocimiento        # snippets selected for the question
-            kn = seleccionar_conocimiento(home, a.project, a.prompt, cfg.get("knowledge_char_budget", 4000))
-            if kn["text"]:
-                pk["text"] = (pk["text"] + "\n\n" if pk["text"] else "") + kn["text"]
-                hist["conocimiento"] = kn["fragmentos"]
-                print(msg_text("cli_project_knowledge_attached", cfg, count=len(kn["fragmentos"]), chars=kn["chars"]),
-                      file=sys.stderr)
             if pk["text"]:
-                prompt = pk["text"] + "\n\n## Pregunta actual\n" + prompt
+                prefix_parts.append(pk["text"])
                 r = ratio(pk)
                 ratio_str = msg_text("cli_session_ratio", cfg, pct=f"{r:.0%}") if r is not None else ""
                 print(msg_text("cli_session_summary", cfg, project=a.project, session=a.session,
@@ -159,13 +176,31 @@ def cmd_ask(a):
                                ratio=ratio_str, layers=pk["capas"]), file=sys.stderr)
                 if pk.get("resumen_error"):
                     print(msg_text("cli_warn_local_summary", cfg, error=pk["resumen_error"]), file=sys.stderr)
+        else:
+            mem_only = memoria_proyecto(home, a.project, store, a.prompt, exclude=excluded)
+            if mem_only:
+                prefix_parts.append(mem_only)
+        if "knowledge" not in excluded:
+            from .proyectos import seleccionar_conocimiento        # snippets selected for the question
+            kn = seleccionar_conocimiento(home, a.project, a.prompt, cfg.get("knowledge_char_budget", 4000))
+            kn_chars = kn["chars"]
+            if kn["text"]:
+                prefix_parts.append(kn["text"])
+                if hist is not None:
+                    hist["conocimiento"] = kn["fragmentos"]
+                print(msg_text("cli_project_knowledge_attached", cfg, count=len(kn["fragmentos"]), chars=kn["chars"]),
+                      file=sys.stderr)
+        if prefix_parts:
+            prompt = "\n\n".join(prefix_parts) + "\n\n## Pregunta actual\n" + prompt
     memo = None
     if a.memory:
         from .memory import brief, MEMORY_RULE
-        memo = brief(store, a.memory, a.prompt, cfg.get("memory_char_budget", 3000), cfg=cfg)
-        prompt += f"\n\n{memo['text']}{MEMORY_RULE}"
-        print(msg_text("cli_memory_attached", cfg, included=len(memo["included"]), total=memo["notes_total"],
-                       tokens=memo["tokens_est"]), file=sys.stderr)
+        if "memory" not in excluded:
+            memo = brief(store, a.memory, a.prompt, cfg.get("memory_char_budget", 3000), cfg=cfg)
+            mem_chars += len(memo["text"])
+            prompt += f"\n\n{memo['text']}{MEMORY_RULE}"
+            print(msg_text("cli_memory_attached", cfg, included=len(memo["included"]), total=memo["notes_total"],
+                           tokens=memo["tokens_est"]), file=sys.stderr)
     elif a.session:              # in a chat, memory is already in the package; only ask to propose new items
         from .memory import MEMORY_RULE
         prompt += MEMORY_RULE
@@ -186,8 +221,26 @@ def cmd_ask(a):
             raise PolicyError(msg_text("cli_err_audit_different_model", cfg))
     if auditor and a.estimate_only:
         print(msg_text("cli_audit_estimate_note", cfg), file=sys.stderr)
+    breakdown = [
+        {"key": "instructions", "chars": 0 if "instructions" in excluded else inst_chars,
+         "tokens": 0 if "instructions" in excluded else inst_chars // 4,
+         "excluded": "instructions" in excluded},
+        {"key": "memory", "chars": 0 if "memory" in excluded else mem_chars,
+         "tokens": 0 if "memory" in excluded else mem_chars // 4,
+         "excluded": "memory" in excluded},
+        {"key": "knowledge", "chars": 0 if "knowledge" in excluded else kn_chars,
+         "tokens": 0 if "knowledge" in excluded else kn_chars // 4,
+         "excluded": "knowledge" in excluded},
+        {"key": "history", "chars": 0 if "history" in excluded else hist_chars,
+         "tokens": 0 if "history" in excluded else hist_chars // 4,
+         "excluded": "history" in excluded},
+        {"key": "files", "chars": files_chars, "tokens": files_chars // 4,
+         "excluded": "files" in excluded},
+        {"key": "prompt", "chars": len(a.prompt), "tokens": len(a.prompt) // 4,
+         "excluded": False},
+    ]
     from .consumo import preview
-    if preview(a, store, adapters, prompt, cfg):     # estimated cost; --estimar sends nothing
+    if preview(a, store, adapters, prompt, cfg, breakdown=breakdown):     # estimated cost; --estimate sends nothing
         return 0
     served = start_local(adapters, cfg)      # Strata on demand; shut down on exit (finally)
     try:

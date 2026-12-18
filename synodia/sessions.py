@@ -97,32 +97,49 @@ def resumidor_local(adapter, timeout_s: float = 180):
 NOTAS_CHARS = 1500     # open project notes (objective, rules, blockers, next actions)
 
 
-def memoria_proyecto(home, project: str, store=None, pregunta: str = "") -> str:
-    """Stable project layer: instructions + live brief + open notes. Goes first in the package, alike
-    in Chat, Plan, and Agent, so any project chat knows what was decided in the others. No models."""
+def memoria_partes(home, project: str, store=None, pregunta: str = "") -> dict[str, str]:
+    """Return stable project context split into `instructions`, `brief`, and `memory` (open notes)."""
     from .proyectos import leer_instrucciones
     from .ficha import leer as leer_ficha
-    partes = []
     inst = leer_instrucciones(home, project).strip()
-    if inst:
-        partes.append(f"### Instrucciones del proyecto\n{inst}")
     fic = leer_ficha(home, project).strip()
-    if fic:
-        partes.append(f"### Ficha del proyecto (dónde estamos)\n{fic}")
+    notes_txt = ""
     if store is not None:
         from .memory import brief
         b = brief(store, project, pregunta or None, NOTAS_CHARS)
         if b["included"] and b["text"].strip():
-            partes.append(f"### Notas del proyecto\n{b['text'].strip()}")
+            notes_txt = b["text"].strip()
+    return {
+        "instructions": f"### Instrucciones del proyecto\n{inst}" if inst else "",
+        "brief": f"### Ficha del proyecto (dónde estamos)\n{fic}" if fic else "",
+        "memory": f"### Notas del proyecto\n{notes_txt}" if notes_txt else "",
+    }
+
+
+def memoria_proyecto(home, project: str, store=None, pregunta: str = "", *, exclude=()) -> str:
+    """Stable project layer: instructions + live brief + open notes. Goes first in the package, alike
+    in Chat, Plan, and Agent, so any project chat knows what was decided in the others. No models."""
+    excluded = set(exclude or ())
+    parts_map = memoria_partes(home, project, store, pregunta)
+    partes = []
+    if parts_map["instructions"] and "instructions" not in excluded:
+        partes.append(parts_map["instructions"])
+    if "memory" not in excluded:
+        if parts_map["brief"]:
+            partes.append(parts_map["brief"])
+        if parts_map["memory"]:
+            partes.append(parts_map["memory"])
     return "\n\n".join(partes)
 
 
 def paquete_sesion(store, cfg: dict, home, project: str, session: str, pregunta: str,
-                   presupuesto: str | None = None, registry: dict | None = None, *, en_seco: bool = False) -> dict:
+                   presupuesto: str | None = None, registry: dict | None = None, *, en_seco: bool = False,
+                   exclude=()) -> dict:
     from .capas import paquete
     reg = registry if registry is not None else __import__("synodia.adapters", fromlist=["x"]).registry(cfg)
     nombre = cfg.get("session_summarizer", "qwen-4b")
     resumidor = resumidor_local(reg[nombre]) if nombre and nombre in reg and not reg[nombre].commercial else None
     return paquete(store, project, session, pregunta, turnos_capas(store, project, session),
-                   presupuesto or cfg.get("session_budget", "normal"), memoria_proyecto(home, project, store, pregunta),
+                   presupuesto or cfg.get("session_budget", "normal"),
+                   memoria_proyecto(home, project, store, pregunta, exclude=exclude),
                    resumidor, en_seco=en_seco)

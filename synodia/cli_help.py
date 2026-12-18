@@ -219,6 +219,21 @@ def build_parser(labels: dict[str, str]) -> argparse.ArgumentParser:
         {"human": "humano", "claude": "claude", "humano": "humano"},
         "human, claude",
     )
+    exclude_part_type = choice_map(
+        {
+            "instructions": "instructions",
+            "memory": "memory",
+            "knowledge": "knowledge",
+            "history": "history",
+            "files": "files",
+            "instrucciones": "instructions",
+            "memoria": "memory",
+            "conocimiento": "knowledge",
+            "historial": "history",
+            "archivos": "files",
+        },
+        "instructions, memory, knowledge, history, files",
+    )
 
     p = _PlanetariumParser(prog="synodia", description=labels["cli_description"], labels=labels)
     p.add_argument("--plain", action="store_true", help=labels["cli_help_plain"])
@@ -261,6 +276,9 @@ def build_parser(labels: dict[str, str]) -> argparse.ArgumentParser:
     q.add_argument("--no-history", dest="no_history", action="store_true",
                    help=labels["cli_help_ask_no_history"])
     q.add_argument("--sin-historial", dest="no_history", action="store_true", help=argparse.SUPPRESS)
+    q.add_argument("--exclude", dest="exclude", action="append", type=exclude_part_type,
+                   metavar="{instructions,memory,knowledge,history,files}",
+                   help=labels["cli_help_ask_exclude"])
     q.add_argument("--continue", dest="continue_from", metavar="ATTEMPT",
                    help=labels["cli_help_ask_resume"])
     q.add_argument("--and", dest="more", action="append", metavar="QUESTION",

@@ -294,12 +294,30 @@ def _get_task(h, st, task_id: str):
     return h._send(200, {"task": t, "attempts": att})
 
 
+def _get_mentions(h, _st, qs, _root):
+    from .mentions import list_mention_candidates
+    from .policy import is_protected
+    cfg = load_config(h.server.home)
+    raw_repo = qs.get("repo", [""])[0].strip()
+    q = qs.get("q", [""])[0]
+    repo_path = None
+    if raw_repo:
+        cand = Path(raw_repo).expanduser()
+        if cand.is_dir() and not is_protected(cand.resolve()):
+            repo_path = cand.resolve()
+    return h._send(200, {
+        "items": list_mention_candidates(repo_path, q, cfg=cfg),
+        "has_repo": repo_path is not None,
+    })
+
+
 GET_ROUTES = {
     "/api/changes": _get_changes,
     "/api/agent/stream": _get_agent_stream,
     "/api/ask/stream": _get_ask_stream,
     "/api/commands": _get_commands,
     "/api/dirs": _get_dirs,
+    "/api/mentions": _get_mentions,
     "/api/state": _get_state,
     "/api/events": _get_events,
     "/api/sessions": _get_sessions,
@@ -390,25 +408,96 @@ def _post_context(h, body, _root):
     images_count = body.get("images", 0)
     if type(images_count) is not int or not 0 <= images_count <= 4:
         raise ValueError("Imágenes inválidas")
+    from .consumo import CONTEXT_PARTS
+    raw_exclude = body.get("exclude") or []
+    if not isinstance(raw_exclude, list) or not all(isinstance(x, str) and x in CONTEXT_PARTS for x in raw_exclude):
+        raise ValueError("Exclusiones inválidas")
+    excluded = set(raw_exclude)
+    raw_files = body.get("files") or []
+    if not isinstance(raw_files, list) or len(raw_files) > 5 or not all(isinstance(x, str) for x in raw_files):
+        raise ValueError("Archivos inválidos")
+    raw_repo = body.get("repo")
+    repo_path = None
+    if raw_repo is not None and raw_repo != "":
+        if not isinstance(raw_repo, str):
+            raise ValueError("Repositorio inválido")
+        cand = Path(raw_repo).expanduser()
+        if cand.is_dir():
+            repo_path = cand.resolve()
     home, st = h.server.home, h._store()
     cfg = load_config(home)
+    mparts = sessions.memoria_partes(home, proj, st, prompt)
+    inst_chars = len(mparts["instructions"])
+    mem_chars = len("\n\n".join(x for x in (mparts["brief"], mparts["memory"]) if x))
+    hist_chars = 0
+    layers: dict[str, int] = {}
+    pk: dict = {"chars": 0}
     if mode != "agente" and sess:
-        pk = sessions.paquete_sesion(st, cfg, home, proj, sess, prompt, budget, registry={}, en_seco=True)
-        layers = pk["capas"]
+        if "history" not in excluded:
+            pk = sessions.paquete_sesion(st, cfg, home, proj, sess, prompt, budget, registry={}, en_seco=True, exclude=excluded)
+            layers = dict(pk["capas"])
+            hist_chars = sum(v for k, v in layers.items() if k != "memoria")
+        else:
+            mem_only = sessions.memoria_proyecto(home, proj, st, prompt, exclude=excluded)
+            pk = {"chars": len(mem_only)}
+            layers = {"memoria": len(mem_only)} if mem_only else {}
     else:
-        memoria = sessions.memoria_proyecto(home, proj, st, prompt)
-        pk = {"chars": len(memoria)}
-        layers = {"memoria": len(memoria)}
+        mem_only = sessions.memoria_proyecto(home, proj, st, prompt, exclude=excluded)
+        pk = {"chars": len(mem_only)}
+        layers = {"memoria": len(mem_only)} if mem_only else {}
+    kn_chars = 0
     if mode == "chat":
         kn = proyectos.seleccionar_conocimiento(home, proj, prompt, cfg.get("knowledge_char_budget", 4000))
-        layers["conocimiento"] = kn["chars"]
-    ctx_chars = pk["chars"] + layers.get("conocimiento", 0)
+        kn_chars = kn["chars"]
+        if "knowledge" not in excluded and kn_chars:
+            layers["conocimiento"] = kn_chars
+    attached_chars = 0
+    mention_items = []
+    if "files" not in excluded:
+        if raw_files:
+            from .adjuntos import rutas
+            for fpath in rutas(home, raw_files):
+                try:
+                    attached_chars += fpath.stat().st_size
+                except OSError:
+                    pass
+        from .mentions import resolve_mentions
+        mres = resolve_mentions(prompt, repo_path, cfg.get("context_char_budget", 60000), cfg, strict=False)
+        mention_items = mres["items"]
+        attached_chars += mres["total_chars"]
+    elif prompt:
+        from .mentions import parse_mentions
+        mention_items = [{"raw": m["raw"], "kind": m["kind"], "path": None, "chars": 0, "tokens": 0, "empty": False, "error": None}
+                         for m in parse_mentions(prompt)]
+    eff_inst = 0 if "instructions" in excluded else inst_chars
+    eff_mem = 0 if "memory" in excluded else mem_chars
+    eff_kn = 0 if "knowledge" in excluded else kn_chars
+    eff_hist = 0 if "history" in excluded else hist_chars
+    eff_files = 0 if "files" in excluded else attached_chars
+    ctx_chars = eff_inst + eff_mem + eff_kn + eff_hist + eff_files
+    breakdown = [
+        {"key": "instructions", "chars": inst_chars, "tokens": inst_chars // 4,
+         "excluded": "instructions" in excluded, "removable": True},
+        {"key": "memory", "chars": mem_chars, "tokens": mem_chars // 4,
+         "excluded": "memory" in excluded, "removable": True},
+        {"key": "knowledge", "chars": kn_chars, "tokens": kn_chars // 4,
+         "excluded": "knowledge" in excluded, "removable": True},
+        {"key": "history", "chars": hist_chars, "tokens": hist_chars // 4,
+         "excluded": "history" in excluded, "removable": True},
+        {"key": "files", "chars": attached_chars, "tokens": attached_chars // 4,
+         "excluded": "files" in excluded, "removable": True},
+        {"key": "prompt", "chars": len(prompt), "tokens": len(prompt) // 4,
+         "excluded": False, "removable": False},
+    ]
     estimates = estimate_context_providers(
         st, cfg, home, proj, mode, providers, len(prompt) + ctx_chars, images_count
     )
     return h._send(200, {
         "capas": layers, "chars": ctx_chars, "prompt_chars": len(prompt),
         "estimates": estimates,
+        "breakdown": breakdown,
+        "mentions": mention_items,
+        "excluded": sorted(excluded),
         "turnos_plegados": pk.get("turnos_plegados", 0),
         "plegado_estimado": pk.get("plegado_estimado", False),
     })

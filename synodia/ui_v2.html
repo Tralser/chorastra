@@ -253,8 +253,30 @@
   .memo-r.rejected .memo-t { color: var(--muted); text-decoration: line-through; }
 
   /* ---------------- compositor ---------------- */
-  .composer { max-width: 780px; width: calc(100% - 56px); margin: 0 auto 22px; border: 1px solid var(--brass-dim); border-radius: 2px;
+  .composer { position: relative; max-width: 780px; width: calc(100% - 56px); margin: 0 auto 22px; border: 1px solid var(--brass-dim); border-radius: 2px;
     background: #0b1222e6; padding: 12px 14px 10px 16px; flex: none; }
+  .ctx-excluded { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+  .ctx-excluded button { background: none; border: 1px dashed var(--brass-dim); border-radius: 2px; padding: 0 8px; font: 12.5px var(--serif-s); color: var(--muted); }
+  .ctx-excluded button:hover { border-color: var(--brass); color: var(--parch); }
+  .ctx-row-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+  .ctx-row-head .ctx-lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ctx-row-head .num { margin-left: auto; color: var(--parch); font-size: 12.5px; }
+  .ctx-row-toggle { background: none; border: 1px solid var(--brass-line); border-radius: 2px; padding: 1px 8px; font: 12px var(--serif-s); color: var(--muted); flex: none; }
+  .ctx-row-toggle:hover { border-color: var(--brass); color: var(--parch); }
+  .ctxl li.excluded { opacity: .62; background: none; }
+  .ctxl li.excluded .ctx-lbl { text-decoration: line-through; }
+  .ctx-mentions { list-style: none; margin: 6px 0 12px; padding: 0; border-top: 1px solid var(--brass-line); }
+  .ctx-mentions li { display: flex; gap: 8px; align-items: baseline; padding: 5px 4px; border-bottom: 1px solid var(--brass-line); font: 12.5px var(--code); color: var(--parch); }
+  .ctx-mentions li .num { margin-left: auto; color: var(--muted); flex: none; }
+  .ctx-mentions li.err { color: var(--bad); }
+  .mention-menu { position: absolute; bottom: calc(100% + 6px); left: 0; width: min(460px, 100%); max-height: 260px; overflow: auto;
+    background: #0d1528; border: 1px solid var(--brass-dim); border-radius: 2px; padding: 6px; box-shadow: 0 24px 60px -24px #000; z-index: 6; }
+  .mention-menu button { width: 100%; display: flex; gap: 10px; align-items: baseline; padding: 6px 8px; background: none; border: 0;
+    border-radius: 2px; text-align: left; font: 13px var(--code); color: var(--parch); }
+  .mention-menu button:hover, .mention-menu button[aria-selected="true"] { background: #ffffff0e; color: var(--amber); }
+  .mention-menu .mdesc { margin-left: auto; font: italic 12px var(--serif-s); color: var(--muted); white-space: nowrap; }
+  .mention-menu .mhint { display: flex; gap: 8px; align-items: center; padding: 6px 8px; border-top: 1px solid var(--brass-line); font: italic 12.5px var(--serif-s); color: var(--muted); }
+  .mention-menu .mhint button { width: auto; margin-left: auto; border: 1px solid var(--brass-dim); padding: 2px 8px; font: 12.5px var(--serif-s); color: var(--brass); }
   .composer:focus-within { border-color: var(--brass); }
   .composer { container-type: inline-size; }
   @container (max-width: 580px) { .composer .bar .sel { padding-inline: 6px; } .composer .modes button { padding-inline: 9px; } .composer .bar { gap: 4px; } .composer .bar .sel > .k { display: none; } }
@@ -734,8 +756,10 @@
 
     <!-- ---------- compositor ---------- -->
     <div class="composer" id="composer">
+      <div class="mention-menu" id="mentionMenu" role="listbox" hidden aria-label="{{mention_autocomplete_label}}"></div>
       <div class="gate" id="gate" hidden role="alertdialog" aria-modal="true" aria-label="{{confirmation}}"></div>
       <div class="chips" id="chips" hidden aria-label="{{attachments}}"></div>
+      <div class="ctx-excluded" id="ctxExcluded" hidden aria-label="{{ctx_breakdown_aria}}"></div>
       <textarea id="prompt" rows="2" aria-label="{{message}}"></textarea>
       <div class="audit" id="auditControls" hidden>
         <div class="audit-fields">

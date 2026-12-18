@@ -951,6 +951,7 @@ function hideMenus() {
   $("fmenu").classList.remove("floating"); $("fmenu").style.left = ""; $("fmenu").style.top = "";
   if (folderAnchor) { folderAnchor.setAttribute("aria-expanded", "false"); folderAnchor = null; }
   $("ctx").hidden = true; if (ctxAnchor) { ctxAnchor.setAttribute("aria-expanded", "false"); ctxAnchor = null; }
+  if (typeof closeMentionMenu === "function") closeMentionMenu();
 }
 document.addEventListener("click", e => {
   if (!e.target.isConnected) return;        // el menú se rehízo bajo el clic (una opción cambiada): sigue abierto
@@ -958,6 +959,8 @@ document.addEventListener("click", e => {
     if (!$(m).hidden && !$(m).contains(e.target) && !$(b).contains(e.target)) { $(m).hidden = true; $(b).setAttribute("aria-expanded", "false"); }
   if (!$("fmenu").hidden && !$("fmenu").contains(e.target) && !$("folder").contains(e.target) && !(folderAnchor && folderAnchor.contains(e.target))) hideMenus();
   if (!$("ctx").hidden && !$("ctx").contains(e.target) && !(ctxAnchor && ctxAnchor.contains(e.target))) hideMenus();
+  const mm = $("mentionMenu");
+  if (mm && !mm.hidden && !mm.contains(e.target) && e.target !== $("prompt")) closeMentionMenu();
 });
 
 /* carpeta del agente: se elige navegando con /api/dirs (solo lectura), nunca se escribe */
@@ -1022,7 +1025,7 @@ function chooseFolder(p) {
   store.set(folderKey(), p);
   store.set("orqFolders", [p, ...store.get("orqFolders", []).filter(x => x !== p)].slice(0, 8));
   delete initCache[p];
-  hideMenus(); paintFolder(); paintHint();
+  hideMenus(); paintFolder(); paintHint(); scheduleContext();
   if (view.kind === "home") {
     paintProjectFolder(view.project, true);
     return;
@@ -1157,7 +1160,12 @@ async function send() {
       editing = null;
     }
     const base = { project: view.project, session: view.session };
-    const done = () => { $("prompt").value = ""; autoGrow(); imgs = []; files = []; paintChips(); paintHint(); };
+    const done = () => {
+      $("prompt").value = ""; autoGrow(); imgs = []; files = [];
+      if (typeof excludedCtx !== "undefined") { excludedCtx.clear(); paintExcludedChips(); }
+      closeMentionMenu();
+      paintChips(); paintHint();
+    };
     if (mode === "chat") {
       const pl = pool(), paid = paidByQuota();
       if (!picked.length && pl === "pago" && !paid.length) { say(uiText("no_paid_quota_err"), true); return; }
@@ -1167,6 +1175,8 @@ async function send() {
       if (opts.budget) body.presupuesto = opts.budget;
       if (imgs.length) body.images = imgs.map(i => i.sha);
       if (files.length) body.files = files.map(f => f.sha);
+      if (typeof excludedCtx !== "undefined" && excludedCtx.size) body.exclude = [...excludedCtx];
+      if (folderOf()) body.repo = folderOf();
       const doSend = async () => {
         const [code, r] = await api("/api/ask", body);
         if (code !== 202) { showErr(r); return; }
@@ -1216,8 +1226,86 @@ function autoAgent() {              // Auto en modo agente: el instalado con má
   c.sort((a, b) => (remaining(b) ?? 50) - (remaining(a) ?? 50));
   return c.length ? c[0].name : null;
 }
+let mentionItems = [], mentionIdx = 0, mentionRange = null, mentionTimer = null;
+function detectMentionToken(text, caret) {
+  const before = String(text || "").slice(0, caret == null ? String(text || "").length : caret);
+  const m = before.match(/(?:^|\s)(@[a-z0-9_./:-]*)$/i);
+  if (!m) return null;
+  const tok = m[1];
+  return { query: tok.slice(1), start: before.length - tok.length, end: before.length };
+}
+function closeMentionMenu() {
+  clearTimeout(mentionTimer);
+  const menu = $("mentionMenu");
+  if (menu) { menu.hidden = true; menu.textContent = ""; }
+  mentionItems = []; mentionIdx = 0; mentionRange = null;
+}
+function paintMentionMenu(items, hasRepo) {
+  const menu = $("mentionMenu");
+  if (!menu) return;
+  menu.textContent = "";
+  mentionItems = items || [];
+  if (!mentionItems.length) { closeMentionMenu(); return; }
+  mentionIdx = Math.min(mentionIdx, mentionItems.length - 1);
+  mentionItems.forEach((item, i) => {
+    const b = el("button", null);
+    b.type = "button";
+    b.setAttribute("role", "option");
+    b.setAttribute("aria-selected", String(i === mentionIdx));
+    b.append(el("span", null, item.label), el("span", "mdesc", item.desc || ""));
+    b.onmousedown = e => { e.preventDefault(); applyMention(i); };
+    menu.append(b);
+  });
+  if (!hasRepo) {
+    const row = el("div", "mhint", uiText("mention_pick_folder_hint"));
+    const pick = el("button", null, uiText("mention_pick_folder"));
+    pick.type = "button";
+    pick.onmousedown = e => { e.preventDefault(); closeMentionMenu(); openFolderPicker($("folder").hidden ? $("prompt") : $("folder")); };
+    row.append(pick);
+    menu.append(row);
+  }
+  menu.hidden = false;
+}
+function applyMention(idx) {
+  const item = mentionItems[idx];
+  const ta = $("prompt");
+  if (!item || !mentionRange || !ta) { closeMentionMenu(); return; }
+  const val = ta.value;
+  const insert = item.value + " ";
+  ta.value = val.slice(0, mentionRange.start) + insert + val.slice(mentionRange.end);
+  const pos = mentionRange.start + insert.length;
+  ta.focus();
+  if (ta.setSelectionRange) ta.setSelectionRange(pos, pos);
+  closeMentionMenu();
+  autoGrow();
+  scheduleContext();
+}
+function updateMentionMenu() {
+  const ta = $("prompt");
+  if (!ta) return;
+  const tok = detectMentionToken(ta.value, ta.selectionStart);
+  if (!tok) { closeMentionMenu(); return; }
+  mentionRange = { start: tok.start, end: tok.end };
+  clearTimeout(mentionTimer);
+  const repo = folderOf() || "";
+  mentionTimer = setTimeout(async () => {
+    try {
+      const qs = `q=${encodeURIComponent(tok.query)}${repo ? `&repo=${encodeURIComponent(repo)}` : ""}`;
+      const [code, data] = await api(`/api/mentions?${qs}`);
+      if (code === 200) paintMentionMenu(data.items || [], Boolean(data.has_repo));
+    } catch (e) { closeMentionMenu(); }
+  }, 100);
+}
+$("prompt").addEventListener("input", updateMentionMenu);
 $("send").onclick = send;
 $("prompt").addEventListener("keydown", e => {
+  const menu = $("mentionMenu");
+  if (menu && !menu.hidden && mentionItems.length) {
+    if (e.key === "ArrowDown") { e.preventDefault(); mentionIdx = (mentionIdx + 1) % mentionItems.length; paintMentionMenu(mentionItems, Boolean(folderOf())); return; }
+    if (e.key === "ArrowUp") { e.preventDefault(); mentionIdx = (mentionIdx - 1 + mentionItems.length) % mentionItems.length; paintMentionMenu(mentionItems, Boolean(folderOf())); return; }
+    if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); applyMention(mentionIdx); return; }
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeMentionMenu(); return; }
+  }
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
   else if (e.key === "Escape" && editing) { e.preventDefault(); e.stopPropagation(); editing = null; $("prompt").value = ""; paintHint(); }
 });

@@ -84,7 +84,15 @@ def ask_argv(body: dict, home: Path | None = None) -> list[str]:
             argv += ["--history-budget", body["presupuesto"]]
     for path in image_paths(body.get("images"), home):     # uploaded earlier via /api/image
         argv += ["--image", str(path)]
-    if body.get("files"):                                  # text dropped in chat, uploaded via /api/attach
+    if body.get("exclude") is not None:
+        from .consumo import CONTEXT_PARTS
+        raw_ex = body["exclude"]
+        if not isinstance(raw_ex, list) or not all(isinstance(k, str) and k in CONTEXT_PARTS for k in raw_ex):
+            raise ValueError("exclude inválido")
+        for k in dict.fromkeys(raw_ex):
+            argv += ["--exclude", k]
+    excluded = set(body.get("exclude") or ())
+    if body.get("files") and "files" not in excluded:      # text dropped in chat, uploaded via /api/attach
         from .adjuntos import rutas
         for path in rutas(home or state_home(), body["files"]):
             argv += ["-f", str(path)]

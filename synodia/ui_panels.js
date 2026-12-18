@@ -46,6 +46,37 @@ function renderPanel() {
   keepFocus(p, () => { p.textContent = ""; ({ plan: panelPlan, hilos: panelThreads, contexto: panelContext }[panelTab] || panelQuotas)(p); });
 }
 let contextKey, contextTimer, contextResult;
+const excludedCtx = new Set();
+const CTX_PART_KEYS = {
+  instructions: "ctx_part_instructions",
+  memory: "ctx_part_memory",
+  knowledge: "ctx_part_knowledge",
+  history: "ctx_part_history",
+  files: "ctx_part_files",
+  prompt: "ctx_part_prompt",
+};
+function paintExcludedChips() {
+  const box = $("ctxExcluded");
+  if (!box) return;
+  box.textContent = "";
+  for (const key of excludedCtx) {
+    const label = uiText(CTX_PART_KEYS[key] || key);
+    const b = el("button", null, uiText("ctx_excluded_chip", { label }));
+    b.type = "button";
+    b.title = uiText("ctx_restore_hint", { label });
+    b.onclick = () => toggleContextPart(key);
+    box.append(b);
+  }
+  box.hidden = !excludedCtx.size;
+}
+function toggleContextPart(partKey) {
+  if (!partKey || partKey === "prompt") return;
+  if (excludedCtx.has(partKey)) excludedCtx.delete(partKey);
+  else excludedCtx.add(partKey);
+  paintExcludedChips();
+  contextKey = undefined;
+  scheduleContext();
+}
 function selectedEstimateProviders() {
   if (!S) return [];
   if (mode === "chat") {
@@ -110,15 +141,25 @@ function scheduleContext() {
   const badge = $("contextPreview");
   const promptText = $("prompt").value.trim();
   const providers = selectedEstimateProviders();
-  const args = { project: view.project, session: view.kind === "chat" && !editing ? view.session : null,
-    prompt: promptText, mode, budget: opts.budget || null, providers, images: imgs.length };
+  const args = {
+    project: view.project,
+    session: view.kind === "chat" && !editing ? view.session : null,
+    prompt: promptText,
+    mode,
+    budget: opts.budget || null,
+    providers,
+    images: imgs.length,
+    files: files.map(f => f.sha),
+    exclude: [...excludedCtx],
+    repo: typeof folderOf === "function" ? (folderOf() || null) : null,
+  };
   const key = JSON.stringify([args, S?.seq]);
   if (key === contextKey) return;
   contextKey = key; contextResult = null;
   clearTimeout(contextTimer);
   badge.textContent = uiText("context");
   const panelOpen = () => panelTab === "contexto" && $("panel").classList.contains("open");
-  if (!promptText && !picked.length && !panelOpen()) {
+  if (!promptText && !picked.length && !files.length && !excludedCtx.size && !panelOpen()) {
     paintCostEstimate(null, "");
     contextKey = undefined;
     return;
@@ -156,20 +197,65 @@ function panelContext(p) {
     recuperados: [uiText("ctx_layer_recuperados"), uiText("ctx_layer_recuperados_help")],
     conocimiento: [uiText("ctx_layer_conocimiento"), uiText("ctx_layer_conocimiento_help")],
   };
-  const total = contextResult.chars || 0, rows = Object.entries(contextResult.capas).filter(([, n]) => n > 0);
+  const total = contextResult.chars || 0;
+  const breakdown = Array.isArray(contextResult.breakdown) ? contextResult.breakdown : null;
   p.append(el("p", "lead", total
     ? uiText("context_summary", { chars: kfmt(total), tokens: kfmt(Math.round(total / 4)) })
     : uiText("context_empty")));
-  if (rows.length) {
-    const list = el("ul", "files ctxl");
-    for (const [layer, chars] of rows) {
-      const [name, help] = labels[layer] || [layer, ""], li = el("li");
-      li.style.setProperty("--w", `${Math.round(100 * chars / Math.max(total, 1))}%`);
-      li.append(el("span", null, name), el("span", "num", kfmt(chars)));
-      if (help) li.append(el("span", "m", help));
-      list.append(li);
+  if (breakdown) {
+    const shown = breakdown.filter(row => row.chars > 0 || row.excluded);
+    if (shown.length) {
+      const maxChars = Math.max(...shown.filter(r => !r.excluded).map(r => r.chars || 0), 1);
+      const list = el("ul", "files ctxl");
+      for (const row of shown) {
+        const label = uiText(CTX_PART_KEYS[row.key] || row.key);
+        const li = el("li", row.excluded ? "excluded" : null);
+        if (!row.excluded) li.style.setProperty("--w", `${Math.round(100 * (row.chars || 0) / maxChars)}%`);
+        const head = el("div", "ctx-row-head");
+        head.append(el("span", "ctx-lbl", label));
+        head.append(el("span", "num", row.excluded
+          ? uiText("ctx_excluded_badge")
+          : uiText("ctx_tokens_short", { tokens: kfmt(row.tokens != null ? row.tokens : Math.round((row.chars || 0) / 4)) })));
+        if (row.removable) {
+          const btn = el("button", "ctx-row-toggle", row.excluded ? uiText("ctx_restore_part") : uiText("ctx_remove_part"));
+          btn.type = "button";
+          btn.dataset.k = `ctx:${row.key}`;
+          btn.setAttribute("aria-pressed", String(!row.excluded));
+          btn.setAttribute("aria-label", row.excluded ? uiText("ctx_restore_hint", { label }) : uiText("ctx_remove_hint", { label }));
+          btn.onclick = () => toggleContextPart(row.key);
+          head.append(btn);
+        }
+        li.append(head);
+        list.append(li);
+      }
+      p.append(list);
     }
-    p.append(list);
+  } else {
+    const rows = Object.entries(contextResult.capas).filter(([, n]) => n > 0);
+    if (rows.length) {
+      const list = el("ul", "files ctxl");
+      for (const [layer, chars] of rows) {
+        const [name, help] = labels[layer] || [layer, ""], li = el("li");
+        li.style.setProperty("--w", `${Math.round(100 * chars / Math.max(total, 1))}%`);
+        li.append(el("span", null, name), el("span", "num", kfmt(chars)));
+        if (help) li.append(el("span", "m", help));
+        list.append(li);
+      }
+      p.append(list);
+    }
+  }
+  const mentions = Array.isArray(contextResult.mentions) ? contextResult.mentions : [];
+  if (mentions.length) {
+    p.append(el("h3", null, uiText("ctx_mention_header")));
+    const mlist = el("ul", "ctx-mentions");
+    for (const m of mentions) {
+      const li = el("li", m.error ? "err" : null);
+      if (m.error) li.append(el("span", null, m.error));
+      else if (m.empty) li.append(el("span", null, uiText("mention_empty", { raw: m.raw })));
+      else li.append(el("span", null, m.raw), el("span", "num", uiText("ctx_tokens_short", { tokens: kfmt(m.tokens || 0) })));
+      mlist.append(li);
+    }
+    p.append(mlist);
   }
   const ests = contextResult.estimates || [];
   p.append(el("h3", null, uiText("cost_est_heading")));

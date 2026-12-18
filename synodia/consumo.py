@@ -378,11 +378,39 @@ def cmd(a):
     return 0
 
 
-def preview(a, store, adapters, prompt: str, cfg=None) -> bool:
-    """Shows the expected cost before sending. Returns True if the user asked only to estimate."""
+CONTEXT_PARTS = ("instructions", "memory", "knowledge", "history", "files")
+
+
+def render_breakdown(breakdown: list[dict], cfg=None, *, theme: term.Theme | None = None) -> str:
+    """Render deterministic token breakdown by context part for `ask --estimate`."""
+    th = term.current() if theme is None else theme
+    t = lambda key, **kw: messages.text(key, cfg, **kw)
+    lines = [th.section(t("consumo_breakdown_title"))]
+    shown = [row for row in breakdown if row.get("chars", 0) > 0 or row.get("excluded")]
+    if not shown:
+        lines.append(th.item(th.icon("off"), t("consumo_breakdown_empty"), name_width=1, name_color="muted"))
+        return "\n".join(lines)
+    for row in shown:
+        key = row["key"]
+        label = t(f"ctx_part_{key}")
+        if row.get("excluded"):
+            lines.extend(th.wrap(t("consumo_breakdown_excluded", label=label), indent=2, color="muted"))
+        else:
+            chars = int(row.get("chars") or 0)
+            tokens = int(row.get("tokens") if row.get("tokens") is not None else chars // 4)
+            lines.extend(th.wrap(t("consumo_breakdown_row", label=label, tokens=tokens, chars=chars), indent=2, color="cream"))
+    lines.extend(th.wrap(t("consumo_breakdown_hint"), indent=2, color="muted"))
+    return "\n".join(lines)
+
+
+def preview(a, store, adapters, prompt: str, cfg=None, *, breakdown: list[dict] | None = None) -> bool:
+    """Shows the expected cost (and breakdown on `--estimate`) before sending. Returns True if estimate-only."""
     th = term.current(sys.stderr)
+    est_only = bool(getattr(a, "estimate_only", False))
+    if est_only and breakdown is not None:
+        print(render_breakdown(breakdown, cfg, theme=th), file=sys.stderr)
     detail = "; ".join(render_estimate([estimate(store, x, len(prompt)) for x in adapters
                                         if not x.simulated], cfg).splitlines())
     for line in th.wrap(messages.text("consumo_preview_prefix", cfg, detail=detail), indent=2, color="muted"):
         print(line, file=sys.stderr)
-    return bool(getattr(a, "estimate_only", False))
+    return est_only
