@@ -10,7 +10,7 @@
      en ámbar y la actividad en vivo en cian. Solo fuentes del sistema (la CSP no admite recursos externos). */
   :root {
     --bg: #0e1621; --pane: #121c28; --raise: #172332; --edge: #26364a; --tx: #d3dbe3; --dim: #7d8b9a;
-    --amber: #f0b046; --live: #4fd1c5; --ok: #7cc68b; --bad: #ef6b5b; --warn: #e0a33a; --idle: #4b5868;
+    --amber: #f0b046; --live: #4fd1c5; --ok: #7cc68b; --bad: #ef6b5b; --warn: #e0a33a; --idle: #8091a5;
     --mono: "Cascadia Mono", "Cascadia Code", Consolas, monospace;
     --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
     --fg: var(--tx); --line: var(--edge); --bg2: var(--raise);     /* alias que usaba V5a sin definir */
@@ -22,6 +22,7 @@
   button:hover { border-color: var(--dim); }
   button:disabled { opacity: .5; cursor: default; }
   :focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
   input[type=text], input[type=number], select, textarea { background: var(--pane); border: 1px solid var(--edge); border-radius: 2px; padding: 3px 6px; }
   select option { background: var(--pane); color: var(--tx); }
   input[type=checkbox] { accent-color: var(--amber); }
@@ -111,7 +112,7 @@
   .prompt::before { content: "›"; color: var(--amber); line-height: 1.6; }
   #c-prompt { flex: 1; background: none; border: 0; resize: vertical; min-height: 44px; max-height: 40vh;
     font: 14px/1.6 var(--sans); caret-color: var(--amber); padding: 0; }
-  #c-prompt:focus-visible { outline: none; }
+  #c-prompt:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; border-radius: 2px; }
   #c-prompt::placeholder { color: var(--dim); }
   .opts { display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--dim); margin-top: 6px; }
   .opts label { display: inline-flex; gap: 4px; align-items: center; }
@@ -295,7 +296,7 @@
   <div class="hd"><b>{{classic_results}}</b><span class="dim" id="side-sub"></span><button id="side-x" aria-label="{{classic_close_panel}}">✕</button></div>
   <ul id="side-list"></ul>
 </aside>
-<div id="keys" hidden role="dialog" aria-label="{{keyboard_shortcuts}}"><table id="keys-t"></table></div>
+<div id="keys" hidden role="dialog" aria-modal="true" aria-label="{{keyboard_shortcuts}}"><table id="keys-t"></table></div>
 
 <script src="/messages.js"></script>
 <script src="/md.js"></script>

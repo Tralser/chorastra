@@ -203,12 +203,16 @@ function paidConfirmGate(onConfirm, onCancel) {
 }
 function providerControls(project) {
   const block = el("section"), output = el("p", "note");
+  output.setAttribute("role", "status");
   const head = el("h2", null, uiText("model_settings"));
   const langGrid = el("div", "set");
   langGrid.append(el("span", null, uiText("language")), languageSegment(output));
+  let toggleBtn = null;
+  const setExpanded = open => { if (toggleBtn) toggleBtn.setAttribute("aria-expanded", String(open)); };
   const paint = async (initial) => {
     block.querySelector(".provider-options")?.remove();
     output.textContent = uiText("checking_providers");
+    setExpanded(true);
     try {
       const data = initial || await loadProviderSetup();
       if (!data) throw Error(uiText("setup_unavailable"));
@@ -266,9 +270,15 @@ function providerControls(project) {
       block.append(options);
     } catch (e) { output.textContent = e.message; }
   };
+  toggleBtn = ghostBtn(uiText("configure_models"), () => {
+    const existing = block.querySelector(".provider-options");
+    if (existing) { existing.remove(); output.textContent = ""; setExpanded(false); return; }
+    return paint();
+  }, "setup:open");
+  toggleBtn.setAttribute("aria-expanded", "false");
   head.append(
     ghostBtn(uiText("setup_guide"), () => openWelcome(project), "setup:wizard"),
-    ghostBtn(uiText("configure_models"), () => paint(), "setup:open"),
+    toggleBtn,
   );
   block.append(head, langGrid, output);
   if (providerSetup && !providerSetup.ready.length) paint(providerSetup);
@@ -344,7 +354,9 @@ function buildTree() {
         if (liveSession(p, s.session)) { const i = el("i", "live"); i.title = uiText("active_model"); cb.append(i); }
         else if (s.pinned) cb.append(el("span", "pinmark", uiText("pinned")));
         cb.onclick = () => openChat(p, s.session);
-        li.append(cb, wheel(`sw:${p}/${s.session}`, uiText("chat_options"), () => chatItems(p, s))); ul.append(li);
+        li.append(cb);
+        if (chatItems(p, s).length) li.append(wheel(`sw:${p}/${s.session}`, uiText("chat_options"), () => chatItems(p, s)));
+        ul.append(li);
       }
       if (list.length > shown.length) {
         const li = el("li"), mb = el("button", "more"); mb.type = "button"; mb.dataset.k = "more:" + p;
@@ -492,14 +504,25 @@ $("moreBtn").onclick = e => {
   m.textContent = "";
   fillMenu(m, [...chatItems(view.project, curSession()), "-", { label: uiText("open_classic_view"), fn: () => { location.href = "/clasica"; } }]);
   m.hidden = false; $("moreBtn").setAttribute("aria-expanded", "true");
-  m.querySelector("button").focus();
+  const first = m.querySelector("button"); if (first) first.focus();
 };
 /* ruedas de opciones: el mismo menú flotante para proyectos y chats, en la barra y en la cabecera (D44) */
 let ctxAnchor = null;
+function menuKeyNav(m, e) {
+  const btns = [...m.querySelectorAll("button:not(:disabled)")];
+  if (!btns.length) return;
+  const idx = btns.indexOf(document.activeElement);
+  if (e.key === "ArrowDown") { e.preventDefault(); btns[(idx + 1) % btns.length].focus(); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); btns[(idx - 1 + btns.length) % btns.length].focus(); }
+  else if (e.key === "Home") { e.preventDefault(); btns[0].focus(); }
+  else if (e.key === "End") { e.preventDefault(); btns[btns.length - 1].focus(); }
+}
+$("ctx").addEventListener("keydown", e => menuKeyNav($("ctx"), e));
+$("moreMenu").addEventListener("keydown", e => menuKeyNav($("moreMenu"), e));
 function fillMenu(m, items) {
   for (const it of items) {
     if (it === "-") { m.append(el("hr")); continue; }
-    const b = el("button", "mitem" + (it.bad ? " bad" : "")); b.type = "button";
+    const b = el("button", "mitem" + (it.bad ? " bad" : "")); b.type = "button"; b.setAttribute("role", "menuitem");
     b.append(el("span", null, it.label)); if (it.hint) b.append(el("span", "mh", it.hint));
     b.onclick = e => { e.stopPropagation(); hideMenus(); it.fn(); }; m.append(b);
   }
@@ -512,13 +535,13 @@ function wheel(k, label, items) {
 }
 function ctxMenu(anchor, items) {
   const m = $("ctx"), again = !m.hidden && ctxAnchor === anchor; hideMenus();
-  if (again) return;
+  if (again || !items || !items.length) return;
   m.textContent = ""; fillMenu(m, items); m.hidden = false; ctxAnchor = anchor; anchor.setAttribute("aria-expanded", "true");
   const r = anchor.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
   const x = r.left + w + 8 <= innerWidth ? r.left : r.right - w;      // a la derecha del botón si cabe
   m.style.left = Math.max(8, Math.min(innerWidth - w - 8, x)) + "px";
   m.style.top = (r.bottom + h + 8 > innerHeight ? Math.max(8, r.top - h - 6) : r.bottom + 6) + "px";
-  m.querySelector("button").focus();
+  const first = m.querySelector("button"); if (first) first.focus();
 }
 function chatItems(p, s) {
   const here = view.kind === "chat" && view.project === p && view.session === s.session, out = [];
@@ -645,7 +668,9 @@ function renderOrrery() {
   const folded = store.get("orqFold", false);
   $("orrery").classList.toggle("folded", folded);
   $("fold").setAttribute("aria-pressed", String(folded));
-  $("fold").title = folded ? uiText("unfold_planetarium") : uiText("fold_planetarium");
+  const foldLabel = folded ? uiText("unfold_planetarium") : uiText("fold_planetarium");
+  $("fold").title = foldLabel;
+  $("fold").setAttribute("aria-label", foldLabel);
   const list = planets();
   const working = list.filter(x => x.state === "on").map(x => nice(x.name));
   $("fsum").hidden = !folded;
@@ -690,7 +715,9 @@ function renderOrrery() {
     pg.append(sv("text", { class: "sub", x: lx, y: x.ghost ? ly : ly + 14, "text-anchor": anchor }, x.sub));
     const role = x.ghost ? uiText("local_models_no_quota") : x.orch ? uiText("orchestrates") : x.ring === 1 ? uiText("executes") : uiText("local_no_quota");
     const rem = x.p ? remaining(x.p) : null;
-    pg.append(sv("title", null, `${x.ghost ? uiText("local_title") : nice(x.name)} · ${role}${rem != null ? ` · ${uiText("quota_percent_inline", { remaining: Math.round(rem) })}` : ""} · ${x.sub}`));
+    const pLabel = `${x.ghost ? uiText("local_title") : nice(x.name)} · ${role}${rem != null ? ` · ${uiText("quota_percent_inline", { remaining: Math.round(rem) })}` : ""} · ${x.sub}`;
+    pg.setAttribute("aria-label", pLabel);
+    pg.append(sv("title", null, pLabel));
     const show = () => x.ghost ? openPanel("cuotas") : openThreads(x.name);       // D44: el planeta abre sus hilos
     pg.onclick = show;
     pg.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); show(); } };
@@ -1338,7 +1365,19 @@ async function retry(t) {
 /* =====================================================================================================
    Confirmación (vista previa de la CLI en seco, estimación de gasto) y /api/run
    ===================================================================================================== */
+let gatePrevFocus = null;
+function trapFocus(box, e) {
+  if (e.key !== "Tab") return;
+  const focusable = [...box.querySelectorAll("button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1'])")];
+  if (!focusable.length) return;
+  const first = focusable[0], last = focusable[focusable.length - 1];
+  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+}
+$("gate").addEventListener("keydown", e => trapFocus($("gate"), e));
+$("keys").addEventListener("keydown", e => trapFocus($("keys"), e));
 function ask(title, preview, onYes, yesLabel) {
+  gatePrevFocus = document.activeElement;
   const g = $("gate"); g.textContent = "";
   g.append(el("h4", null, title));
   if (preview) g.append(el("pre", null, preview));
@@ -1347,7 +1386,11 @@ function ask(title, preview, onYes, yesLabel) {
   const yes = mainBtn(yesLabel || uiText("confirm"), async () => { closeGate(); await onYes(); }, "go", "gate:si");
   r.append(yes, no); g.append(r); g.hidden = false; yes.focus();
 }
-function closeGate() { $("gate").hidden = true; $("gate").textContent = ""; }
+function closeGate() {
+  $("gate").hidden = true; $("gate").textContent = "";
+  if (gatePrevFocus && gatePrevFocus.isConnected && gatePrevFocus.focus) gatePrevFocus.focus();
+  gatePrevFocus = null;
+}
 // /api/run: lo que gasta o es irreversible responde primero con {confirm, preview}; el segundo clic lo ejecuta.
 async function run(id, args, after) {
   const [code, r] = await api("/api/run", { id, args });
@@ -1693,7 +1736,7 @@ $("auditBtn").onclick = () => {
 /* Los modelos se eligen de la lista que conoce Synodia; sin lista, decide el propio proveedor. */
 function fillModels(select, name) {
   const p = installed().find(x => x.name === name), list = p?.models || [];
-  const first = !p ? uiText("choose_provider") : p.default_model ? uiText("default_model_option", { model: p.default_model })
+  const first = !p ? uiText("choose_model") : p.default_model ? uiText("default_model_option", { model: p.default_model })
     : p.commercial ? uiText("client_model_option") : uiText("local_model_option");
   const key = [name, first, ...list].join(",");
   if (select.dataset.k === key) return;
@@ -1729,7 +1772,8 @@ function paintAudit() {
 let sending = false;
 async function send() {
   const text = $("prompt").value.trim();
-  if (!text || sending) return;
+  if (sending) return;
+  if (!text) { say(uiText("ui_err_prompt_empty")); $("prompt").focus(); return; }
   if (mode === "agente" && !folderOf()) { say(uiText("pick_agent_folder_err"), true); $("folder").click(); return; }
   if (view.kind !== "chat") go({ kind: "chat", project: view.project, session: newSessionName() });
   sending = true; $("send").disabled = true;
@@ -1826,10 +1870,26 @@ function closePanel() {
 }
 $("toggle").onclick = () => $("panel").classList.contains("open") ? closePanel() : openPanel();
 $("close").onclick = closePanel;
-document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => openPanel(b.dataset.tab));
+const tabButtons = [...document.querySelectorAll(".tabs button")];
+tabButtons.forEach((b, i) => {
+  b.onclick = () => openPanel(b.dataset.tab);
+  b.addEventListener("keydown", e => {
+    let next = -1;
+    if (e.key === "ArrowRight") next = (i + 1) % tabButtons.length;
+    else if (e.key === "ArrowLeft") next = (i - 1 + tabButtons.length) % tabButtons.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = tabButtons.length - 1;
+    if (next >= 0) { e.preventDefault(); openPanel(tabButtons[next].dataset.tab); tabButtons[next].focus(); }
+  });
+});
 $("dials").onclick = () => openPanel("cuotas");
 function renderPanel() {
-  document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-selected", String(b.dataset.tab === panelTab)));
+  tabButtons.forEach(b => {
+    const active = b.dataset.tab === panelTab;
+    b.setAttribute("aria-selected", String(active));
+    b.tabIndex = active ? 0 : -1;
+    if (active && b.id) $("pbody").setAttribute("aria-labelledby", b.id);
+  });
   if (!$("panel").classList.contains("open") || !S) return;
   const p = $("pbody");
   $("panel").classList.toggle("reviewing", panelTab === "cambios");
@@ -2816,8 +2876,11 @@ function projectFicha(project, data) {
       finally { save.disabled = false; }
     };
     if (body.isConnected) { body.replaceWith(form); input.focus(); }
-  }, "ficha:editar"), ghostBtn(uiText("update_now"), () => run("brief", { proyecto: project, accion: "update" },
-    async () => { if (view.kind === "home" && view.project === project) await renderPage(); }), "ficha:actualizar"));
+  }, "ficha:editar"), ghostBtn(uiText("update_now"), () => {
+    if (!chatsOf(project).length) { say(uiText("brief_no_chats_hint")); return; }
+    return run("brief", { proyecto: project, accion: "update" },
+      async () => { if (view.kind === "home" && view.project === project) await renderPage(); });
+  }, "ficha:actualizar"));
   section.append(title, body);
   if (data.ficha_historial?.length) {
     const history = el("details"), versions = el("ul", "clist"), content = el("div");
@@ -2849,13 +2912,13 @@ function homeEl(d) {
   const h = el("h2", null, uiText("chats_heading")); h.append(ghostBtn(uiText("plus_new_chat"), async () => newChat(p), "h:nuevo")); left.append(h);
   const ul = el("ul", "clist");
   for (const s of list) {
-    const li = el("li"); li.tabIndex = 0; li.dataset.k = `hc:${s.session}`;
+    const li = el("li"); li.tabIndex = 0; li.setAttribute("role", "button"); li.dataset.k = `hc:${s.session}`;
     const rec = (s.recent || [])[0], live = liveSession(p, s.session);
     li.append(el("span", "ti", (s.pinned ? "◆ " : "") + (s.title || s.session)),
       el("span", "su", live ? uiText("model_working_now") : rec ? uiText("last_objective", { text: rec.objective }) : uiText(s.n === 1 ? "turns_one" : "turns_other", { count: s.n })),
       el("span", "wh", live ? uiText("time_now") : ago(s.last)));
     li.onclick = () => openChat(p, s.session);
-    li.onkeydown = e => { if (e.key === "Enter") openChat(p, s.session); };
+    li.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openChat(p, s.session); } };
     ul.append(li);
   }
   if (list.length) left.append(ul);
@@ -3175,6 +3238,18 @@ function stopCurrent() {
   const live = turns.filter(t => LIVE.includes(t.status));
   if (live.length) cancel(live[live.length - 1].id);
 }
+let keysPrevFocus = null;
+function openKeys() {
+  keysPrevFocus = document.activeElement;
+  $("keys").hidden = false;
+  $("keysClose").focus();
+}
+function closeKeys() {
+  $("keys").hidden = true;
+  if (keysPrevFocus && keysPrevFocus.isConnected && keysPrevFocus.focus) keysPrevFocus.focus();
+  keysPrevFocus = null;
+}
+$("keysClose").onclick = closeKeys;
 document.addEventListener("keydown", e => {
   if (e.defaultPrevented || document.querySelector(".rv-dr:not(.rv-inline)") || document.querySelector("#synodia-palette[open]")) return;
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key, ctrl = e.ctrlKey || e.metaKey;
@@ -3183,10 +3258,15 @@ document.addEventListener("keydown", e => {
   else if (e.altKey && !ctrl && k === "n") { e.preventDefault(); newChat(); }
   else if (ctrl && !e.altKey && k === "b") { e.preventDefault(); $("toggle").click(); }
   else if (ctrl && !e.altKey && k === ",") { e.preventDefault(); openSettings(); }
-  else if (k === "F1") { e.preventDefault(); $("keys").hidden = !$("keys").hidden; }
+  else if (k === "F1") { e.preventDefault(); $("keys").hidden ? openKeys() : closeKeys(); }
   else if (k === "Escape") {
-    if (!$("keys").hidden) { $("keys").hidden = true; return; }
-    if (["menu", "fmenu", "moreMenu"].some(m => !$(m).hidden)) { hideMenus(); return; }
+    if (!$("keys").hidden) { closeKeys(); return; }
+    if (["menu", "fmenu", "moreMenu", "ctx"].some(m => !$(m).hidden)) {
+      const opener = !$("ctx").hidden ? ctxAnchor : !$("fmenu").hidden ? (folderAnchor || $("folder")) : !$("moreMenu").hidden ? $("moreBtn") : $("mbtn");
+      hideMenus();
+      if (opener && opener.isConnected && opener.focus) opener.focus();
+      return;
+    }
     if (!$("gate").hidden) { closeGate(); return; }
     if ($("panel").contains(document.activeElement)) { closePanel(); return; }
     const a = document.activeElement;

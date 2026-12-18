@@ -27,7 +27,7 @@ class Pagina(unittest.TestCase):
 
     def test_es_la_maqueta_aprobada(self):
         self.assertEqual(ui.PAGE.name, "ui_v2.html")
-        for token in ("#080c17", "#0c1324", "#c9a45c", "#e8e1d2", "#a89a7c", "#6f6754", "#f0b046", "#5ad2c6",
+        for token in ("#080c17", "#0c1324", "#c9a45c", "#e8e1d2", "#a89a7c", "#948a73", "#f0b046", "#5ad2c6",
                       "#9cc98a", "#e8735e", '"Sitka Heading"', "Bahnschrift", '"Cascadia Code"'):
             self.assertIn(token, self.html)
         for copy in ("Chat nuevo", "Buscar en los chats", "Proyectos", "Ajustes", "Proyecto", "Panel", ">Chat<",

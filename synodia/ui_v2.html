@@ -13,7 +13,7 @@
     color-scheme: dark;
     --night: #080c17; --deep: #0c1324; --plate: #101a30; --plate-2: #15203a;
     --brass: #c9a45c; --brass-dim: #c9a45c40; --brass-line: #c9a45c2e;
-    --parch: #e8e1d2; --muted: #a89a7c; --faint: #6f6754;
+    --parch: #e8e1d2; --muted: #a89a7c; --faint: #948a73;
     --amber: #f0b046; --live: #5ad2c6; --ok: #9cc98a; --bad: #e8735e;
     --serif-h: "Sitka Heading", "Sitka Text", Georgia, serif;
     --serif: "Sitka Text", Georgia, serif;
@@ -31,7 +31,10 @@
   button, input, textarea, select { font: inherit; color: inherit; }
   button { cursor: pointer; }
   button:disabled { opacity: .5; cursor: default; }
-  :focus-visible { outline: 1px solid var(--amber); outline-offset: 3px; }
+  :focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+  .skip { position: fixed; left: -9999px; top: 8px; z-index: 60; padding: 6px 12px; background: var(--brass); color: #1b1407;
+    font: 600 14px var(--serif-s); border-radius: 2px; text-decoration: none; }
+  .skip:focus { left: 10px; }
   [hidden] { display: none !important; }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
   .num { font-family: var(--num); font-variant-numeric: tabular-nums; }
@@ -50,6 +53,7 @@
   .new .plus { color: var(--brass); font: 400 18px/1 var(--num); }
   .new kbd { margin-left: auto; font: 12px var(--num); color: var(--faint); }
   .find { margin: 0 16px 8px; display: flex; gap: 8px; align-items: center; border-bottom: 1px solid var(--brass-line); padding: 4px 2px 8px; color: var(--muted); }
+  .find:focus-within { border-bottom-color: var(--amber); box-shadow: 0 2px 0 0 var(--amber); }
   .find svg { width: 14px; height: 14px; flex: none; }
   .find input { background: none; border: 0; outline: 0; width: 100%; font: italic 14px var(--serif-s); }
   .find input::placeholder { color: var(--faint); }
@@ -129,6 +133,7 @@
   .orrery .planet { cursor: pointer; }
   .orrery .planet:hover .lbl, .orrery .planet:focus .lbl { fill: var(--amber); }
   .orrery .planet:focus { outline: none; }
+  .orrery .planet:focus-visible, .orrery .core:focus-visible { outline: 2px solid var(--amber); outline-offset: 3px; }
   .legend { position: absolute; right: 0; bottom: 10px; display: flex; gap: 14px; font: 12px var(--serif-s); color: var(--muted); text-align: right; pointer-events: none; }
   .legend i { display: inline-block; width: 14px; border-top: 1px solid; vertical-align: middle; margin-right: 6px; }
   .fold { position: absolute; left: -10px; top: 4px; }
@@ -315,8 +320,9 @@
   .locs label { display: flex; gap: 8px; align-items: center; padding: 3px 0; font: 600 13.5px var(--serif-s); cursor: pointer; }
   .locs label.off { opacity: .45; cursor: default; }
   .locs input { accent-color: var(--brass); margin: 0; }
-  .mrow { display: flex; align-items: center; gap: 8px; padding: 4px 8px; font: 13.5px var(--serif-s); color: var(--muted); }
+  .mrow { display: flex; align-items: center; gap: 8px; padding: 4px 10px 4px 8px; font: 13.5px var(--serif-s); color: var(--muted); }
   .mrow > span:first-child { width: 64px; flex: none; }
+  .mrow .seg { flex-wrap: wrap; }
   .seg { display: inline-flex; flex-wrap: nowrap; border: 1px solid var(--brass-line); border-radius: 2px; }
   .seg button { background: none; border: 0; padding: 1px 7px; white-space: nowrap; color: var(--muted); font: 13px var(--serif-s); }
   .seg button + button { border-left: 1px solid var(--brass-line); }
@@ -406,6 +412,7 @@
   .clist li { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 10px 2px; border-bottom: 1px solid var(--brass-line); cursor: pointer; }
   .clist li:hover .ti, .clist li:focus .ti { color: var(--amber); }
   .clist li:focus { outline: none; }
+  .clist li:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; border-radius: 2px; }
   .clist .ti { font: 600 15px var(--serif-s); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .clist .su { color: var(--muted); font: italic 13.5px var(--serif-s); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .clist .wh { grid-row: 1 / span 2; grid-column: 2; color: var(--faint); font: 12.5px var(--num); align-self: center; padding-left: 14px; }
@@ -424,7 +431,7 @@
   .note { font: italic 13px var(--serif-s); color: var(--muted); margin: 6px 0 0; }
   .note.ok { color: var(--ok); } .note.err { color: var(--bad); font-style: normal; }
   .set { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 14px 18px; align-items: start; border-top: 1px solid var(--brass-line); padding-top: 16px; }
-  .set > .seg { justify-self: start; }
+  .set > .seg { justify-self: start; flex-wrap: wrap; max-width: 100%; }
   .set > span { color: var(--muted); font: 14px var(--serif-s); padding-top: 3px; }
   .set .help { display: block; font: italic 12.5px var(--serif-s); color: var(--faint); margin-top: 4px; }
   .settings select, .settings input[type="text"], .settings input[type="number"], .settings textarea {
@@ -511,7 +518,8 @@
 
   .keys { position: fixed; right: 18px; bottom: 18px; background: #0d1528; border: 1px solid var(--brass-dim); border-radius: 2px; padding: 12px 16px;
     box-shadow: 0 24px 60px -24px #000; z-index: 20; font: 14px var(--serif-s); }
-  .keys h4 { margin: 0 0 6px; font: 600 15px var(--serif-h); }
+  .keys-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+  .keys h4 { margin: 0; font: 600 15px var(--serif-h); }
   .keys td { padding: 2px 14px 2px 0; color: var(--muted); }
   .keys kbd { font: 12px var(--num); color: var(--parch); border: 1px solid var(--brass-line); padding: 0 6px; border-radius: 2px; }
 
@@ -534,7 +542,7 @@
   .prow, .chats li { display: flex; align-items: center; gap: 2px; }
   .prow > .pb, .chats li > button:first-child { flex: 1; min-width: 0; }
   .wheel { flex: none; width: 24px; height: 24px; padding: 0; display: grid; place-items: center; background: none;
-    border: 1px solid transparent; border-radius: 2px; color: var(--faint); opacity: .45; transition: opacity .12s, color .12s, border-color .12s; }
+    border: 1px solid transparent; border-radius: 2px; color: var(--faint); opacity: .75; transition: opacity .12s, color .12s, border-color .12s; }
   .wheel svg { width: 15px; height: 15px; }
   .prow:hover > .wheel, .chats li:hover > .wheel, .tacts .wheel, .wheel:focus-visible, .wheel[aria-expanded="true"] { opacity: 1; }
   .wheel:hover, .wheel[aria-expanded="true"] { color: var(--amber); border-color: var(--brass-line); }
@@ -661,6 +669,7 @@
   <symbol id="o-send" viewBox="0 0 64 64"><circle cx="32" cy="32" r="13" fill="none" stroke="#c9a45c" stroke-width="3"/><circle cx="32" cy="32" r="4.5" fill="#c9a45c"/><circle cx="41.2" cy="22.8" r="5.5" fill="#f0b046"/></symbol>
 </svg>
 
+<a class="skip" href="#main">{{skip_to_main}}</a>
 <div class="app">
   <!-- ======================= barra lateral ======================= -->
   <aside class="side" aria-label="{{projects_and_chats}}">
@@ -669,41 +678,41 @@
       Synodia
     </div>
     <button class="new" type="button" id="newChat"><span class="plus">+</span>{{new_chat}}<kbd>Alt N</kbd></button>
-    <label class="find"><svg><use href="#i-search"/></svg><input type="search" id="q" placeholder="{{search_chats}}" aria-label="{{search_chats}}"></label>
+    <label class="find"><svg aria-hidden="true"><use href="#i-search"/></svg><input type="search" id="q" placeholder="{{search_chats}}" aria-label="{{search_chats}}"></label>
     <div class="results" id="results" hidden aria-live="polite"></div>
     <nav class="tree" id="tree" aria-label="{{projects}}"></nav>
-    <button class="dials" type="button" id="dials" title="{{quota_details}}"></button>
+    <button class="dials" type="button" id="dials" aria-label="{{quota_details}}" title="{{quota_details}}"></button>
     <div class="foot">
-      <button type="button" id="settingsBtn" title="{{project_settings}}"><svg><use href="#i-gear"/></svg>{{settings}}</button>
-      <button type="button" class="k" id="palBtn" title="{{all_actions}}"><kbd>Ctrl K</kbd></button>
+      <button type="button" id="settingsBtn" title="{{project_settings}}"><svg aria-hidden="true"><use href="#i-gear"/></svg>{{settings}}</button>
+      <button type="button" class="k" id="palBtn" aria-label="{{open_palette}}" title="{{all_actions}}"><kbd>Ctrl K</kbd></button>
     </div>
   </aside>
 
   <!-- ======================= centro ======================= -->
-  <main class="main" id="main">
+  <main class="main" id="main" tabindex="-1">
     <div class="top">
       <h1 id="title">Synodia</h1>
       <span class="where" id="where">{{connecting}}</span>
       <div class="acts">
-        <button class="ghost" type="button" id="moreBtn" aria-label="{{more_chat_actions}}" aria-expanded="false" hidden><svg><use href="#i-dots"/></svg></button>
-        <div class="menu down" id="moreMenu" hidden></div>
+        <button class="ghost" type="button" id="moreBtn" aria-label="{{more_chat_actions}}" aria-expanded="false" hidden><svg aria-hidden="true"><use href="#i-dots"/></svg></button>
+        <div class="menu down" id="moreMenu" role="menu" hidden></div>
         <div class="menu ctx" id="ctx" role="menu" hidden></div>
-        <button class="ghost" type="button" id="homeBtn"><svg><use href="#i-proj"/></svg>{{project}}</button>
-        <button class="ghost" type="button" id="toggle" aria-pressed="false" title="{{panel_shortcut}}"><svg><use href="#i-panel"/></svg>{{panel}}</button>
+        <button class="ghost" type="button" id="homeBtn"><svg aria-hidden="true"><use href="#i-proj"/></svg>{{project}}</button>
+        <button class="ghost" type="button" id="toggle" aria-pressed="false" title="{{panel_shortcut}}"><svg aria-hidden="true"><use href="#i-panel"/></svg>{{panel}}</button>
       </div>
     </div>
 
     <!-- ---------- vista chat ---------- -->
     <div id="v-chat" style="display:contents">
       <div class="orrery" id="orrery" aria-label="{{planetarium_details}}">
-        <svg class="sky" id="sky" viewBox="0 0 760 230" preserveAspectRatio="xMidYMid meet" role="img" aria-label="{{planetarium}}"></svg>
+        <svg class="sky" id="sky" viewBox="0 0 760 230" preserveAspectRatio="xMidYMid meet" role="group" aria-label="{{planetarium}}"></svg>
         <div class="legend"><span><i style="color:#c9a45c"></i>{{complete}}</span><span><i style="color:#5ad2c6;border-top-style:dashed"></i>{{working}}</span></div>
-        <button class="ghost fold" type="button" id="fold" aria-pressed="false" title="{{fold_planetarium}}"><svg><use href="#i-fold"/></svg></button>
+        <button class="ghost fold" type="button" id="fold" aria-pressed="false" aria-label="{{fold_planetarium}}" title="{{fold_planetarium}}"><svg aria-hidden="true"><use href="#i-fold"/></svg></button>
         <span class="fsum" id="fsum" hidden></span>
         <button class="orch" type="button" id="orchBtn" aria-haspopup="true" aria-expanded="false"></button>
       </div>
       <div class="scroll" id="scroll">
-        <div class="log" id="log"><p class="empty">{{connecting_synodia}}</p></div>
+        <div class="log" id="log" role="log" aria-live="polite"><p class="empty">{{connecting_synodia}}</p></div>
       </div>
     </div>
 
@@ -712,7 +721,7 @@
 
     <!-- ---------- compositor ---------- -->
     <div class="composer" id="composer">
-      <div class="gate" id="gate" hidden role="alertdialog" aria-label="{{confirmation}}"></div>
+      <div class="gate" id="gate" hidden role="alertdialog" aria-modal="true" aria-label="{{confirmation}}"></div>
       <div class="chips" id="chips" hidden aria-label="{{attachments}}"></div>
       <textarea id="prompt" rows="2" aria-label="{{message}}"></textarea>
       <div class="audit" id="auditControls" hidden>
@@ -730,19 +739,19 @@
           <button type="button" data-mode="agente" aria-pressed="false">{{agent}}</button>
         </div>
         <div class="pick">
-          <button class="sel" type="button" id="mbtn" aria-expanded="false" aria-haspopup="true"><span class="k">{{with}}</span><span id="mlabel">{{auto}}</span><svg><use href="#i-down"/></svg></button>
+          <button class="sel" type="button" id="mbtn" aria-expanded="false" aria-haspopup="true"><span class="k">{{with}}</span><span id="mlabel">{{auto}}</span><svg aria-hidden="true"><use href="#i-down"/></svg></button>
           <div class="menu" id="menu" hidden></div>
         </div>
         <div class="pick">
-          <button class="sel" type="button" id="folder" hidden aria-expanded="false" aria-haspopup="true"><span class="k">{{in}}</span><span id="flabel">{{choose_folder}}</span><svg><use href="#i-down"/></svg></button>
+          <button class="sel" type="button" id="folder" hidden aria-expanded="false" aria-haspopup="true"><span class="k">{{in}}</span><span id="flabel">{{choose_folder}}</span><svg aria-hidden="true"><use href="#i-down"/></svg></button>
           <div class="menu" id="fmenu" hidden></div>
         </div>
-        <button class="sel" type="button" id="clip" aria-label="{{attach_files}}" title="{{attachment_formats}}"><svg style="width:16px;height:16px"><use href="#i-clip"/></svg></button>
+        <button class="sel" type="button" id="clip" aria-label="{{attach_files}}" title="{{attachment_formats}}"><svg aria-hidden="true" style="width:16px;height:16px"><use href="#i-clip"/></svg></button>
         <button class="sel tool" type="button" id="contextPreview" title="{{context_preview}}">{{context}}</button>
         <button class="sel tool est" type="button" id="costEstimate" hidden title="{{cost_est_tooltip}}"></button>
         <button class="sel tool" type="button" id="auditBtn" aria-pressed="false" title="{{audit_preview}}">{{audit}}</button>
         <input type="file" id="file" accept="image/png,image/jpeg,image/webp,.md,.txt,.py,.json,.csv,.toml,.yaml,.yml,.html,.js,.ts,.css,.sql" multiple hidden>
-        <button class="send" type="button" id="send" aria-label="{{send}}"><svg><use href="#o-send"/></svg></button>
+        <button class="send" type="button" id="send" aria-label="{{send}}"><svg aria-hidden="true"><use href="#o-send"/></svg></button>
       </div>
     </div>
     <p class="hint" id="hint" role="status"></p>
@@ -753,19 +762,19 @@
     <div class="pin">
       <div class="ptop">
         <div class="tabs" role="tablist">
-          <button role="tab" type="button" data-tab="plan" aria-selected="true">{{plan}}</button>
-          <button role="tab" type="button" data-tab="hilos" aria-selected="false">{{threads}}</button>
-          <button role="tab" type="button" data-tab="cambios" aria-selected="false">{{changes}}</button>
-          <button role="tab" type="button" data-tab="contexto" aria-selected="false">{{context}}</button>
-          <button role="tab" type="button" data-tab="cuotas" aria-selected="false">{{quotas}}</button>
+          <button role="tab" type="button" id="tab-plan" data-tab="plan" aria-controls="pbody" aria-selected="true">{{plan}}</button>
+          <button role="tab" type="button" id="tab-hilos" data-tab="hilos" aria-controls="pbody" aria-selected="false">{{threads}}</button>
+          <button role="tab" type="button" id="tab-cambios" data-tab="cambios" aria-controls="pbody" aria-selected="false">{{changes}}</button>
+          <button role="tab" type="button" id="tab-contexto" data-tab="contexto" aria-controls="pbody" aria-selected="false">{{context}}</button>
+          <button role="tab" type="button" id="tab-cuotas" data-tab="cuotas" aria-controls="pbody" aria-selected="false">{{quotas}}</button>
         </div>
-        <button class="ghost" type="button" id="close" aria-label="{{close_panel}}"><svg><use href="#i-x"/></svg></button>
+        <button class="ghost" type="button" id="close" aria-label="{{close_panel}}"><svg aria-hidden="true"><use href="#i-x"/></svg></button>
       </div>
-      <div class="pbody" id="pbody" role="tabpanel"></div>
+      <div class="pbody" id="pbody" role="tabpanel" aria-labelledby="tab-plan"></div>
     </div>
   </aside>
 </div>
-<div class="keys" id="keys" hidden role="dialog" aria-label="{{keyboard_shortcuts}}"><h4>{{shortcuts}}</h4><table id="keysT"></table></div>
+<div class="keys" id="keys" hidden role="dialog" aria-modal="true" aria-label="{{keyboard_shortcuts}}"><div class="keys-h"><h4>{{shortcuts}}</h4><button class="ghost" type="button" id="keysClose" aria-label="{{close_shortcuts}}"><svg aria-hidden="true"><use href="#i-x"/></svg></button></div><table id="keysT"></table></div>
 
 <script src="/messages.js"></script>
 <script src="/md.js"></script>
