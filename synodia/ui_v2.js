@@ -167,28 +167,30 @@ async function loadProviderSetup() {
 }
 function providerControls(project) {
   const block = el("section"), output = el("p", "note");
-  block.append(el("h2", null, uiText("model_settings")), output);
-  const localeRow = el("label", "acts-row"), localeSelect = el("select");
+  const head = el("h2", null, uiText("model_settings"));
+  const langGrid = el("div", "set"), langSeg = el("div", "seg");
+  const langBtns = [];
   for (const [value, key] of [["en", "english"], ["es", "spanish"]]) {
-    const option = el("option", null, uiText(key));
-    option.value = value;
-    localeSelect.append(option);
+    const b = el("button", null, uiText(key));
+    b.type = "button";
+    b.dataset.k = "lang:" + value;
+    b.setAttribute("aria-pressed", String(globalThis.synodiaLocale.language === value));
+    b.onclick = async () => {
+      if (globalThis.synodiaLocale.language === value) return;
+      langBtns.forEach(x => { x.disabled = true; });
+      try {
+        const [code, result] = await api("/api/provider-setup", { action: "language", language: value });
+        if (code !== 200) throw Error(result.error || uiText("save_failed"));
+        location.reload();
+      } catch (error) {
+        output.textContent = error.message;
+        langBtns.forEach(x => { x.disabled = false; });
+      }
+    };
+    langBtns.push(b);
+    langSeg.append(b);
   }
-  localeSelect.value = globalThis.synodiaLocale.language;
-  localeSelect.onchange = async () => {
-    localeSelect.disabled = true;
-    try {
-      const [code, result] = await api("/api/provider-setup", { action: "language", language: localeSelect.value });
-      if (code !== 200) throw Error(result.error || uiText("save_failed"));
-      location.reload();
-    } catch (error) {
-      output.textContent = error.message;
-      localeSelect.value = globalThis.synodiaLocale.language;
-      localeSelect.disabled = false;
-    }
-  };
-  localeRow.append(uiText("language"), localeSelect);
-  block.append(localeRow);
+  langGrid.append(el("span", null, uiText("language")), langSeg);
   const paint = async (initial) => {
     block.querySelector(".provider-options")?.remove();
     output.textContent = uiText("checking_providers");
@@ -216,7 +218,7 @@ function providerControls(project) {
         else line.append(uiText("status_unknown"));
         options.append(line);
       }
-      const paid = el("label"), check = el("input");
+      const paid = el("label", "paid-opt"), check = el("input");
       check.type = "checkbox"; check.checked = data.allow_commercial;
       check.onchange = async () => {
         if (check.checked && !confirm(uiText("confirm_paid"))) { check.checked = false; return; }
@@ -235,11 +237,14 @@ function providerControls(project) {
       }
       selectAction(uiText("add_ollama_model"), data.detected, "local", "model");
       selectAction(uiText("choose_orchestrator"), data.ready, "orchestrator", "name");
-      options.append(ghostBtn(uiText("check_again"), () => paint(), "setup:refresh"));
+      const refreshRow = el("div", "acts-row");
+      refreshRow.append(ghostBtn(uiText("check_again"), () => paint(), "setup:refresh"));
+      options.append(refreshRow);
       block.append(options);
     } catch (e) { output.textContent = e.message; }
   };
-  block.append(ghostBtn(uiText("configure_models"), () => paint(), "setup:open"));
+  head.append(ghostBtn(uiText("configure_models"), () => paint(), "setup:open"));
+  block.append(head, langGrid, output);
   if (providerSetup && !providerSetup.ready.length) paint(providerSetup);
   return block;
 }
@@ -2022,9 +2027,11 @@ function projectFicha(project, data) {
     input.value = shown || ["brief_sec_goal", "brief_sec_decisions", "brief_sec_done", "brief_sec_pending", "brief_sec_files", "brief_sec_rules"]
       .map(key => "## " + uiText(key)).join("\n\n");
     input.maxLength = 2500; input.rows = 12; input.setAttribute("aria-label", uiText("project_brief_label"));
-    const save = el("button", null, uiText("save")); save.type = "submit";
+    const save = el("button", "btn go", uiText("save")); save.type = "submit";
     const cancel = ghostBtn(uiText("cancel"), () => form.replaceWith(body), "ficha:cancelar");
-    form.append(input, save, cancel, status);
+    const acts = el("div", "acts-row");
+    acts.append(save, cancel);
+    form.append(input, acts, status);
     form.onsubmit = async event => {
       event.preventDefault();
       save.disabled = true;
@@ -2249,20 +2256,21 @@ function settingsEl() {
     nl.append(nc, " ", uiText("notify_when_hidden")); nt.append(nl);
     const lab = t => el("span", null, t);
     grid.append(lab(uiText("permissions")), mb, lab(uiText("spend_threshold")), ub, lab(uiText("notifications")), nt);
-    const test = el("div", "acts-row"), argv = el("textarea"), timeout = el("input");
+    const testBox = el("div", "test-cfg"), testRow = el("div", "acts-row"), argv = el("textarea"), timeout = el("input");
     argv.value = s.permisos.pruebas ? JSON.stringify(s.permisos.pruebas) : "";
     argv.setAttribute("aria-label", uiText("test_cmd_aria"));
     argv.placeholder = '["python", "-B", "-m", "unittest", "discover", "-s", "tests", "-q"]';
     timeout.type = "number"; timeout.min = 1; timeout.max = 3600;
     timeout.value = s.permisos.pruebas_timeout_s ?? 600;
     timeout.setAttribute("aria-label", uiText("test_timeout_aria"));
-    test.append(argv, timeout, " ", uiText("seconds"), mainBtn(uiText("save_command"), async () => {
+    testRow.append(timeout, " ", uiText("seconds"), mainBtn(uiText("save_command"), async () => {
       let args;
       try { args = argv.value.trim() ? JSON.parse(argv.value) : null; }
       catch { msg.textContent = uiText("test_cmd_json_err"); return; }
       await save({ pruebas: args, pruebas_timeout_s: Number(timeout.value) }, () => uiText("test_command_saved"));
     }, "", "settings:pruebas"));
-    body.append(el("h2", null, uiText("permissions_and_notifications")), grid, el("h2", null, uiText("project_tests")), test);
+    testBox.append(argv, testRow);
+    body.append(el("h2", null, uiText("permissions_and_notifications")), grid, el("h2", null, uiText("project_tests")), testBox);
   });
   paint();
   const hb = el("div"); hb.id = "healthBox";

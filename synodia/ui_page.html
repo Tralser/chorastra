@@ -22,7 +22,9 @@
   button:hover { border-color: var(--dim); }
   button:disabled { opacity: .5; cursor: default; }
   :focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
-  input[type=text], select { background: var(--pane); border: 1px solid var(--edge); border-radius: 2px; padding: 3px 6px; }
+  input[type=text], input[type=number], select, textarea { background: var(--pane); border: 1px solid var(--edge); border-radius: 2px; padding: 3px 6px; }
+  select option { background: var(--pane); color: var(--tx); }
+  input[type=checkbox] { accent-color: var(--amber); }
   .dim { color: var(--dim); }
   .prose { font: 14px/1.6 var(--sans); white-space: pre-wrap; word-break: break-word; margin: 0; }
 
