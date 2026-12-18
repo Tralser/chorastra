@@ -223,9 +223,10 @@ class TestUiAndAccessibilityFixes(unittest.TestCase):
             self.skipTest("node is not installed")
 
         # Syntax check all frontend JS files
-        for js_name in ("ui_v2.js", "ui_review.js", "ui_palette.js", "ui_md.js"):
-            proc = subprocess.run(["node", "--check", str(ROOT / "synodia" / js_name)], capture_output=True, text=True)
-            self.assertEqual(proc.returncode, 0, f"{js_name}: {proc.stderr}")
+        from synodia import ui
+        for path in (*ui.V2_SCRIPTS, ui.REVIEW_JS, ui.PALETTE_JS, ui.MD_JS):
+            proc = subprocess.run(["node", "--check", str(path)], capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 0, f"{path.name}: {proc.stderr}")
 
         # Execute real ui_v2.js handlers for focus trap, menu keyboard nav, ctxMenu guards, and Escape dismissal
         result = run_ui_v2_probe(r"""

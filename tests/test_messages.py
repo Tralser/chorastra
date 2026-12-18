@@ -305,7 +305,7 @@ class TestMessages(unittest.TestCase):
         self.assertEqual({value for value in classic.labels if re.search(r"[A-Za-zÀ-ÿ]", value)}
                          - approved - {"synodia"}, set())
         self.assertEqual(keys, messages.catalog("es").keys())
-        scripts = "\n".join(path.read_text(encoding="utf-8") for path in (ui.V2_JS, ui.REVIEW_JS, ui.MD_JS, ui.PALETTE_JS))
+        scripts = "\n".join(path.read_text(encoding="utf-8") for path in (*ui.V2_SCRIPTS, ui.REVIEW_JS, ui.MD_JS, ui.PALETTE_JS))
         classic_script = re.search(r"<script>(.*?)</script>", ui.CLASSIC.read_text(encoding="utf-8"), re.S).group(1)
         all_scripts = scripts + "\n" + classic_script
         self.assertEqual(set(re.findall(r'(?:uiText|reviewText|mdText|paletteText|classicText)\("([a-z_]+)"', all_scripts)) - keys, set())
@@ -338,8 +338,9 @@ class TestMessages(unittest.TestCase):
             " %",
             "403",
         }
-        v2_findings = uncatalogued_js_strings(ui.V2_JS.read_text(encoding="utf-8"), v2_allowed)
-        self.assertEqual(v2_findings, [], f"Uncatalogued strings in ui_v2.js: {v2_findings}")
+        for script_path in ui.V2_SCRIPTS:
+            v2_findings = uncatalogued_js_strings(script_path.read_text(encoding="utf-8"), v2_allowed)
+            self.assertEqual(v2_findings, [], f"Uncatalogued strings in {script_path.name}: {v2_findings}")
         md_findings = uncatalogued_js_strings(ui.MD_JS.read_text(encoding="utf-8"), {"use strict", "noopener noreferrer"})
         self.assertEqual(md_findings, [], f"Uncatalogued strings in ui_md.js: {md_findings}")
         pal_findings = uncatalogued_js_strings(ui.PALETTE_JS.read_text(encoding="utf-8"), {"use strict"})

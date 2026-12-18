@@ -28,7 +28,7 @@ const vm = require("vm");
 
 const config = JSON.parse(process.argv[1]);
 const messages = JSON.parse(fs.readFileSync(config.messagesPath, "utf8"));
-const source = fs.readFileSync(config.jsPath, "utf8");
+const scriptPaths = config.jsPaths || [config.jsPath];
 
 function makeClassList(el) {
   const set = new Set();
@@ -231,7 +231,9 @@ sandbox.self = sandbox;
 sandbox.__getConfirmCalls = () => confirmCalls;
 
 vm.createContext(sandbox);
-vm.runInContext(source, sandbox, { filename: config.jsPath });
+for (const p of scriptPaths) {
+  vm.runInContext(fs.readFileSync(p, "utf8"), sandbox, { filename: p });
+}
 vm.runInContext(config.probe, sandbox, { filename: "probe.js" });
 """
 
@@ -241,9 +243,10 @@ def node_available() -> bool:
 
 
 def run_ui_v2_probe(probe_js: str) -> dict:
-    """Load real synodia/ui_v2.js in Node with a minimal DOM stub and return JSON output from probe_js."""
+    """Load real Planetarium UI scripts in Node with a minimal DOM stub and return JSON output from probe_js."""
+    from synodia import ui
     cfg = json.dumps({
-        "jsPath": str(ROOT / "synodia" / "ui_v2.js"),
+        "jsPaths": [str(p) for p in ui.V2_SCRIPTS],
         "messagesPath": str(ROOT / "synodia" / "messages_en.json"),
         "hiddenIds": _hidden_ids(),
         "probe": probe_js,

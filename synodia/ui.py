@@ -45,7 +45,14 @@ from .ui_state import (
 
 ROOT = Path(__file__).resolve().parent.parent
 PAGE = Path(__file__).with_name("ui_v2.html")           # "Planetarium" layout
+CORE_JS = Path(__file__).with_name("ui_core.js")
+ORRERY_JS = Path(__file__).with_name("ui_orrery.js")
+CHAT_JS = Path(__file__).with_name("ui_chat.js")
+PANELS_JS = Path(__file__).with_name("ui_panels.js")
+PROJECT_JS = Path(__file__).with_name("ui_project.js")
+SETTINGS_JS = Path(__file__).with_name("ui_settings.js")
 V2_JS = Path(__file__).with_name("ui_v2.js")
+V2_SCRIPTS = (CORE_JS, ORRERY_JS, CHAT_JS, PANELS_JS, PROJECT_JS, SETTINGS_JS, V2_JS)
 CLASSIC = Path(__file__).with_name("ui_page.html")      # classic "Console" layout, kept at /clasica as fallback
 FAVICON = Path(__file__).with_name("ui_favicon.svg")   # "Orbit" logo, static and data-free
 REVIEW_JS = Path(__file__).with_name("ui_review.js")
@@ -55,6 +62,12 @@ DEFAULT_PORT = 18800
 FORBIDDEN_PORTS = {8080}                 # reserved by the user
 
 STATIC_ASSETS = {
+    "/ui_core.js": (CORE_JS, "text/javascript; charset=utf-8"),
+    "/ui_orrery.js": (ORRERY_JS, "text/javascript; charset=utf-8"),
+    "/ui_chat.js": (CHAT_JS, "text/javascript; charset=utf-8"),
+    "/ui_panels.js": (PANELS_JS, "text/javascript; charset=utf-8"),
+    "/ui_project.js": (PROJECT_JS, "text/javascript; charset=utf-8"),
+    "/ui_settings.js": (SETTINGS_JS, "text/javascript; charset=utf-8"),
     "/v2.js": (V2_JS, "text/javascript; charset=utf-8"),
     "/favicon.svg": (FAVICON, "image/svg+xml"),
     "/review.js": (REVIEW_JS, "text/javascript; charset=utf-8"),
@@ -63,7 +76,8 @@ STATIC_ASSETS = {
 }
 
 __all__ = [
-    "ROOT", "PAGE", "V2_JS", "CLASSIC", "FAVICON", "REVIEW_JS", "PALETTE_JS", "MD_JS",
+    "ROOT", "PAGE", "CORE_JS", "ORRERY_JS", "CHAT_JS", "PANELS_JS", "PROJECT_JS", "SETTINGS_JS",
+    "V2_JS", "V2_SCRIPTS", "CLASSIC", "FAVICON", "REVIEW_JS", "PALETTE_JS", "MD_JS",
     "DEFAULT_PORT", "FORBIDDEN_PORTS", "PROVIDER_RE", "STREAM_MAX", "IMAGE_EXT",
     "state", "ask_argv", "settings_get", "settings_post", "save_attachment", "ask_stream",
     "save_image", "image_paths", "project_init_payload", "apply_project_init",

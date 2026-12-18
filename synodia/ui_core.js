@@ -1,0 +1,501 @@
+"use strict";
+const uiText = (key, values) => globalThis.synodiaLocale.text(key, values);
+/* Synodia · interfaz v2, dirección «Planetario» (D43). Lógica de la página ui_v2.html.
+   - Los datos entran como texto o nodos, nunca como HTML.
+   - Sin animaciones: en reposo no hay temporizadores de dibujo; el sondeo (1,2–4 s) solo corre con la ventana
+     visible, y el reloj de «N s» solo mientras algo trabaja.
+   - Nada que se pueda elegir se escribe: proyectos, chats, modelos, carpetas y ajustes se eligen.
+   - `api`, `poll` y `showErr` son globales a propósito: review.js y palette.js los usan. */
+
+// El código de arranque de un solo uso llega en #code=… (nunca el token permanente); se intercambia una vez y se borra de la URL.
+let TOKEN = sessionStorage.getItem("orqToken") || "";
+async function bootAuth() {
+  const m = location.hash.match(/code=([\w-]+)/);
+  if (m) {
+    const code = m[1];
+    history.replaceState(null, "", location.pathname + location.search);
+    try {
+      const r = await fetch("/api/auth/exchange", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      });
+      if (r.ok) {
+        const data = await r.json();
+        if (data && data.token) {
+          TOKEN = data.token;
+          sessionStorage.setItem("orqToken", TOKEN);
+        }
+      }
+    } catch (e) { /* handled as missing token by refresh */ }
+  }
+  return TOKEN;
+}
+addEventListener("hashchange", () => { if (/code=[\w-]+/.test(location.hash)) location.reload(); });
+
+const $ = id => document.getElementById(id);
+const NS = "http://www.w3.org/2000/svg";
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls;
+  if (text != null) e.textContent = text; return e; };
+const sv = (tag, attrs, text) => { const e = document.createElementNS(NS, tag);
+  for (const k in attrs || {}) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; };
+const icon = (id, cls) => { const s = sv("svg", { class: cls || "ic", "aria-hidden": "true" }); s.append(sv("use", { href: "#" + id })); return s; };
+const store = { get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* cuota del navegador */ } } };
+
+const LIVE = ["running", "starting", "queued"];
+const DONE = ["succeeded", "completed"];
+const QUOTA = ["rate_limited", "waiting_quota"];
+const NAMES = { claude: "Claude", codex: "Codex", agy: "Gemini", "agy-claude": "Agy Claude", ollama: "Ollama", "qwen-4b": "Qwen 4B", "gpt-oss": "GPT-OSS",
+  "qwen-iq4": "Qwen IQ4", strata: "Strata" };
+const nice = p => NAMES[p] || (p && p.startsWith("fake") ? p : p ? p.charAt(0).toUpperCase() + p.slice(1) : "?");
+const AGENTS = ["claude", "agy", "codex"];
+const PCOLORS = ["#f0b046", "#8fb3e8", "#c49ae0", "#9cc98a", "#5ad2c6", "#e8735e", "#d8b46c"];
+const projColor = name => { let h = 0; for (const c of String(name)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return PCOLORS[h % PCOLORS.length]; };
+
+/* ---------- formato ---------- */
+const kfmt = n => n == null ? "?" : n >= 1000 ? (n / 1000).toLocaleString(globalThis.synodiaLocale.language, { maximumFractionDigits: n >= 10000 ? 0 : 1 }) + " K" : String(Math.round(n));
+const dur = s => s == null ? "" : s < 60 ? `${Math.round(s)} s` : `${Math.round(s / 60)} min`;
+const hhmm = t => new Date(t * 1000).toLocaleTimeString(globalThis.synodiaLocale.language, { hour: "2-digit", minute: "2-digit" });
+const today = t => new Date(t * 1000).toDateString() === new Date().toDateString();
+const dshort = t => new Date(t * 1000).toLocaleDateString(globalThis.synodiaLocale.language, { day: "numeric", month: "short" });
+function ago(t) {
+  const s = Date.now() / 1000 - t;
+  if (s < 120) return uiText("time_now");
+  if (s < 3600) return uiText("time_min_ago", { count: Math.round(s / 60) });
+  if (today(t)) return uiText("time_hours_ago", { count: Math.round(s / 3600) });
+  if (new Date(t * 1000).toDateString() === new Date(Date.now() - 864e5).toDateString()) return uiText("time_yesterday");
+  return dshort(t);
+}
+const secs = t => Math.max(0, Math.round(Date.now() / 1000 - t));
+const tokens = atts => atts.reduce((n, a) => n + ((a.usage || {}).input_total || 0) + ((a.usage || {}).output || 0), 0);
+function newSessionName() {
+  const now = new Date(), pad = n => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
+const NAME_OK = /^[\wÀ-ÿ][\wÀ-ÿ .:-]{0,59}$/;
+
+/* ---------- estado ---------- */
+let S = null, sessions = [], seq = 0, stateAt = 0, turns = [], turnsKey = "";
+let view = store.get("orqView", null);           // {kind: chat|home|settings, project, session?}
+let mode = store.get("orqMode", "chat");
+let picked = [];                                  // proveedores elegidos; vacío = Auto
+let opts = Object.assign({ data: "personal", effort: "", budget: "", memory: false, pool: "todos" }, store.get("orqOpts", {}));
+let panelTab = "plan", panelTask = null;
+const settingsCache = {};                         // proyecto → /api/settings
+const changesCache = {};                          // tarea de agente → /api/changes
+const liveText = {};
+const liveStreaming = {};
+const liveAgentEvent = {};
+const agentStreamOffset = {};
+let imgs = [], files = [], gateReq = null;
+
+/* ---------- API (global: la usan review.js y palette.js) ---------- */
+async function api(path, body) {
+  const raw = body instanceof Blob;
+  const opt = body ? { method: "POST", headers: { "Content-Type": raw ? (body.type || "application/octet-stream") : "application/json",
+    "X-Synodia-Token": TOKEN }, body: raw ? body : JSON.stringify(body) } : { headers: { "X-Synodia-Token": TOKEN } };
+  const r = await fetch(path, opt);
+  if (r.status === 403) {        // token de otra ejecución de `synodia app`: no se reutiliza
+    sessionStorage.removeItem("orqToken"); noToken = true;
+    $("where").textContent = uiText("no_token_app"); throw new Error("403"); }
+  let data;
+  try { data = await r.json(); } catch (e) { data = { error: uiText("invalid_server_response", { status: r.status }) }; }
+  return [r.status, data];
+}
+function showErr(r) { say((r && (r.error || r.out)) || uiText("error_generic"), true); }
+let hintTimer = null;
+function say(text, bad) {           // mensajes en la línea de ayuda bajo el compositor; vuelve sola a la ayuda del modo
+  const h = $("hint"); clearTimeout(hintTimer);
+  h.textContent = text; h.classList.toggle("err", !!bad);
+  hintTimer = setTimeout(paintHint, bad ? 9000 : 5000);
+}
+
+/* ---------- sondeo: una sola cadena, solo con la ventana visible ---------- */
+let refreshSeq = 0, noToken = false;      // sin token válido no se sigue sondeando: no sirve de nada
+async function refresh() {
+  const my = ++refreshSeq;
+  const [c1, st] = await api("/api/state");
+  const [c2, rows] = await api("/api/sessions");
+  if (my !== refreshSeq || c1 !== 200) return;          // una respuesta vieja nunca pisa a una más nueva
+  S = st; seq = Math.max(seq, st.seq || 0); stateAt = Date.now();
+  if (c2 === 200) sessions = rows;
+  const first = sessions.find(x => !x.estado);
+  if (!view) view = first ? { kind: "chat", project: first.project, session: first.session } : { kind: "home", project: "general" };
+  await ensureSettings(view.project);
+  if (view.kind === "chat") await loadTurns();
+  renderAll();
+  notifyDone();
+}
+const busy = () => S && S.attempts.some(a => LIVE.includes(a.status));
+let polling = false, pollAgain = false, pollTimer = null, lastChange = -Infinity;
+async function poll() {
+  if (noToken) return;
+  if (polling) { pollAgain = true; return; }
+  polling = true; clearTimeout(pollTimer);
+  try {
+    const [, evs] = await api("/api/events?since=" + seq);
+    if (evs.length) { for (const e of evs) seq = Math.max(seq, e.seq); lastChange = performance.now(); await refresh(); }
+    else if (Date.now() - stateAt > 60000) await refresh();     // cuotas leídas solas y su antigüedad
+  } catch (e) { if (e.message !== "403") $("where").textContent = uiText("connection_failed"); } finally { polling = false; }
+  if (pollAgain) { pollAgain = false; return poll(); }
+  if (document.hidden && !(notifyOn && busy())) return;          // oculta: cero sondeo, salvo para avisar del fin
+  const recent = performance.now() - lastChange < 30000;
+  pollTimer = setTimeout(poll, document.hidden ? 5000 : busy() || recent ? 1200 : 4000);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+
+// Reloj de «N s»: un intervalo de 1 s solo mientras algo trabaja; en reposo, ninguno.
+let tick = null;
+function clock() {
+  const live = busy();
+  if (live && !tick) tick = setInterval(() => { if (document.hidden) return;
+    document.querySelectorAll(".elapsed").forEach(e => { if (e.dataset.start) e.textContent = dur(secs(+e.dataset.start)); }); }, 1000);
+  if (!live && tick) { clearInterval(tick); tick = null; }
+}
+
+async function ensureSettings(project, force) {
+  if (!project || (settingsCache[project] && !force)) return settingsCache[project];
+  const [code, d] = await api("/api/settings?project=" + encodeURIComponent(project));
+  if (code === 200) settingsCache[project] = d;
+  return settingsCache[project];
+}
+async function loadTurns() {
+  const key = `${view.project}\u0000${view.session}`;
+  const [code, rows] = await api(`/api/session?project=${encodeURIComponent(view.project)}&session=${encodeURIComponent(view.session)}`);
+  if (code !== 200 || key !== `${view.project}\u0000${view.session}`) return;
+  turns = rows; turnsKey = key;
+}
+
+function go(v) {
+  if (v.kind !== view?.kind || v.project !== view?.project || v.session !== view?.session) panelTask = null;
+  view = v; store.set("orqView", v); hideMenus(); closeGate();
+  $("v-page").dataset.k = "";                 // al entrar en una página, se dibuja de nuevo con los datos de ahora
+  if (v.kind === "chat") store.set("orqLast", Object.assign(store.get("orqLast", {}), { [v.project]: v.session }));
+  if (v.kind !== "chat") { turns = []; turnsKey = ""; }
+  Promise.all([ensureSettings(v.project), v.kind === "chat" ? loadTurns() : null]).then(() => { renderAll(true); paintHint(); });
+  if (v.kind === "chat") { turns = turnsKey === `${v.project}\u0000${v.session}` ? turns : []; }
+  renderAll(true);
+}
+const openChat = (project, session) => go({ kind: "chat", project, session });
+const openHome = project => go({ kind: "home", project });
+const openSettings = project => go({ kind: "settings", project: project || view.project });
+const openWelcome = project => go({ kind: "welcome", project: project || view.project });
+
+function lastChat(p) {                  // el último chat abierto del proyecto, si sigue a la vista; si no, el más reciente
+  const list = chatsOf(p), l = store.get("orqLast", {})[p];
+  return list.some(s => s.session === l) ? l : list.length ? list[0].session : null;
+}
+function backToChat(p) { const s = lastChat(p); if (s) openChat(p, s); else newChat(p); }
+function newChat(project) { openChat(project || (view && view.project) || "general", newSessionName()); $("prompt").focus(); }
+
+function renderAll(scroll) {
+  if (!S) return;
+  renderSide(); renderTop();
+  const chat = view.kind === "chat";
+  $("v-chat").style.display = chat ? "contents" : "none";
+  $("v-page").hidden = chat;
+  $("composer").hidden = view.kind === "welcome";
+  $("hint").hidden = view.kind === "welcome";
+  if (chat) { renderOrrery(); renderLog(scroll); } else renderPage();
+  renderPanel(); paintModels(); clock();
+}
+
+/* =====================================================================================================
+   Barra lateral: proyectos y chats, búsqueda, diales de cuota
+   ===================================================================================================== */
+function keepFocus(box, build) {         // rehace un contenedor sin perder el foco (se reencuentra por data-k)
+  const a = document.activeElement, k = a && box.contains(a) ? a.dataset.k : null;
+  build();
+  if (k) { const n = [...box.querySelectorAll("[data-k]")].find(x => x.dataset.k === k); if (n) n.focus({ preventScroll: true }); }
+}
+function projects() {
+  const out = [];
+  for (const s of sessions) if (!out.includes(s.project)) out.push(s.project);
+  for (const p of store.get("orqProjects", [])) if (!out.includes(p)) out.push(p);
+  if (view && view.project && !out.includes(view.project)) out.unshift(view.project);
+  return out;
+}
+const liveSession = (p, s) => S.tasks.some(t => t.project === p && t.session === s && LIVE.includes(t.status));
+const hiddenOf = (p, estado) => sessions.filter(s => s.project === p && s.estado === estado).sort((a, b) => b.last - a.last);
+function chatsOf(p) {
+  return sessions.filter(s => s.project === p && !s.estado).sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.last - a.last);
+}
+function renderSide() {               // un proyecto nuevo a medio escribir no se pisa con el sondeo
+  if (!$("tree").querySelector("input.pname")) keepFocus($("tree"), buildTree);
+  paintDials();
+}
+function buildTree() {
+  const nav = $("tree"); nav.textContent = "";
+  nav.append(el("h2", null, uiText("projects")));
+  for (const p of projects()) {
+    const box = el("div", "proj"), cur = view.project === p, list = chatsOf(p);
+    const b = el("button", "pb" + (cur ? " cur" : "")); b.type = "button"; b.dataset.k = "p:" + p;
+    const o = icon("o-proj", "o"); o.style.color = projColor(p);
+    b.append(o, el("span", null, p), el("span", "n", String(list.length || "")));
+    b.title = uiText("open_project", { project: p });
+    b.onclick = () => lastChat(p) ? openChat(p, lastChat(p)) : openHome(p);     // D46: un clic entra; las opciones, en «⋯»
+    const row = el("div", "prow"); row.append(b, wheel("pw:" + p, uiText("project_options", { project: p }), () => projectItems(p))); box.append(row);
+    if (cur) {
+      const ul = el("ul", "chats");
+      const sel = view.kind === "chat" ? view.session : null;
+      let shown = list.slice(0, 4);
+      if (sel && !shown.some(s => s.session === sel)) {      // el chat abierto siempre está a la vista
+        const open = list.find(s => s.session === sel) || { project: p, session: sel, title: null, n: 0 };
+        shown = [open, ...shown.slice(0, 3)];
+      }
+      for (const s of shown) {
+        const li = el("li"), cb = el("button"); cb.type = "button"; cb.dataset.k = `s:${p}/${s.session}`;
+        cb.append(el("span", null, s.title || (s.n ? s.session : uiText("new_chat"))));
+        cb.title = s.title && s.title !== s.session ? `${s.title} (${s.session})` : s.session;
+        if (s.session === sel) cb.setAttribute("aria-current", "page");
+        if (liveSession(p, s.session)) { const i = el("i", "live"); i.title = uiText("active_model"); cb.append(i); }
+        else if (s.pinned) cb.append(el("span", "pinmark", uiText("pinned")));
+        cb.onclick = () => openChat(p, s.session);
+        li.append(cb);
+        if (chatItems(p, s).length) li.append(wheel(`sw:${p}/${s.session}`, uiText("chat_options"), () => chatItems(p, s)));
+        ul.append(li);
+      }
+      if (list.length > shown.length) {
+        const li = el("li"), mb = el("button", "more"); mb.type = "button"; mb.dataset.k = "more:" + p;
+        mb.append(el("span", null, uiText("all_project_chats", { count: list.length }))); mb.onclick = () => openHome(p); li.append(mb); ul.append(li);
+      }
+      if (shown.length) box.append(ul);
+    }
+    nav.append(box);
+  }
+  const np = el("div", "proj"), nb = el("button", "pb newp"); nb.type = "button"; nb.dataset.k = "newproj";
+  const o = icon("o-proj", "o"); o.style.color = "var(--faint)"; nb.append(o, el("span", null, uiText("new_project")));
+  nb.onclick = () => {
+    const inp = el("input", "pname"); inp.placeholder = uiText("project_name"); inp.setAttribute("aria-label", uiText("new_project_name"));
+    inp.maxLength = 60; np.append(inp); nb.hidden = true; inp.focus();
+    let closed = false;
+    const done = ok => { if (closed) return; closed = true; const v = inp.value.trim(); inp.remove(); nb.hidden = false;
+      if (!ok || !v) return;
+      if (!NAME_OK.test(v)) { say(uiText("invalid_project_name"), true); return; }
+      const list = store.get("orqProjects", []); if (!list.includes(v)) { list.push(v); store.set("orqProjects", list); }
+      openHome(v); };
+    inp.onkeydown = e => { if (e.key === "Enter") done(true); else if (e.key === "Escape") done(false); };
+    inp.onblur = () => done(true);
+  };
+  np.append(nb); nav.append(np);
+}
+
+function dialSvg(value, w, h) {
+  const s = sv("svg", { viewBox: "0 0 62 38", "aria-hidden": "true" });
+  if (w) { s.style.width = w + "px"; s.style.height = h + "px"; }
+  const d = "M6 34 A25 25 0 0 1 56 34";
+  if (value == null) { s.append(sv("path", { class: "none", d, fill: "none", stroke: "#6f6754", "stroke-width": 3, "stroke-dasharray": "3 4" })); return s; }
+  s.append(sv("path", { class: "track", d, fill: "none", stroke: "#c9a45c2e", "stroke-width": 3 }));
+  const v = Math.max(0, Math.min(100, value));
+  if (v > 0) s.append(sv("path", { class: "val", d, fill: "none", stroke: isLow(value) ? "#e8735e" : "#c9a45c", "stroke-width": 3,
+    "stroke-linecap": "round", pathLength: "100", "stroke-dasharray": `${v} 100` }));
+  return s;
+}
+const remaining = p => (p.windows || []).length ? Math.min(...p.windows.map(w => w.remaining)) : null;
+const isLow = r => r != null && r <= 10;
+function commercial() {
+  const order = ["claude", "codex", "agy"];
+  return S.providers.filter(p => p.commercial && p.installed)
+    .sort((a, b) => ((order.indexOf(a.name) + 1) || 9) - ((order.indexOf(b.name) + 1) || 9));
+}
+function paintDials() {
+  const box = $("dials"); box.textContent = "";
+  const list = commercial().slice(0, 3);
+  for (const p of list) {
+    const r = remaining(p), d = el("div", "dial" + (isLow(r) ? " low" : ""));
+    d.append(dialSvg(r), el("b", null, r == null ? "—" : `${Math.round(r)} %`), el("span", null, nice(p.name)));
+    box.append(d);
+  }
+  box.hidden = !list.length;
+  box.title = uiText("remaining_quotas_tooltip");
+}
+
+/* búsqueda en los chats: el texto se escribe; el resultado se elige */
+let searchTimer = null;
+$("q").addEventListener("input", () => {
+  clearTimeout(searchTimer);
+  const q = $("q").value.trim(), box = $("results");
+  if (q.length < 2) { box.hidden = true; $("tree").hidden = false; return; }
+  searchTimer = setTimeout(async () => {
+    const [code, hits] = await api("/api/search?q=" + encodeURIComponent(q));
+    box.textContent = ""; box.hidden = false; $("tree").hidden = true;
+    if (code !== 200 || !Array.isArray(hits)) { box.append(el("div", "none", (hits && hits.error) || uiText("search_error"))); return; }
+    if (!hits.length) { box.append(el("div", "none", uiText("no_results"))); return; }
+    for (const h of hits.slice(0, 30)) {
+      const b = el("button"); b.type = "button";
+      b.append(el("span", "ti", (sessions.find(s => s.project === h.project && s.session === h.session) || {}).title || h.session),
+        el("span", "su", `${h.project} · ${h.fragmento || h.campo || ""}`));
+      b.onclick = () => { clearSearch(); openChat(h.project, h.session); };
+      box.append(b);
+    }
+  }, 250);
+});
+function clearSearch() { clearTimeout(searchTimer); $("q").value = ""; $("results").hidden = true; $("tree").hidden = false; }
+$("q").addEventListener("keydown", e => { if (e.key === "Escape") { e.stopPropagation(); clearSearch(); } });
+
+/* =====================================================================================================
+   Cabecera
+   ===================================================================================================== */
+const curSession = () => sessions.find(s => s.project === view.project && s.session === view.session) || {};
+function planOf(list) {            // último plan del chat y el estado de sus pasos (de las tareas que lanzó)
+  const plans = list.filter(t => t.kind === "plan");
+  if (!plans.length) return null;
+  const p = plans[plans.length - 1], pasos = ((p.orq || {}).plan || {}).pasos || [];
+  const after = list.filter(t => t.created_at >= p.created_at && t.kind !== "plan");
+  const steps = pasos.map(s => {
+    const runs = after.filter(t => t.objective === s.tarea);
+    const t = runs[runs.length - 1] || null;
+    return { ...s, task: t, state: !s.valido ? "bad" : !t ? "wait" : LIVE.includes(t.status) ? "on" : DONE.includes(t.status) ? "ok" : "bad" };
+  });
+  const started = steps.filter(s => s.task).map(s => s.task.created_at);
+  return { task: p, steps, approvedAt: started.length ? Math.min(...started) : null,
+    live: LIVE.includes(p.status), valid: steps.filter(s => s.valido).length };
+}
+function chatStatus() {
+  const pl = planOf(turns);
+  if (pl && pl.live) return uiText("preparing_plan");
+  if (pl && pl.approvedAt) {
+    const on = pl.steps.findIndex(s => s.state === "on");
+    if (on >= 0) return uiText("plan_at_step", { step: on + 1, total: pl.steps.length });
+    const left = pl.steps.filter(s => s.valido && s.state === "wait").length;
+    if (left && pl.steps.some(s => s.state === "ok")) return uiText(left === 1 ? "plan_steps_left_one" : "plan_steps_left_other", { count: left });
+  }
+  const live = [...new Set(turns.flatMap(t => t.attempts.filter(a => LIVE.includes(a.status)).map(a => nice(a.provider))))];
+  if (live.length) return live.length > 1
+    ? uiText("providers_working_other", { providers: live.join(uiText("list_and")) })
+    : uiText("providers_working_one", { provider: live[0] });
+  if (pl && !pl.approvedAt && pl.valid) return uiText("plan_waits_approval");
+  return turns.length ? uiText(turns.length === 1 ? "turns_one" : "turns_other", { count: turns.length }) : uiText("status_new_chat");
+}
+function renderTop() {
+  if ($("title").querySelector("input")) return;          // se está renombrando: no pisar
+  const n = chatsOf(view.project).length;
+  if (view.kind === "chat") {
+    const s = curSession();
+    $("title").textContent = s.title || (s.n ? view.session : uiText("new_chat"));
+    $("title").title = view.session;
+    $("where").textContent = `${view.project}, ${chatStatus()}`;
+  } else if (view.kind === "home") {
+    $("title").textContent = view.project; $("title").title = "";
+    $("where").textContent = uiText(n === 1 ? "project_chats_one" : "project_chats_other", { count: n });
+  } else if (view.kind === "welcome") {
+    $("title").textContent = uiText("welcome_title"); $("title").title = "";
+    $("where").textContent = uiText("welcome_where");
+  } else {
+    $("title").textContent = uiText("settings"); $("title").title = "";
+    $("where").textContent = uiText("of_project", { project: view.project });
+  }
+  $("moreBtn").hidden = view.kind !== "chat" || !curSession().n;
+  const away = view.kind !== "chat", hb = $("homeBtn");      // fuera del chat, el mismo botón vuelve al planetario
+  hb.textContent = ""; hb.append(icon(away ? "o-proj" : "i-proj"), away ? uiText("back_to_chat") : uiText("project"));
+  hb.title = away ? uiText("back_to_project_chat") : uiText("project_home_title", { project: view.project });
+  document.title = view.kind === "chat" ? `${$("title").textContent} · Synodia` : `${view.project} · Synodia`;
+}
+$("homeBtn").onclick = () => view.kind === "chat" ? openHome(view.project) : backToChat(view.project);
+
+/* menú «⋯» del chat: renombrar, fijar, exportar, vista clásica */
+$("moreBtn").onclick = e => {
+  e.stopPropagation();
+  const m = $("moreMenu"), open = m.hidden; hideMenus();
+  if (!open) return;
+  m.textContent = "";
+  fillMenu(m, [...chatItems(view.project, curSession()), "-", { label: uiText("open_classic_view"), fn: () => { location.href = "/clasica"; } }]);
+  m.hidden = false; $("moreBtn").setAttribute("aria-expanded", "true");
+  const first = m.querySelector("button"); if (first) first.focus();
+};
+/* ruedas de opciones: el mismo menú flotante para proyectos y chats, en la barra y en la cabecera (D44) */
+let ctxAnchor = null;
+function menuKeyNav(m, e) {
+  const btns = [...m.querySelectorAll("button:not(:disabled)")];
+  if (!btns.length) return;
+  const idx = btns.indexOf(document.activeElement);
+  if (e.key === "ArrowDown") { e.preventDefault(); btns[(idx + 1) % btns.length].focus(); }
+  else if (e.key === "ArrowUp") { e.preventDefault(); btns[(idx - 1 + btns.length) % btns.length].focus(); }
+  else if (e.key === "Home") { e.preventDefault(); btns[0].focus(); }
+  else if (e.key === "End") { e.preventDefault(); btns[btns.length - 1].focus(); }
+}
+$("ctx").addEventListener("keydown", e => menuKeyNav($("ctx"), e));
+$("moreMenu").addEventListener("keydown", e => menuKeyNav($("moreMenu"), e));
+function fillMenu(m, items) {
+  for (const it of items) {
+    if (it === "-") { m.append(el("hr")); continue; }
+    const b = el("button", "mitem" + (it.bad ? " bad" : "")); b.type = "button"; b.setAttribute("role", "menuitem");
+    b.append(el("span", null, it.label)); if (it.hint) b.append(el("span", "mh", it.hint));
+    b.onclick = e => { e.stopPropagation(); hideMenus(); it.fn(); }; m.append(b);
+  }
+}
+function wheel(k, label, items) {
+  const b = el("button", "wheel"); b.type = "button"; b.dataset.k = k; b.title = label; b.setAttribute("aria-label", label);
+  b.setAttribute("aria-haspopup", "true"); b.setAttribute("aria-expanded", "false"); b.append(icon("i-dots"));
+  b.onclick = e => { e.stopPropagation(); ctxMenu(b, items()); };
+  return b;
+}
+function ctxMenu(anchor, items) {
+  const m = $("ctx"), again = !m.hidden && ctxAnchor === anchor; hideMenus();
+  if (again || !items || !items.length) return;
+  m.textContent = ""; fillMenu(m, items); m.hidden = false; ctxAnchor = anchor; anchor.setAttribute("aria-expanded", "true");
+  const r = anchor.getBoundingClientRect(), w = m.offsetWidth, h = m.offsetHeight;
+  const x = r.left + w + 8 <= innerWidth ? r.left : r.right - w;      // a la derecha del botón si cabe
+  m.style.left = Math.max(8, Math.min(innerWidth - w - 8, x)) + "px";
+  m.style.top = (r.bottom + h + 8 > innerHeight ? Math.max(8, r.top - h - 6) : r.bottom + 6) + "px";
+  const first = m.querySelector("button"); if (first) first.focus();
+}
+function chatItems(p, s) {
+  const here = view.kind === "chat" && view.project === p && view.session === s.session, out = [];
+  if (!here) out.push({ label: uiText("open"), fn: () => openChat(p, s.session) });
+  if (s.n) out.push({ label: uiText("rename"), fn: () => { if (!here) openChat(p, s.session); startRename(); } },
+    { label: s.pinned ? uiText("unpin") : uiText("pin_top"), fn: () => chatSet(p, s.session, { pinned: !s.pinned }) },
+    { label: uiText("export_markdown"), fn: () => exportChat(p, s.session) },
+    { label: uiText("fork"), hint: uiText("fork_hint"), fn: async () => {
+      const last = (here ? turns : []).slice(-1)[0];
+      if (!last) { openChat(p, s.session); say(uiText("fork_from_turn_hint")); return; }
+      branchHere(last); } },
+    "-",
+    { label: uiText("archive"), hint: uiText("archive_hint"), fn: () => chatState(p, s, "archivado") },
+    { label: uiText("delete"), hint: uiText("delete_hint"), bad: true, fn: () => chatState(p, s, "eliminado") });
+  return out;
+}
+function projectItems(p) {
+  const arch = hiddenOf(p, "archivado").length, bin = hiddenOf(p, "eliminado").length;
+  return [{ label: uiText("new_chat"), hint: "Alt N", fn: () => newChat(p) },
+    { label: uiText("project_home"), hint: uiText("project_home_hint"), fn: () => openHome(p) },
+    { label: uiText("change_orchestrator_short"), fn: () => { openHome(p); setTimeout(() => orchMenu($("crewOrch") || $("homeBtn"), p), 0); } },
+    { label: uiText("project_settings_short"), hint: "Ctrl ,", fn: () => openSettings(p) },
+    ...(arch || bin ? ["-", { label: uiText("archived_and_trash", { count: arch + bin }), fn: () => openHome(p) }] : [])];
+}
+async function chatSet(p, s, body) {
+  const [c, r] = await api("/api/chat", Object.assign({ project: p, session: s }, body));
+  if (c !== 200) { showErr(r); return false; }
+  await refresh(); return true;
+}
+async function chatState(p, s, estado) {
+  const here = view.kind === "chat" && view.project === p && view.session === s.session;
+  if (!(await chatSet(p, s.session, { estado }))) return;
+  if (here) backToChat(p);
+  const name = s.title || s.session;
+  say(estado === "eliminado" ? uiText("chat_trashed", { name })
+    : estado === "archivado" ? uiText("chat_archived", { name }) : uiText("chat_restored", { name }));
+}
+function startRename() {
+  const h = $("title"), inp = el("input", "rename"); inp.value = h.textContent; inp.maxLength = 120;
+  inp.setAttribute("aria-label", uiText("chat_title_label")); h.textContent = ""; h.append(inp); inp.focus(); inp.select();
+  let done = false;
+  const finish = async ok => {
+    if (done) return; done = true;
+    const v = inp.value.trim(); inp.remove();
+    if (ok && v) { const [c, r] = await api("/api/chat", { project: view.project, session: view.session, title: v });
+      if (c !== 200) showErr(r); else await refresh(); }
+    renderTop();
+  };
+  inp.onkeydown = e => { if (e.key === "Enter") finish(true); else if (e.key === "Escape") { e.stopPropagation(); finish(false); } };
+  inp.onblur = () => finish(true);
+}
+async function exportChat(p = view.project, s = view.session) {
+  const resp = await fetch(`/api/export?project=${encodeURIComponent(p)}&session=${encodeURIComponent(s)}`,
+    { headers: { "X-Synodia-Token": TOKEN } });
+  if (!resp.ok) { say(uiText("export_failed", { status: resp.status }), true); return; }
+  const url = URL.createObjectURL(await resp.blob()), a = el("a");
+  a.href = url; a.download = `${p}-${s}.md`.replace(/[^\w.-]+/g, "_");
+  document.body.append(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+}

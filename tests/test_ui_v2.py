@@ -23,7 +23,7 @@ PROVS = {"codex", "claude", "agy", "ollama"}
 class Pagina(unittest.TestCase):
     from synodia.messages import page
     html = page(ui.PAGE.read_text(encoding="utf-8"), "es")
-    js = ui.V2_JS.read_text(encoding="utf-8")
+    js = "\n".join(p.read_text(encoding="utf-8") for p in ui.V2_SCRIPTS)
 
     def test_es_la_maqueta_aprobada(self):
         self.assertEqual(ui.PAGE.name, "ui_v2.html")
@@ -44,7 +44,9 @@ class Pagina(unittest.TestCase):
     def test_autocontenida_y_sin_html_inyectado(self):
         self.assertIsNone(re.search(r"https?://(?!www\.w3\.org/2000/svg)|@import|url\((?!#)", self.html + self.js))
         scripts = re.findall(r"<script([^>]*)>", self.html)
-        self.assertEqual(scripts, [' src="/messages.js"', ' src="/md.js"', ' src="/v2.js"',
+        self.assertEqual(scripts, [' src="/messages.js"', ' src="/md.js"', ' src="/ui_core.js"',
+                                   ' src="/ui_orrery.js"', ' src="/ui_chat.js"', ' src="/ui_panels.js"',
+                                   ' src="/ui_project.js"', ' src="/ui_settings.js"', ' src="/v2.js"',
                                    ' src="/review.js"', ' src="/palette.js"'])
         self.assertIsNone(re.search(r"<link(?! rel=\"icon\" href=\"/favicon.svg\")", self.html))
         self.assertNotIn("innerHTML", self.html + self.js)
@@ -113,9 +115,9 @@ class Pagina(unittest.TestCase):
         node = shutil.which("node")
         if not node:
             self.skipTest("node no está instalado")
-        for f in ("ui_v2.js", "ui_review.js", "ui_palette.js"):
-            r = subprocess.run([node, "--check", str(ROOT / "synodia" / f)], capture_output=True, text=True)
-            self.assertEqual(r.returncode, 0, f + r.stderr)
+        for path in (*ui.V2_SCRIPTS, ui.REVIEW_JS, ui.PALETTE_JS):
+            r = subprocess.run([node, "--check", str(path)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, path.name + r.stderr)
 
 
 class Catalogo(unittest.TestCase):
@@ -152,9 +154,12 @@ class Servidor(unittest.TestCase):
         self.assertIn('id="sky"', body)
         st, ct, body = self.get("/clasica", token=False)
         self.assertIn('id="p-proj"', body)
-        st, ct, body = self.get("/v2.js", token=False)
-        self.assertEqual(ct.split(";")[0], "text/javascript")
+        st, ct, body = self.get("/ui_orrery.js", token=False)
+        self.assertEqual((st, ct.split(";")[0]), (200, "text/javascript"))
         self.assertIn("function renderOrrery", body)
+        st, ct, body = self.get("/v2.js", token=False)
+        self.assertEqual((st, ct.split(";")[0]), (200, "text/javascript"))
+        self.assertIn("bootAuth()", body)
 
     def test_plan_visible_en_el_chat(self):
         st = Store(self.home / "synodia.db")
