@@ -13,7 +13,7 @@ import json
 import statistics
 import sys
 
-from . import messages
+from . import messages, term
 
 # Per-call variables recognized by the Claude Code CLI (verified in binary 2.1.348). They are
 # non-secret switches: guard.child_env lets them pass (KEEP). They do not touch global configuration.
@@ -147,17 +147,65 @@ def _mode_label(mode: str, cfg=None) -> str:
     return messages.text(key, cfg) if key else mode
 
 
-def render_por_modo(rows: list[dict], cfg=None) -> str:
-    t = lambda key, **kw: messages.text(key, cfg, **kw)
-    head = (f"{t('consumo_col_mode'):<11} {t('consumo_col_provider'):<13} {'n':>3} "
-            f"{t('consumo_col_in_med'):>12} {t('consumo_col_prompt_med'):>11} "
-            f"{t('consumo_col_in_total'):>13} {t('consumo_col_cached'):>9} "
-            f"{t('consumo_col_out_total'):>12} {t('consumo_col_reasoning'):>9}")
-    lines = [t("consumo_mode_title"), "", head]
+def _natural_table_width(headers, rows, *, indent: int = 2, gap: int = 2) -> int:
+    ncols = len(headers)
+    if ncols == 0:
+        return 0
+    widths = [term.visible_len(h) for h in headers]
     for r in rows:
-        lines.append(f"{_mode_label(r['mode'], cfg):<11} {r['provider']:<13} {r['n']:>3} {r['input_median']:>12,} "
-                     f"{r['prompt_median']:>11,} {r['input_sum']:>13,} {r['cached_sum']:>9,} "
-                     f"{r['output_sum']:>12,} {r['reasoning_sum']:>9,}")
+        for i in range(min(ncols, len(r))):
+            widths[i] = max(widths[i], term.visible_len(r[i]))
+    return indent + sum(widths) + gap * (ncols - 1)
+
+
+def render_por_modo(rows: list[dict], cfg=None, *, theme: term.Theme | None = None) -> str:
+    th = term.current() if theme is None else theme
+    t = lambda key, **kw: messages.text(key, cfg, **kw)
+    lines = [th.section(t("consumo_mode_title"))]
+    if not rows:
+        lines.append(th.item(th.icon("off"), t("cli_consumo_no_mode_data"), name_width=1, name_color="muted"))
+        return "\n".join(lines)
+    headers = [
+        t("consumo_col_mode"),
+        t("consumo_col_provider"),
+        "n",
+        t("consumo_col_in_med"),
+        t("consumo_col_prompt_med"),
+        t("consumo_col_in_total"),
+        t("consumo_col_cached"),
+        t("consumo_col_out_total"),
+        t("consumo_col_reasoning"),
+    ]
+    table_rows = [
+        [
+            th.style(_mode_label(r["mode"], cfg), "cream"),
+            th.style(r["provider"], "cyan"),
+            str(r["n"]),
+            f"{r['input_median']:,}",
+            f"{r['prompt_median']:,}",
+            f"{r['input_sum']:,}",
+            f"{r['cached_sum']:,}",
+            f"{r['output_sum']:,}",
+            f"{r['reasoning_sum']:,}",
+        ]
+        for r in rows
+    ]
+    if _natural_table_width(headers, table_rows) <= th.width:
+        lines.extend(th.table(headers, table_rows, aligns=["<", "<", ">", ">", ">", ">", ">", ">", ">"]))
+    else:
+        for r in rows:
+            head = f"{_mode_label(r['mode'], cfg)}  {th.sym('dot')}  {r['provider']}"
+            lines.extend(th.wrap_item(th.icon("local"), head, f"n={r['n']}", name_width=24, detail_color="muted"))
+            stats = t(
+                "cli_consumo_mode_stats",
+                in_med=f"{r['input_median']:,}",
+                in_tot=f"{r['input_sum']:,}",
+                cached=f"{r['cached_sum']:,}",
+                prompt=f"{r['prompt_median']:,}",
+                out_tot=f"{r['output_sum']:,}",
+                reasoning=f"{r['reasoning_sum']:,}",
+            )
+            lines.extend(th.wrap(stats, indent=4, color="muted"))
     return "\n".join(lines)
 
 
@@ -206,27 +254,109 @@ def por_modelo(store, cfg: dict, registry: dict, since: float | None = None) -> 
     return out
 
 
-def render_por_modelo(rows: list[dict], cfg=None) -> str:
+def render_por_modelo(rows: list[dict], cfg=None, *, theme: term.Theme | None = None) -> str:
+    th = term.current() if theme is None else theme
     t = lambda key, **kw: messages.text(key, cfg, **kw)
-    fmt = (lambda v: "—" if v is None else f"{v:,}")
-    head = (f"{t('consumo_col_provider'):<10} {t('consumo_col_model'):<26} {t('consumo_col_type'):<9} {'auto':<4} "
-            f"{t('consumo_col_ok'):>7} {t('consumo_col_fixed'):>10} {t('consumo_col_in_med'):>12} "
-            f"{t('consumo_col_out_med'):>11} {t('consumo_col_in_total'):>13} {t('consumo_col_out_total'):>12} "
-            f"{t('consumo_col_reasoning'):>9} {t('consumo_col_sec_med'):>9}  {t('consumo_col_modes')}")
-    lines = [t("consumo_model_title"), "", head]
+    dash = th.sym("minus")
+    fmt = (lambda v: dash if v is None else f"{v:,}")
+    lines = [th.section(t("consumo_model_title"))]
+    headers = [
+        t("consumo_col_provider"),
+        t("consumo_col_model"),
+        t("consumo_col_type"),
+        "auto",
+        t("consumo_col_ok"),
+        t("consumo_col_fixed"),
+        t("consumo_col_in_med"),
+        t("consumo_col_out_med"),
+        t("consumo_col_in_total"),
+        t("consumo_col_out_total"),
+        t("consumo_col_sec_med"),
+    ]
+    table_rows = []
+    mode_notes = []
     for r in rows:
         modes = ", ".join(f"{_mode_label(m, cfg)} {k}" for m, k in sorted(r["modes"].items(), key=lambda kv: -kv[1])) or t("consumo_no_data")
         model_label = t("cli_model_client_choice") if r["model"] == "elección del cliente" else r["model"]
         kind_label = t("consumo_type_paid") if r["commercial"] else t("consumo_type_local")
         auto_label = t("classic_yes_lower") if r["auto"] else t("classic_no_lower")
-        lines.append(f"{r['provider']:<10} {model_label[:26]:<26} {kind_label:<9} "
-                     f"{auto_label:<4} {r['succeeded']:>3}/{r['attempts']:<3} "
-                     f"{fmt(r['fixed']) + ('*' if r.get('fixed_regime') == 'anterior' else ''):>10} {fmt(r['input_median']):>12} {fmt(r['output_median']):>11} "
-                     f"{r['input_sum']:>13,} {r['output_sum']:>12,} {r['reasoning_sum']:>9,} "
-                     f"{fmt(r['seconds_median']):>9}  {modes}")
+        fixed_str = fmt(r["fixed"]) + ("*" if r.get("fixed_regime") == "anterior" else "")
+        table_rows.append([
+            th.style(r["provider"], "cream"),
+            th.style(model_label, "muted"),
+            kind_label,
+            auto_label,
+            f"{r['succeeded']}/{r['attempts']}",
+            fixed_str,
+            fmt(r["input_median"]),
+            fmt(r["output_median"]),
+            f"{r['input_sum']:,}",
+            f"{r['output_sum']:,}",
+            fmt(r["seconds_median"]),
+        ])
+        mode_notes.append((r["provider"], modes, r["attempts"]))
+
+    if _natural_table_width(headers, table_rows) <= th.width:
+        lines.extend(th.table(headers, table_rows, aligns=["<", "<", "<", "<", ">", ">", ">", ">", ">", ">", ">"]))
+        for prov, modes, attempts in mode_notes:
+            if attempts:
+                lines.extend(th.wrap(f"{prov}: {modes}", indent=4, color="muted"))
+    else:
+        for r in rows:
+            modes = ", ".join(f"{_mode_label(m, cfg)} {k}" for m, k in sorted(r["modes"].items(), key=lambda kv: -kv[1])) or t("consumo_no_data")
+            model_label = t("cli_model_client_choice") if r["model"] == "elección del cliente" else r["model"]
+            kind_label = t("consumo_type_paid") if r["commercial"] else t("consumo_type_local")
+            auto_label = t("cli_consumo_auto_yes") if r["auto"] else t("cli_consumo_auto_no")
+            fixed_str = fmt(r["fixed"]) + ("*" if r.get("fixed_regime") == "anterior" else "")
+            icon = th.icon("paid") if r["commercial"] else th.icon("local")
+            if r["attempts"] == 0:
+                icon = th.icon("off")
+            meta = f"{model_label} {th.sym('dot')} {kind_label} {th.sym('dot')} {auto_label}"
+            lines.extend(th.wrap_item(icon, r["provider"], meta, name_width=12, detail_color="muted"))
+            if r["attempts"]:
+                stats = t(
+                    "cli_consumo_model_stats",
+                    ok=r["succeeded"],
+                    total=r["attempts"],
+                    fixed=fixed_str,
+                    in_med=fmt(r["input_median"]),
+                    in_tot=f"{r['input_sum']:,}",
+                    out_med=fmt(r["output_median"]),
+                    out_tot=f"{r['output_sum']:,}",
+                    sec=fmt(r["seconds_median"]),
+                )
+                lines.extend(th.wrap(stats, indent=4, color="cream"))
+                lines.extend(th.wrap(f"{t('consumo_col_modes')}: {modes}", indent=4, color="muted"))
+            else:
+                lines.extend(th.wrap(modes, indent=4, color="faint"))
     if any(r.get("fixed_regime") == "anterior" for r in rows):
-        lines += ["", t("consumo_old_footnote")]
+        lines.append("")
+        lines.extend(th.wrap(t("consumo_old_footnote"), indent=2, color="muted"))
     return "\n".join(lines)
+
+
+def render_consumo(
+    model_rows: list[dict],
+    mode_rows: list[dict],
+    cfg=None,
+    *,
+    by: str | None = None,
+    theme: term.Theme | None = None,
+) -> str:
+    th = term.current() if theme is None else theme
+    t = lambda key, **kw: messages.text(key, cfg, **kw)
+    parts = [th.header(t("cli_consumo_title"), t("cli_zero_tokens")), ""]
+    if by != "modo":
+        parts.append(render_por_modelo(model_rows, cfg, theme=th))
+    if by != "modelo":
+        if by != "modo":
+            parts.append("")
+        parts.append(render_por_modo(mode_rows, cfg, theme=th))
+    calls = sum(r["n"] for r in mode_rows) if by != "modelo" else sum(r["attempts"] for r in model_rows)
+    n_models = len(model_rows) if by != "modo" else len({r["provider"] for r in mode_rows})
+    parts.append("")
+    parts.extend(th.summary_lines(t("cli_consumo_summary", models=n_models, calls=calls), color="cream"))
+    return "\n".join(parts)
 
 
 def cmd(a):
@@ -243,14 +373,15 @@ def cmd(a):
     if a.json:
         print(json.dumps(model_rows if by == "modelo" else mode_rows, ensure_ascii=False, indent=2))
     else:
-        print("\n\n".join(t for t in (model_rows and render_por_modelo(model_rows, cfg),
-                                      by != "modelo" and render_por_modo(mode_rows, cfg)) if t))
+        print(render_consumo(model_rows, mode_rows, cfg, by=by, theme=term.current()))
     return 0
 
 
 def preview(a, store, adapters, prompt: str, cfg=None) -> bool:
     """Shows the expected cost before sending. Returns True if the user asked only to estimate."""
+    th = term.current(sys.stderr)
     detail = "; ".join(render_estimate([estimate(store, x, len(prompt)) for x in adapters
                                         if not x.simulated], cfg).splitlines())
-    print(messages.text("consumo_preview_prefix", cfg, detail=detail), file=sys.stderr)
+    for line in th.wrap(messages.text("consumo_preview_prefix", cfg, detail=detail), indent=2, color="muted"):
+        print(line, file=sys.stderr)
     return bool(getattr(a, "estimate_only", False))

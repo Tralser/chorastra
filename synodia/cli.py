@@ -6,10 +6,11 @@ import json
 import re
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
-from . import adapters as ad
+from . import adapters as ad, term
 from .handoff import render, usage_by_provider
 from .messages import catalog as msg_catalog, installation_language, text as msg_text
 from .policy import PolicyError, admit, build_context, check_vision, load_config, state_home, prompt_sha
@@ -258,6 +259,88 @@ def start_local(adapters, cfg):
     return served
 
 
+def _peek_stream_tokens(runs_dir: Path, attempt_ids: list[str]) -> int | None:
+    """Best-effort token count observed in active stream.jsonl files; returns None if unavailable."""
+    total = 0
+    found = False
+    for aid in attempt_ids:
+        path = runs_dir / aid / "stream.jsonl"
+        try:
+            if not path.is_file():
+                continue
+            data = path.read_bytes()[-16384:].decode("utf-8", errors="replace")
+        except OSError:
+            continue
+        for line in reversed(data.splitlines()):
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                obj = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            usage = obj.get("usage") if isinstance(obj, dict) else None
+            if not isinstance(usage, dict) and isinstance(obj, dict):
+                msg = obj.get("message")
+                usage = msg.get("usage") if isinstance(msg, dict) else None
+            if isinstance(usage, dict):
+                toks = sum(
+                    int(usage[k])
+                    for k in ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_read_tokens")
+                    if isinstance(usage.get(k), (int, float))
+                )
+                if toks > 0:
+                    total += toks
+                    found = True
+                    break
+    return total if found else None
+
+
+def _run_with_progress(
+    fn,
+    providers: list[str],
+    runs_dir: Path,
+    attempt_ids: list[str],
+    cfg: dict,
+    *,
+    enabled: bool = True,
+    stream=None,
+    theme: term.Theme | None = None,
+):
+    """Run a blocking model call while showing a single in-place progress line on interactive stderr."""
+    target = sys.stderr if stream is None else stream
+    th = term.current(target) if theme is None else theme
+    if not enabled:
+        return fn()
+    prog = term.Progress(th, stream=target)
+    if not prog._active:
+        return fn()
+    from .models import display_name
+    who = ", ".join(display_name(p) for p in providers)
+    stop = threading.Event()
+    t0 = time.monotonic()
+
+    def _tick():
+        while not stop.is_set():
+            secs = max(0, int(time.monotonic() - t0))
+            toks = _peek_stream_tokens(runs_dir, attempt_ids)
+            if toks:
+                detail = msg_text("cli_ask_working_tokens", cfg, secs=secs, tokens=toks)
+            else:
+                detail = msg_text("cli_ask_working", cfg, secs=secs)
+            prog.update(f"  {th.icon('warn')} {th.style(who, 'cream')}{th.dot()}{th.style(detail, 'cyan')}")
+            stop.wait(0.25)
+
+    worker = threading.Thread(target=_tick, daemon=True)
+    worker.start()
+    try:
+        return fn()
+    finally:
+        stop.set()
+        worker.join(timeout=1.0)
+        prog.clear()
+
+
 def _ask_run(a, store, cfg, home, adapters, prompt, resume, route_reasons, selection, refs, memo, hist=None,
              imgs=None, auditor=None, audit_model=None):
     sha = prompt_sha(prompt)
@@ -273,10 +356,19 @@ def _ask_run(a, store, cfg, home, adapters, prompt, resume, route_reasons, selec
               "project": a.project if a.session else None, "session": a.session,
               "session_history": hist, "herramientas": a.herramienta or None,
               **({"audit": {"provider": auditor.name, "model": audit_model, "status": "pending"}} if auditor else {})})
-    print(msg_text("cli_task_created", cfg, task=tid, count=len(adapters)), file=sys.stderr)
-    task, attempts = run_task(store, tid, list(zip(aids, adapters, [m for m, _ in a.models])), prompt,
-                              home / "runs", timeout_s=a.timeout or cfg["timeout_s"],
-                              opts={"resume": resume, "effort": a.effort, "images": imgs})
+    err_th = term.current(sys.stderr)
+    for line in err_th.wrap(msg_text("cli_task_created", cfg, task=tid, count=len(adapters)), indent=2, color="muted"):
+        print(line, file=sys.stderr)
+    task, attempts = _run_with_progress(
+        lambda: run_task(store, tid, list(zip(aids, adapters, [m for m, _ in a.models])), prompt,
+                         home / "runs", timeout_s=a.timeout or cfg["timeout_s"],
+                         opts={"resume": resume, "effort": a.effort, "images": imgs}),
+        [x.name for x in adapters],
+        home / "runs",
+        aids,
+        cfg,
+        enabled=not a.json,
+    )
     if resume and adapters[0].name == "agy":
         turn_usage_from_cumulative(store, attempts[0], a.continue_from)
         task, attempts = store.task(tid)
@@ -285,10 +377,11 @@ def _ask_run(a, store, cfg, home, adapters, prompt, resume, route_reasons, selec
     if auditor:
         rc = _audit_after_ask(a, store, cfg, home, task, attempts, auditor, audit_model, imgs)
     else:
-        show(task, attempts, a.json)
+        show(task, attempts, a.json, cfg=cfg)
         rc = 0 if task["status"] == "completed" else 3
     if props:
-        print(msg_text("cli_pending_proposals_hint", cfg, count=len(props)), file=sys.stderr)
+        for line in err_th.wrap(msg_text("cli_pending_proposals_hint", cfg, count=len(props)), indent=2, color="warn"):
+            print(line, file=sys.stderr)
     return rc
 
 
@@ -323,9 +416,9 @@ def _audit_after_ask(a, store, cfg, home, task, attempts, auditor, model, imgs):
         print(json.dumps({"task": task, "attempts": attempts, "audit": audit,
                           "audit_attempts": audit_attempts}, ensure_ascii=False, indent=2))
     else:
-        show(task, attempts)
+        show(task, attempts, cfg=cfg)
         if audit_task:
-            show(audit_task, audit_attempts)
+            show(audit_task, audit_attempts, cfg=cfg)
         if error:
             print(msg_text("cli_audit_error_line", cfg, error=error), file=sys.stderr)
     return 0 if status == "completed" else 3
@@ -346,22 +439,80 @@ def turn_usage_from_cumulative(store, att, prev_id):
         "coverage": "native-delta", "raw": delta, "raw_cumulative": cur}, "agy informa acumulado al reanudar")
 
 
-def show(task, attempts, as_json=False):
+def _format_usage_line(u: dict, cfg, th: term.Theme) -> str:
+    parts: list[str] = []
+    if u.get("input_total") is not None:
+        in_str = msg_text("cli_show_usage_in", cfg, total=f"{u['input_total']:,}")
+        if u.get("input_cached"):
+            cached_str = msg_text("cli_show_usage_cached", cfg, cached=f"{u['input_cached']:,}")
+            in_str += f" ({cached_str})"
+        parts.append(in_str)
+    if u.get("output") is not None:
+        parts.append(msg_text("cli_show_usage_out", cfg, output=f"{u['output']:,}"))
+    if u.get("reasoning"):
+        parts.append(msg_text("cli_show_usage_reasoning", cfg, reasoning=f"{u['reasoning']:,}"))
+    if u.get("models_used"):
+        models_val = ", ".join(u["models_used"]) if isinstance(u["models_used"], list) else str(u["models_used"])
+        parts.append(models_val)
+    return f" {th.sym('dot')} ".join(parts)
+
+
+def render_task(task: dict, attempts: list[dict], cfg=None, *, theme: term.Theme | None = None) -> str:
+    """Render a task and all its attempts in Planetarium style without truncating useful content."""
+    from .models import display_name
+    th = term.current() if theme is None else theme
+    lines = [th.header(task["id"], task["status"]), ""]
+    if task.get("objective"):
+        lines.extend(th.wrap(task["objective"], indent=2, color="cream"))
+
+    succeeded = 0
+    for x in attempts:
+        if x["status"] == "succeeded":
+            succeeded += 1
+        lines.append("")
+        u = json.loads(x["usage"] or "{}")
+        sim = msg_text("cli_simulated_tag", cfg) if x["simulated"] else ""
+        label = display_name(x["provider"])
+        icon = th.status_icon(x["status"])
+        if x["status"] == "succeeded" and x["provider"] in ("codex", "claude", "agy", "agy-claude"):
+            icon = th.icon("paid")
+        meta_bits = [x["status"]]
+        if x.get("duration_s") is not None:
+            meta_bits.append(f"{x['duration_s']}s")
+        if x.get("model"):
+            meta_bits.append(str(x["model"]))
+        if x.get("native_id"):
+            meta_bits.append(msg_text("cli_show_native_id", cfg, native_id=x["native_id"]))
+        detail = f" {th.sym('dot')} ".join(meta_bits)
+        lines.extend(th.wrap_item(icon, f"{label}{sim}", detail, name_width=12, detail_color=th.status_tone(x["status"])))
+        if u:
+            usage_str = _format_usage_line(u, cfg, th)
+            if usage_str:
+                lines.extend(th.wrap(usage_str, indent=4, color="muted"))
+        if x.get("output"):
+            lines.append("")
+            lines.append(x["output"])
+        else:
+            err_text = f"[{x['error_class']}] {x['error'] or ''}".strip()
+            lines.extend(th.wrap(err_text, indent=4, color="error"))
+
+    if attempts:
+        lines.append("")
+        tone = "cyan" if succeeded == len(attempts) else ("warn" if succeeded else "error")
+        lines.extend(
+            th.summary_lines(
+                msg_text("cli_show_summary", cfg, succeeded=succeeded, total=len(attempts)),
+                color=tone,
+            )
+        )
+    return "\n".join(lines)
+
+
+def show(task, attempts, as_json=False, *, cfg=None, theme: term.Theme | None = None):
     if as_json:
         print(json.dumps({"task": task, "attempts": attempts}, ensure_ascii=False, indent=2, default=str))
         return
-    print(f"== {task['id']} [{task['status']}] {task['objective'][:80]}")
-    for x in attempts:
-        u = json.loads(x["usage"] or "{}")
-        sim = msg_text("cli_simulated_tag") if x["simulated"] else ""
-        print(msg_text("cli_attempt_header", provider=x["provider"], sim=sim, status=x["status"],
-                       duration=x["duration_s"], native_id=x["native_id"] or "-"))
-        if u:
-            fields = ", ".join(f"{k}={u.get(k)}" for k in
-                               ("input_total", "input_cached", "input_uncached", "output", "reasoning", "models_used")
-                               if k in u)
-            print(msg_text("cli_usage_line", fields=fields))
-        print(x["output"] or f"[{x['error_class']}] {(x['error'] or '')[:400]}")
+    print(render_task(task, attempts, cfg, theme=theme))
 
 
 def _choose_symbols(question: str, repo: Path) -> list[str]:
@@ -413,7 +564,7 @@ def cmd_show(a):
     t, att = store.task(a.task)
     if not t:
         raise PolicyError(msg_text("cli_err_task_not_found", cfg, task=a.task))
-    show(t, att, a.json)
+    show(t, att, a.json, cfg=cfg)
 
 
 def cmd_sessions(a):
@@ -422,6 +573,45 @@ def cmd_sessions(a):
     for r in listing(store):
         print(msg_text("cli_session_row", cfg, project=r["project"], session=r["session"],
                        count=r["n"], title=r["title"][:60]))
+
+
+def render_list(rows: list[dict], cfg=None, *, pending: bool = False, theme: term.Theme | None = None) -> str:
+    """Render recent tasks (or pending verdicts) in Planetarium style without hiding text at 80 cols."""
+    th = term.current() if theme is None else theme
+    title = msg_text("cli_list_pending_title" if pending else "cli_list_title", cfg)
+    count_key = "cli_list_count_one" if len(rows) == 1 else "cli_list_count_other"
+    lines = [th.header(title, msg_text(count_key, cfg, count=len(rows))), ""]
+    if not rows:
+        empty_key = "cli_list_pending_empty" if pending else "cli_list_empty"
+        lines.append(th.item(th.icon("off"), msg_text(empty_key, cfg), name_width=1, name_color="muted"))
+        return "\n".join(lines)
+
+    for t in rows:
+        icon = th.status_icon(t["status"])
+        tone = th.status_tone(t["status"])
+        provs = (t.get("s") or "").strip()
+        meta = f"{t['status']}  {th.sym('dot')}  {provs}" if provs else t["status"]
+        obj = " ".join((t.get("objective") or "").split())
+        # On wide terminals (>= 108 cols), place short objectives inline if the whole row fits without clipping.
+        inline_candidate = f"  {icon} {t['id']}  {meta}  {th.sym('dot')}  {obj}"
+        if th.width >= 108 and obj and term.visible_len(inline_candidate) <= th.width:
+            lines.append(
+                f"  {icon} {th.style(t['id'], 'brass', bold=True)}  "
+                f"{th.style(t['status'], tone)}"
+                + (f"{th.dot()}{th.style(provs, 'muted')}" if provs else "")
+                + f"{th.dot()}{th.style(obj, 'cream')}"
+            )
+        else:
+            lines.extend(th.wrap_item(icon, t["id"], meta, name_width=14, name_color="brass", detail_color=tone))
+            if obj:
+                lines.extend(th.wrap(obj, indent=4, color="cream"))
+
+    lines.append("")
+    summary = msg_text(count_key, cfg, count=len(rows))
+    if pending:
+        summary += f"  {th.sym('dot')}  {msg_text('cli_list_pending_hint', cfg)}"
+    lines.extend(th.summary_lines(summary, color="cream"))
+    return "\n".join(lines)
 
 
 def cmd_list(a):
@@ -433,12 +623,10 @@ def cmd_list(a):
     if a.since:
         cond.append("t.created_at >= ?"); args.append(_date_ts(a.since))
     where = ("WHERE " + " AND ".join(cond) + " ") if cond else ""
-    if a.pending:
-        print(msg_text("cli_pending_verdict_header", cfg))
-    for t in store.query("SELECT t.id, t.status, t.objective, group_concat(a.provider||':'||a.status, ' ') s "
-                         f"FROM tasks t JOIN attempts a ON a.task_id=t.id {where}GROUP BY t.id "
-                         "ORDER BY t.created_at DESC LIMIT ?", (*args, a.n)):
-        print(f"{t['id']}  {t['status']:<13} {t['s']:<40} {t['objective'][:50]}")
+    rows = store.query("SELECT t.id, t.status, t.objective, group_concat(a.provider||':'||a.status, ' ') s "
+                       f"FROM tasks t JOIN attempts a ON a.task_id=t.id {where}GROUP BY t.id "
+                       "ORDER BY t.created_at DESC LIMIT ?", (*args, a.n))
+    print(render_list(rows, cfg, pending=a.pending, theme=term.current()))
 
 
 def cmd_cancel(a):
@@ -686,10 +874,17 @@ def cmd_reassign(a):
                    status=pending[0]["status"], new=new, to=adapter.name,
                    kept=sum(x["status"] == "succeeded" for x in att)), file=sys.stderr)
     from .runner import run_attempt
-    run_attempt(store, t["id"], new, adapter, meta["prompt"], a.model, home / "runs" / new,
-                a.timeout or cfg["timeout_s"], opts={"images": imgs})
+    _run_with_progress(
+        lambda: run_attempt(store, t["id"], new, adapter, meta["prompt"], a.model, home / "runs" / new,
+                            a.timeout or cfg["timeout_s"], opts={"images": imgs}),
+        [adapter.name],
+        home / "runs",
+        [new],
+        cfg,
+        enabled=not a.json,
+    )
     t, att = store.task(t["id"])
-    show(t, att, a.json)
+    show(t, att, a.json, cfg=cfg)
     return 0 if t["status"] == "completed" else 3
 
 
@@ -791,7 +986,7 @@ def cmd_follow(a):
         raise PolicyError(str(e))
     model, _ = pick_model(cfg, adapter, a.op, a.model, a.effort)
     task, attempts = _run_review(store, home, cfg, a.op, t, adapter, model, prompt, data, a.effort, a.timeout)
-    show(task, attempts, a.json)
+    show(task, attempts, a.json, cfg=cfg)
     return 0 if task["status"] == "completed" else 3
 
 
@@ -806,8 +1001,14 @@ def _run_review(store, home, cfg, op, source, adapter, model, prompt, data, effo
             meta={"data": data, "prompt": prompt, "source_task": source["id"], "effort": effort,
                   "automatic_audit": automatic_audit, **(session or {})}, parent_id=source["id"])
         print(msg_text("cli_review_task_created", cfg, task=tid, op=op, source=source["id"], provider=adapter.name), file=sys.stderr)
-        return run_task(store, tid, [(aids[0], adapter, model)], prompt, home / "runs",
-                        timeout_s=timeout or cfg["timeout_s"], opts={"effort": effort, "images": imgs})
+        return _run_with_progress(
+            lambda: run_task(store, tid, [(aids[0], adapter, model)], prompt, home / "runs",
+                             timeout_s=timeout or cfg["timeout_s"], opts={"effort": effort, "images": imgs}),
+            [adapter.name],
+            home / "runs",
+            [aids[0]],
+            cfg,
+        )
     finally:
         for service in served:
             service.close()
@@ -1082,7 +1283,9 @@ def main(argv=None):
     try:
         return a.fn(a) or 0
     except PolicyError as e:
-        print(msg_text("cli_rejected_prefix", error=e), file=sys.stderr)
+        err_th = term.current(sys.stderr)
+        for line in err_th.wrap_item(err_th.icon("error"), msg_text("cli_rejected_word"), str(e), name_width=9, name_color="error", detail_color="cream"):
+            print(line, file=sys.stderr)
         return 2
     finally:
         term.set_plain(prev_plain)
