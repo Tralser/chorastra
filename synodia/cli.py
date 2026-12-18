@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -339,6 +340,21 @@ def _peek_stream_tokens(runs_dir: Path, attempt_ids: list[str]) -> int | None:
     return total if found else None
 
 
+def _parse_progress_step() -> tuple[int, int] | None:
+    """Parse optional SYNODIA_PROGRESS_STEP='n/total' passed by `synodia plan run`."""
+    raw = os.environ.get("SYNODIA_PROGRESS_STEP", "").strip()
+    if not raw or "/" not in raw:
+        return None
+    left, right = raw.split("/", 1)
+    try:
+        cur, total = int(left), int(right)
+    except ValueError:
+        return None
+    if cur < 1 or total < cur:
+        return None
+    return (cur, total)
+
+
 def _run_with_progress(
     fn,
     providers: list[str],
@@ -349,8 +365,12 @@ def _run_with_progress(
     enabled: bool = True,
     stream=None,
     theme: term.Theme | None = None,
+    status_key: str | None = None,
+    step: tuple[int, int] | None = None,
+    non_streaming: bool = False,
+    activity_fn=None,
 ):
-    """Run a blocking model call while showing a single in-place progress line on interactive stderr."""
+    """Run a blocking model call while showing a uniform Planetarium progress line on interactive stderr."""
     target = sys.stderr if stream is None else stream
     th = term.current(target) if theme is None else theme
     if not enabled:
@@ -360,18 +380,36 @@ def _run_with_progress(
         return fn()
     from .models import display_name
     who = ", ".join(display_name(p) for p in providers)
+    step_label = msg_text("cli_progress_step", cfg, step=step[0], total=step[1]) if step else None
     stop = threading.Event()
     t0 = time.monotonic()
 
     def _tick():
         while not stop.is_set():
             secs = max(0, int(time.monotonic() - t0))
+            elapsed = msg_text("cli_progress_elapsed", cfg, secs=secs)
             toks = _peek_stream_tokens(runs_dir, attempt_ids)
-            if toks:
-                detail = msg_text("cli_ask_working_tokens", cfg, secs=secs, tokens=toks)
+            activity = None
+            if activity_fn is not None:
+                try:
+                    activity = activity_fn()
+                except Exception:
+                    activity = None
+            if status_key:
+                status = msg_text(status_key, cfg)
+            elif non_streaming and not toks:
+                status = msg_text("cli_progress_waiting_full", cfg)
             else:
-                detail = msg_text("cli_ask_working", cfg, secs=secs)
-            prog.update(f"  {th.icon('warn')} {th.style(who, 'cream')}{th.dot()}{th.style(detail, 'cyan')}")
+                status = msg_text("cli_progress_waiting", cfg)
+            if activity:
+                detail = activity
+            elif toks:
+                detail = msg_text("cli_progress_streaming", cfg, tokens=toks)
+            elif status_key and non_streaming:
+                detail = msg_text("cli_progress_waiting_full", cfg)
+            else:
+                detail = None
+            prog.update(prog.format_line(who, elapsed, status, step=step_label, detail=detail))
             stop.wait(0.25)
 
     worker = threading.Thread(target=_tick, daemon=True)
@@ -412,6 +450,8 @@ def _ask_run(a, store, cfg, home, adapters, prompt, resume, route_reasons, selec
         aids,
         cfg,
         enabled=not a.json,
+        step=_parse_progress_step(),
+        non_streaming=all(not ad.supports_streaming(x) for x in adapters),
     )
     if resume and adapters[0].name == "agy":
         turn_usage_from_cumulative(store, attempts[0], a.continue_from)
@@ -1231,6 +1271,7 @@ def cmd_reassign(a):
         [new],
         cfg,
         enabled=not a.json,
+        non_streaming=not ad.supports_streaming(adapter),
     )
     t, att = store.task(t["id"])
     show(t, att, a.json, cfg=cfg)
@@ -1407,6 +1448,7 @@ def _run_review(store, home, cfg, op, source, adapter, model, prompt, data, effo
             home / "runs",
             [aids[0]],
             cfg,
+            non_streaming=not ad.supports_streaming(adapter),
         )
     finally:
         for service in served:

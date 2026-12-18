@@ -85,6 +85,9 @@ let panelTab = "plan", panelTask = null;
 const settingsCache = {};                         // proyecto → /api/settings
 const changesCache = {};                          // tarea de agente → /api/changes
 const liveText = {};
+const liveStreaming = {};
+const liveAgentEvent = {};
+const agentStreamOffset = {};
 let imgs = [], files = [], gateReq = null;
 
 /* ---------- API (global: la usan review.js y palette.js) ---------- */
@@ -992,9 +995,52 @@ function answerEl(text, live, key) {
   return d;
 }
 function openComparison(tid) { openPanel("cambios", tid); $("close").focus(); }
-function liveBox(aid, tid, text) {
-  const b = text ? answerEl(text, true, aid) : el("div", "md muted", uiText("thinking"));
-  b.dataset.stream = aid; b.dataset.task = tid; return b;
+const isStreaming = a => Object.hasOwn(liveStreaming, a.id)
+  ? liveStreaming[a.id]
+  : !(a.provider === "agy" || a.provider === "agy-claude");
+function liveStatusText(kind, status, streaming, hasText) {
+  if (status === "queued") return uiText("progress_status_queued");
+  if (kind === "plan") return streaming === false ? uiText("progress_status_waiting_full") : uiText("progress_status_planning");
+  if (kind === "agent") return uiText("progress_status_agent");
+  if (hasText) return uiText("progress_status_streaming");
+  return streaming === false ? uiText("progress_status_waiting_full") : uiText("progress_status_waiting");
+}
+function liveBox(aid, tid, text, streaming = true, kind = "ask") {
+  const b = text
+    ? answerEl(text, true, aid)
+    : el("div", "md lp-wait", streaming === false ? uiText("progress_status_waiting_full") : uiText("thinking"));
+  b.dataset.stream = aid; b.dataset.task = tid; b.dataset.streamKind = kind;
+  return b;
+}
+function agentEventBox(aid, tid, eventText) {
+  const b = el("p", eventText ? "lp-act" : "lp-wait",
+    eventText ? uiText("progress_activity_label", { event: eventText }) : uiText("progress_status_agent"));
+  b.dataset.agentStream = aid; b.dataset.task = tid;
+  return b;
+}
+function progressBar({ provider = "", aid = "", tid = "", start = null, status = "running", text = "", streaming = true, step = 0, total = 0, kind = "ask", compact = false, activity = "" }) {
+  const box = el("div", "live-prog" + (compact ? " compact" : ""));
+  box.setAttribute("role", "status");
+  box.dataset.progKind = kind;
+  if (aid) box.dataset.progAid = aid;
+  const head = el("div", "lp-head");
+  const dot = el("span", "lp-dot");
+  dot.setAttribute("aria-hidden", "true");
+  head.append(dot);
+  if (!compact && provider) head.append(el("span", "lp-who", provider));
+  if (step > 0 && total > 0) head.append(el("span", "lp-step", uiText("progress_status_step", { step, total })));
+  const stEl = el("span", "lp-state", liveStatusText(kind, status, streaming, Boolean(text)));
+  stEl.setAttribute("aria-live", "polite");
+  head.append(stEl);
+  const timer = elapsedEl(start);
+  timer.setAttribute("aria-live", "off");
+  head.append(timer);
+  box.append(head);
+  const body = el("div", "lp-body");
+  if (kind === "agent") body.append(agentEventBox(aid, tid, activity));
+  else body.append(liveBox(aid, tid, text, streaming, kind));
+  box.append(body);
+  return box;
 }
 function elapsedEl(start) {
   const e = el("span", "cost elapsed");
@@ -1027,7 +1073,7 @@ function renderLog(scroll) {
   const keep = box.scrollHeight - box.scrollTop - box.clientHeight < 80;
   const nodes = [];
   const pl = planOf(turns), stepTask = {};
-  if (pl) for (const s of pl.steps) if (s.task) stepTask[s.task.id] = s;
+  if (pl) for (const s of pl.steps) if (s.task) stepTask[s.task.id] = { ...s, total: pl.steps.length };
   turns.forEach((t, i) => nodes.push(...turnEls(t, i + 1, stepTask[t.id], pl)));
   const keys = n => [n.dataset.tid, n.dataset.aid].filter(Boolean);
   if (seenKey !== turnsKey) { seenKey = turnsKey; seen = new Set(nodes.flatMap(keys)); }   // al abrir un chat, nada entra animado
@@ -1037,7 +1083,7 @@ function renderLog(scroll) {
     : uiText("new_empty_chat")));
   keepFocus(log, () => { log.textContent = ""; log.append(...nodes); });
   if (scroll || keep) box.scrollTop = box.scrollHeight;
-  if (!streamTimer && document.querySelector("[data-stream]")) streamTick();
+  if (!streamTimer && document.querySelector("[data-stream], [data-agent-stream]")) streamTick();
 }
 function turnEls(t, n, step, pl) {
   const out = [], o = t.orq || {}, live = LIVE.includes(t.status);
@@ -1090,8 +1136,19 @@ function answerEntry(t, a, step) {
   if (step) who = run ? uiText("step_running", { who, step: step.n }) : ok ? uiText("step_done", { who, step: step.n }) : uiText("step_failed", { who, step: step.n });
   else if (run) who = uiText("provider_answering", { who });
   else if (!ok) who = QUOTA.includes(a.status) ? uiText("provider_out_of_quota", { who }) : a.status === "cancelled" ? uiText("provider_stopped", { who }) : uiText("provider_failed", { who });
-  b.append(byLine(who, color, run ? elapsedEl(startOf(a)) : costSpan([a], orqTitle(t))));
-  if (run) b.append(liveBox(a.id, t.id, liveText[a.id] || ""));
+  b.append(byLine(who, color, run ? null : costSpan([a], orqTitle(t))));
+  if (run) b.append(progressBar({
+    provider: nice(a.provider) + (a.simulated ? uiText("simulated_suffix") : ""),
+    aid: a.id,
+    tid: t.id,
+    start: startOf(a),
+    status: a.status,
+    text: liveText[a.id] || "",
+    streaming: isStreaming(a),
+    step: step ? step.n : 0,
+    total: step && step.total ? step.total : 0,
+    kind: "ask",
+  }));
   else if (a.output) b.append(answerEl(a.output, false, a.id));
   else b.append(failEl(a));
   if (t.attempts.length > 1 && ok) {            // consilio: veredicto por respuesta
@@ -1116,10 +1173,20 @@ function consilioEntry(t) {
     const run = LIVE.includes(a.status), ok = a.status === "succeeded", av = avs[a.id];
     const c = el("article", "card " + (run ? "on" : ok ? "ok" : "bad") + (av && av.value === "aceptada" ? " chosen" : ""));
     const h = el("header"); h.append(el("span", "nm", nice(a.provider) + (a.simulated ? uiText("simulated_suffix") : "")));
-    h.append(run ? elapsedEl(startOf(a)) : el("span", "st", ok ? (tokens([a]) ? uiText("tokens_count", { count: kfmt(tokens([a])) }) : "")
+    if (!run) h.append(el("span", "st", ok ? (tokens([a]) ? uiText("tokens_count", { count: kfmt(tokens([a])) }) : "")
       : QUOTA.includes(a.status) ? uiText("out_of_quota") : a.status === "cancelled" ? uiText("stopped") : uiText("failed_short")));
     const body = el("div", "cb");
-    if (run) body.append(liveBox(a.id, t.id, liveText[a.id] || ""));
+    if (run) body.append(progressBar({
+      provider: nice(a.provider) + (a.simulated ? uiText("simulated_suffix") : ""),
+      aid: a.id,
+      tid: t.id,
+      start: startOf(a),
+      status: a.status,
+      text: liveText[a.id] || "",
+      streaming: isStreaming(a),
+      kind: "ask",
+      compact: true,
+    }));
     else if (a.output) body.append(answerEl(a.output, false, a.id));
     else body.append(failEl(a));
     c.append(h, body);
@@ -1221,7 +1288,17 @@ function planEntry(t, pl) {
   const [e, b] = entry(t.created_at), a = t.attempts[t.attempts.length - 1] || {}, o = t.orq || {};
   const who = nice(o.orquestador || a.provider);
   if (LIVE.includes(t.status)) {
-    b.append(byLine(uiText("who_preparing_plan", { who }), "var(--live)", elapsedEl(startOf(a))));
+    b.append(byLine(uiText("who_preparing_plan", { who }), "var(--live)"));
+    b.append(progressBar({
+      provider: who,
+      aid: a.id || "",
+      tid: t.id,
+      start: startOf(a),
+      status: a.status || t.status,
+      text: (a.id && liveText[a.id]) || "",
+      streaming: a.id ? isStreaming(a) : true,
+      kind: "plan",
+    }));
     b.append(el("p", "muted", uiText("plan_preparing_note")));
     return e;
   }
@@ -1240,6 +1317,28 @@ function planEntry(t, pl) {
     li.append(el("span", "who", m)); ol.append(li);
   }
   b.append(ol);
+  if (pl) {
+    const activeIdx = pl.steps.findIndex(s => s.state === "on" && s.task);
+    if (activeIdx >= 0) {
+      const s = pl.steps[activeIdx];
+      const sa = (s.task.attempts && s.task.attempts[s.task.attempts.length - 1]) || {};
+      b.append(progressBar({
+        provider: nice(sa.provider || s.ejecutor),
+        aid: sa.id || "",
+        tid: s.task.id,
+        start: startOf(sa) || s.task.created_at,
+        status: sa.status || s.task.status,
+        text: (sa.id && liveText[sa.id]) || "",
+        streaming: sa.id ? isStreaming(sa) : true,
+        step: s.n || activeIdx + 1,
+        total: pl.steps.length,
+        kind: "ask",
+      }));
+      const sr = el("div", "acts-row");
+      sr.append(ghostBtn(uiText("stop"), () => cancel(s.task.id), `${s.task.id}:detener`));
+      b.append(sr);
+    }
+  }
   const riesgos = (o.plan || {}).riesgos;
   if (riesgos) b.append(el("p", "cost-line", uiText("plan_risks", { risks: riesgos })));
   if (pl && pl.approvedAt) b.append(el("div", "cost-line", uiText("approved_at", { time: hhmm(pl.approvedAt) })));
@@ -1256,7 +1355,16 @@ function agentEntry(t) {
   const [e, b] = entry(t.created_at), a = t.attempts[t.attempts.length - 1] || {}, o = t.orq || {};
   const who = nice(a.provider), planMode = ["plan", "preguntar", "lectura"].includes(o.modo);
   if (LIVE.includes(t.status)) {
-    b.append(byLine(uiText("agent_working_copy", { who }), "var(--live)", elapsedEl(startOf(a))));
+    b.append(byLine(uiText("agent_working_copy", { who }), "var(--live)"));
+    b.append(progressBar({
+      provider: who,
+      aid: a.id || t.id,
+      tid: t.id,
+      start: startOf(a) || t.created_at,
+      status: a.status || t.status,
+      kind: "agent",
+      activity: liveAgentEvent[t.id] || "",
+    }));
     const r = el("div", "acts-row"); r.append(mainBtn(uiText("watch_activity"), () => openComparison(t.id), "", `${t.id}:ver`)); b.append(r);
     return e;
   }
@@ -1302,31 +1410,54 @@ function turnActs(t, n, step) {
 }
 const baseName = p => String(p || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
 
-/* texto en vivo de las respuestas (V5b): solo mientras hay cajas vivas */
+/* texto en vivo de las respuestas y agentes: solo mientras hay indicadores vivos */
 let streamTimer = null, streaming = false;
 async function streamTick() {
   clearTimeout(streamTimer); streamTimer = null;
   if (streaming) return;
   const boxes = [...document.querySelectorAll("[data-stream]")];
-  if (!boxes.length) return;
+  const agentBoxes = [...document.querySelectorAll("[data-agent-stream]")];
+  if (!boxes.length && !agentBoxes.length) return;
   if (document.hidden) { streamTimer = setTimeout(streamTick, 2000); return; }
   streaming = true;
   try {
     for (const tid of new Set(boxes.map(b => b.dataset.task))) {
       const [code, r] = await api("/api/ask/stream?task=" + encodeURIComponent(tid));
       if (code !== 200) continue;
-      for (const a of r.attempts) {
-        if (!a.live || !a.text || liveText[a.id] === a.text) continue;
-        liveText[a.id] = a.text;
+      for (const a of r.attempts || []) {
+        if (!a.live) continue;
+        const nextText = a.text || "";
+        const nextStream = a.streaming !== false;
+        const changed = liveText[a.id] !== nextText || liveStreaming[a.id] !== nextStream;
+        liveText[a.id] = nextText;
+        liveStreaming[a.id] = nextStream;
+        if (!changed) continue;
         const box = document.querySelector(`[data-stream="${CSS.escape(a.id)}"]`);
         if (!box) continue;
+        const kind = (box.dataset && box.dataset.streamKind) || "ask";
         const sc = $("scroll"), keep = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 80;
-        box.replaceWith(liveBox(a.id, tid, a.text));
+        const wrap = box.closest ? box.closest(".live-prog") : null;
+        box.replaceWith(liveBox(a.id, tid, nextText, nextStream, kind));
+        const stEl = wrap && wrap.querySelector ? wrap.querySelector(".lp-state") : null;
+        if (stEl) stEl.textContent = liveStatusText(kind, a.status, nextStream, Boolean(nextText));
         if (keep) sc.scrollTop = sc.scrollHeight;
       }
     }
+    for (const tid of new Set(agentBoxes.map(b => b.dataset.task))) {
+      const offset = agentStreamOffset[tid] || 0;
+      const [code, r] = await api(`/api/agent/stream?task=${encodeURIComponent(tid)}&offset=${offset}`);
+      if (code !== 200) continue;
+      if (typeof r.offset === "number") agentStreamOffset[tid] = r.offset;
+      const lines = Array.isArray(r.lines) ? r.lines : [];
+      if (!lines.length) continue;
+      const last = String(lines[lines.length - 1] || "");
+      if (!last || liveAgentEvent[tid] === last) continue;
+      liveAgentEvent[tid] = last;
+      const box = document.querySelector(`[data-agent-stream][data-task="${CSS.escape(tid)}"]`);
+      if (box) box.replaceWith(agentEventBox(box.dataset.agentStream || tid, tid, last));
+    }
   } catch (e) { /* sin conexión: el sondeo general lo indica */ } finally { streaming = false; }
-  if (document.querySelector("[data-stream]")) streamTimer = setTimeout(streamTick, 700);
+  if (document.querySelector("[data-stream], [data-agent-stream]")) streamTimer = setTimeout(streamTick, 700);
 }
 
 /* acciones de un turno */
@@ -2165,6 +2296,23 @@ function panelPlan(p) {
   p.append(el("p", "lead", pl.live ? uiText("plan_preparing_lead") : !n ? uiText("plan_no_steps_lead")
     : pl.approvedAt ? uiText("plan_summary_approved", { summary: stepSummary, time: hhmm(pl.approvedAt) })
     : uiText("plan_steps_pending", { steps: uiText(n === 1 ? "steps_count_one" : "steps_count_other", { count: n }) })));
+  if (pl.live) {
+    const a = t.attempts[t.attempts.length - 1] || {};
+    p.append(progressBar({
+      provider: nice((t.orq || {}).orquestador || a.provider),
+      aid: a.id || "",
+      tid: t.id,
+      start: startOf(a) || t.created_at,
+      status: a.status || t.status,
+      text: (a.id && liveText[a.id]) || "",
+      streaming: a.id ? isStreaming(a) : true,
+      kind: "plan",
+    }));
+    const sb = mainBtn(uiText("stop_plan"), () => cancel(t.id), "stop", "pp:detener");
+    sb.style.width = "100%";
+    p.append(sb);
+    return;
+  }
   const ol = el("ol", "track");
   pl.steps.forEach((s, i) => {
     const li = el("li", s.state === "wait" ? "" : s.state), x = el("div");
@@ -2176,6 +2324,22 @@ function panelPlan(p) {
     else if (s.state === "bad") m += `, ${uiText("failed_short")}`;
     else m += `, ${uiText("waiting")}`;
     x.append(el("div", "t", s.tarea || uiText("no_task_label")), el("div", "m", m));
+    if (s.state === "on" && s.task) {
+      const sa = (s.task.attempts && s.task.attempts[s.task.attempts.length - 1]) || {};
+      x.append(progressBar({
+        provider: nice(sa.provider || s.ejecutor),
+        aid: sa.id || "",
+        tid: s.task.id,
+        start: startOf(sa) || s.task.created_at,
+        status: sa.status || s.task.status,
+        text: (sa.id && liveText[sa.id]) || "",
+        streaming: sa.id ? isStreaming(sa) : true,
+        step: s.n || i + 1,
+        total: n,
+        kind: "ask",
+        compact: true,
+      }));
+    }
     li.append(el("span", "dot", String(s.n || i + 1)), x); ol.append(li);
   });
   p.append(ol);

@@ -168,6 +168,11 @@ class Adapter:
         return ""
 
 
+def supports_streaming(adapter) -> bool:
+    """Return True when the adapter overrides `partial()` to expose incremental output."""
+    return adapter is not None and type(adapter).partial is not Adapter.partial
+
+
 CODEX_EFFORT = {"none": "minimal", "max": "xhigh"}   # common vocabulary -> Codex's
 
 

@@ -204,6 +204,19 @@
   .md th, .md td { border-bottom: 1px solid var(--brass-line); padding: 4px 10px 4px 0; text-align: left; }
   .md th { color: var(--muted); font-weight: 600; }
   .md .cursor { color: var(--live); }   /* fijo: sin parpadeo */
+  .live-prog { margin-top: 6px; border: 1px solid var(--brass-line); border-left: 2px solid var(--live);
+    border-radius: 2px; background: var(--plate); padding: 8px 12px; display: grid; gap: 6px; }
+  .live-prog.compact { padding: 6px 10px; gap: 4px; margin-top: 0; }
+  .lp-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font: 13px/1.4 var(--serif-s); }
+  .lp-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--live); flex: none;
+    box-shadow: 0 0 0 3px #5ad2c622; }
+  .lp-who { font-weight: 600; color: var(--parch); }
+  .lp-step { font: 12px var(--num); color: var(--brass); font-variant-numeric: tabular-nums; }
+  .lp-state { color: var(--live); }
+  .lp-head .elapsed { margin-left: auto; font: 12px var(--num); color: var(--muted); font-variant-numeric: tabular-nums; }
+  .lp-body { font: 13.5px/1.5 var(--serif-s); color: var(--parch); min-width: 0; }
+  .lp-body .lp-wait, .lp-act { margin: 0; font: italic 13px/1.45 var(--serif-s); color: var(--muted); }
+  .lp-act { font-family: var(--code); font-style: normal; font-size: 12.5px; overflow-wrap: anywhere; }
 
   .steps { list-style: none; margin: 10px 0 0; padding: 0; border-left: 1px solid var(--brass-dim); }
   .steps li { position: relative; padding: 6px 0 6px 20px; display: flex; gap: 12px; align-items: baseline; }

@@ -600,6 +600,23 @@ class Theme:
         return out
 
 
+_ACTIVITY_ASCII_TRANS = str.maketrans({
+    "🔧": "",
+    "💬": "",
+    "✔": "v",
+    "✖": "x",
+})
+
+
+def _sanitize_activity(text: str, unicode_ok: bool) -> str:
+    """Normalize event summaries so ASCII-only terminals never hit encoding errors."""
+    clean = " ".join(str(text or "").split())
+    if not clean or unicode_ok:
+        return clean
+    clean = clean.translate(_ACTIVITY_ASCII_TRANS).translate(_ASCII_FALLBACK_TRANS)
+    return clean.encode("ascii", "replace").decode("ascii").strip()
+
+
 class Progress:
     """Single-line in-place status indicator while waiting for a model; silent when non-TTY."""
 
@@ -613,6 +630,30 @@ class Progress:
             and self.stream.isatty()
         )
         self._last_len = 0
+
+    def format_line(
+        self,
+        provider: str,
+        elapsed: str,
+        status: str,
+        *,
+        step: str | None = None,
+        detail: str | None = None,
+    ) -> str:
+        """Build the uniform Planetarium progress line: icon provider · elapsed [· step] · status [· detail]."""
+        th = self.theme
+        parts = [
+            th.style(provider, "cream"),
+            th.style(elapsed, "muted"),
+        ]
+        if step:
+            parts.append(th.style(step, "brass"))
+        parts.append(th.style(status, "cyan"))
+        if detail:
+            safe_detail = _sanitize_activity(detail, th.unicode_ok)
+            if safe_detail:
+                parts.append(th.style(safe_detail, "muted"))
+        return f"  {th.icon('warn')} {th.dot().join(parts)}"
 
     def update(self, text: str) -> None:
         if not self._active:

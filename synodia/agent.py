@@ -190,7 +190,7 @@ def stream_events(run_dir: Path, offset: int) -> tuple[list[str], int]:
 def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: str, model: str | None = None,
               effort: str | None = None, data: str = "personal", timeout_s: float = 1800, adapter=None,
               proyecto: str = "general", modo: str | None = None, confirmo_gasto: bool = False,
-              via: str = "cli", session: str | None = None) -> str:
+              via: str = "cli", session: str | None = None, progress: bool = True) -> str:
     """Create the working copy and run the agent with the project's permissions; return the task ID."""
     check_nesting(store)
     if adapter is None:
@@ -230,8 +230,31 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
         store.attempt_finish(aid, "failed", error_class="admission", error=str(e))
         raise
     store.set_meta(tid, "agent.workcopy", workcopy=info)
-    run_attempt(store, tid, aid, adapter, prompt, model, home_p / "runs" / aid, timeout_s,
-                {"cwd": info["cwd"], "effort": effort, "modo": modo, "herramientas": cfgp["herramientas"]})
+    run_dir = home_p / "runs" / aid
+    stream_state = {"offset": 0, "last": None}
+
+    def _latest_event() -> str | None:
+        try:
+            events, new_offset = stream_events(run_dir, stream_state["offset"])
+        except OSError:
+            return stream_state["last"]
+        stream_state["offset"] = new_offset
+        if events:
+            stream_state["last"] = events[-1]
+        return stream_state["last"]
+
+    from .cli import _run_with_progress
+    _run_with_progress(
+        lambda: run_attempt(store, tid, aid, adapter, prompt, model, run_dir, timeout_s,
+                            {"cwd": info["cwd"], "effort": effort, "modo": modo, "herramientas": cfgp["herramientas"]}),
+        [adapter.name],
+        home_p / "runs",
+        [aid],
+        cfg,
+        enabled=progress and via == "cli",
+        status_key="cli_progress_agent_running",
+        activity_fn=_latest_event,
+    )
     from .ficha_cli import al_terminar
     al_terminar(store, home_p, tid)
     return tid

@@ -207,8 +207,10 @@ def ask_stream(store, home: Path, cfg: dict, tid: str) -> dict:
     for a in atts:
         live = a["status"] in ("running", "starting", "queued")
         text = a.get("output") or ""
+        streaming = True
         if live:
             adapter = reg.get(a["provider"]) or (ad.Fake(a["provider"]) if a["provider"].startswith("fake") else None)
+            streaming = ad.supports_streaming(adapter) if adapter else False
             f = home / "runs" / a["id"] / "stream.jsonl"
             text = ""
             if adapter and f.is_file():
@@ -218,7 +220,7 @@ def ask_stream(store, home: Path, cfg: dict, tid: str) -> dict:
                     raw = fh.read().decode("utf-8", "replace")
                 text = adapter.partial(raw)
         out.append({"id": a["id"], "provider": a["provider"], "status": a["status"], "live": live,
-                    "started_at": a.get("started_at"), "text": text})
+                    "started_at": a.get("started_at"), "text": text, "streaming": streaming})
     return {"task": tid, "status": task["status"], "attempts": out}
 
 

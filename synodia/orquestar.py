@@ -9,6 +9,7 @@ does not depend on any model.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -46,9 +47,10 @@ def estado_de(store, cfg, reg: dict, nombres: list[str], data: str) -> tuple[dic
 
 def pedir_plan(store, cfg, home, objetivo: str, project: str, session: str | None, data: str,
                cadena: list[str], ejecutores: list[str], presupuesto: str | None = None,
-               timeout_s: float | None = None, use_reserve: bool = False, say=print) -> tuple[str, dict]:
+               timeout_s: float | None = None, use_reserve: bool = False, say=print,
+               progress: bool = True) -> tuple[str, dict]:
     """Creates the `plan` task, walks the chain with handoff, and returns (task_id, parsed plan)."""
-    from .cli import pick_model, pre_send_checks
+    from .cli import _run_with_progress, pick_model, pre_send_checks
     from .runner import run_attempt
     from .sessions import memoria_proyecto, paquete_sesion
     reg = ad.registry(cfg)
@@ -84,7 +86,16 @@ def pedir_plan(store, cfg, home, objetivo: str, project: str, session: str | Non
         try:
             if x.commercial and not x.simulated:
                 pre_send_checks(store, cfg, x, use_reserve)
-            run_attempt(store, tid, aid, x, prompt, model, home / "runs" / aid, timeout_s or cfg["timeout_s"])
+            _run_with_progress(
+                lambda: run_attempt(store, tid, aid, x, prompt, model, home / "runs" / aid, timeout_s or cfg["timeout_s"]),
+                [x.name],
+                home / "runs",
+                [aid],
+                cfg,
+                enabled=progress,
+                status_key="cli_progress_planning",
+                non_streaming=not ad.supports_streaming(x),
+            )
         except PolicyError as e:     # e.g. unconfirmed account or spend cap: treated as unavailable
             store.attempt_finish(aid, "failed", error_class="policy", error=str(e))
             say(messages.text("cli_orq_not_sent", cfg, provider=x.name, error=e))
@@ -147,12 +158,21 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
         return 3
     from .permisos import record
     record(store, tid, "plan", "cli", pasos=[p["n"] for p in pasos])
-    for p in pasos:
-        r = run(ejecutar_argv(p, meta.get("project") or "general", meta.get("session"), meta.get("data", "personal")),
-                stdin=subprocess.DEVNULL)
-        if r.returncode != 0:
-            say(messages.text("cli_orq_step_failed", home=home, n=p["n"], rc=r.returncode))
-            return r.returncode
+    total = len(pasos)
+    prev_step = os.environ.get("SYNODIA_PROGRESS_STEP")
+    try:
+        for idx, p in enumerate(pasos, 1):
+            os.environ["SYNODIA_PROGRESS_STEP"] = f"{idx}/{total}"
+            r = run(ejecutar_argv(p, meta.get("project") or "general", meta.get("session"), meta.get("data", "personal")),
+                    stdin=subprocess.DEVNULL)
+            if r.returncode != 0:
+                say(messages.text("cli_orq_step_failed", home=home, n=p["n"], rc=r.returncode))
+                return r.returncode
+    finally:
+        if prev_step is None:
+            os.environ.pop("SYNODIA_PROGRESS_STEP", None)
+        else:
+            os.environ["SYNODIA_PROGRESS_STEP"] = prev_step
     if len(pasos) == len(validos):
         store.set_meta(tid, "plan.ejecutado", ejecutado=True)
         if home is not None:
