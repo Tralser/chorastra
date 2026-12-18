@@ -38,10 +38,31 @@ def tracked_files(repo: Path) -> set[str]:
     return {p for p in r.stdout.decode("utf-8").split("\0") if p}
 
 
+def _git_grep(repo: Path, extra: list[str], term: str) -> subprocess.CompletedProcess:
+    cmd = ["git", "-c", "core.quotepath=false", "grep", *extra, "--", term]
+    r = subprocess.run(cmd, cwd=repo, capture_output=True, stdin=subprocess.DEVNULL,
+                       text=True, encoding="utf-8", errors="replace", timeout=60)
+    if r.returncode == 128:
+        cmd = ["git", "-c", "core.quotepath=false", "grep", "--no-index", *extra, "--", term, "."]
+        r = subprocess.run(cmd, cwd=repo, capture_output=True, stdin=subprocess.DEVNULL,
+                           text=True, encoding="utf-8", errors="replace", timeout=60)
+    return r
+
+
 def grep(repo: Path, term: str) -> list[tuple[str, int]]:
     # Explicit path and closed stdin: without a path, rg would read stdin when not in a terminal.
-    r = subprocess.run(["rg", "--json", "-i", "-F", "--", term, "."], cwd=repo, capture_output=True,
-                       stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", timeout=60)
+    try:
+        r = subprocess.run(["rg", "--json", "-i", "-F", "--", term, "."], cwd=repo, capture_output=True,
+                           stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", timeout=60)
+    except FileNotFoundError:
+        r = _git_grep(repo, ["-n", "-i", "-F", "-I", "-z"], term)
+        hits = []
+        for line in r.stdout.splitlines():
+            parts = line.split("\0", 2)
+            if len(parts) >= 2 and parts[1].isdigit():
+                rel = parts[0].replace("\\", "/")
+                hits.append((rel[2:] if rel.startswith("./") else rel, int(parts[1])))
+        return hits
     hits = []
     for line in r.stdout.splitlines():
         ev = json.loads(line)
@@ -155,8 +176,11 @@ using with from that this what when have does into""".split())
 
 
 def file_hits(repo: Path, term: str) -> int:
-    r = subprocess.run(["rg", "-l", "-i", "-F", "--", term, "."], cwd=repo, capture_output=True,
-                       stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", timeout=60)
+    try:
+        r = subprocess.run(["rg", "-l", "-i", "-F", "--", term, "."], cwd=repo, capture_output=True,
+                           stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", timeout=60)
+    except FileNotFoundError:
+        r = _git_grep(repo, ["-l", "-i", "-F", "-I"], term)
     return len([x for x in r.stdout.splitlines() if x.strip()])
 
 

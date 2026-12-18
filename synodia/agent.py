@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import sys
 from dataclasses import replace
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from . import permisos, term, workcopy
 from .adapters import AGY_ARG_LIMIT, Antigravity, Claude, Codex, Spec, clean_env, native_exe
@@ -140,7 +140,8 @@ def summarize(ev: dict) -> str | None:
         p = (st.get("tool_info") or {}).get("parameters") or {}
         target = p.get("Path") or p.get("TargetFile") or p.get("AbsolutePath") or p.get("CommandLine") or ""
         mark = "✖" if st.get("state") == "ERROR" else "🔧"
-        return _clip(f"{mark} {st.get('tool_name') or '?'} {Path(target).name if p.get('CommandLine') is None else target}".strip())
+        label = (PureWindowsPath(target).name if "\\" in target else Path(target).name) if p.get("CommandLine") is None else target
+        return _clip(f"{mark} {st.get('tool_name') or '?'} {label}".strip())
     if ev.get("event") == "result":                           # agy
         r = ev.get("result") if isinstance(ev.get("result"), dict) else {}
         denied = ", ".join(d.get("display_name") or d.get("action") or "?" for d in r.get("denied_actions") or [])

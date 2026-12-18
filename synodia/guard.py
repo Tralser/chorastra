@@ -127,7 +127,8 @@ def process_table() -> dict[int, tuple[int, str]]:
         for d in os.listdir("/proc"):
             if d.isdigit():
                 try:
-                    stat = open(f"/proc/{d}/stat").read()
+                    with open(f"/proc/{d}/stat", encoding="utf-8", errors="replace") as fh:
+                        stat = fh.read()
                     name = stat[stat.index("(") + 1:stat.rindex(")")]
                     table[int(d)] = (int(stat[stat.rindex(")") + 2:].split()[1]), name.lower())
                 except (OSError, ValueError):
