@@ -110,12 +110,6 @@ def left(iso: str | None, now: float | None = None) -> str | None:
     return f"{d} d {h} h" if d else (f"{h} h {m} min" if h else f"{m} min")
 
 
-def _local(iso: str, cfg=None) -> str:
-    """'2026-12-19T04:20:34Z' → localized timestamp and time left."""
-    t = _ts(iso)
-    return messages.text("models_in_left", cfg, stamp=time.strftime("%d-%m %H:%M", time.localtime(t)), left=left(iso)) if t else iso
-
-
 def format_reset(iso: str | None, cfg=None, now: float | None = None) -> str | None:
     """Format reset time concisely: '21:46' within 24 h, or '20 Dec' / '20 dic' further out."""
     if not iso:
@@ -169,16 +163,6 @@ def format_window_line(w: dict, theme: term.Theme, cfg=None, *, reserve: float =
     else:
         reset_part = ""
     return f"{meter}  {wlabel}{reset_part}"
-
-
-def _window_label(name: str, cfg=None) -> str:
-    if name == "semanal":
-        return messages.text("models_window_weekly", cfg)
-    if name == "5 horas":
-        return messages.text("models_window_five_hours", cfg)
-    if name == "cuota":
-        return messages.text("cli_quota_word", cfg)
-    return name
 
 
 def render(

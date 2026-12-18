@@ -29,11 +29,6 @@ def origen(store, project: str, session: str) -> dict | None:
     return rows[0] if rows else None
 
 
-def ramas_de(store, project: str) -> list[dict]:
-    return store.query("SELECT session, parent, upto, from_task, include, created_at FROM session_fork "
-                       "WHERE project=? ORDER BY created_at", (project,))
-
-
 def _nombre_libre(store, project: str, session: str) -> str:
     base = re.sub(r"(-r\d+)+$", "", session)[:50] or session[:50]     # branches of branches: s-r2, s-r3…
     usados = {r["s"] for r in store.query(

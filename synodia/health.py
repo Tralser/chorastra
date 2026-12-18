@@ -149,16 +149,6 @@ def checks(store, cfg, inside=frozenset()) -> list[tuple[str, str, str]]:
     return out
 
 
-def render(rows, cfg=None, *, theme: term.Theme | None = None) -> str:
-    th = term.current() if theme is None else theme
-    icons = {OK: th.icon("local"), WARN: th.icon("warn"), FAIL: th.icon("error")}
-    tones = {OK: "muted", WARN: "warn", FAIL: "error"}
-    return "\n".join(
-        th.item(icons[s], what, th.style(detail, tones[s]), name_width=20)
-        for s, what, detail in rows
-    )
-
-
 def render_check(
     store,
     cfg,
