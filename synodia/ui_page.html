@@ -118,7 +118,7 @@
   #c-pick { position: relative; }
   #c-adv summary { cursor: pointer; color: var(--dim); }
   #c-adv .advrow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 4px 0; }
-  #c-model { flex: 0 1 260px; }
+  #c-model { flex: 1 1 280px; min-width: 240px; }
   #c-y { flex: 1 1 100%; background: var(--pane); border: 1px solid var(--edge); border-radius: 2px; padding: 3px 6px; resize: vertical; }
   #q-refresh { font-size: 11px; padding: 0 6px; margin-left: 6px; }
   #c-pick summary { cursor: pointer; list-style: none; color: var(--tx); padding: 2px 8px; border: 1px solid var(--edge); border-radius: 2px; }
@@ -147,13 +147,13 @@
     padding: 5px 8px; font-size: 12px; display: none; max-width: 300px; z-index: 2; }
 
   /* cuotas */
-  .q { display: grid; grid-template-columns: 96px 1fr; gap: 1px 8px; font-size: 12px; margin-bottom: 10px; }
+  .q { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 1px 8px; font-size: 12px; margin-bottom: 10px; }
   .q .name { grid-row: span 4; }
   .q .name small { display: block; color: var(--dim); word-break: break-all; }
-  .q .meter { white-space: pre; color: var(--dim); }
+  .q .meter { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--dim); }
   .q .meter em { font-style: normal; color: var(--ok); }
   .q .meter em.low { color: var(--bad); }
-  .q .cost, .q .warnline { color: var(--dim); }
+  .q .cost, .q .warnline { color: var(--dim); overflow-wrap: anywhere; }
   .q .warnline { color: var(--warn); }
   .local { font-size: 12px; color: var(--dim); border-top: 1px dashed var(--edge); padding-top: 8px; }
 

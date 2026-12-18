@@ -166,7 +166,7 @@ def guardar_manual(home, store, p: str, texto: str, anterior: str) -> dict | Non
     from collections import Counter
 
     normalizada = ficha.render(ficha.parse(texto))
-    originales = Counter(line.strip() for line in texto.splitlines() if line.strip())
+    originales = Counter(ficha.canonical_line(line) for line in texto.splitlines() if line.strip())
     conservadas = Counter(line.strip() for line in normalizada.splitlines() if line.strip())
     if originales - conservadas:
         raise PolicyError(messages.text("cli_ficha_err_loss", home=home))

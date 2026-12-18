@@ -122,7 +122,7 @@
       background: var(--plate, var(--pane)); border-radius: 2px; display: flex; flex-direction: column; gap: 8px;
       color: var(--parch, var(--tx)); font: 14px/1.5 var(--serif-s, var(--sans)); box-shadow: none; }
     .rv-form-row { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-    .rv-form-row input[type=text] { flex: 1; min-width: 180px; }
+    .rv-form-row input[type=text] { flex: 1; min-width: 260px; }
     .rv-form input,
     .rv-form select { background: var(--night, var(--bg)); border: 1px solid var(--brass-dim, var(--edge));
       border-radius: 2px; color: var(--parch, var(--tx)); font: 14px/1.5 var(--serif-s, var(--sans)); box-shadow: none; }

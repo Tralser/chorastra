@@ -388,7 +388,7 @@
   .kf span:last-child { margin-left: auto; font: 12px var(--num); color: var(--faint); flex: none; }
   .crew { display: grid; gap: 8px; font: 14px var(--serif-s); }
   .crew div { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .crew em { width: 68px; color: var(--muted); }
+  .crew em { min-width: 96px; color: var(--muted); flex-shrink: 0; }
   .crew span.p { display: inline-flex; gap: 6px; align-items: center; }
   .crew svg { width: 14px; height: 14px; }
   .note { font: italic 13px var(--serif-s); color: var(--muted); margin: 6px 0 0; }
@@ -435,7 +435,7 @@
   .wheel svg { width: 15px; height: 15px; }
   .prow:hover > .wheel, .chats li:hover > .wheel, .tacts .wheel, .wheel:focus-visible, .wheel[aria-expanded="true"] { opacity: 1; }
   .wheel:hover, .wheel[aria-expanded="true"] { color: var(--amber); border-color: var(--brass-line); }
-  .menu.ctx { position: fixed; bottom: auto; width: 300px; z-index: 40; }
+  .menu.ctx { position: fixed; bottom: auto; width: max-content; min-width: 260px; max-width: min(380px, calc(100vw - 16px)); z-index: 40; }
   .mitem > span:first-child { white-space: nowrap; }
   .mitem .mh { margin-left: auto; text-align: right; font: italic 12.5px var(--serif-s); color: var(--faint); white-space: nowrap; }
   .mitem.bad { color: #f0a090; }

@@ -1999,13 +1999,27 @@ async function renderPage() {
   box.dataset.k = `${view.kind}:${view.project}`;
 }
 const openHidden = new Set();
+const FICHA_HEADINGS = [
+  [/^##\s+Objetivo\s*$/gm, "brief_sec_goal"],
+  [/^##\s+Decisiones\s*$/gm, "brief_sec_decisions"],
+  [/^##\s+Hecho\s*$/gm, "brief_sec_done"],
+  [/^##\s+Pendiente\s*$/gm, "brief_sec_pending"],
+  [/^##\s+Archivos clave\s*$/gm, "brief_sec_files"],
+  [/^##\s+Reglas\s*$/gm, "brief_sec_rules"],
+];
+function localizeFichaText(text) {
+  let out = text || "";
+  for (const [re, key] of FICHA_HEADINGS) out = out.replace(re, () => "## " + uiText(key));
+  return out;
+}
 function projectFicha(project, data) {
   const section = el("section", "project-ficha"), title = el("h2", null, uiText("where_we_are"));
   const text = data.ficha || "";
-  const body = text ? answerEl(text, false) : el("p", "muted", uiText("no_project_brief"));
+  const shown = localizeFichaText(text);
+  const body = shown ? answerEl(shown, false) : el("p", "muted", uiText("no_project_brief"));
   title.append(ghostBtn(uiText("edit"), () => {
     const form = el("form"), input = el("textarea"), status = el("p", "note");
-    input.value = text || ["brief_sec_goal", "brief_sec_decisions", "brief_sec_done", "brief_sec_pending", "brief_sec_files", "brief_sec_rules"]
+    input.value = shown || ["brief_sec_goal", "brief_sec_decisions", "brief_sec_done", "brief_sec_pending", "brief_sec_files", "brief_sec_rules"]
       .map(key => "## " + uiText(key)).join("\n\n");
     input.maxLength = 2500; input.rows = 12; input.setAttribute("aria-label", uiText("project_brief_label"));
     const save = el("button", null, uiText("save")); save.type = "submit";
@@ -2150,7 +2164,9 @@ function paintHealth() {
   box.append(ch, el("h2", null, uiText("proposed_memory_heading", { count: h.pending.length })));
   if (!h.pending.length) box.append(el("p", "muted", uiText("nothing_pending")));
   for (const n of h.pending) {
-    const d = el("div", "prop"); d.append(el("div", "muted", uiText("proposal_meta", { kind: n.kind, project: n.project, source: n.source || "?" })), el("div", null, n.text));
+    const d = el("div", "prop");
+    const kindLabel = MEMO_KIND[n.kind] ? uiText(MEMO_KIND[n.kind]) : n.kind;
+    d.append(el("div", "muted", uiText("proposal_meta", { kind: kindLabel, project: n.project, source: n.source || "?" })), el("div", null, n.text));
     const rr = el("div", "acts-row");
     rr.append(mainBtn(uiText("accept"), () => memoryAct(n.id, "accept"), "", `m${n.id}:si`), mainBtn(uiText("reject"), () => memoryAct(n.id, "reject"), "", `m${n.id}:no`));
     d.append(rr); box.append(d);

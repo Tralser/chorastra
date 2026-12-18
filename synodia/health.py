@@ -38,6 +38,22 @@ def _alive(pid) -> bool:
     return True
 
 
+def _win_label(win: str | None, cfg) -> str:
+    raw = (win or "").split(" / ")[-1].strip()
+    mapped = {
+        "weekly limit remaining": "models_window_weekly",
+        "semanal": "models_window_weekly",
+        "five hour limit remaining": "models_window_five_hours",
+        "5 horas": "models_window_five_hours",
+        "cuota": "cli_quota_word",
+    }.get(raw.casefold())
+    if mapped:
+        prefix = (win or "").rpartition(" / ")[0].strip()
+        label = messages.text(mapped, cfg)
+        return f"{prefix} / {label}" if prefix else label
+    return win or messages.text("cli_quota_word", cfg)
+
+
 def checks(store, cfg, inside=frozenset()) -> list[tuple[str, str, str]]:
     t = lambda key, **kw: messages.text(key, cfg, **kw)
     out = []
@@ -61,14 +77,15 @@ def checks(store, cfg, inside=frozenset()) -> list[tuple[str, str, str]]:
                 out.append((WARN, what, t("health_self_call_blocked")))
                 continue
             rem, win = reserve_state(store, cfg, x)
+            win_label = _win_label(win, cfg)
             pct = cfg.get("quota_reserve_pct", 5)
             acc = store.account(x.account_key)
             label = t("health_account_labeled", label=acc["label"]) if acc and acc["label"] else t("health_account_undeclared")
             if rem is not None and rem < pct:
-                out.append((WARN, what, t("health_in_reserve", rem=rem, win=win, pct=pct, label=label)))
+                out.append((WARN, what, t("health_in_reserve", rem=rem, win=win_label, pct=pct, label=label)))
             else:
                 usable.append(name)
-                q = t("health_quota_remaining", rem=rem, win=win) if rem is not None else t("health_no_quota_obs")
+                q = t("health_quota_remaining", rem=rem, win=win_label) if rem is not None else t("health_no_quota_obs")
                 out.append((OK, what, t("health_available_detail", quota=q, label=label)))
         elif getattr(x, "cloud_free", False):
             what = t("health_what_free", name=name)

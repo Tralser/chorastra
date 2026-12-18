@@ -25,6 +25,15 @@ SECCIONES = (
     "Reglas",
 )
 
+_ALIAS_SECCIONES = {
+    "goal": "Objetivo",
+    "decisions": "Decisiones",
+    "done": "Hecho",
+    "pending": "Pendiente",
+    "key files": "Archivos clave",
+    "rules": "Reglas",
+}
+
 MAX_CHARS = 2500
 
 PROMPT_RESUMIDOR = """Actualiza la ficha viva del proyecto con los turnos recibidos.
@@ -50,6 +59,22 @@ _VERSION_RE = re.compile(r"^\d{8}-\d{6}-\d{6}$")
 _CABECERA_RE = re.compile(r"^##\s+(.+?)\s*$")
 
 
+def _seccion_canonica(nombre: str) -> str | None:
+    if nombre in SECCIONES:
+        return nombre
+    return _ALIAS_SECCIONES.get(nombre.casefold())
+
+
+def canonical_line(linea: str) -> str:
+    """Map localized section heading aliases to their canonical storage heading."""
+    cabecera = _CABECERA_RE.fullmatch(linea.strip())
+    if cabecera:
+        canon = _seccion_canonica(cabecera.group(1).strip())
+        if canon:
+            return f"## {canon}"
+    return linea.strip()
+
+
 def parse(texto: str) -> dict[str, str]:
     """Extrae las secciones conocidas e ignora las desconocidas."""
     lineas: dict[str, list[str]] = {nombre: [] for nombre in SECCIONES}
@@ -58,8 +83,7 @@ def parse(texto: str) -> dict[str, str]:
     for linea in texto.splitlines():
         cabecera = _CABECERA_RE.fullmatch(linea.strip())
         if cabecera:
-            nombre = cabecera.group(1).strip()
-            actual = nombre if nombre in lineas else None
+            actual = _seccion_canonica(cabecera.group(1).strip())
         elif actual is not None:
             lineas[actual].append(linea)
 

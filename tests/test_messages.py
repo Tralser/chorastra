@@ -20,6 +20,7 @@ from synodia import (
     commit_tarea,
     consumo,
     eval_recuerda,
+    ficha,
     ficha_cli,
     health,
     herramientas_cli,
@@ -35,6 +36,7 @@ from synodia import (
     workcopy,
 )
 from synodia.policy import load_config
+from synodia.store import Store
 
 
 class ShellText(HTMLParser):
@@ -594,6 +596,23 @@ class TestMessages(unittest.TestCase):
                         if spanish_chars.search(val) or prose.search(val):
                             findings.append((Path(module.__file__).name, fn.name, node.lineno, val))
         self.assertEqual(findings, [], f"Uncatalogued prose in CLI renderers: {findings}")
+
+    def test_ficha_accepts_english_section_headings(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home = Path(temp)
+            store = Store(home / "synodia.db")
+            english_brief = "## Goal\n- Build cache.\n\n## Done\n- Added tests.\n"
+            saved = ficha_cli.guardar_manual(home, store, "demo", english_brief, "")
+            self.assertIsNotNone(saved)
+            parsed = ficha.parse(ficha.leer(home, "demo"))
+            self.assertIn("Build cache.", parsed["Objetivo"])
+            self.assertIn("Added tests.", parsed["Hecho"])
+
+    def test_health_localizes_quota_window_names(self):
+        self.assertEqual(health._win_label("Weekly Limit Remaining", {"language": "en"}), "weekly")
+        self.assertEqual(health._win_label("Weekly Limit Remaining", {"language": "es"}), "semanal")
+        self.assertEqual(health._win_label("Five Hour Limit Remaining", {"language": "en"}), "5 hours")
+        self.assertEqual(health._win_label("Five Hour Limit Remaining", {"language": "es"}), "5 horas")
 
     def test_system_language_and_explicit_setting(self):
         with patch("synodia.messages.locale.getlocale", return_value=("Spanish_Chile", "UTF-8")):
