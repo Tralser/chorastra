@@ -17,7 +17,7 @@ MODES = ("preguntar", "lectura", "edicion", "plan")
 DEFAULT_MODE = "preguntar"
 DEFAULT_UMBRAL_TOKENS = 50000
 CLAUDE_TOOLS = ("Read", "Glob", "Grep", "Edit", "Write")
-APPROVAL_ACTIONS = frozenset({"aplicar", "descartar", "plan", "gasto"})
+APPROVAL_ACTIONS = frozenset({"aplicar", "descartar", "deshacer", "plan", "gasto"})
 APPROVAL_VIAS = frozenset({"cli", "ui"})
 
 _PROJECT_RE = re.compile(r"[\w.-]{1,40}")

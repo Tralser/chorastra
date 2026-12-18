@@ -66,6 +66,16 @@ def _get_changes(h, st, qs, root):
         return h._send(400, {"error": str(e)})
 
 
+def _get_undo(h, st, qs, _root):
+    tid = qs.get("task", [""])[0]
+    try:
+        return h._send(200, ui_agent.get_undo_preview(st, h.server.home, tid))
+    except LookupError as e:
+        return h._send(404, {"error": str(e)})
+    except PolicyError as e:
+        return h._send(400, {"error": str(e)})
+
+
 def _get_agent_stream(h, st, qs, _root):
     tid = qs.get("task", [""])[0]
     try:
@@ -237,7 +247,7 @@ def _get_session(h, st, qs, _root):
         meta = json.loads(t.pop("meta") or "{}")
         t["orq"] = {k: meta.get(k) for k in ("data", "effort", "route", "context_refs", "verdict", "attempt_verdicts",
                                              "verdict_by", "session_history", "memory", "selection", "models", "images",
-                                             "plan", "orquestador", "modo", "discarded", "applied", "audit", "automatic_audit", "pruebas", "commit")}
+                                             "plan", "orquestador", "modo", "discarded", "applied", "undone", "audit", "automatic_audit", "pruebas", "commit")}
         if t["orq"]["selection"]:
             t["orq"]["selection"] = {"terms": t["orq"]["selection"].get("terms"),
                                      "chosen": len(t["orq"]["selection"].get("chosen", [])),
@@ -313,6 +323,7 @@ def _get_mentions(h, _st, qs, _root):
 
 GET_ROUTES = {
     "/api/changes": _get_changes,
+    "/api/undo": _get_undo,
     "/api/agent/stream": _get_agent_stream,
     "/api/ask/stream": _get_ask_stream,
     "/api/commands": _get_commands,
@@ -610,6 +621,16 @@ def _post_apply(h, body, _root):
     return h._send(200, ui_agent.post_apply(h._store(), tid, body.get("selection")))
 
 
+def _post_undo(h, body, _root):
+    if body.get("confirm") is not True:
+        raise PolicyError("La reversión necesita confirmación desde la app.")
+    tid = str(body.get("task") or "")
+    try:
+        return h._send(200, ui_agent.post_undo(h._store(), h.server.home, tid))
+    except LookupError as e:
+        return h._send(404, {"error": str(e)})
+
+
 def _post_pruebas(h, body, _root):
     from .pruebas import task_tests
     return h._send(200, task_tests(h._store(), h.server.home, body.get("task"), body.get("scope")))
@@ -682,6 +703,7 @@ POST_ROUTES = {
     "/api/run": _post_run,
     "/api/approve-plan": _post_approve_plan,
     "/api/apply": _post_apply,
+    "/api/undo": _post_undo,
     "/api/pruebas": _post_pruebas,
     "/api/app-restart": _post_app_restart,
     "/api/discard": _post_discard,

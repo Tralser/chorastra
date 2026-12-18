@@ -40,7 +40,7 @@ from .cli_tasks import (
 HELP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("cli_help_group_start", ("setup", "app", "ui", "check", "models", "settings", "init")),
     ("cli_help_group_ask", ("ask", "show", "list", "follow", "context", "verdict", "reassign", "cancel", "dismiss")),
-    ("cli_help_group_agents", ("agent", "changes", "apply", "discard", "commit-task", "delegate", "plan", "orchestrator", "approve-plan", "permissions", "approvals")),
+    ("cli_help_group_agents", ("agent", "changes", "apply", "undo", "discard", "commit-task", "delegate", "plan", "orchestrator", "approve-plan", "permissions", "approvals")),
     ("cli_help_group_projects", ("project", "brief", "sessions", "chat", "search", "memory", "note", "map", "gh")),
     ("cli_help_group_quotas", ("quota", "usage", "report", "account", "statusline", "tools")),
     ("cli_help_group_maintenance", ("reconcile", "local", "local-models", "eval", "handoff")),
@@ -49,7 +49,7 @@ HELP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
 ESSENTIAL_COMMANDS: frozenset[str] = frozenset({
     "setup", "app", "ui", "check", "models", "settings", "init",
     "ask", "show", "list",
-    "agent", "changes", "apply", "plan",
+    "agent", "changes", "apply", "undo", "plan",
     "brief", "memory",
     "quota", "usage",
 })
@@ -60,6 +60,7 @@ SPANISH_COMMAND_ALIASES: dict[str, str] = {
     "agente": "agent",
     "cambios": "changes",
     "aplicar": "apply",
+    "deshacer": "undo",
     "descartar": "discard",
     "commit-tarea": "commit-task",
     "orquestador": "orchestrator",

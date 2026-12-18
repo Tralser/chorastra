@@ -544,6 +544,7 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
             (["changes", "T-1"], ["cambios", "T-1"]),
             (["apply", "T-1", "--file", "a.py", "--hunk", "a.py:0", "--yes"],
              ["aplicar", "T-1", "--archivo", "a.py", "--bloque", "a.py:0", "--si"]),
+            (["undo", "T-1", "--yes"], ["deshacer", "T-1", "--si"]),
             (["discard", "T-1", "--yes"], ["descartar", "T-1", "--si"]),
             (["commit-task", "T-1", "--message", "fix", "--yes"],
              ["commit-tarea", "T-1", "--mensaje", "fix", "--si"]),

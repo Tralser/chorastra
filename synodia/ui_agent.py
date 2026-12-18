@@ -30,12 +30,17 @@ def get_changes(store, tid: str) -> dict:
     discarded = bool(meta.get("discarded"))
     work = Path(info["work"])
     files = [] if (discarded or not work.exists()) else workcopy.changes(info)
+    applied = meta.get("applied") if isinstance(meta.get("applied"), dict) else meta.get("applied")
+    undone = meta.get("undone") if isinstance(meta.get("undone"), dict) else None
+    undo_available = bool(isinstance(applied, dict) and applied.get("checkpoint") and not (undone and undone.get("undone")))
     return {
         "task": tid,
         "mode": info.get("mode", ""),
         "folder": info.get("folder", ""),
         "dirty": list(info.get("dirty") or []),
-        "applied": meta.get("applied"),
+        "applied": applied,
+        "undone": undone,
+        "undo_available": undo_available,
         "discarded": discarded,
         "pruebas": meta.get("pruebas"),
         "objective": (task or {}).get("objective"),
@@ -143,10 +148,38 @@ def post_apply(store, tid: str, selection) -> dict:
             clean_sel[path] = sel
         else:
             raise ValueError(f"bloques inválidos para {path!r}")
-    res = workcopy.apply(info, clean_sel)
-    store.set_meta(tid, "agent.applied", applied=res)      # same shape as `synodia aplicar`
+    cp_dir = workcopy.new_checkpoint_dir(store.path.parent, tid)[1] if clean_sel else None
+    res = workcopy.apply(info, clean_sel, checkpoint_dir=cp_dir)
+    store.set_meta(tid, "agent.applied", applied=res, undone=None)      # same shape as `synodia apply`
     permisos.record(store, tid, "aplicar", "ui", archivos=res["applied"])
     return res
+
+
+def get_undo_preview(store, home: Path, tid: str) -> dict:
+    """Preview reverting the latest saved apply checkpoint for `tid` without modifying files."""
+    if not isinstance(tid, str) or not tid.strip():
+        raise LookupError("Tarea no encontrada.")
+    try:
+        tid_res, info, cp_rel = agent._undo_target(store, home, tid)
+    except PolicyError as exc:
+        raise LookupError(str(exc)) from exc
+    preview = workcopy.preview_undo(info, home, cp_rel)
+    preview["task"] = tid_res
+    return preview
+
+
+def post_undo(store, home: Path, tid: str) -> dict:
+    """Revert the latest saved apply checkpoint for `tid` while preserving user modifications."""
+    if not isinstance(tid, str) or not tid.strip():
+        raise LookupError("Tarea no encontrada.")
+    try:
+        tid_res, info, cp_rel = agent._undo_target(store, home, tid)
+    except PolicyError as exc:
+        raise LookupError(str(exc)) from exc
+    res = workcopy.undo_apply(info, home, cp_rel)
+    store.set_meta(tid_res, "agent.undone", undone=res)
+    permisos.record(store, tid_res, "deshacer", "ui", archivos=res["reverted"])
+    return {"task": tid_res, **res}
 
 
 def post_discard(store, tid: str) -> dict:

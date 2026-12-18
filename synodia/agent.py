@@ -187,10 +187,85 @@ def stream_events(run_dir: Path, offset: int) -> tuple[list[str], int]:
     return events, new_offset
 
 
+def _auto_verify(store, home_p: Path, tid: str, cfgp: dict) -> dict | None:
+    """Run the project's approved test command on the working copy at 0 tokens."""
+    if not cfgp.get("pruebas"):
+        return None
+    import time
+    from . import pruebas
+    try:
+        out = pruebas.task_tests(store, home_p, tid, "copia")
+        return out.get("resultado")
+    except (PolicyError, ValueError, OSError, RuntimeError) as exc:
+        result = {"argv": list(cfgp["pruebas"]), "rc": -1, "duracion": 0.0, "salida": str(exc)}
+        with store.tx() as c:
+            row = c.execute("SELECT meta FROM tasks WHERE id=?", (tid,)).fetchone()
+            current = json.loads(row["meta"] or "{}")
+            current.setdefault("pruebas", {})["copia"] = result
+            c.execute("UPDATE tasks SET meta=?, updated_at=? WHERE id=?",
+                      (json.dumps(current, ensure_ascii=False), time.time(), tid))
+            store.event(c, "agent.pruebas", tid, alcance="copia", rc=-1)
+        return result
+
+
+def _render_verify_lines(verify: dict | None, cfg, th: term.Theme,
+                         *, show_none: bool = False, show_output: bool = False) -> list[str]:
+    from .messages import text as msg_text
+    if verify is None:
+        return [th.item(th.icon("off"), msg_text("cli_verify_none", cfg), name_width=1, name_color="muted")] if show_none else []
+    cmd = " ".join(str(x) for x in (verify.get("argv") or []))
+    duration = verify.get("duracion", 0)
+    rc = verify.get("rc")
+    if rc == 0:
+        return th.wrap_item(
+            th.icon("local", color="ok"), "", msg_text("cli_verify_passed", cfg, duration=duration, command=cmd),
+            name_width=0, detail_color="ok",
+        )
+    lines = th.wrap_item(
+        th.icon("error"), "", msg_text("cli_verify_failed", cfg, rc=rc, duration=duration, command=cmd),
+        name_width=0, detail_color="error",
+    )
+    if show_output and verify.get("salida"):
+        tail = [ln for ln in str(verify["salida"]).splitlines() if ln.strip()][-10:]
+        for ln in tail:
+            lines.extend(th.wrap(ln, indent=4, color="muted"))
+    return lines
+
+
+def _latest_applied_task(store, cfg=None) -> tuple[str, str]:
+    from .messages import text as msg_text
+    rows = store.query("SELECT id, meta FROM tasks WHERE kind = 'agent' ORDER BY updated_at DESC")
+    for row in rows:
+        meta = json.loads(row.get("meta") or "{}")
+        applied = meta.get("applied") if isinstance(meta.get("applied"), dict) else {}
+        cp_rel = applied.get("checkpoint")
+        undone = meta.get("undone") if isinstance(meta.get("undone"), dict) else {}
+        if cp_rel and not undone.get("undone"):
+            return row["id"], str(cp_rel)
+    raise PolicyError(msg_text("cli_undo_none", cfg))
+
+
+def _undo_target(store, home: Path, tid: str | None, cfg=None) -> tuple[str, dict, str]:
+    from .messages import text as msg_text
+    if not tid:
+        tid, cp_rel = _latest_applied_task(store, cfg)
+        info = info_of(store, tid, cfg, home=home)
+        return tid, info, cp_rel
+    info = info_of(store, tid, cfg, home=home)
+    task, _ = store.task(tid)
+    meta = json.loads((task or {}).get("meta") or "{}")
+    applied = meta.get("applied") if isinstance(meta.get("applied"), dict) else {}
+    cp_rel = applied.get("checkpoint")
+    if not cp_rel:
+        raise PolicyError(msg_text("cli_undo_no_checkpoint", cfg, task=tid))
+    return tid, info, str(cp_rel)
+
+
 def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: str, model: str | None = None,
               effort: str | None = None, data: str = "personal", timeout_s: float = 1800, adapter=None,
               proyecto: str = "general", modo: str | None = None, confirmo_gasto: bool = False,
-              via: str = "cli", session: str | None = None, progress: bool = True) -> str:
+              via: str = "cli", session: str | None = None, progress: bool = True,
+              auto_verify: bool = True) -> str:
     """Create the working copy and run the agent with the project's permissions; return the task ID."""
     check_nesting(store)
     if adapter is None:
@@ -255,6 +330,10 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
         status_key="cli_progress_agent_running",
         activity_fn=_latest_event,
     )
+    if auto_verify and permisos.writes(modo) and cfgp.get("pruebas"):
+        rows = store.query("SELECT status FROM attempts WHERE id = ?", (aid,))
+        if rows and rows[0]["status"] == "succeeded":
+            _auto_verify(store, home_p, tid, cfgp)
     from .ficha_cli import al_terminar
     al_terminar(store, home_p, tid)
     return tid
@@ -372,6 +451,13 @@ def _cmd_agente(args) -> int:
         err_th = term.current(sys.stderr)
         for line in err_th.wrap(msg_text("cli_agent_dirty_warn", cfg, files=", ".join(info["dirty"])), indent=2, color="warn"):
             print(line, file=sys.stderr)
+    task_row, _ = store.task(tid)
+    task_meta = json.loads((task_row or {}).get("meta") or "{}")
+    verify = (task_meta.get("pruebas") or {}).get("copia")
+    verify_lines = _render_verify_lines(verify, cfg, th, show_output=True)
+    if verify_lines:
+        out.append("")
+        out.extend(verify_lines)
     out.append("")
     out.append(workcopy.render(workcopy.changes(info), cfg, theme=th))
     print("\n".join(out))
@@ -393,13 +479,18 @@ def _cmd_cambios(args) -> int:
 
 def _cmd_aplicar(args) -> int:
     from .messages import text as msg_text
-    store, cfg, _ = _cli_env(args)
-    info = info_of(store, args.tarea, cfg)
+    store, cfg, home = _cli_env(args)
+    info = info_of(store, args.tarea, cfg, home=home)
     files = workcopy.changes(info)
     selection = _parse_selection(files, args.archivo, args.bloque)
     th = term.current()
     if not args.si:
+        task_row, _ = store.task(args.tarea)
+        task_meta = json.loads((task_row or {}).get("meta") or "{}")
+        verify = (task_meta.get("pruebas") or {}).get("copia")
         out = [th.header(msg_text("cli_apply_title", cfg), args.tarea), ""]
+        out.extend(_render_verify_lines(verify, cfg, th, show_none=True))
+        out.append("")
         if not selection:
             out.append(th.item(th.icon("off"), msg_text("cli_apply_no_changes", cfg), name_width=1, name_color="muted"))
         else:
@@ -409,18 +500,95 @@ def _cmd_aplicar(args) -> int:
                 out.extend(th.wrap_item(th.icon("local"), "", f"{path}: {desc}", name_width=0, detail_color="cream"))
         print("\n".join(out))
         return 3
-    res = workcopy.apply(info, selection)
-    store.set_meta(args.tarea, "agent.applied", applied=res)
+    cp_dir = workcopy.new_checkpoint_dir(home, args.tarea)[1] if selection else None
+    res = workcopy.apply(info, selection, checkpoint_dir=cp_dir)
+    store.set_meta(args.tarea, "agent.applied", applied=res, undone=None)
     permisos.record(store, args.tarea, "aplicar", "cli", archivos=res["applied"])
     out = [
         th.header(msg_text("cli_apply_title", cfg), args.tarea),
         "",
         *th.summary_lines(msg_text("cli_apply_done", cfg, count=len(res["applied"]), plus=res["plus"], minus=res["minus"]), color="cyan"),
     ]
+    if res.get("checkpoint"):
+        out.extend(th.wrap(msg_text("cli_apply_checkpoint_saved", cfg, task=args.tarea), indent=2, color="muted"))
     print("\n".join(out))
     for c in res["conflicts"]:
         err_th = term.current(sys.stderr)
         for line in err_th.wrap(msg_text("cli_apply_conflict", cfg, path=c["path"], reason=c["reason"]), indent=2, color="error"):
+            print(line, file=sys.stderr)
+    return 1 if res["conflicts"] else 0
+
+
+def _undo_reason_label(reason: str, cfg) -> str:
+    from .messages import text as msg_text
+    key_map = {
+        "modified_by_user": "undo_reason_modified",
+        "deleted_by_user": "undo_reason_deleted",
+        "recreated_by_user": "undo_reason_recreated",
+        "replaced_with_dir": "undo_reason_dir",
+        "missing_backup": "undo_reason_missing_backup",
+        "already_reverted": "undo_reason_already",
+    }
+    return msg_text(key_map[reason], cfg) if reason in key_map else reason
+
+
+def _cmd_deshacer(args) -> int:
+    from .messages import text as msg_text
+    store, cfg, home = _cli_env(args)
+    tid, info, cp_rel = _undo_target(store, home, args.tarea, cfg)
+    th = term.current()
+    if not args.si:
+        preview = workcopy.preview_undo(info, home, cp_rel)
+        if args.json:
+            print(json.dumps(preview, ensure_ascii=False, indent=2))
+            return 3
+        out = [th.header(msg_text("cli_undo_title", cfg), tid), ""]
+        if not preview["items"]:
+            out.append(th.item(th.icon("off"), msg_text("undo_nothing", cfg), name_width=1, name_color="muted"))
+        else:
+            out.append(th.section(msg_text("cli_undo_preview_header", cfg)))
+            action_keys = {
+                "restore": ("undo_action_restore", "local", "cyan"),
+                "recreate": ("undo_action_recreate", "local", "ok"),
+                "delete": ("undo_action_delete", "warn", "warn"),
+                "noop": ("undo_action_noop", "off", "muted"),
+            }
+            for item in preview["items"]:
+                if item["action"] == "conflict":
+                    reason = _undo_reason_label(item["reason"], cfg)
+                    out.extend(th.wrap_item(
+                        th.icon("error"), "",
+                        msg_text("undo_conflict_item", cfg, path=item["path"], reason=reason),
+                        name_width=0, detail_color="error",
+                    ))
+                else:
+                    lbl_key, icon_name, color = action_keys[item["action"]]
+                    out.extend(th.wrap_item(
+                        th.icon(icon_name, color=color), "", f"{item['path']}: {msg_text(lbl_key, cfg)}",
+                        name_width=0, detail_color=color,
+                    ))
+            if not preview["revertible"]:
+                out.append("")
+                key = "undo_only_conflicts" if preview["conflicts"] else "undo_nothing"
+                out.extend(th.wrap(msg_text(key, cfg), indent=2, color="warn" if preview["conflicts"] else "muted"))
+        print("\n".join(out))
+        return 3
+    res = workcopy.undo_apply(info, home, cp_rel)
+    store.set_meta(tid, "agent.undone", undone=res)
+    permisos.record(store, tid, "deshacer", "cli", archivos=res["reverted"])
+    if args.json:
+        print(json.dumps(res, ensure_ascii=False, indent=2))
+        return 1 if res["conflicts"] else 0
+    out = [
+        th.header(msg_text("cli_undo_title", cfg), tid),
+        "",
+        *th.summary_lines(msg_text("cli_undo_done", cfg, count=len(res["reverted"])), color="cyan"),
+    ]
+    print("\n".join(out))
+    for c in res["conflicts"]:
+        err_th = term.current(sys.stderr)
+        reason = _undo_reason_label(c["reason"], cfg)
+        for line in err_th.wrap(msg_text("undo_conflict_item", cfg, path=c["path"], reason=reason), indent=2, color="error"):
             print(line, file=sys.stderr)
     return 1 if res["conflicts"] else 0
 
@@ -553,6 +721,13 @@ def register(sub) -> None:
     p_ap.add_argument("--yes", dest="si", action="store_true")
     p_ap.add_argument("--si", dest="si", action="store_true", help=argparse.SUPPRESS)
     p_ap.set_defaults(fn=_cmd_aplicar)
+
+    p_un = sub.add_parser("undo", aliases=["deshacer"], help=labels["cli_help_undo"])
+    p_un.add_argument("tarea", nargs="?", metavar="TASK")
+    p_un.add_argument("--yes", dest="si", action="store_true")
+    p_un.add_argument("--si", dest="si", action="store_true", help=argparse.SUPPRESS)
+    p_un.add_argument("--json", action="store_true")
+    p_un.set_defaults(fn=_cmd_deshacer)
 
     p_ds = sub.add_parser("discard", aliases=["descartar"], help=labels["cli_help_discard"])
     p_ds.add_argument("tarea", metavar="TASK")

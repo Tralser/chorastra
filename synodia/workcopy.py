@@ -6,16 +6,21 @@ its line ending is preserved; if the original changed since the base, that file 
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
+import secrets
 import shutil
 import stat
 import subprocess
 import sys
+import tempfile
+import time
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from . import messages
-from .policy import PolicyError, is_protected, state_home
+from .policy import PolicyError, harden_posix, is_protected, state_home
 
 IGNORE_DIRS = frozenset({
     ".git", ".state", "node_modules", "__pycache__", ".venv", "venv", "dist", "build",
@@ -23,6 +28,8 @@ IGNORE_DIRS = frozenset({
 MAX_FILES = 5000
 MAX_BYTES = 100 * 1024 * 1024
 _HUNK_RE = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@(.*)$")
+_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _run_git(cwd: Path, *args: str, text: bool = True) -> subprocess.CompletedProcess:
@@ -385,7 +392,108 @@ def _apply_hunks(base_norm: bytes, chosen: list[dict], rel_path: str) -> bytes:
     return "".join(out_lines).encode("utf-8", errors="surrogateescape")
 
 
-def apply(info: dict, selection: dict[str, list[int] | None]) -> dict:
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _checkpoints_root(home: Path) -> Path:
+    return (Path(home).resolve() / "checkpoints").resolve()
+
+
+def new_checkpoint_dir(home: Path, tid: str) -> tuple[str, Path]:
+    """Return a unique checkpoint id (`<tid>/<stamp>`) and path strictly inside `<home>/checkpoints`."""
+    if not isinstance(tid, str) or not _SAFE_ID_RE.fullmatch(tid) or tid in (".", ".."):
+        raise PolicyError(messages.text("undo_err_bad_checkpoint"))
+    cp_id = f"{time.strftime('%Y%m%dT%H%M%S')}-{secrets.token_hex(3)}"
+    cp_root = _checkpoints_root(home)
+    cp_dir = (cp_root / tid / cp_id).resolve()
+    if not cp_dir.is_relative_to(cp_root) or cp_dir == cp_root:
+        raise PolicyError(messages.text("undo_err_bad_checkpoint"))
+    return f"{tid}/{cp_id}", cp_dir
+
+
+def _resolve_checkpoint(home: Path, cp_rel: str) -> Path:
+    if not isinstance(cp_rel, str) or "\\" in cp_rel or cp_rel.startswith("/"):
+        raise PolicyError(messages.text("undo_err_bad_checkpoint"))
+    parts = cp_rel.split("/")
+    if len(parts) != 2 or any(not _SAFE_ID_RE.fullmatch(p) or p in (".", "..") for p in parts):
+        raise PolicyError(messages.text("undo_err_bad_checkpoint"))
+    cp_root = _checkpoints_root(home)
+    if _is_link(cp_root):
+        raise PolicyError(messages.text("undo_err_bad_checkpoint"))
+    _check_no_symlink_components(cp_root, cp_rel)
+    cp_dir = (cp_root / parts[0] / parts[1]).resolve()
+    if not cp_dir.is_relative_to(cp_root) or cp_dir == cp_root or not cp_dir.is_dir():
+        raise PolicyError(messages.text("undo_err_missing_checkpoint"))
+    manifest_path = cp_dir / "manifest.json"
+    if _is_link(manifest_path) or not manifest_path.is_file():
+        raise PolicyError(messages.text("undo_err_missing_checkpoint"))
+    return cp_dir
+
+
+def _write_checkpoint_blob(blobs_dir: Path, data: bytes) -> tuple[str, str]:
+    digest = _sha256(data)
+    blobs_dir.mkdir(parents=True, exist_ok=True)
+    harden_posix(blobs_dir, 0o700)
+    blob_path = blobs_dir / digest
+    if not blob_path.exists():
+        fd, tmp_name = tempfile.mkstemp(prefix=".blob.", suffix=".tmp", dir=str(blobs_dir))
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(data)
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp_name, blob_path)
+            harden_posix(blob_path, 0o600)
+        except Exception:
+            if os.path.exists(tmp_name):
+                os.unlink(tmp_name)
+            raise
+    return digest, f"blobs/{digest}"
+
+
+def _read_checkpoint_blob(cp_dir: Path, blob_rel: str | None) -> bytes | None:
+    if not isinstance(blob_rel, str) or not blob_rel.startswith("blobs/"):
+        return None
+    digest = blob_rel[len("blobs/"):]
+    if not _HEX64_RE.fullmatch(digest):
+        return None
+    _check_no_symlink_components(cp_dir, blob_rel)
+    blob_path = (cp_dir / blob_rel).resolve()
+    if not blob_path.is_relative_to(cp_dir.resolve()) or not blob_path.is_file():
+        return None
+    raw = blob_path.read_bytes()
+    return raw if _sha256(raw) == digest else None
+
+
+def _write_manifest(cp_dir: Path, manifest: dict) -> None:
+    target = cp_dir / "manifest.json"
+    fd, tmp_name = tempfile.mkstemp(prefix=".manifest.", suffix=".tmp", dir=str(cp_dir))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(manifest, fh, indent=2, ensure_ascii=False)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_name, target)
+        harden_posix(target, 0o600)
+    except Exception:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
+
+
+def _missing_parent_dirs(target: Path, folder_root: Path) -> list[str]:
+    missing: list[str] = []
+    cur = target.parent
+    while cur != folder_root and cur.is_relative_to(folder_root):
+        if not cur.exists():
+            missing.append(cur.relative_to(folder_root).as_posix())
+        cur = cur.parent
+    return missing
+
+
+def apply(info: dict, selection: dict[str, list[int] | None], *, checkpoint_dir: Path | None = None) -> dict:
     """Applies the selected files or hunks to the real folder without using git apply."""
     folder_root = Path(info["folder"]).resolve()
     work = Path(info["work"])
@@ -403,6 +511,34 @@ def apply(info: dict, selection: dict[str, list[int] | None]) -> dict:
     conflicts: list[dict[str, str]] = []
     total_plus = 0
     total_minus = 0
+    cp_entries: list[dict] = []
+    created_dirs: set[str] = set()
+    cp_blobs = (checkpoint_dir / "blobs") if checkpoint_dir is not None else None
+
+    def _record_checkpoint(rel_path: str, existed_before: bool, before_bytes: bytes | None,
+                           after_exists: bool, after_bytes: bytes | None, new_dirs: list[str]) -> None:
+        if checkpoint_dir is None or cp_blobs is None:
+            return
+        if not cp_entries:
+            checkpoint_dir.parent.mkdir(parents=True, exist_ok=True)
+            harden_posix(checkpoint_dir.parent.parent, 0o700)
+            harden_posix(checkpoint_dir.parent, 0o700)
+            checkpoint_dir.mkdir(parents=True, exist_ok=True)
+            harden_posix(checkpoint_dir, 0o700)
+        before_sha: str | None = None
+        before_blob: str | None = None
+        if existed_before and before_bytes is not None:
+            before_sha, before_blob = _write_checkpoint_blob(cp_blobs, before_bytes)
+        after_sha = _sha256(after_bytes) if (after_exists and after_bytes is not None) else None
+        cp_entries.append({
+            "path": rel_path,
+            "existed_before": existed_before,
+            "before_sha256": before_sha,
+            "before_blob": before_blob,
+            "after_exists": after_exists,
+            "after_sha256": after_sha,
+        })
+        created_dirs.update(new_dirs)
 
     for rel_path, target, sel in validated:
         f = by_path.get(rel_path)
@@ -458,6 +594,7 @@ def apply(info: dict, selection: dict[str, list[int] | None]) -> dict:
         if sel is None:
             _check_no_symlink_components(folder_root, rel_path)
             if f["status"] == "deleted":
+                _record_checkpoint(rel_path, orig_exists, orig_bytes, False, None, [])
                 target.unlink()
             else:
                 # Read the staged blob from Git rather than following a filesystem entry in work.
@@ -466,6 +603,8 @@ def apply(info: dict, selection: dict[str, list[int] | None]) -> dict:
                     out_bytes = _normalize_eol(out_bytes)
                     if use_crlf:
                         out_bytes = out_bytes.replace(b"\n", b"\r\n")
+                new_dirs = _missing_parent_dirs(target, folder_root)
+                _record_checkpoint(rel_path, orig_exists, orig_bytes, True, out_bytes, new_dirs)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(out_bytes)
             applied.append(rel_path)
@@ -480,17 +619,179 @@ def apply(info: dict, selection: dict[str, list[int] | None]) -> dict:
         out_bytes = _apply_hunks(_normalize_eol(base_bytes), chosen, rel_path)
         if use_crlf:
             out_bytes = out_bytes.replace(b"\n", b"\r\n")
+        new_dirs = _missing_parent_dirs(target, folder_root)
+        _record_checkpoint(rel_path, orig_exists, orig_bytes, True, out_bytes, new_dirs)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(out_bytes)
         applied.append(rel_path)
         total_plus += sum(1 for h in chosen for op, _ in h["lines"] if op == "+")
         total_minus += sum(1 for h in chosen for op, _ in h["lines"] if op == "-")
 
-    return {
+    result = {
         "applied": applied,
         "conflicts": conflicts,
         "plus": total_plus,
         "minus": total_minus,
+    }
+    if checkpoint_dir is not None and cp_entries:
+        _write_manifest(checkpoint_dir, {
+            "version": 1,
+            "task": checkpoint_dir.parent.name,
+            "folder": str(folder_root),
+            "mode": info.get("mode", ""),
+            "applied_at": time.time(),
+            "undone": False,
+            "entries": cp_entries,
+            "created_dirs": sorted(created_dirs, key=lambda p: (-p.count("/"), p)),
+        })
+        result["checkpoint"] = f"{checkpoint_dir.parent.name}/{checkpoint_dir.name}"
+    return result
+
+
+def _load_manifest(home: Path, cp_rel: str) -> tuple[Path, dict]:
+    cp_dir = _resolve_checkpoint(home, cp_rel)
+    try:
+        manifest = json.loads((cp_dir / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise PolicyError(messages.text("undo_err_bad_checkpoint")) from exc
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("entries"), list):
+        raise PolicyError(messages.text("undo_err_bad_checkpoint"))
+    return cp_dir, manifest
+
+
+def _classify_undo_entry(folder_root: Path, cp_dir: Path, entry: dict) -> dict:
+    if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+        raise PolicyError(messages.text("undo_err_bad_checkpoint"))
+    rel_path, target = _validate_target(folder_root, entry["path"])
+    existed_before = bool(entry.get("existed_before"))
+    after_exists = bool(entry.get("after_exists"))
+    before_sha = entry.get("before_sha256")
+    after_sha = entry.get("after_sha256")
+    before_blob = entry.get("before_blob")
+
+    if target.is_dir():
+        return {"path": rel_path, "action": "conflict", "reason": "replaced_with_dir"}
+    cur_exists = target.exists()
+    cur_sha = _sha256(target.read_bytes()) if cur_exists else None
+
+    if existed_before and after_exists:
+        if cur_exists and cur_sha == after_sha:
+            if _read_checkpoint_blob(cp_dir, before_blob) is None:
+                return {"path": rel_path, "action": "conflict", "reason": "missing_backup"}
+            return {"path": rel_path, "action": "restore", "reason": ""}
+        if cur_exists and cur_sha == before_sha:
+            return {"path": rel_path, "action": "noop", "reason": "already_reverted"}
+        return {"path": rel_path, "action": "conflict", "reason": "deleted_by_user" if not cur_exists else "modified_by_user"}
+
+    if not existed_before and after_exists:
+        if cur_exists and cur_sha == after_sha:
+            return {"path": rel_path, "action": "delete", "reason": ""}
+        if not cur_exists:
+            return {"path": rel_path, "action": "noop", "reason": "already_reverted"}
+        return {"path": rel_path, "action": "conflict", "reason": "modified_by_user"}
+
+    if existed_before and not after_exists:
+        if not cur_exists:
+            if _read_checkpoint_blob(cp_dir, before_blob) is None:
+                return {"path": rel_path, "action": "conflict", "reason": "missing_backup"}
+            return {"path": rel_path, "action": "recreate", "reason": ""}
+        if cur_sha == before_sha:
+            return {"path": rel_path, "action": "noop", "reason": "already_reverted"}
+        return {"path": rel_path, "action": "conflict", "reason": "recreated_by_user"}
+
+    return {"path": rel_path, "action": "noop", "reason": "already_reverted"}
+
+
+def preview_undo(info: dict, home: Path, cp_rel: str) -> dict:
+    """Inspect a saved checkpoint against the real folder without modifying any files."""
+    cp_dir, manifest = _load_manifest(home, cp_rel)
+    folder_root = Path(info["folder"]).resolve()
+    manifest_folder = Path(str(manifest.get("folder") or "")).resolve()
+    if manifest_folder != folder_root or is_protected(folder_root):
+        raise PolicyError(messages.text("undo_err_bad_checkpoint"))
+    items = [_classify_undo_entry(folder_root, cp_dir, entry) for entry in manifest["entries"]]
+    return {
+        "checkpoint": cp_rel,
+        "task": manifest.get("task", ""),
+        "folder": str(folder_root),
+        "applied_at": manifest.get("applied_at"),
+        "undone": bool(manifest.get("undone")),
+        "items": items,
+        "revertible": [item["path"] for item in items if item["action"] in ("restore", "recreate", "delete")],
+        "conflicts": [{"path": item["path"], "reason": item["reason"]} for item in items if item["action"] == "conflict"],
+        "noop": [item["path"] for item in items if item["action"] == "noop"],
+    }
+
+
+def undo_apply(info: dict, home: Path, cp_rel: str) -> dict:
+    """Revert files applied in `cp_rel` while leaving user-modified or recreated files untouched."""
+    cp_dir, manifest = _load_manifest(home, cp_rel)
+    folder_root = Path(info["folder"]).resolve()
+    manifest_folder = Path(str(manifest.get("folder") or "")).resolve()
+    if manifest_folder != folder_root or is_protected(folder_root):
+        raise PolicyError(messages.text("undo_err_bad_checkpoint"))
+
+    reverted: list[str] = []
+    conflicts: list[dict[str, str]] = []
+    skipped: list[str] = []
+    for entry in manifest["entries"]:
+        item = _classify_undo_entry(folder_root, cp_dir, entry)
+        rel_path = item["path"]
+        action = item["action"]
+        if action == "conflict":
+            conflicts.append({"path": rel_path, "reason": item["reason"]})
+            continue
+        if action == "noop":
+            skipped.append(rel_path)
+            continue
+        _, target = _validate_target(folder_root, rel_path)
+        _check_no_symlink_components(folder_root, rel_path)
+        if action in ("restore", "recreate"):
+            raw = _read_checkpoint_blob(cp_dir, entry.get("before_blob"))
+            if raw is None:
+                conflicts.append({"path": rel_path, "reason": "missing_backup"})
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(raw)
+            reverted.append(rel_path)
+        elif action == "delete":
+            if target.exists() and _sha256(target.read_bytes()) == entry.get("after_sha256"):
+                target.unlink()
+                reverted.append(rel_path)
+            elif target.exists():
+                conflicts.append({"path": rel_path, "reason": "modified_by_user"})
+            else:
+                skipped.append(rel_path)
+
+    for rel_dir in manifest.get("created_dirs") or []:
+        if not isinstance(rel_dir, str) or not rel_dir:
+            continue
+        try:
+            _, dir_path = _validate_target(folder_root, rel_dir)
+            if dir_path.is_dir():
+                dir_path.rmdir()
+        except (PolicyError, OSError):
+            continue
+
+    now = time.time()
+    prev_reverted = manifest.get("reverted") if isinstance(manifest.get("reverted"), list) else []
+    all_reverted = sorted(set(prev_reverted) | set(reverted))
+    done = len(conflicts) == 0
+    manifest.update(
+        undone=done,
+        reverted=all_reverted,
+        conflicts=conflicts,
+        undone_at=now,
+    )
+    _write_manifest(cp_dir, manifest)
+    return {
+        "checkpoint": cp_rel,
+        "undone": done,
+        "partial": bool(all_reverted and conflicts),
+        "reverted": reverted,
+        "conflicts": conflicts,
+        "skipped": skipped,
+        "ts": now,
     }
 
 

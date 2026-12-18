@@ -602,14 +602,28 @@ function agentEntry(t) {
     r.append(mainBtn(uiText("approve_and_run"), () => approveAgentPlan(t.id), "go", `${t.id}:aprobar`));
   } else if (o.discarded) r.append(el("span", "muted", uiText("copy_discarded_unchanged")));
   else if (o.applied) {
-    r.append(el("span", "muted", uiText("applied_to_folder", { count: (o.applied.applied || []).length })));
-    if (o.applied.applied?.length && window.Review) {
-      b.append(Review.testAction(t.id, "real", o.pruebas?.real), Review.commitAction(t.id, t.objective, o.commit));
+    if (o.undone?.undone) {
+      r.append(el("span", "muted", uiText("applied_changes_undone")));
+    } else {
+      r.append(el("span", "muted", uiText("applied_to_folder", { count: (o.applied.applied || []).length })));
+      if (o.applied.applied?.length && window.Review) {
+        b.append(Review.testAction(t.id, "real", o.pruebas?.real));
+        if (o.applied.checkpoint && Review.undoAction) {
+          b.append(Review.undoAction(t.id));
+        }
+        b.append(Review.commitAction(t.id, t.objective, o.commit));
+      }
     }
   }
   else {
     if (c?.files?.length) b.append(changeFiles(t.id, c.files));
     else if (!c) loadChanges(t.id);
+    if (o.pruebas?.copia) {
+      const ok = o.pruebas.copia.rc === 0;
+      const pill = el("span", "verify-pill", uiText(ok ? "verify_badge_ok" : "verify_badge_fail"));
+      pill.classList.add(ok ? "ok" : "bad");
+      r.append(pill);
+    }
     r.append(mainBtn(uiText("review_changes"), () => openComparison(t.id), "go", `${t.id}:cambios`));
   }
   b.append(r);

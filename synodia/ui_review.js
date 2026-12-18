@@ -113,6 +113,20 @@
       font: 12px/1.5 var(--code, var(--mono)); margin: 4px 0; }
     .rv-pruebas .ok { color: var(--ok); }
     .rv-pruebas .bad { color: var(--bad); }
+    .rv-verify { padding: 6px 10px; border: 1px solid var(--brass-line, var(--edge)); border-radius: 2px;
+      font: 13px/1.45 var(--serif-s, var(--sans)); }
+    .rv-verify.ok { color: var(--ok); border-color: var(--ok); background: #9cc98a14; }
+    .rv-verify.bad { color: var(--bad); border-color: var(--bad); background: #e8735e17; }
+    .rv-undo-preview { margin-top: 6px; padding: 8px 10px; border: 1px solid var(--brass-line, var(--edge));
+      background: var(--plate-2, var(--raise)); border-radius: 2px; display: flex; flex-direction: column; gap: 6px; }
+    .rv-undo-title { font: 600 13px/1.4 var(--serif-s, var(--sans)); color: var(--parch, var(--tx)); }
+    .rv-undo-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px;
+      font: 12.5px/1.5 var(--code, var(--mono)); }
+    .rv-undo-item.restore, .rv-undo-item.recreate { color: var(--ok); }
+    .rv-undo-item.delete { color: var(--amber); }
+    .rv-undo-item.noop { color: var(--muted, var(--dim)); }
+    .rv-undo-item.conflict { color: var(--bad); }
+    .rv-undo-acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
     /* formulario de agente en compositor */
     #c-agent { margin-top: 8px; font: italic 13px/1.5 var(--serif-s, var(--sans)); color: var(--muted, var(--dim)); }
@@ -277,15 +291,137 @@
     return box;
   }
 
+  function undoReasonText(reason) {
+    const keys = {
+      modified_by_user: "undo_reason_modified",
+      deleted_by_user: "undo_reason_deleted",
+      recreated_by_user: "undo_reason_recreated",
+      replaced_with_dir: "undo_reason_dir",
+      missing_backup: "undo_reason_missing_backup",
+      already_reverted: "undo_reason_already",
+    };
+    return keys[reason] ? reviewText(keys[reason]) : String(reason || "");
+  }
+
+  function undoAction(taskId, onDone) {
+    injectCss();
+    const box = el("div", "rv-pruebas");
+    const button = el("button", "ghost", reviewText("undo_applied_btn"));
+    button.type = "button";
+    const display = el("div");
+    display.setAttribute("aria-live", "polite");
+    button.onclick = async () => {
+      button.disabled = true;
+      display.replaceChildren(el("div", null, reviewText("undo_loading_preview")));
+      try {
+        const [code, preview] = await api("/api/undo?task=" + encodeURIComponent(taskId));
+        if (code !== 200) throw Error((preview && preview.error) || reviewText("undo_preview_error"));
+        const wrap = el("div", "rv-undo-preview");
+        wrap.append(el("div", "rv-undo-title", reviewText("undo_preview_title")));
+        const list = el("ul", "rv-undo-list");
+        const labels = {
+          restore: "undo_action_restore",
+          recreate: "undo_action_recreate",
+          delete: "undo_action_delete",
+          noop: "undo_action_noop",
+        };
+        for (const item of preview.items || []) {
+          const text = item.action === "conflict"
+            ? reviewText("undo_conflict_item", { path: item.path, reason: undoReasonText(item.reason) })
+            : `${item.path}: ${reviewText(labels[item.action] || "undo_action_noop")}`;
+          list.append(el("li", `rv-undo-item ${item.action}`, text));
+        }
+        wrap.append(list);
+        const conflicts = preview.conflicts || [];
+        const revertible = preview.revertible || [];
+        if (conflicts.length) {
+          wrap.append(el("div", "bad", reviewText("undo_preserves_user_work")));
+        }
+        const acts = el("div", "rv-undo-acts");
+        if (revertible.length) {
+          const confirmBtn = el("button", "rv-discard", reviewText("undo_confirm_btn"));
+          confirmBtn.type = "button";
+          confirmBtn.onclick = async () => {
+            confirmBtn.disabled = true;
+            cancelBtn.disabled = true;
+            try {
+              const [uCode, res] = await api("/api/undo", { task: taskId, confirm: true });
+              if (uCode !== 200) throw Error((res && res.error) || reviewText("undo_error"));
+              display.replaceChildren();
+              const reverted = res.reverted || [];
+              const resConflicts = res.conflicts || [];
+              display.append(el("div", reverted.length ? "ok" : resConflicts.length ? "bad" : "",
+                reviewText("undo_done_summary", { count: reverted.length })));
+              if (resConflicts.length) {
+                const cList = el("ul", "rv-undo-list");
+                for (const c of resConflicts) {
+                  cList.append(el("li", "rv-undo-item conflict",
+                    reviewText("undo_conflict_item", { path: c.path, reason: undoReasonText(c.reason) })));
+                }
+                display.append(cList);
+              }
+              onDone?.(res);
+              if (typeof poll === "function") poll();
+            } catch (e) {
+              display.replaceChildren(el("div", "bad", e.message));
+            }
+          };
+          acts.append(confirmBtn);
+        } else {
+          wrap.append(el("div", conflicts.length ? "bad" : "",
+            reviewText(conflicts.length ? "undo_only_conflicts" : "undo_nothing")));
+        }
+        const cancelBtn = el("button", "ghost", reviewText("undo_cancel_btn"));
+        cancelBtn.type = "button";
+        cancelBtn.onclick = () => { display.replaceChildren(); };
+        acts.append(cancelBtn);
+        wrap.append(acts);
+        display.replaceChildren(wrap);
+      } catch (e) {
+        display.replaceChildren(el("div", "bad", e.message));
+      } finally {
+        button.disabled = false;
+      }
+    };
+    box.append(button, display);
+    return box;
+  }
+
+  function renderVerifyBanner() {
+    if (!st || !st.verifyBox) return;
+    st.verifyBox.replaceChildren();
+    if (!st.data || st.data.discarded || st.streamLive) return;
+    const verify = st.data.pruebas?.copia;
+    if (!verify) return;
+    const ok = verify.rc === 0;
+    const key = ok ? "verify_banner_ok" : "verify_banner_fail";
+    const banner = el("div", `rv-verify ${ok ? "ok" : "bad"}`,
+      reviewText(key, { rc: verify.rc, duration: verify.duracion ?? 0 }));
+    banner.setAttribute("role", "status");
+    st.verifyBox.append(banner);
+  }
+
   function renderTests() {
     st.testsBox.replaceChildren();
+    renderVerifyBanner();
     if (st.data.discarded || st.streamLive) return;
     const scope = appliedCount(st.data.applied) ? "real" : "copia";
     const cur = st;
     st.testsBox.append(testAction(st.taskId, scope, st.data.pruebas?.[scope], result => {
-      if (st === cur) (cur.data.pruebas ||= {})[scope] = result;
+      if (st === cur) {
+        (cur.data.pruebas ||= {})[scope] = result;
+        renderHeader(cur.data);
+        renderVerifyBanner();
+      }
     }));
-    if (scope === "real") st.testsBox.append(commitAction(st.taskId, st.data.objective, st.data.commit));
+    if (scope === "real" && st.data.undo_available) {
+      st.testsBox.append(undoAction(st.taskId, () => {
+        if (st === cur) loadChanges(st.taskId, false);
+      }));
+    }
+    if (scope === "real" && !st.data.undone?.undone) {
+      st.testsBox.append(commitAction(st.taskId, st.data.objective, st.data.commit));
+    }
     if (st.data.reiniciar) st.testsBox.append(restartAction(st.taskId));
   }
 
@@ -355,9 +491,15 @@
     tot.append(el("span", "rv-plus", `+${plus}`), " ", el("span", "rv-minus", `−${minus}`));
     st.topRow.append(tot);
     if (data.discarded) st.topRow.append(el("span", "rv-badge bad", reviewText("discarded")));
+    else if (data.undone?.undone) st.topRow.append(el("span", "rv-badge", reviewText("undone_badge")));
     else {
       const nApp = appliedCount(data.applied);
       if (nApp > 0) st.topRow.append(el("span", "rv-badge ok", reviewText("applied_count", { count: nApp })));
+      if (data.pruebas?.copia) {
+        const ok = data.pruebas.copia.rc === 0;
+        st.topRow.append(el("span", ok ? "rv-badge ok" : "rv-badge bad",
+          reviewText(ok ? "verify_badge_ok" : "verify_badge_fail")));
+      }
     }
     if (st.streamLive) st.topRow.append(el("span", "rv-badge live", reviewText("live")));
     st.topRow.append(st.closeBtn);
@@ -765,8 +907,9 @@
     if (!host) actions.append(closeFootBtn);
     const resMsg = el("div", "rv-msg");
     const conflictsList = el("ul", "rv-conflicts");
+    const verifyBox = el("div");
     const testsBox = el("div");
-    ft.append(actions, testsBox, resMsg, conflictsList);
+    ft.append(verifyBox, actions, testsBox, resMsg, conflictsList);
 
     dr.append(hd, body, ft);
     if (host) host.replaceChildren(dr);
@@ -806,7 +949,7 @@
     st = {
       taskId, host, prevFocus, bd, dr, topRow, metaRow, dirtyRow, closeBtn,
       streamBox, streamDot, streamList, changesBox,
-      applyBtn, discardBtn, testsBox, resMsg, conflictsList,
+      applyBtn, discardBtn, verifyBox, testsBox, resMsg, conflictsList,
       data: null, fileControls: [],
       streamOffset: 0, streamLive: live, wasLive: live, streamPolling: false,
       streamTimer: null, animTimer: null, changeRequest: 0, onKey: host ? null : onKey, onVis,
@@ -909,5 +1052,5 @@
     container.append(form);
   }
 
-  window.Review = { open, close, mount, unmount, agentForm, fetchChanges, testAction, commitAction };
+  window.Review = { open, close, mount, unmount, agentForm, fetchChanges, testAction, commitAction, undoAction };
 })();
