@@ -38,7 +38,22 @@ def _client_status(name, args):
     return {0: "ready", 1: "signed_out"}.get(result.returncode, "unknown")
 
 
+def _port_open(url: str, timeout: float = 0.15) -> bool:
+    import socket
+    from urllib.parse import urlsplit
+    parts = urlsplit(url)
+    host = parts.hostname or "127.0.0.1"
+    port = parts.port or 80
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
 def _safe_openai(url: str) -> list[str]:
+    if not _port_open(url):
+        return []
     try:
         return discover_openai(url, timeout=1.0)
     except PolicyError:

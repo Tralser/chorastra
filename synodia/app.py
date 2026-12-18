@@ -22,7 +22,9 @@ import zlib
 from pathlib import Path
 
 from .policy import state_home
-from .ui import DEFAULT_PORT, ROOT
+
+DEFAULT_PORT = 18800
+ROOT = Path(__file__).resolve().parent.parent
 
 WINDOW_SIZE = (1440, 900)
 LOCK_POLL_S = 1.0          # one existence check per second while the window is open: negligible cost

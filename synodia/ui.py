@@ -74,8 +74,10 @@ def state(store: Store, cfg: dict) -> dict:
 def ask_argv(body: dict, home: Path | None = None) -> list[str]:
     import re
     prompt = str(body.get("prompt") or "").strip()
-    if not prompt or len(prompt) > 20000:
-        raise ValueError("prompt vacío o demasiado largo")
+    if not prompt:
+        raise ValueError(messages.text("ui_err_prompt_empty", home=home))
+    if len(prompt) > 20000:
+        raise ValueError(messages.text("ui_err_prompt_too_long", home=home, max="20,000"))
     provs = body.get("providers")
     if not isinstance(provs, list) or not provs or len(provs) > 6 or \
             not all(isinstance(p, str) and re.match(PROVIDER_RE, p) for p in provs):

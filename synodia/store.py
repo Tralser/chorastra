@@ -72,27 +72,41 @@ def new_id(prefix: str) -> str:
 class Store:
     def __init__(self, path: Path | str | None = None):
         self.path = Path(path) if path else default_db()
-        with self.conn() as c:
-            c.executescript(SCHEMA)
-            cols = {r[1] for r in c.execute("PRAGMA table_info(attempts)")}
-            for col in ("owner_pid INTEGER", "superseded_by TEXT"):   # migration from earlier databases
-                if col.split()[0] not in cols:
-                    c.execute(f"ALTER TABLE attempts ADD COLUMN {col}")
-            from .memory import migrate
-            migrate(c)
-            from .capas import migrate as migrate_capas
-            migrate_capas(c)
-            from .proyectos import migrate as migrate_proyectos
-            migrate_proyectos(c)
-            from .ramas import migrate as migrate_ramas
-            migrate_ramas(c)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with self.conn() as c:
+                c.executescript(SCHEMA)
+                cols = {r[1] for r in c.execute("PRAGMA table_info(attempts)")}
+                for col in ("owner_pid INTEGER", "superseded_by TEXT"):   # migration from earlier databases
+                    if col.split()[0] not in cols:
+                        c.execute(f"ALTER TABLE attempts ADD COLUMN {col}")
+                from .memory import migrate
+                migrate(c)
+                from .capas import migrate as migrate_capas
+                migrate_capas(c)
+                from .proyectos import migrate as migrate_proyectos
+                migrate_proyectos(c)
+                from .ramas import migrate as migrate_ramas
+                migrate_ramas(c)
+        except sqlite3.DatabaseError as e:
+            from . import messages
+            from .policy import PolicyError
+            raise PolicyError(messages.text("cli_err_db_corrupt", path=self.path, error=e)) from e
 
     @contextmanager
     def conn(self):
-        c = sqlite3.connect(self.path, timeout=30, isolation_level=None)
-        c.row_factory = sqlite3.Row
-        c.execute("PRAGMA journal_mode=WAL")
-        c.execute("PRAGMA busy_timeout=30000")
+        c = None
+        try:
+            c = sqlite3.connect(self.path, timeout=30, isolation_level=None)
+            c.row_factory = sqlite3.Row
+            c.execute("PRAGMA journal_mode=WAL")
+            c.execute("PRAGMA busy_timeout=30000")
+        except sqlite3.DatabaseError as e:
+            if c is not None:
+                c.close()
+            from . import messages
+            from .policy import PolicyError
+            raise PolicyError(messages.text("cli_err_db_corrupt", path=self.path, error=e)) from e
         try:
             yield c
         finally:

@@ -12,7 +12,6 @@ import re
 import json
 import subprocess
 import time
-import urllib.request
 from datetime import datetime
 
 from .policy import PolicyError, admit, in_auto
@@ -244,6 +243,7 @@ def reserve_state(store, cfg, provider, now=None):
 
 
 def local_up(adapter) -> bool:
+    import urllib.request
     url = getattr(adapter, "url", "")
     if not url:
         return False

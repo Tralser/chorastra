@@ -11,11 +11,8 @@ import time
 from pathlib import Path
 
 from . import adapters as ad, term
-from .handoff import render, usage_by_provider
 from .messages import catalog as msg_catalog, installation_language, text as msg_text
 from .policy import PolicyError, admit, build_context, check_vision, load_config, state_home, prompt_sha
-from .runner import pid_alive, run_task
-from .store import Store
 
 ROOT = Path(__file__).resolve().parent.parent
 CONTEXT_RULE = ("\n\nResponde solo con el contexto adjunto; no uses herramientas ni abras archivos. "
@@ -23,6 +20,7 @@ CONTEXT_RULE = ("\n\nResponde solo con el contexto adjunto; no uses herramientas
 
 
 def ctx():
+    from .store import Store
     home = state_home()
     return home, Store(home / "synodia.db"), load_config(home)
 
@@ -106,6 +104,10 @@ def cmd_ask(a):
     home, store, cfg = ctx()
     from .guard import check_nesting
     check_nesting(store)
+    if a.prompt == "-":
+        a.prompt = sys.stdin.read()
+    if not (a.prompt or "").strip():
+        raise PolicyError(msg_text("cli_err_empty_prompt", cfg))
     if getattr(a, "more", None):          # multiple questions, one call, one fixed overhead
         from .consumo import group_questions
         a.prompt = group_questions([a.prompt] + a.more)
@@ -400,6 +402,7 @@ def _ask_run(a, store, cfg, home, adapters, prompt, resume, route_reasons, selec
     err_th = term.current(sys.stderr)
     for line in err_th.wrap(msg_text("cli_task_created", cfg, task=tid, count=len(adapters)), indent=2, color="muted"):
         print(line, file=sys.stderr)
+    from .runner import run_task
     task, attempts = _run_with_progress(
         lambda: run_task(store, tid, list(zip(aids, adapters, [m for m, _ in a.models])), prompt,
                          home / "runs", timeout_s=a.timeout or cfg["timeout_s"],
@@ -536,6 +539,9 @@ def render_task(task: dict, attempts: list[dict], cfg=None, *, theme: term.Theme
         else:
             err_text = f"[{x['error_class']}] {x['error'] or ''}".strip()
             lines.extend(th.wrap(err_text, indent=4, color="error"))
+            hint = _attempt_error_hint(task["id"], x["provider"], x.get("error_class"), x.get("error") or "", cfg)
+            if hint:
+                lines.extend(th.wrap(hint, indent=4, color="warn"))
 
     if attempts:
         lines.append("")
@@ -547,6 +553,23 @@ def render_task(task: dict, attempts: list[dict], cfg=None, *, theme: term.Theme
             )
         )
     return "\n".join(lines)
+
+
+def _attempt_error_hint(task_id: str, provider: str, error_class: str | None, error_text: str, cfg) -> str | None:
+    """Return a localized actionable hint for common failure classes."""
+    low = (error_text or "").lower()
+    if error_class == "auth":
+        from .provider_setup import CLIENTS
+        key = "agy" if provider == "agy-claude" else provider
+        login_cmd = CLIENTS.get(key, (None, f"{provider} login", None))[1]
+        return msg_text("cli_hint_auth", cfg, cmd=login_cmd)
+    if error_class == "rate_limited":
+        return msg_text("cli_hint_rate_limited", cfg, task=task_id)
+    if error_class == "unavailable":
+        return msg_text("cli_hint_unavailable", cfg)
+    if any(tok in low for tok in ("enotfound", "getaddrinfo", "nameresolutionerror", "eai_again", "network error", "connection refused")):
+        return msg_text("cli_hint_network", cfg)
+    return None
 
 
 def show(task, attempts, as_json=False, *, cfg=None, theme: term.Theme | None = None):
@@ -714,6 +737,7 @@ def cmd_cancel(a):
 
 
 def cmd_reconcile(a):
+    from .runner import pid_alive
     _, store, cfg = ctx()
     th = term.current()
     fixed = store.reconcile(pid_alive)
@@ -788,6 +812,11 @@ def pre_send_checks(store, cfg, adapter, use_reserve, refreshed=False, allow_sel
         wait_free_limit(store, adapter)
     if not adapter.commercial or adapter.simulated:
         return
+    if not adapter.available():
+        from .provider_setup import CLIENTS
+        key = adapter.account_key if adapter.account_key in CLIENTS else adapter.name
+        install_url = CLIENTS.get(key, (None, None, "https://ollama.com"))[2]
+        raise PolicyError(msg_text("cli_err_client_missing", cfg, provider=adapter.name, url=install_url))
     from .guard import check_self_call, check_spend
     check_self_call(adapter, allow_self, inside_clients())
     commercial = tuple(n for n, x in ad.registry(cfg).items() if x.commercial)
@@ -796,7 +825,7 @@ def pre_send_checks(store, cfg, adapter, use_reserve, refreshed=False, allow_sel
         from .router import refresh_codex, ObservationError
         try:
             refresh_codex(store)
-        except (ObservationError, OSError, subprocess.SubprocessError) as e:
+        except (ObservationError, OSError, subprocess.SubprocessError, ValueError) as e:
             print(msg_text("cli_warn_codex_quota_fallback", cfg, error=e), file=sys.stderr)
     if adapter.account_key == "agy" and cfg.get("account_check", True) and not refreshed:
         refresh_agy_safe(store, cfg.get("account_check_ttl_s", 60), required=True)
@@ -1226,6 +1255,7 @@ def cmd_delegate(a):
     if a.test_hint:   # relative to target repo (like --file); if missing there, relative to current directory
         hp = Path(a.repo) / a.test_hint
         hint = (hp if hp.exists() else Path(a.test_hint)).read_text(encoding="utf-8")
+    from .runner import run_task
     served = start_local([adapter], cfg)
     try:
         eff = a.effort or (cfg.get("context_effort", "low") if adapter.commercial else None)
@@ -1359,6 +1389,7 @@ def cmd_follow(a):
 
 def _run_review(store, home, cfg, op, source, adapter, model, prompt, data, effort, timeout,
                 *, imgs=None, session=None, automatic_audit=None):
+    from .runner import run_task
     served = start_local([adapter], cfg)
     if automatic_audit is None:
         automatic_audit = session is not None
@@ -1380,6 +1411,11 @@ def _run_review(store, home, cfg, op, source, adapter, model, prompt, data, effo
     finally:
         for service in served:
             service.close()
+
+
+def _cmd_consumo_lazy(a):
+    from .consumo import cmd as cmd_consumo
+    return cmd_consumo(a)
 
 
 def cmd_map(a):
@@ -1551,8 +1587,9 @@ def cmd_settings(a):
 
 
 def cmd_handoff(a):
+    from .handoff import render as render_handoff
     _, store, cfg = ctx()
-    text = render(store, ROOT, cfg=cfg)
+    text = render_handoff(store, ROOT, cfg=cfg)
     if a.write:
         private = ROOT / "privado"
         path = (private if private.is_dir() else ROOT) / "RELEVO.md"
@@ -1893,8 +1930,7 @@ def main(argv=None):
     x.add_argument("--json", action="store_true")
     x.add_argument("--by", dest="by", type=usage_by_type, metavar="{mode,model}", help=labels["cli_help_usage_view"])
     x.add_argument("--por", dest="by", type=usage_by_type, help=argparse.SUPPRESS)
-    from .consumo import cmd as cmd_consumo
-    x.set_defaults(fn=cmd_consumo)
+    x.set_defaults(fn=_cmd_consumo_lazy)
     x = s.add_parser("report", help=labels["cli_help_report"])
     x.add_argument("--days", dest="days", type=float, default=7)
     x.add_argument("--dias", dest="days", type=float, help=argparse.SUPPRESS)
