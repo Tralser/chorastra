@@ -1417,7 +1417,7 @@ def cmd_handoff(a):
 
 
 HELP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("cli_help_group_start", ("app", "ui", "check", "models", "settings", "init")),
+    ("cli_help_group_start", ("setup", "app", "ui", "check", "models", "settings", "init")),
     ("cli_help_group_ask", ("ask", "show", "list", "follow", "context", "verdict", "reassign", "cancel", "dismiss")),
     ("cli_help_group_agents", ("agent", "changes", "apply", "discard", "commit-task", "delegate", "plan", "orchestrator", "approve-plan", "permissions", "approvals")),
     ("cli_help_group_projects", ("project", "brief", "sessions", "chat", "search", "memory", "note", "map", "gh")),
@@ -1426,7 +1426,7 @@ HELP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 ESSENTIAL_COMMANDS: frozenset[str] = frozenset({
-    "app", "ui", "check", "models", "settings", "init",
+    "setup", "app", "ui", "check", "models", "settings", "init",
     "ask", "show", "list",
     "agent", "changes", "apply", "plan",
     "brief", "memory",
@@ -1434,6 +1434,7 @@ ESSENTIAL_COMMANDS: frozenset[str] = frozenset({
 })
 
 SPANISH_COMMAND_ALIASES: dict[str, str] = {
+    "asistente": "setup",
     "ajustes": "settings",
     "agente": "agent",
     "cambios": "changes",
@@ -1786,6 +1787,7 @@ def main(argv=None):
     from . import eval_recuerda
     eval_recuerda.register(s)
     from . import asistente; asistente.register(s)
+    from . import setup_cli; setup_cli.register(s)
     from . import herramientas_cli; herramientas_cli.register(s)     # tools (table and audit) and gh
     x = s.add_parser("handoff", help=labels["cli_help_handoff"]); x.add_argument("--write", action="store_true"); x.set_defaults(fn=cmd_handoff)
     raw_args = list(sys.argv[1:] if argv is None else argv)
