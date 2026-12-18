@@ -2896,9 +2896,115 @@ function homeEl(d) {
   for (const f of d.conocimiento || []) { const k = el("div", "kf"); k.append(el("span", null, f.nombre), el("span", null, f.bytes >= 1024 ? `${Math.round(f.bytes / 1024)} KB` : `${f.bytes} B`)); aside.append(k); }
   if (!(d.conocimiento || []).length) aside.append(el("p", "muted", uiText("no_knowledge_files")));
   aside.append(el("p", "note", "")); aside.lastChild.id = "knowMsg";
-  const hw = el("h2", null, uiText("who_works")); hw.append(ghostBtn(uiText("change_lower"), async () => openSettings(p), "h:cambiar")); aside.append(hw, crewEl(p));
+  const hw = el("h2", null, uiText("who_works")); hw.append(ghostBtn(uiText("change_lower"), async () => openSettings(p), "h:cambiar")); aside.append(hw, crewEl(p), projectBundleEl(p));
   wrap.append(left, aside);
   return wrap;
+}
+function projectBundleEl(project) {
+  const sec = el("div", "bundle-box"), msg = el("p", "note"), slot = el("div");
+  const head = el("h2", null, uiText("bundle_heading"));
+  const fin = el("input");
+  fin.type = "file"; fin.accept = ".zip,application/zip"; fin.hidden = true;
+  fin.onchange = async () => {
+    const f = fin.files && fin.files[0];
+    fin.value = "";
+    if (!f) return;
+    msg.className = "note";
+    msg.textContent = uiText("bundle_importing");
+    try {
+      const r = await fetch("/api/project-bundle/import?project=" + encodeURIComponent(project), {
+        method: "POST",
+        body: f,
+        headers: { "Content-Type": "application/zip", "X-Synodia-Token": TOKEN },
+      });
+      const res = await r.json();
+      if (r.status !== 200) throw new Error(res.error || uiText("error_generic"));
+      await refresh();
+      $("v-page").dataset.k = "";
+      await renderPage();
+      say(uiText("bundle_imported_ok", {
+        knowledge: res.knowledge_added || 0,
+        notes: res.notes_added || 0,
+        turns: res.turns_added || 0,
+      }));
+    } catch (e) {
+      msg.className = "note err";
+      msg.textContent = String(e.message || e);
+    }
+  };
+  const showPreview = async () => {
+    slot.textContent = "";
+    msg.className = "note";
+    msg.textContent = uiText("bundle_exporting");
+    const [code, prev] = await api("/api/project-bundle/preview?project=" + encodeURIComponent(project));
+    msg.textContent = "";
+    if (code !== 200) {
+      msg.className = "note err";
+      msg.textContent = prev.error || uiText("error_generic");
+      return;
+    }
+    const card = el("div", "bundle-prev");
+    card.append(el("div", "muted", uiText("bundle_preview_lead")));
+    const row = (label, val) => {
+      const r = el("div", "bp-row");
+      r.append(el("span", null, label), el("span", null, val));
+      return r;
+    };
+    const kBytes = (prev.knowledge || []).reduce((n, x) => n + (x.bytes || 0), 0);
+    card.append(
+      row(uiText("cli_bundle_brief"), prev.brief?.present ? uiText("cli_bundle_present_chars", { chars: prev.brief.chars }) : uiText("cli_bundle_absent")),
+      row(uiText("cli_bundle_instructions"), prev.instructions?.present ? uiText("cli_bundle_present_chars", { chars: prev.instructions.chars }) : uiText("cli_bundle_absent")),
+      row(uiText("cli_bundle_knowledge"), (prev.knowledge || []).length ? uiText("cli_bundle_knowledge_count", { count: prev.knowledge.length, bytes: kBytes }) : uiText("cli_bundle_absent")),
+    );
+    if ((prev.knowledge || []).length) {
+      card.append(el("div", "bp-files", prev.knowledge.map(k => k.name).join(", ")));
+    }
+    card.append(
+      row(uiText("cli_bundle_notes"), prev.notes?.count ? uiText("cli_bundle_notes_count", { count: prev.notes.count }) : uiText("cli_bundle_absent")),
+      row(uiText("cli_bundle_chats"), prev.chats?.sessions ? uiText("cli_bundle_chats_count", { sessions: prev.chats.sessions, turns: prev.chats.turns, answers: prev.chats.answers }) : uiText("cli_bundle_absent")),
+    );
+    const red = prev.redactions || { secrets: 0, paths: 0 };
+    const hasRed = (red.secrets || 0) + (red.paths || 0) > 0;
+    card.append(el("div", hasRed ? "bp-warn" : "bp-ok", hasRed
+      ? uiText("cli_bundle_redactions_summary", { secrets: red.secrets, paths: red.paths })
+      : uiText("cli_bundle_redactions_clean")));
+    for (const ex of prev.excluded_knowledge || []) {
+      card.append(el("div", "bp-warn", `${ex.name}: ${ex.reason}`));
+    }
+    const acts = el("div", "acts-row");
+    if (prev.empty) {
+      card.append(el("p", "muted", uiText("bundle_empty_note")));
+    } else {
+      acts.append(mainBtn(uiText("bundle_download_btn"), async () => {
+        const r = await fetch(`/api/project-bundle?project=${encodeURIComponent(project)}&confirm=1`, {
+          headers: { "X-Synodia-Token": TOKEN },
+        });
+        if (r.status !== 200) {
+          const err = await r.json().catch(() => ({}));
+          msg.className = "note err";
+          msg.textContent = err.error || uiText("error_generic");
+          return;
+        }
+        const blob = await r.blob(), url = URL.createObjectURL(blob), a = el("a");
+        a.href = url; a.download = `${project.replace(/[^\w.-]+/g, "_")}-synodia.zip`;
+        document.body.append(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        slot.textContent = "";
+        msg.className = "note ok";
+        msg.textContent = uiText("bundle_exported_ok", { project });
+      }, "go", "h:bundle-dl"));
+    }
+    acts.append(ghostBtn(uiText("cancel"), () => { slot.textContent = ""; }, "h:bundle-cancel"));
+    card.append(acts);
+    slot.append(card);
+  };
+  const btnRow = el("div", "acts-row");
+  btnRow.append(
+    mainBtn(uiText("bundle_export_btn"), showPreview, "", "h:bundle-exp"),
+    ghostBtn(uiText("bundle_import_btn"), () => fin.click(), "h:bundle-imp"),
+  );
+  sec.append(head, el("p", "muted", uiText("bundle_help")), btnRow, fin, slot, msg);
+  return sec;
 }
 function crewEl(p) {
   const s = settingsCache[p], box = el("div", "crew");

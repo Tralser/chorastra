@@ -624,6 +624,31 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(200, proyectos.buscar(st, q, project=proj))
             except (PolicyError, ValueError) as e:
                 return self._send(400, {"error": str(e)})
+        if u.path == "/api/project-bundle/preview":
+            from . import bundle
+            proj = parse_qs(u.query).get("project", [""])[0]
+            try:
+                return self._send(200, bundle.preview_export(self.server.home, st, proj, cfg=load_config(self.server.home)))
+            except (PolicyError, ValueError) as e:
+                return self._send(400, {"error": str(e)})
+        if u.path == "/api/project-bundle":
+            from . import bundle
+            qs = parse_qs(u.query)
+            proj = qs.get("project", [""])[0]
+            if qs.get("confirm", [""])[0] != "1":
+                return self._send(400, {"error": "explicit preview confirmation is required"})
+            try:
+                _, raw_zip = bundle.build_bundle_bytes(self.server.home, st, proj, cfg=load_config(self.server.home))
+            except (PolicyError, ValueError) as e:
+                return self._send(400, {"error": str(e)})
+            import re
+            safe = re.sub(r"[^A-Za-z0-9._-]", "_", proj).strip("._-") or "project"
+            return self._send(
+                200,
+                raw_zip,
+                "application/zip",
+                headers={"Content-Disposition": f'attachment; filename="{safe}-synodia.zip"'},
+            )
         if u.path == "/api/export":
             qs = parse_qs(u.query)
             proj = qs.get("project", [""])[0]
@@ -752,8 +777,14 @@ class Handler(BaseHTTPRequestHandler):
             n = -1
         from .images import MAX_IMAGE_BYTES
         from .adjuntos import MAX_ADJUNTO_BYTES
+        from .bundle import MAX_BUNDLE_BYTES
         u = urlparse(self.path).path
-        limit = MAX_IMAGE_BYTES if u == "/api/image" else MAX_ADJUNTO_BYTES if u == "/api/attach" else 100_000
+        limit = (
+            MAX_IMAGE_BYTES if u == "/api/image"
+            else MAX_ADJUNTO_BYTES if u == "/api/attach"
+            else MAX_BUNDLE_BYTES if u == "/api/project-bundle/import"
+            else 100_000
+        )
         if not 0 <= n <= limit:
             if 0 < n <= limit + 262_144:
                 self.rfile.read(n)   # drain small oversized bodies so Windows does not RST before client reads 413
@@ -766,6 +797,15 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 return self._send(200, save_image(raw, self.server.home))
             except ValueError as e:
+                return self._send(400, {"error": str(e)})
+        if u == "/api/project-bundle/import":
+            from . import bundle
+            proj = parse_qs(urlparse(self.path).query).get("project", [None])[0] or None
+            try:
+                return self._send(200, bundle.import_bundle(
+                    self.server.home, self._store(), raw, target_project=proj, cfg=load_config(self.server.home)
+                ))
+            except (PolicyError, ValueError) as e:
                 return self._send(400, {"error": str(e)})
         if u == "/api/attach":       # raw bytes; filename in X-Nombre (URL-encoded) and optional project in query string
             proj = parse_qs(urlparse(self.path).query).get("project", [None])[0]
