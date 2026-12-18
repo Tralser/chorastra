@@ -1246,7 +1246,7 @@ async function run(id, args, after) {
   if (code === 202 || (code === 200 && r.ok !== false)) { if (after) await after(r); lastChange = performance.now(); await refresh(); poll(); }
   else showErr(r.error ? r : { error: (r.out || "").split("\n").slice(-3).join(" ") || uiText("error_generic") });
 }
-const approvePlan = tid => run("plan-ejecutar", { tarea: tid });
+const approvePlan = tid => run("plan-run", { tarea: tid });
 function approveAgentPlan(tid) {
   ask(uiText("approve_agent_plan"), uiText("approve_agent_plan_preview"), async () => {
     const [code, r] = await api("/api/approve-plan", { task: tid });
@@ -1640,7 +1640,7 @@ async function send() {
       if (!prov) { say(uiText("no_agent_installed"), true); return; }
       const args = { carpeta: folderOf(), tarea_txt: text, provider: prov, proyecto: view.project, session: view.session, data: opts.data };
       if (opts.effort) args.effort = opts.effort;
-      await run("agente", args, async () => done());
+      await run("agent", args, async () => done());
     }
   } catch (e) { if (e.message !== "403") showErr({ error: String(e.message || e) }); }
   finally { sending = false; $("send").disabled = false; }
@@ -2044,7 +2044,7 @@ function projectFicha(project, data) {
       finally { save.disabled = false; }
     };
     if (body.isConnected) { body.replaceWith(form); input.focus(); }
-  }, "ficha:editar"), ghostBtn(uiText("update_now"), () => run("ficha", { proyecto: project, accion: "actualizar" },
+  }, "ficha:editar"), ghostBtn(uiText("update_now"), () => run("brief", { proyecto: project, accion: "update" },
     async () => { if (view.kind === "home" && view.project === project) await renderPage(); }), "ficha:actualizar"));
   section.append(title, body);
   if (data.ficha_historial?.length) {

@@ -119,7 +119,7 @@ def agent_argv(body: dict, home: Path | None = None) -> list[str]:
         raise ValueError("esfuerzo inválido")
 
     argv = [
-        sys.executable, "-B", "-m", "synodia", "agente",
+        sys.executable, "-B", "-m", "synodia", "agent",
         str(folder_p.resolve()), task,
         "-p", prov,
         "--data", data,
@@ -160,9 +160,9 @@ def post_discard(store, tid: str) -> dict:
 
 
 def approve_plan_argv(body: dict) -> list[str]:
-    """Run `synodia aprobar-plan` as a child process: execution takes minutes and must not block the request."""
+    """Run `synodia approve-plan` as a child process: execution takes minutes and must not block the request."""
     tid = body.get("task") if isinstance(body, dict) else None
     if not isinstance(tid, str) or not tid.startswith("T-") or len(tid) > 64:
         raise ValueError("tarea inválida")
-    argv = [sys.executable, "-B", "-m", "synodia", "aprobar-plan", tid]
-    return argv + (["--confirmo-gasto"] if body.get("confirmo_gasto") is True else [])
+    argv = [sys.executable, "-B", "-m", "synodia", "approve-plan", tid]
+    return argv + (["--confirm-spend"] if body.get("confirmo_gasto") is True else [])

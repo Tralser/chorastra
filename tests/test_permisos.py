@@ -102,13 +102,13 @@ class TestPermisos(unittest.TestCase):
             permisos.check_spend({"commercial": True, "total": 60000}, 50000, False)
         self.assertIn("60000", str(ctx.exception))
         self.assertIn("50000", str(ctx.exception))
-        self.assertIn("--confirmo-gasto", str(ctx.exception))
+        self.assertIn("--confirm-spend", str(ctx.exception))
 
         permisos.check_spend({"commercial": True, "total": 60000}, 50000, True)
 
         with self.assertRaises(PolicyError) as ctx_none:
             permisos.check_spend({"commercial": True, "total": None}, 50000, False)
-        self.assertIn("--confirmo-gasto", str(ctx_none.exception))
+        self.assertIn("--confirm-spend", str(ctx_none.exception))
         permisos.check_spend({"commercial": True, "total": None}, 50000, True)
 
         permisos.check_spend({"commercial": False, "total": 999999}, 10, False)

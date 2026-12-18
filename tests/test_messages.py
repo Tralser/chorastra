@@ -400,6 +400,14 @@ class TestMessages(unittest.TestCase):
                     help_kw = [kw for kw in node.keywords if kw.arg == "help"]
                     self.assertEqual(len(help_kw), 1, f"{module.__name__}.{fn_name}: add_parser missing help")
                 if isinstance(node, ast.keyword) and node.arg == "help":
+                    is_suppress = (
+                        isinstance(node.value, ast.Attribute)
+                        and isinstance(node.value.value, ast.Name)
+                        and node.value.value.id == "argparse"
+                        and node.value.attr == "SUPPRESS"
+                    )
+                    if is_suppress:
+                        continue
                     self.assertIsInstance(node.value, ast.Subscript, f"{module.__name__}.{fn_name}: help not subscript")
                     self.assertIn(node.value.slice.value, catalogue, f"{module.__name__}.{fn_name}: unknown key")
 

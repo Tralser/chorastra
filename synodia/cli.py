@@ -1337,22 +1337,59 @@ def cmd_handoff(a):
 
 
 HELP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("cli_help_group_start", ("app", "ui", "check", "models", "nuevo")),
+    ("cli_help_group_start", ("app", "ui", "check", "models", "init")),
     ("cli_help_group_ask", ("ask", "show", "list", "follow", "context", "verdict", "reassign", "cancel", "dismiss")),
-    ("cli_help_group_agents", ("agente", "cambios", "aplicar", "descartar", "commit-tarea", "delegate", "plan", "orquestador", "aprobar-plan", "permisos", "aprobaciones")),
-    ("cli_help_group_projects", ("proyecto", "ficha", "sessions", "chat", "buscar", "memory", "note", "map", "gh")),
-    ("cli_help_group_quotas", ("quota", "consumo", "report", "account", "herramientas")),
+    ("cli_help_group_agents", ("agent", "changes", "apply", "discard", "commit-task", "delegate", "plan", "orchestrator", "approve-plan", "permissions", "approvals")),
+    ("cli_help_group_projects", ("project", "brief", "sessions", "chat", "search", "memory", "note", "map", "gh")),
+    ("cli_help_group_quotas", ("quota", "usage", "report", "account", "tools")),
     ("cli_help_group_maintenance", ("reconcile", "local", "local-models", "eval", "handoff")),
 )
+
+ESSENTIAL_COMMANDS: frozenset[str] = frozenset({
+    "app", "ui", "check", "models", "init",
+    "ask", "show", "list",
+    "agent", "changes", "apply", "plan",
+    "brief", "memory",
+    "quota", "usage",
+})
+
+SPANISH_COMMAND_ALIASES: dict[str, str] = {
+    "agente": "agent",
+    "cambios": "changes",
+    "aplicar": "apply",
+    "descartar": "discard",
+    "commit-tarea": "commit-task",
+    "orquestador": "orchestrator",
+    "aprobar-plan": "approve-plan",
+    "permisos": "permissions",
+    "aprobaciones": "approvals",
+    "proyecto": "project",
+    "ficha": "brief",
+    "buscar": "search",
+    "consumo": "usage",
+    "herramientas": "tools",
+    "nuevo": "init",
+}
+
+
+def choice_map(mapping: dict[str, str], valid_display: str):
+    """Return an argparse type callable that normalizes English and hidden Spanish values."""
+    def _parse(value: str) -> str:
+        key = value.strip()
+        if key in mapping:
+            return mapping[key]
+        raise argparse.ArgumentTypeError(f"invalid choice: {value!r} (choose from {valid_display})")
+    return _parse
 
 
 def render_help(
     labels: dict[str, str],
     cmd_helps: dict[str, str],
     *,
+    show_all: bool = False,
     theme: term.Theme | None = None,
 ) -> str:
-    """Render Planetarium grouped help for `synodia --help` (80 and 120 cols, EN/ES, ASCII-safe)."""
+    """Render Planetarium grouped help for `synodia --help` (essential ~16) and `--help all` (all)."""
     th = term.current() if theme is None else theme
     lines = [
         th.header(labels["cli_help_usage_line"]),
@@ -1362,14 +1399,16 @@ def render_help(
 
     cmd_col = 14
     seen: set[str] = set()
+    shown_count = 0
     for group_key, names in HELP_GROUPS:
-        present = [n for n in names if n in cmd_helps]
+        present = [n for n in names if n in cmd_helps and (show_all or n in ESSENTIAL_COMMANDS)]
         if not present:
             continue
         lines.append("")
         lines.append(th.section(labels[group_key]))
         for name in present:
             seen.add(name)
+            shown_count += 1
             desc = cmd_helps[name]
             pad = max(2, cmd_col - len(name))
             head = f"  {th.style(name, 'cyan')}{' ' * pad}"
@@ -1379,12 +1418,14 @@ def render_help(
             else:
                 lines.extend(th.wrap_item(th.icon("local"), name, desc, name_width=12, name_color="cyan", detail_color="cream"))
 
-    extras = [n for n in cmd_helps if n not in seen]
-    if extras:
-        lines.append("")
-        lines.append(th.section(labels["cli_help_group_maintenance"]))
-        for name in extras:
-            lines.extend(th.wrap_item(th.icon("local"), name, cmd_helps[name], name_width=12, name_color="cyan", detail_color="cream"))
+    if show_all:
+        extras = [n for n in cmd_helps if n not in seen]
+        if extras:
+            lines.append("")
+            lines.append(th.section(labels["cli_help_group_maintenance"]))
+            for name in extras:
+                shown_count += 1
+                lines.extend(th.wrap_item(th.icon("local"), name, cmd_helps[name], name_width=12, name_color="cyan", detail_color="cream"))
 
     lines.append("")
     lines.append(th.section(labels["cli_help_section_symbols"]))
@@ -1441,7 +1482,11 @@ def render_help(
             lines.extend(th.wrap(desc, indent=4, color="muted"))
 
     lines.append("")
-    lines.extend(th.summary_lines(labels["cli_help_footer"], color="cream"))
+    if not show_all and shown_count < len(cmd_helps):
+        footer = labels["cli_help_footer_more"].format(shown=shown_count, total=len(cmd_helps))
+    else:
+        footer = labels["cli_help_footer"]
+    lines.extend(th.summary_lines(footer, color="cream"))
     return "\n".join(lines) + "\n"
 
 
@@ -1453,18 +1498,36 @@ class _PlanetariumParser(argparse.ArgumentParser):
         self._synodia_labels = labels
         self._synodia_sub = None
 
-    def format_help(self) -> str:
+    def format_help(self, *, show_all: bool = False) -> str:
         if self._synodia_labels is None or self._synodia_sub is None:
             return super().format_help()
         cmd_helps: dict[str, str] = {}
         for action in self._synodia_sub._choices_actions:
             cmd_helps[action.dest] = action.help or ""
-        return render_help(self._synodia_labels, cmd_helps, theme=term.current())
+        return render_help(self._synodia_labels, cmd_helps, show_all=show_all, theme=term.current())
 
 
 def main(argv=None):
     from . import term
     labels = msg_catalog(installation_language())
+    budget_type = choice_map(
+        {"economic": "economico", "normal": "normal", "deep": "profundo",
+         "economico": "economico", "profundo": "profundo"},
+        "economic, normal, deep",
+    )
+    usage_by_type = choice_map(
+        {"mode": "modo", "model": "modelo", "modo": "modo", "modelo": "modelo"},
+        "mode, model",
+    )
+    verdict_val_type = choice_map(
+        {"accepted": "aceptada", "rejected": "rechazada", "aceptada": "aceptada", "rechazada": "rechazada"},
+        "accepted, rejected",
+    )
+    verdict_by_type = choice_map(
+        {"human": "humano", "claude": "claude", "humano": "humano"},
+        "human, claude",
+    )
+
     p = _PlanetariumParser(prog="synodia", description=labels["cli_description"], labels=labels)
     p.add_argument("--plain", action="store_true", help=labels["cli_help_plain"])
     s = p.add_subparsers(dest="cmd", required=True)
@@ -1474,17 +1537,19 @@ def main(argv=None):
     q.add_argument("-p", "--provider", action="append",
                    help=labels["cli_help_ask_provider"])
     q.add_argument("--map", action="store_true", help=labels["cli_help_ask_map"])
-    q.add_argument("--memory", nargs="?", const="synodia", metavar="PROYECTO",
+    q.add_argument("--memory", nargs="?", const="synodia", metavar="PROJECT",
                    help=labels["cli_help_ask_memory"])
     q.add_argument("--prefer", choices=["auto", "local", "commercial"], default="auto", help=labels["cli_help_ask_preference"])
     q.add_argument("-m", "--model")
     q.add_argument("--auditor", help=labels["cli_help_ask_auditor"])
     q.add_argument("--auditor-model", help=labels["cli_help_ask_auditor_model"])
     q.add_argument("-f", "--file", action="append", help=labels["cli_help_ask_file"])
-    q.add_argument("--herramienta", action="append", metavar="NOMBRE",
+    q.add_argument("--tool", dest="herramienta", action="append", metavar="NAME",
                    help=labels["cli_help_ask_tool"])
-    q.add_argument("--imagen", dest="image", action="append", metavar="RUTA",
+    q.add_argument("--herramienta", dest="herramienta", action="append", help=argparse.SUPPRESS)
+    q.add_argument("--image", dest="image", action="append", metavar="PATH",
                    help=labels["cli_help_ask_image"])
+    q.add_argument("--imagen", dest="image", action="append", help=argparse.SUPPRESS)
     q.add_argument("--data", default="personal", help=labels["cli_help_ask_data"])
     q.add_argument("--timeout", type=float)
     q.add_argument("--json", action="store_true")
@@ -1498,27 +1563,34 @@ def main(argv=None):
     q.add_argument("--budget", type=int, help=labels["cli_help_ask_character_budget"])
     q.add_argument("--project", default="general", help=labels["cli_help_ask_project"])
     q.add_argument("--session", help=labels["cli_help_ask_session"])
-    q.add_argument("--presupuesto", choices=["economico", "normal", "profundo"],
+    q.add_argument("--history-budget", dest="presupuesto", type=budget_type, metavar="{economic,normal,deep}",
                    help=labels["cli_help_ask_history_budget"])
-    q.add_argument("--sin-historial", dest="no_history", action="store_true",
+    q.add_argument("--presupuesto", dest="presupuesto", type=budget_type, help=argparse.SUPPRESS)
+    q.add_argument("--no-history", dest="no_history", action="store_true",
                    help=labels["cli_help_ask_no_history"])
-    q.add_argument("--continue", dest="continue_from", metavar="INTENTO",
+    q.add_argument("--sin-historial", dest="no_history", action="store_true", help=argparse.SUPPRESS)
+    q.add_argument("--continue", dest="continue_from", metavar="ATTEMPT",
                    help=labels["cli_help_ask_resume"])
+    q.add_argument("--and", dest="more", action="append", metavar="QUESTION",
+                   help=labels["cli_help_ask_additional_question"])
+    q.add_argument("--y", dest="more", action="append", help=argparse.SUPPRESS)
+    q.add_argument("--estimate", dest="estimate_only", action="store_true",
+                   help=labels["cli_help_ask_estimate"])
+    q.add_argument("--estimar", dest="estimate_only", action="store_true", help=argparse.SUPPRESS)
+    q.set_defaults(fn=cmd_ask)
+
     x = s.add_parser("context", help=labels["cli_help_context"])
     x.add_argument("find", help=labels["cli_help_context_terms"]); x.add_argument("--question")
     x.add_argument("--repo"); x.add_argument("--budget", type=int)
     x.add_argument("--json", action="store_true"); x.set_defaults(fn=cmd_context)
-    q.set_defaults(fn=cmd_ask)
-    q.add_argument("--y", dest="more", action="append", metavar="PREGUNTA",
-                   help=labels["cli_help_ask_additional_question"])
-    q.add_argument("--estimar", dest="estimate_only", action="store_true",
-                   help=labels["cli_help_ask_estimate"])
     x = s.add_parser("show", help=labels["cli_help_show"]); x.add_argument("task"); x.add_argument("--json", action="store_true"); x.set_defaults(fn=cmd_show)
     x = s.add_parser("sessions", help=labels["cli_help_session_list"])
     x.set_defaults(fn=cmd_sessions)
     x = s.add_parser("list", help=labels["cli_help_list"]); x.add_argument("-n", type=int, default=15)
-    x.add_argument("--pendientes", dest="pending", action="store_true", help=labels["cli_help_session_pending"])
-    x.add_argument("--desde", dest="since", help=labels["cli_help_session_since"])
+    x.add_argument("--pending", dest="pending", action="store_true", help=labels["cli_help_session_pending"])
+    x.add_argument("--pendientes", dest="pending", action="store_true", help=argparse.SUPPRESS)
+    x.add_argument("--since", dest="since", help=labels["cli_help_session_since"])
+    x.add_argument("--desde", dest="since", help=argparse.SUPPRESS)
     x.set_defaults(fn=cmd_list)
     x = s.add_parser("cancel", help=labels["cli_help_cancel"]); x.add_argument("task"); x.set_defaults(fn=cmd_cancel)
     x = s.add_parser("reconcile", help=labels["cli_help_reconcile"]); x.set_defaults(fn=cmd_reconcile)
@@ -1575,31 +1647,42 @@ def main(argv=None):
     x.add_argument("--use-reserve", action="store_true"); x.add_argument("--allow-self", action="store_true")
     x.set_defaults(fn=cmd_follow)
     x = s.add_parser("map", help=labels["cli_help_map"])
-    x.add_argument("--repo"); x.add_argument("--write", metavar="ARCHIVO"); x.set_defaults(fn=cmd_map)
-    x = s.add_parser("consumo", help=labels["cli_help_usage"])
-    x.add_argument("--dias", dest="days", type=float); x.add_argument("--json", action="store_true")
-    x.add_argument("--por", dest="by", choices=["modo", "modelo"], help=labels["cli_help_usage_view"])
+    x.add_argument("--repo"); x.add_argument("--write", metavar="FILE"); x.set_defaults(fn=cmd_map)
+    x = s.add_parser("usage", aliases=["consumo"], help=labels["cli_help_usage"])
+    x.add_argument("--days", dest="days", type=float)
+    x.add_argument("--dias", dest="days", type=float, help=argparse.SUPPRESS)
+    x.add_argument("--json", action="store_true")
+    x.add_argument("--by", dest="by", type=usage_by_type, metavar="{mode,model}", help=labels["cli_help_usage_view"])
+    x.add_argument("--por", dest="by", type=usage_by_type, help=argparse.SUPPRESS)
     from .consumo import cmd as cmd_consumo
     x.set_defaults(fn=cmd_consumo)
     x = s.add_parser("report", help=labels["cli_help_report"])
-    x.add_argument("--days", type=float, default=7); x.add_argument("--json", action="store_true")
-    x.add_argument("--desde", dest="since", help=labels["cli_help_report_since"])
+    x.add_argument("--days", dest="days", type=float, default=7)
+    x.add_argument("--dias", dest="days", type=float, help=argparse.SUPPRESS)
+    x.add_argument("--json", action="store_true")
+    x.add_argument("--since", dest="since", help=labels["cli_help_report_since"])
+    x.add_argument("--desde", dest="since", help=argparse.SUPPRESS)
     x.set_defaults(fn=cmd_report)
     x = s.add_parser("verdict", help=labels["cli_help_verdict"])
-    x.add_argument("task"); x.add_argument("value", choices=["aceptada", "rechazada"]); x.add_argument("--note")
-    x.add_argument("--intento", dest="attempt", help=labels["cli_help_verdict_attempt"])
-    x.add_argument("--por", dest="by", choices=["humano", "claude"], default="humano",
+    x.add_argument("task")
+    x.add_argument("value", type=verdict_val_type, metavar="{accepted,rejected}")
+    x.add_argument("--note")
+    x.add_argument("--attempt", dest="attempt", help=labels["cli_help_verdict_attempt"])
+    x.add_argument("--intento", dest="attempt", help=argparse.SUPPRESS)
+    x.add_argument("--by", dest="by", type=verdict_by_type, default="humano", metavar="{human,claude}",
                    help=labels["cli_help_verdict_reviewer"])
+    x.add_argument("--por", dest="by", type=verdict_by_type, help=argparse.SUPPRESS)
     x.set_defaults(fn=cmd_verdict)
     x = s.add_parser("ui", help=labels["cli_help_web_ui"])
     x.add_argument("--port", type=int, default=18800); x.add_argument("--open", action="store_true")
     x.set_defaults(fn=cmd_ui)
     x = s.add_parser("app", help=labels["cli_help_desktop_app"])
     x.add_argument("--port", type=int, default=18800)
-    x.add_argument("--acceso-directo", dest="shortcut", nargs="?", const="", metavar="CARPETA",
+    x.add_argument("--shortcut", dest="shortcut", nargs="?", const="", metavar="FOLDER",
                    help=labels["cli_help_app_shortcut"])
+    x.add_argument("--acceso-directo", dest="shortcut", nargs="?", const="", help=argparse.SUPPRESS)
     x.set_defaults(fn=cmd_app)
-    from . import agent                     # agente, cambios, aplicar, descartar
+    from . import agent                     # agent, changes, apply, discard, approve-plan, permissions, approvals
     local = s.add_parser("local-models", help=labels["cli_help_local_models"])
     local.add_argument("--discover", nargs="?", const="http://127.0.0.1:11434", metavar="URL")
     local.add_argument("--json", action="store_true")
@@ -1609,14 +1692,14 @@ def main(argv=None):
     commit_tarea.register(s)
     from . import orquestar
     orquestar.register(s)
-    from . import proyectos_cli          # proyecto, chat, buscar
+    from . import proyectos_cli          # project, chat, search
     proyectos_cli.register(s)
     from . import ficha_cli
     ficha_cli.register(s)
     from . import eval_recuerda
     eval_recuerda.register(s)
     from . import asistente; asistente.register(s)
-    from . import herramientas_cli; herramientas_cli.register(s)     # herramientas (table and audit) and gh
+    from . import herramientas_cli; herramientas_cli.register(s)     # tools (table and audit) and gh
     x = s.add_parser("handoff", help=labels["cli_help_handoff"]); x.add_argument("--write", action="store_true"); x.set_defaults(fn=cmd_handoff)
     raw_args = list(sys.argv[1:] if argv is None else argv)
     # Allow --plain anywhere on the command line (except inside `synodia gh` passthrough args).
@@ -1629,6 +1712,10 @@ def main(argv=None):
             raw_args = ["--plain"] + [t for i, t in enumerate(raw_args) if not (i < sep_idx and t == "--plain")]
     prev_plain = term.set_plain(want_plain)
     try:
+        non_plain = [t for t in raw_args if t != "--plain"]
+        if non_plain in (["--help", "all"], ["-h", "all"], ["all", "--help"], ["all", "-h"]):
+            print(p.format_help(show_all=True), end="")
+            raise SystemExit(0)
         a = p.parse_args(raw_args)
         term.set_plain(bool(getattr(a, "plain", False)))
         return a.fn(a) or 0

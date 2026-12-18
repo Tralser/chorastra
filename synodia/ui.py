@@ -127,7 +127,7 @@ def ask_argv(body: dict, home: Path | None = None) -> list[str]:
                                                               and "\x00" not in q for q in more)):
         raise ValueError("preguntas agrupadas inválidas")
     for q in more:
-        argv += [f"--y={q.strip()}"]
+        argv += [f"--and={q.strip()}"]
     if body.get("use_reserve") is True:
         argv += ["--use-reserve"]
     if body.get("session"):                      # project and session (grouped conversation)
@@ -138,10 +138,10 @@ def ask_argv(body: dict, home: Path | None = None) -> list[str]:
         argv += ["--project", proj, "--session", body["session"]]
         if body.get("memory"):
             argv += ["--memory", proj]
-        if body.get("presupuesto") in ("economico", "normal", "profundo"):      # layered history budget
-            argv += ["--presupuesto", body["presupuesto"]]
+        if body.get("presupuesto") in ("economico", "normal", "profundo", "economic", "deep"):      # layered history budget
+            argv += ["--history-budget", body["presupuesto"]]
     for path in image_paths(body.get("images"), home):     # uploaded earlier via /api/image
-        argv += ["--imagen", str(path)]
+        argv += ["--image", str(path)]
     if body.get("files"):                                  # text dropped in chat, uploaded via /api/attach
         from .adjuntos import rutas
         for path in rutas(home or state_home(), body["files"]):
@@ -519,8 +519,8 @@ class Handler(BaseHTTPRequestHandler):
         if ui_cmds.needs_confirm(cmd, args) and not confirmed:
             if cmd["preview"] == "dry":            # CLI dry run: without --si it only prints what it would do
                 prev = ui_cmds.run_sync(argv, env, ROOT, timeout)["out"]
-            elif cmd["preview"] == "estimar":      # ask --estimar: 0 tokens
-                prev = ui_cmds.run_sync(ui_cmds.build(cid, args, provs, extra=["--estimar"], lang=lang), env, ROOT, timeout)["out"]
+            elif cmd["preview"] == "estimar":      # ask --estimate: 0 tokens
+                prev = ui_cmds.run_sync(ui_cmds.build(cid, args, provs, extra=["--estimate"], lang=lang), env, ROOT, timeout)["out"]
             elif cmd["preview"] == "estimate":
                 prev = ui_cmds.estimate_text(self._store(), cfg, self.server.home, cmd, args)
             else:
@@ -701,14 +701,14 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("tarea inválida")
                 argv = [sys.executable, "-B", "-m", "synodia", "cancel" if u.endswith("cancel") else "verdict", tid]
                 if u.endswith("verdict"):
-                    if body.get("value") not in ("aceptada", "rechazada"):
+                    if body.get("value") not in ("aceptada", "rechazada", "accepted", "rejected"):
                         raise ValueError("veredicto inválido")
                     argv.append(body["value"])
                     att = body.get("attempt")
                     if att:
                         if not (isinstance(att, str) and att.startswith("A-") and len(att) <= 40):
                             raise ValueError("intento inválido")
-                        argv += ["--intento", att]
+                        argv += ["--attempt", att]
                 r = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True, encoding="utf-8",
                                    errors="replace", stdin=subprocess.DEVNULL, timeout=30, env=self._child_env())
                 return self._send(200 if r.returncode == 0 else 400, {"out": (r.stdout + r.stderr).strip()})

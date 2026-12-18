@@ -453,9 +453,9 @@ def _cmd_permisos(args) -> int:
     if args.modo:
         cambios["modo"] = args.modo
     if args.herramientas:
-        cambios["herramientas"] = None if args.herramientas == "todas" else args.herramientas.split(",")
+        cambios["herramientas"] = None if args.herramientas in ("all", "todas") else args.herramientas.split(",")
     if args.umbral:
-        cambios["umbral_tokens"] = None if args.umbral == "sin" else int(args.umbral)
+        cambios["umbral_tokens"] = None if args.umbral in ("none", "sin") else int(args.umbral)
     cfgp = permisos.set_(home, args.proyecto, **cambios) if cambios else permisos.get(home, args.proyecto)
     print(render_permisos(args.proyecto, cfgp, cfg, theme=term.current()))
     return 0
@@ -472,49 +472,72 @@ def _cmd_aprobaciones(args) -> int:
 
 def register(sub) -> None:
     """Register agent subcommands on the main CLI parser."""
+    import argparse
+    from .cli import choice_map
     from .messages import catalog, installation_language
+
     labels = catalog(installation_language())
-    p_ag = sub.add_parser("agente", help=labels["cli_help_agent"])
-    p_ag.add_argument("carpeta")
-    p_ag.add_argument("tarea")
+    mode_type = choice_map(
+        {"ask": "preguntar", "read": "lectura", "edit": "edicion", "plan": "plan",
+         "preguntar": "preguntar", "lectura": "lectura", "edicion": "edicion"},
+        "ask, read, edit, plan",
+    )
+
+    p_ag = sub.add_parser("agent", aliases=["agente"], help=labels["cli_help_agent"])
+    p_ag.add_argument("carpeta", metavar="FOLDER")
+    p_ag.add_argument("tarea", metavar="TASK")
     p_ag.add_argument("-p", "--provider", choices=sorted(AGENTS), default="claude")
     p_ag.add_argument("-m", "--model", default=None)
     p_ag.add_argument("--effort", choices=["none", "low", "medium", "high", "xhigh", "max"])
     p_ag.add_argument("--data", default="personal")
     p_ag.add_argument("--timeout", type=float, default=1800)
-    p_ag.add_argument("--proyecto", default="general")
+    p_ag.add_argument("--project", dest="proyecto", default="general")
+    p_ag.add_argument("--proyecto", dest="proyecto", help=argparse.SUPPRESS)
     p_ag.add_argument("--session", help=labels["cli_help_agent_session"])
-    p_ag.add_argument("--modo", choices=permisos.MODES, help=labels["cli_help_agent_mode"])
-    p_ag.add_argument("--confirmo-gasto", action="store_true", help=labels["cli_help_agent_confirm_spend"])
+    p_ag.add_argument("--mode", dest="modo", type=mode_type, metavar="{ask,read,edit,plan}", help=labels["cli_help_agent_mode"])
+    p_ag.add_argument("--modo", dest="modo", type=mode_type, help=argparse.SUPPRESS)
+    p_ag.add_argument("--confirm-spend", dest="confirmo_gasto", action="store_true", help=labels["cli_help_agent_confirm_spend"])
+    p_ag.add_argument("--confirmo-gasto", dest="confirmo_gasto", action="store_true", help=argparse.SUPPRESS)
     p_ag.set_defaults(fn=_cmd_agente)
 
-    p_ch = sub.add_parser("cambios", help=labels["cli_help_changes"])
-    p_ch.add_argument("tarea")
+    p_ch = sub.add_parser("changes", aliases=["cambios"], help=labels["cli_help_changes"])
+    p_ch.add_argument("tarea", metavar="TASK")
     p_ch.add_argument("--json", action="store_true")
     p_ch.set_defaults(fn=_cmd_cambios)
 
-    p_ap = sub.add_parser("aplicar", help=labels["cli_help_apply"])
-    p_ap.add_argument("tarea")
-    p_ap.add_argument("--archivo", action="append", default=[])
-    p_ap.add_argument("--bloque", action="append", default=[])
-    p_ap.add_argument("--si", action="store_true")
+    p_ap = sub.add_parser("apply", aliases=["aplicar"], help=labels["cli_help_apply"])
+    p_ap.add_argument("tarea", metavar="TASK")
+    p_ap.add_argument("--file", dest="archivo", action="append", default=[])
+    p_ap.add_argument("--archivo", dest="archivo", action="append", help=argparse.SUPPRESS)
+    p_ap.add_argument("--hunk", dest="bloque", action="append", default=[])
+    p_ap.add_argument("--bloque", dest="bloque", action="append", help=argparse.SUPPRESS)
+    p_ap.add_argument("--yes", dest="si", action="store_true")
+    p_ap.add_argument("--si", dest="si", action="store_true", help=argparse.SUPPRESS)
     p_ap.set_defaults(fn=_cmd_aplicar)
 
-    p_ds = sub.add_parser("descartar", help=labels["cli_help_discard"])
-    p_ds.add_argument("tarea")
-    p_ds.add_argument("--si", action="store_true")
+    p_ds = sub.add_parser("discard", aliases=["descartar"], help=labels["cli_help_discard"])
+    p_ds.add_argument("tarea", metavar="TASK")
+    p_ds.add_argument("--yes", dest="si", action="store_true")
+    p_ds.add_argument("--si", dest="si", action="store_true", help=argparse.SUPPRESS)
     p_ds.set_defaults(fn=_cmd_descartar)
 
-    x = sub.add_parser("aprobar-plan", help=labels["cli_help_approve_plan"])
-    x.add_argument("tarea")
-    x.add_argument("--confirmo-gasto", action="store_true")
+    x = sub.add_parser("approve-plan", aliases=["aprobar-plan"], help=labels["cli_help_approve_plan"])
+    x.add_argument("tarea", metavar="TASK")
+    x.add_argument("--confirm-spend", dest="confirmo_gasto", action="store_true")
+    x.add_argument("--confirmo-gasto", dest="confirmo_gasto", action="store_true", help=argparse.SUPPRESS)
     x.set_defaults(fn=_cmd_aprobar_plan)
-    x = sub.add_parser("permisos", help=labels["cli_help_permissions"])
-    x.add_argument("proyecto", nargs="?", default="general")
-    x.add_argument("--modo", choices=permisos.MODES)
-    x.add_argument("--herramientas", help=labels["cli_help_permissions_tools"])
-    x.add_argument("--umbral", help=labels["cli_help_permissions_threshold"])
+
+    x = sub.add_parser("permissions", aliases=["permisos"], help=labels["cli_help_permissions"])
+    x.add_argument("proyecto", nargs="?", default="general", metavar="PROJECT")
+    x.add_argument("--mode", dest="modo", type=mode_type, metavar="{ask,read,edit,plan}")
+    x.add_argument("--modo", dest="modo", type=mode_type, help=argparse.SUPPRESS)
+    x.add_argument("--tools", dest="herramientas", help=labels["cli_help_permissions_tools"])
+    x.add_argument("--herramientas", dest="herramientas", help=argparse.SUPPRESS)
+    x.add_argument("--threshold", dest="umbral", help=labels["cli_help_permissions_threshold"])
+    x.add_argument("--umbral", dest="umbral", help=argparse.SUPPRESS)
     x.set_defaults(fn=_cmd_permisos)
-    x = sub.add_parser("aprobaciones", help=labels["cli_help_approvals"])
-    x.add_argument("--dias", type=float, default=7)
+
+    x = sub.add_parser("approvals", aliases=["aprobaciones"], help=labels["cli_help_approvals"])
+    x.add_argument("--days", dest="dias", type=float, default=7)
+    x.add_argument("--dias", dest="dias", type=float, help=argparse.SUPPRESS)
     x.set_defaults(fn=_cmd_aprobaciones)

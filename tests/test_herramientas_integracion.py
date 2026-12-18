@@ -109,7 +109,7 @@ class TestHerramientasIntegracion(unittest.TestCase):
                 with redirect_stderr(err):
                     rc_sin_auditar = cli_main(["herramientas", "--json"])
                 self.assertEqual(rc_sin_auditar, 2)
-                self.assertIn("--json requiere --auditar", err.getvalue())
+                self.assertIn("--json requiere --audit", err.getvalue())
 
 
 if __name__ == "__main__":

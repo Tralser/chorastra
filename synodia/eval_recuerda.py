@@ -102,8 +102,10 @@ def cmd(a):
 
 def register(sub):
     from . import messages
+    from .cli import choice_map
     labels = messages.catalog(messages.installation_language())
+    meas_type = choice_map({"recall": "recuerda", "recuerda": "recuerda"}, "recall")
     p = sub.add_parser("eval", help=labels["cli_help_eval"])
-    p.add_argument("medicion", choices=["recuerda"])
+    p.add_argument("medicion", type=meas_type, metavar="{recall}")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd)

@@ -269,29 +269,42 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
                 provider_setup.configure_language(home, lang)
                 parser = build_parser_for(home)
                 sub_action = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
-                registered = set(sub_action.choices.keys())
+                registered = {a.dest for a in sub_action._choices_actions}
                 grouped = {name for _, names in cli.HELP_GROUPS for name in names}
-                self.assertEqual(registered - grouped, set(), "Every subcommand must belong to a help group")
+                self.assertEqual(registered - grouped, set(), "Every canonical subcommand must belong to a help group")
                 labels = messages.catalog(lang)
                 cmd_helps = {a.dest: a.help or "" for a in sub_action._choices_actions}
+                advanced = {
+                    "reconcile", "dismiss", "tools", "eval", "local",
+                    "handoff", "delegate", "context", "account", "map", "commit-task",
+                }
                 for width in (80, 120):
                     for unicode_ok in (True, False):
                         th = term.Theme(color_mode="none", unicode_ok=unicode_ok, width=width, plain=True)
-                        out = cli.render_help(labels, cmd_helps, theme=th)
-                        self.assertNotIn("\x1b[", out)
-                        self.assertNotIn("…", out, f"Help truncated useful text at width={width} lang={lang}")
-                        for tag in ("D13", "D18", "D25", "D27", "D28", "Strata"):
-                            self.assertNotIn(tag, out)
-                        if not unicode_ok:
-                            out.encode("ascii" if lang == "en" else "cp1252")
-                        for line in out.splitlines():
-                            self.assertLessEqual(
-                                term.visible_len(line),
-                                width,
-                                f"Help overflow lang={lang} width={width} uni={unicode_ok}: {line!r}",
-                            )
+                        # Default --help: essential commands only (~16), no advanced commands, no Spanish aliases
+                        out_short = cli.render_help(labels, cmd_helps, show_all=False, theme=th)
+                        out_all = cli.render_help(labels, cmd_helps, show_all=True, theme=th)
+                        for adv in advanced:
+                            self.assertNotIn(f"\n  {adv} ", out_short)
+                            self.assertIn(f"\n  {adv} ", out_all)
+                        self.assertIn("--help all", out_short)
+                        for out in (out_short, out_all):
+                            self.assertNotIn("\x1b[", out)
+                            self.assertNotIn("…", out, f"Help truncated useful text at width={width} lang={lang}")
+                            for tag in ("D13", "D18", "D25", "D27", "D28", "Strata", "(0 tok)"):
+                                self.assertNotIn(tag, out)
+                            for es_alias in cli.SPANISH_COMMAND_ALIASES:
+                                self.assertNotIn(f"\n  {es_alias} ", out)
+                            if not unicode_ok:
+                                out.encode("ascii" if lang == "en" else "cp1252")
+                            for line in out.splitlines():
+                                self.assertLessEqual(
+                                    term.visible_len(line),
+                                    width,
+                                    f"Help overflow lang={lang} width={width} uni={unicode_ok}: {line!r}",
+                                )
                         for group_key, _ in cli.HELP_GROUPS:
-                            self.assertIn(labels[group_key], out)
+                            self.assertIn(labels[group_key], out_all)
 
     def test_all_renderers_fit_80_and_120_cols_without_clipping_useful_info(self):
         import tempfile
@@ -496,3 +509,128 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
             res = cli._run_with_progress(lambda: "ok", ["codex"], Path(tmp), ["A-1"], {"language": "en"}, enabled=True, stream=pipe, theme=tp)
         self.assertEqual(res, "ok")
         self.assertEqual(pipe.getvalue(), "")
+
+    def test_all_spanish_aliases_work_and_stay_hidden_from_help(self):
+        import argparse
+        import contextlib
+        import os
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from synodia import cli, provider_setup, ui_cmds
+
+        cap = {}
+        orig = argparse.ArgumentParser.parse_args
+
+        def fake(self, *a, **k):
+            cap["p"] = self
+            raise SystemExit(0)
+
+        argparse.ArgumentParser.parse_args = fake
+        try:
+            cli.main(["check"])
+        except SystemExit:
+            pass
+        finally:
+            argparse.ArgumentParser.parse_args = orig
+
+        parser = cap["p"]
+        sub_action = next(a for a in parser._actions if isinstance(a, argparse._SubParsersAction))
+
+        # 1. Every Spanish command alias resolves to the exact same handler as its English command.
+        sample_pairs = [
+            (["agent", ".", "task", "--mode", "edit", "--project", "p", "--confirm-spend"],
+             ["agente", ".", "task", "--modo", "edicion", "--proyecto", "p", "--confirmo-gasto"]),
+            (["changes", "T-1"], ["cambios", "T-1"]),
+            (["apply", "T-1", "--file", "a.py", "--hunk", "a.py:0", "--yes"],
+             ["aplicar", "T-1", "--archivo", "a.py", "--bloque", "a.py:0", "--si"]),
+            (["discard", "T-1", "--yes"], ["descartar", "T-1", "--si"]),
+            (["commit-task", "T-1", "--message", "fix", "--yes"],
+             ["commit-tarea", "T-1", "--mensaje", "fix", "--si"]),
+            (["orchestrator", "p", "--chain", "claude,ollama", "--executors", "ollama"],
+             ["orquestador", "p", "--cadena", "claude,ollama", "--ejecutores", "ollama"]),
+            (["approve-plan", "T-1", "--confirm-spend"],
+             ["aprobar-plan", "T-1", "--confirmo-gasto"]),
+            (["permissions", "p", "--mode", "read", "--tools", "all", "--threshold", "none"],
+             ["permisos", "p", "--modo", "lectura", "--herramientas", "todas", "--umbral", "sin"]),
+            (["approvals", "--days", "14"], ["aprobaciones", "--dias", "14"]),
+            (["project", "p", "--instructions", "f.md", "--add", "a.md", "--remove", "b.md"],
+             ["proyecto", "p", "--instrucciones", "f.md", "--agregar", "a.md", "--quitar", "b.md"]),
+            (["brief", "p", "update"], ["ficha", "p", "actualizar"]),
+            (["brief", "p", "view"], ["ficha", "p", "ver"]),
+            (["brief", "p", "history"], ["ficha", "p", "historial"]),
+            (["brief", "p", "accept"], ["ficha", "p", "aceptar"]),
+            (["brief", "p", "discard"], ["ficha", "p", "descartar"]),
+            (["search", "hello"], ["buscar", "hello"]),
+            (["usage", "--days", "3", "--by", "model"], ["consumo", "--dias", "3", "--por", "modelo"]),
+            (["usage", "--by", "mode"], ["consumo", "--por", "modo"]),
+            (["tools", "--audit", "--days", "5"], ["herramientas", "--auditar", "--dias", "5"]),
+            (["init", ".", "--approve", "1,2", "--yes"], ["nuevo", ".", "--aprobar", "1,2", "--si"]),
+            # Shared/English commands with Spanish option/value aliases:
+            (["ask", "hi", "--tool", "web", "--image", "a.png", "--history-budget", "economic", "--no-history", "--and", "q2", "--estimate"],
+             ["ask", "hi", "--herramienta", "web", "--imagen", "a.png", "--presupuesto", "economico", "--sin-historial", "--y", "q2", "--estimar"]),
+            (["list", "--pending", "--since", "2026-12-01"], ["list", "--pendientes", "--desde", "2026-12-01"]),
+            (["report", "--days", "10", "--since", "2026-12-01"], ["report", "--dias", "10", "--desde", "2026-12-01"]),
+            (["verdict", "T-1", "accepted", "--attempt", "A-1", "--by", "human"],
+             ["verdict", "T-1", "aceptada", "--intento", "A-1", "--por", "humano"]),
+            (["verdict", "T-1", "rejected"], ["verdict", "T-1", "rechazada"]),
+            (["app", "--shortcut", "desk"], ["app", "--acceso-directo", "desk"]),
+            (["plan", "goal", "--budget", "deep", "--chain", "ollama", "--executors", "ollama", "--step", "1", "--yes"],
+             ["plan", "goal", "--presupuesto", "profundo", "--cadena", "ollama", "--ejecutores", "ollama", "--paso", "1", "--si"]),
+            (["chat", "p", "s", "--title", "t", "--pin", "--export", "o.md", "--branch", "T-1", "--include"],
+             ["chat", "p", "s", "--titulo", "t", "--fijar", "--exportar", "o.md", "--rama", "T-1", "--incluir"]),
+            (["chat", "p", "s", "--unpin"], ["chat", "p", "s", "--desfijar"]),
+            (["eval", "recall"], ["eval", "recuerda"]),
+            (["gh", "--yes", "pr", "list"], ["gh", "--si", "pr", "list"]),
+        ]
+        covered_aliases = set()
+        for en_argv, es_argv in sample_pairs:
+            if es_argv[0] in cli.SPANISH_COMMAND_ALIASES:
+                covered_aliases.add(es_argv[0])
+            en_ns = vars(parser.parse_args(en_argv))
+            es_ns = vars(parser.parse_args(es_argv))
+            self.assertEqual(en_ns["fn"], es_ns["fn"], f"{en_argv} vs {es_argv}")
+            en_cmp = {k: v for k, v in en_ns.items() if k != "cmd"}
+            es_cmp = {k: v for k, v in es_ns.items() if k != "cmd"}
+            # Normalization differences for 'all'/'todas' and 'none'/'sin' happen in _cmd_permisos
+            if en_argv[0] != "permissions":
+                self.assertEqual(en_cmp, es_cmp, f"Mismatch for {en_argv} vs {es_argv}")
+        self.assertEqual(covered_aliases, set(cli.SPANISH_COMMAND_ALIASES), "Every Spanish command alias must be tested")
+
+        # 2. Hidden Spanish option flags do not appear in subcommand --help output.
+        hidden_flags = (
+            "--si", "--confirmo-gasto", "--modo", "--desde", "--pendientes",
+            "--sin-historial", "--estimar", "--herramienta", "--imagen",
+            "--acceso-directo", "--dias", "--por", "--presupuesto", "--intento",
+            "--archivo", "--bloque", "--mensaje", "--cadena", "--ejecutores",
+            "--paso", "--instrucciones", "--agregar", "--quitar", "--titulo",
+            "--fijar", "--desfijar", "--exportar", "--rama", "--incluir",
+            "--aprobar", "--auditar", "--umbral",
+        )
+        import re as _re
+        for name in {a.dest for a in sub_action._choices_actions}:
+            sub_help = sub_action.choices[name].format_help()
+            for flag in hidden_flags:
+                self.assertIsNone(
+                    _re.search(rf"{_re.escape(flag)}(?![A-Za-z0-9_-])", sub_help),
+                    f"Hidden flag {flag} leaked in `{name} --help`",
+                )
+
+        # 3. `synodia --help all` works via cli.main and web command palette exposes only English IDs.
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            for lang in ("en", "es"):
+                provider_setup.configure_language(home, lang)
+                with patch.dict(os.environ, {"SYNODIA_HOME": str(home)}):
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        with self.assertRaises(SystemExit) as cm:
+                            cli.main(["--plain", "--help", "all"])
+                    self.assertEqual(cm.exception.code, 0)
+                    out = buf.getvalue()
+                    self.assertIn("reconcile", out)
+                    self.assertIn("commit-task", out)
+                    for es_alias in cli.SPANISH_COMMAND_ALIASES:
+                        self.assertNotIn(f"\n  {es_alias} ", out)
+                cat_ids = {c["id"] for c in ui_cmds.catalog(["ollama"], lang=lang)["commands"]}
+                self.assertEqual(cat_ids & set(cli.SPANISH_COMMAND_ALIASES), set())

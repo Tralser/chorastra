@@ -198,7 +198,7 @@ class TestUiAgent(unittest.TestCase):
             self.assertEqual(
                 argv,
                 [
-                    sys.executable, "-B", "-m", "synodia", "agente",
+                    sys.executable, "-B", "-m", "synodia", "agent",
                     str(folder.resolve()), "arregla el bug",
                     "-p", "agy", "--data", "public", "--effort", "high",
                 ],

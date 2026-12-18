@@ -40,18 +40,19 @@ class Catalogo(unittest.TestCase):
         return vars(self.p.parse_args(ui_cmds.build(cid, args, PROVS, confirmed)[4:]))
 
     def test_cubre_todos_los_subcomandos(self):
-        subs = next(a for a in self.p._actions if isinstance(a, argparse._SubParsersAction)).choices
+        sub_action = next(a for a in self.p._actions if isinstance(a, argparse._SubParsersAction))
+        subs = {a.dest for a in sub_action._choices_actions}
         cubiertos = {c["argv"][0] for c in ui_cmds.CATALOG} | set(ui_cmds.EXCLUDED)
-        self.assertEqual(set(subs) - cubiertos, set())
+        self.assertEqual(subs - cubiertos, set())
 
     def test_argv_lo_entiende_la_cli(self):
-        ns = self.parse("plan-ejecutar", {"tarea": "T-1", "paso": ["2"]}, True)
-        self.assertEqual((ns["args"], ns["paso"], ns["si"]), (["ejecutar", "T-1"], [2], True))
+        ns = self.parse("plan-run", {"tarea": "T-1", "paso": ["2"]}, True)
+        self.assertEqual((ns["args"], ns["paso"], ns["si"]), (["run", "T-1"], [2], True))
         ns = self.parse("note-add", {"kind": "decision", "text": "-x hola"})
         self.assertEqual((ns["action"], ns["kind"], ns["text"]), ("add", "decision", "-x hola"))
         ns = self.parse("ask", {"prompt": "--help", "provider": ["codex"], "y": "a\nb", "effort": "xhigh"})
         self.assertEqual((ns["prompt"], ns["more"], ns["effort"]), ("--help", ["a", "b"], "xhigh"))
-        ns = self.parse("orquestador", {"cadena": ["claude", "codex"], "ejecutores": ["agy"]})
+        ns = self.parse("orchestrator", {"cadena": ["claude", "codex"], "ejecutores": ["agy"]})
         self.assertEqual((ns["cadena"], ns["ejecutores"]), ("claude,codex", "agy"))
         ns = self.parse("quota-set", {"provider": "codex", "remaining": "5"})
         self.assertEqual((ns["action"], ns["provider"], ns["remaining"]), ("set", "codex", 5.0))
@@ -63,21 +64,22 @@ class Catalogo(unittest.TestCase):
     def test_rechaza_valores_invalidos(self):
         malos = [("show", {"tarea": "T-1; rm"}), ("ask", {"prompt": "x", "provider": ["nadie"]}),
                  ("ask", {"prompt": "x", "model": "m"}), ("list", {"n": "-1"}), ("show", {}),
-                 ("show", {"tarea": "T-1", "extra": 1}), ("buscar", {"texto": "a\nb"}),
-                 ("plan", {"objetivo": "ejecutar T-1"}), ("agente", {"carpeta": "/no/existe", "tarea_txt": "x"}),
+                 ("show", {"tarea": "T-1", "extra": 1}), ("search", {"texto": "a\nb"}),
+                 ("plan", {"objetivo": "run T-1"}), ("plan", {"objetivo": "ejecutar T-1"}),
+                 ("agent", {"carpeta": "/no/existe", "tarea_txt": "x"}),
                  ("nada", {})]
         for cid, args in malos:
             with self.subTest(cid=cid, args=args), self.assertRaises(ValueError):
                 ui_cmds.build(cid, args, PROVS)
 
     def test_confirmacion_solo_al_confirmar(self):
-        self.assertNotIn("--si", ui_cmds.build("aplicar", {"tarea": "T-1"}, PROVS))
-        self.assertIn("--si", ui_cmds.build("aplicar", {"tarea": "T-1"}, PROVS, True))
+        self.assertNotIn("--yes", ui_cmds.build("apply", {"tarea": "T-1"}, PROVS))
+        self.assertIn("--yes", ui_cmds.build("apply", {"tarea": "T-1"}, PROVS, True))
         f = ui_cmds.BY_ID["follow"]
         self.assertFalse(ui_cmds.needs_confirm(f, {"op": "compare"}))
         self.assertTrue(ui_cmds.needs_confirm(f, {"op": "critique"}))
-        self.assertFalse(ui_cmds.needs_confirm(ui_cmds.BY_ID["nuevo"], {"carpeta": "."}))
-        self.assertTrue(ui_cmds.needs_confirm(ui_cmds.BY_ID["nuevo"], {"carpeta": ".", "aprobar": "1"}))
+        self.assertFalse(ui_cmds.needs_confirm(ui_cmds.BY_ID["init"], {"carpeta": "."}))
+        self.assertTrue(ui_cmds.needs_confirm(ui_cmds.BY_ID["init"], {"carpeta": ".", "aprobar": "1"}))
 
     def test_selector_de_carpeta(self):
         with tempfile.TemporaryDirectory() as d:

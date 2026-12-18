@@ -244,7 +244,7 @@ def programar(home, p, popen=subprocess.Popen, env=None) -> bool:
 
         argv = [
             sys.executable, "-B", "-m", "synodia",
-            "ficha", p, "actualizar",
+            "brief", p, "update",
         ]
         popen(
             argv,
@@ -395,16 +395,23 @@ def cmd_ficha(a) -> int:
 
 
 def register(sub) -> None:
-    """Register the `synodia ficha` subcommand."""
+    """Register the `synodia brief` subcommand (with `ficha` as hidden alias)."""
+    from .cli import choice_map
     labels = messages.catalog(messages.installation_language())
-    x = sub.add_parser("ficha", help=labels["cli_help_ficha"])
-    x.add_argument("proyecto", metavar="P")
+    action_type = choice_map(
+        {"view": "ver", "update": "actualizar", "history": "historial", "accept": "aceptar", "discard": "descartar",
+         "ver": "ver", "actualizar": "actualizar", "historial": "historial", "aceptar": "aceptar", "descartar": "descartar"},
+        "view, update, history, accept, discard",
+    )
+    x = sub.add_parser("brief", aliases=["ficha"], help=labels["cli_help_ficha"])
+    x.add_argument("proyecto", metavar="PROJECT")
     x.add_argument(
         "accion",
         nargs="?",
         default="ver",
-        choices=("ver", "actualizar", "historial", "aceptar", "descartar"),
+        type=action_type,
+        metavar="{view,update,history,accept,discard}",
     )
-    x.add_argument("--version", metavar="V", help=labels["cli_help_ficha_version"])
+    x.add_argument("--version", metavar="VERSION", help=labels["cli_help_ficha_version"])
     x.add_argument("--json", action="store_true", help=labels["cli_help_ficha_json"])
     x.set_defaults(fn=cmd_ficha)

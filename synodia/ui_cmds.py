@@ -26,8 +26,8 @@ from .memory import KINDS
 
 EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"]
 DATA = ["personal", "public", "synthetic", "work"]
-BUDGETS = ["economico", "normal", "profundo"]
-MODOS = ["preguntar", "lectura", "edicion", "plan"]
+BUDGETS = ["economic", "normal", "deep"]
+MODOS = ["ask", "read", "edit", "plan"]
 P = "providers"                                  # resolved from the provider registry when serving the catalog
 
 
@@ -66,12 +66,12 @@ CATALOG = [
        F("model", "text", "--model", "cmd_field_ask_model"),
        F("auditor", "choice", "--auditor", "cmd_field_ask_auditor", choices=P),
        F("auditor_model", "text", "--auditor-model", "cmd_field_ask_auditor_model"),
-       F("y", "multi", "--y", "cmd_field_ask_y"),
+       F("y", "multi", "--and", "cmd_field_ask_y"),
        F("data", "choice", "--data", "cmd_field_data", choices=DATA, dflt="personal"),
        F("effort", "choice", "--effort", "cmd_field_effort", choices=EFFORTS),
        F("project", "name", "--project", "cmd_field_project"), SESS,
        F("memory", "name", "--memory", "cmd_field_ask_memory"),
-       F("presupuesto", "choice", "--presupuesto", "cmd_field_history_budget", choices=BUDGETS),
+       F("presupuesto", "choice", "--history-budget", "cmd_field_history_budget", choices=BUDGETS),
        F("budget", "int", "--budget", "cmd_field_memory_budget"),
        F("use_reserve", "bool", "--use-reserve", "cmd_field_use_reserve")],
       run="launch", risk="gasto", preview="estimar",
@@ -89,61 +89,61 @@ CATALOG = [
        F("question", "area", "--question", "cmd_field_prompt"), F("repo", "folder", "--repo", "cmd_field_repo"),
        F("budget", "int", "--budget", "cmd_field_budget")], help="cmd_help_context"),
     C("verdict", "cmd_group_query", "cmd_title_verdict", ["verdict"],
-      [TASK, F("value", "choice", None, "cmd_field_verdict", True, ["aceptada", "rechazada"]),
-       F("intento", "attempt", "--intento", "cmd_field_attempt_only"), F("note", "text", "--note", "cmd_field_note"),
-       F("por", "choice", "--por", "cmd_field_reviewer", choices=["humano", "claude"], dflt="humano")]),
+      [TASK, F("value", "choice", None, "cmd_field_verdict", True, ["accepted", "rejected"]),
+       F("intento", "attempt", "--attempt", "cmd_field_attempt_only"), F("note", "text", "--note", "cmd_field_note"),
+       F("por", "choice", "--by", "cmd_field_reviewer", choices=["human", "claude"], dflt="human")]),
     C("show", "cmd_group_query", "cmd_title_show", ["show"], [TASK]),
     C("list", "cmd_group_query", "cmd_title_list", ["list"],
-      [F("n", "int", "-n", "cmd_field_how_many"), F("pendientes", "bool", "--pendientes", "cmd_field_pending_only"),
-       F("desde", "text", "--desde", "cmd_field_since")]),
+      [F("n", "int", "-n", "cmd_field_how_many"), F("pendientes", "bool", "--pending", "cmd_field_pending_only"),
+       F("desde", "text", "--since", "cmd_field_since")]),
     C("cancel", "cmd_group_query", "cmd_title_cancel", ["cancel"], [TASK]),
     C("dismiss", "cmd_group_query", "cmd_title_dismiss", ["dismiss"],
       [TASK, F("reason", "text", "--reason", "cmd_field_reason")]),
     C("sessions", "cmd_group_projects", "cmd_title_sessions", ["sessions"]),
-    C("buscar", "cmd_group_projects", "cmd_title_buscar", ["buscar"],
+    C("search", "cmd_group_projects", "cmd_title_buscar", ["search"],
       [F("texto", "text", None, "cmd_field_text", True), PROJ, F("n", "int", "-n", "cmd_field_max")]),
     # 2. Plan and orchestrator --------------------------------------------------------------------------------------
-    C("orquestador", "cmd_group_orchestration", "cmd_title_orquestador", ["orquestador"],
+    C("orchestrator", "cmd_group_orchestration", "cmd_title_orquestador", ["orchestrator"],
       [F("proyecto", "name", None, "cmd_field_project", dflt="general"),
-       F("cadena", "multi", "--cadena", "cmd_field_chain", choices=P, join=","),
-       F("ejecutores", "multi", "--ejecutores", "cmd_field_executors", choices=P, join=",")],
+       F("cadena", "multi", "--chain", "cmd_field_chain", choices=P, join=","),
+       F("ejecutores", "multi", "--executors", "cmd_field_executors", choices=P, join=",")],
       help="cmd_help_orquestador"),
     C("plan", "cmd_group_orchestration", "cmd_title_plan", ["plan"],
       [F("objetivo", "area", None, "cmd_field_objective", True), F("project", "name", "--project", "cmd_field_project", dflt="general"),
        SESS, F("data", "choice", "--data", "cmd_field_data", choices=DATA, dflt="personal"),
-       F("presupuesto", "choice", "--presupuesto", "cmd_field_budget", choices=BUDGETS),
-       F("cadena", "multi", "--cadena", "cmd_field_chain_once", choices=P, join=","),
-       F("ejecutores", "multi", "--ejecutores", "cmd_field_executors_once", choices=P, join=","),
+       F("presupuesto", "choice", "--budget", "cmd_field_budget", choices=BUDGETS),
+       F("cadena", "multi", "--chain", "cmd_field_chain_once", choices=P, join=","),
+       F("ejecutores", "multi", "--executors", "cmd_field_executors_once", choices=P, join=","),
        F("use_reserve", "bool", "--use-reserve", "cmd_field_use_reserve")],
       run="launch", risk="gasto", preview="estimate", est=("cadena", "objetivo"),
       help="cmd_help_plan"),
-    C("plan-ejecutar", "cmd_group_orchestration", "cmd_title_plan_ejecutar", ["plan", "ejecutar"],
-      [TASK, F("paso", "multi", "--paso", "cmd_field_steps")],
-      run="launch", risk="gasto", confirm="--si", preview="dry",
+    C("plan-run", "cmd_group_orchestration", "cmd_title_plan_ejecutar", ["plan", "run"],
+      [TASK, F("paso", "multi", "--step", "cmd_field_steps")],
+      run="launch", risk="gasto", confirm="--yes", preview="dry",
       help="cmd_help_plan_ejecutar"),
-    C("aprobar-plan", "cmd_group_orchestration", "cmd_title_aprobar_plan", ["aprobar-plan"], [TASK],
-      run="launch", risk="gasto", confirm="--confirmo-gasto",
+    C("approve-plan", "cmd_group_orchestration", "cmd_title_aprobar_plan", ["approve-plan"], [TASK],
+      run="launch", risk="gasto", confirm="--confirm-spend",
       help="cmd_help_aprobar_plan"),
     # 3. Agent and changes ------------------------------------------------------------------------------------------
-    C("agente", "cmd_group_agents", "cmd_title_agente", ["agente"],
+    C("agent", "cmd_group_agents", "cmd_title_agente", ["agent"],
       [F("carpeta", "folder", None, "cmd_field_folder", True), F("tarea_txt", "area", None, "cmd_field_agent_task", True),
        F("provider", "choice", "--provider", "cmd_field_agent", choices=["agy", "claude", "codex"]), F("model", "text", "--model", "cmd_field_model"),
        F("effort", "choice", "--effort", "cmd_field_effort", choices=EFFORTS),
        F("data", "choice", "--data", "cmd_field_data", choices=DATA, dflt="personal"),
-       F("proyecto", "name", "--proyecto", "cmd_field_project"), F("modo", "choice", "--modo", "cmd_field_permissions", choices=MODOS),
+       F("proyecto", "name", "--project", "cmd_field_project"), F("modo", "choice", "--mode", "cmd_field_permissions", choices=MODOS),
        F("session", "name", "--session", "cmd_field_chat_session")],
-      run="launch", risk="gasto", confirm="--confirmo-gasto", preview="estimate", est=("provider", "tarea_txt"),
+      run="launch", risk="gasto", confirm="--confirm-spend", preview="estimate", est=("provider", "tarea_txt"),
       help="cmd_help_agente"),
-    C("cambios", "cmd_group_agents", "cmd_title_cambios", ["cambios"], [TASK], review=True,
+    C("changes", "cmd_group_agents", "cmd_title_cambios", ["changes"], [TASK], review=True,
       help="cmd_help_cambios"),
-    C("aplicar", "cmd_group_agents", "cmd_title_aplicar", ["aplicar"],
-      [TASK, F("archivo", "multi", "--archivo", "cmd_field_files_only"), F("bloque", "multi", "--bloque", "cmd_field_hunks_only")],
-      risk="irreversible", confirm="--si", preview="dry"),
-    C("descartar", "cmd_group_agents", "cmd_title_descartar", ["descartar"], [TASK],
-      risk="irreversible", confirm="--si", preview="dry"),
-    C("commit-tarea", "cmd_group_agents", "cmd_title_commit_tarea", ["commit-tarea"],
-      [TASK, F("mensaje", "area", "--mensaje", "cmd_field_message")],
-      risk="irreversible", confirm="--si", preview="dry"),
+    C("apply", "cmd_group_agents", "cmd_title_aplicar", ["apply"],
+      [TASK, F("archivo", "multi", "--file", "cmd_field_files_only"), F("bloque", "multi", "--hunk", "cmd_field_hunks_only")],
+      risk="irreversible", confirm="--yes", preview="dry"),
+    C("discard", "cmd_group_agents", "cmd_title_descartar", ["discard"], [TASK],
+      risk="irreversible", confirm="--yes", preview="dry"),
+    C("commit-task", "cmd_group_agents", "cmd_title_commit_tarea", ["commit-task"],
+      [TASK, F("mensaje", "area", "--message", "cmd_field_message")],
+      risk="irreversible", confirm="--yes", preview="dry"),
     C("delegate", "cmd_group_agents", "cmd_title_delegate", ["delegate"],
       [F("repo", "folder", "--repo", "cmd_field_repo", True), F("file", "text", "--file", "cmd_field_file", True),
        F("function", "text", "--function", "cmd_field_function", True), F("instruction", "area", "--instruction", "cmd_field_instruction", True),
@@ -158,34 +158,34 @@ CATALOG = [
       [TASK, F("to", "choice", "--to", "cmd_field_reassign_to", True, P), F("attempt", "attempt", "--attempt", "cmd_field_attempt"),
        F("model", "text", "--model", "cmd_field_model"), F("use_reserve", "bool", "--use-reserve", "cmd_field_use_reserve")],
       run="launch", risk="gasto", preview="estimate", est=("to", None)),
-    C("permisos", "cmd_group_agents", "cmd_title_permisos", ["permisos"],
-      [F("proyecto", "name", None, "cmd_field_project", True, dflt="general"), F("modo", "choice", "--modo", "cmd_field_mode", choices=MODOS),
-       F("herramientas", "text", "--herramientas", "cmd_field_tool_rules"), F("umbral", "int", "--umbral", "cmd_field_threshold")],
+    C("permissions", "cmd_group_agents", "cmd_title_permisos", ["permissions"],
+      [F("proyecto", "name", None, "cmd_field_project", True, dflt="general"), F("modo", "choice", "--mode", "cmd_field_mode", choices=MODOS),
+       F("herramientas", "text", "--tools", "cmd_field_tool_rules"), F("umbral", "int", "--threshold", "cmd_field_threshold")],
       help="cmd_help_permisos"),
-    C("aprobaciones", "cmd_group_agents", "cmd_title_aprobaciones", ["aprobaciones"], [F("dias", "int", "--dias", "cmd_field_days")]),
+    C("approvals", "cmd_group_agents", "cmd_title_aprobaciones", ["approvals"], [F("dias", "int", "--days", "cmd_field_days")]),
     # 4. Everything else --------------------------------------------------------------------------------------------
-    C("nuevo", "cmd_group_projects", "cmd_title_nuevo", ["nuevo"],
-      [F("carpeta", "folder", None, "cmd_field_folder", True), F("aprobar", "text", "--aprobar", "cmd_field_approve_items")],
-      risk="irreversible", risk_if=("aprobar", True), confirm="--si", preview="dry",
+    C("init", "cmd_group_projects", "cmd_title_nuevo", ["init"],
+      [F("carpeta", "folder", None, "cmd_field_folder", True), F("aprobar", "text", "--approve", "cmd_field_approve_items")],
+      risk="irreversible", risk_if=("aprobar", True), confirm="--yes", preview="dry",
       help="cmd_help_nuevo"),
-    C("proyecto", "cmd_group_projects", "cmd_title_proyecto", ["proyecto"],
+    C("project", "cmd_group_projects", "cmd_title_proyecto", ["project"],
       [F("proyecto", "name", None, "cmd_field_project", True, dflt="general"),
-       F("agregar", "multi", "--agregar", "cmd_field_add_files"), F("quitar", "multi", "--quitar", "cmd_field_remove_files")],
+       F("agregar", "multi", "--add", "cmd_field_add_files"), F("quitar", "multi", "--remove", "cmd_field_remove_files")],
       help="cmd_help_proyecto"),
-    C("ficha", "cmd_group_projects", "cmd_title_ficha", ["ficha"],
+    C("brief", "cmd_group_projects", "cmd_title_ficha", ["brief"],
       [F("proyecto", "name", None, "cmd_field_project", True, dflt="general"),
-       F("accion", "choice", None, "cmd_field_action", choices=["ver", "actualizar", "historial", "aceptar", "descartar"],
-         dflt="ver")], timeout=200,
+       F("accion", "choice", None, "cmd_field_action", choices=["view", "update", "history", "accept", "discard"],
+         dflt="view")], timeout=200,
       help="cmd_help_ficha"),
     C("chat", "cmd_group_projects", "cmd_title_chat", ["chat"],
       [F("proyecto", "name", None, "cmd_field_project", True, dflt="general"), F("sesion", "name", None, "cmd_field_session", True),
-       F("titulo", "text", "--titulo", "cmd_field_title"), F("fijar", "bool", "--fijar", "cmd_field_pin"),
-       F("desfijar", "bool", "--desfijar", "cmd_field_unpin"), F("rama", "text", "--rama", "cmd_field_branch_from"),
-       F("incluir", "bool", "--incluir", "cmd_field_include_turn")],
+       F("titulo", "text", "--title", "cmd_field_title"), F("fijar", "bool", "--pin", "cmd_field_pin"),
+       F("desfijar", "bool", "--unpin", "cmd_field_unpin"), F("rama", "text", "--branch", "cmd_field_branch_from"),
+       F("incluir", "bool", "--include", "cmd_field_include_turn")],
       help="cmd_help_chat"),
     C("map", "cmd_group_projects", "cmd_title_map", ["map"], [F("repo", "folder", "--repo", "cmd_field_repo")]),
     C("gh", "cmd_group_projects", "cmd_title_gh", ["gh"], [F("args", "words", None, "cmd_field_gh_args", True)],
-      risk="irreversible", confirm="--si", preview="dry", timeout=90,
+      risk="irreversible", confirm="--yes", preview="dry", timeout=90,
       help="cmd_help_gh"),
     C("memory-brief", "cmd_group_memory", "cmd_title_memory_brief", ["memory", "brief"],
       [F("consulta", "text", None, "cmd_field_for_task", True), PROJ, F("budget", "int", "--budget", "cmd_field_budget")]),
@@ -199,16 +199,16 @@ CATALOG = [
        F("ref", "text", "--ref", "cmd_field_ref"), PROJ]),
     C("note-close", "cmd_group_memory", "cmd_title_note_close", ["note", "close"], [F("id", "int", None, "cmd_field_id", True)]),
     C("report", "cmd_group_reports", "cmd_title_report", ["report"],
-      [F("days", "int", "--days", "cmd_field_days"), F("desde", "text", "--desde", "cmd_field_since")]),
-    C("consumo", "cmd_group_reports", "cmd_title_consumo", ["consumo"],
-      [F("dias", "int", "--dias", "cmd_field_days"), F("por", "choice", "--por", "cmd_field_group_by", choices=["modo", "modelo"])]),
+      [F("days", "int", "--days", "cmd_field_days"), F("desde", "text", "--since", "cmd_field_since")]),
+    C("usage", "cmd_group_reports", "cmd_title_consumo", ["usage"],
+      [F("dias", "int", "--days", "cmd_field_days"), F("por", "choice", "--by", "cmd_field_group_by", choices=["mode", "model"])]),
     C("check", "cmd_group_reports", "cmd_title_check", ["check"], help="cmd_help_check"),
-    C("eval-recuerda", "cmd_group_reports", "cmd_title_eval_recuerda", ["eval", "recuerda"],
+    C("eval-recall", "cmd_group_reports", "cmd_title_eval_recuerda", ["eval", "recall"],
       timeout=2500, help="cmd_help_eval_recuerda"),
     C("handoff", "cmd_group_reports", "cmd_title_handoff", ["handoff"],
       [F("write", "bool", "--write", "cmd_field_write_handoff")]),
-    C("herramientas", "cmd_group_reports", "cmd_title_herramientas", ["herramientas"],
-      [F("auditar", "bool", "--auditar", "cmd_field_audit_argv"), F("dias", "int", "--dias", "cmd_field_days")]),
+    C("tools", "cmd_group_reports", "cmd_title_herramientas", ["tools"],
+      [F("auditar", "bool", "--audit", "cmd_field_audit_argv"), F("dias", "int", "--days", "cmd_field_days")]),
     C("reconcile", "cmd_group_reports", "cmd_title_reconcile", ["reconcile"]),
     C("quota-set", "cmd_group_models", "cmd_title_quota_set", ["quota", "set"],
       [F("provider", "choice", None, "cmd_field_provider", True, P), F("remaining", "int", "--remaining", "cmd_field_remaining_pct", True),
@@ -217,7 +217,16 @@ CATALOG = [
     C("account", "cmd_group_models", "cmd_title_account", ["account", "set"],
       [F("provider", "choice", None, "cmd_field_provider", True, P), F("label", "text", None, "cmd_field_label", True)]),
 ]
+_ID_ALIASES = {
+    "agente": "agent", "cambios": "changes", "aplicar": "apply", "descartar": "discard",
+    "commit-tarea": "commit-task", "orquestador": "orchestrator", "aprobar-plan": "approve-plan",
+    "permisos": "permissions", "aprobaciones": "approvals", "proyecto": "project",
+    "ficha": "brief", "buscar": "search", "consumo": "usage", "herramientas": "tools",
+    "nuevo": "init", "plan-ejecutar": "plan-run", "eval-recuerda": "eval-recall",
+}
 BY_ID = {c["id"]: c for c in CATALOG}
+for _old, _new in _ID_ALIASES.items():
+    BY_ID[_old] = BY_ID[_new]
 EXCLUDED = {"ui": "es esta misma ventana", "app": "es esta misma ventana",
             "local": "servidor hasta Ctrl+C; las consultas ya levantan el lanzador local bajo demanda"}
 
@@ -292,7 +301,7 @@ def _value(field: dict, v, providers: set[str], tr: dict[str, str]):
             raise ValueError(tr["cmd_err_too_many"].format(label=lbl))
         if choices is not None and any(x not in choices for x in items):
             raise ValueError(tr["cmd_err_invalid_choice"].format(label=lbl))
-        if field["flag"] == "--paso" and not all(x.isdigit() for x in items):
+        if field["flag"] in ("--step", "--paso") and not all(x.isdigit() for x in items):
             raise ValueError(tr["cmd_err_steps_numbers"])
         return [field["join"].join(items)] if field.get("join") and items else items
     if t == "int":
@@ -366,9 +375,9 @@ def build(cmd_id: str, args, providers: set[str], confirmed: bool = False, extra
             for v in vals:
                 opts.append(f["flag"] if f["t"] == "bool" else
                             f"{f['flag']}={v}" if f["flag"].startswith("--") else f"{f['flag']}{v}")
-    if cmd_id == "plan" and pos and pos[0].split()[:1] == ["ejecutar"]:
+    if cmd["id"] == "plan" and pos and pos[0].split()[:1] in (["run"], ["ejecutar"]):
         raise ValueError(tr["cmd_err_plan_objective"])
-    if cmd_id == "ask" and args.get("model") and len(args.get("provider") or []) != 1:
+    if cmd["id"] == "ask" and args.get("model") and len(args.get("provider") or []) != 1:
         raise ValueError(tr["cmd_err_model_single_provider"])
     if confirmed and cmd["confirm"]:
         opts.append(cmd["confirm"])

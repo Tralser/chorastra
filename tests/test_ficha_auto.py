@@ -456,7 +456,7 @@ class TestFichaAuto(unittest.TestCase):
         kw = popen.call_args.kwargs
         self.assertEqual(
             argv,
-            [sys.executable, "-B", "-m", "synodia", "ficha", "p", "actualizar"],
+            [sys.executable, "-B", "-m", "synodia", "brief", "p", "update"],
         )
         self.assertEqual(kw["stdin"], subprocess.DEVNULL)
         self.assertEqual(kw["stdout"], subprocess.DEVNULL)
@@ -518,7 +518,7 @@ class TestFichaAuto(unittest.TestCase):
         )
         self.assertEqual(
             popen.call_args.args[0][-3:],
-            ["ficha", "agente-local", "actualizar"],
+            ["brief", "agente-local", "update"],
         )
 
     def test_al_terminar_no_depende_del_limite_del_lote(self):

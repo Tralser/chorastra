@@ -258,7 +258,7 @@ class TestUiUpload(Base):
         finally:
             srv.shutdown()
         argv = ui.ask_argv({"prompt": "¿qué ves?", "providers": ["qwen-4b"], "images": [ref["sha256_16"]]}, self.home)
-        i = argv.index("--imagen")
+        i = argv.index("--image")
         self.assertEqual(Path(argv[i + 1]), saved)
         self.assertLess(i, argv.index("--"))
         for bad in (["../../x"], ["0" * 16], "abc", [ref["sha256_16"]] * 5):
