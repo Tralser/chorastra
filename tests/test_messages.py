@@ -537,7 +537,7 @@ class TestMessages(unittest.TestCase):
                     with contextlib.redirect_stdout(buf):
                         rc = cli.main(["models"])
                     self.assertEqual(rc, 0)
-                    self.assertIn(cat["models_header"], buf.getvalue())
+                    self.assertIn(cat["cli_models_title"], buf.getvalue())
 
                     buf = io.StringIO()
                     with contextlib.redirect_stdout(buf):
@@ -568,8 +568,8 @@ class TestMessages(unittest.TestCase):
 
     def test_cli_renderers_have_no_uncatalogued_prose(self):
         targets = (
-            (health, ("checks", "render")),
-            (models, ("render",)),
+            (health, ("checks", "render", "render_check")),
+            (models, ("render", "format_window_line", "short_window_label")),
             (report, ("render",)),
             (consumo, ("render_estimate", "render_por_modo", "render_por_modelo", "preview")),
             (permisos, ("render",)),
@@ -577,7 +577,7 @@ class TestMessages(unittest.TestCase):
         )
         spanish_chars = re.compile(r"[áéíóúüñÁÉÍÓÚÜÑ¿¡«»]")
         prose = re.compile(r"[A-Za-zÀ-ÿ]{2,}\s+[A-Za-zÀ-ÿ]{2,}")
-        allowed = {"elección del cliente", "5 horas", "quick_check: "}
+        allowed = {"elección del cliente", "5 horas", "weekly limit remaining", "five hour limit remaining"}
         findings = []
         for module, fn_names in targets:
             tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))

@@ -66,6 +66,19 @@ DEFAULT_ICON_COLORS: dict[str, str] = {
 }
 
 _UNICODE_PROBE = "".join(UNICODE_SYMBOLS.values()) + "▐█▌░"
+_ASCII_FALLBACK_TRANS = str.maketrans({
+    "·": "|",
+    "…": "...",
+    "→": "->",
+    "−": "-",
+    "—": "-",
+    "–": "-",
+    "«": '"',
+    "»": '"',
+    "“": '"',
+    "”": '"',
+    "≥": ">=",
+})
 _PLAIN = False
 
 
@@ -236,6 +249,8 @@ class Theme:
 
     def truncate(self, text: str, max_width: int | None = None) -> str:
         """Truncate text to max_width visible columns without breaking ANSI escapes."""
+        if not self.unicode_ok:
+            text = text.translate(_ASCII_FALLBACK_TRANS)
         limit = self.width if max_width is None else max(1, int(max_width))
         if visible_len(text) <= limit:
             return text
@@ -303,7 +318,7 @@ class Theme:
         tone = self.quota_tone(val, reserve=reserve)
         pct_num = f"{round(val):>3d}%" if val == int(val) or val >= 1 else f"{val:>3.1f}%"
         pct_tone = tone if tone in ("warn", "error") else "cream"
-        return f"{bar}  {self.style(pct_num, pct_tone)}"
+        return f"{bar} {self.style(pct_num, pct_tone)}"
 
     def header(self, title: str, right: str = "") -> str:
         """Render the Planetarium command header with 2-space indent."""

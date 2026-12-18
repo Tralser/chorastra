@@ -92,9 +92,11 @@ class TestWorkcopyAndAgent(unittest.TestCase):
             store.claim(aid)
             store.attempt_finish(aid, "succeeded", output="ok")
             status_before = _git(repo, "status", "--porcelain")
-            self.assertIn("Pruebas de la carpeta real: sin ejecutar", commit_tarea.commit(store, tid, None, False))
+            from synodia import messages
+            expected_tests = messages.text("cli_commit_tests", tests=messages.text("cli_commit_tests_none"))
+            self.assertIn(expected_tests, commit_tarea.commit(store, tid, None, False))
             self.assertEqual(_git(repo, "status", "--porcelain"), status_before)
-            self.assertIn("Commit", commit_tarea.commit(store, tid, "Ajusta el archivo", True))
+            self.assertIn(messages.text("cli_commit_saved", sha="").split()[0], commit_tarea.commit(store, tid, "Ajusta el archivo", True))
             self.assertEqual(_git(repo, "show", "--format=", "--name-only", "HEAD").strip(), "aplicado.txt")
             self.assertIn("Co-Authored-By: Codex <noreply@openai.com>", _git(repo, "log", "-1", "--format=%B"))
             self.assertEqual(_git(repo, "status", "--porcelain").strip(), "MM ajeno.txt")

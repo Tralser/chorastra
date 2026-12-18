@@ -299,10 +299,12 @@ class TestQuotaReserve(Base):
         observe("codex", "available", "codex app-server", window=f"Codex Extra / {weekly}", remaining=70)
         observe("opencode-free", "available", "observación manual", window=weekly, remaining=90)
 
-        models = render(overview(self.store, {}))
-        self.assertIn("semanal 17% · 5 horas 8%", models)
-        self.assertNotIn("semanal 32%", models)
-        self.assertIn("semanal 98% · Codex Extra / semanal 70%", models)
+        models = render(overview(self.store, {}), {"language": "es"})
+        self.assertIn("17%  semana", models)
+        self.assertIn("8%  5 h", models)
+        self.assertNotIn("32%", models)
+        self.assertIn("98%  semana", models)
+        self.assertIn("70%  Codex Extra / semana", models)
         self.assertNotIn("opencode-free", models)
 
         providers = {row["name"]: row for row in state(self.store, {})["providers"]}

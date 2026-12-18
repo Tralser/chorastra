@@ -108,7 +108,7 @@ class TestThemeRendering(unittest.TestCase):
 
         ta = term.Theme(color_mode="none", unicode_ok=False, width=80)
         self.assertEqual(ta.quota_bar(30), "[###-------]")
-        self.assertEqual(ta.quota_meter(30), "[###-------]   30%")
+        self.assertEqual(ta.quota_meter(30), "[###-------]  30%")
 
     def test_truncation_respects_width_and_closes_ansi(self):
         t = term.Theme(color_mode="24", unicode_ok=True, width=80)
@@ -162,3 +162,57 @@ class TestThemeRendering(unittest.TestCase):
         with term.Progress(tplain, stream=tty2) as p:
             p.update("  ◐ Codex · working 3 s")
         self.assertEqual(tty2.getvalue(), "")
+
+
+class TestCheckAndModelsPlanetarium(unittest.TestCase):
+    def _seeded_store(self, temp_dir):
+        import time
+        from pathlib import Path
+        from synodia.store import Store
+
+        now = time.time()
+        in_2h = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + 7200))
+        in_3d = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + 3 * 86400))
+        store = Store(Path(temp_dir) / "synodia.db")
+        store.observe_quota("codex", "available", "codex app-server", window="Five Hour Limit Remaining", remaining=3.0, resets_at=in_2h)
+        store.observe_quota("codex", "available", "codex app-server", window="Weekly Limit Remaining", remaining=48.0, resets_at=in_3d)
+        store.observe_quota("agy", "available", "agy", scope="Gemini Models", window="Gemini Models / Five Hour Limit Remaining", remaining=96.0)
+        store.observe_quota("agy", "available", "agy", scope="Gemini Models", window="Gemini Models / Weekly Limit Remaining", remaining=84.0, resets_at=in_3d)
+        return store
+
+    def test_check_and_models_fit_80_and_120_cols_plain_ascii_and_bilingual(self):
+        import tempfile
+        from synodia import health, models
+        from synodia.policy import DEFAULT_CONFIG
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = self._seeded_store(tmp)
+            for lang in ("en", "es"):
+                cfg = {**DEFAULT_CONFIG, "language": lang}
+                for width in (80, 120):
+                    for unicode_ok in (True, False):
+                        th = term.Theme(color_mode="none", unicode_ok=unicode_ok, width=width, plain=True)
+                        chk, rc = health.render_check(store, cfg, inside=frozenset({"claude"}), theme=th)
+                        self.assertEqual(rc, 0)
+                        mod = models.render(models.overview(store, cfg), cfg, theme=th)
+                        for out in (chk, mod):
+                            self.assertNotIn("\x1b[", out)
+                            self.assertNotIn("D13", out)
+                            self.assertNotIn("Five Hour Limit Remaining", out)
+                            self.assertNotIn("Weekly Limit Remaining", out)
+                            self.assertNotIn("quick_check", out)
+                            self.assertNotIn("AVISO", out)
+                            if not unicode_ok:
+                                out.encode("ascii" if lang == "en" else "cp1252")
+                            for line in out.splitlines():
+                                self.assertLessEqual(
+                                    term.visible_len(line),
+                                    width,
+                                    f"lang={lang} width={width} unicode={unicode_ok} overflow: {line!r}",
+                                )
+                        if not unicode_ok:
+                            self.assertIn("[", mod)
+                        self.assertIn("3%", mod)
+                        self.assertIn("48%", mod)
+                        self.assertIn("96%", mod)
+                        self.assertIn("84%", mod)

@@ -6,8 +6,20 @@ from __future__ import annotations
 import subprocess
 import time
 
-from . import adapters as ad, messages
+from . import adapters as ad, messages, term
 from .router import _ts, quota_windows
+
+DISPLAY_NAMES = {
+    "codex": "Codex",
+    "agy": "Gemini",
+    "agy-claude": "Agy Claude",
+    "claude": "Claude",
+}
+
+
+def display_name(provider: str) -> str:
+    """Friendly Planetarium name for a provider."""
+    return DISPLAY_NAMES.get(provider, provider)
 
 NOTE_KEYS = {
     "claude": "models_note_claude",
@@ -104,6 +116,61 @@ def _local(iso: str, cfg=None) -> str:
     return messages.text("models_in_left", cfg, stamp=time.strftime("%d-%m %H:%M", time.localtime(t)), left=left(iso)) if t else iso
 
 
+def format_reset(iso: str | None, cfg=None, now: float | None = None) -> str | None:
+    """Format reset time concisely: '21:46' within 24 h, or '20 Dec' / '20 dic' further out."""
+    if not iso:
+        return None
+    ts = _ts(iso)
+    if ts is None:
+        return iso
+    ref = time.time() if now is None else now
+    lt = time.localtime(ts)
+    if abs(ts - ref) < 86400:
+        return time.strftime("%H:%M", lt)
+    months = messages.text("cli_months_short", cfg).split(",")
+    mon = months[lt.tm_mon - 1] if 1 <= lt.tm_mon <= len(months) else time.strftime("%b", lt)
+    return f"{lt.tm_mday} {mon}"
+
+
+def short_window_label(name: str, cfg=None) -> str:
+    """Map canonical window names to concise Planetarium labels ('5 h', 'week' / 'semana')."""
+    raw = (name or "").split(" / ")[-1].strip()
+    prefix = (name or "").rpartition(" / ")[0].strip()
+    key = {
+        "semanal": "cli_win_week_short",
+        "weekly limit remaining": "cli_win_week_short",
+        "5 horas": "cli_win_five_short",
+        "five hour limit remaining": "cli_win_five_short",
+        "cuota": "cli_quota_word",
+    }.get(raw.casefold())
+    label = messages.text(key, cfg) if key else raw
+    return f"{prefix} / {label}" if prefix else label
+
+
+def ordered_windows(wins: list[dict]) -> list[dict]:
+    """Order windows for visual display: 5-hour window first, then weekly, then any extras."""
+    def rank(w: dict) -> tuple[int, str]:
+        name = (w.get("window") or "").casefold()
+        if "5 horas" in name or "five hour" in name:
+            return (0, name)
+        if name == "semanal" or name == "weekly limit remaining":
+            return (1, name)
+        return (2, name)
+    return sorted(wins, key=rank)
+
+
+def format_window_line(w: dict, theme: term.Theme, cfg=None, *, reserve: float = 5.0, now: float | None = None) -> str:
+    """Format one quota bar + percentage + short window name + optional reset time."""
+    meter = theme.quota_meter(w["remaining"], reserve=reserve)
+    wlabel = theme.style(short_window_label(w["window"], cfg), "muted")
+    reset_s = format_reset(w.get("resets_at"), cfg, now=now)
+    if reset_s:
+        reset_part = theme.dot() + theme.style(messages.text("cli_resets_short", cfg, when=reset_s), "muted")
+    else:
+        reset_part = ""
+    return f"{meter}  {wlabel}{reset_part}"
+
+
 def _window_label(name: str, cfg=None) -> str:
     if name == "semanal":
         return messages.text("models_window_weekly", cfg)
@@ -114,24 +181,70 @@ def _window_label(name: str, cfg=None) -> str:
     return name
 
 
-def render(rows: list[dict], cfg=None) -> str:
+def render(
+    rows: list[dict],
+    cfg=None,
+    *,
+    theme: term.Theme | None = None,
+    reserve_pct: float = 5.0,
+    families: dict[str, list[str]] | None = None,
+) -> str:
+    th = term.current() if theme is None else theme
     t = lambda key, **kw: messages.text(key, cfg, **kw)
-    out = [t("models_header"), ""]
+    lines = [
+        th.header(t("cli_models_title"), t("cli_zero_tokens")),
+        "",
+        th.section(t("cli_section_paid")),
+    ]
+    installed = 0
     for r in rows:
-        w = " · ".join(
-            f"{_window_label(x['window'], cfg)} {x['remaining']:g}%"
-            + (t("models_resets_paren", when=_local(x["resets_at"], cfg)) if x["resets_at"] else "")
-            for x in r["windows"]
-        )
-        out.append(f"  {r['provider']:<11} {r['family']:<22} {w or t('models_no_obs')}")
+        wins = ordered_windows(r.get("windows") or [])
+        is_inst = r.get("installed", True)
+        if is_inst:
+            installed += 1
+        low = any(w["remaining"] < reserve_pct for w in wins)
+        if not is_inst:
+            icon = th.icon("off")
+            name_color = "muted"
+        elif low:
+            icon = th.icon("warn")
+            name_color = "cream"
+        else:
+            icon = th.icon("paid")
+            name_color = "cream"
+        name = display_name(r["provider"])
+        if wins:
+            lines.append(th.item(icon, name, format_window_line(wins[0], th, cfg, reserve=reserve_pct), name_color=name_color))
+            for extra in wins[1:]:
+                lines.append(th.subitem(format_window_line(extra, th, cfg, reserve=reserve_pct)))
+        else:
+            status = t("models_no_obs") if is_inst else t("cli_models_not_installed")
+            lines.append(th.item(icon, name, th.style(status, "muted"), name_color=name_color))
+
         default_model = (
             t("cli_model_client_choice")
             if r["default_model"] == "elección del cliente"
             else r["default_model"].replace("<esfuerzo>", t("models_effort_placeholder"))
         )
+        meta_parts = [t("cli_models_default_short", model=default_model)]
+        if r.get("fixed"):
+            meta_parts.append(t("cli_models_fixed_short", tokens=r["fixed"]["tokens"], n=r["fixed"]["n"]))
+        lines.append(th.subitem(th.style(f" {th.sym('dot')} ".join(meta_parts), "muted")))
+
         note_key = NOTE_KEYS.get(r["provider"])
         note = t(note_key) if note_key else r.get("note")
-        out.append(f"  {'':<11} {t('models_default_rule', model=default_model)}" + (f" · {note}" if note else ""))
-        if r.get("fixed"):
-            out.append(f"  {'':<11} {t('models_fixed_cost', tokens=r['fixed']['tokens'], n=r['fixed']['n'])}")
-    return "\n".join(out)
+        if note:
+            lines.append(th.subitem(th.style(note, "faint")))
+
+    if families:
+        lines.append("")
+        lines.append(th.section(t("cli_section_families")))
+        for fam, ms in families.items():
+            lines.append(th.line(th.style(fam, "cream")))
+            lines.append(th.line(th.style(", ".join(ms), "muted"), indent=4))
+
+    lines.append("")
+    summary_left = th.style(t("cli_models_summary", installed=installed, total=len(rows)), "cream")
+    summary_right = th.style(t("cli_models_refresh_hint"), "muted")
+    lines.append(th.summary(f"{summary_left}  {th.style(th.sym('dot'), 'faint')}  {summary_right}"))
+    return "\n".join(lines)

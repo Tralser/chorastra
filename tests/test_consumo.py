@@ -128,7 +128,7 @@ class TestMeasure(Base):
         self.assertEqual(rows[("consulta", "agy")]["reasoning_sum"], 280)
         self.assertEqual(rows[("chat", "agy")]["input_sum"], 19000)
         self.assertIn(("consilio", "ollama"), rows)
-        self.assertIn("consulta", consumo.render_por_modo(list(rows.values())))
+        self.assertIn("consulta", consumo.render_por_modo(list(rows.values()), {"language": "es"}))
 
     def test_fixed_cost_only_lean_regime_and_no_images(self):
         from synodia.models import fixed_cost
@@ -138,7 +138,7 @@ class TestMeasure(Base):
                       (consumo.LEAN_SINCE["claude"] - 3600, *old))
         fc = fixed_cost(self.store, "claude")
         self.assertEqual((fc["tokens"], fc["regime"]), (5440, "anterior"))
-        self.assertIn("antes del modo liviano", consumo.render_estimate([consumo.estimate(self.store, ad.Claude(), 40)]))
+        self.assertIn("antes del modo liviano", consumo.render_estimate([consumo.estimate(self.store, ad.Claude(), 40)], {"language": "es"}))
         self.real("claude", 2660, prompt_chars=84)
         img = self.real("claude", 3974, prompt_chars=152)
         with self.store.tx() as c:                                    # con imagen: no es coste fijo
@@ -168,7 +168,7 @@ class TestMeasure(Base):
         self.assertEqual(rows["codex"]["n"], 0)                         # disponible, sin medir
         self.assertIsNone(rows["codex"]["fixed"])
         self.assertFalse(rows["gpt-oss"]["auto"])
-        self.assertIn("sin datos", consumo.render_por_modelo(list(rows.values())))
+        self.assertIn("sin datos", consumo.render_por_modelo(list(rows.values()), {"language": "es"}))
 
 
 class TestRouteByFixedCost(Base):

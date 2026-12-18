@@ -559,6 +559,7 @@ def cmd_quota(a):
 def cmd_models(a):
     """D20: cuánto queda de cada modelo de pago y qué modelo usa cada regla. Sin tokens."""
     from .models import overview, render, agy_models
+    from . import term
     _, store, cfg = ctx()
     if a.refresh and ad.Antigravity().available():
         refresh_agy_safe(store)
@@ -568,10 +569,9 @@ def cmd_models(a):
             refresh_codex(store)
         except (ObservationError, OSError, subprocess.SubprocessError) as e:
             print(msg_text("cli_warn_codex_quota", cfg, error=e), file=sys.stderr)
-    print(render(overview(store, cfg), cfg))
-    if a.list and ad.Antigravity().available():
-        for fam, ms in agy_models().items():
-            print(f"\n{fam}:\n  " + ", ".join(ms))
+    families = agy_models() if a.list and ad.Antigravity().available() else None
+    print(render(overview(store, cfg), cfg, theme=term.current(),
+                 reserve_pct=cfg.get("quota_reserve_pct", 5), families=families))
 
 
 def cmd_local_models(a):
@@ -622,21 +622,14 @@ def cmd_local(a):
 
 
 def cmd_check(a):
-    from .health import checks, render, FAIL
+    from .health import render_check
     from .provider_setup import inspect
-    from .messages import message
+    from . import term
     _, store, cfg = ctx()
-    rows = checks(store, cfg, frozenset(inside_clients()))
-    print(render(rows, cfg))
     setup = inspect(store, cfg)
-    for row in setup["clients"]:
-        description = {"missing": row["install"], "signed_out": row["login"],
-                       "ready": message(cfg, "ready" if row["enabled"] else "paid_disabled"),
-                       "unknown": message(cfg, "status_unknown")}[row["status"]]
-        print(f"{row['name']}: {description}")
-    if setup["detected"]:
-        print(message(cfg, "detected_ollama") + ": " + ", ".join(setup["detected"]))
-    return 1 if any(s == FAIL for s, _, _ in rows) else 0
+    text, rc = render_check(store, cfg, frozenset(inside_clients()), setup=setup, theme=term.current())
+    print(text)
+    return rc
 
 
 def cmd_memory(a):
