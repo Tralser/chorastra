@@ -356,6 +356,98 @@ def estimate_context_providers(
     return rows
 
 
+def metrics_payload(st: Store, cfg: dict, days: int) -> dict:
+    """Local usage and quality metrics for 7 or 30 days (SQLite read only, 0 tokens)."""
+    from . import consumo, models, report
+    if days not in (7, 30):
+        raise ValueError("days must be 7 or 30")
+    since = time.time() - days * 86400
+    rep = report.build(st, days=float(days))
+    reg = ad.registry(cfg)
+    commercial_names = {n for n, a in reg.items() if a.commercial}
+
+    provider_rows = []
+    local_calls = paid_calls = local_tokens = paid_tokens = 0
+    for name, u in (rep.get("uso") or {}).items():
+        is_paid = name in commercial_names
+        att = int(u.get("attempts") or 0)
+        in_tok = int(u.get("input_total") or 0)
+        out_tok = int(u.get("output") or 0)
+        reas_tok = int(u.get("reasoning") or 0)
+        tot = in_tok + out_tok
+        if is_paid:
+            paid_calls += att
+            paid_tokens += tot
+        else:
+            local_calls += att
+            local_tokens += tot
+        provider_rows.append({
+            "name": name,
+            "commercial": is_paid,
+            "attempts": att,
+            "input_total": in_tok,
+            "output": out_tok,
+            "reasoning": reas_tok,
+            "total_tokens": tot,
+        })
+    provider_rows.sort(key=lambda r: (-r["total_tokens"], -r["attempts"], r["name"]))
+
+    total_calls = local_calls + paid_calls
+    local_share_pct = round(100 * local_calls / total_calls) if total_calls else None
+
+    modes = []
+    for row in consumo.por_modo(st, since=since):
+        modes.append({
+            "mode": row["mode"],
+            "mode_label": consumo._mode_label(row["mode"], cfg),
+            "provider": row["provider"],
+            "n": row["n"],
+            "input_median": row["input_median"],
+            "input_sum": row["input_sum"],
+            "output_sum": row["output_sum"],
+            "cached_sum": row["cached_sum"],
+            "reasoning_sum": row["reasoning_sum"],
+        })
+
+    fixed_costs = []
+    for name in sorted(commercial_names):
+        fc = models.fixed_cost(st, name)
+        if fc:
+            fixed_costs.append({
+                "provider": name,
+                "tokens": fc["tokens"],
+                "n": fc["n"],
+                "regime": fc.get("regime"),
+            })
+
+    accepted = int(rep.get("aceptadas") or 0)
+    rejected = int(rep.get("rechazadas") or 0)
+    judged = accepted + rejected
+    return {
+        "days": days,
+        "quality": {
+            "real_tasks": int(rep.get("tareas_reales") or 0),
+            "accepted": accepted,
+            "rejected": rejected,
+            "unreviewed": int(rep.get("completadas_sin_revisar") or 0),
+            "judged": judged,
+            "accept_rate_pct": round(100 * accepted / judged) if judged else None,
+            "commercial_in_total": int(rep.get("entrada_comercial_total") or 0),
+            "commercial_in_per_accepted": rep.get("entrada_comercial_por_aceptada"),
+        },
+        "balance": {
+            "local_calls": local_calls,
+            "paid_calls": paid_calls,
+            "local_tokens": local_tokens,
+            "paid_tokens": paid_tokens,
+            "local_share_pct": local_share_pct,
+        },
+        "providers": provider_rows,
+        "modes": modes,
+        "fixed_costs": fixed_costs,
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "synodia-ui"
 
@@ -577,6 +669,14 @@ class Handler(BaseHTTPRequestHandler):
             pend = st.query("SELECT id, kind, project, source, text FROM notes WHERE state='proposed' ORDER BY id")
             return self._send(200, {"checks": [{"s": s, "what": w, "detail": d} for s, w, d in rows],
                                     "pending": pend})
+        if u.path == "/api/metrics":      # local SQLite usage & quality (7d/30d, 0 tokens)
+            qs = parse_qs(u.query)
+            raw_days = qs.get("days", ["7"])[0]
+            try:
+                days = int(raw_days)
+                return self._send(200, metrics_payload(st, load_config(self.server.home), days))
+            except (PolicyError, ValueError) as e:
+                return self._send(400, {"error": str(e)})
         if u.path == "/api/compare":      # deterministic 0-token comparison of parallel council answers
             from .stages import compare
             tid = parse_qs(u.query).get("task", [""])[0]
