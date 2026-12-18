@@ -924,8 +924,10 @@ def cmd_handoff(a):
 
 
 def main(argv=None):
+    from . import term
     labels = msg_catalog(installation_language())
     p = argparse.ArgumentParser(prog="synodia", description=labels["cli_description"])
+    p.add_argument("--plain", action="store_true", help=labels["cli_help_plain"])
     s = p.add_subparsers(dest="cmd", required=True)
     q = s.add_parser("ask", help=labels["cli_help_ask"])
     q.add_argument("prompt")
@@ -1075,9 +1077,19 @@ def main(argv=None):
     from . import asistente; asistente.register(s)
     from . import herramientas_cli; herramientas_cli.register(s)     # V7: herramientas (tabla y auditoría) y gh
     x = s.add_parser("handoff", help=labels["cli_help_handoff"]); x.add_argument("--write", action="store_true"); x.set_defaults(fn=cmd_handoff)
-    a = p.parse_args(argv)
+    raw_args = list(sys.argv[1:] if argv is None else argv)
+    # Allow --plain anywhere on the command line (except inside `synodia gh` passthrough args).
+    first_pos = next((tok for tok in raw_args if not tok.startswith("-")), None)
+    if "--plain" in raw_args and first_pos != "gh":
+        sep_idx = raw_args.index("--") if "--" in raw_args else len(raw_args)
+        if "--plain" in raw_args[:sep_idx]:
+            raw_args = ["--plain"] + [t for i, t in enumerate(raw_args) if not (i < sep_idx and t == "--plain")]
+    a = p.parse_args(raw_args)
+    prev_plain = term.set_plain(bool(getattr(a, "plain", False)))
     try:
         return a.fn(a) or 0
     except PolicyError as e:
         print(msg_text("cli_rejected_prefix", error=e), file=sys.stderr)
         return 2
+    finally:
+        term.set_plain(prev_plain)

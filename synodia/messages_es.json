@@ -1432,5 +1432,6 @@
   "workcopy_no_changes": "Sin cambios.",
   "workcopy_binary_tag": " [binario]",
   "workcopy_total": "Total: +{plus} −{minus} ({count} archivo(s))",
-  "workcopy_binary_file": "  [archivo binario]"
+  "workcopy_binary_file": "  [archivo binario]",
+  "cli_help_plain": "Desactiva el color y las líneas de progreso en vivo"
 }

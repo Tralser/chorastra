@@ -1432,5 +1432,6 @@
   "workcopy_no_changes": "No changes.",
   "workcopy_binary_tag": " [binary]",
   "workcopy_total": "Total: +{plus} −{minus} ({count} file(s))",
-  "workcopy_binary_file": "  [binary file]"
+  "workcopy_binary_file": "  [binary file]",
+  "cli_help_plain": "Disable color and interactive progress lines"
 }
