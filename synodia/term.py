@@ -447,8 +447,11 @@ class Theme:
     ) -> list[str]:
         """Render an aligned item row, wrapping long plain detail onto continuation lines instead of clipping."""
         safe_name = self.safe(name)
-        pad = max(1, name_width - visible_len(safe_name))
-        head = f"{' ' * indent}{symbol} {self.style(safe_name, name_color)}{' ' * pad}"
+        if not safe_name:
+            head = f"{' ' * indent}{symbol}"
+        else:
+            pad = max(1, name_width - visible_len(safe_name))
+            head = f"{' ' * indent}{symbol} {self.style(safe_name, name_color)}{' ' * pad}"
         if not detail:
             return [head.rstrip()]
         detail_col = visible_len(head) + 1

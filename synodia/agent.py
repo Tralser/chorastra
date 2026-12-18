@@ -9,7 +9,7 @@ import sys
 from dataclasses import replace
 from pathlib import Path
 
-from . import permisos, workcopy
+from . import permisos, term, workcopy
 from .adapters import AGY_ARG_LIMIT, Antigravity, Claude, Codex, Spec, clean_env, native_exe
 from .guard import check_nesting, check_self_call, running_inside
 from .policy import PolicyError, admit, prompt_sha
@@ -312,35 +312,46 @@ def _cmd_agente(args) -> int:
         confirmo_gasto=args.confirmo_gasto,
         session=args.session,
     )
-    print(tid)
+    th = term.current()
     rows = store.query(
         "SELECT status, usage, error FROM attempts WHERE task_id = ? ORDER BY rowid DESC LIMIT 1",
         (tid,),
     )
+    status = rows[0]["status"] if rows else ""
+    out = [th.header(msg_text("cli_agent_title", cfg), tid), ""]
     if rows:
         row = rows[0]
-        print(msg_text("cli_agent_status", cfg, status=row["status"]))
+        out.extend(th.wrap_item(th.status_icon(status), args.provider, msg_text("cli_agent_status", cfg, status=status),
+                                name_width=10, detail_color=th.status_tone(status)))
         u = json.loads(row["usage"]) if row["usage"] else {}
         if u:
-            print(msg_text("cli_agent_tokens", cfg, input=u.get("input_total"),
-                           cached=u.get("input_cached"), output=u.get("output")))
+            out.extend(th.wrap(msg_text("cli_agent_tokens", cfg, input=u.get("input_total"),
+                                        cached=u.get("input_cached"), output=u.get("output")), indent=4, color="muted"))
         if row["error"]:
-            print(msg_text("cli_agent_error", cfg, error=row["error"]), file=sys.stderr)
+            err_th = term.current(sys.stderr)
+            for line in err_th.wrap(msg_text("cli_agent_error", cfg, error=row["error"]), indent=2, color="error"):
+                print(line, file=sys.stderr)
     info = info_of(store, tid)
     if info.get("dirty"):
-        print(msg_text("cli_agent_dirty_warn", cfg, files=", ".join(info["dirty"])), file=sys.stderr)
-    print(workcopy.render(workcopy.changes(info), cfg))
+        err_th = term.current(sys.stderr)
+        for line in err_th.wrap(msg_text("cli_agent_dirty_warn", cfg, files=", ".join(info["dirty"])), indent=2, color="warn"):
+            print(line, file=sys.stderr)
+    out.append("")
+    out.append(workcopy.render(workcopy.changes(info), cfg, theme=th))
+    print("\n".join(out))
     return 0 if (rows and rows[0]["status"] == "succeeded") else 1
 
 
 def _cmd_cambios(args) -> int:
+    from .messages import text as msg_text
     store, cfg, _ = _cli_env(args)
     info = info_of(store, args.tarea)
     files = workcopy.changes(info)
     if args.json:
         print(json.dumps(files, ensure_ascii=False, indent=2))
     else:
-        print(workcopy.render(files, cfg))
+        th = term.current()
+        print("\n".join([th.header(msg_text("cli_changes_title", cfg), args.tarea), "", workcopy.render(files, cfg, theme=th)]))
     return 0
 
 
@@ -350,21 +361,31 @@ def _cmd_aplicar(args) -> int:
     info = info_of(store, args.tarea)
     files = workcopy.changes(info)
     selection = _parse_selection(files, args.archivo, args.bloque)
+    th = term.current()
     if not args.si:
+        out = [th.header(msg_text("cli_apply_title", cfg), args.tarea), ""]
         if not selection:
-            print(msg_text("cli_apply_no_changes", cfg))
+            out.append(th.item(th.icon("off"), msg_text("cli_apply_no_changes", cfg), name_width=1, name_color="muted"))
         else:
-            print(msg_text("cli_apply_preview_header", cfg))
+            out.append(th.section(msg_text("cli_apply_preview_header", cfg)))
             for path, sel in selection.items():
                 desc = msg_text("cli_apply_full_file", cfg) if sel is None else msg_text("cli_apply_blocks", cfg, blocks=sel)
-                print(f"  {path}: {desc}")
+                out.extend(th.wrap_item(th.icon("local"), "", f"{path}: {desc}", name_width=0, detail_color="cream"))
+        print("\n".join(out))
         return 3
     res = workcopy.apply(info, selection)
     store.set_meta(args.tarea, "agent.applied", applied=res)
     permisos.record(store, args.tarea, "aplicar", "cli", archivos=res["applied"])
-    print(msg_text("cli_apply_done", cfg, count=len(res["applied"]), plus=res["plus"], minus=res["minus"]))
+    out = [
+        th.header(msg_text("cli_apply_title", cfg), args.tarea),
+        "",
+        *th.summary_lines(msg_text("cli_apply_done", cfg, count=len(res["applied"]), plus=res["plus"], minus=res["minus"]), color="cyan"),
+    ]
+    print("\n".join(out))
     for c in res["conflicts"]:
-        print(msg_text("cli_apply_conflict", cfg, path=c["path"], reason=c["reason"]), file=sys.stderr)
+        err_th = term.current(sys.stderr)
+        for line in err_th.wrap(msg_text("cli_apply_conflict", cfg, path=c["path"], reason=c["reason"]), indent=2, color="error"):
+            print(line, file=sys.stderr)
     return 1 if res["conflicts"] else 0
 
 
@@ -372,13 +393,24 @@ def _cmd_descartar(args) -> int:
     from .messages import text as msg_text
     store, cfg, _ = _cli_env(args)
     info = info_of(store, args.tarea)
+    th = term.current()
     if not args.si:                              # deleting the copy is irreversible: always prompt
-        print(msg_text("cli_discard_preview", cfg, work=info["work"]))
+        out = [
+            th.header(msg_text("cli_discard_title", cfg), args.tarea),
+            "",
+            *th.wrap_item(th.icon("warn"), "", msg_text("cli_discard_preview", cfg, work=info["work"]), name_width=0, detail_color="warn"),
+        ]
+        print("\n".join(out))
         return 3
     workcopy.discard(info)
     store.set_meta(args.tarea, "agent.discarded", discarded=True)
     permisos.record(store, args.tarea, "descartar", "cli")
-    print(msg_text("cli_discard_done", cfg, task=args.tarea))
+    out = [
+        th.header(msg_text("cli_discard_title", cfg), args.tarea),
+        "",
+        *th.summary_lines(msg_text("cli_discard_done", cfg, task=args.tarea), color="cyan"),
+    ]
+    print("\n".join(out))
     return 0
 
 
@@ -386,12 +418,36 @@ def _cmd_aprobar_plan(args) -> int:
     from .messages import text as msg_text
     store, cfg, home = _cli_env(args)
     new = approve_plan(store, cfg, home, args.tarea, confirmo_gasto=args.confirmo_gasto)
-    print(msg_text("cli_plan_approved_run", cfg, task=new))
+    th = term.current()
+    print("\n".join([
+        th.header(msg_text("cli_approve_plan_title", cfg), args.tarea),
+        "",
+        *th.summary_lines(msg_text("cli_plan_approved_run", cfg, task=new), color="cyan"),
+    ]))
     return 0
 
 
-def _cmd_permisos(args) -> int:
+def render_permisos(proyecto: str, cfgp: dict, cfg=None, *, theme: term.Theme | None = None) -> str:
     from .messages import text as msg_text
+    th = term.current() if theme is None else theme
+    tools = ",".join(cfgp["herramientas"]) if cfgp["herramientas"] else msg_text("cli_perm_all_tools", cfg)
+    threshold = str(cfgp["umbral_tokens"]) if cfgp["umbral_tokens"] is not None else msg_text("no_threshold", cfg)
+    lines = [
+        th.header(msg_text("cli_perm_title", cfg), proyecto),
+        "",
+        *th.kv(msg_text("cli_perm_label_mode", cfg), cfgp["modo"], label_width=13, value_color="cyan"),
+        *th.kv(msg_text("cli_perm_label_tools", cfg), tools, label_width=13, value_color="cream"),
+        *th.kv(msg_text("cli_perm_label_threshold", cfg), threshold, label_width=13, value_color="cream"),
+        "",
+        th.section(msg_text("cli_perm_section_flags", cfg)),
+    ]
+    for prov in AGENTS:
+        flags_str = " ".join(permisos.flags(prov, cfgp["modo"], cfgp["herramientas"] if prov == "claude" else None))
+        lines.extend(th.wrap_item(th.icon("paid"), "", f"{prov}: {flags_str}", name_width=0, detail_color="muted"))
+    return "\n".join(lines)
+
+
+def _cmd_permisos(args) -> int:
     _, cfg, home = _cli_env(args)
     cambios = {}
     if args.modo:
@@ -401,17 +457,16 @@ def _cmd_permisos(args) -> int:
     if args.umbral:
         cambios["umbral_tokens"] = None if args.umbral == "sin" else int(args.umbral)
     cfgp = permisos.set_(home, args.proyecto, **cambios) if cambios else permisos.get(home, args.proyecto)
-    tools = ",".join(cfgp["herramientas"]) if cfgp["herramientas"] else msg_text("cli_perm_all_tools", cfg)
-    threshold = cfgp["umbral_tokens"] if cfgp["umbral_tokens"] is not None else msg_text("no_threshold", cfg)
-    print(msg_text("cli_perm_summary", cfg, project=args.proyecto, mode=cfgp["modo"], tools=tools, threshold=threshold))
-    for prov in AGENTS:
-        print(f"  {prov}: {' '.join(permisos.flags(prov, cfgp['modo'], cfgp['herramientas'] if prov == 'claude' else None))}")
+    print(render_permisos(args.proyecto, cfgp, cfg, theme=term.current()))
     return 0
 
 
 def _cmd_aprobaciones(args) -> int:
+    from .messages import text as msg_text
     store, cfg, _ = _cli_env(args)
-    print(permisos.render(permisos.listar(store, args.dias), cfg))
+    th = term.current()
+    body = permisos.render(permisos.listar(store, args.dias), cfg, theme=th)
+    print("\n".join([th.header(msg_text("cli_approvals_title", cfg), msg_text("cli_zero_tokens", cfg)), "", body]))
     return 0
 
 

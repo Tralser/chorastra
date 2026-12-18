@@ -266,42 +266,43 @@ def changes(info: dict) -> list[dict]:
     return _parse_diff(raw.decode("utf-8", errors="replace"))
 
 
-def render(files: list[dict], cfg=None) -> str:
-    """Formats a summary and the full diff for the terminal (ANSI color on TTY only)."""
+def render(files: list[dict], cfg=None, *, theme=None) -> str:
+    """Formats a summary and the full diff for the terminal using synodia.term (no raw ANSI)."""
+    from . import term
+    th = term.current() if theme is None else theme
     t = lambda key, **kw: messages.text(key, cfg, **kw)
     if not files:
-        return t("workcopy_no_changes")
-    tty = sys.stdout.isatty()
-    c_green = "\033[32m" if tty else ""
-    c_red = "\033[31m" if tty else ""
-    c_cyan = "\033[36m" if tty else ""
-    c_bold = "\033[1m" if tty else ""
-    c_reset = "\033[0m" if tty else ""
+        return th.style(t("workcopy_no_changes"), "muted")
 
-    out: list[str] = []
+    minus_sym = th.sym("minus")
+    out: list[str] = [th.section(t("cli_changes_files_section"))]
     tot_plus = sum(f["plus"] for f in files)
     tot_minus = sum(f["minus"] for f in files)
     for f in files:
         tag = f" ({f['status']})" if f["status"] != "modified" else ""
         bin_tag = t("workcopy_binary_tag") if f["binary"] else ""
-        out.append(f"+{f['plus']} −{f['minus']}  {f['path']}{tag}{bin_tag}")
-    out.append(f"{c_bold}{t('workcopy_total', plus=tot_plus, minus=tot_minus, count=len(files))}{c_reset}")
+        counts = f"+{f['plus']} {minus_sym}{f['minus']}"
+        icon = th.icon("warn") if f["status"] == "deleted" else th.icon("local")
+        out.extend(th.wrap_item(icon, counts, f"{f['path']}{tag}{bin_tag}", name_width=10, name_color="cyan", detail_color="cream"))
+    out.append("")
+    out.extend(th.summary_lines(t("workcopy_total", plus=tot_plus, minus=tot_minus, count=len(files)), color="brass_bright"))
 
     for f in files:
         out.append("")
-        out.append(f"{c_bold}=== {f['path']} ({f['status']}) ==={c_reset}")
+        out.append(th.section(f"{f['path']} ({f['status']})"))
         if f["binary"]:
-            out.append(t("workcopy_binary_file"))
+            out.extend(th.wrap(t("workcopy_binary_file").strip(), indent=4, color="muted"))
             continue
         for h in f["hunks"]:
-            out.append(f"{c_cyan}[#{h['id']}] {h['header']}{c_reset}")
+            hunk_head = f"[#{h['id']}] {h['header']}"
+            out.append(f"  {th.style(hunk_head, 'cyan')}")
             for op, text in h["lines"]:
                 if op == "+":
-                    out.append(f"{c_green}+{text}{c_reset}")
+                    out.append(th.style(f"+{text}", "ok"))
                 elif op == "-":
-                    out.append(f"{c_red}-{text}{c_reset}")
+                    out.append(th.style(f"-{text}", "error"))
                 elif op == "\\":
-                    out.append(text)
+                    out.append(th.style(text, "muted"))
                 else:
                     out.append(f" {text}")
     return "\n".join(out)

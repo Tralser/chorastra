@@ -720,6 +720,56 @@ def pre_send_checks(store, cfg, adapter, use_reserve, refreshed=False, allow_sel
     reserve_guard(store, cfg, adapter, use_reserve)
 
 
+def render_quota(rows: list[dict], cfg=None, *, reserve_pct: float = 5.0, theme: term.Theme | None = None) -> str:
+    """Render recorded quota observations in Planetarium style with bars and clean window labels."""
+    from .models import display_name, format_window_line, short_window_label
+    th = term.current() if theme is None else theme
+    lines = [th.header(msg_text("cli_quota_title", cfg), msg_text("cli_zero_tokens", cfg)), ""]
+    if not rows:
+        lines.append(th.item(th.icon("off"), msg_text("cli_quota_empty", cfg), name_width=1, name_color="muted"))
+        return "\n".join(lines)
+    unknown = msg_text("cli_unknown_word", cfg)
+    grouped: dict[str, list[dict]] = {}
+    for q in rows:
+        grouped.setdefault(q["provider"], []).append(q)
+    for prov, items in grouped.items():
+        label = display_name(prov)
+        low = any(q["remaining"] is not None and q["unit"] == "%" and q["remaining"] < reserve_pct for q in items)
+        limited = any(q["state"] == "limited" for q in items)
+        icon = th.icon("warn") if (low or limited) else th.icon("paid")
+        for idx, q in enumerate(items):
+            if q["remaining"] is not None and (q["unit"] or "%") == "%":
+                detail = format_window_line(
+                    {"window": q["window"] or "cuota", "remaining": q["remaining"], "resets_at": q["resets_at"]},
+                    th,
+                    cfg,
+                    reserve=reserve_pct,
+                )
+                if idx == 0:
+                    lines.append(th.item(icon, label, detail))
+                else:
+                    lines.append(th.subitem(detail))
+            else:
+                wlabel = short_window_label(q["window"] or "cuota", cfg)
+                rem = f"{q['remaining']}{q['unit'] or ''}" if q["remaining"] is not None else unknown
+                parts = [wlabel, q["state"], rem]
+                if q["resets_at"]:
+                    parts.append(q["resets_at"])
+                detail = f" {th.sym('dot')} ".join(parts)
+                if idx == 0:
+                    lines.extend(th.wrap_item(icon, label, detail, name_width=12, detail_color="muted"))
+                else:
+                    lines.extend(th.wrap(detail, indent=17, color="muted"))
+    lines.append("")
+    lines.extend(
+        th.summary_lines(
+            msg_text("cli_quota_summary", cfg, providers=len(grouped), windows=len(rows)),
+            color="cream",
+        )
+    )
+    return "\n".join(lines)
+
+
 def cmd_quota(a):
     """Observe quota via official client mechanisms. Unexposed fields remain 'unknown'."""
     _, store, cfg = ctx()
@@ -737,11 +787,9 @@ def cmd_quota(a):
             refresh_codex(store)
         except (ObservationError, OSError, subprocess.SubprocessError) as e:
             print(msg_text("cli_warn_codex_quota", cfg, error=e), file=sys.stderr)
-    unknown = msg_text("cli_unknown_word", cfg)
-    for q in store.query("SELECT provider, window, remaining, unit, resets_at, state, max(observed_at) o "
-                         "FROM quota_obs GROUP BY provider, window ORDER BY provider"):
-        rem = f"{q['remaining']}{q['unit']}" if q["remaining"] is not None else unknown
-        print(f"{q['provider']:<8} {q['window'] or '-':<45} {q['state']:<10} {rem:<12} {q['resets_at'] or ''}")
+    rows = store.query("SELECT provider, window, remaining, unit, resets_at, state, max(observed_at) o "
+                       "FROM quota_obs GROUP BY provider, window ORDER BY provider, window")
+    print(render_quota(rows, cfg, reserve_pct=cfg.get("quota_reserve_pct", 5), theme=term.current()))
 
 
 def cmd_models(a):
@@ -821,27 +869,41 @@ def cmd_check(a):
 
 
 def cmd_memory(a):
-    from .memory import brief
+    from .memory import brief, render_brief
     _, store, cfg = ctx()
+    th = term.current()
     if a.action == "brief":
         b = brief(store, a.project, a.task, a.budget)
-        print(b["text"])
-        print(msg_text("cli_memory_brief_stats", cfg, chars=b["chars"], tokens=b["tokens_est"],
-                       included=len(b["included"]), total=b["notes_total"]), file=sys.stderr)
+        print(render_brief(b, a.project, cfg, theme=th))
     elif a.action == "pending":
         rows = store.query("SELECT * FROM notes WHERE state='proposed' ORDER BY id")
+        out = [th.header(msg_text("cli_memory_pending_title", cfg), str(len(rows))), ""]
         for n in rows:
-            print(msg_text("cli_memory_proposal_row", cfg, id=n["id"], kind=n["kind"],
-                           project=n["project"], source=n["source"], text=n["text"]))
+            out.extend(
+                th.wrap_item(
+                    th.icon("warn"),
+                    f"[{n['id']}] {n['kind']}",
+                    f"({n['project']}, {n['source']}) {n['text']}",
+                    name_width=14,
+                    name_color="brass",
+                    detail_color="cream",
+                )
+            )
         if not rows:
-            print(msg_text("cli_memory_no_proposals", cfg))
+            out.append(th.item(th.icon("off"), msg_text("cli_memory_no_proposals", cfg), name_width=1, name_color="muted"))
+        print("\n".join(out))
     elif a.action in ("accept", "reject"):
         if not a.task:
             raise PolicyError(msg_text("cli_err_memory_usage", cfg, action=a.action))
         new = "active" if a.action == "accept" else "rejected"
         with store.tx() as c:
             n = c.execute("UPDATE notes SET state=? WHERE id=? AND state='proposed'", (new, int(a.task))).rowcount
-        print(msg_text("cli_memory_updated", cfg, count=n, state=new))
+        out = [
+            th.header(msg_text("cli_memory_action_title", cfg), a.action),
+            "",
+            *th.summary_lines(msg_text("cli_memory_updated", cfg, count=n, state=new), color="cyan" if n else "muted"),
+        ]
+        print("\n".join(out))
 
 
 def cmd_reassign(a):
@@ -922,14 +984,24 @@ def cmd_delegate(a):
             s.close()
     t, att = store.task(tid)
     meta = json.loads(t["meta"])
-    print(msg_text("cli_delegate_header", cfg, task=tid, status=t["status"], count=len(att), worktree=meta.get("worktree")))
+    th = term.current()
+    out = [
+        th.header(f"{msg_text('cli_delegate_title', cfg)} {th.sym('dot')} {tid}", t["status"]),
+        "",
+    ]
+    if meta.get("worktree"):
+        out.extend(th.kv("worktree", str(meta.get("worktree")), label_width=10, value_color="muted"))
     for x in att:
         u = json.loads(x["usage"] or "{}")
-        print(f"  {x['provider']} {x['status']} {x['duration_s']}s in={u.get('input_total')} out={u.get('output')}")
+        detail = f"{x['status']} {th.sym('dot')} {x['duration_s']}s {th.sym('dot')} in={u.get('input_total')} out={u.get('output')}"
+        out.extend(th.wrap_item(th.status_icon(x["status"]), x["provider"], detail, name_width=12, detail_color=th.status_tone(x["status"])))
     if meta.get("diff"):
-        print(meta["diff"])
+        out.append("")
+        out.append(meta["diff"])
     elif meta.get("last_error"):
-        print(meta["last_error"][-800:])
+        out.append("")
+        out.extend(th.wrap(meta["last_error"][-800:], indent=2, color="error"))
+    print("\n".join(out))
     return 0 if t["status"] == "completed" else 3
 
 
@@ -1041,7 +1113,7 @@ def cmd_report(a):
     if a.since:      # count from the day real usage started, excluding build tests
         days = (time.time() - _date_ts(a.since)) / 86400
     rep = build(store, days)
-    print(json.dumps(rep, ensure_ascii=False, indent=2) if a.json else render_report(rep, cfg))
+    print(json.dumps(rep, ensure_ascii=False, indent=2) if a.json else render_report(rep, cfg, theme=term.current()))
 
 
 def cmd_verdict(a):

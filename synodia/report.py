@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import time
 
-from . import messages
+from . import messages, term
 from .handoff import usage_by_provider
 
 
@@ -91,34 +91,122 @@ def build(store, days: float = 7.0) -> dict:
             "entrada_comercial_por_aceptada": round(commercial_in / accepted) if accepted else None}
 
 
-def render(rep: dict, cfg=None) -> str:
+def _fmt_counts(mapping: dict, empty: str) -> str:
+    if not mapping:
+        return empty
+    return ", ".join(f"{k} {v}" for k, v in sorted(mapping.items()))
+
+
+def _natural_table_width(headers, rows, *, indent: int = 2, gap: int = 2) -> int:
+    ncols = len(headers)
+    if ncols == 0:
+        return 0
+    widths = [term.visible_len(h) for h in headers]
+    for r in rows:
+        for i in range(min(ncols, len(r))):
+            widths[i] = max(widths[i], term.visible_len(r[i]))
+    return indent + sum(widths) + gap * (ncols - 1)
+
+
+def render(rep: dict, cfg=None, *, theme: term.Theme | None = None) -> str:
+    th = term.current() if theme is None else theme
     t = lambda key, **kw: messages.text(key, cfg, **kw)
-    per_acc = (
-        rep["entrada_comercial_por_aceptada"]
-        if rep["entrada_comercial_por_aceptada"] is not None
-        else t("report_na")
-    )
+    na = t("report_na")
+    per_acc = f"{rep['entrada_comercial_por_aceptada']:,}" if rep["entrada_comercial_por_aceptada"] is not None else na
+
     out = [
-        t("report_title", days=rep["dias"]),
+        th.header(t("report_title", days=rep["dias"]), t("cli_zero_tokens")),
         "",
-        t("report_real_tasks", count=rep["tareas_reales"], by_status=rep["por_estado"], by_kind=rep["por_tipo"]),
-        t("report_verdicts_line", accepted=rep["aceptadas"], rejected=rep["rechazadas"], unreviewed=rep["completadas_sin_revisar"]),
-        t("report_effective_verdicts", human=rep["veredictos_por"].get("humano", 0),
-          claude=rep["veredictos_por"].get("claude", 0),
-          agree=rep["calibracion"]["coinciden"], both=rep["calibracion"]["ambos"]),
-        t("report_commercial_input", total=rep["entrada_comercial_total"], per_accepted=per_acc),
+        th.section(t("report_section_overview")),
     ]
+    out.extend(
+        th.kv(
+            t("report_label_tasks"),
+            t(
+                "report_real_tasks",
+                count=rep["tareas_reales"],
+                by_status=_fmt_counts(rep["por_estado"], na),
+                by_kind=_fmt_counts(rep["por_tipo"], na),
+            ),
+        )
+    )
+    out.extend(
+        th.kv(
+            t("report_label_verdicts"),
+            t(
+                "report_verdicts_line",
+                accepted=rep["aceptadas"],
+                rejected=rep["rechazadas"],
+                unreviewed=rep["completadas_sin_revisar"],
+            ),
+            value_color="warn" if rep["completadas_sin_revisar"] else "cream",
+        )
+    )
+    if rep["completadas_sin_revisar"]:
+        out.extend(th.wrap(t("report_verdicts_hint"), indent=17, color="muted"))
+    out.extend(
+        th.kv(
+            t("report_label_effective"),
+            t(
+                "report_effective_verdicts",
+                human=rep["veredictos_por"].get("humano", 0),
+                claude=rep["veredictos_por"].get("claude", 0),
+                agree=rep["calibracion"]["coinciden"],
+                both=rep["calibracion"]["ambos"],
+            ),
+            value_color="muted",
+        )
+    )
+    out.extend(
+        th.kv(
+            t("report_label_paid_in"),
+            t("report_commercial_input", total=rep["entrada_comercial_total"], per_accepted=per_acc),
+        )
+    )
     audit_stats = rep.get("auditorias_automaticas", {})
     if audit_stats.get("total"):
-        out.append(t("report_auto_audits", total=audit_stats["total"], by_status=audit_stats["por_estado"],
-                     paid=audit_stats["entrada_comercial"]))
-    out += ["", t("report_usage_header"),
-            "|---|---:|---:|---:|---:|---:|---:|---:|"]
+        out.extend(
+            th.kv(
+                t("report_label_audits"),
+                t(
+                    "report_auto_audits",
+                    total=audit_stats["total"],
+                    by_status=_fmt_counts(audit_stats["por_estado"], na),
+                    paid=audit_stats["entrada_comercial"],
+                ),
+            )
+        )
+
+    out.extend(["", th.section(t("report_usage_header"))])
     unknown = t("cli_unknown_word")
-    for p, u in sorted(rep["uso"].items()):
-        f = lambda k: unknown if u.get(k) is None else (f"≥{u[k]:,}" if k in u.get("partial_fields", []) else f"{u[k]:,}")
-        out.append(f"| {p} | {u['attempts']} | {u['succeeded']} | {f('input_total')} | {f('input_cached')} | "
-                   f"{f('output')} | {f('reasoning')} | {u['seconds']} |")
+    if not rep["uso"]:
+        out.append(th.item(th.icon("off"), t("report_no_usage"), name_width=1, name_color="muted"))
+    else:
+        u_headers = [
+            t("report_col_provider"),
+            t("report_col_attempts"),
+            t("report_col_ok"),
+            t("report_col_input"),
+            t("report_col_cache"),
+            t("report_col_output"),
+            t("report_col_reasoning"),
+            t("report_col_seconds"),
+        ]
+        u_rows = []
+        u_raw = []
+        ge = ">=" if not th.unicode_ok else "≥"
+        for p, u in sorted(rep["uso"].items()):
+            f = lambda k, _u=u: unknown if _u.get(k) is None else (f"{ge}{_u[k]:,}" if k in _u.get("partial_fields", []) else f"{_u[k]:,}")
+            vals = (p, str(u["attempts"]), str(u["succeeded"]), f("input_total"), f("input_cached"), f("output"), f("reasoning"), str(u["seconds"]))
+            u_raw.append(vals)
+            u_rows.append([th.style(vals[0], "cream"), *vals[1:]])
+        if _natural_table_width(u_headers, u_rows) <= th.width:
+            out.extend(th.table(u_headers, u_rows, aligns=["<", ">", ">", ">", ">", ">", ">", ">"]))
+        else:
+            for p, att, ok, inp, cache, outp, reas, sec in u_raw:
+                detail = t("report_usage_narrow", ok=ok, att=att, inp=inp, cache=cache, out=outp, reas=reas, sec=sec)
+                out.extend(th.wrap_item(th.icon("local"), p, detail, name_width=12, detail_color="muted"))
+
     if rep.get("por_modo"):
         names = {
             "ask": t("kind_ask"),
@@ -127,14 +215,66 @@ def render(rep: dict, cfg=None) -> str:
             "synthesize": t("kind_synthesize"),
             "critique": t("kind_critique"),
         }
-        out += ["", t("report_quality_by_mode"), "",
-                t("report_mode_header"),
-                "|---|---:|---:|---:|---:|---:|---:|"]
+        out.extend(["", th.section(t("report_quality_by_mode"))])
+        m_headers = [
+            t("report_col_mode"),
+            t("report_col_tasks"),
+            t("report_col_accepted"),
+            t("report_col_rejected"),
+            t("report_col_unreviewed"),
+            t("report_col_failed"),
+            t("report_col_paid_in"),
+        ]
+        m_rows = []
+        m_raw = []
         for k, m in sorted(rep["por_modo"].items()):
-            out.append(f"| {names.get(k, k)} | {m['tareas']} | {m['aceptadas']} | {m['rechazadas']} | "
-                       f"{m['sin_revisar']} | {m['fallidas']} | {m['entrada_comercial']:,} |")
+            label = names.get(k, k)
+            m_raw.append((label, m))
+            m_rows.append([
+                th.style(label, "cream"),
+                str(m["tareas"]),
+                str(m["aceptadas"]),
+                str(m["rechazadas"]),
+                str(m["sin_revisar"]),
+                str(m["fallidas"]),
+                f"{m['entrada_comercial']:,}",
+            ])
+        if _natural_table_width(m_headers, m_rows) <= th.width:
+            out.extend(th.table(m_headers, m_rows, aligns=["<", ">", ">", ">", ">", ">", ">"]))
+        else:
+            for label, m in m_raw:
+                detail = t(
+                    "report_mode_narrow",
+                    tasks=m["tareas"],
+                    acc=m["aceptadas"],
+                    rej=m["rechazadas"],
+                    unrev=m["sin_revisar"],
+                    fail=m["fallidas"],
+                    paid=m["entrada_comercial"],
+                )
+                out.extend(th.wrap_item(th.icon("local"), label, detail, name_width=12, detail_color="muted"))
+
     if rep.get("sugerencias"):
-        out += ["", t("report_suggestions_header")] + [f"- {x}" for x in rep["sugerencias"]]
+        out.extend(["", th.section(t("report_suggestions_header"))])
+        for x in rep["sugerencias"]:
+            out.extend(th.wrap_item(th.icon("warn"), "", x, name_width=0, detail_color="cream"))
+
     if rep["fallos"]:
-        out += ["", t("report_failures_prefix") + ", ".join(f"{x['provider']}/{x['error_class']}×{x['n']}" for x in rep["fallos"])]
-    return "\n".join(out) + "\n"
+        out.extend(["", th.section(t("report_failures_prefix"))])
+        mul = "x" if not th.unicode_ok else "×"
+        for x in rep["fallos"]:
+            out.extend(th.wrap_item(th.icon("error"), x["provider"], f"{x['error_class']} {mul}{x['n']}", name_width=12, detail_color="error"))
+
+    out.append("")
+    out.extend(
+        th.summary_lines(
+            t(
+                "report_summary",
+                tasks=rep["tareas_reales"],
+                accepted=rep["aceptadas"],
+                paid=rep["entrada_comercial_total"],
+            ),
+            color="cream",
+        )
+    )
+    return "\n".join(out)

@@ -5,7 +5,7 @@ import json
 import tempfile
 from pathlib import Path
 
-from . import agent, messages, pruebas, workcopy
+from . import agent, messages, pruebas, term, workcopy
 from .policy import PolicyError, is_protected
 
 AUTHORS = {"codex": ("Codex", "openai.com"), "claude": ("Claude", "anthropic.com"),
@@ -36,7 +36,8 @@ def prepare(store, tid: str) -> tuple[Path, list[str], dict, str]:
     return root, paths, meta, f"Co-Authored-By: {name} <noreply@{domain}>"
 
 
-def details(root: Path, paths: list[str], meta: dict) -> str:
+def details(root: Path, paths: list[str], meta: dict, *, theme: term.Theme | None = None) -> str:
+    th = term.current() if theme is None else theme
     branch = workcopy._git_checked(root, "branch", "--show-current").stdout.strip()
     result = pruebas.status(meta, "real")
     tests = (messages.text("cli_commit_tests_none") if result is None
@@ -45,13 +46,18 @@ def details(root: Path, paths: list[str], meta: dict) -> str:
     status = workcopy._git_checked(root, "status", "--porcelain=v1", "--no-renames", "-z").stdout.split("\x00")
     other = [row for row in status if row and row[3:] not in paths]
     lines = [
-        messages.text("cli_commit_branch", branch=branch or messages.text("cli_commit_detached")),
-        messages.text("cli_commit_tests", tests=tests),
-        messages.text("cli_commit_files"),
+        th.header(messages.text("cli_commit_title")),
+        "",
+        *th.wrap_item(th.icon("local"), "", messages.text("cli_commit_branch", branch=branch or messages.text("cli_commit_detached")), name_width=0, detail_color="cyan"),
+        *th.wrap_item(th.icon("local") if result and result["rc"] == 0 else th.icon("warn"), "", messages.text("cli_commit_tests", tests=tests), name_width=0, detail_color="cyan" if result and result["rc"] == 0 else "warn"),
+        "",
+        th.section(messages.text("cli_commit_files")),
     ]
-    lines.extend(f"  {path}" for path in paths)
+    for path in paths:
+        lines.extend(th.wrap_item(th.icon("local"), "", path, name_width=0, detail_color="cream"))
     if other:
-        lines.append(messages.text("cli_commit_other_changes", count=len(other)))
+        lines.append("")
+        lines.extend(th.wrap(messages.text("cli_commit_other_changes", count=len(other)), indent=2, color="muted"))
     return "\n".join(lines)
 
 
@@ -84,7 +90,12 @@ def command(args) -> int:
     from .cli import ctx
     _, store, _ = ctx()
     try:
-        print(commit(store, args.task, args.mensaje, args.si))
+        out = commit(store, args.task, args.mensaje, args.si)
+        if args.si:
+            th = term.current()
+            print("\n".join([th.header(messages.text("cli_commit_title"), args.task), "", *th.summary_lines(out, color="cyan")]))
+        else:
+            print(out)
     except (RuntimeError, OSError) as exc:
         raise PolicyError(str(exc)) from exc
     return 0

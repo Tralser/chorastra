@@ -92,12 +92,13 @@ def brief(store, project="synodia", task=None, budget=3000, evidence_max=4) -> d
 
     header = (f"# Memoria de {project} (Synodia)\n"
               f"Paquete selectivo: amplía una nota con `python -m synodia note show <id>`.")
-    used, body, included = len(header), {}, []
+    used, body, sections, included = len(header), {}, {}, []
     for n in picked:
         line = _line(n)
         if used + len(line) + 1 > budget and n["kind"] not in ("objective", "rule"):
             continue
         body.setdefault(n["kind"], []).append(line)
+        sections.setdefault(n["kind"], []).append({"id": n["id"], "text": n["text"], "ref": n["ref"]})
         included.append(n["id"]); used += len(line) + 1
     omitted = [n["id"] for n in rows if n["id"] not in included]
     kind_of = {n["id"]: n["kind"] for n in rows}
@@ -107,17 +108,77 @@ def brief(store, project="synodia", task=None, budget=3000, evidence_max=4) -> d
     for kind in KINDS:
         if body.get(kind):
             parts += [f"\n## {TITLES[kind]}"] + body[kind]
+    omitted_groups: dict[str, list[int]] = {}
     if omitted:
-        groups = {}
         for i in omitted:
-            groups.setdefault(kind_of[i], []).append(i)
+            omitted_groups.setdefault(kind_of[i], []).append(i)
         parts.append(f"\nNo incluidas ({len(omitted)}; pídelas por id si hacen falta): "
-                     + "; ".join(f"{k} {_ranges(v)}" for k, v in groups.items()))
+                     + "; ".join(f"{k} {_ranges(v)}" for k, v in omitted_groups.items()))
     if pending:
         parts.append(f"Propuestas de agentes sin aceptar: {pending} (no se usan hasta `synodia memory accept`).")
     text = "\n".join(parts)
     return {"text": text, "included": included, "omitted": omitted, "chars": len(text),
-            "tokens_est": len(text) // 4, "notes_total": len(rows)}
+            "tokens_est": len(text) // 4, "notes_total": len(rows),
+            "sections": sections, "omitted_groups": omitted_groups, "pending": pending}
+
+
+def render_brief(bundle: dict, project: str, cfg=None, *, theme=None) -> str:
+    """Render a memory brief bundle in Planetarium style for CLI display."""
+    from . import messages, term
+    th = term.current() if theme is None else theme
+    t = lambda key, **kw: messages.text(key, cfg, **kw)
+    kind_keys = {
+        "objective": "cli_memory_kind_objective",
+        "rule": "cli_memory_kind_rule",
+        "blocker": "cli_memory_kind_blocker",
+        "next": "cli_memory_kind_next",
+        "decision": "cli_memory_kind_decision",
+        "evidence": "cli_memory_kind_evidence",
+    }
+    lines = [
+        th.header(t("cli_memory_brief_title", project=project), f"~{bundle['tokens_est']} tok"),
+        "",
+    ]
+    sections = bundle.get("sections") or {}
+    has_any = False
+    for kind in KINDS:
+        items = sections.get(kind)
+        if not items:
+            continue
+        has_any = True
+        lines.append(th.section(t(kind_keys[kind])))
+        icon = th.icon("warn") if kind == "blocker" else th.icon("local")
+        for n in items:
+            keep = kind in ("objective", "rule") or len(n["text"]) <= LINE_MAX
+            body = n["text"] if keep else n["text"][:LINE_MAX - 1].rstrip() + th.sym("ellipsis")
+            if n.get("ref"):
+                body = f"{body} ({n['ref']})"
+            lines.extend(th.wrap_item(icon, f"[{n['id']}]", body, name_width=6, name_color="brass", detail_color="cream"))
+        lines.append("")
+    if not has_any:
+        lines.append(th.item(th.icon("off"), t("cli_none_paren"), name_width=1, name_color="muted"))
+        lines.append("")
+    omitted_groups = bundle.get("omitted_groups") or {}
+    if bundle.get("omitted"):
+        groups_str = "; ".join(f"{k} {_ranges(v)}" for k, v in omitted_groups.items())
+        lines.extend(th.wrap(t("cli_memory_omitted", count=len(bundle["omitted"]), groups=groups_str), indent=2, color="muted"))
+    if bundle.get("pending"):
+        lines.extend(th.wrap(t("cli_memory_pending_notice", count=bundle["pending"]), indent=2, color="warn"))
+    if bundle.get("omitted") or bundle.get("pending"):
+        lines.append("")
+    lines.extend(
+        th.summary_lines(
+            t(
+                "cli_memory_brief_footer",
+                included=len(bundle["included"]),
+                total=bundle["notes_total"],
+                chars=bundle["chars"],
+                tokens=bundle["tokens_est"],
+            ),
+            color="cream",
+        )
+    )
+    return "\n".join(lines)
 
 
 def proposals_from(output: str) -> list[tuple[str, str]]:

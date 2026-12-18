@@ -10,7 +10,7 @@ import re
 import tempfile
 import time
 
-from . import messages
+from . import messages, term
 from .policy import PolicyError
 
 MODES = ("preguntar", "lectura", "edicion", "plan")
@@ -230,34 +230,47 @@ def listar(store, dias: int | float = 7) -> list[dict]:
     return resultado
 
 
-def render(filas: list[dict], cfg=None) -> str:
-    """Formats approval rows into a compact table."""
+def render(filas: list[dict], cfg=None, *, theme: term.Theme | None = None) -> str:
+    """Formats approval rows in Planetarium style (table when wide, wrapped items when narrow)."""
+    th = term.current() if theme is None else theme
+    t = lambda key, **kw: messages.text(key, cfg, **kw)
     if not filas:
-        return messages.text("perm_no_approvals", cfg)
+        return th.style(t("perm_no_approvals"), "muted")
 
-    headers = (
-        messages.text("perm_col_date", cfg),
-        messages.text("perm_col_task", cfg),
-        messages.text("perm_col_action", cfg),
-        messages.text("perm_col_via", cfg),
-        messages.text("perm_col_detail", cfg),
-    )
-    rows_fmt: list[tuple[str, str, str, str, str]] = []
+    headers = [
+        t("perm_col_date"),
+        t("perm_col_task"),
+        t("perm_col_action"),
+        t("perm_col_via"),
+        t("perm_col_detail"),
+    ]
+    rows_fmt: list[list[str]] = []
     reserved = {"seq", "task_id", "type", "ts", "accion", "via"}
     for fila in filas:
         ts_val = fila.get("ts")
         fecha = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts_val)) if isinstance(ts_val, (int, float)) else "-"
         extras = [f"{k}={v}" for k, v in fila.items() if k not in reserved]
-        rows_fmt.append((
+        rows_fmt.append([
             fecha,
             str(fila.get("task_id", "")),
             str(fila.get("accion", "")),
             str(fila.get("via", "")),
             ", ".join(extras) if extras else "-",
-        ))
+        ])
 
-    widths = [max(len(h), *(len(r[i]) for r in rows_fmt)) for i, h in enumerate(headers)]
-    fmt_row = lambda cols: "  ".join(val.ljust(widths[i]) for i, val in enumerate(cols)).rstrip()
-    sep = "  ".join("-" * w for w in widths)
-    lines = [fmt_row(headers), sep, *(fmt_row(r) for r in rows_fmt)]
+    widths = [max(term.visible_len(h), *(term.visible_len(r[i]) for r in rows_fmt)) for i, h in enumerate(headers)]
+    natural = 2 + sum(widths) + 2 * (len(headers) - 1)
+    if natural <= th.width:
+        styled_rows = [
+            [th.style(r[0], "muted"), th.style(r[1], "brass"), th.style(r[2], "cyan"), r[3], th.style(r[4], "cream")]
+            for r in rows_fmt
+        ]
+        return "\n".join(th.table(headers, styled_rows))
+
+    lines: list[str] = []
+    for fecha, task_id, accion, via, detail in rows_fmt:
+        meta = f"{accion} {th.sym('dot')} {via} {th.sym('dot')} {fecha}"
+        lines.extend(th.wrap_item(th.icon("local"), task_id, meta, name_width=14, name_color="brass", detail_color="cyan"))
+        if detail and detail != "-":
+            lines.extend(th.wrap(detail, indent=4, color="muted"))
     return "\n".join(lines)

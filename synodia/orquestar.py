@@ -14,7 +14,7 @@ import sys
 import time
 
 from . import adapters as ad
-from . import messages, orquesta
+from . import messages, orquesta, term
 from .policy import PolicyError, admit
 
 
@@ -160,6 +160,44 @@ def _lista(s: str | None) -> list[str] | None:
     return [x.strip() for x in s.split(",") if x.strip()] if s else None
 
 
+def render_orquestador(proyecto: str, roles: dict, cfg=None, *, theme: term.Theme | None = None) -> str:
+    th = term.current() if theme is None else theme
+    t = lambda key, **kw: messages.text(key, cfg, **kw)
+    arrow = f" {th.sym('arrow')} "
+    lines = [
+        th.header(t("cli_orq_title"), proyecto),
+        "",
+        *th.kv(t("cli_orq_label_chain"), arrow.join(roles["cadena"]), label_width=12, value_color="cyan"),
+        *th.kv(t("cli_orq_label_executors"), ", ".join(roles["ejecutores"]), label_width=12, value_color="cream"),
+    ]
+    return "\n".join(lines)
+
+
+def render_plan(tid: str, quien: str, plan: dict, cfg=None, *, theme: term.Theme | None = None) -> str:
+    from .models import display_name
+    th = term.current() if theme is None else theme
+    t = lambda key, **kw: messages.text(key, cfg, **kw)
+    lines = [
+        th.header(f"{t('cli_plan_title')} {th.sym('dot')} {tid}", display_name(quien)),
+        "",
+        th.section(t("cli_plan_steps_section")),
+    ]
+    if not plan["pasos"]:
+        lines.extend(th.wrap(t("cli_orq_plan_empty").strip(), indent=2, color="warn"))
+    for p in plan["pasos"]:
+        icon = th.icon("local") if p["valido"] else th.icon("error")
+        tag = f"{p['n']}. [{p['ejecutor']}]"
+        body = p["tarea"] if p["valido"] else f"{p['tarea']}  {th.sym('error')} {p['motivo']}"
+        lines.extend(th.wrap_item(icon, tag, body, name_width=14, name_color="cyan" if p["valido"] else "error",
+                                  detail_color="cream" if p["valido"] else "error"))
+    if plan.get("riesgos"):
+        lines.append("")
+        lines.extend(th.wrap(t("cli_orq_plan_risks", risks=plan["riesgos"]).strip(), indent=2, color="warn"))
+    lines.append("")
+    lines.extend(th.summary_lines(t("cli_orq_plan_run_hint", task=tid), color="cream"))
+    return "\n".join(lines)
+
+
 def cmd_orquestador(a) -> int:
     from .cli import ctx
     home, _, cfg = ctx()
@@ -168,8 +206,7 @@ def cmd_orquestador(a) -> int:
         orquesta.set_(home, a.proyecto, cadena=_lista(a.cadena), ejecutores=_lista(a.ejecutores),
                       nombres_validos=validos)
     r = orquesta.get(home, a.proyecto)
-    print(messages.text("cli_orq_config_line", cfg, project=a.proyecto,
-                        chain=" → ".join(r["cadena"]), executors=", ".join(r["ejecutores"])))
+    print(render_orquestador(a.proyecto, r, cfg, theme=term.current()))
     return 0
 
 
@@ -182,7 +219,11 @@ def cmd_plan(a) -> int:
     if a.args[0] == "ejecutar":
         if len(a.args) != 2:
             raise PolicyError(messages.text("cli_orq_err_exec_usage", cfg))
-        return ejecutar(store, a.args[1], a.paso, a.si, home=home)
+        th = term.current()
+        print(th.header(messages.text("cli_plan_exec_title", cfg), a.args[1]))
+        print()
+        return ejecutar(store, a.args[1], a.paso, a.si,
+                        say=lambda m: print("\n".join(th.wrap(m, indent=2, color="cream"))), home=home)
     a.objetivo = " ".join(a.args).strip()
     if not a.objetivo or not valid(a.project) or (a.session and not valid(a.session)):
         raise PolicyError(messages.text("cli_orq_err_plan_usage", cfg))
@@ -193,14 +234,7 @@ def cmd_plan(a) -> int:
                            say=lambda m: print(m, file=sys.stderr))
     t, atts = store.task(tid)
     quien = next(x["provider"] for x in atts if x["status"] == "succeeded")
-    print(messages.text("cli_orq_plan_header", cfg, task=tid, provider=quien))
-    for p in plan["pasos"]:
-        print(f"  {p['n']}. [{p['ejecutor']}] {p['tarea']}" + ("" if p["valido"] else f"  ✗ {p['motivo']}"))
-    if plan.get("riesgos"):
-        print(messages.text("cli_orq_plan_risks", cfg, risks=plan["riesgos"]))
-    if not plan["pasos"]:
-        print(messages.text("cli_orq_plan_empty", cfg))
-    print(messages.text("cli_orq_plan_run_hint", cfg, task=tid))
+    print(render_plan(tid, quien, plan, cfg, theme=term.current()))
     return 0 if plan["pasos"] else 3
 
 
