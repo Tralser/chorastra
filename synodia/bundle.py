@@ -594,10 +594,15 @@ def import_bundle(
                     }
                     for a in raw_atts
                 ]
-                tmeta = dict(t_item.get("meta") or {})
+                raw_meta = t_item.get("meta") if isinstance(t_item.get("meta"), dict) else {}
+                tmeta = {
+                    k: raw_meta[k]
+                    for k in ("data", "effort", "verdict", "verdict_by", "automatic_audit")
+                    if raw_meta.get(k) is not None
+                }
                 tmeta["project"] = project
                 tmeta["session"] = sname
-                kind = t_item.get("kind") if t_item.get("kind") in ("ask", "council", "critique", "synthesize", "plan", "agent", "delegate") else "ask"
+                kind = t_item.get("kind") if t_item.get("kind") in ("ask", "council", "critique", "synthesize", "plan") else "ask"
                 tid, aids = store.create_task(kind, obj_clean, specs, meta=tmeta)
                 att_verdicts = {}
                 with store.tx() as c:

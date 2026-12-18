@@ -120,13 +120,12 @@ def agent_argv(body: dict, home: Path | None = None) -> list[str]:
 
     argv = [
         sys.executable, "-B", "-m", "synodia", "agent",
-        str(folder_p.resolve()), task,
         "-p", prov,
         "--data", data,
     ]
     if effort:
         argv += ["--effort", effort]
-    return argv
+    return argv + ["--", str(folder_p.resolve()), task]
 
 
 def post_apply(store, tid: str, selection) -> dict:
@@ -153,7 +152,7 @@ def post_apply(store, tid: str, selection) -> dict:
 def post_discard(store, tid: str) -> dict:
     """Remove an agent task's working copy and record the discard."""
     info = _info_or_404(store, tid)
-    workcopy.discard(info)
+    workcopy.discard(info, home=store.path.parent)
     store.set_meta(tid, "agent.discarded", discarded=True)
     permisos.record(store, tid, "descartar", "ui")
     return {"discarded": True, "task": tid}

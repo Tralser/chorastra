@@ -135,7 +135,7 @@ class Servidor(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name)
         self.srv, url = ui.make_server(0, self.home)
-        self.base, self.tok = url.split("/#")[0], url.split("#t=")[1]
+        self.base, self.tok = url.split("/#")[0], self.srv.token
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
 
     def tearDown(self):
@@ -186,11 +186,11 @@ class AgenteEnElChat(unittest.TestCase):
             tid = agent.run_agent(store, cfg, home, repo, "Crea hola.txt", "fake", adapter=FakeAgentAdapter(),
                                   proyecto="synodia", session="2026-12-17 09:30")
             self.assertEqual([t["id"] for t in turns(store, "synodia", "2026-12-17 09:30")], [tid])
-            agent.workcopy.discard(agent.info_of(store, tid))
+            agent.workcopy.discard(agent.info_of(store, tid), home=home)
             sin = agent.run_agent(store, cfg, home, repo, "Otra", "fake", adapter=FakeAgentAdapter())
             meta = json.loads(store.task(sin)[0]["meta"])
             self.assertNotIn("session", meta)                     # without a session, as before
-            agent.workcopy.discard(agent.info_of(store, sin))
+            agent.workcopy.discard(agent.info_of(store, sin), home=home)
 
 
 if __name__ == "__main__":

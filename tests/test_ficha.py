@@ -715,4 +715,4 @@ class TestAgenteRecibeLaMemoria(unittest.TestCase):
             tid = agent.run_agent(store, cfg, home, repo, "Crea hola.txt", "fake", adapter=Espia(), proyecto="p")
             self.assertIn("Integrar el paquete de proyecto", Espia.visto)
             self.assertIn("## Tarea\nCrea hola.txt", Espia.visto)
-            agent.workcopy.discard(agent.info_of(store, tid))
+            agent.workcopy.discard(agent.info_of(store, tid), home=home)

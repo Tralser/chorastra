@@ -15,7 +15,7 @@ import sys
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from . import messages
-from .policy import PolicyError, is_protected
+from .policy import PolicyError, is_protected, state_home
 
 IGNORE_DIRS = frozenset({
     ".git", ".state", "node_modules", "__pycache__", ".venv", "venv", "dist", "build",
@@ -185,6 +185,7 @@ def _parse_diff(diff_text: str) -> list[dict]:
                 "path": _path_from_diff_header(line),
                 "status": "modified",
                 "binary": False,
+                "symlink": False,
                 "plus": 0,
                 "minus": 0,
                 "hunks": [],
@@ -196,8 +197,16 @@ def _parse_diff(diff_text: str) -> list[dict]:
             continue
         if line.startswith("new file mode "):
             cur["status"] = "added"
+            if line.split()[-1] == "120000":
+                cur["symlink"] = True
         elif line.startswith("deleted file mode "):
             cur["status"] = "deleted"
+            if line.split()[-1] == "120000":
+                cur["symlink"] = True
+        elif line.startswith(("old mode ", "new mode ")) and line.split()[-1] == "120000":
+            cur["symlink"] = True
+        elif line.startswith("index ") and line.endswith(" 120000"):
+            cur["symlink"] = True
         elif line.startswith("Binary files ") and line.endswith(" differ"):
             cur["binary"] = True
             if line.startswith("Binary files /dev/null and "):
@@ -280,10 +289,11 @@ def render(files: list[dict], cfg=None, *, theme=None) -> str:
     tot_minus = sum(f["minus"] for f in files)
     for f in files:
         tag = f" ({f['status']})" if f["status"] != "modified" else ""
+        sym_tag = t("workcopy_symlink_tag") if f.get("symlink") else ""
         bin_tag = t("workcopy_binary_tag") if f["binary"] else ""
         counts = f"+{f['plus']} {minus_sym}{f['minus']}"
-        icon = th.icon("warn") if f["status"] == "deleted" else th.icon("local")
-        out.extend(th.wrap_item(icon, counts, f"{f['path']}{tag}{bin_tag}", name_width=10, name_color="cyan", detail_color="cream"))
+        icon = th.icon("warn") if f["status"] == "deleted" or f.get("symlink") else th.icon("local")
+        out.extend(th.wrap_item(icon, counts, f"{f['path']}{tag}{sym_tag}{bin_tag}", name_width=10, name_color="cyan", detail_color="cream"))
     out.append("")
     out.extend(th.summary_lines(t("workcopy_total", plus=tot_plus, minus=tot_minus, count=len(files)), color="brass_bright"))
 
@@ -312,6 +322,18 @@ def _normalize_eol(data: bytes) -> bytes:
     return data.replace(b"\r\n", b"\n")
 
 
+def _is_link(path: Path) -> bool:
+    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
+
+
+def _check_no_symlink_components(root: Path, rel_path: str) -> None:
+    cur = root
+    for part in Path(rel_path).parts:
+        cur = cur / part
+        if _is_link(cur):
+            raise PolicyError(messages.text("sec_symlink_rejected", path=rel_path))
+
+
 def _validate_target(folder_root: Path, rel_path: str) -> tuple[str, Path]:
     if not rel_path or rel_path.startswith(("/", "\\")):
         raise PolicyError(f"Ruta inválida en selección: {rel_path!r}")
@@ -322,6 +344,9 @@ def _validate_target(folder_root: Path, rel_path: str) -> tuple[str, Path]:
     parts = Path(rel_path).parts
     if ".." in parts:
         raise PolicyError(f"Ruta con '..' rechazada: {rel_path!r}")
+    if any(part.rstrip(" .").casefold() in (".git", ".state") for part in parts):
+        raise PolicyError(messages.text("sec_reserved_path_rejected", path=rel_path))
+    _check_no_symlink_components(folder_root, rel_path)
     target = (folder_root / rel_path).resolve()
     if not target.is_relative_to(folder_root) or target == folder_root:
         raise PolicyError(f"Ruta fuera de la carpeta de destino: {rel_path!r}")
@@ -384,6 +409,17 @@ def apply(info: dict, selection: dict[str, list[int] | None]) -> dict:
         if f is None:
             conflicts.append({"path": rel_path, "reason": "sin cambios en la copia"})
             continue
+        if f.get("symlink"):
+            raise PolicyError(messages.text("sec_symlink_rejected", path=rel_path))
+        if f["status"] != "deleted":
+            _check_no_symlink_components(work, rel_path)
+            if not (work / rel_path).resolve().is_relative_to(work.resolve()):
+                raise PolicyError(messages.text("sec_symlink_rejected", path=rel_path))
+            ls_res = _run_git(work, "--literal-pathspecs", "ls-files", "-s", "--", rel_path)
+            if ls_res.returncode == 0 and ls_res.stdout.strip():
+                mode = ls_res.stdout.strip().split()[0]
+                if mode in ("120000", "160000"):
+                    raise PolicyError(messages.text("sec_symlink_rejected", path=rel_path))
 
         if f["status"] == "added":
             base_bytes = b""
@@ -420,10 +456,12 @@ def apply(info: dict, selection: dict[str, list[int] | None]) -> dict:
         )
 
         if sel is None:
+            _check_no_symlink_components(folder_root, rel_path)
             if f["status"] == "deleted":
                 target.unlink()
             else:
-                out_bytes = (work / rel_path).read_bytes()
+                # Read the staged blob from Git rather than following a filesystem entry in work.
+                out_bytes = _git_checked(work, "show", f":{rel_path}", text=False).stdout
                 if not f["binary"]:                       # line endings are decided by the original, not the agent
                     out_bytes = _normalize_eol(out_bytes)
                     if use_crlf:
@@ -461,9 +499,13 @@ def _rmtree_readonly(func, path, _exc_info) -> None:
     func(path)
 
 
-def discard(info: dict) -> None:
-    """Removes the working copy (Git worktree or copied folder)."""
-    work = Path(info["work"])
+def discard(info: dict, home: Path | None = None) -> None:
+    """Removes the working copy (Git worktree or copied folder) only under <home>/work."""
+    base_home = Path(home if home is not None else state_home()).resolve()
+    work_root = (base_home / "work").resolve()
+    work = Path(info["work"]).resolve()
+    if not work.is_relative_to(work_root) or work == work_root:
+        raise PolicyError(messages.text("sec_workcopy_outside_home", path=info["work"]))
     if info.get("mode") == "worktree" and Path(info["folder"]).is_dir():
         top = Path(info["folder"])
         res = _run_git(top, "worktree", "remove", "--force", str(work))

@@ -29,6 +29,9 @@ class ClaudeAgent(Claude):
 
     def spec(self, prompt: str, model: str | None, cwd: str, effort: str | None = None, modo: str = "edicion",
              herramientas=None) -> Spec:
+        from .adapters import validate_cli_token, validate_effort
+        validate_cli_token(model, "model")
+        validate_effort(effort)
         argv = [
             native_exe("claude"),
             "-p",
@@ -50,6 +53,9 @@ class AgyAgent(Antigravity):
 
     def spec(self, prompt: str, model: str | None, cwd: str, effort: str | None = None, modo: str = "edicion",
              herramientas=None) -> Spec:
+        from .adapters import validate_cli_token, validate_effort
+        validate_cli_token(model, "model")
+        validate_effort(effort)
         if "\x00" in prompt:
             raise ValueError("El prompt contiene un byte nulo.")
         safe = ("Solicitud:\n" + prompt) if prompt.lstrip()[:1] in ("/", "-") else prompt
@@ -247,12 +253,12 @@ def approve_plan(store, cfg: dict, home: Path, tid: str, via: str = "cli", adapt
                     proyecto=meta.get("proyecto", "general"), modo="edicion", via=via,
                     session=meta.get("session"), **kw)
     permisos.record(store, tid, "plan", via, nueva=new)
-    workcopy.discard(info)                      # plan did not write anything: its copy is unneeded
+    workcopy.discard(info, home=home)           # plan did not write anything: its copy is unneeded
     store.set_meta(tid, "agent.discarded", discarded=True)
     return new
 
 
-def info_of(store, tid: str, cfg=None) -> dict:
+def info_of(store, tid: str, cfg=None, home: Path | None = None) -> dict:
     """The working copy metadata (`workcopy`) for an agent task."""
     from .messages import text as msg_text
     task, _ = store.task(tid)
@@ -261,6 +267,11 @@ def info_of(store, tid: str, cfg=None) -> dict:
     wc = json.loads(task.get("meta") or "{}").get("workcopy")
     if task.get("kind") != "agent" or not isinstance(wc, dict) or not wc.get("work"):
         raise PolicyError(msg_text("agent_err_not_workcopy", cfg, task=tid))
+    base_home = Path(home if home is not None else store.path.parent).resolve()
+    work_root = (base_home / "work").resolve()
+    work_res = Path(wc["work"]).resolve()
+    if not work_res.is_relative_to(work_root) or work_res == work_root:
+        raise PolicyError(msg_text("sec_workcopy_outside_home", cfg, path=wc["work"]))
     return wc
 
 
@@ -393,8 +404,8 @@ def _cmd_aplicar(args) -> int:
 
 def _cmd_descartar(args) -> int:
     from .messages import text as msg_text
-    store, cfg, _ = _cli_env(args)
-    info = info_of(store, args.tarea, cfg)
+    store, cfg, home = _cli_env(args)
+    info = info_of(store, args.tarea, cfg, home=home)
     th = term.current()
     if not args.si:                              # deleting the copy is irreversible: always prompt
         out = [
@@ -404,7 +415,7 @@ def _cmd_descartar(args) -> int:
         ]
         print("\n".join(out))
         return 3
-    workcopy.discard(info)
+    workcopy.discard(info, home=home)
     store.set_meta(args.tarea, "agent.discarded", discarded=True)
     permisos.record(store, args.tarea, "descartar", "cli")
     out = [

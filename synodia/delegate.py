@@ -7,15 +7,18 @@ retries with the exact error up to `max_attempts`. Never merges into the user's 
 from __future__ import annotations
 
 import ast
+import os
 import re
 import shlex
 import subprocess
 import time
 from pathlib import Path
 
-from .policy import prompt_sha
+from . import adapters, messages, pruebas
+from .policy import PolicyError, prompt_sha
 from .runner import run_attempt
 from .store import Store
+from .workcopy import _validate_target
 
 CODE_BLOCK = re.compile(r"```(?:python)?\s*\n(.*?)```", re.S)
 
@@ -35,11 +38,38 @@ def find_function(source: str, name: str):
     raise LookupError(f"Función {name} no encontrada")
 
 
+def parse_test_command(command: str | list[str], timeout: int = 300) -> list[str]:
+    """Parse and validate a delegation test command, rejecting shell shims."""
+    if isinstance(command, list):
+        argv = list(command)
+    elif isinstance(command, str):
+        try:
+            raw_tokens = shlex.split(command, posix=(os.name != "nt"))
+        except ValueError as e:
+            raise PolicyError(messages.text("sec_delegate_test_cmd_invalid", reason=str(e))) from e
+        argv = [
+            tok[1:-1] if len(tok) >= 2 and tok[0] == tok[-1] and tok[0] in ("'", '"') else tok
+            for tok in raw_tokens
+        ]
+    else:
+        raise PolicyError(messages.text("sec_delegate_test_cmd_invalid", reason="expected string or list"))
+    try:
+        pruebas.validate(argv, int(timeout))
+    except (TypeError, ValueError) as e:
+        raise PolicyError(messages.text("sec_delegate_test_cmd_invalid", reason=str(e))) from e
+    exe = argv[0]
+    if exe.lower() != "python":
+        try:
+            adapters.native_exe(exe)
+        except ValueError as e:
+            raise PolicyError(messages.text("sec_delegate_test_cmd_invalid", reason=str(e))) from e
+    return argv
+
+
 def run_tests(cwd, command, timeout=300):
-    r = subprocess.run(shlex.split(command, posix=False), cwd=cwd, capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", timeout=timeout)
-    out = (r.stdout + r.stderr).strip()
-    return r.returncode == 0, out
+    argv = parse_test_command(command, timeout)
+    res = pruebas.run(argv, Path(cwd), int(timeout))
+    return res["rc"] == 0, res["salida"]
 
 
 def build_prompt(instruction, rel, func_src, test_hint, previous_error=None):
@@ -62,17 +92,24 @@ def delegate(store: Store, adapter, repo: Path, rel: str, func: str, instruction
              runs_dir: Path, base: str | None = None, test_hint: str = "", max_attempts=2, model=None,
              timeout_s=600, effort=None):
     repo = repo.resolve()
+    norm_rel, _ = _validate_target(repo, rel)
+    parse_test_command(test_cmd)
+    tracked = git(repo, "--literal-pathspecs", "ls-files", "-s", "--", norm_rel)
+    if not tracked:
+        raise PolicyError(messages.text("sec_delegate_untracked", path=norm_rel))
+    if tracked.split()[0] in ("120000", "160000"):
+        raise PolicyError(messages.text("sec_symlink_rejected", path=norm_rel))
     head = git(repo, "rev-parse", "HEAD")
     if base and not head.startswith(base):
         raise RuntimeError(f"La base declarada {base} no coincide con HEAD {head[:12]}: no se escribe.")
     if git(repo, "status", "--porcelain"):
         raise RuntimeError("El repo tiene cambios sin commit: no se delega sobre una base ambigua.")
-    tid, _ = store.create_task("delegate", f"{rel}:{func} — {instruction}", [],
-                               meta={"repo": str(repo), "base": head, "file": rel, "function": func,
+    tid, _ = store.create_task("delegate", f"{norm_rel}:{func} — {instruction}", [],
+                               meta={"repo": str(repo), "base": head, "file": norm_rel, "function": func,
                                      "tests": test_cmd, "provider": adapter.name})
     wt = runs_dir.parent / "worktrees" / tid
     git(repo, "worktree", "add", "--detach", str(wt), head)
-    target = wt / rel
+    norm_rel, target = _validate_target(wt.resolve(), norm_rel)
     original = target.read_text(encoding="utf-8")
     a, b = find_function(original, func)
     lines = original.splitlines(keepends=True)

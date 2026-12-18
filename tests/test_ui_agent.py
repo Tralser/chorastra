@@ -64,7 +64,7 @@ class TestUiAgent(unittest.TestCase):
         th.start()
         self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
-        base, token = url.split("/#t=")
+        base, token = url.split("/#")[0], srv.token
         return srv, base, token
 
     def test_changes_apply_hunk_stream_and_discard(self):
@@ -83,7 +83,7 @@ class TestUiAgent(unittest.TestCase):
             tid, [aid] = store.create_task("agent", "Editar dos bloques", [{"provider": "claude"}])
             ask_tid, _ = store.create_task("ask", "Pregunta normal", [{"provider": "claude"}])
             info = workcopy.prepare(repo, home, tid)
-            self.addCleanup(lambda: workcopy.discard(info))
+            self.addCleanup(lambda: workcopy.discard(info, home=home))
             store.set_meta(tid, "agent.workcopy", workcopy=info)
 
             edited = list(base_lines)
@@ -199,8 +199,8 @@ class TestUiAgent(unittest.TestCase):
                 argv,
                 [
                     sys.executable, "-B", "-m", "synodia", "agent",
-                    str(folder.resolve()), "arregla el bug",
                     "-p", "agy", "--data", "public", "--effort", "high",
+                    "--", str(folder.resolve()), "arregla el bug",
                 ],
             )
             for bad in [

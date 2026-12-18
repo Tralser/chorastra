@@ -86,7 +86,7 @@ class TestWorkcopyAndAgent(unittest.TestCase):
             (repo / "ajeno.txt").write_text("borrador\n", encoding="utf-8")
             store = Store(home / "synodia.db")
             tid, (aid,) = store.create_task("agent", "Ajusta el archivo", [{"provider": "codex", "simulated": True}],
-                                            meta={"workcopy": {"work": str(root / "copy"), "folder": str(repo),
+                                            meta={"workcopy": {"work": str(home / "work" / "copy"), "folder": str(repo),
                                                                "mode": "worktree"},
                                                   "applied": {"applied": ["aplicado.txt"]}})
             store.claim(aid)
@@ -106,9 +106,10 @@ class TestWorkcopyAndAgent(unittest.TestCase):
     def test_project_tests_are_explicit_and_record_both_scopes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            repo, copy, home = (root / name for name in ("real", "copia", "state"))
+            repo, home = root / "real", root / "state"
+            copy = home / "work" / "copia"
             for folder in (repo, copy, home):
-                folder.mkdir()
+                folder.mkdir(parents=True, exist_ok=True)
             (copy / "tests").mkdir()
             (copy / "app.py").write_text("", encoding="utf-8")
             store = Store(home / "synodia.db")
@@ -197,7 +198,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
 
             (Path(info["cwd"]) / "a.txt").write_text("editado\n", encoding="utf-8")
             self.assertEqual((sub / "a.txt").read_text(encoding="utf-8"), "base\n")
-            workcopy.discard(info)
+            workcopy.discard(info, home=home)
 
     def test_prepare_non_git_copy_and_limit(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -212,7 +213,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
             self.assertEqual(info["mode"], "copy")
             self.assertTrue((Path(info["work"]) / "app.py").is_file())
             self.assertFalse((Path(info["work"]) / "node_modules").exists())
-            workcopy.discard(info)
+            workcopy.discard(info, home=home)
 
             (src / "b.py").write_text("print(2)\n", encoding="utf-8")
             with mock.patch.object(workcopy, "MAX_FILES", 1):
@@ -262,7 +263,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
             self.assertEqual(files["del.txt"]["status"], "deleted")
             self.assertEqual((files["del.txt"]["plus"], files["del.txt"]["minus"]), (0, 1))
             self.assertTrue(files["bin.dat"]["binary"])
-            workcopy.discard(info)
+            workcopy.discard(info, home=home)
 
     def test_apply_whole_file_and_selected_hunks(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -298,7 +299,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
             self.assertEqual(set(res_all["applied"]), {"multi.txt", "extra.txt"})
             self.assertEqual((repo / "multi.txt").read_bytes(), (w / "multi.txt").read_bytes())
             self.assertEqual((repo / "extra.txt").read_text(encoding="utf-8"), "nuevo\n")
-            workcopy.discard(info)
+            workcopy.discard(info, home=home)
 
     def test_apply_preserves_crlf(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -318,7 +319,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
             res = workcopy.apply(info, {"win.txt": None})
             self.assertEqual(res["applied"], ["win.txt"])
             self.assertEqual((repo / "win.txt").read_bytes(), b"uno\r\ndos editado\r\n")
-            workcopy.discard(info)
+            workcopy.discard(info, home=home)
 
     def test_apply_conflict_leaves_original_untouched(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -342,7 +343,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
             self.assertEqual(res["conflicts"][0]["path"], "a.txt")
             self.assertEqual((repo / "a.txt").read_text(encoding="utf-8"), "conflicto humano\n")
             self.assertEqual((repo / "b.txt").read_text(encoding="utf-8"), "agente b\n")
-            workcopy.discard(info)
+            workcopy.discard(info, home=home)
 
     def test_apply_rejects_malicious_path(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -357,7 +358,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
             info = workcopy.prepare(repo, home, "T8")
             with self.assertRaises(PolicyError):
                 workcopy.apply(info, {"../x": None})
-            workcopy.discard(info)
+            workcopy.discard(info, home=home)
 
     def test_run_agent_simulated_and_stream_events(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -391,7 +392,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
             info = agent.info_of(store, tid)
             workcopy.apply(info, {"hola.txt": None})
             self.assertTrue((repo / "hola.txt").is_file())
-            workcopy.discard(info)
+            workcopy.discard(info, home=home)
 
     def test_discard_worktree_and_copy(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -411,8 +412,8 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
             self.assertTrue(Path(w_info["work"]).exists())
             self.assertTrue(Path(c_info["work"]).exists())
 
-            workcopy.discard(w_info)
-            workcopy.discard(c_info)
+            workcopy.discard(w_info, home=home)
+            workcopy.discard(c_info, home=home)
             self.assertFalse(Path(w_info["work"]).exists())
             self.assertFalse(Path(c_info["work"]).exists())
 
@@ -441,7 +442,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
             self.assertEqual(rc, 3)
             self.assertIn(f"hola.txt: {messages.text('cli_apply_full_file', home=home)}", out.getvalue())
             self.assertFalse((repo / "hola.txt").exists())
-            workcopy.discard(agent.info_of(store, tid))
+            workcopy.discard(agent.info_of(store, tid), home=home)
 
     def _repo_with(self, root: Path, files: dict, autocrlf: bool = False) -> Path:
         repo = root / "repo"
@@ -462,7 +463,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
             (Path(info["work"]) / "f.py").write_bytes(edited.encode("utf-8"))
             workcopy.apply(info, {"f.py": [1]})
             self.assertEqual((repo / "f.py").read_bytes(), base.replace("l19\n", "l19 B\n").encode("utf-8"))
-            workcopy.discard(info)
+            workcopy.discard(info, home=Path(tmp) / "home")
 
     def test_deleted_file_with_block_selection_is_deleted_not_emptied(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -472,7 +473,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
             res = workcopy.apply(info, {"x.txt": [0]})
             self.assertEqual(res["applied"], ["x.txt"])
             self.assertFalse((repo / "x.txt").exists())
-            workcopy.discard(info)
+            workcopy.discard(info, home=Path(tmp) / "home")
 
     def test_lf_original_stays_lf_when_agent_writes_crlf(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -481,7 +482,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
             (Path(info["work"]) / "u.txt").write_bytes(b"uno\r\ndos 2\r\n")
             workcopy.apply(info, {"u.txt": None})
             self.assertEqual((repo / "u.txt").read_bytes(), b"uno\ndos 2\n")
-            workcopy.discard(info)
+            workcopy.discard(info, home=Path(tmp) / "home")
 
     def test_repo_storing_crlf_blocks_do_not_double_cr(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -491,7 +492,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
             (Path(info["work"]) / "w.txt").write_bytes(base.replace(b"r2\r\n", b"r2 A\r\n").replace(b"r19\r\n", b"r19 B\r\n"))
             workcopy.apply(info, {"w.txt": [1]})
             self.assertEqual((repo / "w.txt").read_bytes(), base.replace(b"r19\r\n", b"r19 B\r\n"))
-            workcopy.discard(info)
+            workcopy.discard(info, home=Path(tmp) / "home")
 
     def test_repo_without_commits_is_refused_clearly(self):
         with tempfile.TemporaryDirectory() as tmp:

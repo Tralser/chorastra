@@ -153,7 +153,7 @@ CATALOG = [
        F("data", "choice", "--data", "cmd_field_data", choices=DATA, dflt="personal"),
        F("effort", "choice", "--effort", "cmd_field_effort", choices=EFFORTS),
        F("use_reserve", "bool", "--use-reserve", "cmd_field_use_reserve")],
-      run="launch", risk="gasto", preview="estimate", est=("provider", "instruction")),
+      run="launch", risk="irreversible", preview="estimate", est=("provider", "instruction")),
     C("reassign", "cmd_group_agents", "cmd_title_reassign", ["reassign"],
       [TASK, F("to", "choice", "--to", "cmd_field_reassign_to", True, P), F("attempt", "attempt", "--attempt", "cmd_field_attempt"),
        F("model", "text", "--model", "cmd_field_model"), F("use_reserve", "bool", "--use-reserve", "cmd_field_use_reserve")],
@@ -431,6 +431,9 @@ def list_dirs(path: str | None, lang: str | None = None) -> dict:
     if not base.is_dir():
         raise ValueError(tr["cmd_dir_missing"])
     base = base.resolve()
+    from .policy import is_credential_path, is_protected
+    if is_protected(base) or is_credential_path(base):
+        raise ValueError(tr["sec_dir_protected"])
     try:
         dirs = sorted((e.name for e in os.scandir(base) if not e.name.startswith(".") and e.is_dir(follow_symlinks=False)),
                       key=str.lower)
