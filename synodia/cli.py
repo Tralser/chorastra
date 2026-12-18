@@ -216,7 +216,7 @@ def cmd_ask(a):
     if auditor and a.estimate_only:
         print(msg_text("cli_audit_estimate_note", cfg), file=sys.stderr)
     from .consumo import preview
-    if preview(a, store, adapters, prompt):     # D25: coste previsto; --estimar no envía nada
+    if preview(a, store, adapters, prompt, cfg):     # D25: coste previsto; --estimar no envía nada
         return 0
     served = start_local(adapters, cfg)      # Strata bajo demanda; se apaga al terminar (finally)
     try:
@@ -568,7 +568,7 @@ def cmd_models(a):
             refresh_codex(store)
         except (ObservationError, OSError, subprocess.SubprocessError) as e:
             print(msg_text("cli_warn_codex_quota", cfg, error=e), file=sys.stderr)
-    print(render(overview(store, cfg)))
+    print(render(overview(store, cfg), cfg))
     if a.list and ad.Antigravity().available():
         for fam, ms in agy_models().items():
             print(f"\n{fam}:\n  " + ", ".join(ms))
@@ -627,7 +627,7 @@ def cmd_check(a):
     from .messages import message
     _, store, cfg = ctx()
     rows = checks(store, cfg, frozenset(inside_clients()))
-    print(render(rows))
+    print(render(rows, cfg))
     setup = inspect(store, cfg)
     for row in setup["clients"]:
         description = {"missing": row["install"], "signed_out": row["login"],
@@ -842,12 +842,12 @@ def _date_ts(text):
 
 def cmd_report(a):
     from .report import build, render as render_report
-    _, store, _ = ctx()
+    _, store, cfg = ctx()
     days = a.days
     if a.since:      # F4: contar desde el día en que empieza el uso real, sin las pruebas de construcción
         days = (time.time() - _date_ts(a.since)) / 86400
     rep = build(store, days)
-    print(json.dumps(rep, ensure_ascii=False, indent=2) if a.json else render_report(rep))
+    print(json.dumps(rep, ensure_ascii=False, indent=2) if a.json else render_report(rep, cfg))
 
 
 def cmd_verdict(a):

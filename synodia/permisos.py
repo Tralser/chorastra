@@ -10,6 +10,7 @@ import re
 import tempfile
 import time
 
+from . import messages
 from .policy import PolicyError
 
 MODES = ("preguntar", "lectura", "edicion", "plan")
@@ -185,10 +186,8 @@ def check_spend(estimate: dict, umbral: int | None, confirmado: bool) -> None:
     total = estimate.get("total")          # consumo.estimate: None if the client still has no measured fixed cost
 
     if not confirmado and (total is None or total > umbral):
-        previsto = "sin medición" if total is None else str(total)
-        raise PolicyError(
-            f"Gasto comercial previsto ({previsto}) frente a umbral ({umbral}); usa --confirmo-gasto"
-        )
+        previsto = messages.text("perm_err_spend_unmeasured") if total is None else str(total)
+        raise PolicyError(messages.text("perm_err_spend", estimated=previsto, threshold=umbral))
 
 
 def record(store, tid: str, accion: str, via: str, **detalle) -> None:
@@ -231,12 +230,18 @@ def listar(store, dias: int | float = 7) -> list[dict]:
     return resultado
 
 
-def render(filas: list[dict]) -> str:
+def render(filas: list[dict], cfg=None) -> str:
     """Formats approval rows into a compact table."""
     if not filas:
-        return "Sin aprobaciones."
+        return messages.text("perm_no_approvals", cfg)
 
-    headers = ("FECHA", "TAREA", "ACCION", "VIA", "DETALLE")
+    headers = (
+        messages.text("perm_col_date", cfg),
+        messages.text("perm_col_task", cfg),
+        messages.text("perm_col_action", cfg),
+        messages.text("perm_col_via", cfg),
+        messages.text("perm_col_detail", cfg),
+    )
     rows_fmt: list[tuple[str, str, str, str, str]] = []
     reserved = {"seq", "task_id", "type", "ts", "accion", "via"}
     for fila in filas:

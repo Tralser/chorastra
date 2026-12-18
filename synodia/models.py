@@ -6,8 +6,13 @@ from __future__ import annotations
 import subprocess
 import time
 
-from . import adapters as ad
+from . import adapters as ad, messages
 from .router import _ts, quota_windows
+
+NOTE_KEYS = {
+    "claude": "models_note_claude",
+    "codex": "models_note_codex",
+}
 
 NOTES = {
     "claude": "se actualiza en cada respuesta si el CLI informa utilización (rate_limit_event); si no, "
@@ -93,20 +98,40 @@ def left(iso: str | None, now: float | None = None) -> str | None:
     return f"{d} d {h} h" if d else (f"{h} h {m} min" if h else f"{m} min")
 
 
-def _local(iso: str) -> str:
-    """'2026-12-19T04:20:34Z' → '19-12 01:20 (en 2 d 17 h)' en la hora local del PC."""
+def _local(iso: str, cfg=None) -> str:
+    """'2026-12-19T04:20:34Z' → localized timestamp and time left."""
     t = _ts(iso)
-    return f"{time.strftime('%d-%m %H:%M', time.localtime(t))}, en {left(iso)}" if t else iso
+    return messages.text("models_in_left", cfg, stamp=time.strftime("%d-%m %H:%M", time.localtime(t)), left=left(iso)) if t else iso
 
 
-def render(rows: list[dict]) -> str:
-    out = ["Cuota restante por modelo de pago (observada, sin tokens):", ""]
+def _window_label(name: str, cfg=None) -> str:
+    if name == "semanal":
+        return messages.text("models_window_weekly", cfg)
+    if name == "5 horas":
+        return messages.text("models_window_five_hours", cfg)
+    if name == "cuota":
+        return messages.text("cli_quota_word", cfg)
+    return name
+
+
+def render(rows: list[dict], cfg=None) -> str:
+    t = lambda key, **kw: messages.text(key, cfg, **kw)
+    out = [t("models_header"), ""]
     for r in rows:
-        w = " · ".join(f"{x['window']} {x['remaining']:g}%" + (f" (renueva {_local(x['resets_at'])})"
-                                                              if x["resets_at"] else "") for x in r["windows"])
-        out.append(f"  {r['provider']:<11} {r['family']:<22} {w or 'sin observación vigente'}")
-        out.append(f"  {'':<11} modelo por regla: {r['default_model']}" + (f" · {r['note']}" if r["note"] else ""))
+        w = " · ".join(
+            f"{_window_label(x['window'], cfg)} {x['remaining']:g}%"
+            + (t("models_resets_paren", when=_local(x["resets_at"], cfg)) if x["resets_at"] else "")
+            for x in r["windows"]
+        )
+        out.append(f"  {r['provider']:<11} {r['family']:<22} {w or t('models_no_obs')}")
+        default_model = (
+            t("cli_model_client_choice")
+            if r["default_model"] == "elección del cliente"
+            else r["default_model"].replace("<esfuerzo>", t("models_effort_placeholder"))
+        )
+        note_key = NOTE_KEYS.get(r["provider"])
+        note = t(note_key) if note_key else r.get("note")
+        out.append(f"  {'':<11} {t('models_default_rule', model=default_model)}" + (f" · {note}" if note else ""))
         if r.get("fixed"):
-            out.append(f"  {'':<11} coste fijo medido: ~{r['fixed']['tokens']:,} tokens de entrada por llamada "
-                       f"(mediana de {r['fixed']['n']})")
+            out.append(f"  {'':<11} {t('models_fixed_cost', tokens=r['fixed']['tokens'], n=r['fixed']['n'])}")
     return "\n".join(out)

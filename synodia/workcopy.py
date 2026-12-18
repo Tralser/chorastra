@@ -14,6 +14,7 @@ import subprocess
 import sys
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
+from . import messages
 from .policy import PolicyError, is_protected
 
 IGNORE_DIRS = frozenset({
@@ -265,10 +266,11 @@ def changes(info: dict) -> list[dict]:
     return _parse_diff(raw.decode("utf-8", errors="replace"))
 
 
-def render(files: list[dict]) -> str:
+def render(files: list[dict], cfg=None) -> str:
     """Formats a summary and the full diff for the terminal (ANSI color on TTY only)."""
+    t = lambda key, **kw: messages.text(key, cfg, **kw)
     if not files:
-        return "Sin cambios."
+        return t("workcopy_no_changes")
     tty = sys.stdout.isatty()
     c_green = "\033[32m" if tty else ""
     c_red = "\033[31m" if tty else ""
@@ -281,15 +283,15 @@ def render(files: list[dict]) -> str:
     tot_minus = sum(f["minus"] for f in files)
     for f in files:
         tag = f" ({f['status']})" if f["status"] != "modified" else ""
-        bin_tag = " [binario]" if f["binary"] else ""
+        bin_tag = t("workcopy_binary_tag") if f["binary"] else ""
         out.append(f"+{f['plus']} −{f['minus']}  {f['path']}{tag}{bin_tag}")
-    out.append(f"{c_bold}Total: +{tot_plus} −{tot_minus} ({len(files)} archivo(s)){c_reset}")
+    out.append(f"{c_bold}{t('workcopy_total', plus=tot_plus, minus=tot_minus, count=len(files))}{c_reset}")
 
     for f in files:
         out.append("")
         out.append(f"{c_bold}=== {f['path']} ({f['status']}) ==={c_reset}")
         if f["binary"]:
-            out.append("  [archivo binario]")
+            out.append(t("workcopy_binary_file"))
             continue
         for h in f["hunks"]:
             out.append(f"{c_cyan}[#{h['id']}] {h['header']}{c_reset}")

@@ -12,7 +12,7 @@ import os
 import time
 from pathlib import Path
 
-from . import adapters as ad
+from . import adapters as ad, messages
 from .router import local_up, reserve_state
 
 OK, WARN, FAIL = "ok", "aviso", "fallo"
@@ -39,11 +39,12 @@ def _alive(pid) -> bool:
 
 
 def checks(store, cfg, inside=frozenset()) -> list[tuple[str, str, str]]:
+    t = lambda key, **kw: messages.text(key, cfg, **kw)
     out = []
-    # Integridad de la base
+    # Database integrity
     r = list(store.query("PRAGMA quick_check")[0].values())[0]
-    out.append((OK if r == "ok" else FAIL, "base de datos", f"quick_check: {r}"))
-    # Proveedores (consilio)
+    out.append((OK if r == "ok" else FAIL, t("health_what_db"), f"quick_check: {r}"))
+    # Providers (council)
     reg = ad.registry(cfg)
     usable = []
     from .localserve import configured_launcher
@@ -52,78 +53,88 @@ def checks(store, cfg, inside=frozenset()) -> list[tuple[str, str, str]]:
         if x.simulated:
             continue
         if x.commercial:
+            what = t("health_what_provider", name=name)
             if not x.available():
-                out.append((WARN, f"proveedor {name}", "no encontrado en PATH"))
+                out.append((WARN, what, t("health_not_in_path")))
                 continue
             if x.account_key in inside:
-                out.append((WARN, f"proveedor {name}", "instalado, pero bloqueado desde esta sesión (autollamada, D13)"))
+                out.append((WARN, what, t("health_self_call_blocked")))
                 continue
             rem, win = reserve_state(store, cfg, x)
             pct = cfg.get("quota_reserve_pct", 5)
             acc = store.account(x.account_key)
-            label = f"cuenta '{acc['label']}'" if acc and acc["label"] else "cuenta sin declarar"
+            label = t("health_account_labeled", label=acc["label"]) if acc and acc["label"] else t("health_account_undeclared")
             if rem is not None and rem < pct:
-                out.append((WARN, f"proveedor {name}", f"en reserva: {rem:g}% en {win} (< {pct}%); {label}"))
+                out.append((WARN, what, t("health_in_reserve", rem=rem, win=win, pct=pct, label=label)))
             else:
                 usable.append(name)
-                q = f"{rem:g}% restante ({win})" if rem is not None else "sin observación de cuota vigente"
-                out.append((OK, f"proveedor {name}", f"disponible; {q}; {label}"))
+                q = t("health_quota_remaining", rem=rem, win=win) if rem is not None else t("health_no_quota_obs")
+                out.append((OK, what, t("health_available_detail", quota=q, label=label)))
         elif getattr(x, "cloud_free", False):
+            what = t("health_what_free", name=name)
             if x.available():
                 last = store.query("SELECT error FROM attempts WHERE provider=? ORDER BY started_at DESC LIMIT 1", (name,))
                 lim = last and last[0]["error"] and "limit" in (last[0]["error"] or "")
-                (out.append((WARN, f"gratis {name}", f"último intento limitado: {last[0]['error']}")) if lim else
-                 (usable.append(name), out.append((OK, f"gratis {name}", "instalado; solo datos públicos/sintéticos"))))
+                (out.append((WARN, what, t("health_free_limited", error=last[0]["error"]))) if lim else
+                 (usable.append(name), out.append((OK, what, t("health_free_ready")))))
             else:
-                out.append((WARN, f"gratis {name}", "no instalado"))
+                out.append((WARN, what, t("health_not_installed")))
         else:
+            what = t("health_what_local", name=name)
             launcher = configured_launcher(cfg, name)
             if launcher:
                 launchable.add(name)
             if local_up(x):
-                usable.append(name); out.append((OK, f"local {name}", "responde"))
+                usable.append(name); out.append((OK, what, t("health_local_up")))
             elif launcher is not None and launcher[0].is_file():
                 usable.append(name)
-                out.append((OK, f"local {name}", "apagado; se levanta solo al usarlo (~30–40 s) y se apaga al terminar"))
+                out.append((OK, what, t("health_local_ondemand")))
             else:
-                out.append((WARN, f"local {name}", "no responde (servidor apagado)"))
+                out.append((WARN, what, t("health_local_down")))
     strata = [u for u in usable if u in launchable]
-    if len(strata) > 1:                       # un solo perfil de Strata por vez
+    if len(strata) > 1:                       # one Strata profile at a time
         usable = [u for u in usable if u not in launchable] + [strata[0]]
-    out.append((OK if len(usable) >= 2 else WARN, "consilio",
-                f"{len(usable)} proveedor(es) utilizables a la vez: {', '.join(usable) or 'ninguno'}"
-                + (f" (Strata: {' o '.join(strata)}, uno por vez)" if len(strata) > 1 else "")))
-    # Freno de gasto
+    strata_note = t("health_strata_one_at_a_time", names=t("health_or_word").join(strata)) if len(strata) > 1 else ""
+    out.append((OK if len(usable) >= 2 else WARN, t("health_what_council"),
+                t("health_council_detail", count=len(usable),
+                  providers=", ".join(usable) or t("health_none_word"), strata=strata_note)))
+    # Burst guard
     window, limit = cfg.get("burst_window_s", 600), cfg.get("burst_max_commercial", 15)
     comm = tuple(n for n, x in reg.items() if x.commercial) or ("",)
     n = store.query(f"SELECT count(*) n FROM attempts WHERE simulated=0 AND provider IN ({','.join('?' * len(comm))}) "
                     f"AND started_at>?", (*comm, time.time() - window))[0]["n"]
-    out.append((OK if n < limit else WARN, "freno de ráfaga", f"{n}/{limit} intentos comerciales en {window // 60} min"))
-    # Relevo
+    out.append((OK if n < limit else WARN, t("health_what_burst"),
+                t("health_burst_detail", count=n, limit=limit, mins=window // 60)))
+    # Handoff
     running = store.query("SELECT id, pid, owner_pid, status FROM attempts WHERE status IN ('running','starting')")
     orphans = [r["id"] for r in running if not _alive(r["pid"] if r["status"] == "running" else r["owner_pid"])]
     if orphans:
-        out.append((WARN, "relevo", f"{len(orphans)} intento(s) sin proceso vivo: ejecuta `synodia reconcile`"))
+        out.append((WARN, t("health_what_handoff"), t("health_orphans_detail", count=len(orphans))))
     relev = store.query("SELECT DISTINCT t.id FROM tasks t JOIN attempts a ON a.task_id=t.id WHERE a.simulated=0 AND "
                         "t.status IN ('partial','failed','waiting_quota') AND a.status IN ('failed','rate_limited','timeout',"
                         "'interrupted') AND a.superseded_by IS NULL AND t.created_at>? AND "
                         "json_extract(t.meta,'$.dismissed') IS NULL", (time.time() - 7 * 86400,))
-    out.append((WARN if relev else OK, "relevo",
-                f"{len(relev)} tarea(s) relevables con `synodia reassign <tarea> --to <proveedor>`"
-                + (f": {', '.join(r['id'] for r in relev[:3])}" if relev else "")))
-    # Memoria y calidad
+    ids = f": {', '.join(r['id'] for r in relev[:3])}" if relev else ""
+    out.append((WARN if relev else OK, t("health_what_handoff"),
+                t("health_reassignable_detail", count=len(relev), ids=ids)))
+    # Memory and quality
     pend = store.query("SELECT count(*) n FROM notes WHERE state='proposed'")[0]["n"]
     block = store.query("SELECT count(*) n FROM notes WHERE kind='blocker' AND closed_at IS NULL AND state='active'")[0]["n"]
-    out.append((WARN if pend else OK, "memoria", f"{pend} propuesta(s) de agentes pendientes; {block} bloqueo(s) abiertos"))
+    out.append((WARN if pend else OK, t("health_what_memory"),
+                t("health_memory_detail", pending=pend, blockers=block)))
     from .report import build
     rep = build(store, 7)
     unrev = rep["completadas_sin_revisar"]
-    out.append((WARN if unrev else OK, "calidad",
-                f"{rep['aceptadas']} aceptadas, {rep['rechazadas']} rechazadas, {unrev} sin veredicto en 7 días"
-                + (" (sin veredicto no hay medida de calidad)" if unrev else "")))
+    out.append((WARN if unrev else OK, t("health_what_quality"),
+                t("health_quality_detail", accepted=rep["aceptadas"], rejected=rep["rechazadas"],
+                  unreviewed=unrev, hint=t("health_quality_hint") if unrev else "")))
     return out
 
 
-def render(rows) -> str:
-    mark = {OK: "OK   ", WARN: "AVISO", FAIL: "FALLO"}
+def render(rows, cfg=None) -> str:
+    mark = {
+        OK: messages.text("health_mark_ok", cfg),
+        WARN: messages.text("health_mark_warn", cfg),
+        FAIL: messages.text("health_mark_fail", cfg),
+    }
     return "\n".join(f"{mark[s]} {what:<22} {detail}" for s, what, detail in rows)

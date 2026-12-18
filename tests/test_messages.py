@@ -18,15 +18,21 @@ from synodia import (
     asistente,
     cli,
     commit_tarea,
+    consumo,
     eval_recuerda,
     ficha_cli,
+    health,
     herramientas_cli,
     messages,
+    models,
     orquestar,
+    permisos,
     provider_setup,
     proyectos_cli,
+    report,
     ui,
     ui_cmds,
+    workcopy,
 )
 from synodia.policy import load_config
 
@@ -524,6 +530,70 @@ class TestMessages(unittest.TestCase):
                             cli.main(["ficha", "--help"])
                     self.assertEqual(cm.exception.code, 0)
                     self.assertIn(messages.catalog(lang)["cli_help_ficha_version"], buf.getvalue())
+
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        rc = cli.main(["models"])
+                    self.assertEqual(rc, 0)
+                    self.assertIn(cat["models_header"], buf.getvalue())
+
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        rc = cli.main(["report"])
+                    self.assertEqual(rc, 0)
+                    self.assertIn(cat["report_usage_header"], buf.getvalue())
+
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        rc = cli.main(["consumo"])
+                    self.assertEqual(rc, 0)
+                    self.assertIn(cat["consumo_model_title"], buf.getvalue())
+                    self.assertIn(cat["consumo_mode_title"], buf.getvalue())
+
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        rc = cli.main(["aprobaciones"])
+                    self.assertEqual(rc, 0)
+                    self.assertIn(cat["perm_no_approvals"], buf.getvalue())
+
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf):
+                        cli.main(["check"])
+                    self.assertIn(cat["health_what_db"], buf.getvalue())
+                    self.assertIn(cat["health_what_quality"], buf.getvalue())
+
+                    self.assertEqual(workcopy.render([], {"language": lang}), cat["workcopy_no_changes"])
+
+    def test_cli_renderers_have_no_uncatalogued_prose(self):
+        targets = (
+            (health, ("checks", "render")),
+            (models, ("render",)),
+            (report, ("render",)),
+            (consumo, ("render_estimate", "render_por_modo", "render_por_modelo", "preview")),
+            (permisos, ("render",)),
+            (workcopy, ("render",)),
+        )
+        spanish_chars = re.compile(r"[áéíóúüñÁÉÍÓÚÜÑ¿¡«»]")
+        prose = re.compile(r"[A-Za-zÀ-ÿ]{2,}\s+[A-Za-zÀ-ÿ]{2,}")
+        allowed = {"elección del cliente", "5 horas", "quick_check: "}
+        findings = []
+        for module, fn_names in targets:
+            tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
+            for fn in (n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in fn_names):
+                docstring = fn.body[0].value if fn.body and isinstance(fn.body[0], ast.Expr) else None
+                for node in ast.walk(fn):
+                    if node is docstring:
+                        continue
+                    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                        val = node.value.strip()
+                        if not val or val in allowed:
+                            continue
+                        # Skip SQL queries inside checks()
+                        if val.startswith(("SELECT ", "PRAGMA ", "AND ", ") AND ")):
+                            continue
+                        if spanish_chars.search(val) or prose.search(val):
+                            findings.append((Path(module.__file__).name, fn.name, node.lineno, val))
+        self.assertEqual(findings, [], f"Uncatalogued prose in CLI renderers: {findings}")
 
     def test_system_language_and_explicit_setting(self):
         with patch("synodia.messages.locale.getlocale", return_value=("Spanish_Chile", "UTF-8")):

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import time
 
+from . import messages
 from .handoff import usage_by_provider
 
 
@@ -90,38 +91,50 @@ def build(store, days: float = 7.0) -> dict:
             "entrada_comercial_por_aceptada": round(commercial_in / accepted) if accepted else None}
 
 
-def render(rep: dict) -> str:
-    out = [f"# Informe de los últimos {rep['dias']:g} días", "",
-           f"- Tareas reales: {rep['tareas_reales']} · por estado {rep['por_estado']} · por tipo {rep['por_tipo']}",
-           f"- Aceptadas: {rep['aceptadas']} · rechazadas: {rep['rechazadas']} · completadas sin revisar: "
-           f"{rep['completadas_sin_revisar']} (marca con `synodia verdict <tarea> aceptada|rechazada`)",
-           f"- Veredictos efectivos: humano {rep['veredictos_por'].get('humano', 0)} · Claude "
-           f"{rep['veredictos_por'].get('claude', 0)} · calibración (ambos juzgaron): "
-           f"{rep['calibracion']['coinciden']}/{rep['calibracion']['ambos']} coinciden",
-           f"- Entrada comercial total: {rep['entrada_comercial_total']:,} tokens · por tarea aceptada: "
-           f"{rep['entrada_comercial_por_aceptada'] if rep['entrada_comercial_por_aceptada'] is not None else 'n/d'}",
-           ]
+def render(rep: dict, cfg=None) -> str:
+    t = lambda key, **kw: messages.text(key, cfg, **kw)
+    per_acc = (
+        rep["entrada_comercial_por_aceptada"]
+        if rep["entrada_comercial_por_aceptada"] is not None
+        else t("report_na")
+    )
+    out = [
+        t("report_title", days=rep["dias"]),
+        "",
+        t("report_real_tasks", count=rep["tareas_reales"], by_status=rep["por_estado"], by_kind=rep["por_tipo"]),
+        t("report_verdicts_line", accepted=rep["aceptadas"], rejected=rep["rechazadas"], unreviewed=rep["completadas_sin_revisar"]),
+        t("report_effective_verdicts", human=rep["veredictos_por"].get("humano", 0),
+          claude=rep["veredictos_por"].get("claude", 0),
+          agree=rep["calibracion"]["coinciden"], both=rep["calibracion"]["ambos"]),
+        t("report_commercial_input", total=rep["entrada_comercial_total"], per_accepted=per_acc),
+    ]
     audit_stats = rep.get("auditorias_automaticas", {})
     if audit_stats.get("total"):
-        out.append(f"- Auditorías automáticas: {audit_stats['total']} · por estado {audit_stats['por_estado']} "
-                   f"· entrada comercial {audit_stats['entrada_comercial']:,} tokens")
-    out += ["", "| Proveedor | Intentos | OK | Entrada | Caché | Salida | Razon. | Segundos |",
+        out.append(t("report_auto_audits", total=audit_stats["total"], by_status=audit_stats["por_estado"],
+                     paid=audit_stats["entrada_comercial"]))
+    out += ["", t("report_usage_header"),
             "|---|---:|---:|---:|---:|---:|---:|---:|"]
+    unknown = t("cli_unknown_word")
     for p, u in sorted(rep["uso"].items()):
-        f = lambda k: "desconocido" if u.get(k) is None else (f"≥{u[k]:,}" if k in u.get("partial_fields", []) else f"{u[k]:,}")
+        f = lambda k: unknown if u.get(k) is None else (f"≥{u[k]:,}" if k in u.get("partial_fields", []) else f"{u[k]:,}")
         out.append(f"| {p} | {u['attempts']} | {u['succeeded']} | {f('input_total')} | {f('input_cached')} | "
                    f"{f('output')} | {f('reasoning')} | {u['seconds']} |")
     if rep.get("por_modo"):
-        names = {"ask": "consulta", "council": "consilio", "delegate": "delegación", "synthesize": "síntesis",
-                 "critique": "crítica"}
-        out += ["", "Calidad por modo (veredicto humano o, si falta, de Claude):", "",
-                "| Modo | Tareas | Aceptadas | Rechazadas | Sin revisar | Fallidas | Entrada comercial |",
+        names = {
+            "ask": t("kind_ask"),
+            "council": t("kind_council"),
+            "delegate": t("kind_delegate"),
+            "synthesize": t("kind_synthesize"),
+            "critique": t("kind_critique"),
+        }
+        out += ["", t("report_quality_by_mode"), "",
+                t("report_mode_header"),
                 "|---|---:|---:|---:|---:|---:|---:|"]
         for k, m in sorted(rep["por_modo"].items()):
             out.append(f"| {names.get(k, k)} | {m['tareas']} | {m['aceptadas']} | {m['rechazadas']} | "
                        f"{m['sin_revisar']} | {m['fallidas']} | {m['entrada_comercial']:,} |")
     if rep.get("sugerencias"):
-        out += ["", "Sugerencias de enrutamiento (no cambian nada solas; D18):"] + [f"- {x}" for x in rep["sugerencias"]]
+        out += ["", t("report_suggestions_header")] + [f"- {x}" for x in rep["sugerencias"]]
     if rep["fallos"]:
-        out += ["", "Fallos: " + ", ".join(f"{x['provider']}/{x['error_class']}×{x['n']}" for x in rep["fallos"])]
+        out += ["", t("report_failures_prefix") + ", ".join(f"{x['provider']}/{x['error_class']}×{x['n']}" for x in rep["fallos"])]
     return "\n".join(out) + "\n"

@@ -329,18 +329,18 @@ def _cmd_agente(args) -> int:
     info = info_of(store, tid)
     if info.get("dirty"):
         print(msg_text("cli_agent_dirty_warn", cfg, files=", ".join(info["dirty"])), file=sys.stderr)
-    print(workcopy.render(workcopy.changes(info)))
+    print(workcopy.render(workcopy.changes(info), cfg))
     return 0 if (rows and rows[0]["status"] == "succeeded") else 1
 
 
 def _cmd_cambios(args) -> int:
-    store, _, _ = _cli_env(args)
+    store, cfg, _ = _cli_env(args)
     info = info_of(store, args.tarea)
     files = workcopy.changes(info)
     if args.json:
         print(json.dumps(files, ensure_ascii=False, indent=2))
     else:
-        print(workcopy.render(files))
+        print(workcopy.render(files, cfg))
     return 0
 
 
@@ -410,8 +410,8 @@ def _cmd_permisos(args) -> int:
 
 
 def _cmd_aprobaciones(args) -> int:
-    store, _, _ = _cli_env(args)
-    print(permisos.render(permisos.listar(store, args.dias)))
+    store, cfg, _ = _cli_env(args)
+    print(permisos.render(permisos.listar(store, args.dias), cfg))
     return 0
 
 
