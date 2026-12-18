@@ -2,8 +2,8 @@
 
 Synodia coordinates AI services that belong to other companies: Anthropic (Claude), OpenAI (ChatGPT/Codex),
 Google (Gemini/Antigravity) and others. **Our goal is to get more useful work out of the plans you already
-pay for, entirely within each provider's terms, usage policies and limits.** Synodia does not get around any
-limit. When the provider says stop, Synodia stops.
+pay for, entirely within each provider's terms, usage policies and limits.** Synodia never bypasses or works
+around provider limits. When the provider says stop, Synodia stops.
 
 Synodia is an independent project. It is not affiliated with, endorsed by or sponsored by any of these
 companies, and their names and trademarks belong to them.

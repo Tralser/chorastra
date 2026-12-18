@@ -14,14 +14,15 @@ Local models spend no commercial quota; their cost is time.
 
 ## What each mode costs
 
-The table below shows the eight configured providers and their measured cost per call:
+The table below shows the eight provider profiles measured on the author's machine (a fresh installation starts
+with the official CLIs plus whichever local models you add) and their measured cost per call:
 
 | Provider | Model | Type | Calls (successes) | Fixed input per call | Median input | Median output |
 |---|---|---|---|---|---|---|
-| `codex` | client choice | commercial | 13 (13/13) | ~8,715 | 10,511 | 233 |
-| `agy` | `gemini-4-hydrogen` | commercial | 64 (49/64) | ~13,322 | 15,438 | 5,794 |
-| `agy-claude` | `claude-sonnet-5-5` | commercial | 1 (1/1) | ~19,410 | 19,639 | 66 |
-| `claude` | `sonnet` | commercial | 8 (7/8) | ~2,645 | 4,694 | 4 |
+| `codex` | client choice | paid | 13 (13/13) | ~8,715 | 10,511 | 233 |
+| `agy` | `gemini-4-hydrogen` | paid | 64 (49/64) | ~13,322 | 15,438 | 5,794 |
+| `agy-claude` | `claude-sonnet-5-5` | paid | 1 (1/1) | ~19,410 | 19,639 | 66 |
+| `claude` | `sonnet` | paid | 8 (7/8) | ~2,645 | 4,694 | 4 |
 | `ollama` | `qwen3.5:9b` | local | 15 (15/15) | 0 | 35 | 46 |
 | `qwen-iq4` | `qwen4-35b-a3b-ud-iq4_xs` | local (on-demand) | 3 (2/3) | 0 | 308 | 112 |
 | `qwen-4b` | `qwen3.5:4b` | local | 10 (10/10) | 0 | 121 | 54 |
@@ -47,9 +48,10 @@ Main findings, from the first round of measurements:
   66.9K input (63K cached) for a 332-character question.
 - **Resuming costs more than a fresh turn.** Resuming a session in `agy` cost 17.5K input tokens versus 13.9K
   for a new query.
-- **Synodia's own context is bounded.** The memory brief weighs ~810 tokens (3,241 characters), session history
-  is capped at 2,000 characters (~500 tokens), and `--find` context is capped at 60,000 characters (largest
-  recorded prompt: 22,360 characters).
+- **Synodia's own context is bounded.** The memory brief weighs ~810 tokens (3,241 characters), layered session
+  history uses three explicit budgets (`synodia/capas.py`: `economic` = 2 recent turns × 1,200 chars + 800-char
+  summary + 1 retrieved older turn; `normal` = 4 × 3,000 + 1,500 + 2 retrieved; `deep` = 8 × 8,000 + 3,000 + 4
+  retrieved), and `--find` context is capped at 60,000 characters (largest recorded prompt: 22,360 characters).
 
 ## What Synodia does about it
 

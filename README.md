@@ -17,13 +17,13 @@ each piece of work to Claude, Codex, Gemini or a model on your own machine. It k
 all of them, and it estimates what a call will cost before you send it.
 
 It runs on your computer, uses each provider's official client with your own sign-in, and needs no API keys and
-no Python packages.
+no third-party Python packages (standard library only).
 
 > *Synodía* (συνοδία) is Greek for a company of people travelling together.
 
 ## Our goal
 
-**Get the most good work out of the AI you already have, with the fewest tokens and no loss of quality.**
+**Get the most useful work out of the AI you already have, with the fewest tokens and no loss of quality.**
 
 Today every AI lives in its own app, with its own memory, limits and habits. You end up as the go-between: copying
 context from one to another, watching quotas and checking the results. Synodia aims to take over that job and be the
@@ -49,7 +49,7 @@ Some of this works today and some is still ahead. [Project status](#project-stat
 
 | When you use several AIs by hand | With Synodia |
 |---|---|
-| One plan runs out midweek while another renews with most of its quota unused. | Every quota is on one screen, with its reset time, so you can send work where there is room. |
+| One plan runs out midweek while another renews with most of its quota unused. | Quotas appear on one screen with their reset times (automatically for Codex and Antigravity, and from reply events, Claude Code's status line, or manual entry for Claude). |
 | Each new chat starts from zero, and you explain the project again. | Projects keep a living brief, decisions and notes. Every model receives the parts that matter for the task. |
 | A one-line question quietly costs thousands of tokens. | You see the measured overhead of each provider and the size of your context before sending. |
 | An agent edits the files you are working on. | Agents work in an isolated copy. You review the diff and apply only the files or hunks you want. |
@@ -63,7 +63,7 @@ things we haven't found together in one place:
 | Focus | What it means |
 |---|---|
 | **The plans you already pay for** | Synodia works through the official command-line clients of Claude, Codex and Antigravity, with your own sign-in. It needs no API keys and adds no per-token bill. |
-| **Every quota in one view** | It reads each plan's remaining quota, at no token cost, and takes it into account before sending work. |
+| **Every quota in one view** | It reads remaining quota at no token cost — automatically for Codex and Antigravity, and from response events, Claude Code's status line, or manual entry for Claude — and checks it before sending work. |
 | **One memory across vendors** | A project's brief, decisions and notes travel with the work, whichever company's model is doing it. |
 | **Cost before you send** | You see the overhead of each provider and the size of your context before a single token is spent. |
 | **Coordination at zero tokens** | Routing, memory selection and diffs are plain code. Models are used only for the work itself. |
@@ -118,20 +118,22 @@ how they are measured and what Synodia does to lower them.
 
 ## Quick start
 
-You need Python (3.15 or later; see `pyproject.toml`), Git and at least one of the providers below. Synodia is
-developed on Windows 11 and tested on Windows and Linux in CI.
+**Step 0 — Check prerequisites.** You need Git and **Python 3.15 or later** (see `pyproject.toml`). Check your
+version first (`python --version`, or `python3 --version` on Linux); if you need 3.15, install it from
+[python.org](https://www.python.org/downloads/). Synodia is developed on Windows 11 and tested on Windows and Linux
+in CI.
 
 ```powershell
 git clone https://github.com/Tralser/synodia.git
 cd synodia
 python -m synodia setup                  # guided first-run check (0 tokens)
-python -m synodia check                  # providers, quotas and health (0 tokens)
 python -m synodia app                    # desktop window (Windows/Edge); use `python -m synodia ui --open` on Linux or other browsers
-python -m synodia settings language en   # optional: switch CLI and app language (en or es)
 ```
 
-To use the shorter `synodia` command directly instead of `python -m synodia`, install the package locally with
-`pip install .` (no external dependencies are installed).
+On first launch, Synodia creates a local `.state/` folder (ignored by Git) and opens the guided setup screen with
+**all paid providers turned off**. You can also run `pip install .` to use the shorter `synodia` command directly
+(no external packages are installed), and switch languages anytime with `python -m synodia settings language en|es`
+or in **Settings**.
 
 <p align="center">
   <img src="docs/assets/cli-check.png" alt="Output of python -m synodia check showing paid plan quotas, a local Ollama model, and system health at zero tokens (example data)." width="82%">
@@ -143,42 +145,55 @@ To use the shorter `synodia` command directly instead of `python -m synodia`, in
 </p>
 <p align="center"><em>The Synodia app — project chats, planetary orrery, side-by-side Council answers, live quotas and usage metrics (example data).</em></p>
 
-**Start free, with a local model.** Install [Ollama](https://ollama.com) (or start LM Studio or `llama.cpp` locally), pull a model, discover it and register it as a profile:
+### Path A — Free and local in 3 minutes (Ollama)
+
+Install [Ollama](https://ollama.com) (or start [LM Studio](https://lmstudio.ai) or
+[`llama.cpp`](https://github.com/ggml-org/llama.cpp) locally), pull a model, discover it, and ask your first
+question:
 
 ```powershell
 ollama pull qwen3.5:9b
 python -m synodia local-models discover
 python -m synodia local-models add qwen3.5:9b --name ollama
-python -m synodia local-models test ollama
-```
-
-You can also add detected local models under **Settings → Models**, or configure `local_models` directly in
-`.state/config.json` (see `config.example.json`; omitted keys fall back to safe defaults with paid usage turned off).
-With an OpenAI-compatible local server such as LM Studio or `llama.cpp`, pass `--style openai --url http://127.0.0.1:1234`.
-Once configured, run:
-
-```powershell
 python -m synodia ask "Explain Git worktrees in two sentences" -p ollama
 ```
 
-**Add the plans you pay for.** Run `python -m synodia setup` or open **Settings → Models** to see which clients need installation or sign-in.
-You can preview token overhead at any time without spending tokens (`python -m synodia ask "Explain Git worktrees" -p codex --estimate`).
-After signing in with the official client, allow explicit paid provider use in **Settings → Models** or set
-`"allow_commercial": true` in `.state/config.json`. Synodia starts with paid use turned off.
+With an OpenAI-compatible local server such as LM Studio or `llama.cpp`, pass `--style openai --url http://127.0.0.1:1234`.
+You can also add detected local models under **Settings → Models**, or edit `local_models` in `.state/config.json`
+(see `config.example.json`; omitted keys fall back to safe defaults with paid use turned off).
+
+### Path B — Add your paid plans (Claude / Codex / Gemini)
+
+1. Install and sign in with the official client for any plan you already have:
+   [Claude Code](https://code.claude.com/docs/en/overview) (`claude`),
+   [Codex CLI](https://developers.openai.com/codex) (`codex`), or
+   [Antigravity CLI](https://antigravity.google/docs) (`agy`).
+2. Run `python -m synodia setup` or `python -m synodia check` (0 tokens) to verify what Synodia sees.
+   You can preview token overhead before sending with `python -m synodia ask "Explain Git worktrees" -p codex --estimate`.
+3. Enable explicit paid use in **Settings → Models** or set `"allow_commercial": true` in `.state/config.json`.
+
+Illustrative examples once paid use is enabled (run `agent` inside your own project folder, not inside Synodia's repo):
 
 ```powershell
 python -m synodia ask "Review this design" -p codex -p claude                # a council of two
-python -m synodia agent . "Add a test for the parser" -p agy --mode edit     # an agent in a copy
+python -m synodia agent /path/to/your-project "Add a parser test" -p agy --mode edit
 ```
+
+### Troubleshooting
+
+- **`python` is older than 3.15:** install Python 3.15+ and invoke it explicitly (`py -3.15 -m synodia check` on Windows or `python3.15 -m synodia check` on Linux).
+- **`msedge.exe` was not found:** run `python -m synodia ui --open` to open Synodia in your default browser.
+- **Ollama is not detected:** start it first (`ollama serve`) and rerun `python -m synodia local-models discover`.
 
 ### Providers
 
 | Provider | Official client | Cost | Agent mode | Quota reading |
 |---|---|---|:---:|---|
-| Claude | Claude Code (`claude`) | Your plan | Yes | When Claude reports it, or entered by you |
+| Claude | Claude Code (`claude`) | Your plan | Yes | Reply events, Claude Code status line, or manual entry |
 | Codex | Codex CLI (`codex`) | Your plan | Yes | Automatic |
 | Gemini | Antigravity CLI (`agy`) | Your plan | Yes | Automatic |
-| Local models | Ollama, LM Studio, llama.cpp (or any OpenAI-compatible local server) | Free | No | Not needed |
+| Agy Claude | Antigravity CLI (`agy -p agy-claude`) | Your plan | No | Automatic (Antigravity's separate Claude/GPT quota) |
+| Local models | [Ollama](https://ollama.com), [LM Studio](https://lmstudio.ai), [`llama.cpp`](https://github.com/ggml-org/llama.cpp) | Free | No | Not needed |
 
 ## Safe by default
 
@@ -208,10 +223,9 @@ write, review and test much of its code. Since the app became usable, that work 
 its own changes, makes them in an isolated copy and tests them before they are applied. Every improvement to Synodia
 is also a test of Synodia.
 
-It is still very early. Parts of it change from week to week, and some of what this page describes is still a plan.
-We know there are other options, and more will appear. Synodia isn't here to compete with them. It's here to add
-something that may not exist yet. It's also built for the simple joy of creating something we care about.
-It's made with love and care, and we will see it through.
+It is still very early. Parts of it change from week to week, and some of what this page describes is still evolving.
+There are other great options, and more will appear. Synodia isn't here to compete with them — it's here to add
+something I couldn't find in one place, built with care and meant to last.
 
 ## Project status
 
@@ -245,5 +259,5 @@ idea, you're welcome to [open an issue](https://github.com/Tralser/synodia/issue
 
 Copyright 2026 Tralser. Synodia is licensed under the [Apache License 2.0](LICENSE).
 
-Claude, Codex, Gemini, Ollama and the other names mentioned here are trademarks of their owners. The licence does
+Claude, Codex, Gemini, Ollama and the other names mentioned here are trademarks of their owners. The license does
 not grant permission to use the Synodia name or logo to suggest endorsement.

@@ -10,14 +10,14 @@ The interface is organized into eight areas:
 
 | Area | What it does | Data |
 |---|---|---|
-| Sidebar | Projects (color orbit) and their chats; New chat (`Chat nuevo`) (`Alt+N`); search (`Ctrl+Shift+F`); New project… (`Proyecto nuevo…`); quota dials opening the Quotas (`Cuotas`) panel; Settings (`Ajustes`) (`Ctrl+,`); `Ctrl+K` command palette | `/api/sessions`, `/api/state`, `/api/search` |
-| Header | Chat title and status (for example, `plan at step 2 of 4`); `⋯` menu (rename, pin, export, classic view); Project (`Proyecto`); Panel (`Panel`) (`Ctrl+B`) | `/api/chat`, `/api/export` |
-| Planetarium | Central core; inner orbit = orchestrates, middle = execute, outer = local; brass = finished, dashed cyan = working; collapsible | `/api/session`, `/api/settings` |
-| Log | Timestamp on the left; live markdown responses; council with verdict per response; plan as a step track; agent runs with `+N −M`; proposed memory (`MEMORIA(...)`); turn actions | `/api/ask/stream`, `/api/run`, `/api/fork`, `/api/verdict`, `/api/cancel`, `/api/memory` |
-| Composer | Mode selector, model selector, effort, data, and history (project memory is always included); folder picker; attach, paste, or drop files; `Enter` sends | `/api/ask`, `/api/run plan`, `/api/run agent`, `/api/dirs`, `/api/image`, `/api/attach` |
-| Panel | Plan (`Plan`) track and stop, Changes (`Cambios`) diff and apply/discard, and Quotas dials with Read now (`Leer ahora`) | `/api/changes`, `/api/run apply/discard/models` |
-| Project home | Chats, editable instructions, knowledge files (add or drop), and who works | `/api/project` |
-| Settings | Orchestrator in handoff order, executors, permissions, spending threshold, alerts, health, and proposed memory across all projects | `/api/settings`, `/api/health`, `/api/memory` |
+| Sidebar | Projects (color orbit) and their chats; New chat (`Alt+N`); search (`Ctrl+Shift+F`); New project…; quota dials opening the Quotas panel; Settings (`Ctrl+,`); `Ctrl+K` command palette | `/api/sessions`, `/api/state`, `/api/search` |
+| Header | Chat title and status (for example, `plan at step 2 of 4`); `⋯` menu (rename, pin, export, classic view); Project; Panel (`Ctrl+B`) | `/api/chat`, `/api/export` |
+| Planetarium | Central core; inner orbit = orchestrator, middle = executors, outer = local models; brass = finished, dashed cyan = working; collapsible | `/api/session`, `/api/settings` |
+| Log | Timestamp on the left; live markdown responses; council cards with verdict per response and direct Compare/Critique/Synthesize buttons; plan step track; agent runs with `+N −M`; detected memory proposals (`MEMORIA(...)` tags parsed from replies); turn actions | `/api/ask/stream`, `/api/run`, `/api/fork`, `/api/verdict`, `/api/cancel`, `/api/memory` |
+| Composer | Mode selector, model selector, effort, data class, and history (project memory is always included); live cost estimate badge; folder picker; attach, paste, or drop files; `Enter` sends | `/api/ask`, `/api/context`, `/api/run`, `/api/dirs`, `/api/image`, `/api/attach` |
+| Panel | Plan track and stop, Changes diff and apply/discard, Threads (per-model summary), Context (per-layer token breakdown), and Quotas with Check now plus Usage & quality (7d/30d) | `/api/changes`, `/api/context`, `/api/metrics`, `/api/run` |
+| Project home | Chats, linked folder with integrated `init` diagnosis, editable instructions, knowledge files (add or drop), Backup & transfer (`.zip` bundle preview/export/import), and assigned team | `/api/project`, `/api/project-init`, `/api/project-bundle/*` |
+| Settings | Orchestrator fallback order, executors, permissions, spending threshold, alerts, setup/models, health, and proposed memory across all projects | `/api/settings`, `/api/provider-setup`, `/api/health`, `/api/memory` |
 
 At rest, the interface runs zero animations and a single poll only when the window is visible. Motion (a flowing
 cyan thread and halo) appears only while something is working. Processes launched by the app do not open empty
@@ -39,13 +39,9 @@ In the composer, choose between Chat (`Chat`), Plan, and Agent (`Agente`) modes:
   explains when each mode is best.
 - **Responses and turns:** Each turn has a single `⋯` menu (it helped, it didn't help, Edit (`Editar`),
   Retry (`Reintentar`), Fork (`Bifurcar`)) and Stop (`Detener`) (`Esc`).
-- **Council in cards:** Multiple responses appear side by side with a verdict per response; I'll keep this one (`Me quedo con esta`)
-  marks the chosen response.
-- **Plans and changes:** Plans render as a step track with Approve and run (`Aprobar y ejecutar`). Agent runs
-  show `+N −M` line counts and Review changes (`Revisar cambios`), opening a red/green diff with
-  Discard / Apply to folder (`Descartar / Aplicar a la carpeta`) in the Changes panel.
-- **Proposed memory:** Below each response, any `MEMORIA(...)` proposal appears with Remember · Discard (`Recordar · Descartar`)
-  and is saved in the chat's project.
+- **Council in cards:** Multiple responses appear side by side with a verdict per response; **Best answer** marks the chosen response, and direct **Compare**, **Critique**, and **Synthesize** buttons run follow-up actions.
+- **Plans and changes:** Plans render as a step track with **Approve and run**. Agent runs show `+N −M` line counts and **Review changes**, opening a red/green diff with **Discard** / **Apply selection** in the Changes panel.
+- **Proposed memory:** Models may emit a structured `MEMORIA(...)` marker proposing a decision, rule, or next step. Synodia extracts it deterministically and shows **Remember · Discard** below the response; nothing is saved unless you click **Remember**.
 
 ## Projects
 
@@ -53,35 +49,21 @@ Clicking a project in the sidebar opens its planetarium; if you are already in i
 view. Hovering over a project reveals its `⋯` menu: new chat, home, change who orchestrates, settings,
 archived, and trash.
 
-Clicking the planetarium core opens the chat summary in Threads (`Hilos`). Clicking any planet opens Threads
-with what that model did in the chat, its quota, and the buttons Make it orchestrate (`Que orqueste`) and
-Make it answer next (`Que responda el próximo`). The Orchestrates ▾ (`Orquesta ▾`) button below the
-planetarium (and on project home) changes who orchestrates in one click.
+Clicking the planetarium core opens the chat summary in **Threads**. Clicking any planet opens **Threads** with what that model did in the chat, its quota, and the buttons **Set as orchestrator** and **Answer next**. The **Orchestrates ▾** button below the planetarium (and on Project home) changes who orchestrates in one click.
 
-Project home shows chats, editable instructions, knowledge files (add or drop), who works, and the live
-Where we are (`Dónde estamos`) card, which you can edit, inspect by version, and update with the local model.
+Project home shows chats, the linked folder (with integrated `init` diagnosis), editable instructions, knowledge files (add or drop), Backup & transfer (`.zip` bundle export/import), the assigned team, and the **Where we are** card, which you can edit, inspect by version, and update with the local model.
 
 ## Settings
 
-Settings (`Ctrl+,`) lets you configure Who orchestrates (`Quién orquesta`) (one card, one click),
-If it runs out of quota (`Si se queda sin cuota`) (handoff order with move up, remove, and add),
-Who runs the steps (`Quién hace los pasos`), permissions, spending threshold, and alerts. Each change is
-saved as soon as you touch it.
+**Settings** (`Ctrl+,`) lets you configure **Who orchestrates** (one card, one click), **If it runs out of quota** (fallback order with move up, remove, and add), **Who runs the steps**, permissions, spending threshold, models/setup, and alerts. Changes save automatically.
 
-The Quotas panel displays quota dials, a refresh (`refrescar`) / Read now button, and the age of each
-Claude window, which opens Correct quota (`Corregir cuota`) with Claude preselected.
+The **Quotas** panel displays quota dials, a **Check now** button, guided actions when a plan is limited, a 7- and 30-day **Usage & quality** overview, and the age of each Claude window (opening **Update quota** with Claude preselected).
 
 ## Security
 
-Every action in the app goes through a single catalog (`synodia/ui_cmds.py`) that validates options before
-building `argv` and runs the same CLI via `POST /api/run`. Commands never go through a shell: options are
-passed as `--flag=value` and positional arguments after `--`, so text starting with `-` is not treated as an
-option.
+The `Ctrl+K` command palette routes actions through a single validated catalog (`synodia/ui_cmds.py`) executed via `POST /api/run`. The main interface also calls dedicated endpoints (`/api/ask`, `/api/agent`, `/api/apply`, `/api/discard`, `/api/pruebas`, `/api/project-init`, `/api/provider-setup`, `/api/settings`, and `/api/project-bundle/import`). Commands never go through a shell: options are passed as `--flag=value` and positional arguments come after `--` (including in `ui_agent.agent_argv`), so text starting with `-` is never parsed as an option.
 
-Tasks, attempts, projects, and sessions are validated with closed regular expressions, folders must exist, and
-providers come from the registry. `/api/dirs` lists only subfolders and excludes those starting with `.`.
-`map --write` and `chat --export` are excluded because they write to arbitrary paths (export is a browser
-download).
+Tasks, attempts, projects, and sessions are validated with closed regular expressions, folders must exist, and providers come from the registry. `/api/dirs` lists only subfolders, excludes those starting with `.`, and rejects protected or credential directories. Commands that write outside normal chat state — such as `handoff --write`, `delegate`, `apply`, `discard`, `commit-task`, and `init` folder setup — require explicit confirmation with a preview before running (`map --write` and `chat --export` stay excluded from `/api/run`, while chat export uses a sanitized browser download).
 
 Commercial or irreversible actions first return a dry-run preview with the estimated cost (amber = spends
 quota, red = irreversible). Only the second click confirms (`--yes` / `--confirm-spend`). The
@@ -97,34 +79,36 @@ Legend: **yes** = directly in the interface · **palette** = in the `Ctrl+K` pal
 
 | Command | In the app | Where in the app |
 |---|---|---|
-| `ask` | yes | Chat; Query or council (advanced) (`Consulta o consilio (avanzado)`) with all options and estimated cost (`--estimate`) |
-| `models --refresh` | yes | Refresh button in the Quotas panel and Quotas of all models (`Cuotas de todos los modelos`) |
-| `quota set` / `account set` | palette | The Claude card shows the age of each window and opens Correct quota with Claude preselected |
-| `follow` | palette | Follow a task (`Seguir una tarea`): compare uses 0 tokens; critique and synthesize ask to confirm with cost |
+| `ask` | yes | Chat; Query or council (advanced) with all options and estimated cost (`--estimate`) |
+| `models --refresh` | yes | **Check now** button in the Quotas panel and palette |
+| `quota set` / `account set` | palette | The Claude card shows the age of each window and opens **Update quota** with Claude preselected |
+| `follow` | yes | Direct **Compare**, **Critique**, and **Synthesize** buttons on council cards (and in the palette) |
 | `verdict` | yes | Turn buttons; also in the palette with note and `--by` |
 | `show`, `list`, `sessions` | yes | Task and tree view; also in the palette |
 | `cancel` | yes | Stop button / `Esc` |
-| `dismiss` | palette | Dismiss an already resolved failure (`Descartar un fallo ya resuelto`) |
-| `context` | palette | Context preview (`Vista previa del contexto`) |
+| `dismiss` | palette | Dismiss a resolved failure from pending recovery |
+| `context` | palette | Context preview |
 | `search` | yes | Chat search (`Ctrl+Shift+F`) |
-| `orchestrator` | yes | Settings (`Ctrl+,`) and Orchestrator and executors (`Orquestador y ejecutores`) |
-| `plan` | palette | Create a plan (`Crear un plan`) (cost of the first orchestrator in the chain); viewed with View a task (`Ver una tarea`) |
-| `plan run --yes` | palette | Execute an approved plan (`Ejecutar un plan aprobado`): dry-run preview with steps, then confirm |
+| `orchestrator` | yes | Settings (`Ctrl+,`) and palette |
+| `plan` | palette | Create a plan (cost of the first orchestrator in the chain); viewed with View a task |
+| `plan run --yes` | palette | Execute an approved plan: dry-run preview with steps, then confirm |
 | `approve-plan` | yes | Agent turn button; also in the palette |
 | `agent` | yes | Chat form; in the palette with folder selector (`/api/dirs`) and permission mode |
 | `changes`, `apply`, `discard`, `commit-task` | yes | Red/green review; in the palette with confirmation |
-| `delegate` | palette | Delegate a function (`Delegar una función`) with estimated cost |
-| `reassign` | palette | Hand off an attempt to another provider (`Relevar un intento a otro proveedor`) with estimated cost |
+| `delegate` | palette | Delegate a function with estimated cost and explicit test-command confirmation |
+| `reassign` | palette | Reassign an attempt to another provider with estimated cost |
 | `permissions` | yes | Settings; per-tool rules in the palette |
-| `approvals` | palette | Approvals log (`Registro de aprobaciones`) |
-| `init` | palette | New or existing project (`Proyecto nuevo o desordenado`): 0-token diagnosis; creating asks to confirm |
-| `project`, `brief` | yes | Project home shows instructions, knowledge files, and the living brief; you can edit, inspect versions, and update locally |
-| Composer context | yes | The Context (`Contexto`) tab computes per-layer size in dry run; if turns must be folded, it estimates the summary extractively |
+| `approvals` | palette | Approvals log |
+| `init` | yes | Project home folder diagnosis; also in the palette (creating asks to confirm) |
+| `project`, `brief` | yes | Project home shows instructions, knowledge files, sanitized `.zip` bundle export/import (`--export-bundle` / `--import-bundle`), and the living brief |
+| `setup`, `settings`, `local-models` | yes | Guided setup wizard, Settings (`Ctrl+,`), and **Settings → Models** (excluded from the `Ctrl+K` palette) |
+| Composer context | yes | The **Context** tab computes per-layer size in dry run; if turns must be folded, it estimates the summary extractively |
 | `chat` | yes | Tree and chat buttons; also in the palette |
-| `map` | palette | Repository map (`Mapa del repositorio`) (without `--write`: does not write outside) |
-| `gh` | palette | GitHub (gh) (`GitHub (gh)`): irreversible actions ask to confirm |
+| `map` | palette | Repository map (without `--write`) |
+| `gh` | palette | GitHub (`gh`): irreversible actions ask to confirm |
 | `memory brief` / `pending` / `accept` / `reject` | yes | Palette and health panel |
-| `note add` / `close` / `list` / `show` | palette | Add / Close / View notes (`Añadir / Cerrar / Ver notas`) |
-| `report`, `usage`, `check`, `handoff`, `tools`, `reconcile` | palette | Reports (`Informes`) group (`check` is also in health) |
+| `note add` / `close` / `list` / `show` | palette | Add / Close / View notes |
+| `report`, `usage`, `check`, `handoff`, `tools`, `reconcile` | palette | Reports group (`check` is also in health; 7d/30d usage & quality is also in Quotas) |
 | `ui`, `app` | n/a | They are the window itself |
+| `statusline` | no (justified) | Runs inside Claude Code's status bar, not inside this window |
 | `local` | no (justified) | Server that stays alive until `Ctrl+C`; queries already start local launchers on demand |
