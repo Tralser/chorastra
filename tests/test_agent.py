@@ -1,4 +1,4 @@
-"""V1 (nota 92): copia de trabajo, revisión y aplicación de cambios, y agente simulado. Sin servicios reales."""
+"""Working copy, change review and application, and simulated agent. No real services."""
 from __future__ import annotations
 
 import contextlib
@@ -292,7 +292,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
             self.assertEqual(after_one[1], "linea 2")
             self.assertEqual(after_one[17], "linea 18 CAMBIO2")
 
-            # Restaura base y aplica todos los bloques + archivo entero
+            # Restore base and apply all hunks plus whole file
             (repo / "multi.txt").write_text("".join(base_lines), encoding="utf-8")
             res_all = workcopy.apply(info, {"multi.txt": [0, 1], "extra.txt": None})
             self.assertEqual(set(res_all["applied"]), {"multi.txt", "extra.txt"})
@@ -309,7 +309,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
             (repo / "win.txt").write_bytes(b"uno\r\ndos\r\n")
             _git(repo, "add", "-A")
             _git(repo, "commit", "-m", "init")
-            # Garantiza CRLF en el archivo original en disco
+            # Ensure CRLF in the original file on disk
             (repo / "win.txt").write_bytes(b"uno\r\ndos\r\n")
 
             info = workcopy.prepare(repo, home, "T6")
@@ -452,7 +452,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
         return repo
 
     def test_hunks_ignore_form_feed_and_unicode_separators(self):
-        """splitlines() cortaría en \x0c y \u2028 y descuadraría los números de línea."""
+        """splitlines() would split on \x0c and \u2028 and misalign line numbers."""
         with tempfile.TemporaryDirectory() as tmp:
             base = "".join(f"l{i}\n" for i in range(1, 21)).replace("l3\n", "l3 \x0c fin\n").replace("l4\n", "l4 \u2028 x\n")
             repo = self._repo_with(Path(tmp), {"f.py": base.encode("utf-8")})
@@ -485,7 +485,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
     def test_repo_storing_crlf_blocks_do_not_double_cr(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = b"".join(b"r%d\r\n" % i for i in range(1, 21))
-            repo = self._repo_with(Path(tmp), {"w.txt": base})          # autocrlf=false: Git guarda los CR
+            repo = self._repo_with(Path(tmp), {"w.txt": base})          # autocrlf=false: Git keeps CR bytes
             info = workcopy.prepare(repo, Path(tmp) / "home", "TC")
             (Path(info["work"]) / "w.txt").write_bytes(base.replace(b"r2\r\n", b"r2 A\r\n").replace(b"r19\r\n", b"r19 B\r\n"))
             workcopy.apply(info, {"w.txt": [1]})
@@ -512,7 +512,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
         self.assertEqual((g.cwd, g.live), ("C:/copia", True))
 
 
-    # Muestra real recortada de `agy -p --output-format stream-json` (16-12-2026).
+    # Trimmed real sample from `agy -p --output-format stream-json`.
     AGY_STREAM = [
         {"event": "init", "conversation_id": "c1", "init": {"model": "gemini-4-hydrogen-high", "tools": ["view_file"]}},
         {"event": "step_update", "step_update": {"step_index": 1, "state": "DONE", "step_type": "agent_response"}},

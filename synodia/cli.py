@@ -1,4 +1,4 @@
-"""Interfaz de línea de comandos mínima. `python -m synodia --help`."""
+"""Minimal command-line interface. `python -m synodia --help`."""
 from __future__ import annotations
 
 import argparse
@@ -31,7 +31,7 @@ def cfg_reserve():
 
 
 def pick_model(cfg, adapter, kind, user_model, effort):
-    """D20: (modelo enviado, origen). -m del usuario > regla por tipo de trabajo > elección del cliente."""
+    """(model sent, source). User -m > task-kind rule > client default."""
     rule = (cfg.get("model_defaults") or {}).get(adapter.name) or {}
     wanted, src = (user_model, "pedido") if user_model else ((rule.get(kind) or rule.get("*")), "regla")
     try:
@@ -44,7 +44,7 @@ def pick_model(cfg, adapter, kind, user_model, effort):
 def resolve_adapters(names, reg):
     out = []
     for n in names:
-        if n.startswith("fake"):   # fake[:comportamiento] — solo pruebas, queda marcado como simulado
+        if n.startswith("fake"):   # fake[:behavior] -- tests only, marked as simulated
             _, _, beh = n.partition(":")
             out.append(ad.Fake(n, beh or "ok"))
         elif n in reg:
@@ -54,12 +54,12 @@ def resolve_adapters(names, reg):
     return out
 
 
-AGY_MARGIN = 6000      # reglas, nota de omitidos, imágenes y comillas de Windows que se suman al prompt
+AGY_MARGIN = 6000      # rules, omitted note, images, and Windows quoting added to the prompt
 
 
 def context_budget(cfg: dict, adapters, prompt: str) -> int:
-    """V8: agy recibe el prompt por argumento (límite de Windows); con --find auto el contexto pasaba ese límite y la
-    consulta se rechazaba. Con agy entre los destinos, el presupuesto se acota para que quepa."""
+    """agy receives the prompt as a CLI argument (Windows limit); with --find auto, context could exceed that
+    limit and get rejected. When agy is among the destinations, cap the budget so it fits."""
     budget = cfg["context_char_budget"]
     if any(isinstance(x, ad.Antigravity) for x in adapters):
         budget = max(2000, min(budget, ad.AGY_ARG_LIMIT - len(prompt) - AGY_MARGIN))
@@ -70,25 +70,25 @@ def cmd_ask(a):
     home, store, cfg = ctx()
     from .guard import check_nesting
     check_nesting(store)
-    if getattr(a, "more", None):          # D25: varias preguntas, una llamada, un solo coste fijo
+    if getattr(a, "more", None):          # multiple questions, one call, one fixed overhead
         from .consumo import group_questions
         a.prompt = group_questions([a.prompt] + a.more)
         print(msg_text("cli_grouped_questions", cfg, count=len(a.more) + 1), file=sys.stderr)
     resume = None
-    if a.continue_from:   # reanudar la sesión nativa de un intento previo: aprovecha la caché del proveedor
+    if a.continue_from:   # resume native session from a previous attempt to reuse provider cache
         prev = store.query("SELECT provider, native_id, status FROM attempts WHERE id=?", (a.continue_from,))
         if not prev or not prev[0]["native_id"]:
             raise PolicyError(msg_text("cli_err_no_native_session", cfg, attempt=a.continue_from))
         if a.provider and a.provider != [prev[0]["provider"]]:
             raise PolicyError(msg_text("cli_err_resume_same_provider", cfg))
-        if prev[0]["provider"] in ("agy", "agy-claude"):   # D8/D27: en agy reanudar costó más que empezar
+        if prev[0]["provider"] in ("agy", "agy-claude"):   # resuming in agy cost more than starting fresh
             print(msg_text("cli_warn_agy_resume", cfg), file=sys.stderr)
         a.provider, resume = [prev[0]["provider"]], prev[0]["native_id"]
     if not a.provider:
         raise PolicyError(msg_text("cli_err_choose_provider", cfg))
     if len(set(a.provider)) != len(a.provider):
         raise PolicyError(msg_text("cli_err_duplicate_provider", cfg))
-    imgs = ask_images(a, cfg)      # se validan antes de elegir: sin visión no hay proveedor posible
+    imgs = ask_images(a, cfg)      # validate before selecting: without vision no provider can handle them
     auditor = None
     if a.auditor_model and not a.auditor:
         raise PolicyError(msg_text("cli_err_auditor_model_needs_auditor", cfg))
@@ -105,18 +105,18 @@ def cmd_ask(a):
         from .router import route
         n = int(a.provider[1]) if len(a.provider) > 1 and a.provider[1].isdigit() else 1
         if cfg.get("account_check", True) and ad.Antigravity().available():
-            refresh_agy_safe(store, cfg.get("account_check_ttl_s", 60))   # si falla, agy queda sin cuota
-        # observada y pre_send_checks vuelve a exigir la observación antes de enviarle nada
+            refresh_agy_safe(store, cfg.get("account_check_ttl_s", 60))   # if it fails, agy has no observed
+        # quota and pre_send_checks requires an observation again before sending anything
         adapters, route_reasons = route(store, cfg, ad.registry(cfg), a.data, n=n, prefer=a.prefer,
                                        kind="council" if n > 1 else "ask", images=len(imgs))
         print(msg_text("cli_routed", cfg, reasons="; ".join(route_reasons)), file=sys.stderr)
     else:
         adapters = resolve_adapters(a.provider, ad.registry(cfg))
     from .images import TOKENS_PER_IMAGE_MAX, prompt_note
-    if a.herramienta:                    # V7: se encienden solo en esta llamada, avisando antes de su coste fijo
+    if a.herramienta:                    # enabled for this call only, warning about fixed overhead first
         from .herramientas import aviso, flags
         for x in adapters:
-            flags(x.name, a.herramienta)        # quien no las admite falla aquí, antes de crear la tarea
+            flags(x.name, a.herramienta)        # providers that do not support them fail here, before creating the task
             x.herramientas = list(a.herramienta)
             print(aviso(x.name, a.herramienta), file=sys.stderr)
     for x in adapters:
@@ -124,7 +124,7 @@ def cmd_ask(a):
         if not x.simulated:
             admit(cfg, x, a.data, len(imgs))
             pre_send_checks(store, cfg, x, a.use_reserve, allow_self=a.allow_self,
-                            planned=sum(1 for y in adapters if y.commercial),   # cota superior: prompt + contexto
+                            planned=sum(1 for y in adapters if y.commercial),   # upper bound: prompt + context
                             est_tokens=(len(a.prompt) + 60000) // 4 + TOKENS_PER_IMAGE_MAX * len(imgs))
     files, selection = list(a.file or []), None
     destinations = [*adapters, auditor] if auditor else adapters
@@ -161,18 +161,18 @@ def cmd_ask(a):
     prompt = a.prompt + (CONTEXT_RULE + f"\n\nContexto adjunto (referencias verificables):\n{context}"
                          if context else "") + (prompt_note(imgs) if imgs else "")
     hist = None
-    if a.session:                     # D19: resumen acotado de la sesión, no el historial completo
+    if a.session:                     # bounded session summary, not the full history
         from .sessions import valid
         if not (valid(a.session) and valid(a.project)):
             raise PolicyError(msg_text("cli_err_invalid_project_or_session", cfg))
-        if not a.no_history:          # V3: memoria por capas; el historial completo sigue en local
+        if not a.no_history:          # layered memory; full history stays local
             from .capas import ratio
             from .sessions import paquete_sesion
             pk = paquete_sesion(store, cfg, home, a.project, a.session, a.prompt, a.presupuesto)
             hist = {"tasks": pk["literal_ids"] + pk["recuperados_ids"], "chars": pk["chars"], "capas": pk["capas"],
                     "presupuesto": pk["presupuesto"], "resumen": pk["resumen"], "completo_chars": pk["completo_chars"],
                     "resumen_error": pk.get("resumen_error")}
-            from .proyectos import seleccionar_conocimiento        # V5a: fragmentos según la pregunta
+            from .proyectos import seleccionar_conocimiento        # snippets selected for the question
             kn = seleccionar_conocimiento(home, a.project, a.prompt, cfg.get("knowledge_char_budget", 4000))
             if kn["text"]:
                 pk["text"] = (pk["text"] + "\n\n" if pk["text"] else "") + kn["text"]
@@ -195,11 +195,11 @@ def cmd_ask(a):
         prompt += f"\n\n{memo['text']}{MEMORY_RULE}"
         print(msg_text("cli_memory_attached", cfg, included=len(memo["included"]), total=memo["notes_total"],
                        tokens=memo["tokens_est"]), file=sys.stderr)
-    elif a.session:              # D45: en un chat la memoria ya va en el paquete; solo se pide proponer lo nuevo
+    elif a.session:              # in a chat, memory is already in the package; only ask to propose new items
         from .memory import MEMORY_RULE
         prompt += MEMORY_RULE
     if context and a.effort is None and any(x.commercial for x in adapters):
-        a.effort = cfg.get("context_effort", "low")   # D9: pregunta acotada con contexto adjunto
+        a.effort = cfg.get("context_effort", "low")   # bounded question with attached context
         print(msg_text("cli_effort_context_rule", cfg, effort=a.effort), file=sys.stderr)
     if a.model and len(adapters) > 1:
         raise PolicyError(msg_text("cli_err_model_single_provider", cfg))
@@ -216,9 +216,9 @@ def cmd_ask(a):
     if auditor and a.estimate_only:
         print(msg_text("cli_audit_estimate_note", cfg), file=sys.stderr)
     from .consumo import preview
-    if preview(a, store, adapters, prompt, cfg):     # D25: coste previsto; --estimar no envía nada
+    if preview(a, store, adapters, prompt, cfg):     # estimated cost; --estimar sends nothing
         return 0
-    served = start_local(adapters, cfg)      # Strata bajo demanda; se apaga al terminar (finally)
+    served = start_local(adapters, cfg)      # Strata on demand; shut down on exit (finally)
     try:
         return _ask_run(a, store, cfg, home, adapters, prompt, resume, route_reasons, selection, refs, memo, hist,
                         imgs, auditor, audit_model)
@@ -228,7 +228,7 @@ def cmd_ask(a):
 
 
 def ask_images(a, cfg) -> list[dict]:
-    """Imágenes de --imagen validadas (tipo por contenido, tamaño, número) y descritas por hash."""
+    """Images from --imagen, validated (type by content, size, count) and described by hash."""
     if not getattr(a, "image", None):
         return []
     from .images import MAX_IMAGE_BYTES, MAX_IMAGES, load_images
@@ -281,7 +281,7 @@ def _ask_run(a, store, cfg, home, adapters, prompt, resume, route_reasons, selec
         turn_usage_from_cumulative(store, attempts[0], a.continue_from)
         task, attempts = store.task(tid)
     from .memory import record_proposals
-    props = record_proposals(store, attempts, a.memory or (a.project if a.session else None) or "synodia")   # D45
+    props = record_proposals(store, attempts, a.memory or (a.project if a.session else None) or "synodia")
     if auditor:
         rc = _audit_after_ask(a, store, cfg, home, task, attempts, auditor, audit_model, imgs)
     else:
@@ -332,7 +332,7 @@ def _audit_after_ask(a, store, cfg, home, task, attempts, auditor, model, imgs):
 
 
 def turn_usage_from_cumulative(store, att, prev_id):
-    """agy -p informa el uso acumulado de la conversación al reanudar: se guarda solo el del turno."""
+    """agy -p reports cumulative conversation usage when resuming; store only this turn's delta."""
     prev = store.query("SELECT usage FROM attempts WHERE id=?", (prev_id,))
     cur, before = json.loads(att["usage"] or "{}").get("raw") or {}, json.loads(prev[0]["usage"] or "{}")
     before_raw = before.get("raw_cumulative") or before.get("raw") or {}
@@ -365,7 +365,7 @@ def show(task, attempts, as_json=False):
 
 
 def _choose_symbols(question: str, repo: Path) -> list[str]:
-    """[32] Elige símbolos desde la pregunta (sin modelo) y muestra sus puntuaciones en stderr."""
+    """Select symbols from the question (no model) and print their scores to stderr."""
     from .context import pick_symbols, symbol_terms
     hits = symbol_terms(question, repo)
     chosen = pick_symbols(hits)
@@ -377,7 +377,7 @@ def _choose_symbols(question: str, repo: Path) -> list[str]:
 
 
 def find_terms(spec, question, repo):
-    """'auto' deriva los términos de la pregunta (determinista); si no, lista separada por comas."""
+    """'auto' derives terms from the question (deterministic); otherwise a comma-separated list."""
     if spec.strip().lower() == "auto":
         from .context import QUOTED, CODEISH, derive_terms
         strong = QUOTED.findall(question) + CODEISH.findall(question)
@@ -392,7 +392,7 @@ def find_terms(spec, question, repo):
 
 
 def cmd_context(a):
-    """Vista previa del paquete de contexto. Herramienta pura: no llama a ningún modelo."""
+    """Preview the context package. Pure tool: calls no model."""
     from .context import select
     _, _, cfg = ctx()
     repo = Path(a.repo or ".").resolve()
@@ -429,7 +429,7 @@ def cmd_list(a):
     cond, args = [], []
     if a.pending:
         cond.append("t.status IN ('completed','partial') AND json_extract(t.meta,'$.verdict') IS NULL "
-                    "AND json_extract(t.meta,'$.attempt_verdicts') IS NULL")    # consilio juzgado por respuesta
+                    "AND json_extract(t.meta,'$.attempt_verdicts') IS NULL")    # council judged per answer
     if a.since:
         cond.append("t.created_at >= ?"); args.append(_date_ts(a.since))
     where = ("WHERE " + " AND ".join(cond) + " ") if cond else ""
@@ -453,8 +453,8 @@ def cmd_reconcile(a):
 
 
 def reserve_guard(store, cfg, adapter, use_reserve):
-    """Determinista: si la última observación vigente (de la cuenta actual) deja al proveedor bajo la reserva,
-    no se gasta sin orden explícita (--use-reserve). Sin observación vigente no se bloquea ni se presume cuota."""
+    """Deterministic: if the latest valid observation (for the current account) puts the provider at or below
+    reserve, do not spend without an explicit flag (--use-reserve). Without a valid observation, neither block nor assume quota."""
     if not adapter.commercial or use_reserve:
         return
     from .router import reserve_state
@@ -465,8 +465,8 @@ def reserve_guard(store, cfg, adapter, use_reserve):
 
 
 def refresh_agy_safe(store, ttl_s=0, required=False):
-    """Observa `agy usage` (~3 s, sin tokens). Con ttl_s reutiliza una observación más reciente que eso y que el
-    último cambio de cuenta. Con required, un fallo bloquea (fallo cerrado, REV-03 #4)."""
+    """Observe `agy usage` (~3 s, no tokens). With ttl_s, reuse an observation newer than that and newer than
+    the last account change. With required, failure blocks (fail-closed)."""
     from .router import ObservationError, refresh_agy
     if ttl_s:
         acc = store.account("agy")
@@ -494,7 +494,7 @@ def inside_clients():
 
 
 def wait_free_limit(store, adapter, now=None):
-    """Un límite gratuito informa cuánto esperar; reintentar antes puede alargarlo (visto: 66 → 69 min)."""
+    """A free tier limit reports how long to wait; retrying earlier can extend it (observed: 66 -> 69 min)."""
     import re as _re
     last = store.query("SELECT error, ended_at FROM attempts WHERE provider=? AND status='rate_limited' "
                        "ORDER BY ended_at DESC LIMIT 1", (adapter.name,))
@@ -509,8 +509,8 @@ def wait_free_limit(store, adapter, now=None):
 
 
 def pre_send_checks(store, cfg, adapter, use_reserve, refreshed=False, allow_self=False, planned=1, est_tokens=0):
-    """Antes de gastar cuota comercial: cuenta confirmada y fuera de reserva. En agy se observa la cuota y la
-    huella de cuenta en el momento (agy usage, sin tokens), así un cambio de cuenta manual no pasa inadvertido."""
+    """Before spending commercial quota: confirmed account and above reserve. For agy, observe quota and
+    account fingerprint on the spot (agy usage, no tokens) so a manual account switch never goes unnoticed."""
     if getattr(adapter, "cloud_free", False):
         wait_free_limit(store, adapter)
     if not adapter.commercial or adapter.simulated:
@@ -519,7 +519,7 @@ def pre_send_checks(store, cfg, adapter, use_reserve, refreshed=False, allow_sel
     check_self_call(adapter, allow_self, inside_clients())
     commercial = tuple(n for n, x in ad.registry(cfg).items() if x.commercial)
     check_spend(store, cfg, adapter, planned=planned, est_tokens=est_tokens, commercial=commercial)
-    if adapter.name == "codex" and not refreshed:           # D22: cuota real antes de gastar (sin tokens)
+    if adapter.name == "codex" and not refreshed:           # real quota before spending (no tokens)
         from .router import refresh_codex, ObservationError
         try:
             refresh_codex(store)
@@ -533,7 +533,7 @@ def pre_send_checks(store, cfg, adapter, use_reserve, refreshed=False, allow_sel
 
 
 def cmd_quota(a):
-    """Observa cuota por mecanismos oficiales del cliente. Lo que no se expone queda 'unknown'."""
+    """Observe quota via official client mechanisms. Unexposed fields remain 'unknown'."""
     _, store, cfg = ctx()
     if a.action == "set":
         if a.provider is None or a.remaining is None:
@@ -557,7 +557,7 @@ def cmd_quota(a):
 
 
 def cmd_models(a):
-    """D20: cuánto queda de cada modelo de pago y qué modelo usa cada regla. Sin tokens."""
+    """Remaining quota for each paid model and which model each rule selects. No tokens."""
     from .models import overview, render, agy_models
     from . import term
     _, store, cfg = ctx()
@@ -601,7 +601,7 @@ def cmd_note(a):
 
 
 def cmd_local(a):
-    """Mantiene un modelo de Strata levantado hasta Ctrl+C (sesiones largas: evita recargar en cada orden)."""
+    """Keep a Strata model running until Ctrl+C (long sessions: avoids reloading on every command)."""
     from .localserve import ensure_up
     _, _, cfg = ctx()
     x = ad.registry(cfg).get(a.name)
@@ -657,7 +657,7 @@ def cmd_memory(a):
 
 
 def cmd_reassign(a):
-    """Releva un intento fallido o limitado por cuota a otro proveedor autorizado, con el mismo prompt."""
+    """Reassign a failed or quota-limited attempt to another relevant authorized provider with the same prompt."""
     home, store, cfg = ctx()
     from .guard import check_nesting
     check_nesting(store)
@@ -668,7 +668,7 @@ def cmd_reassign(a):
     if "prompt" not in meta:
         raise PolicyError(msg_text("cli_err_task_no_prompt", cfg))
     (adapter,) = resolve_adapters([a.to], ad.registry(cfg))
-    imgs = meta.get("images") or []      # se reenvían desde su ruta; el adaptador comprueba el hash
+    imgs = meta.get("images") or []      # re-sent from their path; the adapter checks the hash
     check_vision(adapter, len(imgs))
     if not adapter.simulated:
         admit(cfg, adapter, meta.get("data", "personal"), len(imgs))
@@ -698,7 +698,7 @@ def cmd_delegate(a):
     home, store, cfg = ctx()
     from .guard import check_nesting
     check_nesting(store)
-    if a.provider == "auto":         # D18: local primero, ordenado por calidad medida en delegación
+    if a.provider == "auto":         # local first, ranked by measured delegation quality
         from .router import route
         (adapter,), why = route(store, cfg, ad.registry(cfg), a.data, n=1, prefer="local", kind="delegate")
         print(msg_text("cli_routed", cfg, reasons="; ".join(why)), file=sys.stderr)
@@ -708,7 +708,7 @@ def cmd_delegate(a):
         admit(cfg, adapter, a.data)
         pre_send_checks(store, cfg, adapter, a.use_reserve, allow_self=getattr(a, "allow_self", False))
     hint = ""
-    if a.test_hint:   # relativo al repo destino (como --file); si no existe allí, relativo a la carpeta actual
+    if a.test_hint:   # relative to target repo (like --file); if missing there, relative to current directory
         hp = Path(a.repo) / a.test_hint
         hint = (hp if hp.exists() else Path(a.test_hint)).read_text(encoding="utf-8")
     served = start_local([adapter], cfg)
@@ -739,7 +739,7 @@ def cmd_delegate(a):
 
 
 def cmd_account(a):
-    """Etiqueta de cuenta por proveedor, declarada por el usuario. Sin credenciales ni sistema de usuarios."""
+    """User-declared account label per provider. No credentials and no user system."""
     _, store, cfg = ctx()
     if a.action == "set":
         if not (a.provider and a.label):
@@ -751,7 +751,7 @@ def cmd_account(a):
             cur = store.account("agy")
         if cur and cur["confirmed"] and cur["label"] == a.label and (fp is None or cur["fingerprint"] == fp):
             print(msg_text("cli_account_unchanged", cfg, provider=a.provider, label=a.label))
-        else:   # un cambio de cuenta reinicia la cuota observada: la anterior era de otra cuenta
+        else:   # an account change resets observed quota: the previous one belonged to another account
             store.record_account(a.provider, a.label, fp, True, "declarada por el usuario")
     for prov in ("agy", "codex"):
         acc = store.account(prov)
@@ -765,7 +765,7 @@ def cmd_account(a):
 
 
 def cmd_follow(a):
-    """Etapa opcional explícita sobre una tarea existente: compare (local, 0 tokens), critique, synthesize."""
+    """Explicit optional stage on an existing task: compare (local, 0 tokens), critique, synthesize."""
     from .stages import compare, review_prompt
     home, store, cfg = ctx()
     if a.op != "compare":
@@ -814,7 +814,7 @@ def _run_review(store, home, cfg, op, source, adapter, model, prompt, data, effo
 
 
 def cmd_map(a):
-    """Mapa determinista del repositorio (sin inferencia)."""
+    """Deterministic repository map (no inference)."""
     from .structure import build_map
     text = build_map(Path(a.repo or "."))
     if a.write:
@@ -837,15 +837,15 @@ def cmd_report(a):
     from .report import build, render as render_report
     _, store, cfg = ctx()
     days = a.days
-    if a.since:      # F4: contar desde el día en que empieza el uso real, sin las pruebas de construcción
+    if a.since:      # count from the day real usage started, excluding build tests
         days = (time.time() - _date_ts(a.since)) / 86400
     rep = build(store, days)
     print(json.dumps(rep, ensure_ascii=False, indent=2) if a.json else render_report(rep, cfg))
 
 
 def cmd_verdict(a):
-    """Veredicto sobre una tarea, humano o de Claude (D17). Se guardan por separado; el efectivo es el humano si
-    existe. El de Claude exige nota: es un juicio de quien construyó Synodia y debe poder auditarse."""
+    """Verdict on a task, from a human or Claude. Stored separately; the human verdict takes precedence if
+    present. Claude's verdict requires a note so judgments from Synodia's builder remain auditable."""
     home, store, cfg = ctx()
     t, _ = store.task(a.task)
     if not t:
@@ -853,7 +853,7 @@ def cmd_verdict(a):
     if a.by == "claude" and not (a.note or "").strip():
         raise PolicyError(msg_text("cli_err_claude_verdict_note", cfg))
     meta = json.loads(t["meta"] or "{}")
-    if a.attempt:                    # veredicto de una respuesta concreta dentro de un consilio (D19)
+    if a.attempt:                    # verdict for a specific answer within a council
         if not any(x["id"] == a.attempt for x in store.task(a.task)[1]):
             raise PolicyError(msg_text("cli_err_attempt_not_in_task", cfg, attempt=a.attempt, task=a.task))
         av = meta.get("attempt_verdicts") or {}
@@ -875,7 +875,7 @@ def cmd_verdict(a):
 
 
 def cmd_dismiss(a):
-    """Marca un fallo como ya resuelto por otra vía: deja de figurar como relevable. No es un veredicto de calidad."""
+    """Mark a failure as already resolved elsewhere so it no longer appears as reassignable. Not a quality verdict."""
     _, store, cfg = ctx()
     t, _ = store.task(a.task)
     if not t:
@@ -1052,7 +1052,7 @@ def main(argv=None):
     x.add_argument("--acceso-directo", dest="shortcut", nargs="?", const="", metavar="CARPETA",
                    help=labels["cli_help_app_shortcut"])
     x.set_defaults(fn=cmd_app)
-    from . import agent                     # V1: agente, cambios, aplicar, descartar
+    from . import agent                     # agente, cambios, aplicar, descartar
     local = s.add_parser("local-models", help=labels["cli_help_local_models"])
     local.add_argument("--discover", nargs="?", const="http://127.0.0.1:11434", metavar="URL")
     local.set_defaults(fn=cmd_local_models)
@@ -1061,14 +1061,14 @@ def main(argv=None):
     commit_tarea.register(s)
     from . import orquestar
     orquestar.register(s)
-    from . import proyectos_cli          # V5a: proyecto, chat, buscar
+    from . import proyectos_cli          # proyecto, chat, buscar
     proyectos_cli.register(s)
     from . import ficha_cli
     ficha_cli.register(s)
     from . import eval_recuerda
     eval_recuerda.register(s)
     from . import asistente; asistente.register(s)
-    from . import herramientas_cli; herramientas_cli.register(s)     # V7: herramientas (tabla y auditoría) y gh
+    from . import herramientas_cli; herramientas_cli.register(s)     # herramientas (table and audit) and gh
     x = s.add_parser("handoff", help=labels["cli_help_handoff"]); x.add_argument("--write", action="store_true"); x.set_defaults(fn=cmd_handoff)
     raw_args = list(sys.argv[1:] if argv is None else argv)
     # Allow --plain anywhere on the command line (except inside `synodia gh` passthrough args).

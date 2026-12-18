@@ -1,4 +1,4 @@
-"""V3 (nota 91): lectura automática de cuotas, solo con la app abierta y sin tokens."""
+"""Automatic quota reading, only while the app is open and without spending tokens."""
 import json
 import sys
 import tempfile
@@ -63,7 +63,7 @@ class TestLector(unittest.TestCase):
 
     def test_app_cerrada_o_pestana_olvidada_deja_de_leer(self):
         self.lector.latir()
-        self.reloj.t += 91                       # 91 s sin sondeo: ventana cerrada u oculta
+        self.reloj.t += 91                       # 91 s without polling: window closed or hidden
         self.assertEqual(self.lector.ciclo(), [])
         self.assertEqual(self.llamadas, [])
 
@@ -74,7 +74,7 @@ class TestServidor(unittest.TestCase):
             home = Path(tmp)
             srv, url = ui.make_server(0, home)
             token = url.split("#t=")[1]
-            srv.cuotas = LectorCuotas(lambda: Store(home / "synodia.db"), {}, intervalo=300)   # sin hilo
+            srv.cuotas = LectorCuotas(lambda: Store(home / "synodia.db"), {}, intervalo=300)   # no background thread
             Thread(target=srv.serve_forever, daemon=True).start()
             try:
                 self.assertFalse(srv.cuotas.abierta())
@@ -82,7 +82,7 @@ class TestServidor(unittest.TestCase):
                 req = urllib.request.Request(base + "/api/events?since=0", headers={"X-Synodia-Token": token})
                 urllib.request.urlopen(req, timeout=10).read()
                 self.assertTrue(srv.cuotas.abierta())
-                # sin token no cuenta como app abierta
+                # without a token it does not count as an open app
                 srv.cuotas.visto = 0
                 try:
                     urllib.request.urlopen(base + "/api/events?since=0", timeout=10)

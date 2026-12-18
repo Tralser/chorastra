@@ -1,4 +1,4 @@
-"""V8: con agy entre los destinos, el contexto se acota al límite de su línea de comandos."""
+"""When agy is among the targets, context is capped to its command-line argument limit."""
 import sys
 import unittest
 from pathlib import Path
@@ -16,7 +16,7 @@ class TestPresupuestoAgy(unittest.TestCase):
         b = context_budget(cfg, [ad.Codex(), ad.Antigravity()], "x" * 100)
         self.assertEqual(b, ad.AGY_ARG_LIMIT - 100 - AGY_MARGIN)
         self.assertLess(b + 100 + AGY_MARGIN, ad.AGY_ARG_LIMIT + 1)
-        self.assertEqual(context_budget(cfg, [ad.Antigravity()], "x" * 29000), 2000)   # nunca negativo
+        self.assertEqual(context_budget(cfg, [ad.Antigravity()], "x" * 29000), 2000)   # never negative
         self.assertEqual(context_budget({"context_char_budget": 5000}, [ad.Antigravity()], "x"), 5000)
 
 

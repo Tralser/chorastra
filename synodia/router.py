@@ -1,10 +1,10 @@
-"""Enrutado determinista y explicado. Cero llamadas a modelos: solo reglas, cuota observada y cuenta.
+"""Deterministic, explained routing. Zero model calls: only rules, observed quota, and account state.
 
-Cuentas: no hay sistema de usuarios ni credenciales. El usuario declara una etiqueta por proveedor
-(`synodia account set agy mia`). En Antigravity, la huella es la fecha de renovación de la cuota semanal que
-publica `agy usage` (propia de cada cuenta, no secreta). Si cambia antes de cumplirse, se asume un posible
-cambio de cuenta y se bloquea el envío hasta que el usuario confirme. Codex no expone un mecanismo oficial
-equivalente sin leer credenciales: su cuenta queda como la declare el usuario.
+Accounts: there is no user system or credential handling. The user declares a label per provider
+(`synodia account set agy mine`). In Antigravity, the fingerprint is the weekly quota reset date
+published by `agy usage` (specific to each account, non-secret). If it changes before expiring, a
+possible account switch is assumed and dispatch is blocked until the user confirms. Codex does not
+expose an equivalent official mechanism without reading credentials: its account stays as declared.
 """
 from __future__ import annotations
 
@@ -49,8 +49,8 @@ def _families(fp: str | None) -> dict:
 
 
 def is_renewal(old_fp: str | None, new_fp: str, now: float) -> bool:
-    """Renovación natural: mismas familias y toda familia cuya fecha cambió ya había vencido.
-    Las familias renuevan en fechas distintas (REV-03 #8): se compara familia por familia."""
+    """Natural renewal: same families and every family whose date changed had already expired.
+    Families renew on different dates, so comparison is done family by family."""
     old, new = _families(old_fp), _families(new_fp)
     if set(old) != set(new):
         return False
@@ -59,7 +59,7 @@ def is_renewal(old_fp: str | None, new_fp: str, now: float) -> bool:
 
 
 def observe_agy(store, rows: list[dict], now: float | None = None) -> dict:
-    """Registra cuota y evalúa la huella de cuenta. Devuelve el estado de cuenta vigente."""
+    """Records quota and evaluates the account fingerprint. Returns the current account state."""
     now = now or time.time()
     for r in rows:
         store.observe_quota("agy", "available" if r["remaining"] > 0 else "limited", "agy usage",
@@ -71,7 +71,7 @@ def observe_agy(store, rows: list[dict], now: float | None = None) -> dict:
         return cur or {}
     if cur is None:
         store.record_account("agy", None, fp, False, "primera observación: falta declarar la cuenta")
-    elif not cur["fingerprint"]:     # cuenta declarada sin huella todavía: se asocia sin perder la etiqueta
+    elif not cur["fingerprint"]:     # declared account without a fingerprint yet: attach it without losing the label
         store.record_account("agy", cur["label"], fp, cur["confirmed"], "huella asociada a la cuenta declarada")
     elif cur["fingerprint"] != fp:
         if is_renewal(cur["fingerprint"], fp, now):
@@ -90,7 +90,7 @@ def refresh_agy(store) -> dict:
     r = subprocess.run(["agy", "usage"], capture_output=True, text=True, encoding="utf-8", errors="replace",
                        timeout=60, stdin=subprocess.DEVNULL)
     rows = parse_agy_usage(r.stdout)
-    if r.returncode != 0 or not rows:     # REV-03 #4: una observación fallida no puede pasar por válida
+    if r.returncode != 0 or not rows:     # a failed observation cannot pass as valid
         raise ObservationError(f"agy usage rc={r.returncode}, {len(rows)} filas: {(r.stderr or r.stdout)[-200:]}")
     return observe_agy(store, rows)
 
@@ -100,7 +100,7 @@ CODEX_SOURCE = "codex app-server account/rateLimits/read"
 
 
 def codex_windows(resp: dict) -> list[dict]:
-    """D22: respuesta de account/rateLimits/read → ventanas con % restante. Solo lectura; sin tokens."""
+    """Convert account/rateLimits/read response into windows with remaining %. Read-only; zero tokens."""
     import datetime as dt
     snaps = resp.get("rateLimitsByLimitId") or {"codex": resp.get("rateLimits") or {}}
     out = []
@@ -122,8 +122,8 @@ def codex_windows(resp: dict) -> list[dict]:
 
 
 def read_codex_limits(timeout_s: float = 30) -> dict:
-    """Habla con `codex app-server` por stdio: initialize + account/rateLimits/read y cierra. Nunca llama a
-    métodos que consumen (p. ej. rateLimitResetCredit/consume): la lista de métodos es fija."""
+    """Talk to `codex app-server` over stdio: initialize + account/rateLimits/read, then close. Never calls
+    consuming methods (e.g. rateLimitResetCredit/consume): the method list is fixed."""
     import threading
     from .adapters import native_exe, clean_env
     proc = subprocess.Popen([native_exe("codex"), "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -178,7 +178,7 @@ def account_guard(store, adapter):
 
 
 def drop_superseded(rows: list[dict], provider: str) -> list[dict]:
-    """Conserva la lectura más reciente de cada ventana sin mezclar bolsas o familias."""
+    """Keep the most recent reading for each window without mixing pools or families."""
     latest = {}
     for row in rows:
         label = (row["window"] or "").strip().casefold()
@@ -193,7 +193,7 @@ def drop_superseded(rows: list[dict], provider: str) -> list[dict]:
         if previous is None or (row["observed_at"], row["id"]) > (previous["observed_at"], previous["id"]):
             latest[key] = row
 
-    # Un dato manual genérico del plan queda obsoleto al llegar una lectura oficial.
+    # A generic manual plan entry becomes obsolete once an official reading arrives.
     official = max(((r["observed_at"], r["id"]) for r in rows
                     if "manual" not in (r["source"] or "").casefold()), default=None)
     return [r for key, r in latest.items()
@@ -203,7 +203,7 @@ def drop_superseded(rows: list[dict], provider: str) -> list[dict]:
 
 
 def quota_windows(store, provider, family, now):
-    """Últimos porcentajes vigentes desde el cambio de cuenta, compartidos por reserva y presentación."""
+    """Latest valid remaining percentages since the last account change, shared by reserve checks and display."""
     acc = store.account(provider)
     since = acc["observed_at"] if acc else 0
     rows = store.query(
@@ -220,15 +220,15 @@ def quota_windows(store, provider, family, now):
 
 
 def claude_quota_needs_confirmation(store, now=None):
-    """Una lectura antigua sigue visible, pero no basta para elegir Claude en Auto."""
+    """An old reading remains visible, but is not fresh enough to pick Claude in Auto mode."""
     now = time.time() if now is None else now
     rows = list(quota_windows(store, "claude", None, now))
     return not rows or any(now - row["observed_at"] > CLAUDE_AUTO_MAX_AGE_S for row in rows)
 
 
 def reserve_state(store, cfg, provider, now=None):
-    """(mínimo restante observado vigente, ventana) o (None, None) si no hay observación vigente.
-    provider: nombre o adaptador. D20: en agy cuenta solo la familia de cuota del modelo (Gemini o Claude/GPT)."""
+    """(minimum valid observed remaining, window) or (None, None) if no valid observation exists.
+    provider: name or adapter. For agy, only the model's quota family (Gemini or Claude/GPT) counts."""
     now = now or time.time()
     family = None
     if not isinstance(provider, str):
@@ -258,9 +258,9 @@ def local_up(adapter) -> bool:
 
 def route(store, cfg, registry: dict, data: str, n: int = 1, prefer: str = "auto",
           kind: str = "ask", images: int = 0) -> tuple[list, list[str]]:
-    """Elige n proveedores y explica cada exclusión y el orden. prefer: auto | local | commercial.
-    D18: dentro de cada grupo ordena por calidad medida en este modo (veredictos) y luego por rapidez; excluye
-    un proveedor con calidad baja demostrada (≥5 veredictos, <50%). Sin datos, todo vale 0,5 y decide lo demás."""
+    """Select n providers and explain each exclusion and the ranking. prefer: auto | local | commercial.
+    Within each group, sorts by measured quality in this mode (verdicts) and then by speed; excludes
+    a provider with proven low quality (>=5 verdicts, <50%). With no data, everything scores 0.5 and other factors decide."""
     from .quality import stats, low_quality
     from .consumo import route_cost
     from .localserve import configured_launcher
@@ -276,7 +276,7 @@ def route(store, cfg, registry: dict, data: str, n: int = 1, prefer: str = "auto
             reasons.append(f"{name}: cliente no instalado")
             continue
         try:
-            admit(cfg, ad, data, images)     # con imágenes, quien no tiene visión queda fuera con motivo
+            admit(cfg, ad, data, images)     # with images, providers without vision are excluded with a reason
         except PolicyError as e:
             reasons.append(f"{name}: {e}")
             continue
@@ -303,7 +303,7 @@ def route(store, cfg, registry: dict, data: str, n: int = 1, prefer: str = "auto
             if name == "claude" and claude_quota_needs_confirmation(store):
                 reasons.append(f"{name}: cuota por confirmar (elígelo con -p {name})")
                 continue
-            cost, cost_txt = route_cost(store, name)    # D25: a igual calidad, el de menor coste fijo
+            cost, cost_txt = route_cost(store, name)    # at equal quality, prefer the lower fixed cost
             ok.append((0 if prefer != "local" else 2, score, (cost, -(rem if rem is not None else -1)), name, ad,
                        (f"{name}: cuota observada {rem:g}%" if rem is not None else f"{name}: cuota desconocida")
                        + f"; {cost_txt}; {qtxt(name)}"))
@@ -325,14 +325,14 @@ def route(store, cfg, registry: dict, data: str, n: int = 1, prefer: str = "auto
                 if not launcher or not launcher[0].is_file():
                     reasons.append(f"{name}: servidor local apagado")
                     continue
-                speed += 35          # Strata bajo demanda: ~30–40 s de arranque
+                speed += 35          # Strata on demand: ~30-40 s startup
             ok.append((1 if prefer != "local" else 0, score, speed, name, ad,
                        f"{name}: local, sin coste de cuota; {qtxt(name)}"))
     if prefer == "commercial":
         ok = [x for x in ok if x[4].commercial]
     ok.sort(key=lambda x: (x[0], x[1], x[2], x[3]))
     chosen, strata = [], False
-    for x in ok:                          # Strata sirve un perfil por vez
+    for x in ok:                          # Strata serves one profile at a time
         if len(chosen) == n:
             break
         if x[3] in launchable:

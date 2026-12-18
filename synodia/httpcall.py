@@ -76,7 +76,7 @@ def main():
 
 
 def delta(text: str) -> None:
-    """V5b: each chunk is output immediately on its own line, so the UI can display it as it arrives."""
+    """Output each chunk immediately on its own line so the UI can display it as it arrives."""
     if text:
         print(json.dumps({"delta": text}, ensure_ascii=False), flush=True)
 

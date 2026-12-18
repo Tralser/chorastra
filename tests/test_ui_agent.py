@@ -1,4 +1,4 @@
-"""Pruebas de backend, rutas HTTP y estáticos de revisión de agente en la UI (V1)."""
+"""Backend, HTTP routes, and static asset tests for agent review in the UI."""
 from __future__ import annotations
 
 import json
@@ -93,17 +93,17 @@ class TestUiAgent(unittest.TestCase):
 
             _, base, token = self._start_server(home)
 
-            # Sin token -> 403
+            # Missing token -> 403
             code, _, _ = _req(f"{base}/api/changes?task={tid}")
             self.assertEqual(code, 403)
 
-            # No es tarea de agente -> 404
+            # Not an agent task -> 404
             code, _, _ = _req(f"{base}/api/changes?task={ask_tid}", token=token)
             self.assertEqual(code, 404)
             code, _, _ = _req(f"{base}/api/changes?task=T-NOEXISTE", token=token)
             self.assertEqual(code, 404)
 
-            # Con token -> 200 y dos hunks
+            # With token -> 200 and two hunks
             code, raw, _ = _req(f"{base}/api/changes?task={tid}", token=token)
             self.assertEqual(code, 200)
             data = json.loads(raw.decode("utf-8"))
@@ -115,7 +115,7 @@ class TestUiAgent(unittest.TestCase):
             self.assertEqual(len(data["files"]), 1)
             self.assertEqual(len(data["files"][0]["hunks"]), 2)
 
-            # Stream mientras el intento está vivo y al terminar
+            # Stream while the attempt is live and after it finishes
             run_dir = home / "runs" / aid
             run_dir.mkdir(parents=True)
             (run_dir / "stream.jsonl").write_text(
@@ -137,7 +137,7 @@ class TestUiAgent(unittest.TestCase):
             self.assertFalse(s2["live"])
             self.assertEqual(s2["lines"], [])
 
-            # Aplicar solo el segundo bloque (id=1)
+            # Apply only the second hunk (id=1)
             code, raw, _ = _req(
                 f"{base}/api/apply",
                 method="POST",
@@ -153,7 +153,7 @@ class TestUiAgent(unittest.TestCase):
             self.assertEqual(after[1], "linea 2")
             self.assertEqual(after[18], "linea 19 CAMBIO1")
 
-            # Descartar copia
+            # Discard working copy
             code, _, _ = _req(f"{base}/api/discard", method="POST", token=token, body={"task": tid})
             self.assertEqual(code, 200)
             self.assertFalse(Path(info["work"]).exists())
@@ -228,7 +228,7 @@ class TestUiAgent(unittest.TestCase):
             self.assertNotIn("innerHTML", js)
 
             html = (ROOT / "synodia" / "ui_page.html").read_text(encoding="utf-8")
-            self.assertNotIn(".innerHTML =", html)                 # misma guarda que test_core
+            self.assertNotIn(".innerHTML =", html)                 # same guard as test_core
             self.assertIn('<script src="/review.js"></script>', html)
             self.assertIn("Review.open", html)
             self.assertIn("Review.agentForm", html)

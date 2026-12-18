@@ -1,4 +1,4 @@
-"""Pruebas de contrato. Usan proveedores simulados (subprocesos reales) y no llaman a ningún servicio."""
+"""Contract tests. Use simulated providers (real subprocesses) and call no external service."""
 import json
 import os
 import subprocess
@@ -56,14 +56,14 @@ class TestPolicy(Base):
                 load_config(self.home)
 
     def test_commercial_denied_by_default_and_allowed_only_with_true(self):
-        cfg = load_config(self.home)  # crea los valores por defecto
+        cfg = load_config(self.home)  # creates the default values
         with self.assertRaises(PolicyError):
             admit(cfg, ad.Codex(), "personal")
         admit(self.write_cfg(), ad.registry({"local_models": LOCAL_MODELS})["ollama"], "work")
         cfg = self.write_cfg(allow_commercial=True)
         admit(load_config(self.home), ad.Codex(), "personal")
         with self.assertRaises(PolicyError):
-            admit(load_config(self.home), ad.Codex(), "work")   # datos laborales nunca a cuenta personal
+            admit(load_config(self.home), ad.Codex(), "work")   # work data never goes to a personal account
         with self.assertRaises(PolicyError):
             admit(load_config(self.home), ad.Codex(), "secreto")
 
@@ -89,7 +89,7 @@ class TestRunner(Base):
     def test_parallel_attempts_are_independent_and_no_extra_call(self):
         task, att = self.run_fakes(["ok", "fail"])
         self.assertEqual(task["status"], "partial")
-        self.assertEqual(len(att), 2)                       # ninguna llamada de coordinación añadida
+        self.assertEqual(len(att), 2)                       # no extra coordination call added
         self.assertEqual(att[0]["status"], "succeeded")
         self.assertEqual(att[0]["output"], "eco:hola")
         self.assertEqual(att[1]["status"], "failed")
@@ -101,10 +101,10 @@ class TestRunner(Base):
         self.assertEqual(att[0]["status"], "rate_limited")
         self.assertEqual(len(self.store.query("SELECT * FROM attempts")), 1)
         q = self.store.query("SELECT state FROM quota_obs")
-        self.assertEqual(q, [])  # un proveedor simulado no genera observaciones de cuota
+        self.assertEqual(q, [])  # a simulated provider produces no quota observations
 
     @unittest.skipUnless(os.name == "nt", "Job Objects solo en Windows")
-    def test_timeout_kills_orphaned_grandchild_through_job(self):             # REV-01 H07
+    def test_timeout_kills_orphaned_grandchild_through_job(self):
         from synodia.runner import pid_alive
         task, att = self.run_fakes(["orphan"], timeout=3)
         self.assertEqual(att[0]["status"], "timeout")
@@ -131,7 +131,7 @@ class TestRunner(Base):
 
     def test_reconcile_marks_dead_running_attempts_and_finish_is_idempotent(self):
         tid, (a1, a2) = self.store.create_task("council", "x", [{"provider": "p1"}, {"provider": "p2"}])
-        self.store.attempt_running(a1, 999999)    # PID inexistente: simula cierre abrupto
+        self.store.attempt_running(a1, 999999)    # non-existent PID: simulates an abrupt crash
         self.store.attempt_running(a2, os.getpid())
         self.store.attempt_finish(a2, "succeeded", output="valioso")
         fixed = self.store.reconcile(pid_alive)
@@ -144,14 +144,14 @@ class TestRunner(Base):
 
 
 class TestReviewFindings(Base):
-    """Regresiones de las revisiones ORQ-REV-01 (Codex) y ORQ-REV-02 (Antigravity) del 15-12-2026."""
+    """Regressions found during independent code reviews."""
 
-    def test_reconcile_never_touches_queued(self):                      # REV-01 H01
+    def test_reconcile_never_touches_queued(self):
         tid, (aid,) = self.store.create_task("ask", "x", [{"provider": "p"}])
         self.assertEqual(self.store.reconcile(lambda pid: False), [])
         self.assertEqual(self.store.task(tid)[1][0]["status"], "queued")
 
-    def test_claim_is_exclusive_and_respects_prior_cancel(self):         # REV-01 H02, H03
+    def test_claim_is_exclusive_and_respects_prior_cancel(self):
         tid, (a1,) = self.store.create_task("ask", "x", [{"provider": "p"}])
         self.assertTrue(self.store.claim(a1))
         self.assertFalse(self.store.claim(a1))
@@ -160,7 +160,7 @@ class TestReviewFindings(Base):
         self.assertFalse(self.store.claim(a2))
         self.assertEqual(self.store.task(tid2)[1][0]["status"], "cancelled")
 
-    def test_adapter_exception_is_persisted_as_failure(self):           # REV-01 H05
+    def test_adapter_exception_is_persisted_as_failure(self):
         class Boom(ad.Fake):
             def parse(self, *a):
                 raise RuntimeError("parser roto")
@@ -169,11 +169,11 @@ class TestReviewFindings(Base):
         self.assertEqual((att[0]["status"], att[0]["error_class"]), ("failed", "internal"))
         self.assertEqual(task["status"], "failed")
 
-    def test_large_prompt_to_process_that_ignores_stdin_still_times_out(self):  # REV-01 H06
+    def test_large_prompt_to_process_that_ignores_stdin_still_times_out(self):
         task, att = self.run_fakes(["slow"], timeout=1.5, prompt="x" * 2_000_000)
         self.assertEqual(att[0]["status"], "timeout")
 
-    def test_protected_paths_case_insensitive_by_component(self):        # REV-02 #2
+    def test_protected_paths_case_insensitive_by_component(self):
         from synodia.policy import is_protected
         self.assertTrue(is_protected(Path("C:/Windows/System32/a.txt")))
         self.assertTrue(is_protected(Path("C:/WINDOWS/SysWOW64/a.dll")))
@@ -198,21 +198,21 @@ class TestReviewFindings(Base):
             with self.assertRaises(PolicyError):
                 ad.registry({"local_models": LOCAL_MODELS})["ollama"].spec("synthetic example", "PRIVATE:latest")
 
-    def test_config_types_are_validated(self):                           # REV-02 #6
+    def test_config_types_are_validated(self):
         cfg = json.loads(json.dumps(config_with_local_models(DEFAULT_CONFIG)))
         cfg["providers"]["codex"]["data"] = "not_work"
         (self.home / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
         with self.assertRaises(PolicyError):
             load_config(self.home)
 
-    def test_invalid_ranges_are_rejected(self):                         # REV-02 #7
+    def test_invalid_ranges_are_rejected(self):
         f = self.home / "b.txt"
         f.write_text("1\n2\n3\n", encoding="utf-8")
         for r in ("0-2", "3-2", "1-99"):
             with self.assertRaises(PolicyError, msg=r):
                 build_context([f"{f}:{r}"], 1000)
 
-    def test_agy_prompt_starting_with_dash_or_slash_is_neutralized(self):  # REV-02 #1
+    def test_agy_prompt_starting_with_dash_or_slash_is_neutralized(self):
         if not ad.shutil.which("agy"):
             self.skipTest("agy no instalado")
         for p in ("--yolo", "/plan", "  /x"):
@@ -220,12 +220,12 @@ class TestReviewFindings(Base):
             self.assertTrue(argv[2].startswith("Solicitud:"), argv[2])
 
     def test_agy_texto_pide_no_usar_herramientas(self):
-        # 11 intentos denied_tool (~166 K tokens) hasta el 17-12-2026: en modo texto se pide responder sin herramientas
+        # Text mode instructs the model to answer without tools to avoid denied_tool failures.
         if not ad.shutil.which("agy"):
             self.skipTest("agy no instalado")
         for cls in (ad.Antigravity, ad.AntigravityClaude):
             self.assertTrue(cls().spec("revisa esto", None).argv[2].endswith(ad.AGY_TEXT_ONLY))
-        from synodia.agent import AgyAgent        # el agente sí usa herramientas: no lleva la instrucción
+        from synodia.agent import AgyAgent        # agent mode uses tools, so it omits the instruction
         self.assertNotIn("AGY_TEXT_ONLY", Path(__file__).resolve().parents[1].joinpath("synodia", "agent.py").read_text(encoding="utf-8"))
         self.assertIsNot(AgyAgent.spec, ad.Antigravity.spec)
 
@@ -234,15 +234,15 @@ class TestReviewFindings(Base):
             self.skipTest("clientes no instalados")
         self.assertEqual(ad.Antigravity().spec("x", None, effort="low").argv[-2:], ["--effort", "low"])
         self.assertIn("model_reasoning_effort=minimal", ad.Codex().spec("x", None, effort="none").argv)
-        self.assertIn("model_reasoning_effort=low", ad.Codex().spec("x", None).argv)   # valor por defecto
+        self.assertIn("model_reasoning_effort=low", ad.Codex().spec("x", None).argv)   # default value
 
-    def test_httpcall_rejects_file_scheme(self):                        # REV-02 #3
+    def test_httpcall_rejects_file_scheme(self):
         p = subprocess.run([sys.executable, "-B", "-m", "synodia.httpcall"], cwd=ROOT, capture_output=True, text=True,
                            input=json.dumps({"url": "file://localhost/C:/x", "style": "ollama", "model": "m",
                                              "prompt": "p"}))
         self.assertEqual(p.returncode, 2)
 
-    def test_codex_without_turn_completed_is_not_success(self):         # REV-02 #8
+    def test_codex_without_turn_completed_is_not_success(self):
         out = '{"type":"thread.started","thread_id":"t"}\n{"type":"item.completed","item":{"type":"agent_message","text":"a medias"}}'
         r = ad.Codex().parse(out, "", 0)
         self.assertFalse(r.ok)
@@ -255,10 +255,10 @@ class TestHandoffOfAttempts(Base):
         self.assertEqual(task["status"], "partial")
         ok, limited = att
         with self.assertRaises(ValueError):
-            self.store.supersede(ok["id"], "otro")               # un éxito nunca se repite
+            self.store.supersede(ok["id"], "otro")               # a succeeded attempt is never superseded
         tid, new = self.store.supersede(limited["id"], "fake-relevo", simulated=True)
         with self.assertRaises(ValueError):
-            self.store.supersede(limited["id"], "otro")          # no se releva dos veces
+            self.store.supersede(limited["id"], "otro")          # cannot supersede twice
         task, _ = run_task(self.store, tid, [(new, ad.Fake("fake-relevo"), None)], "hola", self.home / "runs", 30)
         t, att = self.store.task(tid)
         self.assertEqual(t["status"], "completed")
@@ -270,17 +270,17 @@ class TestQuotaReserve(Base):
     def test_provider_below_reserve_is_refused_unless_explicit(self):
         from synodia.cli import reserve_guard
         cfg = {"quota_reserve_pct": 5}
-        reserve_guard(self.store, cfg, ad.Codex(), False)                  # sin observación: no bloquea
+        reserve_guard(self.store, cfg, ad.Codex(), False)                  # no observation: does not block
         self.store.observe_quota("codex", "limited", "usuario", window="plan", unit="%", remaining=1)
         with self.assertRaises(PolicyError):
             reserve_guard(self.store, cfg, ad.Codex(), False)
-        reserve_guard(self.store, cfg, ad.Codex(), True)                   # orden explícita
-        reserve_guard(self.store, cfg, ad.registry({"local_models": LOCAL_MODELS})["ollama"], False)     # local nunca en reserva
+        reserve_guard(self.store, cfg, ad.Codex(), True)                   # explicit override
+        reserve_guard(self.store, cfg, ad.registry({"local_models": LOCAL_MODELS})["ollama"], False)     # local is never in reserve
         self.store.observe_quota("codex", "available", "usuario", window="plan", unit="%", remaining=40)
-        reserve_guard(self.store, cfg, ad.Codex(), False)                  # manda la última observación
+        reserve_guard(self.store, cfg, ad.Codex(), False)                  # latest observation wins
         self.store.observe_quota("agy", "limited", "agy usage", window="w", unit="%", remaining=0,
                                  resets_at="2020-01-01T00:00:00Z")
-        reserve_guard(self.store, cfg, ad.Antigravity(), False)            # ventana ya renovada
+        reserve_guard(self.store, cfg, ad.Antigravity(), False)            # window already reset
 
     def test_latest_window_drives_models_ui_and_reserve(self):
         from synodia.models import overview, render
@@ -360,10 +360,10 @@ class TestContextSelection(Base):
             subprocess.run(["git", "-C", str(repo), *args], check=True, stdin=subprocess.DEVNULL)
         sel = select(repo, ["clave", "otra"], budget=10_000)
         specs = [c["spec"] for c in sel["chosen"]]
-        self.assertEqual(specs, ["m.py:1-2", "m.py:5-7"])                 # símbolos completos, nada ignorado
+        self.assertEqual(specs, ["m.py:1-2", "m.py:5-7"])                 # full symbols, ignored files excluded
         tight = select(repo, ["clave", "otra"], budget=130)
-        self.assertEqual([c["spec"] for c in tight["chosen"]], ["m.py:5-7"])   # beta tiene ambos términos
-        self.assertEqual([c["spec"] for c in tight["omitted"]], ["m.py:1-2"])   # omisión explícita
+        self.assertEqual([c["spec"] for c in tight["chosen"]], ["m.py:5-7"])   # beta matches both terms
+        self.assertEqual([c["spec"] for c in tight["omitted"]], ["m.py:1-2"])   # explicit omission
 
 
 class TestDerivedTerms(Base):
@@ -374,8 +374,8 @@ class TestDerivedTerms(Base):
         (repo / "a.py").write_text("def waiting_quota():\n    pass\nX = 'comun'\n", encoding="utf-8")
         (repo / "b.py").write_text("Y = 'comun'\n", encoding="utf-8")
         q = "¿Cuándo toma 'waiting_quota' y qué pasa con 'inexistente_xyz'? Revisa comun."
-        self.assertEqual(derive_terms(q, repo), ["waiting_quota"])          # fuerte, presente; débiles no hacen falta
-        self.assertEqual(derive_terms("explica comun", repo), ["comun"])    # sin fuertes: palabra larga presente
+        self.assertEqual(derive_terms(q, repo), ["waiting_quota"])          # strong present term; weak terms unnecessary
+        self.assertEqual(derive_terms("explica comun", repo), ["comun"])    # no strong terms: fall back to present long word
 
 
 class TestAccountsAndRouting(Base):
@@ -388,27 +388,27 @@ class TestAccountsAndRouting(Base):
         from synodia.router import observe_agy, account_guard
         from synodia.policy import PolicyError
         observe_agy(self.store, self.ROWS)
-        with self.assertRaises(PolicyError):                       # primera vez: falta declarar
+        with self.assertRaises(PolicyError):                       # first sighting: account must be declared
             account_guard(self.store, ad.Antigravity())
         self.store.record_account("agy", "mia", self.store.account("agy")["fingerprint"], True, "usuario")
         observe_agy(self.store, self.ROWS)
-        account_guard(self.store, ad.Antigravity())                 # misma huella: pasa
+        account_guard(self.store, ad.Antigravity())                 # same fingerprint: passes
         other = [dict(r, resets="2099-02-02T00:00:00Z") for r in self.ROWS]
-        observe_agy(self.store, other)                              # renovación cambió antes de cumplirse
+        observe_agy(self.store, other)                              # reset time changed before elapsing
         with self.assertRaises(PolicyError):
             account_guard(self.store, ad.Antigravity())
         self.assertIsNone(self.store.account("agy")["label"])
 
-    def test_families_renew_on_different_dates_without_false_alarm(self):        # REV-03 #8
+    def test_families_renew_on_different_dates_without_false_alarm(self):
         from synodia.router import observe_agy, account_guard
         two = [{"family": "A", "window": "Weekly Limit Remaining", "remaining": 50.0, "resets": "2000-01-01T00:00:00Z", "raw": "a"},
                {"family": "B", "window": "Weekly Limit Remaining", "remaining": 50.0, "resets": "2099-01-01T00:00:00Z", "raw": "b"}]
         observe_agy(self.store, two)
         self.store.record_account("agy", "mia", self.store.account("agy")["fingerprint"], True, "usuario")
-        renewed_a = [dict(two[0], resets="2099-06-01T00:00:00Z"), two[1]]  # solo A venció y renovó
+        renewed_a = [dict(two[0], resets="2099-06-01T00:00:00Z"), two[1]]  # only A expired and renewed
         observe_agy(self.store, renewed_a)
         account_guard(self.store, ad.Antigravity())
-        changed_b = [renewed_a[0], dict(two[1], resets="2099-09-09T00:00:00Z")]  # B cambia sin haber vencido
+        changed_b = [renewed_a[0], dict(two[1], resets="2099-09-09T00:00:00Z")]  # B changes without having expired
         observe_agy(self.store, changed_b)
         with self.assertRaises(Exception):
             account_guard(self.store, ad.Antigravity())
@@ -420,7 +420,7 @@ class TestAccountsAndRouting(Base):
         account_guard(self.store, ad.Antigravity())
         self.assertEqual(self.store.account("agy")["label"], "mia")
 
-    def test_null_quota_row_does_not_hide_reserve(self):                      # REV-03 #5
+    def test_null_quota_row_does_not_hide_reserve(self):
         from synodia.router import reserve_state
         from synodia.policy import DEFAULT_CONFIG
         self.store.observe_quota("codex", "limited", "t", window="w", unit="%", remaining=2)
@@ -432,7 +432,7 @@ class TestAccountsAndRouting(Base):
         past = [dict(r, resets="2000-01-01T00:00:00Z") for r in self.ROWS]
         observe_agy(self.store, past)
         self.store.record_account("agy", "mia", self.store.account("agy")["fingerprint"], True, "usuario")
-        observe_agy(self.store, self.ROWS)                          # la renovación anterior ya pasó
+        observe_agy(self.store, self.ROWS)                          # previous reset already elapsed
         account_guard(self.store, ad.Antigravity())
         self.assertEqual(self.store.account("agy")["label"], "mia")
 
@@ -444,16 +444,16 @@ class TestAccountsAndRouting(Base):
                                  "c2": {"enabled": True, "data": ["personal"]}})
         reg = {"c1": ad.Fake("c1", commercial=True), "c2": ad.Fake("c2", commercial=True)}
         cfg["allow_commercial"] = True
-        with self.assertRaises(PolicyError):                        # auto_commercial false: nunca nube sola
+        with self.assertRaises(PolicyError):                        # auto_commercial false: never pick cloud automatically
             route(self.store, cfg, reg, "personal")
         cfg["auto_commercial"] = True
         self.store.observe_quota("c1", "available", "t", window="w", unit="%", remaining=3)
         self.store.observe_quota("c2", "available", "t", window="w", unit="%", remaining=40)
         chosen, why = route(self.store, cfg, reg, "personal", n=2)
-        self.assertEqual([x.name for x in chosen], ["c2"])          # c1 en reserva (3% <= 5%)
+        self.assertEqual([x.name for x in chosen], ["c2"])          # c1 in reserve (3% <= 5%)
         self.assertTrue(any("c1: en reserva" in r for r in why))
         with self.assertRaises(PolicyError):
-            route(self.store, cfg, reg, "work")                     # datos laborales: comercial no admitido
+            route(self.store, cfg, reg, "work")                     # work data: commercial providers denied
 
     def test_auto_claude_requires_recent_quota_but_manual_reserve_keeps_last_reading(self):
         from unittest.mock import patch
@@ -489,7 +489,7 @@ class TestAccountsAndRouting(Base):
 
 
 class TestQualityRouting(Base):
-    """D18: con ≥5 veredictos y <50% se excluye del modo auto; con datos, el mejor puntuado va primero."""
+    """With >=5 verdicts and <50% acceptance a provider is excluded from auto mode; with data, highest-rated goes first."""
     def _judge(self, name, values):
         for v in values:
             task = self.run_fakes(["ok"])[0]["id"]
@@ -504,15 +504,15 @@ class TestQualityRouting(Base):
         cfg = json.loads(json.dumps(config_with_local_models(DEFAULT_CONFIG))); cfg["allow_commercial"] = cfg["auto_commercial"] = True
         cfg["providers"].update({n: {"enabled": True, "data": ["personal"]} for n in ("c1", "c2", "c3")})
         reg = {n: ad.Fake(n, commercial=True) for n in ("c1", "c2", "c3")}
-        self._judge("c1", ["rechazada"] * 4 + ["aceptada"])       # 1/5: calidad baja demostrada
-        self._judge("c2", ["aceptada"] * 2)                       # poca muestra pero buena
+        self._judge("c1", ["rechazada"] * 4 + ["aceptada"])       # 1/5: proven low quality
+        self._judge("c2", ["aceptada"] * 2)                       # small sample, good acceptance
         chosen, why = route(self.store, cfg, reg, "personal", n=2)
         self.assertEqual([x.name for x in chosen], ["c2", "c3"])
         self.assertTrue(any("c1: calidad baja medida" in r for r in why))
 
 
 class TestAttemptVerdicts(Base):
-    """D19: en consilio cada respuesta se juzga aparte y cuenta para su proveedor."""
+    """In council mode each answer is judged separately and attributed to its provider."""
     def test_per_answer_attribution(self):
         from synodia.quality import stats
         task = self.run_fakes(["ok", "ok"])
@@ -533,20 +533,20 @@ class TestAttemptVerdicts(Base):
             self.store.attempt_finish(a, "succeeded", output="ok")
         self.assertEqual(build(self.store, 1)["completadas_sin_revisar"], 1)
         self.store.set_meta(tid, "attempt.verdict", attempt_verdicts={aids[0]: {"value": "rechazada", "by": "claude"}})
-        rep = build(self.store, 1)                                  # todas las juzgadas fallaron: rechazada
+        rep = build(self.store, 1)                                  # all judged answers failed: rejected
         self.assertEqual((rep["rechazadas"], rep["completadas_sin_revisar"], rep["veredictos_por"]["claude"]), (1, 0, 1))
         self.store.set_meta(tid, "attempt.verdict", attempt_verdicts={
             aids[0]: {"value": "rechazada", "by": "claude"}, aids[1]: {"value": "aceptada", "by": "humano"}})
-        rep = build(self.store, 1)                                  # alguna sirvió: aceptada, fuente humana
+        rep = build(self.store, 1)                                  # at least one succeeded: accepted, human source
         self.assertEqual((rep["aceptadas"], rep["rechazadas"], rep["veredictos_por"]["humano"]), (1, 0, 1))
 
 
 class TestModels(Base):
-    """D20: modelo explícito por regla y esfuerzo; agy-claude usa la cuota Claude/GPT de agy."""
+    """Explicit model selection by rule and effort; agy-claude uses agy's Claude/GPT quota."""
     def test_agy_model_names(self):
         from synodia.adapters import agy_model, AntigravityClaude
         self.assertEqual(agy_model("gemini-4-hydrogen", "low"), "gemini-4-hydrogen-low")
-        self.assertEqual(agy_model("opus", "max"), "claude-opus-5-5-high")          # Claude no tiene xhigh
+        self.assertEqual(agy_model("opus", "max"), "claude-opus-5-5-high")          # Claude has no xhigh level
         self.assertEqual(agy_model("gemini-4-neon", "max"), "gemini-4-neon-xhigh")
         self.assertEqual(agy_model("claude-sonnet-5-5-medium", "low"), "claude-sonnet-5-5-medium")
         with self.assertRaises(ValueError):
@@ -572,7 +572,7 @@ class TestModels(Base):
 
 
 class TestClaudeQuota(Base):
-    """D21: stream-json de Claude → respuesta y cuota por ventana; sin utilización no se inventa nada."""
+    """Claude stream-json yields response and per-window quota; missing utilization is never fabricated."""
     def test_stream_json_rate_windows(self):
         lines = [
             {"type": "system", "subtype": "init"},
@@ -597,7 +597,7 @@ class TestClaudeQuota(Base):
 
 
 class TestCodexQuota(Base):
-    """D22: account/rateLimits/read → ventanas; una lectura oficial reemplaza el dato manual anterior."""
+    """account/rateLimits/read yields quota windows; an official reading supersedes earlier manual data."""
     def test_windows_and_supersede(self):
         from synodia.router import codex_windows, reserve_state, CODEX_SOURCE
         resp = {"rateLimits": {"limitId": "codex", "primary": {"usedPercent": 0, "windowDurationMins": 300,
@@ -625,7 +625,7 @@ class TestStages(Base):
         self.assertEqual(len(rep["pares"]), 1)
         prompt = review_prompt("synthesize", task, att)
         self.assertIn("### Respuesta 1", prompt)
-        self.assertNotIn("fake0", prompt)                           # sin marca del proveedor
+        self.assertNotIn("fake0", prompt)                           # no provider label leaked
 
     def test_explicit_audit_runs_after_solution_with_the_same_context(self):
         from contextlib import redirect_stderr, redirect_stdout
@@ -702,7 +702,7 @@ class TestMapAndReport(Base):
         from synodia.report import build
         task, _ = self.run_fakes(["ok"])
         rep = build(self.store, 1)
-        self.assertEqual(rep["tareas_reales"], 0)                  # simulada: fuera del informe
+        self.assertEqual(rep["tareas_reales"], 0)                  # simulated: excluded from report
         tid, aids = self.store.create_task("ask", "x", [{"provider": "agy", "simulated": False}])
         self.store.attempt_finish(aids[0], "succeeded", output="ok")
         rep = build(self.store, 1)
@@ -813,16 +813,16 @@ class TestUi(Base):
         try:
             code, page = call("/")
             self.assertEqual(code, 200)
-            self.assertFalse(b"Zq9x-T0K-unico" in page)                     # el token nunca se sirve por HTTP
-            self.assertEqual(call("/api/state")[0], 403)                      # lectura también exige token
-            self.assertEqual(call("/api/state", host="evil.example", token="Zq9x-T0K-unico")[0], 421)  # rebinding DNS
-            self.assertEqual(call("/api/ask", body=b"{}")[0], 403)             # sin token
+            self.assertFalse(b"Zq9x-T0K-unico" in page)                     # token is never served over HTTP
+            self.assertEqual(call("/api/state")[0], 403)                      # read endpoints also require token
+            self.assertEqual(call("/api/state", host="evil.example", token="Zq9x-T0K-unico")[0], 421)  # DNS rebinding
+            self.assertEqual(call("/api/ask", body=b"{}")[0], 403)             # missing token
             self.assertEqual(call("/api/ask", token="Zq9x-T0K-unico", body=b'{"prompt":"x","providers":["a b"]}')[0], 400)
             self.assertEqual(call("/api/ask", token="Zq9x-T0K-unico", body=b'{"prompt":"x","providers":"agy"}')[0], 400)
             self.assertEqual(call("/api/ask", token="Zq9x-T0K-unico", body=b'[]')[0], 400)
             self.assertEqual(call("/api/events?since=abc", token="Zq9x-T0K-unico")[0], 400)
             self.assertEqual(call("/api/state", token="Zq9x-T0K-unico")[0], 200)
-            code, icon = call("/favicon.svg")                                  # logo: estático, sin token
+            code, icon = call("/favicon.svg")                                  # static logo, no token required
             self.assertEqual(code, 200)
             self.assertTrue(icon.startswith(b"<svg") and b"Zq9x" not in icon)
         finally:
@@ -838,43 +838,43 @@ class TestUi(Base):
         self.store.create_task("ask", "suelta", [{"provider": "ollama", "simulated": True}])
         rows = listing(self.store)
         self.assertEqual((rows[0]["project"], rows[0]["n"], rows[0]["title"]), ("casa", 4, "turno 0"))
-        self.assertEqual([r["objective"] for r in rows[0]["recent"]], ["turno 3", "turno 2", "turno 1"])  # breve
+        self.assertEqual([r["objective"] for r in rows[0]["recent"]], ["turno 3", "turno 2", "turno 1"])  # brief
         by = {t["objective"]: t for t in state(self.store, load_config(self.home))["tasks"]}
         self.assertEqual((by["turno 1"]["project"], by["turno 1"]["session"]), ("casa", "s1"))
-        self.assertIsNone(by["suelta"]["session"])                    # la vista la agrupa como «sin sesión»
+        self.assertIsNone(by["suelta"]["session"])                    # UI groups this under "no session"
 
     def test_page_is_the_approved_console_and_self_contained(self):
         import re
-        from synodia.ui import CLASSIC as PAGE      # D43: la «Consola» sigue en /clasica
+        from synodia.ui import CLASSIC as PAGE      # classic console remains at /clasica
         page = PAGE.read_text(encoding="utf-8")
-        for pane in ('id="p-proj"', 'id="p-chat"', 'id="p-net"', 'id="p-quota"', 'id="status"'):   # D24: dirección A
+        for pane in ('id="p-proj"', 'id="p-chat"', 'id="p-net"', 'id="p-quota"', 'id="status"'):
             self.assertIn(pane, page)
         self.assertIsNone(re.search(r"https?://|@import|url\(|<script[^>]+src=(?!\"/(?:review|md|palette|messages)\.js\")|<link(?! rel=\"icon\" href=\"/favicon.svg\")", page))
-        self.assertNotIn(".innerHTML =", page)                     # los datos entran como texto, nunca como HTML
-        self.assertIn('<details id="c-pick">', page)               # selector de modelos plegado en una línea
+        self.assertNotIn(".innerHTML =", page)                     # data is inserted as text, never raw HTML
+        self.assertIn('<details id="c-pick">', page)               # model picker folded onto a single line
 
     def test_page_animates_only_while_something_is_alive(self):
-        from synodia.ui import CLASSIC as PAGE      # D43: la «Consola» sigue en /clasica
+        from synodia.ui import CLASSIC as PAGE      # classic console remains at /clasica
         page = PAGE.read_text(encoding="utf-8")
-        self.assertEqual(page.count("requestAnimationFrame("), 1)    # un único punto que pide cuadros...
-        self.assertIn("if (animating && !document.hidden && !anim) anim = requestAnimationFrame", page)  # ...y vigilado
-        self.assertEqual(page.count("setInterval("), 1)              # el reloj de «pensando…» se apaga en reposo
+        self.assertEqual(page.count("requestAnimationFrame("), 1)    # single frame-scheduling site...
+        self.assertIn("if (animating && !document.hidden && !anim) anim = requestAnimationFrame", page)  # ...and guarded
+        self.assertEqual(page.count("setInterval("), 1)              # "thinking..." timer stops when idle
         self.assertIn("if (!live.length && tick) { clearInterval(tick)", page)
-        self.assertNotIn("@keyframes", page)                        # sin animaciones CSS permanentes
+        self.assertNotIn("@keyframes", page)                        # no permanent CSS animations
 
     def test_page_guards_found_in_independent_review(self):
-        from synodia.ui import CLASSIC as PAGE      # D43: la «Consola» sigue en /clasica
+        from synodia.ui import CLASSIC as PAGE      # classic console remains at /clasica
         page = PAGE.read_text(encoding="utf-8")
-        self.assertIn("if (polling) { pollAgain = true; return; }", page)     # una sola cadena de sondeo
-        self.assertIn("if (document.hidden && !(notifyOn && busy())) return;", page)  # oculta: sin sondeo salvo aviso en curso (V5c)
-        self.assertIn("if (my !== refreshSeq || c1 !== 200) return;", page)   # respuesta vieja no pisa estado
-        self.assertIn('sessionStorage.removeItem("orqToken")', page)          # token de otra ejecución
-        self.assertIn("function keepFocus(", page)                             # el teclado no pierde el foco
+        self.assertIn("if (polling) { pollAgain = true; return; }", page)     # single polling chain
+        self.assertIn("if (document.hidden && !(notifyOn && busy())) return;", page)  # hidden tab: no polling unless a notification is pending
+        self.assertIn("if (my !== refreshSeq || c1 !== 200) return;", page)   # stale response does not overwrite state
+        self.assertIn('sessionStorage.removeItem("orqToken")', page)          # token from another run
+        self.assertIn("function keepFocus(", page)                             # keyboard keeps focus
 
     def test_page_script_parses(self):
         import re
         import shutil
-        from synodia.ui import CLASSIC as PAGE      # D43: la «Consola» sigue en /clasica
+        from synodia.ui import CLASSIC as PAGE      # classic console remains at /clasica
         node = shutil.which("node")
         if not node:
             self.skipTest("node no está instalado: la sintaxis se verifica en el navegador")
@@ -887,7 +887,7 @@ class TestUi(Base):
     def test_ask_argv_is_validated_and_never_uses_a_shell(self):
         from synodia.ui import ask_argv
         argv = ask_argv({"prompt": "hola; rm -rf /", "providers": ["ollama"], "data": "public", "effort": "low"})
-        self.assertEqual(argv[-2:], ["--", "hola; rm -rf /"])               # un solo argumento, sin shell
+        self.assertEqual(argv[-2:], ["--", "hola; rm -rf /"])               # single argument, no shell
         self.assertEqual(ask_argv({"prompt": "--use-reserve", "providers": ["ollama"]})[-2:], ["--", "--use-reserve"])
         blank = {"prompt": "hola", "providers": ["ollama"], "auditor": "", "auditor_model": ""}
         self.assertNotIn("--auditor", ask_argv(blank))
@@ -912,7 +912,7 @@ class TestGuards(Base):
     def test_agent_inside_an_attempt_cannot_launch_orq(self):
         task, att = self.run_fakes(["nest"])
         self.assertEqual(att[0]["status"], "succeeded")
-        self.assertIn("rc=2", att[0]["output"])                    # PolicyError -> código 2
+        self.assertIn("rc=2", att[0]["output"])                    # PolicyError -> exit code 2
         self.assertIn("anidamiento", att[0]["output"])
 
     def test_nesting_detected_by_ancestor_even_without_env(self):
@@ -922,19 +922,19 @@ class TestGuards(Base):
         self.store.claim(aids[0]); self.store.attempt_running(aids[0], 4242)
         with self.assertRaises(PolicyError):
             check_nesting(self.store, chain=[(999, "python.exe"), (4242, "agy.exe")])
-        check_nesting(self.store, chain=[(999, "python.exe")])        # sin intento antecesor: pasa
+        check_nesting(self.store, chain=[(999, "python.exe")])        # no ancestor attempt: passes
 
     def test_self_call_requires_explicit_flag(self):
         from synodia.guard import running_inside, check_self_call
         from synodia.policy import PolicyError
         inside = running_inside(environ={"CLAUDECODE": "1"}, chain=[(1, "codex.exe")])
         self.assertEqual(inside, {"claude", "codex"})
-        self.assertEqual(running_inside(environ={}, chain=[(1, "claude.exe")]), set())  # app de escritorio
+        self.assertEqual(running_inside(environ={}, chain=[(1, "claude.exe")]), set())  # desktop app
         with self.assertRaises(PolicyError):
             check_self_call(ad.Claude(), False, inside)
-        with self.assertRaises(PolicyError):                        # sin terminal: ni con la bandera
+        with self.assertRaises(PolicyError):                        # non-interactive: blocked even with flag
             check_self_call(ad.Claude(), True, inside, interactive=False)
-        with self.assertRaises(PolicyError):                        # terminal sin confirmación escrita
+        with self.assertRaises(PolicyError):                        # interactive terminal without typed confirmation
             check_self_call(ad.Claude(), True, inside, interactive=True, ask=lambda _: "no")
         check_self_call(ad.Claude(), True, inside, interactive=True, ask=lambda _: "si")
         check_self_call(ad.Antigravity(), False, inside)
@@ -960,7 +960,7 @@ class TestGuards(Base):
     @unittest.skipUnless(os.name == "nt", "Job Objects solo en Windows")
     def test_orphaned_orq_launch_is_caught_by_the_attempt_job(self):
         task, att = self.run_fakes(["nest-orphan"], timeout=60)
-        self.assertIn("anidamiento", att[0]["output"])           # el padre murió: lo detecta el Job Object
+        self.assertIn("anidamiento", att[0]["output"])           # parent died: detected via the Job Object
 
     def test_burst_brake_and_daily_budget(self):
         from synodia.guard import check_spend
@@ -970,12 +970,12 @@ class TestGuards(Base):
             tid, aids = self.store.create_task("ask", "x", [{"provider": "agy", "simulated": False}])
             self.store.claim(aids[0]); self.store.attempt_running(aids[0], 1)
             self.store.attempt_finish(aids[0], "succeeded", output="ok", usage={"input_total": 600})
-        with self.assertRaises(PolicyError):                        # ráfaga
+        with self.assertRaises(PolicyError):                        # burst limit
             check_spend(self.store, cfg, ad.Antigravity())
         cfg["burst_max_commercial"] = 99
-        with self.assertRaises(PolicyError):                        # presupuesto: 1.200 >= 1.000
+        with self.assertRaises(PolicyError):                        # budget: 1,200 >= 1,000
             check_spend(self.store, cfg, ad.Antigravity())
-        check_spend(self.store, cfg, ad.registry({"local_models": LOCAL_MODELS})["ollama"])        # local: sin freno
+        check_spend(self.store, cfg, ad.registry({"local_models": LOCAL_MODELS})["ollama"])        # local: no spend brake
 
 
 class TestMemory(Base):
@@ -996,8 +996,8 @@ class TestMemory(Base):
         self.assertIn("Ser más eficiente", b["text"]); self.assertIn("Preserve protected folders", b["text"])  # global
         self.assertNotIn("otro proyecto", b["text"])
         self.assertIn("normalizar_espacios", b["text"])
-        self.assertNotIn("Claude turno nuevo", b["text"])                 # evidencia ajena a la tarea
-        self.assertTrue(b["omitted"])                                      # omisiones explícitas por id
+        self.assertNotIn("Claude turno nuevo", b["text"])                 # evidence unrelated to the task
+        self.assertTrue(b["omitted"])                                      # explicit omissions by id
         self.assertIn("No incluidas", b["text"])
 
     def test_brief_respects_budget_but_keeps_objective_and_rules(self):
@@ -1006,7 +1006,7 @@ class TestMemory(Base):
         for i in range(40):
             self.store.add_note("next", f"Acción pendiente número {i} con bastante texto para ocupar espacio")
         b = brief(self.store, "synodia", None, budget=700)
-        self.assertLessEqual(b["chars"], 700 + 400)                         # objetivo/reglas pueden exceder
+        self.assertLessEqual(b["chars"], 700 + 400)                         # objective/rules may exceed budget
         self.assertIn("Ser más eficiente", b["text"])
         self.assertGreater(len(b["omitted"]), 30)
 
@@ -1018,8 +1018,8 @@ class TestMemory(Base):
                {"status": "failed", "simulated": 0, "output": out, "task_id": "T-1", "id": "A-2"}]
         ids = record_proposals(self.store, att)
         self.assertEqual(len(ids), 1)
-        self.assertEqual(record_proposals(self.store, att), [])            # sin duplicados
-        self.assertNotIn("Strata", brief(self.store)["text"])               # propuesta: no entra
+        self.assertEqual(record_proposals(self.store, att), [])            # no duplicates
+        self.assertNotIn("Strata", brief(self.store)["text"])               # proposal: excluded until accepted
         from synodia.handoff import render
         self.assertNotIn("Strata IQ4", render(self.store, Path(".")))
         with self.store.tx() as c:
@@ -1028,16 +1028,16 @@ class TestMemory(Base):
 
     def test_rev05_rules_whole_short_codes_and_kinds_in_omissions(self):
         from synodia.memory import brief, terms
-        regla = "No hacer X. " * 40                                          # > 240 caracteres
+        regla = "No hacer X. " * 40                                          # > 240 characters
         self.store.add_note("rule", regla.strip())
         self.store.add_note("decision", "D15 fija la memoria por paquetes")
         self.store.add_note("decision", "Otra cosa sin relación")
         self.store.add_note("next", "pendiente", project="synodia", state="proposed")
         self.assertIn("d15", terms("¿Qué dice D15?")); self.assertIn("agy", terms("usar agy"))
         b = brief(self.store, "synodia", "¿Qué dice D15?")
-        self.assertIn(regla.strip(), b["text"])                               # regla íntegra
+        self.assertIn(regla.strip(), b["text"])                               # full rule preserved
         self.assertIn("D15 fija", b["text"])
-        self.assertRegex(b["text"], r"decision \d+")                          # omisión con tipo
+        self.assertRegex(b["text"], r"decision \d+")                          # omission includes kind
         self.assertIn("Propuestas de agentes sin aceptar: 1", b["text"])
 
     def test_old_database_is_migrated(self):
@@ -1061,7 +1061,7 @@ class TestHealthAndReport(Base):
             self.store.attempt_finish(aid, "succeeded", output="ok", usage={"input_total": n})
         self.store.set_meta(tid, "task.verdict", verdict="aceptada")
         rep = build(self.store, 7)
-        self.assertEqual(rep["entrada_comercial_total"], 5000)          # claude sí; ollama no
+        self.assertEqual(rep["entrada_comercial_total"], 5000)          # claude counts; ollama does not
         self.assertEqual(rep["por_modo"]["council"]["aceptadas"], 1)
         self.assertEqual(rep["por_modo"]["council"]["entrada_comercial"], 5000)
 
@@ -1077,10 +1077,10 @@ class TestHealthAndReport(Base):
         rows = {w: d for s, w, d in checks(self.store, DEFAULT_CONFIG) if w == "relevo"}
         self.assertIn("0 tarea", rows["relevo"])
         tid2, aids2 = self.store.create_task("ask", "y", [{"provider": "agy", "simulated": False}])
-        self.store.claim(aids2[0]); self.store.attempt_running(aids2[0], 999999)   # PID inexistente
+        self.store.claim(aids2[0]); self.store.attempt_running(aids2[0], 999999)   # non-existent PID
         st = [(s, d) for s, w, d in checks(self.store, DEFAULT_CONFIG) if "reconcile" in d]
         self.assertTrue(st)
-        self.assertEqual(checks(self.store, DEFAULT_CONFIG)[0][0], "ok")      # integridad
+        self.assertEqual(checks(self.store, DEFAULT_CONFIG)[0][0], "ok")      # integrity check
 
 
 class TestLocalAndFree(Base):
@@ -1103,8 +1103,8 @@ class TestLocalAndFree(Base):
     def test_ensure_up_skips_non_strata_and_running_servers(self):
         from synodia.localserve import ensure_up
         reg = ad.registry({"local_models": LOCAL_MODELS})
-        self.assertIsNone(ensure_up(reg["ollama"], {}, up=lambda x: False))     # Ollama carga solo
-        self.assertIsNone(ensure_up(reg["qwen-iq4"], {}, up=lambda x: True))    # ya levantado: no se toca
+        self.assertIsNone(ensure_up(reg["ollama"], {}, up=lambda x: False))     # Ollama loads on its own
+        self.assertIsNone(ensure_up(reg["qwen-iq4"], {}, up=lambda x: True))    # already running: left untouched
 
     def test_ensure_up_reports_missing_launcher(self):
         from synodia.localserve import ensure_up
@@ -1114,7 +1114,7 @@ class TestLocalAndFree(Base):
 
 
 class TestVerdictSources(unittest.TestCase):
-    """D17: veredicto de Claude con nota obligatoria; el humano prevalece; el informe mide la coincidencia."""
+    """Claude verdicts require a note; human verdicts take precedence; the report tracks agreement."""
     def test_claude_then_human(self):
         from synodia.report import build
         with tempfile.TemporaryDirectory() as d:
@@ -1124,7 +1124,7 @@ class TestVerdictSources(unittest.TestCase):
             run("ask", "hola", "-p", "fake", "--data", "synthetic")
             st = Store(Path(d) / "synodia.db")
             tid = st.query("SELECT id FROM tasks")[0]["id"]
-            self.assertNotEqual(run("verdict", tid, "aceptada", "--por", "claude").returncode, 0)   # sin nota
+            self.assertNotEqual(run("verdict", tid, "aceptada", "--por", "claude").returncode, 0)   # missing note
             self.assertEqual(run("verdict", tid, "aceptada", "--por", "claude", "--note", "ok").returncode, 0)
             self.assertEqual(run("verdict", tid, "rechazada").returncode, 0)
             self.assertEqual(run("verdict", tid, "aceptada", "--por", "claude", "--note", "x").returncode, 0)
@@ -1137,7 +1137,7 @@ class TestVerdictSources(unittest.TestCase):
 
 
 class TestFindExe(unittest.TestCase):
-    """Claude instalado fuera del PATH heredado (app abierta antes de instalarlo) se encuentra igual."""
+    """Claude installed outside the inherited PATH (e.g. app opened before installation) is still found."""
     def test_known_location_when_path_is_stale(self):
         import synodia.adapters as A
         with tempfile.TemporaryDirectory() as d:
@@ -1153,7 +1153,7 @@ class TestFindExe(unittest.TestCase):
 
 
 class TestSpanishSymbols(unittest.TestCase):
-    """[32] Preguntas en español sin identificadores llegan a los símbolos reales de este repo, sin modelo."""
+    """Spanish questions without identifiers resolve to real symbols in this repo without calling a model."""
     def test_questions_reach_real_symbols(self):
         from synodia.context import symbol_terms
         cases = {"¿Dónde se bloquea el anidamiento de agentes?": "check_nesting",
@@ -1170,7 +1170,7 @@ class TestSpanishSymbols(unittest.TestCase):
         self.assertEqual(pick_symbols(symbol_terms("¿Qué tiempo hace hoy en Santiago?", ROOT)), [])
         self.assertEqual(pick_symbols(symbol_terms("¿Dónde se bloquea el anidamiento de agentes?", ROOT))[0],
                          "check_nesting")
-        self.assertEqual(pick_symbols([("a", 2), ("b", 2)]), [])                # empate débil: al mapa
+        self.assertEqual(pick_symbols([("a", 2), ("b", 2)]), [])                # weak tie: fall back to repo map
 
     def test_context_auto_prints_symbol_scores_to_stderr(self):
         import contextlib
@@ -1212,20 +1212,20 @@ class TestProviderParserFixtures(unittest.TestCase):
         self.assertTrue(r.ok)
         self.assertEqual(r.output, "OK")
         self.assertEqual(r.usage["input_total"], 9460)
-        self.assertEqual(r.usage["input_uncached"], 9460)   # calibrado con gen_metadata: input excluye caché
+        self.assertEqual(r.usage["input_uncached"], 9460)   # calibrated against gen_metadata: input excludes cache
 
     def test_agy_cached_input_is_added_not_contained(self):
         r = ad.Antigravity().parse((FIXTURES / "gemini-denied.json").read_text(encoding="utf-8"), "", 0)
         self.assertEqual((r.usage["input_uncached"], r.usage["input_cached"], r.usage["input_total"]),
                          (22293, 12100, 34393))
-        self.assertFalse(r.ok)                               # sin respuesta: herramienta denegada
+        self.assertFalse(r.ok)                               # no response: tool denied
 
     def test_claude_not_logged_in_is_auth_failure(self):
         r = ad.Claude().parse((FIXTURES / "claude-signed-out.json").read_text(encoding="utf-8"), "", 1)
-        self.assertFalse(r.ok)                       # subtype "success" con is_error true: no es éxito
+        self.assertFalse(r.ok)                       # subtype "success" with is_error true is not a success
         self.assertEqual(r.error_class, "auth")
 
-    def test_claude_usage_mapping_on_documented_shape(self):   # forma del JSON real, valores sintéticos
+    def test_claude_usage_mapping_on_documented_shape(self):   # real JSON shape, synthetic values
         out = json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "OK",
                           "session_id": "s1", "total_cost_usd": 0.01,
                           "usage": {"input_tokens": 10, "cache_read_input_tokens": 900,
@@ -1256,7 +1256,7 @@ class TestProviderParserFixtures(unittest.TestCase):
         r = ad.Antigravity().parse(out, "", 0)
         self.assertFalse(r.ok)
         self.assertEqual(r.error_class, "denied_tool")
-        self.assertEqual(r.usage["input_total"], 13884)   # el consumo se registra aunque falle
+        self.assertEqual(r.usage["input_total"], 13884)   # usage is still recorded on failure
 
     def test_codex_failure_with_429_is_rate_limited(self):
         out = '{"type":"turn.failed","error":{"message":"You have hit your usage limit (429)"}}'

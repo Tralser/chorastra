@@ -61,7 +61,7 @@ class _ExtendedLimit(ctypes.Structure):
 
 
 class Job:
-    """Windows Job Object per attempt (REV-01 H07). On cancel or timeout, TerminateJobObject kills everything
+    """Windows Job Object per attempt. On cancel or timeout, TerminateJobObject kills everything
     the attempt launched, even if the parent already exited and its grandchildren were orphaned, without relying on
     PIDs that the OS may have reused. No KILL_ON_JOB_CLOSE: on normal exit nothing the client left running on
     purpose (e.g. a shared service) is killed."""
@@ -125,7 +125,7 @@ def run_attempt(store: Store, task_id: str, attempt_id: str, adapter: Adapter, p
 
 
 def write_argv(workdir: Path, argv: list[str], prompt: str) -> None:
-    """V7: writes `argv.json` with the client arguments. The prompt (agy receives it as an argument) and any
+    """Writes `argv.json` with the client arguments. The prompt (agy receives it as an argument) and any
     long value are replaced by their size: what determines tools and permissions remains, not the content."""
     red = [f"<{len(x)} caracteres>" if (prompt and prompt in x and len(x) > 40) or len(x) > 400 else x for x in argv]
     (workdir / "argv.json").write_text(json.dumps(red, ensure_ascii=False), encoding="utf-8")
@@ -145,9 +145,9 @@ def _run_attempt(store, task_id, attempt_id, adapter, prompt, model, workdir, ti
         store.attempt_finish(attempt_id, "failed", error_class="admission", error=str(e))
         return
     workdir.mkdir(parents=True, exist_ok=True)
-    write_argv(workdir, spec.argv, prompt)              # V7: recorded argv (without the prompt) for tool auditing
+    write_argv(workdir, spec.argv, prompt)              # recorded argv (without the prompt) for tool auditing
     adapter.prepare(workdir)
-    # Suspended start: the process enters its Job before running anything (REV-04 #8).
+    # Suspended start: the process enters its Job before running anything.
     flags = (subprocess.CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED) if os.name == "nt" else 0
     from .guard import child_env, job_name
     env = child_env(dict(spec.env), task_id, attempt_id)   # no session env vars; nesting mark
@@ -169,7 +169,7 @@ def _run_attempt(store, task_id, attempt_id, adapter, prompt, model, workdir, ti
         threading.Thread(target=_feed_stdin, args=(proc, spec.stdin), daemon=True).start()
         deadline = time.time() + timeout_s
         out, err, ended = None, None, None
-        # V5b: every attempt dumps stdout line by line to stream.jsonl (live response in the UI).
+        # Every attempt dumps stdout line by line to stream.jsonl (live response in the UI).
         out_lines: list[str] = []
         err_parts: list[str] = []
         stream_file = (workdir / "stream.jsonl").open("a", encoding="utf-8")
@@ -195,7 +195,7 @@ def _run_attempt(store, task_id, attempt_id, adapter, prompt, model, workdir, ti
         t_err.start()
         try:
             # Like communicate(): wait until the process exits AND its pipes close. A descendant holding them
-            # keeps the attempt alive until the deadline, and then the Job kills it (REV-01 H07).
+            # keeps the attempt alive until the deadline, and then the Job kills it.
             while proc.poll() is None or t_out.is_alive() or t_err.is_alive():
                 lector = t_out if t_out.is_alive() else t_err if t_err.is_alive() else None
                 if lector:
@@ -243,7 +243,7 @@ def _run_attempt(store, task_id, attempt_id, adapter, prompt, model, workdir, ti
                              error=f"Intento detenido ({ended}); proceso {proc.pid} terminado. {err or ''}"[:2000])
         return
     res = adapter.parse(out or "", err or "", proc.returncode)
-    if not adapter.simulated:              # D21: quota reported by the client itself in this response
+    if not adapter.simulated:              # quota reported by the client itself in this response
         for q in (res.usage or {}).get("quota_obs") or []:
             store.observe_quota(getattr(adapter, "account_key", adapter.name),
                                 "available" if q["remaining"] > 0 else "limited",

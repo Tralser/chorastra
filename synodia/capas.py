@@ -1,10 +1,9 @@
-"""Layered conversation memory (V3, note 91). Deterministic; the summarizer (local model) is injected.
+"""Layered conversation memory. Deterministic; the summarizer (local model) is injected.
 
 The full history lives locally (tasks and attempts). A fixed-order package goes to the model, with what
 changes least first so the provider cache reuses the prefix: project memory, rolling summary of folded
 turns, literal turns since the last fold (growing only at the end between folds), and finally older turns
 retrieved by local term search. It is the "neutral context" that works for any model.
-Implemented by agy (T-20261216-181447-34e9f5) from the V3 spec; reviewed by Claude.
 """
 
 from __future__ import annotations

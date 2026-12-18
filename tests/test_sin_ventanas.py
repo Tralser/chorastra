@@ -1,4 +1,4 @@
-"""Impide lanzamientos de consola sin redirección ni CREATE_NO_WINDOW."""
+"""Prevents console launches without I/O redirection or CREATE_NO_WINDOW."""
 
 import ast
 import unittest

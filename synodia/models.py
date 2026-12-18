@@ -1,5 +1,5 @@
-"""Cuánto queda de cada modelo de pago (D20). Sin tokens: solo observaciones oficiales del cliente o datos
-declarados por el usuario. Lo que el cliente no expone queda como 'sin dato oficial', nunca estimado.
+"""Remaining quota for each paid model. Zero tokens: only official client observations or user-declared
+data. Anything the client does not expose is marked as having no official data, never estimated.
 """
 from __future__ import annotations
 
@@ -34,7 +34,7 @@ NOTES = {
 
 
 def windows(store, provider: str, family: str | None, now: float | None = None) -> list[dict]:
-    """Última observación vigente de cada ventana (semanal, 5 horas…) del proveedor y familia."""
+    """Latest valid observation for each window (weekly, 5-hour, etc.) of the provider and family."""
     now = now or time.time()
     out = []
     for q in quota_windows(store, provider, family, now):
@@ -45,14 +45,14 @@ def windows(store, provider: str, family: str | None, now: float | None = None) 
             name = f"{prefix} / {name}"
         out.append({"window": name, "remaining": q["remaining"], "resets_at": q["resets_at"], "left": left(q["resets_at"], now),
                     "age_min": round((now - q["observed_at"]) / 60), "source": q["source"]})
-    return sorted(out, key=lambda w: w["window"] != "semanal")      # la semanal primero: es la que agota
+    return sorted(out, key=lambda w: w["window"] != "semanal")      # weekly first: it is the one that runs out
 
 
 def fixed_cost(store, provider: str) -> dict | None:
-    """D23: coste fijo de entrada por llamada, medido: mediana de (entrada informada − prompt/4) en intentos
-    reales exitosos. Es lo que el cliente añade por su cuenta (instrucciones de agente, herramientas).
-    D25: sin intentos con imágenes (su coste no es fijo) y, si el cliente pasó a modo liviano, solo los
-    intentos desde entonces; mientras no haya ninguno se usan los anteriores, marcados `regime: anterior`."""
+    """Measured fixed input cost per call: median of (reported input − prompt/4) across real succeeded
+    attempts. This is what the client adds on its own (agent instructions, tools). Excludes attempts with
+    images (whose cost is not fixed) and, if the client switched to lean mode, uses only attempts since then;
+    until new ones exist, earlier attempts are used and marked `regime: anterior`."""
     import statistics
     from .consumo import LEAN_SINCE
     rows = store.query("SELECT a.prompt_chars, a.started_at, json_extract(a.usage,'$.input_total') i FROM attempts a "
@@ -87,7 +87,7 @@ def overview(store, cfg) -> list[dict]:
 
 
 def agy_models() -> dict[str, list[str]]:
-    """`agy models` (sin tokens) agrupado por familia de cuota."""
+    """`agy models` (zero tokens) grouped by quota family."""
     r = subprocess.run([ad.native_exe("agy"), "models"], capture_output=True, text=True, encoding="utf-8",
                        errors="replace", timeout=60, stdin=subprocess.DEVNULL)
     fams: dict[str, list[str]] = {}
@@ -101,7 +101,7 @@ def agy_models() -> dict[str, list[str]]:
 
 
 def left(iso: str | None, now: float | None = None) -> str | None:
-    """Tiempo hasta la renovación: '2 d 3 h', '4 h 12 min', '35 min'."""
+    """Time until reset: '2 d 3 h', '4 h 12 min', '35 min'."""
     t = _ts(iso) if iso else None
     if t is None:
         return None

@@ -1,6 +1,6 @@
-"""D43: interfaz v2 «Planetario». La página se sirve en / y la «Consola» en /clasica; es autocontenida (CSP
-'self'), sin HTML inyectado y sin animaciones en reposo; el agente entra en el chat con --session; y los nombres
-de chat con espacio y hora («2026-12-17 09:30») valen también en el catálogo de acciones."""
+"""Planetario v2 interface. The page is served at / and the classic console at /clasica; it is self-contained (CSP
+'self'), without injected HTML or idle animations; the agent joins a chat via --session; and chat names
+containing spaces and timestamps are also accepted by the action catalog."""
 import json
 import re
 import shutil
@@ -52,8 +52,8 @@ class Pagina(unittest.TestCase):
         self.assertNotIn("eval(", self.js)
 
     def test_cero_animaciones_en_reposo(self):
-        # D44: hay movimiento continuo, pero solo en reglas que existen mientras algo trabaja, y nunca con
-        # «reducir movimiento»; en reposo, nada se mueve.
+        # Continuous motion exists only in rules active while something is working, and never with
+        # reduced motion enabled; when idle, nothing moves.
         moving = re.search(r"@media \(prefers-reduced-motion: no-preference\) \{(.*?)\n  \}\n", self.html, re.S)
         self.assertIsNotNone(moving)
         rest = self.html.replace(moving.group(0), "")
@@ -63,11 +63,11 @@ class Pagina(unittest.TestCase):
             self.assertTrue(".working" in sel or ".live" in sel, sel)
         self.assertIn('$("orrery").classList.toggle("working", working.length > 0)', self.js)
         self.assertNotIn("requestAnimationFrame", self.js)
-        self.assertEqual(self.js.count("setInterval("), 1)                 # el reloj de «N s»...
-        self.assertIn("if (!live && tick) { clearInterval(tick); tick = null; }", self.js)   # ...se apaga en reposo
-        self.assertIn("if (polling) { pollAgain = true; return; }", self.js)       # una sola cadena de sondeo
-        self.assertIn("if (document.hidden && !(notifyOn && busy())) return;", self.js)  # oculta: sin sondeo
-        self.assertIn("if (my !== refreshSeq || c1 !== 200) return;", self.js)  # respuesta vieja no pisa estado
+        self.assertEqual(self.js.count("setInterval("), 1)                 # the "N s" timer...
+        self.assertIn("if (!live && tick) { clearInterval(tick); tick = null; }", self.js)   # ...stops when idle
+        self.assertIn("if (polling) { pollAgain = true; return; }", self.js)       # single polling chain
+        self.assertIn("if (document.hidden && !(notifyOn && busy())) return;", self.js)  # hidden: no polling
+        self.assertIn("if (my !== refreshSeq || c1 !== 200) return;", self.js)  # stale response does not overwrite state
         self.assertIn('sessionStorage.removeItem("orqToken")', self.js)
         self.assertIn("function keepFocus(", self.js)
 
@@ -76,22 +76,22 @@ class Pagina(unittest.TestCase):
             self.assertIn(g, self.js)
 
     def test_nada_que_se_elige_se_escribe(self):
-        # modelos, carpeta y ajustes se eligen: no hay campos de texto para ellos
+        # models, folder, and settings are chosen from controls: no text inputs for them
         self.assertNotIn('id="c-model"', self.html)
         self.assertIn("/api/dirs", self.js)
         self.assertEqual(re.findall(r'<input type="(\w+)"', self.html), ["search", "file"])
         self.assertIn('run("plan-ejecutar", { tarea: tid })', self.js)
 
     def test_herramientas_dentro_del_compositor(self):
-        # Contexto y Auditar viven en la barra del compositor, no sueltos bajo él
+        # Context and Audit live inside the composer bar, not loose below it
         composer = self.html[self.html.index('<div class="composer" id="composer">'):self.html.index('<p class="hint" id="hint"')]
         for marca in ('id="contextPreview"', 'id="auditBtn"', 'id="auditControls"'):
             self.assertIn(marca, composer)
         self.assertNotIn("<details id=\"auditControls\"", self.html)
         self.assertNotIn('$("auditControls").open', self.js)
-        # los botones de copiar de Antes/Después llevan estilo propio (sin el gris del navegador)
+        # Before/After copy buttons have custom styling (no browser default gray)
         self.assertIn(".proposal-copy button { margin-left: 5px; background: none;", self.html)
-        # el panel no cambia de ancho al cambiar de pestaña y las pestañas van en una fila
+        # panel width stays constant across tabs and tabs stay on a single row
         self.assertNotIn(".panel.open.reviewing { width: clamp", self.html)
         self.assertIn(".tabs { display: flex; flex-wrap: nowrap;", self.html)
 
@@ -102,8 +102,8 @@ class Pagina(unittest.TestCase):
         self.assertEqual(ad.model_options(reg["claude"]), ["sonnet", "opus", "haiku"])
         self.assertTrue(ad.model_options(reg["agy"]) and all(m.startswith("gemini-") for m in ad.model_options(reg["agy"])))
         self.assertTrue(all(m.startswith("claude-") for m in ad.model_options(reg["agy-claude"])))
-        self.assertEqual(ad.model_options(reg["codex"]), [])        # elige su cliente
-        self.assertEqual(ad.model_options(reg["ollama"]), [])       # el proveedor ya es un modelo
+        self.assertEqual(ad.model_options(reg["codex"]), [])        # chosen by its client
+        self.assertEqual(ad.model_options(reg["ollama"]), [])       # the provider is already a model
         self.assertIn('<select id="solveModel">', self.html)
         self.assertIn('<select id="auditModel">', self.html)
         self.assertIn("filter(([, n]) => n > 0)", self.js)
@@ -189,7 +189,7 @@ class AgenteEnElChat(unittest.TestCase):
             agent.workcopy.discard(agent.info_of(store, tid))
             sin = agent.run_agent(store, cfg, home, repo, "Otra", "fake", adapter=FakeAgentAdapter())
             meta = json.loads(store.task(sin)[0]["meta"])
-            self.assertNotIn("session", meta)                     # sin sesión, como antes
+            self.assertNotIn("session", meta)                     # without a session, as before
             agent.workcopy.discard(agent.info_of(store, sin))
 
 
@@ -198,19 +198,19 @@ if __name__ == "__main__":
 
 
 class D44(unittest.TestCase):
-    """Ventanas de consola, papelera de chats, «solo locales» y el JS nuevo."""
+    """Console windows, chat trash, local-only preference, and updated JS."""
 
     def test_sin_ventanas(self):
         from synodia import sin_ventanas as sw
         self.assertEqual(sw.flags(0), sw.NO_WINDOW)
-        self.assertEqual(sw.flags(0x200), 0x200 | sw.NO_WINDOW)          # se suma a las que ya hubiera
-        self.assertEqual(sw.flags(0x10), 0x10)                          # consola propia pedida: no se toca
-        self.assertEqual(sw.flags(0x8), 0x8)                            # proceso separado: no se toca
+        self.assertEqual(sw.flags(0x200), 0x200 | sw.NO_WINDOW)          # combined with any existing flags
+        self.assertEqual(sw.flags(0x10), 0x10)                          # own console requested: left untouched
+        self.assertEqual(sw.flags(0x8), 0x8)                            # detached process: left untouched
         if sys.platform == "win32":
             self.assertTrue(sw.instalar(forzar=True))
-            self.assertTrue(sw.instalar(forzar=True))                   # una sola vez
+            self.assertTrue(sw.instalar(forzar=True))                   # installed only once
             r = subprocess.run([sys.executable, "-c", "print(7)"], capture_output=True, text=True)
-            self.assertEqual(r.stdout.strip(), "7")                     # la salida capturada no cambia
+            self.assertEqual(r.stdout.strip(), "7")                     # captured output is unchanged
 
     def test_archivar_y_papelera(self):
         from synodia import proyectos
@@ -220,7 +220,7 @@ class D44(unittest.TestCase):
             proyectos.fijar(st, "p", "a", True)
             proyectos.archivar(st, "p", "a", "eliminado")
             m = proyectos.meta_sesiones(st)[("p", "a")]
-            self.assertEqual((m["estado"], m["pinned"]), ("eliminado", False))    # fuera de la vista, sin fijar
+            self.assertEqual((m["estado"], m["pinned"]), ("eliminado", False))    # hidden from view, unpinned
             proyectos.archivar(st, "p", "a", None)
             self.assertIsNone(proyectos.meta_sesiones(st)[("p", "a")]["estado"])
             with self.assertRaises(PolicyError):
@@ -230,7 +230,7 @@ class D44(unittest.TestCase):
         from synodia import proyectos
         with tempfile.TemporaryDirectory() as d:
             st = Store(Path(d) / "s.db")
-            with st.tx() as c:                                          # la tabla como era antes de D44
+            with st.tx() as c:                                          # legacy table schema before the state column was added
                 c.execute("DROP TABLE IF EXISTS session_meta")
                 c.execute("CREATE TABLE session_meta (project TEXT NOT NULL, session TEXT NOT NULL, title TEXT, "
                           "pinned INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL, PRIMARY KEY(project, session))")
@@ -266,7 +266,7 @@ class ServidorD44(Servidor):
             with e:
                 return e.code, json.loads(e.read())
 
-    def test_rutas(self):        # heredada; aquí solo interesa la papelera
+    def test_rutas(self):        # inherited; only trash behavior is tested here
         pass
 
     def test_plan_visible_en_el_chat(self):
@@ -280,7 +280,7 @@ class ServidorD44(Servidor):
         self.assertEqual((code, r["estado"]), (200, "eliminado"))
         rows = json.loads(self.get("/api/sessions")[2])
         self.assertEqual([x["estado"] for x in rows if x["session"] == "s1"], ["eliminado"])
-        self.assertEqual(len(st.query("SELECT id FROM tasks")), 1)      # la tarea sigue: el gasto no se pierde
+        self.assertEqual(len(st.query("SELECT id FROM tasks")), 1)      # the task remains so spend tracking is preserved
         code, r = self.post("/api/chat", {"project": "p", "session": "s1", "estado": None})
         self.assertEqual((code, r["estado"]), (200, None))
         code, r = self.post("/api/chat", {"project": "p", "session": "s1", "estado": "x"})
@@ -294,8 +294,8 @@ class D46(unittest.TestCase):
                   "function loadHealth(", 'uiText("settings_lead"', 'uiText("who_orchestrates")', 'uiText("if_out_of_quota")',
                   'uiText("turn_options")', 'b.onclick = () => lastChat(p) ? openChat(p, lastChat(p)) : openHome(p)'):
             self.assertIn(x, js)
-        self.assertNotIn("¿Te sirve?", js)                       # nada de preguntas bajo cada respuesta
-        self.assertNotIn('"Guardar los ajustes"', js)            # cada ajuste se guarda al tocarlo
+        self.assertNotIn("¿Te sirve?", js)                       # no follow-up prompts under each answer
+        self.assertNotIn('"Guardar los ajustes"', js)            # each setting is saved immediately on change
         for x in (".cards {", ".ocard", ".prow"):
             self.assertIn(x, html)
 

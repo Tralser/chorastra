@@ -1,7 +1,7 @@
-"""Projects and sessions (D19): group requests as a conversation without resending the full history.
+"""Projects and sessions: group requests as a conversation without resending the full history.
 
 Each task carries meta.project and meta.session. The full history stays local; when continuing a session,
-the V3 layered package (`capas.py`) is attached: project memory, summary made by a local model, literal
+the layered package (`capas.py`) is attached: project memory, summary made by a local model, literal
 turns, and older retrieved turns. What is attached, layer by layer, is recorded on the task for measurement.
 """
 from __future__ import annotations
@@ -25,7 +25,7 @@ def answer_of(store, task_id: str) -> tuple[str | None, str | None]:
 
 
 def turns(store, project: str, session: str) -> list[dict]:
-    """Session turns in order. If it is a branch (V5b), prepends those inherited from its parent with `from_session`."""
+    """Session turns in order. If it is a branch, prepends those inherited from its parent with `from_session`."""
     from .ramas import heredados
 
     def propios(s):
@@ -36,7 +36,7 @@ def turns(store, project: str, session: str) -> list[dict]:
 
 
 def listing(store) -> list[dict]:
-    """Projects with their sessions, most recent first, with the brief history of each (F5b)."""
+    """Projects with their sessions, most recent first, with the brief history of each."""
     rows = store.query(
         "SELECT json_extract(meta,'$.project') project, json_extract(meta,'$.session') session, count(*) n, "
         "min(created_at) first, max(created_at) last FROM tasks WHERE json_extract(meta,'$.session') IS NOT NULL "
@@ -57,7 +57,7 @@ def listing(store) -> list[dict]:
     return rows
 
 
-# --- V3 (note 91): layered memory ------------------------------------------------------------------------------
+# --- Layered memory --------------------------------------------------------------------------------------------
 RESUMIDOR_RULE = ("Actualiza el resumen de una conversación de trabajo. Escribe en español, en viñetas breves, como "
                   "máximo {max} caracteres: decisiones, hechos comprobados, nombres de archivos y funciones, cifras y "
                   "pendientes. Solo lo que dicen los turnos: no deduzcas ni inventes. Sin preámbulo ni comentarios.\n\nResumen previo:\n{previo}\n\nTurnos nuevos:\n{turnos}")
@@ -94,11 +94,11 @@ def resumidor_local(adapter, timeout_s: float = 180):
     return resumir
 
 
-NOTAS_CHARS = 1500     # D45: open project notes (objective, rules, blockers, next actions)
+NOTAS_CHARS = 1500     # open project notes (objective, rules, blockers, next actions)
 
 
 def memoria_proyecto(home, project: str, store=None, pregunta: str = "") -> str:
-    """Stable project layer (D45): instructions + live brief + open notes. Goes first in the package, alike
+    """Stable project layer: instructions + live brief + open notes. Goes first in the package, alike
     in Chat, Plan, and Agent, so any project chat knows what was decided in the others. No models."""
     from .proyectos import leer_instrucciones
     from .ficha import leer as leer_ficha

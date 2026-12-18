@@ -1,4 +1,4 @@
-"""Proveedor simulado (solo pruebas). Comportamientos: ok | fail | ratelimit | slow | slow-ok | stream | orphan | nest | plan | nest-plan."""
+"""Simulated provider (tests only). Behaviors: ok | fail | ratelimit | slow | slow-ok | stream | orphan | nest | plan | nest-plan."""
 import json
 import subprocess
 import sys
@@ -15,24 +15,24 @@ def main(behavior):
         return 1
     if behavior == "slow":
         time.sleep(60)
-    if behavior == "orphan":   # deja un nieto con las tuberías heredadas y sale: taskkill /T ya no lo alcanza
+    if behavior == "orphan":   # leaves a grandchild with inherited pipes and exits: taskkill /T can no longer reach it
         g = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"],
                              stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=sys.stderr,
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         open("nieto.pid", "w").write(str(g.pid))
         return 0
-    if behavior == "nest":     # un "agente" que intenta lanzar synodia desde dentro de su intento
+    if behavior == "nest":     # an "agent" that tries to launch synodia from inside its own attempt
         r = subprocess.run([sys.executable, "-B", "-m", "synodia", "ask", "hola", "-p", "fake"], capture_output=True,
                            text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
         print(json.dumps({"output": f"rc={r.returncode} {r.stderr.strip()[:300]}", "id": "fake-native",
                           "usage": {"input_total": 0, "output": 0, "coverage": "simulated"}}))
         return 0
-    if behavior == "nest-orphan":   # limpia SYNODIA_* y lanza synodia tras un padre intermedio que muere al instante
+    if behavior == "nest-orphan":   # clears SYNODIA_* and launches synodia behind an intermediate parent that exits immediately
         import os
         env = {k: v for k, v in os.environ.items() if k not in ("SYNODIA_DEPTH", "SYNODIA_TASK", "SYNODIA_ATTEMPT")}
         launcher = ("import subprocess, sys; subprocess.Popen([sys.executable, '-B', '-m', 'synodia', 'ask', 'hola', "
                     "'-p', 'fake'], stdout=open('salida.txt', 'w'), stderr=subprocess.STDOUT, "
-                    "stdin=subprocess.DEVNULL, creationflags=0x8)")          # DETACHED_PROCESS; el padre sale ya
+                    "stdin=subprocess.DEVNULL, creationflags=0x8)")          # DETACHED_PROCESS; the parent exits immediately
         subprocess.run([sys.executable, "-c", launcher], env=env, stdin=subprocess.DEVNULL)
         out = ""
         for _ in range(100):
@@ -46,18 +46,18 @@ def main(behavior):
         print(json.dumps({"output": out.strip()[:300], "id": "fake-native",
                           "usage": {"input_total": 0, "output": 0, "coverage": "simulated"}}))
         return 0
-    if behavior == "plan":     # V4: un orquestador que devuelve un plan con el formato pedido
+    if behavior == "plan":     # an orchestrator that returns a plan in the requested format
         print(json.dumps({"output": "Plan:\n- PASO 1 | fake | escribe la prueba\n**PASO 2 | codex | revisa**\n"
                                     "RIESGOS: ninguno", "id": "fake-native",
                           "usage": {"input_total": len(prompt), "output": 9, "coverage": "simulated"}}))
         return 0
-    if behavior == "nest-plan":   # V4/D13: un orquestador que intenta lanzar synodia para planificar por su cuenta
+    if behavior == "nest-plan":   # an orchestrator that tries to launch synodia to plan on its own
         r = subprocess.run([sys.executable, "-B", "-m", "synodia", "plan", "hola", "--cadena", "fake"],
                            capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL)
         print(json.dumps({"output": f"rc={r.returncode} {r.stderr.strip()[:300]}", "id": "fake-native",
                           "usage": {"input_total": 0, "output": 0, "coverage": "simulated"}}))
         return 0
-    if behavior == "stream":   # V5b: deltas por línea, como httpcall en streaming, y el resultado al final
+    if behavior == "stream":   # one delta per line, like streaming httpcall, followed by the final result
         for w in ("Hola", " desde", " el", " stream"):
             print(json.dumps({"delta": w}), flush=True)
             time.sleep(0.4)

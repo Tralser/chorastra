@@ -1,6 +1,5 @@
-"""Ficha viva por proyecto (D45, paso 2): dónde está el proyecto, en seis secciones fijas y como mucho 2.500
-caracteres. Determinista salvo el resumidor local que se inyecta. Escrito por Codex en modo texto
-(T-20261217-003118-1d166d) a partir de la especificación de Claude Code, que lo revisó."""
+"""Living summary sheet per project: current project state in six fixed sections and at most 2,500
+characters. Deterministic except for the injected local summarizer."""
 
 from __future__ import annotations
 
@@ -76,7 +75,7 @@ def canonical_line(linea: str) -> str:
 
 
 def parse(texto: str) -> dict[str, str]:
-    """Extrae las secciones conocidas e ignora las desconocidas."""
+    """Extract known sections and ignore unknown ones."""
     lineas: dict[str, list[str]] = {nombre: [] for nombre in SECCIONES}
     actual: str | None = None
 
@@ -94,7 +93,7 @@ def parse(texto: str) -> dict[str, str]:
 
 
 def render(secciones: dict[str, str]) -> str:
-    """Genera una ficha normalizada sin cortar líneas a la mitad."""
+    """Render a normalized sheet without cutting lines mid-line."""
     lineas = {
         nombre: secciones.get(nombre, "").strip().splitlines()
         for nombre in SECCIONES
@@ -133,7 +132,7 @@ def render(secciones: dict[str, str]) -> str:
 
 
 def _escribir_atomico(ruta: Path, texto: str) -> None:
-    """Escribe mediante un temporal situado junto al archivo de destino."""
+    """Write atomically via a temporary file next to the destination."""
     ruta.parent.mkdir(parents=True, exist_ok=True)
     temporal: Path | None = None
 
@@ -159,7 +158,7 @@ def _escribir_atomico(ruta: Path, texto: str) -> None:
 
 
 def _versiones(directorio: Path) -> list[Path]:
-    """Devuelve los archivos de historial válidos, del más nuevo al más viejo."""
+    """Return valid history files from newest to oldest."""
     return sorted(
         (
             ruta
@@ -172,7 +171,7 @@ def _versiones(directorio: Path) -> list[Path]:
 
 
 def _nueva_version(directorio: Path) -> str:
-    """Genera una marca temporal sin sobrescribir versiones existentes."""
+    """Generate a timestamp version without overwriting existing ones."""
     instante = datetime.now()
     version = instante.strftime(_FORMATO_VERSION)
 
@@ -184,7 +183,7 @@ def _nueva_version(directorio: Path) -> str:
 
 
 def leer(home: Path, p: str) -> str:
-    """Lee la ficha actual del proyecto."""
+    """Read the project's current sheet."""
     ruta = carpeta(home, p) / "ficha.md"
 
     try:
@@ -199,7 +198,7 @@ def guardar(
     texto: str,
     fuente: str = "humano",
 ) -> dict:
-    """Normaliza y guarda la ficha, conservando hasta 30 versiones anteriores."""
+    """Normalize and save the sheet, keeping up to 30 previous versions."""
     if not isinstance(texto, str):
         raise TypeError("La ficha debe ser una cadena de texto.")
 
@@ -226,7 +225,7 @@ def guardar(
 
 
 def historial(home: Path, p: str) -> list[dict]:
-    """Lista las versiones anteriores con su tamaño en caracteres."""
+    """List previous versions along with their size in characters."""
     directorio = carpeta(home, p) / "ficha_hist"
 
     return [
@@ -239,7 +238,7 @@ def historial(home: Path, p: str) -> list[dict]:
 
 
 def leer_version(home: Path, p: str, version: str) -> str:
-    """Lee una versión histórica después de validar su identificador."""
+    """Read a historical version after validating its identifier."""
     if not isinstance(version, str) or not _VERSION_RE.fullmatch(version):
         raise PolicyError("Identificador de versión de ficha inválido.")
 
@@ -248,7 +247,7 @@ def leer_version(home: Path, p: str, version: str) -> str:
 
 
 def propuesta(home: Path, p: str) -> str | None:
-    """Devuelve la propuesta pendiente, si existe."""
+    """Return the pending proposal, if any."""
     ruta = carpeta(home, p) / "ficha_propuesta.md"
 
     try:
@@ -258,13 +257,13 @@ def propuesta(home: Path, p: str) -> str | None:
 
 
 def descartar_propuesta(home: Path, p: str) -> None:
-    """Elimina la propuesta pendiente, si existe."""
+    """Remove the pending proposal, if any."""
     ruta = carpeta(home, p) / "ficha_propuesta.md"
     ruta.unlink(missing_ok=True)
 
 
 def aceptar_propuesta(home: Path, p: str) -> dict:
-    """Guarda la propuesta pendiente y la elimina tras guardar con éxito."""
+    """Save the pending proposal and remove it after saving succeeds."""
     pendiente = propuesta(home, p)
 
     if pendiente is None:
@@ -276,7 +275,7 @@ def aceptar_propuesta(home: Path, p: str) -> dict:
 
 
 def _lineas_comparables(texto: str) -> list[str]:
-    """Normaliza las líneas de contenido para comparar fichas."""
+    """Normalize content lines for comparing sheets."""
     return [
         fold(linea.strip())
         for linea in texto.splitlines()
@@ -285,7 +284,7 @@ def _lineas_comparables(texto: str) -> list[str]:
 
 
 def borrado(anterior: str, nueva: str) -> float:
-    """Calcula la fracción de líneas anteriores ausentes en la nueva ficha."""
+    """Compute the fraction of previous lines missing from the new sheet."""
     anteriores = _lineas_comparables(anterior)
 
     if not anteriores:
@@ -298,14 +297,14 @@ def borrado(anterior: str, nueva: str) -> float:
 
 
 def _primera_frase(objetivo: str) -> str:
-    """Obtiene la primera frase del objetivo con un máximo de 160 caracteres."""
+    """Extract the first sentence of the objective, up to 160 characters."""
     texto = objetivo.strip()
     frase = re.split(r"(?<=[.!?])\s+|[\r\n]+", texto, maxsplit=1)[0]
     return frase[:160].rstrip()
 
 
 def _extractivo(previa: str, turnos: list[dict]) -> str:
-    """Añade los objetivos terminados sin duplicar líneas existentes."""
+    """Append finished objectives without duplicating existing lines."""
     secciones = parse(previa)
     hecho = secciones["Hecho"].splitlines()
     existentes = set(_lineas_comparables(previa))
@@ -330,11 +329,11 @@ def actualizar(
     resumidor: Resumidor | None = None,
     umbral: float = 0.20,
 ) -> dict:
-    """Actualiza la ficha a partir de eventos terminados del proyecto.
+    """Update the sheet from finished project events.
 
-    El llamador entrega los planes y agentes finalizados y los chats con
-    veredicto «sirvió». El resumidor local, por ejemplo qwen-4b, se inyecta
-    mediante el contrato Resumidor. Sin él se usa el modo extractivo.
+    The caller passes completed plans, agents, and accepted chats. A local
+    summarizer (e.g. qwen-4b) is injected via the Resumidor contract;
+    without one, extractive mode is used.
     """
     previa = leer(home, p)
     turnos = [
@@ -349,7 +348,7 @@ def actualizar(
     fuente = "extractivo"
     error: str | None = None
 
-    if resumidor is None:          # sin modelo: modo extractivo, que no es un fallo
+    if resumidor is None:          # no model: extractive mode, not an error
         nueva = _extractivo(previa, turnos)
     else:
         try:

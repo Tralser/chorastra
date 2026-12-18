@@ -1,5 +1,5 @@
-"""V8 (E2): `--find auto` pone primero los símbolos que nombra la pregunta, también por raíz española
-(«audita» → `auditoria`), sin que un concepto con muchos nombres (`*_argv`) deje fuera a otro."""
+"""`--find auto` ranks symbols named in the question first, including Spanish stems
+("audita" -> `auditoria`), without letting one concept with many names (`*_argv`) crowd out another."""
 import subprocess
 import sys
 import tempfile
@@ -23,10 +23,10 @@ def repo_sintetico(base: Path) -> Path:
     (repo / "pkg" / "revision.py").write_text(
         'def auditoria(filas):\n    """Audita las llamadas guardadas."""\n    return [f for f in filas if f]\n',
         encoding="utf-8")
-    for m in ("a", "b", "c"):     # nombre genérico: definido en 3 archivos, no gana por la raíz «regis»
+    for m in ("a", "b", "c"):     # generic name: defined in 3 files, does not match via the "regis" stem
         (repo / "pkg" / f"cli_{m}.py").write_text('def register(sub):\n    """Añade el subcomando."""\n'
                                                    '    return sub\n', encoding="utf-8")
-    for m in ("agent_a", "AgentB", "run_agent"):   # raíz común a 3 nombres: no distingue
+    for m in ("agent_a", "AgentB", "run_agent"):   # stem shared by 3 names: not distinctive
         (repo / "pkg" / f"{m.lower()}.py").write_text(f'def {m}():\n    """Sin relación."""\n', encoding="utf-8")
     (repo / "tests" / "test_revision.py").write_text(
         "from pkg.revision import auditoria\n\n\ndef test_auditoria():\n"
@@ -51,10 +51,10 @@ class TestFindAutoV8(unittest.TestCase):
     def test_cada_concepto_pone_su_mejor_simbolo(self):
         hits = symbol_terms(Q, self.repo, max_terms=4)
         names = [n for n, _ in hits]
-        self.assertIn("auditoria", names)                     # raíz «audit»: antes sumaba 1 y quedaba fuera
-        self.assertEqual(dict(hits)["auditoria"], 3)          # 2 por el nombre + 1 por el docstring
-        self.assertEqual(sum(n.endswith("_argv") for n in names), 3)   # los *_argv (4 puntos) no lo desplazan
-        self.assertEqual(hits[0][1], 4)                        # el orden sigue siendo por puntuación
+        self.assertIn("auditoria", names)                     # "audit" stem: previously scored 1 and was dropped
+        self.assertEqual(dict(hits)["auditoria"], 3)          # 2 from the name + 1 from the docstring
+        self.assertEqual(sum(n.endswith("_argv") for n in names), 3)   # *_argv symbols (4 points) do not crowd it out
+        self.assertEqual(hits[0][1], 4)                        # ordering remains by score
         self.assertEqual(pick_symbols(hits), names)
 
     def test_nombres_genericos_y_raices_comunes_no_puntuan_por_raiz(self):

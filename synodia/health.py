@@ -1,10 +1,10 @@
-"""Chequeo de salud antes de trabajar (`synodia check`). Cero tokens: no llama a ningún modelo.
+"""Pre-work health check (`synodia check`). Zero tokens: calls no models.
 
-Responde a las cuatro preocupaciones del uso diario con datos, no con promesas:
-- calidad: tareas sin veredicto y tasa de aceptación por modo (de `report`);
-- consilio: qué proveedores están instalados y disponibles para consultas paralelas;
-- recursos: reserva de cuota, cuenta declarada y freno de ráfaga en este momento;
-- relevo: intentos huérfanos, tareas parciales relevables y propuestas de memoria pendientes.
+Answers four day-to-day concerns with data rather than promises:
+- quality: unreviewed tasks and acceptance rate by mode (from `report`);
+- council: which providers are installed and available for parallel queries;
+- resources: quota reserve, declared account, and current burst brake state;
+- handoff: orphan attempts, reassignable partial tasks, and pending memory proposals.
 """
 from __future__ import annotations
 

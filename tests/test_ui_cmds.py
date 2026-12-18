@@ -1,5 +1,5 @@
-"""D41: catálogo de acciones de la interfaz. Cada argv que construye debe entenderlo el parser real de la CLI,
-los valores peligrosos se rechazan y lo comercial o irreversible pide confirmación antes de la marca --si."""
+"""UI action catalog. Every argv it builds must be accepted by the real CLI parser,
+unsafe values are rejected, and commercial or irreversible actions require confirmation before adding --si."""
 import argparse
 import json
 import os
@@ -119,7 +119,7 @@ class Endpoints(unittest.TestCase):
         self.assertEqual(st, 400)
         st, r = self.call("/api/run", {"id": "descartar", "args": {"tarea": "T-noexiste"}})
         self.assertEqual((st, r["confirm"], r["risk"]), (200, True, "irreversible"))
-        with urllib.request.urlopen(self.base + "/palette.js", timeout=10) as r:   # paleta servida, sin HTML inyectado
+        with urllib.request.urlopen(self.base + "/palette.js", timeout=10) as r:   # palette served without injected HTML
             js = r.read().decode()
         self.assertIn("window.Palette", js); self.assertNotIn("innerHTML", js)
         page = urllib.request.urlopen(self.base + "/", timeout=10).read().decode()

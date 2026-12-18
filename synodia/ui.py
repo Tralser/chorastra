@@ -1,10 +1,10 @@
-"""Interfaz web local (F5). Solo loopback, sin dependencias. Las acciones invocan la misma CLI, así que la
-política (admisión, cuenta, reserva, esfuerzo) es idéntica a la de la terminal.
+"""Local web interface. Loopback only, no external dependencies. Actions invoke the same CLI, so
+policy (admission, account, reserve, effort) is identical to the terminal.
 
-Seguridad (REV-03): escucha en 127.0.0.1 y rechaza cabeceras Host ajenas (rebinding DNS). Toda ruta /api exige
-el token aleatorio de la sesión, que nunca se sirve por HTTP: solo aparece en la URL de arranque que imprime la
-consola (fragmento #t=, que el navegador no envía al servidor). Otro usuario o proceso local que alcance el
-puerto no puede leer tareas ni gastar cuota sin ese token.
+Security: listens on 127.0.0.1 and rejects foreign Host headers (DNS rebinding). Every /api route requires
+the random session token, which is never served over HTTP: it only appears in the startup URL printed to
+the console (fragment #t=, which the browser never sends to the server). Another local user or process
+reaching the port cannot read tasks or spend quota without that token.
 """
 from __future__ import annotations
 
@@ -26,15 +26,15 @@ from .policy import PolicyError, load_config, state_home
 from .store import Store
 
 ROOT = Path(__file__).resolve().parent.parent
-PAGE = Path(__file__).with_name("ui_v2.html")           # D43: dirección «Planetario»
+PAGE = Path(__file__).with_name("ui_v2.html")           # "Planetarium" layout
 V2_JS = Path(__file__).with_name("ui_v2.js")
-CLASSIC = Path(__file__).with_name("ui_page.html")      # D24 «Consola», en /clasica como respaldo
-FAVICON = Path(__file__).with_name("ui_favicon.svg")   # logo «Órbita» (D24), estático y sin datos
+CLASSIC = Path(__file__).with_name("ui_page.html")      # classic "Console" layout, kept at /clasica as fallback
+FAVICON = Path(__file__).with_name("ui_favicon.svg")   # "Orbit" logo, static and data-free
 REVIEW_JS = Path(__file__).with_name("ui_review.js")
-PALETTE_JS = Path(__file__).with_name("ui_palette.js")   # D41: paleta de acciones (Ctrl+K)
-MD_JS = Path(__file__).with_name("ui_md.js")              # V5b: markdown seguro (sin innerHTML)
+PALETTE_JS = Path(__file__).with_name("ui_palette.js")   # action palette (Ctrl+K)
+MD_JS = Path(__file__).with_name("ui_md.js")              # safe markdown rendering (no innerHTML)
 DEFAULT_PORT = 18800
-FORBIDDEN_PORTS = {8080}                 # reservado por el usuario
+FORBIDDEN_PORTS = {8080}                 # reserved by the user
 PROVIDER_RE = r"^[a-z0-9-]{1,20}$"
 
 
@@ -88,7 +88,7 @@ def ask_argv(body: dict, home: Path | None = None) -> list[str]:
         raise ValueError("clase de datos inválida")
     argv += ["--data", data]
     prefer = body.get("prefer")
-    if prefer is not None:           # D44: con -p auto, «solo locales» los pone primero
+    if prefer is not None:           # with -p auto, "local only" ranks local providers first
         if prefer not in ("auto", "local", "commercial") or provs != ["auto"]:
             raise ValueError("prefer inválido (auto, local o commercial, solo con auto)")
         argv += ["--prefer", prefer]
@@ -103,7 +103,7 @@ def ask_argv(body: dict, home: Path | None = None) -> list[str]:
         argv += ["--repo", str(Path(repo).resolve())]
     if body.get("effort") in ("none", "low", "medium", "high", "xhigh", "max"):
         argv += ["--effort", body["effort"]]
-    model = body.get("model")                    # D41: modelo concreto (la CLI exige un solo proveedor)
+    model = body.get("model")                    # specific model (the CLI requires a single provider)
     if model:
         if not (isinstance(model, str) and re.match(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,59}$", model)):
             raise ValueError("modelo inválido")
@@ -122,7 +122,7 @@ def ask_argv(body: dict, home: Path | None = None) -> list[str]:
         if not auditor or not isinstance(audit_model, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,59}", audit_model):
             raise ValueError("modelo de auditoría inválido")
         argv += ["--auditor-model", audit_model]
-    more = body.get("y") or []                   # D41: otras preguntas en la misma llamada (un solo coste fijo)
+    more = body.get("y") or []                   # extra questions in the same call (single fixed cost)
     if not (isinstance(more, list) and len(more) <= 8 and all(isinstance(q, str) and 0 < len(q.strip()) <= 4000
                                                               and "\x00" not in q for q in more)):
         raise ValueError("preguntas agrupadas inválidas")
@@ -130,7 +130,7 @@ def ask_argv(body: dict, home: Path | None = None) -> list[str]:
         argv += [f"--y={q.strip()}"]
     if body.get("use_reserve") is True:
         argv += ["--use-reserve"]
-    if body.get("session"):                      # D19: proyecto y sesión (conversación agrupada)
+    if body.get("session"):                      # project and session (grouped conversation)
         from .sessions import valid
         proj = body.get("project") or "general"
         if not (valid(body["session"]) and valid(proj)):
@@ -138,20 +138,20 @@ def ask_argv(body: dict, home: Path | None = None) -> list[str]:
         argv += ["--project", proj, "--session", body["session"]]
         if body.get("memory"):
             argv += ["--memory", proj]
-        if body.get("presupuesto") in ("economico", "normal", "profundo"):      # V3
+        if body.get("presupuesto") in ("economico", "normal", "profundo"):      # layered history budget
             argv += ["--presupuesto", body["presupuesto"]]
-    for path in image_paths(body.get("images"), home):     # D26: adjuntas antes por /api/image
+    for path in image_paths(body.get("images"), home):     # uploaded earlier via /api/image
         argv += ["--imagen", str(path)]
-    if body.get("files"):                                  # V5c: texto soltado en el chat, subido por /api/attach
+    if body.get("files"):                                  # text dropped in chat, uploaded via /api/attach
         from .adjuntos import rutas
         for path in rutas(home or state_home(), body["files"]):
             argv += ["-f", str(path)]
-    return argv + ["--", prompt]          # REV-03 #2: un prompt que empieza por "-" no se toma como opción
+    return argv + ["--", prompt]          # a prompt starting with "-" must not be parsed as an option
 
 
 def settings_get(home: Path, cfg: dict, proj: str) -> dict:
-    """V5c: ajustes del proyecto que la interfaz deja cambiar (modo de permisos, umbral de gasto y cadena del
-    orquestador) más el presupuesto de sesión por defecto. Lectura local, 0 tokens."""
+    """Project settings editable from the UI (permission mode, spend threshold, and orchestrator chain)
+    plus the default session budget. Local read, 0 tokens."""
     from . import orquesta, permisos
     if not isinstance(proj, str) or not proj:
         raise ValueError("proyecto obligatorio")
@@ -161,7 +161,7 @@ def settings_get(home: Path, cfg: dict, proj: str) -> dict:
 
 
 def settings_post(home: Path, cfg: dict, body: dict) -> dict:
-    """Escribe solo los campos presentes, cada uno con la validación (y la escritura atómica) de su módulo."""
+    """Writes only the provided fields, each with its module's validation (and atomic write)."""
     from . import orquesta, permisos
     proj = body.get("project")
     if not isinstance(proj, str) or not proj:
@@ -178,8 +178,8 @@ def settings_post(home: Path, cfg: dict, body: dict) -> dict:
 
 
 def save_attachment(raw: bytes, name_q: str, home: Path, proj: str | None) -> dict:
-    """V5c: guarda un archivo de texto soltado en el chat. Con `proj`, además lo agrega al conocimiento del
-    proyecto (mismo filtro de credenciales que la CLI)."""
+    """Saves a text file dropped in chat. With `proj`, also adds it to the project knowledge base
+    (same credential filter as the CLI)."""
     from urllib.parse import unquote
     from .adjuntos import guardar, ruta
     r = guardar(home, unquote(name_q or ""), raw)
@@ -188,12 +188,12 @@ def save_attachment(raw: bytes, name_q: str, home: Path, proj: str | None) -> di
     return r
 
 
-STREAM_MAX = 4_000_000          # bytes de stream.jsonl que se leen por intento en vivo (claude manda deltas)
+STREAM_MAX = 4_000_000          # bytes of stream.jsonl read per live attempt (claude sends deltas)
 
 
 def ask_stream(store, home: Path, cfg: dict, tid: str) -> dict:
-    """V5b: texto en vivo de cada intento de una consulta. En curso, del stream.jsonl del intento, interpretado
-    por su adaptador (`partial`); terminado, la salida guardada. 0 tokens: solo lee archivos locales."""
+    """Live text for each attempt of a query. While running, reads the attempt's stream.jsonl parsed
+    by its adapter (`partial`); once finished, returns the saved output. 0 tokens: local files only."""
     if not isinstance(tid, str) or not tid.startswith("T-") or len(tid) > 40:
         raise ValueError("tarea inválida")
     task, atts = store.task(tid)
@@ -223,8 +223,8 @@ IMAGE_EXT = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp"}
 
 
 def save_image(raw: bytes, home: Path) -> dict:
-    """D26: la página no conoce rutas; la imagen subida se guarda por su hash en .state/adjuntos (nunca en la
-    base) y `ask --imagen` la valida y registra igual que una ruta del CLI."""
+    """The page does not know filesystem paths; uploaded images are stored by hash in .state/adjuntos
+    (never in the database), and `ask --imagen` validates and records them just like a CLI path."""
     from .images import MAX_IMAGE_BYTES, sniff
     import hashlib
     mime = sniff(raw)
@@ -262,10 +262,10 @@ def image_paths(shas, home: Path) -> list[Path]:
 class Handler(BaseHTTPRequestHandler):
     server_version = "synodia-ui"
 
-    def log_message(self, fmt, *args):      # silencioso: el registro real está en la base de datos
+    def log_message(self, fmt, *args):      # silent: real logging lives in the database
         pass
 
-    # --- utilidades ---
+    # --- helpers ---
     def _host_ok(self):
         host = (self.headers.get("Host") or "").lower()
         return host in self.server.allowed_hosts
@@ -274,7 +274,7 @@ class Handler(BaseHTTPRequestHandler):
         return secrets.compare_digest(self.headers.get("X-Synodia-Token", ""), self.server.token)
 
     def _child_env(self):
-        return {**os.environ, "SYNODIA_HOME": str(self.server.home)}       # REV-03 #3: misma base que la vista
+        return {**os.environ, "SYNODIA_HOME": str(self.server.home)}       # same state directory as the web view
 
     def _reap(self):
         self.server.children = [c for c in getattr(self.server, "children", []) if c.poll() is None]
@@ -298,7 +298,7 @@ class Handler(BaseHTTPRequestHandler):
     def _store(self):
         return Store(self.server.home / "synodia.db")
 
-    # --- lectura ---
+    # --- read ---
     def do_GET(self):
         if not self._host_ok():
             return self._send(421, {"error": "host no permitido"})
@@ -323,7 +323,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, MD_JS.read_bytes(), "text/javascript; charset=utf-8")
         if not self._token_ok():
             return self._send(403, {"error": "token ausente o inválido: abre la URL que imprime `synodia ui`"})
-        if getattr(self.server, "cuotas", None):   # V3: la página sondea cada 1–4 s si está visible = app abierta
+        if getattr(self.server, "cuotas", None):   # the page polls every 1-4 s while visible (app open)
             self.server.cuotas.latir()
         st = self._store()
         if u.path == "/api/changes":
@@ -355,10 +355,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, {"error": str(e)})
             except ValueError as e:
                 return self._send(400, {"error": str(e)})
-        if u.path == "/api/commands":     # D41: catálogo de acciones para la paleta (Ctrl+K)
+        if u.path == "/api/commands":     # action catalog for the palette (Ctrl+K)
             cfg = load_config(self.server.home)
             return self._send(200, ui_cmds.catalog(sorted(ad.registry(cfg)), lang=messages.language(cfg)))
-        if u.path == "/api/dirs":         # D41: selector de carpeta, solo lectura
+        if u.path == "/api/dirs":         # read-only folder picker
             try:
                 lang = messages.language(load_config(self.server.home))
                 return self._send(200, ui_cmds.list_dirs(parse_qs(u.query).get("path", [""])[0] or None, lang=lang))
@@ -452,7 +452,7 @@ class Handler(BaseHTTPRequestHandler):
                 meta = json.loads(t.pop("meta") or "{}")
                 t["orq"] = {k: meta.get(k) for k in ("data", "effort", "route", "context_refs", "verdict", "attempt_verdicts",
                                                      "verdict_by", "session_history", "memory", "selection", "models", "images",
-                                                     "plan", "orquestador", "modo", "discarded", "applied", "audit", "automatic_audit", "pruebas", "commit")}   # D43
+                                                     "plan", "orquestador", "modo", "discarded", "applied", "audit", "automatic_audit", "pruebas", "commit")}
                 if t["orq"]["selection"]:
                     t["orq"]["selection"] = {"terms": t["orq"]["selection"].get("terms"),
                                              "chosen": len(t["orq"]["selection"].get("chosen", [])),
@@ -463,10 +463,10 @@ class Handler(BaseHTTPRequestHandler):
                 for a in t["attempts"]:
                     a["usage"] = json.loads(a["usage"] or "{}")
                 t["memoria"] = st.query("SELECT id, kind, text, state FROM notes WHERE ref=? AND source IS NOT NULL "
-                                        "ORDER BY id", (t["id"],))      # D45: propuestas MEMORIA(...) del turno
+                                        "ORDER BY id", (t["id"],))      # MEMORIA(...) proposals from this turn
                 out.append(t)
             return self._send(200, out)
-        if u.path == "/api/health":       # cero tokens: mismo chequeo que `synodia check`
+        if u.path == "/api/health":       # zero tokens: same check as `synodia check`
             from .health import checks
             rows = checks(st, load_config(self.server.home))
             pend = st.query("SELECT id, kind, project, source, text FROM notes WHERE state='proposed' ORDER BY id")
@@ -479,7 +479,7 @@ class Handler(BaseHTTPRequestHandler):
             meta = json.loads(t["meta"] or "{}")
             t["meta"] = {k: meta.get(k) for k in ("data", "effort", "route", "context_refs", "verdict",
                                                   "verdict_note", "selection", "source_task", "images",
-                                                  "plan", "orquestador", "project", "session", "modo")}   # D43
+                                                  "plan", "orquestador", "project", "session", "modo")}
             for a in att:
                 a["usage"] = json.loads(a["usage"] or "{}")
                 a["usage"].pop("raw", None); a["usage"].pop("raw_cumulative", None)
@@ -489,12 +489,12 @@ class Handler(BaseHTTPRequestHandler):
     def _launch(self, argv: list[str], *, recorded_failure: bool = False):
         log = self.server.home / "ui-ask.log"
         start = log.stat().st_size if log.exists() else 0
-        with open(log, "ab") as fh:     # proceso independiente: sobrevive a la página
+        with open(log, "ab") as fh:     # independent process: survives page reloads
             child = subprocess.Popen(
                 argv, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=fh, stderr=fh, env=self._child_env(),
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             self.server.children.append(child)
-        try:                            # un rechazo de política sale en ~1 s: mostrarlo en la página
+        try:                            # a policy rejection exits in ~1 s: surface it on the page
             rc = child.wait(timeout=2.5)
         except subprocess.TimeoutExpired:
             rc = None
@@ -517,7 +517,7 @@ class Handler(BaseHTTPRequestHandler):
         argv = ui_cmds.build(cid, args, provs, confirmed, lang=lang)
         env, timeout = self._child_env(), cmd.get("timeout", 60)
         if ui_cmds.needs_confirm(cmd, args) and not confirmed:
-            if cmd["preview"] == "dry":            # la CLI en seco: sin --si solo muestra lo que haría
+            if cmd["preview"] == "dry":            # CLI dry run: without --si it only prints what it would do
                 prev = ui_cmds.run_sync(argv, env, ROOT, timeout)["out"]
             elif cmd["preview"] == "estimar":      # ask --estimar: 0 tokens
                 prev = ui_cmds.run_sync(ui_cmds.build(cid, args, provs, extra=["--estimar"], lang=lang), env, ROOT, timeout)["out"]
@@ -530,7 +530,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._launch(argv)
         return self._send(200, ui_cmds.run_sync(argv, env, ROOT, timeout))
 
-    # --- escritura: token obligatorio ---
+    # --- write: token required ---
     def do_POST(self):
         if not self._host_ok():
             return self._send(421, {"error": "host no permitido"})
@@ -545,15 +545,15 @@ class Handler(BaseHTTPRequestHandler):
         if not 0 <= n <= limit:
             self.close_connection = True
             return self._send(413 if n > limit else 400, {"error": "Content-Length inválido"})
-        raw = self.rfile.read(n)     # se lee antes de rechazar: Windows corta la conexión si queda cuerpo sin leer
+        raw = self.rfile.read(n)     # read before rejecting: Windows resets the connection if an unread body remains
         if not self._token_ok():
             return self._send(403, {"error": "token ausente o inválido"})
-        if u == "/api/image":        # D26: bytes crudos de la imagen; se valida por contenido, no por cabecera
+        if u == "/api/image":        # raw image bytes; validated by content, not by header
             try:
                 return self._send(200, save_image(raw, self.server.home))
             except ValueError as e:
                 return self._send(400, {"error": str(e)})
-        if u == "/api/attach":       # V5c: bytes crudos; nombre en X-Nombre (codificado) y proyecto opcional en la URL
+        if u == "/api/attach":       # raw bytes; filename in X-Nombre (URL-encoded) and optional project in query string
             proj = parse_qs(urlparse(self.path).query).get("project", [None])[0]
             try:
                 return self._send(200, save_attachment(raw, self.headers.get("X-Nombre", ""), self.server.home, proj))
@@ -628,7 +628,7 @@ class Handler(BaseHTTPRequestHandler):
                     if not isinstance(body["pinned"], bool):
                         raise ValueError("pinned debe ser booleano")
                     proyectos.fijar(st, proj, sess, body["pinned"])
-                if "estado" in body:         # D44: archivar, a la papelera o restaurar; no borra tareas
+                if "estado" in body:         # archive, move to trash, or restore; never deletes tasks
                     proyectos.archivar(st, proj, sess, body["estado"])
                 meta = proyectos.meta_sesiones(st).get((proj, sess)) or {}
                 return self._send(200, {
@@ -638,7 +638,7 @@ class Handler(BaseHTTPRequestHandler):
                     "pinned": bool(meta.get("pinned", False)),
                     "estado": meta.get("estado"),
                 })
-            if u == "/api/settings":     # V5c: ajustes del proyecto; cada módulo valida y escribe atómico
+            if u == "/api/settings":     # project settings; each module validates and writes atomically
                 return self._send(200, settings_post(self.server.home, load_config(self.server.home), body))
             if u == "/api/provider-setup":
                 from . import provider_setup
@@ -656,7 +656,7 @@ class Handler(BaseHTTPRequestHandler):
                     provider_setup.configure_language(home, body.get("language"))
                     return self._send(200, {"ok": True})
                 raise ValueError("Unknown provider setup action.")
-            if u == "/api/fork":         # V5b: rama para editar, reintentar o bifurcar (0 tokens)
+            if u == "/api/fork":         # branch to edit, retry, or fork (0 tokens)
                 from .ramas import bifurcar
                 proj, sess, tid = body.get("project"), body.get("session"), body.get("task")
                 if not all(isinstance(x, str) for x in (proj, sess, tid)) or not isinstance(body.get("include"), bool):
@@ -666,9 +666,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self._launch(ask_argv(body, self.server.home), recorded_failure=bool(body.get("auditor")))
             if u == "/api/agent":
                 return self._launch(ui_agent.agent_argv(body, self.server.home))
-            if u == "/api/run":          # D41: cualquier acción del catálogo, con vista previa y confirmación
+            if u == "/api/run":          # any catalog action, with preview and confirmation
                 return self._run(body)
-            if u == "/api/approve-plan":     # «preguntar» (V2): el clic es la aprobación; queda registrada
+            if u == "/api/approve-plan":     # "ask" mode: clicking is the approval and gets recorded
                 return self._launch(ui_agent.approve_plan_argv(body))
             if u == "/api/apply":
                 tid = str(body.get("task") or "")
@@ -687,7 +687,7 @@ class Handler(BaseHTTPRequestHandler):
             if u == "/api/discard":
                 tid = str(body.get("task") or "")
                 return self._send(200, ui_agent.post_discard(self._store(), tid))
-            if u == "/api/memory":       # aceptar o rechazar una propuesta de memoria (aprobación humana)
+            if u == "/api/memory":       # accept or reject a memory proposal (human approval)
                 nid, action = body.get("id"), body.get("action")
                 if not isinstance(nid, int) or action not in ("accept", "reject"):
                     raise ValueError("propuesta inválida")
@@ -722,8 +722,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 class LoopbackServer(ThreadingHTTPServer):
-    """En Windows, SO_REUSEADDR (el valor de HTTPServer) deja que otro proceso abra el mismo puerto y le robe
-    peticiones; se usa SO_EXCLUSIVEADDRUSE para que un segundo `ui`/`app` falle en vez de compartirlo (D28)."""
+    """On Windows, SO_REUSEADDR (HTTPServer's default) lets another process bind the same port and steal
+    requests; use SO_EXCLUSIVEADDRUSE so a second `ui`/`app` instance fails instead of sharing it."""
     allow_reuse_address = os.name != "nt"
 
     def server_bind(self):
@@ -733,22 +733,22 @@ class LoopbackServer(ThreadingHTTPServer):
 
 
 def make_server(port: int = DEFAULT_PORT, home: Path | None = None, *, token: str | None = None) -> tuple[ThreadingHTTPServer, str]:
-    """Servidor loopback listo (aún sin atender) y su URL de arranque con el token. Lo comparten `ui` y `app`."""
+    """Ready loopback server (not yet serving) and its startup URL with token. Shared by `ui` and `app`."""
     if port in FORBIDDEN_PORTS:
         raise SystemExit(f"Puerto {port} no permitido.")
     srv = LoopbackServer(("127.0.0.1", port), Handler)
     srv.daemon_threads = True
     srv.home = home or state_home()
     srv.token = token or secrets.token_urlsafe(24)
-    port = srv.server_address[1]                     # con port=0 (pruebas) el sistema elige uno libre
+    port = srv.server_address[1]                     # with port=0 (tests), the OS picks a free port
     srv.allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     srv.children = []
     return srv, f"http://127.0.0.1:{port}/#t={srv.token}"
 
 
 def start_quota_reader(srv):
-    """V3 (nota 91): lectura de cuotas de Codex y agy sin tokens mientras la página esté abierta.
-    config.quota_auto_s fija el intervalo (300 s por defecto; 0 la apaga)."""
+    """Token-free quota polling for Codex and agy while the page is open.
+    config.quota_auto_s sets the interval (300 s by default; 0 disables it)."""
     from .cuotas_auto import LectorCuotas, lectores
     cfg = load_config(srv.home)
     intervalo = cfg.get("quota_auto_s", 300)

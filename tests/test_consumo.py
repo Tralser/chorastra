@@ -1,4 +1,4 @@
-"""D25: consumo de tokens. Sin llamadas a servicios: argumentos, base local y enrutado con simulados."""
+"""Token usage. No live service calls: arguments, local database, and routing with simulated providers."""
 import json
 import os
 import subprocess
@@ -28,7 +28,7 @@ class Base(unittest.TestCase):
         self.tmp.cleanup()
 
     def real(self, provider, input_total, prompt_chars=40, kind="ask", meta=None, output=10, reasoning=0):
-        """Un intento real terminado con el uso que informaría el cliente."""
+        """Finished real attempt with the usage the client would report."""
         tid, (aid,) = self.store.create_task(kind, "p", [{"provider": provider, "simulated": False,
                                                           "prompt_chars": prompt_chars}], meta=meta or {})
         self.assertTrue(self.store.claim(aid))
@@ -43,7 +43,7 @@ class TestClaudeLean(unittest.TestCase):
         self.assertIn("--disable-slash-commands", spec.argv)
         self.assertIn("--exclude-dynamic-system-prompt-sections", spec.argv)
         self.assertNotIn("--system-prompt", spec.argv)
-        self.assertEqual(spec.argv[spec.argv.index("--tools") + 1], "")      # sigue sin herramientas
+        self.assertEqual(spec.argv[spec.argv.index("--tools") + 1], "")      # still without tools
         for k, v in consumo.CLAUDE_LEAN_ENV.items():
             self.assertEqual(spec.env[k], v)
 
@@ -52,7 +52,7 @@ class TestClaudeLean(unittest.TestCase):
         c.system_prompt = "Responde solo con el contexto adjunto."
         argv = c.spec("hola", None).argv
         self.assertEqual(argv[argv.index("--system-prompt") + 1], "Responde solo con el contexto adjunto.")
-        self.assertNotIn("--exclude-dynamic-system-prompt-sections", argv)   # el CLI lo ignora con prompt propio
+        self.assertNotIn("--exclude-dynamic-system-prompt-sections", argv)   # the CLI ignores it with a custom prompt
 
     def test_lean_can_be_turned_off_by_config(self):
         reg = ad.registry({"claude_lean": False})
@@ -78,7 +78,7 @@ class TestCodexLean(unittest.TestCase):
         argv = ad.Codex().spec("hola", None, effort="low").argv
         self.assertIn("project_doc_max_bytes=0", argv)
         self.assertEqual(argv[argv.index("project_doc_max_bytes=0") - 1], "-c")
-        self.assertIn("read-only", argv)                                        # sigue en solo lectura
+        self.assertIn("read-only", argv)                                        # still read-only
 
     def test_lean_drops_unused_features_keeps_shell_and_images(self):
         argv = ad.Codex().spec("hola", None, effort="low").argv
@@ -88,7 +88,7 @@ class TestCodexLean(unittest.TestCase):
             self.assertEqual(argv[argv.index(c) - 1], "-c")
         self.assertNotIn("shell_tool", argv)
         self.assertNotIn("view_image", argv)
-        self.assertEqual(argv[-1], "-")                                          # el prompt sigue por stdin
+        self.assertEqual(argv[-1], "-")                                          # prompt is still passed via stdin
         self.assertNotIn("agents.enabled=false", ad.registry({"codex_lean": False})["codex"].spec("h", None).argv)
         self.assertIn("agents.enabled=false", ad.registry({"local_models": LOCAL_MODELS})["codex"].spec("h", None).argv)
 
@@ -107,9 +107,9 @@ class TestGrouping(unittest.TestCase):
 
 class TestMeasure(Base):
     def test_estimate_uses_measured_fixed_cost_and_never_invents(self):
-        self.assertIsNone(consumo.estimate(self.store, ad.Antigravity(), 400)["total"])   # sin medición
+        self.assertIsNone(consumo.estimate(self.store, ad.Antigravity(), 400)["total"])   # unmeasured
         for i in (12000, 12400, 12800):
-            self.real("agy", i + 10)                                            # 40 caracteres = 10 tokens
+            self.real("agy", i + 10)                                            # 40 characters = 10 tokens
         e = consumo.estimate(self.store, ad.Antigravity(), 4000)
         self.assertEqual((e["fixed"], e["prompt"], e["total"], e["fixed_n"]), (12400, 1000, 13400, 3))
         local = consumo.estimate(self.store, ad.registry({"local_models": LOCAL_MODELS})["ollama"], 400)
@@ -133,7 +133,7 @@ class TestMeasure(Base):
     def test_fixed_cost_only_lean_regime_and_no_images(self):
         from synodia.models import fixed_cost
         old = [self.real("claude", 5440, prompt_chars=40), self.real("claude", 5460, prompt_chars=40)]
-        with self.store.tx() as c:                                    # antes de activar el modo liviano
+        with self.store.tx() as c:                                    # before enabling lean mode
             c.execute("UPDATE attempts SET started_at=? WHERE task_id IN (?,?)",
                       (consumo.LEAN_SINCE["claude"] - 3600, *old))
         fc = fixed_cost(self.store, "claude")
@@ -141,13 +141,13 @@ class TestMeasure(Base):
         self.assertIn("antes del modo liviano", consumo.render_estimate([consumo.estimate(self.store, ad.Claude(), 40)], {"language": "es"}))
         self.real("claude", 2660, prompt_chars=84)
         img = self.real("claude", 3974, prompt_chars=152)
-        with self.store.tx() as c:                                    # con imagen: no es coste fijo
+        with self.store.tx() as c:                                    # with image: not fixed cost
             c.execute("UPDATE tasks SET meta=? WHERE id=?", (json.dumps({"images": [{"path": "x.png"}]}), img))
         fc = fixed_cost(self.store, "claude")
         self.assertEqual((fc["tokens"], fc["n"], fc["regime"]), (2639, 1, "liviano"))
-        self.assertIsNone(fixed_cost(self.store, "agy") and None)    # sin datos: None
+        self.assertIsNone(fixed_cost(self.store, "agy") and None)    # no data: None
         self.real("agy", 12400)
-        self.assertIsNone(fixed_cost(self.store, "agy")["regime"])  # agy no tiene modo liviano
+        self.assertIsNone(fixed_cost(self.store, "agy")["regime"])  # agy has no lean mode
 
     def test_por_modelo_only_available_and_unmeasured_still_listed(self):
         self.real("agy", 12000, prompt_chars=400, output=100, reasoning=80)
@@ -157,15 +157,15 @@ class TestMeasure(Base):
                "model_defaults": {"agy": {"*": "gemini-x"}}}
         reg = dict(ad.registry({"local_models": LOCAL_MODELS}), fake=ad.Fake("fake"))
         rows = {r["provider"]: r for r in consumo.por_modelo(self.store, cfg, reg)}
-        self.assertNotIn("fake", rows)              # simulado
-        self.assertNotIn("opencode-free", rows)     # apagado
+        self.assertNotIn("fake", rows)              # simulated
+        self.assertNotIn("opencode-free", rows)     # disabled
         self.assertEqual(rows["agy"]["model"], "gemini-x")
         self.assertEqual(rows["agy"]["n"], 2)
-        self.assertEqual(rows["agy"]["fixed"], 12900)                  # mediana de (entrada − prompt/4)
+        self.assertEqual(rows["agy"]["fixed"], 12900)                  # median of (input - prompt/4)
         self.assertEqual(rows["agy"]["modes"], {"consulta": 1, "chat": 1})
         self.assertEqual(rows["ollama"]["fixed"], 0)
         self.assertEqual(rows["ollama"]["model"], "example-small")
-        self.assertEqual(rows["codex"]["n"], 0)                         # disponible, sin medir
+        self.assertEqual(rows["codex"]["n"], 0)                         # available, unmeasured
         self.assertIsNone(rows["codex"]["fixed"])
         self.assertFalse(rows["gpt-oss"]["auto"])
         self.assertIn("sin datos", consumo.render_por_modelo(list(rows.values()), {"language": "es"}))
@@ -236,7 +236,7 @@ if __name__ == "__main__":
 
 
 class TestPoda(unittest.TestCase):
-    """D27: fuera del modo auto sin ventaja medida; config.json puede volver a meterlos."""
+    """Excluded from auto mode without measured advantage; config.json can re-enable them."""
     def test_auto_off_defaults_and_override(self):
         from synodia.policy import in_auto
         self.assertFalse(in_auto({}, "gpt-oss"))
@@ -247,7 +247,7 @@ class TestPoda(unittest.TestCase):
 
 
 class TestRelevoCorto(unittest.TestCase):
-    """D27: la evidencia del relevo va con id y titular; el texto entero, con `note show`."""
+    """Handoff evidence shows id and headline only; full text is retrieved via `note show`."""
     def test_evidence_headline_only(self):
         import tempfile
         from synodia.handoff import headline, render

@@ -1,4 +1,4 @@
-"""Pruebas para synodia.asistente y el subcomando `synodia nuevo`."""
+"""Tests for synodia.asistente and the `synodia nuevo` subcommand."""
 from __future__ import annotations
 
 import contextlib

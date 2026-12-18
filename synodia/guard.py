@@ -1,12 +1,12 @@
-"""Guardas contra autollamadas, anidamiento y gasto desbocado. Deterministas: sin modelos, sin red.
+"""Guards against self-calls, nesting, and runaway spend. Deterministic: no models, no network.
 
-Cuatro capas independientes (si una falla, las otras siguen):
-1. Higiene de entorno: los hijos no heredan variables de sesión de Claude Code ni de otros clientes.
-2. Anidamiento: todo intento lleva SYNODIA_DEPTH; además se recorren los procesos antecesores y se rechaza si
-   alguno es un intento de synodia en curso. Un agente lanzado por synodia no puede lanzar synodia, aunque limpie su entorno.
-3. Autollamada: si synodia se ejecuta dentro de un cliente (por variables o por proceso antecesor), no envía a ese
-   mismo proveedor sin --allow-self: sería la misma suscripción pagando dos veces el arranque.
-4. Freno de gasto: máximo de intentos comerciales por ventana y presupuesto diario de entrada por proveedor.
+Four independent layers (if one fails, the others still hold):
+1. Environment hygiene: child processes do not inherit session variables from Claude Code or other clients.
+2. Nesting: every attempt carries SYNODIA_DEPTH; ancestor processes are also inspected and rejected if
+   any is a running synodia attempt. An agent launched by synodia cannot launch synodia, even after clearing its environment.
+3. Self-call: if synodia runs inside a client (via environment variables or an ancestor process), it will not call that
+   same provider without --allow-self: it would charge the same subscription twice for startup.
+4. Spend brake: maximum commercial attempts per window and daily input token budget per provider.
 """
 from __future__ import annotations
 
@@ -18,20 +18,20 @@ import time
 
 from .policy import PolicyError
 
-# Variables de sesión y credenciales que nunca deben llegar a un intento (REV-04 #6). Lista negra amplia en
-# vez de lista blanca: los CLIs necesitan variables de perfil que no controlamos; lo sensible va por patrón.
+# Session variables and credentials that must never reach an attempt. Broad denylist instead of
+# allowlist: CLIs need profile variables we do not control, while sensitive names are caught by pattern.
 SESSION_PREFIXES = ("CLAUDE", "ANTHROPIC_", "SYNODIA_", "ORQ_", "CODEX_", "ANTIGRAVITY_", "AGY_", "OPENAI_", "GEMINI_",
                     "GOOGLE_", "VERTEX_", "AZURE_", "AWS_", "MCP_", "GH_", "GITHUB_", "CURSOR_", "VSCODE_")
 SENSITIVE = re.compile(r"TOKEN|SECRET|PASSW|API_?KEY|CREDENTIAL|PRIVATE_KEY|SESSION_ID|COOKIE", re.I)
-KEEP = {"CODEX_HOME", "SYNODIA_HOME"}  # ubicaciones elegidas por el usuario, no secretos
-# D25: interruptores sin secreto que el adaptador de Claude fija por llamada (consumo.CLAUDE_LEAN_ENV).
+KEEP = {"CODEX_HOME", "SYNODIA_HOME"}  # user-chosen locations, not secrets
+# Non-secret switches set per call by the Claude adapter (consumo.CLAUDE_LEAN_ENV).
 from .consumo import CLAUDE_LEAN_ENV  # noqa: E402
 KEEP |= set(CLAUDE_LEAN_ENV)
-HARD_MAX_BURST = 40                # techo en código: config.json no puede subir el freno por encima
-# Cómo se reconoce que synodia corre DENTRO de un cliente: variables propias y nombre del ejecutable antecesor.
+HARD_MAX_BURST = 40                # hard cap in code: config.json cannot raise the limit above this
+# How to detect that synodia is running INSIDE a client: client env vars and ancestor executable names.
 CLIENT_MARKERS = {
-    # Claude: solo por variables. La app de escritorio también se llama claude.exe y es antecesora de la
-    # terminal del panel del usuario; por nombre de proceso se bloquearía al usuario, no a una sesión de agente.
+    # Claude: env vars only. The desktop app is also named claude.exe and is an ancestor of the
+    # user's pane terminal; matching by process name would block the user rather than an agent session.
     "claude": {"env": ("CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_ENTRYPOINT"), "exe": ()},
     "codex": {"env": ("CODEX_SANDBOX", "CODEX_THREAD_ID", "CODEX_SANDBOX_NETWORK_DISABLED"),
               "exe": ("codex.exe", "codex")},
@@ -48,11 +48,11 @@ def child_env(env: dict, task_id: str, attempt_id: str) -> dict:
 
 
 def _depth() -> int:
-    raw = os.environ.get("SYNODIA_DEPTH") or os.environ.get("ORQ_DEPTH", "")  # ORQ_: nombre anterior
+    raw = os.environ.get("SYNODIA_DEPTH") or os.environ.get("ORQ_DEPTH", "")  # ORQ_: legacy prefix
     try:
         return max(0, int(raw)) if raw else 0
     except ValueError:
-        return 1                    # valor manipulado: se trata como anidado
+        return 1                    # tampered value: treat as nested
 
 
 def job_name(root_pid: int) -> str:
@@ -64,11 +64,11 @@ class _PidList(ctypes.Structure):
 
 
 def attempt_job_root() -> int | None:
-    """PID raíz del intento de synodia cuyo Job Object contiene a este proceso, o None.
+    """Root PID of the synodia attempt whose Job Object contains this process, or None.
 
-    No depende de variables ni de la base de datos: sobrevive a un entorno limpiado, a otro SYNODIA_HOME y a padres
-    intermedios muertos (REV-04 #2). Se listan los procesos de los Jobs que contienen a este proceso y, para
-    cada uno, se abre el Job con nombre de ese PID y se confirma la pertenencia con IsProcessInJob."""
+    Independent of environment variables and the database: survives a cleared environment, a different
+    SYNODIA_HOME, and exited intermediate parents. Lists the processes of Jobs containing this process,
+    opens the named Job for each PID, and confirms membership with IsProcessInJob."""
     if os.name != "nt":
         return None
     k = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -106,7 +106,7 @@ class _Entry(ctypes.Structure):
 
 
 def process_table() -> dict[int, tuple[int, str]]:
-    """pid -> (ppid, nombre del ejecutable). Windows: Toolhelp; POSIX: /proc si existe."""
+    """pid -> (ppid, executable name). Windows: Toolhelp; POSIX: /proc if available."""
     table = {}
     if os.name == "nt":
         k = ctypes.WinDLL("kernel32", use_last_error=True)
@@ -151,8 +151,8 @@ def ancestors(pid: int | None = None, table: dict | None = None) -> list[tuple[i
 
 
 def check_nesting(store, chain=None, job_probe=attempt_job_root):
-    """Rechaza si este synodia corre dentro de un intento de synodia: por variable, por Job Object o por antecesor."""
-    raw = os.environ.get("SYNODIA_DEPTH") or os.environ.get("ORQ_DEPTH", "")  # ORQ_: nombre anterior
+    """Reject if this synodia runs inside a synodia attempt: by env var, Job Object, or ancestor process."""
+    raw = os.environ.get("SYNODIA_DEPTH") or os.environ.get("ORQ_DEPTH", "")  # ORQ_: legacy prefix
     if raw not in ("", "0"):
         raise PolicyError(f"synodia invocado desde el intento {os.environ.get('SYNODIA_ATTEMPT', '?')}: el anidamiento está "
                           f"bloqueado (un agente no puede lanzar más agentes).")
@@ -169,7 +169,7 @@ def check_nesting(store, chain=None, job_probe=attempt_job_root):
 
 
 def running_inside(environ=None, chain=None) -> set[str]:
-    """Proveedores dentro de cuyo cliente se está ejecutando este proceso."""
+    """Providers whose client this process is currently running inside."""
     environ = os.environ if environ is None else environ
     chain = ancestors() if chain is None else chain
     names = {n for _, n in chain}
@@ -178,8 +178,8 @@ def running_inside(environ=None, chain=None) -> set[str]:
 
 
 def check_self_call(adapter, allow_self: bool, inside: set[str], interactive: bool | None = None, ask=input):
-    """--allow-self solo vale en una terminal interactiva y con confirmación escrita: un agente o un script
-    (sin TTY) no puede usarlo para llamarse a sí mismo (REV-04 #3)."""
+    """--allow-self only works in an interactive terminal with typed confirmation: an agent or script
+    (without a TTY) cannot use it to call itself."""
     if not (adapter.commercial and getattr(adapter, "account_key", adapter.name) in inside):
         return
     if allow_self:
@@ -194,8 +194,8 @@ def check_self_call(adapter, allow_self: bool, inside: set[str], interactive: bo
 
 
 def check_spend(store, cfg, adapter, now=None, planned=1, est_tokens=0, commercial=("codex", "agy", "claude")):
-    """Freno de gasto: ráfaga de intentos comerciales (incluidos los que este comando va a lanzar) y presupuesto
-    diario que cuenta también lo que está en curso (estimado por tamaño de prompt) y lo que se va a enviar."""
+    """Spend brake: commercial attempt burst limit (including those this command is about to launch) and daily
+    input budget, counting in-flight attempts (estimated from prompt size) and the upcoming request."""
     if not adapter.commercial:
         return
     now = now or time.time()

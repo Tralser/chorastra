@@ -1,6 +1,5 @@
-"""Ficha viva automática y la orden `synodia ficha` (D45, tanda 2). La ficha se actualiza sola, en segundo plano y
-con el modelo local, al terminar un plan entero, un agente o un chat con veredicto «aceptada». Escrito por Codex en
-modo texto (T-20261217-004947-b10332) y revisado por Claude Code."""
+"""Automatic living sheet updates and the `synodia ficha` command. The sheet updates itself in the background
+with the local model whenever a full plan, an agent, or an accepted chat finishes."""
 
 from __future__ import annotations
 
@@ -26,7 +25,7 @@ _PROYECTO_SQL = """
     )
 """
 
-# Lo simulado nunca alimenta la ficha real (regla simulated=1).
+# Simulated attempts never feed the real sheet (simulated=1 rule).
 _ELEGIBLE_SQL = """
     json_extract(meta, '$.ficha') IS NULL
     AND COALESCE(json_extract(meta, '$.automatic_audit'), 0) = 0
@@ -47,7 +46,7 @@ _ELEGIBLE_SQL = """
 
 
 def resumidor_ficha(adapter, timeout_s=180):
-    """Crea un resumidor de fichas exclusivamente local."""
+    """Create a strictly local sheet summarizer."""
     if adapter.commercial:
         raise ValueError("El resumidor de ficha debe ser local.")
 
@@ -85,7 +84,7 @@ def resumidor_ficha(adapter, timeout_s=180):
 
 
 def elegibles(store, p: str, limite: int = 10) -> list[dict]:
-    """Obtiene las tareas pendientes de incorporar, de la más antigua a la reciente."""
+    """Fetch tasks pending inclusion, from oldest to newest."""
     return store.query(
         f"""
         SELECT id, kind, objective, status, meta, created_at
@@ -100,7 +99,7 @@ def elegibles(store, p: str, limite: int = 10) -> list[dict]:
 
 
 def evento_de(store, t: dict) -> dict:
-    """Convierte una tarea en un evento compatible con ficha.actualizar."""
+    """Convert a task into an event compatible with ficha.actualizar."""
     if t["kind"] == "plan":
         meta = json.loads(t["meta"] or "{}")
         pasos = (meta.get("plan") or {}).get("pasos") or []
@@ -121,12 +120,12 @@ def evento_de(store, t: dict) -> dict:
 
 
 def _adquirir_cerrojo(store, ruta: Path) -> os.stat_result | None:
-    """Adquiere el cerrojo y recupera los abandonados tras diez minutos."""
+    """Acquire the lock, reclaiming stale locks older than ten minutes."""
     ruta.parent.mkdir(parents=True, exist_ok=True)
     banderas = os.O_CREAT | os.O_EXCL | os.O_WRONLY
 
-    # Serializa la sustitución de cerrojos caducados entre procesos.
-    # La transacción termina antes de ejecutar el resumidor.
+    # Serialize stale-lock replacement across processes.
+    # The transaction finishes before running the summarizer.
     with store.tx():
         try:
             fd = os.open(ruta, banderas, 0o600)
@@ -151,7 +150,7 @@ def _adquirir_cerrojo(store, ruta: Path) -> os.stat_result | None:
 
 
 def _liberar_cerrojo(store, ruta: Path, propio: os.stat_result) -> None:
-    """Retira únicamente el cerrojo adquirido por esta actualización."""
+    """Release only the lock acquired by this update."""
     with store.tx():
         try:
             actual = ruta.stat()
@@ -162,7 +161,7 @@ def _liberar_cerrojo(store, ruta: Path, propio: os.stat_result) -> None:
 
 
 def guardar_manual(home, store, p: str, texto: str, anterior: str) -> dict | None:
-    """Guarda una edición si la ficha leída sigue vigente y no se está actualizando."""
+    """Save a manual edit if the read sheet is still current and not being updated."""
     from collections import Counter
 
     normalizada = ficha.render(ficha.parse(texto))
@@ -183,7 +182,7 @@ def guardar_manual(home, store, p: str, texto: str, anterior: str) -> dict | Non
 
 
 def actualizar_pendientes(home, store, cfg, p, registry=None) -> dict:
-    """Actualiza la ficha con hasta diez eventos pendientes del proyecto."""
+    """Update the sheet with up to ten pending project events."""
     if not sessions.valid(p):
         raise PolicyError(messages.text("cli_ficha_err_project", cfg))
 
@@ -198,7 +197,7 @@ def actualizar_pendientes(home, store, cfg, p, registry=None) -> dict:
         return {"estado": "ocupada", "eventos": 0}
 
     try:
-        # Otra actualización pudo terminar entre la consulta y el cerrojo.
+        # Another update may have finished between the query and lock acquisition.
         tareas = elegibles(store, p)
         if not tareas:
             return sin_eventos
@@ -231,7 +230,7 @@ def actualizar_pendientes(home, store, cfg, p, registry=None) -> dict:
 
 
 def programar(home, p, popen=subprocess.Popen, env=None) -> bool:
-    """Lanza la actualización en segundo plano sin esperar ni abrir ventanas."""
+    """Launch the background update without waiting or opening console windows."""
     try:
         if os.environ.get("SYNODIA_FICHA_AUTO") == "0":
             return False
@@ -261,7 +260,7 @@ def programar(home, p, popen=subprocess.Popen, env=None) -> bool:
 
 
 def al_terminar(store, home, tid, popen=subprocess.Popen) -> bool:
-    """Programa la ficha si la tarea es elegible, sin interrumpir su cierre."""
+    """Schedule a sheet update if the task is eligible, without disrupting its completion."""
     try:
         filas = store.query(
             f"""
@@ -284,7 +283,7 @@ def al_terminar(store, home, tid, popen=subprocess.Popen) -> bool:
 
 
 def cmd_ficha(a) -> int:
-    """Consulta y administra la ficha viva de un proyecto."""
+    """Inspect and manage a project's living sheet."""
     from .cli import ctx
 
     p = a.proyecto

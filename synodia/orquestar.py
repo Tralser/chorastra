@@ -1,8 +1,8 @@
-"""V4 (note 88): Synodia requests the plan from the user's chain orchestrator and executes it itself.
+"""Synodia requests a plan from the user's chain orchestrator and executes it itself.
 
-The orchestrator responds in text mode, without tools, and never launches Synodia (D13). If it fails due to quota,
+The orchestrator responds in text mode, without tools, and never launches Synodia. If it fails due to quota,
 timeout, or provider error, the role passes to the next one in the chain **that the user set**, with the same prompt
-(same V3 package, same hash). No provider outside the chain enters this path (D32). If no commercial provider
+(same layered package, same hash). No provider outside the chain enters this path. If no commercial provider
 remains, the last local link (e.g. ollama) keeps planning, and the deterministic core (routing, memory, quotas)
 does not depend on any model.
 """
@@ -178,7 +178,7 @@ def cmd_plan(a) -> int:
     from .guard import check_nesting
     from .sessions import valid
     home, store, cfg = ctx()
-    check_nesting(store)                       # D13: a Synodia attempt cannot request plans
+    check_nesting(store)                       # a Synodia attempt cannot request plans
     if a.args[0] == "ejecutar":
         if len(a.args) != 2:
             raise PolicyError(messages.text("cli_orq_err_exec_usage", cfg))

@@ -1,4 +1,4 @@
-"""Pruebas del soporte de imágenes. Imágenes sintéticas generadas aquí; ningún servicio real recibe nada."""
+"""Tests for image support. Synthetic images generated locally; no real service receives anything."""
 import json
 import os
 import struct
@@ -24,7 +24,7 @@ from synodia.store import Store  # noqa: E402
 
 
 def synthetic_png(w=64, h=32, left=(220, 30, 30), right=(30, 60, 220)) -> bytes:
-    """PNG RGB sin dependencias: mitad izquierda de un color y mitad derecha de otro."""
+    """Dependency-free RGB PNG: left half one color, right half another."""
     row = bytes(left) * (w // 2) + bytes(right) * (w - w // 2)
     raw = b"".join(b"\x00" + row for _ in range(h))
 
@@ -91,18 +91,18 @@ class TestVisionPolicy(Base):
     def test_vision_attribute_by_adapter(self):
         reg = ad.registry({"local_models": LOCAL_MODELS})
         vision = {n for n, x in reg.items() if x.vision}
-        self.assertEqual(vision, {"ollama", "qwen-4b", "claude", "codex"})   # Strata: sin codificador
+        self.assertEqual(vision, {"ollama", "qwen-4b", "claude", "codex"})   # Strata: no vision encoder
 
     def test_admit_refuses_without_vision_and_keeps_data_rules(self):
         cfg, reg = self.cfg(), ad.registry({"local_models": LOCAL_MODELS})
-        admit(cfg, reg["ollama"], "work", images=1)          # local con visión: admite datos laborales
+        admit(cfg, reg["ollama"], "work", images=1)          # local with vision: allows work data
         admit(cfg, reg["gpt-oss"], "work", images=0)
         for name in ("gpt-oss", "agy", "agy-claude"):
             with self.assertRaisesRegex(PolicyError, "no tiene visión", msg=name):
                 admit(cfg, reg[name], "public", images=1)
         cfg["allow_commercial"] = True
         admit(cfg, reg["claude"], "synthetic", images=2)
-        with self.assertRaises(PolicyError):                  # 'work' nunca a comerciales, con o sin imagen
+        with self.assertRaises(PolicyError):                  # 'work' data never goes to commercial providers, with or without images
             admit(cfg, reg["claude"], "work", images=1)
 
     def test_router_excludes_non_vision_with_reason(self):
@@ -117,7 +117,7 @@ class TestVisionPolicy(Base):
             self.assertIn("ciego: ciego no tiene visión: no recibe imágenes", why)
             with self.assertRaisesRegex(PolicyError, "Ningún proveedor"):
                 route(store, cfg, {"ciego": reg["ciego"]}, "public", images=1)
-            chosen, _ = route(store, cfg, reg, "public")         # sin imagen, ambos valen
+            chosen, _ = route(store, cfg, reg, "public")         # without images, both are valid
             self.assertEqual(len(chosen), 1)
 
 
@@ -149,7 +149,7 @@ class TestAdapterPayloads(Base):
         self.assertEqual(plain.stdin, "hola")
         i = spec.argv.index("--input-format")
         self.assertEqual(spec.argv[i + 1], "stream-json")
-        self.assertIn("--tools", spec.argv)                     # sigue sin herramientas
+        self.assertIn("--tools", spec.argv)                     # still without tools
         ev = json.loads(spec.stdin)
         self.assertEqual(ev["type"], "user")
         blocks = ev["message"]["content"]
@@ -185,7 +185,7 @@ class TestRunnerAndCli(Base):
         att = self.run_one(ad.Fake("vidente"), refs)
         self.assertEqual((att["status"], att["error_class"]), ("failed", "admission"))
         self.assertIn("cambió", att["error"])
-        self.assertEqual(self.run_one(ad.Fake("sin"), [])["status"], "succeeded")   # lista vacía = sin clave
+        self.assertEqual(self.run_one(ad.Fake("sin"), [])["status"], "succeeded")   # empty list = omitted key
 
     def cli(self, *args):
         env = {**os.environ, "SYNODIA_HOME": str(self.home / "cli"), "PYTHONPATH": str(ROOT)}
@@ -248,13 +248,13 @@ class TestUiUpload(Base):
         try:
             raw = self.png.read_bytes()
             self.assertEqual(up(raw, token="otro")[0], 403)
-            self.assertFalse((self.home / "adjuntos").exists())          # sin token no se escribe nada
-            self.assertEqual(up(b"GIF89a no")[0], 400)                    # tipo por contenido
+            self.assertFalse((self.home / "adjuntos").exists())          # without a token nothing is written
+            self.assertEqual(up(b"GIF89a no")[0], 400)                    # type detected by content
             code, ref = up(raw)
             self.assertEqual((code, ref["mime"], ref["bytes"]), (200, "image/png", len(raw)))
             saved = self.home / "adjuntos" / (ref["sha256_16"] + ".png")
             self.assertEqual(saved.read_bytes(), raw)
-            self.assertEqual(up(raw)[1], ref)                              # idempotente por hash
+            self.assertEqual(up(raw)[1], ref)                              # idempotent by hash
         finally:
             srv.shutdown()
         argv = ui.ask_argv({"prompt": "¿qué ves?", "providers": ["qwen-4b"], "images": [ref["sha256_16"]]}, self.home)
@@ -264,7 +264,7 @@ class TestUiUpload(Base):
         for bad in (["../../x"], ["0" * 16], "abc", [ref["sha256_16"]] * 5):
             with self.assertRaises(ValueError, msg=bad):
                 ui.ask_argv({"prompt": "x", "providers": ["qwen-4b"], "images": bad}, self.home)
-        with self.assertRaises(ValueError):                               # sin carpeta de estado no resuelve
+        with self.assertRaises(ValueError):                               # cannot resolve without a state directory
             ui.ask_argv({"prompt": "x", "providers": ["qwen-4b"], "images": [ref["sha256_16"]]})
 
 

@@ -1,13 +1,13 @@
-"""`synodia app`: la interfaz en una ventana propia, sin barra del navegador (Synodia v2, paso V0; D28).
+"""`synodia app`: the UI in its own window without browser chrome.
 
-Usa el modo `--app` de Microsoft Edge, que ya viene en Windows: sin dependencias, sin toolchain y con el mismo
-servidor loopback y token de `synodia ui`. Edge corre con un perfil propio en `<home>/app-edge`, así la ventana
-es su propia instancia: no mezcla pestañas, extensiones ni sesión con el Edge del usuario, y su `lockfile`
-(Edge lo borra al cerrarse) dice cuándo ha terminado la app aunque la ventana la haya abierto otra instancia
-con el mismo perfil (medido: el segundo lanzamiento devuelve el control en 0,04 s).
+Uses Microsoft Edge's `--app` mode, which ships with Windows: no extra dependencies, no toolchain,
+and the same loopback server and token as `synodia ui`. Edge runs with its own profile in `<home>/app-edge`,
+so the window is an isolated instance: it does not share tabs, extensions, or session with the user's Edge,
+and its `lockfile` (removed by Edge on close) tells when the app has finished even if another instance
+opened the window under the same profile (measured: a second launch returns control in 0.04 s).
 
-El token viaja en la línea de órdenes de Edge (`--app=…#t=`): la ve el mismo usuario de Windows, que ya puede
-leer `.state/`; otro usuario no. El servidor deja de atender al cerrarse la ventana.
+The token travels on Edge's command line (`--app=…#t=`): visible only to the same Windows user, who can
+already read `.state/`, and not to other users. The server shuts down when the window closes.
 """
 from __future__ import annotations
 
@@ -25,12 +25,12 @@ from .policy import state_home
 from .ui import DEFAULT_PORT, ROOT
 
 WINDOW_SIZE = (1440, 900)
-LOCK_POLL_S = 1.0          # una comprobación de existencia por segundo mientras la ventana vive: coste despreciable
+LOCK_POLL_S = 1.0          # one existence check per second while the window is open: negligible cost
 EDGE_SUBPATH = Path("Microsoft") / "Edge" / "Application" / "msedge.exe"
 
 
 def find_edge(env=None, which=shutil.which) -> Path | None:
-    """msedge.exe en el PATH o en sus ubicaciones de instalación estándar de Windows."""
+    """Find msedge.exe on PATH or in standard Windows install locations."""
     env = os.environ if env is None else env
     hit = which("msedge")
     if hit:
@@ -43,8 +43,8 @@ def find_edge(env=None, which=shutil.which) -> Path | None:
 
 
 def edge_argv(edge: Path, url: str, profile: Path, first_run: bool) -> list[str]:
-    """Ventana de app sin barra, perfil aislado y sin asistentes. El tamaño solo se impone la primera vez:
-    después Edge recuerda el que el usuario haya elegido."""
+    """Chromeless app window with isolated profile and no onboarding prompts. Window size is enforced
+    only on first run; afterwards Edge remembers the user's choice."""
     argv = [str(edge), f"--app={url}", f"--user-data-dir={profile}", "--no-first-run",
             "--no-default-browser-check", "--disable-sync"]
     if first_run:
@@ -53,7 +53,7 @@ def edge_argv(edge: Path, url: str, profile: Path, first_run: bool) -> list[str]
 
 
 def lock_held(profile: Path) -> bool:
-    """Edge mantiene `lockfile` abierto con borrado al cerrar mientras alguna ventana de ese perfil vive."""
+    """Edge keeps `lockfile` open with delete-on-close while any window for this profile is alive."""
     return os.name == "nt" and (profile / "lockfile").exists()
 
 
@@ -78,7 +78,7 @@ def run_app(port: int = DEFAULT_PORT, home: Path | None = None, edge: Path | Non
                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         say(f"synodia app: ventana abierta (Edge, perfil {profile}); el servidor se cierra con la ventana.")
         proc.wait()
-        while lock_held(profile):          # la ventana la sostiene otra instancia de Edge con este perfil
+        while lock_held(profile):          # window is held by another Edge instance using this profile
             time.sleep(poll_s)
     except KeyboardInterrupt:
         if proc and proc.poll() is None:
@@ -90,13 +90,13 @@ def run_app(port: int = DEFAULT_PORT, home: Path | None = None, edge: Path | Non
     return 0
 
 
-# --- Icono «Órbita» (D24) para el acceso directo: .ico con PNG, dibujado aquí sin dependencias ---------------------
+# --- "Orbit" icon for the shortcut: PNG-backed .ico, rendered here with no dependencies --------------------------
 
 BG, AMBER, CYAN = (0x0e, 0x16, 0x21), (0xf0, 0xb0, 0x46), (0x4f, 0xd1, 0xc5)
 
 
 def _logo_sample(x: float, y: float):
-    """Color RGBA del logo en coordenadas 0..64, igual que ui_favicon.svg."""
+    """RGBA color of the logo in 0..64 coordinates, matching ui_favicon.svg."""
     r, cx, cy = 14.0, min(max(x, 14.0), 50.0), min(max(y, 14.0), 50.0)
     if (x - cx) ** 2 + (y - cy) ** 2 > r * r or not (0 <= x <= 64 and 0 <= y <= 64):
         return (0, 0, 0, 0)
@@ -148,7 +148,7 @@ def write_icon(path: Path, sizes=(256, 48, 32, 16)) -> Path:
     return path
 
 
-# --- Acceso directo ----------------------------------------------------------------------------------------------
+# --- Shortcut ----------------------------------------------------------------------------------------------------
 
 LNK_SCRIPT = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:SYN_LNK); "
               "$s.TargetPath = $env:SYN_EXE; $s.Arguments = '-B -m synodia app'; "
@@ -157,14 +157,14 @@ LNK_SCRIPT = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:SY
 
 
 def gui_python() -> Path:
-    """pythonw.exe junto al intérprete actual: abre la app sin consola. Si no existe, el mismo python."""
+    """pythonw.exe next to the current interpreter: opens the app without a console. Falls back to python."""
     exe = Path(sys.executable)
     w = exe.with_name("pythonw.exe")
     return w if w.is_file() else exe
 
 
 def create_shortcut(folder: Path, home: Path, name: str = "Synodia.lnk") -> Path:
-    """Crea `<folder>/Synodia.lnk` que lanza `pythonw -B -m synodia app` desde el repo. No sobrescribe."""
+    """Create `<folder>/Synodia.lnk` launching `pythonw -B -m synodia app` from the repo. Does not overwrite."""
     if os.name != "nt":
         raise SystemExit("El acceso directo .lnk solo existe en Windows.")
     lnk = Path(folder) / name
@@ -189,7 +189,7 @@ def desktop() -> Path:
 
 
 def alert(text: str) -> None:
-    """Con pythonw no hay consola: el error se muestra en un cuadro de mensaje de Windows."""
+    """Without a console under pythonw, show the error in a Windows message box."""
     if sys.stderr is not None:
         print(text, file=sys.stderr)
     elif os.name == "nt":

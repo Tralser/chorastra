@@ -1,4 +1,4 @@
-"""Política de admisión determinista. Deniega por defecto y exige booleanos JSON exactos."""
+"""Deterministic admission policy. Denies by default and requires exact JSON booleans."""
 from __future__ import annotations
 
 import hashlib
@@ -9,10 +9,10 @@ from pathlib import Path
 
 DATA_CLASSES = ("public", "synthetic", "personal", "work")
 DEFAULT_CONFIG = {
-    "allow_commercial": False,       # interruptor global; debe ser true literal
-    "auto_commercial": False,        # el enrutador automático nunca elige nube sin esto
+    "allow_commercial": False,       # global switch; must be literal true
+    "auto_commercial": False,        # automatic router never chooses cloud without this
     "context_char_budget": 60000,
-    "quota_reserve_pct": 5,          # bajo este % observado, un proveedor comercial queda en reserva
+    "quota_reserve_pct": 5,          # below this observed %, a commercial provider stays in reserve
     "timeout_s": 600,
     "local_models": [],
     "providers": {
@@ -20,15 +20,15 @@ DEFAULT_CONFIG = {
         "agy":      {"enabled": True,  "data": ["public", "synthetic", "personal"]},
         "agy-claude": {"enabled": True, "data": ["public", "synthetic", "personal"], "auto": False},
         "claude":   {"enabled": True,  "data": ["public", "synthetic", "personal"]},
-        # Nube gratuita de terceros: apagada hasta medir su calidad frente a qwen-4b (D27).
+        # Third-party free cloud: disabled until its quality is measured against qwen-4b.
     },
 }
-# D27: fuera del modo auto aunque config.json no lo diga (sin ventaja medida o fijo caro); siguen con -p.
+# Excluded from auto mode even if config.json omits it (no measured advantage or high fixed cost); still usable with -p.
 AUTO_OFF = frozenset({"qwen-iq4", "gpt-oss", "agy-claude"})
 
 
 def in_auto(cfg: dict, name: str) -> bool:
-    """¿Puede el enrutador elegirlo solo? `providers.<n>.auto` (booleano) manda; si falta, AUTO_OFF."""
+    """Can the router pick this provider automatically? `providers.<n>.auto` (bool) wins; if absent, AUTO_OFF."""
     auto = (cfg.get("providers", {}).get(name) or {}).get("auto")
     return auto if type(auto) is bool else name not in AUTO_OFF
 
@@ -94,11 +94,11 @@ def load_config(home: Path) -> dict:
         if type(cfg.get(key)) is not bool:
             raise PolicyError(f"config.{key} debe ser true o false (JSON), no {cfg.get(key)!r}")
     cfg.setdefault("quota_reserve_pct", 5)
-    # D20: modelo por defecto según tipo de trabajo ("*" = cualquiera). -m siempre manda. Sin entrada, el
-    # cliente elige (y queda registrado como "elección del cliente").
+    # Default model by work type ("*" = any). -m always wins. Without an entry, the
+    # client chooses (recorded as client choice).
     cfg.setdefault("model_defaults", {
-        "claude":     {"*": "sonnet"},              # sin esto, el cliente usaba Opus (el más caro en cuota)
-        "agy":        {"*": "gemini-4-hydrogen"},   # el que agy elegía solo; nivel = esfuerzo
+        "claude":     {"*": "sonnet"},              # without this, the client defaulted to Opus (highest quota cost)
+        "agy":        {"*": "gemini-4-hydrogen"},   # model agy picked by default; level = effort
         "agy-claude": {"*": "claude-sonnet-5-5"},
     })
     if type(cfg["quota_reserve_pct"]) not in (int, float) or not 0 <= cfg["quota_reserve_pct"] <= 100:
@@ -121,14 +121,14 @@ def load_config(home: Path) -> dict:
 
 
 def check_vision(adapter, images: int) -> None:
-    """Regla de contrato, también para los simulados: las imágenes solo van a un adaptador con visión."""
+    """Contract rule, also enforced for simulated adapters: images only go to a vision-capable adapter."""
     if images and not getattr(adapter, "vision", False):
         raise PolicyError(f"{adapter.name} no tiene visión: no recibe imágenes")
 
 
 def admit(cfg: dict, adapter, data_class: str, images: int = 0):
-    """Lanza PolicyError si el intento no está autorizado. No hay excepciones implícitas.
-    `images` es el número de imágenes adjuntas: solo las recibe un adaptador con visión."""
+    """Raise PolicyError if the attempt is not authorized. No implicit exceptions.
+    `images` is the number of attached images: only a vision-capable adapter may receive them."""
     if data_class not in DATA_CLASSES:
         raise PolicyError(f"Clasificación de datos desconocida: {data_class!r}")
     check_vision(adapter, images)
@@ -144,8 +144,8 @@ def admit(cfg: dict, adapter, data_class: str, images: int = 0):
 
 
 def build_context(files: list[str], budget: int) -> tuple[str, list[dict]]:
-    """Adjunta archivos (opcionalmente `ruta:ini-fin`) con ruta, hash y rango. Nunca trunca en silencio:
-    si el total excede el presupuesto, se rechaza y se pide dividir o seleccionar mejor."""
+    """Attach files (optionally `path:start-end`) with path, hash, and line range. Never truncates silently:
+    if the total exceeds the budget, rejects the request and asks to split or select a narrower range."""
     parts, refs, total = [], [], 0
     for spec in files:
         path, rng = spec, None

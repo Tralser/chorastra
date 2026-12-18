@@ -1,4 +1,4 @@
-"""Working copy of an agent and review of its changes (V1, note 92). Local git and Python only: 0 tokens.
+"""Working copy of an agent and review of its changes. Local git and Python only: 0 tokens.
 
 Git worktree if the folder is a repository; otherwise, a copy with its own base commit. Applying to the real folder
 does not use `git apply` (it fails with core.autocrlf and CRLF files): each file is reconstructed from the base and

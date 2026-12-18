@@ -75,12 +75,12 @@ class TestConocimiento(unittest.TestCase):
             r1 = agregar_conocimiento(home, "p1", f1)
             self.assertEqual(r1["nombre"], "notas.md")
 
-            # Mismo contenido: no duplica
+            # Same content: does not duplicate
             r1_dup = agregar_conocimiento(home, "p1", f1)
             self.assertEqual(r1_dup, r1)
             self.assertEqual(len(listar_conocimiento(home, "p1")), 1)
 
-            # Distinto contenido, mismo nombre: -2
+            # Different content, same name: -2
             f1.write_text("Contenido dos", encoding="utf-8")
             r2 = agregar_conocimiento(home, "p1", f1)
             self.assertEqual(r2["nombre"], "notas-2.md")
@@ -88,7 +88,7 @@ class TestConocimiento(unittest.TestCase):
             lista = listar_conocimiento(home, "p1")
             self.assertEqual([item["nombre"] for item in lista], ["notas-2.md", "notas.md"])
 
-            # Quitar y rechazo de nombres maliciosos
+            # Remove and reject malicious names
             self.assertTrue(quitar_conocimiento(home, "p1", "notas-2.md"))
             self.assertFalse(quitar_conocimiento(home, "p1", "no-existe.md"))
             for malo in ("../secreto.md", "sub/a.md", "sub\\a.md", "..", "a..b.md", ""):
@@ -155,18 +155,18 @@ class TestConocimiento(unittest.TestCase):
             self.assertEqual(res["fragmentos"][0]["ini"], 1)
             self.assertEqual(res["fragmentos"][0]["fin"], 3)
             self.assertEqual(res["fragmentos"][1]["nombre"], "guia.md")
-            # Bloques cortos contiguos se agrupan hasta ~800 caracteres: el archivo entero es un fragmento.
+            # Contiguous short blocks are grouped up to ~800 characters: the whole file is one chunk.
             self.assertEqual(res["fragmentos"][1]["ini"], 1)
             self.assertEqual(res["fragmentos"][1]["fin"], 6)
 
-            # Presupuesto ajustado solo permite un fragmento (el de mayor puntaje primero)
+            # Tight budget allows only one chunk (highest score first)
             acotado = seleccionar_conocimiento(
                 home, "p1", "arquitectura sqlite sesiones", presupuesto=190
             )
             self.assertLessEqual(acotado["chars"], 190)
             self.assertEqual(len(acotado["fragmentos"]), 1)
 
-            # Sin 2+ coincidencias -> vacío
+            # Fewer than 2 matches -> empty
             vacio = seleccionar_conocimiento(home, "p1", "arquitectura", presupuesto=4000)
             self.assertEqual(vacio, {"text": "", "chars": 0, "fragmentos": []})
 
@@ -272,7 +272,7 @@ class TestChatsBuscarYExportar(unittest.TestCase):
             self.assertIn(respuesta_larga, md)
             self.assertIn("_(sin respuesta: ", md)
 
-            # Sin título personalizado usa el nombre de la sesión
+            # Without a custom title, uses the session name
             md_sin_titulo = exportar(store, "proj", "s2")
             self.assertTrue(md_sin_titulo.startswith("# s2\n"))
 
@@ -282,7 +282,7 @@ if __name__ == "__main__":
 
 
 class TestTroceo(unittest.TestCase):
-    """Claude: bloques que juntos pasan de ~800 caracteres se separan y conservan sus líneas."""
+    """Blocks that together exceed ~800 characters are split while preserving their line numbers."""
 
     def test_bloques_largos_se_separan_con_lineas_correctas(self):
         from synodia.proyectos import _trocear_archivo

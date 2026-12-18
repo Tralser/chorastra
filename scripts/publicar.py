@@ -1,15 +1,15 @@
-"""Publicación (D51): qué sale del repositorio privado y qué no.
+"""Publishing: what leaves the private repository and what stays out.
 
-El repositorio de trabajo es privado y guarda toda la historia, con documentos personales. Nunca se hace
-público tal cual: la versión pública se **exporta** a otra carpeta con historia nueva (un solo commit), sin
-lo que lista `.publicignore` y solo si no quedan marcas privadas ni secretos en lo que sale.
+The working repository is private and keeps the full history, including personal documents. It is never
+made public as-is: the public version is **exported** to another folder with a fresh history (single commit),
+excluding entries in `.publicignore` and only if no private markers or secrets remain in the exported files.
 
-    python -B scripts/publicar.py               # revisar: qué saldría y qué marcas quedan (no escribe nada)
-    python -B scripts/publicar.py --exportar D  # copia limpia en D con un commit; el push lo decide el usuario
+    python -B scripts/publicar.py               # dry check: what would be exported and any markers found (writes nothing)
+    python -B scripts/publicar.py --exportar D  # clean copy in D with one commit; the user decides whether to push
 
-Marcas privadas: la carpeta personal del usuario y su correo de Git se detectan solos; el resto va en
-`.env.publico` (ignorado por Git; plantilla en `.env.publico.example`). Una línea con `publico-ok` se acepta
-(p. ej. una clave falsa en una prueba). Solo stdlib.
+Private markers: the user's home folder and Git email are detected automatically; the rest go in
+`.env.publico` (ignored by Git; template in `.env.publico.example`). A line containing `publico-ok` is
+allowed (e.g. a fake key in a test). Standard library only.
 """
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ def _env_file(root: Path) -> dict[str, str]:
 
 
 def markers(root: Path, home: Path | None = None, email: str | None = None) -> list[str]:
-    """Textos que no pueden salir: carpeta personal (en sus tres grafías), correo de Git y los de `.env.publico`."""
+    """Strings that must not leak: user home directory (in all three path formats), Git email, and `.env.publico` entries."""
     home = home or Path.home()
     h = str(home)
     found = {h, h.replace("\\", "/"), "/" + h[0].lower() + h[2:].replace("\\", "/") if h[1:2] == ":" else h}
@@ -80,7 +80,7 @@ def is_private(path: str, patterns: list[str]) -> bool:
 
 
 def plan(root: Path, marks: list[str] | None = None) -> dict:
-    """Archivos versionados que saldrían, los que no, y cada marca privada o secreto encontrado en lo que sale."""
+    """Tracked files that would be exported, those excluded, and every private marker or secret found in exported files."""
     tracked = [p for p in _git(root, "ls-files", "-z").split("\0") if p]
     pats = ignored_patterns(root)
     public = [p for p in tracked if not is_private(p, pats)]
@@ -91,7 +91,7 @@ def plan(root: Path, marks: list[str] | None = None) -> dict:
         try:
             text = (root / rel).read_text(encoding="utf-8")
         except (UnicodeDecodeError, OSError):
-            continue                                   # binarios: fuera del escaneo de texto
+            continue                                   # binary files: skip text scan
         for n, line in enumerate(text.splitlines(), 1):
             if OK_MARK in line:
                 continue
@@ -118,7 +118,7 @@ def export(root: Path, dest: Path, result: dict, author: str | None = None) -> N
     _exclude_private(root, dest)
     _git(dest, "add", "-A")
     env = None
-    if author:                       # el mismo autor firma como committer: el commit público no hereda otra identidad
+    if author:                       # same author signs as committer so the public commit does not inherit another identity
         m = re.fullmatch(r"\s*(.+?)\s*<([^<>\s]+)>\s*", author)
         if not m:
             raise SystemExit('Autor inválido: usa "Nombre <correo>".')

@@ -1,4 +1,4 @@
-"""La ventana conserva su origen y su sesión mientras un servidor hijo se reemplaza."""
+"""Keeps the window origin and session alive while a child server is replaced."""
 from __future__ import annotations
 
 import http.client

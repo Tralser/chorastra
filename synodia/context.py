@@ -181,9 +181,9 @@ def derive_terms(question: str, repo: Path, max_terms: int = 6) -> list[str]:
     return [t for *_, t in sorted(scored)[:max_terms]]
 
 
-# [32] Spanish questions without identifiers: match the question against real repo symbols.
+# Spanish questions without identifiers: match the question against real repo symbols.
 # Deterministic (no models): minimal es->en glossary against name parts (snake_case/camelCase) and
-# question roots against the first line of the docstring (which in this repo is in Spanish).
+# question roots against the first line of the docstring.
 GLOSARIO = {
     "cuota": "quota reserve", "reserva": "reserve", "cuenta": "account fingerprint", "intento": "attempt",
     "tarea": "task", "relev": "reassign handoff", "memori": "memory brief note", "nota": "note",
@@ -228,14 +228,14 @@ def symbol_index(repo: Path) -> list[tuple[str, str, set[str], set[str]]]:
     return out
 
 
-GENERIC_DEFS = 3   # V8: a name defined 3 or more times (register, parse, main) does not win by root
-ROOT_NAMES = 3     # V8: a root matching 3 or more names ("agentes" -> *Agent*) does not distinguish: scores 0
+GENERIC_DEFS = 3   # a name defined 3 or more times (register, parse, main) does not win by root
+ROOT_NAMES = 3     # a root matching 3 or more names ("agentes" -> *Agent*) does not distinguish: scores 0
 
 
 def symbol_terms(question: str, repo: Path, max_terms: int = 5) -> list[tuple[str, int]]:
     """Symbols named by the question, by score: 2 for each part of the name that the question names (in
     English via glossary or by 5-letter Spanish root: "audita" -> `auditoria`) and 1 per docstring root.
-    V8 (E2): each named concept puts its best symbol first, so one with many names (`*_argv`) does not
+    Each named concept puts its best symbol first, so one with many names (`*_argv`) does not
     crowd out another (`auditoria`)."""
     words = [w for w in re.findall(r"[a-z]{3,}", _fold(question)) if w not in STOP]
     english, roots = set(), {w[:5] for w in words if len(w) >= 4}

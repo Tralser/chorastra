@@ -1,4 +1,4 @@
-"""Pruebas de la ficha viva por proyecto. D45, paso 2."""
+"""Tests for the live per-project brief."""
 
 import tempfile
 import unittest
@@ -319,7 +319,7 @@ class TestFicha(unittest.TestCase):
 
         self.assertEqual(resultado["estado"], "aplicada")
         self.assertEqual(resultado["fuente"], "extractivo")
-        self.assertIsNone(resultado["error"])          # sin modelo no es un fallo
+        self.assertIsNone(resultado["error"])          # missing model is not a failure
         self.assertEqual(resultado["chars"], len(actual))
         self.assertIn(
             "- plan: Implementar la ficha.",
@@ -668,7 +668,7 @@ if __name__ == "__main__":
 
 
 class TestPaqueteDeProyecto(unittest.TestCase):
-    """D45, paso 3: instrucciones + ficha + notas abiertas van juntas a Chat, Plan y Agente."""
+    """Instructions, project brief, and open notes are passed together to Chat, Plan, and Agent."""
 
     def test_memoria_proyecto_compone_las_tres_capas(self):
         from synodia import proyectos
@@ -685,8 +685,8 @@ class TestPaqueteDeProyecto(unittest.TestCase):
             m = memoria_proyecto(home, "p", st, "interfaz")
             self.assertLess(m.index("Responde breve."), m.index("La UI vive en ui_v2.js"))
             self.assertLess(m.index("La UI vive en ui_v2.js"), m.index("Preserve protected folders"))
-            self.assertNotIn("otro proyecto", m)                       # nada se filtra entre proyectos
-            self.assertEqual(memoria_proyecto(home, "p"), m.split("\n\n### Notas")[0])   # sin store, sin notas
+            self.assertNotIn("otro proyecto", m)                       # nothing leaks across projects
+            self.assertEqual(memoria_proyecto(home, "p"), m.split("\n\n### Notas")[0])   # no store, no notes
 
 
 class TestAgenteRecibeLaMemoria(unittest.TestCase):

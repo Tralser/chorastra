@@ -1,4 +1,4 @@
-"""No empty console windows on Windows (D44).
+"""No empty console windows on Windows.
 
 When Synodia runs without a console (the app with pythonw, or a child launched with CREATE_NO_WINDOW), each console
 program it launches (git, agy, claude, rg, powershell…) used to open its own black, empty window that closed on

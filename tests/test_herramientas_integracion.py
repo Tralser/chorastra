@@ -1,4 +1,4 @@
-"""V7: integración de las herramientas bajo demanda con los adaptadores, el argv registrado y la auditoría."""
+"""Integration of on-demand tools with adapters, recorded argv, and auditing."""
 from __future__ import annotations
 
 import io
@@ -44,7 +44,7 @@ class TestHerramientasIntegracion(unittest.TestCase):
         self.assertEqual(claude[claude.index("--tools") + 1], "WebSearch,WebFetch")
         self.assertIn('web_search="live"', codex)
         self.assertEqual(hr.auditar(claude, "claude", ["web"]), [])
-        self.assertNotEqual(hr.auditar(claude, "claude", None), [])     # con web y sin pedirla: infracción
+        self.assertNotEqual(hr.auditar(claude, "claude", None), [])     # web enabled without requesting it: violation
         self.assertNotEqual(hr.auditar(codex, "codex", None), [])
 
     def test_argv_registrado_sin_el_prompt(self):
@@ -63,7 +63,7 @@ class TestHerramientasIntegracion(unittest.TestCase):
             _, [ok] = store.create_task("ask", "x", [{"provider": "claude"}], meta={"herramientas": None})
             _, [mal] = store.create_task("ask", "y", [{"provider": "claude"}], meta={"herramientas": None})
             _, [viejo] = store.create_task("ask", "z", [{"provider": "codex"}], meta={})
-            for att, pedidas in ((ok, None), (mal, ["web"])):          # «mal» lleva web sin haberla pedido
+            for att, pedidas in ((ok, None), (mal, ["web"])):          # 'mal' enables web without requesting it
                 store.claim(att)
                 (home / "runs" / att).mkdir(parents=True)
                 write_argv(home / "runs" / att, self._argv(ad.Claude, pedidas), "x")

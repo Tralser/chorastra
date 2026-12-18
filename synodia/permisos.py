@@ -1,5 +1,5 @@
-"""Project permissions (V2, note 90): mode -> official flags per client, commercial spend threshold, and log
-of each human approval (`approval.*` events). Zero tokens. Implemented by agy from spec V2a."""
+"""Project permissions: mode -> official flags per client, commercial spend threshold, and log
+of each human approval (`approval.*` events). Zero tokens."""
 
 from __future__ import annotations
 

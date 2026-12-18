@@ -1,4 +1,4 @@
-"""Measured quality by provider and mode, from verdicts (D18). Deterministic, without models.
+"""Measured quality by provider and mode, from verdicts. Deterministic, without models.
 
 Attribution: a per-answer verdict (council, `verdict --intento`) counts for its provider; the task
 verdict counts only if it had a single real successful attempt (in councils it is not split). With a small sample nothing is concluded:

@@ -83,7 +83,7 @@ class TestAdjuntos(unittest.TestCase):
                 guardar(home, "bin.txt", b"\xff\xfe\x80")
 
     def test_rechaza_secreto_clave_privada_pem_sin_exponer_valor(self):
-        secreto = "-----BEGIN RSA PRIVATE KEY-----\nMIIEFAKEKEYCONTENT"  # publico-ok: clave falsa de prueba
+        secreto = "-----BEGIN RSA PRIVATE KEY-----\nMIIEFAKEKEYCONTENT"  # publico-ok: fake test key
         with tempfile.TemporaryDirectory() as home:
             with self.assertRaises(PolicyError) as ctx:
                 guardar(home, "pem.txt", secreto.encode("utf-8"))

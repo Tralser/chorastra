@@ -1,7 +1,6 @@
-"""Swappable orchestrator (V4, note 88): per-project roles, fallback chain, and plan. Pure module.
+"""Swappable orchestrator: per-project roles, fallback chain, and plan. Pure module.
 
-Implemented by agy (T-20261216-182222-75fb2c) from spec V4; reviewed by Claude. Execution with
-handoff is in `orquestar.py`.
+Execution with handoff is in `orquestar.py`.
 """
 from __future__ import annotations
 

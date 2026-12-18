@@ -1,5 +1,5 @@
-"""`synodia app` (D28): ventana de Edge --app. Sin Edge real: un navegador simulado (subproceso) recibe los mismos
-argumentos, usa el token contra el servidor y se cierra; el servidor debe apagarse con él."""
+"""`synodia app`: Edge --app window. Without real Edge, a simulated browser subprocess receives the same
+arguments, uses the token against the server and exits; the server must shut down with it."""
 import contextlib
 import io
 import json
@@ -56,7 +56,7 @@ class AppBase(unittest.TestCase):
         self.tmp.cleanup()
 
     def popen(self, argv, *, creationflags):
-        """Como Edge, pero el ejecutable es el navegador simulado: recibe exactamente los argumentos de edge_argv."""
+        """Like Edge, but runs the simulated browser executable with the exact arguments from edge_argv."""
         self.argv = argv
         return subprocess.Popen([sys.executable, str(self.fake), *argv[1:]], creationflags=creationflags)
 
@@ -70,8 +70,8 @@ class TestEdgeArgs(unittest.TestCase):
         self.assertIn("--no-first-run", argv)
         self.assertTrue(any(a.startswith("--window-size=") for a in argv))
         again = app.edge_argv(Path("msedge.exe"), "u", Path("p"), first_run=False)
-        self.assertFalse(any(a.startswith("--window-size=") for a in again))   # Edge recuerda el tamaño elegido
-        self.assertFalse(any("remote-debugging" in a for a in argv + again))    # nada que abra un puerto extra
+        self.assertFalse(any(a.startswith("--window-size=") for a in again))   # Edge remembers the chosen size
+        self.assertFalse(any("remote-debugging" in a for a in argv + again))    # nothing that opens an extra port
 
     def test_find_edge_in_standard_locations(self):
         with tempfile.TemporaryDirectory() as d:
@@ -128,10 +128,10 @@ class TestRunApp(AppBase):
         self.assertEqual(code, 0)
         out = json.loads((self.dir / "resultado.json").read_text())
         self.assertIn("providers", out["state_keys"])
-        self.assertEqual(out["sin_token"], 403)                   # misma seguridad que `synodia ui`
+        self.assertEqual(out["sin_token"], 403)                   # same security as `synodia ui`
         self.assertIn(f"--user-data-dir={self.home / 'app-edge'}", self.argv)
         port = int(next(a for a in self.argv if a.startswith("--app="))[6:].split(":")[2].split("/")[0])
-        with self.assertRaises(OSError):                           # servidor apagado al cerrar la ventana
+        with self.assertRaises(OSError):                           # server shut down when the window closes
             socket.create_connection(("127.0.0.1", port), timeout=1).close()
 
     @unittest.skipUnless(os.name == "nt", "el lockfile de Edge solo se usa en Windows")
@@ -154,7 +154,7 @@ class TestRunApp(AppBase):
                     say=lambda *_: None)
         done = time.monotonic()
         t.join()
-        self.assertTrue(released and done >= released[0])         # no se cerró mientras la ventana seguía viva
+        self.assertTrue(released and done >= released[0])         # did not close while the window was still alive
 
     def test_refuses_forbidden_port_and_missing_edge(self):
         with self.assertRaises(SystemExit):
@@ -167,7 +167,7 @@ class TestRunApp(AppBase):
         from synodia.ui import make_server
         first, _ = make_server(0, self.home)
         try:
-            with self.assertRaises(OSError):                       # Windows: sin SO_EXCLUSIVEADDRUSE lo compartía
+            with self.assertRaises(OSError):                       # Windows: without SO_EXCLUSIVEADDRUSE it shared the port
                 make_server(first.server_address[1], self.home)[0].server_close()
         finally:
             first.server_close()
@@ -210,10 +210,10 @@ class TestIcon(unittest.TestCase):
             w, px = read_png(data[off:off + size])
             sizes.append(w)
             if w == 32:
-                self.assertEqual(px(0, 0)[3], 0)                          # esquina redondeada transparente
-                self.assertEqual(px(16, 16)[:3], app.AMBER)               # núcleo
-                self.assertEqual(px(22, 9)[:3], app.CYAN)                 # modelo en órbita
-                self.assertEqual(px(16, 4)[:3], app.BG)                   # fondo
+                self.assertEqual(px(0, 0)[3], 0)                          # transparent rounded corner
+                self.assertEqual(px(16, 16)[:3], app.AMBER)               # core
+                self.assertEqual(px(22, 9)[:3], app.CYAN)                 # orbiting model
+                self.assertEqual(px(16, 4)[:3], app.BG)                   # background
         self.assertEqual(sizes, [256, 48, 32, 16])
 
 

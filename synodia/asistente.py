@@ -1,4 +1,4 @@
-"""Asistente de proyecto nuevo: diagnóstico y aplicación guiada (0 tokens, solo stdlib)."""
+"""New project assistant: diagnosis and guided setup (0 tokens, stdlib only)."""
 from __future__ import annotations
 
 import json
@@ -64,7 +64,7 @@ EJEMPLO_TASK = {
 
 
 def _scan_tree(root: Path) -> tuple[list[Path], list[Path]]:
-    """Recorre hasta MAX_DEPTH niveles y MAX_ENTRIES entradas ignorando IGNORED_DIRS."""
+    """Traverses up to MAX_DEPTH levels and MAX_ENTRIES entries, ignoring IGNORED_DIRS."""
     files: list[Path] = []
     dirs: list[Path] = []
     if not root.exists() or not root.is_dir():
@@ -102,7 +102,7 @@ def _line_count(path: Path) -> int:
 
 
 def diagnosticar(carpeta: str | Path) -> dict:
-    """Inspecciona una carpeta sin modificar nada y devuelve diagnóstico y propuestas."""
+    """Inspects a folder without modifying anything and returns findings and proposals."""
     root = Path(carpeta).resolve()
     exists = root.exists() and root.is_dir()
 
@@ -248,7 +248,7 @@ def diagnosticar(carpeta: str | Path) -> dict:
 
 
 def _dentro(root: Path, rel: str) -> Path:
-    """Ruta de una propuesta, siempre dentro de la carpeta (una propuesta manipulada no escapa)."""
+    """Resolves a proposal path, ensuring it stays inside the folder (a tampered proposal cannot escape)."""
     dest = (root / rel).resolve()
     if dest != root and root not in dest.parents:
         raise PolicyError(f"Ruta fuera de la carpeta: {rel}")
@@ -256,7 +256,7 @@ def _dentro(root: Path, rel: str) -> Path:
 
 
 def aplicar(carpeta: str | Path, diag: dict, aprobadas: set[int]) -> list[dict]:
-    """Ejecuta solo las propuestas aprobadas sin sobrescribir archivos existentes."""
+    """Applies only approved proposals without overwriting existing files."""
     root = Path(carpeta).resolve()
     if is_protected(root):
         raise PolicyError(f"Carpeta protegida: {root}")

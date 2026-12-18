@@ -1,4 +1,4 @@
-"""D51: la versión pública sale por exportación con historia nueva, sin lo de .publicignore y sin marcas privadas."""
+"""The public version is produced by export with a fresh history, excluding .publicignore entries and private markers."""
 import importlib.util
 import subprocess
 import tempfile
@@ -64,7 +64,7 @@ class Publicar(unittest.TestCase):
         self.assertFalse((dest / "privado.md").exists())
         self.assertTrue((dest / "codigo.py").exists())
         log = git(dest, "log", "--format=%an|%s")
-        self.assertEqual(log.strip(), "Pub|Initial public snapshot")   # sin la historia privada
+        self.assertEqual(log.strip(), "Pub|Initial public snapshot")   # without the private history
 
     def test_public_checkout_ignores_private_files_without_publishing_them(self):
         dest = Path(self.tmp.name) / "pub"

@@ -1,9 +1,9 @@
-"""V5b (note 89): chat branches to edit, retry, and fork, without copying or rewriting history.
+"""Chat branches to edit, retry, and fork, without copying or rewriting history.
 
 A branch is a new session of the same project that inherits turns from its parent up to a point (`upto`, the
 `created_at` of the last inherited turn, inclusive). Inherited turns are not duplicated: `sessions.turns` reads them
 from the parent and prepends them, so the layered package, export, and view see the whole conversation.
-History is append-only (D31): editing or retrying turn N creates a branch up to N-1 and sends the new message
+History is append-only: editing or retrying turn N creates a branch up to N-1 and sends the new message
 there; the original session remains intact. All local, 0 tokens.
 """
 from __future__ import annotations
@@ -67,7 +67,7 @@ def bifurcar(store, project: str, session: str, task_id: str, incluir: bool) -> 
         store.event(c, "chat.rama", task_id, project=project, session=nueva, parent=session,
                     include=bool(incluir), heredados=len(previos))
     madre = (proyectos.meta_sesiones(store).get((project, session)) or {}).get("title") or session
-    madre = re.sub(r"( · rama \d+)+$", "", madre)          # branch of branch: «Caché · rama 3», not «· rama 2 · rama 3»
+    madre = re.sub(r"( · rama \d+)+$", "", madre)          # branch of branch: "Cache · rama 3", not "· rama 2 · rama 3"
     titulo = f"{madre[:64]} · rama {nueva.rsplit('-r', 1)[1]}"
     proyectos.renombrar(store, project, nueva, titulo)
     return {"project": project, "session": nueva, "parent": session, "title": titulo, "heredados": len(previos)}

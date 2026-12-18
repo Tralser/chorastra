@@ -1,9 +1,9 @@
-"""Token usage (D25): measure it by mode, estimate it before sending, and trim what adds no value.
+"""Token usage: measure it by mode, estimate it before sending, and trim what adds no value.
 
 Everything here is deterministic and spends no tokens: it reads the local database or builds arguments and prompts.
 - `por_modo`: actual input/output/reasoning by mode (ask, council, chat, delegation, critique,
   synthesis) and provider, from `attempts.usage` (what each client reported; never estimated).
-- `estimate`: expected cost of a call = measured fixed cost of the client (D23) + prompt/4.
+- `estimate`: expected cost of a call = measured fixed cost of the client + prompt/4.
 - `group_questions`: several questions in a single call (a single fixed cost).
 - `claude_lean`: per-call switches so Claude Code does not add what synodia does not use.
 """
@@ -34,21 +34,21 @@ def claude_lean(argv: list, env: dict, system_prompt: str | None = None) -> None
 
 # Codex exec per call (verified with `codex debug prompt-input`, 0.177.4, zero tokens): removes subagents,
 # plugins and apps, tool suggestions, sleep, and system skills. Keeps shell (exploring the repo
-# in council), image viewing (D26), and reasoning. Measured: -18% of prompt without user
+# in council), image viewing, and reasoning. Measured: -18% of prompt without user
 # configuration (47.9K -> 39.2K characters) and -30% with it (70.8K -> 49.5K).
 CODEX_LEAN_ARGS = ["--disable", "plugins", "--disable", "apps", "--disable", "tool_suggest", "--disable", "sleep_tool",
                    "-c", "agents.enabled=false", "-c", "skills.bundled.enabled=false",
                    "-c", "skills.include_instructions=false"]
 
 
-# Since when each client runs in lean mode (date of the commit that enabled it, epoch). Fixed cost is
-# measured only with attempts since then: mixing regimes gave ~5.4K for Claude when lean spends ~2.6K.
-LEAN_SINCE = {"claude": 1797403533,   # 8daa4aa, 16-12-2026 03:45
-              "codex": 1797437235}    # 2017df5, 16-12-2026 13:07
+# Epoch timestamps from when each client runs in lean mode. Fixed cost is measured
+# only with attempts since then: mixing regimes gave ~5.4K for Claude when lean spends ~2.6K.
+LEAN_SINCE = {"claude": 1797403533,
+              "codex": 1797437235}
 
 
 def group_questions(questions: list[str]) -> str:
-    """A single call for multiple questions: the client's fixed cost is paid once (D23)."""
+    """A single call for multiple questions: the client's fixed cost is paid once."""
     qs = [q.strip() for q in questions if q and q.strip()]
     if len(qs) < 2:
         return qs[0] if qs else ""

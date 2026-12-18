@@ -1,5 +1,5 @@
-"""Synodia — orquestador local de IA. Del griego synodía: los que viajan juntos."""
+"""Synodia — local AI orchestrator. From Greek synodía: those who travel together."""
 
 from . import sin_ventanas as _sin_ventanas
 
-_sin_ventanas.instalar()      # D44: sin consola propia, los hijos no abren ventanas vacías
+_sin_ventanas.instalar()      # without its own console, child processes do not open empty windows

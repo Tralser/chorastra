@@ -1,4 +1,4 @@
-"""Deterministic map of a repository (F3): what is there, where, and what for, without inference.
+"""Deterministic map of a repository: what is there, where, and what for, without inference.
 
 Replaces the agent's initial exploration (listing, opening, searching) with a compact index: per tracked
 file, its line count, its declared purpose (docstring or first heading), and its top-level symbols

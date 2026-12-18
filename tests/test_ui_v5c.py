@@ -1,4 +1,4 @@
-"""Pruebas HTTP de V5c: adjuntar texto (y soltarlo como conocimiento), ajustes del proyecto y la página."""
+"""HTTP tests for text attachments (and dropping as project knowledge), project settings, and the classic page."""
 from __future__ import annotations
 
 import json
@@ -63,7 +63,7 @@ class TestUiV5c(unittest.TestCase):
         i = argv.index("-f")
         self.assertEqual(Path(argv[i + 1]).read_text(encoding="utf-8"), "# hola ñ")
         self.assertLess(i, argv.index("--"))
-        with self.assertRaises(ValueError):            # hash inventado o lista excesiva: no se adjunta nada
+        with self.assertRaises(ValueError):            # fabricated hash or invalid list: nothing is attached
             ui.ask_argv({"prompt": "x", "providers": ["fake"], "files": ["zz"]}, self.home)
         with self.assertRaises(LookupError):
             ui.ask_argv({"prompt": "x", "providers": ["fake"], "files": ["0" * 16]}, self.home)
@@ -100,13 +100,13 @@ class TestUiV5c(unittest.TestCase):
         code, d = _req(url, "POST", self.token, {"project": "alpha", "cadena": ["no-existe"]})
         self.assertEqual(code, 400, d)
         self.assertEqual(_req(url, "POST", self.token, {"project": "alpha"})[0], 400)
-        self.assertEqual(permisos.get(self.home, "alpha")["modo"], "plan")     # lo inválido no pisó nada
+        self.assertEqual(permisos.get(self.home, "alpha")["modo"], "plan")     # invalid input did not overwrite existing values
 
     def test_presupuesto_y_pagina(self):
         argv = ui.ask_argv({"prompt": "x", "providers": ["fake"], "project": "p", "session": "s",
                             "presupuesto": "economico"}, self.home)
         self.assertIn("economico", argv)
-        page = ui.CLASSIC.read_text(encoding="utf-8")      # D43: vista clásica
+        page = ui.CLASSIC.read_text(encoding="utf-8")      # classic view
         for needle in ('id="side"', 'id="c-budget"', 'id="keys"', "/api/attach", "/api/settings", "Notification",
                        'view.kind === "project") { view = { kind: "session"'):
             self.assertIn(needle, page)

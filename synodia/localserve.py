@@ -1,11 +1,11 @@
-"""Arranque bajo demanda de los modelos locales de Strata (Qwen4 IQ3/IQ4). Cero tokens.
+"""On-demand startup for local Strata models (Qwen4 IQ3/IQ4). Zero tokens.
 
-Ollama carga sus modelos solo al recibir la petición; Strata necesita un servidor. Si el puerto del perfil
-no responde, Synodia usa el lanzador configurado localmente,
-que conserva sus protecciones: comprueba que no haya un juego activo, se niega a reemplazar un servidor ajeno,
-limita el contexto a 32K y escucha solo en loopback. El proceso entra en un Job Object con
-KILL_ON_JOB_CLOSE: al terminar la orden (o si Synodia muere) el motor se cierra y libera la GPU.
-Un servidor que ya estaba levantado por otra persona se usa tal cual y nunca se detiene.
+Ollama loads its models automatically on request; Strata needs a running server. If the profile port
+does not respond, Synodia uses the locally configured launcher, which keeps its safeguards: it checks
+that no game is active, refuses to replace an external server, limits context to 32K, and listens only
+on loopback. The process enters a Job Object with KILL_ON_JOB_CLOSE: when the command finishes (or if
+Synodia exits), the engine shuts down and frees the GPU. A server already started externally is used
+as-is and never stopped.
 """
 from __future__ import annotations
 
@@ -61,7 +61,7 @@ class _ExtLimits(ctypes.Structure):
 
 
 class Served:
-    """Servidor local que esta orden levantó. `close()` lo detiene; si nadie lo llama, lo hace Windows."""
+    """Local server started by this command. `close()` stops it; if never called, Windows stops it on exit."""
 
     def __init__(self, proc, job_handle, kernel, address):
         self.proc, self.h, self.k, self.address = proc, job_handle, kernel, address
@@ -78,7 +78,7 @@ class Served:
 
 
 def ensure_up(adapter, cfg, timeout_s=200, up=None) -> Served | None:
-    """None si no hace falta (no es Strata o ya responde). Lanza PolicyError con el motivo si no puede."""
+    """Return None if not needed (not Strata or already responding). Raises PolicyError with the reason on failure."""
     from .router import local_up
     up = up or local_up
     configured = configured_launcher(cfg, adapter.name)

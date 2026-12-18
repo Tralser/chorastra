@@ -1,8 +1,7 @@
-"""Proyectos y chats (V5a, nota 89): instrucciones, conocimiento, títulos, fijados, búsqueda y exportación.
+"""Projects and chats: instructions, knowledge, titles, pins, search, and export.
 
-Todo local y sin modelos (0 tokens). El conocimiento no se reenvía entero: `seleccionar_conocimiento` adjunta solo
-los fragmentos que comparten términos con la pregunta, dentro de un presupuesto ([47]). Implementado por agy
-(T-20261216-182657-a9b701) a partir de la ficha V5a; revisado por Claude.
+All local and without models (0 tokens). Knowledge is not resent in full: `seleccionar_conocimiento` attaches only
+the fragments that share terms with the question, within a budget.
 """
 from __future__ import annotations
 
@@ -398,7 +397,7 @@ def migrate(c: sqlite3.Connection) -> None:
         """
     )
     cols = {r[1] for r in c.execute("PRAGMA table_info(session_meta)")}
-    if "estado" not in cols:          # D44: NULL = a la vista; archivado; eliminado (papelera, restaurable)
+    if "estado" not in cols:          # NULL = visible; archivado; eliminado (trash, restorable)
         c.execute("ALTER TABLE session_meta ADD COLUMN estado TEXT")
 
 
@@ -449,9 +448,9 @@ ESTADOS = (None, "archivado", "eliminado")
 
 
 def archivar(store, p: str, s: str, estado: str | None) -> None:
-    """Oculta un chat (archivado) o lo manda a la papelera (eliminado); None lo devuelve a la vista.
+    """Hides a chat (archivado) or moves it to trash (eliminado); None makes it visible again.
 
-    Nunca borra tareas: el registro de gasto y cuota se conserva (D44)."""
+    Never deletes tasks: spend and quota history is preserved."""
     _validar_nombre(p, "Proyecto")
     _validar_nombre(s, "Sesión")
     if estado not in ESTADOS:
@@ -475,7 +474,7 @@ def meta_sesiones(store) -> dict[tuple[str, str], dict]:
     if not _tabla_existe(store, "session_meta"):
         return {}
     if "estado" not in {r["name"] for r in store.query("PRAGMA table_info(session_meta)", ())}:
-        with store.tx() as c:       # una sola vez, en una base anterior a D44
+        with store.tx() as c:       # one-time migration for older databases
             migrate(c)
     filas = store.query(
         "SELECT project, session, title, pinned, estado FROM session_meta", ()

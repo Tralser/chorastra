@@ -1,6 +1,6 @@
-"""Period report (F4): accepted work, usage by provider, and failures. Deterministic, without models.
+"""Period report: accepted work, usage by provider, and failures. Deterministic, without models.
 
-"Accepted" = completed task that no one marked as rejected (`synodia verdict <tarea> rechazada`). The human
+"Accepted" = completed task that no one marked as rejected (`synodia verdict <task> rechazada`). The human
 verdict is optional; without it, the completed task counts as "completed without review", never as accepted.
 In a council judged only per answer (`verdict --intento`), the task is accepted if any answer was.
 """

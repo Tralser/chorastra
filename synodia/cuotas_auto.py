@@ -1,9 +1,9 @@
-"""Automatic quota reading while the UI is open (V3, note 91). 0 tokens.
+"""Automatic quota reading while the UI is open. 0 tokens.
 
 Codex (`account/rateLimits/read`) and agy (`agy usage`) report their quota without spending tokens, so the UI
 reads them automatically every few minutes. Only while the app is open: the thread reads only if the page requested
 state recently (heartbeat); with the window closed or a forgotten tab there are no reads. Claude has no tokenless
-reading: its quota is updated when called (rate_limit_event, D21). The age of each reading is shown by the UI
+reading: its quota is updated when called (`rate_limit_event`). The age of each reading is shown by the UI
 from `observed_at`.
 """
 from __future__ import annotations

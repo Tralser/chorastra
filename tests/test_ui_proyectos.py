@@ -1,4 +1,4 @@
-"""Pruebas HTTP de proyectos, chats, búsqueda y exportación en la UI (V5a)."""
+"""HTTP tests for projects, chats, search, and export in the UI."""
 from __future__ import annotations
 
 import json
@@ -74,7 +74,7 @@ class TestUiProyectos(unittest.TestCase):
 
             base, token = self._start_server(home)
 
-            # Token exigido (403)
+            # Token required (403)
             for method, path, body in [
                 ("GET", "/api/project?project=alpha", None),
                 ("POST", "/api/project", {"project": "alpha", "instrucciones": "hola"}),
@@ -85,7 +85,7 @@ class TestUiProyectos(unittest.TestCase):
                 code, _, _ = _req(base + path, method=method, body=body)
                 self.assertEqual(code, 403, f"Esperado 403 en {method} {path}")
 
-            # 400 con datos inválidos
+            # 400 on invalid input
             code, raw, _ = _req(f"{base}/api/project?project=../malo", token=token)
             self.assertEqual(code, 400)
             self.assertIn("error", json.loads(raw))
@@ -116,7 +116,7 @@ class TestUiProyectos(unittest.TestCase):
             self.assertEqual(code, 400)
             self.assertIn("error", json.loads(raw))
 
-            # POST /api/project y GET /api/project
+            # POST /api/project and GET /api/project
             code, raw, _ = _req(
                 f"{base}/api/project",
                 method="POST",
@@ -138,7 +138,7 @@ class TestUiProyectos(unittest.TestCase):
             self.assertEqual(len(pdata["conocimiento"]), 1)
             self.assertEqual(pdata["conocimiento"][0]["nombre"], "notas.md")
 
-            # POST /api/chat (renombrar + fijar) y orden en /api/sessions
+            # POST /api/chat (rename + pin) and ordering in /api/sessions
             code, raw, _ = _req(
                 f"{base}/api/chat",
                 method="POST",
@@ -164,7 +164,7 @@ class TestUiProyectos(unittest.TestCase):
             hits = json.loads(raw)
             self.assertTrue(any(h["session"] == "s1" and h["campo"] == "respuesta" for h in hits))
 
-            # GET /api/export y cabeceras
+            # GET /api/export and headers
             code, raw, hdrs = _req(f"{base}/api/export?project=alpha&session=s1", token=token)
             self.assertEqual(code, 200)
             self.assertEqual(hdrs.get("content-type"), "text/markdown; charset=utf-8")

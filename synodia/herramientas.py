@@ -4,11 +4,11 @@ from pathlib import Path
 
 from .policy import PolicyError
 
-# Extra input per call, measured with the same minimal query with and without the tool (D37). None = unmeasured:
+# Extra input per call, measured with the same minimal query with and without the tool. None = unmeasured:
 # Claude is not measured from a Claude session (the self-call guard prevents it) and MCP depends on the server.
 COSTO_FIJO: dict[str, dict[str, int | None]] = {
     "claude": {"web": None, "mcp": None},
-    "codex": {"web": 1348},        # 8.563 → 9.911 (T-20261216-203009-30887d / -203014-939045), n=1
+    "codex": {"web": 1348},        # measured: 8,563 -> 9,911 input tokens (n=1)
 }
 
 _PROVEEDORES_CON_HERRAMIENTAS = frozenset(COSTO_FIJO)

@@ -1,4 +1,4 @@
-"""V7: `synodia herramientas` (fixed cost table and audit of recorded argv) and `synodia gh` (GitHub via
+"""`synodia herramientas` (fixed cost table and audit of recorded argv) and `synodia gh` (GitHub via
 `gh`, zero model tokens). All off by default: a tool is only enabled with `ask --herramienta`."""
 from __future__ import annotations
 

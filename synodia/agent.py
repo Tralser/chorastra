@@ -1,7 +1,7 @@
-"""Modo agente (V1): el cliente oficial trabaja con herramientas de archivo solo sobre una copia de trabajo y sus
-eventos se ven en vivo. Aplicar a la carpeta real es siempre una orden explícita (`aplicar --si` o la interfaz).
-Siguen las guardas D13: el agente corre con SYNODIA_DEPTH y dentro del Job del intento, así que no puede
-lanzar `synodia`."""
+"""Agent mode: the official client works with file tools only inside a working copy while its
+events stream live. Applying changes to the real folder is always an explicit command (`aplicar --si` or the UI).
+Nesting guards still apply: the agent runs with SYNODIA_DEPTH inside the attempt's Job, so it cannot
+spawn `synodia`."""
 from __future__ import annotations
 
 import json
@@ -25,7 +25,7 @@ def _clip(text: str, limit: int = 160) -> str:
 
 
 class ClaudeAgent(Claude):
-    """Agente Claude Code limitado a lectura/edición de archivos en copia de trabajo."""
+    """Claude Code agent restricted to reading/editing files in a working copy."""
 
     def spec(self, prompt: str, model: str | None, cwd: str, effort: str | None = None, modo: str = "edicion",
              herramientas=None) -> Spec:
@@ -34,7 +34,7 @@ class ClaudeAgent(Claude):
             "-p",
             "--output-format", "stream-json",
             "--verbose",
-            *permisos.flags("claude", modo, herramientas),       # V2: el modo del proyecto decide permisos y herramientas
+            *permisos.flags("claude", modo, herramientas),       # project mode decides permissions and tools
             "--strict-mcp-config",
         ]
         if model:
@@ -46,7 +46,7 @@ class ClaudeAgent(Claude):
 
 
 class AgyAgent(Antigravity):
-    """Agente Antigravity en sandbox con modo accept-edits y stream-json."""
+    """Antigravity agent in sandbox with accept-edits mode and stream-json."""
 
     def spec(self, prompt: str, model: str | None, cwd: str, effort: str | None = None, modo: str = "edicion",
              herramientas=None) -> Spec:
@@ -69,7 +69,7 @@ class AgyAgent(Antigravity):
         return Spec(argv, None, clean_env(), cwd=cwd, live=True)
 
     def parse(self, out: str, err: str, rc: int):
-        """stream-json de agy: eventos {"event": "init"|"step_update"|"result", ...}; el final va en `result`."""
+        """agy stream-json: {"event": "init"|"step_update"|"result", ...} events; final output is in `result`."""
         for line in reversed((out or "").splitlines()):
             try:
                 obj = json.loads(line)
@@ -81,7 +81,7 @@ class AgyAgent(Antigravity):
 
 
 class CodexAgent(Codex):
-    """Codex en la copia de trabajo, sin elevar los permisos desde el cliente."""
+    """Codex in the working copy, without elevating client permissions."""
 
     def spec(self, prompt: str, model: str | None, cwd: str, effort: str | None = None, modo: str = "edicion",
              herramientas=None) -> Spec:
@@ -94,7 +94,7 @@ AGENTS = {"claude": ClaudeAgent, "agy": AgyAgent, "codex": CodexAgent}
 
 
 def summarize(ev: dict) -> str | None:
-    """Resume un evento JSON de stream a una línea corta (<= 160 caracteres)."""
+    """Summarize a JSON stream event into a short line (<= 160 chars)."""
     if not isinstance(ev, dict):
         return None
     ev_type = ev.get("type")
@@ -150,7 +150,7 @@ def summarize(ev: dict) -> str | None:
 
 
 def stream_events(run_dir: Path, offset: int) -> tuple[list[str], int]:
-    """Lee líneas JSON completas desde `offset` en stream.jsonl y devuelve resúmenes."""
+    """Read complete JSON lines from `offset` in stream.jsonl and return summaries."""
     path = Path(run_dir) / "stream.jsonl"
     if not path.is_file():
         return [], offset
@@ -184,7 +184,7 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
               effort: str | None = None, data: str = "personal", timeout_s: float = 1800, adapter=None,
               proyecto: str = "general", modo: str | None = None, confirmo_gasto: bool = False,
               via: str = "cli", session: str | None = None) -> str:
-    """Crea la copia de trabajo y ejecuta el agente con los permisos del proyecto (V2); devuelve el id de tarea."""
+    """Create the working copy and run the agent with the project's permissions; return the task ID."""
     check_nesting(store)
     if adapter is None:
         if provider not in AGENTS:
@@ -202,7 +202,7 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
         permisos.flags("codex", modo, cfgp["herramientas"])
     note = _TASK_NOTE if permisos.writes(modo) else (
         f"Modo {modo}: NO edites archivos. Responde con un plan concreto: archivos y cambios propuestos.")
-    from .sessions import memoria_proyecto       # D45: el agente también sabe dónde está el proyecto
+    from .sessions import memoria_proyecto       # agent also knows where the project stands
     ctx = memoria_proyecto(home, proyecto, store, task)
     prompt = f"## Memoria del proyecto\n{ctx}\n\n## Tarea\n{task}\n\n{note}" if ctx else f"{task}\n\n{note}"
     from .consumo import estimate
@@ -212,7 +212,7 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
         "provider": adapter.name, "model": model, "simulated": adapter.simulated,
         "prompt_sha": prompt_sha(task), "prompt_chars": len(task)}],
         meta={"data": data, "proyecto": proyecto, "modo": modo,
-              **({"project": proyecto, "session": session} if session else {})})   # D43: el agente entra en el chat
+              **({"project": proyecto, "session": session} if session else {})})   # agent enters the chat
     over = est.get("commercial") and cfgp["umbral_tokens"] is not None and (
         est.get("total") is None or est["total"] > cfgp["umbral_tokens"])
     if over:
@@ -231,7 +231,7 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
 
 
 def approve_plan(store, cfg: dict, home: Path, tid: str, via: str = "cli", adapter=None, **kw) -> str:
-    """«Preguntar»: aprobar el plan de una tarea no escritora la relanza en modo edición con ese plan (V2)."""
+    """'Ask' mode: approving a non-writing task's plan relaunches it in edit mode with that plan."""
     task, attempts = store.task(tid)
     meta = json.loads((task or {}).get("meta") or "{}")
     if not task or task.get("kind") != "agent" or permisos.writes(meta.get("modo", "edicion")):
@@ -246,13 +246,13 @@ def approve_plan(store, cfg: dict, home: Path, tid: str, via: str = "cli", adapt
                     proyecto=meta.get("proyecto", "general"), modo="edicion", via=via,
                     session=meta.get("session"), **kw)
     permisos.record(store, tid, "plan", via, nueva=new)
-    workcopy.discard(info)                      # el plan no escribió nada: su copia sobra
+    workcopy.discard(info)                      # plan did not write anything: its copy is unneeded
     store.set_meta(tid, "agent.discarded", discarded=True)
     return new
 
 
 def info_of(store, tid: str) -> dict:
-    """La copia de trabajo de una tarea de agente (meta `workcopy`)."""
+    """The working copy metadata (`workcopy`) for an agent task."""
     task, _ = store.task(tid)
     if not task:
         raise PolicyError(f"Tarea no encontrada: {tid}")
@@ -263,7 +263,7 @@ def info_of(store, tid: str) -> dict:
 
 
 def _cli_env(args):
-    from .cli import ctx                       # misma base y configuración que el resto de la CLI
+    from .cli import ctx                       # same database and configuration as the rest of the CLI
     home, store, cfg = ctx()
     return store, cfg, home
 
@@ -372,7 +372,7 @@ def _cmd_descartar(args) -> int:
     from .messages import text as msg_text
     store, cfg, _ = _cli_env(args)
     info = info_of(store, args.tarea)
-    if not args.si:                              # borrar la copia es irreversible: siempre se pregunta (V2)
+    if not args.si:                              # deleting the copy is irreversible: always prompt
         print(msg_text("cli_discard_preview", cfg, work=info["work"]))
         return 3
     workcopy.discard(info)
@@ -416,7 +416,7 @@ def _cmd_aprobaciones(args) -> int:
 
 
 def register(sub) -> None:
-    """Registra los subcomandos de agente en el parser principal de la CLI."""
+    """Register agent subcommands on the main CLI parser."""
     from .messages import catalog, installation_language
     labels = catalog(installation_language())
     p_ag = sub.add_parser("agente", help=labels["cli_help_agent"])

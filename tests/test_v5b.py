@@ -1,4 +1,4 @@
-"""V5b (nota 89): respuestas en vivo, ramas (editar, reintentar, bifurcar) y markdown servido en la UI."""
+"""Live streaming responses, branches (edit, retry, fork), and markdown rendering served in the UI."""
 from __future__ import annotations
 
 import io
@@ -33,7 +33,7 @@ class Base(unittest.TestCase):
         tid, [aid] = self.store.create_task("ask", q, [{"provider": "claude"}],
                                             meta={"project": project, "session": session})
         self.store.attempt_finish(aid, "succeeded", output=a)
-        time.sleep(0.01)            # created_at distintos y ordenados
+        time.sleep(0.01)            # distinct, ordered created_at timestamps
         return tid
 
 
@@ -50,7 +50,7 @@ class TestRamas(Base):
         b = ramas.bifurcar(self.store, "p", "s", t2, incluir=True)
         self.assertEqual(b["session"], "s-r3")
         self.assertEqual([t["objective"] for t in sessions.turns(self.store, "p", "s-r3")], ["uno", "dos"])
-        # la original queda intacta (append-only)
+        # the original session stays intact (append-only)
         self.assertEqual(len(sessions.turns(self.store, "p", "s")), 3)
 
     def test_rama_de_rama_y_turnos_propios_despues(self):
@@ -60,10 +60,10 @@ class TestRamas(Base):
         t_b = self.turno(r["session"], "dos bis", "r2b")
         self.turno(r["session"], "tres bis", "r3b")
         r2 = ramas.bifurcar(self.store, "p", r["session"], t_b, incluir=True)
-        self.assertEqual(r2["session"], "s-r3")          # el nombre se libera por la raíz, no s-r2-r2
+        self.assertEqual(r2["session"], "s-r3")          # branch numbering follows the root session, not s-r2-r2
         objs = [t["objective"] for t in sessions.turns(self.store, "p", r2["session"])]
         self.assertEqual(objs, ["uno", "dos bis"])
-        # el paquete por capas y la exportación ven la conversación entera de la rama
+        # layered context and export see the branch's entire conversation
         self.assertEqual([x["q"] for x in sessions.turnos_capas(self.store, "p", r2["session"])], ["uno", "dos bis"])
         md = proyectos.exportar(self.store, "p", r2["session"])
         self.assertIn("uno", md)
@@ -79,7 +79,7 @@ class TestRamas(Base):
         r3 = ramas.bifurcar(self.store, "p", "s-r2", t1, incluir=True)
         self.assertEqual(r3["title"], "Caché · rama 3")
         rows = {(x["project"], x["session"]): x for x in sessions.listing(self.store)}
-        self.assertIn(("p", "s-r2"), rows)                 # visible aunque aún no tenga turnos propios
+        self.assertIn(("p", "s-r2"), rows)                 # visible even before it has its own turns
         self.assertEqual(rows[("p", "s-r2")]["parent"], "s")
         self.assertIsNone(rows[("p", "s")]["parent"])
         ev = self.store.query("SELECT type, task_id FROM events WHERE type='chat.rama'")
@@ -109,7 +109,7 @@ class TestParciales(unittest.TestCase):
                                                     "delta": {"type": "text_delta", "text": "Ho"}}},
                  {"type": "stream_event", "event": {"type": "content_block_delta",
                                                     "delta": {"type": "text_delta", "text": "la"}}}]
-        raw = "\n".join(json.dumps(x) for x in lines) + '\n{"type": "stream_ev'    # cortado a media línea
+        raw = "\n".join(json.dumps(x) for x in lines) + '\n{"type": "stream_ev'    # truncated mid-line
         self.assertEqual(ad.Claude().partial(raw), "Hola")
         sin = json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "Entero"}]}})
         self.assertEqual(ad.Claude().partial(sin), "Entero")
@@ -118,7 +118,7 @@ class TestParciales(unittest.TestCase):
     def test_codex_agy_y_local(self):
         raw = json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": "uno"}})
         self.assertEqual(ad.Codex().partial(raw), "uno")
-        self.assertEqual(ad.Antigravity().partial('{"status": "SUC'), "")      # agy no trae deltas
+        self.assertEqual(ad.Antigravity().partial('{"status": "SUC'), "")      # agy does not emit deltas
         loc = ad.HttpLocal("x", "http://127.0.0.1:1/api/chat", "m", "ollama")
         self.assertTrue(json.loads(loc.spec("hola", None).stdin)["stream"])
         out = '{"delta": "a"}\n{"delta": "b"}\n{"output": "ab", "usage": {"output": 2}}\n'
@@ -126,7 +126,7 @@ class TestParciales(unittest.TestCase):
         res = loc.parse(out, "", 0)
         self.assertTrue(res.ok)
         self.assertEqual(res.output, "ab")
-        self.assertTrue(loc.parse('{"output": "viejo", "usage": {}}', "", 0).ok)   # salida sin streaming
+        self.assertTrue(loc.parse('{"output": "viejo", "usage": {}}', "", 0).ok)   # non-streaming output
 
 
 class TestHttpcallStream(unittest.TestCase):

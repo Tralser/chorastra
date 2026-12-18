@@ -201,7 +201,7 @@ if __name__ == "__main__":
 
 
 class TestRelevoIntegrado(unittest.TestCase):
-    """Claude: puerta de V4 con proveedores simulados (sin comerciales ni tokens)."""
+    """Orchestrator handoff gate with simulated providers (no commercial calls or tokens)."""
 
     def setUp(self):
         import tempfile as _tf
@@ -225,7 +225,7 @@ class TestRelevoIntegrado(unittest.TestCase):
         tid, plan, dichos = self.pedir(["fake:ratelimit", "fake:fail", "fake:plan"])
         _, atts = self.store.task(tid)
         self.assertEqual([a["status"] for a in atts], ["rate_limited", "failed", "succeeded"])
-        self.assertEqual(len({a["prompt_sha"] for a in atts}), 1)          # mismo paquete en cada eslabón
+        self.assertEqual(len({a["prompt_sha"] for a in atts}), 1)          # same prompt package at each step in the chain
         self.assertEqual(sum(1 for a in atts if a["superseded_by"]), 2)
         import json as _j
         meta = _j.loads(self.store.task(tid)[0]["meta"])
@@ -246,7 +246,7 @@ class TestRelevoIntegrado(unittest.TestCase):
     def test_sin_comerciales_planifica_el_local_y_los_saltados_quedan_explicados(self):
         from synodia.orquestar import pedir_plan
         dichos = []
-        # claude y codex no están habilitados en esta config: se saltan con motivo; planifica el simulado local.
+        # claude and codex are not enabled in this config: skipped with a reason; the local simulated provider plans.
         tid, plan = pedir_plan(self.store, self.cfg, self.home, "x", "p", None, "work", ["claude", "codex", "fake:plan"],
                                ["fake"], say=dichos.append)
         self.assertTrue(any(d.startswith("orquestador claude saltado") for d in dichos))
@@ -275,6 +275,6 @@ class TestRelevoIntegrado(unittest.TestCase):
         self.assertEqual(ejecutar(self.store, tid, None, False, say=lambda m: None, run=run), 3)
         self.assertEqual(lanzados, [])
         self.assertEqual(ejecutar(self.store, tid, None, True, say=lambda m: None, run=run), 0)
-        self.assertEqual(len(lanzados), 1)                              # el paso 2 (codex) no está permitido
+        self.assertEqual(len(lanzados), 1)                              # step 2 (codex) is not allowed
         self.assertEqual(lanzados[0][4:9], ["ask", "-p", "fake", "--data", "personal"])
         self.assertEqual(lanzados[0][-2:], ["--", "escribe la prueba"])

@@ -1,4 +1,4 @@
-"""Modifica solo la variable de prueba y preserva los valores vacíos de Windows."""
+"""Modify only the test environment variable and preserve empty Windows values."""
 
 import os
 from contextlib import contextmanager

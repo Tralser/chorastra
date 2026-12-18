@@ -1,4 +1,4 @@
-"""Pruebas de ficha automática (D45), sin modelos ni procesos reales."""
+"""Tests for automatic project brief updates, without real models or processes."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ from synodia.store import Store
 
 
 class AdaptadorSimulado:
-    """Adaptador local de prueba que conserva el último prompt recibido."""
+    """Local test adapter that retains the last prompt received."""
 
     name = "qwen-4b"
     commercial = False
@@ -52,7 +52,7 @@ class AdaptadorSimulado:
 
 
 class TestFichaAuto(unittest.TestCase):
-    """Comprueba la selección, actualización, programación y gestión de fichas."""
+    """Verify selection, updating, scheduling, and management of project briefs."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -78,7 +78,7 @@ class TestFichaAuto(unittest.TestCase):
         tid, (aid,) = self.store.create_task(
             kind,
             objetivo,
-            [{"provider": "fake", "simulated": simulado}],   # registro en la base, sin llamar a nadie
+            [{"provider": "fake", "simulated": simulado}],   # database record only, no external calls
             meta=datos,
         )
         if estado is not None:

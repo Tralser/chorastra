@@ -1,15 +1,15 @@
-"""Catálogo de acciones de la interfaz (D41): cada subcomando de la CLI que tiene sentido desde la app, con sus
-opciones, validadas aquí antes de construir el argv. La página lo pide en GET /api/commands y lo usa para la paleta
-(Ctrl+K) y para un formulario genérico; POST /api/run lo ejecuta con la MISMA CLI, así que la política es idéntica.
+"""UI action catalog: every CLI subcommand that makes sense from the app, with its options validated here
+before building argv. The page fetches it at GET /api/commands for the command palette (Ctrl+K) and a
+generic form; POST /api/run executes it through the SAME CLI so policy is identical.
 
-Reglas:
-- Nunca se pasa una cadena a un shell: argv en lista; las opciones van como `--flag=valor` y los posicionales
-  después de `--`, así un valor que empieza por «-» no se toma como opción.
-- Lo que gasta cuota comercial o es irreversible (`risk`) devuelve primero una vista previa (`preview`): la propia
-  CLI en seco (sin --si), `ask --estimar` o la estimación de consumo.py; solo el segundo POST con confirm=true
-  añade la marca de confirmación (`confirm`). El clic es la aprobación, igual que en `aprobar-plan`.
-- Fuera del catálogo, con motivo: `ui` y `app` (son esta ventana) y `local` (servidor que vive hasta Ctrl+C; las
-  consultas ya levantan Strata bajo demanda).
+Rules:
+- Never pass a string to a shell: argv is a list; options use `--flag=value` and positionals follow `--`,
+  so a value starting with "-" is never parsed as an option.
+- Anything that spends commercial quota or is irreversible (`risk`) returns a preview first: the CLI
+  dry run (without --si), `ask --estimar`, or the estimate from consumo.py; only the second POST with
+  confirm=true adds the confirmation flag (`confirm`). The click is the approval, as in `aprobar-plan`.
+- Excluded from the catalog, with reason: `ui` and `app` (they are this window) and `local` (long-lived
+  server until Ctrl+C; queries already start Strata on demand).
 """
 from __future__ import annotations
 
@@ -28,11 +28,11 @@ EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"]
 DATA = ["personal", "public", "synthetic", "work"]
 BUDGETS = ["economico", "normal", "profundo"]
 MODOS = ["preguntar", "lectura", "edicion", "plan"]
-P = "providers"                                  # se resuelve con el registro de proveedores al servir el catálogo
+P = "providers"                                  # resolved from the provider registry when serving the catalog
 
 
 def F(n, t="text", flag=None, label=None, req=False, choices=None, join=None, dflt=None):
-    """Campo: nombre, tipo, opción (None = posicional), clave de etiqueta, obligatorio, opciones, unión de multi."""
+    """Field: name, type, option flag (None = positional), label key, required, choices, multi joiner."""
     f = {"n": n, "t": t, "flag": flag, "label": label or n, "req": req}
     if choices is not None:
         f["choices"] = choices
@@ -55,7 +55,7 @@ SESS = F("session", "name", "--session", "cmd_field_session")
 CATALOG = [
     C("local-models", "cmd_group_models", "cmd_title_local_models", ["local-models"],
       [F("discover", "bool", "--discover", "cmd_field_discover")]),
-    # 1. Consilio y modelos ------------------------------------------------------------------------------------------
+    # 1. Council and models -----------------------------------------------------------------------------------------
     C("models", "cmd_group_models", "cmd_title_models", ["models"],
       [F("refresh", "bool", "--refresh", "cmd_field_models_refresh"),
        F("list", "bool", "--list", "cmd_field_models_list")], timeout=120,
@@ -102,7 +102,7 @@ CATALOG = [
     C("sessions", "cmd_group_projects", "cmd_title_sessions", ["sessions"]),
     C("buscar", "cmd_group_projects", "cmd_title_buscar", ["buscar"],
       [F("texto", "text", None, "cmd_field_text", True), PROJ, F("n", "int", "-n", "cmd_field_max")]),
-    # 2. Plan y orquestador --------------------------------------------------------------------------------------------
+    # 2. Plan and orchestrator --------------------------------------------------------------------------------------
     C("orquestador", "cmd_group_orchestration", "cmd_title_orquestador", ["orquestador"],
       [F("proyecto", "name", None, "cmd_field_project", dflt="general"),
        F("cadena", "multi", "--cadena", "cmd_field_chain", choices=P, join=","),
@@ -124,7 +124,7 @@ CATALOG = [
     C("aprobar-plan", "cmd_group_orchestration", "cmd_title_aprobar_plan", ["aprobar-plan"], [TASK],
       run="launch", risk="gasto", confirm="--confirmo-gasto",
       help="cmd_help_aprobar_plan"),
-    # 3. Agente y cambios ----------------------------------------------------------------------------------------------
+    # 3. Agent and changes ------------------------------------------------------------------------------------------
     C("agente", "cmd_group_agents", "cmd_title_agente", ["agente"],
       [F("carpeta", "folder", None, "cmd_field_folder", True), F("tarea_txt", "area", None, "cmd_field_agent_task", True),
        F("provider", "choice", "--provider", "cmd_field_agent", choices=["agy", "claude", "codex"]), F("model", "text", "--model", "cmd_field_model"),
@@ -163,7 +163,7 @@ CATALOG = [
        F("herramientas", "text", "--herramientas", "cmd_field_tool_rules"), F("umbral", "int", "--umbral", "cmd_field_threshold")],
       help="cmd_help_permisos"),
     C("aprobaciones", "cmd_group_agents", "cmd_title_aprobaciones", ["aprobaciones"], [F("dias", "int", "--dias", "cmd_field_days")]),
-    # 4. Lo demás ------------------------------------------------------------------------------------------------------
+    # 4. Everything else --------------------------------------------------------------------------------------------
     C("nuevo", "cmd_group_projects", "cmd_title_nuevo", ["nuevo"],
       [F("carpeta", "folder", None, "cmd_field_folder", True), F("aprobar", "text", "--aprobar", "cmd_field_approve_items")],
       risk="irreversible", risk_if=("aprobar", True), confirm="--si", preview="dry",
@@ -221,8 +221,8 @@ BY_ID = {c["id"]: c for c in CATALOG}
 EXCLUDED = {"ui": "es esta misma ventana", "app": "es esta misma ventana",
             "local": "servidor hasta Ctrl+C; las consultas ya levantan Strata bajo demanda"}
 
-# D43: los mismos nombres que acepta la CLI para proyectos y sesiones (sessions.valid), p. ej. «2026-12-17 09:30»;
-# empiezan por letra o número, así que nunca se toman como opción, y van en argv sin shell.
+# Same names accepted by the CLI for projects and sessions (sessions.valid), e.g. "2026-01-15 09:30";
+# they start with a letter or digit, so they are never parsed as options, and pass in argv without a shell.
 NAME_RE = re.compile(r"^[\w][\w .:-]{0,59}$", re.UNICODE)
 TASK_RE = re.compile(r"^T-[A-Za-z0-9_-]{1,40}$")
 ATT_RE = re.compile(r"^A-[A-Za-z0-9_-]{1,40}$")
@@ -238,7 +238,7 @@ def _label(field: dict, tr: dict[str, str]) -> str:
 
 
 def catalog(provider_names: list[str], lang: str | None = None) -> dict:
-    """El catálogo para la página, con las opciones de proveedor resueltas. 0 tokens."""
+    """Catalog payload for the web page, with provider choices resolved. 0 tokens."""
     tr = _msg(lang)
     out = []
     for c in CATALOG:
@@ -273,7 +273,7 @@ def _text(v, field, tr: dict[str, str], limit=500):
 
 
 def _value(field: dict, v, providers: set[str], tr: dict[str, str]):
-    """Valida un valor y lo devuelve como lista de cadenas (vacía = no se pasa)."""
+    """Validate a field value and return it as a list of strings (empty = omitted)."""
     t = field["t"]
     lbl = _label(field, tr)
     if v is None or v == "" or v == [] or v is False:
@@ -342,7 +342,7 @@ def needs_confirm(cmd: dict, args: dict) -> bool:
 
 def build(cmd_id: str, args, providers: set[str], confirmed: bool = False, extra: list[str] | None = None,
           lang: str | None = None) -> list[str]:
-    """argv completo y validado. Lanza ValueError con un mensaje para la interfaz."""
+    """Full validated argv. Raises ValueError with a UI-facing message."""
     tr = _msg(lang)
     cmd = BY_ID.get(cmd_id)
     if not cmd:
@@ -373,12 +373,12 @@ def build(cmd_id: str, args, providers: set[str], confirmed: bool = False, extra
     if confirmed and cmd["confirm"]:
         opts.append(cmd["confirm"])
     opts += extra or []
-    pos = cmd["argv"][1:] + pos             # «plan ejecutar», «note add»…: palabras posicionales, tras «--»
+    pos = cmd["argv"][1:] + pos             # "plan ejecutar", "note add", etc.: positional words placed after "--"
     return [sys.executable, "-B", "-m", "synodia", cmd["argv"][0], *opts, *(["--", *pos] if pos else [])]
 
 
 def estimate_text(store, cfg, home: Path, cmd: dict, args: dict) -> str:
-    """Costo previsto sin llamar a nadie (consumo.estimate): fijo medido del cliente + prompt/4."""
+    """Predicted cost without calling any provider (consumo.estimate): measured client fixed cost + prompt/4."""
     from . import adapters as ad
     from . import orquesta
     from .consumo import estimate, render_estimate
@@ -403,8 +403,8 @@ def run_sync(argv: list[str], env: dict, cwd: Path, timeout: float = 60) -> dict
 
 
 def list_dirs(path: str | None, lang: str | None = None) -> dict:
-    """Selector de carpeta (D41): subcarpetas de una ruta local, solo lectura y 0 tokens. Sin ruta: el perfil del
-    usuario y las unidades. Los nombres que empiezan por «.» se omiten (configuración, no proyectos)."""
+    """Folder picker: subdirectories of a local path, read-only and 0 tokens. Without a path, returns the user
+    home directory and drive roots. Names starting with "." are skipped (config, not projects)."""
     tr = _msg(lang)
     base = Path(path).expanduser() if path else Path.home()
     if not base.is_dir():

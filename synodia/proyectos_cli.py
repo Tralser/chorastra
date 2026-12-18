@@ -1,4 +1,4 @@
-"""V5a (note 89): project and chat commands. All local, 0 tokens."""
+"""Project and chat commands. All local, 0 tokens."""
 from __future__ import annotations
 
 import sys
@@ -40,7 +40,7 @@ def cmd_chat(a) -> int:
             raise PolicyError(messages.text("cli_chat_err_exists", cfg, path=destino))
         destino.write_text(pj.exportar(store, a.proyecto, a.sesion), encoding="utf-8")
         print(messages.text("cli_chat_exported", cfg, path=destino))
-    if a.rama:          # V5b: edit/retry (without --incluir) or branch (with --incluir) from a turn
+    if a.rama:          # edit/retry (without --incluir) or branch (with --incluir) from a turn
         from .ramas import bifurcar
         r = bifurcar(store, a.proyecto, a.sesion, a.rama, a.incluir)
         print(messages.text("cli_chat_branched", cfg, project=a.proyecto, session=r["session"],

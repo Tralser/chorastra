@@ -1,4 +1,4 @@
-"""Backend de revisión de cambios y lanzamiento de agentes para la interfaz web (V1)."""
+"""Change review and agent launch backend for the web interface."""
 from __future__ import annotations
 
 import json
@@ -23,7 +23,7 @@ def _info_or_404(store, tid: str) -> dict:
 
 
 def get_changes(store, tid: str) -> dict:
-    """Devuelve metadatos de la copia de trabajo y los cambios respecto a la base."""
+    """Return working copy metadata and changes relative to the base."""
     info = _info_or_404(store, tid)
     task, _ = store.task(tid)
     meta = json.loads((task or {}).get("meta") or "{}")
@@ -73,7 +73,7 @@ def restart_check(store, home: Path, root: Path, tid: str, force: bool) -> dict:
 
 
 def get_stream(store, home: Path, tid: str, offset: int) -> dict:
-    """Lee líneas nuevas del stream de eventos del intento de agente y reporta si sigue vivo."""
+    """Read new lines from the agent attempt event stream and report whether it is still running."""
     if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
         raise ValueError("offset inválido")
     if not isinstance(tid, str) or not tid.strip():
@@ -90,7 +90,7 @@ def get_stream(store, home: Path, tid: str, offset: int) -> dict:
 
 
 def agent_argv(body: dict, home: Path | None = None) -> list[str]:
-    """Valida la petición de /api/agent y construye el argv de `synodia agente`."""
+    """Validate the /api/agent request and build the `synodia agente` argv."""
     if not isinstance(body, dict):
         raise ValueError("se espera un objeto JSON")
     raw_folder = body.get("folder")
@@ -130,7 +130,7 @@ def agent_argv(body: dict, home: Path | None = None) -> list[str]:
 
 
 def post_apply(store, tid: str, selection) -> dict:
-    """Valida la selección, aplica los cambios a la carpeta real y registra el resultado."""
+    """Validate the selection, apply changes to the real folder, and record the result."""
     info = _info_or_404(store, tid)
     if not isinstance(selection, dict):
         raise ValueError("selección inválida")
@@ -145,13 +145,13 @@ def post_apply(store, tid: str, selection) -> dict:
         else:
             raise ValueError(f"bloques inválidos para {path!r}")
     res = workcopy.apply(info, clean_sel)
-    store.set_meta(tid, "agent.applied", applied=res)      # misma forma que `synodia aplicar`
+    store.set_meta(tid, "agent.applied", applied=res)      # same shape as `synodia aplicar`
     permisos.record(store, tid, "aplicar", "ui", archivos=res["applied"])
     return res
 
 
 def post_discard(store, tid: str) -> dict:
-    """Elimina la copia de trabajo de una tarea de agente y registra el descarte."""
+    """Remove an agent task's working copy and record the discard."""
     info = _info_or_404(store, tid)
     workcopy.discard(info)
     store.set_meta(tid, "agent.discarded", discarded=True)
@@ -160,7 +160,7 @@ def post_discard(store, tid: str) -> dict:
 
 
 def approve_plan_argv(body: dict) -> list[str]:
-    """`synodia aprobar-plan` como proceso hijo: la ejecución dura minutos y no debe bloquear la petición."""
+    """Run `synodia aprobar-plan` as a child process: execution takes minutes and must not block the request."""
     tid = body.get("task") if isinstance(body, dict) else None
     if not isinstance(tid, str) or not tid.startswith("T-") or len(tid) > 64:
         raise ValueError("tarea inválida")

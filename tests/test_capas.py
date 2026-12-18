@@ -249,7 +249,7 @@ if __name__ == "__main__":
 
 
 class TestIntegracionSesion(unittest.TestCase):
-    """Claude: integración de capas con las sesiones reales (tareas + intentos) y el resumidor local."""
+    """Layer integration with real sessions (tasks + attempts) and the local summarizer."""
 
     def setUp(self):
         import time as _t

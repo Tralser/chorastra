@@ -1,4 +1,4 @@
-"""Pruebas unitarias para synodia.permisos."""
+"""Unit tests for synodia.permisos."""
 
 import os
 from pathlib import Path
@@ -157,7 +157,7 @@ class TestPermisos(unittest.TestCase):
 
 
 class TestIntegracionV2(unittest.TestCase):
-    """Integración con el agente (Claude): modo del proyecto, aprobar plan y acciones irreversibles con --si."""
+    """Agent integration (Claude): project mode, plan approval, and irreversible actions with --si."""
 
     def setUp(self):
         import subprocess
@@ -189,7 +189,7 @@ class TestIntegracionV2(unittest.TestCase):
     def test_plan_mode_then_approval_runs_editing_and_is_logged(self):
         from synodia import agent
         tid = agent.run_agent(self.store, self.cfg, self.home, self.repo, "Crea hola.txt", "fake",
-                              adapter=self.Fake())             # proyecto nuevo: modo «preguntar»
+                              adapter=self.Fake())             # new project: "preguntar" mode
         first = self.Fake.calls[-1]
         self.assertEqual(first["modo"], "preguntar")
         self.assertIn("NO edites", first["prompt"])
@@ -199,7 +199,7 @@ class TestIntegracionV2(unittest.TestCase):
         self.assertNotEqual(new, tid)
         rows = permisos.listar(self.store)
         self.assertEqual([(r["accion"], r["task_id"], r["nueva"]) for r in rows], [("plan", tid, new)])
-        with self.assertRaises(PolicyError):                    # un plan ya ejecutado no se aprueba dos veces
+        with self.assertRaises(PolicyError):                    # an already executed plan cannot be approved twice
             agent.approve_plan(self.store, self.cfg, self.home, new, adapter=self.Fake())
 
     def test_irreversible_actions_need_si_and_leave_a_record(self):

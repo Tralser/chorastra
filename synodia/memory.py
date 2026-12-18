@@ -5,7 +5,7 @@ Single source: Synodia's `notes` table. Each note is one line with id, kind, pro
   actions; decisions and evidence only if they touch the task (by terms). What does not fit is listed by id
   to request with `synodia note show <id>`, never silently omitted.
 - Write: agents do not write (they run without tools). They can propose with a line
-  `MEMORIA(tipo): texto` at the end of their answer; it stays as a proposal until accepted by a person or the
+  `MEMORIA(kind): text` at the end of their answer; it stays as a proposal until accepted by a person or the
   lead (`synodia memory accept <id>`), just like any other project write.
 """
 from __future__ import annotations
@@ -39,7 +39,7 @@ SHORT_STOP = set("que los las del con por una uno sin mas más hay son ser fue e
 
 
 def terms(text: str) -> set[str]:
-    """Words of 3+ letters and short project codes (D15, F3, C5, agy, 429) in lowercase without accents."""
+    """Words of 3+ letters and short alphanumeric codes (e.g. a15, agy, 429) in lowercase without accents."""
     words = re.findall(r"[a-z0-9_]{3,}|\b[a-z]\d{1,3}\b", fold(text or ""))
     return {w for w in words if w not in STOP and w not in SHORT_STOP}
 
@@ -52,7 +52,7 @@ def migrate(c):
 
 
 def _line(n) -> str:
-    keep = n["kind"] in ("objective", "rule") or len(n["text"]) <= LINE_MAX   # REV-05 #1: full rules
+    keep = n["kind"] in ("objective", "rule") or len(n["text"]) <= LINE_MAX   # keep full objective and rules
     text = n["text"] if keep else n["text"][:LINE_MAX - 1].rstrip() + "… (recortada)"
     return f"- [{n['id']}] {text}" + (f" ({n['ref']})" if n["ref"] else "")
 

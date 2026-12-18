@@ -1,4 +1,4 @@
-"""Servidor reemplazable de la app. Su configuración entra por stdin."""
+"""Replaceable app server. Receives its configuration via stdin."""
 from __future__ import annotations
 
 import json

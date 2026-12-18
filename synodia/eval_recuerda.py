@@ -1,4 +1,4 @@
-"""Local cross-chat memory measurement with synthetic data (D45)."""
+"""Local cross-chat memory measurement with synthetic data."""
 
 import json
 import subprocess

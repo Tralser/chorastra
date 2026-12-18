@@ -1,4 +1,4 @@
-"""Relevo determinista: se genera desde el estado persistido, sin pedir a ningún modelo que resuma."""
+"""Deterministic handoff: generated from persisted state without asking any model to summarize."""
 from __future__ import annotations
 
 import json
@@ -41,7 +41,7 @@ def usage_by_provider(store: Store, since: float = 0.0, include_simulated=False)
     for a in agg.values():
         with_usage = a["attempts"] - a["without_usage"]
         a["unknown_fields"] = sorted(f for f, n in a["unknown"].items() if n)
-        # Desconocido en todos: None. Desconocido en algunos: la suma es un mínimo, no un total.
+        # Unknown in all: None. Unknown in some: the sum is a lower bound, not a total.
         a["partial_fields"] = sorted(f for f, n in a["unknown"].items() if 0 < n < with_usage)
         for f, n in a.pop("unknown").items():
             if with_usage and n == with_usage:
@@ -52,7 +52,7 @@ def usage_by_provider(store: Store, since: float = 0.0, include_simulated=False)
 
 
 def headline(text: str, limit: int = 90) -> str:
-    """Titular de una nota: la primera frase (hasta «: » o «. »), sin pasar de `limit` caracteres."""
+    """Headline of a note: the first sentence (up to ': ' or '. '), capped at `limit` characters."""
     m = re.search(r"(:|\.)\s", text)
     head = text[:m.start()] if m and m.start() >= 12 else text
     return head if len(head) <= limit else head[:limit - 1].rstrip() + "…"
@@ -78,7 +78,7 @@ def render(store: Store, root: Path) -> str:
     for kind, title in (("objective", "Objetivo"), ("rule", "Reglas"), ("next", "Próximas acciones"), ("blocker", "Bloqueos"), ("decision", "Decisiones vigentes"),
                         ("evidence", "Evidencia registrada")):
         items = [n for n in notes if n["kind"] == kind]
-        if kind == "evidence":      # D27: solo id y titular; el texto entero con `synodia note show <id>`
+        if kind == "evidence":      # id and headline only; full text is retrieved with `synodia note show <id>`
             out += [f"## {title} (texto completo: `synodia note show <id>`)", ""] + (
                 [f"- [{n['id']}] {headline(n['text'])}" for n in items] or ["- (ninguna)"]) + [""]
             continue
