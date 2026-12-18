@@ -543,6 +543,8 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path).path
         limit = MAX_IMAGE_BYTES if u == "/api/image" else MAX_ADJUNTO_BYTES if u == "/api/attach" else 100_000
         if not 0 <= n <= limit:
+            if 0 < n <= limit + 262_144:
+                self.rfile.read(n)   # drain small oversized bodies so Windows does not RST before client reads 413
             self.close_connection = True
             return self._send(413 if n > limit else 400, {"error": "Content-Length inválido"})
         raw = self.rfile.read(n)     # read before rejecting: Windows resets the connection if an unread body remains
