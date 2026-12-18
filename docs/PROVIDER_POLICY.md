@@ -26,8 +26,9 @@ companies, and their names and trademarks belong to them.
   - Synodia never buys extra credits, never triggers paid top-ups, and never calls endpoints that reset or
     extend a limit.
 - **No account rotation.** Synodia does not switch between several accounts of the same provider to stretch a
-  quota. Each provider is one account: the one you signed in with. For clients that report which account is
-  signed in, Synodia blocks sending if that account changes, until you confirm it.
+  quota. Each provider is one account: the one you signed in with. For clients whose weekly quota reset
+  dates can be observed (Antigravity), Synodia derives a non-secret fingerprint from those dates and blocks
+  sending if they change prematurely before renewal, until you confirm the account.
 - **Personal use stays personal.** The interface listens only on your own machine (loopback), behind a
   per-session token. Synodia does not resell, share or expose your subscriptions to other people or
   services.
@@ -47,11 +48,14 @@ You use Synodia under your own agreements with each provider. Please read and fo
 usage policies and any limits on automated or programmatic use of your plan:
 
 - Anthropic: [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) ·
-  [Usage Policy](https://www.anthropic.com/legal/aup)
+  [Usage Policy](https://www.anthropic.com/legal/aup) ·
+  [Claude Code Legal and Compliance](https://code.claude.com/docs/en/legal-and-compliance)
 - OpenAI: [Terms of Use](https://openai.com/policies/terms-of-use) ·
-  [Usage Policies](https://openai.com/policies/usage-policies)
+  [Usage Policies](https://openai.com/policies/usage-policies) ·
+  [Codex Developer Docs](https://developers.openai.com/codex)
 - Google: [Terms of Service](https://policies.google.com/terms) ·
-  [Generative AI Prohibited Use Policy](https://policies.google.com/terms/generative-ai/use-policy)
+  [Generative AI Prohibited Use Policy](https://policies.google.com/terms/generative-ai/use-policy) ·
+  [Antigravity Additional Terms](https://antigravity.google/terms)
 
 ## If something here conflicts with a provider's rules
 
