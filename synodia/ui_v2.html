@@ -429,6 +429,52 @@
   .prop { border-top: 1px solid var(--brass-line); padding: 10px 0; }
   .prop .muted { font-size: 13px; }
 
+  /* ---------------- guided first-run setup & project folder diagnosis ---------------- */
+  .wizard { max-width: 720px; margin: 0 auto; padding: 14px 28px 44px; display: grid; gap: 18px; }
+  .whead h2 { margin: 0 0 6px; font: 600 22px var(--serif-h); color: var(--parch); }
+  .whead .desc { margin: 0; color: var(--muted); font: italic 14.5px/1.55 var(--serif-s); max-width: 62ch; }
+  .wbanner { border: 1px solid var(--brass-line); border-radius: 2px; padding: 10px 14px; background: var(--plate); font: 14px var(--serif-s); color: var(--muted); }
+  .wbanner.ok { border-color: var(--brass); color: var(--ok); }
+  .wsteps { list-style: none; margin: 0; padding: 0; display: grid; gap: 16px; }
+  .wstep { display: grid; grid-template-columns: 28px minmax(0, 1fr); gap: 14px; align-items: start; border-top: 1px solid var(--brass-line); padding-top: 16px; }
+  .wstep .dot { width: 28px; height: 28px; border-radius: 50%; border: 1px solid var(--brass-dim); display: grid; place-items: center; font: 600 12px var(--num); color: var(--muted); }
+  .wstep.ok .dot { background: var(--brass); color: #1b1407; border-color: var(--brass); }
+  .wstep.on .dot { border-color: var(--live); color: var(--live); }
+  .wbody { display: grid; gap: 10px; min-width: 0; }
+  .wbody > .seg { justify-self: start; }
+  .wbody h3 { margin: 2px 0 0; font: 600 16px var(--serif-h); color: var(--parch); }
+  .wbody .wdesc { margin: 0; color: var(--muted); font: italic 13.5px var(--serif-s); }
+  .wclients { display: grid; gap: 6px; }
+  .wclient { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; font: 14px var(--serif-s); color: var(--parch); padding: 4px 0; }
+  .wclient .wname { min-width: 72px; font-weight: 600; }
+  .wclient .wst { color: var(--muted); }
+  .wclient .wst.ok { color: var(--ok); }
+  .wclient .wst.warn { color: var(--amber); }
+  .wclient a { color: var(--amber); text-decoration: none; border-bottom: 1px dotted var(--brass-dim); }
+  .wclient a:hover { border-bottom-color: var(--amber); }
+  .wcode { font: 12.5px var(--code); color: var(--amber); background: #ffffff08; border: 1px solid var(--brass-line); border-radius: 2px; padding: 1px 6px; }
+  .paid-gate { border: 1px solid var(--brass-dim); border-radius: 2px; background: var(--plate); padding: 10px 12px; display: grid; gap: 8px; }
+  .paid-gate p { margin: 0; font: 14px var(--serif-s); color: var(--parch); }
+  .wfoot { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--brass-line); padding-top: 16px; }
+  .wfoot .ghost:last-child { margin-left: auto; }
+  .proj-folder { border-top: 1px solid var(--brass-line); margin-top: 14px; padding-top: 6px; display: grid; gap: 8px; }
+  .init-path { font: 12.5px var(--code); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+  .init-path bdi { direction: ltr; }
+  .init-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .init-badge { font: 600 11.5px var(--num); letter-spacing: .04em; text-transform: uppercase; border: 1px solid var(--brass-line); border-radius: 2px; padding: 1px 7px; color: var(--muted); }
+  .init-badge.ok { border-color: var(--ok); color: var(--ok); }
+  .init-badge.warn { border-color: var(--amber); color: var(--amber); }
+  .init-box { display: grid; gap: 8px; }
+  .init-box details summary { cursor: pointer; font: 13.5px var(--serif-s); color: var(--muted); }
+  .init-box details summary:hover { color: var(--parch); }
+  .init-box .checks { margin-top: 6px; font-size: 13px; }
+  .init-props { display: grid; gap: 6px; }
+  .init-item { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; align-items: start; font: 13.5px/1.4 var(--serif-s); color: var(--parch); cursor: pointer; padding: 4px 0; border-top: 1px solid var(--brass-line); }
+  .init-item input { accent-color: var(--brass); margin: 3px 0 0; }
+  .init-item code { font: 12px var(--code); color: var(--amber); }
+  .init-item .muted { display: block; font: italic 12.5px var(--serif-s); color: var(--muted); }
+  .menu.floating { position: fixed; bottom: auto; z-index: 40; }
+
   .keys { position: fixed; right: 18px; bottom: 18px; background: #0d1528; border: 1px solid var(--brass-dim); border-radius: 2px; padding: 12px 16px;
     box-shadow: 0 24px 60px -24px #000; z-index: 20; font: 14px var(--serif-s); }
   .keys h4 { margin: 0 0 6px; font: 600 15px var(--serif-h); }

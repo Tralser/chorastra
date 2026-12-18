@@ -159,17 +159,15 @@ function go(v) {
 const openChat = (project, session) => go({ kind: "chat", project, session });
 const openHome = project => go({ kind: "home", project });
 const openSettings = project => go({ kind: "settings", project: project || view.project });
+const openWelcome = project => go({ kind: "welcome", project: project || view.project });
 let providerSetup = null;
 async function loadProviderSetup() {
   const [status, data] = await api("/api/provider-setup");
   if (status === 200) providerSetup = data;
   return providerSetup;
 }
-function providerControls(project) {
-  const block = el("section"), output = el("p", "note");
-  const head = el("h2", null, uiText("model_settings"));
-  const langGrid = el("div", "set"), langSeg = el("div", "seg");
-  const langBtns = [];
+function languageSegment(outputEl) {
+  const seg = el("div", "seg"), btns = [];
   for (const [value, key] of [["en", "english"], ["es", "spanish"]]) {
     const b = el("button", null, uiText(key));
     b.type = "button";
@@ -177,20 +175,37 @@ function providerControls(project) {
     b.setAttribute("aria-pressed", String(globalThis.synodiaLocale.language === value));
     b.onclick = async () => {
       if (globalThis.synodiaLocale.language === value) return;
-      langBtns.forEach(x => { x.disabled = true; });
+      btns.forEach(x => { x.disabled = true; });
       try {
         const [code, result] = await api("/api/provider-setup", { action: "language", language: value });
         if (code !== 200) throw Error(result.error || uiText("save_failed"));
         location.reload();
       } catch (error) {
-        output.textContent = error.message;
-        langBtns.forEach(x => { x.disabled = false; });
+        if (outputEl) outputEl.textContent = error.message;
+        btns.forEach(x => { x.disabled = false; });
       }
     };
-    langBtns.push(b);
-    langSeg.append(b);
+    btns.push(b);
+    seg.append(b);
   }
-  langGrid.append(el("span", null, uiText("language")), langSeg);
+  return seg;
+}
+function paidConfirmGate(onConfirm, onCancel) {
+  const gate = el("div", "paid-gate");
+  gate.append(el("p", null, uiText("confirm_paid")));
+  const row = el("div", "acts-row");
+  row.append(
+    mainBtn(uiText("confirm"), onConfirm, "go", "paid:confirm"),
+    ghostBtn(uiText("cancel"), onCancel, "paid:cancel"),
+  );
+  gate.append(row);
+  return gate;
+}
+function providerControls(project) {
+  const block = el("section"), output = el("p", "note");
+  const head = el("h2", null, uiText("model_settings"));
+  const langGrid = el("div", "set");
+  langGrid.append(el("span", null, uiText("language")), languageSegment(output));
   const paint = async (initial) => {
     block.querySelector(".provider-options")?.remove();
     output.textContent = uiText("checking_providers");
@@ -218,14 +233,22 @@ function providerControls(project) {
         else line.append(uiText("status_unknown"));
         options.append(line);
       }
-      const paid = el("label", "paid-opt"), check = el("input");
+      const paid = el("label", "paid-opt"), check = el("input"), gateSlot = el("div");
       check.type = "checkbox"; check.checked = data.allow_commercial;
       check.onchange = async () => {
-        if (check.checked && !confirm(uiText("confirm_paid"))) { check.checked = false; return; }
-        await save({ action: "paid", enabled: check.checked });
+        gateSlot.textContent = "";
+        if (check.checked) {
+          check.checked = false;
+          gateSlot.append(paidConfirmGate(
+            () => save({ action: "paid", enabled: true }),
+            () => { gateSlot.textContent = ""; },
+          ));
+          return;
+        }
+        await save({ action: "paid", enabled: false });
       };
       paid.append(check, " ", uiText("allow_paid"));
-      options.append(paid);
+      options.append(paid, gateSlot);
       for (const local of data.local) options.append(el("p", "note", `${local.name} · ${local.model} · ${local.ready ? uiText("ready") : uiText("unavailable")}`));
       function selectAction(label, values, action, field) {
         if (!values.length) return;
@@ -243,7 +266,10 @@ function providerControls(project) {
       block.append(options);
     } catch (e) { output.textContent = e.message; }
   };
-  head.append(ghostBtn(uiText("configure_models"), () => paint(), "setup:open"));
+  head.append(
+    ghostBtn(uiText("setup_guide"), () => openWelcome(project), "setup:wizard"),
+    ghostBtn(uiText("configure_models"), () => paint(), "setup:open"),
+  );
   block.append(head, langGrid, output);
   if (providerSetup && !providerSetup.ready.length) paint(providerSetup);
   return block;
@@ -261,6 +287,8 @@ function renderAll(scroll) {
   const chat = view.kind === "chat";
   $("v-chat").style.display = chat ? "contents" : "none";
   $("v-page").hidden = chat;
+  $("composer").hidden = view.kind === "welcome";
+  $("hint").hidden = view.kind === "welcome";
   if (chat) { renderOrrery(); renderLog(scroll); } else renderPage();
   renderPanel(); paintModels(); clock();
 }
@@ -441,6 +469,9 @@ function renderTop() {
   } else if (view.kind === "home") {
     $("title").textContent = view.project; $("title").title = "";
     $("where").textContent = uiText(n === 1 ? "project_chats_one" : "project_chats_other", { count: n });
+  } else if (view.kind === "welcome") {
+    $("title").textContent = uiText("welcome_title"); $("title").title = "";
+    $("where").textContent = uiText("welcome_where");
   } else {
     $("title").textContent = uiText("settings"); $("title").title = "";
     $("where").textContent = uiText("of_project", { project: view.project });
@@ -1414,14 +1445,18 @@ $("mbtn").onclick = e => {
   buildMenu(); $("menu").hidden = false; $("mbtn").setAttribute("aria-expanded", "true");
   const f = $("menu").querySelector("input"); if (f) f.focus();
 };
+let folderAnchor = null;
 function hideMenus() {
   for (const [m, b] of [["menu", "mbtn"], ["fmenu", "folder"], ["moreMenu", "moreBtn"]]) { $(m).hidden = true; $(b).setAttribute("aria-expanded", "false"); }
+  $("fmenu").classList.remove("floating"); $("fmenu").style.left = ""; $("fmenu").style.top = "";
+  if (folderAnchor) { folderAnchor.setAttribute("aria-expanded", "false"); folderAnchor = null; }
   $("ctx").hidden = true; if (ctxAnchor) { ctxAnchor.setAttribute("aria-expanded", "false"); ctxAnchor = null; }
 }
 document.addEventListener("click", e => {
   if (!e.target.isConnected) return;        // el menú se rehízo bajo el clic (una opción cambiada): sigue abierto
-  for (const [m, b] of [["menu", "mbtn"], ["fmenu", "folder"], ["moreMenu", "moreBtn"]])
+  for (const [m, b] of [["menu", "mbtn"], ["moreMenu", "moreBtn"]])
     if (!$(m).hidden && !$(m).contains(e.target) && !$(b).contains(e.target)) { $(m).hidden = true; $(b).setAttribute("aria-expanded", "false"); }
+  if (!$("fmenu").hidden && !$("fmenu").contains(e.target) && !$("folder").contains(e.target) && !(folderAnchor && folderAnchor.contains(e.target))) hideMenus();
   if (!$("ctx").hidden && !$("ctx").contains(e.target) && !(ctxAnchor && ctxAnchor.contains(e.target))) hideMenus();
 });
 
@@ -1466,16 +1501,45 @@ async function buildFolders(path) {
   m.append(use);
   const f = m.querySelector("[data-k='f:usar']"); if (f && !path) f.focus();
 }
+async function openFolderPicker(anchor) {
+  const m = $("fmenu"), again = !m.hidden && folderAnchor === anchor;
+  hideMenus();
+  if (again) return;
+  folderAnchor = anchor;
+  anchor.setAttribute("aria-expanded", "true");
+  const isComposer = anchor === $("folder");
+  m.classList.toggle("floating", !isComposer);
+  m.hidden = false;
+  await buildFolders(folderOf());
+  if (!isComposer && !m.hidden) {
+    const r = anchor.getBoundingClientRect(), w = m.offsetWidth || 320, h = m.offsetHeight || 300;
+    const x = r.left + w + 8 <= innerWidth ? r.left : r.right - w;
+    m.style.left = Math.max(8, Math.min(innerWidth - w - 8, x)) + "px";
+    m.style.top = (r.bottom + h + 8 > innerHeight ? Math.max(8, r.top - h - 6) : r.bottom + 6) + "px";
+  }
+}
 function chooseFolder(p) {
   store.set(folderKey(), p);
   store.set("orqFolders", [p, ...store.get("orqFolders", []).filter(x => x !== p)].slice(0, 8));
-  hideMenus(); paintFolder(); paintHint(); $("prompt").focus();
+  delete initCache[p];
+  hideMenus(); paintFolder(); paintHint();
+  if (view.kind === "home") {
+    paintProjectFolder(view.project, true);
+    return;
+  }
+  $("prompt").focus();
+  loadProjectInit(p, true).then(diag => {
+    if (!diag || diag.status === "ordenada" || !diag.proposals.length || folderOf() !== p) return;
+    const h = $("hint"); h.className = "hint"; h.textContent = "";
+    h.append(uiText("init_prepare_hint", { count: diag.proposals.length, status: diag.status_label }), " ");
+    const b = el("button", "suggest", uiText("init_prepare_btn")); b.type = "button";
+    b.onclick = () => openHome(view.project);
+    h.append(b);
+  });
 }
 $("folder").onclick = async e => {
-  e.stopPropagation(); const open = $("fmenu").hidden; hideMenus();
-  if (!open) return;
-  $("fmenu").hidden = false; $("folder").setAttribute("aria-expanded", "true");
-  await buildFolders(folderOf());
+  e.stopPropagation();
+  await openFolderPicker($("folder"));
 };
 
 /* adjuntos: imágenes por /api/image (D26) y texto por /api/attach (V5c); el envío solo lleva su hash */
@@ -1996,12 +2060,323 @@ async function renderPage() {
     const [code, d] = await api("/api/project?project=" + encodeURIComponent(view.project));
     if (my !== pageSeq || view.kind !== "home") return;
     keepFocus(box, () => { box.textContent = ""; box.append(homeEl(code === 200 ? d : { instrucciones: "", conocimiento: [], error: d.error })); });
+    paintProjectFolder(view.project, false);
+  } else if (view.kind === "welcome") {
+    if (box.dataset.k === `welcome:${view.project}` && box.querySelector(".wizard")) return;
+    keepFocus(box, () => { box.textContent = ""; box.append(welcomeEl()); });
   } else {           // D46: se dibuja al momento; el sondeo no la rehace (perdía lo que tocabas); la salud llega después
     if (box.dataset.k === `settings:${view.project}` && box.querySelector(".settings")) { paintHealth(); return; }
     keepFocus(box, () => { box.textContent = ""; box.append(settingsEl()); });
     loadHealth(false);
   }
   box.dataset.k = `${view.kind}:${view.project}`;
+}
+function welcomeEl() {
+  const project = view.project, wrap = el("div", "wizard");
+  const head = el("div", "whead");
+  head.append(el("h2", null, uiText("welcome_title")), el("p", "desc", uiText("welcome_subtitle")));
+  const banner = el("div", "wbanner", uiText("checking_providers"));
+  const body = el("div");
+  const statusNote = el("p", "note");
+  const foot = el("div", "wfoot");
+  wrap.append(head, banner, body, statusNote, foot);
+
+  const paint = async (initial) => {
+    statusNote.className = "note";
+    statusNote.textContent = initial ? "" : uiText("checking_providers");
+    const data = initial || await loadProviderSetup();
+    body.textContent = "";
+    foot.textContent = "";
+    if (!data) {
+      banner.className = "wbanner";
+      banner.textContent = uiText("setup_unavailable");
+      statusNote.className = "note err";
+      statusNote.textContent = uiText("setup_unavailable");
+      foot.append(
+        ghostBtn(uiText("check_again"), () => paint(), "w:refresh"),
+        ghostBtn(uiText("welcome_skip"), () => openHome(project), "w:skip"),
+      );
+      return;
+    }
+    statusNote.textContent = "";
+    const readyCount = data.ready.length;
+    banner.className = "wbanner";
+    if (readyCount > 0) banner.classList.add("ok");
+    banner.textContent = readyCount === 1
+      ? uiText("welcome_ready_banner_one")
+      : readyCount > 1
+        ? uiText("welcome_ready_banner_other", { count: readyCount })
+        : uiText("welcome_need_one");
+
+    const save = async payload => {
+      statusNote.className = "note";
+      statusNote.textContent = "";
+      const [code, result] = await api("/api/provider-setup", { ...payload, project });
+      if (code !== 200) {
+        statusNote.className = "note err";
+        statusNote.textContent = result.error || uiText("save_failed");
+        return;
+      }
+      await Promise.all([refresh(), ensureSettings(project, true)]);
+      await paint();
+    };
+
+    const steps = el("ol", "wsteps");
+
+    // Step 1: Language
+    const s1 = el("li", "wstep"), s1Body = el("div", "wbody");
+    s1.classList.add("ok");
+    s1Body.append(el("h3", null, uiText("welcome_step_lang")), el("p", "wdesc", uiText("welcome_step_lang_desc")), languageSegment(statusNote));
+    s1.append(el("span", "dot", "1"), s1Body);
+    steps.append(s1);
+
+    // Step 2: Free local models
+    const s2 = el("li", "wstep"), s2Body = el("div", "wbody");
+    const hasLocalReady = data.local.some(x => x.ready);
+    if (hasLocalReady) s2.classList.add("ok");
+    else if (data.detected.length) s2.classList.add("on");
+    s2Body.append(el("h3", null, uiText("welcome_step_local")), el("p", "wdesc", uiText("welcome_step_local_desc")));
+    const configuredModels = new Set(data.local.filter(x => x.style === "ollama").map(x => x.model));
+    if (data.local.length) {
+      const list = el("div", "wclients");
+      for (const local of data.local) {
+        const row = el("div", "wclient");
+        const st = el("span", "wst", `${local.model} · ${local.ready ? uiText("ready") : uiText("unavailable")}`);
+        st.classList.add(local.ready ? "ok" : "warn");
+        row.append(el("span", "wname", local.name), st);
+        list.append(row);
+      }
+      s2Body.append(list);
+    }
+    if (data.detected.length) {
+      s2Body.append(el("p", "note", uiText("welcome_ollama_pick")));
+      const chips = el("div", "chain");
+      for (const model of data.detected) {
+        const added = configuredModels.has(model);
+        const btn = el("button", "chip");
+        btn.type = "button";
+        btn.dataset.k = "w:ollama:" + model;
+        btn.setAttribute("aria-pressed", String(added));
+        btn.disabled = added;
+        btn.append(el("span", "ord", added ? "✓" : "+"), model);
+        if (added) btn.append(" · ", uiText("welcome_ollama_added"));
+        else btn.onclick = () => save({ action: "local", model });
+        chips.append(btn);
+      }
+      s2Body.append(chips);
+    } else if (!data.local.length) {
+      const none = el("p", "note");
+      none.append(uiText("welcome_ollama_none"), " ", el("code", "wcode", uiText("welcome_ollama_cmd")));
+      s2Body.append(none);
+    }
+    s2.append(el("span", "dot", "2"), s2Body);
+    steps.append(s2);
+
+    // Step 3: Paid plans
+    const s3 = el("li", "wstep"), s3Body = el("div", "wbody");
+    const hasPaidReady = data.clients.some(c => c.status === "ready" && c.enabled);
+    const hasPaidSignedIn = data.clients.some(c => c.status === "ready");
+    if (hasPaidReady) s3.classList.add("ok");
+    else if (hasPaidSignedIn) s3.classList.add("on");
+    s3Body.append(el("h3", null, uiText("welcome_step_paid")), el("p", "wdesc", uiText("welcome_step_paid_desc")));
+    const clist = el("div", "wclients");
+    for (const provider of data.clients) {
+      const row = el("div", "wclient");
+      row.append(el("span", "wname", nice(provider.name)));
+      const st = el("span", "wst");
+      if (provider.status === "ready" && provider.enabled) {
+        st.classList.add("ok");
+        st.textContent = `✓ ${uiText("ready")}`;
+      } else if (provider.status === "ready") {
+        st.classList.add("warn");
+        st.textContent = `! ${uiText("paid_disabled")}`;
+      } else if (provider.status === "signed_out") {
+        st.classList.add("warn");
+        st.append(`! ${uiText("welcome_run_login")} `, el("code", "wcode", provider.login));
+      } else if (provider.status === "missing") {
+        const link = el("a", null, uiText("install_instructions"));
+        link.href = provider.install; link.target = "_blank"; link.rel = "noopener noreferrer";
+        st.append(`○ ${uiText("welcome_not_installed")} · `, link);
+      } else {
+        st.textContent = `! ${uiText("status_unknown")}`;
+      }
+      row.append(st);
+      clist.append(row);
+    }
+    s3Body.append(clist);
+    const paidRow = el("div", "acts-row"), gateSlot = el("div");
+    if (data.allow_commercial) {
+      s3Body.append(el("p", "note", uiText("welcome_paid_active")));
+      paidRow.append(ghostBtn(uiText("welcome_disable_paid"), () => save({ action: "paid", enabled: false }), "w:paid:off"));
+    } else {
+      paidRow.append(mainBtn(uiText("welcome_enable_paid"), () => {
+        gateSlot.textContent = "";
+        gateSlot.append(paidConfirmGate(
+          () => save({ action: "paid", enabled: true }),
+          () => { gateSlot.textContent = ""; },
+        ));
+      }, "", "w:paid:on"));
+    }
+    s3Body.append(paidRow, gateSlot);
+    s3.append(el("span", "dot", "3"), s3Body);
+    steps.append(s3);
+
+    body.append(steps);
+
+    const startBtn = mainBtn(uiText("welcome_start_chat"), () => newChat(project), "go", "w:start");
+    startBtn.disabled = readyCount === 0;
+    foot.append(
+      startBtn,
+      ghostBtn(uiText("check_again"), () => paint(), "w:refresh"),
+      ghostBtn(uiText("welcome_skip"), () => openHome(project), "w:skip"),
+    );
+  };
+  paint(providerSetup);
+  return wrap;
+}
+const initCache = {};
+const initSelection = {};
+async function loadProjectInit(folder, force) {
+  if (!folder) return null;
+  if (!force && initCache[folder]) return initCache[folder];
+  const [code, data] = await api("/api/project-init?path=" + encodeURIComponent(folder));
+  if (code !== 200) return { error: data.error || uiText("init_err_path") };
+  initCache[folder] = data;
+  return data;
+}
+function projectFolderEl(project) {
+  const sec = el("div", "proj-folder");
+  sec.id = "projFolderBox";
+  sec.dataset.project = project;
+  return sec;
+}
+async function paintProjectFolder(project, force) {
+  const box = $("projFolderBox");
+  if (!box || box.dataset.project !== project) return;
+  const folder = store.get("orqFolder:" + project, null);
+  box.textContent = "";
+  const head = el("h2", null, uiText("project_folder_heading"));
+  const pickBtn = el("button", "ghost", uiText(folder ? "change_folder" : "link_folder"));
+  pickBtn.type = "button";
+  pickBtn.dataset.k = "h:folder";
+  pickBtn.setAttribute("aria-haspopup", "true");
+  pickBtn.setAttribute("aria-expanded", "false");
+  pickBtn.onclick = async e => { e.stopPropagation(); await openFolderPicker(pickBtn); };
+  head.append(pickBtn);
+  if (folder) head.append(ghostBtn(uiText("check_folder"), () => paintProjectFolder(project, true), "h:folder-check"));
+  box.append(head);
+  if (!folder) {
+    box.append(el("p", "muted", uiText("no_folder_linked")));
+    return;
+  }
+  const pathRow = el("div", "init-path");
+  pathRow.title = folder;
+  pathRow.append(el("bdi", null, folder));
+  const content = el("div", "init-box");
+  content.append(el("p", "note", uiText("init_checking")));
+  box.append(pathRow, content);
+
+  const diag = await loadProjectInit(folder, force);
+  if (!box.isConnected || box.dataset.project !== project || store.get("orqFolder:" + project, null) !== folder) return;
+  content.textContent = "";
+  if (!diag || diag.error) {
+    const err = el("p", "note", (diag && diag.error) || uiText("init_err_path"));
+    err.classList.add("err");
+    content.append(err);
+    return;
+  }
+  const stRow = el("div", "init-head");
+  const badge = el("span", "init-badge", diag.status_label);
+  badge.classList.add(diag.status === "ordenada" ? "ok" : "warn");
+  stRow.append(badge);
+  content.append(stRow);
+
+  const okCount = diag.findings.filter(f => f.ok).length;
+  const det = el("details");
+  det.append(el("summary", null, uiText("init_findings_toggle", { ok: okCount, total: diag.findings.length })));
+  const checks = el("div", "checks");
+  for (const f of diag.findings) {
+    checks.append(el("div", f.ok ? "ok" : "warn", `${f.ok ? "✓" : "!"} ${f.text}`));
+  }
+  det.append(checks);
+  content.append(det);
+
+  if (!diag.proposals.length) {
+    const okMsg = el("p", "note", `✓ ${uiText("init_tidy_ready")}`);
+    okMsg.classList.add("ok");
+    content.append(okMsg);
+    return;
+  }
+
+  content.append(el("p", "note", uiText("init_proposals_heading")));
+  const propList = el("div", "init-props");
+  const validNums = new Set(diag.proposals.map(x => x.n));
+  const savedSel = initSelection[folder];
+  const selected = savedSel
+    ? new Set([...savedSel].filter(n => validNums.has(n)))
+    : new Set(diag.proposals.filter(x => x.type !== "mover").map(x => x.n));
+  initSelection[folder] = selected;
+  const resMsg = el("p", "note");
+  const applyBtn = mainBtn(uiText("init_apply_selected", { count: selected.size }), async () => {
+    if (!selected.size) {
+      resMsg.className = "note err";
+      resMsg.textContent = uiText("init_select_one");
+      return;
+    }
+    applyBtn.disabled = true;
+    applyBtn.textContent = uiText("init_applying");
+    resMsg.className = "note";
+    resMsg.textContent = "";
+    try {
+      const [code, res] = await api("/api/project-init", {
+        path: folder,
+        approved: [...selected].sort((a, b) => a - b),
+        confirm: true,
+      });
+      if (code !== 200) {
+        resMsg.className = "note err";
+        resMsg.textContent = res.error || uiText("error_generic");
+        applyBtn.disabled = false;
+        applyBtn.textContent = uiText("init_apply_selected", { count: selected.size });
+        return;
+      }
+      initCache[folder] = res.diagnosis;
+      delete initSelection[folder];
+      const done = (res.results || []).filter(r => r.done).length;
+      await paintProjectFolder(project, false);
+      const refreshedBox = $("projFolderBox");
+      if (refreshedBox) {
+        const doneMsg = el("p", "note", uiText("init_applied_summary", { done, total: (res.results || []).length }));
+        doneMsg.classList.add("ok");
+        refreshedBox.append(doneMsg);
+      }
+    } catch (e) {
+      resMsg.className = "note err";
+      resMsg.textContent = String(e.message || e);
+      applyBtn.disabled = false;
+      applyBtn.textContent = uiText("init_apply_selected", { count: selected.size });
+    }
+  }, "go", "h:init-apply");
+  const syncApply = () => {
+    applyBtn.disabled = selected.size === 0;
+    applyBtn.textContent = uiText("init_apply_selected", { count: selected.size });
+  };
+  for (const prop of diag.proposals) {
+    const row = el("label", "init-item"), chk = el("input"), txt = el("span");
+    chk.type = "checkbox";
+    chk.checked = selected.has(prop.n);
+    chk.onchange = () => {
+      if (chk.checked) selected.add(prop.n); else selected.delete(prop.n);
+      syncApply();
+    };
+    txt.append(prop.type_label, " ", el("code", null, prop.path), el("span", "muted", prop.reason));
+    row.append(chk, txt);
+    propList.append(row);
+  }
+  syncApply();
+  const acts = el("div", "acts-row");
+  acts.append(applyBtn);
+  content.append(propList, acts, resMsg);
 }
 const openHidden = new Set();
 const FICHA_HEADINGS = [
@@ -2103,6 +2478,7 @@ function homeEl(d) {
     det.append(hl); left.append(det);
   }
   const aside = el("section", "aside");
+  aside.append(projectFolderEl(p));
   const hi = el("h2", null, uiText("instructions")), ip = el("p", "clamp", d.instrucciones || uiText("no_instructions"));
   if (!d.instrucciones) ip.classList.add("muted");
   hi.append(ghostBtn(uiText("edit_lower"), async () => {
@@ -2333,5 +2709,5 @@ setMode(mode);
 paintChips();
 refresh().then(async () => {
   paintFolder(); paintHint(); poll();
-  if (!sessions.length && (await loadProviderSetup())?.ready.length === 0 && view.kind !== "settings") openSettings();
+  if (!sessions.length && (await loadProviderSetup())?.ready.length === 0 && view.kind !== "settings" && view.kind !== "welcome") openWelcome();
 }).catch(e => { if (e.message !== "403") $("where").textContent = uiText("connection_failed"); });

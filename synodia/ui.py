@@ -259,6 +259,60 @@ def image_paths(shas, home: Path) -> list[Path]:
     return out
 
 
+def project_init_payload(folder: str, cfg: dict) -> dict:
+    """Return a sanitized `synodia init` diagnosis for an existing, non-protected folder (0 tokens)."""
+    from . import asistente
+    from .policy import is_protected
+    if not isinstance(folder, str) or not folder.strip():
+        raise ValueError(messages.text("init_err_path", cfg))
+    root = Path(folder).expanduser().resolve()
+    if not root.is_dir() or is_protected(root):
+        raise ValueError(messages.text("init_err_path", cfg))
+    diag = asistente.diagnosticar(root, cfg=cfg)
+    status = diag["estado"]
+    return {
+        "folder": diag["carpeta"],
+        "status": status,
+        "status_label": messages.text(asistente._STATUS_KEYS[status], cfg) if status in asistente._STATUS_KEYS else status,
+        "findings": [{"ok": bool(h["ok"]), "text": h["texto"]} for h in diag["hallazgos"]],
+        "proposals": [
+            {
+                "n": p["n"],
+                "type": p["tipo"],
+                "type_label": messages.text(asistente._TYPE_KEYS[p["tipo"]], cfg) if p["tipo"] in asistente._TYPE_KEYS else p["tipo"],
+                "path": p["ruta"],
+                "reason": p["motivo"],
+            }
+            for p in diag["propuestas"]
+        ],
+    }
+
+
+def apply_project_init(folder: str, approved, confirm, cfg: dict) -> dict:
+    """Apply explicitly confirmed `synodia init` proposals and return results plus fresh diagnosis."""
+    from . import asistente
+    from .policy import is_protected
+    if confirm is not True:
+        raise ValueError(messages.text("init_err_confirm", cfg))
+    if not isinstance(folder, str) or not folder.strip():
+        raise ValueError(messages.text("init_err_path", cfg))
+    root = Path(folder).expanduser().resolve()
+    if not root.is_dir() or is_protected(root):
+        raise ValueError(messages.text("init_err_path", cfg))
+    if not isinstance(approved, list) or not approved or not all(type(x) is int and x > 0 for x in approved):
+        raise ValueError(messages.text("init_err_approved", cfg))
+    diag = asistente.diagnosticar(root, cfg=cfg)
+    valid_nums = {p["n"] for p in diag["propuestas"]}
+    chosen = set(approved)
+    if not chosen.issubset(valid_nums):
+        raise ValueError(messages.text("init_err_approved", cfg))
+    res = asistente.aplicar(root, diag, chosen, cfg=cfg)
+    return {
+        "results": [{"n": r["n"], "done": bool(r["hecho"]), "detail": r["detalle"]} for r in res],
+        "diagnosis": project_init_payload(str(root), cfg),
+    }
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "synodia-ui"
 
@@ -412,7 +466,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(400, {"error": str(e)})
         if u.path == "/api/provider-setup":
             from .provider_setup import inspect
-            return self._send(200, inspect(st, load_config(self.server.home)))
+            cfg = load_config(self.server.home)
+            return self._send(200, {**inspect(st, cfg), "language": messages.language(cfg)})
+        if u.path == "/api/project-init":
+            qs = parse_qs(u.query)
+            folder = qs.get("path", [""])[0]
+            try:
+                return self._send(200, project_init_payload(folder, load_config(self.server.home)))
+            except (PolicyError, ValueError) as e:
+                return self._send(400, {"error": str(e)})
         if u.path == "/api/settings":
             try:
                 return self._send(200, settings_get(self.server.home, load_config(self.server.home),
@@ -642,6 +704,11 @@ class Handler(BaseHTTPRequestHandler):
                 })
             if u == "/api/settings":     # project settings; each module validates and writes atomically
                 return self._send(200, settings_post(self.server.home, load_config(self.server.home), body))
+            if u == "/api/project-init":
+                cfg = load_config(self.server.home)
+                return self._send(200, apply_project_init(
+                    body.get("path"), body.get("approved"), body.get("confirm"), cfg
+                ))
             if u == "/api/provider-setup":
                 from . import provider_setup
                 home = self.server.home
