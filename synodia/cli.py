@@ -1609,7 +1609,7 @@ HELP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("cli_help_group_ask", ("ask", "show", "list", "follow", "context", "verdict", "reassign", "cancel", "dismiss")),
     ("cli_help_group_agents", ("agent", "changes", "apply", "discard", "commit-task", "delegate", "plan", "orchestrator", "approve-plan", "permissions", "approvals")),
     ("cli_help_group_projects", ("project", "brief", "sessions", "chat", "search", "memory", "note", "map", "gh")),
-    ("cli_help_group_quotas", ("quota", "usage", "report", "account", "tools")),
+    ("cli_help_group_quotas", ("quota", "usage", "report", "account", "statusline", "tools")),
     ("cli_help_group_maintenance", ("reconcile", "local", "local-models", "eval", "handoff")),
 )
 
@@ -1981,6 +1981,7 @@ def main(argv=None):
     eval_recuerda.register(s)
     from . import asistente; asistente.register(s)
     from . import setup_cli; setup_cli.register(s)
+    from . import statusline; statusline.register(s)
     from . import herramientas_cli; herramientas_cli.register(s)     # tools (table and audit) and gh
     x = s.add_parser("handoff", help=labels["cli_help_handoff"]); x.add_argument("--write", action="store_true"); x.set_defaults(fn=cmd_handoff)
     raw_args = list(sys.argv[1:] if argv is None else argv)

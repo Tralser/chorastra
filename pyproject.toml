@@ -13,7 +13,7 @@ requires-python = ">=3.15"
 dependencies = []
 
 [project.scripts]
-synodia = "synodia.cli:main"
+synodia = "synodia.__main__:main"
 
 [tool.setuptools.packages.find]
 include = ["synodia*"]
