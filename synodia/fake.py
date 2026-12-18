@@ -1,4 +1,4 @@
-"""Simulated provider (tests only). Behaviors: ok | fail | ratelimit | slow | slow-ok | stream | orphan | nest | plan | nest-plan."""
+"""Simulated provider (tests only). Behaviors: ok | fail | ratelimit | refusal | slow | slow-ok | stream | orphan | nest | plan | nest-plan."""
 import json
 import subprocess
 import sys
@@ -12,6 +12,9 @@ def main(behavior):
         return 1
     if behavior == "ratelimit":
         print("HTTP 429: usage limit reached (simulado)", file=sys.stderr)
+        return 1
+    if behavior == "refusal":
+        print("Request refused due to usage policy violation (simulated)", file=sys.stderr)
         return 1
     if behavior == "slow":
         time.sleep(60)

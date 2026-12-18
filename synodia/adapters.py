@@ -26,6 +26,16 @@ BLOCKED_ENV = {"CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_API_KEY", "OPENAI_
 
 RATE_LIMIT = re.compile(r"\b429\b|rate.?limit|usage.?limit|quota|too many requests|limit (?:reached|exceeded)"
                         r"|resource.?exhausted", re.I)
+POLICY_REFUSAL = re.compile(
+    r"\b(?:content[ _-]policy|policy[ _-]violation|usage[ _-]policy|safety[ _-]filter|"
+    r"prohibited[ _-]content|content[ _-]filter|blocked by (?:our |the )?safety|"
+    r"moderation[ _-](?:block|flag)|violat(?:es|ed|ing) (?:our |the )?(?:usage |content )?"
+    r"(?:policy|policies|terms|guidelines)|request (?:was )?refused|"
+    r"refused (?:due to|by) (?:policy|safety)|"
+    r"cannot (?:assist|help|fulfill) (?:with )?(?:this|that) request due to)\b|"
+    r"finish_reason[\"']?\s*[:=]\s*[\"']?SAFETY",
+    re.I,
+)
 AGY_ARG_LIMIT = 30000  # practical Windows command-line length limit (32,767)
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 ALLOWED_EFFORTS = frozenset({"none", "low", "medium", "high", "xhigh", "max"})
@@ -97,6 +107,8 @@ def native_exe(name: str) -> str:
 
 
 def classify_failure(text: str) -> str:
+    if POLICY_REFUSAL.search(text or ""):
+        return "policy_refusal"
     return "rate_limited" if RATE_LIMIT.search(text or "") else "provider_error"
 
 
@@ -444,6 +456,8 @@ class Claude(Adapter):
         err = json.dumps({k: data.get(k) for k in ("subtype", "is_error", "result", "num_turns")},
                          ensure_ascii=False) + stderr[-800:]
         cls = ("auth" if re.search(r"not logged in|/login|authenticat", result, re.I) else
+               "policy_refusal" if (data.get("subtype") == "refusal" or data.get("stop_reason") == "refusal"
+                                    or POLICY_REFUSAL.search(result + "\n" + stderr)) else
                "rate_limited" if RATE_LIMIT.search(result + stderr) else
                "empty_output" if not result else "provider_error")
         return Result(False, "", usage, data.get("session_id"), cls, err)

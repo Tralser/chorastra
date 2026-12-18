@@ -43,6 +43,7 @@ _RE_RIESGOS = re.compile(
     re.IGNORECASE,
 )
 _RELEVABLE_STATUS = frozenset({"rate_limited", "timeout"})
+# Never include "policy_refusal": a provider's policy/safety refusal must stop the chain.
 _RELEVABLE_FAILED_CLASSES = frozenset({"rate_limited", "provider_error", "parse_error", None})
 
 

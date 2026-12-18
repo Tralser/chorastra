@@ -772,6 +772,7 @@
   "cli_orq_plan_header": "plan {task} (orquestó {provider}):",
   "cli_orq_plan_risks": "  riesgos: {risks}",
   "cli_orq_plan_run_hint": "ejecutar: synodia plan run {task} --yes",
+  "cli_orq_policy_refusal": "{provider} rechazó la petición por motivos de política o seguridad (tarea {task}). Se detuvo la cadena sin reenviarla a otro proveedor.",
   "cli_orq_skipped": "orquestador {provider} saltado: {reason}",
   "cli_orq_step_failed": "paso {n} terminó con código {rc}; se detiene la ejecución del plan",
   "cli_orq_step_line": "paso {n} → {executor}: {task}",

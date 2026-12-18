@@ -266,6 +266,64 @@ class TestRelevoIntegrado(unittest.TestCase):
         self.assertTrue(any(d.startswith(skipped_prefix) for d in dichos))
         self.assertEqual(self.store.task(tid)[1][0]["provider"], "fake:plan")
 
+    def test_policy_refusal_stops_chain_without_resending(self):
+        from synodia import adapters as ad
+        from synodia import orquesta
+        from synodia.policy import PolicyError
+
+        self.assertEqual(ad.classify_failure("Request refused due to usage policy violation"), "policy_refusal")
+        self.assertEqual(ad.classify_failure("content_policy violation"), "policy_refusal")
+        self.assertEqual(ad.classify_failure("HTTP 429 rate limit exceeded"), "rate_limited")
+        self.assertFalse(orquesta.relevable("failed", "policy_refusal"))
+
+        claude_res = ad.Claude().parse(
+            '{"type":"result","subtype":"refusal","is_error":true,"result":"Refused by safety policy"}',
+            "",
+            1,
+        )
+        self.assertEqual((claude_res.ok, claude_res.error_class), (False, "policy_refusal"))
+
+        codex_res = ad.Codex().parse(
+            '{"type":"error","message":"Request blocked: content_policy violation"}',
+            "",
+            1,
+        )
+        self.assertEqual((codex_res.ok, codex_res.error_class), (False, "policy_refusal"))
+
+        agy_res = ad.Antigravity().parse(
+            '{"status":"FAILED","error":"PROHIBITED_CONTENT safety filter"}',
+            "",
+            1,
+        )
+        self.assertEqual((agy_res.ok, agy_res.error_class), (False, "policy_refusal"))
+
+        for lang in ("en", "es"):
+            with self.subTest(lang=lang):
+                from synodia import provider_setup
+                from synodia.orquestar import pedir_plan
+                import tempfile as _tf
+                from synodia.store import Store
+
+                with _tf.TemporaryDirectory() as tmp:
+                    home = Path(tmp)
+                    provider_setup.configure_language(home, lang)
+                    st = Store(home / "synodia.db")
+                    cfg = {"language": lang, "providers": {}, "allow_commercial": False, "timeout_s": 60, "session_summarizer": None}
+                    said = []
+                    with self.assertRaises(PolicyError) as ctx:
+                        pedir_plan(
+                            st, cfg, home, "blocked prompt", "p", None, "personal",
+                            ["fake:refusal", "fake:plan"], ["fake"], say=said.append,
+                        )
+                    tid = st.query("SELECT id FROM tasks WHERE kind='plan'")[0]["id"]
+                    atts = st.task(tid)[1]
+                    self.assertEqual(len(atts), 1)
+                    self.assertEqual(atts[0]["provider"], "fake:refusal")
+                    self.assertEqual((atts[0]["status"], atts[0]["error_class"]), ("failed", "policy_refusal"))
+                    expected = messages.text("cli_orq_policy_refusal", cfg, provider="fake:refusal", task=tid)
+                    self.assertEqual(str(ctx.exception), expected)
+                    self.assertIn(expected, said)
+
     def test_el_orquestador_no_puede_invocar_synodia(self):
         import json as _j
         tid, plan, _ = self.pedir(["fake:nest-plan"])

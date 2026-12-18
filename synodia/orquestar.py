@@ -92,6 +92,12 @@ def pedir_plan(store, cfg, home, objetivo: str, project: str, session: str | Non
         att = next(r for r in atts if r["id"] == aid)
         if att["status"] == "succeeded":
             break
+        if att["error_class"] == "policy_refusal":
+            store.set_meta(tid, "orquesta.sin_relevo", orquestacion={"cadena": cadena, "ejecutores": ejecutores,
+                                                                     "saltados": saltados, "relevos": relevos})
+            notice = messages.text("cli_orq_policy_refusal", cfg, provider=x.name, task=tid)
+            say(notice)
+            raise PolicyError(notice)
         siguiente = i + 1
         relevable = orquesta.relevable(att["status"], att["error_class"]) or att["error_class"] == "policy"
         if not relevable or siguiente >= len(usables):
