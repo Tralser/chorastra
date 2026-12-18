@@ -118,15 +118,19 @@ how they are measured and what Synodia does to lower them.
 
 ## Quick start
 
-You need Python, Git and at least one of the providers below. Synodia is developed and tested on Windows 11 with
-Python 3.15.
+You need Python (3.15 or later; see `pyproject.toml`), Git and at least one of the providers below. Synodia is
+developed on Windows 11 and tested on Windows and Linux in CI.
 
 ```powershell
 git clone https://github.com/Tralser/synodia.git
 cd synodia
-python -m synodia check     # what is installed and ready; spends no tokens
-python -m synodia app       # open the app
+python -m synodia check                  # what is installed and ready; spends no tokens
+python -m synodia app                    # open the desktop app
+python -m synodia settings language en   # optional: switch CLI and app language (en or es)
 ```
+
+To use the shorter `synodia` command directly instead of `python -m synodia`, install the package locally with
+`pip install .` (no external dependencies are installed).
 
 **Start free, with a local model.** Install [Ollama](https://ollama.com), pull a model, and list the available IDs:
 
@@ -135,7 +139,8 @@ ollama pull qwen3.5:9b
 python -m synodia local-models --discover
 ```
 
-In `.state/config.json`, add a profile to `local_models`. Use the model ID returned by discovery.
+In `.state/config.json`, add a profile to `local_models` (or copy `config.example.json`). Omitted keys fall back to
+safe defaults with paid usage turned off. Use the model ID returned by discovery:
 
 ```json
 {
@@ -145,12 +150,16 @@ In `.state/config.json`, add a profile to `local_models`. Use the model ID retur
 }
 ```
 
-You can also add a detected Ollama model under **Settings → Models**. Keep the other settings in the file.
-With an OpenAI-compatible local server, use style `openai` and its
-loopback URL. Then run `python -m synodia ask "Explain Git worktrees in two sentences" -p ollama`.
+You can also add a detected Ollama model under **Settings → Models**. With an OpenAI-compatible local server, use
+style `openai` and its loopback URL. Once configured, run:
+
+```powershell
+python -m synodia ask "Explain Git worktrees in two sentences" -p ollama
+```
 
 **Add the plans you pay for.** Open **Settings → Models** to see which clients need installation or sign-in.
-After signing in with the official client, allow explicit paid provider use there or set
+You can preview token overhead at any time without spending tokens (`python -m synodia ask "Explain Git worktrees" -p codex --estimate`).
+After signing in with the official client, allow explicit paid provider use in **Settings → Models** or set
 `"allow_commercial": true` in `.state/config.json`. Synodia starts with paid use turned off.
 
 ```powershell
