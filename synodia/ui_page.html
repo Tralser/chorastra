@@ -303,15 +303,31 @@
 <script>
 "use strict";
 const classicText = (key, values) => globalThis.synodiaLocale.text(key, values);
-// El token llega en el fragmento de la URL (#t=…), que el navegador no envía al servidor; se guarda en la
-// pestaña y se borra de la barra de direcciones.
-const TOKEN = (() => {
-  const m = location.hash.match(/t=([\w-]+)/);
-  if (m) { sessionStorage.setItem("orqToken", m[1]); history.replaceState(null, "", location.pathname + location.search); }
-  return sessionStorage.getItem("orqToken") || "";
-})();
-// Pegar la URL con #t= en una pestaña ya abierta solo cambia el fragmento: se recarga para tomar el token.
-addEventListener("hashchange", () => { if (/t=[\w-]+/.test(location.hash)) location.reload(); });
+// Un código efímero de un solo uso llega en el fragmento (#code=…), se intercambia una vez y se borra de la URL.
+let TOKEN = sessionStorage.getItem("orqToken") || "";
+async function bootAuth() {
+  const m = location.hash.match(/code=([\w-]+)/);
+  if (m) {
+    const code = m[1];
+    history.replaceState(null, "", location.pathname + location.search);
+    try {
+      const r = await fetch("/api/auth/exchange", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      });
+      if (r.ok) {
+        const data = await r.json();
+        if (data && data.token) {
+          TOKEN = data.token;
+          sessionStorage.setItem("orqToken", TOKEN);
+        }
+      }
+    } catch (e) { /* handled as missing token by refresh */ }
+  }
+  return TOKEN;
+}
+addEventListener("hashchange", () => { if (/code=[\w-]+/.test(location.hash)) location.reload(); });
 const COLORS = { running: "--live", starting: "--live", queued: "--live", succeeded: "--ok", completed: "--ok",
   failed: "--bad", timeout: "--bad", interrupted: "--bad", cancelled: "--idle", rate_limited: "--warn",
   waiting_quota: "--warn", partial: "--warn" };
@@ -1214,7 +1230,7 @@ $("p-search").addEventListener("keydown", ev => {
 });
 
 addEventListener("DOMContentLoaded", () => { if (window.Review && $("c-agent-form")) Review.agentForm($("c-agent-form")); });
-refresh().then(poll).catch(e => { if (e.message !== "403") setLive(classicText("classic_connection_failed")); });
+bootAuth().then(() => refresh()).then(poll).catch(e => { if (e.message !== "403") setLive(classicText("classic_connection_failed")); });
 </script>
 <script src="/review.js"></script>
 <script src="/palette.js"></script>

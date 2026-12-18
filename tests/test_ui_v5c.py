@@ -47,7 +47,7 @@ class TestUiV5c(unittest.TestCase):
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
-        self.base, self.token = url.split("/#t=")
+        self.base, self.token = url.split("/#")[0], srv.token
 
     def _attach(self, name, raw, project=None, token=True):
         q = "?project=" + quote(project) if project else ""

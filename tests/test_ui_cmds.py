@@ -95,7 +95,7 @@ class Endpoints(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.srv, url = ui.make_server(0, Path(self.tmp.name))
         self.base = url.split("/#")[0]
-        self.tok = url.split("#t=")[1]
+        self.tok = self.srv.token
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
 
     def tearDown(self):

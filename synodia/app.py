@@ -6,8 +6,8 @@ so the window is an isolated instance: it does not share tabs, extensions, or se
 and its `lockfile` (removed by Edge on close) tells when the app has finished even if another instance
 opened the window under the same profile (measured: a second launch returns control in 0.04 s).
 
-The token travels on Edge's command line (`--app=…#t=`): visible only to the same Windows user, who can
-already read `.state/`, and not to other users. The server shuts down when the window closes.
+A short-lived, single-use bootstrap code (`--app=…#code=`) is exchanged once for the session token in memory, so the
+session token never appears on Edge's command line. The server shuts down when the window closes.
 """
 from __future__ import annotations
 

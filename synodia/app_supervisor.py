@@ -12,7 +12,7 @@ import threading
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from .ui import FORBIDDEN_PORTS, ROOT, Handler, LoopbackServer
+from .ui import FORBIDDEN_PORTS, ROOT, Handler, LoopbackServer, consume_boot_code, issue_boot_code
 
 
 class Incarnation:
@@ -66,9 +66,24 @@ class Incarnation:
 
 class Proxy(Handler):
     def do_GET(self):
+        if not self._host_ok():
+            return self._send(421, {"error": "Host no permitido."})
+        if not self._origin_ok():
+            return self._send(403, {"error": "Origin not allowed."})
         self.forward()
 
     def do_POST(self):
+        if not self._host_ok():
+            return self._send(421, {"error": "Host no permitido."})
+        if not self._origin_ok():
+            self.close_connection = True
+            return self._send(403, {"error": "Origin not allowed."})
+        path = urlsplit(self.path).path
+        if path == "/api/auth/exchange":
+            return self._exchange_auth_code()
+        if not self._token_ok():
+            self.close_connection = True
+            return self._send(403, {"error": "Sesión inválida."})
         try:
             size = int(self.headers.get("Content-Length", 0))
         except ValueError:
@@ -110,7 +125,11 @@ class Proxy(Handler):
             worker.start()
             return self._send(200, {"ready": worker.port is not None, "error": worker.error})
         self.send_response(response.status)
-        for key in ("Content-Type", "Cache-Control", "Content-Security-Policy", "X-Content-Type-Options", "Content-Disposition"):
+        for key in (
+            "Content-Type", "Cache-Control", "Content-Security-Policy",
+            "X-Content-Type-Options", "Content-Disposition",
+            "Cross-Origin-Resource-Policy", "Referrer-Policy",
+        ):
             if value := response.getheader(key):
                 self.send_header(key, value)
         self.send_header("Content-Length", str(len(payload)))
@@ -130,8 +149,11 @@ def spawn(port: int, home: Path):
             raise OSError(worker.error)
         port = server.server_address[1]
         server.allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
+        server.home = home
         server.token = worker.token
-        return server, f"http://127.0.0.1:{port}/#t={worker.token}"
+        server.boot_codes = {}
+        server.boot_lock = threading.Lock()
+        return server, f"http://127.0.0.1:{port}/#code={issue_boot_code(server)}"
     except BaseException:
         worker.stop()
         server.server_close()

@@ -7,13 +7,31 @@ const uiText = (key, values) => globalThis.synodiaLocale.text(key, values);
    - Nada que se pueda elegir se escribe: proyectos, chats, modelos, carpetas y ajustes se eligen.
    - `api`, `poll` y `showErr` son globales a propósito: review.js y palette.js los usan. */
 
-// El token llega en el fragmento (#t=…), que el navegador no envía al servidor; se guarda en la pestaña.
-const TOKEN = (() => {
-  const m = location.hash.match(/t=([\w-]+)/);
-  if (m) { sessionStorage.setItem("orqToken", m[1]); history.replaceState(null, "", location.pathname + location.search); }
-  return sessionStorage.getItem("orqToken") || "";
-})();
-addEventListener("hashchange", () => { if (/t=[\w-]+/.test(location.hash)) location.reload(); });
+// El código de arranque de un solo uso llega en #code=… (nunca el token permanente); se intercambia una vez y se borra de la URL.
+let TOKEN = sessionStorage.getItem("orqToken") || "";
+async function bootAuth() {
+  const m = location.hash.match(/code=([\w-]+)/);
+  if (m) {
+    const code = m[1];
+    history.replaceState(null, "", location.pathname + location.search);
+    try {
+      const r = await fetch("/api/auth/exchange", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code }),
+      });
+      if (r.ok) {
+        const data = await r.json();
+        if (data && data.token) {
+          TOKEN = data.token;
+          sessionStorage.setItem("orqToken", TOKEN);
+        }
+      }
+    } catch (e) { /* handled as missing token by refresh */ }
+  }
+  return TOKEN;
+}
+addEventListener("hashchange", () => { if (/code=[\w-]+/.test(location.hash)) location.reload(); });
 
 const $ = id => document.getElementById(id);
 const NS = "http://www.w3.org/2000/svg";
@@ -3290,7 +3308,7 @@ function notifyDone() {
 /* arranque */
 setMode(mode);
 paintChips();
-refresh().then(async () => {
+bootAuth().then(() => refresh()).then(async () => {
   paintFolder(); paintHint(); poll();
   if (!sessions.length && (await loadProviderSetup())?.ready.length === 0 && view.kind !== "settings" && view.kind !== "welcome") openWelcome();
 }).catch(e => { if (e.message !== "403") $("where").textContent = uiText("connection_failed"); });

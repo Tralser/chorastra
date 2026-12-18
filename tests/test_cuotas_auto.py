@@ -73,7 +73,7 @@ class TestServidor(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             srv, url = ui.make_server(0, home)
-            token = url.split("#t=")[1]
+            token = srv.token
             srv.cuotas = LectorCuotas(lambda: Store(home / "synodia.db"), {}, intervalo=300)   # no background thread
             Thread(target=srv.serve_forever, daemon=True).start()
             try:

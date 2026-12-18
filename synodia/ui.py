@@ -1,10 +1,10 @@
 """Local web interface. Loopback only, no external dependencies. Actions invoke the same CLI, so
 policy (admission, account, reserve, effort) is identical to the terminal.
 
-Security: listens on 127.0.0.1 and rejects foreign Host headers (DNS rebinding). Every /api route requires
-the random session token, which is never served over HTTP: it only appears in the startup URL printed to
-the console (fragment #t=, which the browser never sends to the server). Another local user or process
-reaching the port cannot read tasks or spend quota without that token.
+Security: listens on 127.0.0.1 and rejects foreign Host (DNS rebinding), foreign Origin, and cross-site
+Sec-Fetch-Site headers. Every /api route requires the random session token; startup URLs carry only a
+short-lived, single-use bootstrap code (`#code=`) exchanged once via `POST /api/auth/exchange`. Another
+local user or process reaching the port cannot read tasks or spend quota without that token.
 """
 from __future__ import annotations
 
@@ -14,10 +14,11 @@ import secrets
 import socket
 import subprocess
 import sys
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlparse, urlsplit
 
 from . import adapters as ad
 from . import ficha, messages, proyectos, sessions, ui_agent, ui_cmds
@@ -461,6 +462,37 @@ class Handler(BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").lower()
         return host in self.server.allowed_hosts
 
+    def _origin_ok(self):
+        sfs = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if sfs == "cross-site":
+            return False
+        origin = (self.headers.get("Origin") or "").strip()
+        if origin:
+            if origin.lower() == "null":
+                return False
+            parsed = urlsplit(origin)
+            host = (parsed.netloc or "").lower()
+            if parsed.scheme not in ("http", "https") or host not in self.server.allowed_hosts:
+                return False
+        return True
+
+    def _exchange_auth_code(self):
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        if not 0 < n <= 4096:
+            self.close_connection = True
+            return self._send(400, {"error": messages.text("sec_auth_code_invalid", home=self.server.home)})
+        try:
+            body = json.loads(self.rfile.read(n).decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            return self._send(400, {"error": messages.text("sec_auth_code_invalid", home=self.server.home)})
+        code = body.get("code") if isinstance(body, dict) else None
+        if not isinstance(code, str) or not consume_boot_code(self.server, code):
+            return self._send(403, {"error": messages.text("sec_auth_code_invalid", home=self.server.home)})
+        return self._send(200, {"token": self.server.token})
+
     def _token_ok(self):
         return secrets.compare_digest(self.headers.get("X-Synodia-Token", ""), self.server.token)
 
@@ -470,15 +502,18 @@ class Handler(BaseHTTPRequestHandler):
     def _reap(self):
         self.server.children = [c for c in getattr(self.server, "children", []) if c.poll() is None]
 
-    def _send(self, code, body, ctype="application/json; charset=utf-8", headers=None):
+    def _send(self, code, body, ctype="application/json; charset=utf-8", headers=None, *, csp_nonce: str | None = None):
         data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False, default=str).encode()
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Referrer-Policy", "no-referrer")
+        script_src = f"script-src 'self' 'nonce-{csp_nonce}'" if csp_nonce else "script-src 'self'"
         self.send_header("Content-Security-Policy",
-                         "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
+                         f"default-src 'self'; style-src 'self' 'unsafe-inline'; {script_src}; "
                          "connect-src 'self'; frame-ancestors 'none'")
         if headers:
             for k, v in headers.items():
@@ -493,6 +528,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self._host_ok():
             return self._send(421, {"error": "host no permitido"})
+        if not self._origin_ok():
+            return self._send(403, {"error": messages.text("sec_origin_rejected", home=self.server.home)})
         u = urlparse(self.path)
         if u.path in ("/", "/clasica", "/messages.js"):
             from .messages import browser_script, installation_language, page
@@ -500,8 +537,12 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/messages.js":
                 return self._send(200, browser_script(code).encode("utf-8"), "text/javascript; charset=utf-8")
             template = CLASSIC if u.path == "/clasica" else PAGE
-            return self._send(200, page(template.read_text(encoding="utf-8"), code).encode("utf-8"),
-                              "text/html; charset=utf-8")
+            html_out = page(template.read_text(encoding="utf-8"), code)
+            nonce = None
+            if u.path == "/clasica":
+                nonce = secrets.token_urlsafe(16)
+                html_out = html_out.replace("<script>", f'<script nonce="{nonce}">', 1)
+            return self._send(200, html_out.encode("utf-8"), "text/html; charset=utf-8", csp_nonce=nonce)
         if u.path == "/v2.js":
             return self._send(200, V2_JS.read_bytes(), "text/javascript; charset=utf-8")
         if u.path == "/favicon.svg":
@@ -727,10 +768,22 @@ class Handler(BaseHTTPRequestHandler):
 
     def _launch(self, argv: list[str], *, recorded_failure: bool = False):
         log = self.server.home / "ui-ask.log"
+        max_log, keep_log = 262_144, 65_536
+        try:
+            if log.exists() and log.stat().st_size > max_log:
+                tail_bytes = log.read_bytes()[-keep_log:]
+                log.write_bytes(tail_bytes)
+        except OSError:
+            pass
         start = log.stat().st_size if log.exists() else 0
-        with open(log, "ab") as fh:     # independent process: survives page reloads
+        with open(log, "ab") as fh:     # independent process: survives page reloads; log stderr only
+            if os.name != "nt":
+                try:
+                    os.chmod(log, 0o600)
+                except OSError:
+                    pass
             child = subprocess.Popen(
-                argv, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=fh, stderr=fh, env=self._child_env(),
+                argv, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=fh, env=self._child_env(),
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             self.server.children.append(child)
         try:                            # a policy rejection exits in ~1 s: surface it on the page
@@ -754,6 +807,10 @@ class Handler(BaseHTTPRequestHandler):
         if not cmd:
             raise ValueError(tr["cmd_err_unknown_action"])
         argv = ui_cmds.build(cid, args, provs, confirmed, lang=lang)
+        delegate_test_argv = None
+        if cid == "delegate" and args.get("tests"):
+            from . import delegate as delegate_mod
+            delegate_test_argv = delegate_mod.parse_test_command(args["tests"])
         env, timeout = self._child_env(), cmd.get("timeout", 60)
         if ui_cmds.needs_confirm(cmd, args) and not confirmed:
             if cmd["preview"] == "dry":            # CLI dry run: without --si it only prints what it would do
@@ -762,6 +819,8 @@ class Handler(BaseHTTPRequestHandler):
                 prev = ui_cmds.run_sync(ui_cmds.build(cid, args, provs, extra=["--estimate"], lang=lang), env, ROOT, timeout)["out"]
             elif cmd["preview"] == "estimate":
                 prev = ui_cmds.estimate_text(self._store(), cfg, self.server.home, cmd, args)
+                if delegate_test_argv is not None:
+                    prev += "\n" + tr["sec_delegate_test_preview"].format(argv=json.dumps(delegate_test_argv, ensure_ascii=False))
             else:
                 prev = tr["cmd_preview_spends_quota"]
             return self._send(200, {"confirm": True, "risk": cmd["risk"], "title": tr.get(cmd["title"], cmd["title"]), "preview": prev})
@@ -773,6 +832,15 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._host_ok():
             return self._send(421, {"error": "host no permitido"})
+        if not self._origin_ok():
+            self.close_connection = True
+            return self._send(403, {"error": messages.text("sec_origin_rejected", home=self.server.home)})
+        u = urlparse(self.path).path
+        if u == "/api/auth/exchange":
+            return self._exchange_auth_code()
+        if not self._token_ok():
+            self.close_connection = True
+            return self._send(403, {"error": "token ausente o inválido"})
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
@@ -780,7 +848,6 @@ class Handler(BaseHTTPRequestHandler):
         from .images import MAX_IMAGE_BYTES
         from .adjuntos import MAX_ADJUNTO_BYTES
         from .bundle import MAX_BUNDLE_BYTES
-        u = urlparse(self.path).path
         limit = (
             MAX_IMAGE_BYTES if u == "/api/image"
             else MAX_ADJUNTO_BYTES if u == "/api/attach"
@@ -792,9 +859,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.rfile.read(n)   # drain small oversized bodies so Windows does not RST before client reads 413
             self.close_connection = True
             return self._send(413 if n > limit else 400, {"error": "Content-Length inválido"})
-        raw = self.rfile.read(n)     # read before rejecting: Windows resets the connection if an unread body remains
-        if not self._token_ok():
-            return self._send(403, {"error": "token ausente o inválido"})
+        raw = self.rfile.read(n)
         if u == "/api/image":        # raw image bytes; validated by content, not by header
             try:
                 return self._send(200, save_image(raw, self.server.home))
@@ -1005,18 +1070,42 @@ class LoopbackServer(ThreadingHTTPServer):
         super().server_bind()
 
 
+def issue_boot_code(srv, ttl_s: float = 30.0) -> str:
+    """Create a short-lived, single-use bootstrap code exchanged once for the session token."""
+    code = secrets.token_urlsafe(24)
+    now = time.monotonic()
+    with srv.boot_lock:
+        srv.boot_codes = {k: exp for k, exp in srv.boot_codes.items() if exp > now}
+        srv.boot_codes[code] = now + ttl_s
+    return code
+
+
+def consume_boot_code(srv, code: str) -> bool:
+    """Verify and immediately invalidate a bootstrap code."""
+    now = time.monotonic()
+    with srv.boot_lock:
+        srv.boot_codes = {k: exp for k, exp in srv.boot_codes.items() if exp > now}
+        matched = next((k for k in srv.boot_codes if secrets.compare_digest(k, code)), None)
+        if matched is None:
+            return False
+        srv.boot_codes.pop(matched, None)
+        return True
+
+
 def make_server(port: int = DEFAULT_PORT, home: Path | None = None, *, token: str | None = None) -> tuple[ThreadingHTTPServer, str]:
-    """Ready loopback server (not yet serving) and its startup URL with token. Shared by `ui` and `app`."""
+    """Ready loopback server (not yet serving) and its startup URL with a one-time bootstrap code."""
     if port in FORBIDDEN_PORTS:
         raise SystemExit(f"Puerto {port} no permitido.")
     srv = LoopbackServer(("127.0.0.1", port), Handler)
     srv.daemon_threads = True
     srv.home = home or state_home()
     srv.token = token or secrets.token_urlsafe(24)
+    srv.boot_codes = {}
+    srv.boot_lock = threading.Lock()
     port = srv.server_address[1]                     # with port=0 (tests), the OS picks a free port
     srv.allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     srv.children = []
-    return srv, f"http://127.0.0.1:{port}/#t={srv.token}"
+    return srv, f"http://127.0.0.1:{port}/#code={issue_boot_code(srv)}"
 
 
 def start_quota_reader(srv):

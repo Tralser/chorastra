@@ -189,7 +189,7 @@ class TestRutasV5b(Base):
         th.start()
         self.addCleanup(srv.server_close)
         self.addCleanup(srv.shutdown)
-        base, token = url.split("/#t=")
+        base, token = url.split("/#")[0], srv.token
         code, body, hdr = _req(base + "/md.js")
         self.assertEqual(code, 200)
         self.assertIn(b"root.Md = { parse: parse, render: render }", body)

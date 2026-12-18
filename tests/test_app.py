@@ -28,8 +28,14 @@ from pathlib import Path
 args = sys.argv[1:]
 url = next(a for a in args if a.startswith("--app="))[6:]
 profile = Path(next(a for a in args if a.startswith("--user-data-dir="))[16:])
-base, token = url.split("#t=")
+base, code = url.split("#code=")
 out = {"args": args}
+ex = urllib.request.Request(
+    base + "api/auth/exchange",
+    data=json.dumps({"code": code}).encode("utf-8"),
+    headers={"Content-Type": "application/json"},
+)
+token = json.load(urllib.request.urlopen(ex, timeout=10))["token"]
 req = urllib.request.Request(base + "api/state", headers={"X-Synodia-Token": token})
 out["state_keys"] = sorted(json.load(urllib.request.urlopen(req, timeout=10)))
 try:
@@ -93,7 +99,7 @@ class TestRunApp(AppBase):
         store = Store(self.home / "synodia.db")
         tid, _ = store.create_task("agent", "reinicio sintético", [],
                                    meta={"project": "general", "workcopy": {
-                                       "work": str(self.dir / "copia"), "folder": str(ROOT), "rel": ""},
+                                       "work": str(self.home / "work" / "copia"), "folder": str(ROOT), "rel": ""},
                                          "applied": {"applied": ["synodia/app.py"]},
                                          "pruebas": {"real": {"rc": 1}}})
         store.set_task_status(tid, "completed")
