@@ -262,7 +262,19 @@
   .send:hover { background: #c9a45c1a; }
   .sel.tool { color: var(--muted); }
   .sel.tool:hover { color: var(--parch); }
+  .sel.est { font-family: var(--num); font-variant-numeric: tabular-nums; color: var(--brass); }
+  .sel.est.local { color: var(--ok); }
   .sel[aria-pressed="true"] { color: var(--amber); border-color: var(--brass-dim); }
+  .council-acts { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+  .council-cmp { margin-top: 10px; border: 1px solid var(--brass-line); border-radius: 2px; background: var(--plate); padding: 10px 14px; display: grid; gap: 6px; font: 13.5px/1.5 var(--serif-s); }
+  .council-cmp .cmp-row { color: var(--parch); }
+  .council-cmp .cmp-sim { color: var(--amber); font-weight: 600; }
+  .council-cmp .cmp-refs { font: 12.5px var(--code); color: var(--muted); }
+  .council-cmp .cmp-note { font: italic 12.5px var(--serif-s); color: var(--faint); margin: 2px 0 0; }
+  .est-list { list-style: none; margin: 8px 0 0; padding: 0; border-top: 1px solid var(--brass-line); }
+  .est-list li { display: grid; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--brass-line); font: 13.5px var(--serif-s); }
+  .est-list .est-nm { font-weight: 600; color: var(--parch); }
+  .est-list .est-dt { color: var(--muted); font: 12.5px var(--num); }
   .audit { border-bottom: 1px solid var(--brass-line); margin: 2px 0 8px; padding: 0 0 8px; font: 13px var(--serif-s); }
   .audit p { margin: 6px 0 0; color: var(--faint); font-style: italic; }
   .audit-fields label { color: var(--muted); display: grid; gap: 2px; }
@@ -705,6 +717,7 @@
         </div>
         <button class="sel" type="button" id="clip" aria-label="{{attach_files}}" title="{{attachment_formats}}"><svg style="width:16px;height:16px"><use href="#i-clip"/></svg></button>
         <button class="sel tool" type="button" id="contextPreview" title="{{context_preview}}">{{context}}</button>
+        <button class="sel tool est" type="button" id="costEstimate" hidden title="{{cost_est_tooltip}}"></button>
         <button class="sel tool" type="button" id="auditBtn" aria-pressed="false" title="{{audit_preview}}">{{audit}}</button>
         <input type="file" id="file" accept="image/png,image/jpeg,image/webp,.md,.txt,.py,.json,.csv,.toml,.yaml,.yml,.html,.js,.ts,.css,.sql" multiple hidden>
         <button class="send" type="button" id="send" aria-label="{{send}}"><svg><use href="#o-send"/></svg></button>

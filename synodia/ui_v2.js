@@ -1035,7 +1035,10 @@ function turnEls(t, n, step, pl) {
 function answerEntry(t, a, step) {
   const run = LIVE.includes(a.status), ok = a.status === "succeeded";
   const [e, b] = entry(t.created_at); e.dataset.aid = a.id;
-  const auditRole = t.orq?.automatic_audit ? uiText("role_audit") : t.orq?.audit ? uiText("role_solution") : "";
+  const auditRole = t.orq?.automatic_audit ? uiText("role_audit")
+    : t.kind === "critique" ? uiText("role_critique")
+    : t.kind === "synthesize" ? uiText("role_synthesize")
+    : t.orq?.audit ? uiText("role_solution") : "";
   let who = (auditRole ? auditRole + " · " : "") + nice(a.provider) + (a.simulated ? uiText("simulated_suffix") : "");
   if (auditRole && a.model) who += ` · ${a.model}`;
   let color = run ? "var(--live)" : ok ? "var(--brass)" : "var(--bad)";
@@ -1085,7 +1088,89 @@ function consilioEntry(t) {
     if (f.childNodes.length) c.append(f);
     grid.append(c);
   }
-  b.append(grid); return e;
+  b.append(grid);
+  const okAttempts = t.attempts.filter(a => a.status === "succeeded" && a.output);
+  if (!live && okAttempts.length >= 2) {
+    const acts = el("div", "council-acts");
+    const cmpBtn = el("button", "chip", uiText("council_compare_zero"));
+    cmpBtn.type = "button";
+    cmpBtn.dataset.k = `${t.id}:cmp`;
+    if (cmpBtn.setAttribute) cmpBtn.setAttribute("aria-pressed", String(compareOpen.has(t.id)));
+    cmpBtn.onclick = () => toggleCouncilCompare(t.id);
+    const critBtn = el("button", "chip", uiText("council_critique"));
+    critBtn.type = "button";
+    critBtn.dataset.k = `${t.id}:crit`;
+    if (critBtn.setAttribute) { critBtn.setAttribute("aria-haspopup", "true"); critBtn.setAttribute("aria-expanded", "false"); }
+    critBtn.onclick = e => { e.stopPropagation(); councilFollowMenu(critBtn, t, "critique"); };
+    const synthBtn = el("button", "chip", uiText("council_synthesize"));
+    synthBtn.type = "button";
+    synthBtn.dataset.k = `${t.id}:synth`;
+    if (synthBtn.setAttribute) { synthBtn.setAttribute("aria-haspopup", "true"); synthBtn.setAttribute("aria-expanded", "false"); }
+    synthBtn.onclick = e => { e.stopPropagation(); councilFollowMenu(synthBtn, t, "synthesize"); };
+    acts.append(cmpBtn, critBtn, synthBtn);
+    b.append(acts);
+    if (compareOpen.has(t.id)) b.append(councilCompareEl(t.id));
+  }
+  return e;
+}
+const compareCache = {};
+const compareOpen = new Set();
+async function toggleCouncilCompare(tid) {
+  if (compareOpen.has(tid)) {
+    compareOpen.delete(tid);
+    renderLog(false);
+    return;
+  }
+  compareOpen.add(tid);
+  if (!compareCache[tid]) {
+    renderLog(false);
+    const [code, data] = await api("/api/compare?task=" + encodeURIComponent(tid));
+    compareCache[tid] = code === 200 ? data : { error: data.error || uiText("error_generic") };
+  }
+  renderLog(false);
+}
+function councilCompareEl(tid) {
+  const box = el("div", "council-cmp"), d = compareCache[tid];
+  if (!d) { box.append(el("p", "note", uiText("council_cmp_loading"))); return box; }
+  if (d.error) { const err = el("p", "note", d.error); err.classList.add("err"); box.append(err); return box; }
+  const summary = (d.respuestas || []).map(r => {
+    const part = uiText("council_cmp_answer_row", { who: nice(r.provider), chars: r.chars });
+    return r.duration_s != null ? `${part} · ${dur(r.duration_s)}` : part;
+  }).join("  ·  ");
+  if (summary) box.append(el("div", "cmp-row", summary));
+  for (const pair of d.pares || []) {
+    const pct = Math.round((pair.similitud_texto || 0) * 100);
+    box.append(el("div", "cmp-sim", uiText("council_cmp_similarity", { a: nice(pair.a), b: nice(pair.b), pct })));
+    const hasRefs = (pair.refs_comunes || []).length || (pair.solo_a || []).length || (pair.solo_b || []).length;
+    if (!hasRefs) {
+      box.append(el("div", "cmp-refs", uiText("council_cmp_no_refs")));
+    } else {
+      if ((pair.refs_comunes || []).length)
+        box.append(el("div", "cmp-refs", uiText("council_cmp_common_refs", { refs: pair.refs_comunes.join(", ") })));
+      if ((pair.solo_a || []).length)
+        box.append(el("div", "cmp-refs", uiText("council_cmp_only_refs", { who: nice(pair.a), refs: pair.solo_a.join(", ") })));
+      if ((pair.solo_b || []).length)
+        box.append(el("div", "cmp-refs", uiText("council_cmp_only_refs", { who: nice(pair.b), refs: pair.solo_b.join(", ") })));
+    }
+  }
+  box.append(el("p", "cmp-note", uiText("council_cmp_note")));
+  return box;
+}
+function councilFollowMenu(anchor, t, op) {
+  const dataClass = (t.orq || {}).data || "personal";
+  const cands = installed().filter(p => dataClass !== "work" || !p.commercial);
+  if (!cands.length) { say(uiText("council_no_providers"), true); return; }
+  cands.sort((a, b) => Number(!!a.commercial) - Number(!!b.commercial) || (remaining(b) ?? 50) - (remaining(a) ?? 50));
+  const items = cands.map(p => {
+    const rem = p.commercial ? remaining(p) : null;
+    const hint = p.commercial ? (rem == null ? uiText("no_data") : `${Math.round(rem)} %`) : uiText("free");
+    return {
+      label: nice(p.name),
+      hint,
+      fn: () => run("follow", { tarea: t.id, op, by: p.name }),
+    };
+  });
+  ctxMenu(anchor, items);
 }
 function planEntry(t, pl) {
   const [e, b] = entry(t.created_at), a = t.attempts[t.attempts.length - 1] || {}, o = t.orq || {};
@@ -1361,6 +1446,7 @@ function modelLabel() {
 function paintModels() {
   $("mlabel").textContent = modelLabel();
   if (!$("menu").hidden) buildMenu();
+  scheduleContext();
 }
 function optRow(p, kind) {
   const l = el("label", "opt"), inp = el("input"), rem = p.commercial ? remaining(p) : null;
@@ -1552,6 +1638,7 @@ function paintChips() {
     box.append(b);
   }
   box.hidden = !box.childNodes.length;
+  scheduleContext();
 }
 async function uploadText(f, project) {
   if (f.size > 200000) throw new Error(uiText("file_too_large_text", { name: f.name }));
@@ -1616,7 +1703,7 @@ function fillModels(select, name) {
   select.value = list.includes(old) ? old : "";
   select.disabled = !list.length;
 }
-$("auditProvider").onchange = () => paintAudit();
+$("auditProvider").onchange = () => { paintAudit(); scheduleContext(); };
 function paintAudit() {
   $("auditBtn").hidden = mode !== "chat";
   $("auditControls").hidden = !auditOn();
@@ -1751,18 +1838,83 @@ function renderPanel() {
   keepFocus(p, () => { p.textContent = ""; ({ plan: panelPlan, hilos: panelThreads, contexto: panelContext }[panelTab] || panelQuotas)(p); });
 }
 let contextKey, contextTimer, contextResult;
+function selectedEstimateProviders() {
+  if (!S) return [];
+  if (mode === "chat") {
+    if (picked.length) {
+      const list = picked.slice();
+      const aud = auditOn() ? $("auditProvider").value : "";
+      if (aud && !list.includes(aud)) list.push(aud);
+      return list;
+    }
+    const pl = pool();
+    if (pl === "pago") return paidByQuota().slice(0, 1);
+    if (pl === "local") return installed().filter(p => !p.commercial).map(p => p.name).slice(0, 1);
+    return [];
+  }
+  if (mode === "plan") {
+    if (picked.length) return picked.slice(0, 1);
+    const pl = pool();
+    if (pl === "pago") return paidByQuota().slice(0, 1);
+    if (pl === "local") return installed().filter(p => !p.commercial).map(p => p.name).slice(0, 1);
+    return [];
+  }
+  return picked.length ? picked.slice(0, 1) : (autoAgent() ? [autoAgent()] : []);
+}
+function estimateLine(row) {
+  if (!row.commercial) return uiText("cost_est_row_local", { prompt: kfmt(row.prompt) });
+  if (row.fixed == null) return uiText("cost_est_row_unmeasured", { prompt: kfmt(row.prompt) });
+  return uiText("cost_est_row_measured", {
+    total: kfmt(row.total),
+    fixed: kfmt(row.fixed),
+    count: row.fixed_n || 0,
+    prompt: kfmt(row.prompt),
+  });
+}
+function paintCostEstimate(result, promptText) {
+  const chip = $("costEstimate");
+  if (!chip) return;
+  const rows = result && Array.isArray(result.estimates) ? result.estimates : [];
+  if (!rows.length || (!promptText && !picked.length)) {
+    chip.hidden = true;
+    chip.textContent = "";
+    chip.classList.remove("local");
+    return;
+  }
+  const paid = rows.filter(r => r.commercial);
+  const allLocal = paid.length === 0;
+  chip.classList.toggle("local", allLocal);
+  if (allLocal) {
+    const tok = rows.reduce((acc, r) => acc + (r.prompt || 0), 0);
+    chip.textContent = uiText("cost_est_local_badge", { tokens: kfmt(tok) });
+  } else if (paid.every(r => r.total != null)) {
+    const tok = paid.reduce((acc, r) => acc + (r.total || 0), 0);
+    chip.textContent = uiText("cost_est_badge", { tokens: kfmt(tok) });
+  } else {
+    const tok = paid.reduce((acc, r) => acc + (r.prompt || 0), 0);
+    chip.textContent = uiText("cost_est_unmeasured_badge", { tokens: kfmt(tok) });
+  }
+  chip.title = rows.map(r => `${nice(r.provider)}: ${estimateLine(r)}`).join("\n");
+  chip.hidden = false;
+}
 function scheduleContext() {
   if (!view) return;
   const badge = $("contextPreview");
+  const promptText = $("prompt").value.trim();
+  const providers = selectedEstimateProviders();
   const args = { project: view.project, session: view.kind === "chat" && !editing ? view.session : null,
-    prompt: $("prompt").value.trim(), mode, budget: opts.budget || null };
+    prompt: promptText, mode, budget: opts.budget || null, providers, images: imgs.length };
   const key = JSON.stringify([args, S?.seq]);
   if (key === contextKey) return;
   contextKey = key; contextResult = null;
   clearTimeout(contextTimer);
   badge.textContent = uiText("context");
   const panelOpen = () => panelTab === "contexto" && $("panel").classList.contains("open");
-  if (!args.prompt && !panelOpen()) { contextKey = undefined; return; }
+  if (!promptText && !picked.length && !panelOpen()) {
+    paintCostEstimate(null, "");
+    contextKey = undefined;
+    return;
+  }
   contextTimer = setTimeout(async () => {
     try {
       const [code, result] = await api("/api/context", args);
@@ -1776,10 +1928,12 @@ function scheduleContext() {
       badge.textContent = uiText("context_badge", { chars: kfmt(contextResult.chars) });
       badge.title = uiText("context_badge_tooltip", { chars: kfmt(contextResult.chars) });
     }
+    paintCostEstimate(contextResult, promptText);
     if (panelOpen()) renderPanel();
   }, 250);
 }
 $("contextPreview").onclick = () => openPanel("contexto");
+$("costEstimate").onclick = () => openPanel("contexto");
 function panelContext(p) {
   scheduleContext();
   p.append(el("h3", null, uiText("context")));
@@ -1808,6 +1962,24 @@ function panelContext(p) {
       list.append(li);
     }
     p.append(list);
+  }
+  const ests = contextResult.estimates || [];
+  p.append(el("h3", null, uiText("cost_est_heading")));
+  if (!ests.length) {
+    p.append(el("p", "muted", uiText("cost_est_empty")));
+  } else {
+    const elist = el("ul", "est-list");
+    for (const row of ests) {
+      const li = el("li");
+      li.append(el("span", "est-nm", nice(row.provider)), el("span", "est-dt", estimateLine(row)));
+      elist.append(li);
+    }
+    p.append(elist);
+    const paidMeasured = ests.filter(r => r.commercial && r.total != null);
+    if (paidMeasured.length > 1) {
+      const sum = paidMeasured.reduce((acc, r) => acc + r.total, 0);
+      p.append(el("p", "note", uiText("cost_est_total_paid", { total: kfmt(sum) })));
+    }
   }
   if (contextResult.turnos_plegados) p.append(el("p", "muted",
     uiText("context_folded_turns", { count: contextResult.turnos_plegados })));
