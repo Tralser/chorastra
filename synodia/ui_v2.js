@@ -2172,11 +2172,151 @@ function windowText(w) {
   const r = Math.round(w.remaining), back = r >= 100 ? "" : backAt(w);
   return `${r >= 100 ? uiText("window_full", { name }) : uiText("window_remaining", { name, remaining: r })}${back ? `, ${back}` : ""}`;
 }
+let metricsDays = 7;
+const metricsCache = {};
+let metricsSeq = 0;
+async function loadMetrics(days, force) {
+  const key = `${days}:${S?.seq || 0}`;
+  if (!force && metricsCache[key]) return metricsCache[key];
+  const my = ++metricsSeq;
+  const [code, data] = await api("/api/metrics?days=" + encodeURIComponent(days));
+  if (my !== metricsSeq) return null;
+  const res = code === 200 ? data : { error: data.error || uiText("metrics_failed") };
+  metricsCache[key] = res;
+  paintMetrics();
+  return res;
+}
+function paintMetrics() {
+  const box = $("metricsBox");
+  if (!box) return;
+  box.textContent = "";
+  const key = `${metricsDays}:${S?.seq || 0}`;
+  const m = metricsCache[key];
+  if (!m) {
+    box.append(el("p", "muted", uiText("metrics_loading")));
+    return;
+  }
+  if (m.error) {
+    const err = el("p", "note", m.error);
+    err.classList.add("err");
+    box.append(err);
+    return;
+  }
+  const q = m.quality || {}, bal = m.balance || {};
+  if (!q.real_tasks && !(m.providers || []).length && !(m.fixed_costs || []).length) {
+    box.append(el("p", "muted", uiText("metrics_empty", { days: m.days })));
+    return;
+  }
+  const grid = el("div", "mgrid");
+  const card = (label, value, sub) => {
+    const c = el("div", "mcard");
+    c.append(el("span", "mk", label), el("span", "mv", value));
+    if (sub) c.append(el("span", "ms", sub));
+    return c;
+  };
+  grid.append(
+    card(
+      uiText("metrics_accepted_rate"),
+      q.accept_rate_pct != null ? `${q.accept_rate_pct} %` : "—",
+      q.judged ? uiText("metrics_reviewed", { accepted: q.accepted, judged: q.judged }) : uiText("metrics_no_verdicts"),
+    ),
+    card(
+      uiText("metrics_local_share"),
+      bal.local_share_pct != null ? `${bal.local_share_pct} %` : "—",
+      uiText("metrics_local_vs_paid", { local: bal.local_calls || 0, paid: bal.paid_calls || 0 }),
+    ),
+    card(
+      uiText("metrics_paid_tokens"),
+      kfmt(q.commercial_in_total || 0),
+      q.commercial_in_per_accepted != null ? uiText("metrics_per_accepted", { tokens: kfmt(q.commercial_in_per_accepted) }) : "",
+    ),
+    card(
+      uiText("metrics_tasks"),
+      String(q.real_tasks || 0),
+      q.unreviewed ? uiText("metrics_unreviewed", { count: q.unreviewed }) : "",
+    ),
+  );
+  box.append(grid);
+  if (bal.local_share_pct != null) {
+    const bar = el("div", "splitbar");
+    const locSeg = el("span", "loc"), paidSeg = el("span", "paid");
+    locSeg.style.width = `${bal.local_share_pct}%`;
+    paidSeg.style.width = `${100 - bal.local_share_pct}%`;
+    bar.append(locSeg, paidSeg);
+    bar.title = uiText("metrics_local_vs_paid", { local: bal.local_calls || 0, paid: bal.paid_calls || 0 });
+    box.append(bar);
+  }
+  if ((m.providers || []).length) {
+    box.append(el("h4", "msub", uiText("metrics_by_provider")));
+    const ul = el("ul", "files ctxl");
+    const maxTok = Math.max(1, ...m.providers.map(r => r.total_tokens || 0));
+    for (const r of m.providers) {
+      const li = el("li");
+      li.style.setProperty("--w", `${Math.round(100 * (r.total_tokens || 0) / maxTok)}%`);
+      const calls = uiText(r.attempts === 1 ? "metrics_calls_one" : "metrics_calls_other", { count: r.attempts });
+      const kind = uiText(r.commercial ? "metrics_kind_paid" : "metrics_kind_local");
+      li.append(
+        el("span", null, nice(r.name)),
+        el("span", "num", kfmt(r.total_tokens || 0)),
+        el("span", "m", uiText("metrics_provider_row", { calls, tokens: kfmt(r.total_tokens || 0), kind })),
+      );
+      ul.append(li);
+    }
+    box.append(ul);
+  }
+  if ((m.modes || []).length) {
+    box.append(el("h4", "msub", uiText("metrics_by_mode")));
+    const ul = el("ul", "est-list");
+    for (const r of m.modes) {
+      const li = el("li");
+      const calls = uiText(r.n === 1 ? "metrics_calls_one" : "metrics_calls_other", { count: r.n });
+      li.append(
+        el("span", "est-nm", `${r.mode_label} · ${nice(r.provider)}`),
+        el("span", "est-dt", uiText("metrics_mode_row", { calls, med: kfmt(r.input_median || 0), out: kfmt(r.output_sum || 0) })),
+      );
+      ul.append(li);
+    }
+    box.append(ul);
+  }
+  if ((m.fixed_costs || []).length) {
+    box.append(el("h4", "msub", uiText("metrics_fixed_cost")));
+    const ul = el("ul", "est-list");
+    for (const fc of m.fixed_costs) {
+      const li = el("li");
+      li.append(
+        el("span", "est-nm", nice(fc.provider)),
+        el("span", "est-dt", uiText("metrics_fixed_row", { tokens: kfmt(fc.tokens), count: fc.n })),
+      );
+      ul.append(li);
+    }
+    box.append(ul);
+  }
+}
+function switchComposerProvider(name) {
+  picked = [name];
+  paintModels();
+  say(uiText("quota_switched_say", { provider: nice(name) }));
+}
 function panelQuotas(p) {
   p.append(el("h3", null, uiText("quotas")));
+  const loc = installed().filter(x => !x.commercial);
+  const comms = commercial();
+  if (S.policy && S.policy.allow_commercial === false) {
+    const g = el("div", "qguide");
+    g.append(el("div", "qt", uiText("quota_paid_off_note")));
+    const acts = el("div", "qacts");
+    const sb = el("button", "chip", uiText("setup_guide"));
+    sb.type = "button";
+    sb.dataset.k = "pq:setup";
+    sb.onclick = () => { closePanel(); openWelcome(view.project); };
+    acts.append(sb);
+    g.append(acts);
+    p.append(g);
+  }
   const list = el("div", "qlist");
-  for (const x of commercial()) {
-    const r = remaining(x), q = el("div", "qitem"), d = el("div", "dial" + (isLow(r) ? " low" : ""));
+  for (const x of comms) {
+    const r = remaining(x), q = el("div", "qitem"), d = el("div", "dial");
+    if (isLow(r)) d.classList.add("low");
     d.append(dialSvg(r), el("b", null, r == null ? "—" : `${Math.round(r)} %`));
     const info = el("div"); info.append(el("div", "nm", nice(x.name)));
     const w = el("div", "w");
@@ -2185,19 +2325,83 @@ function panelQuotas(p) {
     info.append(w);
     const u = (S.usage7d || {})[x.name] || {};
     q.title = uiText("usage_week_calls", { count: u.attempts || 0 }) + (x.fixed ? uiText("fixed_tokens_per_call", { tokens: kfmt(x.fixed.tokens) }) : "");
-    if (x.confirmed === false) info.append(el("div", "w warn", uiText("account_unconfirmed")));
-    else if (x.reserve) info.append(el("div", "w warn", uiText("reserve_only_requested")));
+
+    if (x.confirmed === false) {
+      const warn = el("div", "w", uiText("account_unconfirmed"));
+      warn.classList.add("warn");
+      info.append(warn);
+      const g = el("div", "qguide");
+      g.append(el("div", "qt", uiText("quota_confirm_account_help")));
+      const acts = el("div", "qacts");
+      const accProv = x.name === "agy-claude" ? "agy" : x.name;
+      for (const [val, labelKey] of [["personal", "quota_label_personal"], ["work", "quota_label_work"]]) {
+        const cb = el("button", "chip", uiText(labelKey));
+        cb.type = "button";
+        cb.dataset.k = `pq:acc:${x.name}:${val}`;
+        cb.onclick = () => run("account", { provider: accProv, label: val }, () => {
+          say(uiText("quota_account_confirmed_say", { provider: nice(x.name), label: uiText(labelKey) }));
+        });
+        acts.append(cb);
+      }
+      const ob = el("button", "chip", uiText("quota_label_other"));
+      ob.type = "button";
+      ob.dataset.k = `pq:acc:${x.name}:other`;
+      ob.onclick = () => Palette.open({ command: "account", onSuccess: refresh, args: { provider: accProv } });
+      acts.append(ob);
+      g.append(acts);
+      info.append(g);
+    }
+
+    const isLimited = (r != null && r <= 0) || (x.windows || []).some(win => win.remaining <= 0);
+    if (isLimited || x.reserve) {
+      if (!isLimited && x.confirmed !== false) {
+        const warn = el("div", "w", uiText("reserve_only_requested"));
+        warn.classList.add("warn");
+        info.append(warn);
+      }
+      const g = el("div", "qguide");
+      g.append(el("div", "qt", uiText(isLimited ? "quota_limited_title" : "quota_reserve_title")));
+      const limWin = (x.windows || []).find(win => win.remaining <= 0) || (x.windows || []).find(win => win.remaining <= 5);
+      const resetWhen = limWin ? backAt(limWin) : "";
+      if (resetWhen) g.append(el("div", "w", uiText("quota_resets_hint", { when: resetWhen })));
+      const acts = el("div", "qacts");
+      const altPaid = comms.find(o => o.name !== x.name && o.installed && !o.reserve
+        && o.confirmed !== false && !o.quota_needs_confirmation && (remaining(o) == null || remaining(o) > 10));
+      if (altPaid) {
+        const sb = el("button", "chip", uiText("quota_switch_to", { provider: nice(altPaid.name) }));
+        sb.type = "button";
+        sb.dataset.k = `pq:sw:${x.name}:${altPaid.name}`;
+        sb.onclick = () => switchComposerProvider(altPaid.name);
+        acts.append(sb);
+      }
+      if (loc.length) {
+        const lb = el("button", "chip", uiText("quota_use_local", { provider: nice(loc[0].name) }));
+        lb.type = "button";
+        lb.dataset.k = `pq:loc:${x.name}`;
+        lb.onclick = () => switchComposerProvider(loc[0].name);
+        acts.append(lb);
+      } else {
+        const sb = el("button", "chip", uiText("quota_setup_local"));
+        sb.type = "button";
+        sb.dataset.k = `pq:setup:${x.name}`;
+        sb.onclick = () => { closePanel(); openWelcome(view.project); };
+        acts.append(sb);
+      }
+      g.append(acts);
+      info.append(g);
+    }
+
     if (x.name === "claude") {
-      info.append(el("div", "w warn", x.quota_needs_confirmation
-        ? uiText("claude_quota_unconfirmed")
-        : uiText("claude_direct_use_note")),
-        el("div", "w", uiText("refresh_note_codex_agy")),
-        ghostBtn(uiText("fix_quota"), () => Palette.open({ command: "quota-set", onSuccess: refresh,
-          args: { provider: "claude", window: "Weekly Limit Remaining" } }), "pq:claude"));
+      const cw = el("div", "w", x.quota_needs_confirmation ? uiText("claude_quota_unconfirmed") : uiText("claude_direct_use_note"));
+      cw.classList.add("warn");
+      info.append(cw, el("div", "w", uiText("refresh_note_codex_agy")),
+        ghostBtn(uiText(x.quota_needs_confirmation ? "quota_update_claude" : "fix_quota"), () => Palette.open({
+          command: "quota-set", onSuccess: refresh,
+          args: { provider: "claude", window: "Weekly Limit Remaining" },
+        }), "pq:claude"));
     }
     q.append(d, info); list.append(q);
   }
-  const loc = installed().filter(x => !x.commercial);
   if (loc.length) {
     const q = el("div", "qitem"), d = el("div", "dial"), s = sv("svg", { viewBox: "0 0 62 38", "aria-hidden": "true" });
     s.append(sv("path", { d: "M6 34 A25 25 0 0 1 56 34", fill: "none", stroke: "#a89a7c", "stroke-width": 3, "stroke-dasharray": "3 4" }));
@@ -2218,6 +2422,27 @@ function panelQuotas(p) {
     finally { b.disabled = false; b.textContent = uiText("check_now"); }
   }, "", "pq:leer");
   b.style.width = "100%"; b.style.marginTop = "18px"; p.append(b);
+
+  const mHead = el("div", "mhead"), mSeg = el("div", "seg");
+  mHead.append(el("h3", null, uiText("metrics_heading")));
+  for (const [days, key] of [[7, "metrics_7d"], [30, "metrics_30d"]]) {
+    const tb = el("button", null, uiText(key));
+    tb.type = "button";
+    tb.dataset.k = `pq:days:${days}`;
+    tb.setAttribute("aria-pressed", String(metricsDays === days));
+    tb.onclick = () => {
+      if (metricsDays === days) return;
+      metricsDays = days;
+      renderPanel();
+    };
+    mSeg.append(tb);
+  }
+  mHead.append(mSeg);
+  const mBox = el("div");
+  mBox.id = "metricsBox";
+  p.append(mHead, mBox);
+  paintMetrics();
+  loadMetrics(metricsDays, false);
 }
 
 /* =====================================================================================================

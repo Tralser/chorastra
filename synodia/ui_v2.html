@@ -341,7 +341,7 @@
   .panel.open { width: clamp(380px, 34vw, 540px); }
   .pin { width: 100%; height: 100%; display: flex; flex-direction: column; }
   .ptop { display: flex; align-items: center; padding: 14px 14px 0 18px; border-bottom: 1px solid var(--brass-line); }
-  .tabs { display: flex; flex-wrap: nowrap; column-gap: 12px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .tabs { display: flex; flex-wrap: nowrap; column-gap: 10px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
   .project-ficha textarea { width: 100%; resize: vertical; background: #ffffff05; border: 1px solid var(--brass-dim);
     border-radius: 2px; padding: 10px 12px; font: 14px/1.55 var(--serif); color: var(--parch); outline: 0; }
   .project-ficha textarea:focus { border-color: var(--brass); }
@@ -380,6 +380,21 @@
   .qitem .nm { font: 600 15px var(--serif-s); }
   .qitem .w { font: 13px var(--serif-s); color: var(--muted); }
   .qitem .w.warn { color: var(--amber); }
+  .qguide { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--brass-line); border-radius: 2px; background: var(--plate); display: grid; gap: 6px; }
+  .qguide .qt { font: 13px/1.4 var(--serif-s); color: var(--parch); }
+  .qguide .qacts { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .qguide .chip { font-size: 13px; padding: 1px 8px; }
+  .mhead { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 22px 0 10px; padding-top: 16px; border-top: 1px solid var(--brass-line); }
+  .mhead h3 { margin: 0; }
+  .mgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+  .mcard { border: 1px solid var(--brass-line); border-radius: 2px; background: var(--plate); padding: 8px 10px; display: grid; gap: 2px; }
+  .mcard .mk { font: 12px var(--serif-s); color: var(--muted); }
+  .mcard .mv { font: 600 18px var(--num); color: var(--parch); font-variant-numeric: tabular-nums; }
+  .mcard .ms { font: italic 12px var(--serif-s); color: var(--faint); }
+  .splitbar { height: 6px; border-radius: 2px; background: var(--brass-line); overflow: hidden; display: flex; margin: 0 0 12px; }
+  .splitbar .loc { background: var(--ok); }
+  .splitbar .paid { background: var(--brass); }
+  .msub { margin: 12px 0 6px; font: 600 13.5px var(--serif-h); color: var(--muted); }
 
   /* ---------------- inicio del proyecto y ajustes ---------------- */
   .home { max-width: 900px; margin: 0 auto; padding: 8px 28px 40px; display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 36px; }
