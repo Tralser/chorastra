@@ -110,6 +110,23 @@ class Endpoints(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read())
 
+    def test_project_add_filters_secret_content_through_http(self):
+        from synodia.proyectos import listar_conocimiento
+
+        home = Path(self.tmp.name)
+        safe = home / "sample.md"
+        safe.write_text("Synthetic project notes.", encoding="utf-8")
+        blocked = home / "blocked.md"
+        blocked.write_text("-----BEGIN " + "PRIVATE KEY-----\nSynthetic fixture\n", encoding="utf-8")
+        for source, result in ((safe, True), (blocked, False)):
+            with self.subTest(source=source.name):
+                code, response = self.call("/api/run", {"id": "project", "args": {
+                    "proyecto": "demo", "agregar": [str(source)],
+                }})
+                self.assertEqual(code, 200, response)
+                self.assertEqual(response["ok"], result, response)
+        self.assertEqual([item["nombre"] for item in listar_conocimiento(home, "demo")], ["sample.md"])
+
     def test_catalogo_y_ejecucion(self):
         st, cat = self.call("/api/commands")
         self.assertEqual(st, 200)

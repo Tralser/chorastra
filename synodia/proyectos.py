@@ -158,26 +158,29 @@ def _parece_credencial(src: Path) -> bool:
 
 
 def agregar_conocimiento(home: str | Path, p: str, origen: str | Path) -> dict:
+    from . import messages
+    from .policy import is_protected
+
     base = carpeta(home, p)
     src = Path(origen)
+    if is_protected(src):
+        raise PolicyError(messages.text("sec_credential_file_rejected", name=src.name, home=Path(home)))
     src_res = src.resolve()
-    if not src.is_file():
+    if is_protected(src_res) or _parece_credencial(src_res):
+        raise PolicyError(messages.text("sec_credential_file_rejected", name=src.name, home=Path(home)))
+    if not src_res.is_file():
         raise PolicyError(f"Archivo de origen inexistente: {src}")
-
-    from .policy import is_protected
-    if is_protected(src) or is_protected(src_res) or _parece_credencial(src_res):
-        raise PolicyError(f"{src.name} está protegido (posibles credenciales): no se agrega como conocimiento")
     ext = src.suffix.lower()
     if ext not in EXTENSIONES_CONOCIMIENTO:
         raise PolicyError(f"Extensión no permitida para conocimiento: {ext!r}")
 
-    tamano = src.stat().st_size
+    tamano = src_res.stat().st_size
     if tamano > MAX_CONOCIMIENTO_BYTES:
         raise PolicyError(
             f"El archivo supera el máximo permitido de {MAX_CONOCIMIENTO_BYTES} bytes"
         )
 
-    raw = src.read_bytes()
+    raw = src_res.read_bytes()
     if len(raw) > MAX_CONOCIMIENTO_BYTES:
         raise PolicyError(
             f"El archivo supera el máximo permitido de {MAX_CONOCIMIENTO_BYTES} bytes"
@@ -189,7 +192,6 @@ def agregar_conocimiento(home: str | Path, p: str, origen: str | Path) -> dict:
     except UnicodeDecodeError as exc:
         raise PolicyError("El archivo no es UTF-8 válido") from exc
     from .bundle import contains_secret
-    from . import messages
     if contains_secret(decoded):
         raise PolicyError(messages.text("sec_secret_content_rejected", name=src.name, home=Path(home)))
 

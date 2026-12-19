@@ -293,6 +293,25 @@ class TestTroceo(unittest.TestCase):
 
 
 class TestCredenciales(unittest.TestCase):
+    def test_protected_source_is_rejected_before_resolving(self):
+        from unittest.mock import patch
+
+        from synodia.policy import PolicyError
+        from synodia.proyectos import agregar_conocimiento
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            source = home / "Windows" / "System32" / "example.txt"
+            resolve = Path.resolve
+
+            def resolve_checked(path, *args, **kwargs):
+                if path == source:
+                    self.fail("A protected input path must be rejected before resolution")
+                return resolve(path, *args, **kwargs)
+
+            with patch.object(Path, "resolve", resolve_checked), self.assertRaises(PolicyError):
+                agregar_conocimiento(home, "demo", source)
+
     def test_archivo_protegido_no_se_copia(self):
         from synodia.policy import PolicyError
         from synodia.proyectos import agregar_conocimiento, listar_conocimiento
