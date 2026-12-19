@@ -11,6 +11,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from .adapters import git_exe
 from . import messages
 from .policy import MAX_FILE_BYTES, PolicyError, is_credential_path, is_protected
 
@@ -43,7 +44,7 @@ def parse_mentions(text: str) -> list[dict]:
 
 def _run_git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["git", "-C", str(repo), "--no-pager", *args],
+        [git_exe(), "-C", str(repo), "--no-pager", *args],
         capture_output=True,
         text=True,
         encoding="utf-8",

@@ -7,13 +7,14 @@ import re
 import time
 from pathlib import Path
 
+from .adapters import git_exe
 from .store import Store
 
 FIELDS = ("input_total", "input_cached", "input_uncached", "output", "reasoning")
 
 
 def git(root: Path, *args) -> str:
-    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, encoding="utf-8")
+    r = subprocess.run([git_exe(), "-C", str(root), *args], capture_output=True, text=True, encoding="utf-8")
     return r.stdout.strip() if r.returncode == 0 else f"(git {' '.join(args)} falló)"
 
 

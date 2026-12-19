@@ -10,6 +10,7 @@ import ast
 import subprocess
 from pathlib import Path
 
+from .adapters import git_exe
 from .context import tracked_files
 from .policy import MAX_FILE_BYTES, is_protected
 
@@ -17,7 +18,7 @@ TEXT_EXT = {".py", ".md", ".json", ".toml", ".txt", ".yml", ".yaml", ".js", ".ts
 
 
 def head(repo: Path) -> str:
-    r = subprocess.run(["git", "-C", str(repo), "rev-parse", "--short", "HEAD"], capture_output=True, text=True)
+    r = subprocess.run([git_exe(), "-C", str(repo), "rev-parse", "--short", "HEAD"], capture_output=True, text=True)
     return r.stdout.strip() or "sin-commit"
 
 

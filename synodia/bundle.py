@@ -15,7 +15,7 @@ import zipfile
 from pathlib import Path
 
 from . import adjuntos, ficha, memory, messages, proyectos, sessions, term
-from .policy import PolicyError
+from .policy import PolicyError, is_protected
 
 BUNDLE_FORMAT = "synodia-project-bundle"
 SCHEMA_VERSION = 1
@@ -234,9 +234,10 @@ def prepare_export(
     k_included: list[dict] = []
     k_excluded: list[dict] = []
     k_dir = proyectos.carpeta(home, project) / "conocimiento"
-    if k_dir.is_dir():
+    if (k_dir.is_dir() and k_dir.resolve().is_relative_to(home.resolve())
+            and not any(path.is_symlink() or path.is_junction() for path in (k_dir, k_dir.parent, k_dir.parent.parent))):
         for entry in sorted(k_dir.iterdir(), key=lambda x: x.name):
-            if not entry.is_file() or entry.name.startswith("."):
+            if entry.is_symlink() or entry.is_junction() or not entry.is_file() or entry.name.startswith("."):
                 continue
             if proyectos._CREDENCIAL_NOMBRE.search(entry.name):
                 k_excluded.append({"name": entry.name, "reason": t("cli_bundle_excl_credential")})
@@ -426,6 +427,8 @@ def import_bundle(
     """Validate and import a sanitized project bundle into `target_project` (or manifest project)."""
     if isinstance(source, (str, Path)):
         src_path = Path(source)
+        if src_path.is_symlink() or is_protected(src_path) or is_protected(src_path.resolve()):
+            raise PolicyError(messages.text("cli_bundle_unsafe_source", cfg))
         if not src_path.is_file():
             raise PolicyError(messages.text("cli_bundle_err_zip", cfg, reason=f"file not found: {src_path}"))
         if src_path.stat().st_size > MAX_BUNDLE_BYTES:

@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 from support_env import override_env
 
-from synodia import agent, commit_tarea, permisos, pruebas, workcopy  # noqa: E402
+from synodia import adapters, agent, commit_tarea, permisos, pruebas, workcopy  # noqa: E402
 from synodia.adapters import Adapter, Claude, Spec  # noqa: E402
 from synodia.policy import PolicyError  # noqa: E402
 from synodia.store import Store  # noqa: E402
@@ -151,7 +151,12 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
                 return replace(spec, argv=[sys.executable, "-c", script, sandbox])
 
         cfg = {"allow_commercial": True, "providers": {"codex": {"enabled": True, "data": ["synthetic"]}}}
-        with tempfile.TemporaryDirectory() as tmp, mock.patch("synodia.adapters.native_exe", return_value="codex-falso"):
+        native_exe = adapters.native_exe
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(adapters, "native_exe",
+                              side_effect=lambda name: "codex-falso" if name == "codex" else native_exe(name)),
+        ):
             root = Path(tmp)
             repo, home = root / "repo", root / "state"
             repo.mkdir()

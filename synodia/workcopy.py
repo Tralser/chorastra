@@ -33,13 +33,14 @@ _HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _run_git(cwd: Path, *args: str, text: bool = True) -> subprocess.CompletedProcess:
+    from .adapters import git_exe
     kwargs: dict = {
         "cwd": cwd,
         "check": False,
     }
     if text:
         kwargs.update(text=True, encoding="utf-8", errors="replace")
-    return subprocess.run(["git", *args], capture_output=True, **kwargs)
+    return subprocess.run([git_exe(), *args], capture_output=True, **kwargs)
 
 
 def _git_checked(cwd: Path, *args: str, text: bool = True) -> subprocess.CompletedProcess:

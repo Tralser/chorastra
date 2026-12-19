@@ -9,8 +9,8 @@ import sys
 from dataclasses import replace
 from pathlib import Path, PureWindowsPath
 
-from . import permisos, term, workcopy
-from .adapters import AGY_ARG_LIMIT, Antigravity, Claude, Codex, Spec, clean_env, native_exe
+from . import messages, permisos, term, workcopy
+from .adapters import Antigravity, Claude, Codex, Spec, clean_env, native_exe, validate_agy_argv
 from .guard import check_nesting, check_self_call, running_inside
 from .policy import PolicyError, admit, prompt_sha
 from .runner import run_attempt
@@ -57,10 +57,8 @@ class AgyAgent(Antigravity):
         validate_cli_token(model, "model")
         validate_effort(effort)
         if "\x00" in prompt:
-            raise ValueError("El prompt contiene un byte nulo.")
+            raise ValueError(messages.text("cli_agent_null_prompt"))
         safe = ("Solicitud:\n" + prompt) if prompt.lstrip()[:1] in ("/", "-") else prompt
-        if len(safe) > AGY_ARG_LIMIT:
-            raise ValueError(f"El prompt supera el límite de agy ({AGY_ARG_LIMIT} caracteres).")
         argv = [
             native_exe("agy"),
             "-p", safe,
@@ -72,6 +70,7 @@ class AgyAgent(Antigravity):
         ]
         if effort:
             argv += ["--effort", effort]
+        validate_agy_argv(argv)
         return Spec(argv, None, clean_env(), cwd=cwd, live=True)
 
     def parse(self, out: str, err: str, rc: int):

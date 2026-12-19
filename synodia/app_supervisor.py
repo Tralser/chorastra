@@ -109,7 +109,9 @@ class Proxy(Handler):
         if worker.port is None:
             return self._send(503, {"error": worker.error or "Synodia está reiniciando."})
         connection = http.client.HTTPConnection("127.0.0.1", worker.port, timeout=3620)
-        headers = {key: self.headers[key] for key in ("X-Synodia-Token", "Content-Type") if key in self.headers}
+        allowed_headers = ("X-Synodia-Token", "Content-Type", "X-Nombre") if path == "/api/attach" else (
+            "X-Synodia-Token", "Content-Type")
+        headers = {key: self.headers[key] for key in allowed_headers if key in self.headers}
         try:
             connection.request(self.command, self.path, body, headers)
             response = connection.getresponse()

@@ -14,6 +14,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from .adapters import git_exe
 from . import adapters, messages, pruebas
 from .policy import PolicyError, prompt_sha
 from .runner import run_attempt
@@ -24,7 +25,7 @@ CODE_BLOCK = re.compile(r"```(?:python)?\s*\n(.*?)```", re.S)
 
 
 def git(cwd, *args, check=True):
-    r = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, encoding="utf-8")
+    r = subprocess.run([git_exe(), "-C", str(cwd), *args], capture_output=True, text=True, encoding="utf-8")
     if check and r.returncode:
         raise RuntimeError(f"git {' '.join(args)}: {r.stderr.strip()}")
     return r.stdout.strip()

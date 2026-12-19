@@ -11,6 +11,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .adapters import git_exe
 from .policy import MAX_FILE_BYTES, is_protected
 
 WINDOW = 8          # context lines around a match outside Python
@@ -32,18 +33,18 @@ class Span:
 
 
 def tracked_files(repo: Path) -> set[str]:
-    r = subprocess.run(["git", "-C", str(repo), "ls-files", "-z"], capture_output=True)
+    r = subprocess.run([git_exe(), "-C", str(repo), "ls-files", "-z"], capture_output=True)
     if r.returncode:
         raise RuntimeError(f"{repo} no es un repositorio Git")
     return {p for p in r.stdout.decode("utf-8").split("\0") if p}
 
 
 def _git_grep(repo: Path, extra: list[str], term: str) -> subprocess.CompletedProcess:
-    cmd = ["git", "-c", "core.quotepath=false", "grep", *extra, "--", term]
+    cmd = [git_exe(), "-c", "core.quotepath=false", "grep", *extra, "--", term]
     r = subprocess.run(cmd, cwd=repo, capture_output=True, stdin=subprocess.DEVNULL,
                        text=True, encoding="utf-8", errors="replace", timeout=60)
     if r.returncode == 128:
-        cmd = ["git", "-c", "core.quotepath=false", "grep", "--no-index", *extra, "--", term, "."]
+        cmd = [git_exe(), "-c", "core.quotepath=false", "grep", "--no-index", *extra, "--", term, "."]
         r = subprocess.run(cmd, cwd=repo, capture_output=True, stdin=subprocess.DEVNULL,
                            text=True, encoding="utf-8", errors="replace", timeout=60)
     return r

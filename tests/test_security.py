@@ -18,6 +18,7 @@ from synodia import (
     adapters as ad,
     agent,
     app_supervisor,
+    asistente,
     bundle,
     cli,
     context as ctx_mod,
@@ -592,6 +593,76 @@ class TestSanitizedExportsAndLogs(unittest.TestCase):
         finally:
             srv.shutdown()
             srv.server_close()
+
+
+class TestLocalFileAndProcessBoundaries(unittest.TestCase):
+    def test_windows_executable_lookup_uses_absolute_path_entries(self):
+        directory = os.path.abspath("installed-tools")
+        executable = os.path.join(directory, "tool")
+        with (
+            patch.object(ad.sys, "platform", "win32"),
+            patch.object(ad.os, "get_exec_path", return_value=[".", "relative", directory]),
+            patch.object(ad.shutil, "which", return_value=executable) as which,
+        ):
+            self.assertEqual(ad.find_exe("tool"), executable)
+        which.assert_called_once_with(executable)
+
+    def test_agent_rejects_quoted_command_line_over_limit(self):
+        # Non-BMP code points occupy two UTF-16 units each.
+        prompt = chr(0x1F680) * (ad.AGY_ARG_LIMIT // 2)
+        with (
+            patch.object(agent, "native_exe", return_value="agy.exe"),
+            patch.object(ad.messages, "installation_language", return_value="en"),
+            self.assertRaisesRegex(ValueError, "command line"),
+        ):
+            agent.AgyAgent().spec(prompt, None, ".")
+
+    def test_wrapper_error_explains_installation_in_both_languages(self):
+        for language, advice in (("en", "official native executable"), ("es", "ejecutable nativo oficial")):
+            with (
+                self.subTest(language=language),
+                patch.object(ad, "find_exe", return_value="tool.cmd"),
+                patch.object(ad.messages, "installation_language", return_value=language),
+                self.assertRaisesRegex(ValueError, advice),
+            ):
+                ad.native_exe("tool")
+
+    def test_diagnosis_skips_link_and_junction_entries(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "regular.txt").touch()
+            (root / "link.txt").touch()
+            (root / "junction").mkdir()
+            with (
+                patch.object(Path, "is_symlink", lambda path: path.name == "link.txt"),
+                patch.object(Path, "is_junction", lambda path: path.name == "junction"),
+            ):
+                files, folders = asistente._scan_tree(root)
+            self.assertEqual([p.name for p in files], ["regular.txt"])
+            self.assertEqual(folders, [])
+
+    def test_bundle_ignores_linked_knowledge_and_rejects_linked_or_protected_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            store = Store(home / "synodia.db")
+            knowledge = proyectos.carpeta(home, "demo") / "conocimiento"
+            knowledge.mkdir(parents=True)
+            (knowledge / "regular.txt").write_text("Sample notes", encoding="utf-8")
+            (knowledge / "linked.txt").write_text("More sample notes", encoding="utf-8")
+            source = home / "source.zip"
+            source.touch()
+            with patch.object(Path, "is_symlink", lambda path: path.name in {"linked.txt", "source.zip"}):
+                preview = bundle.preview_export(home, store, "demo")
+                self.assertEqual([entry["name"] for entry in preview["knowledge"]], ["regular.txt"])
+                with self.assertRaises(PolicyError):
+                    bundle.import_bundle(home, store, source)
+            with (
+                patch.object(bundle, "is_protected", return_value=True),
+                patch.object(Path, "read_bytes") as read_bytes,
+                self.assertRaises(PolicyError),
+            ):
+                bundle.import_bundle(home, store, source)
+            read_bytes.assert_not_called()
 
 
 if __name__ == "__main__":

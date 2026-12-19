@@ -118,6 +118,14 @@ class TestRunApp(AppBase):
                 return json.load(reply)
         try:
             self.assertIn("providers", request("/api/state"))
+            attachment = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/attach",
+                data=b"Sample attachment content",
+                headers={"X-Synodia-Token": srv.token, "X-Nombre": "sample%20notes.md",
+                         "Content-Type": "application/octet-stream"},
+            )
+            with urllib.request.urlopen(attachment, timeout=20) as reply:
+                self.assertEqual(json.load(reply)["nombre"], "sample notes.md")
             self.assertFalse(request("/api/app-restart", {"task": tid, "confirm": True})["restart"])
             self.assertEqual(srv.worker.proc.pid, pid)
             result = request("/api/app-restart", {"task": tid, "confirm": True, "force": True})

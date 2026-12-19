@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from urllib.parse import urlencode
 from pathlib import Path
 from unittest.mock import patch
 
@@ -174,7 +175,7 @@ class TestApiContextAndMentions(unittest.TestCase):
                 conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
                 conn.request(
                     "GET",
-                    f"/api/mentions?repo={repo.as_posix()}&q=",
+                    "/api/mentions?" + urlencode({"repo": repo.as_posix(), "q": ""}),
                     headers={"X-Synodia-Token": srv.token},
                 )
                 r = conn.getresponse()

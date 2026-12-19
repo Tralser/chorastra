@@ -14,6 +14,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, field
 
+from . import messages
 from .images import b64, read_image
 
 # Environment variables that would bill via API instead of using the authenticated client subscription.
@@ -90,7 +91,13 @@ KNOWN_EXE = {"claude": [os.path.join(os.path.expanduser("~"), ".local", "bin", "
 
 
 def find_exe(name: str) -> str | None:
-    path = shutil.which(name)
+    if sys.platform == "win32" and not os.path.dirname(name):
+        # Fully qualified candidates suppress the implicit current-directory search.
+        directories = (folder.strip('"') for folder in os.get_exec_path())
+        path = next((found for folder in directories if os.path.isabs(folder)
+                     and (found := shutil.which(os.path.join(folder, name)))), None)
+    else:
+        path = shutil.which(name)
     if path:
         return path
     return next((p for p in KNOWN_EXE.get(name, []) if os.path.isfile(p)), None)
@@ -100,10 +107,26 @@ def native_exe(name: str) -> str:
     """Resolve the executable and reject .cmd/.bat shims, which would pass the prompt through cmd.exe."""
     path = find_exe(name)
     if not path:
-        raise ValueError(f"{name} no está instalado o no está en PATH")
+        raise ValueError(messages.text("cli_executable_missing", name=name))
     if path.lower().endswith((".cmd", ".bat")):
-        raise ValueError(f"{name} resuelve a un shim {path}; se exige el binario nativo")
+        raise ValueError(messages.text("cli_executable_shim", name=name, path=path))
     return path
+
+
+def git_exe() -> str:
+    """Keep Git lookup on Windows independent of the project directory."""
+    if sys.platform != "win32":
+        return "git"
+    try:
+        return native_exe("git")
+    except ValueError as exc:
+        raise FileNotFoundError(str(exc)) from exc
+
+
+def validate_agy_argv(argv: list[str]) -> None:
+    # Windows measures the complete, quoted command line in UTF-16 code units.
+    if len(subprocess.list2cmdline(argv).encode("utf-16-le", errors="surrogatepass")) // 2 > AGY_ARG_LIMIT:
+        raise ValueError(messages.text("cli_agy_command_too_long"))
 
 
 def classify_failure(text: str) -> str:
@@ -182,7 +205,7 @@ class Codex(Adapter):
     lean = True
 
     def available(self):
-        return shutil.which("codex") is not None
+        return find_exe("codex") is not None
 
     def spec(self, prompt, model, resume=None, effort=None, images=None, *, permissions=None):
         validate_cli_token(model, "model")
@@ -299,7 +322,7 @@ class Antigravity(Adapter):
         return agy_model(model or self.model_base, effort)
 
     def available(self):
-        return shutil.which("agy") is not None
+        return find_exe("agy") is not None
 
     def spec(self, prompt, model, resume=None, effort=None):
         validate_cli_token(model, "model")
@@ -316,9 +339,7 @@ class Antigravity(Adapter):
             argv += ["--conversation", resume]
         if effort:
             argv += ["--effort", effort]
-        if len(subprocess.list2cmdline(argv)) > AGY_ARG_LIMIT:
-            raise ValueError("La línea de comandos de agy excedería el límite de Windows; divide la tarea "
-                             "o adjunta contexto por referencia.")
+        validate_agy_argv(argv)
         return Spec(argv, None, clean_env())
 
     def parse(self, stdout, stderr, rc):

@@ -6,6 +6,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from .adapters import git_exe
 from .policy import PolicyError, is_protected
 
 IGNORED_DIRS = {".git", "node_modules", ".venv", "venv", "__pycache__", ".state"}
@@ -84,6 +85,8 @@ def _scan_tree(root: Path) -> tuple[list[Path], list[Path]]:
             if seen >= MAX_ENTRIES:
                 break
             seen += 1
+            if entry.is_symlink() or entry.is_junction():
+                continue
             if entry.is_dir():
                 if entry.name in IGNORED_DIRS:
                     continue
@@ -298,7 +301,7 @@ def aplicar(carpeta: str | Path, diag: dict, aprobadas: set[int], cfg=None) -> l
             root.mkdir(parents=True, exist_ok=True)
             try:
                 proc = subprocess.run(
-                    ["git", "init"],
+                    [git_exe(), "init"],
                     cwd=str(root),
                     capture_output=True,
                     text=True,

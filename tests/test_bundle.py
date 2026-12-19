@@ -84,8 +84,7 @@ class TestProjectBundle(unittest.TestCase):
         provider_setup.configure_language(self.dst_home, "en")
         self.src_store = Store(self.src_home / "synodia.db")
         self.dst_store = Store(self.dst_home / "synodia.db")
-        self.fake_user_home = Path(self.tmp.name) / "fake_user_profile"
-        self.fake_user_home.mkdir()
+        self.fake_user_home = Path("C:/Users/ExampleProfile" if os.name == "nt" else "/home/exampleprofile")
         self.secrets = _seed_project(self.src_home, self.src_store, "demo", self.fake_user_home)
 
     def tearDown(self):
