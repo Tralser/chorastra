@@ -27,7 +27,6 @@ const fs = require("fs");
 const vm = require("vm");
 
 const config = JSON.parse(process.argv[1]);
-const messages = JSON.parse(fs.readFileSync(config.messagesPath, "utf8"));
 const scriptPaths = config.jsPaths || [config.jsPath];
 
 function makeClassList(el) {
@@ -219,11 +218,7 @@ const sandbox = {
   encodeURIComponent,
   decodeURIComponent,
   Math, Date, JSON, Set, Map, Array, Object, String, Number, Boolean, RegExp, Error, Promise,
-  synodiaLocale: {
-    language: "en",
-    messages,
-    text: (key, values = {}) => (messages[key] ?? key).replace(/\{([a-z_]+)\}/g, (m, name) => Object.hasOwn(values, name) ? String(values[name]) : m),
-  },
+
 };
 sandbox.window = sandbox;
 sandbox.globalThis = sandbox;
@@ -231,6 +226,7 @@ sandbox.self = sandbox;
 sandbox.__getConfirmCalls = () => confirmCalls;
 
 vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(0, "utf8"), sandbox, { filename: "messages.js" });
 for (const p of scriptPaths) {
   vm.runInContext(fs.readFileSync(p, "utf8"), sandbox, { filename: p });
 }
@@ -242,17 +238,17 @@ def node_available() -> bool:
     return shutil.which("node") is not None
 
 
-def run_ui_v2_probe(probe_js: str) -> dict:
+def run_ui_v2_probe(probe_js: str, *, language: str = "en") -> dict:
     """Load real Planetarium UI scripts in Node with a minimal DOM stub and return JSON output from probe_js."""
-    from synodia import ui
+    from synodia import messages, ui
     cfg = json.dumps({
         "jsPaths": [str(p) for p in ui.V2_SCRIPTS],
-        "messagesPath": str(ROOT / "synodia" / "messages_en.json"),
         "hiddenIds": _hidden_ids(),
         "probe": probe_js,
     })
     proc = subprocess.run(
         ["node", "-e", _DOM_BOOTSTRAP, cfg],
+        input=messages.browser_script(language),
         capture_output=True,
         text=True,
         encoding="utf-8",

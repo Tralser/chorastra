@@ -31,8 +31,18 @@ def message(config, key):
 def text(key, config=None, home=None, **values):
     """Render a catalogued message for the given config or installation language."""
     code = language(config) if isinstance(config, dict) else installation_language(home)
-    template = catalog(code)[key]
+    entries = catalog(code)
+    if "count" in values:
+        variant = f"{key}_{'one' if values['count'] == 1 else 'other'}"
+        if variant in entries:
+            key = variant
+    template = entries[key]
     return template.format(**values) if values else template
+
+
+def plural(key, count, config=None, home=None, **values):
+    """Format singular or plural catalogue text for the supplied count."""
+    return text(key, config, home, count=count, **values)
 
 
 def installation_language(home=None):
@@ -53,7 +63,14 @@ def page(template, code):
 
 def browser_script(code):
     payload = json.dumps({"language": code, "messages": catalog(code)}, ensure_ascii=True)
-    render = (r"globalThis.synodiaLocale.text = (key, values = {}) => "
-              r"(globalThis.synodiaLocale.messages[key] ?? key).replace(/\{([a-z_]+)\}/g, "
-              r"(marker, name) => Object.hasOwn(values, name) ? String(values[name]) : marker);")
+    render = (
+        r"globalThis.synodiaLocale.text = (key, values = {}) => {"
+        r"const messages = globalThis.synodiaLocale.messages;"
+        r"const variant = key + (values.count === 1 ? '_one' : '_other');"
+        r"const template = (Object.hasOwn(values, 'count') ? messages[variant] : undefined) ?? messages[key] ?? key;"
+        r"return template.replace(/\{([a-z_]+)\}/g, "
+        r"(marker, name) => Object.hasOwn(values, name) ? String(values[name]) : marker);};"
+    )
+    render += ("globalThis.synodiaLocale.plural = (key, count, values = {}) => "
+               "globalThis.synodiaLocale.text(key, {...values, count});")
     return f"globalThis.synodiaLocale = {payload};\n{render}\n"

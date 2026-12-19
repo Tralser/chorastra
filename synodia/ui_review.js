@@ -760,7 +760,10 @@
       st.resMsg.textContent = reviewText("select_changes");
       return;
     }
-    if (!confirm(reviewText("confirm_apply", {files, hunks, folder: st.data.folder, tests: testLabel(st.data.pruebas?.copia)}))) return;
+    if (!confirm(reviewText("confirm_apply", {
+      files: reviewText("confirm_apply_files", { count: files }),
+      hunks: reviewText("confirm_apply_blocks", { count: hunks }),
+      folder: st.data.folder, tests: testLabel(st.data.pruebas?.copia)}))) return;
     st.applyBtn.disabled = true;
     st.discardBtn.disabled = true;
     try {

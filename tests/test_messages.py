@@ -279,6 +279,27 @@ def uncatalogued_js_strings(source, allowed=()):
 
 
 class TestMessages(unittest.TestCase):
+    def test_plural_forms_match_counts_in_both_languages(self):
+        for language, words in (("en", ("call", "calls")), ("es", ("llamada", "llamadas"))):
+            config = {"language": language}
+            for count, noun in ((0, words[1]), (1, words[0]), (3, words[1])):
+                with self.subTest(language=language, count=count):
+                    self.assertTrue(messages.plural("usage_week_calls", count, config).endswith(f"{count} {noun}"))
+
+    def test_browser_uses_the_same_plural_forms(self):
+        from ui_js_harness import node_available, run_ui_v2_probe
+
+        if not node_available():
+            self.skipTest("Node.js is required for the UI probe")
+        for language in ("en", "es"):
+            result = run_ui_v2_probe("""
+                const calls = [0, 1, 3].map(count => uiText("usage_week_calls", { count }));
+                console.log(JSON.stringify({ calls }));
+            """, language=language)
+            self.assertEqual(result["calls"], [
+                messages.plural("usage_week_calls", count, {"language": language}) for count in (0, 1, 3)
+            ])
+
     def test_catalogue_keys_and_placeholders_match(self):
         en = messages.catalog("en")
         es = messages.catalog("es")

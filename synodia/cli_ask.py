@@ -23,7 +23,7 @@ from .cli_common import (
     start_local,
 )
 from .cli_tasks import show
-from .messages import text as msg_text
+from .messages import plural as msg_plural, text as msg_text
 from .policy import PolicyError, admit, build_context, check_vision, prompt_sha
 
 
@@ -398,7 +398,7 @@ def _ask_run(a, store, cfg, home, adapters, prompt, resume, route_reasons, selec
               "session_history": hist, "herramientas": a.herramienta or None,
               **({"audit": {"provider": auditor.name, "model": audit_model, "status": "pending"}} if auditor else {})})
     err_th = term.current(sys.stderr)
-    for line in err_th.wrap(msg_text("cli_task_created", cfg, task=tid, count=len(adapters)), indent=2, color="muted"):
+    for line in err_th.wrap(msg_plural("cli_task_created", len(adapters), cfg, task=tid), indent=2, color="muted"):
         print(line, file=sys.stderr)
     from .runner import run_task
     from . import cli as _cli
