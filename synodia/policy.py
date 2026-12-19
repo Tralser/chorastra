@@ -64,8 +64,23 @@ PROTECTED_SEQUENCES = (("windows", "system32"), ("windows", "syswow64"))
 MAX_FILE_BYTES = 2_000_000
 
 
+def checkout_root() -> Path | None:
+    """Return the source checkout that contains this package, if there is one."""
+    root = Path(__file__).resolve().parent.parent
+    return root if (root / ".git").exists() and (root / "pyproject.toml").is_file() else None
+
+
 def default_state() -> Path:
-    return Path(__file__).resolve().parent.parent / ".state"
+    """Keep source state alongside the checkout and installed state in user storage."""
+    checkout = checkout_root()
+    if checkout is not None:
+        return checkout / ".state"
+
+    if os.name == "nt":
+        base = Path(os.environ.get("LOCALAPPDATA", ""))
+        return (base if base.is_absolute() else Path.home() / "AppData" / "Local") / "Synodia"
+    base = Path(os.environ.get("XDG_DATA_HOME", ""))
+    return (base if base.is_absolute() else Path.home() / ".local" / "share") / "synodia"
 
 
 @lru_cache(maxsize=32)

@@ -25,6 +25,12 @@ jobs:
         with:
           python-version: "3.15"
 
+      - name: Verify pip installation in a temporary environment
+        timeout-minutes: 4
+        env:
+          INSTALL_SOURCE: ${{ github.event_name == 'push' && format('git+https://github.com/Tralser/synodia@{0}', github.sha) || github.workspace }}
+        run: python -B tests/install_smoke.py
+
       - name: Run simulated workflows
         timeout-minutes: 1
         env:

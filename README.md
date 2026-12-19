@@ -141,23 +141,50 @@ how they are measured and what Synodia does to lower them.
 
 ## Quick start
 
-**Step 0 — Check prerequisites.** You need Git and **Python 3.15 or later** (see `pyproject.toml`). Check your
-version first (`python --version`, or `python3 --version` on Linux); if you need 3.15, install it from
-[python.org](https://www.python.org/downloads/). Synodia is developed on Windows 11 and tested on Windows and Linux
-in CI.
+Install [Python 3.15](https://www.python.org/downloads/) and Git, then install Synodia directly from GitHub.
+
+**Windows (PowerShell)**
 
 ```powershell
-git clone https://github.com/Tralser/synodia.git
-cd synodia
-python -m synodia setup                  # guided first-run check (0 tokens)
-python -m synodia app                    # desktop window (Windows/Edge); use `python -m synodia ui --open` on Linux or other browsers
+py -3.15 -m pip install git+https://github.com/Tralser/synodia
+synodia setup
+synodia app
 ```
 
-On first launch, Synodia creates a local `.state/` folder (ignored by Git) and opens the guided setup screen with
-**all paid providers turned off**. You can also run `pip install .` to use the shorter `synodia` command directly
-(no external packages are installed), and switch languages anytime with `python -m synodia settings language en|es`
-or in **Settings**. Run `synodia --version` or look for **Synodia version** in the app's Settings to check your version.
-See [Changes](CHANGES.md) for the features included in each version.
+Use `synodia app --shortcut` to create a desktop shortcut with the Synodia icon. If the
+`synodia` command is missing from PATH, use `py -3.15 -m synodia` in its place.
+
+**Linux**
+
+```bash
+python3.15 -m venv ~/.venvs/synodia
+. ~/.venvs/synodia/bin/activate
+python3.15 -m pip install git+https://github.com/Tralser/synodia
+synodia setup
+synodia ui --open
+```
+
+The Linux example uses a virtual environment so it works with system-managed Python installations.
+On Windows, you can also install into a virtual environment by running `py -3.15 -m venv .venv`
+and replacing `py -3.15` with `.\.venv\Scripts\python.exe`. Use that Python with `-m synodia` or run
+`.\.venv\Scripts\synodia.exe` directly.
+
+A pip installation stores its data and `config.json` in `%LOCALAPPDATA%\Synodia` on Windows or
+`~/.local/share/synodia` on Linux. On Linux, an absolute `XDG_DATA_HOME` takes precedence. Set
+`SYNODIA_HOME` to choose a different folder. Paid providers are off by default.
+Switch languages in **Settings** or with `synodia settings language en|es`, and check your version with
+`synodia --version`. See [Changes](CHANGES.md) for the features included in each version.
+
+**Alternative: run from a checkout**
+
+```bash
+git clone https://github.com/Tralser/synodia.git
+cd synodia
+python -m synodia setup
+python -m synodia app  # Windows; use python -m synodia ui --open on Linux
+```
+
+Use a Python 3.15 interpreter for these commands. A source checkout keeps its state in its local `.state/` folder.
 
 <p align="center">
   <img src="docs/assets/cli-check.png" alt="Output of python -m synodia check showing paid plan quotas, a local Ollama model, and system health at zero tokens (example data)." width="82%">
@@ -177,13 +204,13 @@ question:
 
 ```powershell
 ollama pull qwen3.5:9b
-python -m synodia local-models discover
-python -m synodia local-models add qwen3.5:9b --name ollama
-python -m synodia ask "Explain Git worktrees in two sentences" -p ollama
+synodia local-models discover
+synodia local-models add qwen3.5:9b --name ollama
+synodia ask "Explain Git worktrees in two sentences" -p ollama
 ```
 
 With an OpenAI-compatible local server such as LM Studio or `llama.cpp`, pass `--style openai --url http://127.0.0.1:1234`.
-You can also add detected local models under **Settings → Models**, or edit `local_models` in `.state/config.json`
+You can also add detected local models under **Settings → Models**, or edit `local_models` in the state directory's `config.json`
 (see `config.example.json`; omitted keys fall back to safe defaults with paid use turned off).
 
 ### Path B — Add your paid plans (Claude / Codex / Gemini)
@@ -192,10 +219,10 @@ You can also add detected local models under **Settings → Models**, or edit `l
    [Claude Code](https://code.claude.com/docs/en/overview) (`claude`),
    [Codex CLI](https://developers.openai.com/codex) (`codex`), or
    [Antigravity CLI](https://antigravity.google/docs) (`agy`).
-2. Run `python -m synodia setup` or `python -m synodia check` (0 tokens) to verify what Synodia sees.
-   You can preview token overhead before sending with `python -m synodia ask "Explain Git worktrees" -p codex --estimate`.
-3. Enable explicit paid use in **Settings → Models** or set `"allow_commercial": true` in `.state/config.json`.
-4. *Optional, for Claude:* after `pip install .`, add Synodia as Claude Code's status line so your Claude quota is
+2. Run `synodia setup` or `synodia check` (0 tokens) to verify what Synodia sees.
+   You can preview token overhead before sending with `synodia ask "Explain Git worktrees" -p codex --estimate`.
+3. Enable explicit paid use in **Settings → Models** or set `"allow_commercial": true` in the state directory's `config.json`.
+4. *Optional, for Claude:* after installing Synodia, add it as Claude Code's status line so your Claude quota is
    read automatically at zero tokens. In `~/.claude/settings.json`:
 
    ```json
@@ -214,7 +241,7 @@ python -m synodia agent /path/to/your-project "Add a parser test" -p agy --mode 
 
 - **`python` is older than 3.15:** install Python 3.15+ and invoke it explicitly (`py -3.15 -m synodia check` on Windows or `python3.15 -m synodia check` on Linux).
 - **`msedge.exe` was not found:** run `python -m synodia ui --open` to open Synodia in your default browser.
-- **Ollama is not detected:** start it first (`ollama serve`) and rerun `python -m synodia local-models discover`.
+- **Ollama is not detected:** start it first (`ollama serve`) and rerun `synodia local-models discover`.
 - **A paid provider shows as limited:** its quota is used up until the reset time shown. Pick another model, or set
   a replacement order in your orchestrator chain; Synodia never retries around a limit.
 
@@ -222,7 +249,7 @@ python -m synodia agent /path/to/your-project "Add a parser test" -p agy --mode 
 
 ## Everyday commands
 
-All commands work as `synodia …` after `pip install .`, or as `python -m synodia …` from the cloned folder.
+All commands work as `synodia …` after installation, or as `python -m synodia …` from the cloned folder.
 `synodia --help` shows the essentials, and `synodia --help all` lists all primary commands.
 Existing Spanish command aliases such as `agente`, `ajustes`, and `consumo` still work.
 
@@ -296,7 +323,7 @@ stays off until you turn it on.
 <summary><strong>Does my code or my chat go anywhere else?</strong></summary>
 
 Only to the provider you send it to. There is no Synodia server and no telemetry; history lives in a SQLite file in
-your own `.state/` folder.
+your own local state directory.
 </details>
 
 <details>
@@ -337,7 +364,7 @@ with love and care, and we will see it through.
 | Automatic Claude quota through Claude Code's status line | Working |
 | English and Spanish interface | Working |
 | Guided first run and local models (Ollama, LM Studio, llama.cpp) | Working |
-| Standalone installer (beyond `pip install .`) | Next |
+| Standalone installer | Next |
 | Linux | Unit tests pass in CI; web UI works via `synodia ui` (`synodia app` uses Edge on Windows) |
 | macOS | Not tested yet |
 

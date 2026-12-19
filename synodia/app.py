@@ -21,10 +21,9 @@ import time
 import zlib
 from pathlib import Path
 
-from .policy import state_home
+from .policy import checkout_root, state_home
 
 DEFAULT_PORT = 18800
-ROOT = Path(__file__).resolve().parent.parent
 
 WINDOW_SIZE = (1440, 900)
 LOCK_POLL_S = 1.0          # one existence check per second while the window is open: negligible cost
@@ -153,9 +152,10 @@ def write_icon(path: Path, sizes=(256, 48, 32, 16)) -> Path:
 
 # --- Shortcut ----------------------------------------------------------------------------------------------------
 
-LNK_SCRIPT = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:SYN_LNK); "
+LNK_SCRIPT = ("$ErrorActionPreference = 'Stop'; "
+              "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:SYN_LNK); "
               "$s.TargetPath = $env:SYN_EXE; $s.Arguments = '-B -m synodia app'; "
-              "$s.WorkingDirectory = $env:SYN_ROOT; $s.IconLocation = $env:SYN_ICO + ',0'; "
+              "$s.WorkingDirectory = $env:SYN_CWD; $s.IconLocation = $env:SYN_ICO + ',0'; "
               "$s.Description = 'Synodia: orquestador local'; $s.Save()")
 
 
@@ -167,17 +167,19 @@ def gui_python() -> Path:
 
 
 def create_shortcut(folder: Path, home: Path, name: str = "Synodia.lnk") -> Path:
-    """Create `<folder>/Synodia.lnk` launching `pythonw -B -m synodia app` from the repo. Does not overwrite."""
+    """Create `<folder>/Synodia.lnk` launching Synodia with this interpreter. Does not overwrite."""
     from . import messages
     if os.name != "nt":
         raise SystemExit(messages.text("app_err_shortcut_win", home=home))
-    lnk = Path(folder) / name
+    folder, home = Path(folder).absolute(), Path(home).absolute()
+    lnk = folder / name
     if lnk.exists():
         raise SystemExit(messages.text("app_err_shortcut_exists", home=home, path=lnk))
-    if not Path(folder).is_dir():
+    if not folder.is_dir():
         raise SystemExit(messages.text("app_err_folder_missing", home=home, folder=folder))
     ico = write_icon(home / "synodia.ico")
-    env = {**os.environ, "SYN_LNK": str(lnk), "SYN_EXE": str(gui_python()), "SYN_ROOT": str(ROOT), "SYN_ICO": str(ico)}
+    env = {**os.environ, "SYN_LNK": str(lnk), "SYN_EXE": str(gui_python()),
+           "SYN_CWD": str(checkout_root() or home), "SYN_ICO": str(ico)}
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", LNK_SCRIPT], env=env,
                        capture_output=True, text=True, timeout=60)
     if r.returncode or not lnk.exists():

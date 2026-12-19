@@ -60,9 +60,9 @@ TERMINAL_ATTEMPT = {"succeeded", "failed", "rate_limited", "timeout", "cancelled
 
 
 def default_db() -> Path:
-    root = Path(os.environ.get("SYNODIA_HOME") or Path(__file__).resolve().parent.parent / ".state")
-    root.mkdir(parents=True, exist_ok=True)
-    return root / "synodia.db"
+    from .policy import state_home
+
+    return state_home() / "synodia.db"
 
 
 def new_id(prefix: str) -> str:

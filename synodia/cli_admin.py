@@ -10,7 +10,6 @@ from pathlib import Path
 from . import adapters as ad
 from . import term
 from .cli_common import (
-    ROOT,
     cfg_reserve,
     ctx,
     inside_clients,
@@ -546,11 +545,17 @@ def cmd_settings(a):
 
 def cmd_handoff(a):
     from .handoff import render as render_handoff
-    _, store, cfg = ctx()
-    text = render_handoff(store, ROOT, cfg=cfg)
+    from .policy import checkout_root
+
+    home, store, cfg = ctx()
+    checkout = checkout_root()
+    text = render_handoff(store, checkout or Path.cwd(), cfg=cfg)
     if a.write:
-        private = ROOT / "privado"
-        path = (private if private.is_dir() else ROOT) / "RELEVO.md"
+        folder = home
+        if checkout is not None:
+            private = checkout / "privado"
+            folder = private if private.is_dir() else checkout
+        path = folder / "RELEVO.md"
         path.write_text(text, encoding="utf-8")
         th = term.current()
         print("\n".join([
