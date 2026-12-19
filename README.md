@@ -101,7 +101,7 @@ And around them:
 |---|---|
 | **Context you can see** | Before sending, a breakdown shows what is attached (instructions, memory, files, history) and how many tokens each part weighs. Remove any part with one click. |
 | **Quick mentions** | Type `@diff`, `@staged`, `@file` or `@map` in the composer to attach exactly that, resolved locally at zero tokens. |
-| **Project memory** | A living brief, notes, decisions and knowledge files per project, shared by every model. Export or import a whole project as one bundle. |
+| **Project memory** | A living brief, notes, decisions and knowledge files per project, shared by every model. Export or import a whole project as one bundle, including its saved templates. |
 | **Quotas and cost** | Remaining quota and reset times for every plan, the measured overhead of each provider, live cost estimates, and usage and quality panels for the last 7 and 30 days. |
 | **Safe agents** | Agents work in an isolated copy. Your project's tests run automatically when they finish, you see green or red before applying, and `undo` reverts the last applied change. |
 | **App and CLI** | A desktop app with a full English and Spanish interface, and a CLI with the same features, a guided setup and `--json` output for scripts. |
@@ -352,6 +352,25 @@ It is still very early. Parts of it change from week to week, and some of what t
 We know there are other options, and more will appear. Synodia isn't here to compete with them. It's here to add
 something that may not exist yet, and it's built for the simple joy of creating something we care about. It's made
 with love and care, and we will see it through.
+
+## Reuse prompts with project templates
+
+Choose **Templates** in the composer, or search by template name in **Ctrl+K**. Fill each field and insert the
+result into the draft. To save a sent prompt, open its **⋯** menu and choose **Save as template**. Add, rename,
+edit, or remove templates in **Settings** for the current project.
+
+Mark reusable fields with `{{field}}`. For a file mention, use `@file:{{file}}` and enter a relative file path.
+The same field can appear more than once. Templates travel in project ZIP bundles. Import keeps a template
+already saved under the same name.
+
+```sh
+synodia template add "Explain this error" "Explain {{error}} and suggest a fix." --project demo
+synodia template list --project demo
+synodia ask --project demo --template "Explain this error" --var "error=File not found" -p fake-a
+synodia template remove "Explain this error" --project demo
+```
+
+Use `-p fake-a` to try the flow without a real provider. Repeat `--var FIELD=VALUE` for each field.
 
 ## Project status
 

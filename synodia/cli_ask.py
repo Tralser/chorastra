@@ -31,7 +31,14 @@ def cmd_ask(a):
     home, store, cfg = ctx()
     from .guard import check_nesting
     check_nesting(store)
-    if a.prompt == "-":
+    if getattr(a, "template", None) is not None:
+        from . import templates
+        if a.prompt is not None:
+            raise PolicyError(msg_text("template_prompt_conflict", cfg))
+        a.prompt = templates.expand(store, a.project, a.template, templates.cli_values(a.var, cfg), cfg)
+    elif getattr(a, "var", None):
+        raise PolicyError(msg_text("template_var_requires_template", cfg))
+    elif a.prompt == "-":
         a.prompt = sys.stdin.read()
     if not (a.prompt or "").strip():
         raise PolicyError(msg_text("cli_err_empty_prompt", cfg))

@@ -197,7 +197,7 @@ const sandbox = {
   confirm: () => { confirmCalls += 1; return false; },
   alert: () => {},
   fetch: async (url) => {
-    const payload = url.startsWith("/api/sessions") || url.startsWith("/api/events") ? []
+    const payload = url.startsWith("/api/sessions") || url.startsWith("/api/events") || url.startsWith("/api/templates") ? []
       : url.startsWith("/api/provider-setup") ? { language: "en", ready: [], local: [], paid: [], clients: [], detected: [], missing: [], allow_commercial: false }
       : url.startsWith("/api/settings") ? { orquestacion: { cadena: [], ejecutores: [] }, permisos: { modo: "preguntar" } }
       : { seq: 0, providers: [], tasks: [], attempts: [], quotas: [], accounts: [], projects: ["general"] };

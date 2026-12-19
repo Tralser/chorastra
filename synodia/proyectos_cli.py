@@ -36,6 +36,8 @@ def cmd_proyecto(a) -> int:
                 color="cyan",
             ),
         ]
+        out.extend(th.summary_lines(t("template_bundle_imported", added=res["templates_added"],
+                                      skipped=res["templates_skipped"]), color="cyan"))
         print("\n".join(out))
         return 0
     out = [th.header(t("cli_project_title"), a.proyecto), ""]

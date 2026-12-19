@@ -40,7 +40,11 @@ def state(store: Store, cfg: dict) -> dict:
                           "reserve": rem is not None and rem <= cfg.get("quota_reserve_pct", 5)})
     notes = store.query("SELECT id, kind, text FROM notes WHERE closed_at IS NULL ORDER BY kind, id")
     seq = store.query("SELECT max(seq) s FROM events")[0]["s"] or 0
+    template_projects = [row["project"] for row in store.query(
+        "SELECT DISTINCT project FROM project_templates ORDER BY project"
+    )]
     return {"tasks": tasks, "attempts": atts, "providers": providers, "notes": notes, "seq": seq,
+            "template_projects": template_projects,
             "usage7d": usage_by_provider(store, time.time() - 7 * 86400),
             "policy": {"allow_commercial": cfg.get("allow_commercial"), "auto_commercial": cfg.get("auto_commercial")}}
 

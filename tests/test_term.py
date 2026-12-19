@@ -558,6 +558,7 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
             (["approvals", "--days", "14"], ["aprobaciones", "--dias", "14"]),
             (["project", "p", "--instructions", "f.md", "--add", "a.md", "--remove", "b.md", "--export-bundle", "o.zip", "--import-bundle", "i.zip", "--yes"],
              ["proyecto", "p", "--instrucciones", "f.md", "--agregar", "a.md", "--quitar", "b.md", "--exportar-paquete", "o.zip", "--importar-paquete", "i.zip", "--si"]),
+            (["template", "list"], ["plantilla", "list"]),
             (["brief", "p", "update"], ["ficha", "p", "actualizar"]),
             (["brief", "p", "view"], ["ficha", "p", "ver"]),
             (["brief", "p", "history"], ["ficha", "p", "historial"]),
@@ -688,6 +689,7 @@ class HiddenCommandAliases(unittest.TestCase):
             "discard": ["T-sample"],
             "init": ["sample-folder"],
             "project": ["demo"],
+            "template": ["list"],
             "brief": ["demo"],
             "search": ["sample"],
         }

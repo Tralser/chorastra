@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import adapters as ad
-from . import ficha, messages, proyectos, sessions, ui_agent, ui_cmds
+from . import ficha, messages, proyectos, sessions, templates, ui_agent, ui_cmds
 from .policy import PolicyError, load_config
 from .ui_actions import ask_argv, save_attachment, save_image, settings_get, settings_post
 from .ui_state import (
@@ -153,6 +153,15 @@ def _get_project(h, _st, qs, _root):
         })
     except (PolicyError, ValueError) as e:
         return h._send(400, {"error": str(e)})
+
+
+def _get_templates(h, st, qs, _root):
+    cfg = load_config(h.server.home)
+    try:
+        entries = templates.list_templates(st, qs.get("project", [""])[0], cfg)
+        return h._send(200, [{"fields": templates.fields(item["body"]), **item} for item in entries])
+    except PolicyError as exc:
+        return h._send(400, {"error": str(exc)})
 
 
 def _get_ficha(h, _st, qs, _root):
@@ -333,6 +342,7 @@ GET_ROUTES = {
     "/api/events": _get_events,
     "/api/sessions": _get_sessions,
     "/api/project": _get_project,
+    "/api/templates": _get_templates,
     "/api/ficha": _get_ficha,
     "/api/provider-setup": _get_provider_setup,
     "/api/project-init": _get_project_init,
@@ -563,6 +573,24 @@ def _post_chat(h, body, _root):
     })
 
 
+def _post_templates(h, body, _root):
+    store, cfg = h._store(), load_config(h.server.home)
+    action, project, name = body.get("action"), body.get("project"), body.get("name")
+    try:
+        if action == "save":
+            result = templates.save(store, project, name, body.get("body"), original=body.get("original"), cfg=cfg)
+        elif action == "remove":
+            templates.remove(store, project, name, cfg)
+            result = {"removed": True}
+        elif action == "expand":
+            result = {"prompt": templates.expand(store, project, name, body.get("values", {}), cfg)}
+        else:
+            raise PolicyError(messages.text("template_invalid_action", cfg))
+        return h._send(200, result)
+    except PolicyError as exc:
+        return h._send(400, {"error": str(exc)})
+
+
 def _post_settings(h, body, _root):
     return h._send(200, settings_post(h.server.home, load_config(h.server.home), body, store=h._store()))
 
@@ -693,6 +721,7 @@ POST_ROUTES = {
     "/api/context": _post_context,
     "/api/ficha": _post_ficha,
     "/api/project": _post_project,
+    "/api/templates": _post_templates,
     "/api/chat": _post_chat,
     "/api/settings": _post_settings,
     "/api/project-init": _post_project_init,

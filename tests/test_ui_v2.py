@@ -46,7 +46,7 @@ class Pagina(unittest.TestCase):
         scripts = re.findall(r"<script([^>]*)>", self.html)
         self.assertEqual(scripts, [' src="/messages.js"', ' src="/md.js"', ' src="/ui_core.js"',
                                    ' src="/ui_orrery.js"', ' src="/ui_chat.js"', ' src="/ui_panels.js"',
-                                   ' src="/ui_project.js"', ' src="/ui_settings.js"', ' src="/v2.js"',
+                                   ' src="/ui_project.js"', ' src="/ui_settings.js"', ' src="/ui_templates.js"', ' src="/v2.js"',
                                    ' src="/review.js"', ' src="/palette.js"'])
         self.assertIsNone(re.search(r"<link(?! rel=\"icon\" href=\"/favicon.svg\")", self.html))
         self.assertNotIn("innerHTML", self.html + self.js)

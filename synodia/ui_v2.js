@@ -51,7 +51,7 @@ function closeKeys() {
 }
 $("keysClose").onclick = closeKeys;
 document.addEventListener("keydown", e => {
-  if (e.defaultPrevented || document.querySelector(".rv-dr:not(.rv-inline)") || document.querySelector("#synodia-palette[open]")) return;
+  if (e.defaultPrevented || document.querySelector(".rv-dr:not(.rv-inline)") || document.querySelector("dialog[open]")) return;
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key, ctrl = e.ctrlKey || e.metaKey;
   if (ctrl && !e.altKey && !e.shiftKey && k === "k") { e.preventDefault(); if (window.Palette) Palette.open({}); }
   else if (ctrl && e.shiftKey && !e.altKey && k === "f") { e.preventDefault(); $("q").focus(); $("q").select(); }

@@ -297,6 +297,9 @@ function projectBundleEl(project) {
         notes: res.notes_added || 0,
         turns: res.turns_added || 0,
       }));
+      msg.textContent = uiText("template_bundle_imported", {
+        added: res.templates_added, skipped: res.templates_skipped,
+      });
     } catch (e) {
       msg.className = "note err";
       msg.textContent = String(e.message || e);
@@ -331,6 +334,7 @@ function projectBundleEl(project) {
     }
     card.append(
       row(uiText("cli_bundle_notes"), prev.notes?.count ? uiText("cli_bundle_notes_count", { count: prev.notes.count }) : uiText("cli_bundle_absent")),
+      row(uiText("template_heading"), String(prev.templates || 0)),
       row(uiText("cli_bundle_chats"), prev.chats?.sessions ? uiText("cli_bundle_chats_count", { sessions: prev.chats.sessions, turns: prev.chats.turns, answers: prev.chats.answers }) : uiText("cli_bundle_absent")),
     );
     const red = prev.redactions || { secrets: 0, paths: 0 };

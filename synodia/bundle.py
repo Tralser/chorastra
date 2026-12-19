@@ -1,6 +1,6 @@
 """Sanitized full-project export and import bundles (.zip, 0 tokens, stdlib only).
 
-Exports and imports a project's brief, instructions, knowledge files, active notes, and chat history.
+Exports and imports a project's brief, instructions, knowledge files, active notes, chat history, and saved prompt templates.
 Never includes credentials, API tokens, config.json, or personal filesystem paths.
 """
 from __future__ import annotations
@@ -14,7 +14,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import adjuntos, ficha, memory, messages, proyectos, sessions, term
+from . import adjuntos, ficha, memory, messages, proyectos, sessions, templates, term
 from .policy import PolicyError, is_protected
 
 BUNDLE_FORMAT = "synodia-project-bundle"
@@ -288,7 +288,19 @@ def prepare_export(
     if chats_out:
         files["chats.json"] = (json.dumps(chats_out, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
-    empty = not (brief_clean or inst_clean or k_included or notes_out or chats_out)
+    # Optional in version 1 so older bundles still import.
+    templates_out = []
+    for entry in templates.list_templates(store, project, cfg):
+        clean = {}
+        for key in ("name", "body"):
+            clean[key], s, p = sanitize_text(entry[key], home, user_home=user_home)
+            secrets_n += s
+            paths_n += p
+        templates_out.append(clean)
+    if templates_out:
+        files["templates.json"] = (json.dumps(templates_out, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+    empty = not (brief_clean or inst_clean or k_included or notes_out or chats_out or templates_out)
     preview = {
         "project": project,
         "schema_version": SCHEMA_VERSION,
@@ -298,6 +310,7 @@ def prepare_export(
         "excluded_knowledge": k_excluded,
         "notes": {"count": len(notes_out), "by_kind": notes_by_kind},
         "chats": {"sessions": len(chats_out), "turns": total_turns, "answers": total_answers},
+        "templates": len(templates_out),
         "redactions": {"secrets": secrets_n, "paths": paths_n},
         "empty": empty,
     }
@@ -311,6 +324,7 @@ def prepare_export(
             "instructions_chars": len(inst_clean),
             "knowledge_files": len(k_included),
             "notes": len(notes_out),
+            "templates": len(templates_out),
             "sessions": len(chats_out),
             "turns": total_turns,
         },
@@ -450,6 +464,7 @@ def import_bundle(
     project = target_project or manifest.get("project")
     proyectos._validar_nombre(project, "Project")
 
+    template_entries = _read_templates(entries, home, cfg, user_home)
     summary = {
         "project": project,
         "brief": False,
@@ -467,8 +482,25 @@ def import_bundle(
     _import_knowledge(home, project, entries, summary, user_home)
     _import_notes(home, store, project, entries, summary, cfg, user_home)
     _import_chats(home, store, project, entries, summary, cfg, user_home)
+    added = templates.import_entries(store, project, template_entries) if template_entries else 0
+    summary.update(templates_added=added, templates_skipped=len(template_entries) - added)
 
     return summary
+
+
+def _read_templates(entries, home, cfg, user_home):
+    if "templates.json" not in entries:
+        return []
+    try:
+        data = json.loads(entries["templates.json"].decode("utf-8"))
+    except (ValueError, RecursionError) as exc:
+        raise PolicyError(messages.text("template_invalid_bundle", cfg)) from exc
+    valid = templates.validate_import(data, cfg)
+    cleaned = [
+        {key: sanitize_text(value, home, user_home=user_home)[0] for key, value in entry.items()}
+        for entry in valid
+    ]
+    return templates.validate_import(cleaned, cfg)
 
 
 def _import_project_documents(home, project, entries, summary, user_home):
@@ -665,6 +697,7 @@ def render_preview(preview: dict, dest: str | Path | None, cfg: dict | None = No
     lines.extend(th.kv(t("cli_bundle_notes"), n_val, label_width=16, value_color="cream" if preview["notes"]["count"] else "muted"))
     lines.extend(th.kv(t("cli_bundle_chats"), c_val, label_width=16, value_color="cream" if c["sessions"] else "muted"))
 
+    lines.extend(th.kv(t("template_heading"), str(preview.get("templates", 0)), label_width=16, value_color="cream"))
     red = preview["redactions"]
     red_val = (
         t("cli_bundle_redactions_summary", secrets=red["secrets"], paths=red["paths"])

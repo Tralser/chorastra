@@ -36,6 +36,7 @@ from .cli_tasks import (
     cmd_show,
     cmd_verdict,
 )
+from .templates import cmd_template
 from .version import project_version
 
 
@@ -43,7 +44,7 @@ HELP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("cli_help_group_start", ("setup", "app", "ui", "check", "models", "settings", "init")),
     ("cli_help_group_ask", ("ask", "show", "list", "follow", "context", "verdict", "reassign", "cancel", "dismiss")),
     ("cli_help_group_agents", ("agent", "changes", "apply", "undo", "discard", "commit-task", "delegate", "plan", "orchestrator", "approve-plan", "permissions", "approvals")),
-    ("cli_help_group_projects", ("project", "brief", "sessions", "chat", "search", "memory", "note", "map", "gh")),
+    ("cli_help_group_projects", ("project", "template", "brief", "sessions", "chat", "search", "memory", "note", "map", "gh")),
     ("cli_help_group_quotas", ("quota", "usage", "report", "account", "statusline", "tools")),
     ("cli_help_group_maintenance", ("reconcile", "local", "local-models", "eval", "handoff")),
 )
@@ -52,7 +53,7 @@ ESSENTIAL_COMMANDS: frozenset[str] = frozenset({
     "setup", "app", "ui", "check", "models", "settings", "init",
     "ask", "show", "list",
     "agent", "changes", "apply", "undo", "plan",
-    "brief", "memory",
+    "brief", "memory", "template",
     "quota", "usage",
 })
 
@@ -70,6 +71,7 @@ SPANISH_COMMAND_ALIASES: dict[str, str] = {
     "permisos": "permissions",
     "aprobaciones": "approvals",
     "proyecto": "project",
+    "plantilla": "template",
     "ficha": "brief",
     "buscar": "search",
     "consumo": "usage",
@@ -207,12 +209,10 @@ class _PlanetariumParser(argparse.ArgumentParser):
                 if not token.startswith("-"):
                     args[index] = SPANISH_COMMAND_ALIASES.get(token, token)
                     break
-        return super().parse_known_args(args, namespace)
-
-    def error(self, message):
-        if self._missing_prompt_message and message == argparse._("the following arguments are required: %s") % "prompt":
-            message = self._missing_prompt_message
-        super().error(message)
+        parsed, extra = super().parse_known_args(args, namespace)
+        if self._missing_prompt_message and parsed.prompt is None and parsed.template is None:
+            self.error(self._missing_prompt_message)
+        return parsed, extra
 
     def format_help(self, *, show_all: bool = False) -> str:
         if self._synodia_labels is None or self._synodia_sub is None:
@@ -266,7 +266,9 @@ def build_parser(labels: dict[str, str]) -> argparse.ArgumentParser:
     p._synodia_sub = s
     q = s.add_parser("ask", help=labels["cli_help_ask"])
     q._missing_prompt_message = labels["cli_ask_missing_prompt"]
-    q.add_argument("prompt")
+    q.add_argument("prompt", nargs="?")
+    q.add_argument("--template", metavar="NAME", help=labels["template_ask_help"])
+    q.add_argument("--var", action="append", metavar="FIELD=VALUE", help=labels["template_var_help"])
     q.add_argument("-p", "--provider", action="append",
                    help=labels["cli_help_ask_provider"])
     q.add_argument("--map", action="store_true", help=labels["cli_help_ask_map"])
@@ -314,6 +316,17 @@ def build_parser(labels: dict[str, str]) -> argparse.ArgumentParser:
                    help=labels["cli_help_ask_estimate"])
     q.add_argument("--estimar", dest="estimate_only", action="store_true", help=argparse.SUPPRESS)
     q.set_defaults(fn=cmd_ask)
+
+    x = s.add_parser("template", help=labels["template_cli_help"])
+    template_ops = x.add_subparsers(dest="template_action", required=True)
+    for action in ("list", "add", "remove"):
+        op = template_ops.add_parser(action, help=labels["template_cli_" + action])
+        op.add_argument("--project", default="general", help=labels["cli_help_ask_project"])
+        if action != "list":
+            op.add_argument("name", help=labels["template_name"])
+        if action == "add":
+            op.add_argument("body", help=labels["template_cli_body"])
+        op.set_defaults(fn=cmd_template)
 
     x = s.add_parser("context", help=labels["cli_help_context"])
     x.add_argument("find", nargs="?", help=labels["cli_help_context_terms"])

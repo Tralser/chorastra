@@ -218,7 +218,9 @@ function keepFocus(box, build) {         // rehace un contenedor sin perder el f
 function projects() {
   const out = [];
   for (const s of sessions) if (!out.includes(s.project)) out.push(s.project);
-  for (const p of store.get("orqProjects", [])) if (!out.includes(p)) out.push(p);
+  for (const p of [...store.get("orqProjects", []), ...(S?.template_projects || [])]) {
+    if (!out.includes(p)) out.push(p);
+  }
   if (view && view.project && !out.includes(view.project)) out.unshift(view.project);
   return out;
 }

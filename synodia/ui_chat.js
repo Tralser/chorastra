@@ -315,6 +315,10 @@ function turnEls(t, n, step, pl) {
     if (t.kind === "plan") by.append(el("span", "tag", uiText("tag_plan_request")));
     if (t.kind === "agent") by.append(el("span", "tag", changesCache[t.id] && changesCache[t.id].folder ? uiText("tag_to_agent_in", { folder: baseName(changesCache[t.id].folder) }) : uiText("tag_to_agent")));
     if (t.from_session) by.append(el("span", "tag", uiText("tag_from_session", { session: t.from_session })));
+    if (t.objective) by.append(wheel(`template:${t.id}`, uiText("turn_options"), () => [{
+      label: uiText("template_from_message"),
+      fn: () => editTemplate(view.project, null, note => say(note), t.objective),
+    }]));
     b.append(by, el("div", "body", t.kind === "agent" ? agentHead(t.objective) : t.objective));
     out.push(e);
   }

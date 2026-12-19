@@ -235,6 +235,7 @@ EXCLUDED = {"ui": "es esta misma ventana", "app": "es esta misma ventana",
             "local": "servidor hasta Ctrl+C; las consultas ya levantan el lanzador local bajo demanda",
             "settings": "managed in the Settings screen (Ctrl+,)",
             "setup": "built into the app guided setup screen",
+            "template": "managed in project settings and picked directly from the composer or command palette",
             "statusline": "runs inside Claude Code's status bar, not from this window"}
 
 # Same names accepted by the CLI for projects and sessions (sessions.valid), e.g. "2026-01-15 09:30";

@@ -49,6 +49,10 @@ CREATE TABLE IF NOT EXISTS accounts (   -- etiqueta declarada por el usuario; nu
   provider TEXT NOT NULL, label TEXT, fingerprint TEXT, confirmed INTEGER NOT NULL,
   source TEXT NOT NULL, observed_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS project_templates (
+  project TEXT NOT NULL, name_key TEXT NOT NULL, name TEXT NOT NULL, body TEXT NOT NULL,
+  PRIMARY KEY (project, name_key)
+);
 CREATE TABLE IF NOT EXISTS notes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   kind TEXT NOT NULL,              -- objective|rule|decision|next|blocker|evidence (memory.py)

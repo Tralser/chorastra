@@ -683,8 +683,16 @@
     });
 
     try {
-      commands = await loadCommands();
+      const project = typeof view === "undefined" ? null : view?.project;
+      const [catalogue, templates] = await Promise.all([
+        loadCommands(),
+        project ? templateRequest(project).catch(() => []) : [],
+      ]);
       if (!active(token)) return;
+      commands = [...catalogue, ...templates.map(item => ({
+        id: "template:" + item.name, title: item.name,
+        group: paletteText("template_heading"), template: item, project,
+      }))];
       const command = commands.find(item => item.id === prefill.command);
       if (command) {
         delete prefill.command;
@@ -903,6 +911,11 @@
   }
 
   function showForm(command) {
+    if (command.template) {
+      close();
+      fillTemplate(command.project, command.template);
+      return;
+    }
     const token = ++generation;
     folderClose = null;
     title.textContent = command.title || command.id;
