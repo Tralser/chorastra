@@ -93,7 +93,16 @@ def render_help(
         *th.wrap(labels["cli_help_tagline"], indent=2, color="muted"),
     ]
 
-    cmd_col = 14
+    def append_command(name: str) -> None:
+        column = max(16, len(name) + 4)
+        desc = th.wrap(cmd_helps[name], indent=column, color="cream")
+        head = f"  {th.style(name, 'cyan')}"
+        if desc:
+            lines.append(f"{head}{' ' * (column - len(name) - 2)}{desc[0][column:]}")
+            lines.extend(desc[1:])
+        else:
+            lines.append(head)
+
     seen: set[str] = set()
     shown_count = 0
     for group_key, names in HELP_GROUPS:
@@ -105,14 +114,7 @@ def render_help(
         for name in present:
             seen.add(name)
             shown_count += 1
-            desc = cmd_helps[name]
-            pad = max(2, cmd_col - len(name))
-            head = f"  {th.style(name, 'cyan')}{' ' * pad}"
-            avail = th.width - (2 + len(name) + pad)
-            if avail >= 20 and len(th.safe(desc)) <= avail:
-                lines.append(f"{head}{th.style(desc, 'cream')}")
-            else:
-                lines.extend(th.wrap_item(th.icon("local"), name, desc, name_width=12, name_color="cyan", detail_color="cream"))
+            append_command(name)
 
     if show_all:
         extras = [n for n in cmd_helps if n not in seen]
@@ -121,7 +123,7 @@ def render_help(
             lines.append(th.section(labels["cli_help_group_maintenance"]))
             for name in extras:
                 shown_count += 1
-                lines.extend(th.wrap_item(th.icon("local"), name, cmd_helps[name], name_width=12, name_color="cyan", detail_color="cream"))
+                append_command(name)
 
     lines.append("")
     lines.append(th.section(labels["cli_help_section_symbols"]))

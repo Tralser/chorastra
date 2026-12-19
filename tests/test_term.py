@@ -661,6 +661,43 @@ class HiddenCommandAliases(unittest.TestCase):
         for alias in SPANISH_COMMAND_ALIASES:
             self.assertNotIn(f"'{alias}'", errors.getvalue())
 
+    def test_complete_help_aligns_wrapped_commands_without_a_marker(self):
+        from synodia.cli_help import build_parser
+        from synodia.messages import catalog
+
+        for language in ("en", "es"):
+            help_lines = build_parser(catalog(language)).format_help(show_all=True).splitlines()
+            columns = {}
+            for command in ("setup", "statusline", "local-models"):
+                line = next((item for item in help_lines if item.startswith(f"  {command} ")), None)
+                self.assertIsNotNone(line, command)
+                columns[command] = len(line) - len(line[len(command) + 2:].lstrip())
+            self.assertEqual(len(set(columns.values())), 1, columns)
+
+    def test_spanish_aliases_dispatch_to_the_canonical_handler(self):
+        from synodia.cli_help import SPANISH_COMMAND_ALIASES, build_parser
+        from synodia.messages import catalog
+
+        parser = build_parser(catalog("en"))
+        samples = {
+            "agent": ["sample-folder", "Sample task"],
+            "approve-plan": ["T-sample"],
+            "apply": ["T-sample"],
+            "changes": ["T-sample"],
+            "commit-task": ["T-sample"],
+            "discard": ["T-sample"],
+            "init": ["sample-folder"],
+            "project": ["demo"],
+            "brief": ["demo"],
+            "search": ["sample"],
+        }
+        help_text = parser.format_help(show_all=True)
+        for alias, primary in SPANISH_COMMAND_ALIASES.items():
+            with self.subTest(alias=alias):
+                self.assertNotRegex(help_text, fr"(?m)^  {alias}\s")
+                tail = samples.get(primary, [])
+                self.assertEqual(vars(parser.parse_args([alias, *tail])), vars(parser.parse_args([primary, *tail])))
+
     def test_missing_prompt_uses_the_selected_language(self):
         from synodia.cli_help import build_parser
         from synodia.messages import catalog
