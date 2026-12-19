@@ -428,7 +428,7 @@ def _cmd_agente(args) -> int:
     )
     th = term.current()
     rows = store.query(
-        "SELECT status, usage, error FROM attempts WHERE task_id = ? ORDER BY rowid DESC LIMIT 1",
+        "SELECT status, usage, error, error_class FROM attempts WHERE task_id = ? ORDER BY rowid DESC LIMIT 1",
         (tid,),
     )
     status = rows[0]["status"] if rows else ""
@@ -442,8 +442,12 @@ def _cmd_agente(args) -> int:
             out.extend(th.wrap(msg_text("cli_agent_tokens", cfg, input=u.get("input_total"),
                                         cached=u.get("input_cached"), output=u.get("output")), indent=4, color="muted"))
         if row["error"]:
+            from .cli_tasks import _attempt_error_hint
+
             err_th = term.current(sys.stderr)
-            for line in err_th.wrap(msg_text("cli_agent_error", cfg, error=row["error"]), indent=2, color="error"):
+            hint = _attempt_error_hint(tid, args.provider, row["error_class"], row["error"], cfg)
+            detail = hint or msg_text("cli_agent_error", cfg, error=row["error"])
+            for line in err_th.wrap(detail, indent=2, color="error"):
                 print(line, file=sys.stderr)
     info = info_of(store, tid, cfg)
     if info.get("dirty"):

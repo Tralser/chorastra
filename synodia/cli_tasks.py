@@ -74,11 +74,9 @@ def render_task(task: dict, attempts: list[dict], cfg=None, *, theme: term.Theme
             lines.append("")
             lines.append(x["output"])
         else:
-            err_text = f"[{x['error_class']}] {x['error'] or ''}".strip()
-            lines.extend(th.wrap(err_text, indent=4, color="error"))
             hint = _attempt_error_hint(task["id"], x["provider"], x.get("error_class"), x.get("error") or "", cfg)
-            if hint:
-                lines.extend(th.wrap(hint, indent=4, color="warn"))
+            detail = hint or f"[{x['error_class']}] {x['error'] or ''}".strip()
+            lines.extend(th.wrap(detail, indent=4, color="warn" if hint else "error"))
 
     if attempts:
         lines.append("")
@@ -96,13 +94,17 @@ def _attempt_error_hint(task_id: str, provider: str, error_class: str | None, er
     """Return a localized actionable hint for common failure classes."""
     low = (error_text or "").lower()
     if error_class == "auth":
+        from .models import display_name
         from .provider_setup import CLIENTS
         key = "agy" if provider == "agy-claude" else provider
         login_cmd = CLIENTS.get(key, (None, f"{provider} login", None))[1]
-        return msg_text("cli_hint_auth", cfg, cmd=login_cmd)
+        return msg_text("cli_hint_auth", cfg, cmd=login_cmd, provider=display_name(provider))
     if error_class == "rate_limited":
         return msg_text("cli_hint_rate_limited", cfg, task=task_id)
-    if error_class == "unavailable":
+    if error_class == "unavailable" and provider not in ("claude", "codex", "agy", "agy-claude"):
+        models = (cfg or {}).get("local_models") or []
+        if provider == "ollama" or any(m.get("name") == provider and m.get("style") == "ollama" for m in models):
+            return msg_text("cli_hint_ollama", cfg)
         return msg_text("cli_hint_unavailable", cfg)
     if any(tok in low for tok in ("enotfound", "getaddrinfo", "nameresolutionerror", "eai_again", "network error", "connection refused")):
         return msg_text("cli_hint_network", cfg)

@@ -108,7 +108,7 @@ class TestRobustnessFixes(unittest.TestCase):
         cases = [
             ("claude", "auth", '{"is_error": true, "result": "Not logged in"}', "claude auth login"),
             ("codex", "rate_limited", "HTTP 429: limit reached", "synodia reassign"),
-            ("ollama", "unavailable", "WinError 10061 refused", "local-models"),
+            ("ollama", "unavailable", "WinError 10061 refused", "ollama serve"),
             ("codex", "provider_error", "Network error: getaddrinfo ENOTFOUND api.openai.com", "internet"),
         ]
         for prov, err_cls, err_msg, expected in cases:
@@ -120,6 +120,15 @@ class TestRobustnessFixes(unittest.TestCase):
             }]
             rendered = " ".join(cli.render_task(task, att, cfg).split())
             self.assertIn(expected, rendered)
+            self.assertNotIn(err_msg, rendered)
+
+    def test_native_client_not_on_path_includes_official_installation(self):
+        from synodia import adapters
+
+        with patch.object(adapters, "find_exe", return_value=None), self.assertRaises(ValueError) as error:
+            adapters.native_exe("codex")
+        self.assertIn("PATH", str(error.exception))
+        self.assertIn(provider_setup.CLIENTS["codex"][2], str(error.exception))
 
 
 class TestStartupPerformanceFixes(unittest.TestCase):

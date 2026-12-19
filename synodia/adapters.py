@@ -107,6 +107,10 @@ def native_exe(name: str) -> str:
     """Resolve the executable and reject .cmd/.bat shims, which would pass the prompt through cmd.exe."""
     path = find_exe(name)
     if not path:
+        from .provider_setup import CLIENTS
+
+        if client := CLIENTS.get(name):
+            raise ValueError(messages.text("cli_err_client_missing", provider=name, url=client[2]))
         raise ValueError(messages.text("cli_executable_missing", name=name))
     if path.lower().endswith((".cmd", ".bat")):
         raise ValueError(messages.text("cli_executable_shim", name=name, path=path))
