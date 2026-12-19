@@ -185,7 +185,7 @@ $("contextPreview").onclick = () => openPanel("contexto");
 $("costEstimate").onclick = () => openPanel("contexto");
 function panelContext(p) {
   scheduleContext();
-  p.append(el("h3", null, uiText("context")));
+  p.append(el("h2", null, uiText("context")));
   if (!contextResult || contextResult.error) {
     p.append(el("p", "lead", contextResult?.error || uiText("computing_preview")));
     return;
@@ -292,12 +292,12 @@ function threadsOf() {
   return out;
 }
 function panelThreads(p) {
-  if (view.kind !== "chat") { p.append(el("h3", null, uiText("threads")), el("p", "lead", uiText("threads_open_chat"))); return; }
+  if (view.kind !== "chat") { p.append(el("h2", null, uiText("threads")), el("p", "lead", uiText("threads_open_chat"))); return; }
   const all = threadsOf(), who = [...new Set(all.map(x => x.a.provider))];
   const crew = crewOf(view.project);
   for (const n of [crew.cadena[0], ...crew.ejecutores]) if (n && !who.includes(n)) who.push(n);
   if (threadWho && !who.includes(threadWho)) who.unshift(threadWho);
-  p.append(el("h3", null, uiText("threads")), el("p", "lead", uiText("threads_lead")));
+  p.append(el("h2", null, uiText("threads")), el("p", "lead", uiText("threads_lead")));
   const chips = el("div", "tchips");
   const chip = (n, label) => { const b = el("button", "chip"); b.type = "button"; b.dataset.k = "th:" + (n || "*");
     b.setAttribute("aria-pressed", String(threadWho === n)); b.append(label);
@@ -372,9 +372,9 @@ function panelThreads(p) {
 }
 function panelPlan(p) {
   const pl = view.kind === "chat" ? planOf(turns) : null;
-  if (!pl) { p.append(el("h3", null, uiText("no_plan")), el("p", "lead", uiText("no_plan_lead"))); return; }
+  if (!pl) { p.append(el("h2", null, uiText("no_plan")), el("p", "lead", uiText("no_plan_lead"))); return; }
   const t = pl.task, n = pl.steps.length, on = pl.steps.findIndex(s => s.state === "on");
-  p.append(el("h3", null, t.objective.length > 90 ? t.objective.slice(0, 88) + "…" : t.objective));
+  p.append(el("h2", null, t.objective.length > 90 ? t.objective.slice(0, 88) + "…" : t.objective));
   const stepSummary = on >= 0 ? uiText("step_of_total", { step: on + 1, total: n })
     : pl.steps.every(s => !s.valido || s.state === "ok") ? uiText("finished_cap")
     : uiText(n === 1 ? "steps_count_one" : "steps_count_other", { count: n });
@@ -455,12 +455,12 @@ function panelChanges(p) {
         if (!group) continue;
         const list = el("div", "md");
         list.append(group);
-        keepFocus(p, () => p.replaceChildren(el("h3", null, uiText("proposed_changes")),
+        keepFocus(p, () => p.replaceChildren(el("h2", null, uiText("proposed_changes")),
           el("p", "lead", uiText("from_provider_answer", { provider: nice(a.provider) })), list));
         return;
       }
     }
-    p.replaceChildren(el("h3", null, uiText("no_changes")), el("p", "lead", uiText("review_before_applying")));
+    p.replaceChildren(el("h2", null, uiText("no_changes")), el("p", "lead", uiText("review_before_applying")));
     return;
   }
   const task = agents.find(t => t.id === tid) || S.tasks.find(t => t.id === tid);
@@ -625,7 +625,7 @@ function switchComposerProvider(name) {
   say(uiText("quota_switched_say", { provider: nice(name) }));
 }
 function panelQuotas(p) {
-  p.append(el("h3", null, uiText("quotas")));
+  p.append(el("h2", null, uiText("quotas")));
   const loc = installed().filter(x => !x.commercial);
   const comms = commercial();
   if (S.policy && S.policy.allow_commercial === false) {

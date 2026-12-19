@@ -205,7 +205,7 @@
       }
 
       #synodia-palette :focus-visible {
-        outline: 1px solid var(--amber);
+        outline: 2px solid var(--amber);
         outline-offset: 3px;
       }
 
@@ -239,8 +239,7 @@
       }
 
       #synodia-palette .pal-muted,
-      #synodia-palette .pal-help,
-      #synodia-palette .pal-id {
+      #synodia-palette .pal-help {
         color: var(--muted, var(--dim));
         font: italic 13px/1.5 var(--serif-s, var(--sans));
       }
@@ -288,12 +287,6 @@
         background: #ffffff06;
         border-color: var(--brass-line, var(--edge));
         box-shadow: inset 2px 0 0 var(--amber);
-      }
-
-      #synodia-palette .pal-id {
-        text-align: right;
-        font: 13px/1.5 var(--num, var(--sans));
-        font-variant-numeric: tabular-nums;
       }
 
       #synodia-palette fieldset {
@@ -440,9 +433,6 @@
           gap: 2px 8px;
         }
 
-        #synodia-palette .pal-id {
-          text-align: left;
-        }
       }
     `;
     document.head.appendChild(style);
@@ -643,10 +633,7 @@
           option.tabIndex = -1;
           option.setAttribute("role", "option");
           option.setAttribute("aria-selected", "false");
-          option.append(
-            el("span", "", command.title || command.id),
-            el("span", "pal-id", command.id)
-          );
+          option.textContent = command.title;
 
           option.addEventListener("pointermove", () => {
             if (index !== position) select(position, false);

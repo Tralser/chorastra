@@ -154,6 +154,18 @@ class TestStartupPerformanceFixes(unittest.TestCase):
 
 
 class TestUiAndAccessibilityFixes(unittest.TestCase):
+    def test_panel_headings_and_palette_focus(self):
+        source = ROOT / "synodia"
+        shell = (source / "ui_v2.html").read_text(encoding="utf-8")
+        panels = (source / "ui_panels.js").read_text(encoding="utf-8")
+        palette = (source / "ui_palette.js").read_text(encoding="utf-8")
+        self.assertIn('<h2>{{shortcuts}}</h2>', shell)
+        for key in ("context", "threads", "no_plan", "proposed_changes", "quotas"):
+            self.assertIn(f'el("h2", null, uiText("{key}"))', panels)
+        self.assertRegex(palette, r"#synodia-palette :focus-visible \{\s*outline: 2px ")
+        self.assertIn("option.textContent = command.title", palette)
+        self.assertNotIn('"pal-id"', palette)
+
     def test_wcag_aa_contrast_ratios_for_faint_and_classic_idle(self):
         v2_html = (ROOT / "synodia" / "ui_v2.html").read_text(encoding="utf-8")
         m = re.search(r"--faint:\s*(#[0-9a-fA-F]{6})", v2_html)
