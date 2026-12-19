@@ -49,11 +49,13 @@ _GENERIC_PERSONAL_PATHS: tuple[re.Pattern[str], ...] = (
 
 
 def _path_variants(p: Path) -> list[str]:
-    raw = str(p.resolve())
-    variants = {raw, raw.replace("\\", "/")}
-    if len(raw) >= 2 and raw[1] == ":":
-        variants.add("/" + raw[0].lower() + raw[2:].replace("\\", "/"))
-    return sorted((v for v in variants if len(v) >= 4), key=len, reverse=True)
+    # Windows paths can enter prompts using a short directory alias.
+    variants = set()
+    for raw in {str(p.absolute()), str(p.resolve())}:
+        variants.update((raw, raw.replace("\\", "/")))
+        if len(raw) >= 2 and raw[1] == ":":
+            variants.add("/" + raw[0].lower() + raw[2:].replace("\\", "/"))
+    return sorted((value for value in variants if len(value) >= 4), key=len, reverse=True)
 
 
 def contains_secret(text: str) -> bool:

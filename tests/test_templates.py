@@ -75,7 +75,8 @@ class ProjectTemplates(unittest.TestCase):
                 self.assertEqual(templates.list_templates(self.store, language), [])
 
     def test_bundle_restores_templates_only_project_without_overwriting(self):
-        fake_home = self.home / "sample"
+        # A displayed path can have a different spelling from its resolved form.
+        fake_home = self.home / "alias" / ".." / "sample"
         templates.save(self.store, "demo", "Review", "Review {{diff}} at " + str(fake_home / "demo"))
         templates.save(self.store, "demo", "Explain", "Explain {{error}}")
         preview, raw = bundle.build_bundle_bytes(self.home / "export", self.store, "demo", user_home=fake_home)
