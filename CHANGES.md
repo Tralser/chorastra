@@ -1,0 +1,32 @@
+# Changes
+
+## 0.1.0
+
+### Installation and interface
+
+- Run Synodia from a Python 3.15 checkout with `python -m synodia`, or install the `synodia` command as a Python package.
+- Open the Planetarium in a browser on Windows or Linux, or use the Edge desktop window on Windows. The app and CLI offer English and Spanish, with a language selector and guided provider setup.
+- Check the build with `synodia --version` or in app Settings.
+
+### Chats, reviews, and plans
+
+- Ask one model in Chat or ask several independently in Council. Compare existing answers locally, record a verdict, or explicitly request a critique or synthesis.
+- Assign one model to answer and another to review the result in Audit.
+- Generate a plan with a project-specific orchestrator and executor list. Review the steps before execution. A rate limit can advance to the next provider in the configured chain. A provider's policy refusal ends the attempt chain.
+
+### Agents and change review
+
+- Run agents in isolated working copies, inspect file and line diffs, and apply selected changes after review.
+- Configure a project test command to run in the agent copy. Review the result before applying and run it again in the project when needed.
+- Undo an applied checkpoint while preserving files edited since the checkpoint. Project permissions control the agent mode and spending confirmation threshold.
+
+### Project memory and context
+
+- Keep chats, instructions, notes, project briefs, and knowledge files in local project state. Search chat history and export or import project bundles with secret and personal-path filtering.
+- Review the context breakdown before sending and exclude individual context sources. Resolve `@diff`, `@staged`, `@file`, and `@map` locally.
+- Attach text files and send images to supported vision providers.
+
+### Providers and usage
+
+- Connect official Claude Code, Codex, and Antigravity clients, or configure local endpoints for Ollama, LM Studio, and llama.cpp.
+- Inspect recorded input, cache, and output usage, available quota readings, and recent activity. Estimate context cost before sending and configure spending thresholds.

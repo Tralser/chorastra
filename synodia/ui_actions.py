@@ -7,6 +7,7 @@ from pathlib import Path
 from . import adapters as ad
 from . import messages, proyectos
 from .policy import state_home
+from .version import project_version
 
 PROVIDER_RE = r"^[a-z0-9-]{1,20}$"
 
@@ -101,13 +102,13 @@ def ask_argv(body: dict, home: Path | None = None) -> list[str]:
 
 def settings_get(home: Path, cfg: dict, proj: str) -> dict:
     """Project settings editable from the UI (permission mode, spend threshold, and orchestrator chain)
-    plus the default session budget. Local read, 0 tokens."""
+    plus the session budget and application version. Local read, 0 tokens."""
     from . import orquesta, permisos
     if not isinstance(proj, str) or not proj:
         raise ValueError("proyecto obligatorio")
     return {"project": proj, "permisos": permisos.get(home, proj), "modos": list(permisos.MODES),
             "orquestacion": orquesta.get(home, proj), "proveedores": sorted(ad.registry(cfg)),
-            "presupuesto": cfg.get("session_budget", "normal")}
+            "presupuesto": cfg.get("session_budget", "normal"), "version": project_version()}
 
 
 def settings_post(home: Path, cfg: dict, body: dict) -> dict:

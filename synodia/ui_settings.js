@@ -45,7 +45,9 @@ function providerControls(project) {
   output.setAttribute("role", "status");
   const head = el("h2", null, uiText("model_settings"));
   const langGrid = el("div", "set");
-  langGrid.append(el("span", null, uiText("language")), languageSegment(output));
+  langGrid.append(el("span", null, uiText("language")), languageSegment(output),
+    el("span", null, uiText("settings_version")),
+    el("span", "muted", settingsCache[project].version || uiText("version_unavailable")));
   let toggleBtn = null;
   const setExpanded = open => { if (toggleBtn) toggleBtn.setAttribute("aria-expanded", String(open)); };
   const paint = async (initial) => {

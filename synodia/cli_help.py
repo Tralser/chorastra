@@ -36,6 +36,7 @@ from .cli_tasks import (
     cmd_show,
     cmd_verdict,
 )
+from .version import project_version
 
 
 HELP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -158,6 +159,7 @@ def render_help(
     lines.append("")
     lines.append(th.section(labels["cli_help_group_options"]))
     lines.extend(th.kv("--plain", labels["cli_help_plain"], label_width=13, value_color="muted"))
+    lines.extend(th.kv("--version", labels["cli_help_version"], label_width=13, value_color="muted"))
     lines.extend(th.kv("-h, --help", labels["cli_help_opt_help"], label_width=13, value_color="muted"))
 
     lines.append("")
@@ -256,6 +258,8 @@ def build_parser(labels: dict[str, str]) -> argparse.ArgumentParser:
 
     p = _PlanetariumParser(prog="synodia", description=labels["cli_description"], labels=labels)
     p.add_argument("--plain", action="store_true", help=labels["cli_help_plain"])
+    p.add_argument("--version", action="version", version=f"%(prog)s {project_version() or labels['version_unavailable']}",
+                   help=labels["cli_help_version"])
     s = p.add_subparsers(dest="cmd", required=True)
     p._synodia_sub = s
     q = s.add_parser("ask", help=labels["cli_help_ask"])

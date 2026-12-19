@@ -1005,7 +1005,8 @@ function settingsEl(project) {
           cadena: lista(cadena.value), ejecutores: lista(ejec.value) });
         msg.textContent = c === 200 ? classicText("saved_detail", { detail: `${modeLabel(r.permisos.modo)} · ${r.orquestacion.cadena.join(" → ")}` }) : (r.error || classicText("error_generic"));
       }, "proj:settings"));
-    box.append(el("span"), msg);
+    box.append(el("span"), msg,
+      el("span", null, classicText("settings_version")), el("span", "dim", d.version || classicText("version_unavailable")));
     modo.title = classicText("classic_perm_mode_tooltip");
   });
   return box;

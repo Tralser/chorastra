@@ -156,7 +156,8 @@ python -m synodia app                    # desktop window (Windows/Edge); use `p
 On first launch, Synodia creates a local `.state/` folder (ignored by Git) and opens the guided setup screen with
 **all paid providers turned off**. You can also run `pip install .` to use the shorter `synodia` command directly
 (no external packages are installed), and switch languages anytime with `python -m synodia settings language en|es`
-or in **Settings**.
+or in **Settings**. Run `synodia --version` or look for **Synodia version** in the app's Settings to check your version.
+See [Changes](CHANGES.md) for the features included in each version.
 
 <p align="center">
   <img src="docs/assets/cli-check.png" alt="Output of python -m synodia check showing paid plan quotas, a local Ollama model, and system health at zero tokens (example data)." width="82%">
