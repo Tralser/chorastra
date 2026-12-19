@@ -2219,5 +2219,22 @@
   "template_saved": "Saved template “{name}”.",
   "template_removed": "Removed template “{name}”.",
   "template_confirm_remove": "Remove template “{name}”?",
-  "template_bundle_imported": "Templates added: {added}. Already present: {skipped}."
+  "template_bundle_imported": "Templates added: {added}. Already present: {skipped}.",
+  "model_pref_invalid": "Choose valid providers and models for this project and mode.",
+  "model_pref_council": "Council",
+  "model_pref_council_hint": "Choose at least two models to answer in parallel.",
+  "model_pref_choose_one": "Choose a model",
+  "model_pref_model": "Model",
+  "model_pref_remembered": "Remembered · {models}",
+  "model_pref_offline": "offline or unavailable",
+  "model_pref_quota": "quota exhausted or in reserve",
+  "model_pref_policy": "unavailable with the current settings or attachments",
+  "model_pref_account": "quota or account needs confirmation",
+  "model_pref_variant": "model no longer available",
+  "model_pref_problem": "{model} · {reason}.",
+  "model_pref_variant_label": "{provider} ({model})",
+  "model_pref_use_once": "Use once · {models}",
+  "model_pref_using_once": "For this request · {models}",
+  "model_pref_forget": "Forget",
+  "model_pref_pick_replacement": "The remembered choice is unavailable. Pick another model or use the suggestion."
 }

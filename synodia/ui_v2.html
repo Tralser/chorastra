@@ -320,6 +320,11 @@
   .composer textarea { width: 100%; background: none; border: 0; outline: 0; resize: none; min-height: 48px; max-height: 40vh; font: 15.5px var(--serif); display: block; }
   .composer textarea::placeholder { color: var(--faint); font-style: italic; }
   .bar { display: flex; align-items: center; gap: var(--space-6); flex-wrap: wrap; }
+  .model-preference { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-4);
+    margin-top: var(--space-8); color: var(--muted); font: 13px var(--serif-s); }
+  .model-pref-text { min-width: 0; overflow-wrap: anywhere; }
+  .model-pref-warning { display: block; color: var(--brass); }
+  .modes { flex-wrap: wrap; }
   .mode-pick, .bar-tools { display: inline-flex; align-items: center; gap: var(--space-6); min-width: 0; }
   .bar-tools { margin-left: auto; flex: 0 0 auto; }
   .folder-pick { min-width: 0; flex: 1 1 90px; }
@@ -362,8 +367,8 @@
   .audit { border-bottom: 1px solid var(--brass-line); margin: 2px 0 8px; padding: 0 0 8px; font: 13px var(--serif-s); }
   .audit p { margin: 6px 0 0; color: var(--faint); font-style: italic; }
   .audit-fields label { color: var(--muted); display: grid; gap: 2px; }
-  .audit-fields select, .audit-fields input { background: #ffffff05; border: 1px solid var(--brass-line); border-radius: var(--radius); padding: 2px 6px; outline: 0; }
-  .audit-fields select:focus, .audit-fields input:focus { border-color: var(--brass); }
+  .mrow select, .audit-fields select, .audit-fields input { background: #ffffff05; border: 1px solid var(--brass-line); border-radius: var(--radius); padding: 2px 6px; outline: 0; }
+  .mrow select:focus, .audit-fields select:focus, .audit-fields input:focus { border-color: var(--brass); }
   .audit-fields option { background: #0d1528; }
   .audit-fields select:disabled { opacity: .6; }
   .audit p.need { color: var(--amber); }
@@ -817,6 +822,8 @@
         <div class="mode-pick">
         <div class="modes" role="group" aria-label="{{mode}}">
           <button type="button" data-mode="chat" aria-pressed="true">{{chat}}</button>
+          <button type="button" data-mode="council" aria-pressed="false">{{model_pref_council}}</button>
+          <button type="button" id="auditBtn" data-mode="audit" aria-pressed="false" title="{{audit_preview}}">{{audit}}</button>
           <button type="button" data-mode="plan" aria-pressed="false">{{plan}}</button>
           <button type="button" data-mode="agente" aria-pressed="false">{{agent}}</button>
         </div>
@@ -834,11 +841,11 @@
         <button class="sel" type="button" id="templateBtn" aria-haspopup="dialog">{{template_heading}}</button>
         <button class="sel tool" type="button" id="contextPreview" title="{{context_preview}}">{{context}}</button>
         <button class="sel tool est" type="button" id="costEstimate" hidden title="{{cost_est_tooltip}}"></button>
-        <button class="sel tool" type="button" id="auditBtn" aria-pressed="false" title="{{audit_preview}}">{{audit}}</button>
         <input type="file" id="file" accept="image/png,image/jpeg,image/webp,.md,.txt,.py,.json,.csv,.toml,.yaml,.yml,.html,.js,.ts,.css,.sql" multiple hidden>
         <button class="send" type="button" id="send" aria-label="{{send}}"><svg aria-hidden="true"><use href="#o-send"/></svg></button>
         </div>
       </div>
+      <div id="modelPreference" class="model-preference" aria-live="polite" hidden></div>
     </div>
     <p class="hint" id="hint" role="status"></p>
   </main>
@@ -871,6 +878,7 @@
 <script src="/ui_project.js"></script>
 <script src="/ui_settings.js"></script>
 <script src="/ui_templates.js"></script>
+<script src="/ui_model_preferences.js"></script>
 <script src="/v2.js"></script>
 <script src="/review.js"></script>
 <script src="/palette.js"></script>

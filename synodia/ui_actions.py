@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from . import adapters as ad
-from . import messages, proyectos
+from . import messages, model_preferences, proyectos
 from .policy import state_home
 from .version import project_version
 
@@ -121,7 +121,8 @@ def settings_get(home: Path, cfg: dict, proj: str, *, store=None) -> dict:
                        if scope in ("copia", "real") and isinstance(result, dict)}
     return {"project": proj, "test_results": results, "permisos": permisos.get(home, proj), "modos": list(permisos.MODES),
             "orquestacion": orquesta.get(home, proj), "proveedores": sorted(ad.registry(cfg)),
-            "presupuesto": cfg.get("session_budget", "normal"), "version": project_version()}
+            "presupuesto": cfg.get("session_budget", "normal"), "version": project_version(),
+            "model_preferences": model_preferences.get(store, proj) if store is not None else {}}
 
 
 def settings_post(home: Path, cfg: dict, body: dict, *, store=None) -> dict:

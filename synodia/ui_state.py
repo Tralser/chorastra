@@ -3,16 +3,57 @@ from __future__ import annotations
 
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 from pathlib import Path
 
 from . import adapters as ad
 from . import messages
 from .handoff import usage_by_provider
-from .policy import PolicyError
+from .policy import DATA_CLASSES, PolicyError, admit, in_auto
 from .store import Store
 
 
-def state(store: Store, cfg: dict) -> dict:
+class LocalReadiness:
+    """Cache token-free readiness checks, sharing one probe for profiles on the same server."""
+
+    def __init__(self):
+        self.lock = Lock()
+        self.entries = {}
+
+    def get(self, adapters):
+        from .local_models import discover_ollama, discover_openai
+
+        def query(adapter):
+            discover = discover_ollama if adapter.style == "ollama" else discover_openai
+            try:
+                return set(discover(adapter.url, timeout=0.75))
+            except (PolicyError, ValueError):
+                return set()
+
+        def target(adapter):
+            return adapter.url.split("/api/")[0].split("/v1/")[0], adapter.style
+
+        locals_ = [adapter for adapter in adapters if isinstance(adapter, ad.HttpLocal)]
+        targets = {target(adapter): adapter for adapter in locals_}
+        with self.lock:
+            now = time.monotonic()
+            stale = [key for key in targets if key not in self.entries or now - self.entries[key][0] >= 20]
+            if stale:
+                with ThreadPoolExecutor(max_workers=min(8, len(stale))) as executor:
+                    models = list(executor.map(query, (targets[key] for key in stale)))
+                self.entries.update((key, (now, value)) for key, value in zip(stale, models))
+            self.entries = {key: self.entries[key] for key in targets}
+            ready = {}
+            for adapter in locals_:
+                names = self.entries[target(adapter)][1]
+                model = adapter.default_model
+                ready[adapter.name] = model in names or (adapter.style == "ollama" and model + ":latest" in names)
+            return ready
+
+
+def state(store: Store, cfg: dict, readiness: LocalReadiness | None = None) -> dict:
+    from .localserve import configured_launcher
     from .router import claude_quota_needs_confirmation, reserve_state
     tasks = store.query("SELECT id, kind, status, objective, parent_id, created_at, updated_at, "
                         "json_extract(meta,'$.project') project, json_extract(meta,'$.session') session FROM tasks "
@@ -24,7 +65,16 @@ def state(store: Store, cfg: dict) -> dict:
         u = json.loads(a.pop("usage") or "{}")
         a["usage"] = {k: u.get(k) for k in ("input_total", "input_cached", "output", "reasoning")}
     providers = []
-    for name, x in ad.registry(cfg).items():
+    registry = ad.registry(cfg)
+    local_ready = readiness.get(registry.values()) if readiness is not None else {}
+    for name, x in registry.items():
+        allowed_data = []
+        for data in DATA_CLASSES:
+            try:
+                admit(cfg, x, data)
+            except PolicyError:
+                continue
+            allowed_data.append(data)
         acc = store.account(x.account_key)
         rem, win = reserve_state(store, cfg, x) if x.commercial else (None, None)
         from .models import windows
@@ -32,7 +82,9 @@ def state(store: Store, cfg: dict) -> dict:
                           "windows": windows(store, x.account_key, x.family) if x.commercial else [],
                           "fixed": __import__("synodia.models", fromlist=["x"]).fixed_cost(store, name) if x.commercial else None,
                           "default_model": ((cfg.get("model_defaults") or {}).get(name) or {}).get("*"),
-                          "models": ad.model_options(x),
+                          "models": ad.model_options(x), "local_ready": local_ready.get(name),
+                          "allowed_data": allowed_data, "vision": x.vision, "in_auto": in_auto(cfg, name),
+                          "exclusive_local": bool(configured_launcher(cfg, name)),
                           "remaining": rem, "window": win,
                           "quota_needs_confirmation": name == "claude" and claude_quota_needs_confirmation(store),
                           "account": acc["label"] if acc else None,

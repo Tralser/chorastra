@@ -353,6 +353,17 @@ We know there are other options, and more will appear. Synodia isn't here to com
 something that may not exist yet, and it's built for the simple joy of creating something we care about. It's made
 with love and care, and we will see it through.
 
+## Remember model choices
+
+The composer remembers your choices per project and mode. Chat and Agent remember one provider and its
+selected model when a model picker is available. Council remembers the providers that answer in parallel,
+Audit remembers the solver and reviewer with their selected models, and Plan remembers the ordered
+orchestration chain. Council and Plan use each provider's configured model for that mode.
+
+Use **Forget** beside a remembered choice to clear it. If a remembered model is offline, low on quota, or
+blocked by the current settings, the composer explains why and offers an eligible choice when one is available.
+**Use once** prepares the alternative for the next request and preserves the saved choice.
+
 ## Reuse prompts with project templates
 
 Choose **Templates** in the composer, or search by template name in **Ctrl+K**. Fill each field and insert the

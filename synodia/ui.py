@@ -34,6 +34,7 @@ from .ui_actions import (
     settings_post,
 )
 from .ui_state import (
+    LocalReadiness,
     STREAM_MAX,
     apply_project_init,
     ask_stream,
@@ -52,8 +53,9 @@ PANELS_JS = Path(__file__).with_name("ui_panels.js")
 PROJECT_JS = Path(__file__).with_name("ui_project.js")
 SETTINGS_JS = Path(__file__).with_name("ui_settings.js")
 TEMPLATES_JS = Path(__file__).with_name("ui_templates.js")
+MODEL_PREFERENCES_JS = Path(__file__).with_name("ui_model_preferences.js")
 V2_JS = Path(__file__).with_name("ui_v2.js")
-V2_SCRIPTS = (CORE_JS, ORRERY_JS, CHAT_JS, PANELS_JS, PROJECT_JS, SETTINGS_JS, TEMPLATES_JS, V2_JS)
+V2_SCRIPTS = (CORE_JS, ORRERY_JS, CHAT_JS, PANELS_JS, PROJECT_JS, SETTINGS_JS, TEMPLATES_JS, MODEL_PREFERENCES_JS, V2_JS)
 CLASSIC = Path(__file__).with_name("ui_page.html")      # classic "Console" layout, kept at /clasica as fallback
 FAVICON = Path(__file__).with_name("ui_favicon.svg")   # "Orbit" logo, static and data-free
 REVIEW_JS = Path(__file__).with_name("ui_review.js")
@@ -70,6 +72,7 @@ STATIC_ASSETS = {
     "/ui_project.js": (PROJECT_JS, "text/javascript; charset=utf-8"),
     "/ui_settings.js": (SETTINGS_JS, "text/javascript; charset=utf-8"),
     "/ui_templates.js": (TEMPLATES_JS, "text/javascript; charset=utf-8"),
+    "/ui_model_preferences.js": (MODEL_PREFERENCES_JS, "text/javascript; charset=utf-8"),
     "/v2.js": (V2_JS, "text/javascript; charset=utf-8"),
     "/favicon.svg": (FAVICON, "image/svg+xml"),
     "/review.js": (REVIEW_JS, "text/javascript; charset=utf-8"),
@@ -331,6 +334,7 @@ def make_server(port: int = DEFAULT_PORT, home: Path | None = None, *, token: st
     port = srv.server_address[1]                     # with port=0 (tests), the OS picks a free port
     srv.allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     srv.children = []
+    srv.local_readiness = LocalReadiness()
     return srv, f"http://127.0.0.1:{port}/#code={issue_boot_code(srv)}"
 
 

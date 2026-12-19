@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import adapters as ad
-from . import ficha, messages, proyectos, sessions, templates, ui_agent, ui_cmds
+from . import ficha, messages, model_preferences, proyectos, sessions, templates, ui_agent, ui_cmds
 from .policy import PolicyError, load_config
 from .ui_actions import ask_argv, save_attachment, save_image, settings_get, settings_post
 from .ui_state import (
@@ -112,7 +112,7 @@ def _get_dirs(h, _st, qs, _root):
 
 def _get_state(h, st, _qs, _root):
     lector = getattr(h.server, "cuotas", None)
-    body = state(st, load_config(h.server.home))
+    body = state(st, load_config(h.server.home), getattr(h.server, "local_readiness", None))
     if lector:
         body["cuotas_auto"] = lector.estado()
     return h._send(200, body)
@@ -595,6 +595,14 @@ def _post_settings(h, body, _root):
     return h._send(200, settings_post(h.server.home, load_config(h.server.home), body, store=h._store()))
 
 
+def _post_model_preference(h, body, _root):
+    cfg = load_config(h.server.home)
+    if "selection" not in body:
+        raise PolicyError(messages.text("model_pref_invalid", cfg))
+    model_preferences.update(h._store(), cfg, body.get("project"), body.get("mode"), body["selection"])
+    return h._send(200, {"saved": True})
+
+
 def _post_project_init(h, body, _root):
     cfg = load_config(h.server.home)
     return h._send(200, apply_project_init(
@@ -724,6 +732,7 @@ POST_ROUTES = {
     "/api/templates": _post_templates,
     "/api/chat": _post_chat,
     "/api/settings": _post_settings,
+    "/api/model-preference": _post_model_preference,
     "/api/project-init": _post_project_init,
     "/api/provider-setup": _post_provider_setup,
     "/api/fork": _post_fork,

@@ -2219,5 +2219,22 @@
   "template_saved": "Se guardó la plantilla «{name}».",
   "template_removed": "Se eliminó la plantilla «{name}».",
   "template_confirm_remove": "¿Eliminar la plantilla «{name}»?",
-  "template_bundle_imported": "Plantillas añadidas: {added}. Ya existentes: {skipped}."
+  "template_bundle_imported": "Plantillas añadidas: {added}. Ya existentes: {skipped}.",
+  "model_pref_invalid": "Elige proveedores y modelos válidos para este proyecto y modo.",
+  "model_pref_council": "Consejo",
+  "model_pref_council_hint": "Elige al menos dos modelos para que respondan en paralelo.",
+  "model_pref_choose_one": "Elige un modelo",
+  "model_pref_model": "Modelo",
+  "model_pref_remembered": "Recordado · {models}",
+  "model_pref_offline": "apagado o no disponible",
+  "model_pref_quota": "cuota agotada o en reserva",
+  "model_pref_policy": "no disponible con los ajustes o adjuntos actuales",
+  "model_pref_account": "la cuota o la cuenta requiere confirmación",
+  "model_pref_variant": "el modelo ya no está disponible",
+  "model_pref_problem": "{model} · {reason}.",
+  "model_pref_variant_label": "{provider} ({model})",
+  "model_pref_use_once": "Usar una vez · {models}",
+  "model_pref_using_once": "Para esta consulta · {models}",
+  "model_pref_forget": "Olvidar",
+  "model_pref_pick_replacement": "La elección recordada no está disponible. Elige otro modelo o usa la sugerencia."
 }

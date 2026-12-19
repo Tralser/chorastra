@@ -34,7 +34,7 @@ class Pagina(unittest.TestCase):
                      ">Plan<", ">Agente<", ">Auto<", "Cambios", "Cuotas", "terminado", "trabajando"):
             self.assertIn(copy, self.html)
         for key in ("approve_and_run", "review_changes", "stop_plan", "check_now", "who_proposes_plan",
-                    "menu_chat_heading", "auto_chat_desc", "switch_to_plan", "who_works", "instructions",
+                    "model_pref_choose_one", "auto_chat_desc", "switch_to_plan", "who_works", "instructions",
                     "knowledge", "local_free"):
             self.assertIn(f'uiText("{key}"', self.js)
         for key in ("apply_selection", "discard_copy"):
@@ -46,7 +46,7 @@ class Pagina(unittest.TestCase):
         scripts = re.findall(r"<script([^>]*)>", self.html)
         self.assertEqual(scripts, [' src="/messages.js"', ' src="/md.js"', ' src="/ui_core.js"',
                                    ' src="/ui_orrery.js"', ' src="/ui_chat.js"', ' src="/ui_panels.js"',
-                                   ' src="/ui_project.js"', ' src="/ui_settings.js"', ' src="/ui_templates.js"', ' src="/v2.js"',
+                                   ' src="/ui_project.js"', ' src="/ui_settings.js"', ' src="/ui_templates.js"', ' src="/ui_model_preferences.js"', ' src="/v2.js"',
                                    ' src="/review.js"', ' src="/palette.js"'])
         self.assertIsNone(re.search(r"<link(?! rel=\"icon\" href=\"/favicon.svg\")", self.html))
         self.assertNotIn("innerHTML", self.html + self.js)

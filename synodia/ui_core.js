@@ -88,7 +88,7 @@ let mode = store.get("orqMode", "chat");
 let picked = [];                                  // proveedores elegidos; vacío = Auto
 let opts = Object.assign({ data: "personal", effort: "", budget: "", memory: false, pool: "todos" }, store.get("orqOpts", {}));
 let panelTab = "plan", panelTask = null;
-const settingsCache = {};                         // proyecto → /api/settings
+const settingsCache = Object.create(null);                         // proyecto → /api/settings
 const changesCache = {};                          // tarea de agente → /api/changes
 const liveText = {};
 const liveStreaming = {};

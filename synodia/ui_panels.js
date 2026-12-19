@@ -79,7 +79,7 @@ function toggleContextPart(partKey) {
 }
 function selectedEstimateProviders() {
   if (!S) return [];
-  if (mode === "chat") {
+  if (chatMode()) {
     if (picked.length) {
       const list = picked.slice();
       const aud = auditOn() ? $("auditProvider").value : "";

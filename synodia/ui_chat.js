@@ -807,11 +807,15 @@ function approveAgentPlan(tid) {
    ===================================================================================================== */
 const MODES = {
   chat: [uiText("prompt_chat"), uiText("hint_chat")],
+  council: [uiText("prompt_chat"), uiText("model_pref_council_hint")],
+  audit: [uiText("prompt_chat"), uiText("hint_chat")],
   plan: [uiText("prompt_plan"), uiText("hint_plan")],
   agente: [uiText("prompt_agent"), uiText("hint_agent")],
 };
 const MODE_HELP = {
   chat: uiText("help_chat"),
+  council: uiText("model_pref_council_hint"),
+  audit: uiText("audit_preview"),
   plan: uiText("help_plan"),
   agente: uiText("help_agent"),
 };
@@ -821,7 +825,6 @@ function setMode(m) {
   document.querySelectorAll(".modes button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
   $("prompt").placeholder = MODES[mode][0];
   $("folder").hidden = mode !== "agente";
-  if (mode === "agente") picked = picked.filter(p => AGENTS.includes(p)).slice(0, 1);
   paintFolder(); paintModels(); paintHint();
 }
 document.querySelectorAll(".modes button").forEach(b => b.onclick = () => { setMode(b.dataset.mode); $("prompt").focus(); });
@@ -855,8 +858,8 @@ function paintHint() {
   h.textContent = MODES[mode][1];
 }
 function modeGuide(anchor) {           // qué modo conviene, con un clic para cambiar
-  ctxMenu(anchor, ["chat", "plan", "agente"].map(m => ({ label: { chat: uiText("chat"), plan: uiText("plan"), agente: uiText("agent") }[m] + (m === mode ? " ◆" : ""),
-    hint: { chat: uiText("mode_guide_chat"), plan: uiText("mode_guide_plan"), agente: uiText("mode_guide_agent") }[m],
+  ctxMenu(anchor, Object.keys(MODES).map(m => ({ label: { chat: uiText("chat"), council: uiText("model_pref_council"), audit: uiText("audit"), plan: uiText("plan"), agente: uiText("agent") }[m] + (m === mode ? " ◆" : ""),
+    hint: { chat: uiText("mode_guide_chat"), council: uiText("model_pref_council_hint"), audit: uiText("audit_preview"), plan: uiText("mode_guide_plan"), agente: uiText("mode_guide_agent") }[m],
     fn: () => { setMode(m); say(MODE_HELP[m]); $("prompt").focus(); } })));
 }
 $("prompt").addEventListener("input", () => { if (mode === "chat" && !editing) paintHint(); else scheduleContext(); autoGrow(); });
@@ -873,10 +876,13 @@ function paidByQuota() {                 // los de pago instalados, con más cuo
 function modelLabel() {
   if (!picked.length) return pool() === "todos" ? uiText("auto") : uiText("auto_pool", { pool: uiText(POOL_TXT[pool()]) });
   if (mode === "plan") return picked.map(nice).join(" → ");
-  return picked.length === 1 ? nice(picked[0]) : uiText("council_of_lower", { count: picked.length });
+  return picked.length === 1 ? providerModelLabel(picked[0], modelChoice.model) : uiText("council_of_lower", { count: picked.length });
 }
 function paintModels() {
+  const { saved, problems } = syncModelChoice();
   $("mlabel").textContent = modelLabel();
+  paintModelPreference(saved, problems);
+  paintAudit();
   if (!$("menu").hidden) buildMenu();
   scheduleContext();
 }
@@ -898,11 +904,7 @@ function optRow(p, kind) {
   const q = el("span", "q" + (isLow(rem) ? " low" : ""), p.commercial ? (rem == null ? uiText("no_data") : `${Math.round(rem)} %`) : uiText("free"));
   if (p.reserve) q.title = uiText("in_reserve");
   l.append(inp, dial, txt, q);
-  inp.onchange = () => {
-    if (kind === "radio") picked = inp.checked ? [p.name] : [];
-    else if (inp.checked) picked = [...picked.filter(x => x !== p.name), p.name]; else picked = picked.filter(x => x !== p.name);
-    paintModels();
-  };
+  inp.onchange = () => chooseProvider(p.name, inp.checked);
   return l;
 }
 function seg(label, key, choices, dflt) {
@@ -912,8 +914,7 @@ function seg(label, key, choices, dflt) {
     const b = el("button", null, t); b.type = "button"; b.dataset.k = `o:${key}:${v}`;
     b.setAttribute("aria-pressed", String((opts[key] || dflt || "") === v));
     b.onclick = () => { opts[key] = v; store.set("orqOpts", opts);
-      if (key === "pool" && v !== "todos") picked = picked.filter(n => { const p = S.providers.find(x => x.name === n); return p && (v === "pago") === !!p.commercial; });
-      if (key === "data" && v === "work") picked = picked.filter(n => { const p = S.providers.find(x => x.name === n); return p && !p.commercial; });
+      if (key === "pool" || key === "data") modelDraft = null;
       paintModels(); paintHint(); };
     s.append(b);
   }
@@ -922,19 +923,19 @@ function seg(label, key, choices, dflt) {
 function buildMenu() {
   keepFocus($("menu"), () => {
     const m = $("menu"); m.textContent = "";
-    const kind = mode === "agente" ? "radio" : "checkbox";
+    const kind = mode === "plan" || councilMode() ? "checkbox" : "radio";
     const auto = el("label", "opt"), ai = el("input"); ai.type = "radio"; ai.name = "m-auto"; ai.checked = !picked.length; ai.dataset.k = "m:auto";
     const pl = pool();
     const at = el("span"); at.append(el("span", "nm", uiText("auto")), el("span", "sb", mode === "agente" ? uiText("auto_agent_desc")
       : pl === "pago" ? (mode === "plan" ? uiText("auto_plan_paid_desc") : uiText("auto_paid_desc"))
       : pl === "local" ? (mode === "plan" ? uiText("auto_plan_local_desc") : uiText("auto_local_desc"))
       : mode === "plan" ? uiText("auto_plan_desc") : uiText("auto_chat_desc")));
-    auto.append(ai, el("span"), at, el("span")); ai.onchange = () => { picked = []; paintModels(); };
-    m.append(auto);
+    auto.append(ai, el("span"), at, el("span")); ai.onchange = () => chooseModels(emptyModelChoice());
+    if (!councilMode() && !auditOn()) m.append(auto);
     if (mode !== "agente" && opts.data !== "work")      // D44: limitar a los de pago o a los locales, también con Auto
       m.append(seg(uiText("use_label"), "pool", [["todos", uiText("pool_all_opt")], ["pago", uiText("pool_paid_opt")], ["local", uiText("pool_local_opt")]], "todos"));
     m.append(el("hr"), el("h4", null, mode === "plan" ? uiText("menu_plan_heading") : mode === "agente" ? uiText("menu_agent_heading")
-      : uiText("menu_chat_heading")));
+      : councilMode() ? uiText("model_pref_council_hint") : uiText("model_pref_choose_one")));
     if (pl !== "local") for (const p of commercial()) m.append(optRow(p, kind));
     const loc = pl === "pago" ? [] : installed().filter(x => !x.commercial);
     if (loc.length) {
@@ -944,11 +945,20 @@ function buildMenu() {
         const l = el("label"), i = el("input"); i.type = kind; i.name = "m"; i.value = p.name; i.dataset.k = "m:" + p.name;
         i.checked = picked.includes(p.name); i.disabled = mode === "agente";
         if (i.disabled) l.classList.add("off");
-        i.onchange = () => { if (i.checked) picked = [...picked.filter(x => x !== p.name), p.name]; else picked = picked.filter(x => x !== p.name); paintModels(); };
+        i.onchange = () => chooseProvider(p.name, i.checked);
         l.append(i, nice(p.name)); g.append(l);
         l.title = p.name === "qwen-iq4" ? uiText("strata_tooltip") : uiText("local_no_quota");
       }
       m.append(g);
+    }
+    if (modelVariants() && providerForModel(picked[0])?.models?.length) {
+      const label = el("label", "mrow"), select = el("select");
+      fillModels(select, picked[0]);
+      select.dataset.k = "composer-model-variant";
+      select.value = modelChoice.model;
+      select.onchange = () => chooseModels({ ...modelChoice, model: select.value });
+      label.append(uiText("model_pref_model"), select);
+      m.append(label);
     }
     m.append(el("hr"));
     m.append(seg(uiText("data_label"), "data", [["personal", uiText("data_personal_short")], ["public", uiText("data_public_short")], ["synthetic", uiText("data_synthetic_short")], ["work", uiText("data_work_short")]]));
@@ -1119,12 +1129,8 @@ $("main").addEventListener("drop", e => {
 addEventListener("dragover", e => { if (hasFiles(e)) e.preventDefault(); });
 addEventListener("drop", e => { if (hasFiles(e)) e.preventDefault(); });
 
-const auditOn = () => mode === "chat" && $("auditBtn").getAttribute("aria-pressed") === "true";
-$("auditBtn").onclick = () => {
-  $("auditBtn").setAttribute("aria-pressed", String(!auditOn()));
-  paintAudit();
-  if (auditOn()) $("auditProvider").focus();
-};
+const auditOn = () => mode === "audit";
+$("auditBtn").onclick = () => { setMode("audit"); $("auditProvider").focus(); };
 /* Los modelos se eligen de la lista que conoce Synodia; sin lista, decide el propio proveedor. */
 function fillModels(select, name) {
   const p = installed().find(x => x.name === name), list = p?.models || [];
@@ -1138,22 +1144,27 @@ function fillModels(select, name) {
   select.value = list.includes(old) ? old : "";
   select.disabled = !list.length;
 }
-$("auditProvider").onchange = () => { paintAudit(); scheduleContext(); };
+$("auditProvider").onchange = () => chooseModels({ ...modelChoice, auditor: $("auditProvider").value, auditor_model: "" });
+$("solveModel").onchange = () => chooseModels({ ...modelChoice, model: $("solveModel").value });
+$("auditModel").onchange = () => chooseModels({ ...modelChoice, auditor_model: $("auditModel").value });
 function paintAudit() {
-  $("auditBtn").hidden = mode !== "chat";
   $("auditControls").hidden = !auditOn();
-  const select = $("auditProvider"), old = select.value;
-  const providers = installed().filter(p => opts.data !== "work" || !p.commercial);
+  if (!auditOn()) return;
+  const select = $("auditProvider");
+  const pl = pool();
+  const providers = installed().filter(p => (opts.data !== "work" || !p.commercial)
+    && (pl === "todos" || (pl === "pago") === p.commercial));
   const key = providers.map(p => p.name).join(",");
   if (select.dataset.providers !== key) {
     select.dataset.providers = key;
-    select.replaceChildren(new Option(uiText("choose_provider"), ""));
-    for (const x of providers) select.add(new Option(nice(x.name), x.name));
-    select.value = providers.some(x => x.name === old) ? old : "";
+    select.replaceChildren(new Option(uiText("choose_provider"), ""), ...providers.map(x => new Option(nice(x.name), x.name)));
   }
+  select.value = modelChoice.auditor;
   const solver = picked.length === 1 ? picked[0] : null, note = $("auditNote");
   fillModels($("solveModel"), solver);
   fillModels($("auditModel"), select.value || null);
+  $("solveModel").value = modelChoice.model;
+  $("auditModel").value = modelChoice.auditor_model;
   note.classList.toggle("need", !solver);
   note.textContent = !solver ? uiText("audit_pick_one_solver")
     : select.value ? uiText("audit_pair_ready", { solver: nice(solver), auditor: nice(select.value) })
@@ -1165,6 +1176,9 @@ let sending = false;
 async function send() {
   const text = $("prompt").value.trim();
   if (sending) return;
+  syncModelChoice();
+  if (modelUnavailable) { say(uiText("model_pref_pick_replacement"), true); return; }
+  if (councilMode() && picked.length < 2) { say(uiText("model_pref_council_hint"), true); return; }
   if (!text) { say(uiText("ui_err_prompt_empty")); $("prompt").focus(); return; }
   if (mode === "agente" && !folderOf()) { say(uiText("pick_agent_folder_err"), true); $("folder").click(); return; }
   if (view.kind !== "chat") go({ kind: "chat", project: view.project, session: newSessionName() });
@@ -1178,17 +1192,23 @@ async function send() {
       editing = null;
     }
     const base = { project: view.project, session: view.session };
+    const usedDraft = modelDraft;
     const done = () => {
+      if (usedDraft?.temporary && modelDraft === usedDraft) {
+        modelDraft = null;
+        paintModels();
+      }
       $("prompt").value = ""; autoGrow(); imgs = []; files = [];
       if (typeof excludedCtx !== "undefined") { excludedCtx.clear(); paintExcludedChips(); }
       closeMentionMenu();
       paintChips(); paintHint();
     };
-    if (mode === "chat") {
+    if (chatMode()) {
       const pl = pool(), paid = paidByQuota();
       if (!picked.length && pl === "pago" && !paid.length) { say(uiText("no_paid_quota_err"), true); return; }
       const body = { prompt: text, providers: picked.length ? picked.slice() : pl === "pago" ? [paid[0]] : ["auto"], data: opts.data, ...base };
       if (!picked.length && pl === "local") body.prefer = "local";
+      if (mode === "chat" && modelChoice.model) body.model = modelChoice.model;
       if (opts.effort) body.effort = opts.effort;
       if (opts.budget) body.presupuesto = opts.budget;
       if (imgs.length) body.images = imgs.map(i => i.sha);
@@ -1233,6 +1253,7 @@ async function send() {
       const prov = picked[0] || autoAgent();
       if (!prov) { say(uiText("no_agent_installed"), true); return; }
       const args = { carpeta: folderOf(), tarea_txt: text, provider: prov, proyecto: view.project, session: view.session, data: opts.data };
+      if (picked.length && modelChoice.model) args.model = modelChoice.model;
       if (opts.effort) args.effort = opts.effort;
       await run("agent", args, async () => done());
     }
