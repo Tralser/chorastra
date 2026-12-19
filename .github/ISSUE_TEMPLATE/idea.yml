@@ -1,0 +1,22 @@
+name: Idea
+description: Suggest an improvement to Synodia.
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like?
+    validations:
+      required: true
+  - type: textarea
+    id: use-case
+    attributes:
+      label: What would you use it for?
+    validations:
+      required: true
+  - type: textarea
+    id: current-workflow
+    attributes:
+      label: How do you handle this today?
+      description: Describe your current workflow or workaround, if you have one.
+    validations:
+      required: false

@@ -1,0 +1,65 @@
+name: Bug report
+description: Report something that is not working in Synodia.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public. Do not paste tokens, API keys, passwords, or private data.**
+        Review any logs or command output before posting.
+  - type: textarea
+    id: actual-behavior
+    attributes:
+      label: What happened?
+    validations:
+      required: true
+  - type: textarea
+    id: expected-behavior
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction-steps
+    attributes:
+      label: Steps to reproduce
+      description: List the steps in order. Use sample data if the problem involves a private project.
+    validations:
+      required: true
+  - type: input
+    id: synodia-version
+    attributes:
+      label: Synodia version
+      description: Run `synodia --version` or check Settings in the app.
+    validations:
+      required: true
+  - type: input
+    id: operating-system
+    attributes:
+      label: Operating system
+      placeholder: Windows 11 or Ubuntu 24.04
+    validations:
+      required: true
+  - type: input
+    id: python-version
+    attributes:
+      label: Python version
+      description: Run `python --version` or `python3 --version`.
+    validations:
+      required: true
+  - type: checkboxes
+    id: providers
+    attributes:
+      label: Providers in use
+      options:
+        - label: Claude
+        - label: Codex
+        - label: Gemini
+        - label: Local
+  - type: textarea
+    id: check-output
+    attributes:
+      label: Output of synodia check --plain
+      description: Remove tokens, keys, and private details before pasting.
+      render: text
+    validations:
+      required: false
