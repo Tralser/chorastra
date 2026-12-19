@@ -180,6 +180,7 @@ def paquete(
     resumidor: Resumidor | None = None,
     *,
     en_seco: bool = False,
+    compaction: dict | None = None,
 ) -> dict:
     """Builds the layered context package and folds turns when applicable."""
     if presupuesto not in PRESUPUESTOS:
@@ -187,7 +188,7 @@ def paquete(
     cfg = PRESUPUESTOS[presupuesto]
 
     enumerados = list(enumerate(turnos, start=1))
-    saved = leer_resumen(store, project, session)
+    saved = compaction or leer_resumen(store, project, session)
 
     idx_upto: int | None = None
     if saved is not None:
@@ -218,7 +219,7 @@ def paquete(
     pendientes_enum = enumerados[corte:]
     resumen_error: str | None = None
 
-    plegado_pendiente = len(pendientes_enum) >= cfg["literal"] + cfg["cada"]
+    plegado_pendiente = compaction is None and len(pendientes_enum) >= cfg["literal"] + cfg["cada"]
     if plegado_pendiente:
         n_plegar = len(pendientes_enum) - cfg["literal"]
         a_plegar_enum = pendientes_enum[:n_plegar]
@@ -244,7 +245,7 @@ def paquete(
 
     plegados_enum = enumerados[:corte]
     literales_enum = pendientes_enum
-    recuperados_enum = _seleccionar_recuperados(pregunta, plegados_enum, cfg["recuperados"])
+    recuperados_enum = [] if compaction else _seleccionar_recuperados(pregunta, plegados_enum, cfg["recuperados"])
 
     memoria_txt = (memoria or "").strip()
     sec_memoria = f"## Memoria del proyecto\n{memoria_txt}" if memoria_txt else ""

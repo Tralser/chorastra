@@ -169,11 +169,16 @@ def cmd_ask(a):
         if "history" not in excluded:          # layered memory; full history stays local
             from .capas import ratio
             from .sessions import paquete_sesion
-            pk = paquete_sesion(store, cfg, home, a.project, a.session, a.prompt, a.presupuesto, exclude=excluded)
+            pk = paquete_sesion(store, cfg, home, a.project, a.session, a.prompt, a.presupuesto,
+                                 exclude=excluded, en_seco=a.estimate_only)
+            if pk.get("compaction_data"):
+                from .chat_compaction import check_destination
+                for destination in destinations:
+                    check_destination(cfg, destination, pk["compaction_data"])
             hist_chars = sum(v for k, v in pk["capas"].items() if k != "memoria")
             hist = {"tasks": pk["literal_ids"] + pk["recuperados_ids"], "chars": pk["chars"], "capas": pk["capas"],
                     "presupuesto": pk["presupuesto"], "resumen": pk["resumen"], "completo_chars": pk["completo_chars"],
-                    "resumen_error": pk.get("resumen_error")}
+                    "resumen_error": pk.get("resumen_error"), "compaction": pk.get("compaction")}
             if pk["text"]:
                 prefix_parts.append(pk["text"])
                 r = ratio(pk)

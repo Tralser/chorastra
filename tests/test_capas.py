@@ -275,7 +275,7 @@ class TestIntegracionSesion(unittest.TestCase):
         self.assertEqual([t["id"] for t in turnos_capas(self.store, "p", "s")], [bueno])
         (self.home / "proyectos" / "p").mkdir(parents=True)
         (self.home / "proyectos" / "p" / "instrucciones.md").write_text("Responde breve.\n", encoding="utf-8")
-        pk = paquete_sesion(self.store, {"session_summarizer": None}, self.home, "p", "s", "otra", registry={})
+        pk = paquete_sesion(self.store, {"session_summarizer": None}, self.home, "p", "s", "otra")
         self.assertTrue(pk["text"].startswith("## Memoria del proyecto\n### Instrucciones del proyecto\nResponde breve."))
         self.assertIn("Usuario: ¿qué hace capas.py?", pk["text"])
         self.assertNotIn("rechazada", pk["text"])

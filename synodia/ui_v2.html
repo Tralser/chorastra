@@ -250,6 +250,11 @@
   .template-dialog { width: min(540px, calc(100% - 32px)); max-height: 85vh; overflow: auto;
     background: var(--plate); color: var(--parch); border: 1px solid var(--brass-line);
     border-radius: var(--radius); padding: var(--space-16); }
+  .compact-body { display: grid; justify-items: start; gap: var(--space-8); }
+  .compact-body p { margin: var(--space-4) 0; }
+  .compact-result { min-width: 0; width: 100%; }
+  .compact-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 36vh; overflow: auto;
+    border: 1px solid var(--brass-line); padding: var(--space-8); }
   .template-dialog::backdrop { background: #05070bc9; }
   .template-form, .template-list, .template-field { display: grid; gap: var(--space-8); }
   .template-dialog .note:empty, .template-settings .note:empty { display: none; }
@@ -781,6 +786,7 @@
         <button class="ghost" type="button" id="moreBtn" aria-label="{{more_chat_actions}}" aria-expanded="false" hidden><svg aria-hidden="true"><use href="#i-dots"/></svg></button>
         <div class="menu down" id="moreMenu" role="menu" hidden></div>
         <div class="menu ctx" id="ctx" role="menu" hidden></div>
+        <button class="ghost" type="button" id="compactChat" aria-haspopup="dialog" hidden>{{compact_open}}</button>
         <button class="ghost" type="button" id="homeBtn"><svg aria-hidden="true"><use href="#i-proj"/></svg>{{project}}</button>
         <button class="ghost" type="button" id="toggle" aria-pressed="false" title="{{panel_shortcut}}"><svg aria-hidden="true"><use href="#i-panel"/></svg>{{panel}}</button>
       </div>
@@ -879,6 +885,7 @@
 <script src="/ui_settings.js"></script>
 <script src="/ui_templates.js"></script>
 <script src="/ui_model_preferences.js"></script>
+<script src="/ui_compaction.js"></script>
 <script src="/v2.js"></script>
 <script src="/review.js"></script>
 <script src="/palette.js"></script>

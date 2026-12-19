@@ -45,7 +45,7 @@ def evaluar(adapter, responder):
         resultados = []
         for i, (tema, esperado) in enumerate(HECHOS.items()):
             pregunta = f"¿Cuál es el valor de «{tema}»? Responde solo con el identificador. Si no lo sabes, di NO SÉ."
-            paquete = sessions.paquete_sesion(store, {}, home, p, "evaluacion", pregunta, registry={}, en_seco=True)
+            paquete = sessions.paquete_sesion(store, {}, home, p, "evaluacion", pregunta, en_seco=True)
             prompts = {"sin_paquete": pregunta, "con_paquete": paquete["text"] + "\n\n" + pregunta}
             fila = {"tema": tema, "esperado": esperado}
             orden = list(prompts)

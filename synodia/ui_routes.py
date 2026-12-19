@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import adapters as ad
-from . import ficha, messages, model_preferences, proyectos, sessions, templates, ui_agent, ui_cmds
+from . import chat_compaction, ficha, messages, model_preferences, proyectos, sessions, templates, ui_agent, ui_cmds
 from .policy import PolicyError, load_config
 from .ui_actions import ask_argv, save_attachment, save_image, settings_get, settings_post
 from .ui_state import (
@@ -455,7 +455,7 @@ def _post_context(h, body, _root):
     pk: dict = {"chars": 0}
     if mode != "agente" and sess:
         if "history" not in excluded:
-            pk = sessions.paquete_sesion(st, cfg, home, proj, sess, prompt, budget, registry={}, en_seco=True, exclude=excluded)
+            pk = sessions.paquete_sesion(st, cfg, home, proj, sess, prompt, budget, en_seco=True, exclude=excluded)
             layers = dict(pk["capas"])
             hist_chars = sum(v for k, v in layers.items() if k != "memoria")
         else:
@@ -521,7 +521,37 @@ def _post_context(h, body, _root):
         "excluded": sorted(excluded),
         "turnos_plegados": pk.get("turnos_plegados", 0),
         "plegado_estimado": pk.get("plegado_estimado", False),
+        "compaction": pk.get("compaction"),
     })
+
+
+def _post_compaction(h, body, _root):
+    home, store = h.server.home, h._store()
+    cfg = load_config(home)
+    project, session = body.get("project"), body.get("session")
+    if not all(isinstance(name, str) and sessions.NAME_RE.fullmatch(name) for name in (project, session)):
+        raise PolicyError(messages.text("cli_err_invalid_project_or_session", cfg))
+    action = body.get("action")
+    if action == "preview":
+        from .capas import PRESUPUESTOS
+        budget = body.get("budget") or cfg.get("session_budget", "normal")
+        if not isinstance(budget, str) or budget not in PRESUPUESTOS:
+            raise PolicyError(messages.text("compact_stale", cfg))
+        result = h.server.compaction.preview(store, cfg, project, session, budget, h.server.local_readiness)
+    elif body.get("confirm") is not True:
+        raise PolicyError(messages.text("compact_confirm", cfg))
+    elif action == "generate":
+        result = h.server.compaction.generate(store, cfg, home, project, session, body.get("ticket"),
+                                              h.server.local_readiness)
+    elif action == "apply":
+        chat_compaction.apply(store, cfg, project, session, body.get("task"))
+        result = {"applied": True}
+    elif action == "restore":
+        chat_compaction.restore(store, project, session)
+        result = {"restored": True}
+    else:
+        raise PolicyError(messages.text("compact_stale", cfg))
+    return h._send(200, result)
 
 
 def _post_ficha(h, body, _root):
@@ -728,6 +758,7 @@ def _post_verdict(h, body, root):
 POST_ROUTES = {
     "/api/context": _post_context,
     "/api/ficha": _post_ficha,
+    "/api/compaction": _post_compaction,
     "/api/project": _post_project,
     "/api/templates": _post_templates,
     "/api/chat": _post_chat,

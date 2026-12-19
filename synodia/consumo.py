@@ -144,6 +144,7 @@ def _mode_label(mode: str, cfg=None) -> str:
         "delegación": "kind_delegate",
         "crítica": "kind_critique",
         "síntesis": "kind_synthesize",
+        "compaction": "compact_title",
     }.get(mode)
     return messages.text(key, cfg) if key else mode
 

@@ -353,6 +353,17 @@ We know there are other options, and more will appear. Synodia isn't here to com
 something that may not exist yet, and it's built for the simple joy of creating something we care about. It's made
 with love and care, and we will see it through.
 
+## Compact a long chat
+
+Choose **Compact** in the chat header. Review the estimated history tokens per question before and after,
+then generate a draft. A ready local model uses zero commercial quota. A paid option displays its estimated
+input and output tokens before you confirm. Synodia generates a summary only when you request it.
+
+Review the draft and choose **Use this summary** to attach it to later questions and keep newer turns in
+context. The full conversation stays visible. Open **Compact** again and select **Use original history**
+to return to the usual history settings. Savings are estimates for the history portion of the prompt and
+exclude provider overhead.
+
 ## Remember model choices
 
 The composer remembers your choices per project and mode. Chat and Agent remember one provider and its

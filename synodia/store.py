@@ -49,6 +49,10 @@ CREATE TABLE IF NOT EXISTS accounts (   -- etiqueta declarada por el usuario; nu
   provider TEXT NOT NULL, label TEXT, fingerprint TEXT, confirmed INTEGER NOT NULL,
   source TEXT NOT NULL, observed_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS chat_compaction (
+  project TEXT NOT NULL, session TEXT NOT NULL, task_id TEXT NOT NULL REFERENCES tasks(id),
+  PRIMARY KEY (project, session)
+);
 CREATE TABLE IF NOT EXISTS project_model_preferences (
   project TEXT NOT NULL, mode TEXT NOT NULL, selection TEXT NOT NULL,
   PRIMARY KEY (project, mode)

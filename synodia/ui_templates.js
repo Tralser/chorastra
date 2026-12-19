@@ -10,7 +10,7 @@ async function templateRequest(project, action) {
 
 const templateError = (status, error) => { status.textContent = error.message; };
 
-function templateDialog(title) {
+function composerDialog(title) {
   const dialog = el("dialog", "template-dialog"), header = el("h2", null, title);
   dialog.setAttribute("aria-label", title);
   dialog.append(header);
@@ -49,7 +49,7 @@ function templateForm(dialog, submitLabel, handler) {
 }
 
 function fillTemplate(project, item) {
-  const dialog = templateDialog(item.name);
+  const dialog = composerDialog(item.name);
   const values = new Map();
   const { form, buttons, status } = templateForm(dialog, uiText("template_insert"), async () => {
     const result = await templateRequest(project, {
@@ -81,7 +81,7 @@ function fillTemplate(project, item) {
 
 async function chooseTemplate(project) {
   if (!project) return;
-  const dialog = templateDialog(uiText("template_choose"));
+  const dialog = composerDialog(uiText("template_choose"));
   const list = el("div", "template-list");
   const cancel = ghostBtn(uiText("cancel"), () => dialog.close());
   const status = el("p", "note", uiText("loading"));
@@ -104,7 +104,7 @@ async function chooseTemplate(project) {
 }
 
 function editTemplate(project, item, afterSave = () => {}, source = "") {
-  const dialog = templateDialog(uiText(item ? "template_edit" : source ? "template_from_message" : "template_new"));
+  const dialog = composerDialog(uiText(item ? "template_edit" : source ? "template_from_message" : "template_new"));
   const name = el("input"), body = el("textarea");
   name.value = item?.name ?? "";
   name.maxLength = 80;

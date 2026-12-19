@@ -395,6 +395,7 @@ function renderTop() {
     $("where").textContent = uiText("of_project", { project: view.project });
   }
   $("moreBtn").hidden = view.kind !== "chat" || !curSession().n;
+  paintCompactionButton();
   const away = view.kind !== "chat", hb = $("homeBtn");      // fuera del chat, el mismo botón vuelve al planetario
   hb.textContent = ""; hb.append(icon(away ? "o-proj" : "i-proj"), away ? uiText("back_to_chat") : uiText("project"));
   hb.title = away ? uiText("back_to_project_chat") : uiText("project_home_title", { project: view.project });

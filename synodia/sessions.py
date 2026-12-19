@@ -65,6 +65,8 @@ RESUMIDOR_RULE = ("Actualiza el resumen de una conversación de trabajo. Escribe
 
 def turnos_capas(store, project: str, session: str) -> list[dict]:
     """Useful session turns (excluding rejected and failed), complete, in order: the entire local history."""
+    from .policy import DATA_CLASSES
+
     out = []
     for t in turns(store, project, session):
         meta = json.loads(t["meta"] or "{}")
@@ -72,7 +74,9 @@ def turnos_capas(store, project: str, session: str) -> list[dict]:
             continue
         prov, ans = answer_of(store, t["id"])
         if ans is not None:
-            out.append({"id": t["id"], "q": t["objective"], "a": ans.strip(), "prov": prov or ""})
+            data = meta.get("data", "personal")
+            out.append({"id": t["id"], "q": t["objective"], "a": ans.strip(), "prov": prov or "",
+                        "data": data if data in DATA_CLASSES else "work"})
     return out
 
 
@@ -133,13 +137,19 @@ def memoria_proyecto(home, project: str, store=None, pregunta: str = "", *, excl
 
 
 def paquete_sesion(store, cfg: dict, home, project: str, session: str, pregunta: str,
-                   presupuesto: str | None = None, registry: dict | None = None, *, en_seco: bool = False,
+                   presupuesto: str | None = None, *, en_seco: bool = False,
                    exclude=()) -> dict:
     from .capas import paquete
-    reg = registry if registry is not None else __import__("synodia.adapters", fromlist=["x"]).registry(cfg)
-    nombre = cfg.get("session_summarizer", "qwen-4b")
-    resumidor = resumidor_local(reg[nombre]) if nombre and nombre in reg and not reg[nombre].commercial else None
-    return paquete(store, project, session, pregunta, turnos_capas(store, project, session),
-                   presupuesto or cfg.get("session_budget", "normal"),
-                   memoria_proyecto(home, project, store, pregunta, exclude=exclude),
-                   resumidor, en_seco=en_seco)
+    from .chat_compaction import active, sizes
+
+    turns = turnos_capas(store, project, session)
+    budget = presupuesto or cfg.get("session_budget", "normal")
+    memory = memoria_proyecto(home, project, store, pregunta, exclude=exclude)
+    compacted = active(store, project, session, turns)
+    pack = paquete(store, project, session, pregunta, turns, budget, memory,
+                   en_seco=en_seco, compaction=compacted)
+    if compacted:
+        original = paquete(store, project, session, pregunta, turns, budget, en_seco=True)
+        pack["compaction"] = sizes(original, pack)
+        pack["compaction_data"] = sorted({turn["data"] for turn in turns})
+    return pack

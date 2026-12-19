@@ -275,6 +275,7 @@ function panelContext(p) {
       p.append(el("p", "note", uiText("cost_est_total_paid", { total: kfmt(sum) })));
     }
   }
+  if (contextResult.compaction) p.append(el("p", "muted", compactSavings(contextResult.compaction)));
   if (contextResult.turnos_plegados) p.append(el("p", "muted",
     uiText("context_folded_turns", { count: contextResult.turnos_plegados })));
   if (contextResult.plegado_estimado) p.append(el("p", "muted",

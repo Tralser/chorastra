@@ -64,6 +64,10 @@ def pedir_plan(store, cfg, home, objetivo: str, project: str, session: str | Non
     hist = None
     if session:
         pk = paquete_sesion(store, cfg, home, project, session, objetivo, presupuesto)
+        if pk.get("compaction_data"):
+            from .chat_compaction import check_destination
+            for name in usables:
+                check_destination(cfg, adapters[name], pk["compaction_data"])
         texto = pk["text"]
         hist = {"tasks": pk["literal_ids"] + pk["recuperados_ids"], "chars": pk["chars"], "capas": pk["capas"],
                 "presupuesto": pk["presupuesto"], "resumen": pk["resumen"], "completo_chars": pk["completo_chars"]}
