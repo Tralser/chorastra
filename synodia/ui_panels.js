@@ -531,7 +531,7 @@ function paintMetrics() {
   }
   const q = m.quality || {}, bal = m.balance || {};
   if (!q.real_tasks && !(m.providers || []).length && !(m.fixed_costs || []).length) {
-    box.append(el("p", "muted", uiText("metrics_empty", { days: m.days })));
+    box.append(emptyState("i-panel", uiText("metrics_empty", { days: m.days }), uiText("welcome_start_chat")));
     return;
   }
   const grid = el("div", "mgrid");
@@ -628,6 +628,8 @@ function panelQuotas(p) {
   p.append(el("h2", null, uiText("quotas")));
   const loc = installed().filter(x => !x.commercial);
   const comms = commercial();
+  const hasReadings = comms.some(provider => provider.windows?.length);
+  if (!hasReadings) p.append(emptyState("i-gear", uiText("no_official_quota"), uiText("refresh_note_codex_agy")));
   if (S.policy && S.policy.allow_commercial === false) {
     const g = el("div", "qguide");
     g.append(el("div", "qt", uiText("quota_paid_off_note")));
@@ -721,8 +723,9 @@ function panelQuotas(p) {
     if (x.name === "claude") {
       const cw = el("div", "w", x.quota_needs_confirmation ? uiText("claude_quota_unconfirmed") : uiText("claude_direct_use_note"));
       cw.classList.add("warn");
-      info.append(cw, el("div", "w", uiText("refresh_note_codex_agy")),
-        ghostBtn(uiText(x.quota_needs_confirmation ? "quota_update_claude" : "fix_quota"), () => Palette.open({
+      info.append(cw);
+      if (hasReadings) info.append(el("div", "w", uiText("refresh_note_codex_agy")));
+      info.append(ghostBtn(uiText(x.quota_needs_confirmation ? "quota_update_claude" : "fix_quota"), () => Palette.open({
           command: "quota-set", onSuccess: refresh,
           args: { provider: "claude", window: "Weekly Limit Remaining" },
         }), "pq:claude"));
@@ -737,6 +740,7 @@ function panelQuotas(p) {
     q.append(d, info); list.append(q);
   }
   p.append(list);
+  if (!loc.length) p.append(emptyState("i-proj", uiText("cli_local_models_empty"), uiText("quota_setup_local")));
   const b = mainBtn(uiText("check_now"), async () => {
     b.disabled = true; b.textContent = uiText("reading");
     try {

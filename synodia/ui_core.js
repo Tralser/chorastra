@@ -40,6 +40,12 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const sv = (tag, attrs, text) => { const e = document.createElementNS(NS, tag);
   for (const k in attrs || {}) e.setAttribute(k, attrs[k]); if (text != null) e.textContent = text; return e; };
 const icon = (id, cls) => { const s = sv("svg", { class: cls || "ic", "aria-hidden": "true" }); s.append(sv("use", { href: "#" + id })); return s; };
+function emptyState(symbol, message, hint) {
+  const row = el("p", "empty-state"), text = el("span", null, message);
+  if (hint) text.append(el("small", null, hint));
+  row.append(icon(symbol), text);
+  return row;
+}
 const store = { get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
   set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* cuota del navegador */ } } };
 

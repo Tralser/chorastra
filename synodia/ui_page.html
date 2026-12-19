@@ -11,6 +11,7 @@
   :root {
     --bg: #0e1621; --pane: #121c28; --raise: #172332; --edge: #26364a; --tx: #d3dbe3; --dim: #7d8b9a;
     --amber: #f0b046; --live: #4fd1c5; --ok: #7cc68b; --bad: #ef6b5b; --warn: #e0a33a; --idle: #8091a5;
+    --radius: 2px;
     --mono: "Cascadia Mono", "Cascadia Code", Consolas, monospace;
     --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
     --fg: var(--tx); --line: var(--edge); --bg2: var(--raise);     /* alias que usaba V5a sin definir */
@@ -18,12 +19,12 @@
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--tx); font: 13px/1.5 var(--mono); }
   button, input, select, textarea { font: inherit; color: inherit; }
-  button { background: none; border: 1px solid var(--edge); border-radius: 2px; padding: 1px 9px; cursor: pointer; }
+  button { background: none; border: 1px solid var(--edge); border-radius: var(--radius); padding: 1px 9px; cursor: pointer; }
   button:hover { border-color: var(--dim); }
   button:disabled { opacity: .5; cursor: default; }
   :focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
   @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
-  input[type=text], input[type=number], select, textarea { background: var(--pane); border: 1px solid var(--edge); border-radius: 2px; padding: 3px 6px; }
+  input[type=text], input[type=number], select, textarea { background: var(--pane); border: 1px solid var(--edge); border-radius: var(--radius); padding: 3px 6px; }
   select option { background: var(--pane); color: var(--tx); }
   input[type=checkbox] { accent-color: var(--amber); }
   .dim { color: var(--dim); }
@@ -31,7 +32,7 @@
 
   #grid { display: grid; height: calc(100% - 26px); grid-template-columns: 290px minmax(0, 1fr) 400px;
     grid-template-rows: minmax(0, 1fr) minmax(0, 370px); gap: 14px 8px; padding: 14px 8px 8px; }
-  .pane { position: relative; border: 1px solid var(--edge); border-radius: 3px; min-height: 0; min-width: 0;
+  .pane { position: relative; border: 1px solid var(--edge); border-radius: var(--radius); min-height: 0; min-width: 0;
     display: flex; flex-direction: column; }
   .pane > .t { position: absolute; top: -1px; left: 10px; transform: translateY(-50%); background: var(--bg);
     padding: 0 6px; color: var(--dim); white-space: nowrap; max-width: calc(100% - 20px); overflow: hidden;
@@ -48,7 +49,7 @@
   .tree .proj { color: var(--amber); margin: 10px 0 2px; }
   .tree .proj:first-child { margin-top: 0; }
   .tree button.item { display: block; width: 100%; text-align: left; border: 0; padding: 3px 6px 3px 16px;
-    border-radius: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    border-radius: var(--radius); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tree button.item:hover { background: var(--pane); }
   .tree button.item.sel { background: #1b2a3b; box-shadow: inset 2px 0 var(--amber); }
   .tree .meta { color: var(--dim); font-size: 12px; padding-left: 16px; }
@@ -63,7 +64,7 @@
   .sep i { flex: 1; border-top: 1px solid var(--edge); }
   .sep .n { color: var(--amber); }
   .sep .v.ok { color: var(--ok); } .sep .v.bad { color: var(--bad); } .sep .v.run { color: var(--live); }
-  .you { color: #fff; background: var(--raise); padding: 7px 12px; border-radius: 2px; }
+  .you { color: #fff; background: var(--raise); padding: 7px 12px; border-radius: var(--radius); }
   .orq { color: var(--amber); margin: 8px 0; padding-left: 14px; font-size: 12px; }
   .orq::before { content: "◆ "; margin-left: -14px; }
   .orq span { color: var(--dim); }
@@ -85,8 +86,8 @@
   .md blockquote { border-left: 2px solid var(--edge); padding-left: 10px; color: var(--dim); }
   .md hr { border: 0; border-top: 1px solid var(--edge); }
   .md a { color: var(--live); }
-  .md code { font: 12.5px var(--mono); background: var(--raise); padding: 1px 4px; border-radius: 3px; }
-  .md .codeblock { border: 1px solid var(--edge); border-radius: 4px; background: var(--bg); overflow: hidden; }
+  .md code { font: 12.5px var(--mono); background: var(--raise); padding: 1px 4px; border-radius: var(--radius); }
+  .md .codeblock { border: 1px solid var(--edge); border-radius: var(--radius); background: var(--bg); overflow: hidden; }
   .md .cb-h { display: flex; justify-content: space-between; align-items: center; font: 11.5px var(--mono);
     color: var(--dim); padding: 2px 4px 2px 10px; border-bottom: 1px solid var(--edge); background: var(--raise); }
   .md .cb-h button { font-size: 11.5px; padding: 1px 8px; }
@@ -112,7 +113,7 @@
   .prompt::before { content: "›"; color: var(--amber); line-height: 1.6; }
   #c-prompt { flex: 1; background: none; border: 0; resize: vertical; min-height: 44px; max-height: 40vh;
     font: 14px/1.6 var(--sans); caret-color: var(--amber); padding: 0; }
-  #c-prompt:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; border-radius: 2px; }
+  #c-prompt:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; border-radius: var(--radius); }
   #c-prompt::placeholder { color: var(--dim); }
   .opts { display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--dim); margin-top: 6px; }
   .opts label { display: inline-flex; gap: 4px; align-items: center; }
@@ -122,9 +123,9 @@
   #c-adv summary { cursor: pointer; color: var(--dim); }
   #c-adv .advrow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 4px 0; }
   #c-model { flex: 1 1 280px; min-width: 240px; }
-  #c-y { flex: 1 1 100%; background: var(--pane); border: 1px solid var(--edge); border-radius: 2px; padding: 3px 6px; resize: vertical; }
+  #c-y { flex: 1 1 100%; background: var(--pane); border: 1px solid var(--edge); border-radius: var(--radius); padding: 3px 6px; resize: vertical; }
   #q-refresh { font-size: 11px; padding: 0 6px; margin-left: 6px; }
-  #c-pick summary { cursor: pointer; list-style: none; color: var(--tx); padding: 2px 8px; border: 1px solid var(--edge); border-radius: 2px; }
+  #c-pick summary { cursor: pointer; list-style: none; color: var(--tx); padding: 2px 8px; border: 1px solid var(--edge); border-radius: var(--radius); }
   #c-pick summary::-webkit-details-marker { display: none; }
   #c-pick[open] summary { border-color: var(--amber); }
   #c-to { color: var(--amber); }
@@ -163,8 +164,8 @@
   /* barra de estado */
   #status { height: 26px; display: flex; font-size: 12px; background: #0a1119; border-top: 1px solid var(--edge); }
   #status > * { padding: 4px 12px; border: 0; border-right: 1px solid var(--edge); border-radius: 0; color: var(--dim); white-space: nowrap; }
-  #status .brand { background: var(--amber); color: #1a1205; font-weight: 700; display: flex; align-items: center; gap: 6px; }
-  #status .brand svg { width: 14px; height: 14px; }
+  #status .brand { background: var(--bg); color: var(--tx); font-weight: 700; display: flex; align-items: center; gap: 6px; }
+  #status .brand svg { width: 18px; height: 18px; }
   #status #s-procs { flex: 1; overflow: hidden; min-width: 0; }
   #s-procs i { font-style: normal; margin-right: 14px; }
   #s-procs i.run { color: var(--live); }
@@ -280,8 +281,7 @@
   </section>
 </div>
 <footer id="status">
-  <span class="brand"><svg viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="20" fill="none" stroke="#1a1205" stroke-width="7"/>
-    <circle cx="32" cy="32" r="9" fill="#1a1205"/><circle cx="46.1" cy="17.9" r="9.5" fill="#f0b046"/><circle cx="46.1" cy="17.9" r="6" fill="#1a1205"/></svg>synodia</span>
+  <span class="brand"><svg viewBox="0 0 64 64" aria-hidden="true"><use href="/favicon.svg#orbit"/></svg>synodia</span>
   <span id="s-live"><i class="dot"></i>{{connecting}}</span>
   <span id="s-procs"></span>
   <span id="s-pol" class="hide-sm"></span>

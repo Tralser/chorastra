@@ -39,7 +39,7 @@ class Pagina(unittest.TestCase):
             self.assertIn(f'uiText("{key}"', self.js)
         for key in ("apply_selection", "discard_copy"):
             self.assertIn(key, ui.REVIEW_JS.read_text(encoding="utf-8"))
-        self.assertIn("border-radius: 2px", self.html)
+        self.assertIn("border-radius: var(--radius)", self.html)
 
     def test_autocontenida_y_sin_html_inyectado(self):
         self.assertIsNone(re.search(r"https?://(?!www\.w3\.org/2000/svg)|@import|url\((?!#)", self.html + self.js))

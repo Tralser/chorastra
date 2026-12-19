@@ -226,9 +226,11 @@ class TestIcon(unittest.TestCase):
             sizes.append(w)
             if w == 32:
                 self.assertEqual(px(0, 0)[3], 0)                          # transparent rounded corner
-                self.assertEqual(px(16, 16)[:3], app.AMBER)               # core
-                self.assertEqual(px(22, 9)[:3], app.CYAN)                 # orbiting model
-                self.assertEqual(px(16, 4)[:3], app.BG)                   # background
+                self.assertEqual(px(16, 16)[:3], app.CREAM)               # core
+                self.assertEqual(px(24, 7)[:3], app.AMBER)               # moon
+                self.assertEqual(px(27, 10)[:3], app.BG)                  # moon outline
+                self.assertEqual(px(6, 16)[:3], app.CREAM)               # ring
+                self.assertEqual(px(16, 3)[:3], app.BG)                   # background
         self.assertEqual(sizes, [256, 48, 32, 16])
 
 

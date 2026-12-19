@@ -1,7 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><!-- Synodia · Órbita (D24): núcleo, órbita y un modelo -->
-<rect width="64" height="64" rx="14" fill="#0e1621"/>
-<circle cx="32" cy="32" r="19" fill="none" stroke="#f0b046" stroke-width="5"/>
-<circle cx="32" cy="32" r="8" fill="#f0b046"/>
-<circle cx="45.4" cy="18.6" r="7" fill="#0e1621"/>
-<circle cx="45.4" cy="18.6" r="5" fill="#4fd1c5"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="14" fill="#0c1324"/>
+  <g id="orbit" transform="translate(32 32)">
+    <circle r="19.5" fill="none" stroke="#e8e1d2" stroke-width="8"/>
+    <circle r="6.5" fill="#e8e1d2"/>
+    <circle cx="16.6" cy="-16.6" r="9.6" fill="#0c1324"/>
+    <circle cx="16.6" cy="-16.6" r="6.6" fill="#f0b046"/>
+  </g>
 </svg>

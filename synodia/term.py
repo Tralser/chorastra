@@ -57,7 +57,7 @@ ASCII_SYMBOLS: dict[str, str] = {
 }
 
 DEFAULT_ICON_COLORS: dict[str, str] = {
-    "brand": "brass_bright",
+    "brand": "cream",
     "paid": "cyan",
     "local": "cyan",
     "warn": "warn",
@@ -66,7 +66,7 @@ DEFAULT_ICON_COLORS: dict[str, str] = {
     "summary": "brass_bright",
 }
 
-_UNICODE_PROBE = "".join(UNICODE_SYMBOLS.values()) + "▐█▌░"
+_UNICODE_PROBE = "".join(UNICODE_SYMBOLS.values()) + "▐█▌░˙"
 _ASCII_FALLBACK_TRANS = str.maketrans({
     "◉": "*",
     "●": "*",
@@ -279,7 +279,10 @@ class Theme:
     def icon(self, name: str, color: str | None = None) -> str:
         """Return a styled fixed-meaning symbol."""
         tone = DEFAULT_ICON_COLORS.get(name) if color is None else color
-        return self.style(self.sym(name), tone)
+        mark = self.style(self.sym(name), tone)
+        if name == "brand" and color is None and self.unicode_ok and self.color_mode != "none":
+            return mark + self.style("˙", "brass_bright")
+        return mark
 
     def dot(self, spaced: bool = True) -> str:
         """Return the styled inline separator."""

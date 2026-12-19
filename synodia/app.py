@@ -95,7 +95,7 @@ def run_app(port: int = DEFAULT_PORT, home: Path | None = None, edge: Path | Non
 
 # --- "Orbit" icon for the shortcut: PNG-backed .ico, rendered here with no dependencies --------------------------
 
-BG, AMBER, CYAN = (0x0e, 0x16, 0x21), (0xf0, 0xb0, 0x46), (0x4f, 0xd1, 0xc5)
+BG, CREAM, AMBER = (0x0c, 0x13, 0x24), (0xe8, 0xe1, 0xd2), (0xf0, 0xb0, 0x46)
 
 
 def _logo_sample(x: float, y: float):
@@ -104,13 +104,13 @@ def _logo_sample(x: float, y: float):
     if (x - cx) ** 2 + (y - cy) ** 2 > r * r or not (0 <= x <= 64 and 0 <= y <= 64):
         return (0, 0, 0, 0)
     d = ((x - 32) ** 2 + (y - 32) ** 2) ** 0.5
-    m = ((x - 45.4) ** 2 + (y - 18.6) ** 2) ** 0.5
-    if m <= 5:
-        return (*CYAN, 255)
-    if m <= 7:
-        return (*BG, 255)
-    if d <= 8 or abs(d - 19) <= 2.5:
+    m = ((x - 48.6) ** 2 + (y - 15.4) ** 2) ** 0.5
+    if m <= 6.6:
         return (*AMBER, 255)
+    if m <= 9.6:
+        return (*BG, 255)
+    if d <= 6.5 or abs(d - 19.5) <= 4:
+        return (*CREAM, 255)
     return (*BG, 255)
 
 

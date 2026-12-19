@@ -215,8 +215,7 @@ function homeEl(d) {
   const parts = [uiText(list.length === 1 ? "chats_count_one" : "chats_count_other", { count: list.length })];
   if (plans) parts.push(uiText(plans === 1 ? "plans_count_one" : "plans_count_other", { count: plans }));
   if (agents) parts.push(uiText(agents === 1 ? "agent_jobs_one" : "agent_jobs_other", { count: agents }));
-  left.append(el("p", "desc", list.length ? uiText("recent_activity_summary", { summary: parts.join(", "), ago: ago(list[0].last) })
-    : uiText("project_no_chats")));
+  if (list.length) left.append(el("p", "desc", uiText("recent_activity_summary", { summary: parts.join(", "), ago: ago(list[0].last) })));
   const h = el("h2", null, uiText("chats_heading")); h.append(ghostBtn(uiText("plus_new_chat"), async () => newChat(p), "h:nuevo")); left.append(h);
   const ul = el("ul", "clist");
   for (const s of list) {
@@ -229,7 +228,7 @@ function homeEl(d) {
     li.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openChat(p, s.session); } };
     ul.append(li);
   }
-  if (list.length) left.append(ul);
+  left.append(list.length ? ul : emptyState("i-proj", uiText("project_no_chats")));
   for (const [estado, label, help] of [["archivado", uiText("archived"), uiText("archived_help")],
     ["eliminado", uiText("trash"), uiText("trash_help")]]) {
     const hid = hiddenOf(p, estado); if (!hid.length) continue;

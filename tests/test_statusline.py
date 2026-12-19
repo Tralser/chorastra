@@ -159,7 +159,7 @@ class TestRendering(StatuslineBase):
     def test_color_is_used_by_default_even_through_a_pipe(self):
         line = self.run_line(_payload())[1]
         self.assertIn(ESC + "[", line)
-        self.assertEqual(term.strip_ansi(line), "◉ Synodia · Opus 4.7 (1M context) · 5 h 80% left · week 40% left · context 22.4% used\n")
+        self.assertEqual(term.strip_ansi(line), "◉˙ Synodia · Opus 4.7 (1M context) · 5 h 80% left · week 40% left · context 22.4% used\n")
 
     def test_low_quota_uses_warning_and_error_tones(self):
         warn = self.run_line(_payload(five=85.0, week=10.0, context=10.0))[1]
