@@ -463,7 +463,15 @@ def import_bundle(
         "turns_skipped": 0,
     }
 
-    # 1. Brief
+    _import_project_documents(home, project, entries, summary, user_home)
+    _import_knowledge(home, project, entries, summary, user_home)
+    _import_notes(home, store, project, entries, summary, cfg, user_home)
+    _import_chats(home, store, project, entries, summary, cfg, user_home)
+
+    return summary
+
+
+def _import_project_documents(home, project, entries, summary, user_home):
     if "brief.md" in entries:
         text = entries["brief.md"].decode("utf-8", errors="strict")[: ficha.MAX_CHARS]
         clean, _, _ = sanitize_text(text, home, user_home=user_home)
@@ -471,7 +479,7 @@ def import_bundle(
             ficha.guardar(home, project, clean)
             summary["brief"] = True
 
-    # 2. Instructions
+
     if "instructions.md" in entries:
         text = entries["instructions.md"].decode("utf-8", errors="strict")[: proyectos.MAX_INSTRUCCIONES_CHARS]
         clean, _, _ = sanitize_text(text, home, user_home=user_home)
@@ -479,7 +487,8 @@ def import_bundle(
             proyectos.guardar_instrucciones(home, project, clean)
             summary["instructions"] = True
 
-    # 3. Knowledge files (re-checked with credential & secret filters)
+
+def _import_knowledge(home, project, entries, summary, user_home):
     k_entries = [(k, v) for k, v in sorted(entries.items()) if k.startswith("knowledge/")]
     if k_entries:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -508,7 +517,8 @@ def import_bundle(
                 proyectos.agregar_conocimiento(home, project, tmp_file)
                 summary["knowledge_added"] += 1
 
-    # 4. Active notes (deduplicated by kind + text)
+
+def _import_notes(home, store, project, entries, summary, cfg, user_home):
     if "notes.json" in entries:
         try:
             notes_data = json.loads(entries["notes.json"].decode("utf-8"))
@@ -539,7 +549,8 @@ def import_bundle(
             existing_notes.add((kind, clean_txt))
             summary["notes_added"] += 1
 
-    # 5. Chat history (idempotent deduplication by session + objective + created_at)
+
+def _import_chats(home, store, project, entries, summary, cfg, user_home):
     if "chats.json" in entries:
         try:
             chats_data = json.loads(entries["chats.json"].decode("utf-8"))
@@ -630,8 +641,6 @@ def import_bundle(
                     )
                 existing_turns.add(dedup_key)
                 summary["turns_added"] += 1
-
-    return summary
 
 
 def render_preview(preview: dict, dest: str | Path | None, cfg: dict | None = None, *, theme: term.Theme | None = None) -> str:
