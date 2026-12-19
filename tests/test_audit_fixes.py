@@ -163,6 +163,17 @@ class TestStartupPerformanceFixes(unittest.TestCase):
 
 
 class TestUiAndAccessibilityFixes(unittest.TestCase):
+    def test_compact_settings_and_composer_keep_readable_labels(self):
+        source = ROOT / "synodia"
+        shell = (source / "ui_v2.html").read_text(encoding="utf-8")
+        settings = (source / "ui_settings.js").read_text(encoding="utf-8")
+        self.assertIn("@container center (max-width:", shell)
+        self.assertIn('class="mode-pick"', shell)
+        self.assertIn('class="bar-tools"', shell)
+        self.assertNotIn(".bar .sel > .k { display: none;", shell)
+        self.assertIn('el("details", "test-editor")', settings)
+        self.assertIn('uiText("project_test_outcome"', settings)
+
     def test_panel_headings_and_palette_focus(self):
         source = ROOT / "synodia"
         shell = (source / "ui_v2.html").read_text(encoding="utf-8")

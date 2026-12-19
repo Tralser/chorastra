@@ -412,7 +412,22 @@ function settingsEl() {
       catch { msg.textContent = uiText("test_cmd_json_err"); return; }
       await save({ pruebas: args, pruebas_timeout_s: Number(timeout.value) }, () => uiText("test_command_saved"));
     }, "", "settings:pruebas"));
-    testBox.append(argv, testRow);
+    const command = s.permisos.pruebas;
+    if (command) {
+      testBox.append(el("code", "test-command", command.map(arg => /[\s"]/u.test(arg) ? JSON.stringify(arg) : arg).join(" ")));
+    }
+    for (const [scope, key] of [["copia", "project_test_copy"], ["real", "project_test_folder"]]) {
+      const result = s.test_results?.[scope];
+      if (!result) continue;
+      const outcome = result.rc == null ? uiText("test_failed_to_run") : result.rc === 0
+        ? uiText("project_test_passed") : uiText("project_test_failed", { code: result.rc });
+      testBox.append(el("p", "note", uiText("project_test_outcome", {
+        scope: uiText(key), outcome, duration: result.duration ?? uiText("version_unavailable")
+      })));
+    }
+    const editor = el("details", "test-editor");
+    editor.append(el("summary", null, uiText("project_test_edit")), argv, testRow);
+    testBox.append(editor);
     body.append(el("h2", null, uiText("permissions_and_notifications")), grid, el("h2", null, uiText("project_tests")), testBox);
   });
   paint();

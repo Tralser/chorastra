@@ -179,10 +179,10 @@ def _get_project_init(h, _st, qs, _root):
         return h._send(400, {"error": str(e)})
 
 
-def _get_settings(h, _st, qs, _root):
+def _get_settings(h, st, qs, _root):
     try:
         return h._send(200, settings_get(h.server.home, load_config(h.server.home),
-                                         qs.get("project", [""])[0]))
+                                         qs.get("project", [""])[0], store=st))
     except (PolicyError, ValueError) as e:
         return h._send(400, {"error": str(e)})
 
@@ -564,7 +564,7 @@ def _post_chat(h, body, _root):
 
 
 def _post_settings(h, body, _root):
-    return h._send(200, settings_post(h.server.home, load_config(h.server.home), body))
+    return h._send(200, settings_post(h.server.home, load_config(h.server.home), body, store=h._store()))
 
 
 def _post_project_init(h, body, _root):

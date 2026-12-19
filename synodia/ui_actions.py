@@ -1,6 +1,7 @@
 """Request validation and local write helpers for the web interface."""
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 
@@ -100,18 +101,30 @@ def ask_argv(body: dict, home: Path | None = None) -> list[str]:
     return argv + ["--", prompt]          # a prompt starting with "-" must not be parsed as an option
 
 
-def settings_get(home: Path, cfg: dict, proj: str) -> dict:
+def settings_get(home: Path, cfg: dict, proj: str, *, store=None) -> dict:
     """Project settings editable from the UI (permission mode, spend threshold, and orchestrator chain)
     plus the session budget and application version. Local read, 0 tokens."""
     from . import orquesta, permisos
     if not isinstance(proj, str) or not proj:
         raise ValueError("proyecto obligatorio")
-    return {"project": proj, "permisos": permisos.get(home, proj), "modos": list(permisos.MODES),
+    results = {}
+    if store is not None:
+        rows = store.query(
+            """SELECT json_extract(meta, '$.pruebas') results FROM tasks
+               WHERE kind='agent' AND COALESCE(json_extract(meta, '$.project'),
+                                                json_extract(meta, '$.proyecto'), 'general')=?
+                 AND json_type(meta, '$.pruebas')='object'
+               ORDER BY updated_at DESC LIMIT 1""", (proj,))
+        if rows:
+            results = {scope: {"rc": result.get("rc"), "duration": result.get("duracion")}
+                       for scope, result in json.loads(rows[0]["results"]).items()
+                       if scope in ("copia", "real") and isinstance(result, dict)}
+    return {"project": proj, "test_results": results, "permisos": permisos.get(home, proj), "modos": list(permisos.MODES),
             "orquestacion": orquesta.get(home, proj), "proveedores": sorted(ad.registry(cfg)),
             "presupuesto": cfg.get("session_budget", "normal"), "version": project_version()}
 
 
-def settings_post(home: Path, cfg: dict, body: dict) -> dict:
+def settings_post(home: Path, cfg: dict, body: dict, *, store=None) -> dict:
     """Writes only the provided fields, each with its module's validation (and atomic write)."""
     from . import orquesta, permisos
     proj = body.get("project")
@@ -125,7 +138,7 @@ def settings_post(home: Path, cfg: dict, body: dict) -> dict:
                       nombres_validos=set(ad.registry(cfg)))
     if not perm and "cadena" not in body and "ejecutores" not in body:
         raise ValueError("nada que cambiar")
-    return settings_get(home, cfg, proj)
+    return settings_get(home, cfg, proj, store=store)
 
 
 def save_attachment(raw: bytes, name_q: str, home: Path, proj: str | None) -> dict:

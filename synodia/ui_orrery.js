@@ -60,6 +60,28 @@ function skyEl() {                     // fondo fijo: un resplandor tenue en el 
   }
   skyCache = g; return g.cloneNode(true);
 }
+function placePlanetLabels(group) {
+  const fixed = [...group.querySelectorAll("text.k")];
+  if (!fixed.length || typeof fixed[0].getBBox !== "function") return;
+  const occupied = fixed.map(node => node.getBBox());
+  const fits = box => box.x >= -374 && box.x + box.width <= 374 && box.y >= -115 && box.y + box.height <= 109
+    && !occupied.some(b => box.x < b.x + b.width + 3 && box.x + box.width + 3 > b.x
+      && box.y < b.y + b.height + 2 && box.y + box.height + 2 > b.y);
+  for (const planet of group.querySelectorAll(".planet")) {
+    const labels = [...planet.querySelectorAll("text")];
+    const starts = labels.map(label => Number(label.getAttribute("y")));
+    // Prefer the existing placement. Try nearby vertical offsets as a group.
+    const offset = [0, 12, -12, 24, -24, 36, -36].find(delta => {
+      labels.forEach((label, i) => label.setAttribute("y", starts[i] + delta));
+      return labels.every(label => fits(label.getBBox()));
+    });
+    if (offset === undefined) {
+      labels.forEach(label => label.setAttribute("visibility", "hidden"));
+    } else {
+      occupied.push(...labels.map(label => label.getBBox()));
+    }
+  }
+}
 function renderOrrery() {
   const svg = $("sky"); svg.textContent = "";
   const folded = store.get("orqFold", false);
@@ -109,7 +131,7 @@ function renderOrrery() {
     const lx = edge ? px : left ? px - r - 8 : px + r + 8, anchor = edge ? "middle" : left ? "end" : "start";
     const ly = edge ? Math.min(84, py + r + 14) : Math.max(-104, Math.min(96, py - 2));
     if (!x.ghost) pg.append(sv("text", { class: "lbl", x: lx, y: ly, "text-anchor": anchor }, nice(x.name)));
-    pg.append(sv("text", { class: "sub", x: lx, y: x.ghost ? ly : ly + 14, "text-anchor": anchor }, x.sub));
+    pg.append(sv("text", { class: "sub", x: lx, y: x.ghost ? ly : ly + 18, "text-anchor": anchor }, x.sub));
     const role = x.ghost ? uiText("local_models_no_quota") : x.orch ? uiText("orchestrates") : x.ring === 1 ? uiText("executes") : uiText("local_no_quota");
     const rem = x.p ? remaining(x.p) : null;
     const pLabel = `${x.ghost ? uiText("local_title") : nice(x.name)} · ${role}${rem != null ? ` · ${uiText("quota_percent_inline", { remaining: Math.round(rem) })}` : ""} · ${x.sub}`;
@@ -121,6 +143,7 @@ function renderOrrery() {
     g.append(pg);
   }
   svg.append(g);
+  placePlanetLabels(g);
   const orch = crewOf(view.project).cadena[0], ob = $("orchBtn");
   ob.textContent = ""; ob.append(el("span", "k", uiText("orchestrator")), orch ? nice(orch) : uiText("none"), icon("i-down"));
   ob.title = uiText("change_orchestrator");
