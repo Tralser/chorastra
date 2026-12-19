@@ -222,7 +222,8 @@ python -m synodia agent /path/to/your-project "Add a parser test" -p agy --mode 
 ## Everyday commands
 
 All commands work as `synodia …` after `pip install .`, or as `python -m synodia …` from the cloned folder.
-`synodia --help` shows the essentials, and `synodia --help all` lists everything.
+`synodia --help` shows the essentials, and `synodia --help all` lists all primary commands.
+Existing Spanish command aliases such as `agente`, `ajustes`, and `consumo` still work.
 
 | Command | What it does |
 |---|---|

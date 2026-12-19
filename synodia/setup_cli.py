@@ -258,7 +258,7 @@ def cmd_setup(args) -> int:
 
 def register(subparsers) -> None:
     labels = messages.catalog(messages.installation_language())
-    p = subparsers.add_parser("setup", aliases=["asistente"], help=labels["cli_help_setup"])
+    p = subparsers.add_parser("setup", help=labels["cli_help_setup"])
     p.add_argument("--check", action="store_true", help=labels["cli_help_setup_check"])
     p.add_argument("--json", action="store_true", help=labels["cli_help_setup_json"])
     p.add_argument("--language", dest="language", choices=["en", "es"], help=labels["cli_help_setup_lang"])

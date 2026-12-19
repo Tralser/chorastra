@@ -689,7 +689,7 @@ def register(sub) -> None:
         "ask, read, edit, plan",
     )
 
-    p_ag = sub.add_parser("agent", aliases=["agente"], help=labels["cli_help_agent"])
+    p_ag = sub.add_parser("agent", help=labels["cli_help_agent"])
     p_ag.add_argument("carpeta", metavar="FOLDER")
     p_ag.add_argument("tarea", metavar="TASK")
     p_ag.add_argument("-p", "--provider", choices=sorted(AGENTS), default="claude")
@@ -706,12 +706,12 @@ def register(sub) -> None:
     p_ag.add_argument("--confirmo-gasto", dest="confirmo_gasto", action="store_true", help=argparse.SUPPRESS)
     p_ag.set_defaults(fn=_cmd_agente)
 
-    p_ch = sub.add_parser("changes", aliases=["cambios"], help=labels["cli_help_changes"])
+    p_ch = sub.add_parser("changes", help=labels["cli_help_changes"])
     p_ch.add_argument("tarea", metavar="TASK")
     p_ch.add_argument("--json", action="store_true")
     p_ch.set_defaults(fn=_cmd_cambios)
 
-    p_ap = sub.add_parser("apply", aliases=["aplicar"], help=labels["cli_help_apply"])
+    p_ap = sub.add_parser("apply", help=labels["cli_help_apply"])
     p_ap.add_argument("tarea", metavar="TASK")
     p_ap.add_argument("--file", dest="archivo", action="append", default=[])
     p_ap.add_argument("--archivo", dest="archivo", action="append", help=argparse.SUPPRESS)
@@ -721,26 +721,26 @@ def register(sub) -> None:
     p_ap.add_argument("--si", dest="si", action="store_true", help=argparse.SUPPRESS)
     p_ap.set_defaults(fn=_cmd_aplicar)
 
-    p_un = sub.add_parser("undo", aliases=["deshacer"], help=labels["cli_help_undo"])
+    p_un = sub.add_parser("undo", help=labels["cli_help_undo"])
     p_un.add_argument("tarea", nargs="?", metavar="TASK")
     p_un.add_argument("--yes", dest="si", action="store_true")
     p_un.add_argument("--si", dest="si", action="store_true", help=argparse.SUPPRESS)
     p_un.add_argument("--json", action="store_true")
     p_un.set_defaults(fn=_cmd_deshacer)
 
-    p_ds = sub.add_parser("discard", aliases=["descartar"], help=labels["cli_help_discard"])
+    p_ds = sub.add_parser("discard", help=labels["cli_help_discard"])
     p_ds.add_argument("tarea", metavar="TASK")
     p_ds.add_argument("--yes", dest="si", action="store_true")
     p_ds.add_argument("--si", dest="si", action="store_true", help=argparse.SUPPRESS)
     p_ds.set_defaults(fn=_cmd_descartar)
 
-    x = sub.add_parser("approve-plan", aliases=["aprobar-plan"], help=labels["cli_help_approve_plan"])
+    x = sub.add_parser("approve-plan", help=labels["cli_help_approve_plan"])
     x.add_argument("tarea", metavar="TASK")
     x.add_argument("--confirm-spend", dest="confirmo_gasto", action="store_true")
     x.add_argument("--confirmo-gasto", dest="confirmo_gasto", action="store_true", help=argparse.SUPPRESS)
     x.set_defaults(fn=_cmd_aprobar_plan)
 
-    x = sub.add_parser("permissions", aliases=["permisos"], help=labels["cli_help_permissions"])
+    x = sub.add_parser("permissions", help=labels["cli_help_permissions"])
     x.add_argument("proyecto", nargs="?", default="general", metavar="PROJECT")
     x.add_argument("--mode", dest="modo", type=mode_type, metavar="{ask,read,edit,plan}")
     x.add_argument("--modo", dest="modo", type=mode_type, help=argparse.SUPPRESS)
@@ -750,7 +750,7 @@ def register(sub) -> None:
     x.add_argument("--umbral", dest="umbral", help=argparse.SUPPRESS)
     x.set_defaults(fn=_cmd_permisos)
 
-    x = sub.add_parser("approvals", aliases=["aprobaciones"], help=labels["cli_help_approvals"])
+    x = sub.add_parser("approvals", help=labels["cli_help_approvals"])
     x.add_argument("--days", dest="dias", type=float, default=7)
     x.add_argument("--dias", dest="dias", type=float, help=argparse.SUPPRESS)
     x.set_defaults(fn=_cmd_aprobaciones)

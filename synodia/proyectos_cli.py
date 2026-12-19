@@ -120,7 +120,7 @@ def cmd_buscar(a) -> int:
 def register(sub) -> None:
     import argparse
     labels = messages.catalog(messages.installation_language())
-    x = sub.add_parser("project", aliases=["proyecto"], help=labels["cli_help_project"])
+    x = sub.add_parser("project", help=labels["cli_help_project"])
     x.add_argument("proyecto", metavar="PROJECT")
     x.add_argument("--instructions", dest="instrucciones", metavar="FILE", help=labels["cli_help_project_instructions"])
     x.add_argument("--instrucciones", dest="instrucciones", help=argparse.SUPPRESS)
@@ -154,6 +154,6 @@ def register(sub) -> None:
     x.add_argument("--incluir", dest="incluir", action="store_true", help=argparse.SUPPRESS)
     x.set_defaults(fn=cmd_chat)
 
-    x = sub.add_parser("search", aliases=["buscar"], help=labels["cli_help_search"])
+    x = sub.add_parser("search", help=labels["cli_help_search"])
     x.add_argument("texto", metavar="TEXT"); x.add_argument("--project"); x.add_argument("-n", type=int, default=30)
     x.set_defaults(fn=cmd_buscar)

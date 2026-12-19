@@ -4,6 +4,7 @@
   "cli_agy_command_too_long": "La línea de comandos de Antigravity es demasiado larga. Divide la tarea o acorta el contexto.",
   "cli_agent_null_prompt": "La consulta contiene un byte nulo.",
   "cli_bundle_unsafe_source": "Elige un paquete de proyecto fuera de las rutas protegidas. Los archivos de paquete enlazados están deshabilitados.",
+  "cli_ask_missing_prompt": "Hace falta una consulta. Pasa la pregunta como argumento entre comillas.",
   "a_new_chat": "un chat nuevo",
   "accept": "Aceptar",
   "account_src_changed": "la renovación semanal cambió antes de cumplirse: posible cambio de cuenta",

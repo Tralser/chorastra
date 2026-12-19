@@ -101,7 +101,7 @@ def cmd_gh(a) -> int:
 def register(sub) -> None:
     import argparse
     labels = messages.catalog(messages.installation_language())
-    x = sub.add_parser("tools", aliases=["herramientas"], help=labels["cli_help_tools"])
+    x = sub.add_parser("tools", help=labels["cli_help_tools"])
     x.add_argument("--audit", dest="auditar", action="store_true", help=labels["cli_help_tools_audit"])
     x.add_argument("--auditar", dest="auditar", action="store_true", help=argparse.SUPPRESS)
     x.add_argument("--days", dest="dias", type=float, default=7)

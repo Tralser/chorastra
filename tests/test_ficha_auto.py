@@ -108,7 +108,7 @@ class TestFichaAuto(unittest.TestCase):
     def orden(self, *args):
         parser = argparse.ArgumentParser()
         ficha_cli.register(parser.add_subparsers())
-        a = parser.parse_args(["ficha", *args])
+        a = parser.parse_args(["brief", *args])
         salida = io.StringIO()
         with patch(
             "synodia.cli.ctx",

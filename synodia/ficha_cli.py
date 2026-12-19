@@ -403,7 +403,7 @@ def register(sub) -> None:
          "ver": "ver", "actualizar": "actualizar", "historial": "historial", "aceptar": "aceptar", "descartar": "descartar"},
         "view, update, history, accept, discard",
     )
-    x = sub.add_parser("brief", aliases=["ficha"], help=labels["cli_help_ficha"])
+    x = sub.add_parser("brief", help=labels["cli_help_ficha"])
     x.add_argument("proyecto", metavar="PROJECT")
     x.add_argument(
         "accion",

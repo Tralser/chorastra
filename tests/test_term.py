@@ -1,4 +1,5 @@
 """Tests for synodia.term: colors, symbols, bars, truncation, tables, and fallbacks."""
+import contextlib
 import io
 import unittest
 
@@ -637,3 +638,37 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
                         self.assertNotIn(f"\n  {es_alias} ", out)
                 cat_ids = {c["id"] for c in ui_cmds.catalog(["ollama"], lang=lang)["commands"]}
                 self.assertEqual(cat_ids & set(cli.SPANISH_COMMAND_ALIASES), set())
+
+
+class HiddenCommandAliases(unittest.TestCase):
+    def test_usage_and_errors_list_only_canonical_commands(self):
+        from synodia.cli_help import SPANISH_COMMAND_ALIASES, build_parser
+        from synodia.messages import catalog
+
+        parser = build_parser(catalog("en"))
+        for alias, name in SPANISH_COMMAND_ALIASES.items():
+            with self.subTest(alias=alias):
+                self.assertNotIn(alias, parser.format_usage())
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as error:
+                    parser.parse_args([alias, "--help"])
+                self.assertEqual(error.exception.code, 0)
+                self.assertIn(f"synodia {name}", output.getvalue())
+        errors = io.StringIO()
+        with contextlib.redirect_stderr(errors), self.assertRaises(SystemExit) as error:
+            parser.parse_args(["unknown-command"])
+        self.assertEqual(error.exception.code, 2)
+        for alias in SPANISH_COMMAND_ALIASES:
+            self.assertNotIn(f"'{alias}'", errors.getvalue())
+
+    def test_missing_prompt_uses_the_selected_language(self):
+        from synodia.cli_help import build_parser
+        from synodia.messages import catalog
+
+        for language in ("en", "es"):
+            labels = catalog(language)
+            errors = io.StringIO()
+            with contextlib.redirect_stderr(errors), self.assertRaises(SystemExit) as error:
+                build_parser(labels).parse_args(["ask"])
+            self.assertEqual(error.exception.code, 2)
+            self.assertIn(labels["cli_ask_missing_prompt"], errors.getvalue().replace("\n", " "))

@@ -4,6 +4,7 @@
   "cli_agy_command_too_long": "The Antigravity command line is too long. Split the task or shorten its context.",
   "cli_agent_null_prompt": "The prompt contains a null byte.",
   "cli_bundle_unsafe_source": "Choose a project bundle outside protected paths. Bundle file links are disabled.",
+  "cli_ask_missing_prompt": "A prompt is required. Pass your question as a quoted argument.",
   "a_new_chat": "a new chat",
   "accept": "Accept",
   "account_src_changed": "weekly renewal date changed early: possible account switch",

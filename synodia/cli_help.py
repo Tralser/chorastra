@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 
 from . import term
 from .cli_admin import (
@@ -191,6 +192,23 @@ class _PlanetariumParser(argparse.ArgumentParser):
         super().__init__(*args, **kwargs)
         self._synodia_labels = labels
         self._synodia_sub = None
+        self._missing_prompt_message = None
+
+    def parse_known_args(self, args=None, namespace=None):
+        if self._synodia_sub is not None:
+            args = list(sys.argv[1:] if args is None else args)
+            for index, token in enumerate(args):
+                if token == "--":
+                    break
+                if not token.startswith("-"):
+                    args[index] = SPANISH_COMMAND_ALIASES.get(token, token)
+                    break
+        return super().parse_known_args(args, namespace)
+
+    def error(self, message):
+        if self._missing_prompt_message and message == argparse._("the following arguments are required: %s") % "prompt":
+            message = self._missing_prompt_message
+        super().error(message)
 
     def format_help(self, *, show_all: bool = False) -> str:
         if self._synodia_labels is None or self._synodia_sub is None:
@@ -241,6 +259,7 @@ def build_parser(labels: dict[str, str]) -> argparse.ArgumentParser:
     s = p.add_subparsers(dest="cmd", required=True)
     p._synodia_sub = s
     q = s.add_parser("ask", help=labels["cli_help_ask"])
+    q._missing_prompt_message = labels["cli_ask_missing_prompt"]
     q.add_argument("prompt")
     q.add_argument("-p", "--provider", action="append",
                    help=labels["cli_help_ask_provider"])
@@ -327,7 +346,7 @@ def build_parser(labels: dict[str, str]) -> argparse.ArgumentParser:
     x.add_argument("name", choices=["qwen-iq4"]); x.set_defaults(fn=cmd_local)
     x = s.add_parser("check", help=labels["cli_help_check"])
     x.set_defaults(fn=cmd_check)
-    x = s.add_parser("settings", aliases=["ajustes"], help=labels["cli_help_settings"])
+    x = s.add_parser("settings", help=labels["cli_help_settings"])
     x.add_argument("key", nargs="?", metavar="SETTING", help=labels["cli_help_settings_key"])
     x.add_argument("value", nargs="?", metavar="VALUE", help=labels["cli_help_settings_value"])
     x.set_defaults(fn=cmd_settings)
@@ -365,7 +384,7 @@ def build_parser(labels: dict[str, str]) -> argparse.ArgumentParser:
     x.set_defaults(fn=cmd_follow)
     x = s.add_parser("map", help=labels["cli_help_map"])
     x.add_argument("--repo"); x.add_argument("--write", metavar="FILE"); x.set_defaults(fn=cmd_map)
-    x = s.add_parser("usage", aliases=["consumo"], help=labels["cli_help_usage"])
+    x = s.add_parser("usage", help=labels["cli_help_usage"])
     x.add_argument("--days", dest="days", type=float)
     x.add_argument("--dias", dest="days", type=float, help=argparse.SUPPRESS)
     x.add_argument("--json", action="store_true")

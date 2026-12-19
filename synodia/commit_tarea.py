@@ -104,7 +104,7 @@ def command(args) -> int:
 def register(subparsers) -> None:
     import argparse
     labels = messages.catalog(messages.installation_language())
-    parser = subparsers.add_parser("commit-task", aliases=["commit-tarea"], help=labels["cli_help_commit_task"])
+    parser = subparsers.add_parser("commit-task", help=labels["cli_help_commit_task"])
     parser.add_argument("task", metavar="TASK")
     parser.add_argument("--message", dest="mensaje")
     parser.add_argument("--mensaje", dest="mensaje", help=argparse.SUPPRESS)

@@ -273,7 +273,7 @@ def register(sub) -> None:
          "economico": "economico", "profundo": "profundo"},
         "economic, normal, deep",
     )
-    x = sub.add_parser("orchestrator", aliases=["orquestador"], help=labels["cli_help_orchestrator"])
+    x = sub.add_parser("orchestrator", help=labels["cli_help_orchestrator"])
     x.add_argument("proyecto", nargs="?", default="general", metavar="PROJECT")
     x.add_argument("--chain", dest="cadena", help=labels["cli_help_orchestrator_chain"])
     x.add_argument("--cadena", dest="cadena", help=argparse.SUPPRESS)

@@ -398,7 +398,7 @@ def register(subparsers) -> None:
     import argparse
     from . import messages
     labels = messages.catalog(messages.installation_language())
-    p = subparsers.add_parser("init", aliases=["nuevo"], help=labels["cli_help_new"])
+    p = subparsers.add_parser("init", help=labels["cli_help_new"])
     p.add_argument("carpeta", metavar="FOLDER", help=labels["cli_help_new_folder"])
     p.add_argument("--approve", dest="aprobar", help=labels["cli_help_new_approve"])
     p.add_argument("--aprobar", dest="aprobar", help=argparse.SUPPRESS)
