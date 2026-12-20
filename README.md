@@ -29,8 +29,6 @@ all of them, and it estimates what a call will cost before you send it.
 It runs on your computer, uses each provider's official client with your own sign-in, and needs no API keys and
 no third-party Python packages (standard library only).
 
-> *Synodía* (συνοδία) is Greek for a company of people travelling together.
-
 ## Our goal
 
 **Get the most useful work out of the AI you already have, with the fewest tokens and no loss of quality.**

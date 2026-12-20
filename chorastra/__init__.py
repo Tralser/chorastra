@@ -1,4 +1,4 @@
-"""Chorastra — local AI orchestrator. From Greek synodía: those who travel together."""
+"""Chorastra — local AI orchestrator"""
 
 from . import sin_ventanas as _sin_ventanas
 
