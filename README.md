@@ -183,7 +183,7 @@ copy the whole data directory, and set `CHORASTRA_HOME` to the copy. Keep the or
 The old database filename works in the copy as well. Projects linked to external directories
 continue to use their saved locations.
 
-Switch languages in **Settings** or with `chorastra settings language en|es`, and check your version with
+Switch the interface and number formatting between English and Spanish in **Settings** or with `chorastra settings language en|es`, and check your version with
 `chorastra --version`. See [Changes](CHANGES.md) for the features included in each version.
 
 **Alternative: run from a checkout**

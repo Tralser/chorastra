@@ -15,8 +15,9 @@ from .guard import check_nesting, check_self_call, running_inside
 from .policy import PolicyError, admit, prompt_sha
 from .runner import run_attempt
 
-_TASK_NOTE = ("Trabajas en una copia de trabajo: edita solo archivos de esta carpeta. No ejecutes comandos de terminal "
-              "(Chorastra corre las pruebas después y el modo sin interfaz los deniega y corta el turno). No hagas commit.")
+_TASK_NOTE = ("You are working in a temporary copy. Edit files only within this folder. "
+              "Do not run terminal commands. Chorastra runs the tests afterwards, and the client "
+              "rejects terminal commands and ends the turn. Do not commit.")
 
 
 def _clip(text: str, limit: int = 160) -> str:
@@ -58,7 +59,7 @@ class AgyAgent(Antigravity):
         validate_effort(effort)
         if "\x00" in prompt:
             raise ValueError(messages.text("cli_agent_null_prompt"))
-        safe = ("Solicitud:\n" + prompt) if prompt.lstrip()[:1] in ("/", "-") else prompt
+        safe = ("Request:\n" + prompt) if prompt.lstrip()[:1] in ("/", "-") else prompt
         argv = [
             native_exe("agy"),
             "-p", safe,
@@ -282,10 +283,10 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
     if isinstance(adapter, CodexAgent):
         permisos.flags("codex", modo, cfgp["herramientas"])
     note = _TASK_NOTE if permisos.writes(modo) else (
-        f"Modo {modo}: NO edites archivos. Responde con un plan concreto: archivos y cambios propuestos.")
+        "Do not edit files. Return a concrete plan listing files and proposed changes.")
     from .sessions import memoria_proyecto       # agent also knows where the project stands
     ctx = memoria_proyecto(home, proyecto, store, task)
-    prompt = f"## Memoria del proyecto\n{ctx}\n\n## Tarea\n{task}\n\n{note}" if ctx else f"{task}\n\n{note}"
+    prompt = f"## Project memory\n{ctx}\n\n## Task\n{task}\n\n{note}" if ctx else f"{task}\n\n{note}"
     from .consumo import estimate
     est = estimate(store, adapter, len(prompt))
     permisos.check_spend(est, cfgp["umbral_tokens"], confirmo_gasto)
@@ -349,7 +350,7 @@ def approve_plan(store, cfg: dict, home: Path, tid: str, via: str = "cli", adapt
         raise PolicyError(f"El plan de {tid} no terminó bien: no hay nada que aprobar.")
     info = info_of(store, tid, cfg)
     folder = Path(info["folder"]) / info["rel"] if info.get("rel") else Path(info["folder"])
-    new = run_agent(store, cfg, home, folder, f"{task['objective']}\n\nPlan aprobado:\n{att['output']}",
+    new = run_agent(store, cfg, home, folder, f"{task['objective']}\n\nApproved plan:\n{att['output']}",
                     att["provider"], data=meta.get("data", "personal"), adapter=adapter,
                     proyecto=meta.get("proyecto", "general"), modo="edicion", via=via,
                     session=meta.get("session"), **kw)

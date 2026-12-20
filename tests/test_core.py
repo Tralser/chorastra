@@ -217,7 +217,7 @@ class TestReviewFindings(Base):
             self.skipTest("agy no instalado")
         for p in ("--yolo", "/plan", "  /x"):
             argv = ad.Antigravity().spec(p, None).argv
-            self.assertTrue(argv[2].startswith("Solicitud:"), argv[2])
+            self.assertTrue(argv[2].startswith("Request:"), argv[2])
 
     def test_agy_texto_pide_no_usar_herramientas(self):
         # Text mode instructs the model to answer without tools to avoid denied_tool failures.
@@ -629,7 +629,7 @@ class TestStages(Base):
         self.assertEqual(len(rep["respuestas"]), 2)
         self.assertEqual(len(rep["pares"]), 1)
         prompt = review_prompt("synthesize", task, att)
-        self.assertIn("### Respuesta 1", prompt)
+        self.assertIn("### Response 1", prompt)
         self.assertNotIn("fake0", prompt)                           # no provider label leaked
 
     def test_explicit_audit_runs_after_solution_with_the_same_context(self):

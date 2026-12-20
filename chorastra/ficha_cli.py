@@ -53,12 +53,12 @@ def resumidor_ficha(adapter, timeout_s=180):
     def resumir(previa: str, turnos: list[dict], max_chars: int) -> tuple[str, str]:
         cuerpo = "\n\n".join(
             f"[{t['kind']}] {t['objective'][:1500]}\n"
-            f"Resultado: {t['answer'][:1500]}"
+            f"Result: {t['answer'][:1500]}"
             for t in turnos
         )
         prompt = (
             ficha.PROMPT_RESUMIDOR.format(max_chars=max_chars)
-            + f"\n\nFicha previa:\n{previa or '(vacía)'}\n\nTurnos:\n"
+            + f"\n\nPrevious brief:\n{previa or '(empty)'}\n\nTurns:\n"
             + cuerpo
         )
         sp = adapter.spec(prompt, None)

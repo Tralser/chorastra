@@ -53,8 +53,8 @@ def group_questions(questions: list[str]) -> str:
     if len(qs) < 2:
         return qs[0] if qs else ""
     body = "\n\n".join(f"{i}. {q}" for i, q in enumerate(qs, 1))
-    return ("Responde cada pregunta por separado, en orden, encabezando cada respuesta con su número "
-            "(1., 2., …). No mezcles las respuestas.\n\n" + body)
+    return ("Answer every question separately and in order. Start each answer with the corresponding number "
+            "(1., 2., …). Keep the answers separate.\n\n" + body)
 
 
 def estimate(store, adapter, prompt_chars: int) -> dict:

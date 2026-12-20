@@ -20,13 +20,13 @@ DEFECTO: dict[str, list[str]] = {
 }
 
 PLAN_RULE: str = (
-    "Devuelve exclusivamente un plan de trabajo. No ejecutes nada, no invoques "
-    "herramientas ni ejecutes `chorastra`.\n"
-    "Escribe como máximo 8 pasos, una línea por paso con el formato exacto:\n"
-    "PASO <n> | <ejecutor> | <tarea autocontenida en una línea>\n"
-    "Elige <ejecutor> únicamente entre los ejecutores disponibles listados abajo.\n"
-    "Al final puedes añadir opcionalmente una única línea:\n"
-    "RIESGOS: <riesgos principales>"
+    "Return only a work plan. Do not execute anything, call tools, or run chorastra.\n"
+    "Use at most eight steps, one line per step in this exact format:\n"
+    "STEP <number> | <executor> | <self-contained task on one line>\n"
+    "Choose each executor from the available executors below. "
+    "Describe the tasks in the language of the objective.\n"
+    "You may add a final line in this format:\n"
+    "RISKS: <main risks>"
 )
 
 _ARCHIVO_ORQ = "orquestacion.json"
@@ -35,11 +35,11 @@ _RE_PROYECTO = re.compile(r"^[\w][\w .:-]{0,59}$")
 _RE_NOMBRE = re.compile(r"^[a-z0-9-]{1,20}$")
 _RE_VIÑETA = re.compile(r"^(?:[-*•]\s+)")
 _RE_PASO = re.compile(
-    r"^(?P<lead_bold>\*\*\s*)?paso\s+(?P<n>\d+)\s*(?P<mid_bold>\*\*)?\s*\|(?P<rest>.*)$",
+    r"^(?P<lead_bold>\*\*\s*)?(?:step|paso)\s+(?P<n>\d+)\s*(?P<mid_bold>\*\*)?\s*\|(?P<rest>.*)$",
     re.IGNORECASE,
 )
 _RE_RIESGOS = re.compile(
-    r"^(?P<lead_bold>\*\*\s*)?riesgos\s*:(?P<mid_bold>\s*\*\*)?\s*(?P<valor>.*)$",
+    r"^(?P<lead_bold>\*\*\s*)?(?:risks|riesgos)\s*:(?P<mid_bold>\s*\*\*)?\s*(?P<valor>.*)$",
     re.IGNORECASE,
 )
 _RELEVABLE_STATUS = frozenset({"rate_limited", "timeout"})
@@ -227,8 +227,8 @@ def prompt_plan(paquete_texto: str, objetivo: str, ejecutores: Iterable[str]) ->
     if paquete_texto:
         partes.append(paquete_texto)
     lista_ejecutores = "\n".join(f"- {ejecutor}" for ejecutor in ejecutores)
-    partes.append(f"## Ejecutores disponibles\n{lista_ejecutores}")
-    partes.append(f"## Objetivo\n{objetivo}")
+    partes.append(f"## Available executors\n{lista_ejecutores}")
+    partes.append(f"## Objective\n{objetivo}")
     return "\n\n".join(partes)
 
 

@@ -312,6 +312,41 @@ class TestMessages(unittest.TestCase):
                 f"Mismatched placeholders for {key}",
             )
 
+    def test_cli_uses_language_specific_grouping(self):
+        self.assertIn("12,345", messages.text("cli_progress_streaming", {"language": "en"}, tokens=12345))
+        self.assertIn("12.345", messages.text("cli_progress_streaming", {"language": "es"}, tokens=12345))
+
+    def test_catalogue_prose_stays_in_its_own_language(self):
+        english = set("the this these that those your with from were will been have does please can "
+                      "only should which whose whether use choose".split())
+        spanish = set("los las del una unos unas para desde hacer puede puedes otros cuando donde "
+                      "esta estos esas sobre también después antes elige pulsa con sin qué más".split())
+        signals = {"en": english, "es": spanish}
+        for language, other in (("en", "es"), ("es", "en")):
+            for key, message in messages.catalog(language).items():
+                prose = re.sub(r"\{[^}]*\}|\x60[^\x60]*\x60|https?://\S+", "", message.casefold())
+                words = re.findall(r"[a-záéíóúüñ]+", prose)
+                matches = lambda code: sum(word in signals[code] for word in words)
+                self.assertLess(matches(other) - matches(language), 3, (language, key, message))
+
+    def test_catalogues_only_share_intentionally_identical_messages(self):
+        shared = set("""
+            auditor auto auto_pool budget_normal chat chats_count_one chats_count_other chats_heading
+            classic_no_lower classic_panel classic_tok_short classic_window_five_short cli_agent_error
+            cli_chat_title cli_check_db_err cli_check_errors_one cli_consumo_auto_no cli_consumo_auto_yes
+            cli_help_sym_brand cli_help_sym_error cli_perm_mode_plan cli_plan_title cli_progress_elapsed
+            cli_progress_streaming cli_tools_note_codex_web cli_verdict_saved cli_win_five_short
+            cli_zero_tokens cmd_field_id cmd_help_check cmd_title_gh commit_label consumo_col_prompt_med
+            consumo_type_local cost_est_badge ctx_tokens_short data_personal_short diff_label error_generic
+            health_mark_ok health_what_local init_prop_type_git_init key_panel local_label local_title
+            metrics_kind_local metrics_provider_row mode_worktree model_pref_problem model_pref_variant_label
+            no panel panel_shortcut perm_col_via plan plans_count_one project_test_outcome provider_name_agy
+            provider_name_claude provider_name_codex provider_name_llamacpp provider_name_lmstudio
+            provider_name_ollama quota_label_personal report_col_ok risk_irreversible tokens_count welcome_ollama_cmd
+        """.split())
+        english, spanish = messages.catalog("en"), messages.catalog("es")
+        self.assertEqual({key for key, text in english.items() if text == spanish.get(key)}, shared)
+
     def test_static_shells_use_catalogue_for_visible_strings(self):
         template = ui.PAGE.read_text(encoding="utf-8")
         parser = ShellText()

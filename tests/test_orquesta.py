@@ -149,12 +149,12 @@ class TestPromptYParsePlan(unittest.TestCase):
         self.assertEqual(
             p1,
             f"{orquesta.PLAN_RULE}\n\n"
-            "## Ejecutores disponibles\n- agy\n- ollama\n\n"
-            "## Objetivo\nCrear módulo",
+            "## Available executors\n- agy\n- ollama\n\n"
+            "## Objective\nCrear módulo",
         )
 
         con_paquete = orquesta.prompt_plan("CONTEXTO FIJO\nlinea 2", "Crear módulo", ["agy"])
-        self.assertIn("\n\nCONTEXTO FIJO\nlinea 2\n\n## Ejecutores disponibles", con_paquete)
+        self.assertIn("\n\nCONTEXTO FIJO\nlinea 2\n\n## Available executors", con_paquete)
 
     def test_parse_plan_formatos_errores_y_recorte(self) -> None:
         texto = "\n".join(
@@ -162,9 +162,9 @@ class TestPromptYParsePlan(unittest.TestCase):
                 "Introducción ignorada",
                 "- PASO 1 | agy | Primera tarea",
                 "* **paso 2** | ollama |   Segunda tarea con | barra",
-                "**PASO 3 | desconocido | Tercera tarea**",
+                "**STEP 3 | desconocido | Tercera tarea**",
                 "Paso 4 | agy |   ",
-                "RIESGOS: Posible latencia",
+                "RISKS: Posible latencia",
             ]
         )
         res = orquesta.parse_plan(texto, ["agy", "ollama"])

@@ -24,10 +24,9 @@ todo toda todos todas cada otro otra otros otras solo sólo tambien también mis
 tiene tienen hace hacer puede pueden debe deben sido será esta está ese esa eso aquí alli allí the and with
 from that this what which tarea nota notas antes después sobre usar usa uso""".split())
 LINE_MAX = 240
-MEMORY_RULE = ("\n\nMemoria del proyecto: si descubres algo que otro agente deba saber después (decisión, "
-               "bloqueo, próxima acción o evidencia medida), añade al final una línea por hecho con el formato "
-               "exacto `MEMORIA(next|decision|blocker|evidence): texto`. Solo hechos verificables; queda como "
-               "propuesta hasta que alguien la acepte.")
+MEMORY_RULE = ("\n\nProject memory: if you discover a verifiable decision, blocker, next action, or measured "
+               "finding another agent should know, add one line per fact at the end. Use the exact format "
+               "MEMORIA(next|decision|blocker|evidence): text. Each proposal requires approval.")
 
 
 def fold(s: str) -> str:

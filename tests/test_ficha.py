@@ -56,7 +56,7 @@ class TestFicha(unittest.TestCase):
 
         posiciones = [
             prompt.index(f"## {nombre}")
-            for nombre in ficha.SECCIONES
+            for nombre in ("Objective", "Decisions", "Done", "Pending", "Key files", "Rules")
         ]
         self.assertEqual(posiciones, sorted(posiciones))
 
@@ -714,5 +714,5 @@ class TestAgenteRecibeLaMemoria(unittest.TestCase):
             cfg = {"providers": {"fake": {"enabled": True, "data": ["personal"]}}, "allow_commercial": False}
             tid = agent.run_agent(store, cfg, home, repo, "Crea hola.txt", "fake", adapter=Espia(), proyecto="p")
             self.assertIn("Integrar el paquete de proyecto", Espia.visto)
-            self.assertIn("## Tarea\nCrea hola.txt", Espia.visto)
+            self.assertIn("## Task\nCrea hola.txt", Espia.visto)
             agent.workcopy.discard(agent.info_of(store, tid), home=home)

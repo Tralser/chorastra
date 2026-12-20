@@ -35,22 +35,19 @@ _ALIAS_SECCIONES = {
 
 MAX_CHARS = 2500
 
-PROMPT_RESUMIDOR = """Actualiza la ficha viva del proyecto con los turnos recibidos.
-Devuelve exclusivamente la ficha en Markdown con estas seis secciones,
-en este orden y con estas cabeceras exactas:
+PROMPT_RESUMIDOR = """Update the project brief using the supplied turns and previous brief.
+Return only the brief in Markdown. Keep the content in its primary language and use these exact headings:
 
-## Objetivo
-## Decisiones
-## Hecho
-## Pendiente
-## Archivos clave
-## Reglas
+## Objective
+## Decisions
+## Done
+## Pending
+## Key files
+## Rules
 
-No inventes nada. Usa únicamente la ficha previa y los turnos recibidos.
-Conserva las decisiones y las reglas existentes.
-Pasa a «Hecho» lo terminado y quítalo de «Pendiente».
-Usa viñetas cortas.
-No superes {max_chars} caracteres."""
+Use only the supplied material. Preserve existing decisions and rules.
+Move completed items from Pending to Done. Use short bullets.
+Keep the brief within {max_chars} characters."""
 
 _MAX_HISTORIAL = 30
 _FORMATO_VERSION = "%Y%m%d-%H%M%S-%f"

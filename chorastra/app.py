@@ -156,7 +156,7 @@ LNK_SCRIPT = ("$ErrorActionPreference = 'Stop'; "
               "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:SYN_LNK); "
               "$s.TargetPath = $env:SYN_EXE; $s.Arguments = '-B -m chorastra app'; "
               "$s.WorkingDirectory = $env:SYN_CWD; $s.IconLocation = $env:SYN_ICO + ',0'; "
-              "$s.Description = 'Chorastra: orquestador local'; $s.Save()")
+              "$s.Description = $env:SYN_DESCRIPTION; $s.Save()")
 
 
 def gui_python() -> Path:
@@ -179,7 +179,8 @@ def create_shortcut(folder: Path, home: Path, name: str = "Chorastra.lnk") -> Pa
         raise SystemExit(messages.text("app_err_folder_missing", home=home, folder=folder))
     ico = write_icon(home / "chorastra.ico")
     env = {**os.environ, "SYN_LNK": str(lnk), "SYN_EXE": str(gui_python()),
-           "SYN_CWD": str(checkout_root() or home), "SYN_ICO": str(ico)}
+           "SYN_CWD": str(checkout_root() or home), "SYN_ICO": str(ico),
+           "SYN_DESCRIPTION": messages.text("classic_title", home=home)}
     r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", LNK_SCRIPT], env=env,
                        capture_output=True, text=True, timeout=60)
     if r.returncode or not lnk.exists():

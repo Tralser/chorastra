@@ -52,7 +52,7 @@ class TestHerramientasIntegracion(unittest.TestCase):
     def test_argv_registrado_sin_el_prompt(self):
         with tempfile.TemporaryDirectory() as tmp:
             prompt = "pregunta confidencial " * 5
-            write_argv(Path(tmp), ["agy", "-p", "Solicitud:\n" + prompt, "--mode", "plan"], prompt)
+            write_argv(Path(tmp), ["agy", "-p", "Request:\n" + prompt, "--mode", "plan"], prompt)
             saved = json.loads((Path(tmp) / "argv.json").read_text(encoding="utf-8"))
             self.assertEqual(saved[0], "agy")
             self.assertNotIn("confidencial", json.dumps(saved))

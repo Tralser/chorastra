@@ -106,7 +106,7 @@ class TestGrouping(unittest.TestCase):
         self.assertIn("1. ¿A?", p)
         self.assertIn("2. ¿B?", p)
         self.assertIn("3. ¿C?", p)
-        self.assertIn("por separado", p)
+        self.assertIn("separately", p)
 
     def test_single_question_is_unchanged(self):
         self.assertEqual(consumo.group_questions(["¿A?"]), "¿A?")
@@ -121,7 +121,8 @@ class TestMeasure(Base):
         self.assertEqual((e["fixed"], e["prompt"], e["total"], e["fixed_n"]), (12400, 1000, 13400, 3))
         local = consumo.estimate(self.store, ad.registry({"local_models": LOCAL_MODELS})["ollama"], 400)
         self.assertEqual((local["fixed"], local["total"], local["commercial"]), (0, 100, False))
-        self.assertIn("~13,400", consumo.render_estimate([e, local]))
+        self.assertIn("~13,400", consumo.render_estimate([e, local], {"language": "en"}))
+        self.assertIn("~13.400", consumo.render_estimate([e, local], {"language": "es"}))
 
     def test_por_modo_splits_chat_and_sums_real_usage(self):
         self.real("agy", 12000, output=100, reasoning=80)

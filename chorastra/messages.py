@@ -5,6 +5,7 @@ import locale
 import re
 from functools import lru_cache
 from pathlib import Path
+from string import Formatter
 
 _PLACEHOLDER = re.compile(r"\{\{([a-z][a-z0-9_]*)\}\}")
 
@@ -27,6 +28,17 @@ def message(config, key):
     return catalog(language(config))[key]
 
 
+class _SpanishFormatter(Formatter):
+    def format_field(self, value, format_spec):
+        result = super().format_field(value, format_spec)
+        if isinstance(value, (int, float)) and "," in format_spec:
+            return result.translate(str.maketrans(",.", ".,"))
+        return result
+
+
+_SPANISH_FORMATTER = _SpanishFormatter()
+
+
 def text(key, config=None, home=None, **values):
     """Render a catalogued message for the given config or installation language."""
     code = language(config) if isinstance(config, dict) else installation_language(home)
@@ -36,7 +48,11 @@ def text(key, config=None, home=None, **values):
         if variant in entries:
             key = variant
     template = entries[key]
-    return template.format(**values) if values else template
+    if not values:
+        return template
+    if code == "es":
+        return _SPANISH_FORMATTER.format(template, **values)
+    return template.format(**values)
 
 
 def plural(key, count, config=None, home=None, **values):

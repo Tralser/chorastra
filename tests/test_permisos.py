@@ -192,10 +192,10 @@ class TestIntegracionV2(unittest.TestCase):
                               adapter=self.Fake())             # new project: "preguntar" mode
         first = self.Fake.calls[-1]
         self.assertEqual(first["modo"], "preguntar")
-        self.assertIn("NO edites", first["prompt"])
+        self.assertIn("Do not edit files.", first["prompt"])
         new = agent.approve_plan(self.store, self.cfg, self.home, tid, adapter=self.Fake())
         self.assertEqual(self.Fake.calls[-1]["modo"], "edicion")
-        self.assertIn("Plan aprobado:", self.Fake.calls[-1]["prompt"])
+        self.assertIn("Approved plan:", self.Fake.calls[-1]["prompt"])
         self.assertNotEqual(new, tid)
         rows = permisos.listar(self.store)
         self.assertEqual([(r["accion"], r["task_id"], r["nueva"]) for r in rows], [("plan", tid, new)])

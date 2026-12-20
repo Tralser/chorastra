@@ -58,9 +58,12 @@ def listing(store) -> list[dict]:
 
 
 # --- Layered memory --------------------------------------------------------------------------------------------
-RESUMIDOR_RULE = ("Actualiza el resumen de una conversación de trabajo. Escribe en español, en viñetas breves, como "
-                  "máximo {max} caracteres: decisiones, hechos comprobados, nombres de archivos y funciones, cifras y "
-                  "pendientes. Solo lo que dicen los turnos: no deduzcas ni inventes. Sin preámbulo ni comentarios.\n\nResumen previo:\n{previo}\n\nTurnos nuevos:\n{turnos}")
+RESUMIDOR_RULE = (
+    "Update the working conversation summary in its primary language. Use short bullets and at most "
+    "{max} characters. Include decisions, verified facts, file and function names, numbers, and open items. "
+    "Use only the supplied turns and previous summary. Return only the updated summary.\n\n"
+    "Previous summary:\n{previo}\n\nNew turns:\n{turnos}"
+)
 
 
 def turnos_capas(store, project: str, session: str) -> list[dict]:
@@ -86,8 +89,8 @@ def resumidor_local(adapter, timeout_s: float = 180):
         raise ValueError("el resumidor de sesión debe ser local")
 
     def resumir(previo: str, turnos: list[dict], max_chars: int) -> tuple[str, str]:
-        cuerpo = "\n\n".join(f"Usuario: {t['q'][:2000]}\nRespuesta: {t['a'][:4000]}" for t in turnos)
-        sp = adapter.spec(RESUMIDOR_RULE.format(max=max_chars, previo=previo or "(vacío)", turnos=cuerpo), None)
+        cuerpo = "\n\n".join(f"User: {t['q'][:2000]}\nAssistant: {t['a'][:4000]}" for t in turnos)
+        sp = adapter.spec(RESUMIDOR_RULE.format(max=max_chars, previo=previo or "(empty)", turnos=cuerpo), None)
         r = subprocess.run(sp.argv, input=sp.stdin, capture_output=True, text=True, encoding="utf-8",
                            errors="replace", env=sp.env, timeout=timeout_s)
         res = adapter.parse(r.stdout, r.stderr, r.returncode)

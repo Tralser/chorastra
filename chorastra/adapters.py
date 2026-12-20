@@ -312,8 +312,8 @@ def agy_model(base: str, effort: str | None) -> str:
 # In text mode agy runs in plan + sandbox without permissions. If the model attempts a command or file read,
 # agy denies it and returns an empty response while still billing the full call. Asking explicitly avoided it
 # in all audits that included this instruction.
-AGY_TEXT_ONLY = ("\n\n[Chorastra] Responde solo con texto. No uses herramientas: no ejecutes comandos ni abras "
-                 "archivos; lo necesario va en este mensaje. Si falta algo, dilo en tu respuesta.")
+AGY_TEXT_ONLY = ("\n\n[Chorastra] Respond with text only. Do not call tools, run commands, or open files. "
+                 "Use the information in this message and state what is missing.")
 
 
 class Antigravity(Adapter):
@@ -335,7 +335,7 @@ class Antigravity(Adapter):
         if "\x00" in prompt:
             raise ValueError("El prompt contiene un byte nulo.")
         # A prompt starting with "/" or "-" would be parsed as a command or flag: prepend a neutral prefix.
-        safe = ("Solicitud:\n" + prompt) if prompt.lstrip()[:1] in ("/", "-") else prompt
+        safe = ("Request:\n" + prompt) if prompt.lstrip()[:1] in ("/", "-") else prompt
         argv = [native_exe("agy"), "-p", safe + AGY_TEXT_ONLY, "--output-format", "json", "--mode", "plan",
                 "--sandbox", "--settings", json.dumps({"useG1Credits": False}),
                 "--model", self.resolve_model(model, effort)]

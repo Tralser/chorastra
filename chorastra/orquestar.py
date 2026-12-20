@@ -73,7 +73,7 @@ def pedir_plan(store, cfg, home, objetivo: str, project: str, session: str | Non
                 "presupuesto": pk["presupuesto"], "resumen": pk["resumen"], "completo_chars": pk["completo_chars"]}
     else:
         texto = memoria_proyecto(home, project, store, objetivo)
-        texto = f"## Memoria del proyecto\n{texto}" if texto else ""
+        texto = f"## Project memory\n{texto}" if texto else ""
     prompt = orquesta.prompt_plan(texto, objetivo, ejecutores)
     import hashlib
     sha = hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:16]

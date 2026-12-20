@@ -154,7 +154,7 @@ def cmd_ask(a):
     else:
         context, refs = "", []
     files_chars = len(context)
-    prompt = a.prompt + (CONTEXT_RULE + f"\n\nContexto adjunto (referencias verificables):\n{context}"
+    prompt = a.prompt + (CONTEXT_RULE + f"\n\nAttached context (verifiable references):\n{context}"
                          if context else "") + (prompt_note(imgs) if imgs else "")
     hist = None
     inst_chars = mem_chars = kn_chars = hist_chars = 0
@@ -203,7 +203,7 @@ def cmd_ask(a):
                 print(msg_text("cli_project_knowledge_attached", cfg, count=len(kn["fragmentos"]), chars=kn["chars"]),
                       file=sys.stderr)
         if prefix_parts:
-            prompt = "\n\n".join(prefix_parts) + "\n\n## Pregunta actual\n" + prompt
+            prompt = "\n\n".join(prefix_parts) + "\n\n## Current question\n" + prompt
     memo = None
     if a.memory:
         from .memory import brief, MEMORY_RULE

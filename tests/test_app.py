@@ -244,12 +244,14 @@ class TestShortcut(AppBase):
                 self.assertEqual(main(["app", "--acceso-directo", str(self.dir)]), 0)
             self.assertIn(messages.text("cli_shortcut_created", home=self.home, path="").split(":", 1)[0], out.getvalue())
             lnk = self.dir / "Chorastra.lnk"
-            read = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:L); "
-                    "@{t=$s.TargetPath; a=$s.Arguments; w=$s.WorkingDirectory; i=$s.IconLocation} | ConvertTo-Json")
+            read = ("[Console]::OutputEncoding = [Text.UTF8Encoding]::new(); "
+                    "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:L); "
+                    "@{t=$s.TargetPath; a=$s.Arguments; w=$s.WorkingDirectory; i=$s.IconLocation; d=$s.Description} | ConvertTo-Json")
             r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", read],
-                               env={**os.environ, "L": str(lnk)}, capture_output=True, text=True, timeout=60)
+                               env={**os.environ, "L": str(lnk)}, capture_output=True, encoding="utf-8", timeout=60)
             info = json.loads(r.stdout)
             self.assertEqual(info["a"], "-B -m chorastra app")
+            self.assertEqual(info["d"], messages.text("classic_title", home=self.home))
             self.assertEqual(Path(info["w"]), ROOT)
             self.assertIn(Path(info["t"]).name.lower(), {"pythonw.exe", "python.exe"})
             self.assertTrue(info["i"].startswith(str(self.home / "chorastra.ico")))

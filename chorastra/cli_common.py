@@ -13,8 +13,8 @@ from .messages import text as msg_text
 from .policy import PolicyError, load_config, state_home
 
 ROOT = Path(__file__).resolve().parent.parent
-CONTEXT_RULE = ("\n\nResponde solo con el contexto adjunto; no uses herramientas ni abras archivos. "
-                "Si te falta información, nombra la referencia exacta (ruta:líneas) que necesitas.")
+CONTEXT_RULE = ("\n\nUse only the attached context. Do not call tools or open files. "
+                "If you need more information, request the exact file and line numbers.")
 
 
 def ctx():

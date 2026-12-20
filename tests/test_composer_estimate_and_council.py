@@ -158,7 +158,7 @@ class TestComposerEstimateAndCouncilActions(unittest.TestCase):
         self.assertGreater(pair["similitud_texto"], 0.0)
 
     def test_follow_preview_uses_measured_cost_in_en_and_es(self):
-        for lang, expected_word in (("en", "fixed"), ("es", "fijo")):
+        for lang, expected_word, expected_cost in (("en", "fixed", "3,000"), ("es", "fijo", "3.000")):
             provider_setup.configure_language(self.home, lang)
             code, res = self._req("/api/run", {
                 "id": "follow",
@@ -167,7 +167,7 @@ class TestComposerEstimateAndCouncilActions(unittest.TestCase):
             self.assertEqual(code, 200)
             self.assertTrue(res["confirm"])
             self.assertEqual(res["risk"], "gasto")
-            self.assertIn("3,000", res["preview"])
+            self.assertIn(expected_cost, res["preview"])
             self.assertIn(expected_word, res["preview"])
 
     def test_follow_attaches_critique_and_synthesize_to_source_chat_session(self):

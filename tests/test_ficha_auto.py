@@ -429,10 +429,10 @@ class TestFichaAuto(unittest.TestCase):
 
         esperado = (
             ficha.PROMPT_RESUMIDOR.format(max_chars=2500)
-            + "\n\nFicha previa:\n(vacía)\n\nTurnos:\n"
+            + "\n\nPrevious brief:\n(empty)\n\nTurns:\n"
             + "[chat] " + "q" * 1500
-            + "\nResultado: " + "a" * 1500
-            + "\n\n[plan] Organizar\nResultado: 1. [local] Revisar"
+            + "\nResult: " + "a" * 1500
+            + "\n\n[plan] Organizar\nResult: 1. [local] Revisar"
         )
         self.assertEqual(adapter.prompt, esperado)
         self.assertEqual(texto, "## Hecho\n- Listo")
