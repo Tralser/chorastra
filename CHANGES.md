@@ -6,6 +6,8 @@
 
 - Run Chorastra from a Python 3.15 checkout with `python -m chorastra`, or install the `chorastra` command as a Python package.
 - Open the Planetarium in a browser on Windows or Linux, or use the Edge desktop window on Windows. The app and CLI offer English and Spanish, with a language selector and guided provider setup.
+- Install directly from GitHub and create a Windows desktop shortcut from the installed Python environment.
+- Upgrade from an earlier installation with the former command or data location. Chorastra backs up saved agent and plan history before updating the metadata.
 - Check the build with `chorastra --version` or in app Settings.
 
 ### Chats, reviews, and plans
@@ -23,10 +25,13 @@
 ### Project memory and context
 
 - Keep chats, instructions, notes, project briefs, and knowledge files in local project state. Search chat history and export or import project bundles with secret and personal-path filtering.
+- Save project prompt templates with fields, reuse them in the app or CLI, and include them in project transfers.
+- Compact a long chat on request and preview the per-message token estimate. A local model can summarize the history. The original turns stay available.
 - Review the context breakdown before sending and exclude individual context sources. Resolve `@diff`, `@staged`, `@file`, and `@map` locally.
 - Attach text files and send images to supported vision providers.
 
 ### Providers and usage
 
 - Connect official Claude Code, Codex, and Antigravity clients, or configure local endpoints for Ollama, LM Studio, and llama.cpp.
+- Remember model selections per project and mode. The app shows when a saved model is unavailable and lets you clear the preference.
 - Inspect recorded input, cache, and output usage, available quota readings, and recent activity. Estimate context cost before sending and configure spending thresholds.
