@@ -14,9 +14,9 @@ from urllib.parse import urlencode
 from pathlib import Path
 from unittest.mock import patch
 
-from synodia import cli, consumo, mentions, messages, provider_setup, proyectos, sessions, ui
-from synodia.policy import PolicyError, load_config
-from synodia.store import Store
+from chorastra import cli, consumo, mentions, messages, provider_setup, proyectos, sessions, ui
+from chorastra.policy import PolicyError, load_config
+from chorastra.store import Store
 
 from ui_js_harness import node_available, run_ui_v2_probe
 
@@ -116,7 +116,7 @@ class TestCliBreakdownAndMentions(unittest.TestCase):
             repo = _make_repo(Path(repo_tmp))
             (repo / "app.py").write_text("def greet():\n    return 'changed'\n", encoding="utf-8")
             proyectos.guardar_instrucciones(home, "demo", "Always keep answers short and exact.")
-            store = Store(home / "synodia.db")
+            store = Store(home / "chorastra.db")
             store.add_note("rule", "Never invent metrics.", project="demo")
             store.create_task(
                 "ask", "prior question",
@@ -132,7 +132,7 @@ class TestCliBreakdownAndMentions(unittest.TestCase):
                     provider_setup.configure_language(home, lang)
                     err = io.StringIO()
                     out = io.StringIO()
-                    with patch.dict(os.environ, {"SYNODIA_HOME": str(home), "NO_COLOR": "1"}):
+                    with patch.dict(os.environ, {"CHORASTRA_HOME": str(home), "NO_COLOR": "1"}):
                         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                             rc = cli.main([
                                 "ask", "-p", "fake", "--project", "demo", "--session", "s1",
@@ -150,7 +150,7 @@ class TestCliBreakdownAndMentions(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             proyectos.guardar_instrucciones(home, "proj", "Rule one.")
-            store = Store(home / "synodia.db")
+            store = Store(home / "chorastra.db")
             store.add_note("rule", "Note one.", project="proj")
             parts = sessions.memoria_partes(home, "proj", store, "check")
             self.assertIn("Rule one.", parts["instructions"])
@@ -176,7 +176,7 @@ class TestApiContextAndMentions(unittest.TestCase):
                 conn.request(
                     "GET",
                     "/api/mentions?" + urlencode({"repo": repo.as_posix(), "q": ""}),
-                    headers={"X-Synodia-Token": srv.token},
+                    headers={"X-Chorastra-Token": srv.token},
                 )
                 r = conn.getresponse()
                 data = json.loads(r.read().decode("utf-8"))
@@ -202,7 +202,7 @@ class TestApiContextAndMentions(unittest.TestCase):
                         "POST",
                         "/api/context",
                         body=json.dumps(payload),
-                        headers={"Content-Type": "application/json", "X-Synodia-Token": srv.token},
+                        headers={"Content-Type": "application/json", "X-Chorastra-Token": srv.token},
                     )
                     resp = conn.getresponse()
                     out = json.loads(resp.read().decode("utf-8"))

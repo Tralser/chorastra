@@ -16,8 +16,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from synodia import ui, ui_agent, workcopy  # noqa: E402
-from synodia.store import Store  # noqa: E402
+from chorastra import ui, ui_agent, workcopy  # noqa: E402
+from chorastra.store import Store  # noqa: E402
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -44,7 +44,7 @@ def _init_repo(repo: Path) -> None:
 def _req(url: str, method: str = "GET", token: str | None = None, body: dict | None = None) -> tuple[int, bytes, str]:
     headers: dict[str, str] = {}
     if token is not None:
-        headers["X-Synodia-Token"] = token
+        headers["X-Chorastra-Token"] = token
     data = None
     if body is not None:
         data = json.dumps(body).encode("utf-8")
@@ -79,7 +79,7 @@ class TestUiAgent(unittest.TestCase):
             _git(repo, "add", "-A")
             _git(repo, "commit", "-m", "init")
 
-            store = Store(home / "synodia.db")
+            store = Store(home / "chorastra.db")
             tid, [aid] = store.create_task("agent", "Editar dos bloques", [{"provider": "claude"}])
             ask_tid, _ = store.create_task("ask", "Pregunta normal", [{"provider": "claude"}])
             info = workcopy.prepare(repo, home, tid)
@@ -173,7 +173,7 @@ class TestUiAgent(unittest.TestCase):
             folder.mkdir()
             _, base, token = self._start_server(home)
 
-            with mock.patch("synodia.ui.subprocess.Popen") as popen:
+            with mock.patch("chorastra.ui.subprocess.Popen") as popen:
                 code, raw, _ = _req(
                     f"{base}/api/agent",
                     method="POST",
@@ -198,7 +198,7 @@ class TestUiAgent(unittest.TestCase):
             self.assertEqual(
                 argv,
                 [
-                    sys.executable, "-B", "-m", "synodia", "agent",
+                    sys.executable, "-B", "-m", "chorastra", "agent",
                     "-p", "agy", "--data", "public", "--effort", "high",
                     "--", str(folder.resolve()), "arregla el bug",
                 ],
@@ -227,7 +227,7 @@ class TestUiAgent(unittest.TestCase):
             self.assertIn("window.Review", js)
             self.assertNotIn("innerHTML", js)
 
-            html = (ROOT / "synodia" / "ui_page.html").read_text(encoding="utf-8")
+            html = (ROOT / "chorastra" / "ui_page.html").read_text(encoding="utf-8")
             self.assertNotIn(".innerHTML =", html)                 # same guard as test_core
             self.assertIn('<script src="/review.js"></script>', html)
             self.assertIn("Review.open", html)
@@ -238,7 +238,7 @@ class TestUiAgent(unittest.TestCase):
             if not node:
                 self.skipTest("node no disponible")
             res = subprocess.run(
-                [node, "--check", str(ROOT / "synodia" / "ui_review.js")],
+                [node, "--check", str(ROOT / "chorastra" / "ui_review.js")],
                 capture_output=True,
                 text=True,
                 encoding="utf-8",

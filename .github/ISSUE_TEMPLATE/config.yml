@@ -2,4 +2,4 @@ blank_issues_enabled: false
 contact_links:
   - name: Report a security issue privately
     url: https://github.com/Tralser/synodia/security/advisories/new
-    about: Send a private report if you found a security vulnerability in Synodia.
+    about: Send a private report if you found a security vulnerability in Chorastra.

@@ -7,8 +7,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from synodia.capas import leer_resumen, paquete, ratio, resumen_extractivo
-from synodia.store import Store
+from chorastra.capas import leer_resumen, paquete, ratio, resumen_extractivo
+from chorastra.store import Store
 
 
 def _turno(idx: int, q: str | None = None, a: str | None = None, prov: str = "local") -> dict:
@@ -23,7 +23,7 @@ def _turno(idx: int, q: str | None = None, a: str | None = None, prov: str = "lo
 class CapasTests(unittest.TestCase):
     def test_1_sin_resumen_tres_turnos_normal_no_pliega(self):
         with tempfile.TemporaryDirectory() as tmp:
-            store = Store(Path(tmp) / "synodia.db")
+            store = Store(Path(tmp) / "chorastra.db")
             turnos = [_turno(1), _turno(2), _turno(3)]
 
             p = paquete(store, "proj", "sess", "siguiente paso", turnos, presupuesto="normal")
@@ -36,7 +36,7 @@ class CapasTests(unittest.TestCase):
 
     def test_2_ocho_y_nueve_turnos_append_only_sin_replegar(self):
         with tempfile.TemporaryDirectory() as tmp:
-            store = Store(Path(tmp) / "synodia.db")
+            store = Store(Path(tmp) / "chorastra.db")
             llamadas: list[tuple[str, list[dict], int]] = []
 
             def resumidor_falso(previo: str, a_plegar: list[dict], max_chars: int) -> tuple[str, str]:
@@ -81,7 +81,7 @@ class CapasTests(unittest.TestCase):
 
     def test_3_doce_turnos_vuelve_a_plegar_con_resumen_previo(self):
         with tempfile.TemporaryDirectory() as tmp:
-            store = Store(Path(tmp) / "synodia.db")
+            store = Store(Path(tmp) / "chorastra.db")
             llamadas: list[tuple[str, list[dict], int]] = []
 
             def resumidor_falso(previo: str, a_plegar: list[dict], max_chars: int) -> tuple[str, str]:
@@ -110,7 +110,7 @@ class CapasTests(unittest.TestCase):
 
     def test_4_resumidor_falla_y_recorte_a_max_resumen(self):
         with tempfile.TemporaryDirectory() as tmp:
-            store = Store(Path(tmp) / "synodia.db")
+            store = Store(Path(tmp) / "chorastra.db")
             turnos8 = [_turno(i) for i in range(1, 9)]
 
             def resumidor_roto(_previo: str, _a_plegar: list[dict], _max_chars: int) -> tuple[str, str]:
@@ -155,7 +155,7 @@ class CapasTests(unittest.TestCase):
 
     def test_5_recuperacion_por_terminos(self):
         with tempfile.TemporaryDirectory() as tmp:
-            store = Store(Path(tmp) / "synodia.db")
+            store = Store(Path(tmp) / "chorastra.db")
             turnos = [
                 _turno(1, q="Configurar sqlite y migracion", a="Tabla creada con exito."),
                 _turno(2, q="Color del boton principal", a="Azul marino."),
@@ -183,7 +183,7 @@ class CapasTests(unittest.TestCase):
 
     def test_6_recorte_presupuesto_orden_secciones_y_ratio(self):
         with tempfile.TemporaryDirectory() as tmp:
-            store = Store(Path(tmp) / "synodia.db")
+            store = Store(Path(tmp) / "chorastra.db")
 
             p_vacio = paquete(store, "proj", "vacio", "hola", [], presupuesto="normal", memoria="")
             self.assertEqual(p_vacio["text"], "")
@@ -255,7 +255,7 @@ class TestIntegracionSesion(unittest.TestCase):
         import time as _t
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name)
-        self.store = Store(self.home / "synodia.db")
+        self.store = Store(self.home / "chorastra.db")
         self.t0 = _t.time()
 
     def tearDown(self):
@@ -268,7 +268,7 @@ class TestIntegracionSesion(unittest.TestCase):
         return tid
 
     def test_turnos_utiles_y_paquete_con_memoria_de_proyecto(self):
-        from synodia.sessions import paquete_sesion, turnos_capas
+        from chorastra.sessions import paquete_sesion, turnos_capas
         bueno = self.turno("¿qué hace capas.py?", "Arma el paquete.")
         self.turno("pregunta rechazada", "mala", meta={"verdict": "rechazada"})
         self.turno("pregunta fallida", "", status="failed")
@@ -281,8 +281,8 @@ class TestIntegracionSesion(unittest.TestCase):
         self.assertNotIn("rechazada", pk["text"])
 
     def test_resumidor_local_quita_razonamiento_y_rechaza_comerciales(self):
-        from synodia import adapters as ad
-        from synodia.sessions import resumidor_local
+        from chorastra import adapters as ad
+        from chorastra.sessions import resumidor_local
 
         class Eco(ad.Adapter):
             name = "eco"

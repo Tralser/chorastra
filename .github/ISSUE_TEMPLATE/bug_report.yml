@@ -1,5 +1,5 @@
 name: Bug report
-description: Report something that is not working in Synodia.
+description: Report something that is not working in Chorastra.
 body:
   - type: markdown
     attributes:
@@ -26,10 +26,10 @@ body:
     validations:
       required: true
   - type: input
-    id: synodia-version
+    id: chorastra-version
     attributes:
-      label: Synodia version
-      description: Run `synodia --version` or check Settings in the app.
+      label: Chorastra version
+      description: Run `chorastra --version` or check Settings in the app.
     validations:
       required: true
   - type: input
@@ -58,7 +58,7 @@ body:
   - type: textarea
     id: check-output
     attributes:
-      label: Output of synodia check --plain
+      label: Output of chorastra check --plain
       description: Remove tokens, keys, and private details before pasting.
       render: text
     validations:

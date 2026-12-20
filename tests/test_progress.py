@@ -12,10 +12,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from synodia import adapters as ad
-from synodia import agent, cli, messages, orquestar, term, ui
-from synodia.policy import load_config
-from synodia.store import Store
+from chorastra import adapters as ad
+from chorastra import agent, cli, messages, orquestar, term, ui
+from chorastra.policy import load_config
+from chorastra.store import Store
 
 from ui_js_harness import node_available, run_ui_v2_probe
 
@@ -183,7 +183,7 @@ class TestCliProgress(unittest.TestCase):
             ("2", None),
         ]
         for raw, expected in cases:
-            with self.subTest(raw=raw), patch.dict(os.environ, {"SYNODIA_PROGRESS_STEP": raw}):
+            with self.subTest(raw=raw), patch.dict(os.environ, {"CHORASTRA_PROGRESS_STEP": raw}):
                 self.assertEqual(cli._parse_progress_step(), expected)
 
     def test_plan_and_agent_wire_uniform_progress(self):
@@ -191,7 +191,7 @@ class TestCliProgress(unittest.TestCase):
             home = Path(tmp)
             repo = Path(repo_tmp)
             (repo / "a.txt").write_text("hi\n", encoding="utf-8")
-            store = Store(home / "synodia.db")
+            store = Store(home / "chorastra.db")
             cfg = load_config(home)
             cfg["language"] = "en"
 
@@ -212,11 +212,11 @@ class TestCliProgress(unittest.TestCase):
             self.assertEqual(len(seen_calls), 1)
             self.assertEqual(seen_calls[0][1].get("status_key"), "cli_progress_planning")
 
-            # 2) ejecutar sets SYNODIA_PROGRESS_STEP per step and restores previous env
+            # 2) ejecutar sets CHORASTRA_PROGRESS_STEP per step and restores previous env
             steps_seen = []
 
             def fake_run(argv, stdin=None):
-                steps_seen.append(os.environ.get("SYNODIA_PROGRESS_STEP"))
+                steps_seen.append(os.environ.get("CHORASTRA_PROGRESS_STEP"))
                 return type("R", (), {"returncode": 0})()
 
             store.set_meta(tid, "orquesta.plan", plan={
@@ -225,9 +225,9 @@ class TestCliProgress(unittest.TestCase):
                     {"n": 2, "ejecutor": "fake", "tarea": "two", "valido": True},
                 ]
             })
-            with patch.dict(os.environ, {"SYNODIA_PROGRESS_STEP": "prev"}):
+            with patch.dict(os.environ, {"CHORASTRA_PROGRESS_STEP": "prev"}):
                 rc = orquestar.ejecutar(store, tid, None, True, say=lambda _m: None, run=fake_run)
-                self.assertEqual(os.environ.get("SYNODIA_PROGRESS_STEP"), "prev")
+                self.assertEqual(os.environ.get("CHORASTRA_PROGRESS_STEP"), "prev")
             self.assertEqual(rc, 0)
             self.assertEqual(steps_seen, ["1/2", "2/2"])
 
@@ -272,7 +272,7 @@ class TestCliProgress(unittest.TestCase):
             home = Path(tmp)
             out_buf = io.StringIO()
             err_buf = FakeTTY(tty=True)
-            with patch.dict(os.environ, {"SYNODIA_HOME": str(home), "NO_COLOR": "1"}):
+            with patch.dict(os.environ, {"CHORASTRA_HOME": str(home), "NO_COLOR": "1"}):
                 with contextlib.redirect_stdout(out_buf), contextlib.redirect_stderr(err_buf):
                     rc = cli.main(["ask", "-p", "fake", "--json", "hello"])
             self.assertEqual(rc, 0)
@@ -287,7 +287,7 @@ class TestAskStreamMetadata(unittest.TestCase):
     def test_ask_stream_reports_streaming_flag_for_agy_and_claude(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
-            store = Store(home / "synodia.db")
+            store = Store(home / "chorastra.db")
             tid, [aid_agy, aid_claude] = store.create_task(
                 "council",
                 "hi",

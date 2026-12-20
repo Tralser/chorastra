@@ -13,8 +13,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from synodia import proyectos, ui  # noqa: E402
-from synodia.store import Store  # noqa: E402
+from chorastra import proyectos, ui  # noqa: E402
+from chorastra.store import Store  # noqa: E402
 
 
 def _req(
@@ -25,7 +25,7 @@ def _req(
 ) -> tuple[int, bytes, dict[str, str]]:
     headers: dict[str, str] = {}
     if token is not None:
-        headers["X-Synodia-Token"] = token
+        headers["X-Chorastra-Token"] = token
     data = None
     if body is not None:
         data = json.dumps(body).encode("utf-8")
@@ -55,7 +55,7 @@ class TestUiProyectos(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "home"
             home.mkdir()
-            store = Store(home / "synodia.db")
+            store = Store(home / "chorastra.db")
 
             t1, [a1] = store.create_task(
                 "ask",

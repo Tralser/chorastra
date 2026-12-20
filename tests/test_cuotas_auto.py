@@ -10,10 +10,10 @@ from threading import Thread
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from synodia import ui                                   # noqa: E402
-from synodia.cuotas_auto import LectorCuotas             # noqa: E402
-from synodia.router import ObservationError              # noqa: E402
-from synodia.store import Store                          # noqa: E402
+from chorastra import ui                                   # noqa: E402
+from chorastra.cuotas_auto import LectorCuotas             # noqa: E402
+from chorastra.router import ObservationError              # noqa: E402
+from chorastra.store import Store                          # noqa: E402
 
 
 class Reloj:
@@ -27,7 +27,7 @@ class Reloj:
 class TestLector(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
-        self.db = Path(self.tmp.name) / "synodia.db"
+        self.db = Path(self.tmp.name) / "chorastra.db"
         self.reloj = Reloj()
         self.llamadas = []
 
@@ -74,12 +74,12 @@ class TestServidor(unittest.TestCase):
             home = Path(tmp)
             srv, url = ui.make_server(0, home)
             token = srv.token
-            srv.cuotas = LectorCuotas(lambda: Store(home / "synodia.db"), {}, intervalo=300)   # no background thread
+            srv.cuotas = LectorCuotas(lambda: Store(home / "chorastra.db"), {}, intervalo=300)   # no background thread
             Thread(target=srv.serve_forever, daemon=True).start()
             try:
                 self.assertFalse(srv.cuotas.abierta())
                 base = url.split("/#")[0]
-                req = urllib.request.Request(base + "/api/events?since=0", headers={"X-Synodia-Token": token})
+                req = urllib.request.Request(base + "/api/events?since=0", headers={"X-Chorastra-Token": token})
                 urllib.request.urlopen(req, timeout=10).read()
                 self.assertTrue(srv.cuotas.abierta())
                 # without a token it does not count as an open app
@@ -89,7 +89,7 @@ class TestServidor(unittest.TestCase):
                 except urllib.error.HTTPError as e:
                     e.close()
                 self.assertFalse(srv.cuotas.abierta())
-                req = urllib.request.Request(base + "/api/state", headers={"X-Synodia-Token": token})
+                req = urllib.request.Request(base + "/api/state", headers={"X-Chorastra-Token": token})
                 body = json.loads(urllib.request.urlopen(req, timeout=10).read())
                 self.assertEqual(body["cuotas_auto"]["intervalo_s"], 300)
             finally:

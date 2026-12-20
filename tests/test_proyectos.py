@@ -7,8 +7,8 @@ import unittest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from synodia.policy import PolicyError
-from synodia.proyectos import (
+from chorastra.policy import PolicyError
+from chorastra.proyectos import (
     agregar_conocimiento,
     buscar,
     carpeta,
@@ -22,7 +22,7 @@ from synodia.proyectos import (
     renombrar,
     seleccionar_conocimiento,
 )
-from synodia.store import Store
+from chorastra.store import Store
 
 
 class TestProyectosCarpetaEInstrucciones(unittest.TestCase):
@@ -174,7 +174,7 @@ class TestConocimiento(unittest.TestCase):
 class TestChatsBuscarYExportar(unittest.TestCase):
     def test_renombrar_fijar_y_meta(self):
         with tempfile.TemporaryDirectory() as tmp:
-            store = Store(Path(tmp) / "synodia.db")
+            store = Store(Path(tmp) / "chorastra.db")
             self.assertEqual(meta_sesiones(store), {})
 
             renombrar(store, "proj", "s1", "  Mi sesión inicial  ")
@@ -198,7 +198,7 @@ class TestChatsBuscarYExportar(unittest.TestCase):
 
     def test_buscar_tildes_campos_orden_limite_y_proyecto(self):
         with tempfile.TemporaryDirectory() as tmp:
-            store = Store(Path(tmp) / "synodia.db")
+            store = Store(Path(tmp) / "chorastra.db")
 
             with self.assertRaises(PolicyError):
                 buscar(store, "a")
@@ -241,7 +241,7 @@ class TestChatsBuscarYExportar(unittest.TestCase):
 
     def test_exportar_orden_turno_fallido_y_titulo(self):
         with tempfile.TemporaryDirectory() as tmp:
-            store = Store(Path(tmp) / "synodia.db")
+            store = Store(Path(tmp) / "chorastra.db")
             renombrar(store, "proj", "s1", "Diseño final")
 
             t1, a1 = store.create_task(
@@ -285,7 +285,7 @@ class TestTroceo(unittest.TestCase):
     """Blocks that together exceed ~800 characters are split while preserving their line numbers."""
 
     def test_bloques_largos_se_separan_con_lineas_correctas(self):
-        from synodia.proyectos import _trocear_archivo
+        from chorastra.proyectos import _trocear_archivo
         largo = "relleno " * 70
         texto = "\n".join([largo, "", "arquitectura sqlite", largo, "", largo])
         frs = _trocear_archivo("a.md", texto)
@@ -296,8 +296,8 @@ class TestCredenciales(unittest.TestCase):
     def test_protected_source_is_rejected_before_resolving(self):
         from unittest.mock import patch
 
-        from synodia.policy import PolicyError
-        from synodia.proyectos import agregar_conocimiento
+        from chorastra.policy import PolicyError
+        from chorastra.proyectos import agregar_conocimiento
 
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
@@ -313,8 +313,8 @@ class TestCredenciales(unittest.TestCase):
                 agregar_conocimiento(home, "demo", source)
 
     def test_archivo_protegido_no_se_copia(self):
-        from synodia.policy import PolicyError
-        from synodia.proyectos import agregar_conocimiento, listar_conocimiento
+        from chorastra.policy import PolicyError
+        from chorastra.proyectos import agregar_conocimiento, listar_conocimiento
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "home"
             sec = Path(tmp) / ".ssh"

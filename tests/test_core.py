@@ -16,11 +16,11 @@ from support_env import override_env
 
 from support_env import LOCAL_MODELS, config_with_local_models
 
-from synodia import adapters as ad  # noqa: E402
-from synodia.handoff import render, usage_by_provider  # noqa: E402
-from synodia.policy import DEFAULT_CONFIG, PolicyError, admit, build_context, load_config  # noqa: E402
-from synodia.runner import pid_alive, run_task  # noqa: E402
-from synodia.store import Store  # noqa: E402
+from chorastra import adapters as ad  # noqa: E402
+from chorastra.handoff import render, usage_by_provider  # noqa: E402
+from chorastra.policy import DEFAULT_CONFIG, PolicyError, admit, build_context, load_config  # noqa: E402
+from chorastra.runner import pid_alive, run_task  # noqa: E402
+from chorastra.store import Store  # noqa: E402
 
 FIXTURES = ROOT / "tests" / "fixtures"
 
@@ -29,7 +29,7 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name)
-        self.store = Store(self.home / "synodia.db")
+        self.store = Store(self.home / "chorastra.db")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -105,7 +105,7 @@ class TestRunner(Base):
 
     @unittest.skipUnless(os.name == "nt", "Job Objects solo en Windows")
     def test_timeout_kills_orphaned_grandchild_through_job(self):
-        from synodia.runner import pid_alive
+        from chorastra.runner import pid_alive
         task, att = self.run_fakes(["orphan"], timeout=3)
         self.assertEqual(att[0]["status"], "timeout")
         pid = int((self.home / "runs" / att[0]["id"] / "nieto.pid").read_text())
@@ -174,14 +174,14 @@ class TestReviewFindings(Base):
         self.assertEqual(att[0]["status"], "timeout")
 
     def test_protected_paths_case_insensitive_by_component(self):
-        from synodia.policy import is_protected
+        from chorastra.policy import is_protected
         self.assertTrue(is_protected(Path("C:/Windows/System32/a.txt")))
         self.assertTrue(is_protected(Path("C:/WINDOWS/SysWOW64/a.dll")))
         self.assertFalse(is_protected(Path("C:/Windows/NotSystem32/a.txt")))
 
     def test_installation_policy_applies_with_an_alternate_state_directory(self):
         from unittest.mock import patch
-        from synodia.policy import is_protected
+        from chorastra.policy import is_protected
         installation = self.home / "installation"
         alternate = self.home / "alternate"
         installation.mkdir()
@@ -190,7 +190,7 @@ class TestReviewFindings(Base):
         rules.write_text(json.dumps({"components": ["Owner project"], "excluded_local_models": ["private:latest"]}),
                          encoding="utf-8")
         (alternate / rules.name).write_text(json.dumps({"components": ["Local project"]}), encoding="utf-8")
-        with patch("synodia.policy.default_state", return_value=installation), override_env("SYNODIA_HOME", str(alternate)):
+        with patch("chorastra.policy.default_state", return_value=installation), override_env("CHORASTRA_HOME", str(alternate)):
             self.assertTrue(is_protected(self.home / "OWNER PROJECT" / "example.txt"))
             self.assertTrue(is_protected(self.home / "LOCAL PROJECT" / "example.txt"))
             self.assertFalse(is_protected(self.home / "other owner project" / "example.txt"))
@@ -225,8 +225,8 @@ class TestReviewFindings(Base):
             self.skipTest("agy no instalado")
         for cls in (ad.Antigravity, ad.AntigravityClaude):
             self.assertTrue(cls().spec("revisa esto", None).argv[2].endswith(ad.AGY_TEXT_ONLY))
-        from synodia.agent import AgyAgent        # agent mode uses tools, so it omits the instruction
-        self.assertNotIn("AGY_TEXT_ONLY", Path(__file__).resolve().parents[1].joinpath("synodia", "agent.py").read_text(encoding="utf-8"))
+        from chorastra.agent import AgyAgent        # agent mode uses tools, so it omits the instruction
+        self.assertNotIn("AGY_TEXT_ONLY", Path(__file__).resolve().parents[1].joinpath("chorastra", "agent.py").read_text(encoding="utf-8"))
         self.assertIsNot(AgyAgent.spec, ad.Antigravity.spec)
 
     def test_effort_reaches_both_clis(self):
@@ -237,7 +237,7 @@ class TestReviewFindings(Base):
         self.assertIn("model_reasoning_effort=low", ad.Codex().spec("x", None).argv)   # default value
 
     def test_httpcall_rejects_file_scheme(self):
-        p = subprocess.run([sys.executable, "-B", "-m", "synodia.httpcall"], cwd=ROOT, capture_output=True, text=True,
+        p = subprocess.run([sys.executable, "-B", "-m", "chorastra.httpcall"], cwd=ROOT, capture_output=True, text=True,
                            input=json.dumps({"url": "file://localhost/C:/x", "style": "ollama", "model": "m",
                                              "prompt": "p"}))
         self.assertEqual(p.returncode, 2)
@@ -268,7 +268,7 @@ class TestHandoffOfAttempts(Base):
 
 class TestQuotaReserve(Base):
     def test_provider_below_reserve_is_refused_unless_explicit(self):
-        from synodia.cli import reserve_guard
+        from chorastra.cli import reserve_guard
         cfg = {"quota_reserve_pct": 5}
         reserve_guard(self.store, cfg, ad.Codex(), False)                  # no observation: does not block
         self.store.observe_quota("codex", "limited", "usuario", window="plan", unit="%", remaining=1)
@@ -283,9 +283,9 @@ class TestQuotaReserve(Base):
         reserve_guard(self.store, cfg, ad.Antigravity(), False)            # window already reset
 
     def test_latest_window_drives_models_ui_and_reserve(self):
-        from synodia.models import overview, render
-        from synodia.router import reserve_state
-        from synodia.ui import state
+        from chorastra.models import overview, render
+        from chorastra.router import reserve_state
+        from chorastra.ui import state
 
         weekly = "Weekly Limit Remaining"
         five_hour = "Five Hour Limit Remaining"
@@ -315,8 +315,8 @@ class TestQuotaReserve(Base):
         self.assertEqual(reserve_state(self.store, {}, "claude"), (8, f"Claude / {five_hour}"))
 
     def test_localized_manual_window_merges_with_official_window(self):
-        from synodia.models import windows
-        from synodia.router import reserve_state
+        from chorastra.models import windows
+        from chorastra.router import reserve_state
         self.store.observe_quota("claude", "available", "manual", window="semanal", remaining=8)
         self.store.observe_quota("claude", "available", "oficial",
                                  window="Claude / Weekly Limit Remaining", remaining=72)
@@ -332,16 +332,16 @@ class TestQuotaReserve(Base):
 
     def test_window_recency_uses_observation_time_and_does_not_revive_expired_alias(self):
         from unittest.mock import patch
-        from synodia.models import windows
+        from chorastra.models import windows
 
         now = time.time()
         label = "Weekly Limit Remaining"
-        with patch("synodia.store.time.time", return_value=now - 20):
+        with patch("chorastra.store.time.time", return_value=now - 20):
             self.store.observe_quota("claude", "limited", "oficial", window=f"Claude / {label}", remaining=8)
-        with patch("synodia.store.time.time", return_value=now - 10):
+        with patch("chorastra.store.time.time", return_value=now - 10):
             self.store.observe_quota("claude", "limited", "manual", window=label, remaining=2,
                                      resets_at="2000-01-01T00:00:00Z")
-        with patch("synodia.store.time.time", return_value=now - 30):
+        with patch("chorastra.store.time.time", return_value=now - 30):
             self.store.observe_quota("claude", "available", "manual", window=label, remaining=80)
 
         self.assertEqual(windows(self.store, "claude", None, now), [])
@@ -349,7 +349,7 @@ class TestQuotaReserve(Base):
 
 class TestContextSelection(Base):
     def test_selects_enclosing_symbol_ranks_by_terms_and_lists_omissions(self):
-        from synodia.context import select
+        from chorastra.context import select
         repo = self.home / "repo"
         repo.mkdir()
         (repo / "m.py").write_text("def alfa():\n    return 'clave'\n\n\ndef beta():\n    x = 'clave'\n"
@@ -368,7 +368,7 @@ class TestContextSelection(Base):
 
 class TestDerivedTerms(Base):
     def test_quoted_and_code_terms_first_absent_terms_dropped(self):
-        from synodia.context import derive_terms
+        from chorastra.context import derive_terms
         repo = self.home / "r2"
         repo.mkdir()
         (repo / "a.py").write_text("def waiting_quota():\n    pass\nX = 'comun'\n", encoding="utf-8")
@@ -385,8 +385,8 @@ class TestAccountsAndRouting(Base):
              "resets": "2099-01-01T05:00:00Z", "raw": "y"}]
 
     def test_account_switch_blocks_until_user_declares_it(self):
-        from synodia.router import observe_agy, account_guard
-        from synodia.policy import PolicyError
+        from chorastra.router import observe_agy, account_guard
+        from chorastra.policy import PolicyError
         observe_agy(self.store, self.ROWS)
         with self.assertRaises(PolicyError):                       # first sighting: account must be declared
             account_guard(self.store, ad.Antigravity())
@@ -400,7 +400,7 @@ class TestAccountsAndRouting(Base):
         self.assertIsNone(self.store.account("agy")["label"])
 
     def test_families_renew_on_different_dates_without_false_alarm(self):
-        from synodia.router import observe_agy, account_guard
+        from chorastra.router import observe_agy, account_guard
         two = [{"family": "A", "window": "Weekly Limit Remaining", "remaining": 50.0, "resets": "2000-01-01T00:00:00Z", "raw": "a"},
                {"family": "B", "window": "Weekly Limit Remaining", "remaining": 50.0, "resets": "2099-01-01T00:00:00Z", "raw": "b"}]
         observe_agy(self.store, two)
@@ -414,21 +414,21 @@ class TestAccountsAndRouting(Base):
             account_guard(self.store, ad.Antigravity())
 
     def test_declared_account_without_fingerprint_keeps_label(self):
-        from synodia.router import observe_agy, account_guard
+        from chorastra.router import observe_agy, account_guard
         self.store.record_account("agy", "mia", None, True, "usuario")
         observe_agy(self.store, self.ROWS)
         account_guard(self.store, ad.Antigravity())
         self.assertEqual(self.store.account("agy")["label"], "mia")
 
     def test_null_quota_row_does_not_hide_reserve(self):
-        from synodia.router import reserve_state
-        from synodia.policy import DEFAULT_CONFIG
+        from chorastra.router import reserve_state
+        from chorastra.policy import DEFAULT_CONFIG
         self.store.observe_quota("codex", "limited", "t", window="w", unit="%", remaining=2)
         self.store.observe_quota("codex", "unknown", "t", window="w")
         self.assertEqual(reserve_state(self.store, DEFAULT_CONFIG, "codex")[0], 2)
 
     def test_natural_weekly_renewal_keeps_the_account(self):
-        from synodia.router import observe_agy, account_guard
+        from chorastra.router import observe_agy, account_guard
         past = [dict(r, resets="2000-01-01T00:00:00Z") for r in self.ROWS]
         observe_agy(self.store, past)
         self.store.record_account("agy", "mia", self.store.account("agy")["fingerprint"], True, "usuario")
@@ -437,8 +437,8 @@ class TestAccountsAndRouting(Base):
         self.assertEqual(self.store.account("agy")["label"], "mia")
 
     def test_route_respects_auto_commercial_reserve_and_ranks_by_quota(self):
-        from synodia.router import route
-        from synodia.policy import DEFAULT_CONFIG, PolicyError
+        from chorastra.router import route
+        from chorastra.policy import DEFAULT_CONFIG, PolicyError
         cfg = json.loads(json.dumps(config_with_local_models(DEFAULT_CONFIG)))
         cfg["providers"].update({"c1": {"enabled": True, "data": ["personal"]},
                                  "c2": {"enabled": True, "data": ["personal"]}})
@@ -449,7 +449,7 @@ class TestAccountsAndRouting(Base):
         cfg["auto_commercial"] = True
         self.store.observe_quota("c1", "available", "t", window="w", unit="%", remaining=3)
         self.store.observe_quota("c2", "available", "t", window="w", unit="%", remaining=40)
-        from synodia import messages
+        from chorastra import messages
         chosen, why = route(self.store, cfg, reg, "personal", n=2)
         self.assertEqual([x.name for x in chosen], ["c2"])          # c1 in reserve (3% <= 5%)
         reserve_prefix = messages.text("router_reason_in_reserve", cfg, rem="3", window="w").split("(")[0]
@@ -459,9 +459,9 @@ class TestAccountsAndRouting(Base):
 
     def test_auto_claude_requires_recent_quota_but_manual_reserve_keeps_last_reading(self):
         from unittest.mock import patch
-        from synodia.cli import reserve_guard
-        from synodia.router import CLAUDE_AUTO_MAX_AGE_S, route
-        from synodia.ui import state
+        from chorastra.cli import reserve_guard
+        from chorastra.router import CLAUDE_AUTO_MAX_AGE_S, route
+        from chorastra.ui import state
 
         cfg = json.loads(json.dumps(config_with_local_models(DEFAULT_CONFIG)))
         cfg.update(allow_commercial=True, auto_commercial=True)
@@ -472,10 +472,10 @@ class TestAccountsAndRouting(Base):
         registry = {"claude": claude, "other": other}
         now = time.time()
         window = "Claude / Weekly Limit Remaining"
-        with patch("synodia.store.time.time", return_value=now - CLAUDE_AUTO_MAX_AGE_S - 2):
+        with patch("chorastra.store.time.time", return_value=now - CLAUDE_AUTO_MAX_AGE_S - 2):
             self.store.observe_quota("claude", "available", "test", window=window, remaining=68)
 
-        from synodia import messages
+        from chorastra import messages
         chosen, why = route(self.store, cfg, registry, "personal", n=2)
         self.assertEqual([x.name for x in chosen], ["other"])
         self.assertIn(f"claude: {messages.text('router_reason_claude_unconfirmed', cfg, name='claude')}", "\n".join(why))
@@ -502,14 +502,14 @@ class TestQualityRouting(Base):
             self.store.set_meta(task, "task.verdict", verdict=v, verdict_by="claude")
 
     def test_quality_orders_and_excludes(self):
-        from synodia.router import route
-        from synodia.policy import DEFAULT_CONFIG
+        from chorastra.router import route
+        from chorastra.policy import DEFAULT_CONFIG
         cfg = json.loads(json.dumps(config_with_local_models(DEFAULT_CONFIG))); cfg["allow_commercial"] = cfg["auto_commercial"] = True
         cfg["providers"].update({n: {"enabled": True, "data": ["personal"]} for n in ("c1", "c2", "c3")})
         reg = {n: ad.Fake(n, commercial=True) for n in ("c1", "c2", "c3")}
         self._judge("c1", ["rechazada"] * 4 + ["aceptada"])       # 1/5: proven low quality
         self._judge("c2", ["aceptada"] * 2)                       # small sample, good acceptance
-        from synodia import messages
+        from chorastra import messages
         chosen, why = route(self.store, cfg, reg, "personal", n=2)
         self.assertEqual([x.name for x in chosen], ["c2", "c3"])
         low_prefix = messages.text("router_reason_low_quality", cfg, quality="", name="c1").split("(", 1)[0]
@@ -519,7 +519,7 @@ class TestQualityRouting(Base):
 class TestAttemptVerdicts(Base):
     """In council mode each answer is judged separately and attributed to its provider."""
     def test_per_answer_attribution(self):
-        from synodia.quality import stats
+        from chorastra.quality import stats
         task = self.run_fakes(["ok", "ok"])
         tid, atts = task[0]["id"], task[1]
         with self.store.tx() as c:
@@ -531,7 +531,7 @@ class TestAttemptVerdicts(Base):
         self.assertEqual(st[atts[1]["provider"]]["aceptadas"], 0)
 
     def test_report_counts_council_judged_per_answer_as_reviewed(self):
-        from synodia.report import build
+        from chorastra.report import build
         tid, aids = self.store.create_task("council", "x", [{"provider": p, "simulated": False}
                                                              for p in ("agy", "ollama")])
         for a in aids:
@@ -549,7 +549,7 @@ class TestAttemptVerdicts(Base):
 class TestModels(Base):
     """Explicit model selection by rule and effort; agy-claude uses agy's Claude/GPT quota."""
     def test_agy_model_names(self):
-        from synodia.adapters import agy_model, AntigravityClaude
+        from chorastra.adapters import agy_model, AntigravityClaude
         self.assertEqual(agy_model("gemini-4-hydrogen", "low"), "gemini-4-hydrogen-low")
         self.assertEqual(agy_model("opus", "max"), "claude-opus-5-5-high")          # Claude has no xhigh level
         self.assertEqual(agy_model("gemini-4-neon", "max"), "gemini-4-neon-xhigh")
@@ -558,8 +558,8 @@ class TestModels(Base):
             AntigravityClaude().resolve_model("hydrogen", "low")
 
     def test_pick_model_precedence(self):
-        from synodia.cli import pick_model
-        from synodia.policy import load_config
+        from chorastra.cli import pick_model
+        from chorastra.policy import load_config
         cfg = load_config(self.home)
         self.assertEqual(pick_model(cfg, ad.Claude(), "ask", None, None), ("sonnet", "regla"))
         self.assertEqual(pick_model(cfg, ad.Claude(), "ask", "opus", None), ("opus", "pedido"))
@@ -567,7 +567,7 @@ class TestModels(Base):
         self.assertEqual(pick_model(cfg, ad.Codex(), "ask", None, None), (None, "cliente"))
 
     def test_reserve_per_family(self):
-        from synodia.router import reserve_state
+        from chorastra.router import reserve_state
         self.store.observe_quota("agy", "available", "agy usage", window="Gemini Models / Weekly Limit Remaining",
                                  unit="%", remaining=90, resets_at="2099-01-01T00:00:00Z")
         self.store.observe_quota("agy", "limited", "agy usage", window="Claude and GPT models / Weekly Limit Remaining",
@@ -604,7 +604,7 @@ class TestClaudeQuota(Base):
 class TestCodexQuota(Base):
     """account/rateLimits/read yields quota windows; an official reading supersedes earlier manual data."""
     def test_windows_and_supersede(self):
-        from synodia.router import codex_windows, reserve_state, CODEX_SOURCE
+        from chorastra.router import codex_windows, reserve_state, CODEX_SOURCE
         resp = {"rateLimits": {"limitId": "codex", "primary": {"usedPercent": 0, "windowDurationMins": 300,
                 "resetsAt": 4102444800}, "secondary": {"usedPercent": 100, "windowDurationMins": 10080,
                 "resetsAt": 4102444800}}}
@@ -623,7 +623,7 @@ class TestCodexQuota(Base):
 
 class TestStages(Base):
     def test_compare_is_deterministic_and_review_prompt_anonymizes(self):
-        from synodia.stages import compare, review_prompt
+        from chorastra.stages import compare, review_prompt
         task, att = self.run_fakes(["ok", "ok"])
         rep = compare(task, att)
         self.assertEqual(len(rep["respuestas"]), 2)
@@ -636,15 +636,15 @@ class TestStages(Base):
         from contextlib import redirect_stderr, redirect_stdout
         from io import StringIO
         from support_env import override_env
-        from synodia.cli import main
-        from synodia.ficha import guardar
-        from synodia.ui import ask_argv
+        from chorastra.cli import main
+        from chorastra.ficha import guardar
+        from chorastra.ui import ask_argv
 
         guardar(self.home, "casa", "## Decisiones\nLa baliza aprobada es Cobre.")
         argv = ask_argv({"prompt": "Propón el montaje.", "providers": ["fakesolver"],
                          "auditor": "fakeauditor", "project": "casa", "session": "banco"})
         out = StringIO()
-        with override_env("SYNODIA_HOME", str(self.home)), redirect_stdout(out), redirect_stderr(StringIO()):
+        with override_env("CHORASTRA_HOME", str(self.home)), redirect_stdout(out), redirect_stderr(StringIO()):
             self.assertEqual(main(argv[4:]), 0)
         result = json.loads(out.getvalue())
         self.assertEqual(result["audit"]["status"], "completed")
@@ -660,11 +660,11 @@ class TestStages(Base):
         from contextlib import redirect_stderr, redirect_stdout
         from io import StringIO
         from support_env import override_env
-        from synodia.cli import main
+        from chorastra.cli import main
 
         for solver, auditor, status in [("fake", "fake:fail", "failed"), ("fake:fail", "fake", "skipped")]:
             out = StringIO()
-            with override_env("SYNODIA_HOME", str(self.home)), redirect_stdout(out), redirect_stderr(StringIO()):
+            with override_env("CHORASTRA_HOME", str(self.home)), redirect_stdout(out), redirect_stderr(StringIO()):
                 self.assertEqual(main(["ask", "prueba", "-p", solver, "--auditor", auditor, "--json"]), 3)
             result = json.loads(out.getvalue())
             self.assertEqual(result["audit"]["status"], status)
@@ -679,11 +679,11 @@ class TestStages(Base):
         from contextlib import redirect_stderr, redirect_stdout
         from io import StringIO
         from support_env import override_env
-        from synodia.cli import main
+        from chorastra.cli import main
 
         (self.home / "config.json").write_text(json.dumps({**DEFAULT_CONFIG, "allow_commercial": True}),
                                                encoding="utf-8")
-        with override_env("SYNODIA_HOME", str(self.home)), redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+        with override_env("CHORASTRA_HOME", str(self.home)), redirect_stdout(StringIO()), redirect_stderr(StringIO()):
             self.assertEqual(main(["ask", "laboral", "-p", "fake", "--auditor", "codex", "--data", "work"]), 2)
             self.assertEqual(main(["ask", "simulada", "-p", "fake", "--auditor", "fakeauditor", "--estimar"]), 0)
         self.assertEqual(self.store.query("SELECT id FROM tasks"), [])
@@ -691,7 +691,7 @@ class TestStages(Base):
 
 class TestMapAndReport(Base):
     def test_map_lists_purpose_symbols_and_methods(self):
-        from synodia.structure import build_map
+        from chorastra.structure import build_map
         repo = self.home / "r3"
         (repo / "pkg").mkdir(parents=True)
         (repo / "pkg" / "m.py").write_text('"""Módulo de prueba."""\nclass A:\n    def run(self):\n        pass\n'
@@ -704,7 +704,7 @@ class TestMapAndReport(Base):
         self.assertIn("README.md (2) — Título · Uso:2", text)
 
     def test_report_counts_only_human_verdicts_as_accepted_and_skips_simulated(self):
-        from synodia.report import build
+        from chorastra.report import build
         task, _ = self.run_fakes(["ok"])
         rep = build(self.store, 1)
         self.assertEqual(rep["tareas_reales"], 0)                  # simulated: excluded from report
@@ -716,15 +716,15 @@ class TestMapAndReport(Base):
         self.assertEqual(build(self.store, 1)["aceptadas"], 1)
 
     def test_audit_cost_counts_without_treating_a_review_as_a_second_deliverable(self):
-        from synodia.ficha_cli import elegibles
-        from synodia.report import build
+        from chorastra.ficha_cli import elegibles
+        from chorastra.report import build
 
         task, aids = self.store.create_task("ask", "Solución", [{"provider": "codex"}],
-                                            meta={"project": "synodia", "verdict": "aceptada"})
+                                            meta={"project": "chorastra", "verdict": "aceptada"})
         self.store.claim(aids[0])
         self.store.attempt_finish(aids[0], "succeeded", output="solución", usage={"input_total": 70})
         _, aids = self.store.create_task("critique", "Auditoría", [{"provider": "agy"}],
-                                         meta={"project": "synodia", "verdict": "aceptada", "automatic_audit": True},
+                                         meta={"project": "chorastra", "verdict": "aceptada", "automatic_audit": True},
                                          parent_id=task)
         self.store.claim(aids[0])
         self.store.attempt_finish(aids[0], "succeeded", output="revisión", usage={"input_total": 30})
@@ -734,14 +734,14 @@ class TestMapAndReport(Base):
                          (1, 1, 100))
         self.assertEqual(report["auditorias_automaticas"],
                          {"total": 1, "por_estado": {"completed": 1}, "entrada_comercial": 30})
-        self.assertEqual([row["id"] for row in elegibles(self.store, "synodia")], [task])
+        self.assertEqual([row["id"] for row in elegibles(self.store, "chorastra")], [task])
 
 
 class TestUi(Base):
     def test_project_ficha_and_dry_context(self):
         import urllib.error
         import urllib.request
-        from synodia import capas, ficha, ui
+        from chorastra import capas, ficha, ui
 
         original = "## Objetivo\nLa baliza de pruebas se llama Delta."
         ficha.guardar(self.home, "demo", original)
@@ -757,7 +757,7 @@ class TestUi(Base):
 
         def request(path, body=None):
             raw = None if body is None else json.dumps(body).encode()
-            req = urllib.request.Request(base + path, raw, {"X-Synodia-Token": server.token, "Content-Type": "application/json"})
+            req = urllib.request.Request(base + path, raw, {"X-Chorastra-Token": server.token, "Content-Type": "application/json"})
             try:
                 with opener.open(req, timeout=5) as res:
                     return res.status, json.load(res)
@@ -798,7 +798,7 @@ class TestUi(Base):
         import urllib.request
         import urllib.error
         from http.server import ThreadingHTTPServer
-        from synodia import ui
+        from chorastra import ui
         srv = ThreadingHTTPServer(("127.0.0.1", 0), ui.Handler)
         port = srv.server_address[1]
         srv.home, srv.token, srv.children = self.home, "Zq9x-T0K-unico", []
@@ -808,7 +808,7 @@ class TestUi(Base):
         def call(path, host=None, token=None, body=None):
             h = {"Content-Type": "application/json"}
             if host: h["Host"] = host
-            if token: h["X-Synodia-Token"] = token
+            if token: h["X-Chorastra-Token"] = token
             req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=body, headers=h)
             try:
                 with opener.open(req, timeout=10) as r:
@@ -834,8 +834,8 @@ class TestUi(Base):
             srv.shutdown(); srv.server_close()
 
     def test_state_marks_session_tasks_and_listing_keeps_brief_history(self):
-        from synodia.sessions import listing
-        from synodia.ui import state
+        from chorastra.sessions import listing
+        from chorastra.ui import state
         for i in range(4):
             self.store.create_task("ask", f"turno {i}", [{"provider": "ollama", "simulated": True}],
                                    meta={"project": "casa", "session": "s1"})
@@ -850,7 +850,7 @@ class TestUi(Base):
 
     def test_page_is_the_approved_console_and_self_contained(self):
         import re
-        from synodia.ui import CLASSIC as PAGE      # classic console remains at /clasica
+        from chorastra.ui import CLASSIC as PAGE      # classic console remains at /clasica
         page = PAGE.read_text(encoding="utf-8")
         for pane in ('id="p-proj"', 'id="p-chat"', 'id="p-net"', 'id="p-quota"', 'id="status"'):
             self.assertIn(pane, page)
@@ -859,7 +859,7 @@ class TestUi(Base):
         self.assertIn('<details id="c-pick">', page)               # model picker folded onto a single line
 
     def test_page_animates_only_while_something_is_alive(self):
-        from synodia.ui import CLASSIC as PAGE      # classic console remains at /clasica
+        from chorastra.ui import CLASSIC as PAGE      # classic console remains at /clasica
         page = PAGE.read_text(encoding="utf-8")
         self.assertEqual(page.count("requestAnimationFrame("), 1)    # single frame-scheduling site...
         self.assertIn("if (animating && !document.hidden && !anim) anim = requestAnimationFrame", page)  # ...and guarded
@@ -868,7 +868,7 @@ class TestUi(Base):
         self.assertNotIn("@keyframes", page)                        # no permanent CSS animations
 
     def test_page_guards_found_in_independent_review(self):
-        from synodia.ui import CLASSIC as PAGE      # classic console remains at /clasica
+        from chorastra.ui import CLASSIC as PAGE      # classic console remains at /clasica
         page = PAGE.read_text(encoding="utf-8")
         self.assertIn("if (polling) { pollAgain = true; return; }", page)     # single polling chain
         self.assertIn("if (document.hidden && !(notifyOn && busy())) return;", page)  # hidden tab: no polling unless a notification is pending
@@ -879,7 +879,7 @@ class TestUi(Base):
     def test_page_script_parses(self):
         import re
         import shutil
-        from synodia.ui import CLASSIC as PAGE      # classic console remains at /clasica
+        from chorastra.ui import CLASSIC as PAGE      # classic console remains at /clasica
         node = shutil.which("node")
         if not node:
             self.skipTest("node no está instalado: la sintaxis se verifica en el navegador")
@@ -890,7 +890,7 @@ class TestUi(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
 
     def test_ask_argv_is_validated_and_never_uses_a_shell(self):
-        from synodia.ui import ask_argv
+        from chorastra.ui import ask_argv
         argv = ask_argv({"prompt": "hola; rm -rf /", "providers": ["ollama"], "data": "public", "effort": "low"})
         self.assertEqual(argv[-2:], ["--", "hola; rm -rf /"])               # single argument, no shell
         self.assertEqual(ask_argv({"prompt": "--use-reserve", "providers": ["ollama"]})[-2:], ["--", "--use-reserve"])
@@ -907,12 +907,12 @@ class TestUi(Base):
 
 class TestGuards(Base):
     def test_child_env_strips_session_secrets_and_marks_depth(self):
-        from synodia.guard import child_env
+        from chorastra.guard import child_env
         env = child_env({"CLAUDE_CODE_MESSAGING_TOKEN": "s", "CLAUDECODE": "1", "ANTHROPIC_BASE_URL": "u",
-                         "SYNODIA_HOME": "h", "PATH": "p"}, "T-1", "A-1")
+                         "CHORASTRA_HOME": "h", "PATH": "p"}, "T-1", "A-1")
         self.assertEqual(env["PATH"], "p")
         self.assertFalse(any(k.startswith(("CLAUDE", "ANTHROPIC")) for k in env))
-        self.assertEqual((env["SYNODIA_DEPTH"], env["SYNODIA_TASK"]), ("1", "T-1"))
+        self.assertEqual((env["CHORASTRA_DEPTH"], env["CHORASTRA_TASK"]), ("1", "T-1"))
 
     def test_agent_inside_an_attempt_cannot_launch_orq(self):
         task, att = self.run_fakes(["nest"])
@@ -921,8 +921,8 @@ class TestGuards(Base):
         self.assertIn("anidamiento", att[0]["output"])
 
     def test_nesting_detected_by_ancestor_even_without_env(self):
-        from synodia.guard import check_nesting
-        from synodia.policy import PolicyError
+        from chorastra.guard import check_nesting
+        from chorastra.policy import PolicyError
         tid, aids = self.store.create_task("ask", "x", [{"provider": "agy", "simulated": False}])
         self.store.claim(aids[0]); self.store.attempt_running(aids[0], 4242)
         with self.assertRaises(PolicyError):
@@ -930,8 +930,8 @@ class TestGuards(Base):
         check_nesting(self.store, chain=[(999, "python.exe")])        # no ancestor attempt: passes
 
     def test_self_call_requires_explicit_flag(self):
-        from synodia.guard import running_inside, check_self_call
-        from synodia.policy import PolicyError
+        from chorastra.guard import running_inside, check_self_call
+        from chorastra.policy import PolicyError
         inside = running_inside(environ={"CLAUDECODE": "1"}, chain=[(1, "codex.exe")])
         self.assertEqual(inside, {"claude", "codex"})
         self.assertEqual(running_inside(environ={}, chain=[(1, "claude.exe")]), set())  # desktop app
@@ -945,22 +945,24 @@ class TestGuards(Base):
         check_self_call(ad.Antigravity(), False, inside)
 
     def test_manipulated_depth_is_treated_as_nested(self):
-        from synodia.guard import check_nesting, child_env
-        from synodia.policy import PolicyError
+        from chorastra.guard import check_nesting, child_env
+        from chorastra.policy import PolicyError
         for raw in ("-10", "x", "2"):
-            os.environ["SYNODIA_DEPTH"] = raw
+            os.environ["CHORASTRA_DEPTH"] = raw
             try:
                 with self.assertRaises(PolicyError):
                     check_nesting(self.store, chain=[])
-                self.assertGreaterEqual(int(child_env({}, "T", "A")["SYNODIA_DEPTH"]), 1)
+                self.assertGreaterEqual(int(child_env({}, "T", "A")["CHORASTRA_DEPTH"]), 1)
             finally:
-                del os.environ["SYNODIA_DEPTH"]
+                del os.environ["CHORASTRA_DEPTH"]
 
     def test_child_env_strips_other_clients_and_secret_like_names(self):
-        from synodia.guard import child_env
+        from chorastra.guard import child_env
         env = child_env({"CODEX_THREAD_ID": "t", "CODEX_HOME": "h", "GH_TOKEN": "g", "MY_SERVICE_SECRET": "x",
-                         "AWS_PROFILE": "p", "SystemRoot": "C:/Windows"}, "T", "A")
-        self.assertEqual({k for k in env if not k.startswith("SYNODIA_")}, {"CODEX_HOME", "SystemRoot"})
+                         "AWS_PROFILE": "p", "SYNODIA_PRIVATE_VALUE": "x", "SystemRoot": "C:/Windows"}, "T", "A")
+        markers = {"CHORASTRA_DEPTH", "CHORASTRA_TASK", "CHORASTRA_ATTEMPT", "SYNODIA_DEPTH"}
+        self.assertEqual(set(env) - markers, {"CODEX_HOME", "SystemRoot"})
+        self.assertEqual(env["SYNODIA_DEPTH"], env["CHORASTRA_DEPTH"])
 
     @unittest.skipUnless(os.name == "nt", "Job Objects solo en Windows")
     def test_orphaned_orq_launch_is_caught_by_the_attempt_job(self):
@@ -968,8 +970,8 @@ class TestGuards(Base):
         self.assertIn("anidamiento", att[0]["output"])           # parent died: detected via the Job Object
 
     def test_burst_brake_and_daily_budget(self):
-        from synodia.guard import check_spend
-        from synodia.policy import PolicyError
+        from chorastra.guard import check_spend
+        from chorastra.policy import PolicyError
         cfg = {"burst_window_s": 600, "burst_max_commercial": 2, "daily_input_budget": {"agy": 1000}}
         for _ in range(2):
             tid, aids = self.store.create_task("ask", "x", [{"provider": "agy", "simulated": False}])
@@ -995,19 +997,19 @@ class TestMemory(Base):
         st.add_note("evidence", "Claude turno nuevo 5,4K de entrada")
 
     def test_brief_always_has_objective_rules_and_filters_by_task(self):
-        from synodia.memory import brief
+        from chorastra.memory import brief
         self.seed()
         b = brief(self.store, "synodia", "¿cuánto costó la corrección con Qwen?")
         self.assertIn("Ser más eficiente", b["text"]); self.assertIn("Preserve protected folders", b["text"])  # global
         self.assertNotIn("otro proyecto", b["text"])
         self.assertIn("normalizar_espacios", b["text"])
         self.assertNotIn("Claude turno nuevo", b["text"])                 # evidence unrelated to the task
-        from synodia import messages
+        from chorastra import messages
         self.assertTrue(b["omitted"])                                      # explicit omissions by id
         self.assertIn(messages.text("memory_brief_omitted", count=len(b["omitted"]), items="").split("(")[0], b["text"])
 
     def test_brief_respects_budget_but_keeps_objective_and_rules(self):
-        from synodia.memory import brief
+        from chorastra.memory import brief
         self.seed()
         for i in range(40):
             self.store.add_note("next", f"Acción pendiente número {i} con bastante texto para ocupar espacio")
@@ -1017,7 +1019,7 @@ class TestMemory(Base):
         self.assertGreater(len(b["omitted"]), 30)
 
     def test_agent_proposals_stay_pending_until_accepted(self):
-        from synodia.memory import record_proposals, brief, proposals_from
+        from chorastra.memory import record_proposals, brief, proposals_from
         out = "Respuesta.\nMEMORIA(next): Probar Strata IQ4 en el puerto 48182\nMEMORIA(foo): ignorada\n"
         self.assertEqual(proposals_from(out), [("next", "Probar Strata IQ4 en el puerto 48182")])
         att = [{"status": "succeeded", "simulated": 0, "output": out, "task_id": "T-1", "id": "A-1"},
@@ -1026,14 +1028,14 @@ class TestMemory(Base):
         self.assertEqual(len(ids), 1)
         self.assertEqual(record_proposals(self.store, att), [])            # no duplicates
         self.assertNotIn("Strata", brief(self.store)["text"])               # proposal: excluded until accepted
-        from synodia.handoff import render
+        from chorastra.handoff import render
         self.assertNotIn("Strata IQ4", render(self.store, Path(".")))
         with self.store.tx() as c:
             c.execute("UPDATE notes SET state='active' WHERE id=?", (ids[0],))
         self.assertIn("Strata", brief(self.store)["text"])
 
     def test_rev05_rules_whole_short_codes_and_kinds_in_omissions(self):
-        from synodia.memory import brief, terms
+        from chorastra.memory import brief, terms
         regla = "No hacer X. " * 40                                          # > 240 characters
         self.store.add_note("rule", regla.strip())
         self.store.add_note("decision", "D15 fija la memoria por paquetes")
@@ -1043,7 +1045,7 @@ class TestMemory(Base):
         b = brief(self.store, "synodia", "¿Qué dice D15?")
         self.assertIn(regla.strip(), b["text"])                               # full rule preserved
         self.assertIn("D15 fija", b["text"])
-        from synodia import messages
+        from chorastra import messages
         self.assertRegex(b["text"], r"decision \d+")                          # omission includes kind
         self.assertIn(messages.text("memory_brief_pending", count=1), b["text"])
 
@@ -1060,7 +1062,7 @@ class TestMemory(Base):
 
 class TestHealthAndReport(Base):
     def test_report_counts_claude_as_commercial_and_quality_by_mode(self):
-        from synodia.report import build
+        from chorastra.report import build
         tid, aids = self.store.create_task("council", "x", [{"provider": "claude", "simulated": False},
                                                             {"provider": "ollama", "simulated": False}])
         for aid, n in zip(aids, (5000, 300)):
@@ -1073,9 +1075,9 @@ class TestHealthAndReport(Base):
         self.assertEqual(rep["por_modo"]["council"]["entrada_comercial"], 5000)
 
     def test_check_flags_orphans_relevables_and_dismiss(self):
-        from synodia import messages
-        from synodia.health import checks
-        from synodia.policy import DEFAULT_CONFIG
+        from chorastra import messages
+        from chorastra.health import checks
+        from chorastra.policy import DEFAULT_CONFIG
         what_handoff = messages.text("health_what_handoff", DEFAULT_CONFIG)
         tid, aids = self.store.create_task("ask", "x", [{"provider": "agy", "simulated": False}])
         self.store.claim(aids[0]); self.store.attempt_running(aids[0], 4)
@@ -1095,29 +1097,29 @@ class TestHealthAndReport(Base):
 class TestLocalAndFree(Base):
     def test_local_profiles_and_ollama_discovery(self):
         from unittest.mock import patch
-        from synodia.local_models import discover_ollama, profiles
+        from chorastra.local_models import discover_ollama, profiles
         self.assertEqual(profiles(DEFAULT_CONFIG), [])
         self.assertEqual(profiles({"local_models": LOCAL_MODELS})[1]["url"],
                          "http://127.0.0.1:12345/v1/chat/completions")
         for bad_url in ("https://example.test", "http://guest@localhost:11434", "http://localhost:8080"):
             with self.assertRaises(PolicyError):
                 profiles({"local_models": [{**LOCAL_MODELS[0], "url": bad_url}]})
-        with patch("synodia.local_models.urllib.request.build_opener") as opener:
+        with patch("chorastra.local_models.urllib.request.build_opener") as opener:
             response = opener.return_value.open.return_value.__enter__.return_value
             response.read.return_value = b'{"models":[{"name":"example:latest"},{"model":"excluded:latest"}]}'
-            with patch("synodia.local_models.owner_restrictions", return_value={"excluded:latest"}):
+            with patch("chorastra.local_models.owner_restrictions", return_value={"excluded:latest"}):
                 self.assertEqual(discover_ollama(), ["example:latest"])
                 opener.return_value.open.assert_called_once_with("http://127.0.0.1:11434/api/tags", timeout=3)
 
     def test_ensure_up_skips_non_strata_and_running_servers(self):
-        from synodia.localserve import ensure_up
+        from chorastra.localserve import ensure_up
         reg = ad.registry({"local_models": LOCAL_MODELS})
         self.assertIsNone(ensure_up(reg["ollama"], {}, up=lambda x: False))     # Ollama loads on its own
         self.assertIsNone(ensure_up(reg["qwen-iq4"], {}, up=lambda x: True))    # already running: left untouched
 
     def test_ensure_up_reports_missing_launcher(self):
-        from synodia.localserve import ensure_up
-        from synodia.policy import PolicyError
+        from chorastra.localserve import ensure_up
+        from chorastra.policy import PolicyError
         with self.assertRaises(PolicyError):
             ensure_up(ad.registry({"local_models": LOCAL_MODELS})["qwen-iq4"], {"strata_launcher": str(self.home / "no.py")}, up=lambda x: False)
 
@@ -1125,13 +1127,13 @@ class TestLocalAndFree(Base):
 class TestVerdictSources(unittest.TestCase):
     """Claude verdicts require a note; human verdicts take precedence; the report tracks agreement."""
     def test_claude_then_human(self):
-        from synodia.report import build
+        from chorastra.report import build
         with tempfile.TemporaryDirectory() as d:
-            env = {**os.environ, "SYNODIA_HOME": d, "PYTHONPATH": str(ROOT)}
-            run = lambda *a: subprocess.run([sys.executable, "-B", "-m", "synodia", *a], cwd=ROOT, env=env,
+            env = {**os.environ, "CHORASTRA_HOME": d, "PYTHONPATH": str(ROOT)}
+            run = lambda *a: subprocess.run([sys.executable, "-B", "-m", "chorastra", *a], cwd=ROOT, env=env,
                                             capture_output=True, text=True, encoding="utf-8", stdin=subprocess.DEVNULL)
             run("ask", "hola", "-p", "fake", "--data", "synthetic")
-            st = Store(Path(d) / "synodia.db")
+            st = Store(Path(d) / "chorastra.db")
             tid = st.query("SELECT id FROM tasks")[0]["id"]
             self.assertNotEqual(run("verdict", tid, "aceptada", "--por", "claude").returncode, 0)   # missing note
             self.assertEqual(run("verdict", tid, "aceptada", "--por", "claude", "--note", "ok").returncode, 0)
@@ -1148,7 +1150,7 @@ class TestVerdictSources(unittest.TestCase):
 class TestFindExe(unittest.TestCase):
     """Claude installed outside the inherited PATH (e.g. app opened before installation) is still found."""
     def test_known_location_when_path_is_stale(self):
-        import synodia.adapters as A
+        import chorastra.adapters as A
         with tempfile.TemporaryDirectory() as d:
             exe = os.path.join(d, "claude.exe"); open(exe, "w").close()
             old_which, old_known = A.shutil.which, dict(A.KNOWN_EXE)
@@ -1164,7 +1166,7 @@ class TestFindExe(unittest.TestCase):
 class TestSpanishSymbols(unittest.TestCase):
     """Spanish questions without identifiers resolve to real symbols in this repo without calling a model."""
     def test_questions_reach_real_symbols(self):
-        from synodia.context import symbol_terms
+        from chorastra.context import symbol_terms
         cases = {"¿Dónde se bloquea el anidamiento de agentes?": "check_nesting",
                  "¿Qué arma el paquete de memoria para un agente?": "brief",
                  "¿Cómo se levanta Strata bajo demanda?": "ensure_up",
@@ -1174,8 +1176,8 @@ class TestSpanishSymbols(unittest.TestCase):
             self.assertEqual(names[0], want, (q, names))
 
     def test_unrelated_question_stays_below_threshold(self):
-        from synodia.context import symbol_terms
-        from synodia.context import pick_symbols
+        from chorastra.context import symbol_terms
+        from chorastra.context import pick_symbols
         self.assertEqual(pick_symbols(symbol_terms("¿Qué tiempo hace hoy en Santiago?", ROOT)), [])
         self.assertEqual(pick_symbols(symbol_terms("¿Dónde se bloquea el anidamiento de agentes?", ROOT))[0],
                          "check_nesting")
@@ -1185,7 +1187,7 @@ class TestSpanishSymbols(unittest.TestCase):
         import contextlib
         import io
         from unittest import mock
-        from synodia.cli import main
+        from chorastra.cli import main
 
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "home"
@@ -1199,10 +1201,10 @@ class TestSpanishSymbols(unittest.TestCase):
             for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "b"]):
                 subprocess.run(["git", "-C", str(repo), *args], check=True, stdin=subprocess.DEVNULL)
             out, err = io.StringIO(), io.StringIO()
-            with override_env("SYNODIA_HOME", str(home)), \
+            with override_env("CHORASTRA_HOME", str(home)), \
                     contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 rc = main(["context", "auto", "--question", "¿Cuándo reserva cuota y guarda evento?", "--repo", str(repo)])
-            from synodia import messages
+            from chorastra import messages
             self.assertEqual(rc, 0, err.getvalue())
             self.assertIn(messages.text("cli_symbols_chosen", {}, scored="reserva_cuota=5, evento_uso=3"),
                           err.getvalue())
@@ -1278,7 +1280,7 @@ class TestProviderParserFixtures(unittest.TestCase):
         self.assertEqual(r.error_class, "rate_limited")
 
     def test_httpcall_refuses_non_loopback(self):
-        p = subprocess.run([sys.executable, "-B", "-m", "synodia.httpcall"], cwd=ROOT, capture_output=True, text=True,
+        p = subprocess.run([sys.executable, "-B", "-m", "chorastra.httpcall"], cwd=ROOT, capture_output=True, text=True,
                            input=json.dumps({"url": "http://example.com/x", "style": "ollama", "model": "m",
                                              "prompt": "p"}))
         self.assertEqual(p.returncode, 2)
@@ -1289,14 +1291,14 @@ class TestIndependenceAndHandoff(Base):
     def test_product_source_never_references_claw(self):
         import re
         invocation = re.compile(r"clawo|claw[-_]orchestrator|open(?:claw)|18796", re.I)
-        for f in (ROOT / "synodia").glob("*.py"):
+        for f in (ROOT / "chorastra").glob("*.py"):
             self.assertIsNone(invocation.search(f.read_text(encoding="utf-8")), f.name)
 
     def test_cli_runs_without_claw_on_path(self):
         env = {k: v for k, v in os.environ.items()}
         env["PATH"] = os.pathsep.join(p for p in env.get("PATH", "").split(os.pathsep) if "npm" not in p.lower())
-        env["SYNODIA_HOME"] = str(self.home / "cli")
-        p = subprocess.run([sys.executable, "-B", "-m", "synodia", "ask", "hola", "-p", "fake"], cwd=ROOT, env=env,
+        env["CHORASTRA_HOME"] = str(self.home / "cli")
+        p = subprocess.run([sys.executable, "-B", "-m", "chorastra", "ask", "hola", "-p", "fake"], cwd=ROOT, env=env,
                            capture_output=True, text=True, encoding="utf-8")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("eco:hola", p.stdout)

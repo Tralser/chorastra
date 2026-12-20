@@ -17,8 +17,8 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 from support_env import override_env
 
-from synodia import app, asistente, cli, handoff, health, memory, messages, models, orquesta, policy, term
-from synodia.store import Store
+from chorastra import app, asistente, cli, handoff, health, memory, messages, models, orquesta, policy, term
+from chorastra.store import Store
 
 
 def _write_cfg(home: Path, lang: str = "en", **extra) -> dict:
@@ -31,7 +31,7 @@ def _write_cfg(home: Path, lang: str = "en", **extra) -> dict:
 
 def _run_cli(home: Path, argv: list[str]) -> tuple[int, str, str]:
     out, err = io.StringIO(), io.StringIO()
-    with override_env("SYNODIA_HOME", str(home)), \
+    with override_env("CHORASTRA_HOME", str(home)), \
             contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         rc = cli.main(argv)
     return rc, out.getvalue(), err.getvalue()
@@ -78,7 +78,7 @@ class TestCliBugsRegression(unittest.TestCase):
                 self.assertIn(prefix, flat)
                 self.assertIn("codex:", flat)
                 self.assertIn(fixed_msg, flat)
-                self.assertEqual(Store(self.home / "synodia.db").query("SELECT count(*) n FROM tasks")[0]["n"], 0)
+                self.assertEqual(Store(self.home / "chorastra.db").query("SELECT count(*) n FROM tasks")[0]["n"], 0)
 
                 rc_work, _, err_work = _run_cli(self.home, ["ask", "Internal doc", "-p", "codex", "--data", "work", "--estimate"])
                 self.assertEqual(rc_work, 2)
@@ -102,7 +102,7 @@ class TestCliBugsRegression(unittest.TestCase):
 
         rc3, _, err3 = _run_cli(self.home, ["context", "--repo", str(repo)])
         self.assertEqual(rc3, 2)
-        self.assertIn("synodia context auto", err3)
+        self.assertIn("chorastra context auto", err3)
 
     def test_04_cancel_missing_task_returns_nonzero(self) -> None:
         _write_cfg(self.home, "en")
@@ -128,12 +128,12 @@ class TestCliBugsRegression(unittest.TestCase):
         for line in rendered_es.splitlines():
             self.assertLessEqual(len(line), 80, line)
 
-        st = Store(self.home / "synodia.db")
+        st = Store(self.home / "chorastra.db")
         # Exercise real models.overview() output deterministically (regardless of installed clients on CI).
         with (
-            mock.patch("synodia.adapters.Codex.available", return_value=True),
-            mock.patch("synodia.adapters.Claude.available", return_value=True),
-            mock.patch("synodia.adapters.Antigravity.available", return_value=True),
+            mock.patch("chorastra.adapters.Codex.available", return_value=True),
+            mock.patch("chorastra.adapters.Claude.available", return_value=True),
+            mock.patch("chorastra.adapters.Antigravity.available", return_value=True),
         ):
             real_rows = models.overview(st, cfg_en)
             rendered_real_en = models.render(real_rows, cfg_en, theme=th80)
@@ -181,7 +181,7 @@ class TestCliBugsRegression(unittest.TestCase):
         self.assertEqual(skipped[0], ("a", "disabled"))
         self.assertEqual(skipped[1], ("b", "no status"))
 
-        # #10 asistente.py (`synodia init`)
+        # #10 asistente.py (`chorastra init`)
         empty_dir = self.home / "proj"
         empty_dir.mkdir()
         rc, out, err = _run_cli(self.home, ["init", str(empty_dir)])
@@ -191,11 +191,11 @@ class TestCliBugsRegression(unittest.TestCase):
         self.assertNotIn("Falta AGENTS.md", out)
 
         # #11 memory.py brief()
-        st = Store(self.home / "synodia.db")
+        st = Store(self.home / "chorastra.db")
         st.add_note("decision", "Keep core dependency-free", project="demo")
         st.add_note("next", "pending item", project="demo", state="proposed")
         bundle = memory.brief(st, "demo", "other", cfg=cfg_en)
-        self.assertIn("# Memory for demo (Synodia)", bundle["text"])
+        self.assertIn("# Memory for demo (Chorastra)", bundle["text"])
         self.assertIn("Not included", bundle["text"])
         self.assertIn("Unaccepted agent proposals: 1", bundle["text"])
 
@@ -237,7 +237,7 @@ class TestCliBugsRegression(unittest.TestCase):
         self.assertNotIn("preguntar", out)
 
         _write_cfg(self.home, "es")
-        nid = st.add_note("decision", "nota es", project="synodia")
+        nid = st.add_note("decision", "nota es", project="chorastra")
         rc, out, _ = _run_cli(self.home, ["note", "show", str(nid)])
         self.assertEqual(rc, 0)
         self.assertIn("activa", out)

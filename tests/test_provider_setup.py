@@ -4,14 +4,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from synodia import provider_setup
-from synodia.policy import PolicyError, load_config
+from chorastra import provider_setup
+from chorastra.policy import PolicyError, load_config
 
 
 class TestProviderSetup(unittest.TestCase):
     def test_auth_check_process_never_returns_client_output(self):
-        with patch("synodia.provider_setup.adapters.native_exe", return_value="example"), \
-                patch("synodia.provider_setup.subprocess.run") as run:
+        with patch("chorastra.provider_setup.adapters.native_exe", return_value="example"), \
+                patch("chorastra.provider_setup.subprocess.run") as run:
             run.return_value.returncode = 1
             self.assertEqual(provider_setup._client_status("agy", ("login", "--status")), "signed_out")
             self.assertEqual(run.call_args.kwargs["stdout"], provider_setup.subprocess.DEVNULL)
@@ -20,7 +20,7 @@ class TestProviderSetup(unittest.TestCase):
     def test_explicit_setup_preserves_policy_and_adds_detected_model(self):
         with tempfile.TemporaryDirectory() as temporary:
             home = Path(temporary)
-            with patch("synodia.provider_setup.discover_ollama", return_value=["example:latest"]):
+            with patch("chorastra.provider_setup.discover_ollama", return_value=["example:latest"]):
                 with self.assertRaises(PolicyError):
                     provider_setup.select_local(home, "invented")
                 name = provider_setup.select_local(home, "example:latest")

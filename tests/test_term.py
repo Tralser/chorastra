@@ -1,9 +1,9 @@
-"""Tests for synodia.term: colors, symbols, bars, truncation, tables, and fallbacks."""
+"""Tests for chorastra.term: colors, symbols, bars, truncation, tables, and fallbacks."""
 import contextlib
 import io
 import unittest
 
-from synodia import term
+from chorastra import term
 
 
 class FakeStream(io.StringIO):
@@ -68,17 +68,17 @@ class TestColorAndEncodingDetection(unittest.TestCase):
 class TestThemeRendering(unittest.TestCase):
     def test_24bit_and_16color_ansi_codes(self):
         t24 = term.Theme(color_mode="24", unicode_ok=True, width=80)
-        s24 = t24.style("Synodia", "brass_bright", bold=True)
+        s24 = t24.style("Chorastra", "brass_bright", bold=True)
         self.assertIn("\x1b[1;38;2;240;176;70m", s24)
         self.assertTrue(s24.endswith("\x1b[0m"))
-        self.assertEqual(term.strip_ansi(s24), "Synodia")
+        self.assertEqual(term.strip_ansi(s24), "Chorastra")
 
         t16 = term.Theme(color_mode="16", unicode_ok=True, width=80)
         s16 = t16.style("ready", "cyan")
         self.assertEqual(s16, "\x1b[96mready\x1b[0m")
 
         t0 = term.Theme(color_mode="none", unicode_ok=True, width=80)
-        self.assertEqual(t0.style("Synodia", "brass_bright", bold=True), "Synodia")
+        self.assertEqual(t0.style("Chorastra", "brass_bright", bold=True), "Chorastra")
 
     def test_symbols_unicode_and_ascii(self):
         tu = term.Theme(color_mode="none", unicode_ok=True, width=80)
@@ -169,12 +169,12 @@ class TestCheckAndModelsPlanetarium(unittest.TestCase):
     def _seeded_store(self, temp_dir):
         import time
         from pathlib import Path
-        from synodia.store import Store
+        from chorastra.store import Store
 
         now = time.time()
         in_2h = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + 7200))
         in_3d = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + 3 * 86400))
-        store = Store(Path(temp_dir) / "synodia.db")
+        store = Store(Path(temp_dir) / "chorastra.db")
         store.observe_quota("codex", "available", "codex app-server", window="Five Hour Limit Remaining", remaining=3.0, resets_at=in_2h)
         store.observe_quota("codex", "available", "codex app-server", window="Weekly Limit Remaining", remaining=48.0, resets_at=in_3d)
         store.observe_quota("agy", "available", "agy", scope="Gemini Models", window="Gemini Models / Five Hour Limit Remaining", remaining=96.0)
@@ -183,8 +183,8 @@ class TestCheckAndModelsPlanetarium(unittest.TestCase):
 
     def test_check_and_models_fit_80_and_120_cols_plain_ascii_and_bilingual(self):
         import tempfile
-        from synodia import health, models
-        from synodia.policy import DEFAULT_CONFIG
+        from chorastra import health, models
+        from chorastra.policy import DEFAULT_CONFIG
 
         with tempfile.TemporaryDirectory() as tmp:
             store = self._seeded_store(tmp)
@@ -243,7 +243,7 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
         import tempfile
         from pathlib import Path
         from unittest.mock import patch
-        from synodia import cli, messages, provider_setup
+        from chorastra import cli, messages, provider_setup
 
         def build_parser_for(home_dir):
             cap = {}
@@ -255,7 +255,7 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
 
             argparse.ArgumentParser.parse_args = fake
             try:
-                with patch.dict(os.environ, {"SYNODIA_HOME": str(home_dir)}):
+                with patch.dict(os.environ, {"CHORASTRA_HOME": str(home_dir)}):
                     cli.main(["check"])
             except SystemExit:
                 pass
@@ -311,12 +311,12 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
         import tempfile
         import time
         from pathlib import Path
-        from synodia import agent, cli, consumo, memory, orquestar, permisos, report, workcopy
-        from synodia.policy import DEFAULT_CONFIG
-        from synodia.store import Store
+        from chorastra import agent, cli, consumo, memory, orquestar, permisos, report, workcopy
+        from chorastra.policy import DEFAULT_CONFIG
+        from chorastra.store import Store
 
         with tempfile.TemporaryDirectory() as tmp:
-            store = Store(Path(tmp) / "synodia.db")
+            store = Store(Path(tmp) / "chorastra.db")
             now = time.time()
             in_2h = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + 7200))
             store.observe_quota("codex", "available", "codex", window="Five Hour Limit Remaining", remaining=42.0, resets_at=in_2h)
@@ -357,7 +357,7 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
                 "FROM quota_obs GROUP BY provider, window ORDER BY provider, window"
             )
             rep = report.build(store, 7)
-            bundle = memory.brief(store, "synodia", "caching")
+            bundle = memory.brief(store, "chorastra", "caching")
             model_rows = [
                 {
                     "provider": "codex", "model": "gpt-5.4-codex", "commercial": True, "auto": True,
@@ -382,12 +382,12 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
             }
             diff_files = [
                 {
-                    "path": "synodia/cache.py", "status": "modified", "binary": False,
+                    "path": "chorastra/cache.py", "status": "modified", "binary": False,
                     "plus": 2, "minus": 1,
                     "hunks": [{"id": 0, "header": "@@ -1,2 +1,3 @@", "lines": [(" ", "x = 1"), ("-", "y = 2"), ("+", "y = 3"), ("+", "z = 4")]}],
                 }
             ]
-            approval_rows = [{"ts": now, "task_id": tid, "accion": "aplicar", "via": "cli", "archivos": ["synodia/cache.py"]}]
+            approval_rows = [{"ts": now, "task_id": tid, "accion": "aplicar", "via": "cli", "archivos": ["chorastra/cache.py"]}]
 
             for lang in ("en", "es"):
                 cfg = {**DEFAULT_CONFIG, "language": lang}
@@ -400,7 +400,7 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
                             "quota": cli.render_quota(quota_rows, cfg, theme=th),
                             "consumo": consumo.render_consumo(model_rows, mode_rows, cfg, theme=th),
                             "report": report.render(rep, cfg, theme=th),
-                            "memory": memory.render_brief(bundle, "synodia", cfg, theme=th),
+                            "memory": memory.render_brief(bundle, "chorastra", cfg, theme=th),
                             "orquestador": orquestar.render_orquestador("demo", {"cadena": ["claude", "codex", "ollama"], "ejecutores": ["agy", "ollama"]}, cfg, theme=th),
                             "plan": orquestar.render_plan(tid, "codex", plan_data, cfg, theme=th),
                             "permisos": agent.render_permisos("demo", {"modo": "edicion", "herramientas": None, "umbral_tokens": 50000}, cfg, theme=th),
@@ -431,7 +431,7 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
         import tempfile
         from pathlib import Path
         from unittest.mock import patch
-        from synodia import cli, provider_setup
+        from chorastra import cli, provider_setup
 
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "home"
@@ -440,7 +440,7 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
             proj.mkdir()
             for lang in ("en", "es"):
                 provider_setup.configure_language(home, lang)
-                with patch.dict(os.environ, {"SYNODIA_HOME": str(home), "NO_COLOR": "1"}):
+                with patch.dict(os.environ, {"CHORASTRA_HOME": str(home), "NO_COLOR": "1"}):
                     for argv in (
                         ["--plain", "list"],
                         ["--plain", "quota"],
@@ -490,7 +490,7 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
         import tempfile
         import time
         from pathlib import Path
-        from synodia import cli
+        from chorastra import cli
 
         tty = FakeStream(tty=True, encoding="utf-8")
         th = term.Theme(color_mode="24", unicode_ok=True, width=80, stream=tty)
@@ -518,7 +518,7 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
         import tempfile
         from pathlib import Path
         from unittest.mock import patch
-        from synodia import cli, provider_setup, ui_cmds
+        from chorastra import cli, provider_setup, ui_cmds
 
         cap = {}
         orig = argparse.ArgumentParser.parse_args
@@ -621,12 +621,12 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
                     f"Hidden flag {flag} leaked in `{name} --help`",
                 )
 
-        # 3. `synodia --help all` works via cli.main and web command palette exposes only English IDs.
+        # 3. `chorastra --help all` works via cli.main and web command palette exposes only English IDs.
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             for lang in ("en", "es"):
                 provider_setup.configure_language(home, lang)
-                with patch.dict(os.environ, {"SYNODIA_HOME": str(home)}):
+                with patch.dict(os.environ, {"CHORASTRA_HOME": str(home)}):
                     buf = io.StringIO()
                     with contextlib.redirect_stdout(buf):
                         with self.assertRaises(SystemExit) as cm:
@@ -643,8 +643,8 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
 
 class HiddenCommandAliases(unittest.TestCase):
     def test_usage_and_errors_list_only_canonical_commands(self):
-        from synodia.cli_help import SPANISH_COMMAND_ALIASES, build_parser
-        from synodia.messages import catalog
+        from chorastra.cli_help import SPANISH_COMMAND_ALIASES, build_parser
+        from chorastra.messages import catalog
 
         parser = build_parser(catalog("en"))
         for alias, name in SPANISH_COMMAND_ALIASES.items():
@@ -654,7 +654,7 @@ class HiddenCommandAliases(unittest.TestCase):
                 with contextlib.redirect_stdout(output), self.assertRaises(SystemExit) as error:
                     parser.parse_args([alias, "--help"])
                 self.assertEqual(error.exception.code, 0)
-                self.assertIn(f"synodia {name}", output.getvalue())
+                self.assertIn(f"chorastra {name}", output.getvalue())
         errors = io.StringIO()
         with contextlib.redirect_stderr(errors), self.assertRaises(SystemExit) as error:
             parser.parse_args(["unknown-command"])
@@ -663,8 +663,8 @@ class HiddenCommandAliases(unittest.TestCase):
             self.assertNotIn(f"'{alias}'", errors.getvalue())
 
     def test_complete_help_aligns_wrapped_commands_without_a_marker(self):
-        from synodia.cli_help import build_parser
-        from synodia.messages import catalog
+        from chorastra.cli_help import build_parser
+        from chorastra.messages import catalog
 
         for language in ("en", "es"):
             help_lines = build_parser(catalog(language)).format_help(show_all=True).splitlines()
@@ -676,8 +676,8 @@ class HiddenCommandAliases(unittest.TestCase):
             self.assertEqual(len(set(columns.values())), 1, columns)
 
     def test_spanish_aliases_dispatch_to_the_canonical_handler(self):
-        from synodia.cli_help import SPANISH_COMMAND_ALIASES, build_parser
-        from synodia.messages import catalog
+        from chorastra.cli_help import SPANISH_COMMAND_ALIASES, build_parser
+        from chorastra.messages import catalog
 
         parser = build_parser(catalog("en"))
         samples = {
@@ -701,8 +701,8 @@ class HiddenCommandAliases(unittest.TestCase):
                 self.assertEqual(vars(parser.parse_args([alias, *tail])), vars(parser.parse_args([primary, *tail])))
 
     def test_missing_prompt_uses_the_selected_language(self):
-        from synodia.cli_help import build_parser
-        from synodia.messages import catalog
+        from chorastra.cli_help import build_parser
+        from chorastra.messages import catalog
 
         for language in ("en", "es"):
             labels = catalog(language)

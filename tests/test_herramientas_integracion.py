@@ -16,13 +16,13 @@ sys.path.insert(0, str(ROOT))
 
 from support_env import override_env
 
-from synodia import adapters as ad  # noqa: E402
-from synodia import herramientas as hr  # noqa: E402
-from synodia import messages  # noqa: E402
-from synodia.cli import main as cli_main  # noqa: E402
-from synodia.herramientas_cli import auditoria  # noqa: E402
-from synodia.runner import write_argv  # noqa: E402
-from synodia.store import Store  # noqa: E402
+from chorastra import adapters as ad  # noqa: E402
+from chorastra import herramientas as hr  # noqa: E402
+from chorastra import messages  # noqa: E402
+from chorastra.cli import main as cli_main  # noqa: E402
+from chorastra.herramientas_cli import auditoria  # noqa: E402
+from chorastra.runner import write_argv  # noqa: E402
+from chorastra.store import Store  # noqa: E402
 
 
 class TestHerramientasIntegracion(unittest.TestCase):
@@ -61,7 +61,7 @@ class TestHerramientasIntegracion(unittest.TestCase):
     def test_auditoria_sobre_intentos_registrados(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
-            store = Store(home / "synodia.db")
+            store = Store(home / "chorastra.db")
             _, [ok] = store.create_task("ask", "x", [{"provider": "claude"}], meta={"herramientas": None})
             _, [mal] = store.create_task("ask", "y", [{"provider": "claude"}], meta={"herramientas": None})
             _, [viejo] = store.create_task("ask", "z", [{"provider": "codex"}], meta={})
@@ -77,13 +77,13 @@ class TestHerramientasIntegracion(unittest.TestCase):
     def test_auditar_json_y_codigo_de_salida(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
-            store = Store(home / "synodia.db")
+            store = Store(home / "chorastra.db")
             _, [ok] = store.create_task("ask", "x", [{"provider": "claude"}], meta={"herramientas": None})
             store.claim(ok)
             (home / "runs" / ok).mkdir(parents=True)
             write_argv(home / "runs" / ok, self._argv(ad.Claude, None), "x")
 
-            with override_env("SYNODIA_HOME", str(home)):
+            with override_env("CHORASTRA_HOME", str(home)):
                 out = io.StringIO()
                 with redirect_stdout(out):
                     rc_ok = cli_main(["herramientas", "--auditar", "--json"])

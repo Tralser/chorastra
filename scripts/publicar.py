@@ -58,7 +58,7 @@ def markers(root: Path, home: Path | None = None, email: str | None = None) -> l
                                stdin=subprocess.DEVNULL, creationflags=NO_WINDOW).stdout.strip()
     if email:
         found.add(email)
-    extra = os.environ.get("SYNODIA_MARCAS_PRIVADAS") or _env_file(root).get("MARCAS_PRIVADAS", "")
+    extra = os.environ.get("CHORASTRA_MARCAS_PRIVADAS") or os.environ.get("SYNODIA_MARCAS_PRIVADAS") or _env_file(root).get("MARCAS_PRIVADAS", "")
     found.update(m.strip() for m in extra.split("|") if m.strip())
     return sorted((m for m in found if len(m) >= 4), key=str.lower)
 

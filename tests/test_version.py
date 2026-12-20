@@ -13,7 +13,7 @@ import tomllib
 import unittest
 from unittest.mock import patch
 
-from synodia import ui, version
+from chorastra import ui, version
 from ui_js_harness import node_available, run_ui_v2_probe
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,36 +29,36 @@ class TestVersion(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "state"
             result = subprocess.run(
-                [sys.executable, "-B", "-m", "synodia", "--version"],
+                [sys.executable, "-B", "-m", "chorastra", "--version"],
                 cwd=tmp,
-                env={**os.environ, "PYTHONPATH": str(ROOT), "SYNODIA_HOME": str(home)},
+                env={**os.environ, "PYTHONPATH": str(ROOT), "CHORASTRA_HOME": str(home)},
                 capture_output=True,
                 text=True,
                 timeout=8,
             )
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stdout.strip(), f"synodia {declared_version()}")
+            self.assertEqual(result.stdout.strip(), f"chorastra {declared_version()}")
             self.assertFalse(home.exists())
 
     def test_installed_metadata_is_used_without_pyproject(self):
-        from synodia import cli
+        from chorastra import cli
 
         with tempfile.TemporaryDirectory() as tmp:
             install = Path(tmp)
-            info = install / "synodia-9.8.7.dist-info"
+            info = install / "chorastra-9.8.7.dist-info"
             info.mkdir()
-            (info / "METADATA").write_text("Name: synodia\nVersion: 9.8.7\n", encoding="utf-8")
+            (info / "METADATA").write_text("Name: chorastra\nVersion: 9.8.7\n", encoding="utf-8")
             version.project_version.cache_clear()
             self.addCleanup(version.project_version.cache_clear)
             with (
-                patch.object(version, "__file__", str(install / "synodia" / "version.py")),
+                patch.object(version, "__file__", str(install / "chorastra" / "version.py")),
                 patch.object(sys, "path", [str(install), *sys.path]),
                 redirect_stdout(io.StringIO()) as output,
                 self.assertRaises(SystemExit) as exit_status,
             ):
                 cli.main(["--version"])
             self.assertEqual(exit_status.exception.code, 0)
-            self.assertEqual(output.getvalue().strip(), "synodia 9.8.7")
+            self.assertEqual(output.getvalue().strip(), "chorastra 9.8.7")
 
     def test_app_settings_endpoint_reports_the_project_version(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -68,7 +68,7 @@ class TestVersion(unittest.TestCase):
             thread.start()
             connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
             try:
-                connection.request("GET", "/api/settings?project=general", headers={"X-Synodia-Token": server.token})
+                connection.request("GET", "/api/settings?project=general", headers={"X-Chorastra-Token": server.token})
                 response = connection.getresponse()
                 data = json.loads(response.read())
                 self.assertEqual(response.status, 200, data)

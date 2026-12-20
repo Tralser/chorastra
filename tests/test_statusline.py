@@ -1,4 +1,4 @@
-"""Tests for `synodia statusline claude`: the Claude Code status line and its quota readings."""
+"""Tests for `chorastra statusline claude`: the Claude Code status line and its quota readings."""
 from __future__ import annotations
 
 import contextlib
@@ -14,8 +14,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from synodia import __main__ as entry, adapters, cli, messages, provider_setup, router, statusline, term
-from synodia.store import Store
+from chorastra import __main__ as entry, adapters, cli, messages, provider_setup, router, statusline, term
+from chorastra.store import Store
 
 ROOT = Path(__file__).resolve().parent.parent
 ESC = "\x1b"
@@ -66,7 +66,7 @@ class StatuslineBase(unittest.TestCase):
         self.home = Path(self.tmp.name) / "home"
         self.home.mkdir()
         provider_setup.configure_language(self.home, "en")
-        env = patch.dict(os.environ, {"SYNODIA_HOME": str(self.home)})
+        env = patch.dict(os.environ, {"CHORASTRA_HOME": str(self.home)})
         env.start()
         self.addCleanup(env.stop)
         for name in ("NO_COLOR", "FORCE_COLOR", "COLORTERM", "WT_SESSION", "TERM_PROGRAM", "TERM"):
@@ -83,7 +83,7 @@ class StatuslineBase(unittest.TestCase):
         return rc, out.text()
 
     def rows(self) -> list[sqlite3.Row]:
-        return Store(self.home / "synodia.db").query("SELECT * FROM quota_obs ORDER BY id")
+        return Store(self.home / "chorastra.db").query("SELECT * FROM quota_obs ORDER BY id")
 
 
 class TestParsing(unittest.TestCase):
@@ -143,10 +143,10 @@ class TestRendering(StatuslineBase):
         document = _payload(five=34.0, week=12.0, context=22.4)
         rc, line = self.run_line(document, no_color=True)
         self.assertEqual(rc, 0)
-        self.assertEqual(line, "◉ Synodia · Opus 4.7 (1M context) · 5 h 66% left · week 88% left · context 22.4% used\n")
+        self.assertEqual(line, "◉ Chorastra · Opus 4.7 (1M context) · 5 h 66% left · week 88% left · context 22.4% used\n")
         provider_setup.configure_language(self.home, "es")
         rc, line = self.run_line(document, no_color=True)
-        self.assertEqual(line, "◉ Synodia · Opus 4.7 (1M context) · 5 h 66% libre · semana 88% libre · contexto 22.4% usado\n")
+        self.assertEqual(line, "◉ Chorastra · Opus 4.7 (1M context) · 5 h 66% libre · semana 88% libre · contexto 22.4% usado\n")
 
     def test_no_color_and_plain_emit_no_escape_codes(self):
         document = _payload()
@@ -154,12 +154,12 @@ class TestRendering(StatuslineBase):
         plain = self.run_line(document, plain=True)[1]
         self.assertNotIn(ESC, plain)
         self.assertTrue(plain.isascii(), plain)
-        self.assertIn("* Synodia | ", plain)
+        self.assertIn("* Chorastra | ", plain)
 
     def test_color_is_used_by_default_even_through_a_pipe(self):
         line = self.run_line(_payload())[1]
         self.assertIn(ESC + "[", line)
-        self.assertEqual(term.strip_ansi(line), "◉˙ Synodia · Opus 4.7 (1M context) · 5 h 80% left · week 40% left · context 22.4% used\n")
+        self.assertEqual(term.strip_ansi(line), "◉˙ Chorastra · Opus 4.7 (1M context) · 5 h 80% left · week 40% left · context 22.4% used\n")
 
     def test_low_quota_uses_warning_and_error_tones(self):
         warn = self.run_line(_payload(five=85.0, week=10.0, context=10.0))[1]
@@ -169,9 +169,9 @@ class TestRendering(StatuslineBase):
 
     def test_missing_pieces_are_omitted(self):
         _, only_model = self.run_line({"model": {"display_name": "Sonnet"}}, no_color=True)
-        self.assertEqual(only_model, "◉ Synodia · Sonnet\n")
+        self.assertEqual(only_model, "◉ Chorastra · Sonnet\n")
         _, no_context = self.run_line({"rate_limits": {"five_hour": {"used_percentage": 50}}}, no_color=True)
-        self.assertEqual(no_context, "◉ Synodia · 5 h 50% left\n")
+        self.assertEqual(no_context, "◉ Chorastra · 5 h 50% left\n")
 
     def test_every_visible_word_comes_from_the_catalog(self):
         for code in ("en", "es"):
@@ -186,21 +186,21 @@ class TestMinimalFallbacks(StatuslineBase):
         for raw in (b"", b"not json{", b"[]", b"\xff\xfe", b"{"):
             with self.subTest(raw=raw):
                 rc, line = self.run_line(raw, no_color=True)
-                self.assertEqual((rc, line), (0, "◉ Synodia\n"))
-        self.assertFalse((self.home / "synodia.db").exists())
+                self.assertEqual((rc, line), (0, "◉ Chorastra\n"))
+        self.assertFalse((self.home / "chorastra.db").exists())
 
     def test_a_terminal_on_stdin_does_not_block(self):
         out = _Pipe()
         rc = statusline.run(stdin=_Pipe(b"ignored", tty=True), stdout=out, home=self.home)
         self.assertEqual(rc, 0)
-        self.assertIn("Synodia", term.strip_ansi(out.text()))
+        self.assertIn("Chorastra", term.strip_ansi(out.text()))
 
     def test_internal_errors_never_escape(self):
         for target in ("parse_payload", "render", "save_readings"):
             with self.subTest(target=target), patch.object(statusline, target, side_effect=RuntimeError("boom")):
                 rc, line = self.run_line(_payload(), no_color=True)
                 self.assertEqual(rc, 0)
-                self.assertIn("Synodia", line)
+                self.assertIn("Chorastra", line)
 
     def test_a_closed_pipe_or_interrupt_still_exits_zero(self):
         class Broken(_Pipe):
@@ -224,8 +224,8 @@ class TestMinimalFallbacks(StatuslineBase):
         self.assertIn("5 h", line)
 
     def test_a_locked_database_is_skipped_quickly(self):
-        Store(self.home / "synodia.db")
-        blocker = sqlite3.connect(self.home / "synodia.db", isolation_level=None)
+        Store(self.home / "chorastra.db")
+        blocker = sqlite3.connect(self.home / "chorastra.db", isolation_level=None)
         blocker.execute("BEGIN IMMEDIATE")
         try:
             started = time.perf_counter()
@@ -264,7 +264,7 @@ class TestQuotaReadings(StatuslineBase):
 
     def test_the_router_and_models_see_the_readings(self):
         self.run_line(_payload(five=34.0, week=12.5))
-        store = Store(self.home / "synodia.db")
+        store = Store(self.home / "chorastra.db")
         seen = {w["window"]: w["remaining"] for w in router.quota_windows(store, "claude", None, time.time())}
         self.assertEqual(sorted(seen.values()), [66.0, 87.5])
         self.assertEqual(router.reserve_state(store, {}, "claude")[0], 66.0)
@@ -275,7 +275,7 @@ class TestQuotaReadings(StatuslineBase):
                          {"rate_limits": {"five_hour": None, "seven_day": {"used_percentage": None, "resets_at": None}}}):
             with self.subTest(document=document):
                 self.assertEqual(self.run_line(document)[0], 0)
-        self.assertFalse((self.home / "synodia.db").exists())
+        self.assertFalse((self.home / "chorastra.db").exists())
 
     def test_one_window_is_stored_and_a_missing_reset_is_allowed(self):
         self.run_line({"rate_limits": {"five_hour": {"used_percentage": 100, "resets_at": None}, "seven_day": None}})
@@ -295,7 +295,7 @@ class TestQuotaReadings(StatuslineBase):
         self.assertEqual(len(self.rows()), 5)
 
     def test_first_run_creates_the_schema(self):
-        self.assertFalse((self.home / "synodia.db").exists())
+        self.assertFalse((self.home / "chorastra.db").exists())
         self.run_line(_payload())
         self.assertEqual(len(self.rows()), 2)
 
@@ -350,24 +350,24 @@ class TestEntryPoints(StatuslineBase):
 
     def test_the_fast_path_does_not_load_the_full_cli(self):
         code = ("import sys, io\n"
-                "sys.argv = ['synodia', 'statusline', 'claude']\n"
+                "sys.argv = ['chorastra', 'statusline', 'claude']\n"
                 "sys.stdin = io.TextIOWrapper(io.BytesIO(b'{\"model\": \"X\"}'))\n"
-                "from synodia.__main__ import main\n"
+                "from chorastra.__main__ import main\n"
                 "main()\n"
-                "sys.stderr.write('CLI_LOADED=%s' % ('synodia.cli' in sys.modules))\n")
-        env = {**os.environ, "SYNODIA_HOME": str(self.home), "NO_COLOR": "1"}
+                "sys.stderr.write('CLI_LOADED=%s' % ('chorastra.cli' in sys.modules))\n")
+        env = {**os.environ, "CHORASTRA_HOME": str(self.home), "NO_COLOR": "1"}
         done = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, cwd=ROOT, env=env, timeout=60)
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn("Synodia", done.stdout.decode("utf-8"))
+        self.assertIn("Chorastra", done.stdout.decode("utf-8"))
         self.assertIn("CLI_LOADED=False", done.stderr.decode())
 
     def test_module_runs_as_a_command_and_never_fails_on_garbage(self):
-        env = {**os.environ, "SYNODIA_HOME": str(self.home), "NO_COLOR": "1"}
+        env = {**os.environ, "CHORASTRA_HOME": str(self.home), "NO_COLOR": "1"}
         for stdin in (json.dumps(_payload()).encode(), b"not json", b""):
-            done = subprocess.run([sys.executable, "-B", "-m", "synodia", "statusline", "claude"], input=stdin,
+            done = subprocess.run([sys.executable, "-B", "-m", "chorastra", "statusline", "claude"], input=stdin,
                                   capture_output=True, cwd=ROOT, env=env, timeout=60)
             self.assertEqual(done.returncode, 0, done.stderr)
-            self.assertTrue(done.stdout.decode("utf-8").startswith("◉ Synodia"))
+            self.assertTrue(done.stdout.decode("utf-8").startswith("◉ Chorastra"))
             self.assertEqual(done.stderr, b"")
 
     def test_command_is_listed_in_the_full_help_only(self):
@@ -378,7 +378,7 @@ class TestEntryPoints(StatuslineBase):
             self.assertEqual("statusline" in out.getvalue(), expected, argv)
 
     def test_console_script_points_to_the_light_entry_point(self):
-        self.assertIn('synodia = "synodia.__main__:main"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+        self.assertIn('chorastra = "chorastra.__main__:main"', (ROOT / "pyproject.toml").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

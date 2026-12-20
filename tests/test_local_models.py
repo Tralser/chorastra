@@ -12,8 +12,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from synodia import cli, local_models, provider_setup, term
-from synodia.policy import PolicyError, load_config
+from chorastra import cli, local_models, provider_setup, term
+from chorastra.policy import PolicyError, load_config
 
 
 class _MockLocalServer:
@@ -73,7 +73,7 @@ class _MockLocalServer:
 def _run_cli(home: Path, argv: list[str]) -> tuple[int, str, str]:
     out, err = io.StringIO(), io.StringIO()
     with (
-        patch.dict(os.environ, {"SYNODIA_HOME": str(home), "NO_COLOR": "1"}),
+        patch.dict(os.environ, {"CHORASTRA_HOME": str(home), "NO_COLOR": "1"}),
         contextlib.redirect_stdout(out),
         contextlib.redirect_stderr(err),
     ):
@@ -230,7 +230,7 @@ class TestLocalModelsCliAndDiscovery(unittest.TestCase):
             srv.server_close()
 
     def test_ask_p_ollama_and_lmstudio_explain_how_to_add_profile(self):
-        # Case A: Ollama running -> suggests exact `synodia local-models add <model>`
+        # Case A: Ollama running -> suggests exact `chorastra local-models add <model>`
         with patch.object(local_models, "discover_ollama", return_value=["qwen3.5:9b"]):
             rc, _, err = _run_cli(self.home, ["ask", "Hello", "-p", "ollama"])
         flat = " ".join(err.split())

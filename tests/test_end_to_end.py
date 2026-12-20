@@ -15,11 +15,11 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = Path(__file__).resolve()
-CLI = [sys.executable, "-B", "-m", "synodia"]
+CLI = [sys.executable, "-B", "-m", "chorastra"]
 
 
 def simulated_registry(_config=None):
-    from synodia.adapters import Fake
+    from chorastra.adapters import Fake
 
     return {
         "quota-demo": Fake("quota-demo", "ratelimit"),
@@ -31,14 +31,14 @@ def simulated_registry(_config=None):
 
 def simulated_edit():
     """Use the fake provider's response after making edits in its temporary work copy."""
-    work_root = (Path(os.environ["SYNODIA_HOME"]) / "work").resolve()
+    work_root = (Path(os.environ["CHORASTRA_HOME"]) / "work").resolve()
     cwd = Path.cwd().resolve()
     if cwd == work_root or not cwd.is_relative_to(work_root):
-        raise RuntimeError("The edit fixture needs a Synodia work copy.")
+        raise RuntimeError("The edit fixture needs a Chorastra work copy.")
     for name in ("restore.txt", "keep.txt"):
         (cwd / name).write_bytes(b"Simulated edit\n")
     sys.path.insert(0, str(ROOT))
-    from synodia import fake
+    from chorastra import fake
 
     return fake.main("ok")
 
@@ -46,7 +46,7 @@ def simulated_edit():
 def simulated_cli(argv):
     """Replace only provider selection, leaving the public entry point and runner intact."""
     sys.path.insert(0, str(ROOT))
-    from synodia import adapters, agent, cli, permisos
+    from chorastra import adapters, agent, cli, permisos
 
     class SimulatedAgent(adapters.Fake):
         def __init__(self):
@@ -81,15 +81,15 @@ class WorkflowChecks:
             "allow_commercial": False,
             "providers": {"codex": {"enabled": True, "data": ["synthetic"]}},
         }), encoding="utf-8")
-        from synodia.store import Store
+        from chorastra.store import Store
 
-        self.store = Store(self.home / "synodia.db")
+        self.store = Store(self.home / "chorastra.db")
 
         native_popen = subprocess.Popen
 
         def launch(argv, *args, **kwargs):
             # Let the real HTTP launcher and sync commands spawn the test CLI,
-            # which in turn runs the real runner and synodia.fake subprocesses.
+            # which in turn runs the real runner and chorastra.fake subprocesses.
             if isinstance(argv, list) and argv[:4] == CLI:
                 argv = [sys.executable, "-B", str(HELPER), "--simulated-cli", *argv[4:]]
             return native_popen(argv, *args, **kwargs)
@@ -100,7 +100,7 @@ class WorkflowChecks:
         result = subprocess.run(
             [*CLI, "--plain", *args], cwd=ROOT, capture_output=True,
             encoding="utf-8", timeout=8,
-            env={**os.environ, "SYNODIA_HOME": str(self.home), "PYTHONUTF8": "1"},
+            env={**os.environ, "CHORASTRA_HOME": str(self.home), "PYTHONUTF8": "1"},
         )
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
         return result.stdout
@@ -242,7 +242,7 @@ class TestCliWorkflows(WorkflowChecks, unittest.TestCase):
 class TestHttpWorkflows(WorkflowChecks, unittest.TestCase):
     def setUp(self):
         super().setUp()
-        from synodia import adapters, ui
+        from chorastra import adapters, ui
 
         self.enterContext(patch.object(adapters, "registry", simulated_registry))
         self.server, _ = ui.make_server(0, self.home)
@@ -265,7 +265,7 @@ class TestHttpWorkflows(WorkflowChecks, unittest.TestCase):
     def request(self, path, body=None, *, status=200, foreign=False):
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=8)
         try:
-            headers = {"X-Synodia-Token": self.server.token,
+            headers = {"X-Chorastra-Token": self.server.token,
                        "Origin": "https://example.invalid" if foreign else self.origin}
             if body is not None:
                 headers["Content-Type"] = "application/json"
@@ -294,7 +294,7 @@ class TestHttpWorkflows(WorkflowChecks, unittest.TestCase):
         self.server.children.clear()
 
     def run_agent(self, mode):
-        from synodia import permisos
+        from chorastra import permisos
 
         permisos.set_(self.home, "general", modo="edicion" if mode == "edit" else "plan")
         body = {"folder": str(self.folder), "task": "Update the sample project.",

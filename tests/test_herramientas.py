@@ -5,7 +5,7 @@ sys.path.insert(0, str(ROOT))
 
 from unittest.mock import patch
 
-from synodia.herramientas import (
+from chorastra.herramientas import (
     COSTO_FIJO,
     auditar,
     aviso,
@@ -13,7 +13,7 @@ from synodia.herramientas import (
     flags,
     gh_argv,
 )
-from synodia.policy import PolicyError
+from chorastra.policy import PolicyError
 
 
 class TestHerramientas(unittest.TestCase):

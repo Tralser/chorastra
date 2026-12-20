@@ -1,0 +1,200 @@
+"""Change review and agent launch backend for the web interface."""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from pathlib import PurePosixPath
+
+from . import agent, permisos, workcopy
+from .policy import DATA_CLASSES, PolicyError
+
+AGENT_PROVIDERS = tuple(agent.AGENTS)
+AGENT_EFFORTS = ("", "low", "medium", "high")
+
+
+def _info_or_404(store, tid: str) -> dict:
+    if not isinstance(tid, str) or not tid.strip():
+        raise LookupError("Tarea no encontrada.")
+    try:
+        return agent.info_of(store, tid)
+    except PolicyError as e:
+        raise LookupError(str(e)) from e
+
+
+def get_changes(store, tid: str) -> dict:
+    """Return working copy metadata and changes relative to the base."""
+    info = _info_or_404(store, tid)
+    task, _ = store.task(tid)
+    meta = json.loads((task or {}).get("meta") or "{}")
+    discarded = bool(meta.get("discarded"))
+    work = Path(info["work"])
+    files = [] if (discarded or not work.exists()) else workcopy.changes(info)
+    applied = meta.get("applied") if isinstance(meta.get("applied"), dict) else meta.get("applied")
+    undone = meta.get("undone") if isinstance(meta.get("undone"), dict) else None
+    undo_available = bool(isinstance(applied, dict) and applied.get("checkpoint") and not (undone and undone.get("undone")))
+    return {
+        "task": tid,
+        "mode": info.get("mode", ""),
+        "folder": info.get("folder", ""),
+        "dirty": list(info.get("dirty") or []),
+        "applied": applied,
+        "undone": undone,
+        "undo_available": undo_available,
+        "discarded": discarded,
+        "pruebas": meta.get("pruebas"),
+        "objective": (task or {}).get("objective"),
+        "commit": meta.get("commit"),
+        "files": files,
+    }
+
+
+def own_python_changes(data: dict, root: Path) -> bool:
+    if not data.get("folder") or Path(data["folder"]).resolve() != root.resolve():
+        return False
+    return any(Path(name).suffix == ".py" and PurePosixPath(name).parts[:1] in (("chorastra",), ("synodia",))
+               for name in (data.get("applied") or {}).get("applied", []))
+
+
+def restart_check(store, home: Path, root: Path, tid: str, force: bool) -> dict:
+    from . import pruebas
+    data = get_changes(store, tid)
+    if not own_python_changes(data, root):
+        raise PolicyError("La tarea no aplicó cambios Python en esta instalación de Chorastra.")
+    if store.query("SELECT id FROM attempts WHERE status IN ('starting', 'running') LIMIT 1"):
+        raise PolicyError("Espera a que terminen los intentos en curso.")
+    if force:
+        previous = (data.get("pruebas") or {}).get("real")
+        if previous is None or previous["rc"] == 0:
+            raise PolicyError("Primero prueba la carpeta real.")
+    else:
+        result = pruebas.task_tests(store, home, tid, "real")
+        if not result.get("resultado"):
+            return {"restart": False, "error": "Configura o confirma el comando con Probar carpeta real."}
+        if result["resultado"]["rc"] != 0:
+            return {"restart": False, "force_allowed": True, "error": "Las pruebas fallaron. Chorastra sigue abierta.",
+                    "resultado": result["resultado"]}
+    return {"restart": True}
+
+
+def get_stream(store, home: Path, tid: str, offset: int) -> dict:
+    """Read new lines from the agent attempt event stream and report whether it is still running."""
+    if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
+        raise ValueError("offset inválido")
+    if not isinstance(tid, str) or not tid.strip():
+        raise LookupError("Tarea no encontrada.")
+    task, attempts = store.task(tid)
+    if not task or task.get("kind") != "agent":
+        raise LookupError(f"La tarea {tid} no corresponde a un agente.")
+    if not attempts:
+        return {"lines": [], "offset": offset, "live": False}
+    att = attempts[-1]
+    live = att.get("status") in ("running", "starting", "queued")
+    lines, new_offset = agent.stream_events(Path(home) / "runs" / att["id"], offset)
+    return {"lines": lines, "offset": new_offset, "live": live}
+
+
+def agent_argv(body: dict, home: Path | None = None) -> list[str]:
+    """Validate the /api/agent request and build the `chorastra agente` argv."""
+    if not isinstance(body, dict):
+        raise ValueError("se espera un objeto JSON")
+    raw_folder = body.get("folder")
+    folder_s = raw_folder.strip() if isinstance(raw_folder, str) else ""
+    if not folder_s or "\x00" in folder_s:
+        raise ValueError("carpeta inválida")
+    folder_p = Path(folder_s)
+    if not folder_p.exists() or not folder_p.is_dir():
+        raise ValueError("carpeta inexistente")
+
+    raw_task = body.get("task")
+    task = raw_task.strip() if isinstance(raw_task, str) else ""
+    if not task or len(task) > 20000 or "\x00" in task:
+        raise ValueError("tarea vacía o demasiado larga")
+
+    prov = body.get("provider")
+    if prov not in AGENT_PROVIDERS:
+        raise ValueError("proveedor inválido (se espera claude, agy o codex)")
+
+    data = "personal" if ("data" not in body or body.get("data") is None) else body.get("data")
+    if data not in DATA_CLASSES:
+        raise ValueError("clase de datos inválida")
+
+    effort = "" if ("effort" not in body or body.get("effort") is None) else body.get("effort")
+    if effort not in AGENT_EFFORTS:
+        raise ValueError("esfuerzo inválido")
+
+    argv = [
+        sys.executable, "-B", "-m", "chorastra", "agent",
+        "-p", prov,
+        "--data", data,
+    ]
+    if effort:
+        argv += ["--effort", effort]
+    return argv + ["--", str(folder_p.resolve()), task]
+
+
+def post_apply(store, tid: str, selection) -> dict:
+    """Validate the selection, apply changes to the real folder, and record the result."""
+    info = _info_or_404(store, tid)
+    if not isinstance(selection, dict):
+        raise ValueError("selección inválida")
+    clean_sel: dict[str, list[int] | None] = {}
+    for path, sel in selection.items():
+        if not isinstance(path, str) or not path:
+            raise ValueError("ruta inválida en selección")
+        if sel is None:
+            clean_sel[path] = None
+        elif isinstance(sel, list) and all(isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in sel):
+            clean_sel[path] = sel
+        else:
+            raise ValueError(f"bloques inválidos para {path!r}")
+    cp_dir = workcopy.new_checkpoint_dir(store.path.parent, tid)[1] if clean_sel else None
+    res = workcopy.apply(info, clean_sel, checkpoint_dir=cp_dir)
+    store.set_meta(tid, "agent.applied", applied=res, undone=None)      # same shape as `chorastra apply`
+    permisos.record(store, tid, "aplicar", "ui", archivos=res["applied"])
+    return res
+
+
+def get_undo_preview(store, home: Path, tid: str) -> dict:
+    """Preview reverting the latest saved apply checkpoint for `tid` without modifying files."""
+    if not isinstance(tid, str) or not tid.strip():
+        raise LookupError("Tarea no encontrada.")
+    try:
+        tid_res, info, cp_rel = agent._undo_target(store, home, tid)
+    except PolicyError as exc:
+        raise LookupError(str(exc)) from exc
+    preview = workcopy.preview_undo(info, home, cp_rel)
+    preview["task"] = tid_res
+    return preview
+
+
+def post_undo(store, home: Path, tid: str) -> dict:
+    """Revert the latest saved apply checkpoint for `tid` while preserving user modifications."""
+    if not isinstance(tid, str) or not tid.strip():
+        raise LookupError("Tarea no encontrada.")
+    try:
+        tid_res, info, cp_rel = agent._undo_target(store, home, tid)
+    except PolicyError as exc:
+        raise LookupError(str(exc)) from exc
+    res = workcopy.undo_apply(info, home, cp_rel)
+    store.set_meta(tid_res, "agent.undone", undone=res)
+    permisos.record(store, tid_res, "deshacer", "ui", archivos=res["reverted"])
+    return {"task": tid_res, **res}
+
+
+def post_discard(store, tid: str) -> dict:
+    """Remove an agent task's working copy and record the discard."""
+    info = _info_or_404(store, tid)
+    workcopy.discard(info, home=store.path.parent)
+    store.set_meta(tid, "agent.discarded", discarded=True)
+    permisos.record(store, tid, "descartar", "ui")
+    return {"discarded": True, "task": tid}
+
+
+def approve_plan_argv(body: dict) -> list[str]:
+    """Run `chorastra approve-plan` as a child process: execution takes minutes and must not block the request."""
+    tid = body.get("task") if isinstance(body, dict) else None
+    if not isinstance(tid, str) or not tid.startswith("T-") or len(tid) > 64:
+        raise ValueError("tarea inválida")
+    argv = [sys.executable, "-B", "-m", "chorastra", "approve-plan", tid]
+    return argv + (["--confirm-spend"] if body.get("confirmo_gasto") is True else [])

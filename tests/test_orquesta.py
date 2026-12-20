@@ -8,8 +8,8 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from synodia import messages, orquesta  # noqa: E402
-from synodia.policy import PolicyError  # noqa: E402
+from chorastra import messages, orquesta  # noqa: E402
+from chorastra.policy import PolicyError  # noqa: E402
 
 
 class TestOrquestaConfig(unittest.TestCase):
@@ -81,7 +81,7 @@ class TestOrquestaConfig(unittest.TestCase):
             archivos = [p.name for p in home.iterdir()]
             self.assertEqual(archivos, ["orquestacion.json"])
 
-            with patch("synodia.orquesta.os.replace", side_effect=OSError("fallo simulado")):
+            with patch("chorastra.orquesta.os.replace", side_effect=OSError("fallo simulado")):
                 with self.assertRaises(OSError):
                     orquesta.set_(home, "proj", cadena=["codex"])
 
@@ -205,17 +205,17 @@ class TestRelevoIntegrado(unittest.TestCase):
 
     def setUp(self):
         import tempfile as _tf
-        from synodia.store import Store
+        from chorastra.store import Store
         self.tmp = _tf.TemporaryDirectory()
         self.home = Path(self.tmp.name)
-        self.store = Store(self.home / "synodia.db")
+        self.store = Store(self.home / "chorastra.db")
         self.cfg = {"providers": {}, "allow_commercial": False, "timeout_s": 60, "session_summarizer": None}
 
     def tearDown(self):
         self.tmp.cleanup()
 
     def pedir(self, cadena, ejecutores=("fake", "codex")):
-        from synodia.orquestar import pedir_plan
+        from chorastra.orquestar import pedir_plan
         dichos = []
         tid, plan = pedir_plan(self.store, self.cfg, self.home, "añade pruebas", "p", None, "personal",
                                list(cadena), list(ejecutores), say=dichos.append)
@@ -239,7 +239,7 @@ class TestRelevoIntegrado(unittest.TestCase):
         self.assertEqual(sum(handoff_prefix in d for d in dichos), 2)
 
     def test_proveedor_fuera_de_la_cadena_nunca_entra_y_sin_relevo_falla_claro(self):
-        from synodia.policy import PolicyError
+        from chorastra.policy import PolicyError
         with self.assertRaises(PolicyError) as e:
             self.pedir(["fake:ratelimit"])
         tid = self.store.query("SELECT id FROM tasks WHERE kind='plan'")[0]["id"]
@@ -257,7 +257,7 @@ class TestRelevoIntegrado(unittest.TestCase):
         self.assertEqual({a["provider"] for a in self.store.task(tid)[1]}, {"fake:ratelimit"})
 
     def test_sin_comerciales_planifica_el_local_y_los_saltados_quedan_explicados(self):
-        from synodia.orquestar import pedir_plan
+        from chorastra.orquestar import pedir_plan
         dichos = []
         # claude and codex are not enabled in this config: skipped with a reason; the local simulated provider plans.
         tid, plan = pedir_plan(self.store, self.cfg, self.home, "x", "p", None, "work", ["claude", "codex", "fake:plan"],
@@ -267,9 +267,9 @@ class TestRelevoIntegrado(unittest.TestCase):
         self.assertEqual(self.store.task(tid)[1][0]["provider"], "fake:plan")
 
     def test_policy_refusal_stops_chain_without_resending(self):
-        from synodia import adapters as ad
-        from synodia import orquesta
-        from synodia.policy import PolicyError
+        from chorastra import adapters as ad
+        from chorastra import orquesta
+        from chorastra.policy import PolicyError
 
         self.assertEqual(ad.classify_failure("Request refused due to usage policy violation"), "policy_refusal")
         self.assertEqual(ad.classify_failure("content_policy violation"), "policy_refusal")
@@ -299,15 +299,15 @@ class TestRelevoIntegrado(unittest.TestCase):
 
         for lang in ("en", "es"):
             with self.subTest(lang=lang):
-                from synodia import provider_setup
-                from synodia.orquestar import pedir_plan
+                from chorastra import provider_setup
+                from chorastra.orquestar import pedir_plan
                 import tempfile as _tf
-                from synodia.store import Store
+                from chorastra.store import Store
 
                 with _tf.TemporaryDirectory() as tmp:
                     home = Path(tmp)
                     provider_setup.configure_language(home, lang)
-                    st = Store(home / "synodia.db")
+                    st = Store(home / "chorastra.db")
                     cfg = {"language": lang, "providers": {}, "allow_commercial": False, "timeout_s": 60, "session_summarizer": None}
                     said = []
                     with self.assertRaises(PolicyError) as ctx:
@@ -324,7 +324,7 @@ class TestRelevoIntegrado(unittest.TestCase):
                     self.assertEqual(str(ctx.exception), expected)
                     self.assertIn(expected, said)
 
-    def test_el_orquestador_no_puede_invocar_synodia(self):
+    def test_el_orquestador_no_puede_invocar_chorastra(self):
         import json as _j
         tid, plan, _ = self.pedir(["fake:nest-plan"])
         out = self.store.task(tid)[1][0]["output"]
@@ -333,8 +333,8 @@ class TestRelevoIntegrado(unittest.TestCase):
         self.assertEqual(plan["pasos"], [])
         self.assertEqual(len(self.store.query("SELECT id FROM tasks WHERE kind='plan'")), 1)
 
-    def test_ejecutar_sin_si_no_lanza_y_con_si_lanza_cada_paso_valido_via_synodia(self):
-        from synodia.orquestar import ejecutar
+    def test_ejecutar_sin_si_no_lanza_y_con_si_lanza_cada_paso_valido_via_chorastra(self):
+        from chorastra.orquestar import ejecutar
         tid, plan, _ = self.pedir(["fake:plan"], ejecutores=("fake",))
         lanzados = []
 

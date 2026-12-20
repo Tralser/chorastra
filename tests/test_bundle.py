@@ -16,9 +16,9 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from synodia import bundle, cli, ficha, provider_setup, proyectos, term, ui
-from synodia.policy import DEFAULT_CONFIG, PolicyError, load_config
-from synodia.store import Store
+from chorastra import bundle, cli, ficha, provider_setup, proyectos, term, ui
+from chorastra.policy import DEFAULT_CONFIG, PolicyError, load_config
+from chorastra.store import Store
 
 
 def _seed_project(home: Path, store: Store, project: str = "demo", fake_user_home: Path | None = None):
@@ -65,7 +65,7 @@ def _seed_project(home: Path, store: Store, project: str = "demo", fake_user_hom
 def _run_cli(home: Path, argv: list[str]) -> tuple[int, str, str]:
     out, err = io.StringIO(), io.StringIO()
     with (
-        patch.dict(os.environ, {"SYNODIA_HOME": str(home), "NO_COLOR": "1"}),
+        patch.dict(os.environ, {"CHORASTRA_HOME": str(home), "NO_COLOR": "1"}),
         contextlib.redirect_stdout(out),
         contextlib.redirect_stderr(err),
     ):
@@ -82,8 +82,8 @@ class TestProjectBundle(unittest.TestCase):
         self.dst_home.mkdir()
         provider_setup.configure_language(self.src_home, "en")
         provider_setup.configure_language(self.dst_home, "en")
-        self.src_store = Store(self.src_home / "synodia.db")
-        self.dst_store = Store(self.dst_home / "synodia.db")
+        self.src_store = Store(self.src_home / "chorastra.db")
+        self.dst_store = Store(self.dst_home / "chorastra.db")
         self.fake_user_home = Path("C:/Users/ExampleProfile" if os.name == "nt" else "/home/exampleprofile")
         self.secrets = _seed_project(self.src_home, self.src_store, "demo", self.fake_user_home)
 
@@ -143,7 +143,7 @@ class TestProjectBundle(unittest.TestCase):
         self.assertEqual(rc_dup, 2)
         self.assertIn("already exists", " ".join(err_dup.split()))
 
-        # 3. Import into fresh SYNODIA_HOME under a new project name via Spanish hidden alias
+        # 3. Import into fresh CHORASTRA_HOME under a new project name via Spanish hidden alias
         rc, out, err = _run_cli(self.dst_home, ["proyecto", "restored", "--importar-paquete", str(dest)])
         self.assertEqual(rc, 0, err)
         self.assertIn("restored", out)
@@ -243,7 +243,7 @@ class TestProjectBundle(unittest.TestCase):
             def raw_req(path, body=None, headers=None, with_token=True):
                 h = dict(headers or {})
                 if with_token:
-                    h["X-Synodia-Token"] = token
+                    h["X-Chorastra-Token"] = token
                 req = urllib.request.Request(base + path, data=body, headers=h)
                 try:
                     with urllib.request.urlopen(req, timeout=10) as resp:

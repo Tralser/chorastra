@@ -1,4 +1,4 @@
-"""Tests for synodia.asistente and the `synodia nuevo` subcommand."""
+"""Tests for chorastra.asistente and the `chorastra nuevo` subcommand."""
 from __future__ import annotations
 
 import contextlib
@@ -8,8 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from synodia.asistente import aplicar, diagnosticar
-from synodia.cli import main as cli_main
+from chorastra.asistente import aplicar, diagnosticar
+from chorastra.cli import main as cli_main
 
 
 def _snapshot(root: Path) -> dict[str, tuple[int, int]]:
@@ -143,7 +143,7 @@ class TestAsistente(unittest.TestCase):
             rc = cli_main(["nuevo", str(self.root), "--aprobar", "1"])
         self.assertEqual(rc, 0)
         self.assertEqual(antes, _snapshot(self.root))
-        from synodia import messages
+        from chorastra import messages
         expected_status = messages.text("init_status_new")
         self.assertIn(messages.text("cli_new_status", status=expected_status), buf.getvalue())
 
@@ -158,7 +158,7 @@ class TestAsistente(unittest.TestCase):
 
 class TestAsistenteGuardas(unittest.TestCase):
     def test_propuesta_manipulada_no_escapa_de_la_carpeta(self):
-        from synodia.policy import PolicyError
+        from chorastra.policy import PolicyError
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp) / "p"
             root.mkdir()

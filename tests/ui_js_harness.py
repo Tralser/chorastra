@@ -1,4 +1,4 @@
-"""Execute real Synodia frontend JS in Node's vm module with a minimal in-memory DOM stub."""
+"""Execute real Chorastra frontend JS in Node's vm module with a minimal in-memory DOM stub."""
 from __future__ import annotations
 
 import json
@@ -19,7 +19,7 @@ def _hidden_ids() -> list[str]:
             if "id" in d and "hidden" in d:
                 found.append(d["id"])
 
-    HiddenParser().feed((ROOT / "synodia" / "ui_v2.html").read_text(encoding="utf-8"))
+    HiddenParser().feed((ROOT / "chorastra" / "ui_v2.html").read_text(encoding="utf-8"))
     return found
 
 _DOM_BOOTSTRAP = r"""
@@ -240,7 +240,7 @@ def node_available() -> bool:
 
 def run_ui_v2_probe(probe_js: str, *, language: str = "en") -> dict:
     """Load real Planetarium UI scripts in Node with a minimal DOM stub and return JSON output from probe_js."""
-    from synodia import messages, ui
+    from chorastra import messages, ui
     cfg = json.dumps({
         "jsPaths": [str(p) for p in ui.V2_SCRIPTS],
         "hiddenIds": _hidden_ids(),

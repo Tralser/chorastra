@@ -10,8 +10,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from synodia import local_models, provider_setup, ui
-from synodia.store import Store
+from chorastra import local_models, provider_setup, ui
+from chorastra.store import Store
 
 
 def _add_real_task(
@@ -61,7 +61,7 @@ class TestMetricsAndQuotaActions(unittest.TestCase):
         self.home.mkdir()
         provider_setup.configure_language(self.home, "en")
         local_models.add_profile(self.home, "qwen3.5:9b", name="ollama", url="http://127.0.0.1:11434", style="ollama")
-        self.store = Store(self.home / "synodia.db")
+        self.store = Store(self.home / "chorastra.db")
         self.srv, _ = ui.make_server(0, self.home)
         self.base = f"http://127.0.0.1:{self.srv.server_address[1]}"
         self.token = self.srv.token
@@ -76,7 +76,7 @@ class TestMetricsAndQuotaActions(unittest.TestCase):
     def _req(self, path: str, body: dict | None = None, *, with_token: bool = True):
         headers = {}
         if with_token:
-            headers["X-Synodia-Token"] = self.token
+            headers["X-Chorastra-Token"] = self.token
         data = None
         if body is not None:
             headers["Content-Type"] = "application/json"

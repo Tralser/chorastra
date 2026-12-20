@@ -1,4 +1,4 @@
-"""`synodia app`: Edge --app window. Without real Edge, a simulated browser subprocess receives the same
+"""`chorastra app`: Edge --app window. Without real Edge, a simulated browser subprocess receives the same
 arguments, uses the token against the server and exits; the server must shut down with it."""
 import contextlib
 import io
@@ -20,7 +20,7 @@ sys.path.insert(0, str(ROOT))
 
 from support_env import override_env
 
-from synodia import app  # noqa: E402
+from chorastra import app  # noqa: E402
 
 FAKE_BROWSER = r'''
 import json, sys, urllib.request, urllib.error
@@ -36,7 +36,7 @@ ex = urllib.request.Request(
     headers={"Content-Type": "application/json"},
 )
 token = json.load(urllib.request.urlopen(ex, timeout=10))["token"]
-req = urllib.request.Request(base + "api/state", headers={"X-Synodia-Token": token})
+req = urllib.request.Request(base + "api/state", headers={"X-Chorastra-Token": token})
 out["state_keys"] = sorted(json.load(urllib.request.urlopen(req, timeout=10)))
 try:
     urllib.request.urlopen(base + "api/state", timeout=10)
@@ -91,16 +91,16 @@ class TestEdgeArgs(unittest.TestCase):
 
 class TestRunApp(AppBase):
     def test_supervisor_replaces_server_without_changing_window_session(self):
-        from synodia.app_supervisor import spawn
-        from synodia.store import Store
-        from synodia.ui import ROOT
+        from chorastra.app_supervisor import spawn
+        from chorastra.store import Store
+        from chorastra.ui import ROOT
         import urllib.request
 
-        store = Store(self.home / "synodia.db")
+        store = Store(self.home / "chorastra.db")
         tid, _ = store.create_task("agent", "reinicio sintético", [],
                                    meta={"project": "general", "workcopy": {
                                        "work": str(self.home / "work" / "copia"), "folder": str(ROOT), "rel": ""},
-                                         "applied": {"applied": ["synodia/app.py"]},
+                                         "applied": {"applied": ["chorastra/app.py"]},
                                          "pruebas": {"real": {"rc": 1}}})
         store.set_task_status(tid, "completed")
         srv, _ = spawn(0, self.home)
@@ -113,7 +113,7 @@ class TestRunApp(AppBase):
             req = urllib.request.Request(
                 f"http://127.0.0.1:{port}{path}",
                 data=json.dumps(data).encode() if data is not None else None,
-                headers={"X-Synodia-Token": srv.token, "Content-Type": "application/json"})
+                headers={"X-Chorastra-Token": srv.token, "Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=20) as reply:
                 return json.load(reply)
         try:
@@ -121,7 +121,7 @@ class TestRunApp(AppBase):
             attachment = urllib.request.Request(
                 f"http://127.0.0.1:{port}/api/attach",
                 data=b"Sample attachment content",
-                headers={"X-Synodia-Token": srv.token, "X-Nombre": "sample%20notes.md",
+                headers={"X-Chorastra-Token": srv.token, "X-Nombre": "sample%20notes.md",
                          "Content-Type": "application/octet-stream"},
             )
             with urllib.request.urlopen(attachment, timeout=20) as reply:
@@ -142,7 +142,7 @@ class TestRunApp(AppBase):
         self.assertEqual(code, 0)
         out = json.loads((self.dir / "resultado.json").read_text())
         self.assertIn("providers", out["state_keys"])
-        self.assertEqual(out["sin_token"], 403)                   # same security as `synodia ui`
+        self.assertEqual(out["sin_token"], 403)                   # same security as `chorastra ui`
         self.assertIn(f"--user-data-dir={self.home / 'app-edge'}", self.argv)
         port = int(next(a for a in self.argv if a.startswith("--app="))[6:].split(":")[2].split("/")[0])
         with self.assertRaises(OSError):                           # server shut down when the window closes
@@ -175,10 +175,10 @@ class TestRunApp(AppBase):
             app.run_app(port=8080, home=self.home, edge=Path("msedge.exe"), popen=self.popen)
         with mock.patch.object(app, "find_edge", return_value=None), self.assertRaises(SystemExit) as e:
             app.run_app(port=0, home=self.home)
-        self.assertIn("synodia ui --open", str(e.exception))
+        self.assertIn("chorastra ui --open", str(e.exception))
 
     def test_second_server_cannot_share_the_port(self):
-        from synodia.ui import make_server
+        from chorastra.ui import make_server
         first, _ = make_server(0, self.home)
         try:
             with self.assertRaises(OSError):                       # Windows: without SO_EXCLUSIVEADDRUSE it shared the port
@@ -191,7 +191,7 @@ class TestRunApp(AppBase):
         s.bind(("127.0.0.1", 0))
         s.listen(1)
         try:
-            from synodia import messages
+            from chorastra import messages
             with self.assertRaises(SystemExit) as e:
                 app.run_app(port=s.getsockname()[1], home=self.home, edge=Path("msedge.exe"), popen=self.popen)
             self.assertIn(messages.text("app_err_port_busy", home=self.home, port=s.getsockname()[1], error="").split("(")[0], str(e.exception))
@@ -237,22 +237,22 @@ class TestIcon(unittest.TestCase):
 @unittest.skipUnless(os.name == "nt", "acceso directo .lnk solo en Windows")
 class TestShortcut(AppBase):
     def test_cli_creates_shortcut_that_launches_app_and_never_overwrites(self):
-        from synodia import messages
-        from synodia.cli import main
-        with override_env("SYNODIA_HOME", str(self.home)):
+        from chorastra import messages
+        from chorastra.cli import main
+        with override_env("CHORASTRA_HOME", str(self.home)):
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(main(["app", "--acceso-directo", str(self.dir)]), 0)
             self.assertIn(messages.text("cli_shortcut_created", home=self.home, path="").split(":", 1)[0], out.getvalue())
-            lnk = self.dir / "Synodia.lnk"
+            lnk = self.dir / "Chorastra.lnk"
             read = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:L); "
                     "@{t=$s.TargetPath; a=$s.Arguments; w=$s.WorkingDirectory; i=$s.IconLocation} | ConvertTo-Json")
             r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", read],
                                env={**os.environ, "L": str(lnk)}, capture_output=True, text=True, timeout=60)
             info = json.loads(r.stdout)
-            self.assertEqual(info["a"], "-B -m synodia app")
+            self.assertEqual(info["a"], "-B -m chorastra app")
             self.assertEqual(Path(info["w"]), ROOT)
             self.assertIn(Path(info["t"]).name.lower(), {"pythonw.exe", "python.exe"})
-            self.assertTrue(info["i"].startswith(str(self.home / "synodia.ico")))
+            self.assertTrue(info["i"].startswith(str(self.home / "chorastra.ico")))
             with mock.patch.object(app, "alert") as alert:
                 self.assertEqual(main(["app", "--acceso-directo", str(self.dir)]), 1)
             self.assertIn(messages.text("app_err_shortcut_exists", home=self.home, path=lnk).split(".")[0], alert.call_args[0][0])

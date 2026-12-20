@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/hero.svg" alt="Synodia: the AIs you already have, working as one team. An orrery with Claude, Codex, Gemini and local models orbiting Synodia." width="100%">
+  <img src="docs/assets/hero.svg" alt="Chorastra: Your AIs, one stellar chorus. An orrery with Claude, Codex, Gemini and local models orbiting Chorastra." width="100%">
 </p>
 
 <p align="center">
@@ -22,7 +22,7 @@
   <a href="#project-status">Status</a>
 </p>
 
-**Synodia is a desktop app and CLI that coordinates the AI plans and local models you already have.** It sends
+**Chorastra (formerly Synodia) is a desktop app and CLI that coordinates the AI plans and local models you already have.** It sends
 each piece of work to Claude, Codex, Gemini or a model on your own machine. It keeps the project's memory across
 all of them, and it estimates what a call will cost before you send it.
 
@@ -36,7 +36,7 @@ no third-party Python packages (standard library only).
 **Get the most useful work out of the AI you already have, with the fewest tokens and no loss of quality.**
 
 Today every AI lives in its own app, with its own memory, limits and habits. You end up as the go-between: copying
-context from one to another, watching quotas and checking the results. Synodia aims to take over that job and be the
+context from one to another, watching quotas and checking the results. Chorastra aims to take over that job and be the
 one place where you plan, build and review with all of them.
 
 What we want it to be:
@@ -51,13 +51,13 @@ What we want it to be:
   anything touches your files.
 - **Easy for anyone.** Everything works from the app, without a terminal, with whichever AIs you have, even if they
   are all free and local.
-- **Built with itself.** Synodia is developed using Synodia, so we run into its problems before you do.
+- **Built with itself.** Chorastra is developed using Chorastra, so we run into its problems before you do.
 
 Some of this works today and some is still ahead. [Project status](#project-status) shows which is which.
 
-## Why Synodia
+## Why Chorastra
 
-| When you use several AIs by hand | With Synodia |
+| When you use several AIs by hand | With Chorastra |
 |---|---|
 | One plan runs out midweek while another renews with most of its quota unused. | Quotas appear on one screen with their reset times (automatically for Codex and Antigravity, and from reply events, Claude Code's status line, or manual entry for Claude). |
 | Each new chat starts from zero, and you explain the project again. | Projects keep a living brief, decisions and notes. Every model receives the parts that matter for the task. |
@@ -65,14 +65,14 @@ Some of this works today and some is still ahead. [Project status](#project-stat
 | An agent edits the files you are working on. | Agents work in an isolated copy. You review the diff and apply only the files or hunks you want. |
 | The model that wrote the answer also judges it. | A different model can audit the result, or several can answer independently. |
 
-## What makes Synodia different
+## What makes Chorastra different
 
-There are already good tools for orchestrating AI, and Synodia doesn't try to replace them. It focuses on a few
+There are already good tools for orchestrating AI, and Chorastra doesn't try to replace them. It focuses on a few
 things we haven't found together in one place:
 
 | Focus | What it means |
 |---|---|
-| **The plans you already pay for** | Synodia works through the official command-line clients of Claude, Codex and Antigravity, with your own sign-in. It needs no API keys and adds no per-token bill. |
+| **The plans you already pay for** | Chorastra works through the official command-line clients of Claude, Codex and Antigravity, with your own sign-in. It needs no API keys and adds no per-token bill. |
 | **Every quota in one view** | It reads remaining quota at no token cost — automatically for Codex and Antigravity, and from response events, Claude Code's status line, or manual entry for Claude — and checks it before sending work. |
 | **One memory across vendors** | A project's brief, decisions and notes travel with the work, whichever company's model is doing it. |
 | **Cost before you send** | You see the overhead of each provider and the size of your context before a single token is spent. |
@@ -89,7 +89,7 @@ Five ways to work, chosen per message:
 | **Chat** | One model answers, with the project's memory attached. | Everyday questions |
 | **Council** | Several models answer the same question without seeing each other. You can pick the best answer, compare, critique or synthesize them. | Decisions with no obvious answer |
 | **Audit** | One model solves the task and another reviews the solution. | Work you can't afford to get wrong |
-| **Plan** | An orchestrator model proposes the steps. You approve them, and Synodia runs them. | Larger goals |
+| **Plan** | An orchestrator model proposes the steps. You approve them, and Chorastra runs them. | Larger goals |
 | **Agent** | Claude, Codex or Gemini edits a copy of your folder. You review, test, apply and commit. | Changing real code |
 
 The orchestrator is a role, not a product. Choose who plans and who executes for each project, and set the order
@@ -110,7 +110,7 @@ And around them:
 
 ```mermaid
 flowchart LR
-    you([You]) --> syn{{Synodia}}
+    you([You]) --> syn{{Chorastra}}
     mem[(Project memory)] <--> syn
     syn --> loc[Local models]
     syn --> cl[Claude]
@@ -136,65 +136,76 @@ calls as reported input tokens minus the estimated prompt:
 | Gemini, through Antigravity | ~13,300 | 49 |
 
 These are medians from one machine in December 2026. Some samples are small, and clients change. Run
-`python -m synodia models` to see the figures for your own calls. [Token usage](docs/TOKEN_USAGE.md) explains
-how they are measured and what Synodia does to lower them.
+`python -m chorastra models` to see the figures for your own calls. [Token usage](docs/TOKEN_USAGE.md) explains
+how they are measured and what Chorastra does to lower them.
 
 ## Quick start
 
-Install [Python 3.15](https://www.python.org/downloads/) and Git, then install Synodia directly from GitHub.
+Install [Python 3.15](https://www.python.org/downloads/) and Git, then install Chorastra directly from GitHub.
 
 **Windows (PowerShell)**
 
 ```powershell
 py -3.15 -m pip install git+https://github.com/Tralser/synodia
-synodia setup
-synodia app
+chorastra setup
+chorastra app
 ```
 
-Use `synodia app --shortcut` to create a desktop shortcut with the Synodia icon. If the
-`synodia` command is missing from PATH, use `py -3.15 -m synodia` in its place.
+Use `chorastra app --shortcut` to create a desktop shortcut with the Chorastra icon. If the
+`chorastra` command is missing from PATH, use `py -3.15 -m chorastra` in its place.
 
 **Linux**
 
 ```bash
-python3.15 -m venv ~/.venvs/synodia
-. ~/.venvs/synodia/bin/activate
+python3.15 -m venv ~/.venvs/chorastra
+. ~/.venvs/chorastra/bin/activate
 python3.15 -m pip install git+https://github.com/Tralser/synodia
-synodia setup
-synodia ui --open
+chorastra setup
+chorastra ui --open
 ```
 
 The Linux example uses a virtual environment so it works with system-managed Python installations.
 On Windows, you can also install into a virtual environment by running `py -3.15 -m venv .venv`
-and replacing `py -3.15` with `.\.venv\Scripts\python.exe`. Use that Python with `-m synodia` or run
-`.\.venv\Scripts\synodia.exe` directly.
+and replacing `py -3.15` with `.\.venv\Scripts\python.exe`. Use that Python with `-m chorastra` or run
+`.\.venv\Scripts\chorastra.exe` directly.
 
-A pip installation stores its data and `config.json` in `%LOCALAPPDATA%\Synodia` on Windows or
-`~/.local/share/synodia` on Linux. On Linux, an absolute `XDG_DATA_HOME` takes precedence. Set
-`SYNODIA_HOME` to choose a different folder. Paid providers are off by default.
-Switch languages in **Settings** or with `synodia settings language en|es`, and check your version with
-`synodia --version`. See [Changes](CHANGES.md) for the features included in each version.
+A pip installation stores its data and `config.json` in `%LOCALAPPDATA%\Chorastra` on Windows or
+`~/.local/share/chorastra` on Linux. On Linux, an absolute `XDG_DATA_HOME` takes precedence. Set
+`CHORASTRA_HOME` to choose a different folder. Paid providers are off by default.
+
+When upgrading, Chorastra opens the previous user data directory and database in place if the
+new paths do not exist. Existing settings, chats, notes and files stay available. The previous
+`SYNODIA_HOME` variable and `synodia` command still work during the transition. Use
+`chorastra app --shortcut` to create a shortcut with the new name.
+
+To move a standalone installation to the new data directory, close the app and all CLI processes,
+copy the whole data directory, and set `CHORASTRA_HOME` to the copy. Keep the original as a backup.
+The old database filename works in the copy as well. Projects linked to external directories
+continue to use their saved locations.
+
+Switch languages in **Settings** or with `chorastra settings language en|es`, and check your version with
+`chorastra --version`. See [Changes](CHANGES.md) for the features included in each version.
 
 **Alternative: run from a checkout**
 
 ```bash
 git clone https://github.com/Tralser/synodia.git
-cd synodia
-python -m synodia setup
-python -m synodia app  # Windows; use python -m synodia ui --open on Linux
+cd chorastra
+python -m chorastra setup
+python -m chorastra app  # Windows; use python -m chorastra ui --open on Linux
 ```
 
 Use a Python 3.15 interpreter for these commands. A source checkout keeps its state in its local `.state/` folder.
 
 <p align="center">
-  <img src="docs/assets/cli-check.png" alt="Output of python -m synodia check showing paid plan quotas, a local Ollama model, and system health at zero tokens (example data)." width="82%">
+  <img src="docs/assets/cli-check.png" alt="Output of python -m chorastra check showing paid plan quotas, a local Ollama model, and system health at zero tokens (example data)." width="82%">
 </p>
-<p align="center"><em><code>python -m synodia check</code> — providers, quotas, local models and system health at zero tokens (example data).</em></p>
+<p align="center"><em><code>python -m chorastra check</code> — providers, quotas, local models and system health at zero tokens (example data).</em></p>
 
 <p align="center">
-  <img src="docs/assets/app.png" alt="Synodia desktop app in English showing the planetary orrery, side-by-side Council answers from Claude and Codex, live quota gauges, and usage metrics (example data)." width="100%">
+  <img src="docs/assets/app.png" alt="Chorastra desktop app in English showing the planetary orrery, side-by-side Council answers from Claude and Codex, example quota gauges, and usage metrics (example data)." width="100%">
 </p>
-<p align="center"><em>The Synodia app — project chats, planetary orrery, side-by-side Council answers, live quotas and usage metrics (example data).</em></p>
+<p align="center"><em>The Chorastra app — project chats, planetary orrery, side-by-side Council answers, quota readings and usage metrics (example data).</em></p>
 
 ### Path A — Free and local in 3 minutes (Ollama)
 
@@ -204,9 +215,9 @@ question:
 
 ```powershell
 ollama pull qwen3.5:9b
-synodia local-models discover
-synodia local-models add qwen3.5:9b --name ollama
-synodia ask "Explain Git worktrees in two sentences" -p ollama
+chorastra local-models discover
+chorastra local-models add qwen3.5:9b --name ollama
+chorastra ask "Explain Git worktrees in two sentences" -p ollama
 ```
 
 With an OpenAI-compatible local server such as LM Studio or `llama.cpp`, pass `--style openai --url http://127.0.0.1:1234`.
@@ -219,53 +230,53 @@ You can also add detected local models under **Settings → Models**, or edit `l
    [Claude Code](https://code.claude.com/docs/en/overview) (`claude`),
    [Codex CLI](https://developers.openai.com/codex) (`codex`), or
    [Antigravity CLI](https://antigravity.google/docs) (`agy`).
-2. Run `synodia setup` or `synodia check` (0 tokens) to verify what Synodia sees.
-   You can preview token overhead before sending with `synodia ask "Explain Git worktrees" -p codex --estimate`.
+2. Run `chorastra setup` or `chorastra check` (0 tokens) to verify what Chorastra sees.
+   You can preview token overhead before sending with `chorastra ask "Explain Git worktrees" -p codex --estimate`.
 3. Enable explicit paid use in **Settings → Models** or set `"allow_commercial": true` in the state directory's `config.json`.
-4. *Optional, for Claude:* after installing Synodia, add it as Claude Code's status line so your Claude quota is
+4. *Optional, for Claude:* after installing Chorastra, add it as Claude Code's status line so your Claude quota is
    read automatically at zero tokens. In `~/.claude/settings.json`:
 
    ```json
-   "statusLine": { "type": "command", "command": "synodia statusline claude" }
+   "statusLine": { "type": "command", "command": "chorastra statusline claude" }
    ```
 
-Illustrative examples once paid use is enabled (run `agent` inside your own project folder, not inside Synodia's repo):
+Illustrative examples once paid use is enabled (run `agent` inside your own project folder, not inside Chorastra's repo):
 
 ```powershell
-python -m synodia ask "Review this design" -p codex -p claude                # a council of two
-python -m synodia agent /path/to/your-project "Add a parser test" -p agy --mode edit
+python -m chorastra ask "Review this design" -p codex -p claude                # a council of two
+python -m chorastra agent /path/to/your-project "Add a parser test" -p agy --mode edit
 ```
 
 <details>
 <summary><strong>Troubleshooting</strong></summary>
 
-- **`python` is older than 3.15:** install Python 3.15+ and invoke it explicitly (`py -3.15 -m synodia check` on Windows or `python3.15 -m synodia check` on Linux).
-- **`msedge.exe` was not found:** run `python -m synodia ui --open` to open Synodia in your default browser.
-- **Ollama is not detected:** start it first (`ollama serve`) and rerun `synodia local-models discover`.
+- **`python` is older than 3.15:** install Python 3.15+ and invoke it explicitly (`py -3.15 -m chorastra check` on Windows or `python3.15 -m chorastra check` on Linux).
+- **`msedge.exe` was not found:** run `python -m chorastra ui --open` to open Chorastra in your default browser.
+- **Ollama is not detected:** start it first (`ollama serve`) and rerun `chorastra local-models discover`.
 - **A paid provider shows as limited:** its quota is used up until the reset time shown. Pick another model, or set
-  a replacement order in your orchestrator chain; Synodia never retries around a limit.
+  a replacement order in your orchestrator chain; Chorastra never retries around a limit.
 
 </details>
 
 ## Everyday commands
 
-All commands work as `synodia …` after installation, or as `python -m synodia …` from the cloned folder.
-`synodia --help` shows the essentials, and `synodia --help all` lists all primary commands.
+All commands work as `chorastra …` after installation, or as `python -m chorastra …` from the cloned folder.
+`chorastra --help` shows the essentials, and `chorastra --help all` lists all primary commands.
 Existing Spanish command aliases such as `agente`, `ajustes`, and `consumo` still work.
 
 | Command | What it does |
 |---|---|
-| `synodia setup` | Guided first-run check of clients, local models and language (0 tokens) |
-| `synodia check` | Providers, quotas, limits and health at a glance (0 tokens) |
-| `synodia app` | Open the desktop app |
-| `synodia ask "…" -p auto` | Ask the best available model; repeat `-p` for a council |
-| `synodia ask "…" -p codex --estimate` | Preview what a call would cost, without sending it |
-| `synodia agent <folder> "…" -p codex --mode edit` | Run an agent in an isolated copy of a folder |
-| `synodia changes <task>` / `apply <task>` | Review an agent's diff, then apply it |
-| `synodia undo` | Revert the last change an agent applied |
-| `synodia list` / `show <task>` | Recent tasks, and one task in detail |
-| `synodia usage` | Real token usage by model and mode (0 tokens) |
-| `synodia settings language en\|es` | Switch the interface language |
+| `chorastra setup` | Guided first-run check of clients, local models and language (0 tokens) |
+| `chorastra check` | Providers, quotas, limits and health at a glance (0 tokens) |
+| `chorastra app` | Open the desktop app |
+| `chorastra ask "…" -p auto` | Ask the best available model; repeat `-p` for a council |
+| `chorastra ask "…" -p codex --estimate` | Preview what a call would cost, without sending it |
+| `chorastra agent <folder> "…" -p codex --mode edit` | Run an agent in an isolated copy of a folder |
+| `chorastra changes <task>` / `apply <task>` | Review an agent's diff, then apply it |
+| `chorastra undo` | Revert the last change an agent applied |
+| `chorastra list` / `show <task>` | Recent tasks, and one task in detail |
+| `chorastra usage` | Real token usage by model and mode (0 tokens) |
+| `chorastra settings language en\|es` | Switch the interface language |
 
 ### Providers
 
@@ -279,36 +290,36 @@ Existing Spanish command aliases such as `agente`, `ajustes`, and `consumo` stil
 
 ## Safe by default
 
-- **Paid use is opt-in.** Paid providers start disabled. Letting Synodia choose them automatically is a second,
+- **Paid use is opt-in.** Paid providers start disabled. Letting Chorastra choose them automatically is a second,
   separate setting.
 - **No surprise API bills.** API keys in your environment are removed before a client starts, so work stays on the
   plan you signed in to.
 - **Your files stay yours.** Agents work in a copy, and nothing reaches your folder until you apply it. Applied
   changes can be undone.
-- **Spending has brakes.** Synodia keeps a 5% quota reserve and allows up to 15 paid calls in 10 minutes. You can
+- **Spending has brakes.** Chorastra keeps a 5% quota reserve and allows up to 15 paid calls in 10 minutes. You can
   change both.
-- **Private by design.** There is no Synodia server and no telemetry. The app listens only on your own machine, and
+- **Private by design.** There is no Chorastra server and no telemetry. The app listens only on your own machine, and
   history stays in a local SQLite file. A prompt goes only to the provider you send it to.
 - **Work data stays local.** Anything you mark as `work` is never sent to a personal paid plan.
-- **A refusal is final.** If a provider declines a request on policy or safety grounds, Synodia stops there and
+- **A refusal is final.** If a provider declines a request on policy or safety grounds, Chorastra stops there and
   tells you. It never sends the same request to another provider to get around it.
 - **Locked to your machine.** The app checks where every request comes from, signs in with one-time codes and
   refuses to read credential files.
 
 ### Respecting every provider's rules
 
-Synodia helps you get more from the plans you pay for, **within each provider's terms and limits**. It uses official
+Chorastra helps you get more from the plans you pay for, **within each provider's terms and limits**. It uses official
 clients only. It never handles your credentials, rotates accounts or works around a quota: when a provider says
-stop, Synodia stops. Read the full [provider policy](docs/PROVIDER_POLICY.md).
+stop, Chorastra stops. Read the full [provider policy](docs/PROVIDER_POLICY.md).
 
-Synodia is an independent project. It is not affiliated with or endorsed by Anthropic, OpenAI or Google.
+Chorastra is an independent project. It is not affiliated with or endorsed by Anthropic, OpenAI or Google.
 
 ## FAQ
 
 <details>
 <summary><strong>Do I need API keys?</strong></summary>
 
-No. Synodia uses the official clients you are already signed in to. API keys in your environment are removed before
+No. Chorastra uses the official clients you are already signed in to. API keys in your environment are removed before
 a client starts, so nothing is billed per token behind your back.
 </details>
 
@@ -322,34 +333,34 @@ stays off until you turn it on.
 <details>
 <summary><strong>Does my code or my chat go anywhere else?</strong></summary>
 
-Only to the provider you send it to. There is no Synodia server and no telemetry; history lives in a SQLite file in
+Only to the provider you send it to. There is no Chorastra server and no telemetry; history lives in a SQLite file in
 your own local state directory.
 </details>
 
 <details>
 <summary><strong>Is this allowed by the providers?</strong></summary>
 
-Synodia drives each official client the way you would from a terminal, never touches your credentials and never
+Chorastra drives each official client the way you would from a terminal, never touches your credentials and never
 works around a limit. Terms differ by plan and can change, so check them for yours: the
-[provider policy](docs/PROVIDER_POLICY.md) explains what Synodia does and links to each provider's terms.
+[provider policy](docs/PROVIDER_POLICY.md) explains what Chorastra does and links to each provider's terms.
 </details>
 
 <details>
 <summary><strong>Which systems does it run on?</strong></summary>
 
 Windows 11 is the main platform. The tests also run on Linux in CI, where the app opens in your browser with
-`synodia ui --open`. macOS has not been tested yet.
+`chorastra ui --open`. macOS has not been tested yet.
 </details>
 
 ## About this project
 
-Synodia is an independent side project, built with the help of the same AIs it coordinates. Claude, Codex and Gemini
-write, review and test much of its code. Since the app became usable, that work runs through Synodia itself: it plans
-its own changes, makes them in an isolated copy and tests them before they are applied. Every improvement to Synodia
-is also a test of Synodia.
+Chorastra is an independent side project, built with the help of the same AIs it coordinates. Claude, Codex and Gemini
+write, review and test much of its code. Since the app became usable, that work runs through Chorastra itself: it plans
+its own changes, makes them in an isolated copy and tests them before they are applied. Every improvement to Chorastra
+is also a test of Chorastra.
 
 It is still very early. Parts of it change from week to week, and some of what this page describes is still evolving.
-We know there are other options, and more will appear. Synodia isn't here to compete with them. It's here to add
+We know there are other options, and more will appear. Chorastra isn't here to compete with them. It's here to add
 something that may not exist yet, and it's built for the simple joy of creating something we care about. It's made
 with love and care, and we will see it through.
 
@@ -357,7 +368,7 @@ with love and care, and we will see it through.
 
 Choose **Compact** in the chat header. Review the estimated history tokens per question before and after,
 then generate a draft. A ready local model uses zero commercial quota. A paid option displays its estimated
-input and output tokens before you confirm. Synodia generates a summary only when you request it.
+input and output tokens before you confirm. Chorastra generates a summary only when you request it.
 
 Review the draft and choose **Use this summary** to attach it to later questions and keep newer turns in
 context. The full conversation stays visible. Open **Compact** again and select **Use original history**
@@ -386,10 +397,10 @@ The same field can appear more than once. Templates travel in project ZIP bundle
 already saved under the same name.
 
 ```sh
-synodia template add "Explain this error" "Explain {{error}} and suggest a fix." --project demo
-synodia template list --project demo
-synodia ask --project demo --template "Explain this error" --var "error=File not found" -p fake-a
-synodia template remove "Explain this error" --project demo
+chorastra template add "Explain this error" "Explain {{error}} and suggest a fix." --project demo
+chorastra template list --project demo
+chorastra ask --project demo --template "Explain this error" --var "error=File not found" -p fake-a
+chorastra template remove "Explain this error" --project demo
 ```
 
 Use `-p fake-a` to try the flow without a real provider. Repeat `--var FIELD=VALUE` for each field.
@@ -406,7 +417,7 @@ Use `-p fake-a` to try the flow without a real provider. Repeat `--var FIELD=VAL
 | English and Spanish interface | Working |
 | Guided first run and local models (Ollama, LM Studio, llama.cpp) | Working |
 | Standalone installer | Next |
-| Linux | Unit tests pass in CI; web UI works via `synodia ui` (`synodia app` uses Edge on Windows) |
+| Linux | Unit tests pass in CI; web UI works via `chorastra ui` (`chorastra app` uses Edge on Windows) |
 | macOS | Not tested yet |
 
 ## Documentation
@@ -416,17 +427,17 @@ Use `-p fake-a` to try the flow without a real provider. Repeat `--var FIELD=VAL
 | [App guide](docs/APP_GUIDE.md) | Using the app, panel by panel |
 | [Interface](docs/INTERFACE.md) | How the app maps to the CLI |
 | [Token usage](docs/TOKEN_USAGE.md) | What each mode costs and how it was measured |
-| [Provider policy](docs/PROVIDER_POLICY.md) | How Synodia respects each provider's rules |
+| [Provider policy](docs/PROVIDER_POLICY.md) | How Chorastra respects each provider's rules |
 
 ## Contributions
 
-Synodia is open source so that anyone can download it, use it and read how it works. It is developed by its author
+Chorastra is open source so that anyone can download it, use it and read how it works. It is developed by its author
 alone, so pull requests and other code contributions are not accepted. If something doesn't work or you have an
 idea, you're welcome to [open an issue](https://github.com/Tralser/synodia/issues).
 
 ## License
 
-Copyright 2026 Tralser. Synodia is licensed under the [Apache License 2.0](LICENSE).
+Copyright 2026 Tralser. Chorastra is licensed under the [Apache License 2.0](LICENSE).
 
 Claude, Codex, Gemini, Ollama and the other names mentioned here are trademarks of their owners. The license does
-not grant permission to use the Synodia name or logo to suggest endorsement.
+not grant permission to use the Chorastra name or logo to suggest endorsement.

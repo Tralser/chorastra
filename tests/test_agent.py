@@ -18,10 +18,10 @@ sys.path.insert(0, str(ROOT))
 
 from support_env import override_env
 
-from synodia import adapters, agent, commit_tarea, permisos, pruebas, workcopy  # noqa: E402
-from synodia.adapters import Adapter, Claude, Spec  # noqa: E402
-from synodia.policy import PolicyError  # noqa: E402
-from synodia.store import Store  # noqa: E402
+from chorastra import adapters, agent, commit_tarea, permisos, pruebas, workcopy  # noqa: E402
+from chorastra.adapters import Adapter, Claude, Spec  # noqa: E402
+from chorastra.policy import PolicyError  # noqa: E402
+from chorastra.store import Store  # noqa: E402
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -84,7 +84,7 @@ class TestWorkcopyAndAgent(unittest.TestCase):
             (repo / "ajeno.txt").write_text("preparado\n", encoding="utf-8")
             _git(repo, "add", "--", "ajeno.txt")
             (repo / "ajeno.txt").write_text("borrador\n", encoding="utf-8")
-            store = Store(home / "synodia.db")
+            store = Store(home / "chorastra.db")
             tid, (aid,) = store.create_task("agent", "Ajusta el archivo", [{"provider": "codex", "simulated": True}],
                                             meta={"workcopy": {"work": str(home / "work" / "copy"), "folder": str(repo),
                                                                "mode": "worktree"},
@@ -92,7 +92,7 @@ class TestWorkcopyAndAgent(unittest.TestCase):
             store.claim(aid)
             store.attempt_finish(aid, "succeeded", output="ok")
             status_before = _git(repo, "status", "--porcelain")
-            from synodia import messages
+            from chorastra import messages
             expected_tests = messages.text("cli_commit_tests", tests=messages.text("cli_commit_tests_none"))
             self.assertIn(expected_tests, commit_tarea.commit(store, tid, None, False))
             self.assertEqual(_git(repo, "status", "--porcelain"), status_before)
@@ -112,7 +112,7 @@ class TestWorkcopyAndAgent(unittest.TestCase):
                 folder.mkdir(parents=True, exist_ok=True)
             (copy / "tests").mkdir()
             (copy / "app.py").write_text("", encoding="utf-8")
-            store = Store(home / "synodia.db")
+            store = Store(home / "chorastra.db")
             tid, _ = store.create_task("agent", "Salida sospechosa", [],
                                        meta={"project": "demo", "workcopy": {"work": str(copy),
                                              "cwd": str(copy), "folder": str(repo), "rel": ""}})
@@ -161,7 +161,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
             repo, home = root / "repo", root / "state"
             repo.mkdir()
             home.mkdir()
-            store = Store(home / "synodia.db")
+            store = Store(home / "chorastra.db")
             for mode in ("preguntar", "lectura", "plan", "edicion"):
                 with self.subTest(mode=mode):
                     spec = agent.CodexAgent().spec("p", None, str(repo), "high", mode)
@@ -376,7 +376,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
             _git(repo, "add", "-A")
             _git(repo, "commit", "-m", "init")
 
-            store = Store(home / "synodia.db")
+            store = Store(home / "chorastra.db")
             cfg = {"providers": {"fake": {"enabled": True, "data": ["personal"]}}, "allow_commercial": False}
             tid = agent.run_agent(
                 store, cfg, home, repo, "Crea hola.txt", "fake", adapter=FakeAgentAdapter()
@@ -433,15 +433,15 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
             _git(repo, "add", "-A")
             _git(repo, "commit", "-m", "init")
 
-            store = Store(home / "synodia.db")
+            store = Store(home / "chorastra.db")
             cfg = {"providers": {"fake": {"enabled": True, "data": ["personal"]}}, "allow_commercial": False}
             tid = agent.run_agent(
                 store, cfg, home, repo, "Crea hola.txt", "fake", adapter=FakeAgentAdapter()
             )
 
-            from synodia import messages
-            from synodia.cli import main
-            with override_env("SYNODIA_HOME", str(home)), \
+            from chorastra import messages
+            from chorastra.cli import main
+            with override_env("CHORASTRA_HOME", str(home)), \
                     contextlib.redirect_stdout(io.StringIO()) as out:
                 rc = main(["aplicar", tid])
             self.assertEqual(rc, 3)
@@ -509,7 +509,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
 
     def test_agent_specs_limit_tools_to_the_copy(self):
         with mock.patch.object(agent, "native_exe", side_effect=lambda name: name), \
-                mock.patch("synodia.adapters.native_exe", side_effect=lambda name: name):
+                mock.patch("chorastra.adapters.native_exe", side_effect=lambda name: name):
             c = agent.ClaudeAgent().spec("t", None, cwd="C:/copia")
             self.assertEqual((c.cwd, c.live), ("C:/copia", True))
             self.assertEqual(c.argv[c.argv.index("--tools") + 1], "Read,Edit,Write,Glob,Grep")
@@ -526,7 +526,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
         {"event": "init", "conversation_id": "c1", "init": {"model": "gemini-4-hydrogen-high", "tools": ["view_file"]}},
         {"event": "step_update", "step_update": {"step_index": 1, "state": "DONE", "step_type": "agent_response"}},
         {"event": "step_update", "step_update": {"step_index": 2, "state": "ACTIVE", "step_type": "tool",
-         "tool_name": "read_file", "tool_info": {"parameters": {"Path": "C:\\copia\\synodia\\ui.py"}}}},
+         "tool_name": "read_file", "tool_info": {"parameters": {"Path": "C:\\copia\\chorastra\\ui.py"}}}},
         {"event": "step_update", "step_update": {"step_index": 2, "state": "DONE", "step_type": "tool", "tool_name": "read_file"}},
         {"event": "step_update", "step_update": {"step_index": 3, "state": "ERROR", "step_type": "tool",
          "tool_name": "run_command", "tool_info": {"parameters": {"CommandLine": "python -m unittest"}}}},

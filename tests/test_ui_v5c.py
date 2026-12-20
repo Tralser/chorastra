@@ -15,13 +15,13 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from synodia import permisos, proyectos, ui  # noqa: E402
+from chorastra import permisos, proyectos, ui  # noqa: E402
 
 
 def _req(url, method="GET", token=None, body=None, raw=None, headers=None):
     h = dict(headers or {})
     if token is not None:
-        h["X-Synodia-Token"] = token
+        h["X-Chorastra-Token"] = token
     data = raw
     if body is not None:
         data = json.dumps(body).encode("utf-8")

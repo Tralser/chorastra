@@ -1,0 +1,790 @@
+"""Declarative GET and POST route dispatch tables for the local web interface."""
+from __future__ import annotations
+
+import json
+import re
+import secrets
+import subprocess
+import sys
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from . import adapters as ad
+from . import chat_compaction, ficha, messages, model_preferences, proyectos, sessions, templates, ui_agent, ui_cmds
+from .policy import PolicyError, load_config
+from .ui_actions import ask_argv, save_attachment, save_image, settings_get, settings_post
+from .ui_state import (
+    apply_project_init,
+    ask_stream,
+    estimate_context_providers,
+    metrics_payload,
+    project_init_payload,
+    state,
+)
+
+
+def _safe_filename(raw: str, fallback: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]", "_", raw).strip("._-") or fallback
+
+
+def serve_public(h, path: str, *, page_path: Path, classic_path: Path, assets: dict[str, tuple[Path, str]]) -> bool:
+    """Serve unauthenticated HTML pages, localized message script, and static assets."""
+    if path in ("/", "/clasica", "/messages.js"):
+        from .messages import browser_script, installation_language, page
+        code = installation_language(h.server.home)
+        if path == "/messages.js":
+            h._send(200, browser_script(code).encode("utf-8"), "text/javascript; charset=utf-8")
+            return True
+        template = classic_path if path == "/clasica" else page_path
+        html_out = page(template.read_text(encoding="utf-8"), code)
+        nonce = None
+        if path == "/clasica":
+            nonce = secrets.token_urlsafe(16)
+            html_out = html_out.replace("<script>", f'<script nonce="{nonce}">', 1)
+        h._send(200, html_out.encode("utf-8"), "text/html; charset=utf-8", csp_nonce=nonce)
+        return True
+    asset = assets.get(path)
+    if asset:
+        file_path, ctype = asset
+        h._send(200, file_path.read_bytes(), ctype)
+        return True
+    return False
+
+
+# --- GET route handlers ---
+
+def _get_changes(h, st, qs, root):
+    tid = qs.get("task", [""])[0]
+    try:
+        data = ui_agent.get_changes(st, tid)
+        data["reiniciar"] = bool(getattr(h.server, "supervised", False)
+                                 and ui_agent.own_python_changes(data, root))
+        return h._send(200, data)
+    except LookupError as e:
+        return h._send(404, {"error": str(e)})
+    except ValueError as e:
+        return h._send(400, {"error": str(e)})
+
+
+def _get_undo(h, st, qs, _root):
+    tid = qs.get("task", [""])[0]
+    try:
+        return h._send(200, ui_agent.get_undo_preview(st, h.server.home, tid))
+    except LookupError as e:
+        return h._send(404, {"error": str(e)})
+    except PolicyError as e:
+        return h._send(400, {"error": str(e)})
+
+
+def _get_agent_stream(h, st, qs, _root):
+    tid = qs.get("task", [""])[0]
+    try:
+        offset = int(qs.get("offset", ["0"])[0] or 0)
+        return h._send(200, ui_agent.get_stream(st, h.server.home, tid, offset))
+    except LookupError as e:
+        return h._send(404, {"error": str(e)})
+    except ValueError as e:
+        return h._send(400, {"error": str(e)})
+
+
+def _get_ask_stream(h, st, qs, _root):
+    try:
+        return h._send(200, ask_stream(st, h.server.home, load_config(h.server.home),
+                                       qs.get("task", [""])[0]))
+    except LookupError as e:
+        return h._send(404, {"error": str(e)})
+    except ValueError as e:
+        return h._send(400, {"error": str(e)})
+
+
+def _get_commands(h, _st, _qs, _root):
+    cfg = load_config(h.server.home)
+    return h._send(200, ui_cmds.catalog(sorted(ad.registry(cfg)), lang=messages.language(cfg)))
+
+
+def _get_dirs(h, _st, qs, _root):
+    try:
+        lang = messages.language(load_config(h.server.home))
+        return h._send(200, ui_cmds.list_dirs(qs.get("path", [""])[0] or None, lang=lang))
+    except ValueError as e:
+        return h._send(400, {"error": str(e)})
+
+
+def _get_state(h, st, _qs, _root):
+    lector = getattr(h.server, "cuotas", None)
+    body = state(st, load_config(h.server.home), getattr(h.server, "local_readiness", None))
+    if lector:
+        body["cuotas_auto"] = lector.estado()
+    return h._send(200, body)
+
+
+def _get_events(h, st, qs, _root):
+    try:
+        since = int(qs.get("since", ["0"])[0] or 0)
+    except ValueError:
+        return h._send(400, {"error": "since inválido"})
+    rows = st.query("SELECT seq, ts, task_id, attempt_id, type FROM events WHERE seq>? ORDER BY seq "
+                    "LIMIT 300", (since,))
+    return h._send(200, rows)
+
+
+def _get_sessions(h, st, _qs, _root):
+    from .sessions import listing
+    rows = listing(st)
+    metas = proyectos.meta_sesiones(st)
+    for r in rows:
+        m = metas.get((r["project"], r["session"])) or {}
+        r["title"] = m.get("title")
+        r["pinned"] = bool(m.get("pinned", False))
+        r["estado"] = m.get("estado")
+    rows.sort(key=lambda r: not r["pinned"])
+    return h._send(200, rows)
+
+
+def _get_project(h, _st, qs, _root):
+    proj = qs.get("project", [""])[0]
+    try:
+        return h._send(200, {
+            "project": proj,
+            "instrucciones": proyectos.leer_instrucciones(h.server.home, proj),
+            "conocimiento": proyectos.listar_conocimiento(h.server.home, proj),
+            "ficha": ficha.leer(h.server.home, proj),
+            "ficha_historial": ficha.historial(h.server.home, proj),
+        })
+    except (PolicyError, ValueError) as e:
+        return h._send(400, {"error": str(e)})
+
+
+def _get_templates(h, st, qs, _root):
+    cfg = load_config(h.server.home)
+    try:
+        entries = templates.list_templates(st, qs.get("project", [""])[0], cfg)
+        return h._send(200, [{"fields": templates.fields(item["body"]), **item} for item in entries])
+    except PolicyError as exc:
+        return h._send(400, {"error": str(exc)})
+
+
+def _get_ficha(h, _st, qs, _root):
+    proj, version = qs.get("project", [""])[0], qs.get("version", [""])[0]
+    try:
+        return h._send(200, {"texto": ficha.leer_version(h.server.home, proj, version)})
+    except FileNotFoundError:
+        return h._send(404, {"error": "No existe esa versión de la ficha."})
+    except (PolicyError, ValueError) as e:
+        return h._send(400, {"error": str(e)})
+
+
+def _get_provider_setup(h, st, _qs, _root):
+    from .provider_setup import inspect
+    cfg = load_config(h.server.home)
+    return h._send(200, {**inspect(st, cfg), "language": messages.language(cfg)})
+
+
+def _get_project_init(h, _st, qs, _root):
+    folder = qs.get("path", [""])[0]
+    try:
+        return h._send(200, project_init_payload(folder, load_config(h.server.home)))
+    except (PolicyError, ValueError) as e:
+        return h._send(400, {"error": str(e)})
+
+
+def _get_settings(h, st, qs, _root):
+    try:
+        return h._send(200, settings_get(h.server.home, load_config(h.server.home),
+                                         qs.get("project", [""])[0], store=st))
+    except (PolicyError, ValueError) as e:
+        return h._send(400, {"error": str(e)})
+
+
+def _get_search(h, st, qs, _root):
+    q = qs.get("q", [""])[0]
+    proj = qs.get("project", [None])[0] or None
+    try:
+        return h._send(200, proyectos.buscar(st, q, project=proj))
+    except (PolicyError, ValueError) as e:
+        return h._send(400, {"error": str(e)})
+
+
+def _get_bundle_preview(h, st, qs, _root):
+    from . import bundle
+    proj = qs.get("project", [""])[0]
+    try:
+        return h._send(200, bundle.preview_export(h.server.home, st, proj, cfg=load_config(h.server.home)))
+    except (PolicyError, ValueError) as e:
+        return h._send(400, {"error": str(e)})
+
+
+def _get_bundle(h, st, qs, _root):
+    from . import bundle
+    proj = qs.get("project", [""])[0]
+    if qs.get("confirm", [""])[0] != "1":
+        return h._send(400, {"error": "explicit preview confirmation is required"})
+    try:
+        _, raw_zip = bundle.build_bundle_bytes(h.server.home, st, proj, cfg=load_config(h.server.home))
+    except (PolicyError, ValueError) as e:
+        return h._send(400, {"error": str(e)})
+    safe = _safe_filename(proj, "project")
+    return h._send(
+        200,
+        raw_zip,
+        "application/zip",
+        headers={"Content-Disposition": f'attachment; filename="{safe}-chorastra.zip"'},
+    )
+
+
+def _get_export(h, st, qs, _root):
+    proj = qs.get("project", [""])[0]
+    sess = qs.get("session", [""])[0]
+    try:
+        md = proyectos.exportar(st, proj, sess)
+    except (PolicyError, ValueError) as e:
+        return h._send(400, {"error": str(e)})
+    safe = _safe_filename(f"{proj}-{sess}", "chat")
+    return h._send(
+        200,
+        md.encode("utf-8"),
+        "text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{safe}.md"'},
+    )
+
+
+def _get_session(h, st, qs, _root):
+    from .sessions import turns
+    proj, sess = qs.get("project", [""])[0], qs.get("session", [""])[0]
+    out = []
+    for t in turns(st, proj, sess):
+        meta = json.loads(t.pop("meta") or "{}")
+        t["orq"] = {k: meta.get(k) for k in ("data", "effort", "route", "context_refs", "verdict", "attempt_verdicts",
+                                             "verdict_by", "session_history", "memory", "selection", "models", "images",
+                                             "plan", "orquestador", "modo", "discarded", "applied", "undone", "audit", "automatic_audit", "pruebas", "commit")}
+        if t["orq"]["selection"]:
+            t["orq"]["selection"] = {"terms": t["orq"]["selection"].get("terms"),
+                                     "chosen": len(t["orq"]["selection"].get("chosen", [])),
+                                     "omitted": len(t["orq"]["selection"].get("omitted", []))}
+        t["attempts"] = st.query("SELECT id, provider, model, status, simulated, duration_s, usage, output, "
+                                 "error_class, error FROM attempts WHERE task_id=? ORDER BY started_at",
+                                 (t["id"],))
+        for a in t["attempts"]:
+            a["usage"] = json.loads(a["usage"] or "{}")
+        t["memoria"] = st.query("SELECT id, kind, text, state FROM notes WHERE ref=? AND source IS NOT NULL "
+                                "ORDER BY id", (t["id"],))      # MEMORIA(...) proposals from this turn
+        out.append(t)
+    return h._send(200, out)
+
+
+def _get_health(h, st, _qs, _root):
+    from .health import checks
+    rows = checks(st, load_config(h.server.home))
+    pend = st.query("SELECT id, kind, project, source, text FROM notes WHERE state='proposed' ORDER BY id")
+    return h._send(200, {"checks": [{"s": s, "what": w, "detail": d} for s, w, d in rows],
+                         "pending": pend})
+
+
+def _get_metrics(h, st, qs, _root):
+    raw_days = qs.get("days", ["7"])[0]
+    try:
+        days = int(raw_days)
+        return h._send(200, metrics_payload(st, load_config(h.server.home), days))
+    except (PolicyError, ValueError) as e:
+        return h._send(400, {"error": str(e)})
+
+
+def _get_compare(h, st, qs, _root):
+    from .stages import compare
+    tid = qs.get("task", [""])[0]
+    t, att = st.task(tid)
+    if not t:
+        return h._send(404, {"error": "no existe"})
+    return h._send(200, compare(t, att))
+
+
+def _get_task(h, st, task_id: str):
+    t, att = st.task(task_id)
+    if not t:
+        return h._send(404, {"error": "no existe"})
+    meta = json.loads(t["meta"] or "{}")
+    t["meta"] = {k: meta.get(k) for k in ("data", "effort", "route", "context_refs", "verdict",
+                                          "verdict_note", "selection", "source_task", "images",
+                                          "plan", "orquestador", "project", "session", "modo")}
+    for a in att:
+        a["usage"] = json.loads(a["usage"] or "{}")
+        a["usage"].pop("raw", None)
+        a["usage"].pop("raw_cumulative", None)
+    return h._send(200, {"task": t, "attempts": att})
+
+
+def _get_mentions(h, _st, qs, _root):
+    from .mentions import list_mention_candidates
+    from .policy import is_protected
+    cfg = load_config(h.server.home)
+    raw_repo = qs.get("repo", [""])[0].strip()
+    q = qs.get("q", [""])[0]
+    repo_path = None
+    if raw_repo:
+        cand = Path(raw_repo).expanduser()
+        if cand.is_dir() and not is_protected(cand.resolve()):
+            repo_path = cand.resolve()
+    return h._send(200, {
+        "items": list_mention_candidates(repo_path, q, cfg=cfg),
+        "has_repo": repo_path is not None,
+    })
+
+
+GET_ROUTES = {
+    "/api/changes": _get_changes,
+    "/api/undo": _get_undo,
+    "/api/agent/stream": _get_agent_stream,
+    "/api/ask/stream": _get_ask_stream,
+    "/api/commands": _get_commands,
+    "/api/dirs": _get_dirs,
+    "/api/mentions": _get_mentions,
+    "/api/state": _get_state,
+    "/api/events": _get_events,
+    "/api/sessions": _get_sessions,
+    "/api/project": _get_project,
+    "/api/templates": _get_templates,
+    "/api/ficha": _get_ficha,
+    "/api/provider-setup": _get_provider_setup,
+    "/api/project-init": _get_project_init,
+    "/api/settings": _get_settings,
+    "/api/search": _get_search,
+    "/api/project-bundle/preview": _get_bundle_preview,
+    "/api/project-bundle": _get_bundle,
+    "/api/export": _get_export,
+    "/api/session": _get_session,
+    "/api/health": _get_health,
+    "/api/metrics": _get_metrics,
+    "/api/compare": _get_compare,
+}
+
+
+def dispatch_get(h, st, parsed, root: Path):
+    """Dispatch an authenticated GET request to its handler."""
+    fn = GET_ROUTES.get(parsed.path)
+    if fn is not None:
+        return fn(h, st, parse_qs(parsed.query), root)
+    if parsed.path.startswith("/api/task/"):
+        return _get_task(h, st, parsed.path.rsplit("/", 1)[-1])
+    return h._send(404, {"error": "ruta desconocida"})
+
+
+# --- POST body limits and raw upload handlers ---
+
+def post_body_limit(path: str) -> int:
+    from .images import MAX_IMAGE_BYTES
+    from .adjuntos import MAX_ADJUNTO_BYTES
+    from .bundle import MAX_BUNDLE_BYTES
+    if path == "/api/image":
+        return MAX_IMAGE_BYTES
+    if path == "/api/attach":
+        return MAX_ADJUNTO_BYTES
+    if path == "/api/project-bundle/import":
+        return MAX_BUNDLE_BYTES
+    return 100_000
+
+
+def handle_raw_post(h, path: str, full_path: str, raw: bytes) -> bool:
+    """Handle binary/raw POST endpoints; return False for JSON endpoints."""
+    if path == "/api/image":
+        try:
+            h._send(200, save_image(raw, h.server.home))
+        except ValueError as e:
+            h._send(400, {"error": str(e)})
+        return True
+    if path == "/api/project-bundle/import":
+        from . import bundle
+        proj = parse_qs(urlparse(full_path).query).get("project", [None])[0] or None
+        try:
+            h._send(200, bundle.import_bundle(
+                h.server.home, h._store(), raw, target_project=proj, cfg=load_config(h.server.home)
+            ))
+        except (PolicyError, ValueError) as e:
+            h._send(400, {"error": str(e)})
+        return True
+    if path == "/api/attach":
+        proj = parse_qs(urlparse(full_path).query).get("project", [None])[0]
+        try:
+            h._send(200, save_attachment(raw, h.headers.get("X-Nombre", ""), h.server.home, proj))
+        except (PolicyError, ValueError, LookupError) as e:
+            h._send(400, {"error": str(e)})
+        return True
+    return False
+
+
+# --- JSON POST route handlers ---
+
+def _post_context(h, body, _root):
+    proj, sess = body.get("project"), body.get("session")
+    prompt, mode, budget = body.get("prompt", ""), body.get("mode"), body.get("budget")
+    if not isinstance(proj, str) or not sessions.valid(proj) or (
+        sess is not None and (not isinstance(sess, str) or not sessions.valid(sess))
+    ) or not isinstance(prompt, str) or mode not in ("chat", "plan", "agente"):
+        raise ValueError("Proyecto, sesión, mensaje o modo inválido")
+    if budget is not None and not isinstance(budget, str):
+        raise ValueError("Presupuesto inválido")
+    providers = body.get("providers")
+    if providers is not None and (not isinstance(providers, list) or len(providers) > 8
+                                  or not all(isinstance(x, str) for x in providers)):
+        raise ValueError("Proveedores inválidos")
+    images_count = body.get("images", 0)
+    if type(images_count) is not int or not 0 <= images_count <= 4:
+        raise ValueError("Imágenes inválidas")
+    from .consumo import CONTEXT_PARTS
+    raw_exclude = body.get("exclude") or []
+    if not isinstance(raw_exclude, list) or not all(isinstance(x, str) and x in CONTEXT_PARTS for x in raw_exclude):
+        raise ValueError("Exclusiones inválidas")
+    excluded = set(raw_exclude)
+    raw_files = body.get("files") or []
+    if not isinstance(raw_files, list) or len(raw_files) > 5 or not all(isinstance(x, str) for x in raw_files):
+        raise ValueError("Archivos inválidos")
+    raw_repo = body.get("repo")
+    repo_path = None
+    if raw_repo is not None and raw_repo != "":
+        if not isinstance(raw_repo, str):
+            raise ValueError("Repositorio inválido")
+        cand = Path(raw_repo).expanduser()
+        if cand.is_dir():
+            repo_path = cand.resolve()
+    home, st = h.server.home, h._store()
+    cfg = load_config(home)
+    mparts = sessions.memoria_partes(home, proj, st, prompt)
+    inst_chars = len(mparts["instructions"])
+    mem_chars = len("\n\n".join(x for x in (mparts["brief"], mparts["memory"]) if x))
+    hist_chars = 0
+    layers: dict[str, int] = {}
+    pk: dict = {"chars": 0}
+    if mode != "agente" and sess:
+        if "history" not in excluded:
+            pk = sessions.paquete_sesion(st, cfg, home, proj, sess, prompt, budget, en_seco=True, exclude=excluded)
+            layers = dict(pk["capas"])
+            hist_chars = sum(v for k, v in layers.items() if k != "memoria")
+        else:
+            mem_only = sessions.memoria_proyecto(home, proj, st, prompt, exclude=excluded)
+            pk = {"chars": len(mem_only)}
+            layers = {"memoria": len(mem_only)} if mem_only else {}
+    else:
+        mem_only = sessions.memoria_proyecto(home, proj, st, prompt, exclude=excluded)
+        pk = {"chars": len(mem_only)}
+        layers = {"memoria": len(mem_only)} if mem_only else {}
+    kn_chars = 0
+    if mode == "chat":
+        kn = proyectos.seleccionar_conocimiento(home, proj, prompt, cfg.get("knowledge_char_budget", 4000))
+        kn_chars = kn["chars"]
+        if "knowledge" not in excluded and kn_chars:
+            layers["conocimiento"] = kn_chars
+    attached_chars = 0
+    mention_items = []
+    if "files" not in excluded:
+        if raw_files:
+            from .adjuntos import rutas
+            for fpath in rutas(home, raw_files):
+                try:
+                    attached_chars += fpath.stat().st_size
+                except OSError:
+                    pass
+        from .mentions import resolve_mentions
+        mres = resolve_mentions(prompt, repo_path, cfg.get("context_char_budget", 60000), cfg, strict=False)
+        mention_items = mres["items"]
+        attached_chars += mres["total_chars"]
+    elif prompt:
+        from .mentions import parse_mentions
+        mention_items = [{"raw": m["raw"], "kind": m["kind"], "path": None, "chars": 0, "tokens": 0, "empty": False, "error": None}
+                         for m in parse_mentions(prompt)]
+    eff_inst = 0 if "instructions" in excluded else inst_chars
+    eff_mem = 0 if "memory" in excluded else mem_chars
+    eff_kn = 0 if "knowledge" in excluded else kn_chars
+    eff_hist = 0 if "history" in excluded else hist_chars
+    eff_files = 0 if "files" in excluded else attached_chars
+    ctx_chars = eff_inst + eff_mem + eff_kn + eff_hist + eff_files
+    breakdown = [
+        {"key": "instructions", "chars": inst_chars, "tokens": inst_chars // 4,
+         "excluded": "instructions" in excluded, "removable": True},
+        {"key": "memory", "chars": mem_chars, "tokens": mem_chars // 4,
+         "excluded": "memory" in excluded, "removable": True},
+        {"key": "knowledge", "chars": kn_chars, "tokens": kn_chars // 4,
+         "excluded": "knowledge" in excluded, "removable": True},
+        {"key": "history", "chars": hist_chars, "tokens": hist_chars // 4,
+         "excluded": "history" in excluded, "removable": True},
+        {"key": "files", "chars": attached_chars, "tokens": attached_chars // 4,
+         "excluded": "files" in excluded, "removable": True},
+        {"key": "prompt", "chars": len(prompt), "tokens": len(prompt) // 4,
+         "excluded": False, "removable": False},
+    ]
+    estimates = estimate_context_providers(
+        st, cfg, home, proj, mode, providers, len(prompt) + ctx_chars, images_count
+    )
+    return h._send(200, {
+        "capas": layers, "chars": ctx_chars, "prompt_chars": len(prompt),
+        "estimates": estimates,
+        "breakdown": breakdown,
+        "mentions": mention_items,
+        "excluded": sorted(excluded),
+        "turnos_plegados": pk.get("turnos_plegados", 0),
+        "plegado_estimado": pk.get("plegado_estimado", False),
+        "compaction": pk.get("compaction"),
+    })
+
+
+def _post_compaction(h, body, _root):
+    home, store = h.server.home, h._store()
+    cfg = load_config(home)
+    project, session = body.get("project"), body.get("session")
+    if not all(isinstance(name, str) and sessions.NAME_RE.fullmatch(name) for name in (project, session)):
+        raise PolicyError(messages.text("cli_err_invalid_project_or_session", cfg))
+    action = body.get("action")
+    if action == "preview":
+        from .capas import PRESUPUESTOS
+        budget = body.get("budget") or cfg.get("session_budget", "normal")
+        if not isinstance(budget, str) or budget not in PRESUPUESTOS:
+            raise PolicyError(messages.text("compact_stale", cfg))
+        result = h.server.compaction.preview(store, cfg, project, session, budget, h.server.local_readiness)
+    elif body.get("confirm") is not True:
+        raise PolicyError(messages.text("compact_confirm", cfg))
+    elif action == "generate":
+        result = h.server.compaction.generate(store, cfg, home, project, session, body.get("ticket"),
+                                              h.server.local_readiness)
+    elif action == "apply":
+        chat_compaction.apply(store, cfg, project, session, body.get("task"))
+        result = {"applied": True}
+    elif action == "restore":
+        chat_compaction.restore(store, project, session)
+        result = {"restored": True}
+    else:
+        raise PolicyError(messages.text("compact_stale", cfg))
+    return h._send(200, result)
+
+
+def _post_ficha(h, body, _root):
+    proj, texto = body.get("project"), body.get("texto")
+    if not isinstance(proj, str) or not isinstance(texto, str) or len(texto) > ficha.MAX_CHARS:
+        raise ValueError(f"Se espera un proyecto y una ficha de hasta {ficha.MAX_CHARS} caracteres")
+    from .ficha_cli import guardar_manual
+    anterior = body.get("anterior")
+    if not isinstance(anterior, str):
+        raise ValueError("Se espera el contenido anterior de la ficha")
+    saved = guardar_manual(h.server.home, h._store(), proj, texto, anterior)
+    if saved is None:
+        return h._send(409, {"error": "La ficha cambió o se está actualizando. Vuelve a abrirla."})
+    return h._send(200, saved)
+
+
+def _post_project(h, body, _root):
+    proj = body.get("project")
+    inst = body.get("instrucciones")
+    if not isinstance(proj, str) or not isinstance(inst, str):
+        raise ValueError("project e instrucciones deben ser cadenas")
+    proyectos.guardar_instrucciones(h.server.home, proj, inst)
+    return h._send(200, {"ok": True, "chars": len(inst)})
+
+
+def _post_chat(h, body, _root):
+    proj = body.get("project")
+    sess = body.get("session")
+    if not isinstance(proj, str) or not isinstance(sess, str):
+        raise ValueError("project y session son obligatorios")
+    if not {"title", "pinned", "estado"} & set(body):
+        raise ValueError("se espera title, pinned o estado")
+    st = h._store()
+    if "title" in body and body["title"] is not None:
+        proyectos.renombrar(st, proj, sess, body["title"])
+    if "pinned" in body and body["pinned"] is not None:
+        if not isinstance(body["pinned"], bool):
+            raise ValueError("pinned debe ser booleano")
+        proyectos.fijar(st, proj, sess, body["pinned"])
+    if "estado" in body:         # archive, move to trash, or restore; never deletes tasks
+        proyectos.archivar(st, proj, sess, body["estado"])
+    meta = proyectos.meta_sesiones(st).get((proj, sess)) or {}
+    return h._send(200, {
+        "project": proj,
+        "session": sess,
+        "title": meta.get("title"),
+        "pinned": bool(meta.get("pinned", False)),
+        "estado": meta.get("estado"),
+    })
+
+
+def _post_templates(h, body, _root):
+    store, cfg = h._store(), load_config(h.server.home)
+    action, project, name = body.get("action"), body.get("project"), body.get("name")
+    try:
+        if action == "save":
+            result = templates.save(store, project, name, body.get("body"), original=body.get("original"), cfg=cfg)
+        elif action == "remove":
+            templates.remove(store, project, name, cfg)
+            result = {"removed": True}
+        elif action == "expand":
+            result = {"prompt": templates.expand(store, project, name, body.get("values", {}), cfg)}
+        else:
+            raise PolicyError(messages.text("template_invalid_action", cfg))
+        return h._send(200, result)
+    except PolicyError as exc:
+        return h._send(400, {"error": str(exc)})
+
+
+def _post_settings(h, body, _root):
+    return h._send(200, settings_post(h.server.home, load_config(h.server.home), body, store=h._store()))
+
+
+def _post_model_preference(h, body, _root):
+    cfg = load_config(h.server.home)
+    if "selection" not in body:
+        raise PolicyError(messages.text("model_pref_invalid", cfg))
+    model_preferences.update(h._store(), cfg, body.get("project"), body.get("mode"), body["selection"])
+    return h._send(200, {"saved": True})
+
+
+def _post_project_init(h, body, _root):
+    cfg = load_config(h.server.home)
+    return h._send(200, apply_project_init(
+        body.get("path"), body.get("approved"), body.get("confirm"), cfg
+    ))
+
+
+def _post_provider_setup(h, body, _root):
+    from . import provider_setup
+    home = h.server.home
+    action = body.get("action")
+    if action == "local":
+        return h._send(200, {"provider": provider_setup.select_local(home, body.get("model"))})
+    if action == "orchestrator":
+        status = provider_setup.inspect(h._store(), load_config(home))
+        return h._send(200, provider_setup.select_orchestrator(home, status, body.get("project"), body.get("name")))
+    if action == "paid":
+        provider_setup.configure_paid(home, body.get("enabled"))
+        return h._send(200, {"ok": True})
+    if action == "language":
+        provider_setup.configure_language(home, body.get("language"))
+        return h._send(200, {"ok": True})
+    raise ValueError("Unknown provider setup action.")
+
+
+def _post_fork(h, body, _root):
+    from .ramas import bifurcar
+    proj, sess, tid = body.get("project"), body.get("session"), body.get("task")
+    if not all(isinstance(x, str) for x in (proj, sess, tid)) or not isinstance(body.get("include"), bool):
+        raise ValueError("se esperan project, session, task (cadenas) e include (booleano)")
+    return h._send(200, bifurcar(h._store(), proj, sess, tid, body["include"]))
+
+
+def _post_ask(h, body, _root):
+    return h._launch(ask_argv(body, h.server.home), recorded_failure=bool(body.get("auditor")))
+
+
+def _post_agent(h, body, _root):
+    return h._launch(ui_agent.agent_argv(body, h.server.home))
+
+
+def _post_run(h, body, _root):
+    return h._run(body)
+
+
+def _post_approve_plan(h, body, _root):
+    return h._launch(ui_agent.approve_plan_argv(body))
+
+
+def _post_apply(h, body, _root):
+    tid = str(body.get("task") or "")
+    return h._send(200, ui_agent.post_apply(h._store(), tid, body.get("selection")))
+
+
+def _post_undo(h, body, _root):
+    if body.get("confirm") is not True:
+        raise PolicyError("La reversión necesita confirmación desde la app.")
+    tid = str(body.get("task") or "")
+    try:
+        return h._send(200, ui_agent.post_undo(h._store(), h.server.home, tid))
+    except LookupError as e:
+        return h._send(404, {"error": str(e)})
+
+
+def _post_pruebas(h, body, _root):
+    from .pruebas import task_tests
+    return h._send(200, task_tests(h._store(), h.server.home, body.get("task"), body.get("scope")))
+
+
+def _post_app_restart(h, body, root):
+    if not getattr(h.server, "supervised", False) or body.get("confirm") is not True:
+        raise PolicyError("El reinicio necesita confirmación desde la app.")
+    h._reap()
+    if h.server.children:
+        raise PolicyError("Espera a que terminen las órdenes en curso.")
+    return h._send(200, ui_agent.restart_check(h._store(), h.server.home, root,
+                                               body.get("task"), body.get("force") is True))
+
+
+def _post_discard(h, body, _root):
+    tid = str(body.get("task") or "")
+    return h._send(200, ui_agent.post_discard(h._store(), tid))
+
+
+def _post_memory(h, body, root):
+    nid, action = body.get("id"), body.get("action")
+    if not isinstance(nid, int) or action not in ("accept", "reject"):
+        raise ValueError("propuesta inválida")
+    argv = [sys.executable, "-B", "-m", "chorastra", "memory", action, str(nid)]
+    r = subprocess.run(argv, cwd=root, capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", stdin=subprocess.DEVNULL, timeout=30, env=h._child_env())
+    return h._send(200 if r.returncode == 0 else 400, {"out": (r.stdout + r.stderr).strip()})
+
+
+def _post_cancel(h, body, root):
+    tid = str(body.get("task") or "")
+    if not tid.startswith("T-") or len(tid) > 40:
+        raise ValueError("tarea inválida")
+    argv = [sys.executable, "-B", "-m", "chorastra", "cancel", tid]
+    r = subprocess.run(argv, cwd=root, capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", stdin=subprocess.DEVNULL, timeout=30, env=h._child_env())
+    return h._send(200 if r.returncode == 0 else 400, {"out": (r.stdout + r.stderr).strip()})
+
+
+def _post_verdict(h, body, root):
+    tid = str(body.get("task") or "")
+    if not tid.startswith("T-") or len(tid) > 40:
+        raise ValueError("tarea inválida")
+    argv = [sys.executable, "-B", "-m", "chorastra", "verdict", tid]
+    if body.get("value") not in ("aceptada", "rechazada", "accepted", "rejected"):
+        raise ValueError("veredicto inválido")
+    argv.append(body["value"])
+    att = body.get("attempt")
+    if att:
+        if not (isinstance(att, str) and att.startswith("A-") and len(att) <= 40):
+            raise ValueError("intento inválido")
+        argv += ["--attempt", att]
+    r = subprocess.run(argv, cwd=root, capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", stdin=subprocess.DEVNULL, timeout=30, env=h._child_env())
+    return h._send(200 if r.returncode == 0 else 400, {"out": (r.stdout + r.stderr).strip()})
+
+
+POST_ROUTES = {
+    "/api/context": _post_context,
+    "/api/ficha": _post_ficha,
+    "/api/compaction": _post_compaction,
+    "/api/project": _post_project,
+    "/api/templates": _post_templates,
+    "/api/chat": _post_chat,
+    "/api/settings": _post_settings,
+    "/api/model-preference": _post_model_preference,
+    "/api/project-init": _post_project_init,
+    "/api/provider-setup": _post_provider_setup,
+    "/api/fork": _post_fork,
+    "/api/ask": _post_ask,
+    "/api/agent": _post_agent,
+    "/api/run": _post_run,
+    "/api/approve-plan": _post_approve_plan,
+    "/api/apply": _post_apply,
+    "/api/undo": _post_undo,
+    "/api/pruebas": _post_pruebas,
+    "/api/app-restart": _post_app_restart,
+    "/api/discard": _post_discard,
+    "/api/memory": _post_memory,
+    "/api/cancel": _post_cancel,
+    "/api/verdict": _post_verdict,
+}
+
+
+def dispatch_post(h, path: str, body: dict, root: Path):
+    """Dispatch an authenticated JSON POST request to its handler."""
+    fn = POST_ROUTES.get(path)
+    if fn is None:
+        return h._send(404, {"error": "ruta desconocida"})
+    return fn(h, body, root)

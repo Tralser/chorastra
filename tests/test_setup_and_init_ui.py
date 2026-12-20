@@ -1,4 +1,4 @@
-"""Tests for CLI guided setup (`synodia setup`) and app project-init endpoints."""
+"""Tests for CLI guided setup (`chorastra setup`) and app project-init endpoints."""
 from __future__ import annotations
 
 import contextlib
@@ -14,9 +14,9 @@ import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
-from synodia import cli, provider_setup, setup_cli, term, ui
-from synodia.policy import DEFAULT_CONFIG, load_config
-from synodia.store import Store
+from chorastra import cli, provider_setup, setup_cli, term, ui
+from chorastra.policy import DEFAULT_CONFIG, load_config
+from chorastra.store import Store
 
 
 def _sample_setup_data(*, ready=None, detected=None, local=None, allow_commercial=False, client_status="missing"):
@@ -93,7 +93,7 @@ class TestSetupCli(unittest.TestCase):
             home.mkdir()
             sample = _sample_setup_data(detected=["qwen3.5:9b"])
             with (
-                patch.dict(os.environ, {"SYNODIA_HOME": str(home)}),
+                patch.dict(os.environ, {"CHORASTRA_HOME": str(home)}),
                 patch.object(provider_setup, "inspect", return_value=sample),
                 patch.object(provider_setup, "discover_ollama", return_value=["qwen3.5:9b"]),
             ):
@@ -128,7 +128,7 @@ class TestSetupCli(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "home"
             home.mkdir()
-            store = Store(home / "synodia.db")
+            store = Store(home / "chorastra.db")
             cfg = load_config(home)
             provider_setup.configure_language(home, "en")
             cfg = load_config(home)
@@ -178,7 +178,7 @@ class TestProjectInitEndpoints(unittest.TestCase):
     def _req(self, path: str, body: dict | None = None, *, with_token: bool = True):
         headers = {}
         if with_token:
-            headers["X-Synodia-Token"] = self.token
+            headers["X-Chorastra-Token"] = self.token
         data = None
         if body is not None:
             headers["Content-Type"] = "application/json"

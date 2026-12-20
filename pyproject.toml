@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "synodia"
+name = "chorastra"
 version = "0.1.0"
 description = "Local AI orchestrator for coordinating paid plans and local models."
 readme = "README.md"
@@ -13,10 +13,11 @@ requires-python = ">=3.15"
 dependencies = []
 
 [project.scripts]
+chorastra = "chorastra.__main__:main"
 synodia = "synodia.__main__:main"
 
 [tool.setuptools.packages.find]
-include = ["synodia*"]
+include = ["chorastra", "synodia"]
 
 [tool.setuptools.package-data]
-synodia = ["*.html", "*.js", "*.json", "*.svg"]
+chorastra = ["*.html", "*.js", "*.json", "*.svg"]

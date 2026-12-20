@@ -4,8 +4,8 @@ Figures in this guide come from one machine in December 2026, with small samples
 
 ## How usage is measured
 
-Usage data comes from `.state/synodia.db`, which records the token counts reported by each client. You can
-regenerate the tables locally with `python -B -m synodia usage` or `synodia usage --by model`. None of
+Usage data comes from `.state/chorastra.db`, which records the token counts reported by each client. You can
+regenerate the tables locally with `python -B -m chorastra usage` or `chorastra usage --by model`. None of
 the measurements below spent extra commercial tokens.
 
 Fixed input per call is calculated as the median reported input minus `prompt / 4`. This estimates the tokens
@@ -48,16 +48,16 @@ Main findings, from the first round of measurements:
   66.9K input (63K cached) for a 332-character question.
 - **Resuming costs more than a fresh turn.** Resuming a session in `agy` cost 17.5K input tokens versus 13.9K
   for a new query.
-- **Synodia's own context is bounded.** The memory brief weighs ~810 tokens (3,241 characters), layered session
-  history uses three explicit budgets (`synodia/capas.py`: `economic` = 2 recent turns × 1,200 chars + 800-char
+- **Chorastra's own context is bounded.** The memory brief weighs ~810 tokens (3,241 characters), layered session
+  history uses three explicit budgets (`chorastra/capas.py`: `economic` = 2 recent turns × 1,200 chars + 800-char
   summary + 1 retrieved older turn; `normal` = 4 × 3,000 + 1,500 + 2 retrieved; `deep` = 8 × 8,000 + 3,000 + 4
   retrieved), and `--find` context is capped at 60,000 characters (largest recorded prompt: 22,360 characters).
 
-## What Synodia does about it
+## What Chorastra does about it
 
 | Feature or command | What it does | Measured or calculated saving |
 |---|---|---|
-| `synodia usage` | Reports usage tables by model and by mode from `.state/synodia.db`. | Measures spend locally (0 tokens). |
+| `chorastra usage` | Reports usage tables by model and by mode from `.state/chorastra.db`. | Measures spend locally (0 tokens). |
 | `ask --estimate` | Shows measured fixed cost plus `prompt / 4` per provider before sending. | Prevents expensive calls by mistake (0 tokens). |
 | `ask "p1" --and "p2" --and "p3"` | Sends multiple numbered questions in a single call. | Calculated: `(N−1) × fixed`. Three questions to `agy` save ~24.9K (from ~37.3K fixed to ~12.4K). |
 | Router by fixed cost | Under `-p auto`, among commercial providers of equal quality, picks the lowest fixed cost (in thousands), then quota. | Calculated: a short question sent to `claude` instead of `agy` saves ~10.7K fixed tokens. Only acts when `auto_commercial` is `true` (off by default). |
@@ -70,7 +70,7 @@ Main findings, from the first round of measurements:
 
 - **Use local models for bounded tasks.** `ollama` (`qwen3.5:9b`, 21 s median) and `qwen-4b` (8 s median) spend
   hundreds of tokens and no commercial quota.
-- **Check estimates first.** Run `ask --estimate` before large commercial calls and `synodia usage` to see
+- **Check estimates first.** Run `ask --estimate` before large commercial calls and `chorastra usage` to see
   where quota goes.
 - **Group related questions.** Use `--and` to pay the fixed input cost once for several questions.
 - **Lower effort on bounded questions.** Pass `--effort low` to `agy` when deep reasoning is not needed.
@@ -79,5 +79,5 @@ Main findings, from the first round of measurements:
   previous response is enough.
 - **Keep lean modes enabled.** `claude_lean` and lean Codex are on by default; reserve `agy-claude` (~19.4K
   fixed cost) for explicit fallback when needed.
-- **Keep prompts focused.** Synodia already caps memory briefs, session history, and `--find` context, so
+- **Keep prompts focused.** Chorastra already caps memory briefs, session history, and `--find` context, so
   fixed client overhead is the main driver of commercial spend.

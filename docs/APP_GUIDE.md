@@ -1,12 +1,12 @@
-# Synodia App Quick Guide
+# Chorastra App Quick Guide
 
-From a clone of the repository, run `python -m synodia app` (or install locally with `pip install .` and run `synodia app`). On systems without Microsoft Edge, run `python -m synodia ui --open` to open Synodia in your browser. You can switch between English and Spanish in **Settings → Models** or via `python -m synodia settings language en|es`.
+From a clone of the repository, run `python -m chorastra app` (or install locally with `pip install .` and run `chorastra app`). On systems without Microsoft Edge, run `python -m chorastra ui --open` to open Chorastra in your browser. You can switch between English and Spanish in **Settings → Models** or via `python -m chorastra settings language en|es`.
 
 The sidebar brings together projects and chats. Each project has its own brief, instructions, and memory shared across its chats.
 
 ## Chat, council, and audit
 
-- **Chat.** Open a project, click **New chat**, choose a model under **with**, and send. You can attach files or images. Open **Context** before sending to see which layers Synodia prepares and how much each one takes.
+- **Chat.** Open a project, click **New chat**, choose a model under **with**, and send. You can attach files or images. Open **Context** before sending to see which layers Chorastra prepares and how much each one takes.
 - **Council.** Under **with**, select multiple models to get independent responses. Click **Best answer** on the response you prefer, or use the direct **Compare**, **Critique**, and **Synthesize** buttons on the council card (also available with **Ctrl+K**).
 - **Audit.** In Chat, click **Audit** in the composer bar. Choose a single executor under **with** and another provider under **Auditor**; each model is chosen from a list (Codex and local models use their own). When you send, the auditor receives the solution and the context from the first call. If a paid provider is involved, the app asks for confirmation. If the audit fails, the solution remains in the chat.
 
@@ -15,28 +15,28 @@ The sidebar brings together projects and chats. Each project has its own brief, 
 - **Plan.** Switch to **Plan**, write the goal, and send. Review the proposal in the **Plan** panel. When you want to start the steps, click **Approve and run**.
 - **Agent.** Switch to **Agent**, choose the folder under **in …**, and write the task. In edit mode, the agent works in a copy. **Review changes** opens the **Changes** tab in the right panel. Each card starts collapsed with the number of added and removed lines. Expand it to see the green and red lines and select files or blocks. **Apply selection** requires confirmation. Close the panel with **×** or **Ctrl+B**.
 - **Proposed changes in chat.** Open the file summary in the turn, in **Threads**, or — if the chat does not have an agent copy — in **Changes**. Each file appears once. Its **Before** and **After** blocks are shown as diffs and share a total of added and removed lines. **Full file** indicates that the model delivered the entire content, without a previous version to compare against.
-- **Codex as agent.** Open Synodia (`python -m synodia app`, or create a Windows shortcut with `python -m synodia app --shortcut`) and choose **Codex** under **Agent**. Select **Edit** in settings if you want it to write to the copy; in the other modes it delivers a proposal. Choose Codex explicitly to use its quota.
+- **Codex as agent.** Open Chorastra (`python -m chorastra app`, or create a Windows shortcut with `python -m chorastra app --shortcut`) and choose **Codex** under **Agent**. Select **Edit** in settings if you want it to write to the copy; in the other modes it delivers a proposal. Choose Codex explicitly to use its quota.
 - **Test.** Save the command as a JSON list and the timeout in **Settings → Project tests**. You can accept the unittest suggestion when it appears. Click **Test copy** in **Changes** before applying. After applying, click **Test real folder** in the turn or in the review. Open **Test output** to see the end of the run.
-- **Commit.** After applying, open **Commit**, edit the proposed message, and click **Review commit**. Review the branch, the files, and the tests before confirming. The commit stays local; Synodia never pushes.
-- **Restart.** If you applied Python changes to Synodia itself, click **Restart** in the review. The app tests the real folder and reloads automatically in the same window. If tests fail, you can review their output or confirm **Restart anyway**. (Create the Windows shortcut with `python -m synodia app --shortcut` if you want to launch it from your desktop.)
+- **Commit.** After applying, open **Commit**, edit the proposed message, and click **Review commit**. Review the branch, the files, and the tests before confirming. The commit stays local; Chorastra never pushes.
+- **Restart.** If you applied Python changes to Chorastra itself, click **Restart** in the review. The app tests the real folder and reloads automatically in the same window. If tests fail, you can review their output or confirm **Restart anyway**. (Create the Windows shortcut with `python -m chorastra app --shortcut` if you want to launch it from your desktop.)
 - **Permissions.** Open **Settings** (`Ctrl+,`). **Ask** asks for confirmation per step. **Read** allows inspection. **Edit** allows changes in the copy. **Plan** only prepares the proposal. There you can also change the orchestrator chain and the executors.
 
 ## Quotas, projects, and memory
 
 - **Quotas.** Click the dials in the sidebar. **Check now** queries Codex and Antigravity. The age next to the percentage indicates when it was observed.
-- **Claude.** Check the figure in **Claude → Settings → Usage**, then click **Update quota** in Synodia. The form asks for the remaining percentage, the window, and, if you know it, the reset date. Auto skips Claude while its quota is unconfirmed. To have Claude Code keep that figure current by itself, turn on its [status line](#claude-code-status-line).
+- **Claude.** Check the figure in **Claude → Settings → Usage**, then click **Update quota** in Chorastra. The form asks for the remaining percentage, the window, and, if you know it, the reset date. Auto skips Claude while its quota is unconfirmed. To have Claude Code keep that figure current by itself, turn on its [status line](#claude-code-status-line).
 - **Projects.** Use **New project…** in the sidebar. In **Project home** you can link a folder (with integrated `init` diagnosis), edit instructions, manage knowledge files, export or import a sanitized `.zip` bundle, and open **Where we are**.
 - **Brief and notes.** **Where we are** lets you edit the project brief, view its versions, and update it with the local model. When a response proposes saving a note, use **Remember** or **Discard** below that response.
 
 ## Claude Code status line
 
-`synodia statusline claude` prints one line for Claude Code's status bar and saves the 5-hour and weekly quota that Claude Code reports, so **Quotas**, `synodia models` and Auto see them without a call to Claude and without spending tokens:
+`chorastra statusline claude` prints one line for Claude Code's status bar and saves the 5-hour and weekly quota that Claude Code reports, so **Quotas**, `chorastra models` and Auto see them without a call to Claude and without spending tokens:
 
 ```text
-◉ Synodia · Opus 4.7 · 5 h 66% left · week 88% left · context 22% used
+◉ Chorastra · Opus 4.7 · 5 h 66% left · week 88% left · context 22% used
 ```
 
-Synodia never edits Claude's settings, so you turn it on yourself:
+Chorastra never edits Claude's settings, so you turn it on yourself:
 
 1. Install the command so it works from any folder. Use an editable install, so the status line and the app share the same data folder: run `pip install -e .` in your clone of the repository.
 2. Add this to your user settings file for Claude Code (`~/.claude/settings.json`; create the file if it does not exist, and keep any other keys it has):
@@ -45,7 +45,7 @@ Synodia never edits Claude's settings, so you turn it on yourself:
    {
      "statusLine": {
        "type": "command",
-       "command": "synodia statusline claude"
+       "command": "chorastra statusline claude"
      }
    }
    ```
@@ -54,11 +54,11 @@ Synodia never edits Claude's settings, so you turn it on yourself:
 
 Good to know:
 
-- It uses the language of the interface (`synodia settings language en|es`). It respects `NO_COLOR`. Add `--plain` to the command for no color and ASCII symbols only: `synodia statusline claude --plain`.
-- A window that is missing or `null` is left out. Without any quota data the line still shows the model, and an unreadable input prints just `Synodia`. It always exits with code 0, so it never breaks Claude Code's bar.
-- It reads only what Claude Code sends on standard input and writes only to Synodia's own database. It never opens Claude's settings or credentials. An unchanged reading is stored again at most every two minutes.
+- It uses the language of the interface (`chorastra settings language en|es`). It respects `NO_COLOR`. Add `--plain` to the command for no color and ASCII symbols only: `chorastra statusline claude --plain`.
+- A window that is missing or `null` is left out. Without any quota data the line still shows the model, and an unreadable input prints just `Chorastra`. It always exits with code 0, so it never breaks Claude Code's bar.
+- It reads only what Claude Code sends on standard input and writes only to Chorastra's own database. It never opens Claude's settings or credentials. An unchanged reading is stored again at most every two minutes.
 - It answers in about 70 ms on the development machine, because it does not load the rest of the command-line interface.
-- Try it by hand without touching your quota data: `'{"model":{"display_name":"Test"}}' | synodia statusline claude` (PowerShell).
+- Try it by hand without touching your quota data: `'{"model":{"display_name":"Test"}}' | chorastra statusline claude` (PowerShell).
 
 ## Shortcuts
 

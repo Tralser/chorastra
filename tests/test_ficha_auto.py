@@ -19,10 +19,10 @@ from unittest.mock import Mock, patch
 
 from support_env import override_env
 
-from synodia import ficha, ficha_cli, messages, sin_ventanas
-from synodia.policy import PolicyError
-from synodia.proyectos import carpeta
-from synodia.store import Store
+from chorastra import ficha, ficha_cli, messages, sin_ventanas
+from chorastra.policy import PolicyError
+from chorastra.proyectos import carpeta
+from chorastra.store import Store
 
 
 class AdaptadorSimulado:
@@ -59,8 +59,8 @@ class TestFichaAuto(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.home = Path(self.tmp.name)
-        self.store = Store(self.home / "synodia.db")
-        self.enterContext(override_env("SYNODIA_FICHA_AUTO", "1"))
+        self.store = Store(self.home / "chorastra.db")
+        self.enterContext(override_env("CHORASTRA_FICHA_AUTO", "1"))
 
     def tarea(
         self,
@@ -111,7 +111,7 @@ class TestFichaAuto(unittest.TestCase):
         a = parser.parse_args(["brief", *args])
         salida = io.StringIO()
         with patch(
-            "synodia.cli.ctx",
+            "chorastra.cli.ctx",
             return_value=(self.home, self.store, {"ficha_resumidor": None}),
         ):
             with redirect_stdout(salida):
@@ -233,7 +233,7 @@ class TestFichaAuto(unittest.TestCase):
         )
         proceso = SimpleNamespace(stdout="", stderr="", returncode=0)
 
-        with patch("synodia.ficha_cli.subprocess.run", return_value=proceso) as run:
+        with patch("chorastra.ficha_cli.subprocess.run", return_value=proceso) as run:
             r = self.actualizar(registry={"qwen-4b": adapter})
             segunda = self.actualizar(registry={"qwen-4b": adapter})
 
@@ -257,8 +257,8 @@ class TestFichaAuto(unittest.TestCase):
         self.assertFalse((carpeta(self.home, "p") / "ficha.lock").exists())
 
     def test_sin_eventos_no_crea_cerrojo_ni_consulta_registro(self):
-        with patch("synodia.ficha_cli._adquirir_cerrojo") as adquirir:
-            with patch("synodia.adapters.registry") as registro:
+        with patch("chorastra.ficha_cli._adquirir_cerrojo") as adquirir:
+            with patch("chorastra.adapters.registry") as registro:
                 r = ficha_cli.actualizar_pendientes(
                     self.home, self.store, {}, "p",
                 )
@@ -271,7 +271,7 @@ class TestFichaAuto(unittest.TestCase):
             objetivo="Corregir el historial. Segunda frase.",
             verdict="aceptada",
         )
-        with patch("synodia.ficha_cli.subprocess.run") as run:
+        with patch("chorastra.ficha_cli.subprocess.run") as run:
             r = self.actualizar(registry={})
 
         run.assert_not_called()
@@ -290,7 +290,7 @@ class TestFichaAuto(unittest.TestCase):
 
     def test_resumidor_desactivado_no_consulta_registro(self):
         self.tarea(verdict="aceptada")
-        with patch("synodia.adapters.registry") as registro:
+        with patch("chorastra.adapters.registry") as registro:
             r = ficha_cli.actualizar_pendientes(
                 self.home,
                 self.store,
@@ -305,7 +305,7 @@ class TestFichaAuto(unittest.TestCase):
         adapter = AdaptadorSimulado()
         adapter.name = "local-prueba"
         proceso = SimpleNamespace(stdout="", stderr="", returncode=0)
-        with patch("synodia.ficha_cli.subprocess.run", return_value=proceso):
+        with patch("chorastra.ficha_cli.subprocess.run", return_value=proceso):
             r = self.actualizar(
                 cfg={"session_summarizer": "local-prueba"},
                 registry={"local-prueba": adapter},
@@ -315,7 +315,7 @@ class TestFichaAuto(unittest.TestCase):
     def test_comercial_no_se_invoca_con_datos_laborales(self):
         self.tarea(verdict="aceptada", data="laboral")
         comercial = Mock(commercial=True)
-        with patch("synodia.ficha_cli.subprocess.run") as run:
+        with patch("chorastra.ficha_cli.subprocess.run") as run:
             r = self.actualizar(
                 cfg={"ficha_resumidor": "comercial"},
                 registry={"comercial": comercial},
@@ -329,7 +329,7 @@ class TestFichaAuto(unittest.TestCase):
         tid = self.tarea(verdict="aceptada")
         adapter = AdaptadorSimulado()
         with patch(
-            "synodia.ficha_cli.subprocess.run",
+            "chorastra.ficha_cli.subprocess.run",
             side_effect=TimeoutError("Tiempo agotado"),
         ):
             r = self.actualizar(registry={"qwen-4b": adapter})
@@ -361,7 +361,7 @@ class TestFichaAuto(unittest.TestCase):
         adapter = AdaptadorSimulado("## Hecho\n- Resultado nuevo")
         proceso = SimpleNamespace(stdout="", stderr="", returncode=0)
 
-        with patch("synodia.ficha_cli.subprocess.run", return_value=proceso):
+        with patch("chorastra.ficha_cli.subprocess.run", return_value=proceso):
             r = self.actualizar(registry={"qwen-4b": adapter})
 
         self.assertEqual(r["estado"], "propuesta")
@@ -393,7 +393,7 @@ class TestFichaAuto(unittest.TestCase):
     def test_error_libera_cerrojo_y_conserva_tarea_pendiente(self):
         tid = self.tarea(verdict="aceptada")
         with patch(
-            "synodia.ficha_cli.ficha.actualizar",
+            "chorastra.ficha_cli.ficha.actualizar",
             side_effect=OSError("Fallo de escritura"),
         ):
             with self.assertRaisesRegex(OSError, "Fallo de escritura"):
@@ -422,7 +422,7 @@ class TestFichaAuto(unittest.TestCase):
         ]
         proceso = SimpleNamespace(stdout="", stderr="", returncode=0)
         with patch(
-            "synodia.ficha_cli.subprocess.run",
+            "chorastra.ficha_cli.subprocess.run",
             return_value=proceso,
         ) as run:
             texto, fuente = resumir("", turnos, 2500)
@@ -457,7 +457,7 @@ class TestFichaAuto(unittest.TestCase):
         kw = popen.call_args.kwargs
         self.assertEqual(
             argv,
-            [sys.executable, "-B", "-m", "synodia", "brief", "p", "update"],
+            [sys.executable, "-B", "-m", "chorastra", "brief", "p", "update"],
         )
         self.assertEqual(kw["stdin"], subprocess.DEVNULL)
         self.assertEqual(kw["stdout"], subprocess.DEVNULL)
@@ -466,15 +466,15 @@ class TestFichaAuto(unittest.TestCase):
             kw["creationflags"],
             sin_ventanas.flags(0) if os.name == "nt" else 0,
         )
-        self.assertEqual(kw["env"]["SYNODIA_HOME"], str(self.home))
+        self.assertEqual(kw["env"]["CHORASTRA_HOME"], str(self.home))
         self.assertEqual(kw["env"]["VARIABLE_PRUEBA"], "valor")
-        self.assertNotIn("SYNODIA_HOME", env)
+        self.assertNotIn("CHORASTRA_HOME", env)
         popen.return_value.wait.assert_not_called()
         popen.return_value.communicate.assert_not_called()
 
     def test_programar_desactivado_no_lanza(self):
         popen = Mock()
-        with override_env("SYNODIA_FICHA_AUTO", "0"):
+        with override_env("CHORASTRA_FICHA_AUTO", "0"):
             self.assertFalse(
                 ficha_cli.programar(self.home, "p", popen=popen, env={})
             )
@@ -597,7 +597,7 @@ class TestFichaAuto(unittest.TestCase):
             self.orden("../otro", "actualizar")
 
     def test_plan_completo_marca_y_programa(self):
-        from synodia.orquestar import ejecutar
+        from chorastra.orquestar import ejecutar
 
         pasos = [
             {"n": 1, "ejecutor": "local", "tarea": "Primero", "valido": True},
@@ -608,8 +608,8 @@ class TestFichaAuto(unittest.TestCase):
             with self.subTest(seleccion=seleccion):
                 tid = self.tarea("plan", plan={"pasos": pasos})
                 run = Mock(return_value=SimpleNamespace(returncode=0))
-                with patch("synodia.permisos.record"):
-                    with patch("synodia.ficha_cli.al_terminar") as terminar:
+                with patch("chorastra.permisos.record"):
+                    with patch("chorastra.ficha_cli.al_terminar") as terminar:
                         codigo = ejecutar(
                             self.store, tid, seleccion, True,
                             say=lambda mensaje: None,
@@ -622,7 +622,7 @@ class TestFichaAuto(unittest.TestCase):
                 terminar.assert_called_once_with(self.store, self.home, tid)
 
     def test_plan_parcial_fallido_o_sin_confirmar_no_marca(self):
-        from synodia.orquestar import ejecutar
+        from chorastra.orquestar import ejecutar
 
         pasos = [
             {"n": 1, "ejecutor": "local", "tarea": "Primero", "valido": True},
@@ -637,8 +637,8 @@ class TestFichaAuto(unittest.TestCase):
             with self.subTest(seleccion=seleccion, si=si, retorno=retorno):
                 tid = self.tarea("plan", plan={"pasos": pasos})
                 run = Mock(return_value=SimpleNamespace(returncode=retorno))
-                with patch("synodia.permisos.record"):
-                    with patch("synodia.ficha_cli.al_terminar") as terminar:
+                with patch("chorastra.permisos.record"):
+                    with patch("chorastra.ficha_cli.al_terminar") as terminar:
                         codigo = ejecutar(
                             self.store, tid, seleccion, si,
                             say=lambda mensaje: None,
@@ -652,15 +652,15 @@ class TestFichaAuto(unittest.TestCase):
                     run.assert_not_called()
 
     def test_plan_sin_home_marca_sin_programar(self):
-        from synodia.orquestar import ejecutar
+        from chorastra.orquestar import ejecutar
 
         pasos = [
             {"n": 1, "ejecutor": "local", "tarea": "Único", "valido": True},
         ]
         tid = self.tarea("plan", plan={"pasos": pasos})
         run = Mock(return_value=SimpleNamespace(returncode=0))
-        with patch("synodia.permisos.record"):
-            with patch("synodia.ficha_cli.al_terminar") as terminar:
+        with patch("chorastra.permisos.record"):
+            with patch("chorastra.ficha_cli.al_terminar") as terminar:
                 codigo = ejecutar(
                     self.store, tid, None, True,
                     say=lambda mensaje: None,

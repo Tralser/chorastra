@@ -7,9 +7,9 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from synodia import adapters, ui
-from synodia.store import Store
-from synodia.ui_state import LocalReadiness
+from chorastra import adapters, ui
+from chorastra.store import Store
+from chorastra.ui_state import LocalReadiness
 from ui_js_harness import node_available, run_ui_v2_probe
 
 
@@ -29,7 +29,7 @@ class ModelPreferences(unittest.TestCase):
                 port = server.server_address[1]
                 conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
                 try:
-                    headers = {"X-Synodia-Token": server.token, "Origin": origin or f"http://127.0.0.1:{port}",
+                    headers = {"X-Chorastra-Token": server.token, "Origin": origin or f"http://127.0.0.1:{port}",
                                "Content-Type": "application/json"}
                     conn.request("GET" if body is None else "POST", path,
                                  json.dumps(body) if body is not None else None, headers)
@@ -67,7 +67,7 @@ class ModelPreferences(unittest.TestCase):
                 self.assertEqual(write("audit", None)[0], 200)
                 del selections["audit"]
                 self.assertEqual(read("demo"), selections)
-                self.assertEqual(Store(home / "synodia.db").query("SELECT id FROM tasks"), [])
+                self.assertEqual(Store(home / "chorastra.db").query("SELECT id FROM tasks"), [])
             finally:
                 server.shutdown()
                 server.server_close()
@@ -77,11 +77,11 @@ class ModelPreferences(unittest.TestCase):
         first = adapters.HttpLocal("one", "http://127.0.0.1:1234/api/chat", "one", "ollama")
         second = adapters.HttpLocal("two", "http://127.0.0.1:1234/api/chat", "two", "ollama")
         cache = LocalReadiness()
-        with patch("synodia.local_models.discover_ollama", side_effect=[["one:latest"], ["two:latest"]]) as probe:
-            with patch("synodia.ui_state.time.monotonic", return_value=100):
+        with patch("chorastra.local_models.discover_ollama", side_effect=[["one:latest"], ["two:latest"]]) as probe:
+            with patch("chorastra.ui_state.time.monotonic", return_value=100):
                 self.assertEqual(cache.get([first, second]), {"one": True, "two": False})
                 self.assertEqual(cache.get([first, second]), {"one": True, "two": False})
-            with patch("synodia.ui_state.time.monotonic", return_value=121):
+            with patch("chorastra.ui_state.time.monotonic", return_value=121):
                 self.assertEqual(cache.get([first, second]), {"one": False, "two": True})
             self.assertEqual(probe.call_count, 2)
 

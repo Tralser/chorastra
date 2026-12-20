@@ -9,7 +9,7 @@ import unittest
 import urllib.request
 from pathlib import Path
 
-from synodia import cli, ui, ui_cmds
+from chorastra import cli, ui, ui_cmds
 
 PROVS = {"codex", "claude", "agy", "ollama"}
 
@@ -103,7 +103,7 @@ class Endpoints(unittest.TestCase):
 
     def call(self, path, body=None):
         req = urllib.request.Request(self.base + path, data=json.dumps(body).encode() if body is not None else None,
-                                     headers={"X-Synodia-Token": self.tok, "Content-Type": "application/json"})
+                                     headers={"X-Chorastra-Token": self.tok, "Content-Type": "application/json"})
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
                 return r.status, json.loads(r.read())
@@ -111,7 +111,7 @@ class Endpoints(unittest.TestCase):
             return e.code, json.loads(e.read())
 
     def test_project_add_filters_secret_content_through_http(self):
-        from synodia.proyectos import listar_conocimiento
+        from chorastra.proyectos import listar_conocimiento
 
         home = Path(self.tmp.name)
         safe = home / "sample.md"

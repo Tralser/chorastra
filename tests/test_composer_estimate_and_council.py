@@ -15,8 +15,8 @@ import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
-from synodia import cli, local_models, provider_setup, ui
-from synodia.store import Store
+from chorastra import cli, local_models, provider_setup, ui
+from chorastra.store import Store
 
 
 def _seed_fixed_cost(store: Store, provider: str, input_total: int = 3000, prompt_chars: int = 400):
@@ -46,8 +46,8 @@ def _seed_council_task(store: Store, project: str = "demo", session: str = "2026
         ],
         meta={"data": "personal", "project": project, "session": session, "prompt": "Compare two designs"},
     )
-    out_a = "Use synodia/ui.py:10-20 and synodia/cli.py:45 for clean routing."
-    out_b = "Use synodia/ui.py:10-20 and synodia/stages.py:32 for comparison."
+    out_a = "Use chorastra/ui.py:10-20 and chorastra/cli.py:45 for clean routing."
+    out_b = "Use chorastra/ui.py:10-20 and chorastra/stages.py:32 for comparison."
     with store.tx() as c:
         c.execute(
             "UPDATE attempts SET status='succeeded', started_at=?, ended_at=?, duration_s=2.1, usage=?, output=? WHERE id=?",
@@ -68,7 +68,7 @@ class TestComposerEstimateAndCouncilActions(unittest.TestCase):
         self.home.mkdir()
         provider_setup.configure_language(self.home, "en")
         local_models.add_profile(self.home, "qwen3.5:9b", name="ollama", url="http://127.0.0.1:11434", style="ollama")
-        self.store = Store(self.home / "synodia.db")
+        self.store = Store(self.home / "chorastra.db")
         _seed_fixed_cost(self.store, "claude", input_total=3100, prompt_chars=400)  # fixed = 3000
         self.council_id = _seed_council_task(self.store)
         self.srv, _ = ui.make_server(0, self.home)
@@ -85,7 +85,7 @@ class TestComposerEstimateAndCouncilActions(unittest.TestCase):
     def _req(self, path: str, body: dict | None = None, *, with_token: bool = True):
         headers = {}
         if with_token:
-            headers["X-Synodia-Token"] = self.token
+            headers["X-Chorastra-Token"] = self.token
         data = None
         if body is not None:
             headers["Content-Type"] = "application/json"
@@ -152,9 +152,9 @@ class TestComposerEstimateAndCouncilActions(unittest.TestCase):
         self.assertEqual(len(cmp["respuestas"]), 2)
         self.assertEqual(len(cmp["pares"]), 1)
         pair = cmp["pares"][0]
-        self.assertEqual(pair["refs_comunes"], ["synodia/ui.py:10-20"])
-        self.assertEqual(pair["solo_a"], ["synodia/cli.py:45"])
-        self.assertEqual(pair["solo_b"], ["synodia/stages.py:32"])
+        self.assertEqual(pair["refs_comunes"], ["chorastra/ui.py:10-20"])
+        self.assertEqual(pair["solo_a"], ["chorastra/cli.py:45"])
+        self.assertEqual(pair["solo_b"], ["chorastra/stages.py:32"])
         self.assertGreater(pair["similitud_texto"], 0.0)
 
     def test_follow_preview_uses_measured_cost_in_en_and_es(self):
@@ -173,7 +173,7 @@ class TestComposerEstimateAndCouncilActions(unittest.TestCase):
     def test_follow_attaches_critique_and_synthesize_to_source_chat_session(self):
         out = io.StringIO()
         with (
-            patch.dict(os.environ, {"SYNODIA_HOME": str(self.home), "NO_COLOR": "1"}),
+            patch.dict(os.environ, {"CHORASTRA_HOME": str(self.home), "NO_COLOR": "1"}),
             contextlib.redirect_stdout(out),
             contextlib.redirect_stderr(io.StringIO()),
         ):
@@ -196,7 +196,7 @@ class TestComposerEstimateAndCouncilActions(unittest.TestCase):
         self.assertTrue(crit_prev["confirm"])
         self.assertIn("3,000", crit_prev["preview"])
         with (
-            patch.dict(os.environ, {"SYNODIA_HOME": str(self.home), "NO_COLOR": "1"}),
+            patch.dict(os.environ, {"CHORASTRA_HOME": str(self.home), "NO_COLOR": "1"}),
             contextlib.redirect_stdout(io.StringIO()),
             contextlib.redirect_stderr(io.StringIO()),
         ):

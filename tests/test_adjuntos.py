@@ -7,8 +7,8 @@ sys.path.insert(0, str(ROOT))
 import hashlib
 import os
 
-from synodia.adjuntos import MAX_ADJUNTO_BYTES, MAX_POR_CONSULTA, guardar, ruta, rutas
-from synodia.policy import PolicyError
+from chorastra.adjuntos import MAX_ADJUNTO_BYTES, MAX_POR_CONSULTA, guardar, ruta, rutas
+from chorastra.policy import PolicyError
 
 
 class TestAdjuntos(unittest.TestCase):

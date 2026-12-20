@@ -13,7 +13,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from unittest.mock import patch
 
-from synodia import (
+from chorastra import (
     agent,
     asistente,
     cli,
@@ -40,8 +40,8 @@ from synodia import (
     ui_cmds,
     workcopy,
 )
-from synodia.policy import load_config
-from synodia.store import Store
+from chorastra.policy import load_config
+from chorastra.store import Store
 
 
 class ShellText(HTMLParser):
@@ -316,7 +316,7 @@ class TestMessages(unittest.TestCase):
         template = ui.PAGE.read_text(encoding="utf-8")
         parser = ShellText()
         parser.feed(template)
-        exceptions = {"Synodia", "Alt N", "Ctrl K"}  # Brand and keyboard shortcut notation.
+        exceptions = {"Chorastra", "Alt N", "Ctrl K"}  # Brand and keyboard shortcut notation.
         strings = {value for value in parser.labels if re.search(r"[A-Za-zÀ-ÿ]", value)}
         keys = messages.catalog("en").keys()
         approved = exceptions | {"{{" + key + "}}" for key in keys}
@@ -324,7 +324,7 @@ class TestMessages(unittest.TestCase):
         classic = ShellText()
         classic.feed(ui.CLASSIC.read_text(encoding="utf-8"))
         self.assertEqual({value for value in classic.labels if re.search(r"[A-Za-zÀ-ÿ]", value)}
-                         - approved - {"synodia"}, set())
+                         - approved - {"chorastra"}, set())
         self.assertEqual(keys, messages.catalog("es").keys())
         scripts = "\n".join(path.read_text(encoding="utf-8") for path in (*ui.V2_SCRIPTS, ui.REVIEW_JS, ui.MD_JS, ui.PALETTE_JS))
         classic_script = re.search(r"<script>(.*?)</script>", ui.CLASSIC.read_text(encoding="utf-8"), re.S).group(1)
@@ -348,9 +348,9 @@ class TestMessages(unittest.TestCase):
             "pre code",
             "input.pname",
             "button:not(:disabled)",
-            "Synodia",
-            " · Synodia",
-            "Synodia · ",
+            "Chorastra",
+            " · Chorastra",
+            "Chorastra · ",
             "KB",
             "B",
             " s",
@@ -375,9 +375,9 @@ class TestMessages(unittest.TestCase):
         classic_script = re.search(r"<script>(.*?)</script>", ui.CLASSIC.read_text(encoding="utf-8"), re.S).group(1)
         classic_allowed = {
             "use strict",
-            "synodia",
-            "Synodia",
-            "Synodia · ",
+            "chorastra",
+            "Chorastra",
+            "Chorastra · ",
             "Weekly Limit Remaining",
             "11px ",
             "403",
@@ -527,7 +527,7 @@ class TestMessages(unittest.TestCase):
             for lang in ("en", "es"):
                 provider_setup.configure_language(home, lang)
                 cat = messages.catalog(lang)
-                with patch.dict(os.environ, {"SYNODIA_HOME": str(home)}):
+                with patch.dict(os.environ, {"CHORASTRA_HOME": str(home)}):
                     buf = io.StringIO()
                     with contextlib.redirect_stdout(buf):
                         with self.assertRaises(SystemExit) as cm:
@@ -640,7 +640,7 @@ class TestMessages(unittest.TestCase):
     def test_ficha_accepts_english_section_headings(self):
         with tempfile.TemporaryDirectory() as temp:
             home = Path(temp)
-            store = Store(home / "synodia.db")
+            store = Store(home / "chorastra.db")
             english_brief = "## Goal\n- Build cache.\n\n## Done\n- Added tests.\n"
             saved = ficha_cli.guardar_manual(home, store, "demo", english_brief, "")
             self.assertIsNotNone(saved)
@@ -655,10 +655,10 @@ class TestMessages(unittest.TestCase):
         self.assertEqual(health._win_label("Five Hour Limit Remaining", {"language": "es"}), "5 horas")
 
     def test_system_language_and_explicit_setting(self):
-        with patch("synodia.messages.locale.getlocale", return_value=("Spanish_Chile", "UTF-8")):
+        with patch("chorastra.messages.locale.getlocale", return_value=("Spanish_Chile", "UTF-8")):
             self.assertEqual(messages.language({}), "es")
             self.assertEqual(messages.language({"language": "en"}), "en")
-        with patch("synodia.messages.locale.getlocale", return_value=(None, None)):
+        with patch("chorastra.messages.locale.getlocale", return_value=(None, None)):
             self.assertEqual(messages.language({}), "en")
         with tempfile.TemporaryDirectory() as temp:
             home = Path(temp)
@@ -679,7 +679,7 @@ class TestMessages(unittest.TestCase):
                 request = urllib.request.Request(
                     base + "/api/provider-setup",
                     json.dumps({"action": "language", "language": "es"}).encode(),
-                    {"Content-Type": "application/json", "X-Synodia-Token": server.token},
+                    {"Content-Type": "application/json", "X-Chorastra-Token": server.token},
                 )
                 with urllib.request.urlopen(request, timeout=3) as response:
                     self.assertEqual(response.status, 200)

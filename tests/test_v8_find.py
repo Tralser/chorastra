@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from synodia.context import pick_symbols, select, symbol_terms  # noqa: E402
+from chorastra.context import pick_symbols, select, symbol_terms  # noqa: E402
 
 Q = "¿Cómo se registra y se audita el argv de cada intento? Cita archivos y funciones."
 

@@ -14,7 +14,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from synodia import (
+from chorastra import (
     adapters as ad,
     agent,
     app_supervisor,
@@ -35,9 +35,9 @@ from synodia import (
     ui_cmds,
     workcopy,
 )
-from synodia.adapters import BLOCKED_ENV, Fake
-from synodia.policy import PolicyError
-from synodia.store import Store
+from chorastra.adapters import BLOCKED_ENV, Fake
+from chorastra.policy import PolicyError
+from chorastra.store import Store
 
 
 def _git(cwd: Path, *args: str) -> str:
@@ -156,7 +156,7 @@ class TestDelegateSafety(unittest.TestCase):
         self.home = self.root / "home"
         self.home.mkdir()
         provider_setup.configure_language(self.home, "en")
-        self.store = Store(self.home / "synodia.db")
+        self.store = Store(self.home / "chorastra.db")
         self.repo = self.root / "repo"
         _init_repo(self.repo)
         (self.repo / "mod.py").write_text("def add(a, b):\n    return a - b\n", encoding="utf-8")
@@ -208,7 +208,7 @@ class TestBundleWorkcopyInjection(unittest.TestCase):
         self.home = self.root / "home"
         self.home.mkdir()
         provider_setup.configure_language(self.home, "en")
-        self.store = Store(self.home / "synodia.db")
+        self.store = Store(self.home / "chorastra.db")
         self.victim = self.root / "victim_dir"
         self.victim.mkdir()
         (self.victim / "keep.txt").write_text("KEEP", encoding="utf-8")
@@ -274,7 +274,7 @@ class TestAgentArgvSeparator(unittest.TestCase):
                 "data": "personal",
             }, Path(tmp))
             self.assertIn("--", argv)
-            # Parse the generated argv through the real `synodia agent` parser.
+            # Parse the generated argv through the real `chorastra agent` parser.
             orig = argparse.ArgumentParser.parse_args
             captured = {}
 
@@ -331,7 +331,7 @@ class TestServerOriginAndCsp(unittest.TestCase):
         code_sfs, _, _ = self._raw_http("GET", "/messages.js", {"Sec-Fetch-Site": "cross-site"})
         self.assertEqual(code_sfs, 403)
 
-        code_null, _, _ = self._raw_http("POST", "/api/state", {"Origin": "null", "X-Synodia-Token": self.srv.token})
+        code_null, _, _ = self._raw_http("POST", "/api/state", {"Origin": "null", "X-Chorastra-Token": self.srv.token})
         self.assertEqual(code_null, 403)
 
         # Unauthenticated POST with a huge Content-Length is rejected 403 immediately without reading body.
@@ -352,7 +352,7 @@ class TestServerOriginAndCsp(unittest.TestCase):
 
     def test_csp_has_no_unsafe_inline_in_script_src(self):
         for path in ("/", "/clasica", "/api/state"):
-            hdrs_req = {"X-Synodia-Token": self.srv.token} if path.startswith("/api/") else {}
+            hdrs_req = {"X-Chorastra-Token": self.srv.token} if path.startswith("/api/") else {}
             code, hdrs, body = self._raw_http("GET", path, hdrs_req)
             self.assertEqual(code, 200, path)
             csp = hdrs.get("content-security-policy", "")
@@ -520,7 +520,7 @@ class TestSanitizedExportsAndLogs(unittest.TestCase):
         self.home = self.root / "home"
         self.home.mkdir()
         provider_setup.configure_language(self.home, "en")
-        self.store = Store(self.home / "synodia.db")
+        self.store = Store(self.home / "chorastra.db")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -644,7 +644,7 @@ class TestLocalFileAndProcessBoundaries(unittest.TestCase):
     def test_bundle_ignores_linked_knowledge_and_rejects_linked_or_protected_source(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
-            store = Store(home / "synodia.db")
+            store = Store(home / "chorastra.db")
             knowledge = proyectos.carpeta(home, "demo") / "conocimiento"
             knowledge.mkdir(parents=True)
             (knowledge / "regular.txt").write_text("Sample notes", encoding="utf-8")

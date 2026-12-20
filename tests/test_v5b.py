@@ -16,10 +16,10 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from synodia import adapters as ad, httpcall, proyectos, ramas, sessions, ui  # noqa: E402
-from synodia.policy import PolicyError  # noqa: E402
-from synodia.runner import run_task  # noqa: E402
-from synodia.store import Store  # noqa: E402
+from chorastra import adapters as ad, httpcall, proyectos, ramas, sessions, ui  # noqa: E402
+from chorastra.policy import PolicyError  # noqa: E402
+from chorastra.runner import run_task  # noqa: E402
+from chorastra.store import Store  # noqa: E402
 from test_ui_proyectos import _req  # noqa: E402
 
 
@@ -28,7 +28,7 @@ class Base(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.home = Path(self._tmp.name)
-        self.store = Store(self.home / "synodia.db")
+        self.store = Store(self.home / "chorastra.db")
 
     def turno(self, session, q, a, project="p"):
         tid, [aid] = self.store.create_task("ask", q, [{"provider": "claude"}],

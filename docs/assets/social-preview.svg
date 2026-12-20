@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="t d">
-  <title id="t">Synodia</title>
-  <desc id="d">An orrery: Synodia at the centre, with Claude, Codex, Gemini and local models travelling around it in their own orbits.</desc>
+  <title id="t">Chorastra</title>
+  <desc id="d">An orrery: Chorastra at the centre, with Claude, Codex, Gemini and local models travelling around it in their own orbits.</desc>
   <defs>
     <radialGradient id="sky" cx="72%" cy="42%" r="85%">
       <stop offset="0" stop-color="#1b2c55"/>
@@ -61,16 +61,15 @@
     </g>
   </g>
 
-  <g id="wordmark" transform="translate(102 304) scale(1.28) translate(-77 -216)" font-family="Georgia, 'Times New Roman', serif">
-    <text x="246.9" y="216" font-size="92" font-weight="700" fill="#e8e1d2" text-anchor="end">Syn</text>
-    <g transform="translate(275.9 193.5)">
+  <g id="wordmark" transform="translate(102 304) scale(1.15) translate(-77 -216)" font-family="Georgia, 'Times New Roman', serif">
+    <text x="205.3" y="216" font-size="92" font-weight="700" fill="#e8e1d2" text-anchor="end">Ch</text>
+    <g transform="translate(234.3 193.5)">
       <circle r="19.5" fill="none" stroke="#e8e1d2" stroke-width="8"/>
       <circle r="6.5" fill="#e8e1d2"/>
       <circle cx="16.6" cy="-16.6" r="9.6" fill="#0c1324"/>
       <circle cx="16.6" cy="-16.6" r="6.6" fill="#f0b046"/>
     </g>
-    <text x="305.4" y="216" font-size="92" font-weight="700" fill="#e8e1d2">dia</text>
-    <text x="77" y="270" font-size="29" fill="#d9c597">The AIs you already have,</text>
-    <text x="77" y="309" font-size="29" fill="#d9c597">working as one team.</text>
+    <text x="263.8" y="216" font-size="92" font-weight="700" fill="#e8e1d2">rastra</text>
+    <text x="77" y="270" font-size="29" fill="#d9c597">Your AIs, one stellar chorus.</text>
   </g>
 </svg>

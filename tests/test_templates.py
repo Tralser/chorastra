@@ -11,9 +11,9 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from synodia import bundle, cli, messages, proyectos, templates, ui
-from synodia.policy import PolicyError
-from synodia.store import Store
+from chorastra import bundle, cli, messages, proyectos, templates, ui
+from chorastra.policy import PolicyError
+from chorastra.store import Store
 
 
 class ProjectTemplates(unittest.TestCase):
@@ -21,8 +21,8 @@ class ProjectTemplates(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name)
-        self.store = Store(self.home / "synodia.db")
-        environment = patch.dict(os.environ, {"SYNODIA_HOME": str(self.home)})
+        self.store = Store(self.home / "chorastra.db")
+        environment = patch.dict(os.environ, {"CHORASTRA_HOME": str(self.home)})
         environment.start()
         self.addCleanup(environment.stop)
         (self.home / "config.json").write_text('{"language":"en"}', encoding="utf-8")
@@ -90,7 +90,7 @@ class ProjectTemplates(unittest.TestCase):
             self.assertIn("<HOME>", content)
 
         restored = self.home / "restore"
-        dst = Store(restored / "synodia.db")
+        dst = Store(restored / "chorastra.db")
         templates.save(dst, "copy", "review", "Existing text")
         import_result = bundle.import_bundle(restored, dst, raw, target_project="copy")
         self.assertEqual((import_result["templates_added"], import_result["templates_skipped"]), (1, 1))
@@ -124,7 +124,7 @@ class ProjectTemplates(unittest.TestCase):
         def request(path="/api/templates", body=None, origin=None):
             connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
             try:
-                headers = {"X-Synodia-Token": server.token, "Content-Type": "application/json",
+                headers = {"X-Chorastra-Token": server.token, "Content-Type": "application/json",
                            "Origin": origin or f"http://127.0.0.1:{port}"}
                 connection.request("GET" if body is None else "POST", path,
                                    json.dumps(body) if body is not None else None, headers)

@@ -1,4 +1,4 @@
-"""Install Synodia with pip in an isolated environment and exercise the installed app."""
+"""Install Chorastra with pip in an isolated environment and exercise the installed app."""
 from __future__ import annotations
 
 import json
@@ -20,9 +20,9 @@ from pathlib import Path
 import sys
 import threading
 
-from synodia import ui
-from synodia.policy import default_state
-from synodia.store import default_db
+from chorastra import ui
+from chorastra.policy import default_state
+from chorastra.store import default_db
 
 package = Path(ui.__file__).parent
 expected = json.loads(sys.argv[1])
@@ -30,11 +30,11 @@ assert package.is_relative_to(sys.prefix), package
 assert all((package / name).is_file() for name in expected)
 home = Path(sys.argv[2])
 assert default_state() == home
-assert default_db() == home / "synodia.db"
+assert default_db() == home / "chorastra.db"
 assert not (package.parent / ".state").exists()
 key, fallback = (
-    ("LOCALAPPDATA", Path.home() / "AppData" / "Local" / "Synodia") if os.name == "nt"
-    else ("XDG_DATA_HOME", Path.home() / ".local" / "share" / "synodia")
+    ("LOCALAPPDATA", Path.home() / "AppData" / "Local" / "Chorastra") if os.name == "nt"
+    else ("XDG_DATA_HOME", Path.home() / ".local" / "share" / "chorastra")
 )
 previous = os.environ.pop(key)
 assert default_state() == fallback
@@ -64,22 +64,23 @@ $s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:TEST_SHORTCUT)
 
 
 def smoke_install(source: str) -> None:
-    expected_assets = sorted(path.name for path in (ROOT / "synodia").iterdir()
+    expected_assets = sorted(path.name for path in (ROOT / "chorastra").iterdir()
                              if path.suffix in PACKAGE_ASSETS and path.is_file())
-    with tempfile.TemporaryDirectory(prefix="synodia-install-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="chorastra-install-") as tmp:
         folder = Path(tmp).resolve()
         installation = folder / "venv"
         venv.EnvBuilder(with_pip=True).create(installation)
         windows = os.name == "nt"
         scripts = installation / ("Scripts" if windows else "bin")
         python = scripts / ("python.exe" if windows else "python")
-        synodia = scripts / ("synodia.exe" if windows else "synodia")
+        chorastra = scripts / ("chorastra.exe" if windows else "chorastra")
         env = {**os.environ, "PYTHONUTF8": "1",
                "LOCALAPPDATA": str(folder / "user-data"), "XDG_DATA_HOME": str(folder / "user-data")}
         env["GIT_TERMINAL_PROMPT"] = "0"
+        env.pop("CHORASTRA_HOME", None)
         env.pop("SYNODIA_HOME", None)
         env.pop("PYTHONPATH", None)
-        home = folder / "user-data" / ("Synodia" if windows else "synodia")
+        home = folder / "user-data" / ("Chorastra" if windows else "chorastra")
 
         def run(*args, **kw):
             try:
@@ -96,31 +97,36 @@ def smoke_install(source: str) -> None:
             build.mkdir()
             for name in ("pyproject.toml", "README.md", "LICENSE"):
                 shutil.copy2(checkout / name, build)
+            shutil.copytree(checkout / "chorastra", build / "chorastra", ignore=shutil.ignore_patterns("__pycache__"))
             shutil.copytree(checkout / "synodia", build / "synodia", ignore=shutil.ignore_patterns("__pycache__"))
             source = str(build)
         run(python, "-m", "pip", "--disable-pip-version-check", "install", "--no-deps", source)
-        run(synodia, "--version")
-        run(synodia, "settings", "language", "en")
-        run(synodia, "ask", "Installation smoke test", "-p", "fake", "--json", capture_output=True)
-        run(synodia, "handoff", "--write", capture_output=True)
+        run(chorastra, "--version")
+        run(chorastra, "settings", "language", "en")
+        legacy = scripts / ("synodia.exe" if windows else "synodia")
+        legacy_version = run(legacy, "--version", capture_output=True)
+        assert legacy_version.stdout.startswith("chorastra "), legacy_version.stdout
+        assert "deprecated" in legacy_version.stderr, legacy_version.stderr
+        run(chorastra, "ask", "Installation smoke test", "-p", "fake", "--json", capture_output=True)
+        run(chorastra, "handoff", "--write", capture_output=True)
         assert (home / "RELEVO.md").is_file()
         assert (home / "config.json").is_file()
-        assert (home / "synodia.db").is_file()
+        assert (home / "chorastra.db").is_file()
         run(python, "-B", "-c", VERIFY_APP, json.dumps(expected_assets), str(home))
 
         if windows:
             desktop = folder / "desktop"
             desktop.mkdir()
-            link = desktop / "Synodia.lnk"
+            link = desktop / "Chorastra.lnk"
             powershell = ["powershell", "-NoProfile", "-NonInteractive", "-Command"]
-            run(synodia, "app", "--shortcut", desktop)
+            run(chorastra, "app", "--shortcut", desktop)
             env["TEST_SHORTCUT"] = str(link)
             info = json.loads(run(*powershell, READ_SHORTCUT, capture_output=True).stdout)
             assert Path(info["Target"]) == scripts / "pythonw.exe", info
-            assert info["Arguments"] == "-B -m synodia app", info
+            assert info["Arguments"] == "-B -m chorastra app", info
             assert Path(info["Folder"]) == home, info
-            assert Path(info["Icon"].rsplit(",", 1)[0]) == home / "synodia.ico", info
-            assert (home / "synodia.ico").read_bytes().startswith(b"\x00\x00\x01\x00")
+            assert Path(info["Icon"].rsplit(",", 1)[0]) == home / "chorastra.ico", info
+            assert (home / "chorastra.ico").read_bytes().startswith(b"\x00\x00\x01\x00")
 
     print(f"Verified {len(expected_assets)} packaged assets, a fake CLI query and per-user state.")
 

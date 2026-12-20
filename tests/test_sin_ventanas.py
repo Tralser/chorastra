@@ -95,7 +95,7 @@ class TestSinVentanas(unittest.TestCase):
                   "sp.Popen(['e'], stdin=None, creationflags=0)\n")
         self.assertEqual(uncovered(source), [3, 6, 8])
 
-    def test_all_unredirected_launches_in_synodia_hide_the_console(self):
-        errors = [f"{path.name}:{line}" for path in sorted((ROOT / "synodia").glob("*.py"))
+    def test_all_unredirected_launches_in_chorastra_hide_the_console(self):
+        errors = [f"{path.name}:{line}" for path in sorted((ROOT / "chorastra").glob("*.py"))
                   for line in uncovered(path.read_text(encoding="utf-8"))]
         self.assertEqual(errors, [], "Lanzamiento sin redirección ni CREATE_NO_WINDOW")

@@ -1,5 +1,5 @@
 name: Idea
-description: Suggest an improvement to Synodia.
+description: Suggest an improvement to Chorastra.
 body:
   - type: textarea
     id: idea

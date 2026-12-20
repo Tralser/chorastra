@@ -5,8 +5,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from synodia import adapters as ad  # noqa: E402
-from synodia.cli import AGY_MARGIN, context_budget  # noqa: E402
+from chorastra import adapters as ad  # noqa: E402
+from chorastra.cli import AGY_MARGIN, context_budget  # noqa: E402
 
 
 class TestPresupuestoAgy(unittest.TestCase):

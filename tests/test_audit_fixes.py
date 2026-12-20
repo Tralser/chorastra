@@ -13,9 +13,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from synodia import cli, provider_setup, ui
-from synodia.policy import DEFAULT_CONFIG, PolicyError
-from synodia.store import Store
+from chorastra import cli, provider_setup, ui
+from chorastra.policy import DEFAULT_CONFIG, PolicyError
+from chorastra.store import Store
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -35,7 +35,7 @@ def _contrast_ratio(hex_a: str, hex_b: str) -> float:
 def _run_cli(home: Path, argv: list[str], *, stdin_text: str | None = None) -> tuple[int, str, str]:
     out, err = io.StringIO(), io.StringIO()
     with (
-        patch.dict(os.environ, {"SYNODIA_HOME": str(home), "NO_COLOR": "1"}),
+        patch.dict(os.environ, {"CHORASTRA_HOME": str(home), "NO_COLOR": "1"}),
         contextlib.redirect_stdout(out),
         contextlib.redirect_stderr(err),
     ):
@@ -58,22 +58,22 @@ class TestRobustnessFixes(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_corrupt_sqlite_db_raises_controlled_policy_error(self):
-        db = self.home / "synodia.db"
+        db = self.home / "chorastra.db"
         db.write_text("not a sqlite database at all", encoding="utf-8")
         with self.assertRaises(PolicyError) as ctx:
             Store(db)
-        self.assertIn("synodia.db", str(ctx.exception))
+        self.assertIn("chorastra.db", str(ctx.exception))
 
         rc, _, err = _run_cli(self.home, ["list"])
         self.assertEqual(rc, 2)
-        self.assertIn("synodia.db", err)
+        self.assertIn("chorastra.db", err)
         self.assertNotIn("Traceback", err)
 
     def test_missing_commercial_client_rejected_before_task_creation(self):
         provider_setup.configure_paid(self.home, True)
         with (
-            patch("synodia.adapters.Codex.available", return_value=False),
-            patch("synodia.adapters.Claude.available", return_value=False),
+            patch("chorastra.adapters.Codex.available", return_value=False),
+            patch("chorastra.adapters.Claude.available", return_value=False),
         ):
             for prov in ("codex", "claude"):
                 rc, _, err = _run_cli(self.home, ["ask", "hello", "-p", prov, "--data", "synthetic"])
@@ -81,7 +81,7 @@ class TestRobustnessFixes(unittest.TestCase):
                 self.assertNotIn("Traceback", err)
                 self.assertIn("http", err)
         # Zero failed tasks should have been recorded
-        st = Store(self.home / "synodia.db")
+        st = Store(self.home / "chorastra.db")
         self.assertEqual(st.query("SELECT count(*) n FROM tasks")[0]["n"], 0)
 
     def test_empty_prompt_rejected_and_stdin_dash_supported(self):
@@ -107,7 +107,7 @@ class TestRobustnessFixes(unittest.TestCase):
         cfg = {**DEFAULT_CONFIG, "language": "en"}
         cases = [
             ("claude", "auth", '{"is_error": true, "result": "Not logged in"}', "claude auth login"),
-            ("codex", "rate_limited", "HTTP 429: limit reached", "synodia reassign"),
+            ("codex", "rate_limited", "HTTP 429: limit reached", "chorastra reassign"),
             ("ollama", "unavailable", "WinError 10061 refused", "ollama serve"),
             ("codex", "provider_error", "Network error: getaddrinfo ENOTFOUND api.openai.com", "internet"),
         ]
@@ -123,7 +123,7 @@ class TestRobustnessFixes(unittest.TestCase):
             self.assertNotIn(err_msg, rendered)
 
     def test_native_client_not_on_path_includes_official_installation(self):
-        from synodia import adapters
+        from chorastra import adapters
 
         with patch.object(adapters, "find_exe", return_value=None), self.assertRaises(ValueError) as error:
             adapters.native_exe("codex")
@@ -150,21 +150,21 @@ class TestStartupPerformanceFixes(unittest.TestCase):
         self.assertEqual(loaded, [], f"Eagerly imported forbidden modules: {loaded}")
 
     def test_app_import_does_not_eagerly_import_ui(self):
-        self._check_not_imported("import synodia.app", ["synodia.ui", "http.server", "synodia.ui_agent"])
+        self._check_not_imported("import chorastra.app", ["chorastra.ui", "http.server", "chorastra.ui_agent"])
 
     def test_router_import_does_not_eagerly_import_urllib(self):
-        self._check_not_imported("import synodia.router", ["urllib.request"])
+        self._check_not_imported("import chorastra.router", ["urllib.request"])
 
     def test_cli_help_does_not_eagerly_import_heavy_runtime_modules(self):
         self._check_not_imported(
-            "import synodia.cli",
-            ["synodia.consumo", "statistics", "synodia.handoff", "synodia.runner", "synodia.store"],
+            "import chorastra.cli",
+            ["chorastra.consumo", "statistics", "chorastra.handoff", "chorastra.runner", "chorastra.store"],
         )
 
 
 class TestUiAndAccessibilityFixes(unittest.TestCase):
     def test_compact_settings_and_composer_keep_readable_labels(self):
-        source = ROOT / "synodia"
+        source = ROOT / "chorastra"
         shell = (source / "ui_v2.html").read_text(encoding="utf-8")
         settings = (source / "ui_settings.js").read_text(encoding="utf-8")
         self.assertIn("@container center (max-width:", shell)
@@ -175,19 +175,19 @@ class TestUiAndAccessibilityFixes(unittest.TestCase):
         self.assertIn('uiText("project_test_outcome"', settings)
 
     def test_panel_headings_and_palette_focus(self):
-        source = ROOT / "synodia"
+        source = ROOT / "chorastra"
         shell = (source / "ui_v2.html").read_text(encoding="utf-8")
         panels = (source / "ui_panels.js").read_text(encoding="utf-8")
         palette = (source / "ui_palette.js").read_text(encoding="utf-8")
         self.assertIn('<h2>{{shortcuts}}</h2>', shell)
         for key in ("context", "threads", "no_plan", "proposed_changes", "quotas"):
             self.assertIn(f'el("h2", null, uiText("{key}"))', panels)
-        self.assertRegex(palette, r"#synodia-palette :focus-visible \{\s*outline: 2px ")
+        self.assertRegex(palette, r"#chorastra-palette :focus-visible \{\s*outline: 2px ")
         self.assertIn("option.textContent = command.title", palette)
         self.assertNotIn('"pal-id"', palette)
 
     def test_wcag_aa_contrast_ratios_for_faint_and_classic_idle(self):
-        v2_html = (ROOT / "synodia" / "ui_v2.html").read_text(encoding="utf-8")
+        v2_html = (ROOT / "chorastra" / "ui_v2.html").read_text(encoding="utf-8")
         m = re.search(r"--faint:\s*(#[0-9a-fA-F]{6})", v2_html)
         self.assertIsNotNone(m)
         faint = m.group(1)
@@ -195,7 +195,7 @@ class TestUiAndAccessibilityFixes(unittest.TestCase):
             ratio = _contrast_ratio(faint, bg)
             self.assertGreaterEqual(ratio, 4.5, f"--faint {faint} vs {bg} contrast {ratio:.2f} < 4.5")
 
-        classic_html = (ROOT / "synodia" / "ui_page.html").read_text(encoding="utf-8")
+        classic_html = (ROOT / "chorastra" / "ui_page.html").read_text(encoding="utf-8")
         m2 = re.search(r"--idle:\s*(#[0-9a-fA-F]{6})", classic_html)
         self.assertIsNotNone(m2)
         idle = m2.group(1)
@@ -208,7 +208,7 @@ class TestUiAndAccessibilityFixes(unittest.TestCase):
         import shutil
         from ui_js_harness import node_available, run_ui_v2_probe
 
-        v2_html = (ROOT / "synodia" / "ui_v2.html").read_text(encoding="utf-8")
+        v2_html = (ROOT / "chorastra" / "ui_v2.html").read_text(encoding="utf-8")
 
         class MarkupInspector(HTMLParser):
             def __init__(self):
@@ -255,7 +255,7 @@ class TestUiAndAccessibilityFixes(unittest.TestCase):
             self.skipTest("node is not installed")
 
         # Syntax check all frontend JS files
-        from synodia import ui
+        from chorastra import ui
         for path in (*ui.V2_SCRIPTS, ui.REVIEW_JS, ui.PALETTE_JS, ui.MD_JS):
             proc = subprocess.run(["node", "--check", str(path)], capture_output=True, text=True)
             self.assertEqual(proc.returncode, 0, f"{path.name}: {proc.stderr}")

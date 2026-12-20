@@ -13,17 +13,17 @@ sys.path.insert(0, str(ROOT))
 
 from support_env import LOCAL_MODELS, config_with_local_models
 
-from synodia import adapters as ad  # noqa: E402
-from synodia import consumo  # noqa: E402
-from synodia.policy import DEFAULT_CONFIG  # noqa: E402
-from synodia.store import Store  # noqa: E402
+from chorastra import adapters as ad  # noqa: E402
+from chorastra import consumo  # noqa: E402
+from chorastra.policy import DEFAULT_CONFIG  # noqa: E402
+from chorastra.store import Store  # noqa: E402
 
 
 class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name)
-        self.store = Store(self.home / "synodia.db")
+        self.store = Store(self.home / "chorastra.db")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -69,7 +69,7 @@ class TestClaudeLean(unittest.TestCase):
         self.assertIsNone(ad.registry({})["claude"].system_prompt)
 
     def test_child_env_keeps_lean_flags_but_strips_other_claude_vars(self):
-        from synodia.guard import child_env
+        from chorastra.guard import child_env
         env = child_env({"CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1", "CLAUDECODE": "1",
                          "CLAUDE_CODE_OAUTH_TOKEN": "x", "PATH": "p"}, "T-1", "A-1")
         self.assertEqual(env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"], "1")
@@ -138,7 +138,7 @@ class TestMeasure(Base):
         self.assertIn("consulta", consumo.render_por_modo(list(rows.values()), {"language": "es"}))
 
     def test_fixed_cost_only_lean_regime_and_no_images(self):
-        from synodia.models import fixed_cost
+        from chorastra.models import fixed_cost
         old = [self.real("claude", 5440, prompt_chars=40), self.real("claude", 5460, prompt_chars=40)]
         with self.store.tx() as c:                                    # before enabling lean mode
             c.execute("UPDATE attempts SET started_at=? WHERE task_id IN (?,?)",
@@ -186,20 +186,20 @@ class TestRouteByFixedCost(Base):
         return cfg
 
     def test_same_quality_cheaper_fixed_cost_first_even_with_less_quota(self):
-        from synodia.router import route
+        from chorastra.router import route
         reg = {"c1": ad.Fake("c1", commercial=True), "c2": ad.Fake("c2", commercial=True)}
         self.real("c1", 12400)
         self.real("c2", 5500)
         self.store.observe_quota("c1", "available", "t", window="w", unit="%", remaining=90)
         self.store.observe_quota("c2", "available", "t", window="w", unit="%", remaining=40)
-        from synodia import messages
+        from chorastra import messages
         chosen, why = route(self.store, self.cfg(), reg, "personal", n=2)
         self.assertEqual([x.name for x in chosen], ["c2", "c1"])
         self.assertTrue(any(messages.text("router_cost_fixed", self.cfg(), tokens=5490) in r for r in why), why)
 
     def test_unmeasured_cost_goes_after_measured_and_quota_breaks_ties(self):
-        from synodia import messages
-        from synodia.router import route
+        from chorastra import messages
+        from chorastra.router import route
         reg = {"c1": ad.Fake("c1", commercial=True), "c2": ad.Fake("c2", commercial=True)}
         self.real("c1", 12400)
         chosen, why = route(self.store, self.cfg(), reg, "personal", n=2)
@@ -207,7 +207,7 @@ class TestRouteByFixedCost(Base):
         self.assertTrue(any("c2" in r and messages.text("router_cost_unmeasured", self.cfg()) in r for r in why), why)
 
     def test_prefer_commercial_does_not_crash(self):
-        from synodia.router import route
+        from chorastra.router import route
         cfg = self.cfg()
         reg = {"c1": ad.Fake("c1", commercial=True), "ollama": ad.registry({"local_models": LOCAL_MODELS})["ollama"]}
         chosen, _ = route(self.store, cfg, reg, "personal", n=2, prefer="commercial")
@@ -216,21 +216,21 @@ class TestRouteByFixedCost(Base):
 
 class TestCli(Base):
     def run_cli(self, *args):
-        env = dict(os.environ, SYNODIA_HOME=str(self.home / "cli"))
-        return subprocess.run([sys.executable, "-B", "-m", "synodia", *args], cwd=ROOT, env=env,
+        env = dict(os.environ, CHORASTRA_HOME=str(self.home / "cli"))
+        return subprocess.run([sys.executable, "-B", "-m", "chorastra", *args], cwd=ROOT, env=env,
                               capture_output=True, text=True, encoding="utf-8")
 
     def test_estimate_only_sends_nothing(self):
         p = self.run_cli("ask", "hola", "-p", "fake", "--estimar")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertNotIn("eco:", p.stdout)
-        db = Store(self.home / "cli" / "synodia.db")
+        db = Store(self.home / "cli" / "chorastra.db")
         self.assertEqual(db.query("SELECT count(*) n FROM tasks")[0]["n"], 0)
 
     def test_grouped_questions_go_in_one_attempt(self):
         p = self.run_cli("ask", "¿A?", "--y", "¿B?", "-p", "fake")
         self.assertEqual(p.returncode, 0, p.stderr)
-        db = Store(self.home / "cli" / "synodia.db")
+        db = Store(self.home / "cli" / "chorastra.db")
         self.assertEqual(db.query("SELECT count(*) n FROM attempts")[0]["n"], 1)
         self.assertIn("2. ¿B?", db.query("SELECT objective FROM tasks")[0]["objective"])
 
@@ -247,7 +247,7 @@ if __name__ == "__main__":
 class TestPoda(unittest.TestCase):
     """Excluded from auto mode without measured advantage; config.json can re-enable them."""
     def test_auto_off_defaults_and_override(self):
-        from synodia.policy import in_auto
+        from chorastra.policy import in_auto
         self.assertFalse(in_auto({}, "gpt-oss"))
         self.assertFalse(in_auto({}, "agy-claude"))
         self.assertTrue(in_auto({}, "qwen-4b"))
@@ -259,7 +259,7 @@ class TestRelevoCorto(unittest.TestCase):
     """Handoff evidence shows id and headline only; full text is retrieved via `note show`."""
     def test_evidence_headline_only(self):
         import tempfile
-        from synodia.handoff import headline, render
+        from chorastra.handoff import headline, render
         self.assertEqual(headline("C4: intento relevado a agy real"), "C4: intento relevado a agy real")
         self.assertEqual(headline("Canario de escritura (solo cwd): Codex bloqueado. Más detalle"),
                          "Canario de escritura (solo cwd)")

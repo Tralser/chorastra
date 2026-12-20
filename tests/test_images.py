@@ -15,12 +15,12 @@ sys.path.insert(0, str(ROOT))
 
 from support_env import LOCAL_MODELS, config_with_local_models
 
-from synodia import adapters as ad  # noqa: E402
-from synodia import httpcall, messages  # noqa: E402
-from synodia.images import load_images, prompt_note, read_image, sniff  # noqa: E402
-from synodia.policy import DEFAULT_CONFIG, PolicyError, admit  # noqa: E402
-from synodia.runner import run_task  # noqa: E402
-from synodia.store import Store  # noqa: E402
+from chorastra import adapters as ad  # noqa: E402
+from chorastra import httpcall, messages  # noqa: E402
+from chorastra.images import load_images, prompt_note, read_image, sniff  # noqa: E402
+from chorastra.policy import DEFAULT_CONFIG, PolicyError, admit  # noqa: E402
+from chorastra.runner import run_task  # noqa: E402
+from chorastra.store import Store  # noqa: E402
 
 
 def synthetic_png(w=64, h=32, left=(220, 30, 30), right=(30, 60, 220)) -> bytes:
@@ -106,12 +106,12 @@ class TestVisionPolicy(Base):
             admit(cfg, reg["claude"], "work", images=1)
 
     def test_router_excludes_non_vision_with_reason(self):
-        from synodia.router import route
+        from chorastra.router import route
         cfg = self.cfg()
         reg = {"ciego": ad.Fake("ciego", vision=False), "vidente": ad.Fake("vidente")}
         cfg["providers"].update({n: {"enabled": True, "data": ["public"]} for n in reg})
         store = Store(self.home / "r.db")
-        with mock.patch("synodia.router.local_up", return_value=True):
+        with mock.patch("chorastra.router.local_up", return_value=True):
             chosen, why = route(store, cfg, reg, "public", images=1)
             self.assertEqual([x.name for x in chosen], ["vidente"])
             self.assertIn(f"ciego: {messages.text('policy_err_no_vision', cfg, provider='ciego')}", why)
@@ -189,22 +189,22 @@ class TestRunnerAndCli(Base):
         self.assertEqual(self.run_one(ad.Fake("sin"), [])["status"], "succeeded")   # empty list = omitted key
 
     def cli(self, *args):
-        env = {**os.environ, "SYNODIA_HOME": str(self.home / "cli"), "PYTHONPATH": str(ROOT)}
-        return subprocess.run([sys.executable, "-B", "-m", "synodia", *args], cwd=ROOT, env=env,
+        env = {**os.environ, "CHORASTRA_HOME": str(self.home / "cli"), "PYTHONPATH": str(ROOT)}
+        return subprocess.run([sys.executable, "-B", "-m", "chorastra", *args], cwd=ROOT, env=env,
                               capture_output=True, text=True, encoding="utf-8")
 
     def test_cli_records_hash_and_never_stores_image_bytes(self):
         p = self.cli("ask", "describe", "-p", "fake", "--imagen", str(self.png), "--json")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn(messages.text("cli_images_attached", {}, items="sintetica.png image/png"), p.stderr)
-        store = Store(self.home / "cli" / "synodia.db")
+        store = Store(self.home / "cli" / "chorastra.db")
         (row,) = store.query("SELECT meta FROM tasks")
         meta = json.loads(row["meta"])
         (ref,) = meta["images"]
         self.assertEqual(ref["path"], str(self.png.resolve()))
         self.assertIn(ref["sha256_16"], meta["prompt"])
         import base64
-        blob = (self.home / "cli" / "synodia.db").read_bytes()
+        blob = (self.home / "cli" / "chorastra.db").read_bytes()
         self.assertNotIn(base64.b64encode(self.png.read_bytes())[:40], blob)
         self.assertNotIn(self.png.read_bytes()[16:48], blob)
 
@@ -230,7 +230,7 @@ class TestUiUpload(Base):
         import urllib.error
         import urllib.request
         from http.server import ThreadingHTTPServer
-        from synodia import ui
+        from chorastra import ui
         srv = ThreadingHTTPServer(("127.0.0.1", 0), ui.Handler)
         port = srv.server_address[1]
         srv.home, srv.token, srv.children = self.home, "tok-img", []
@@ -240,7 +240,7 @@ class TestUiUpload(Base):
 
         def up(data, token="tok-img"):
             req = urllib.request.Request(f"http://127.0.0.1:{port}/api/image", data=data,
-                                         headers={"Content-Type": "image/png", "X-Synodia-Token": token})
+                                         headers={"Content-Type": "image/png", "X-Chorastra-Token": token})
             try:
                 with opener.open(req, timeout=10) as r:
                     return r.status, json.loads(r.read())

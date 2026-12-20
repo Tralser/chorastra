@@ -1,4 +1,4 @@
-"""Unit tests for synodia.permisos."""
+"""Unit tests for chorastra.permisos."""
 
 import os
 from pathlib import Path
@@ -12,9 +12,9 @@ sys.path.insert(0, str(ROOT))
 
 from support_env import override_env
 
-from synodia import permisos
-from synodia.policy import PolicyError
-from synodia.store import Store
+from chorastra import permisos
+from chorastra.policy import PolicyError
+from chorastra.store import Store
 
 
 class TestPermisos(unittest.TestCase):
@@ -64,7 +64,7 @@ class TestPermisos(unittest.TestCase):
                 {"modo": "preguntar", "herramientas": None, "umbral_tokens": 50000},
             )
 
-            with patch("synodia.permisos.os.replace", wraps=os.replace) as spy_replace:
+            with patch("chorastra.permisos.os.replace", wraps=os.replace) as spy_replace:
                 actual = permisos.set_(
                     home,
                     "mi-repo_1.0",
@@ -116,7 +116,7 @@ class TestPermisos(unittest.TestCase):
 
     def test_record_listar_y_render(self):
         with tempfile.TemporaryDirectory() as tmp:
-            store = Store(Path(tmp) / "synodia.db")
+            store = Store(Path(tmp) / "chorastra.db")
             try:
                 tid1, _ = store.create_task("agent", "x", [{"provider": "fake"}])
                 tid2, _ = store.create_task("agent", "x", [{"provider": "fake"}])
@@ -172,7 +172,7 @@ class TestIntegracionV2(unittest.TestCase):
         _git(self.repo, "commit", "-m", "init")
         self.Fake = FakeAgentAdapter
         FakeAgentAdapter.calls.clear()
-        self.store = Store(self.home / "synodia.db")
+        self.store = Store(self.home / "chorastra.db")
         self.cfg = {"providers": {"fake": {"enabled": True, "data": ["personal"]}}, "allow_commercial": False}
 
     def tearDown(self):
@@ -181,13 +181,13 @@ class TestIntegracionV2(unittest.TestCase):
     def cli(self, *argv):
         import contextlib, io, os
         from unittest import mock
-        from synodia.cli import main
-        with override_env("SYNODIA_HOME", str(self.home)), \
+        from chorastra.cli import main
+        with override_env("CHORASTRA_HOME", str(self.home)), \
                 contextlib.redirect_stdout(io.StringIO()) as out:
             return main(list(argv)), out.getvalue()
 
     def test_plan_mode_then_approval_runs_editing_and_is_logged(self):
-        from synodia import agent
+        from chorastra import agent
         tid = agent.run_agent(self.store, self.cfg, self.home, self.repo, "Crea hola.txt", "fake",
                               adapter=self.Fake())             # new project: "preguntar" mode
         first = self.Fake.calls[-1]
@@ -203,7 +203,7 @@ class TestIntegracionV2(unittest.TestCase):
             agent.approve_plan(self.store, self.cfg, self.home, new, adapter=self.Fake())
 
     def test_irreversible_actions_need_si_and_leave_a_record(self):
-        from synodia import agent
+        from chorastra import agent
         permisos.set_(self.home, "general", modo="edicion")
         tid = agent.run_agent(self.store, self.cfg, self.home, self.repo, "Crea hola.txt", "fake", adapter=self.Fake())
         self.assertEqual(self.cli("aplicar", tid)[0], 3)

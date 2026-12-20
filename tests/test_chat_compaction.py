@@ -10,9 +10,9 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from synodia import adapters, chat_compaction, cli, messages, sessions, ui
-from synodia.policy import PolicyError, load_config
-from synodia.store import Store
+from chorastra import adapters, chat_compaction, cli, messages, sessions, ui
+from chorastra.policy import PolicyError, load_config
+from chorastra.store import Store
 
 
 class ChatCompaction(unittest.TestCase):
@@ -20,7 +20,7 @@ class ChatCompaction(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name)
-        self.store = Store(self.home / "synodia.db")
+        self.store = Store(self.home / "chorastra.db")
         self.config_path = self.home / "config.json"
         self.config_path.write_text('{"language":"en"}', encoding="utf-8")
         self.project = "demo"
@@ -51,7 +51,7 @@ class ChatCompaction(unittest.TestCase):
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
             try:
                 conn.request("POST", "/api/compaction", json.dumps(body),
-                             {"X-Synodia-Token": server.token, "Origin": f"http://127.0.0.1:{port}",
+                             {"X-Chorastra-Token": server.token, "Origin": f"http://127.0.0.1:{port}",
                               "Content-Type": "application/json"})
                 response = conn.getresponse()
                 return response.status, json.loads(response.read())
@@ -61,7 +61,7 @@ class ChatCompaction(unittest.TestCase):
         return request
 
     def ask(self, prompt):
-        with patch.dict(os.environ, {"SYNODIA_HOME": str(self.home)}), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+        with patch.dict(os.environ, {"CHORASTRA_HOME": str(self.home)}), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             status = cli.main(["ask", "-p", "fake-a", "--project", self.project, "--session", self.session, prompt])
         self.assertEqual(status, 0)
         row = self.store.query("SELECT meta FROM tasks WHERE objective = ? ORDER BY created_at DESC LIMIT 1", (prompt,))[0]
@@ -71,7 +71,7 @@ class ChatCompaction(unittest.TestCase):
         self.seed()
         request = self.api()
         fake = adapters.Fake("fake-summary")
-        with patch("synodia.adapters.registry", return_value={fake.name: fake}):
+        with patch("chorastra.adapters.registry", return_value={fake.name: fake}):
             code, preview = request("preview")
             self.assertEqual(code, 200, preview)
             self.assertIsNone(preview["active"])
@@ -108,7 +108,7 @@ class ChatCompaction(unittest.TestCase):
         request = self.api()
         fake = adapters.Fake("fake-paid", "refusal", commercial=True)
         for language in ("en", "es"):
-            with self.subTest(language=language), patch("synodia.adapters.registry", return_value={fake.name: fake}):
+            with self.subTest(language=language), patch("chorastra.adapters.registry", return_value={fake.name: fake}):
                 self.config_path.write_text(json.dumps({"language": language}), encoding="utf-8")
                 code, preview = request("preview")
                 self.assertEqual(code, 200, preview)
@@ -131,7 +131,7 @@ class ChatCompaction(unittest.TestCase):
         self.seed(data="work")
         request = self.api()
         fake = adapters.Fake("fake-summary")
-        with patch("synodia.adapters.registry", return_value={fake.name: fake}):
+        with patch("chorastra.adapters.registry", return_value={fake.name: fake}):
             preview = request("preview")[1]
             self.seed(n=1)
             code, err = request("generate", ticket=preview["options"][0]["ticket"], confirm=True)
@@ -144,7 +144,7 @@ class ChatCompaction(unittest.TestCase):
 
     def test_ordinary_history_no_longer_calls_a_model(self):
         self.seed(n=9)
-        with patch("synodia.sessions.resumidor_local", side_effect=AssertionError("implicit call")) as summarizer:
+        with patch("chorastra.sessions.resumidor_local", side_effect=AssertionError("implicit call")) as summarizer:
             package = sessions.paquete_sesion(self.store, self.cfg, self.home, self.project, self.session, "Example")
         summarizer.assert_not_called()
         self.assertTrue(package["resumen"])

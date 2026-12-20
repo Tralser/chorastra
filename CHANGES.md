@@ -4,9 +4,9 @@
 
 ### Installation and interface
 
-- Run Synodia from a Python 3.15 checkout with `python -m synodia`, or install the `synodia` command as a Python package.
+- Run Chorastra from a Python 3.15 checkout with `python -m chorastra`, or install the `chorastra` command as a Python package.
 - Open the Planetarium in a browser on Windows or Linux, or use the Edge desktop window on Windows. The app and CLI offer English and Spanish, with a language selector and guided provider setup.
-- Check the build with `synodia --version` or in app Settings.
+- Check the build with `chorastra --version` or in app Settings.
 
 ### Chats, reviews, and plans
 

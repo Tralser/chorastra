@@ -25,7 +25,7 @@ class Publicar(unittest.TestCase):
         git(self.root, "config", "user.name", "Persona")
         files = {
             ".publicignore": "privado.md\nnotas/\n",
-            "README.md": "Synodia\n",
+            "README.md": "Chorastra\n",
             "privado.md": "ruta C:\\Users\\Persona\\x\n",
             "notas/a.md": "algo PROYECTOX\n",
             "codigo.py": "x = 1\n",

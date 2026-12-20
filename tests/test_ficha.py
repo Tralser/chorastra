@@ -5,9 +5,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
-from synodia import ficha
-from synodia.policy import PolicyError
-from synodia.proyectos import carpeta
+from chorastra import ficha
+from chorastra.policy import PolicyError
+from chorastra.proyectos import carpeta
 
 
 class TestFicha(unittest.TestCase):
@@ -24,7 +24,7 @@ class TestFicha(unittest.TestCase):
                 "Decisiones": "- Usar un modelo local.",
                 "Hecho": "- Crear el proyecto.",
                 "Pendiente": "- Revisar las pruebas.",
-                "Archivos clave": "- synodia/ficha.py",
+                "Archivos clave": "- chorastra/ficha.py",
                 "Reglas": "- No enviar datos al exterior.",
             }
         )
@@ -650,7 +650,7 @@ class TestFicha(unittest.TestCase):
 class TestEvalRecuerda(unittest.TestCase):
     def test_two_independent_conditions_with_synthetic_project(self):
         from types import SimpleNamespace
-        from synodia.eval_recuerda import HECHOS, evaluar
+        from chorastra.eval_recuerda import HECHOS, evaluar
 
         def responder(adapter, prompt):
             for tema, valor in HECHOS.items():
@@ -671,9 +671,9 @@ class TestPaqueteDeProyecto(unittest.TestCase):
     """Instructions, project brief, and open notes are passed together to Chat, Plan, and Agent."""
 
     def test_memoria_proyecto_compone_las_tres_capas(self):
-        from synodia import proyectos
-        from synodia.sessions import memoria_proyecto
-        from synodia.store import Store
+        from chorastra import proyectos
+        from chorastra.sessions import memoria_proyecto
+        from chorastra.store import Store
         with tempfile.TemporaryDirectory() as d:
             home = Path(d)
             st = Store(home / "s.db")
@@ -694,8 +694,8 @@ class TestAgenteRecibeLaMemoria(unittest.TestCase):
         import sys
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from test_agent import FakeAgentAdapter, _git, _init_repo
-        from synodia import agent
-        from synodia.store import Store
+        from chorastra import agent
+        from chorastra.store import Store
 
         class Espia(FakeAgentAdapter):
             visto = None
@@ -710,7 +710,7 @@ class TestAgenteRecibeLaMemoria(unittest.TestCase):
             (repo / "README.md").write_text("hola\n", encoding="utf-8")
             _git(repo, "add", "-A"); _git(repo, "commit", "-m", "init")
             ficha.guardar(home, "p", "## Pendiente\n- Integrar el paquete de proyecto")
-            store = Store(home / "synodia.db")
+            store = Store(home / "chorastra.db")
             cfg = {"providers": {"fake": {"enabled": True, "data": ["personal"]}}, "allow_commercial": False}
             tid = agent.run_agent(store, cfg, home, repo, "Crea hola.txt", "fake", adapter=Espia(), proyecto="p")
             self.assertIn("Integrar el paquete de proyecto", Espia.visto)

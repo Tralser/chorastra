@@ -14,10 +14,10 @@ import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
-from synodia import agent, cli, messages, permisos, ui, workcopy
-from synodia.adapters import Result, Spec
-from synodia.policy import PolicyError, load_config
-from synodia.store import Store
+from chorastra import agent, cli, messages, permisos, ui, workcopy
+from chorastra.adapters import Result, Spec
+from chorastra.policy import PolicyError, load_config
+from chorastra.store import Store
 
 
 def _init_repo(path: Path, files: dict[str, bytes]) -> None:
@@ -89,7 +89,7 @@ class AutoVerifyTests(unittest.TestCase):
         self.home.mkdir()
         self.repo = Path(self.tmp.name) / "repo"
         _init_repo(self.repo, {"app.py": b"value = 1\n"})
-        self.store = Store(self.home / "synodia.db")
+        self.store = Store(self.home / "chorastra.db")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -146,7 +146,7 @@ class AutoVerifyTests(unittest.TestCase):
             ("es", "Verificación superada", "Verificación fallida", "no configurada"),
         ):
             self._set_lang(lang)
-            with patch.dict(os.environ, {"SYNODIA_HOME": str(self.home), "NO_COLOR": "1"}):
+            with patch.dict(os.environ, {"CHORASTRA_HOME": str(self.home), "NO_COLOR": "1"}):
                 for tid, expected in ((tid_ok, ok_txt), (tid_fail, fail_txt), (tid_none, none_txt)):
                     buf = io.StringIO()
                     with contextlib.redirect_stdout(buf):
@@ -175,7 +175,7 @@ class CheckpointUndoTests(unittest.TestCase):
             "gone.txt": b"old content\n",
             "keep.txt": b"untouched\n",
         })
-        self.store = Store(self.home / "synodia.db")
+        self.store = Store(self.home / "chorastra.db")
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -201,7 +201,7 @@ class CheckpointUndoTests(unittest.TestCase):
     def _run_cli(self, argv: list[str], lang: str = "en") -> tuple[int, str, str]:
         self._set_lang(lang)
         out, err = io.StringIO(), io.StringIO()
-        with patch.dict(os.environ, {"SYNODIA_HOME": str(self.home), "NO_COLOR": "1"}):
+        with patch.dict(os.environ, {"CHORASTRA_HOME": str(self.home), "NO_COLOR": "1"}):
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 rc = cli.main(argv)
         return rc, out.getvalue(), err.getvalue()
@@ -219,7 +219,7 @@ class CheckpointUndoTests(unittest.TestCase):
         self.assertFalse((self.repo / "gone.txt").exists())
         self.assertEqual((self.repo / "added/sub/new.txt").read_bytes(), b"brand new\n")
 
-        # Checkpoint lives under SYNODIA_HOME/checkpoints, never in the user's repo.
+        # Checkpoint lives under CHORASTRA_HOME/checkpoints, never in the user's repo.
         cp_root = self.home / "checkpoints" / tid
         self.assertTrue(cp_root.is_dir())
         self.assertFalse((self.repo / "checkpoints").exists())
@@ -306,7 +306,7 @@ class UndoWebApiTests(unittest.TestCase):
         self.home.mkdir()
         self.repo = Path(self.tmp.name) / "repo"
         _init_repo(self.repo, {"hello.txt": b"before\n"})
-        self.store = Store(self.home / "synodia.db")
+        self.store = Store(self.home / "chorastra.db")
         cfg = load_config(self.home)
         cfg["language"] = "en"
         (self.home / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
@@ -332,7 +332,7 @@ class UndoWebApiTests(unittest.TestCase):
         req = urllib.request.Request(
             self.base + path,
             data=data,
-            headers={"X-Synodia-Token": self.tok, "Content-Type": "application/json"},
+            headers={"X-Chorastra-Token": self.tok, "Content-Type": "application/json"},
         )
         try:
             with urllib.request.urlopen(req, timeout=30) as resp:
@@ -450,7 +450,7 @@ global.api = async (url, body) => {
     ["en", EN_CAT, "Undo applied changes", "Preserved b.py: modified after apply", "Verification passed in the working copy", "Verification failed in the working copy"],
     ["es", ES_CAT, "Deshacer cambios aplicados", "Conservado b.py: modificado tras aplicar", "Verificación superada en la copia de trabajo", "La verificación falló en la copia de trabajo"],
   ]) {
-    global.synodiaLocale = {
+    global.chorastraLocale = {
       text(key, vals) {
         let s = cat[key] ?? key;
         for (const [k, v] of Object.entries(vals || {})) s = s.replaceAll("{" + k + "}", String(v));
