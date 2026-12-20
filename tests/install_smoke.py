@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_ASSETS = {".html", ".js", ".json", ".svg"}
 VERIFY_APP = """
 import http.client
+from importlib.metadata import distribution
 import json
 import os
 from pathlib import Path
@@ -24,6 +25,7 @@ from chorastra import ui
 from chorastra.policy import default_state
 from chorastra.store import default_db
 
+assert [point.name for point in distribution("chorastra").entry_points if point.group == "console_scripts"] == ["chorastra"]
 package = Path(ui.__file__).parent
 expected = json.loads(sys.argv[1])
 assert package.is_relative_to(sys.prefix), package
@@ -78,7 +80,6 @@ def smoke_install(source: str) -> None:
                "LOCALAPPDATA": str(folder / "user-data"), "XDG_DATA_HOME": str(folder / "user-data")}
         env["GIT_TERMINAL_PROMPT"] = "0"
         env.pop("CHORASTRA_HOME", None)
-        env.pop("SYNODIA_HOME", None)
         env.pop("PYTHONPATH", None)
         home = folder / "user-data" / ("Chorastra" if windows else "chorastra")
 
@@ -98,15 +99,10 @@ def smoke_install(source: str) -> None:
             for name in ("pyproject.toml", "README.md", "LICENSE"):
                 shutil.copy2(checkout / name, build)
             shutil.copytree(checkout / "chorastra", build / "chorastra", ignore=shutil.ignore_patterns("__pycache__"))
-            shutil.copytree(checkout / "synodia", build / "synodia", ignore=shutil.ignore_patterns("__pycache__"))
             source = str(build)
         run(python, "-m", "pip", "--disable-pip-version-check", "install", "--no-deps", source)
         run(chorastra, "--version")
         run(chorastra, "settings", "language", "en")
-        legacy = scripts / ("synodia.exe" if windows else "synodia")
-        legacy_version = run(legacy, "--version", capture_output=True)
-        assert legacy_version.stdout.startswith("chorastra "), legacy_version.stdout
-        assert "deprecated" in legacy_version.stderr, legacy_version.stderr
         run(chorastra, "ask", "Installation smoke test", "-p", "fake", "--json", capture_output=True)
         run(chorastra, "handoff", "--write", capture_output=True)
         assert (home / "RELEVO.md").is_file()

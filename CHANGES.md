@@ -7,7 +7,7 @@
 - Run Chorastra from a Python 3.15 checkout with `python -m chorastra`, or install the `chorastra` command as a Python package.
 - Open the Planetarium in a browser on Windows or Linux, or use the Edge desktop window on Windows. The app and CLI offer English and Spanish, with a language selector and guided provider setup.
 - Install directly from GitHub and create a Windows desktop shortcut from the installed Python environment.
-- Upgrade from an earlier installation with the former command or data location. Chorastra backs up saved agent and plan history before updating the metadata.
+- Chorastra backs up saved agent and plan history before updating the metadata.
 - Check the build with `chorastra --version` or in app Settings.
 
 ### Chats, reviews, and plans

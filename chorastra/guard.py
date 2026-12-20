@@ -20,10 +20,10 @@ from .policy import PolicyError
 
 # Session variables and credentials that must never reach an attempt. Broad denylist instead of
 # allowlist: CLIs need profile variables we do not control, while sensitive names are caught by pattern.
-SESSION_PREFIXES = ("CLAUDE", "ANTHROPIC_", "CHORASTRA_", "SYNODIA_", "ORQ_", "CODEX_", "ANTIGRAVITY_", "AGY_", "OPENAI_", "GEMINI_",
+SESSION_PREFIXES = ("CLAUDE", "ANTHROPIC_", "CHORASTRA_", "ORQ_", "CODEX_", "ANTIGRAVITY_", "AGY_", "OPENAI_", "GEMINI_",
                     "GOOGLE_", "VERTEX_", "AZURE_", "AWS_", "MCP_", "GH_", "GITHUB_", "CURSOR_", "VSCODE_")
 SENSITIVE = re.compile(r"TOKEN|SECRET|PASSW|API_?KEY|CREDENTIAL|PRIVATE_KEY|SESSION_ID|COOKIE", re.I)
-KEEP = {"CODEX_HOME", "CHORASTRA_HOME", "SYNODIA_HOME"}  # user-chosen locations, not secrets
+KEEP = {"CODEX_HOME", "CHORASTRA_HOME"}  # user-chosen locations, not secrets
 # Non-secret switches set per call by the Claude adapter (consumo.CLAUDE_LEAN_ENV).
 from .consumo import CLAUDE_LEAN_ENV  # noqa: E402
 KEEP |= set(CLAUDE_LEAN_ENV)
@@ -44,13 +44,13 @@ def child_env(env: dict, task_id: str, attempt_id: str) -> dict:
     out = {k: v for k, v in env.items()
            if k.upper() in KEEP or not (k.upper().startswith(SESSION_PREFIXES) or SENSITIVE.search(k))}
     depth = str(_depth() + 1)
-    out.update({"CHORASTRA_DEPTH": depth, "SYNODIA_DEPTH": depth,
+    out.update({"CHORASTRA_DEPTH": depth,
                 "CHORASTRA_TASK": task_id, "CHORASTRA_ATTEMPT": attempt_id})
     return out
 
 
 def _depth() -> int:
-    depths = [os.environ.get(key) or "0" for key in ("CHORASTRA_DEPTH", "SYNODIA_DEPTH", "ORQ_DEPTH")]
+    depths = [os.environ.get(key) or "0" for key in ("CHORASTRA_DEPTH", "ORQ_DEPTH")]
     try:
         return max(0, *(abs(int(raw)) if raw != "0" else 0 for raw in depths))
     except ValueError:
@@ -58,8 +58,7 @@ def _depth() -> int:
 
 
 def job_name(root_pid: int) -> str:
-    # Keep the process marker readable by clients launched before the rename.
-    return f"Local\\synodia-intento-pid-{root_pid}"
+    return f"Local\\chorastra-intento-pid-{root_pid}"
 
 
 class _PidList(ctypes.Structure):

@@ -308,7 +308,7 @@ class Store:
         r = self.query("SELECT * FROM accounts WHERE provider=? ORDER BY id DESC LIMIT 1", (provider,))
         return r[0] if r else None
 
-    def add_note(self, kind, text, ref=None, project="synodia", state="active", source=None):
+    def add_note(self, kind, text, ref=None, project="chorastra", state="active", source=None):
         with self.tx() as c:
             c.execute("INSERT INTO notes(kind,text,ref,created_at,project,state,source) VALUES(?,?,?,?,?,?,?)",
                       (kind, text, ref, time.time(), project, state, source))

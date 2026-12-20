@@ -65,7 +65,7 @@ def render(store: Store, root: Path, cfg=None) -> str:
     state_dir = store.path.parent
     now = time.strftime("%Y-%m-%d %H:%M")
     notes = store.query("SELECT * FROM notes WHERE closed_at IS NULL AND state='active' "
-                        "AND project IN ('synodia','global') ORDER BY kind, id")
+                        "AND project IN ('chorastra','global') ORDER BY kind, id")
     open_tasks = store.query("SELECT id, kind, status, objective FROM tasks WHERE status IN "
                              "('queued','running','waiting_quota','partial') ORDER BY created_at DESC LIMIT 20")
     recent = store.query("SELECT t.id, t.status, t.objective, group_concat(a.provider || ':' || a.status, ', ') AS att "

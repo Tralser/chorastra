@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Tralser/synodia/actions/workflows/tests.yml"><img src="https://github.com/Tralser/synodia/actions/workflows/tests.yml/badge.svg?branch=main" alt="Tests"></a>
+  <a href="https://github.com/Tralser/chorastra/actions/workflows/tests.yml"><img src="https://github.com/Tralser/chorastra/actions/workflows/tests.yml/badge.svg?branch=main" alt="Tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-c9a45c" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/python-3.15%2B-5ad2c6" alt="Python 3.15 or later">
   <img src="https://img.shields.io/badge/dependencies-none-5ad2c6" alt="No third-party dependencies">
@@ -22,7 +22,7 @@
   <a href="#project-status">Status</a>
 </p>
 
-**Chorastra (formerly Synodia) is a desktop app and CLI that coordinates the AI plans and local models you already have.** It sends
+**Chorastra is a desktop app and CLI that coordinates the AI plans and local models you already have.** It sends
 each piece of work to Claude, Codex, Gemini or a model on your own machine. It keeps the project's memory across
 all of them, and it estimates what a call will cost before you send it.
 
@@ -146,7 +146,7 @@ Install [Python 3.15](https://www.python.org/downloads/) and Git, then install C
 **Windows (PowerShell)**
 
 ```powershell
-py -3.15 -m pip install git+https://github.com/Tralser/synodia
+py -3.15 -m pip install git+https://github.com/Tralser/chorastra
 chorastra setup
 chorastra app
 ```
@@ -159,7 +159,7 @@ Use `chorastra app --shortcut` to create a desktop shortcut with the Chorastra i
 ```bash
 python3.15 -m venv ~/.venvs/chorastra
 . ~/.venvs/chorastra/bin/activate
-python3.15 -m pip install git+https://github.com/Tralser/synodia
+python3.15 -m pip install git+https://github.com/Tralser/chorastra
 chorastra setup
 chorastra ui --open
 ```
@@ -173,17 +173,9 @@ A pip installation stores its data and `config.json` in `%LOCALAPPDATA%\Chorastr
 `~/.local/share/chorastra` on Linux. On Linux, an absolute `XDG_DATA_HOME` takes precedence. Set
 `CHORASTRA_HOME` to choose a different folder. Paid providers are off by default.
 
-When upgrading, Chorastra opens the previous user data directory and database in place if the
-new paths do not exist. Existing settings, chats, notes and files stay available. The previous
-`SYNODIA_HOME` variable and `synodia` command still work during the transition. Use
-`chorastra app --shortcut` to create a shortcut with the new name.
-
-To move a standalone installation to the new data directory, close the app and all CLI processes,
-copy the whole data directory, and set `CHORASTRA_HOME` to the copy. Keep the original as a backup.
-The old database filename works in the copy as well. Projects linked to external directories
-continue to use their saved locations. When upgrading older agent and plan history, Chorastra takes
-an SQLite backup next to your database before updating the metadata. The backup filename
-ends in .before-task-metadata.
+Use `chorastra app --shortcut` to create a Windows desktop shortcut. Projects linked to external
+directories use their saved locations. When upgrading older agent and plan history, Chorastra takes
+an SQLite backup next to your database before updating the metadata.
 
 Switch the interface and number formatting between English and Spanish in **Settings** or with `chorastra settings language en|es`, and check your version with
 `chorastra --version`. See [Changes](CHANGES.md) for the features included in each version.
@@ -191,7 +183,7 @@ Switch the interface and number formatting between English and Spanish in **Sett
 **Alternative: run from a checkout**
 
 ```bash
-git clone https://github.com/Tralser/synodia.git
+git clone https://github.com/Tralser/chorastra.git
 cd chorastra
 python -m chorastra setup
 python -m chorastra app  # Windows; use python -m chorastra ui --open on Linux
@@ -435,7 +427,7 @@ Use `-p fake-a` to try the flow without a real provider. Repeat `--var FIELD=VAL
 
 Chorastra is open source so that anyone can download it, use it and read how it works. It is developed by its author
 alone, so pull requests and other code contributions are not accepted. If something doesn't work or you have an
-idea, you're welcome to [open an issue](https://github.com/Tralser/synodia/issues).
+idea, you're welcome to [open an issue](https://github.com/Tralser/chorastra/issues).
 
 ## License
 

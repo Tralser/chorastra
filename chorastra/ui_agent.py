@@ -52,7 +52,7 @@ def get_changes(store, tid: str) -> dict:
 def own_python_changes(data: dict, root: Path) -> bool:
     if not data.get("folder") or Path(data["folder"]).resolve() != root.resolve():
         return False
-    return any(Path(name).suffix == ".py" and PurePosixPath(name).parts[:1] in (("chorastra",), ("synodia",))
+    return any(Path(name).suffix == ".py" and PurePosixPath(name).parts[:1] == ("chorastra",)
                for name in (data.get("applied") or {}).get("applied", []))
 
 

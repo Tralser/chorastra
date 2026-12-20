@@ -232,13 +232,13 @@ def actualizar_pendientes(home, store, cfg, p, registry=None) -> dict:
 def programar(home, p, popen=subprocess.Popen, env=None) -> bool:
     """Launch the background update without waiting or opening console windows."""
     try:
-        if any(os.environ.get(key) == "0" for key in ("CHORASTRA_FICHA_AUTO", "SYNODIA_FICHA_AUTO")):
+        if os.environ.get("CHORASTRA_FICHA_AUTO") == "0":
             return False
         if not sessions.valid(p):
             return False
 
         entorno = dict(os.environ if env is None else env)
-        if any(entorno.get(key) == "0" for key in ("CHORASTRA_FICHA_AUTO", "SYNODIA_FICHA_AUTO")):
+        if entorno.get("CHORASTRA_FICHA_AUTO") == "0":
             return False
         entorno["CHORASTRA_HOME"] = str(home)
 

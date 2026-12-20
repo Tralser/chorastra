@@ -79,24 +79,21 @@ def default_state() -> Path:
     if os.name == "nt":
         configured = Path(os.environ.get("LOCALAPPDATA", ""))
         base = configured if configured.is_absolute() else Path.home() / "AppData" / "Local"
-        current, legacy = base / "Chorastra", base / "Synodia"
-    else:
-        configured = Path(os.environ.get("XDG_DATA_HOME", ""))
-        base = configured if configured.is_absolute() else Path.home() / ".local" / "share"
-        current, legacy = base / "chorastra", base / "synodia"
-    return legacy if not current.exists() and legacy.exists() else current
+        return base / "Chorastra"
+    configured = Path(os.environ.get("XDG_DATA_HOME", ""))
+    base = configured if configured.is_absolute() else Path.home() / ".local" / "share"
+    return base / "chorastra"
 
 
 def configured_state() -> Path:
     """Resolve the active data directory without creating it."""
-    explicit = os.environ.get("CHORASTRA_HOME") or os.environ.get("SYNODIA_HOME")
+    explicit = os.environ.get("CHORASTRA_HOME")
     return Path(explicit) if explicit else default_state()
 
 
 def database_path(home: Path) -> Path:
-    """Reuse a legacy SQLite database in place, including its journal and WAL."""
-    current, legacy = home / "chorastra.db", home / "synodia.db"
-    return legacy if not current.exists() and legacy.exists() else current
+    """Return the database path for the selected state directory."""
+    return home / "chorastra.db"
 
 
 @lru_cache(maxsize=32)

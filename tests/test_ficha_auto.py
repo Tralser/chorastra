@@ -474,9 +474,8 @@ class TestFichaAuto(unittest.TestCase):
 
     def test_programar_desactivado_no_lanza(self):
         popen = Mock()
-        for variable in ("CHORASTRA_FICHA_AUTO", "SYNODIA_FICHA_AUTO"):
-            with self.subTest(variable=variable), override_env(variable, "0"):
-                self.assertFalse(ficha_cli.programar(self.home, "p", popen=popen, env={}))
+        with override_env("CHORASTRA_FICHA_AUTO", "0"):
+            self.assertFalse(ficha_cli.programar(self.home, "p", popen=popen, env={}))
         popen.assert_not_called()
 
     def test_programar_error_no_se_propaga(self):

@@ -272,7 +272,7 @@ def build_parser(labels: dict[str, str]) -> argparse.ArgumentParser:
     q.add_argument("-p", "--provider", action="append",
                    help=labels["cli_help_ask_provider"])
     q.add_argument("--map", action="store_true", help=labels["cli_help_ask_map"])
-    q.add_argument("--memory", nargs="?", const="synodia", metavar="PROJECT",
+    q.add_argument("--memory", nargs="?", const="chorastra", metavar="PROJECT",
                    help=labels["cli_help_ask_memory"])
     q.add_argument("--prefer", choices=["auto", "local", "commercial"], default="auto", help=labels["cli_help_ask_preference"])
     q.add_argument("-m", "--model")
@@ -357,7 +357,7 @@ def build_parser(labels: dict[str, str]) -> argparse.ArgumentParser:
     x = s.add_parser("note", help=labels["cli_help_note"])
     x.add_argument("action", choices=["add", "close", "list", "show"])
     x.add_argument("kind", nargs="?"); x.add_argument("text", nargs="?"); x.add_argument("--ref")
-    x.add_argument("--project", default="synodia", help=labels["cli_help_note_project"])
+    x.add_argument("--project", default="chorastra", help=labels["cli_help_note_project"])
     x.set_defaults(fn=cmd_note)
     x = s.add_parser("dismiss", help=labels["cli_help_dismiss"])
     x.add_argument("task"); x.add_argument("--reason", required=True); x.set_defaults(fn=cmd_dismiss)
@@ -372,7 +372,7 @@ def build_parser(labels: dict[str, str]) -> argparse.ArgumentParser:
     x = s.add_parser("memory", help=labels["cli_help_memory"])
     x.add_argument("action", choices=["brief", "pending", "accept", "reject"])
     x.add_argument("task", nargs="?", help=labels["cli_help_memory_task"])
-    x.add_argument("--project", default="synodia"); x.add_argument("--budget", type=int, default=3000)
+    x.add_argument("--project", default="chorastra"); x.add_argument("--budget", type=int, default=3000)
     x.set_defaults(fn=cmd_memory)
     x = s.add_parser("reassign", help=labels["cli_help_reassign"])
     x.add_argument("task"); x.add_argument("--to", required=True); x.add_argument("--attempt")

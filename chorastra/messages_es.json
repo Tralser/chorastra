@@ -3,7 +3,6 @@
   "stage_error_unknown": "Operación desconocida: {operation}",
   "stage_error_no_answers": "La tarea no tiene respuestas exitosas que revisar.",
   "stage_error_synthesis_count": "Sintetizar requiere al menos dos respuestas.",
-  "legacy_command_warning": "El comando synodia está obsoleto. Usa chorastra.",
   "cli_executable_missing": "{name} no está en PATH.",
   "cli_executable_shim": "{name} apunta al intermediario de consola {path}. Instala el ejecutable nativo oficial y agrega su carpeta a PATH.",
   "cli_agy_command_too_long": "La línea de comandos de Antigravity es demasiado larga. Divide la tarea o acorta el contexto.",

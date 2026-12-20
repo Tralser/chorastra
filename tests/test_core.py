@@ -959,10 +959,9 @@ class TestGuards(Base):
     def test_child_env_strips_other_clients_and_secret_like_names(self):
         from chorastra.guard import child_env
         env = child_env({"CODEX_THREAD_ID": "t", "CODEX_HOME": "h", "GH_TOKEN": "g", "MY_SERVICE_SECRET": "x",
-                         "AWS_PROFILE": "p", "SYNODIA_PRIVATE_VALUE": "x", "SystemRoot": "C:/Windows"}, "T", "A")
-        markers = {"CHORASTRA_DEPTH", "CHORASTRA_TASK", "CHORASTRA_ATTEMPT", "SYNODIA_DEPTH"}
+                         "AWS_PROFILE": "p", "SystemRoot": "C:/Windows"}, "T", "A")
+        markers = {"CHORASTRA_DEPTH", "CHORASTRA_TASK", "CHORASTRA_ATTEMPT"}
         self.assertEqual(set(env) - markers, {"CODEX_HOME", "SystemRoot"})
-        self.assertEqual(env["SYNODIA_DEPTH"], env["CHORASTRA_DEPTH"])
 
     @unittest.skipUnless(os.name == "nt", "Job Objects solo en Windows")
     def test_orphaned_orq_launch_is_caught_by_the_attempt_job(self):
@@ -999,7 +998,7 @@ class TestMemory(Base):
     def test_brief_always_has_objective_rules_and_filters_by_task(self):
         from chorastra.memory import brief
         self.seed()
-        b = brief(self.store, "synodia", "¿cuánto costó la corrección con Qwen?")
+        b = brief(self.store, "chorastra", "¿cuánto costó la corrección con Qwen?")
         self.assertIn("Ser más eficiente", b["text"]); self.assertIn("Preserve protected folders", b["text"])  # global
         self.assertNotIn("otro proyecto", b["text"])
         self.assertIn("normalizar_espacios", b["text"])
@@ -1013,7 +1012,7 @@ class TestMemory(Base):
         self.seed()
         for i in range(40):
             self.store.add_note("next", f"Acción pendiente número {i} con bastante texto para ocupar espacio")
-        b = brief(self.store, "synodia", None, budget=700)
+        b = brief(self.store, "chorastra", None, budget=700)
         self.assertLessEqual(b["chars"], 700 + 400)                         # objective/rules may exceed budget
         self.assertIn("Ser más eficiente", b["text"])
         self.assertGreater(len(b["omitted"]), 30)
@@ -1040,9 +1039,9 @@ class TestMemory(Base):
         self.store.add_note("rule", regla.strip())
         self.store.add_note("decision", "D15 fija la memoria por paquetes")
         self.store.add_note("decision", "Otra cosa sin relación")
-        self.store.add_note("next", "pendiente", project="synodia", state="proposed")
+        self.store.add_note("next", "pendiente", project="chorastra", state="proposed")
         self.assertIn("d15", terms("¿Qué dice D15?")); self.assertIn("agy", terms("usar agy"))
-        b = brief(self.store, "synodia", "¿Qué dice D15?")
+        b = brief(self.store, "chorastra", "¿Qué dice D15?")
         self.assertIn(regla.strip(), b["text"])                               # full rule preserved
         self.assertIn("D15 fija", b["text"])
         from chorastra import messages

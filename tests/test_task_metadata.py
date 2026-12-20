@@ -15,8 +15,8 @@ from chorastra import task_metadata
 class AgentMetadataMigrationTests(unittest.TestCase):
     def setUp(self):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.database = folder / "synodia.db"
-        self.backup = folder / "synodia.db.before-task-metadata"
+        self.database = folder / "chorastra.db"
+        self.backup = folder / "chorastra.db.before-task-metadata"
         previous = {"proyecto": "Observatory", "modo": "edicion", "unrelated": [2]}
         store = Store(self.database)
         self.agent, _ = store.create_task("agent", "Prepare a stargazing guide", [], previous)

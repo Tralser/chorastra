@@ -45,7 +45,7 @@ def terms(text: str) -> set[str]:
 
 def migrate(c):
     cols = {r[1] for r in c.execute("PRAGMA table_info(notes)")}
-    for col in ("project TEXT NOT NULL DEFAULT 'synodia'", "state TEXT NOT NULL DEFAULT 'active'", "source TEXT"):
+    for col in ("project TEXT NOT NULL DEFAULT 'chorastra'", "state TEXT NOT NULL DEFAULT 'active'", "source TEXT"):
         if col.split()[0] not in cols:
             c.execute(f"ALTER TABLE notes ADD COLUMN {col}")
 
@@ -69,7 +69,7 @@ def _ranges(ids: list[int]) -> str:
     return ", ".join(out)
 
 
-def brief(store, project="synodia", task=None, budget=3000, evidence_max=4, cfg=None) -> dict:
+def brief(store, project="chorastra", task=None, budget=3000, evidence_max=4, cfg=None) -> dict:
     """Character-budgeted memory bundle. Returns text, included ids, and omitted ids."""
     from . import messages
     t = lambda key, **kw: messages.text(key, cfg, **kw)
@@ -186,7 +186,7 @@ def proposals_from(output: str) -> list[tuple[str, str]]:
     return [(k.lower(), t.strip()) for k, t in PROPOSAL.findall(output or "")]
 
 
-def record_proposals(store, attempts, project="synodia") -> list[int]:
+def record_proposals(store, attempts, project="chorastra") -> list[int]:
     """Saves MEMORIA(...) lines from successful attempts as proposals. Never activates them."""
     ids = []
     for att in attempts:

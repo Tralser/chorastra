@@ -430,7 +430,7 @@ def _ask_run(a, store, cfg, home, adapters, prompt, resume, route_reasons, selec
         turn_usage_from_cumulative(store, attempts[0], a.continue_from)
         task, attempts = store.task(tid)
     from .memory import record_proposals
-    props = record_proposals(store, attempts, a.memory or (a.project if a.session else None) or "synodia")
+    props = record_proposals(store, attempts, a.memory or (a.project if a.session else None) or "chorastra")
     if auditor:
         rc = _audit_after_ask(a, store, cfg, home, task, attempts, auditor, audit_model, imgs)
     else:

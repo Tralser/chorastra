@@ -14,10 +14,9 @@ dependencies = []
 
 [project.scripts]
 chorastra = "chorastra.__main__:main"
-synodia = "synodia.__main__:main"
 
 [tool.setuptools.packages.find]
-include = ["chorastra", "synodia"]
+include = ["chorastra"]
 
 [tool.setuptools.package-data]
 chorastra = ["*.html", "*.js", "*.json", "*.svg"]

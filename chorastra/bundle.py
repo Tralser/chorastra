@@ -18,7 +18,6 @@ from . import adjuntos, ficha, memory, messages, proyectos, sessions, templates,
 from .policy import PolicyError, is_protected
 
 BUNDLE_FORMAT = "chorastra-project-bundle"
-LEGACY_BUNDLE_FORMAT = "synodia-project-bundle"
 SCHEMA_VERSION = 1
 MAX_BUNDLE_BYTES = 5 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 10 * 1024 * 1024
@@ -461,7 +460,7 @@ def import_bundle(
         manifest = json.loads(entries["manifest.json"].decode("utf-8"))
     except (UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise PolicyError(messages.text("cli_bundle_err_zip", cfg, reason=f"bad manifest: {exc}")) from exc
-    if not isinstance(manifest, dict) or manifest.get("format") not in (BUNDLE_FORMAT, LEGACY_BUNDLE_FORMAT) or manifest.get("schema_version") != SCHEMA_VERSION:
+    if not isinstance(manifest, dict) or manifest.get("format") != BUNDLE_FORMAT or manifest.get("schema_version") != SCHEMA_VERSION:
         raise PolicyError(messages.text("cli_bundle_err_zip", cfg, reason="unsupported bundle format"))
 
     project = target_project or manifest.get("project")

@@ -3,7 +3,6 @@
   "stage_error_unknown": "Unknown operation: {operation}",
   "stage_error_no_answers": "The task has no successful answers to review.",
   "stage_error_synthesis_count": "Synthesis needs at least two answers.",
-  "legacy_command_warning": "The synodia command is deprecated. Use chorastra.",
   "cli_executable_missing": "{name} is missing from PATH.",
   "cli_executable_shim": "{name} resolves to the shell wrapper {path}. Install the official native executable and put its folder on PATH.",
   "cli_agy_command_too_long": "The Antigravity command line is too long. Split the task or shorten its context.",

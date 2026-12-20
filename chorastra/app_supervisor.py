@@ -109,8 +109,8 @@ class Proxy(Handler):
         if worker.port is None:
             return self._send(503, {"error": worker.error or "Chorastra está reiniciando."})
         connection = http.client.HTTPConnection("127.0.0.1", worker.port, timeout=3620)
-        allowed_headers = ("X-Chorastra-Token", "X-Synodia-Token", "Content-Type", "X-Nombre") if path == "/api/attach" else (
-            "X-Chorastra-Token", "X-Synodia-Token", "Content-Type")
+        allowed_headers = ("X-Chorastra-Token", "Content-Type", "X-Nombre") if path == "/api/attach" else (
+            "X-Chorastra-Token", "Content-Type")
         headers = {key: self.headers[key] for key in allowed_headers if key in self.headers}
         try:
             connection.request(self.command, self.path, body, headers)

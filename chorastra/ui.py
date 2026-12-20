@@ -138,7 +138,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, {"token": self.server.token})
 
     def _token_ok(self):
-        return secrets.compare_digest(self.headers.get("X-Chorastra-Token", self.headers.get("X-Synodia-Token", "")), self.server.token)
+        return secrets.compare_digest(self.headers.get("X-Chorastra-Token", ""), self.server.token)
 
     def _child_env(self):
         return {**os.environ, "CHORASTRA_HOME": str(self.server.home)}       # same state directory as the web view
