@@ -1,7 +1,6 @@
 import json
 import shutil
 import subprocess
-import time
 import unittest
 from pathlib import Path
 
@@ -16,13 +15,16 @@ NODE_SCRIPT = (
     'process.stdin.on("data", (c) => chunks.push(c));'
     'process.stdin.on("end", () => {'
     '  const cases = JSON.parse(Buffer.concat(chunks).toString("utf8"));'
-    '  process.stdout.write(JSON.stringify(cases.map((t) => globalThis.Md.parse(t))));'
+    '  const start = process.cpuUsage();'
+    '  const parsed = cases.map((text) => globalThis.Md.parse(text));'
+    '  const cpu = process.cpuUsage(start);'
+    '  process.stdout.write(JSON.stringify({parsed, parseSeconds: (cpu.user + cpu.system) / 1e6}));'
     '});'
 )
 
 
 class TestUiMd(unittest.TestCase):
-    def _run_parse(self, cases):
+    def _run_parse(self, cases, *, cpu_budget=None):
         node = shutil.which("node")
         if not node:
             self.skipTest("node no disponible en PATH")
@@ -35,7 +37,11 @@ class TestUiMd(unittest.TestCase):
             timeout=30,
         )
         self.assertEqual(proc.returncode, 0, msg=proc.stderr)
-        return json.loads(proc.stdout)
+        result = json.loads(proc.stdout)
+        if cpu_budget is not None:
+            seconds = result["parseSeconds"]
+            self.assertLess(seconds, cpu_budget, f"Markdown parsing used {seconds:.3f} CPU seconds")
+        return result["parsed"]
 
     def test_encabezados_y_parrafos(self):
         cases = [
@@ -346,10 +352,8 @@ class TestUiMd(unittest.TestCase):
 
     def test_rendimiento_200kb(self):
         texto = "*_" * 100000
-        t0 = time.monotonic()
-        res = self._run_parse([texto])
-        dt = time.monotonic() - t0
-        self.assertLess(dt, 2.0, f"Demoró {dt:.3f}s")
+        # Measure parser work independently of Node startup and pipe I/O on shared runners.
+        res = self._run_parse([texto], cpu_budget=2.0)
         self.assertEqual(len(res), 1)
         self.assertEqual(res[0][0]["t"], "p")
 
