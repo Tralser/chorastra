@@ -711,7 +711,10 @@ function turnEl(t, n) {
   d.append(box);
   const act = el("div", "act");
   if (t.kind === "agent") act.append(btn(classicText("review_changes"), () => { if (window.Review) Review.open(t.id); }, `${t.id}:revisar`));
-  if (t.kind === "agent" && ["plan", "preguntar", "lectura"].includes(o.modo) && t.status === "completed" && !o.discarded)
+  const planMode = o.modo
+    ? ["plan", "preguntar", "lectura"].includes(o.modo)
+    : ["plan", "ask", "read"].includes(o.mode);
+  if (t.kind === "agent" && planMode && t.status === "completed" && !o.discarded)
     act.append(btn(classicText("classic_approve_plan"), () => approvePlan(t.id), `${t.id}:plan`));
   if (!o.verdict && ["completed", "partial"].includes(t.status)) act.append(el("span", "lbl", classicText("classic_helpful_q")),
     btn(classicText("accept"), () => verdict(t.id, "aceptada"), `${t.id}:si`), btn(classicText("reject"), () => verdict(t.id, "rechazada"), `${t.id}:no`));

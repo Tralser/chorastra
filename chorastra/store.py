@@ -103,6 +103,8 @@ class Store:
                 migrate_proyectos(c)
                 from .ramas import migrate as migrate_ramas
                 migrate_ramas(c)
+                from .task_metadata import migrate_task_metadata
+                migrate_task_metadata(c, self.path)
         except sqlite3.DatabaseError as e:
             from . import messages
             from .policy import PolicyError

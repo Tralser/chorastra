@@ -1,4 +1,5 @@
 {
+  "task_metadata_backup_error": "No se pudo respaldar el historial de tareas antes de actualizar la base de datos: {error}",
   "stage_error_unknown": "Operación desconocida: {operation}",
   "stage_error_no_answers": "La tarea no tiene respuestas exitosas que revisar.",
   "stage_error_synthesis_count": "Sintetizar requiere al menos dos respuestas.",

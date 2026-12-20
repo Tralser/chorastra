@@ -1,4 +1,5 @@
 {
+  "task_metadata_backup_error": "Could not back up saved tasks before the database upgrade: {error}",
   "stage_error_unknown": "Unknown operation: {operation}",
   "stage_error_no_answers": "The task has no successful answers to review.",
   "stage_error_synthesis_count": "Synthesis needs at least two answers.",

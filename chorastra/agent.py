@@ -14,6 +14,7 @@ from .adapters import Antigravity, Claude, Codex, Spec, clean_env, native_exe, v
 from .guard import check_nesting, check_self_call, running_inside
 from .policy import PolicyError, admit, prompt_sha
 from .runner import run_attempt
+from .task_metadata import canonical_agent_mode, legacy_agent_mode
 
 _TASK_NOTE = ("You are working in a temporary copy. Edit files only within this folder. "
               "Do not run terminal commands. Chorastra runs the tests afterwards, and the client "
@@ -293,8 +294,8 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
     tid, [aid] = store.create_task("agent", task, [{
         "provider": adapter.name, "model": model, "simulated": adapter.simulated,
         "prompt_sha": prompt_sha(task), "prompt_chars": len(task)}],
-        meta={"data": data, "proyecto": proyecto, "modo": modo,
-              **({"project": proyecto, "session": session} if session else {})})   # agent enters the chat
+        meta={"data": data, "project": proyecto, "mode": canonical_agent_mode(modo),
+              "proyecto": proyecto, "modo": modo, **({"session": session} if session else {})})
     over = est.get("commercial") and cfgp["umbral_tokens"] is not None and (
         est.get("total") is None or est["total"] > cfgp["umbral_tokens"])
     if over:
@@ -343,7 +344,7 @@ def approve_plan(store, cfg: dict, home: Path, tid: str, via: str = "cli", adapt
     """'Ask' mode: approving a non-writing task's plan relaunches it in edit mode with that plan."""
     task, attempts = store.task(tid)
     meta = json.loads((task or {}).get("meta") or "{}")
-    if not task or task.get("kind") != "agent" or permisos.writes(meta.get("modo", "edicion")):
+    if not task or task.get("kind") != "agent" or permisos.writes(legacy_agent_mode(meta)):
         raise PolicyError(f"{tid} no es un plan de agente pendiente de aprobación.")
     att = attempts[-1] if attempts else None
     if not att or att["status"] != "succeeded" or not att.get("output"):
@@ -352,7 +353,7 @@ def approve_plan(store, cfg: dict, home: Path, tid: str, via: str = "cli", adapt
     folder = Path(info["folder"]) / info["rel"] if info.get("rel") else Path(info["folder"])
     new = run_agent(store, cfg, home, folder, f"{task['objective']}\n\nApproved plan:\n{att['output']}",
                     att["provider"], data=meta.get("data", "personal"), adapter=adapter,
-                    proyecto=meta.get("proyecto", "general"), modo="edicion", via=via,
+                    proyecto=meta.get("project") or meta.get("proyecto", "general"), modo="edicion", via=via,
                     session=meta.get("session"), **kw)
     permisos.record(store, tid, "plan", via, nueva=new)
     workcopy.discard(info, home=home)           # plan did not write anything: its copy is unneeded

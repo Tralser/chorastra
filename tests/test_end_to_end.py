@@ -164,6 +164,8 @@ class WorkflowChecks:
         self.assertEqual(first["superseded_by"], second["id"])
         self.assertEqual(first["prompt_sha"], second["prompt_sha"])
         self.assertEqual(meta["orquestacion"]["relevos"][0]["a"], "plan-demo")
+        self.assertEqual(meta["plan"]["steps"][0]["task"], meta["plan"]["pasos"][0]["tarea"])
+        self.assertEqual(meta["plan"]["steps"][0]["executor"], "fake")
         self.preview_plan(tid)
         self.assertEqual(self.tasks("ask"), [])
 
@@ -191,6 +193,8 @@ class WorkflowChecks:
         self.assertEqual(len(new_ids), 1)
         edited, runs = self.store.task(new_ids[0])
         self.assertEqual((runs[0]["status"], runs[0]["simulated"]), ("succeeded", 1))
+        self.assertEqual(meta["mode"], "plan")
+        self.assertEqual(json.loads(edited["meta"])["mode"], "edit")
         self.assertIn(attempts[0]["output"], edited["objective"])
         self.assertTrue(json.loads(self.store.task(tid)[0]["meta"])["discarded"])
         self.assertFalse(Path(meta["workcopy"]["work"]).exists())

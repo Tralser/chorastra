@@ -579,7 +579,10 @@ function planEntry(t, pl) {
 }
 function agentEntry(t) {
   const [e, b] = entry(t.created_at), a = t.attempts[t.attempts.length - 1] || {}, o = t.orq || {};
-  const who = nice(a.provider), planMode = ["plan", "preguntar", "lectura"].includes(o.modo);
+  const who = nice(a.provider);
+  const planMode = o.modo
+    ? ["plan", "preguntar", "lectura"].includes(o.modo)
+    : ["plan", "ask", "read"].includes(o.mode);
   if (LIVE.includes(t.status)) {
     b.append(byLine(uiText("agent_working_copy", { who }), "var(--live)"));
     b.append(progressBar({

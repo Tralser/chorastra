@@ -181,7 +181,9 @@ new paths do not exist. Existing settings, chats, notes and files stay available
 To move a standalone installation to the new data directory, close the app and all CLI processes,
 copy the whole data directory, and set `CHORASTRA_HOME` to the copy. Keep the original as a backup.
 The old database filename works in the copy as well. Projects linked to external directories
-continue to use their saved locations.
+continue to use their saved locations. When upgrading older agent and plan history, Chorastra takes
+an SQLite backup next to your database before updating the metadata. The backup filename
+ends in .before-task-metadata.
 
 Switch the interface and number formatting between English and Spanish in **Settings** or with `chorastra settings language en|es`, and check your version with
 `chorastra --version`. See [Changes](CHANGES.md) for the features included in each version.

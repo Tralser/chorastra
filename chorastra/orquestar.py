@@ -131,7 +131,8 @@ def pedir_plan(store, cfg, home, objetivo: str, project: str, session: str | Non
                           to_provider=nuevo.name, sha=sha))
         i = siguiente
     plan = orquesta.parse_plan(att["output"] or "", ejecutores)
-    store.set_meta(tid, "orquesta.plan", plan=plan, orquestador=att["provider"])
+    from .task_metadata import canonical_plan
+    store.set_meta(tid, "orquesta.plan", plan=canonical_plan(plan), orquestador=att["provider"])
     return tid, plan
 
 
