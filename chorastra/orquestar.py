@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
+import re
 import subprocess
 import sys
 import time
@@ -17,6 +19,34 @@ import time
 from . import adapters as ad
 from . import messages, orquesta, term
 from .policy import PolicyError, admit
+
+_CODE_VERBS = (
+    r"add|apply|change|create|delete|edit|fix|implement|migrate|modify|move|patch|"
+    r"refactor|remove|rename|replace|rewrite|update|write|"
+    r"actualiza(?:r)?|agrega(?:r)?|a[ñn]ade|a[ñn]adir|aplica(?:r)?|arregla(?:r)?|borra(?:r)?|"
+    r"cambia(?:r)?|corrige|corregir|crea(?:r)?|edita(?:r)?|elimina(?:r)?|"
+    r"escribe|escribir|implementa(?:r)?|migra(?:r)?|modifica(?:r)?|mueve|mover|"
+    r"parcha(?:r)?|refactoriza(?:r)?|reemplaza(?:r)?|renombra(?:r)?"
+)
+_CODE_STEP_RE = re.compile(
+    rf"(?:^|[,;:]\s*|\b(?:and|then|please|first|next|now|y|luego|despu[eé]s|por favor|primero|ahora)\s+)"
+    rf"(?:{_CODE_VERBS})\b",
+    re.IGNORECASE,
+)
+
+
+def is_code_step(paso: dict) -> bool:
+    """Return True when a plan step appears to create or modify repository files."""
+    return bool(_CODE_STEP_RE.search(str((paso or {}).get("tarea") or "")))
+
+
+def _resolve_folder(folder: str | Path | None) -> Path | None:
+    if not folder:
+        return None
+    path = Path(folder).expanduser().resolve()
+    if not path.is_dir():
+        raise PolicyError(f"Project folder does not exist: {folder}")
+    return path
 
 
 def estado_de(store, cfg, reg: dict, nombres: list[str], data: str) -> tuple[dict, dict]:
@@ -48,7 +78,7 @@ def estado_de(store, cfg, reg: dict, nombres: list[str], data: str) -> tuple[dic
 def pedir_plan(store, cfg, home, objetivo: str, project: str, session: str | None, data: str,
                cadena: list[str], ejecutores: list[str], presupuesto: str | None = None,
                timeout_s: float | None = None, use_reserve: bool = False, say=print,
-               progress: bool = True) -> tuple[str, dict]:
+               progress: bool = True, folder: str | Path | None = None) -> tuple[str, dict]:
     """Creates the `plan` task, walks the chain with handoff, and returns (task_id, parsed plan)."""
     from .cli import _run_with_progress, pick_model, pre_send_checks
     from .runner import run_attempt
@@ -79,10 +109,12 @@ def pedir_plan(store, cfg, home, objetivo: str, project: str, session: str | Non
     sha = hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:16]
     primero = adapters[usables[0]]
     model, _ = pick_model(cfg, primero, "plan", None, None)
+    resolved_folder = _resolve_folder(folder)
     tid, (aid,) = store.create_task(
         "plan", objetivo, [{"provider": primero.name, "model": model, "simulated": primero.simulated,
                             "prompt_sha": sha, "prompt_chars": len(prompt)}],
         meta={"data": data, "prompt": prompt, "project": project, "session": session, "session_history": hist,
+              **({"folder": str(resolved_folder)} if resolved_folder else {}),
               "orquestacion": {"cadena": cadena, "ejecutores": ejecutores, "saltados": saltados, "relevos": []}})
     relevos, i = [], 0
     while True:
@@ -137,14 +169,26 @@ def pedir_plan(store, cfg, home, objetivo: str, project: str, session: str | Non
 
 
 def ejecutar_argv(paso: dict, project: str, session: str | None, data: str = "personal",
-                  *, prev_handoff: str | None = None, isolate: bool = False) -> list[str]:
+                  *, prev_handoff: str | None = None, isolate: bool = False,
+                  folder: str | Path | None = None, continue_copy: str | None = None) -> list[str]:
+    task_text = orquesta.compose_step_task(paso["tarea"], prev_handoff) if prev_handoff else paso["tarea"]
+    if folder and is_code_step(paso):
+        argv = [
+            sys.executable, "-B", "-m", "chorastra", "agent",
+            "-p", paso["ejecutor"], "--data", data, "--project", project,
+            "--mode", "edit", "--confirm-spend",
+        ]
+        if session:
+            argv += ["--session", session]
+        if continue_copy:
+            argv += ["--continue-copy", continue_copy]
+        return argv + ["--", str(folder), task_text]
     argv = [sys.executable, "-B", "-m", "chorastra", "ask", "-p", paso["ejecutor"], "--data", data,
             "--project", project]
     if session:
         argv += ["--session", session]
     if isolate:
         argv += ["--no-history"]
-    task_text = orquesta.compose_step_task(paso["tarea"], prev_handoff) if prev_handoff else paso["tarea"]
     return argv + ["--", task_text]
 
 
@@ -164,8 +208,8 @@ def _latest_step_result(store, before_ids: set[str], executor: str) -> tuple[str
 
 
 def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=print,
-             run=subprocess.run, home=None) -> int:
-    """Chorastra (not the orchestrator) launches each valid step with `chorastra ask` in the session. Without --si, only prints."""
+             run=subprocess.run, home=None, folder: str | Path | None = None) -> int:
+    """Chorastra launches plan steps: code steps via `agent` in one shared copy when a folder is linked, else `ask`."""
     t, _ = store.task(tid)
     if not t or t["kind"] != "plan":
         raise PolicyError(messages.text("cli_orq_err_not_plan", home=home, task=tid))
@@ -175,14 +219,21 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
     pasos = [p for p in validos if not pasos_elegidos or p["n"] in pasos_elegidos]
     if not pasos:
         raise PolicyError(messages.text("cli_orq_err_no_steps", home=home))
+    resolved_folder = _resolve_folder(folder or meta.get("folder") or meta.get("repo"))
     for p in pasos:
         say(messages.text("cli_orq_step_line", home=home, n=p["n"], executor=p["ejecutor"], task=p["tarea"]))
+    if not resolved_folder and any(is_code_step(p) for p in pasos):
+        say(messages.text("cli_orq_no_folder_warn", home=home))
     if not si:
         say(messages.text("cli_orq_dry_note", home=home))
         return 3
+    if resolved_folder and not meta.get("folder"):
+        store.set_meta(tid, "plan.folder", folder=str(resolved_folder))
     from .permisos import record
     record(store, tid, "plan", "cli", pasos=[p["n"] for p in pasos])
     total = len(pasos)
+    shared_copy_tid: str | None = meta.get("agent_copy_task") or None
+    last_agent_tid: str | None = shared_copy_tid
     prev_step = os.environ.get("CHORASTRA_PROGRESS_STEP")
     step_results_by_step: dict[int, dict] = {
         int(r["step"]): dict(r)
@@ -211,6 +262,7 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
             os.environ["CHORASTRA_PROGRESS_STEP"] = f"{idx}/{total}"
             before_ids = {r["id"] for r in store.query("SELECT id FROM tasks ORDER BY created_at DESC LIMIT 20")}
             isolate = idx > 1 or prev_handoff is not None
+            uses_agent = bool(resolved_folder and is_code_step(p))
             r = run(
                 ejecutar_argv(
                     p,
@@ -219,10 +271,17 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
                     meta.get("data", "personal"),
                     prev_handoff=prev_handoff if isolate else None,
                     isolate=isolate,
+                    folder=str(resolved_folder) if uses_agent else None,
+                    continue_copy=shared_copy_tid if uses_agent else None,
                 ),
                 stdin=subprocess.DEVNULL,
             )
             step_tid, step_status, step_output = _latest_step_result(store, before_ids, p["ejecutor"])
+            if uses_agent and step_tid:
+                last_agent_tid = step_tid
+                if not shared_copy_tid:
+                    shared_copy_tid = step_tid
+                    store.set_meta(tid, "plan.agent_copy", agent_copy_task=shared_copy_tid)
             if r.returncode != 0:
                 step_results_by_step[p["n"]] = {
                     "step": p["n"],
@@ -251,6 +310,8 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
         if step_results_by_step:
             ordered = [step_results_by_step[k] for k in sorted(step_results_by_step)]
             store.set_meta(tid, "plan.step_results", step_results=ordered)
+    if last_agent_tid:
+        say(messages.text("cli_orq_shared_diff_hint", home=home, task=last_agent_tid))
     if all(
         p["n"] in step_results_by_step and step_results_by_step[p["n"]].get("status") in ("succeeded", "completed")
         for p in validos
@@ -330,7 +391,8 @@ def cmd_plan(a) -> int:
         print(th.header(messages.text("cli_plan_exec_title", cfg), a.args[1]))
         print()
         return ejecutar(store, a.args[1], a.paso, a.si,
-                        say=lambda m: print("\n".join(th.wrap(m, indent=2, color="cream"))), home=home)
+                        say=lambda m: print("\n".join(th.wrap(m, indent=2, color="cream"))), home=home,
+                        folder=getattr(a, "folder", None))
     a.objetivo = " ".join(a.args).strip()
     if not a.objetivo or not valid(a.project) or (a.session and not valid(a.session)):
         raise PolicyError(messages.text("cli_orq_err_plan_usage", cfg))
@@ -338,7 +400,7 @@ def cmd_plan(a) -> int:
     cadena = _lista(a.cadena) or roles["cadena"]           # --cadena: only for this call (and tests)
     tid, plan = pedir_plan(store, cfg, home, a.objetivo, a.project, a.session, a.data, cadena, roles["ejecutores"]
                            if not a.ejecutores else _lista(a.ejecutores), a.presupuesto, a.timeout, a.use_reserve,
-                           say=lambda m: print(m, file=sys.stderr))
+                           say=lambda m: print(m, file=sys.stderr), folder=getattr(a, "folder", None))
     t, atts = store.task(tid)
     quien = next(x["provider"] for x in atts if x["status"] == "succeeded")
     print(render_plan(tid, quien, plan, cfg, theme=term.current()))
@@ -379,4 +441,6 @@ def register(sub) -> None:
     x.add_argument("--paso", dest="paso", type=int, action="append", help=argparse.SUPPRESS)
     x.add_argument("--yes", dest="si", action="store_true", help=labels["cli_help_plan_yes"])
     x.add_argument("--si", dest="si", action="store_true", help=argparse.SUPPRESS)
+    x.add_argument("--folder", dest="folder", help=labels["cmd_field_folder"])
+    x.add_argument("--repo", dest="folder", help=argparse.SUPPRESS)
     x.set_defaults(fn=cmd_plan)

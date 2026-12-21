@@ -82,7 +82,7 @@ class Pagina(unittest.TestCase):
         self.assertNotIn('id="c-model"', self.html)
         self.assertIn("/api/dirs", self.js)
         self.assertEqual(re.findall(r'<input type="(\w+)"', self.html), ["search", "file"])
-        self.assertIn('run("plan-run", { tarea: tid })', self.js)
+        self.assertIn('run("plan-run", f ? { tarea: tid, folder: f } : { tarea: tid })', self.js)
 
     def test_herramientas_dentro_del_compositor(self):
         # Context and Audit live inside the composer bar, not loose below it

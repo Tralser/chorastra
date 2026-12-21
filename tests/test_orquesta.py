@@ -350,3 +350,97 @@ class TestRelevoIntegrado(unittest.TestCase):
         self.assertEqual(len(lanzados), 1)                              # step 2 (codex) is not allowed
         self.assertEqual(lanzados[0][4:9], ["ask", "-p", "fake", "--data", "personal"])
         self.assertEqual(lanzados[0][-2:], ["--", "escribe la prueba"])
+
+    def test_ejecutar_code_steps_with_folder_use_shared_agent_copy(self):
+        import json as _j
+        from chorastra.orquestar import ejecutar
+        repo = self.home / "repo"
+        repo.mkdir()
+        tid, _ = self.store.create_task(
+            "plan", "ship helper",
+            [{"provider": "fake", "model": None, "simulated": True, "prompt_sha": "abc", "prompt_chars": 10}],
+            meta={
+                "data": "personal", "project": "demo", "session": None,
+                "plan": {
+                    "pasos": [
+                        {"n": 1, "ejecutor": "fake", "tarea": "Create helper.py with add(a, b)", "valido": True, "motivo": None},
+                        {"n": 2, "ejecutor": "fake", "tarea": "Explain how add handles negatives", "valido": True, "motivo": None},
+                        {"n": 3, "ejecutor": "fake", "tarea": "Update helper.py to validate inputs", "valido": True, "motivo": None},
+                    ],
+                    "riesgos": None,
+                },
+            },
+        )
+        calls = []
+        said = []
+        created_agents = []
+
+        class R:
+            returncode = 0
+
+        def run(argv, stdin=None):
+            calls.append(argv)
+            cmd = argv[4]
+            if cmd == "agent":
+                at, (aa,) = self.store.create_task(
+                    "agent", argv[-1],
+                    [{"provider": "fake", "model": None, "simulated": True, "prompt_sha": "x", "prompt_chars": 5}],
+                    meta={"project": "demo", "mode": "edit"},
+                )
+                self.store.attempt_running(aa, 1)
+                self.store.attempt_finish(aa, "succeeded", output="edited", usage={})
+                created_agents.append(at)
+            else:
+                qt, (qa,) = self.store.create_task(
+                    "ask", argv[-1],
+                    [{"provider": "fake", "model": None, "simulated": True, "prompt_sha": "y", "prompt_chars": 5}],
+                    meta={"project": "demo"},
+                )
+                self.store.attempt_running(qa, 1)
+                self.store.attempt_finish(qa, "succeeded", output="explained", usage={})
+            return R()
+
+        rc = ejecutar(self.store, tid, None, True, say=said.append, run=run, home=self.home, folder=repo)
+        self.assertEqual(rc, 0)
+        self.assertEqual([c[4] for c in calls], ["agent", "ask", "agent"])
+        self.assertNotIn("--continue-copy", calls[0])
+        self.assertIn("--mode", calls[0])
+        self.assertEqual(calls[0][calls[0].index("--mode") + 1], "edit")
+        self.assertIn("--continue-copy", calls[2])
+        self.assertEqual(calls[2][calls[2].index("--continue-copy") + 1], created_agents[0])
+        meta = _j.loads(self.store.task(tid)[0]["meta"])
+        self.assertEqual(meta["agent_copy_task"], created_agents[0])
+        self.assertTrue(any(f"changes {created_agents[-1]}" in m for m in said), said)
+
+    def test_ejecutar_code_step_without_folder_warns_text_only(self):
+        from chorastra.orquestar import ejecutar
+        (self.home / "config.json").write_text('{"language": "en"}\n', encoding="utf-8")
+        tid, _ = self.store.create_task(
+            "plan", "fix greet",
+            [{"provider": "fake", "model": None, "simulated": True, "prompt_sha": "abc", "prompt_chars": 10}],
+            meta={
+                "data": "personal", "project": "demo", "session": None,
+                "plan": {
+                    "pasos": [
+                        {"n": 1, "ejecutor": "fake", "tarea": "Edit app.py to fix greet", "valido": True, "motivo": None},
+                    ],
+                    "riesgos": None,
+                },
+            },
+        )
+        calls = []
+        said_dry = []
+        said_run = []
+
+        class R:
+            returncode = 0
+
+        def run(argv, stdin=None):
+            calls.append(argv)
+            return R()
+
+        self.assertEqual(ejecutar(self.store, tid, None, False, say=said_dry.append, run=run, home=self.home), 3)
+        self.assertTrue(any("text" in m.lower() and "folder" in m.lower() for m in said_dry), said_dry)
+        self.assertEqual(ejecutar(self.store, tid, None, True, say=said_run.append, run=run, home=self.home), 0)
+        self.assertEqual(calls[0][4], "ask")
+        self.assertTrue(any("text" in m.lower() and "folder" in m.lower() for m in said_run), said_run)

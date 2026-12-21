@@ -743,8 +743,12 @@ function copyAnswerText(text) {
     say(uiText("copy_failed"), true);
   }
 }
-const approvePlan = tid => run("plan-run", { tarea: tid });
-const resumePlan = (tid, steps) => run("plan-run", { tarea: tid, paso: steps.map(String) });
+const planFolder = () => (view && view.project ? store.get("orqFolder:" + view.project, null) : null);
+const approvePlan = tid => { const f = planFolder(); return run("plan-run", f ? { tarea: tid, folder: f } : { tarea: tid }); };
+const resumePlan = (tid, steps) => {
+  const f = planFolder();
+  return run("plan-run", f ? { tarea: tid, paso: steps.map(String), folder: f } : { tarea: tid, paso: steps.map(String) });
+};
 function approveAgentPlan(tid) {
   ask(uiText("approve_agent_plan"), uiText("approve_agent_plan_preview"), async () => {
     const [code, r] = await api("/api/approve-plan", { task: tid });
