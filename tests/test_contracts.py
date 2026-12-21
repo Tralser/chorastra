@@ -160,6 +160,42 @@ class ContractTests(unittest.TestCase):
             self.assertEqual(prev_excl["preferences"], 0)
             self.assertTrue(prev_excl["empty"])
 
+    def test_statusline_and_metrics_api_contracts(self):
+        import json
+        import os
+        import subprocess
+        import sys
+        from chorastra import ui_state
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            env = {**os.environ, "CHORASTRA_HOME": str(home), "PYTHONUTF8": "1", "NO_COLOR": "1"}
+            payload = json.dumps({
+                "model": {"display_name": "Sonnet"},
+                "context_window": {"used_percentage": 15},
+                "rate_limits": {
+                    "five_hour": {"used_percentage": 22, "resets_at": 1900000000},
+                    "seven_day": {"used_percentage": 8, "resets_at": 1900500000},
+                },
+            })
+            proc = subprocess.run(
+                [sys.executable, "-B", "-m", "chorastra", "statusline", "claude"],
+                input=payload, capture_output=True, text=True, encoding="utf-8", env=env, timeout=15,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertEqual(len(proc.stdout.strip().splitlines()), 1)
+            self.assertIn("Sonnet", proc.stdout)
+
+            store = Store(home / "chorastra.db")
+            cfg = policy.load_config(home)
+            metrics = ui_state.metrics_payload(store, cfg, 7)
+            for key in ("days", "quality", "context_savings", "balance", "providers", "modes", "fixed_costs"):
+                self.assertIn(key, metrics)
+            for key in ("real_tasks", "accepted", "rejected", "unreviewed", "judged",
+                        "accept_rate_pct", "commercial_in_total", "commercial_in_per_accepted",
+                        "accepted_per_100k"):
+                self.assertIn(key, metrics["quality"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -402,12 +402,12 @@ Use `-p fake-a` to try the flow without a real provider. Repeat `--var FIELD=VAL
 | Area | Status |
 |---|---|
 | Chat, council, audit, plan and agent modes | Complete (in real-world evaluation) |
-| Project memory, quotas, usage metrics, diff review and project export/import | Working |
-| Automatic tests after an agent, undo of applied changes, commit from the app | Working |
-| Context breakdown before sending and `@` mentions | Working |
-| Automatic Claude quota through Claude Code's status line | Working |
-| English and Spanish interface | Working |
-| Guided first run and local models (Ollama, LM Studio, llama.cpp) | Working |
+| Project memory, quotas, usage metrics, diff review and project export/import | Complete (in real-world evaluation) |
+| Automatic tests after an agent, undo of applied changes, commit from the app | Complete (in real-world evaluation) |
+| Context breakdown before sending and `@` mentions | Complete (in real-world evaluation) |
+| Automatic Claude quota through Claude Code's status line | Complete (in real-world evaluation) |
+| English and Spanish interface | Complete |
+| Guided first run and local models (Ollama, LM Studio, llama.cpp) | Complete (in real-world evaluation) |
 | Standalone installer | Next |
 | Migration to Rust or another compiled language | Planned (not started yet) |
 | Linux | Unit tests pass in CI; web UI via `chorastra ui` and app window/launcher via `chorastra app` (Edge/Chrome/Chromium/Brave) |
