@@ -1952,6 +1952,8 @@
   "project_tests": "Project tests",
   "projects": "Projects",
   "projects_and_chats": "Projects and chats",
+  "promote_to_note": "Save as project note",
+  "promote_to_note_saved": "Saved to project notes.",
   "prompt_agent": "Describe what the agent should do in the folder",
   "prompt_chat": "Ask a question",
   "prompt_plan": "Describe the objective",

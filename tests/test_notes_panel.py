@@ -55,6 +55,7 @@ class NotesPanelTests(unittest.TestCase):
             { id: 1, kind: "decision", text: "Keep stdlib only", project: "demo" },
             { id: 2, kind: "next", text: "Measure real session", project: "demo" },
             { id: 3, kind: "rule", text: "Private other project note", project: "other" },
+            { id: 4, kind: "rule", text: "Global safety rule", project: "global" },
           ],
         };
         notesQuery = "";
@@ -85,6 +86,7 @@ class NotesPanelTests(unittest.TestCase):
             self.assertIn(title, out["allTexts"])
             self.assertIn("Keep stdlib only", out["allTexts"])
             self.assertIn("Measure real session", out["allTexts"])
+            self.assertIn("Global safety rule", out["allTexts"])
             self.assertNotIn("Private other project note", out["allTexts"])
             self.assertIn(close_lbl, out["allTexts"])
             self.assertIn("Keep stdlib only", out["filteredTexts"])

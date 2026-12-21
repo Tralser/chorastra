@@ -330,7 +330,7 @@ function renderProjectNotes(p) {
     const q = notesQuery.trim().toLowerCase();
     const proj = view.project || "general";
     const rows = (S?.notes || []).filter(n => {
-      if (n.project && n.project !== proj && n.project !== "chorastra") return false;
+      if (n.project && n.project !== proj && n.project !== "global") return false;
       if (!q) return true;
       return String(n.text || "").toLowerCase().includes(q) || String(n.kind || "").toLowerCase().includes(q);
     });

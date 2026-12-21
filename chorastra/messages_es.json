@@ -1952,6 +1952,8 @@
   "project_tests": "Pruebas del proyecto",
   "projects": "Proyectos",
   "projects_and_chats": "Proyectos y chats",
+  "promote_to_note": "Guardar como nota",
+  "promote_to_note_saved": "Guardado en las notas del proyecto.",
   "prompt_agent": "Qué debe hacer el agente en la carpeta",
   "prompt_chat": "Escribe tu pregunta",
   "prompt_plan": "Describe el objetivo",

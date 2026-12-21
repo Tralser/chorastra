@@ -900,6 +900,18 @@ function implementWithMenu(anchor, text) {
   }));
   ctxMenu(anchor, items);
 }
+async function promoteTurnToNote(t, output) {
+  const q = String(t.objective || "").trim().slice(0, 140);
+  const a = String(output || "").trim().replace(/\s+/g, " ").slice(0, 320);
+  const text = q ? `${q} -> ${a}` : a;
+  if (!text) return;
+  const [code, res] = await api("/api/memory", {
+    action: "add", kind: "decision", text, project: view.project || "general",
+  });
+  if (code !== 200) { showErr(res); return; }
+  say(uiText("promote_to_note_saved"));
+  await refresh();
+}
 function turnActs(t, n, step) {
   const o = t.orq || {}, live = LIVE.includes(t.status), r = el("div", "tacts");
   if (live) { r.classList.add("keep"); r.append(ghostBtn(uiText("stop"), () => cancel(t.id), `${t.id}:detener`)); return r; }
@@ -914,6 +926,7 @@ function turnActs(t, n, step) {
     if (doneAtt) {
       items.push(...(items.length ? ["-"] : []),
         { label: uiText("copy_answer"), fn: () => copyAnswerText(doneAtt.output) },
+        { label: uiText("promote_to_note"), fn: () => promoteTurnToNote(t, doneAtt.output) },
         { label: uiText("implement_with"), hint: uiText("implement_with_hint"), fn: () => implementWithMenu(r, doneAtt.output) });
     }
     items.push(...(items.length ? ["-"] : []),
