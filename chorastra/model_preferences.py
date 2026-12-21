@@ -37,7 +37,7 @@ def update(store, cfg, project, mode, selection):
             or any(not isinstance(p, str) or p not in registry for p in providers)
             or len(set(providers)) != len(providers)):
         raise invalid()
-    if mode == "agente" and providers[0] not in AGENTS:
+    if mode == "agente" and providers[0] not in AGENTS and registry[providers[0]].commercial:
         raise invalid()
     model, auditor, audit_model = (selection.get(field, "") for field in ("model", "auditor", "auditor_model"))
     if not all(isinstance(value, str) for value in (model, auditor, audit_model)):
