@@ -419,7 +419,7 @@ def _post_context(h, body, _root):
     prompt, mode, budget = body.get("prompt", ""), body.get("mode"), body.get("budget")
     if not isinstance(proj, str) or not sessions.valid(proj) or (
         sess is not None and (not isinstance(sess, str) or not sessions.valid(sess))
-    ) or not isinstance(prompt, str) or mode not in ("chat", "plan", "agente"):
+    ) or not isinstance(prompt, str) or mode not in ("chat", "council", "audit", "plan", "agente"):
         raise ValueError("Proyecto, sesión, mensaje o modo inválido")
     if budget is not None and not isinstance(budget, str):
         raise ValueError("Presupuesto inválido")
@@ -467,18 +467,14 @@ def _post_context(h, body, _root):
         mem_only = sessions.memoria_proyecto(home, proj, st, prompt, exclude=excluded)
         pk = {"chars": len(mem_only)}
         layers = {"memoria": len(mem_only)} if mem_only else {}
-    kn_chars = 0
-    if mode == "chat":
-        kn = proyectos.seleccionar_conocimiento(home, proj, prompt, cfg.get("knowledge_char_budget", 4000))
-        kn_chars = kn["chars"]
-        if "knowledge" not in excluded and kn_chars:
-            layers["conocimiento"] = kn_chars
     attached_chars = 0
     mention_items = []
+    active_paths: list[str] = []
     if "files" not in excluded:
         if raw_files:
             from .adjuntos import rutas
             for fpath in rutas(home, raw_files):
+                active_paths.append(fpath.name)
                 try:
                     attached_chars += fpath.stat().st_size
                 except OSError:
@@ -486,11 +482,23 @@ def _post_context(h, body, _root):
         from .mentions import resolve_mentions
         mres = resolve_mentions(prompt, repo_path, cfg.get("context_char_budget", 60000), cfg, strict=False)
         mention_items = mres["items"]
+        for item in mention_items:
+            if item.get("path"):
+                active_paths.append(str(item["path"]))
         attached_chars += mres["total_chars"]
     elif prompt:
         from .mentions import parse_mentions
         mention_items = [{"raw": m["raw"], "kind": m["kind"], "path": None, "chars": 0, "tokens": 0, "empty": False, "error": None}
                          for m in parse_mentions(prompt)]
+    kn_chars = 0
+    if mode in ("chat", "council", "audit"):
+        kn = proyectos.seleccionar_conocimiento(
+            home, proj, prompt, cfg.get("knowledge_char_budget", 4000),
+            active_paths=active_paths or None,
+        )
+        kn_chars = kn["chars"]
+        if "knowledge" not in excluded and kn_chars:
+            layers["conocimiento"] = kn_chars
     eff_inst = 0 if "instructions" in excluded else inst_chars
     eff_mem = 0 if "memory" in excluded else mem_chars
     eff_kn = 0 if "knowledge" in excluded else kn_chars

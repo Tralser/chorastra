@@ -208,7 +208,22 @@ def cmd_ask(a):
                 prefix_parts.append(mem_only)
         if "knowledge" not in excluded:
             from .proyectos import seleccionar_conocimiento        # snippets selected for the question
-            kn = seleccionar_conocimiento(home, a.project, a.prompt, cfg.get("knowledge_char_budget", 4000))
+            import re as _re
+            active_paths: list[str] = []
+            for fpath in files:
+                fp_str = _re.sub(r":\d+(?:-\d+)?$", "", str(fpath))
+                try:
+                    rel = Path(fp_str).resolve().relative_to(repo_root).as_posix()
+                    active_paths.append(rel)
+                except (OSError, ValueError):
+                    active_paths.append(Path(fp_str).name)
+            for m in mention_res["items"]:
+                if m.get("path"):
+                    active_paths.append(str(m["path"]))
+            kn = seleccionar_conocimiento(
+                home, a.project, a.prompt, cfg.get("knowledge_char_budget", 4000),
+                active_paths=active_paths or None,
+            )
             kn_chars = kn["chars"]
             if kn["text"]:
                 prefix_parts.append(kn["text"])

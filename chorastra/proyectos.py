@@ -315,8 +315,46 @@ def _trocear_archivo(nombre: str, texto: str) -> list[dict]:
     return fragmentos
 
 
+_SCOPE_DIRECTIVE_RE = re.compile(
+    r"^\s*(?:<!--\s*scope\s*:\s*(.+?)\s*-->|(?:#|//|--)\s*scope\s*:\s*(.+?))\s*$",
+    re.IGNORECASE,
+)
+
+
+def extract_knowledge_scope(texto: str) -> tuple[list[str], str]:
+    """Extract an optional glob scope directive from the first five lines and strip it."""
+    if not texto:
+        return [], ""
+    lines = texto.splitlines()
+    head_limit = min(5, len(lines))
+    for idx in range(head_limit):
+        match = _SCOPE_DIRECTIVE_RE.match(lines[idx])
+        if match:
+            raw_spec = match.group(1) or match.group(2) or ""
+            patterns = [p.strip() for p in raw_spec.split(",") if p.strip()]
+            cleaned = "\n".join(lines[:idx] + lines[idx + 1 :])
+            return patterns, cleaned
+    return [], texto
+
+
+def _scope_matches_paths(patterns: list[str], active_paths: list[str]) -> bool:
+    from chorastra.workcopy import _glob_match
+    for raw_path in active_paths:
+        norm = str(raw_path).replace("\\", "/")
+        name = Path(norm).name
+        for pat in patterns:
+            if _glob_match(norm, pat) or _glob_match(name, pat):
+                return True
+    return False
+
+
 def seleccionar_conocimiento(
-    home: str | Path, p: str, pregunta: str, presupuesto: int = 4000
+    home: str | Path,
+    p: str,
+    pregunta: str,
+    presupuesto: int = 4000,
+    *,
+    active_paths: list[str] | None = None,
 ) -> dict:
     base = carpeta(home, p)
     vacio = {"text": "", "chars": 0, "fragmentos": []}
@@ -331,13 +369,17 @@ def seleccionar_conocimiento(
     if not dir_con.is_dir():
         return vacio
 
+    active_clean = [str(x) for x in (active_paths or []) if x]
     candidatos: list[dict] = []
     for entrada in sorted(dir_con.iterdir(), key=lambda x: x.name):
         if not entrada.is_file() or entrada.name.startswith("."):
             continue
         try:
-            contenido = entrada.read_text(encoding="utf-8")
+            raw_contenido = entrada.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
+            continue
+        scope_pats, contenido = extract_knowledge_scope(raw_contenido)
+        if scope_pats and active_clean and not _scope_matches_paths(scope_pats, active_clean):
             continue
         for frag in _trocear_archivo(entrada.name, contenido):
             puntos = len(terminos_pregunta & terms(frag["texto"]))
