@@ -300,3 +300,31 @@ def parse_plan(texto: str, ejecutores: Iterable[str]) -> dict:
             riesgos = "(plan recortado a 8 pasos)"
 
     return {"pasos": pasos, "riesgos": riesgos}
+
+
+def compact_step_handoff(
+    step: Mapping[str, object],
+    status: str,
+    output: str,
+    task_id: str | None = None,
+    *,
+    max_chars: int = 800,
+) -> str:
+    """Build a bounded deterministic handoff packet from a completed plan step (0 tokens)."""
+    header_parts = [f"Step {step.get('n')} ({step.get('ejecutor')}) — {status}"]
+    if task_id:
+        header_parts.append(f"[{task_id}]")
+    header = " ".join(header_parts)
+    cleaned_lines = [ln.strip() for ln in (output or "").splitlines() if ln.strip()]
+    body = "\n".join(cleaned_lines)
+    budget = max(80, max_chars - len(header) - 2)
+    if len(body) > budget:
+        body = body[: budget - 16].rstrip() + "\n... [truncated]"
+    return f"{header}\n{body}" if body else header
+
+
+def compose_step_task(task: str, prev_handoff: str | None) -> str:
+    """Prepend a compact Boomerang handoff packet to the next plan step's task."""
+    if not prev_handoff:
+        return task
+    return f"Previous step summary:\n{prev_handoff}\n\nTask:\n{task}"

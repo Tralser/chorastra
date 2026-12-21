@@ -855,10 +855,34 @@ function paintHint() {
   }
   if (mode === "agente") {
     h.append(folderOf() ? uiText("agent_mode_hint_ready") : uiText("agent_mode_hint_folder"));
-    const b = el("button", "suggest", uiText("which_mode")); b.type = "button"; b.onclick = () => modeGuide(b); h.append(b); return;
+    const scopeBtn = el("button", "suggest", agentScopeLabel());
+    scopeBtn.type = "button";
+    scopeBtn.onclick = () => scopeMenu(scopeBtn);
+    const b = el("button", "suggest", uiText("which_mode")); b.type = "button"; b.onclick = () => modeGuide(b);
+    h.append(scopeBtn, " ", b); return;
   }
   if (opts.data === "work") { h.textContent = MODES[mode][1] + uiText("work_data_local_only"); return; }
   h.textContent = MODES[mode][1];
+}
+let agentScope = { allow: [], deny: [] };
+function agentScopeLabel() {
+  if (!agentScope.allow.length && !agentScope.deny.length) return uiText("scope_btn_default");
+  const parts = [];
+  if (agentScope.allow.length) parts.push("+" + agentScope.allow.join(","));
+  if (agentScope.deny.length) parts.push("-" + agentScope.deny.join(","));
+  return uiText("scope_btn_active", { summary: parts.join(" ") });
+}
+function scopeMenu(anchor) {
+  const presets = [
+    { label: uiText("scope_preset_all"), allow: [], deny: [] },
+    { label: uiText("scope_preset_docs"), allow: ["docs/**", "*.md"], deny: [] },
+    { label: uiText("scope_preset_tests"), allow: ["tests/**"], deny: [] },
+    { label: uiText("scope_preset_protect"), allow: [], deny: ["**/.env", "*.env", ".github/**"] },
+  ];
+  ctxMenu(anchor, presets.map(p => ({
+    label: p.label,
+    fn: () => { agentScope = { allow: p.allow.slice(), deny: p.deny.slice() }; paintHint(); },
+  })));
 }
 function modeGuide(anchor) {           // qué modo conviene, con un clic para cambiar
   ctxMenu(anchor, Object.keys(MODES).map(m => ({ label: { chat: uiText("chat"), council: uiText("model_pref_council"), audit: uiText("audit"), plan: uiText("plan"), agente: uiText("agent") }[m] + (m === mode ? " ◆" : ""),
@@ -1162,7 +1186,11 @@ function paintAudit() {
     select.dataset.providers = key;
     select.replaceChildren(new Option(uiText("choose_provider"), ""), ...providers.map(x => new Option(nice(x.name), x.name)));
   }
-  select.value = modelChoice.auditor;
+  const allowedAuditors = new Set(providers.map(p => p.name));
+  if (modelChoice.auditor && !allowedAuditors.has(modelChoice.auditor)) {
+    chooseModels({ ...modelChoice, auditor: "", auditor_model: "" });
+  }
+  select.value = allowedAuditors.has(modelChoice.auditor) ? modelChoice.auditor : "";
   const solver = picked.length === 1 ? picked[0] : null, note = $("auditNote");
   fillModels($("solveModel"), solver);
   fillModels($("auditModel"), select.value || null);
@@ -1235,7 +1263,10 @@ async function send() {
           say(uiText("audit_same_model_err"), true); return;
         }
         if (installed().some(p => p.commercial && [picked[0], auditor].includes(p.name))) {
-          ask(uiText("confirm_audit_title"), uiText("confirm_audit_preview"),
+          const solverDesc = nice(picked[0]) + (model ? ` (${model})` : "");
+          const auditorDesc = nice(auditor) + (auditorModel ? ` (${auditorModel})` : "");
+          ask(uiText("confirm_audit_title"),
+            uiText("confirm_audit_preview_pair", { solver: solverDesc, auditor: auditorDesc }),
             async () => { try { await doSend(); } catch (e) { showErr({ error: String(e.message || e) }); } },
             uiText("confirm_and_spend"));
           return;
@@ -1258,6 +1289,8 @@ async function send() {
       const args = { carpeta: folderOf(), tarea_txt: text, provider: prov, proyecto: view.project, session: view.session, data: opts.data };
       if (picked.length && modelChoice.model) args.model = modelChoice.model;
       if (opts.effort) args.effort = opts.effort;
+      if (agentScope.allow.length) args.allow_path = agentScope.allow.slice();
+      if (agentScope.deny.length) args.deny_path = agentScope.deny.slice();
       await run("agent", args, async () => done());
     }
   } catch (e) { if (e.message !== "403") showErr({ error: String(e.message || e) }); }
