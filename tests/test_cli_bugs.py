@@ -219,16 +219,13 @@ class TestCliBugsRegression(unittest.TestCase):
         self.assertIn("first observation: account label not declared", out)
         self.assertNotIn("primera observación", out)
 
-        # #15 app.py error message
+        # #15 app.py error messages
         with self.assertRaises(SystemExit) as cm:
-            if app.os.name == "nt":
-                app.create_shortcut(self.home / "does-not-exist", self.home)
-            else:
-                app.create_shortcut(self.home, self.home)
-        if app.os.name == "nt":
-            self.assertIn("Folder does not exist", str(cm.exception))
-        else:
-            self.assertIn("only available on Windows", str(cm.exception))
+            app.create_shortcut(self.home / "does-not-exist", self.home)
+        self.assertIn("Folder does not exist", str(cm.exception))
+        with self.assertRaises(SystemExit) as cm_os:
+            app.create_shortcut(self.home, self.home, platform="freebsd")
+        self.assertIn("Desktop launchers are supported on Windows", str(cm_os.exception))
 
         # #16 minor items: permissions mode EN, note show ES, quota state ES
         rc, out, _ = _run_cli(self.home, ["permissions", "demo"])
