@@ -15,6 +15,7 @@ from . import workcopy
 from .policy import PolicyError, is_credential_path, is_protected
 
 _MAX_LISTED_FILES = 120
+_SMALL_REPO_MAX_FILES = 20
 _MAX_CONTEXT_CHARS = 24000
 _MAX_FULL_FILE_CHARS = 6000
 
@@ -39,7 +40,7 @@ LOCAL_EDIT_RULE = (
     "<<<REPLACE>>>\n"
     "<replacement lines>\n"
     "<<<END>>>\n"
-    "For new files or full rewrites:\n"
+    "For new files or full rewrites (existing files only when shown in full above; otherwise use PATCH):\n"
     "<<<FILE: relative/path.py>>>\n"
     "<complete new content>\n"
     "<<<END>>>\n"
@@ -72,50 +73,124 @@ def list_safe_files(cwd: Path, *, limit: int = _MAX_LISTED_FILES) -> list[str]:
     return out
 
 
-def build_local_prompt(
+def _find_named_files(task: str, listed: list[str]) -> list[str]:
+    """Return safe relative paths explicitly named in `task` (exact path or unique basename)."""
+    task_norm = (task or "").replace("\\", "/")
+    if not task_norm or not listed:
+        return []
+    matched: list[str] = []
+    seen: set[str] = set()
+    for rel in listed:
+        pat = re.compile(rf"(?<![\w./-]){re.escape(rel)}(?![\w/-])", re.IGNORECASE)
+        if pat.search(task_norm) and rel not in seen:
+            matched.append(rel)
+            seen.add(rel)
+    by_name: dict[str, list[str]] = {}
+    for rel in listed:
+        by_name.setdefault(rel.rsplit("/", 1)[-1], []).append(rel)
+    for name, paths in by_name.items():
+        if len(paths) != 1 or paths[0] in seen:
+            continue
+        pat = re.compile(rf"(?<![\w./-]){re.escape(name)}(?![\w/-])", re.IGNORECASE)
+        if pat.search(task_norm):
+            matched.append(paths[0])
+            seen.add(paths[0])
+    return matched
+
+
+def _is_safe_regular_file(path: Path) -> bool:
+    if not path.is_file() or path.is_symlink():
+        return False
+    if hasattr(path, "is_junction") and path.is_junction():
+        return False
+    return not is_credential_path(path) and not is_protected(path)
+
+
+def build_local_prompt_info(
     cwd: Path,
     task: str,
     *,
     writes: bool,
     memory_ctx: str = "",
     max_context_chars: int = _MAX_CONTEXT_CHARS,
-) -> str:
-    """Build a compact prompt with safe file listing and relevant excerpts for a local model."""
+) -> tuple[str, list[str]]:
+    """Build a compact prompt and return `(prompt, full_files)` for a local model.
+
+    Always attaches files explicitly named in `task`. For small folders
+    (`<= _SMALL_REPO_MAX_FILES` safe files), attaches all safe files that fit in
+    the context budget; larger files are trimmed and excluded from `full_files`.
+    """
     root = Path(cwd).resolve()
     from .cli_common import find_terms
     listed = list_safe_files(root)
+    named = _find_named_files(task, listed)
     terms: list[str] = []
     if listed:
         try:
             terms = find_terms("auto", task, root)
         except PolicyError:
             terms = []
-    excerpts_text = ""
+    sel_excerpts: dict[str, str] = {}
+    sel_order: list[str] = []
     if terms:
         sel = ctx_mod.select(root, terms, max_context_chars)
-        chunks: list[str] = []
-        used = 0
         for item in sel.get("chosen") or []:
             rel = str(item.get("spec") or "").split(":", 1)[0]
-            fpath = root / rel
-            if not fpath.is_file() or fpath.is_symlink() or is_credential_path(fpath) or is_protected(fpath):
+            if not rel:
                 continue
-            try:
-                content = fpath.read_text(encoding="utf-8", errors="replace")
-            except OSError:
-                continue
-            if len(content) > _MAX_FULL_FILE_CHARS:
-                excerpt = str(item.get("text") or "").strip()
-                if excerpt and len(excerpt) <= _MAX_FULL_FILE_CHARS:
-                    content = excerpt + "\n# ... [excerpt trimmed to save tokens]"
-                else:
-                    content = content[:_MAX_FULL_FILE_CHARS].rstrip() + "\n# ... [file trimmed to save tokens]"
-            block = f"--- {rel} ---\n{content}"
-            if used + len(block) > max_context_chars and chunks:
-                break
-            chunks.append(block)
-            used += len(block)
-        excerpts_text = "\n\n".join(chunks)
+            sel_order.append(rel)
+            excerpt = str(item.get("text") or "").strip()
+            if excerpt and rel not in sel_excerpts:
+                sel_excerpts[rel] = excerpt
+
+    candidates: list[str] = []
+    seen: set[str] = set()
+    listed_set = set(listed)
+    is_small = bool(listed) and len(listed) <= _SMALL_REPO_MAX_FILES
+    for rel in [*named, *(listed if is_small else sel_order)]:
+        if rel in listed_set and rel not in seen:
+            candidates.append(rel)
+            seen.add(rel)
+
+    chunks: list[str] = []
+    full_files: list[str] = []
+    used = 0
+    for rel in candidates:
+        fpath = root / rel
+        if not _is_safe_regular_file(fpath):
+            continue
+        try:
+            raw = fpath.read_bytes()
+        except OSError:
+            continue
+        if b"\x00" in raw[:4096]:
+            continue
+        content = raw.decode("utf-8", errors="replace")
+        is_full = True
+        if len(content) > _MAX_FULL_FILE_CHARS:
+            is_full = False
+            excerpt = sel_excerpts.get(rel, "")
+            if excerpt and len(excerpt) <= _MAX_FULL_FILE_CHARS:
+                content = excerpt + "\n# ... [excerpt trimmed to save tokens]"
+            else:
+                content = content[:_MAX_FULL_FILE_CHARS].rstrip() + "\n# ... [file trimmed to save tokens]"
+        block = f"--- {rel} ---\n{content}"
+        if used + len(block) > max_context_chars and chunks:
+            if rel in named:
+                remaining = max_context_chars - used
+                if remaining > len(f"--- {rel} ---\n") + 200:
+                    trimmed_len = remaining - len(f"--- {rel} ---\n") - 60
+                    block = f"--- {rel} ---\n{content[:trimmed_len].rstrip()}\n# ... [file trimmed to save tokens]"
+                    chunks.append(block)
+                    used += len(block)
+                    continue
+            continue
+        chunks.append(block)
+        used += len(block)
+        if is_full:
+            full_files.append(rel)
+
+    excerpts_text = "\n\n".join(chunks)
 
     parts: list[str] = []
     if memory_ctx:
@@ -126,7 +201,22 @@ def build_local_prompt(
         parts.append(f"## Current file contents\n{excerpts_text}")
     parts.append(f"## Task\n{task}")
     parts.append(LOCAL_EDIT_RULE if writes else LOCAL_PLAN_RULE)
-    return "\n\n".join(parts)
+    return "\n\n".join(parts), full_files
+
+
+def build_local_prompt(
+    cwd: Path,
+    task: str,
+    *,
+    writes: bool,
+    memory_ctx: str = "",
+    max_context_chars: int = _MAX_CONTEXT_CHARS,
+) -> str:
+    """Build a compact prompt with safe file listing and relevant excerpts for a local model."""
+    prompt, _ = build_local_prompt_info(
+        cwd, task, writes=writes, memory_ctx=memory_ctx, max_context_chars=max_context_chars,
+    )
+    return prompt
 
 
 def parse_edit_blocks(text: str) -> list[dict[str, str]]:
@@ -157,12 +247,19 @@ def apply_edit_blocks(
     *,
     allow: list[str] | None = None,
     deny: list[str] | None = None,
+    full_files: list[str] | set[str] | None = None,
 ) -> dict[str, list]:
     """Validate and apply edit blocks strictly inside the isolated working copy `cwd`."""
     root = Path(cwd).resolve()
     written: list[str] = []
     deleted: list[str] = []
     blocked: list[dict[str, str]] = []
+    full_set = (
+        {str(p).replace("\\", "/").lstrip("./") for p in full_files}
+        if full_files is not None
+        else None
+    )
+    created_now: set[str] = set()
 
     for block in blocks:
         op = block.get("op")
@@ -204,7 +301,16 @@ def apply_edit_blocks(
             target.write_bytes(updated.encode("utf-8"))
             written.append(norm_rel)
         elif op == "write":
+            existed = target.exists() and target.is_file()
+            if existed and full_set is not None and norm_rel not in full_set and norm_rel not in created_now:
+                blocked.append({
+                    "path": norm_rel,
+                    "reason": "existing file was not sent as a full file in context; use <<<PATCH:>>> instead",
+                })
+                continue
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(str(block.get("content") or "").encode("utf-8"))
+            if not existed:
+                created_now.add(norm_rel)
             written.append(norm_rel)
     return {"written": written, "deleted": deleted, "blocked": blocked}

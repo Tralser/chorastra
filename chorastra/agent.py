@@ -392,9 +392,10 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
     run_dir = home_p / "runs" / aid
     stream_state = {"offset": 0, "last": None}
 
+    full_files: list[str] | None = None
     if is_local_agent:
         from . import local_agent
-        prompt = local_agent.build_local_prompt(
+        prompt, full_files = local_agent.build_local_prompt_info(
             Path(info["cwd"]), task, writes=permisos.writes(modo), memory_ctx=ctx,
         )
 
@@ -427,11 +428,27 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
         if rows and rows[0]["status"] == "succeeded":
             from . import local_agent
             blocks = local_agent.parse_edit_blocks(rows[0].get("output") or "")
-            if blocks:
-                applied_local = local_agent.apply_edit_blocks(
-                    Path(info["cwd"]), blocks, allow=scope["allow"], deny=scope["deny"],
+            applied_local = (
+                local_agent.apply_edit_blocks(
+                    Path(info["cwd"]), blocks, allow=scope["allow"], deny=scope["deny"], full_files=full_files,
                 )
-                store.set_meta(tid, "agent.local_edits", local_agent_edits=applied_local)
+                if blocks
+                else {"written": [], "deleted": [], "blocked": []}
+            )
+            store.set_meta(tid, "agent.local_edits", local_agent_edits=applied_local)
+            if not applied_local["written"] and not applied_local["deleted"]:
+                if applied_local["blocked"]:
+                    details = "; ".join(f"{b['path']}: {b['reason']}" for b in applied_local["blocked"][:5])
+                    reason = messages.text("local_agent_all_blocked", cfg, details=details)
+                else:
+                    reason = messages.text("local_agent_no_blocks", cfg)
+                with store.tx() as c:
+                    c.execute(
+                        "UPDATE attempts SET status='failed', error_class='no_changes', error=? WHERE id=?",
+                        (reason, aid),
+                    )
+                    store.event(c, "attempt.failed", tid, aid, error_class="no_changes")
+                    store._roll_up(c, tid)
     if auto_verify and permisos.writes(modo) and cfgp.get("pruebas"):
         rows = store.query("SELECT status FROM attempts WHERE id = ?", (aid,))
         if rows and rows[0]["status"] == "succeeded":

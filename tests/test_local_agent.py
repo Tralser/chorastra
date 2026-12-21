@@ -76,6 +76,97 @@ class LocalAgentTests(unittest.TestCase):
         self.assertNotIn(".env", prompt)
         self.assertIn("<<<FILE:", prompt)
 
+    def test_build_prompt_attaches_named_files_and_all_files_for_small_repo(self):
+        (self.repo / "notes.md").write_text("special marker alpha\n", encoding="utf-8")
+        (self.repo / "sub").mkdir()
+        (self.repo / "sub" / "extra.py").write_text("VALUE = 42\n", encoding="utf-8")
+        # Small repo attaches every safe file even when the task names none of them.
+        prompt_small, full_small = local_agent.build_local_prompt_info(
+            self.repo, "clean up formatting", writes=True,
+        )
+        self.assertIn("special marker alpha", prompt_small)
+        self.assertIn("VALUE = 42", prompt_small)
+        self.assertIn("app.py", full_small)
+        self.assertIn("notes.md", full_small)
+        self.assertIn("sub/extra.py", full_small)
+        self.assertNotIn(".env", full_small)
+
+        # Larger repo (>20 files) still attaches any file named explicitly in the task.
+        many_dir = self.repo / "many"
+        many_dir.mkdir()
+        for idx in range(22):
+            (many_dir / f"item_{idx:02d}.txt").write_text(f"filler {idx}\n", encoding="utf-8")
+        (self.repo / "target_doc.txt").write_text("explicitly requested body\n", encoding="utf-8")
+        prompt_big, full_big = local_agent.build_local_prompt_info(
+            self.repo, "please inspect target_doc.txt and summarize", writes=True,
+        )
+        self.assertIn("explicitly requested body", prompt_big)
+        self.assertIn("target_doc.txt", full_big)
+
+    def test_file_block_rejected_for_existing_file_not_sent_in_full(self):
+        res = local_agent.apply_edit_blocks(
+            self.repo,
+            [
+                {"op": "write", "path": "app.py", "content": "def greet():\n    return 'clobbered'\n"},
+                {"op": "write", "path": "brand_new.py", "content": "OK = True\n"},
+                {"op": "patch", "path": "app.py", "search": "'hi'", "replace": "'patched'"},
+            ],
+            full_files=[],
+        )
+        self.assertEqual(res["written"], ["brand_new.py", "app.py"])
+        self.assertEqual((self.repo / "brand_new.py").read_text(encoding="utf-8"), "OK = True\n")
+        self.assertEqual((self.repo / "app.py").read_text(encoding="utf-8"), "def greet():\n    return 'patched'\n")
+        self.assertEqual(len(res["blocked"]), 1)
+        self.assertEqual(res["blocked"][0]["path"], "app.py")
+        self.assertIn("full file", res["blocked"][0]["reason"].lower())
+
+    def test_edit_mode_without_changes_fails_with_explanation(self):
+        cfg = load_config(self.home)
+        adapter = _FakeLocalModel()
+
+        def _no_blocks(store, tid, aid, adp, prompt, model, run_dir, timeout_s, opts=None):
+            store.attempt_running(aid, 1)
+            store.attempt_finish(aid, "succeeded", output="I would edit app.py to say hello.", usage={})
+
+        with patch.object(agent, "run_attempt", side_effect=_no_blocks):
+            tid = agent.run_agent(
+                self.store, cfg, self.home, self.repo, "change greet in app.py", "local-sim",
+                data="work", adapter=adapter, modo="edicion", progress=False, auto_verify=False,
+            )
+        task, atts = self.store.task(tid)
+        self.assertEqual(task["status"], "failed")
+        self.assertEqual(atts[0]["status"], "failed")
+        self.assertEqual(atts[0]["error_class"], "no_changes")
+        self.assertIn("no changes", (atts[0]["error"] or "").lower())
+
+    def test_edit_mode_with_blocked_file_block_on_trimmed_file_fails(self):
+        cfg = load_config(self.home)
+        adapter = _FakeLocalModel()
+        big_file = self.repo / "big.py"
+        big_file.write_text("# header\n" + ("value = 1\n" * 900), encoding="utf-8")
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@localhost", "add", "big.py"], cwd=self.repo, check=True)
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "big"], cwd=self.repo, check=True)
+
+        def _clobber_big(store, tid, aid, adp, prompt, model, run_dir, timeout_s, opts=None):
+            store.attempt_running(aid, 1)
+            store.attempt_finish(
+                aid, "succeeded",
+                output="<<<FILE: big.py>>>\n# truncated rewrite\n<<<END>>>\n",
+                usage={},
+            )
+
+        with patch.object(agent, "run_attempt", side_effect=_clobber_big):
+            tid = agent.run_agent(
+                self.store, cfg, self.home, self.repo, "rewrite big.py", "local-sim",
+                data="work", adapter=adapter, modo="edicion", progress=False, auto_verify=False,
+            )
+        task, atts = self.store.task(tid)
+        info = agent.info_of(self.store, tid, cfg, home=self.home)
+        self.assertEqual(task["status"], "failed")
+        self.assertEqual(atts[0]["error_class"], "no_changes")
+        self.assertIn("big.py", atts[0]["error"])
+        self.assertIn("value = 1", (Path(info["cwd"]) / "big.py").read_text(encoding="utf-8"))
+
     def test_parse_and_apply_blocks_enforces_boundaries_and_scope(self):
         reply = (
             "<<<FILE: app.py>>>\n"
