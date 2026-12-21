@@ -40,6 +40,49 @@ from .templates import cmd_template
 from .version import project_version
 
 
+_ORIG_ARGPARSE_GETTEXT = argparse._
+
+_ARGPARSE_ES: dict[str, str] = {
+    " (default: %(default)s)": " (por defecto: %(default)s)",
+    "%(heading)s:": "%(heading)s:",
+    "%(prog)s: error: %(message)s\n": "%(prog)s: error: %(message)s\n",
+    "%(prog)s: warning: %(message)s\n": "%(prog)s: aviso: %(message)s\n",
+    "ambiguous option: %(option)s could match %(matches)s": "opción ambigua: %(option)s podría coincidir con %(matches)s",
+    'argument "-" with mode %r': 'argumento "-" con modo %r',
+    "argument %(argument_name)s: %(message)s": "argumento %(argument_name)s: %(message)s",
+    "argument '%(argument_name)s' is deprecated": "el argumento '%(argument_name)s' está obsoleto",
+    "can't open '%(filename)s': %(error)s": "no se puede abrir '%(filename)s': %(error)s",
+    "command '%(parser_name)s' is deprecated": "el comando '%(parser_name)s' está obsoleto",
+    "expected at least one argument": "se esperaba al menos un argumento",
+    "expected at most one argument": "se esperaba como máximo un argumento",
+    "expected one argument": "se esperaba un argumento",
+    "ignored explicit argument %r": "argumento explícito ignorado %r",
+    "invalid %(type)s value: %(value)r": "valor %(type)s inválido: %(value)r",
+    "invalid choice: %(value)r (choose from %(choices)s)": "opción inválida: %(value)r (elige entre %(choices)s)",
+    "not allowed with argument %s": "no permitido con el argumento %s",
+    "one of the arguments %s is required": "uno de los argumentos %s es obligatorio",
+    "option '%(option)s' is deprecated": "la opción '%(option)s' está obsoleta",
+    "options": "opciones",
+    "positional arguments": "argumentos posicionales",
+    "show program's version number and exit": "muestra la versión del programa y sale",
+    "show this help message and exit": "muestra este mensaje de ayuda y sale",
+    "subcommands": "subcomandos",
+    "the following arguments are required: %s": "los siguientes argumentos son obligatorios: %s",
+    "unexpected option string: %s": "opción inesperada: %s",
+    "unknown parser %(parser_name)r (choices: %(choices)s)": "subcomando desconocido %(parser_name)r (opciones: %(choices)s)",
+    "unrecognized arguments: %s": "argumentos no reconocidos: %s",
+    "usage: ": "uso: ",
+}
+
+
+def install_argparse_translator(language: str) -> None:
+    """Translate stdlib argparse headings and error messages when interface language is Spanish."""
+    if language == "es":
+        argparse._ = lambda text: _ARGPARSE_ES.get(text, _ORIG_ARGPARSE_GETTEXT(text))
+    else:
+        argparse._ = _ORIG_ARGPARSE_GETTEXT
+
+
 HELP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("cli_help_group_start", ("setup", "app", "ui", "check", "models", "settings", "init")),
     ("cli_help_group_ask", ("ask", "show", "list", "follow", "context", "verdict", "reassign", "cancel", "dismiss")),

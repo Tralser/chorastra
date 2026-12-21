@@ -87,7 +87,10 @@ from .policy import PolicyError
 
 
 def main(argv=None):
-    labels = msg_catalog(installation_language())
+    lang = installation_language()
+    from .cli_help import install_argparse_translator
+    install_argparse_translator(lang)
+    labels = msg_catalog(lang)
     p = build_parser(labels)
     raw_args = list(sys.argv[1:] if argv is None else argv)
     # Allow --plain anywhere on the command line (except inside `chorastra gh` passthrough args).

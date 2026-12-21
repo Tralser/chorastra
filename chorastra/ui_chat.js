@@ -174,9 +174,19 @@ function answerProposals(markdown, key) {
   for (const node of rest) node.remove();
   return group;
 }
+const MEMORIA_LINE_RE = /^\s*(?:[-*•]\s+)?(?:\*{1,2}|_{1,2})?MEMORIA\b(?:\s*\([^)\r\n]*\)?)?[^\r\n]*$/i;
+function stripMemoryLines(text) {
+  let inFence = false;
+  return String(text || "").split(/\r?\n/).filter(line => {
+    if (/^\s*(`{3,}|~{3,})/.test(line)) { inFence = !inFence; return true; }
+    if (inFence) return true;
+    return !MEMORIA_LINE_RE.test(line);
+  }).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
 function answerEl(text, live, key) {
-  const d = window.Md ? Md.render(String(text || ""), {}) : el("div", "md", String(text || ""));
-  const proposals = key && !live && ANSWER_CHANGE.test(text) ? answerProposals(d, key) : null;
+  const cleanText = stripMemoryLines(text);
+  const d = window.Md ? Md.render(cleanText, {}) : el("div", "md", cleanText);
+  const proposals = key && !live && ANSWER_CHANGE.test(cleanText) ? answerProposals(d, key) : null;
   d.querySelectorAll(".codeblock").forEach((block, index) => {
     if (proposals?.contains(block)) return;
     const code = block.querySelector("pre code");

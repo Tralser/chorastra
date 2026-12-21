@@ -278,7 +278,7 @@ Existing Spanish command aliases such as `agente`, `ajustes`, and `consumo` stil
 | Codex | Codex CLI (`codex`) | Your plan | Yes | Automatic |
 | Gemini | Antigravity CLI (`agy`) | Your plan | Yes | Automatic |
 | Agy Claude | Antigravity CLI (`agy -p agy-claude`) | Your plan | No | Automatic (Antigravity's separate Claude/GPT quota) |
-| Local models | [Ollama](https://ollama.com), [LM Studio](https://lmstudio.ai), [`llama.cpp`](https://github.com/ggml-org/llama.cpp) | Free | No | Not needed |
+| Local models | [Ollama](https://ollama.com), [LM Studio](https://lmstudio.ai), [`llama.cpp`](https://github.com/ggml-org/llama.cpp) | Free | Yes (structured edits, no shell) | Not needed |
 
 ## Safe by default
 
@@ -401,13 +401,13 @@ Use `-p fake-a` to try the flow without a real provider. Repeat `--var FIELD=VAL
 
 | Area | Status |
 |---|---|
-| Chat, council, audit, plan and agent modes | Complete (in real-world evaluation) |
-| Project memory, quotas, usage metrics, diff review and project export/import | Complete (in real-world evaluation) |
-| Automatic tests after an agent, undo of applied changes, commit from the app | Complete (in real-world evaluation) |
-| Context breakdown before sending and `@` mentions | Complete (in real-world evaluation) |
-| Automatic Claude quota through Claude Code's status line | Complete (in real-world evaluation) |
+| Chat, council, audit, plan and agent modes | Working, early testing |
+| Project memory, quotas, usage metrics, diff review and project export/import | Working, early testing |
+| Automatic tests after an agent, undo of applied changes, commit from the app | Working, early testing |
+| Context breakdown before sending and `@` mentions | Working, early testing |
+| Automatic Claude quota through Claude Code's status line | Working, early testing |
 | English and Spanish interface | Complete |
-| Guided first run and local models (Ollama, LM Studio, llama.cpp) | Complete (in real-world evaluation) |
+| Guided first run and local models (Ollama, LM Studio, llama.cpp) | Working, early testing |
 | Standalone installer | Next |
 | Migration to Rust or another compiled language | Planned (not started yet) |
 | Linux | Unit tests pass in CI; web UI via `chorastra ui` and app window/launcher via `chorastra app` (Edge/Chrome/Chromium/Brave) |
