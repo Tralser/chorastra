@@ -9,25 +9,32 @@ const uiText = (key, values) => globalThis.chorastraLocale.text(key, values);
 
 // El código de arranque de un solo uso llega en #code=… (nunca el token permanente); se intercambia una vez y se borra de la URL.
 let TOKEN = sessionStorage.getItem("orqToken") || "";
+let authReady = false;
 async function bootAuth() {
   const m = location.hash.match(/code=([\w-]+)/);
-  if (m) {
-    const code = m[1];
-    history.replaceState(null, "", location.pathname + location.search);
-    try {
-      const r = await fetch("/api/auth/exchange", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ code }),
-      });
-      if (r.ok) {
-        const data = await r.json();
-        if (data && data.token) {
-          TOKEN = data.token;
-          sessionStorage.setItem("orqToken", TOKEN);
+  if (m) authReady = false;
+  try {
+    if (m) {
+      const code = m[1];
+      history.replaceState(null, "", location.pathname + location.search);
+      try {
+        const r = await fetch("/api/auth/exchange", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code }),
+        });
+        if (r.ok) {
+          const data = await r.json();
+          if (data && data.token) {
+            TOKEN = data.token;
+            noToken = false;
+            sessionStorage.setItem("orqToken", TOKEN);
+          }
         }
-      }
-    } catch (e) { /* handled as missing token by refresh */ }
+      } catch (e) { /* handled as missing token by refresh */ }
+    }
+  } finally {
+    authReady = true;
   }
   return TOKEN;
 }
@@ -103,8 +110,12 @@ async function api(path, body) {
     "X-Chorastra-Token": TOKEN }, body: raw ? body : JSON.stringify(body) } : { headers: { "X-Chorastra-Token": TOKEN } };
   const r = await fetch(path, opt);
   if (r.status === 403) {        // token de otra ejecución de `chorastra app`: no se reutiliza
-    sessionStorage.removeItem("orqToken"); noToken = true;
-    $("where").textContent = uiText("no_token_app"); throw new Error("403"); }
+    if (authReady) {
+      sessionStorage.removeItem("orqToken"); noToken = true;
+      $("where").textContent = uiText("no_token_app");
+    }
+    throw new Error("403");
+  }
   let data;
   try { data = await r.json(); } catch (e) { data = { error: uiText("invalid_server_response", { status: r.status }) }; }
   return [r.status, data];
@@ -136,7 +147,7 @@ async function refresh() {
 const busy = () => S && S.attempts.some(a => LIVE.includes(a.status));
 let polling = false, pollAgain = false, pollTimer = null, lastChange = -Infinity;
 async function poll() {
-  if (noToken) return;
+  if (noToken || !authReady || !TOKEN) return;
   if (polling) { pollAgain = true; return; }
   polling = true; clearTimeout(pollTimer);
   try {
@@ -149,7 +160,7 @@ async function poll() {
   const recent = performance.now() - lastChange < 30000;
   pollTimer = setTimeout(poll, document.hidden ? 5000 : busy() || recent ? 1200 : 4000);
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden) poll(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden && authReady && TOKEN && !noToken) poll(); });
 
 // Reloj de «N s»: un intervalo de 1 s solo mientras algo trabaja; en reposo, ninguno.
 let tick = null;
