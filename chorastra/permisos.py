@@ -4,14 +4,12 @@ of each human approval (`approval.*` events). Zero tokens."""
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 import re
-import tempfile
 import time
 
 from . import messages, term
-from .policy import PolicyError
+from .policy import PolicyError, atomic_write_text
 
 MODES = ("preguntar", "lectura", "edicion", "plan")
 DEFAULT_MODE = "preguntar"
@@ -146,20 +144,8 @@ def set_(home: str | Path, proyecto: str, **cambios) -> dict:
         entry["deny_paths"] = _validate_path_patterns(cambios["deny_paths"], "deny_paths")
 
     data[proyecto] = entry
-    home_dir.mkdir(parents=True, exist_ok=True)
-    target = _config_path(home_dir)
-    fd, tmp_name = tempfile.mkstemp(prefix=".permisos.", suffix=".tmp", dir=str(home_dir))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(data, fh, indent=2, ensure_ascii=False)
-            fh.write("\n")
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_name, target)
-    except Exception:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
-        raise
+    payload = json.dumps(data, indent=2, ensure_ascii=False) + "\n"
+    atomic_write_text(_config_path(home_dir), payload, prefix=".permisos.")
     return dict(entry)
 
 

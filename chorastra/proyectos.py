@@ -11,11 +11,10 @@ import os
 from pathlib import Path
 import re
 import sqlite3
-import tempfile
 import time
 
 from chorastra.memory import fold, terms
-from chorastra.policy import PolicyError
+from chorastra.policy import PolicyError, atomic_write_bytes
 from chorastra.sessions import answer_of, turns, valid
 
 MAX_INSTRUCCIONES_CHARS = 20_000
@@ -60,22 +59,7 @@ def _sha256_bytes(data: bytes) -> str:
 
 
 def _escribir_atomico_bytes(destino: Path, data: bytes) -> None:
-    destino.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_ruta = tempfile.mkstemp(
-        dir=destino.parent, prefix=f".{destino.name}.", suffix=".tmp"
-    )
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_ruta, destino)
-    except Exception:
-        try:
-            os.unlink(tmp_ruta)
-        except OSError:
-            pass
-        raise
+    atomic_write_bytes(destino, data, prefix=f".{destino.name}.")
 
 
 def _tabla_existe(store, nombre: str) -> bool:

@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 
@@ -33,6 +34,32 @@ def harden_posix(path: Path, mode: int) -> None:
         os.chmod(path, mode)
     except OSError:
         pass
+
+
+def atomic_write_bytes(target: Path, data: bytes, *, prefix: str = ".tmp.", mode: int | None = None) -> None:
+    """Atomically write bytes to target using fsync and os.replace, cleaning up on failure."""
+    dst = Path(target)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=prefix, suffix=".tmp", dir=str(dst.parent))
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_name, dst)
+        if mode is not None:
+            harden_posix(dst, mode)
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def atomic_write_text(target: Path, text: str, *, prefix: str = ".tmp.", mode: int | None = None) -> None:
+    """Atomically write UTF-8 text to target using fsync and os.replace."""
+    atomic_write_bytes(target, text.encode("utf-8"), prefix=prefix, mode=mode)
 
 DATA_CLASSES = ("public", "synthetic", "personal", "work")
 DEFAULT_CONFIG = {

@@ -64,7 +64,7 @@ class TestPermisos(unittest.TestCase):
                 {"modo": "preguntar", "herramientas": None, "umbral_tokens": 50000},
             )
 
-            with patch("chorastra.permisos.os.replace", wraps=os.replace) as spy_replace:
+            with patch("chorastra.policy.os.replace", wraps=os.replace) as spy_replace:
                 actual = permisos.set_(
                     home,
                     "mi-repo_1.0",

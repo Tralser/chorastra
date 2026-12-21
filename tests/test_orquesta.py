@@ -81,7 +81,7 @@ class TestOrquestaConfig(unittest.TestCase):
             archivos = [p.name for p in home.iterdir()]
             self.assertEqual(archivos, ["orquestacion.json"])
 
-            with patch("chorastra.orquesta.os.replace", side_effect=OSError("fallo simulado")):
+            with patch("chorastra.policy.os.replace", side_effect=OSError("fallo simulado")):
                 with self.assertRaises(OSError):
                     orquesta.set_(home, "proj", cadena=["codex"])
 

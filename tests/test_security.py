@@ -762,6 +762,19 @@ class TestLocalFileAndProcessBoundaries(unittest.TestCase):
             self.assertNotIn("extra", av)
             self.assertNotIn(fake_secret, av["note"])
 
+    def test_atomic_write_helpers_replace_and_clean_up_on_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "nested" / "data.json"
+            policy.atomic_write_text(target, '{"ok": true}\n', prefix=".test.")
+            self.assertEqual(target.read_text(encoding="utf-8"), '{"ok": true}\n')
+            self.assertEqual([p.name for p in target.parent.iterdir()], ["data.json"])
+
+            with patch.object(policy.os, "replace", side_effect=OSError("boom")):
+                with self.assertRaises(OSError):
+                    policy.atomic_write_bytes(target, b"updated", prefix=".test.")
+            self.assertEqual(target.read_text(encoding="utf-8"), '{"ok": true}\n')
+            self.assertEqual([p.name for p in target.parent.iterdir()], ["data.json"])
+
 
 if __name__ == "__main__":
     unittest.main()

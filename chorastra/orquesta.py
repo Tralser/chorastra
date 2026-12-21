@@ -7,12 +7,10 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from datetime import datetime
 import json
-import os
 from pathlib import Path
 import re
-import tempfile
 
-from .policy import PolicyError
+from .policy import PolicyError, atomic_write_text
 
 DEFECTO: dict[str, list[str]] = {
     "cadena": ["claude", "codex", "agy", "ollama"],
@@ -143,32 +141,8 @@ def set_(
         "ejecutores": nuevos_ejecutores,
     }
 
-    home_path.mkdir(parents=True, exist_ok=True)
-    ruta_destino = home_path / _ARCHIVO_ORQ
     payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
-
-    tmp_path: str | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=home_path,
-            prefix=".orquestacion.",
-            suffix=".tmp",
-            delete=False,
-        ) as tmp:
-            tmp_path = tmp.name
-            tmp.write(payload)
-            tmp.flush()
-            os.fsync(tmp.fileno())
-        os.replace(tmp_path, ruta_destino)
-        tmp_path = None
-    finally:
-        if tmp_path is not None and os.path.exists(tmp_path):
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
+    atomic_write_text(home_path / _ARCHIVO_ORQ, payload, prefix=".orquestacion.")
 
     return {
         "cadena": list(nueva_cadena),

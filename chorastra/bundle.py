@@ -15,7 +15,7 @@ import zipfile
 from pathlib import Path
 
 from . import adjuntos, ficha, memory, messages, proyectos, sessions, templates, term
-from .policy import DATA_CLASSES, PolicyError, is_protected
+from .policy import DATA_CLASSES, PolicyError, atomic_write_bytes, is_protected
 
 _ALLOWED_EFFORTS = frozenset({"none", "low", "medium", "high", "xhigh", "max"})
 _ALLOWED_VERDICTS = frozenset({"accepted", "rejected", "aceptada", "rechazada"})
@@ -407,19 +407,7 @@ def export_bundle_file(
     if target.exists():
         raise PolicyError(messages.text("cli_bundle_err_exists", cfg, path=target))
     preview, raw = build_bundle_bytes(home, store, project, cfg=cfg, user_home=user_home)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_path = tempfile.mkstemp(dir=target.parent, prefix=".chorastra-bundle-", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "wb") as fh:
-            fh.write(raw)
-            fh.flush()
-        os.replace(tmp_path, target)
-    except Exception:
-        try:
-            os.unlink(tmp_path)
-        except OSError:
-            pass
-        raise
+    atomic_write_bytes(target, raw, prefix=".chorastra-bundle-")
     return preview, target, len(raw)
 
 

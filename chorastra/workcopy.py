@@ -16,12 +16,11 @@ import shutil
 import stat
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from . import messages
-from .policy import PolicyError, harden_posix, is_protected, state_home
+from .policy import PolicyError, atomic_write_bytes, atomic_write_text, harden_posix, is_protected, state_home
 
 IGNORE_DIRS = frozenset({
     ".git", ".state", "node_modules", "__pycache__", ".venv", "venv", "dist", "build",
@@ -439,18 +438,7 @@ def _write_checkpoint_blob(blobs_dir: Path, data: bytes) -> tuple[str, str]:
     harden_posix(blobs_dir, 0o700)
     blob_path = blobs_dir / digest
     if not blob_path.exists():
-        fd, tmp_name = tempfile.mkstemp(prefix=".blob.", suffix=".tmp", dir=str(blobs_dir))
-        try:
-            with os.fdopen(fd, "wb") as fh:
-                fh.write(data)
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(tmp_name, blob_path)
-            harden_posix(blob_path, 0o600)
-        except Exception:
-            if os.path.exists(tmp_name):
-                os.unlink(tmp_name)
-            raise
+        atomic_write_bytes(blob_path, data, prefix=".blob.", mode=0o600)
     return digest, f"blobs/{digest}"
 
 
@@ -469,20 +457,8 @@ def _read_checkpoint_blob(cp_dir: Path, blob_rel: str | None) -> bytes | None:
 
 
 def _write_manifest(cp_dir: Path, manifest: dict) -> None:
-    target = cp_dir / "manifest.json"
-    fd, tmp_name = tempfile.mkstemp(prefix=".manifest.", suffix=".tmp", dir=str(cp_dir))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(manifest, fh, indent=2, ensure_ascii=False)
-            fh.write("\n")
-            fh.flush()
-            os.fsync(fh.fileno())
-        os.replace(tmp_name, target)
-        harden_posix(target, 0o600)
-    except Exception:
-        if os.path.exists(tmp_name):
-            os.unlink(tmp_name)
-        raise
+    payload = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
+    atomic_write_text(cp_dir / "manifest.json", payload, prefix=".manifest.", mode=0o600)
 
 
 def _missing_parent_dirs(target: Path, folder_root: Path) -> list[str]:
