@@ -33,6 +33,9 @@ def get_changes(store, tid: str) -> dict:
     applied = meta.get("applied") if isinstance(meta.get("applied"), dict) else meta.get("applied")
     undone = meta.get("undone") if isinstance(meta.get("undone"), dict) else None
     undo_available = bool(isinstance(applied, dict) and applied.get("checkpoint") and not (undone and undone.get("undone")))
+    project = meta.get("project") or meta.get("proyecto") or "general"
+    scope = agent._effective_scope(store.path.parent, project, task_meta=meta)
+    scope_violations = workcopy.check_scope([f["path"] for f in files], scope["allow"], scope["deny"]) if files else []
     return {
         "task": tid,
         "mode": info.get("mode", ""),
@@ -43,6 +46,8 @@ def get_changes(store, tid: str) -> dict:
         "undo_available": undo_available,
         "discarded": discarded,
         "pruebas": meta.get("pruebas"),
+        "scope": scope,
+        "scope_violations": scope_violations,
         "objective": (task or {}).get("objective"),
         "commit": meta.get("commit"),
         "files": files,
@@ -148,10 +153,22 @@ def post_apply(store, tid: str, selection) -> dict:
             clean_sel[path] = sel
         else:
             raise ValueError(f"bloques inválidos para {path!r}")
-    cp_dir = workcopy.new_checkpoint_dir(store.path.parent, tid)[1] if clean_sel else None
-    res = workcopy.apply(info, clean_sel, checkpoint_dir=cp_dir)
-    store.set_meta(tid, "agent.applied", applied=res, undone=None)      # same shape as `chorastra apply`
-    permisos.record(store, tid, "aplicar", "ui", archivos=res["applied"])
+    task, _ = store.task(tid)
+    meta = json.loads((task or {}).get("meta") or "{}")
+    project = meta.get("project") or meta.get("proyecto") or "general"
+    scope = agent._effective_scope(store.path.parent, project, task_meta=meta)
+    violations = workcopy.check_scope(list(clean_sel), scope["allow"], scope["deny"])
+    blocked = {v["path"]: v for v in violations}
+    allowed_sel = {p: s for p, s in clean_sel.items() if p not in blocked}
+    cp_dir = workcopy.new_checkpoint_dir(store.path.parent, tid)[1] if allowed_sel else None
+    res = workcopy.apply(info, allowed_sel, checkpoint_dir=cp_dir) if allowed_sel else {
+        "applied": [], "conflicts": [], "plus": 0, "minus": 0,
+    }
+    for v in violations:
+        res["conflicts"].append({"path": v["path"], "reason": agent._scope_violation_text(v, None)})
+    if res["applied"]:
+        store.set_meta(tid, "agent.applied", applied=res, undone=None)      # same shape as `chorastra apply`
+        permisos.record(store, tid, "aplicar", "ui", archivos=res["applied"])
     return res
 
 

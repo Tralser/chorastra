@@ -81,23 +81,40 @@ def load(home: str | Path) -> dict:
     return data
 
 
+_ALLOWED_PERM_KEYS = frozenset({
+    "modo", "herramientas", "umbral_tokens", "pruebas", "pruebas_timeout_s", "allow_paths", "deny_paths",
+})
+
+
+def _validate_path_patterns(raw, field: str) -> list[str] | None:
+    if raw is None:
+        return None
+    if isinstance(raw, str) or not isinstance(raw, (list, tuple)):
+        raise PolicyError(f"{field} must be a list of glob patterns or None")
+    from . import workcopy
+    return workcopy.normalize_patterns(list(raw))
+
+
 def get(home: str | Path, proyecto: str) -> dict:
     """Returns the effective project configuration with default values."""
     _validate_project(proyecto)
     raw = load(home).get(proyecto)
     entry = _default_entry()
     if isinstance(raw, dict):
-        for key in ("modo", "herramientas", "umbral_tokens", "pruebas", "pruebas_timeout_s"):
+        for key in _ALLOWED_PERM_KEYS:
             if key in raw:
                 val = raw[key]
-                entry[key] = list(val) if key == "herramientas" and isinstance(val, list) else val
+                if key in ("herramientas", "allow_paths", "deny_paths") and isinstance(val, list):
+                    entry[key] = list(val)
+                else:
+                    entry[key] = val
     return entry
 
 
 def set_(home: str | Path, proyecto: str, **cambios) -> dict:
     """Validates and atomically persists permission changes for a project."""
     _validate_project(proyecto)
-    unknown = set(cambios) - {"modo", "herramientas", "umbral_tokens", "pruebas", "pruebas_timeout_s"}
+    unknown = set(cambios) - _ALLOWED_PERM_KEYS
     if unknown:
         raise PolicyError(f"Campos de configuración desconocidos: {sorted(unknown)}")
 
@@ -123,6 +140,10 @@ def set_(home: str | Path, proyecto: str, **cambios) -> dict:
         timeout = cambios.get("pruebas_timeout_s", entry.get("pruebas_timeout_s", pruebas.TIMEOUT))
         pruebas.validate(argv, timeout)
         entry.update(pruebas=argv, pruebas_timeout_s=timeout)
+    if "allow_paths" in cambios:
+        entry["allow_paths"] = _validate_path_patterns(cambios["allow_paths"], "allow_paths")
+    if "deny_paths" in cambios:
+        entry["deny_paths"] = _validate_path_patterns(cambios["deny_paths"], "deny_paths")
 
     data[proyecto] = entry
     home_dir.mkdir(parents=True, exist_ok=True)

@@ -262,11 +262,47 @@ def _undo_target(store, home: Path, tid: str | None, cfg=None) -> tuple[str, dic
     return tid, info, str(cp_rel)
 
 
+def _effective_scope(home: Path, proyecto: str, task_meta: dict | None = None,
+                     cli_allow=None, cli_deny=None) -> dict[str, list[str]]:
+    cfgp = permisos.get(home, proyecto)
+    saved = (task_meta or {}).get("scope") if isinstance((task_meta or {}).get("scope"), dict) else {}
+    allow_raw = cli_allow if cli_allow else (saved.get("allow") if saved.get("allow") else cfgp.get("allow_paths"))
+    deny_raw = [
+        *(cfgp.get("deny_paths") or []),
+        *(saved.get("deny") or []),
+        *(cli_deny or []),
+    ]
+    return {
+        "allow": workcopy.normalize_patterns(allow_raw),
+        "deny": workcopy.normalize_patterns(deny_raw),
+    }
+
+
+def _scope_violation_text(violation: dict, cfg) -> str:
+    from .messages import text as msg_text
+    if violation.get("reason") == "denied_pattern":
+        return msg_text("scope_blocked_denied", cfg, path=violation["path"], pattern=violation["pattern"])
+    return msg_text("scope_blocked_outside", cfg, path=violation["path"], pattern=violation["pattern"])
+
+
+def _render_scope_warnings(violations: list[dict], cfg, th: term.Theme) -> list[str]:
+    from .messages import text as msg_text
+    if not violations:
+        return []
+    lines = [th.section(msg_text("cli_scope_warning_header", cfg, count=len(violations)))]
+    for v in violations:
+        lines.extend(th.wrap_item(
+            th.icon("error"), "", _scope_violation_text(v, cfg),
+            name_width=0, detail_color="error",
+        ))
+    return lines
+
+
 def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: str, model: str | None = None,
               effort: str | None = None, data: str = "personal", timeout_s: float = 1800, adapter=None,
               proyecto: str = "general", modo: str | None = None, confirmo_gasto: bool = False,
               via: str = "cli", session: str | None = None, progress: bool = True,
-              auto_verify: bool = True) -> str:
+              auto_verify: bool = True, allow_paths=None, deny_paths=None) -> str:
     """Create the working copy and run the agent with the project's permissions; return the task ID."""
     check_nesting(store)
     if adapter is None:
@@ -291,11 +327,14 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
     from .consumo import estimate
     est = estimate(store, adapter, len(prompt))
     permisos.check_spend(est, cfgp["umbral_tokens"], confirmo_gasto)
+    scope = _effective_scope(home_p, proyecto, cli_allow=allow_paths, cli_deny=deny_paths)
     tid, [aid] = store.create_task("agent", task, [{
         "provider": adapter.name, "model": model, "simulated": adapter.simulated,
         "prompt_sha": prompt_sha(task), "prompt_chars": len(task)}],
         meta={"data": data, "project": proyecto, "mode": canonical_agent_mode(modo),
-              "proyecto": proyecto, "modo": modo, **({"session": session} if session else {})})
+              "proyecto": proyecto, "modo": modo,
+              **({"scope": scope} if scope["allow"] or scope["deny"] else {}),
+              **({"session": session} if session else {})})
     over = est.get("commercial") and cfgp["umbral_tokens"] is not None and (
         est.get("total") is None or est["total"] > cfgp["umbral_tokens"])
     if over:
@@ -427,6 +466,8 @@ def _cmd_agente(args) -> int:
         modo=args.modo,
         confirmo_gasto=args.confirmo_gasto,
         session=args.session,
+        allow_paths=args.allow_path,
+        deny_paths=args.deny_path,
     )
     th = term.current()
     rows = store.query(
@@ -463,22 +504,38 @@ def _cmd_agente(args) -> int:
     if verify_lines:
         out.append("")
         out.extend(verify_lines)
+    files = workcopy.changes(info)
+    scope = _effective_scope(home, args.proyecto, task_meta=task_meta)
+    violations = workcopy.check_scope([f["path"] for f in files], scope["allow"], scope["deny"])
+    if violations:
+        out.append("")
+        out.extend(_render_scope_warnings(violations, cfg, th))
     out.append("")
-    out.append(workcopy.render(workcopy.changes(info), cfg, theme=th))
+    out.append(workcopy.render(files, cfg, theme=th))
     print("\n".join(out))
     return 0 if (rows and rows[0]["status"] == "succeeded") else 1
 
 
 def _cmd_cambios(args) -> int:
     from .messages import text as msg_text
-    store, cfg, _ = _cli_env(args)
+    store, cfg, home = _cli_env(args)
     info = info_of(store, args.tarea, cfg)
     files = workcopy.changes(info)
     if args.json:
         print(json.dumps(files, ensure_ascii=False, indent=2))
     else:
+        task_row, _ = store.task(args.tarea)
+        task_meta = json.loads((task_row or {}).get("meta") or "{}")
+        project = task_meta.get("project") or task_meta.get("proyecto") or "general"
+        scope = _effective_scope(home, project, task_meta=task_meta)
+        violations = workcopy.check_scope([f["path"] for f in files], scope["allow"], scope["deny"])
         th = term.current()
-        print("\n".join([th.header(msg_text("cli_changes_title", cfg), args.tarea), "", workcopy.render(files, cfg, theme=th)]))
+        parts = [th.header(msg_text("cli_changes_title", cfg), args.tarea), ""]
+        if violations:
+            parts.extend(_render_scope_warnings(violations, cfg, th))
+            parts.append("")
+        parts.append(workcopy.render(files, cfg, theme=th))
+        print("\n".join(parts))
     return 0
 
 
@@ -488,13 +545,20 @@ def _cmd_aplicar(args) -> int:
     info = info_of(store, args.tarea, cfg, home=home)
     files = workcopy.changes(info)
     selection = _parse_selection(files, args.archivo, args.bloque)
+    task_row, _ = store.task(args.tarea)
+    task_meta = json.loads((task_row or {}).get("meta") or "{}")
+    project = task_meta.get("project") or task_meta.get("proyecto") or "general"
+    scope = _effective_scope(home, project, task_meta=task_meta, cli_allow=args.allow_path, cli_deny=args.deny_path)
+    violations = workcopy.check_scope(list(selection), scope["allow"], scope["deny"])
+    blocked = {v["path"]: v for v in violations}
     th = term.current()
     if not args.si:
-        task_row, _ = store.task(args.tarea)
-        task_meta = json.loads((task_row or {}).get("meta") or "{}")
         verify = (task_meta.get("pruebas") or {}).get("copia")
         out = [th.header(msg_text("cli_apply_title", cfg), args.tarea), ""]
         out.extend(_render_verify_lines(verify, cfg, th, show_none=True))
+        if violations:
+            out.append("")
+            out.extend(_render_scope_warnings(violations, cfg, th))
         out.append("")
         if not selection:
             out.append(th.item(th.icon("off"), msg_text("cli_apply_no_changes", cfg), name_width=1, name_color="muted"))
@@ -502,13 +566,22 @@ def _cmd_aplicar(args) -> int:
             out.append(th.section(msg_text("cli_apply_preview_header", cfg)))
             for path, sel in selection.items():
                 desc = msg_text("cli_apply_full_file", cfg) if sel is None else msg_text("cli_apply_blocks", cfg, blocks=sel)
-                out.extend(th.wrap_item(th.icon("local"), "", f"{path}: {desc}", name_width=0, detail_color="cream"))
+                if path in blocked:
+                    out.extend(th.wrap_item(th.icon("error"), "", f"{path}: {desc}", name_width=0, detail_color="error"))
+                else:
+                    out.extend(th.wrap_item(th.icon("local"), "", f"{path}: {desc}", name_width=0, detail_color="cream"))
         print("\n".join(out))
         return 3
-    cp_dir = workcopy.new_checkpoint_dir(home, args.tarea)[1] if selection else None
-    res = workcopy.apply(info, selection, checkpoint_dir=cp_dir)
-    store.set_meta(args.tarea, "agent.applied", applied=res, undone=None)
-    permisos.record(store, args.tarea, "aplicar", "cli", archivos=res["applied"])
+    allowed_selection = {p: s for p, s in selection.items() if p not in blocked}
+    cp_dir = workcopy.new_checkpoint_dir(home, args.tarea)[1] if allowed_selection else None
+    res = workcopy.apply(info, allowed_selection, checkpoint_dir=cp_dir) if allowed_selection else {
+        "applied": [], "conflicts": [], "plus": 0, "minus": 0,
+    }
+    for v in violations:
+        res["conflicts"].append({"path": v["path"], "reason": _scope_violation_text(v, cfg)})
+    if res["applied"]:
+        store.set_meta(args.tarea, "agent.applied", applied=res, undone=None)
+        permisos.record(store, args.tarea, "aplicar", "cli", archivos=res["applied"])
     out = [
         th.header(msg_text("cli_apply_title", cfg), args.tarea),
         "",
@@ -710,6 +783,8 @@ def register(sub) -> None:
     p_ag.add_argument("--modo", dest="modo", type=mode_type, help=argparse.SUPPRESS)
     p_ag.add_argument("--confirm-spend", dest="confirmo_gasto", action="store_true", help=labels["cli_help_agent_confirm_spend"])
     p_ag.add_argument("--confirmo-gasto", dest="confirmo_gasto", action="store_true", help=argparse.SUPPRESS)
+    p_ag.add_argument("--allow-path", action="append", default=[], metavar="GLOB", help=labels["cli_help_allow_path"])
+    p_ag.add_argument("--deny-path", action="append", default=[], metavar="GLOB", help=labels["cli_help_deny_path"])
     p_ag.set_defaults(fn=_cmd_agente)
 
     p_ch = sub.add_parser("changes", help=labels["cli_help_changes"])
@@ -725,6 +800,8 @@ def register(sub) -> None:
     p_ap.add_argument("--bloque", dest="bloque", action="append", help=argparse.SUPPRESS)
     p_ap.add_argument("--yes", dest="si", action="store_true")
     p_ap.add_argument("--si", dest="si", action="store_true", help=argparse.SUPPRESS)
+    p_ap.add_argument("--allow-path", action="append", default=[], metavar="GLOB", help=labels["cli_help_allow_path"])
+    p_ap.add_argument("--deny-path", action="append", default=[], metavar="GLOB", help=labels["cli_help_deny_path"])
     p_ap.set_defaults(fn=_cmd_aplicar)
 
     p_un = sub.add_parser("undo", help=labels["cli_help_undo"])

@@ -391,6 +391,13 @@
     if (!st || !st.verifyBox) return;
     st.verifyBox.replaceChildren();
     if (!st.data || st.data.discarded || st.streamLive) return;
+    const violations = st.data.scope_violations || [];
+    if (violations.length) {
+      const sample = violations.slice(0, 5).map(v => v.path).join(", ") + (violations.length > 5 ? ` (+${violations.length - 5})` : "");
+      const warn = el("div", "rv-verify bad", reviewText("scope_banner_warn", { count: violations.length, files: sample }));
+      warn.setAttribute("role", "alert");
+      st.verifyBox.append(warn);
+    }
     const verify = st.data.pruebas?.copia;
     if (!verify) return;
     const ok = verify.rc === 0;
@@ -537,14 +544,16 @@
 
     const diffsFrag = document.createDocumentFragment();
     const diffBoxes = [];
+    const blockedPaths = new Set((data.scope_violations || []).map(v => v.path));
 
     files.forEach(f => {
       const ch = STATUS_CHAR[f.status] || "M";
+      const outOfScope = blockedPaths.has(f.path);
 
       const fCb = document.createElement("input");
       fCb.type = "checkbox";
-      fCb.checked = true;
-      fCb.disabled = disabled;
+      fCb.checked = !outOfScope;
+      fCb.disabled = disabled || outOfScope;
       fCb.setAttribute("aria-label", reviewText("select_file", {path: f.path}));
 
       const hunkControls = [];
@@ -568,6 +577,7 @@
       card.open = previous.get(f.path)?.card.open ?? false;
       dh.append(el("span", `rv-st ${ch}`, ch), el("span", "rv-dh-path", f.path));
       if (f.binary) dh.append(el("span", "rv-bin", reviewText("binary")));
+      if (outOfScope) dh.append(el("span", "rv-badge bad", reviewText("scope_badge_blocked")));
       dh.append(el("span", "rv-plus", `+${f.plus}`), el("span", "rv-minus", `−${f.minus}`));
       card.append(dh);
       top.append(fCb, card);
@@ -584,8 +594,8 @@
           const hh = el("div", "rv-hh");
           const hCb = document.createElement("input");
           hCb.type = "checkbox";
-          hCb.checked = true;
-          hCb.disabled = disabled;
+          hCb.checked = !outOfScope;
+          hCb.disabled = disabled || outOfScope;
           hCb.setAttribute("aria-label", reviewText("select_hunk", {id: h.id, path: f.path}));
           hCb.onchange = syncFromHunks;
           hunkControls.push({ id: h.id, cb: hCb });

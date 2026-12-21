@@ -6,6 +6,7 @@ its line ending is preserved; if the original changed since the base, that file 
 """
 from __future__ import annotations
 
+import fnmatch
 import hashlib
 import json
 import os
@@ -794,6 +795,66 @@ def undo_apply(info: dict, home: Path, cp_rel: str) -> dict:
         "skipped": skipped,
         "ts": now,
     }
+
+
+def normalize_patterns(patterns) -> list[str]:
+    """Normalize glob patterns for relative POSIX path matching (0 tokens)."""
+    if not patterns:
+        return []
+    out: list[str] = []
+    for raw in patterns:
+        if not isinstance(raw, str) or "\x00" in raw:
+            raise PolicyError(messages.text("scope_err_invalid_pattern", pattern=repr(raw)))
+        pat = raw.strip().replace("\\", "/")
+        while pat.startswith("./"):
+            pat = pat[2:]
+        if not pat or pat.startswith("/") or ".." in PurePosixPath(pat).parts:
+            raise PolicyError(messages.text("scope_err_invalid_pattern", pattern=raw))
+        if pat not in out:
+            out.append(pat)
+    return out
+
+
+def _strip_dot_slash(text: str) -> str:
+    norm = text.replace("\\", "/")
+    while norm.startswith("./"):
+        norm = norm[2:]
+    return norm
+
+
+def _glob_match(rel_path: str, pattern: str) -> bool:
+    norm_p = _strip_dot_slash(rel_path).lower()
+    norm_pat = _strip_dot_slash(pattern).lower()
+    if fnmatch.fnmatchcase(norm_p, norm_pat):
+        return True
+    if norm_pat.startswith("**/") and fnmatch.fnmatchcase(norm_p, norm_pat[3:]):
+        return True
+    if norm_pat.endswith("/**"):
+        prefix = norm_pat[:-3]
+        if norm_p == prefix or norm_p.startswith(prefix + "/"):
+            return True
+    return False
+
+
+def check_scope(paths: list[str], allow: list[str] | None = None,
+                deny: list[str] | None = None) -> list[dict[str, str]]:
+    """Return paths blocked by deny patterns or outside allow patterns (deny wins)."""
+    allow_list = normalize_patterns(allow)
+    deny_list = normalize_patterns(deny)
+    if not allow_list and not deny_list:
+        return []
+    violations: list[dict[str, str]] = []
+    for rel_path in paths:
+        norm_rel = rel_path.replace("\\", "/")
+        while norm_rel.startswith("./"):
+            norm_rel = norm_rel[2:]
+        denied = next((pat for pat in deny_list if _glob_match(norm_rel, pat)), None)
+        if denied is not None:
+            violations.append({"path": rel_path, "reason": "denied_pattern", "pattern": denied})
+            continue
+        if allow_list and not any(_glob_match(norm_rel, pat) for pat in allow_list):
+            violations.append({"path": rel_path, "reason": "outside_allowed", "pattern": ", ".join(allow_list)})
+    return violations
 
 
 def _rmtree_readonly(func, path, _exc_info) -> None:
