@@ -401,7 +401,7 @@ Use `-p fake-a` to try the flow without a real provider. Repeat `--var FIELD=VAL
 
 | Area | Status |
 |---|---|
-| Chat, council, audit, plan and agent modes | Working |
+| Chat, council, audit, plan and agent modes | Complete (in real-world evaluation) |
 | Project memory, quotas, usage metrics, diff review and project export/import | Working |
 | Automatic tests after an agent, undo of applied changes, commit from the app | Working |
 | Context breakdown before sending and `@` mentions | Working |
