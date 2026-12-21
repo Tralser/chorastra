@@ -422,6 +422,8 @@
   "cli_bundle_knowledge_count": "{count} archivos ({bytes} B)",
   "cli_bundle_notes": "Notas activas",
   "cli_bundle_notes_count": "{count} notas activas",
+  "cli_bundle_preferences": "Preferencias de modelo",
+  "cli_bundle_preferences_count": "{count} modos",
   "cli_bundle_present_chars": "incluida ({chars} car.)",
   "cli_bundle_preview_hint": "Solo vista previa (no se escribió nada). Ejecuta de nuevo con --yes para guardar {path}.",
   "cli_bundle_preview_title": "vista previa de exportación",

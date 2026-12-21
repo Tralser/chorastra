@@ -351,6 +351,7 @@ function projectBundleEl(project) {
     card.append(
       optRow("notes", uiText("cli_bundle_notes"), prev.notes?.count ? uiText("cli_bundle_notes_count", { count: prev.notes.count }) : uiText("cli_bundle_absent"), Boolean(prev.notes?.count)),
       optRow("templates", uiText("template_heading"), String(prev.templates || 0), Boolean(prev.templates)),
+      optRow("preferences", uiText("cli_bundle_preferences"), prev.preferences ? uiText("cli_bundle_preferences_count", { count: prev.preferences }) : uiText("cli_bundle_absent"), Boolean(prev.preferences)),
       optRow("chats", uiText("cli_bundle_chats"), prev.chats?.sessions ? uiText("cli_bundle_chats_count", { sessions: prev.chats.sessions, turns: prev.chats.turns, answers: prev.chats.answers }) : uiText("cli_bundle_absent"), Boolean(prev.chats?.sessions)),
     );
     const red = prev.redactions || { secrets: 0, paths: 0 };

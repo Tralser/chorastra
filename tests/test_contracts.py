@@ -113,6 +113,53 @@ class ContractTests(unittest.TestCase):
             self.assertEqual(sent[-1][0], 200)
             self.assertEqual(set(sent[-1][1].keys()), {"ok", "task", "step", "text"})
 
+    def test_cli_json_outputs_and_bundle_preferences_roundtrip(self):
+        import json
+        import os
+        import subprocess
+        import sys
+        from chorastra import bundle, model_preferences
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            home.mkdir()
+            store = Store(home / "chorastra.db")
+            cfg = policy.load_config(home)
+            tid, [aid] = store.create_task(
+                "ask", "hello",
+                [{"provider": "claude", "model": "sonnet", "simulated": True, "prompt_sha": None, "prompt_chars": 5}],
+                meta={"project": "demo"},
+            )
+            store.attempt_running(aid, 1)
+            store.attempt_finish(aid, "succeeded", output="hi", usage={"input_total": 10, "input_cached": 0, "output": 2})
+
+            env = {**os.environ, "CHORASTRA_HOME": str(home), "PYTHONUTF8": "1"}
+            for args, check in [
+                (["show", tid, "--json"], lambda d: {"task", "attempts"}.issubset(d.keys())),
+                (["report", "--json"], lambda d: {"dias", "tareas_reales", "aceptadas_por_100k", "ahorro_contexto"}.issubset(d.keys())),
+            ]:
+                proc = subprocess.run(
+                    [sys.executable, "-B", "-m", "chorastra", *args],
+                    capture_output=True, text=True, encoding="utf-8", env=env, timeout=30,
+                )
+                self.assertEqual(proc.returncode, 0, f"{args}: {proc.stderr}")
+                parsed = json.loads(proc.stdout)
+                self.assertTrue(check(parsed), f"{args}: unexpected shape {parsed}")
+
+            model_preferences.update(store, cfg, "demo", "chat", {"providers": ["claude"], "model": "sonnet"})
+            prev, raw = bundle.build_bundle_bytes(home, store, "demo", cfg=cfg)
+            self.assertEqual(prev["preferences"], 1)
+            home2 = Path(tmp) / "home2"
+            home2.mkdir()
+            store2 = Store(home2 / "chorastra.db")
+            res = bundle.import_bundle(home2, store2, raw, "demo2", cfg=cfg)
+            self.assertEqual(res["preferences_added"], 1)
+            self.assertEqual(model_preferences.get(store2, "demo2")["chat"], {"providers": ["claude"], "model": "sonnet"})
+
+            prev_excl = bundle.preview_export(home, store, "demo", cfg=cfg, exclude={"preferences"})
+            self.assertEqual(prev_excl["preferences"], 0)
+            self.assertTrue(prev_excl["empty"])
+
 
 if __name__ == "__main__":
     unittest.main()

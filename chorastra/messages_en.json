@@ -422,6 +422,8 @@
   "cli_bundle_knowledge_count": "{count} files ({bytes} B)",
   "cli_bundle_notes": "Active notes",
   "cli_bundle_notes_count": "{count} active notes",
+  "cli_bundle_preferences": "Model preferences",
+  "cli_bundle_preferences_count": "{count} modes",
   "cli_bundle_present_chars": "included ({chars} chars)",
   "cli_bundle_preview_hint": "Preview only (nothing written). Run again with --yes to save {path}.",
   "cli_bundle_preview_title": "project export preview",

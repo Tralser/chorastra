@@ -122,7 +122,7 @@ def _get_events(h, st, qs, _root):
     try:
         since = int(qs.get("since", ["0"])[0] or 0)
     except ValueError:
-        return h._send(400, {"error": "since inválido"})
+        return h._send(400, {"error": "Invalid since parameter"})
     rows = st.query("SELECT seq, ts, task_id, attempt_id, type FROM events WHERE seq>? ORDER BY seq "
                     "LIMIT 300", (since,))
     return h._send(200, rows)
@@ -169,7 +169,7 @@ def _get_ficha(h, _st, qs, _root):
     try:
         return h._send(200, {"texto": ficha.leer_version(h.server.home, proj, version)})
     except FileNotFoundError:
-        return h._send(404, {"error": "No existe esa versión de la ficha."})
+        return h._send(404, {"error": "Brief version not found."})
     except (PolicyError, ValueError) as e:
         return h._send(400, {"error": str(e)})
 
@@ -303,14 +303,14 @@ def _get_compare(h, st, qs, _root):
     tid = qs.get("task", [""])[0]
     t, att = st.task(tid)
     if not t:
-        return h._send(404, {"error": "no existe"})
+        return h._send(404, {"error": "Not found"})
     return h._send(200, compare(t, att))
 
 
 def _get_task(h, st, task_id: str):
     t, att = st.task(task_id)
     if not t:
-        return h._send(404, {"error": "no existe"})
+        return h._send(404, {"error": "Not found"})
     meta = json.loads(t["meta"] or "{}")
     t["meta"] = {k: meta.get(k) for k in ("data", "effort", "route", "context_refs", "verdict",
                                           "verdict_note", "selection", "source_task", "images",
@@ -374,7 +374,7 @@ def dispatch_get(h, st, parsed, root: Path):
         return fn(h, st, parse_qs(parsed.query), root)
     if parsed.path.startswith("/api/task/"):
         return _get_task(h, st, parsed.path.rsplit("/", 1)[-1])
-    return h._send(404, {"error": "ruta desconocida"})
+    return h._send(404, {"error": "Unknown route"})
 
 
 # --- POST body limits and raw upload handlers ---
@@ -428,29 +428,29 @@ def _post_context(h, body, _root):
     if not isinstance(proj, str) or not sessions.valid(proj) or (
         sess is not None and (not isinstance(sess, str) or not sessions.valid(sess))
     ) or not isinstance(prompt, str) or mode not in ("chat", "council", "audit", "plan", "agente"):
-        raise ValueError("Proyecto, sesión, mensaje o modo inválido")
+        raise ValueError("Invalid project, session, prompt, or mode")
     if budget is not None and not isinstance(budget, str):
-        raise ValueError("Presupuesto inválido")
+        raise ValueError("Invalid budget")
     providers = body.get("providers")
     if providers is not None and (not isinstance(providers, list) or len(providers) > 8
                                   or not all(isinstance(x, str) for x in providers)):
-        raise ValueError("Proveedores inválidos")
+        raise ValueError("Invalid providers")
     images_count = body.get("images", 0)
     if type(images_count) is not int or not 0 <= images_count <= 4:
-        raise ValueError("Imágenes inválidas")
+        raise ValueError("Invalid images")
     from .consumo import CONTEXT_PARTS
     raw_exclude = body.get("exclude") or []
     if not isinstance(raw_exclude, list) or not all(isinstance(x, str) and x in CONTEXT_PARTS for x in raw_exclude):
-        raise ValueError("Exclusiones inválidas")
+        raise ValueError("Invalid exclusions")
     excluded = set(raw_exclude)
     raw_files = body.get("files") or []
     if not isinstance(raw_files, list) or len(raw_files) > 5 or not all(isinstance(x, str) for x in raw_files):
-        raise ValueError("Archivos inválidos")
+        raise ValueError("Invalid files")
     raw_repo = body.get("repo")
     repo_path = None
     if raw_repo is not None and raw_repo != "":
         if not isinstance(raw_repo, str):
-            raise ValueError("Repositorio inválido")
+            raise ValueError("Invalid repository")
         cand = Path(raw_repo).expanduser()
         if cand.is_dir():
             repo_path = cand.resolve()
@@ -598,11 +598,11 @@ def _post_compaction(h, body, _root):
 def _post_ficha(h, body, _root):
     proj, texto = body.get("project"), body.get("texto")
     if not isinstance(proj, str) or not isinstance(texto, str) or len(texto) > ficha.MAX_CHARS:
-        raise ValueError(f"Se espera un proyecto y una ficha de hasta {ficha.MAX_CHARS} caracteres")
+        raise ValueError(f"Expected a project and brief up to {ficha.MAX_CHARS} characters")
     from .ficha_cli import guardar_manual
     anterior = body.get("anterior")
     if not isinstance(anterior, str):
-        raise ValueError("Se espera el contenido anterior de la ficha")
+        raise ValueError("Expected previous brief content")
     saved = guardar_manual(h.server.home, h._store(), proj, texto, anterior)
     if saved is None:
         return h._send(409, {"error": "La ficha cambió o se está actualizando. Vuelve a abrirla."})
@@ -622,9 +622,9 @@ def _post_chat(h, body, _root):
     proj = body.get("project")
     sess = body.get("session")
     if not isinstance(proj, str) or not isinstance(sess, str):
-        raise ValueError("project y session son obligatorios")
+        raise ValueError("project and session are required")
     if not {"title", "pinned", "estado"} & set(body):
-        raise ValueError("se espera title, pinned o estado")
+        raise ValueError("Expected title, pinned, or estado")
     st = h._store()
     if "title" in body and body["title"] is not None:
         proyectos.renombrar(st, proj, sess, body["title"])
@@ -703,7 +703,7 @@ def _post_fork(h, body, _root):
     from .ramas import bifurcar
     proj, sess, tid = body.get("project"), body.get("session"), body.get("task")
     if not all(isinstance(x, str) for x in (proj, sess, tid)) or not isinstance(body.get("include"), bool):
-        raise ValueError("se esperan project, session, task (cadenas) e include (booleano)")
+        raise ValueError("Expected project, session, task (strings), and include (boolean)")
     return h._send(200, bifurcar(h._store(), proj, sess, tid, body["include"]))
 
 
@@ -799,7 +799,7 @@ def _post_memory(h, body, root):
     else:
         nid = body.get("id")
         if not isinstance(nid, int) or action not in ("accept", "reject"):
-            raise ValueError("propuesta inválida")
+            raise ValueError("Invalid proposal")
         argv = [sys.executable, "-B", "-m", "chorastra", "memory", action, str(nid)]
     r = subprocess.run(argv, cwd=root, capture_output=True, text=True, encoding="utf-8",
                        errors="replace", stdin=subprocess.DEVNULL, timeout=30, env=h._child_env())
@@ -895,5 +895,5 @@ def dispatch_post(h, path: str, body: dict, root: Path):
     """Dispatch an authenticated JSON POST request to its handler."""
     fn = POST_ROUTES.get(path)
     if fn is None:
-        return h._send(404, {"error": "ruta desconocida"})
+        return h._send(404, {"error": "Unknown route"})
     return fn(h, body, root)

@@ -234,7 +234,7 @@ def _collect_chats(store, project: str, home: Path, user_home: Path | None) -> t
     return sessions_out, total_turns, total_answers, secrets_n, paths_n
 
 
-EXPORT_OPTIONAL_PARTS = frozenset({"knowledge", "notes", "chats", "templates"})
+EXPORT_OPTIONAL_PARTS = frozenset({"knowledge", "notes", "chats", "templates", "preferences"})
 
 
 def prepare_export(
@@ -344,7 +344,13 @@ def prepare_export(
     if templates_out:
         files["templates.json"] = (json.dumps(templates_out, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
-    empty = not (brief_clean or inst_clean or k_included or notes_out or chats_out or templates_out)
+    # Optional model preferences per mode (validated on import).
+    from . import model_preferences as _mp
+    prefs_out = {} if "preferences" in excl else _mp.get(store, project)
+    if prefs_out:
+        files["model_preferences.json"] = (json.dumps(prefs_out, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+    empty = not (brief_clean or inst_clean or k_included or notes_out or chats_out or templates_out or prefs_out)
     preview = {
         "project": project,
         "schema_version": SCHEMA_VERSION,
@@ -355,6 +361,7 @@ def prepare_export(
         "notes": {"count": len(notes_out), "by_kind": notes_by_kind},
         "chats": {"sessions": len(chats_out), "turns": total_turns, "answers": total_answers},
         "templates": len(templates_out),
+        "preferences": len(prefs_out),
         "redactions": {"secrets": secrets_n, "paths": paths_n},
         "empty": empty,
     }
@@ -520,6 +527,24 @@ def import_bundle(
     _import_chats(home, store, project, entries, summary, cfg, user_home)
     added = templates.import_entries(store, project, template_entries) if template_entries else 0
     summary.update(templates_added=added, templates_skipped=len(template_entries) - added)
+
+    prefs_added = prefs_skipped = 0
+    if "model_preferences.json" in entries:
+        from . import model_preferences as _mp
+        from .policy import load_config
+        eff_cfg = cfg if cfg is not None else load_config(home)
+        try:
+            raw_prefs = json.loads(entries["model_preferences.json"].decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            raw_prefs = None
+        if isinstance(raw_prefs, dict):
+            for mode_name, sel in raw_prefs.items():
+                try:
+                    _mp.update(store, eff_cfg, project, mode_name, sel)
+                    prefs_added += 1
+                except (PolicyError, ValueError):
+                    prefs_skipped += 1
+    summary.update(preferences_added=prefs_added, preferences_skipped=prefs_skipped)
 
     return summary
 
