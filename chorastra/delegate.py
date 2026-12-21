@@ -39,6 +39,12 @@ def find_function(source: str, name: str):
     raise LookupError(f"Función {name} no encontrada")
 
 
+_SHELL_EXECUTABLES = frozenset({
+    "cmd", "powershell", "pwsh", "bash", "sh", "zsh", "dash", "ksh",
+    "fish", "wsl", "mshta", "rundll32", "cscript", "wscript",
+})
+
+
 def parse_test_command(command: str | list[str], timeout: int = 300) -> list[str]:
     """Parse and validate a delegation test command, rejecting shell shims."""
     if isinstance(command, list):
@@ -59,6 +65,13 @@ def parse_test_command(command: str | list[str], timeout: int = 300) -> list[str
     except (TypeError, ValueError) as e:
         raise PolicyError(messages.text("sec_delegate_test_cmd_invalid", reason=str(e))) from e
     exe = argv[0]
+    exe_stem = Path(exe).name.lower()
+    for ext in (".exe", ".cmd", ".bat", ".com"):
+        if exe_stem.endswith(ext):
+            exe_stem = exe_stem[: -len(ext)]
+            break
+    if exe_stem in _SHELL_EXECUTABLES:
+        raise PolicyError(messages.text("sec_delegate_test_cmd_invalid", reason=f"shell executable rejected: {exe}"))
     if exe.lower() != "python":
         try:
             adapters.native_exe(exe)

@@ -95,6 +95,16 @@ def _parse_pedidas(provider: str, pedidas: list[str] | None) -> tuple[bool, str 
     return quiere_web, mcp_ruta, claves
 
 
+def _has_symlink_component(path: Path) -> bool:
+    cur = Path(path.anchor) if path.is_absolute() else Path()
+    parts = path.parts[1:] if path.is_absolute() else path.parts
+    for part in parts:
+        cur = cur / part
+        if cur.is_symlink() or (hasattr(cur, "is_junction") and cur.is_junction()):
+            return True
+    return False
+
+
 def flags(provider: str, pedidas: list[str] | None) -> list[str]:
     """Returns the tool flags for the given client, all off by default."""
     quiere_web, mcp_ruta, _ = _parse_pedidas(provider, pedidas)
@@ -118,7 +128,7 @@ def flags(provider: str, pedidas: list[str] | None) -> list[str]:
             if "\x00" in mcp_ruta or mcp_ruta.lstrip().startswith("-"):
                 raise PolicyError(messages.text("sec_mcp_path_rejected", path=mcp_ruta))
             raw_mcp = Path(mcp_ruta)
-            if raw_mcp.is_symlink():
+            if _has_symlink_component(raw_mcp):
                 raise PolicyError(messages.text("sec_mcp_path_rejected", path=mcp_ruta))
             resolved_mcp = raw_mcp.resolve()
             if is_protected(resolved_mcp) or resolved_mcp.suffix.lower() != ".json" or not resolved_mcp.is_file():
@@ -224,6 +234,13 @@ def es_irreversible(args: list[str]) -> bool:
     return (args[0], args[1]) in _GH_IRREVERSIBLE
 
 
+def _is_gh_web_flag(arg: str) -> bool:
+    if arg in ("--web", "-w") or arg.startswith(("--web=", "-w=")):
+        return True
+    head = arg.split("=", 1)[0]
+    return re.fullmatch(r"-[A-Za-z]+", head) is not None and "w" in head[1:]
+
+
 def gh_argv(args: list[str], si: bool = False) -> list[str]:
     """Builds ['gh', *args] applying the read-only/irreversibility policy."""
     _validar_lista_str(args, "args")
@@ -232,13 +249,7 @@ def gh_argv(args: list[str], si: bool = False) -> list[str]:
     if len(args) < 2:
         raise PolicyError("Se requiere al menos grupo y subcomando de gh")
     pre_dd = args[:args.index("--")] if "--" in args else args
-    if any(
-        arg == "--web"
-        or arg.startswith("--web=")
-        or arg == "-w"
-        or (re.fullmatch(r"-[A-Za-z]+", arg) is not None and "w" in arg[1:])
-        for arg in pre_dd
-    ):
+    if any(_is_gh_web_flag(arg) for arg in pre_dd):
         raise PolicyError(messages.text("sec_gh_web_forbidden"))
 
     par = (args[0], args[1])

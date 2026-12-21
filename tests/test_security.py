@@ -391,7 +391,11 @@ class TestServerOriginAndCsp(unittest.TestCase):
             self.assertNotIn("#t=", url_p)
             self.assertIn("#code=", url_p)
             # Check Origin and Sec-Fetch-Site rejection
-            for bad_hdrs in ({"Origin": "https://untrusted.example"}, {"Sec-Fetch-Site": "cross-site"}):
+            for bad_hdrs in (
+                {"Origin": "https://untrusted.example"},
+                {"Sec-Fetch-Site": "cross-site"},
+                {"Sec-Fetch-Site": "same-site"},
+            ):
                 st, _, _ = self._raw_http_port(port_p, "GET", "/messages.js", bad_hdrs)
                 self.assertEqual(st, 403)
             # Check unauthenticated POST does not wait to read body
@@ -663,6 +667,100 @@ class TestLocalFileAndProcessBoundaries(unittest.TestCase):
             ):
                 bundle.import_bundle(home, store, source)
             read_bytes.assert_not_called()
+
+    def test_residual_hardening_gh_mcp_argv_shells_and_bundle_metadata(self):
+        # 1. gh_argv rejects inline -w= forms
+        for bad in (["pr", "view", "1", "-w=true"], ["pr", "view", "1", "-w=1"], ["issue", "view", "2", "-aw=true"]):
+            with self.subTest(args=bad), self.assertRaises(PolicyError):
+                herramientas.gh_argv(bad)
+
+        # 2. mcp: rejects symlinked parent directories, not only the leaf file
+        with tempfile.TemporaryDirectory() as tmp:
+            parent = Path(tmp) / "linkdir"
+            parent.mkdir()
+            cfg = parent / "mcp.json"
+            cfg.write_text("{}", encoding="utf-8")
+            with patch.object(Path, "is_symlink", lambda p: p.name == "linkdir"):
+                with self.assertRaises(PolicyError):
+                    herramientas.flags("claude", [f"mcp:{cfg}"])
+
+        # 3. write_argv redacts inline flag=value forms
+        with tempfile.TemporaryDirectory() as tmp:
+            wd = Path(tmp)
+            runner.write_argv(
+                wd,
+                ["claude", "-p=secret prompt", "--mcp-config=C:/tmp/mcp.json", "-i=C:/tmp/img.png", "--model", "m1"],
+                "secret prompt",
+            )
+            saved = json.loads((wd / "argv.json").read_text(encoding="utf-8"))
+            self.assertNotIn("secret prompt", " ".join(saved))
+            self.assertNotIn("mcp.json", " ".join(saved))
+            self.assertNotIn("img.png", " ".join(saved))
+            self.assertIn("--model", saved)
+
+        # 4. parse_test_command rejects shell interpreters
+        for shell_cmd in ("cmd.exe /c echo ok", "powershell -Command 1", "bash -c true", ["sh", "-c", "id"]):
+            with self.subTest(shell_cmd=shell_cmd), self.assertRaises(PolicyError):
+                delegate.parse_test_command(shell_cmd)
+
+        # 5. bundle import sanitizes attempt model, verdict, and task metadata
+        import zipfile
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            store = Store(home / "chorastra.db")
+            fake_secret = "ghp_" + "A" * 32
+            manifest = {
+                "format": bundle.BUNDLE_FORMAT,
+                "schema_version": bundle.SCHEMA_VERSION,
+                "project": "safeproj",
+            }
+            chats = [{
+                "session": "s1",
+                "title": "Chat",
+                "turns": [{
+                    "kind": "ask",
+                    "status": "completed",
+                    "objective": "hello",
+                    "meta": {
+                        "data": "bogus_class",
+                        "effort": "extreme",
+                        "verdict": {"evil": 1},
+                        "verdict_by": "attacker",
+                        "automatic_audit": "yes",
+                    },
+                    "attempts": [{
+                        "provider": "claude",
+                        "model": f"claude-{fake_secret}",
+                        "status": "succeeded",
+                        "output": "ok",
+                        "usage": {"input_total": True, "output": 5},
+                        "verdict": {
+                            "value": "accepted",
+                            "by": "human",
+                            "note": f"token {fake_secret}",
+                            "extra": "drop-me",
+                        },
+                    }],
+                }],
+            }]
+            zpath = home / "in.zip"
+            with zipfile.ZipFile(zpath, "w") as zf:
+                zf.writestr("manifest.json", json.dumps(manifest))
+                zf.writestr("chats.json", json.dumps(chats))
+            bundle.import_bundle(home, store, zpath, target_project="safeproj")
+            row = store.query("SELECT id, meta FROM tasks LIMIT 1")[0]
+            meta = json.loads(row["meta"])
+            self.assertNotIn("data", meta)
+            self.assertNotIn("effort", meta)
+            self.assertNotIn("verdict", meta)
+            self.assertNotIn("verdict_by", meta)
+            self.assertNotIn("automatic_audit", meta)
+            att = store.query("SELECT id, model, usage FROM attempts WHERE task_id=?", (row["id"],))[0]
+            self.assertNotIn(fake_secret, att["model"])
+            self.assertEqual(json.loads(att["usage"]), {"output": 5})
+            av = meta["attempt_verdicts"][att["id"]]
+            self.assertNotIn("extra", av)
+            self.assertNotIn(fake_secret, av["note"])
 
 
 if __name__ == "__main__":

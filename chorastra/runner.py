@@ -114,7 +114,10 @@ def write_argv(workdir: Path, argv: list[str], prompt: str) -> None:
     red: list[str] = []
     prev = ""
     for x in argv:
-        if prev in ("--mcp-config", "-i") or (prev == "-p" and not x.startswith("-")):
+        inline_flag = next((flag for flag in ("--mcp-config=", "-i=", "-p=") if x.startswith(flag)), None)
+        if inline_flag is not None:
+            red.append(f"{inline_flag}<{len(x) - len(inline_flag)} caracteres>")
+        elif prev in ("--mcp-config", "-i") or (prev == "-p" and not x.startswith("-")):
             red.append(f"<{len(x)} caracteres>")
         elif (prompt and prompt in x) or len(x) > 400:
             red.append(f"<{len(x)} caracteres>")

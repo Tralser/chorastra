@@ -15,7 +15,40 @@ import zipfile
 from pathlib import Path
 
 from . import adjuntos, ficha, memory, messages, proyectos, sessions, templates, term
-from .policy import PolicyError, is_protected
+from .policy import DATA_CLASSES, PolicyError, is_protected
+
+_ALLOWED_EFFORTS = frozenset({"none", "low", "medium", "high", "xhigh", "max"})
+_ALLOWED_VERDICTS = frozenset({"accepted", "rejected", "aceptada", "rechazada"})
+_ALLOWED_REVIEWERS = frozenset({"human", "claude", "humano"})
+
+
+def _clean_model_name(raw, home: Path, user_home: Path | None) -> str | None:
+    if not isinstance(raw, str):
+        return None
+    trimmed = raw.strip()[:120]
+    if not trimmed:
+        return None
+    clean, _, _ = sanitize_text(trimmed, home, user_home=user_home)
+    return clean
+
+
+def _clean_verdict(raw, home: Path, user_home: Path | None) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
+    out: dict = {}
+    val = raw.get("value")
+    if isinstance(val, str) and val in _ALLOWED_VERDICTS:
+        out["value"] = val
+    by = raw.get("by")
+    if isinstance(by, str) and by in _ALLOWED_REVIEWERS:
+        out["by"] = by
+    note = raw.get("note")
+    if isinstance(note, str) and note.strip():
+        out["note"], _, _ = sanitize_text(note[:1000], home, user_home=user_home)
+    ts = raw.get("ts")
+    if isinstance(ts, (int, float)) and not isinstance(ts, bool):
+        out["ts"] = float(ts)
+    return out or None
 
 BUNDLE_FORMAT = "chorastra-project-bundle"
 SCHEMA_VERSION = 1
@@ -635,7 +668,7 @@ def _import_chats(home, store, project, entries, summary, cfg, user_home):
                 specs = [
                     {
                         "provider": str(a["provider"])[:20],
-                        "model": a.get("model"),
+                        "model": _clean_model_name(a.get("model"), home, user_home),
                         "simulated": bool(a.get("simulated", False)),
                         "prompt_sha": None,
                         "prompt_chars": len(obj_clean),
@@ -643,11 +676,17 @@ def _import_chats(home, store, project, entries, summary, cfg, user_home):
                     for a in raw_atts
                 ]
                 raw_meta = t_item.get("meta") if isinstance(t_item.get("meta"), dict) else {}
-                tmeta = {
-                    k: raw_meta[k]
-                    for k in ("data", "effort", "verdict", "verdict_by", "automatic_audit")
-                    if raw_meta.get(k) is not None
-                }
+                tmeta = {}
+                if isinstance(raw_meta.get("data"), str) and raw_meta["data"] in DATA_CLASSES:
+                    tmeta["data"] = raw_meta["data"]
+                if isinstance(raw_meta.get("effort"), str) and raw_meta["effort"] in _ALLOWED_EFFORTS:
+                    tmeta["effort"] = raw_meta["effort"]
+                if isinstance(raw_meta.get("verdict"), str) and raw_meta["verdict"] in _ALLOWED_VERDICTS:
+                    tmeta["verdict"] = raw_meta["verdict"]
+                if isinstance(raw_meta.get("verdict_by"), str) and raw_meta["verdict_by"] in _ALLOWED_REVIEWERS:
+                    tmeta["verdict_by"] = raw_meta["verdict_by"]
+                if isinstance(raw_meta.get("automatic_audit"), bool):
+                    tmeta["automatic_audit"] = raw_meta["automatic_audit"]
                 tmeta["project"] = project
                 tmeta["session"] = sname
                 kind = t_item.get("kind") if t_item.get("kind") in ("ask", "council", "critique", "synthesize", "plan") else "ask"
@@ -657,15 +696,16 @@ def _import_chats(home, store, project, entries, summary, cfg, user_home):
                     for aid, a in zip(aids, raw_atts):
                         out_clean, _, _ = sanitize_text(str(a.get("output") or ""), home, user_home=user_home)
                         usage = a.get("usage") if isinstance(a.get("usage"), dict) else {}
-                        safe_u = {k: usage[k] for k in ("input_total", "input_cached", "output", "reasoning") if usage.get(k) is not None}
+                        safe_u = {k: usage[k] for k in ("input_total", "input_cached", "output", "reasoning") if isinstance(usage.get(k), (int, float)) and not isinstance(usage.get(k), bool)}
                         st_val = a.get("status") if a.get("status") in ("succeeded", "failed", "rate_limited", "timeout", "cancelled", "interrupted") else "succeeded"
                         c.execute(
                             "UPDATE attempts SET status=?, started_at=?, ended_at=?, duration_s=?, output=?, usage=? WHERE id=?",
                             (st_val, a.get("started_at") or created_at, a.get("ended_at") or updated_at,
                              a.get("duration_s"), out_clean, json.dumps(safe_u, ensure_ascii=False), aid),
                         )
-                        if isinstance(a.get("verdict"), dict):
-                            att_verdicts[aid] = a["verdict"]
+                        clean_av = _clean_verdict(a.get("verdict"), home, user_home)
+                        if clean_av is not None:
+                            att_verdicts[aid] = clean_av
                     if att_verdicts:
                         tmeta["attempt_verdicts"] = att_verdicts
                     t_status = t_item.get("status") if t_item.get("status") in ("completed", "partial", "failed", "cancelled") else "completed"

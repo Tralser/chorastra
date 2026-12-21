@@ -108,7 +108,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _origin_ok(self):
         sfs = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
-        if sfs == "cross-site":
+        if sfs and sfs not in ("same-origin", "none"):
             return False
         origin = (self.headers.get("Origin") or "").strip()
         if origin:
