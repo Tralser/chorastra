@@ -142,12 +142,26 @@ def cmd_ask(a):
         if mention_res["items"]:
             attached = ", ".join(f"{m['raw']} (~{m['tokens']} tok)" for m in mention_res["items"])
             print(msg_text("cli_mentions_attached", cfg, items=attached), file=sys.stderr)
-        context, refs = build_context(files, max(0, budget - mention_res["total_chars"]) if mention_res["total_chars"] else budget)
+        checks_block = ""
+        if getattr(a, "with_checks", False):
+            from .pruebas import project_failures
+            chk = project_failures(home, a.project, repo_root)
+            if not chk["configured"]:
+                print(msg_text("checks_not_configured", cfg), file=sys.stderr)
+            elif chk["ok"]:
+                print(msg_text("checks_all_passed", cfg, duration=chk["duration_s"]), file=sys.stderr)
+            else:
+                checks_block = f"## Current check failures ({chk['command']}, exit {chk['rc']})\n{chk['summary']}"
+                print(msg_text("cli_checks_attached", cfg, rc=chk["rc"], tokens=len(checks_block) // 4), file=sys.stderr)
+        context, refs = build_context(files, max(0, budget - mention_res["total_chars"] - len(checks_block)) if (mention_res["total_chars"] or checks_block) else budget)
         if mention_res["text"]:
             context = f"{context}\n\n{mention_res['text']}" if context else mention_res["text"]
             for m in mention_res["items"]:
                 if m["chars"]:
                     refs.append({"mention": m["raw"], "path": m.get("path"), "chars": m["chars"]})
+        if checks_block:
+            context = f"{context}\n\n{checks_block}" if context else checks_block
+            refs.append({"checks": True, "chars": len(checks_block)})
         if selection and selection["omitted"]:
             context += "\n\nOmitido por presupuesto (pídelo si lo necesitas): " + \
                        ", ".join(o["spec"] for o in selection["omitted"])

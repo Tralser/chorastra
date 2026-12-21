@@ -183,6 +183,38 @@ function scheduleContext() {
 }
 $("contextPreview").onclick = () => openPanel("contexto");
 $("costEstimate").onclick = () => openPanel("contexto");
+if ($("checksBtn")) {
+  $("checksBtn").onclick = async () => {
+    const btn = $("checksBtn");
+    const hint = $("hint");
+    btn.disabled = true;
+    if (hint) hint.textContent = uiText("checks_running");
+    try {
+      const repo = typeof folderOf === "function" ? (folderOf() || null) : null;
+      const [code, res] = await api("/api/checks", { project: view?.project || "general", repo });
+      if (code !== 200) throw Error((res && res.error) || uiText("checks_error"));
+      if (!res.configured) {
+        if (hint) hint.textContent = uiText("checks_not_configured");
+        return;
+      }
+      if (res.ok) {
+        if (hint) hint.textContent = uiText("checks_all_passed", { duration: res.duration_s ?? 0 });
+        return;
+      }
+      const block = uiText("checks_prompt_block", { command: res.command, rc: res.rc, summary: res.summary });
+      const ta = $("prompt");
+      ta.value = ta.value.trim() ? ta.value.replace(/\s+$/, "") + "\n\n" + block : block;
+      ta.focus();
+      if (hint) hint.textContent = uiText("checks_attached_hint", { rc: res.rc });
+      contextKey = undefined;
+      scheduleContext();
+    } catch (e) {
+      if (hint) hint.textContent = String(e.message || e);
+    } finally {
+      btn.disabled = false;
+    }
+  };
+}
 function panelContext(p) {
   scheduleContext();
   p.append(el("h2", null, uiText("context")));

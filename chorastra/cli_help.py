@@ -307,6 +307,8 @@ def build_parser(labels: dict[str, str]) -> argparse.ArgumentParser:
     q.add_argument("--exclude", dest="exclude", action="append", type=exclude_part_type,
                    metavar="{instructions,memory,knowledge,history,files}",
                    help=labels["cli_help_ask_exclude"])
+    q.add_argument("--with-checks", dest="with_checks", action="store_true",
+                   help=labels["cli_help_ask_with_checks"])
     q.add_argument("--continue", dest="continue_from", metavar="ATTEMPT",
                    help=labels["cli_help_ask_resume"])
     q.add_argument("--and", dest="more", action="append", metavar="QUESTION",

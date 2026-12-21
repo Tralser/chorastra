@@ -65,6 +65,77 @@ def run(argv: list[str], cwd: Path, timeout: int) -> dict:
             "salida": "\n".join(lines[-60:])}
 
 
+_FAILURE_MARKERS = (
+    "FAIL:", "ERROR:", "FAILED", "Traceback (most recent call last):",
+    "AssertionError", "SyntaxError", "TypeError", "NameError", "ImportError",
+    "ModuleNotFoundError", "RuntimeError", "ValueError", "KeyError", "AttributeError",
+    "Exception:", "error[", "error TS", "--- FAIL:", "::test_", "  File \"",
+)
+
+
+def extract_failures(output: str, max_chars: int = 3500) -> str:
+    """Deterministically extract concise failing lines and tracebacks (0 tokens)."""
+    lines = (output or "").splitlines()
+    if not lines:
+        return ""
+    picked: list[str] = []
+    seen: set[int] = set()
+    in_trace = False
+    for idx, line in enumerate(lines):
+        stripped = line.strip()
+        if "Traceback (most recent call last):" in line:
+            in_trace = True
+        is_hit = in_trace or any(marker in line for marker in _FAILURE_MARKERS)
+        if is_hit:
+            for j in range(max(0, idx - 1), min(len(lines), idx + 2)):
+                if j not in seen:
+                    seen.add(j)
+                    picked.append(lines[j])
+            if in_trace and stripped and not line.startswith((" ", "\t", "Traceback")):
+                if any(tok in line for tok in ("Error", "Exception")):
+                    in_trace = False
+    if not picked:
+        picked = lines[-40:]
+    text = "\n".join(picked).strip()
+    if len(text) > max_chars:
+        text = text[: max_chars - 16].rstrip() + "\n... [truncated]"
+    return text
+
+
+def project_failures(home: Path, project: str, folder: Path, *, max_chars: int = 3500) -> dict:
+    """Run the project's approved test command at 0 tokens and return concise failures."""
+    from .bundle import sanitize_text
+    cwd = Path(folder).expanduser().resolve()
+    if not cwd.is_dir() or is_protected(cwd):
+        raise PolicyError("The check folder is not available.")
+    settings = permisos.get(home, project)
+    argv, timeout = settings.get("pruebas"), settings.get("pruebas_timeout_s", TIMEOUT)
+    validate(argv, timeout)
+    if argv is None:
+        return {"configured": False, "ok": None, "summary": "", "command": "", "rc": None, "duration_s": 0.0}
+    result = run(argv, cwd, timeout)
+    command = " ".join(argv)
+    if result["rc"] == 0:
+        return {
+            "configured": True,
+            "ok": True,
+            "summary": "",
+            "command": command,
+            "rc": 0,
+            "duration_s": result["duracion"],
+        }
+    raw_summary = extract_failures(result["salida"], max_chars=max_chars)
+    clean_summary, _, _ = sanitize_text(raw_summary, Path(home))
+    return {
+        "configured": True,
+        "ok": False,
+        "summary": clean_summary,
+        "command": command,
+        "rc": result["rc"],
+        "duration_s": result["duracion"],
+    }
+
+
 def status(meta: dict, scope: str) -> dict | None:
     return (meta.get("pruebas") or {}).get(scope)
 

@@ -703,6 +703,17 @@ def _post_pruebas(h, body, _root):
     return h._send(200, task_tests(h._store(), h.server.home, body.get("task"), body.get("scope")))
 
 
+def _post_checks(h, body, root):
+    from .pruebas import project_failures
+    from .sessions import valid
+    project = str(body.get("project") or "general").strip() or "general"
+    if not valid(project):
+        raise ValueError("invalid project")
+    raw_repo = str(body.get("repo") or "").strip()
+    folder = Path(raw_repo).expanduser() if raw_repo else Path(root)
+    return h._send(200, project_failures(h.server.home, project, folder))
+
+
 def _post_app_restart(h, body, root):
     if not getattr(h.server, "supervised", False) or body.get("confirm") is not True:
         raise PolicyError("El reinicio necesita confirmación desde la app.")
@@ -775,6 +786,7 @@ POST_ROUTES = {
     "/api/apply": _post_apply,
     "/api/undo": _post_undo,
     "/api/pruebas": _post_pruebas,
+    "/api/checks": _post_checks,
     "/api/app-restart": _post_app_restart,
     "/api/discard": _post_discard,
     "/api/memory": _post_memory,
