@@ -178,6 +178,8 @@ def _cmd_aplicar(args) -> int:
     if res["applied"]:
         store.set_meta(args.tarea, "agent.applied", applied=res, undone=None)
         permisos.record(store, args.tarea, "aplicar", "cli", archivos=res["applied"])
+        from .ficha_cli import al_terminar
+        al_terminar(store, home, args.tarea)
     out = [
         th.header(msg_text("cli_apply_title", cfg), args.tarea),
         "",
@@ -251,6 +253,9 @@ def _cmd_deshacer(args) -> int:
     res = workcopy.undo_apply(info, home, cp_rel)
     store.set_meta(tid, "agent.undone", undone=res)
     permisos.record(store, tid, "deshacer", "cli", archivos=res["reverted"])
+    if res.get("undone") or res.get("reverted"):
+        from .ficha_cli import quitar_hecho_tarea
+        quitar_hecho_tarea(store, home, tid)
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
         return 1 if res["conflicts"] else 0

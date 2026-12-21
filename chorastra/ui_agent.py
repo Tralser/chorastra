@@ -174,6 +174,8 @@ def post_apply(store, tid: str, selection) -> dict:
     if res["applied"]:
         store.set_meta(tid, "agent.applied", applied=res, undone=None)      # same shape as `chorastra apply`
         permisos.record(store, tid, "aplicar", "ui", archivos=res["applied"])
+        from .ficha_cli import al_terminar
+        al_terminar(store, store.path.parent, tid)
     return res
 
 
@@ -201,6 +203,9 @@ def post_undo(store, home: Path, tid: str) -> dict:
     res = workcopy.undo_apply(info, home, cp_rel)
     store.set_meta(tid_res, "agent.undone", undone=res)
     permisos.record(store, tid_res, "deshacer", "ui", archivos=res["reverted"])
+    if res.get("undone") or res.get("reverted"):
+        from .ficha_cli import quitar_hecho_tarea
+        quitar_hecho_tarea(store, home, tid_res)
     return {"task": tid_res, **res}
 
 

@@ -36,6 +36,9 @@ _ELEGIBLE_SQL = """
             kind = 'agent'
             AND status = 'completed'
             AND COALESCE(json_extract(meta, '$.verdict'), '') <> 'rechazada'
+            AND json_type(meta, '$.applied.applied') = 'array'
+            AND json_array_length(meta, '$.applied.applied') > 0
+            AND COALESCE(json_extract(meta, '$.undone.undone'), 0) = 0
         )
         OR (
             kind NOT IN ('plan', 'agent')
@@ -100,23 +103,44 @@ def elegibles(store, p: str, limite: int = 10) -> list[dict]:
 
 def evento_de(store, t: dict) -> dict:
     """Convert a task into an event compatible with ficha.actualizar."""
+    meta = json.loads(t["meta"] or "{}")
+    extra: dict[str, bool] = {}
     if t["kind"] == "plan":
-        meta = json.loads(t["meta"] or "{}")
         pasos = (meta.get("plan") or {}).get("pasos") or []
         resultado = "\n".join(
             f"{paso['n']}. [{paso['ejecutor']}] {paso['tarea']}"
             for paso in pasos
         )
         tipo = "plan"
+        extra["ejecutado"] = bool(meta.get("ejecutado"))
     else:
         tipo = "agente" if t["kind"] == "agent" else "chat"
         resultado = sessions.answer_of(store, t["id"])[1] or ""
+        if t["kind"] == "agent":
+            applied_meta = meta.get("applied") if isinstance(meta.get("applied"), dict) else {}
+            undone_meta = meta.get("undone") if isinstance(meta.get("undone"), dict) else {}
+            extra["applied"] = bool(applied_meta.get("applied"))
+            extra["undone"] = bool(undone_meta.get("undone"))
 
     return {
         "tipo": tipo,
         "objetivo": t["objective"],
         "resultado": resultado,
+        **extra,
     }
+
+
+def quitar_hecho_tarea(store, home, tid: str) -> bool:
+    """Remove a reverted agent task's Done line from its project brief."""
+    t, _ = store.task(tid)
+    if not t:
+        return False
+    meta = json.loads(t["meta"] or "{}")
+    proyecto = meta.get("project") or meta.get("proyecto")
+    if not sessions.valid(proyecto):
+        return False
+    kind = "agente" if t["kind"] == "agent" else t["kind"]
+    return ficha.quitar_hecho(Path(home), proyecto, t["objective"], kind=kind)
 
 
 def _adquirir_cerrojo(store, ruta: Path) -> os.stat_result | None:

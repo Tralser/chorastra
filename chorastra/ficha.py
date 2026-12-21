@@ -300,13 +300,26 @@ def _primera_frase(objetivo: str) -> str:
     return frase[:160].rstrip()
 
 
+def _turno_elegible_hecho(turno: dict) -> bool:
+    kind = turno.get("kind")
+    if kind in ("agente", "agent"):
+        if turno.get("applied") is False or bool(turno.get("undone")):
+            return False
+    elif kind == "plan":
+        if turno.get("ejecutado") is False:
+            return False
+    return True
+
+
 def _extractivo(previa: str, turnos: list[dict]) -> str:
-    """Append finished objectives without duplicating existing lines."""
+    """Append applied, non-undone edits and executed plans without duplicating lines."""
     secciones = parse(previa)
     hecho = secciones["Hecho"].splitlines()
     existentes = set(_lineas_comparables(previa))
 
     for turno in turnos:
+        if not _turno_elegible_hecho(turno):
+            continue
         frase = _primera_frase(turno["objective"])
         linea = f"- {turno['kind']}: {frase}".rstrip()
         clave = fold(linea)
@@ -319,6 +332,23 @@ def _extractivo(previa: str, turnos: list[dict]) -> str:
     return render(secciones)
 
 
+def quitar_hecho(home: Path, p: str, objetivo: str, kind: str = "agente") -> bool:
+    """Remove a matching entry from the Done (`Hecho`) section of the project sheet."""
+    previa = leer(home, p)
+    if not previa:
+        return False
+    secciones = parse(previa)
+    objetivo_linea = f"- {kind}: {_primera_frase(objetivo)}".rstrip()
+    clave = fold(objetivo_linea)
+    hecho = secciones["Hecho"].splitlines()
+    filtradas = [linea for linea in hecho if fold(linea.strip()) != clave]
+    if len(filtradas) == len(hecho):
+        return False
+    secciones["Hecho"] = "\n".join(filtradas)
+    guardar(home, p, render(secciones), fuente="undo")
+    return True
+
+
 def actualizar(
     home: Path,
     p: str,
@@ -328,9 +358,9 @@ def actualizar(
 ) -> dict:
     """Update the sheet from finished project events.
 
-    The caller passes completed plans, agents, and accepted chats. A local
-    summarizer (e.g. qwen-4b) is injected via the Resumidor contract;
-    without one, extractive mode is used.
+    The caller passes executed plans, applied non-undone agents, and accepted chats.
+    A local summarizer is injected via the Resumidor contract; without one,
+    extractive mode is used.
     """
     previa = leer(home, p)
     turnos = [
@@ -338,6 +368,7 @@ def actualizar(
             "objective": evento["objetivo"],
             "answer": evento["resultado"][:1500],
             "kind": evento["tipo"],
+            **({k: evento[k] for k in ("applied", "undone", "ejecutado") if k in evento}),
         }
         for evento in eventos
     ]
@@ -348,10 +379,15 @@ def actualizar(
     if resumidor is None:          # no model: extractive mode, not an error
         nueva = _extractivo(previa, turnos)
     else:
+        elegibles = [
+            {k: turno[k] for k in ("objective", "answer", "kind")}
+            for turno in turnos
+            if _turno_elegible_hecho(turno)
+        ]
         try:
             texto, fuente_modelo = resumidor(
                 previa,
-                [turno.copy() for turno in turnos],
+                elegibles,
                 MAX_CHARS,
             )
 

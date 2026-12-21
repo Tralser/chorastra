@@ -123,16 +123,18 @@ class TestFichaAuto(unittest.TestCase):
         self.tarea("plan")
         self.tarea("plan", ejecutado=False, verdict="aceptada")
         plan = self.tarea("plan", ejecutado=True)
-        agente = self.tarea("agent")
-        agente_sin_sesion = self.tarea("agent", proyecto=None)
+        agente = self.tarea("agent", applied={"applied": ["a.py"]})
+        self.tarea("agent")                                     # unapplied agent is excluded
+        self.tarea("agent", applied={"applied": ["a.py"]}, undone={"undone": True})  # undone agent is excluded
+        agente_sin_sesion = self.tarea("agent", proyecto=None, applied={"applied": ["b.py"]})
         self.store.set_meta(
             agente_sin_sesion,
             "prueba.proyecto",
             proyecto="p",
         )
-        self.tarea("agent", verdict="rechazada")
-        self.tarea("agent", estado="failed", verdict="aceptada")
-        self.tarea("agent", estado=None)
+        self.tarea("agent", verdict="rechazada", applied={"applied": ["c.py"]})
+        self.tarea("agent", estado="failed", verdict="aceptada", applied={"applied": ["c.py"]})
+        self.tarea("agent", estado=None, applied={"applied": ["c.py"]})
         chat = self.tarea(verdict="aceptada")
         consilio = self.tarea("consilio", verdict="aceptada")
         self.tarea(verdict="rechazada")
@@ -149,7 +151,7 @@ class TestFichaAuto(unittest.TestCase):
         )
 
     def test_project_prevalece_sobre_proyecto(self):
-        tid = self.tarea("agent", proyecto="otro")
+        tid = self.tarea("agent", proyecto="otro", applied={"applied": ["a.py"]})
         self.store.set_meta(tid, "prueba.proyecto", proyecto="p")
         self.assertEqual(ficha_cli.elegibles(self.store, "p"), [])
         self.assertEqual(
@@ -187,6 +189,7 @@ class TestFichaAuto(unittest.TestCase):
             "agent",
             objetivo="Editar",
             respuesta="Cambios listos",
+            applied={"applied": ["a.py"]},
         )
         self.tarea(
             objetivo="Pregunta",
@@ -205,11 +208,14 @@ class TestFichaAuto(unittest.TestCase):
                     "tipo": "plan",
                     "objetivo": "Plan de prueba",
                     "resultado": "1. [agy] Preparar\n2. [local] Revisar",
+                    "ejecutado": True,
                 },
                 {
                     "tipo": "agente",
                     "objetivo": "Editar",
                     "resultado": "Cambios listos",
+                    "applied": True,
+                    "undone": False,
                 },
                 {
                     "tipo": "chat",
@@ -226,7 +232,7 @@ class TestFichaAuto(unittest.TestCase):
 
     def test_actualizacion_local_marca_y_no_repite(self):
         chat = self.tarea(verdict="aceptada")
-        agente = self.tarea("agent", objetivo="Segundo trabajo")
+        agente = self.tarea("agent", objetivo="Segundo trabajo", applied={"applied": ["a.py"]})
         otro = self.tarea(proyecto="otro", verdict="aceptada")
         adapter = AdaptadorSimulado(
             "<think>razonamiento</think>\n## Hecho\n- Ambos trabajos listos"
@@ -508,7 +514,7 @@ class TestFichaAuto(unittest.TestCase):
         popen.assert_not_called()
 
     def test_al_terminar_usa_el_proyecto_del_agente_sin_sesion(self):
-        tid = self.tarea("agent", proyecto=None)
+        tid = self.tarea("agent", proyecto=None, applied={"applied": ["a.py"]})
         self.store.set_meta(tid, "prueba.proyecto", proyecto="agente-local")
         popen = Mock()
 

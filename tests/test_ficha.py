@@ -716,3 +716,74 @@ class TestAgenteRecibeLaMemoria(unittest.TestCase):
             self.assertIn("Integrar el paquete de proyecto", Espia.visto)
             self.assertIn("## Task\nCrea hola.txt", Espia.visto)
             agent.workcopy.discard(agent.info_of(store, tid), home=home)
+
+
+class TestHechoSoloAplicado(unittest.TestCase):
+    def test_extractivo_and_quitar_hecho_filter_unapplied_undone_and_unexecuted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            p = "demo"
+            eventos = [
+                {"tipo": "agente", "objetivo": "Unapplied edit.", "resultado": "ok", "applied": False, "undone": False},
+                {"tipo": "agente", "objetivo": "Undone edit.", "resultado": "ok", "applied": True, "undone": True},
+                {"tipo": "agente", "objetivo": "Applied edit.", "resultado": "ok", "applied": True, "undone": False},
+                {"tipo": "plan", "objetivo": "Unexecuted plan.", "resultado": "1. step", "ejecutado": False},
+                {"tipo": "plan", "objetivo": "Executed plan.", "resultado": "1. step", "ejecutado": True},
+            ]
+            res = ficha.actualizar(home, p, eventos)
+            self.assertEqual(res["estado"], "aplicada")
+            hecho = ficha.parse(ficha.leer(home, p))["Hecho"]
+            self.assertNotIn("Unapplied edit.", hecho)
+            self.assertNotIn("Undone edit.", hecho)
+            self.assertNotIn("Unexecuted plan.", hecho)
+            self.assertIn("- agente: Applied edit.", hecho)
+            self.assertIn("- plan: Executed plan.", hecho)
+
+            removed = ficha.quitar_hecho(home, p, "Applied edit.", kind="agente")
+            self.assertTrue(removed)
+            hecho_after = ficha.parse(ficha.leer(home, p))["Hecho"]
+            self.assertNotIn("Applied edit.", hecho_after)
+            self.assertIn("- plan: Executed plan.", hecho_after)
+
+    def test_elegibles_and_undo_remove_done_line(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from test_agent import _git, _init_repo
+        from chorastra import ficha_cli, ui_agent, workcopy
+        from chorastra.store import Store
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo, home = root / "repo", root / "home"
+            home.mkdir()
+            _init_repo(repo)
+            (repo / "hello.txt").write_text("before\n", encoding="utf-8")
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-m", "init")
+            store = Store(home / "chorastra.db")
+
+            t_unapplied, (a1,) = store.create_task(
+                "agent", "Draft only edit", [{"provider": "fake", "simulated": False}],
+                meta={"project": "demo"},
+            )
+            store.attempt_finish(a1, "succeeded", output="draft")
+
+            t_applied, (a2,) = store.create_task(
+                "agent", "Change hello text", [{"provider": "fake", "simulated": False}],
+                meta={"project": "demo"},
+            )
+            store.attempt_finish(a2, "succeeded", output="done")
+            info = workcopy.prepare(repo, home, t_applied)
+            (Path(info["cwd"]) / "hello.txt").write_text("after\n", encoding="utf-8")
+            store.set_meta(t_applied, "agent.workcopy", workcopy=info)
+            _, cp_dir = workcopy.new_checkpoint_dir(home, t_applied)
+            applied = workcopy.apply(info, {"hello.txt": None}, checkpoint_dir=cp_dir)
+            store.set_meta(t_applied, "agent.applied", applied=applied, undone=None)
+
+            self.assertEqual([r["id"] for r in ficha_cli.elegibles(store, "demo")], [t_applied])
+            ficha_cli.actualizar_pendientes(home, store, {"ficha_resumidor": None}, "demo", registry={})
+            self.assertIn("- agente: Change hello text", ficha.parse(ficha.leer(home, "demo"))["Hecho"])
+
+            ui_agent.post_undo(store, home, t_applied)
+            self.assertNotIn("Change hello text", ficha.parse(ficha.leer(home, "demo"))["Hecho"])
+            self.assertEqual(ficha_cli.elegibles(store, "demo"), [])
