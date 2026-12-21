@@ -376,6 +376,15 @@ function planResumeTargets(pl) {
     : uiText("plan_run_remaining", { count: targets.length });
   return { steps: targets, label };
 }
+const planSelectedSteps = new Map();
+function selectedPlanSteps(tid, validSteps) {
+  let set = planSelectedSteps.get(tid);
+  if (!set) {
+    set = new Set(validSteps);
+    planSelectedSteps.set(tid, set);
+  }
+  return set;
+}
 function chatStatus() {
   const pl = planOf(turns);
   if (pl && pl.live) return uiText("preparing_plan");

@@ -303,6 +303,106 @@ class ModesPolishTests(unittest.TestCase):
             self.assertNotIn(send_fixes, out["passTexts"])
             self.assertIn(repair_lbl, out["agentTexts"])
 
+    def test_council_model_picker_linked_reviews_chat_retry_and_plan_step_selection(self):
+        from ui_js_harness import node_available, run_ui_v2_probe
+        if not node_available():
+            self.skipTest("node not installed")
+        probe = r"""
+        const council = {
+          id: "T-c", kind: "ask", status: "completed", objective: "Compare", created_at: 100,
+          attempts: [
+            { id: "A-c1", provider: "claude", status: "succeeded", output: "One" },
+            { id: "A-c2", provider: "ollama", status: "succeeded", output: "Two" },
+          ],
+          orq: {},
+        };
+        const linkedCrit = {
+          id: "T-cr", kind: "critique", status: "completed", parent_id: "T-c", objective: "Critique", created_at: 110,
+          attempts: [{ id: "A-cr", provider: "claude", status: "succeeded", output: "Review" }],
+          orq: { source_task: "T-c" },
+        };
+        const single = {
+          id: "T-1", kind: "ask", status: "completed", objective: "Hello", created_at: 120,
+          attempts: [{ id: "A-1", provider: "ollama", status: "succeeded", output: "Hi" }],
+          orq: {},
+        };
+        const planTask = {
+          id: "T-p", kind: "plan", status: "completed", objective: "Build", created_at: 130,
+          attempts: [{ id: "A-p", provider: "claude", status: "succeeded" }],
+          orq: {
+            plan: {
+              pasos: [
+                { n: 1, ejecutor: "ollama", tarea: "Step one", valido: true },
+                { n: 2, ejecutor: "ollama", tarea: "Step two", valido: true },
+              ],
+            },
+          },
+        };
+        S = {
+          tasks: [council, linkedCrit, single, planTask],
+          attempts: [],
+          providers: [
+            { name: "claude", installed: true, commercial: true, models: ["sonnet", "opus"] },
+            { name: "ollama", installed: true, commercial: false, models: ["qwen"] },
+          ],
+        };
+        turns = [council, linkedCrit, single, planTask];
+        const collect = root => {
+          const out = [];
+          const walk = n => {
+            if (!n) return;
+            if (n.textContent && (!n.children || !n.children.length)) out.push(n.textContent);
+            for (const ch of n.children || []) walk(ch);
+          };
+          walk(root);
+          return out;
+        };
+        const councilTexts = collect(consilioEntry(council));
+        const menus = [];
+        const origMenu = ctxMenu;
+        ctxMenu = (_anchor, items) => { menus.push(items); };
+        councilFollowMenu(el("button"), council, "critique");
+        const topMenu = menus[0];
+        const claudeEntry = topMenu.find(it => it && it.label === "Claude");
+        claudeEntry.fn();
+        const modelMenu = menus[1];
+        ctxMenu = origMenu;
+        const singleItems = [];
+        const origWheel = wheel;
+        wheel = (_k, _lbl, fn) => { singleItems.push(...fn().filter(x => x && x.label).map(x => x.label)); return el("button"); };
+        turnActs(single, 1, null);
+        wheel = origWheel;
+        const pl = planOf([planTask]);
+        const pEl = planEntry(planTask, pl);
+        const checkboxes = [];
+        const walkCb = n => {
+          if (!n) return;
+          if (n.tagName === "INPUT" && n.type === "checkbox") checkboxes.push(n);
+          for (const ch of n.children || []) walkCb(ch);
+        };
+        walkCb(pEl);
+        checkboxes[1].checked = false;
+        checkboxes[1].onchange();
+        const planTexts = collect(pEl);
+        console.log(JSON.stringify({
+          councilTexts,
+          modelLabels: (modelMenu || []).filter(x => x && x.label).map(x => x.label),
+          singleItems,
+          checkboxCount: checkboxes.length,
+          planTexts,
+        }));
+        """
+        for lang, linked_lbl, default_lbl, retry_lbl, selected_lbl in [
+            ("en", "Critique · Claude", "Default model", "Retry with…", "Approve selected (1)"),
+            ("es", "Crítica · Claude", "Modelo por defecto", "Reintentar con…", "Aprobar seleccionados (1)"),
+        ]:
+            out = run_ui_v2_probe(probe, language=lang)
+            self.assertIn(linked_lbl, out["councilTexts"])
+            self.assertEqual(out["modelLabels"], [default_lbl, "sonnet", "opus"])
+            self.assertIn(retry_lbl, out["singleItems"])
+            self.assertEqual(out["checkboxCount"], 2)
+            self.assertIn(selected_lbl, out["planTexts"])
+
     def test_ui_chat_syntax_clean(self):
         for name in ("ui_core.js", "ui_chat.js", "ui_panels.js"):
             path = Path(ui.__file__).with_name(name)

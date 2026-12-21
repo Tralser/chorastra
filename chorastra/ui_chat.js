@@ -513,6 +513,23 @@ function consilioEntry(t) {
     synthBtn.onclick = e => { e.stopPropagation(); councilFollowMenu(synthBtn, t, "synthesize"); };
     acts.append(cmpBtn, critBtn, synthBtn);
     b.append(acts);
+    const linked = (typeof turns !== "undefined" && Array.isArray(turns) ? turns : []).filter(x =>
+      (x.parent_id === t.id || x.orq?.source_task === t.id) && (x.kind === "critique" || x.kind === "synthesize"));
+    if (linked.length) {
+      const linksRow = el("div", "council-acts");
+      for (const lx of linked) {
+        const prov = (lx.attempts && lx.attempts[0]?.provider) || "";
+        const lbl = uiText(lx.kind === "critique" ? "council_linked_critique" : "council_linked_synthesis",
+          { who: prov ? nice(prov) : lx.id });
+        const jb = ghostBtn(lbl, () => {
+          const node = document.querySelector(`[data-tid="${lx.id}"]`);
+          if (node && node.scrollIntoView) node.scrollIntoView({ block: "center" });
+        }, `${lx.id}:jump`);
+        jb.title = uiText("go_to_turn");
+        linksRow.append(jb);
+      }
+      b.append(linksRow);
+    }
     if (compareOpen.has(t.id)) b.append(councilCompareEl(t.id));
   }
   return e;
@@ -573,7 +590,19 @@ function councilFollowMenu(anchor, t, op) {
     return {
       label: nice(p.name),
       hint,
-      fn: () => run("follow", { tarea: t.id, op, by: p.name }),
+      fn: () => {
+        const models = Array.isArray(p.models) ? p.models.filter(Boolean) : [];
+        if (models.length <= 1) {
+          run("follow", { tarea: t.id, op, by: p.name });
+          return;
+        }
+        const mItems = [
+          { label: uiText("council_default_model"), hint: baseHint, fn: () => run("follow", { tarea: t.id, op, by: p.name }) },
+          "-",
+          ...models.map(m => ({ label: m, hint: nice(p.name), fn: () => run("follow", { tarea: t.id, op, by: p.name, model: m }) })),
+        ];
+        ctxMenu(anchor, mItems);
+      },
     };
   });
   ctxMenu(anchor, items);
@@ -605,8 +634,33 @@ function planEntry(t, pl) {
   b.append(byLine(uiText("who_proposes_plan", { who }), "var(--amber)", costSpan(t.attempts, orqTitle(t))));
   const ol = el("ol", "steps");
   const stepResults = new Map((o.step_results || []).map(r => [r.step, r]));
+  const canPickSteps = Boolean(pl && !pl.approvedAt && pl.valid);
+  const validNums = pl ? pl.steps.filter(x => x.valido).map(x => x.n) : [];
+  const chosenSteps = canPickSteps ? selectedPlanSteps(t.id, validNums) : null;
+  let approveBtn = null;
+  const syncApproveLabel = () => {
+    if (!approveBtn || !chosenSteps) return;
+    const count = validNums.filter(num => chosenSteps.has(num)).length;
+    approveBtn.disabled = count === 0;
+    approveBtn.textContent = count === validNums.length
+      ? uiText("approve_and_run")
+      : uiText("plan_approve_selected", { count });
+  };
   for (const s of (pl ? pl.steps : pasos.map(p => ({ ...p, state: p.valido ? "wait" : "bad" })))) {
-    const li = el("li", s.state === "wait" ? "" : s.state, s.tarea || uiText("no_task_label"));
+    const li = el("li", s.state === "wait" ? "" : s.state, "");
+    if (canPickSteps && s.valido && chosenSteps) {
+      const cb = el("input");
+      cb.type = "checkbox";
+      cb.checked = chosenSteps.has(s.n);
+      cb.setAttribute("aria-label", s.tarea || uiText("no_task_label"));
+      cb.onchange = () => {
+        if (cb.checked) chosenSteps.add(s.n);
+        else chosenSteps.delete(s.n);
+        syncApproveLabel();
+      };
+      li.append(cb, " ");
+    }
+    li.append(s.tarea || uiText("no_task_label"));
     let m = !s.valido ? uiText("step_invalid", { reason: s.motivo || "?" }) : s.state === "on" ? uiText("executor_working", { who: nice(s.ejecutor) })
       : s.state === "ok" ? uiText("executor_done", { who: nice(s.ejecutor) }) : s.state === "bad" ? uiText("executor_failed", { who: nice(s.ejecutor) }) : nice(s.ejecutor);
     const sr = stepResults.get(s.n);
@@ -650,7 +704,14 @@ function planEntry(t, pl) {
   } else if (pl && pl.valid) {
     b.append(el("div", "cost-line", uiText("plan_approval_note")));
     const r = el("div", "acts-row");
-    r.append(mainBtn(uiText("approve_and_run"), () => approvePlan(t.id), "go", `${t.id}:aprobar`),
+    approveBtn = mainBtn(uiText("approve_and_run"), () => {
+      const pickedNums = chosenSteps ? validNums.filter(num => chosenSteps.has(num)) : validNums;
+      if (!pickedNums.length) return;
+      if (pickedNums.length === validNums.length) approvePlan(t.id);
+      else resumePlan(t.id, pickedNums);
+    }, "go", `${t.id}:aprobar`);
+    syncApproveLabel();
+    r.append(approveBtn,
       mainBtn(uiText("view_in_panel"), () => openPanel("plan"), "", `${t.id}:panel`));
     b.append(r);
   }
@@ -755,7 +816,9 @@ function turnActs(t, n, step) {
         { label: uiText("implement_with"), hint: uiText("implement_with_hint"), fn: () => implementWithMenu(r, doneAtt.output) });
     }
     items.push(...(items.length ? ["-"] : []),
-      { label: uiText("edit_message"), fn: () => startEdit(t, n) }, { label: uiText("retry_short"), fn: () => retry(t) },
+      { label: uiText("edit_message"), fn: () => startEdit(t, n) },
+      { label: uiText("retry_short"), fn: () => retry(t) },
+      ...(isSingle ? [{ label: uiText("retry_with_other"), fn: () => retryWithMenu(r, t) }] : []),
       { label: uiText("fork_from_here"), hint: uiText("a_new_chat"), fn: () => branchHere(t) });
   }
   if (!items.length) return null;
@@ -852,8 +915,19 @@ async function fork(task, include) {
   return r;
 }
 async function branchHere(t) { const r = await fork(t.id, true); if (r) { await refresh(); openChat(r.project, r.session); } }
-async function retry(t) {
-  const provs = [...new Set(t.attempts.map(a => a.provider))];
+function retryWithMenu(anchor, t) {
+  const dataClass = (t.orq || {}).data || "personal";
+  const provs = installed().filter(p => dataClass !== "work" || !p.commercial)
+    .sort((a, b) => Number(a.commercial) - Number(b.commercial) || a.name.localeCompare(b.name));
+  if (!provs.length) { say(uiText("council_no_providers"), true); return; }
+  ctxMenu(anchor, provs.map(p => ({
+    label: nice(p.name),
+    hint: p.commercial ? uiText("paid_provider_short") : uiText("local_free_short"),
+    fn: () => retry(t, [p.name]),
+  })));
+}
+async function retry(t, forcedProvs) {
+  const provs = forcedProvs && forcedProvs.length ? forcedProvs : [...new Set(t.attempts.map(a => a.provider))];
   ask(uiText("retry_with", { providers: provs.map(nice).join(uiText("list_and")) }), uiText("retry_confirm_preview"),
     async () => {
       const r = await fork(t.id, false); if (!r) return;
