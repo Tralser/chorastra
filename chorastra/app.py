@@ -12,6 +12,7 @@ session token never appears on Edge's command line. The server shuts down when t
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import struct
 import subprocess
@@ -28,6 +29,28 @@ DEFAULT_PORT = 18800
 WINDOW_SIZE = (1440, 900)
 LOCK_POLL_S = 1.0          # one existence check per second while the window is open: negligible cost
 EDGE_SUBPATH = Path("Microsoft") / "Edge" / "Application" / "msedge.exe"
+WIN_BROWSER_SUBPATHS = (
+    EDGE_SUBPATH,
+    Path("Google") / "Chrome" / "Application" / "chrome.exe",
+    Path("BraveSoftware") / "Brave-Browser" / "Application" / "brave.exe",
+    Path("Chromium") / "Application" / "chrome.exe",
+)
+MAC_BROWSER_PATHS = (
+    Path("/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge"),
+    Path("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"),
+    Path("/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"),
+    Path("/Applications/Chromium.app/Contents/MacOS/Chromium"),
+)
+POSIX_BROWSER_NAMES = (
+    "microsoft-edge",
+    "microsoft-edge-stable",
+    "google-chrome",
+    "google-chrome-stable",
+    "chromium",
+    "chromium-browser",
+    "brave-browser",
+    "brave",
+)
 
 
 def find_edge(env=None, which=shutil.which) -> Path | None:
@@ -40,6 +63,39 @@ def find_edge(env=None, which=shutil.which) -> Path | None:
         base = env.get(var)
         if base and (Path(base) / EDGE_SUBPATH).is_file():
             return Path(base) / EDGE_SUBPATH
+    return None
+
+
+def find_browser(env=None, which=shutil.which, platform: str | None = None, home_dir: Path | None = None) -> Path | None:
+    """Find a Chromium-family browser supporting --app mode across Windows, macOS, and Linux."""
+    env = os.environ if env is None else env
+    plat = sys.platform if platform is None else platform
+    edge = find_edge(env, which)
+    if edge:
+        return edge
+    if plat == "win32":
+        for var in ("ProgramFiles(x86)", "ProgramFiles", "LOCALAPPDATA"):
+            base = env.get(var)
+            if not base:
+                continue
+            for rel in WIN_BROWSER_SUBPATHS:
+                cand = Path(base) / rel
+                if cand.is_file():
+                    return cand
+        for name in ("chrome", "brave", "chromium"):
+            hit = which(name)
+            if hit:
+                return Path(hit)
+        return None
+    if plat == "darwin":
+        user_home = Path.home() if home_dir is None else home_dir
+        for cand in (*MAC_BROWSER_PATHS, *(user_home / p.relative_to("/") for p in MAC_BROWSER_PATHS)):
+            if cand.is_file():
+                return cand
+    for name in POSIX_BROWSER_NAMES:
+        hit = which(name)
+        if hit:
+            return Path(hit)
     return None
 
 
@@ -62,7 +118,7 @@ def run_app(port: int = DEFAULT_PORT, home: Path | None = None, edge: Path | Non
             popen=subprocess.Popen, poll_s: float = LOCK_POLL_S, say=print) -> int:
     from . import messages
     home = home or state_home()
-    edge = edge or find_edge()
+    edge = edge or find_browser()
     if not edge:
         raise SystemExit(messages.text("app_err_no_edge", home=home))
     from .app_supervisor import spawn
@@ -76,8 +132,8 @@ def run_app(port: int = DEFAULT_PORT, home: Path | None = None, edge: Path | Non
     first_run = not profile.exists()
     proc = None
     try:
-        proc = popen(edge_argv(edge, url, profile, first_run),
-                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        kwargs = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.name == "nt" else {}
+        proc = popen(edge_argv(edge, url, profile, first_run), **kwargs)
         say(messages.text("app_window_opened", home=home, profile=profile))
         proc.wait()
         while lock_held(profile):          # window is held by another Edge instance using this profile
@@ -166,33 +222,99 @@ def gui_python() -> Path:
     return w if w.is_file() else exe
 
 
-def create_shortcut(folder: Path, home: Path, name: str = "Chorastra.lnk") -> Path:
-    """Create `<folder>/Chorastra.lnk` launching Chorastra with this interpreter. Does not overwrite."""
+def write_icon_png(path: Path, size: int = 256) -> Path:
+    """Write a standalone PNG icon for Linux desktop launchers."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(png(size, logo_rgba(size)))
+    return path
+
+
+def create_shortcut(folder: Path, home: Path, name: str | None = None, *, platform: str | None = None) -> Path:
+    """Create a native launcher in `folder` (.lnk on Windows, .desktop on Linux, .command on macOS). Never overwrites."""
     from . import messages
-    if os.name != "nt":
-        raise SystemExit(messages.text("app_err_shortcut_win", home=home))
+    plat = sys.platform if platform is None else platform
     folder, home = Path(folder).absolute(), Path(home).absolute()
-    lnk = folder / name
-    if lnk.exists():
-        raise SystemExit(messages.text("app_err_shortcut_exists", home=home, path=lnk))
     if not folder.is_dir():
         raise SystemExit(messages.text("app_err_folder_missing", home=home, folder=folder))
-    ico = write_icon(home / "chorastra.ico")
-    env = {**os.environ, "SYN_LNK": str(lnk), "SYN_EXE": str(gui_python()),
-           "SYN_CWD": str(checkout_root() or home), "SYN_ICO": str(ico),
-           "SYN_DESCRIPTION": messages.text("classic_title", home=home)}
-    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", LNK_SCRIPT], env=env,
-                       capture_output=True, text=True, timeout=60)
-    if r.returncode or not lnk.exists():
-        raise SystemExit(messages.text("app_err_shortcut_failed", home=home, detail=(r.stderr or r.stdout).strip()[:300]))
-    return lnk
+    cwd = checkout_root() or home
+    if plat == "win32":
+        target_name = name or "Chorastra.lnk"
+        lnk = folder / target_name
+        if lnk.exists():
+            raise SystemExit(messages.text("app_err_shortcut_exists", home=home, path=lnk))
+        ico = write_icon(home / "chorastra.ico")
+        env = {**os.environ, "SYN_LNK": str(lnk), "SYN_EXE": str(gui_python()),
+               "SYN_CWD": str(cwd), "SYN_ICO": str(ico),
+               "SYN_DESCRIPTION": messages.text("classic_title", home=home)}
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", LNK_SCRIPT], env=env,
+                           capture_output=True, text=True, timeout=60)
+        if r.returncode or not lnk.exists():
+            raise SystemExit(messages.text("app_err_shortcut_failed", home=home, detail=(r.stderr or r.stdout).strip()[:300]))
+        return lnk
+    if plat.startswith("linux"):
+        target_name = name or "chorastra.desktop"
+        desktop_file = folder / target_name
+        if desktop_file.exists():
+            raise SystemExit(messages.text("app_err_shortcut_exists", home=home, path=desktop_file))
+        icon_path = write_icon_png(home / "chorastra.png")
+        exec_cmd = " ".join(shlex.quote(part) for part in (sys.executable, "-B", "-m", "chorastra", "app"))
+        body = (
+            "[Desktop Entry]\n"
+            "Type=Application\n"
+            "Name=Chorastra\n"
+            f"Comment={messages.text('classic_title', home=home)}\n"
+            f"Exec={exec_cmd}\n"
+            f"Path={cwd}\n"
+            f"Icon={icon_path}\n"
+            "Terminal=false\n"
+            "Categories=Development;Utility;\n"
+        )
+        desktop_file.write_text(body, encoding="utf-8")
+        try:
+            os.chmod(desktop_file, 0o755)
+        except OSError:
+            pass
+        return desktop_file
+    if plat == "darwin":
+        target_name = name or "Chorastra.command"
+        script = folder / target_name
+        if script.exists():
+            raise SystemExit(messages.text("app_err_shortcut_exists", home=home, path=script))
+        cmd = " ".join(shlex.quote(part) for part in (sys.executable, "-B", "-m", "chorastra", "app"))
+        body = (
+            "#!/bin/sh\n"
+            f"cd {shlex.quote(str(cwd))} || exit 1\n"
+            f"exec {cmd}\n"
+        )
+        script.write_text(body, encoding="utf-8")
+        try:
+            os.chmod(script, 0o755)
+        except OSError:
+            pass
+        return script
+    raise SystemExit(messages.text("app_err_shortcut_win", home=home))
 
 
-def desktop() -> Path:
-    """Return the desktop directory reported by Windows."""
-    r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
-                        "[Environment]::GetFolderPath('Desktop')"], capture_output=True, text=True, timeout=30)
-    return Path(r.stdout.strip())
+def desktop(env=None, *, platform: str | None = None, home_dir: Path | None = None) -> Path:
+    """Return the user's desktop directory on Windows, Linux, or macOS."""
+    env = os.environ if env is None else env
+    plat = sys.platform if platform is None else platform
+    if plat == "win32":
+        r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                            "[Environment]::GetFolderPath('Desktop')"], capture_output=True, text=True, timeout=30)
+        return Path(r.stdout.strip())
+    user_home = Path.home() if home_dir is None else home_dir
+    if plat.startswith("linux"):
+        xdg = env.get("XDG_DESKTOP_DIR")
+        if xdg:
+            return Path(xdg)
+        dirs_file = user_home / ".config" / "user-dirs.dirs"
+        if dirs_file.is_file():
+            for line in dirs_file.read_text(encoding="utf-8", errors="replace").splitlines():
+                if line.startswith("XDG_DESKTOP_DIR="):
+                    val = line.split("=", 1)[1].strip().strip('"')
+                    return Path(val.replace("$HOME", str(user_home)))
+    return user_home / "Desktop"
 
 
 def alert(text: str) -> None:

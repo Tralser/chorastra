@@ -88,6 +88,51 @@ class TestEdgeArgs(unittest.TestCase):
             self.assertIsNone(app.find_edge({}, which=lambda _: None))
             self.assertEqual(app.find_edge({}, which=lambda _: "C:/x/msedge.exe"), Path("C:/x/msedge.exe"))
 
+    def test_find_browser_cross_platform_fallbacks(self):
+        self.assertEqual(
+            app.find_browser({}, which=lambda n: "/usr/bin/chromium" if n == "chromium" else None, platform="linux"),
+            Path("/usr/bin/chromium"),
+        )
+        self.assertIsNone(app.find_browser({}, which=lambda _: None, platform="linux"))
+        with tempfile.TemporaryDirectory() as d:
+            chrome = Path(d) / "Google" / "Chrome" / "Application" / "chrome.exe"
+            chrome.parent.mkdir(parents=True)
+            chrome.write_bytes(b"")
+            self.assertEqual(app.find_browser({"ProgramFiles": d}, which=lambda _: None, platform="win32"), chrome)
+            mac_home = Path(d) / "machome"
+            mac_home.mkdir()
+            self.assertEqual(
+                app.find_browser({}, which=lambda n: "/opt/homebrew/bin/brave-browser" if n == "brave-browser" else None,
+                                 platform="darwin", home_dir=mac_home),
+                Path("/opt/homebrew/bin/brave-browser"),
+            )
+
+    def test_cross_platform_launchers_and_desktop(self):
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d) / "desk"
+            folder.mkdir()
+            home = Path(d) / "home"
+            home.mkdir()
+            linux_file = app.create_shortcut(folder, home, platform="linux")
+            self.assertEqual(linux_file.name, "chorastra.desktop")
+            txt = linux_file.read_text(encoding="utf-8")
+            self.assertIn("[Desktop Entry]", txt)
+            self.assertIn("Terminal=false", txt)
+            self.assertTrue((home / "chorastra.png").is_file())
+            with self.assertRaises(SystemExit):
+                app.create_shortcut(folder, home, platform="linux")
+
+            mac_file = app.create_shortcut(folder, home, platform="darwin")
+            self.assertEqual(mac_file.name, "Chorastra.command")
+            mtxt = mac_file.read_text(encoding="utf-8")
+            self.assertTrue(mtxt.startswith("#!/bin/sh\n"))
+            self.assertIn("-m chorastra app", mtxt)
+            with self.assertRaises(SystemExit):
+                app.create_shortcut(folder, home, platform="darwin")
+
+            self.assertEqual(app.desktop({"XDG_DESKTOP_DIR": str(folder)}, platform="linux"), folder)
+            self.assertEqual(app.desktop({}, platform="darwin", home_dir=home), home / "Desktop")
+
 
 class TestRunApp(AppBase):
     def test_supervisor_replaces_server_without_changing_window_session(self):
@@ -173,7 +218,7 @@ class TestRunApp(AppBase):
     def test_refuses_forbidden_port_and_missing_edge(self):
         with self.assertRaises(SystemExit):
             app.run_app(port=8080, home=self.home, edge=Path("msedge.exe"), popen=self.popen)
-        with mock.patch.object(app, "find_edge", return_value=None), self.assertRaises(SystemExit) as e:
+        with mock.patch.object(app, "find_browser", return_value=None), self.assertRaises(SystemExit) as e:
             app.run_app(port=0, home=self.home)
         self.assertIn("chorastra ui --open", str(e.exception))
 
