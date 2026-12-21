@@ -1,0 +1,167 @@
+"""Local-model agent mode over an isolated working copy (0 commercial quota, no shell).
+
+Uses structured file blocks (<<<FILE: rel/path>>> ... <<<END>>> and <<<DELETE: rel/path>>>)
+parsed strictly in Python and written only inside the isolated working copy after target and
+write-scope validation. Reuses Chorastra's existing verification, diff review, and undo stack.
+"""
+from __future__ import annotations
+
+import os
+import re
+from pathlib import Path
+
+from . import context as ctx_mod
+from . import workcopy
+from .policy import PolicyError, is_credential_path, is_protected
+
+_MAX_LISTED_FILES = 120
+_MAX_CONTEXT_CHARS = 24000
+
+_FILE_BLOCK_RE = re.compile(
+    r"<<<FILE:\s*(?P<path>[^\r\n>]+?)\s*>>>\r?\n(?P<content>.*?)\r?\n<<<END>>>",
+    re.DOTALL,
+)
+_DELETE_BLOCK_RE = re.compile(
+    r"<<<DELETE:\s*(?P<path>[^\r\n>]+?)\s*>>>",
+)
+
+LOCAL_EDIT_RULE = (
+    "You are editing files in an isolated working copy. You have no shell tools.\n"
+    "Output edits strictly using these blocks (full file contents for each edited or new file):\n"
+    "<<<FILE: relative/path.py>>>\n"
+    "<complete new content>\n"
+    "<<<END>>>\n"
+    "To delete a file:\n"
+    "<<<DELETE: relative/path.py>>>\n"
+    "After all blocks, write a brief 1-2 line summary. Never reference paths outside the folder."
+)
+
+LOCAL_PLAN_RULE = (
+    "Do NOT output <<<FILE: or <<<DELETE: blocks. Return a concrete plan listing files and proposed changes."
+)
+
+
+def list_safe_files(cwd: Path, *, limit: int = _MAX_LISTED_FILES) -> list[str]:
+    """List relative POSIX paths inside `cwd`, skipping ignored dirs, symlinks, and credentials."""
+    root = Path(cwd).resolve()
+    out: list[str] = []
+    for cur_root, dirs, files in os.walk(root, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if d not in workcopy.IGNORE_DIRS)
+        for name in sorted(files):
+            path = Path(cur_root) / name
+            if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
+                continue
+            if is_credential_path(path) or is_protected(path):
+                continue
+            rel = path.relative_to(root).as_posix()
+            out.append(rel)
+            if len(out) >= limit:
+                return out
+    return out
+
+
+def build_local_prompt(
+    cwd: Path,
+    task: str,
+    *,
+    writes: bool,
+    memory_ctx: str = "",
+    max_context_chars: int = _MAX_CONTEXT_CHARS,
+) -> str:
+    """Build a compact prompt with safe file listing and relevant excerpts for a local model."""
+    root = Path(cwd).resolve()
+    from .cli_common import find_terms
+    listed = list_safe_files(root)
+    terms: list[str] = []
+    if listed:
+        try:
+            terms = find_terms("auto", task, root)
+        except PolicyError:
+            terms = []
+    excerpts_text = ""
+    if terms:
+        sel = ctx_mod.select(root, terms, max_context_chars)
+        chunks: list[str] = []
+        used = 0
+        for item in sel.get("chosen") or []:
+            rel = str(item.get("spec") or "").split(":", 1)[0]
+            fpath = root / rel
+            if not fpath.is_file() or fpath.is_symlink() or is_credential_path(fpath) or is_protected(fpath):
+                continue
+            try:
+                content = fpath.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            block = f"--- {rel} ---\n{content}"
+            if used + len(block) > max_context_chars and chunks:
+                break
+            chunks.append(block)
+            used += len(block)
+        excerpts_text = "\n\n".join(chunks)
+
+    parts: list[str] = []
+    if memory_ctx:
+        parts.append(f"## Project memory\n{memory_ctx}")
+    if listed:
+        parts.append("## Working copy files\n" + "\n".join(listed))
+    if excerpts_text:
+        parts.append(f"## Current file contents\n{excerpts_text}")
+    parts.append(f"## Task\n{task}")
+    parts.append(LOCAL_EDIT_RULE if writes else LOCAL_PLAN_RULE)
+    return "\n\n".join(parts)
+
+
+def parse_edit_blocks(text: str) -> list[dict[str, str]]:
+    """Parse structured <<<FILE:...>>> and <<<DELETE:...>>> blocks from model output."""
+    raw = text or ""
+    blocks: list[tuple[int, dict[str, str]]] = []
+    for match in _FILE_BLOCK_RE.finditer(raw):
+        rel = match.group("path").strip()
+        content = match.group("content").replace("\r\n", "\n")
+        if not content.endswith("\n"):
+            content += "\n"
+        blocks.append((match.start(), {"op": "write", "path": rel, "content": content}))
+    for match in _DELETE_BLOCK_RE.finditer(raw):
+        rel = match.group("path").strip()
+        blocks.append((match.start(), {"op": "delete", "path": rel}))
+    blocks.sort(key=lambda pair: pair[0])
+    return [b for _, b in blocks]
+
+
+def apply_edit_blocks(
+    cwd: Path,
+    blocks: list[dict[str, str]],
+    *,
+    allow: list[str] | None = None,
+    deny: list[str] | None = None,
+) -> dict[str, list]:
+    """Validate and apply edit blocks strictly inside the isolated working copy `cwd`."""
+    root = Path(cwd).resolve()
+    written: list[str] = []
+    deleted: list[str] = []
+    blocked: list[dict[str, str]] = []
+
+    for block in blocks:
+        op = block.get("op")
+        raw_path = str(block.get("path") or "").strip()
+        try:
+            norm_rel, target = workcopy._validate_target(root, raw_path)
+        except PolicyError as exc:
+            blocked.append({"path": raw_path, "reason": str(exc)})
+            continue
+        if is_credential_path(target):
+            blocked.append({"path": norm_rel, "reason": "credential path rejected"})
+            continue
+        scope_hits = workcopy.check_scope([norm_rel], allow, deny)
+        if scope_hits:
+            blocked.append({"path": norm_rel, "reason": scope_hits[0]["reason"]})
+            continue
+        if op == "delete":
+            if target.exists() and target.is_file():
+                target.unlink()
+                deleted.append(norm_rel)
+        elif op == "write":
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(str(block.get("content") or "").encode("utf-8"))
+            written.append(norm_rel)
+    return {"written": written, "deleted": deleted, "blocked": blocked}

@@ -298,6 +298,31 @@ def _render_scope_warnings(violations: list[dict], cfg, th: term.Theme) -> list[
     return lines
 
 
+def _resolve_agent_adapter(cfg: dict, provider: str, adapter=None):
+    """Resolve an official CLI agent adapter or a free local profile for local-agent mode."""
+    if adapter is not None:
+        import inspect
+        try:
+            has_cwd = "cwd" in inspect.signature(adapter.spec).parameters
+        except (TypeError, ValueError):
+            has_cwd = False
+        is_local = (
+            provider not in AGENTS
+            and not isinstance(adapter, tuple(AGENTS.values()))
+            and not has_cwd
+            and not getattr(adapter, "commercial", True)
+        )
+        return adapter, is_local
+    if provider in AGENTS:
+        return AGENTS[provider](), False
+    from .adapters import registry
+    reg = registry(cfg)
+    candidate = reg.get(provider)
+    if candidate is not None and not candidate.commercial:
+        return candidate, True
+    raise PolicyError(messages.text("cli_agent_unknown", cfg, provider=provider))
+
+
 def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: str, model: str | None = None,
               effort: str | None = None, data: str = "personal", timeout_s: float = 1800, adapter=None,
               proyecto: str = "general", modo: str | None = None, confirmo_gasto: bool = False,
@@ -305,10 +330,7 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
               auto_verify: bool = True, allow_paths=None, deny_paths=None) -> str:
     """Create the working copy and run the agent with the project's permissions; return the task ID."""
     check_nesting(store)
-    if adapter is None:
-        if provider not in AGENTS:
-            raise PolicyError(f"Agente desconocido: {provider!r}")
-        adapter = AGENTS[provider]()
+    adapter, is_local_agent = _resolve_agent_adapter(cfg, provider, adapter)
     admit(cfg, adapter, data)
     if isinstance(adapter, CodexAgent) and not adapter.simulated:
         check_self_call(adapter, False, running_inside())
@@ -333,6 +355,7 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
         "prompt_sha": prompt_sha(task), "prompt_chars": len(task)}],
         meta={"data": data, "project": proyecto, "mode": canonical_agent_mode(modo),
               "proyecto": proyecto, "modo": modo,
+              **({"local_agent": True} if is_local_agent else {}),
               **({"scope": scope} if scope["allow"] or scope["deny"] else {}),
               **({"session": session} if session else {})})
     over = est.get("commercial") and cfgp["umbral_tokens"] is not None and (
@@ -348,6 +371,12 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
     run_dir = home_p / "runs" / aid
     stream_state = {"offset": 0, "last": None}
 
+    if is_local_agent:
+        from . import local_agent
+        prompt = local_agent.build_local_prompt(
+            Path(info["cwd"]), task, writes=permisos.writes(modo), memory_ctx=ctx,
+        )
+
     def _latest_event() -> str | None:
         try:
             events, new_offset = stream_events(run_dir, stream_state["offset"])
@@ -359,9 +388,11 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
         return stream_state["last"]
 
     from .cli import _run_with_progress
+    attempt_opts = None if is_local_agent else {
+        "cwd": info["cwd"], "effort": effort, "modo": modo, "herramientas": cfgp["herramientas"],
+    }
     _run_with_progress(
-        lambda: run_attempt(store, tid, aid, adapter, prompt, model, run_dir, timeout_s,
-                            {"cwd": info["cwd"], "effort": effort, "modo": modo, "herramientas": cfgp["herramientas"]}),
+        lambda: run_attempt(store, tid, aid, adapter, prompt, model, run_dir, timeout_s, attempt_opts),
         [adapter.name],
         home_p / "runs",
         [aid],
@@ -370,6 +401,16 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
         status_key="cli_progress_agent_running",
         activity_fn=_latest_event,
     )
+    if is_local_agent and permisos.writes(modo):
+        rows = store.query("SELECT status, output FROM attempts WHERE id = ?", (aid,))
+        if rows and rows[0]["status"] == "succeeded":
+            from . import local_agent
+            blocks = local_agent.parse_edit_blocks(rows[0].get("output") or "")
+            if blocks:
+                applied_local = local_agent.apply_edit_blocks(
+                    Path(info["cwd"]), blocks, allow=scope["allow"], deny=scope["deny"],
+                )
+                store.set_meta(tid, "agent.local_edits", local_agent_edits=applied_local)
     if auto_verify and permisos.writes(modo) and cfgp.get("pruebas"):
         rows = store.query("SELECT status FROM attempts WHERE id = ?", (aid,))
         if rows and rows[0]["status"] == "succeeded":
@@ -771,7 +812,7 @@ def register(sub) -> None:
     p_ag = sub.add_parser("agent", help=labels["cli_help_agent"])
     p_ag.add_argument("carpeta", metavar="FOLDER")
     p_ag.add_argument("tarea", metavar="TASK")
-    p_ag.add_argument("-p", "--provider", choices=sorted(AGENTS), default="claude")
+    p_ag.add_argument("-p", "--provider", default="claude")
     p_ag.add_argument("-m", "--model", default=None)
     p_ag.add_argument("--effort", choices=["none", "low", "medium", "high", "xhigh", "max"])
     p_ag.add_argument("--data", default="personal")

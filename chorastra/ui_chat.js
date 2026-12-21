@@ -501,7 +501,9 @@ function councilFollowMenu(anchor, t, op) {
   cands.sort((a, b) => Number(!!a.commercial) - Number(!!b.commercial) || (remaining(b) ?? 50) - (remaining(a) ?? 50));
   const items = cands.map(p => {
     const rem = p.commercial ? remaining(p) : null;
-    const hint = p.commercial ? (rem == null ? uiText("no_data") : `${Math.round(rem)} %`) : uiText("free");
+    const fixedTok = p.commercial && p.fixed?.median ? uiText("council_fixed_hint", { tokens: kfmt(p.fixed.median) }) : "";
+    const baseHint = p.commercial ? (rem == null ? uiText("no_data") : `${Math.round(rem)} %`) : uiText("free");
+    const hint = fixedTok ? `${baseHint} · ${fixedTok}` : baseHint;
     return {
       label: nice(p.name),
       hint,
@@ -536,10 +538,13 @@ function planEntry(t, pl) {
   }
   b.append(byLine(uiText("who_proposes_plan", { who }), "var(--amber)", costSpan(t.attempts, orqTitle(t))));
   const ol = el("ol", "steps");
+  const stepResults = new Map((o.step_results || []).map(r => [r.step, r]));
   for (const s of (pl ? pl.steps : pasos.map(p => ({ ...p, state: p.valido ? "wait" : "bad" })))) {
     const li = el("li", s.state === "wait" ? "" : s.state, s.tarea || uiText("no_task_label"));
-    const m = !s.valido ? uiText("step_invalid", { reason: s.motivo || "?" }) : s.state === "on" ? uiText("executor_working", { who: nice(s.ejecutor) })
+    let m = !s.valido ? uiText("step_invalid", { reason: s.motivo || "?" }) : s.state === "on" ? uiText("executor_working", { who: nice(s.ejecutor) })
       : s.state === "ok" ? uiText("executor_done", { who: nice(s.ejecutor) }) : s.state === "bad" ? uiText("executor_failed", { who: nice(s.ejecutor) }) : nice(s.ejecutor);
+    const sr = stepResults.get(s.n);
+    if (sr && sr.summary_chars) m += ` · ${uiText("plan_handoff_badge", { chars: sr.summary_chars })}`;
     li.append(el("span", "who", m)); ol.append(li);
   }
   b.append(ol);
@@ -940,16 +945,18 @@ function paintModels() {
   if (!$("menu").hidden) buildMenu();
   scheduleContext();
 }
+const canRunAgent = p => AGENTS.includes(p.name) || p.commercial === false;
 function optRow(p, kind) {
   const l = el("label", "opt"), inp = el("input"), rem = p.commercial ? remaining(p) : null;
-  const off = (mode === "agente" && !AGENTS.includes(p.name)) || (opts.data === "work" && p.commercial);
+  const off = (mode === "agente" && !canRunAgent(p)) || (opts.data === "work" && p.commercial);
   inp.type = kind; inp.name = "m"; inp.value = p.name; inp.checked = picked.includes(p.name); inp.disabled = off;
   inp.dataset.k = "m:" + p.name;
   if (off) l.classList.add("off");
   const dial = p.commercial ? dialSvg(rem) : (() => { const s = sv("svg", { viewBox: "0 0 62 38", "aria-hidden": "true" });
     s.append(sv("path", { d: "M6 34 A25 25 0 0 1 56 34", style: "fill:none;stroke:#a89a7c;stroke-width:4;stroke-dasharray:3 4" })); return s; })();
   dial.querySelectorAll("path").forEach(x => x.setAttribute("stroke-width", 4));
-  const txt = el("span"), sub = mode === "agente" && !AGENTS.includes(p.name) ? uiText("not_an_agent")
+  const txt = el("span"), sub = mode === "agente" && !canRunAgent(p) ? uiText("not_an_agent")
+    : mode === "agente" && p.commercial === false ? uiText("local_agent_hint")
     : opts.data === "work" && p.commercial ? uiText("work_data_blocked")
     : p.commercial ? (p.default_model ? uiText("model_by_rule", { model: p.default_model }) : p.name === "agy" ? uiText("via_antigravity")
       : p.name === "agy-claude" ? uiText("claude_via_antigravity") : uiText("client_default_model"))
@@ -1323,10 +1330,16 @@ async function send() {
   } catch (e) { if (e.message !== "403") showErr({ error: String(e.message || e) }); }
   finally { sending = false; $("send").disabled = false; }
 }
-function autoAgent() {              // Auto en modo agente: el instalado con más cuota restante (0 tokens)
+function autoAgent() {              // Auto en modo agente: respeta data=work; si no hay agente comercial, usa un local gratis
+  if (opts.data === "work") {
+    const locals = installed().filter(p => p.commercial === false);
+    return locals.length ? locals[0].name : null;
+  }
   const c = installed().filter(p => p.name !== "codex" && AGENTS.includes(p.name) && !p.quota_needs_confirmation);
   c.sort((a, b) => (remaining(b) ?? 50) - (remaining(a) ?? 50));
-  return c.length ? c[0].name : null;
+  if (c.length) return c[0].name;
+  const locals = installed().filter(p => p.commercial === false);
+  return locals.length ? locals[0].name : null;
 }
 let mentionItems = [], mentionIdx = 0, mentionRange = null, mentionTimer = null;
 function detectMentionToken(text, caret) {

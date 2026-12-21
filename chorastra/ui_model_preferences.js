@@ -24,7 +24,7 @@ function modelBlock(name, model = "") {
   if ((provider.allowed_data && !provider.allowed_data.includes(opts.data))
       || (opts.data === "work" && provider.commercial)
       || (group !== "todos" && (group === "pago") !== provider.commercial)
-      || (mode === "agente" && !AGENTS.includes(name))
+      || (mode === "agente" && !AGENTS.includes(name) && provider.commercial !== false)
       || (chatMode() && imgs.length && provider.vision === false)) return "model_pref_policy";
   if (provider.reserve || remaining(provider) === 0) return "model_pref_quota";
   if (provider.quota_needs_confirmation || provider.confirmed === false) return "model_pref_account";

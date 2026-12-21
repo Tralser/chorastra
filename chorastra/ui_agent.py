@@ -117,8 +117,13 @@ def agent_argv(body: dict, home: Path | None = None) -> list[str]:
         raise ValueError("tarea vacía o demasiado larga")
 
     prov = body.get("provider")
-    if prov not in AGENT_PROVIDERS:
-        raise ValueError("proveedor inválido (se espera claude, agy o codex)")
+    allowed_provs = set(AGENT_PROVIDERS)
+    if home is not None:
+        from . import adapters as ad
+        from .policy import load_config
+        allowed_provs |= {name for name, item in ad.registry(load_config(home)).items() if not item.commercial}
+    if prov not in allowed_provs:
+        raise ValueError("proveedor inválido (se espera claude, agy, codex o un modelo local configurado)")
 
     data = "personal" if ("data" not in body or body.get("data") is None) else body.get("data")
     if data not in DATA_CLASSES:

@@ -256,7 +256,7 @@ def _get_session(h, st, qs, _root):
         meta = json.loads(t.pop("meta") or "{}")
         t["orq"] = {k: meta.get(k) for k in ("data", "effort", "route", "context_refs", "verdict", "attempt_verdicts",
                                              "verdict_by", "session_history", "memory", "selection", "models", "images",
-                                             "plan", "orquestador", "mode", "modo", "discarded", "applied", "undone",
+                                             "plan", "orquestador", "step_results", "mode", "modo", "discarded", "applied", "undone",
                                              "audit", "automatic_audit", "pruebas", "commit")}
         if t["orq"]["selection"]:
             t["orq"]["selection"] = {"terms": t["orq"]["selection"].get("terms"),

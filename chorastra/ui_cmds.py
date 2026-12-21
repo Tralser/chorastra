@@ -127,7 +127,7 @@ CATALOG = [
     # 3. Agent and changes ------------------------------------------------------------------------------------------
     C("agent", "cmd_group_agents", "cmd_title_agente", ["agent"],
       [F("carpeta", "folder", None, "cmd_field_folder", True), F("tarea_txt", "area", None, "cmd_field_agent_task", True),
-       F("provider", "choice", "--provider", "cmd_field_agent", choices=["agy", "claude", "codex"]), F("model", "text", "--model", "cmd_field_model"),
+       F("provider", "choice", "--provider", "cmd_field_agent", choices=P), F("model", "text", "--model", "cmd_field_model"),
        F("effort", "choice", "--effort", "cmd_field_effort", choices=EFFORTS),
        F("data", "choice", "--data", "cmd_field_data", choices=DATA, dflt="personal"),
        F("proyecto", "name", "--project", "cmd_field_project"), F("modo", "choice", "--mode", "cmd_field_permissions", choices=MODOS),

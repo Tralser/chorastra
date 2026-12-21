@@ -432,6 +432,7 @@ function panelPlan(p) {
     return;
   }
   const ol = el("ol", "track");
+  const stepResults = new Map(((t.orq || {}).step_results || []).map(r => [r.step, r]));
   pl.steps.forEach((s, i) => {
     const li = el("li", s.state === "wait" ? "" : s.state), x = el("div");
     let m = nice(s.ejecutor);
@@ -439,6 +440,8 @@ function panelPlan(p) {
     else if (s.state === "ok") { const a = s.task.attempts || (S.attempts.filter(y => y.task_id === s.task.id));
       m += `, ${[uiText("tokens_count", { count: kfmt(tokens(a)) }), dur(a.reduce((k, y) => k + (y.duration_s || 0), 0))].filter(Boolean).join(", ")}`; }
     else if (s.state === "on") m += `, ${uiText("working_since", { time: hhmm(s.task.created_at) })}`;
+    const sr = stepResults.get(s.n);
+    if (sr && sr.summary_chars) m += ` · ${uiText("plan_handoff_badge", { chars: sr.summary_chars })}`;
     else if (s.state === "bad") m += `, ${uiText("failed_short")}`;
     else m += `, ${uiText("waiting")}`;
     x.append(el("div", "t", s.tarea || uiText("no_task_label")), el("div", "m", m));
