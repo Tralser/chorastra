@@ -746,10 +746,29 @@ def _post_discard(h, body, _root):
 
 
 def _post_memory(h, body, root):
-    nid, action = body.get("id"), body.get("action")
-    if not isinstance(nid, int) or action not in ("accept", "reject"):
-        raise ValueError("propuesta inválida")
-    argv = [sys.executable, "-B", "-m", "chorastra", "memory", action, str(nid)]
+    action = body.get("action")
+    if action == "close":
+        nid = body.get("id")
+        if type(nid) is not int or nid < 1:
+            raise ValueError("Invalid note ID")
+        argv = [sys.executable, "-B", "-m", "chorastra", "note", "close", str(nid)]
+    elif action == "add":
+        from .memory import KINDS
+        kind = str(body.get("kind") or "decision").strip()
+        text = str(body.get("text") or "").strip()
+        project = str(body.get("project") or "general").strip()
+        if kind not in KINDS:
+            raise ValueError("Invalid note kind")
+        if not text or len(text) > 2000:
+            raise ValueError("Note text must be between 1 and 2000 characters")
+        if not sessions.NAME_RE.fullmatch(project):
+            raise ValueError("Invalid project name")
+        argv = [sys.executable, "-B", "-m", "chorastra", "note", "add", "--project", project, kind, "--", text]
+    else:
+        nid = body.get("id")
+        if not isinstance(nid, int) or action not in ("accept", "reject"):
+            raise ValueError("propuesta inválida")
+        argv = [sys.executable, "-B", "-m", "chorastra", "memory", action, str(nid)]
     r = subprocess.run(argv, cwd=root, capture_output=True, text=True, encoding="utf-8",
                        errors="replace", stdin=subprocess.DEVNULL, timeout=30, env=h._child_env())
     return h._send(200 if r.returncode == 0 else 400, {"out": (r.stdout + r.stderr).strip()})

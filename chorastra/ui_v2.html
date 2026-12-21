@@ -591,6 +591,13 @@
   .bundle-prev .bp-row span:first-child { color: var(--muted); }
   .bundle-prev .bp-opt { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); cursor: pointer; }
   .bundle-prev .bp-opt input[type="checkbox"] { accent-color: var(--brass); margin: 0; }
+  .notes-panel { margin-top: 14px; border-top: 1px solid var(--brass-line); padding-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+  .notes-search, .notes-in, .notes-kind { background: var(--night); color: var(--parch); border: 1px solid var(--brass-line); border-radius: var(--radius); padding: 4px 8px; font: 13px var(--serif-s); }
+  .notes-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow: auto; }
+  .note-row { display: flex; gap: 8px; align-items: flex-start; justify-content: space-between; font-size: 13px; color: var(--parch); border-bottom: 1px dashed var(--brass-dim); padding-bottom: 5px; }
+  .note-body { flex: 1; min-width: 0; word-break: break-word; }
+  .notes-add { display: flex; gap: 6px; align-items: center; }
+  .notes-add .notes-in { flex: 1; min-width: 0; }
   .bundle-prev .bp-files { font: 12px var(--code); color: var(--amber); word-break: break-word; }
   .bundle-prev .bp-warn { color: var(--amber); font-size: 12.5px; }
   .bundle-prev .bp-ok { color: var(--ok); font-size: 12.5px; }

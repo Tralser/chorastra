@@ -90,7 +90,7 @@ def state(store: Store, cfg: dict, readiness: LocalReadiness | None = None) -> d
                           "account": acc["label"] if acc else None,
                           "confirmed": bool(acc["confirmed"]) if acc else None,
                           "reserve": rem is not None and rem <= cfg.get("quota_reserve_pct", 5)})
-    notes = store.query("SELECT id, kind, text FROM notes WHERE closed_at IS NULL ORDER BY kind, id")
+    notes = store.query("SELECT id, kind, text, project FROM notes WHERE closed_at IS NULL ORDER BY kind, id")
     seq = store.query("SELECT max(seq) s FROM events")[0]["s"] or 0
     template_projects = [row["project"] for row in store.query(
         "SELECT DISTINCT project FROM project_templates ORDER BY project"

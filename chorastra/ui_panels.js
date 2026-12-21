@@ -313,6 +313,67 @@ function panelContext(p) {
   if (contextResult.plegado_estimado) p.append(el("p", "muted",
     uiText("context_estimated_summary")));
   if (editing) p.append(el("p", "muted", uiText("context_editing_branch")));
+  renderProjectNotes(p);
+}
+let notesQuery = "";
+function renderProjectNotes(p) {
+  const box = el("div", "notes-panel");
+  box.append(el("h4", "msub", uiText("notes_panel_title")));
+  const search = el("input", "notes-search");
+  search.type = "search";
+  search.value = notesQuery;
+  search.placeholder = uiText("notes_search_placeholder");
+  search.setAttribute("aria-label", uiText("notes_search_placeholder"));
+  const list = el("ul", "notes-list");
+  const draw = () => {
+    list.textContent = "";
+    const q = notesQuery.trim().toLowerCase();
+    const proj = view.project || "general";
+    const rows = (S?.notes || []).filter(n => {
+      if (n.project && n.project !== proj && n.project !== "chorastra") return false;
+      if (!q) return true;
+      return String(n.text || "").toLowerCase().includes(q) || String(n.kind || "").toLowerCase().includes(q);
+    });
+    if (!rows.length) {
+      list.append(el("li", "muted", uiText("notes_empty")));
+      return;
+    }
+    for (const n of rows.slice(0, 20)) {
+      const li = el("li", "note-row");
+      const meta = el("div", "note-body");
+      meta.append(el("span", "tag", String(n.kind || "")), " ", el("span", null, String(n.text || "")));
+      const closeBtn = ghostBtn(uiText("notes_close_btn"), async () => {
+        const [code, res] = await api("/api/memory", { action: "close", id: n.id });
+        if (code !== 200) { showErr(res); return; }
+        await refresh();
+      }, `nt:close:${n.id}`);
+      li.append(meta, closeBtn);
+      list.append(li);
+    }
+  };
+  search.oninput = () => { notesQuery = search.value; draw(); };
+  const addRow = el("div", "notes-add");
+  const kindSel = el("select", "notes-kind");
+  kindSel.setAttribute("aria-label", uiText("notes_kind_label"));
+  for (const k of ["decision", "next", "blocker", "evidence", "goal", "rule"]) {
+    kindSel.append(el("option", null, k));
+  }
+  const addIn = el("input", "notes-in");
+  addIn.type = "text";
+  addIn.placeholder = uiText("notes_add_placeholder");
+  addIn.setAttribute("aria-label", uiText("notes_add_placeholder"));
+  const addBtn = ghostBtn(uiText("notes_add_btn"), async () => {
+    const txt = addIn.value.trim();
+    if (!txt) return;
+    const [code, res] = await api("/api/memory", { action: "add", kind: kindSel.value, text: txt, project: view.project || "general" });
+    if (code !== 200) { showErr(res); return; }
+    addIn.value = "";
+    await refresh();
+  }, "nt:add");
+  addRow.append(kindSel, addIn, addBtn);
+  draw();
+  box.append(search, list, addRow);
+  p.append(box);
 }
 /* Hilos: lo que hizo cada modelo en este chat (D44). Al tocar un planeta se abre con ese modelo elegido. */
 let threadWho = null;
