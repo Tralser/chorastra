@@ -42,7 +42,7 @@ EXTENSIONES_CONOCIMIENTO = frozenset(
 )
 
 ENCABEZADO_CONOCIMIENTO = (
-    "## Conocimiento del proyecto (fragmentos elegidos por búsqueda local)"
+    "## Project knowledge (excerpts selected locally)"
 )
 
 _NOMBRE_SIMPLE_RE = re.compile(r"^[\w.-]+$")

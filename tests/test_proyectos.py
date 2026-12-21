@@ -149,7 +149,7 @@ class TestConocimiento(unittest.TestCase):
                 home, "p1", "Cómo funciona la arquitectura sqlite de sesiones", presupuesto=4000
             )
             self.assertEqual(res["chars"], len(res["text"]))
-            self.assertIn("## Conocimiento del proyecto", res["text"])
+            self.assertIn("## Project knowledge", res["text"])
             self.assertEqual(len(res["fragmentos"]), 2)
             self.assertEqual(res["fragmentos"][0]["nombre"], "extra.py")
             self.assertEqual(res["fragmentos"][0]["ini"], 1)

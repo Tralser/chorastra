@@ -77,7 +77,7 @@ class CapasTests(unittest.TestCase):
             self.assertEqual(p9["recuperados_ids"], [])
             self.assertTrue(p9["text"].startswith(p8["text"]))
             sufijo = p9["text"][len(p8["text"]) :].lstrip("\n")
-            self.assertTrue(sufijo.startswith("### Turno 9\n"))
+            self.assertTrue(sufijo.startswith("### Turn 9\n"))
 
     def test_3_doce_turnos_vuelve_a_plegar_con_resumen_previo(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -179,7 +179,7 @@ class CapasTests(unittest.TestCase):
             self.assertEqual(p["recuperados_ids"], ["t1", "t3"])
             self.assertNotIn("t2", p["recuperados_ids"])
             self.assertNotIn("t4", p["recuperados_ids"])
-            self.assertIn("## Turnos antiguos relevantes (recuperados por búsqueda local)", p["text"])
+            self.assertIn("## Relevant earlier turns (retrieved locally)", p["text"])
 
     def test_6_recorte_presupuesto_orden_secciones_y_ratio(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -211,13 +211,13 @@ class CapasTests(unittest.TestCase):
                 presupuesto="normal",
                 memoria="No usar dependencias externas.",
             )
-            self.assertIn(" … [recortado; el turno t8 está completo en local]", p["text"])
+            self.assertIn(" … [trimmed; full turn t8 is stored locally]", p["text"])
 
             cabeceras = [
-                "## Memoria del proyecto",
-                "## Resumen de la sesión (turnos 1–4)",
-                "## Turnos recientes (literales)",
-                "## Turnos antiguos relevantes (recuperados por búsqueda local)",
+                "## Project memory",
+                "## Session summary (turns 1–4)",
+                "## Recent turns (verbatim)",
+                "## Relevant earlier turns (retrieved locally)",
             ]
             posiciones = [p["text"].index(cab) for cab in cabeceras]
             self.assertEqual(posiciones, sorted(posiciones))
@@ -276,8 +276,8 @@ class TestIntegracionSesion(unittest.TestCase):
         (self.home / "proyectos" / "p").mkdir(parents=True)
         (self.home / "proyectos" / "p" / "instrucciones.md").write_text("Responde breve.\n", encoding="utf-8")
         pk = paquete_sesion(self.store, {"session_summarizer": None}, self.home, "p", "s", "otra")
-        self.assertTrue(pk["text"].startswith("## Memoria del proyecto\n### Instrucciones del proyecto\nResponde breve."))
-        self.assertIn("Usuario: ¿qué hace capas.py?", pk["text"])
+        self.assertTrue(pk["text"].startswith("## Project memory\n### Project instructions\nResponde breve."))
+        self.assertIn("User: ¿qué hace capas.py?", pk["text"])
         self.assertNotIn("rechazada", pk["text"])
 
     def test_resumidor_local_quita_razonamiento_y_rechaza_comerciales(self):

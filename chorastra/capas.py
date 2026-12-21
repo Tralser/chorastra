@@ -115,14 +115,14 @@ def _render_turno(turno: dict, num: int, max_chars: int) -> str:
     prov = turno.get("prov") or ""
     t_id = str(turno["id"])
     if len(q) + len(a) > max_chars:
-        marca = f" … [recortado; el turno {t_id} está completo en local]"
+        marca = f" … [trimmed; full turn {t_id} is stored locally]"
         if len(q) > max_chars // 2:          # a huge question (e.g. a pasted file) does not fit in full either
             q = q[: max_chars // 2].rstrip() + " …"
         disponible = max_chars - len(q) - len(marca)
         a_out = (a[:disponible].rstrip() + marca) if disponible > 0 else marca
     else:
         a_out = a
-    return f"### Turno {num}\nUsuario: {q}\nRespuesta ({prov}): {a_out}"
+    return f"### Turn {num}\nUser: {q}\nAssistant ({prov}): {a_out}"
 
 
 def _ejecutar_resumidor(
@@ -248,20 +248,20 @@ def paquete(
     recuperados_enum = [] if compaction else _seleccionar_recuperados(pregunta, plegados_enum, cfg["recuperados"])
 
     memoria_txt = (memoria or "").strip()
-    sec_memoria = f"## Memoria del proyecto\n{memoria_txt}" if memoria_txt else ""
+    sec_memoria = f"## Project memory\n{memoria_txt}" if memoria_txt else ""
     sec_resumen = (
-        f"## Resumen de la sesión (turnos 1–{resumen_info['covered']})\n{resumen_texto}"
+        f"## Session summary (turns 1–{resumen_info['covered']})\n{resumen_texto}"
         if resumen_info is not None and resumen_texto
         else ""
     )
     sec_literales = (
-        "## Turnos recientes (literales)\n"
+        "## Recent turns (verbatim)\n"
         + "\n\n".join(_render_turno(t, n, cfg["turno"]) for n, t in literales_enum)
         if literales_enum
         else ""
     )
     sec_recuperados = (
-        "## Turnos antiguos relevantes (recuperados por búsqueda local)\n"
+        "## Relevant earlier turns (retrieved locally)\n"
         + "\n\n".join(_render_turno(t, n, cfg["turno"] // 2) for n, t in recuperados_enum)
         if recuperados_enum
         else ""

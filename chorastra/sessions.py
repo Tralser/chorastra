@@ -117,9 +117,9 @@ def memoria_partes(home, project: str, store=None, pregunta: str = "") -> dict[s
         if b["included"] and b["text"].strip():
             notes_txt = b["text"].strip()
     return {
-        "instructions": f"### Instrucciones del proyecto\n{inst}" if inst else "",
-        "brief": f"### Ficha del proyecto (dónde estamos)\n{fic}" if fic else "",
-        "memory": f"### Notas del proyecto\n{notes_txt}" if notes_txt else "",
+        "instructions": f"### Project instructions\n{inst}" if inst else "",
+        "brief": f"### Project brief (current state)\n{fic}" if fic else "",
+        "memory": f"### Project notes\n{notes_txt}" if notes_txt else "",
     }
 
 

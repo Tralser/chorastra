@@ -163,7 +163,7 @@ def cmd_ask(a):
             context = f"{context}\n\n{checks_block}" if context else checks_block
             refs.append({"checks": True, "chars": len(checks_block)})
         if selection and selection["omitted"]:
-            context += "\n\nOmitido por presupuesto (pídelo si lo necesitas): " + \
+            context += "\n\nOmitted due to budget (ask if needed): " + \
                        ", ".join(o["spec"] for o in selection["omitted"])
     else:
         context, refs = "", []
