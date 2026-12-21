@@ -468,6 +468,50 @@ class ModesPolishTests(unittest.TestCase):
         self.assertNotIn("VERDICT: ISSUES", out["renderedAudit"])
         self.assertIn("Audit: issues found", out["renderedAudit"])
 
+    def test_continue_with_another_provider_skips_policy_refusal(self):
+        from ui_js_harness import node_available, run_ui_v2_probe
+        if not node_available():
+            self.skipTest("node not installed")
+        probe = r"""
+        const limited = {
+          id: "T-lim", kind: "ask", status: "rate_limited", objective: "Draft reply", created_at: 100,
+          attempts: [{ id: "A-lim", provider: "claude", status: "rate_limited", error_class: "rate_limited", error: "quota" }],
+          orq: { data: "personal" },
+        };
+        const refused = {
+          id: "T-ref", kind: "ask", status: "failed", objective: "Blocked", created_at: 110,
+          attempts: [{ id: "A-ref", provider: "claude", status: "failed", error_class: "policy_refusal", error: "declined" }],
+          orq: { data: "personal" },
+        };
+        S = {
+          tasks: [limited, refused],
+          attempts: [...limited.attempts, ...refused.attempts],
+          providers: [
+            { name: "claude", installed: true, commercial: true },
+            { name: "ollama", installed: true, commercial: false },
+          ],
+        };
+        turns = [limited, refused];
+        const collect = root => {
+          const out = [];
+          const walk = n => {
+            if (!n) return;
+            if (n.textContent && (!n.children || !n.children.length)) out.push(n.textContent);
+            for (const ch of n.children || []) walk(ch);
+          };
+          walk(root);
+          return out;
+        };
+        console.log(JSON.stringify({
+          limitedTexts: collect(answerEntry(limited, limited.attempts[0], null)),
+          refusedTexts: collect(answerEntry(refused, refused.attempts[0], null)),
+        }));
+        """
+        for lang, btn in [("en", "Continue with another provider"), ("es", "Continuar con otro proveedor")]:
+            out = run_ui_v2_probe(probe, language=lang)
+            self.assertIn(btn, out["limitedTexts"])
+            self.assertNotIn(btn, out["refusedTexts"])
+
     def test_ui_chat_syntax_clean(self):
         for name in ("ui_core.js", "ui_chat.js", "ui_panels.js"):
             path = Path(ui.__file__).with_name(name)

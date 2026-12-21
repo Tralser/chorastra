@@ -417,6 +417,42 @@ function prefillAgentRepair(t, verify) {
   autoGrow(); paintHint(); ta.focus();
   say(uiText(pendingRepairCopy ? "agent_repair_same_copy_hint" : "agent_repair_ready_hint"));
 }
+function continueProviderMenu(anchor, t, failedAtt) {
+  const dataClass = (t.orq || {}).data || "personal";
+  const cands = installed()
+    .filter(p => p.name !== failedAtt.provider && (dataClass !== "work" || !p.commercial))
+    .sort((a, b) => Number(!!a.commercial) - Number(!!b.commercial) || (remaining(b) ?? 50) - (remaining(a) ?? 50));
+  if (!cands.length) { say(uiText("council_no_providers"), true); return; }
+  const items = cands.map(p => {
+    const rem = p.commercial ? remaining(p) : null;
+    const hint = p.commercial ? (rem == null ? uiText("no_data") : `${Math.round(rem)} %`) : uiText("free");
+    return {
+      label: nice(p.name),
+      hint,
+      fn: () => {
+        const prev = (typeof turns !== "undefined" && Array.isArray(turns) ? turns : [])
+          .filter(x => x.id !== t.id && x.status === "completed")
+          .slice(-2)
+          .map(x => {
+            const ans = (x.attempts || []).find(y => y.status === "succeeded" && y.output);
+            const clip = ans ? String(ans.output).trim().slice(0, 280) : "";
+            return `- ${String(x.objective || "").trim().slice(0, 140)}${clip ? ` -> ${clip}` : ""}`;
+          }).join("\n");
+        const taskText = String(t.objective || "").trim().slice(0, 1400);
+        const prompt = prev
+          ? uiText("handoff_continue_prompt_ctx", { prev, task: taskText })
+          : taskText;
+        setMode("chat");
+        chooseModels({ ...modelChoice, providers: [p.name], model: "", auditor: "", auditor_model: "" });
+        const ta = $("prompt");
+        ta.value = prompt;
+        autoGrow(); paintHint(); ta.focus();
+        say(uiText("handoff_continue_ready", { provider: nice(p.name) }));
+      },
+    };
+  });
+  ctxMenu(anchor, items);
+}
 function answerEntry(t, a, step) {
   const run = LIVE.includes(a.status), ok = a.status === "succeeded";
   const [e, b] = entry(t.created_at); e.dataset.aid = a.id;
@@ -453,6 +489,14 @@ function answerEntry(t, a, step) {
   }));
   else if (a.output) b.append(answerEl(auditVerdict && auditVerdict.av ? stripAuditVerdictLine(a.output) : a.output, false, a.id));
   else b.append(failEl(a));
+  const canHandoff = !run && !ok && !step && a.error_class !== "policy_refusal"
+    && (QUOTA.includes(a.status) || ["rate_limited", "timeout", "provider_error"].includes(a.error_class));
+  if (canHandoff) {
+    const hr = el("div", "acts-row");
+    const hb = ghostBtn(uiText("handoff_continue_btn"), () => continueProviderMenu(hb, t, a), `${a.id}:handoff`);
+    hr.append(hb);
+    b.append(hr);
+  }
   if (auditVerdict) {
     const { parentTask, av } = auditVerdict;
     const ar = el("div", "acts-row");
