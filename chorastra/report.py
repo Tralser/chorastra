@@ -83,12 +83,40 @@ def build(store, days: float = 7.0) -> dict:
         else:
             m["fallidas"] += 1
         m["entrada_comercial"] += task_commercial_in(t["id"])
+    local_ok = sum(u.get("succeeded", 0) for p, u in usage.items() if p not in commercial)
+    paid_ok = sum(u.get("succeeded", 0) for p, u in usage.items() if p in commercial)
+    total_ok = local_ok + paid_ok
+    local_share_pct = round(local_ok * 100.0 / total_ok, 1) if total_ok else None
+    accepted_per_100k = round(accepted * 100_000.0 / commercial_in, 2) if (accepted and commercial_in > 0) else None
+    ctx_full_chars = 0
+    ctx_sent_chars = 0
+    ctx_layered_tasks = 0
+    for t in real:
+        meta = json.loads(t["meta"] or "{}")
+        sh = meta.get("session_history") or {}
+        if isinstance(sh.get("completo_chars"), (int, float)) and isinstance(sh.get("chars"), (int, float)):
+            ctx_full_chars += int(sh["completo_chars"])
+            ctx_sent_chars += int(sh["chars"])
+            ctx_layered_tasks += 1
+    ctx_saved_chars = max(0, ctx_full_chars - ctx_sent_chars)
+    ctx_savings = {
+        "tasks": ctx_layered_tasks,
+        "full_chars": ctx_full_chars,
+        "sent_chars": ctx_sent_chars,
+        "saved_chars": ctx_saved_chars,
+        "saved_tokens_est": ctx_saved_chars // 4,
+    }
     return {"dias": days, "tareas_reales": len(real), "por_estado": by_status, "por_tipo": by_kind,
             "aceptadas": accepted, "rechazadas": rejected, "veredictos_por": by_source,
             "sugerencias": __import__("chorastra.quality", fromlist=["x"]).suggestions(store, max(days, 30)),
             "calibracion": {"ambos": both, "coinciden": agree}, "completadas_sin_revisar": unreviewed,
             "fallos": failures, "uso": usage, "auditorias_automaticas": audit_stats, "entrada_comercial_total": commercial_in, "por_modo": modes,
-            "entrada_comercial_por_aceptada": round(commercial_in / accepted) if accepted else None}
+            "entrada_comercial_por_aceptada": round(commercial_in / accepted) if accepted else None,
+            "aceptadas_por_100k": accepted_per_100k,
+            "local_ok": local_ok,
+            "paid_ok": paid_ok,
+            "cuota_local_pct": local_share_pct,
+            "ahorro_contexto": ctx_savings}
 
 
 def _fmt_counts(mapping: dict, empty: str) -> str:
@@ -163,6 +191,34 @@ def render(rep: dict, cfg=None, *, theme: term.Theme | None = None) -> str:
             t("report_commercial_input", total=rep["entrada_comercial_total"], per_accepted=per_acc),
         )
     )
+    if rep.get("aceptadas_por_100k") is not None:
+        out.extend(
+            th.kv(
+                t("report_label_efficiency"),
+                t("report_efficiency_line", rate=rep["aceptadas_por_100k"]),
+            )
+        )
+    if rep.get("cuota_local_pct") is not None:
+        out.extend(
+            th.kv(
+                t("report_label_local_share"),
+                t("report_local_share_line", pct=rep["cuota_local_pct"], local=rep.get("local_ok", 0), paid=rep.get("paid_ok", 0)),
+            )
+        )
+    ctx_sav = rep.get("ahorro_contexto") or {}
+    if ctx_sav.get("tasks"):
+        out.extend(
+            th.kv(
+                t("report_label_ctx_saved"),
+                t(
+                    "report_ctx_saved_line",
+                    tokens=ctx_sav["saved_tokens_est"],
+                    saved=ctx_sav["saved_chars"],
+                    full=ctx_sav["full_chars"],
+                    tasks=ctx_sav["tasks"],
+                ),
+            )
+        )
     audit_stats = rep.get("auditorias_automaticas", {})
     if audit_stats.get("total"):
         out.extend(
