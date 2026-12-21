@@ -686,7 +686,7 @@ class TestPaqueteDeProyecto(unittest.TestCase):
             self.assertLess(m.index("Responde breve."), m.index("La UI vive en ui_v2.js"))
             self.assertLess(m.index("La UI vive en ui_v2.js"), m.index("Preserve protected folders"))
             self.assertNotIn("otro proyecto", m)                       # nothing leaks across projects
-            self.assertEqual(memoria_proyecto(home, "p"), m.split("\n\n### Notas")[0])   # no store, no notes
+            self.assertEqual(memoria_proyecto(home, "p"), m.split("\n\n### Project notes")[0])   # no store, no notes
 
 
 class TestAgenteRecibeLaMemoria(unittest.TestCase):
