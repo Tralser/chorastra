@@ -409,6 +409,7 @@ Use `-p fake-a` to try the flow without a real provider. Repeat `--var FIELD=VAL
 | English and Spanish interface | Working |
 | Guided first run and local models (Ollama, LM Studio, llama.cpp) | Working |
 | Standalone installer | Next |
+| Migration to Rust or another compiled language | Planned (not started yet) |
 | Linux | Unit tests pass in CI; web UI works via `chorastra ui` (`chorastra app` uses Edge on Windows) |
 | macOS | Not tested yet |
 
