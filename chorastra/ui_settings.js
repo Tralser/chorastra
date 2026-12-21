@@ -397,8 +397,15 @@ function settingsEl() {
       nc.checked = notifyOn; store.set("orqNotify", notifyOn);
     };
     nl.append(nc, " ", uiText("notify_when_hidden")); nt.append(nl);
+    const auxSel = document.createElement("select");
+    auxSel.setAttribute("aria-label", uiText("auxiliary_model_label"));
+    const noneOpt = el("option", null, uiText("auxiliary_model_none")); noneOpt.value = ""; auxSel.append(noneOpt);
+    for (const n of (s.local_providers || [])) { const opt = el("option", null, nice(n)); opt.value = n; auxSel.append(opt); }
+    auxSel.value = s.auxiliary_model || "";
+    auxSel.onchange = () => save({ auxiliary_model: auxSel.value }, x => x.auxiliary_model ? uiText("auxiliary_model_saved", { model: nice(x.auxiliary_model) }) : uiText("auxiliary_model_cleared"));
+    const ab = el("div"); ab.append(auxSel, el("span", "help", uiText("auxiliary_model_help")));
     const lab = t => el("span", null, t);
-    grid.append(lab(uiText("permissions")), mb, lab(uiText("spend_threshold")), ub, lab(uiText("notifications")), nt);
+    grid.append(lab(uiText("auxiliary_model_label")), ab, lab(uiText("permissions")), mb, lab(uiText("spend_threshold")), ub, lab(uiText("notifications")), nt);
     const testBox = el("div", "test-cfg"), testRow = el("div", "acts-row"), argv = el("textarea"), timeout = el("input");
     argv.value = s.permisos.pruebas ? JSON.stringify(s.permisos.pruebas) : "";
     argv.setAttribute("aria-label", uiText("test_cmd_aria"));

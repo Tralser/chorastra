@@ -101,9 +101,35 @@ def ask_argv(body: dict, home: Path | None = None) -> list[str]:
     return argv + ["--", prompt]          # a prompt starting with "-" must not be parsed as an option
 
 
+def set_auxiliary_model(home: Path, cfg: dict, raw_name) -> str:
+    """Persist the free local auxiliary model used for summaries and maintenance."""
+    from .policy import atomic_write_text, load_config
+    name = "" if raw_name is None else str(raw_name).strip()
+    if name.lower() in ("", "none"):
+        chosen = ""
+    else:
+        reg = ad.registry(cfg)
+        adapter = reg.get(name)
+        if adapter is None:
+            raise ValueError(messages.text("aux_err_unknown", cfg, name=name))
+        if adapter.commercial:
+            raise ValueError(messages.text("aux_err_commercial", cfg, name=name))
+        chosen = name
+    cfg_path = Path(home) / "config.json"
+    stored = json.loads(cfg_path.read_text(encoding="utf-8")) if cfg_path.is_file() else dict(load_config(home))
+    if chosen:
+        stored["session_summarizer"] = chosen
+        stored.pop("ficha_resumidor", None)
+    else:
+        stored.pop("session_summarizer", None)
+        stored.pop("ficha_resumidor", None)
+    atomic_write_text(cfg_path, json.dumps(stored, indent=2, ensure_ascii=False) + "\n", prefix=".config.")
+    return chosen
+
+
 def settings_get(home: Path, cfg: dict, proj: str, *, store=None) -> dict:
     """Project settings editable from the UI (permission mode, spend threshold, and orchestrator chain)
-    plus the session budget and application version. Local read, 0 tokens."""
+    plus the session budget, auxiliary local model, and application version. Local read, 0 tokens."""
     from . import orquesta, permisos
     if not isinstance(proj, str) or not proj:
         raise ValueError("proyecto obligatorio")
@@ -119,8 +145,12 @@ def settings_get(home: Path, cfg: dict, proj: str, *, store=None) -> dict:
             results = {scope: {"rc": result.get("rc"), "duration": result.get("duracion")}
                        for scope, result in json.loads(rows[0]["results"]).items()
                        if scope in ("copia", "real") and isinstance(result, dict)}
+    reg = ad.registry(cfg)
+    aux = cfg.get("session_summarizer") or cfg.get("ficha_resumidor") or ""
+    local_provs = sorted(k for k, v in reg.items() if not v.commercial)
     return {"project": proj, "test_results": results, "permisos": permisos.get(home, proj), "modos": list(permisos.MODES),
-            "orquestacion": orquesta.get(home, proj), "proveedores": sorted(ad.registry(cfg)),
+            "orquestacion": orquesta.get(home, proj), "proveedores": sorted(reg),
+            "local_providers": local_provs, "auxiliary_model": aux,
             "presupuesto": cfg.get("session_budget", "normal"), "version": project_version(),
             "model_preferences": model_preferences.get(store, proj) if store is not None else {}}
 
@@ -128,6 +158,7 @@ def settings_get(home: Path, cfg: dict, proj: str, *, store=None) -> dict:
 def settings_post(home: Path, cfg: dict, body: dict, *, store=None) -> dict:
     """Writes only the provided fields, each with its module's validation (and atomic write)."""
     from . import orquesta, permisos
+    from .policy import load_config
     proj = body.get("project")
     if not isinstance(proj, str) or not proj:
         raise ValueError("proyecto obligatorio")
@@ -137,9 +168,13 @@ def settings_post(home: Path, cfg: dict, body: dict, *, store=None) -> dict:
     if "cadena" in body or "ejecutores" in body:
         orquesta.set_(home, proj, cadena=body.get("cadena"), ejecutores=body.get("ejecutores"),
                       nombres_validos=set(ad.registry(cfg)))
-    if not perm and "cadena" not in body and "ejecutores" not in body:
+    has_aux = "auxiliary_model" in body
+    if has_aux:
+        set_auxiliary_model(home, cfg, body.get("auxiliary_model"))
+    if not perm and "cadena" not in body and "ejecutores" not in body and not has_aux:
         raise ValueError("nada que cambiar")
-    return settings_get(home, cfg, proj, store=store)
+    fresh_cfg = load_config(home) if has_aux else cfg
+    return settings_get(home, fresh_cfg, proj, store=store)
 
 
 def save_attachment(raw: bytes, name_q: str, home: Path, proj: str | None) -> dict:

@@ -523,15 +523,41 @@ def cmd_settings(a):
             *th.summary_lines(msg_text("cli_settings_language_saved", new_cfg, language=val), color="cyan"),
         ]))
         return 0
+    if key in ("auxiliary", "auxiliar"):
+        from .ui_actions import set_auxiliary_model
+        if a.value is None:
+            aux = cfg.get("session_summarizer") or cfg.get("ficha_resumidor") or msg_text("cli_settings_disabled", cfg)
+            print("\n".join([
+                th.header(msg_text("cli_settings_title", cfg), msg_text("cli_zero_tokens", cfg)),
+                "",
+                *th.kv(msg_text("cli_settings_label_auxiliary", cfg), aux, label_width=16, value_color="cyan"),
+                "",
+                *th.summary_lines(msg_text("cli_settings_auxiliary_hint", cfg), color="muted"),
+            ]))
+            return 0
+        try:
+            chosen = set_auxiliary_model(home, cfg, a.value)
+        except ValueError as exc:
+            raise PolicyError(str(exc)) from exc
+        new_cfg = load_config(home)
+        shown = chosen or msg_text("cli_settings_disabled", new_cfg)
+        print("\n".join([
+            th.header(msg_text("cli_settings_title", new_cfg), msg_text("cli_zero_tokens", new_cfg)),
+            "",
+            *th.summary_lines(msg_text("cli_settings_auxiliary_saved", new_cfg, model=shown), color="cyan"),
+        ]))
+        return 0
     if key:
         raise PolicyError(msg_text("cli_settings_err_unknown", cfg, setting=a.key))
     lang = messages.language(cfg)
     enabled = msg_text("cli_settings_enabled", cfg)
     disabled = msg_text("cli_settings_disabled", cfg)
+    aux = cfg.get("session_summarizer") or cfg.get("ficha_resumidor") or disabled
     out = [
         th.header(msg_text("cli_settings_title", cfg), msg_text("cli_zero_tokens", cfg)),
         "",
         *th.kv(msg_text("cli_settings_label_language", cfg), lang, label_width=16, value_color="cyan"),
+        *th.kv(msg_text("cli_settings_label_auxiliary", cfg), aux, label_width=16, value_color="cyan" if cfg.get("session_summarizer") else "muted"),
         *th.kv(msg_text("cli_settings_label_paid", cfg), enabled if cfg.get("allow_commercial") else disabled, label_width=16, value_color="cream" if cfg.get("allow_commercial") else "muted"),
         *th.kv(msg_text("cli_settings_label_auto_paid", cfg), enabled if cfg.get("auto_commercial") else disabled, label_width=16, value_color="cream" if cfg.get("auto_commercial") else "muted"),
         *th.kv(msg_text("cli_settings_label_local", cfg), str(len(profiles(cfg))), label_width=16, value_color="cream"),

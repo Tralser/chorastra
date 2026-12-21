@@ -636,6 +636,26 @@ function agentEntry(t) {
   b.append(r);
   return e;
 }
+function implementWithMenu(anchor, text) {
+  const snippet = String(text || "").trim().slice(0, 3500);
+  if (!snippet) return;
+  const provs = installed().filter(p => opts.data !== "work" || !p.commercial)
+    .sort((a, b) => Number(a.commercial) - Number(b.commercial) || a.name.localeCompare(b.name));
+  if (!provs.length) { say(uiText("implement_no_provider"), true); return; }
+  const items = provs.map(p => ({
+    label: nice(p.name),
+    hint: p.commercial ? uiText("paid_provider_short") : uiText("local_free_short"),
+    fn: () => {
+      setMode("chat");
+      chooseModels({ ...modelChoice, providers: [p.name], model: "", auditor: "", auditor_model: "" });
+      const ta = $("prompt");
+      ta.value = uiText("implement_handoff_prompt", { design: snippet });
+      autoGrow(); paintHint(); ta.focus();
+      say(uiText("implement_ready_hint", { provider: nice(p.name) }));
+    },
+  }));
+  ctxMenu(anchor, items);
+}
 function turnActs(t, n, step) {
   const o = t.orq || {}, live = LIVE.includes(t.status), r = el("div", "tacts");
   if (live) { r.classList.add("keep"); r.append(ghostBtn(uiText("stop"), () => cancel(t.id), `${t.id}:detener`)); return r; }
@@ -644,9 +664,16 @@ function turnActs(t, n, step) {
   if (!o.verdict && ["completed", "partial"].includes(t.status) && t.kind !== "plan")
     items.push({ label: uiText("helpful"), hint: uiText("helpful_hint"), fn: () => verdict(t.id, "aceptada") },
       { label: uiText("not_helpful"), fn: () => verdict(t.id, "rechazada") });
-  if (t.kind === "ask" && !step) items.push(...(items.length ? ["-"] : []),
-    { label: uiText("edit_message"), fn: () => startEdit(t, n) }, { label: uiText("retry_short"), fn: () => retry(t) },
-    { label: uiText("fork_from_here"), hint: uiText("a_new_chat"), fn: () => branchHere(t) });
+  if (t.kind === "ask" && !step) {
+    const doneAtt = (t.attempts || []).find(a => a.status === "succeeded" && String(a.output || "").trim());
+    if (doneAtt) {
+      items.push(...(items.length ? ["-"] : []),
+        { label: uiText("implement_with"), hint: uiText("implement_with_hint"), fn: () => implementWithMenu(r, doneAtt.output) });
+    }
+    items.push(...(items.length ? ["-"] : []),
+      { label: uiText("edit_message"), fn: () => startEdit(t, n) }, { label: uiText("retry_short"), fn: () => retry(t) },
+      { label: uiText("fork_from_here"), hint: uiText("a_new_chat"), fn: () => branchHere(t) });
+  }
   if (!items.length) return null;
   r.append(wheel(`ta:${t.id}`, uiText("turn_options"), () => items));
   return r;
