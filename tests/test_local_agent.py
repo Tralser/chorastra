@@ -171,6 +171,60 @@ class LocalAgentTests(unittest.TestCase):
         self.assertTrue(meta["local_agent"])
         self.assertEqual(meta["local_agent_edits"]["written"], ["app.py"])
 
+    def test_continue_copy_reuses_working_copy_and_large_file_is_trimmed(self):
+        cfg = load_config(self.home)
+        adapter = _FakeLocalModel()
+        big_file = self.repo / "big.py"
+        big_file.write_text("# header\n" + ("value = 1\n" * 900), encoding="utf-8")
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@localhost", "add", "big.py"], cwd=self.repo, check=True)
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "big"], cwd=self.repo, check=True)
+        prompt_big = local_agent.build_local_prompt(self.repo, "inspect header in big.py", writes=True)
+        self.assertIn("trimmed to save tokens", prompt_big)
+
+        def _fake_round1(store, tid, aid, adp, prompt, model, run_dir, timeout_s, opts=None):
+            store.attempt_running(aid, 1)
+            store.attempt_finish(
+                aid, "succeeded",
+                output="<<<FILE: app.py>>>\ndef greet():\n    return 'round1'\n<<<END>>>\n",
+                usage={},
+            )
+
+        def _fake_round2(store, tid, aid, adp, prompt, model, run_dir, timeout_s, opts=None):
+            store.attempt_running(aid, 1)
+            store.attempt_finish(
+                aid, "succeeded",
+                output="<<<PATCH: app.py>>>\n<<<SEARCH>>>\nround1\n<<<REPLACE>>>\nround2\n<<<END>>>\n",
+                usage={},
+            )
+
+        with patch.object(agent, "run_attempt", side_effect=_fake_round1):
+            tid1 = agent.run_agent(
+                self.store, cfg, self.home, self.repo, "round 1 greet", "local-sim",
+                data="work", adapter=adapter, modo="edicion", progress=False, auto_verify=False,
+            )
+        info1 = agent.info_of(self.store, tid1, cfg, home=self.home)
+        with patch.object(agent, "run_attempt", side_effect=_fake_round2):
+            tid2 = agent.run_agent(
+                self.store, cfg, self.home, self.repo, "fix greet", "local-sim",
+                data="work", adapter=adapter, modo="edicion", progress=False, auto_verify=False,
+                continue_from=tid1,
+            )
+        info2 = agent.info_of(self.store, tid2, cfg, home=self.home)
+        self.assertEqual(info1["work"], info2["work"])
+        self.assertEqual(info2["continued_from"], tid1)
+        self.assertIn("round2", (Path(info2["cwd"]) / "app.py").read_text(encoding="utf-8"))
+        # Real repo stays untouched.
+        self.assertEqual((self.repo / "app.py").read_bytes(), b"def greet():\n    return 'hi'\n")
+        # Different folder is rejected cleanly.
+        other = Path(self.tmp.name) / "other"
+        other.mkdir()
+        with self.assertRaises(agent.PolicyError):
+            agent.run_agent(
+                self.store, cfg, self.home, other, "nope", "local-sim",
+                data="work", adapter=adapter, modo="edicion", progress=False, auto_verify=False,
+                continue_from=tid1,
+            )
+
     def test_ui_agent_argv_and_cmds_allow_configured_local_profile(self):
         argv = ui_agent.agent_argv(
             {"folder": str(self.repo), "task": "edit", "provider": "local-sim", "data": "work"},

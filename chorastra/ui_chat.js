@@ -358,8 +358,31 @@ function parseAuditVerdict(text) {
   if (/^(issues?|needs changes|changes needed|fail|failed|necesita cambios|con hallazgos|hallazgos)$/.test(val)) return "issues";
   return null;
 }
+function stripAuditVerdictLine(text) {
+  return String(text || "").replace(/^\s*(?:\*\*\s*)?(?:verdict|veredicto)\s*:\s*(?:\*\*\s*)?[A-Za-zÀ-ÿ _-]+?(?:\s*\*\*)?\s*(?:\r?\n|$)/i, "").trim();
+}
+function compactFailureExcerpt(rawOut, maxChars = 1200) {
+  const lines = String(rawOut || "").split(/\r?\n/);
+  const hitRe = /(?:FAIL:|ERROR:|FAILED|Traceback \(most recent call last\):|AssertionError|SyntaxError|TypeError|NameError|ImportError|ModuleNotFoundError|RuntimeError|ValueError|KeyError|AttributeError|Exception:|error\[|error TS|--- FAIL:|::test_|\s+File ")/;
+  const picked = [];
+  const seen = new Set();
+  let inTrace = false;
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i];
+    if (/Traceback \(most recent call last\):/.test(ln)) inTrace = true;
+    if (inTrace || hitRe.test(ln)) {
+      for (let j = Math.max(0, i - 1); j < Math.min(lines.length, i + 2); j++) {
+        if (!seen.has(j)) { seen.add(j); picked.push(lines[j]); }
+      }
+      if (inTrace && ln.trim() && !/^[ \t]|^Traceback/.test(ln) && /(Error|Exception)/.test(ln)) inTrace = false;
+    }
+  }
+  const text = (picked.length ? picked : lines.slice(-25)).join("\n").trim();
+  return text.length > maxChars ? text.slice(-maxChars) : text;
+}
+let pendingRepairCopy = null;
 function prefillAuditFixes(parentTask, auditText) {
-  const findings = String(auditText || "").trim().slice(0, 3500);
+  const findings = stripAuditVerdictLine(auditText).slice(0, 2400);
   if (!findings) return;
   const solverAtt = parentTask && (parentTask.attempts || []).find(a => a.status === "succeeded");
   const solverProv = solverAtt ? solverAtt.provider : "";
@@ -375,10 +398,10 @@ function prefillAuditFixes(parentTask, auditText) {
 function prefillAgentRepair(t, verify) {
   const o = t.orq || {}, c = changesCache[t.id];
   const a = (t.attempts || [])[t.attempts.length - 1] || {};
-  const rawOut = String(verify?.salida || "").trim();
-  const tail = rawOut.length > 1600 ? rawOut.slice(-1600) : rawOut;
+  const excerpt = compactFailureExcerpt(verify?.salida || "", 1200);
   setMode("agente");
   if (c?.folder) chooseFolder(c.folder);
+  pendingRepairCopy = !o.discarded && !o.applied ? t.id : null;
   if (o.scope && (Array.isArray(o.scope.allow) || Array.isArray(o.scope.deny))) {
     agentScope = { allow: (o.scope.allow || []).slice(), deny: (o.scope.deny || []).slice() };
   }
@@ -389,10 +412,10 @@ function prefillAgentRepair(t, verify) {
   ta.value = uiText("agent_repair_prompt", {
     task: agentHead(t.objective),
     rc: verify?.rc ?? -1,
-    output: tail || uiText("agent_repair_no_output"),
+    output: excerpt || uiText("agent_repair_no_output"),
   });
   autoGrow(); paintHint(); ta.focus();
-  say(uiText("agent_repair_ready_hint"));
+  say(uiText(pendingRepairCopy ? "agent_repair_same_copy_hint" : "agent_repair_ready_hint"));
 }
 function answerEntry(t, a, step) {
   const run = LIVE.includes(a.status), ok = a.status === "succeeded";
@@ -408,6 +431,14 @@ function answerEntry(t, a, step) {
   else if (run) who = uiText("provider_answering", { who });
   else if (!ok) who = QUOTA.includes(a.status) ? uiText("provider_out_of_quota", { who }) : a.status === "cancelled" ? uiText("provider_stopped", { who }) : uiText("provider_failed", { who });
   b.append(byLine(who, color, run ? null : costSpan([a], orqTitle(t))));
+  const auditVerdict = t.orq?.automatic_audit && ok && a.output
+    ? (() => {
+        const srcId = t.parent_id || t.orq?.source_task;
+        const parentTask = srcId ? turns.find(x => x.id === srcId) : null;
+        const storedVerdict = parentTask?.orq?.audit?.task === t.id ? parentTask.orq.audit.verdict : null;
+        return { parentTask, av: parseAuditVerdict(a.output) || storedVerdict };
+      })()
+    : null;
   if (run) b.append(progressBar({
     provider: nice(a.provider) + (a.simulated ? uiText("simulated_suffix") : ""),
     aid: a.id,
@@ -420,13 +451,10 @@ function answerEntry(t, a, step) {
     total: step && step.total ? step.total : 0,
     kind: "ask",
   }));
-  else if (a.output) b.append(answerEl(a.output, false, a.id));
+  else if (a.output) b.append(answerEl(auditVerdict && auditVerdict.av ? stripAuditVerdictLine(a.output) : a.output, false, a.id));
   else b.append(failEl(a));
-  if (t.orq?.automatic_audit && ok && a.output) {
-    const srcId = t.parent_id || t.orq?.source_task;
-    const parentTask = srcId ? turns.find(x => x.id === srcId) : null;
-    const storedVerdict = parentTask?.orq?.audit?.task === t.id ? parentTask.orq.audit.verdict : null;
-    const av = parseAuditVerdict(a.output) || storedVerdict;
+  if (auditVerdict) {
+    const { parentTask, av } = auditVerdict;
     const ar = el("div", "acts-row");
     if (av) {
       const pill = el("span", "verify-pill", uiText(av === "pass" ? "audit_verdict_pass" : "audit_verdict_issues"));
@@ -660,12 +688,41 @@ function planEntry(t, pl) {
       };
       li.append(cb, " ");
     }
-    li.append(s.tarea || uiText("no_task_label"));
+    const textSpan = el("span", "step-txt", s.tarea || uiText("no_task_label"));
+    li.append(textSpan);
     let m = !s.valido ? uiText("step_invalid", { reason: s.motivo || "?" }) : s.state === "on" ? uiText("executor_working", { who: nice(s.ejecutor) })
       : s.state === "ok" ? uiText("executor_done", { who: nice(s.ejecutor) }) : s.state === "bad" ? uiText("executor_failed", { who: nice(s.ejecutor) }) : nice(s.ejecutor);
     const sr = stepResults.get(s.n);
     if (sr && sr.summary_chars) m += ` · ${uiText("plan_handoff_badge", { chars: sr.summary_chars })}`;
-    li.append(el("span", "who", m)); ol.append(li);
+    const whoEl = el("span", "who", m);
+    if (canPickSteps && s.valido) {
+      const editBtn = ghostBtn(uiText("edit_short"), () => {
+        const inp = el("input", "step-edit-in");
+        inp.type = "text";
+        inp.value = s.tarea || "";
+        inp.setAttribute("aria-label", uiText("plan_edit_step_aria", { step: s.n }));
+        const saveBtn = ghostBtn(uiText("save"), async () => {
+          const next = inp.value.trim();
+          if (!next) return;
+          const [code, res] = await api("/api/plan/edit", { task: t.id, step: s.n, text: next });
+          if (code !== 200) { showErr(res); return; }
+          s.tarea = res.text;
+          await refresh();
+        }, `${t.id}:save:${s.n}`);
+        const cancelBtn = ghostBtn(uiText("cancel"), () => {
+          textSpan.textContent = s.tarea || uiText("no_task_label");
+          editWrap.replaceWith(textSpan);
+          editBtn.hidden = false;
+        }, `${t.id}:cancel:${s.n}`);
+        const editWrap = el("span", "step-edit-wrap");
+        editWrap.append(inp, " ", saveBtn, " ", cancelBtn);
+        editBtn.hidden = true;
+        textSpan.replaceWith(editWrap);
+        inp.focus();
+      }, `${t.id}:edit:${s.n}`);
+      whoEl.append(" ", editBtn);
+    }
+    li.append(whoEl); ol.append(li);
   }
   b.append(ol);
   if (pl) {
@@ -1020,6 +1077,7 @@ const MODE_HELP = {
 document.querySelectorAll(".modes button").forEach(b => { b.title = MODE_HELP[b.dataset.mode]; });
 function setMode(m) {
   mode = MODES[m] ? m : "chat"; store.set("orqMode", mode);
+  if (mode !== "agente") pendingRepairCopy = null;
   document.querySelectorAll(".modes button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
   $("prompt").placeholder = MODES[mode][0];
   $("folder").hidden = mode !== "agente";
@@ -1274,6 +1332,7 @@ async function openFolderPicker(anchor) {
   }
 }
 function chooseFolder(p) {
+  pendingRepairCopy = null;
   store.set(folderKey(), p);
   store.set("orqFolders", [p, ...store.get("orqFolders", []).filter(x => x !== p)].slice(0, 8));
   delete initCache[p];
@@ -1428,6 +1487,7 @@ async function send() {
       }
       $("prompt").value = ""; autoGrow(); imgs = []; files = [];
       if (typeof excludedCtx !== "undefined") { excludedCtx.clear(); paintExcludedChips(); }
+      pendingRepairCopy = null;
       closeMentionMenu();
       paintChips(); paintHint();
     };
@@ -1488,6 +1548,7 @@ async function send() {
       if (opts.effort) args.effort = opts.effort;
       if (agentScope.allow.length) args.allow_path = agentScope.allow.slice();
       if (agentScope.deny.length) args.deny_path = agentScope.deny.slice();
+      if (pendingRepairCopy) args.continue_copy = pendingRepairCopy;
       await run("agent", args, async () => done());
     }
   } catch (e) { if (e.message !== "403") showErr({ error: String(e.message || e) }); }

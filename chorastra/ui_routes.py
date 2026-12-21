@@ -757,6 +757,34 @@ def _post_cancel(h, body, root):
     return h._send(200 if r.returncode == 0 else 400, {"out": (r.stdout + r.stderr).strip()})
 
 
+def _post_plan_edit(h, body, _root):
+    tid = str(body.get("task") or "").strip()
+    step_n = body.get("step")
+    new_text = body.get("text")
+    if not tid.startswith("T-") or len(tid) > 40:
+        raise ValueError("Invalid task ID")
+    if type(step_n) is not int or step_n < 1:
+        raise ValueError("Invalid step number")
+    if not isinstance(new_text, str) or not new_text.strip() or len(new_text) > 1000:
+        raise ValueError("Step text must be between 1 and 1000 characters")
+    st = h._store()
+    task, _ = st.task(tid)
+    if not task or task.get("kind") != "plan":
+        return h._send(404, {"error": "Plan task not found"})
+    meta = json.loads(task.get("meta") or "{}")
+    if meta.get("ejecutado") or meta.get("step_results"):
+        return h._send(409, {"error": "Cannot edit steps after execution has started"})
+    plan = meta.get("plan") or {}
+    pasos = plan.get("pasos") or []
+    target = next((p for p in pasos if p.get("n") == step_n and p.get("valido")), None)
+    if target is None:
+        return h._send(404, {"error": "Editable step not found"})
+    cleaned = " ".join(new_text.strip().splitlines())
+    target["tarea"] = cleaned
+    st.set_meta(tid, "plan.edit", plan=plan)
+    return h._send(200, {"ok": True, "task": tid, "step": step_n, "text": cleaned})
+
+
 def _post_verdict(h, body, root):
     tid = str(body.get("task") or "")
     if not tid.startswith("T-") or len(tid) > 40:
@@ -791,6 +819,7 @@ POST_ROUTES = {
     "/api/agent": _post_agent,
     "/api/run": _post_run,
     "/api/approve-plan": _post_approve_plan,
+    "/api/plan/edit": _post_plan_edit,
     "/api/apply": _post_apply,
     "/api/undo": _post_undo,
     "/api/pruebas": _post_pruebas,

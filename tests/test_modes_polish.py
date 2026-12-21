@@ -403,6 +403,71 @@ class ModesPolishTests(unittest.TestCase):
             self.assertEqual(out["checkboxCount"], 2)
             self.assertIn(selected_lbl, out["planTexts"])
 
+    def test_plan_edit_endpoint_and_token_saving_helpers(self):
+        from chorastra import ui_routes
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            store = Store(home / "chorastra.db")
+            tid, _ = store.create_task(
+                "plan", "ship",
+                [{"provider": "claude", "model": None, "simulated": True, "prompt_sha": None, "prompt_chars": 4}],
+                meta={
+                    "plan": {
+                        "pasos": [
+                            {"n": 1, "ejecutor": "ollama", "tarea": "Verbose original step", "valido": True, "motivo": None},
+                        ],
+                    },
+                },
+            )
+            responses: list[tuple[int, dict]] = []
+            handler = SimpleNamespace(
+                _store=lambda: store,
+                _send=lambda code, payload: responses.append((code, payload)),
+            )
+            ui_routes._post_plan_edit(handler, {"task": tid, "step": 1, "text": "Concise step"}, home)
+            self.assertEqual(responses[-1][0], 200)
+            self.assertEqual(responses[-1][1]["text"], "Concise step")
+            saved_meta = json.loads(store.task(tid)[0]["meta"])
+            self.assertEqual(saved_meta["plan"]["pasos"][0]["tarea"], "Concise step")
+
+            # After execution starts, edits must be refused.
+            store.set_meta(tid, "plan.step_results", step_results=[{"step": 1, "status": "succeeded"}])
+            ui_routes._post_plan_edit(handler, {"task": tid, "step": 1, "text": "Too late"}, home)
+            self.assertEqual(responses[-1][0], 409)
+
+        from ui_js_harness import node_available, run_ui_v2_probe
+        if not node_available():
+            self.skipTest("node not installed")
+        probe = r"""
+        const stripped = stripAuditVerdictLine("VERDICT: ISSUES\n- Fix line 12");
+        const noisy = Array.from({ length: 40 }, (_, i) => `passing test ${i}`).join("\n")
+          + "\nFAIL: test_edge\nAssertionError: expected 1 got 2\n"
+          + Array.from({ length: 15 }, (_, i) => `noise tail ${i}`).join("\n");
+        const compact = compactFailureExcerpt(noisy, 1200);
+        const auditTask = {
+          id: "T-a", kind: "critique", status: "completed", parent_id: "T-s", objective: "Audit", created_at: 100,
+          attempts: [{ id: "A-a", provider: "claude", status: "succeeded", output: "VERDICT: ISSUES\n- Missing check" }],
+          orq: { automatic_audit: true, source_task: "T-s" },
+        };
+        const out = [];
+        const walk = n => {
+          if (!n) return;
+          if (n.textContent && (!n.children || !n.children.length)) out.push(n.textContent);
+          for (const ch of n.children || []) walk(ch);
+        };
+        S = { tasks: [auditTask], attempts: [], providers: [] };
+        turns = [auditTask];
+        walk(answerEntry(auditTask, auditTask.attempts[0], null));
+        console.log(JSON.stringify({ stripped, compact, renderedAudit: out.join("\n") }));
+        """
+        out = run_ui_v2_probe(probe, language="en")
+        self.assertEqual(out["stripped"], "- Fix line 12")
+        self.assertIn("FAIL: test_edge", out["compact"])
+        self.assertIn("AssertionError", out["compact"])
+        self.assertNotIn("noise tail 10", out["compact"])
+        self.assertNotIn("VERDICT: ISSUES", out["renderedAudit"])
+        self.assertIn("Audit: issues found", out["renderedAudit"])
+
     def test_ui_chat_syntax_clean(self):
         for name in ("ui_core.js", "ui_chat.js", "ui_panels.js"):
             path = Path(ui.__file__).with_name(name)

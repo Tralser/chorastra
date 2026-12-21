@@ -16,6 +16,7 @@ from .policy import PolicyError, is_credential_path, is_protected
 
 _MAX_LISTED_FILES = 120
 _MAX_CONTEXT_CHARS = 24000
+_MAX_FULL_FILE_CHARS = 6000
 
 _FILE_BLOCK_RE = re.compile(
     r"<<<FILE:\s*(?P<path>[^\r\n>]+?)\s*>>>\r?\n(?P<content>.*?)\r?\n<<<END>>>",
@@ -103,6 +104,12 @@ def build_local_prompt(
                 content = fpath.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
+            if len(content) > _MAX_FULL_FILE_CHARS:
+                excerpt = str(item.get("text") or "").strip()
+                if excerpt and len(excerpt) <= _MAX_FULL_FILE_CHARS:
+                    content = excerpt + "\n# ... [excerpt trimmed to save tokens]"
+                else:
+                    content = content[:_MAX_FULL_FILE_CHARS].rstrip() + "\n# ... [file trimmed to save tokens]"
             block = f"--- {rel} ---\n{content}"
             if used + len(block) > max_context_chars and chunks:
                 break

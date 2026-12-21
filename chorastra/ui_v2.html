@@ -244,6 +244,10 @@
   .steps li.on::before { background: var(--live); border-color: var(--live); box-shadow: 0 0 0 4px #5ad2c620; }
   .steps li.bad::before { border-color: var(--bad); }
   .steps .who { margin-left: auto; font: italic 13px var(--serif-s); color: var(--muted); white-space: nowrap; }
+  .steps .step-txt { flex: 1; min-width: 0; }
+  .steps .step-edit-wrap { flex: 1; min-width: 0; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+  .steps .step-edit-in { flex: 1; min-width: 180px; background: var(--night); color: var(--parch); border: 1px solid var(--brass-line); border-radius: var(--radius); padding: 3px 8px; font: 14px var(--serif); }
+  .steps li input[type="checkbox"] { accent-color: var(--brass); flex: 0 0 auto; margin: 0; }
   .steps li.on .who { color: var(--live); font-style: normal; }
   .steps li.bad .who { color: var(--bad); }
   .cost-line { margin-top: 12px; color: var(--muted); font: 13.5px var(--serif-s); }

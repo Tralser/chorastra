@@ -327,8 +327,9 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
               effort: str | None = None, data: str = "personal", timeout_s: float = 1800, adapter=None,
               proyecto: str = "general", modo: str | None = None, confirmo_gasto: bool = False,
               via: str = "cli", session: str | None = None, progress: bool = True,
-              auto_verify: bool = True, allow_paths=None, deny_paths=None) -> str:
-    """Create the working copy and run the agent with the project's permissions; return the task ID."""
+              auto_verify: bool = True, allow_paths=None, deny_paths=None,
+              continue_from: str | None = None) -> str:
+    """Create (or continue) the working copy and run the agent with the project's permissions; return the task ID."""
     check_nesting(store)
     adapter, is_local_agent = _resolve_agent_adapter(cfg, provider, adapter)
     admit(cfg, adapter, data)
@@ -349,6 +350,22 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
     from .consumo import estimate
     est = estimate(store, adapter, len(prompt))
     permisos.check_spend(est, cfgp["umbral_tokens"], confirmo_gasto)
+    reused_info = None
+    if continue_from:
+        src_task, _ = store.task(continue_from)
+        if not src_task or src_task.get("kind") != "agent":
+            raise PolicyError(f"Task {continue_from} is not an agent task.")
+        src_meta = json.loads(src_task.get("meta") or "{}")
+        if src_meta.get("discarded"):
+            raise PolicyError(f"Working copy for {continue_from} was already discarded.")
+        if src_meta.get("applied"):
+            raise PolicyError(f"Working copy for {continue_from} was already applied.")
+        src_info = info_of(store, continue_from, cfg, home=home_p)
+        if Path(src_info["folder"]).resolve() != Path(folder).resolve():
+            raise PolicyError("Cannot continue a working copy from a different folder.")
+        if not Path(src_info["work"]).exists():
+            raise PolicyError(f"Working copy for {continue_from} no longer exists.")
+        reused_info = {**src_info, "continued_from": continue_from}
     scope = _effective_scope(home_p, proyecto, cli_allow=allow_paths, cli_deny=deny_paths)
     tid, [aid] = store.create_task("agent", task, [{
         "provider": adapter.name, "model": model, "simulated": adapter.simulated,
@@ -356,17 +373,21 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
         meta={"data": data, "project": proyecto, "mode": canonical_agent_mode(modo),
               "proyecto": proyecto, "modo": modo,
               **({"local_agent": True} if is_local_agent else {}),
+              **({"continued_from": continue_from} if continue_from else {}),
               **({"scope": scope} if scope["allow"] or scope["deny"] else {}),
               **({"session": session} if session else {})})
     over = est.get("commercial") and cfgp["umbral_tokens"] is not None and (
         est.get("total") is None or est["total"] > cfgp["umbral_tokens"])
     if over:
         permisos.record(store, tid, "gasto", via, total=est.get("total"), umbral=cfgp["umbral_tokens"])
-    try:
-        info = workcopy.prepare(Path(folder), home_p, tid)
-    except Exception as e:
-        store.attempt_finish(aid, "failed", error_class="admission", error=str(e))
-        raise
+    if reused_info is not None:
+        info = reused_info
+    else:
+        try:
+            info = workcopy.prepare(Path(folder), home_p, tid)
+        except Exception as e:
+            store.attempt_finish(aid, "failed", error_class="admission", error=str(e))
+            raise
     store.set_meta(tid, "agent.workcopy", workcopy=info)
     run_dir = home_p / "runs" / aid
     stream_state = {"offset": 0, "last": None}
@@ -509,6 +530,7 @@ def _cmd_agente(args) -> int:
         session=args.session,
         allow_paths=args.allow_path,
         deny_paths=args.deny_path,
+        continue_from=getattr(args, "continue_copy", None),
     )
     th = term.current()
     rows = store.query(
@@ -826,6 +848,7 @@ def register(sub) -> None:
     p_ag.add_argument("--confirmo-gasto", dest="confirmo_gasto", action="store_true", help=argparse.SUPPRESS)
     p_ag.add_argument("--allow-path", action="append", default=[], metavar="GLOB", help=labels["cli_help_allow_path"])
     p_ag.add_argument("--deny-path", action="append", default=[], metavar="GLOB", help=labels["cli_help_deny_path"])
+    p_ag.add_argument("--continue-copy", dest="continue_copy", default=None, metavar="TASK", help=labels["cli_help_continue_copy"])
     p_ag.set_defaults(fn=_cmd_agente)
 
     p_ch = sub.add_parser("changes", help=labels["cli_help_changes"])
