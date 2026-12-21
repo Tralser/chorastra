@@ -80,7 +80,7 @@ def load(home: str | Path) -> dict:
 
 
 _ALLOWED_PERM_KEYS = frozenset({
-    "modo", "herramientas", "umbral_tokens", "pruebas", "pruebas_timeout_s", "allow_paths", "deny_paths",
+    "modo", "herramientas", "umbral_tokens", "pruebas", "pruebas_timeout_s", "allow_paths", "deny_paths", "memory_budget",
 })
 
 
@@ -142,6 +142,14 @@ def set_(home: str | Path, proyecto: str, **cambios) -> dict:
         entry["allow_paths"] = _validate_path_patterns(cambios["allow_paths"], "allow_paths")
     if "deny_paths" in cambios:
         entry["deny_paths"] = _validate_path_patterns(cambios["deny_paths"], "deny_paths")
+    if "memory_budget" in cambios:
+        mb = cambios["memory_budget"]
+        if mb is None:
+            entry.pop("memory_budget", None)
+        elif isinstance(mb, bool) or not isinstance(mb, int) or not 300 <= mb <= 12000:
+            raise PolicyError(f"memory_budget must be an integer between 300 and 12000 (got {mb!r})")
+        else:
+            entry["memory_budget"] = mb
 
     data[proyecto] = entry
     payload = json.dumps(data, indent=2, ensure_ascii=False) + "\n"

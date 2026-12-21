@@ -542,11 +542,21 @@ def _post_context(h, body, _root):
         attached_chars=eff_files,
         has_paid_target=has_paid,
     )
+    from . import permisos as _permisos
+    try:
+        mem_budget = _permisos.get(home, proj).get("memory_budget") or 1500
+    except Exception:
+        mem_budget = 1500
     return h._send(200, {
         "capas": layers, "chars": ctx_chars, "prompt_chars": len(prompt),
         "estimates": estimates,
         "routing": routing,
         "savings_hint": hint,
+        "memory_budget": mem_budget,
+        "layer_turns": {
+            "literal": list(pk.get("literal_ids") or []),
+            "retrieved": list(pk.get("recuperados_ids") or []),
+        },
         "breakdown": breakdown,
         "mentions": mention_items,
         "excluded": sorted(excluded),
@@ -761,6 +771,14 @@ def _post_discard(h, body, _root):
 
 def _post_memory(h, body, root):
     action = body.get("action")
+    if action == "budget":
+        from . import permisos as _permisos
+        project = str(body.get("project") or "general").strip()
+        mb = body.get("memory_budget")
+        if mb is not None and (isinstance(mb, bool) or not isinstance(mb, int) or not 300 <= mb <= 12000):
+            raise ValueError("memory_budget must be between 300 and 12000")
+        saved = _permisos.set_(h.server.home, project, memory_budget=mb)
+        return h._send(200, {"ok": True, "project": project, "memory_budget": saved.get("memory_budget") or 1500})
     if action == "close":
         nid = body.get("id")
         if type(nid) is not int or nid < 1:

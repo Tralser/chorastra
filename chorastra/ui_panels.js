@@ -331,12 +331,57 @@ function panelContext(p) {
     det.append(rl);
     p.append(det);
   }
+  const lt = contextResult.layer_turns || {};
+  const litIds = Array.isArray(lt.literal) ? lt.literal : [];
+  const retIds = Array.isArray(lt.retrieved) ? lt.retrieved : [];
+  if (litIds.length || retIds.length) {
+    const ldet = el("details", "route-explain");
+    ldet.append(el("summary", null, uiText("layer_turns_summary", { literal: litIds.length, retrieved: retIds.length })));
+    const addTurnGroup = (label, ids) => {
+      if (!ids.length) return;
+      const row = el("div", "layer-turns-row");
+      row.append(el("span", "muted", label), " ");
+      for (const id of ids) {
+        const jb = ghostBtn(String(id), () => {
+          const node = document.querySelector(`[data-tid="${id}"]`);
+          if (node && node.scrollIntoView) node.scrollIntoView({ block: "center" });
+        }, `lt:${id}`);
+        row.append(jb, " ");
+      }
+      ldet.append(row);
+    };
+    addTurnGroup(uiText("layer_turns_literal"), litIds);
+    addTurnGroup(uiText("layer_turns_retrieved"), retIds);
+    p.append(ldet);
+  }
   renderProjectNotes(p);
 }
 let notesQuery = "";
 function renderProjectNotes(p) {
   const box = el("div", "notes-panel");
   box.append(el("h4", "msub", uiText("notes_panel_title")));
+  const budgetRow = el("div", "notes-add");
+  const budgetLbl = el("span", "muted", uiText("memory_budget_label"));
+  const budgetSel = el("select", "notes-kind");
+  budgetSel.setAttribute("aria-label", uiText("memory_budget_label"));
+  const curBudget = Number((contextResult && contextResult.memory_budget) || 1500);
+  for (const [val, key] of [[800, "memory_budget_lean"], [1500, "memory_budget_std"], [3000, "memory_budget_rich"], [6000, "memory_budget_deep"]]) {
+    const opt = el("option", null, uiText(key));
+    opt.value = String(val);
+    if (curBudget === val) opt.selected = true;
+    budgetSel.append(opt);
+  }
+  budgetSel.onchange = async () => {
+    const [code, res] = await api("/api/memory", {
+      action: "budget", project: view.project || "general", memory_budget: Number(budgetSel.value),
+    });
+    if (code !== 200) { showErr(res); return; }
+    contextKey = undefined;
+    scheduleContext();
+    say(uiText("memory_budget_saved", { chars: res.memory_budget }));
+  };
+  budgetRow.append(budgetLbl, budgetSel);
+  box.append(budgetRow);
   const search = el("input", "notes-search");
   search.type = "search";
   search.value = notesQuery;

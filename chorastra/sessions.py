@@ -113,7 +113,12 @@ def memoria_partes(home, project: str, store=None, pregunta: str = "") -> dict[s
     notes_txt = ""
     if store is not None:
         from .memory import brief
-        b = brief(store, project, pregunta or None, NOTAS_CHARS)
+        from . import permisos
+        try:
+            proj_budget = permisos.get(home, project).get("memory_budget") or NOTAS_CHARS
+        except Exception:
+            proj_budget = NOTAS_CHARS
+        b = brief(store, project, pregunta or None, int(proj_budget))
         if b["included"] and b["text"].strip():
             notes_txt = b["text"].strip()
     return {
