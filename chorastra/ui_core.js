@@ -351,14 +351,30 @@ function planOf(list) {            // último plan del chat y el estado de sus p
   if (!plans.length) return null;
   const p = plans[plans.length - 1], pasos = ((p.orq || {}).plan || {}).pasos || [];
   const after = list.filter(t => t.created_at >= p.created_at && t.kind !== "plan");
+  const resultByStep = new Map(((p.orq || {}).step_results || []).map(r => [r.step, r]));
+  const byId = new Map(after.map(t => [t.id, t]));
   const steps = pasos.map(s => {
-    const runs = after.filter(t => t.objective === s.tarea);
-    const t = runs[runs.length - 1] || null;
+    const rec = resultByStep.get(s.n);
+    const byRec = rec && rec.task_id ? byId.get(rec.task_id) || null : null;
+    const suffix = `\n\nTask:\n${s.tarea}`;
+    const runs = after.filter(t => t.objective === s.tarea || (s.tarea && String(t.objective || "").endsWith(suffix)));
+    const t = byRec || runs[runs.length - 1] || null;
     return { ...s, task: t, state: !s.valido ? "bad" : !t ? "wait" : LIVE.includes(t.status) ? "on" : DONE.includes(t.status) ? "ok" : "bad" };
   });
   const started = steps.filter(s => s.task).map(s => s.task.created_at);
   return { task: p, steps, approvedAt: started.length ? Math.min(...started) : null,
     live: LIVE.includes(p.status), valid: steps.filter(s => s.valido).length };
+}
+function planResumeTargets(pl) {
+  if (!pl || pl.live || !pl.approvedAt || pl.steps.some(s => s.state === "on")) return null;
+  const failed = pl.steps.filter(s => s.valido && s.state === "bad").map(s => s.n);
+  const waiting = pl.steps.filter(s => s.valido && s.state === "wait").map(s => s.n);
+  const targets = [...failed, ...waiting].sort((a, b) => a - b);
+  if (!targets.length) return null;
+  const label = failed.length && !waiting.length
+    ? (failed.length === 1 ? uiText("plan_retry_step", { step: failed[0] }) : uiText("plan_retry_failed", { count: failed.length }))
+    : uiText("plan_run_remaining", { count: targets.length });
+  return { steps: targets, label };
 }
 function chatStatus() {
   const pl = planOf(turns);

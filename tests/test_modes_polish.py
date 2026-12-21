@@ -91,10 +91,162 @@ class ModesPolishTests(unittest.TestCase):
             self.assertIn("--allow-path=tests/**", argv_apply)
             self.assertIn("--deny-path=.github/**", argv_apply)
 
+    def test_plan_execute_persists_partial_results_and_retries_with_handoff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            store = Store(home / "chorastra.db")
+            tid, _ = store.create_task(
+                "plan", "ship feature",
+                [{"provider": "claude", "model": None, "simulated": True, "prompt_sha": None, "prompt_chars": 10}],
+                meta={
+                    "project": "demo",
+                    "session": "s1",
+                    "data": "personal",
+                    "plan": {
+                        "pasos": [
+                            {"n": 1, "ejecutor": "ollama", "tarea": "Draft outline", "valido": True, "motivo": None},
+                            {"n": 2, "ejecutor": "ollama", "tarea": "Implement outline", "valido": True, "motivo": None},
+                        ],
+                        "riesgos": None,
+                    },
+                },
+            )
+            calls: list[list[str]] = []
+            fail_step2 = {"active": True}
+
+            def fake_run(argv, stdin=None):
+                calls.append(list(argv))
+                _, [aid] = store.create_task(
+                    "ask", argv[-1],
+                    [{"provider": "ollama", "model": None, "simulated": True, "prompt_sha": None, "prompt_chars": len(argv[-1])}],
+                )
+                store.attempt_running(aid, 1)
+                if len(calls) == 2 and fail_step2["active"]:
+                    store.attempt_finish(aid, "failed", error_class="provider_error", error="boom")
+                    return SimpleNamespace(returncode=1)
+                store.attempt_finish(aid, "succeeded", output="Outline ready: module A and B.", usage={})
+                return SimpleNamespace(returncode=0)
+
+            rc = orquestar.ejecutar(store, tid, None, True, say=lambda _m: None, run=fake_run, home=home)
+            self.assertEqual(rc, 1)
+            meta = json.loads(store.task(tid)[0]["meta"])
+            self.assertFalse(meta.get("ejecutado", False))
+            self.assertEqual([r["status"] for r in meta["step_results"]], ["succeeded", "failed"])
+            self.assertEqual(meta["step_results"][1]["summary_chars"], 0)
+
+            # Retry only step 2: it should receive step 1's compact handoff and complete the plan.
+            fail_step2["active"] = False
+            rc2 = orquestar.ejecutar(store, tid, [2], True, say=lambda _m: None, run=fake_run, home=home)
+            self.assertEqual(rc2, 0)
+            self.assertIn("--no-history", calls[2])
+            self.assertIn("Outline ready: module A and B.", calls[2][-1])
+            self.assertIn("Task:\nImplement outline", calls[2][-1])
+            meta2 = json.loads(store.task(tid)[0]["meta"])
+            self.assertTrue(meta2.get("ejecutado", False))
+            self.assertEqual([r["status"] for r in meta2["step_results"]], ["succeeded", "succeeded"])
+
+    def test_plan_of_matches_handoffs_panel_and_council_card_actions(self):
+        from ui_js_harness import node_available, run_ui_v2_probe
+        if not node_available():
+            self.skipTest("node not installed")
+        probe = r"""
+        const planTask = {
+          id: "T-plan", kind: "plan", status: "completed", objective: "Ship it", created_at: 100,
+          attempts: [{ id: "A-p", provider: "claude", status: "succeeded" }],
+          orq: {
+            plan: {
+              pasos: [
+                { n: 1, ejecutor: "ollama", tarea: "Draft outline", valido: true },
+                { n: 2, ejecutor: "ollama", tarea: "Implement outline", valido: true },
+                { n: 3, ejecutor: "ollama", tarea: "Verify output", valido: true },
+              ],
+            },
+            step_results: [
+              { step: 1, executor: "ollama", task_id: "T-s1", status: "succeeded", summary_chars: 140 },
+              { step: 2, executor: "ollama", task_id: "T-s2", status: "failed", summary_chars: 0 },
+            ],
+          },
+        };
+        const t1 = {
+          id: "T-s1", kind: "ask", status: "completed", objective: "Draft outline", created_at: 110,
+          attempts: [{ id: "A-s1", provider: "ollama", status: "succeeded", output: "Done 1", duration_s: 2, usage: { total_tokens: 100 } }],
+          orq: {},
+        };
+        const t2 = {
+          id: "T-s2", kind: "ask", status: "failed",
+          objective: "Previous step summary:\nStep 1 (ollama) — succeeded [T-s1]\nDone 1\n\nTask:\nImplement outline",
+          created_at: 120,
+          attempts: [{ id: "A-s2", provider: "ollama", status: "failed", error: "boom" }],
+          orq: {},
+        };
+        const council = {
+          id: "T-c", kind: "ask", status: "completed", objective: "Compare options", created_at: 130,
+          attempts: [
+            { id: "A-c1", provider: "claude", status: "succeeded", output: "Option A details" },
+            { id: "A-c2", provider: "ollama", status: "succeeded", output: "Option B details" },
+          ],
+          orq: {},
+        };
+        S = { tasks: [planTask, t1, t2, council], attempts: [...t1.attempts, ...t2.attempts, ...council.attempts], providers: [] };
+        view = { kind: "chat", project: "demo", session: "s1" };
+        turns = [planTask, t1, t2];
+        const pl = planOf(turns);
+        const resume = planResumeTargets(pl);
+        const pbox = el("div");
+        panelPlan(pbox);
+        const panelTexts = [];
+        const walk = n => {
+          if (!n) return;
+          if (n.textContent && (!n.children || !n.children.length)) panelTexts.push(n.textContent);
+          for (const ch of n.children || []) walk(ch);
+        };
+        walk(pbox);
+        const cEl = consilioEntry(council);
+        const cardImplButtons = [];
+        const walkBtns = n => {
+          if (!n) return;
+          if (n.tagName === "BUTTON" && String(n.dataset?.k || "").endsWith(":impl")) cardImplButtons.push(n.textContent);
+          for (const ch of n.children || []) walkBtns(ch);
+        };
+        walkBtns(cEl);
+        const councilActItems = [];
+        const origWheel = wheel;
+        wheel = (_k, _lbl, fn) => { councilActItems.push(...fn().filter(x => x && x.label).map(x => x.label)); return el("button"); };
+        turnActs(council, 3, null);
+        const singleItems = [];
+        wheel = (_k, _lbl, fn) => { singleItems.push(...fn().filter(x => x && x.label).map(x => x.label)); return el("button"); };
+        turnActs(t1, 1, null);
+        wheel = origWheel;
+        console.log(JSON.stringify({
+          states: pl.steps.map(s => s.state),
+          matchedIds: pl.steps.map(s => s.task ? s.task.id : null),
+          resume,
+          panelTexts,
+          cardImplButtons,
+          councilActItems,
+          singleItems,
+        }));
+        """
+        for lang, expected_impl, expected_copy in [("en", "Implement with…", "Copy answer"), ("es", "Implementar con…", "Copiar respuesta")]:
+            out = run_ui_v2_probe(probe, language=lang)
+            self.assertEqual(out["states"], ["ok", "bad", "wait"])
+            self.assertEqual(out["matchedIds"], ["T-s1", "T-s2", None])
+            self.assertEqual(out["resume"]["steps"], [2, 3])
+            # Step 1 (succeeded) must NOT include "waiting"/"esperando".
+            step1_meta = [t for t in out["panelTexts"] if "140" in t]
+            self.assertTrue(step1_meta, out["panelTexts"])
+            self.assertNotIn("waiting", step1_meta[0].lower())
+            self.assertNotIn("esperando", step1_meta[0].lower())
+            self.assertEqual(out["cardImplButtons"], [expected_impl, expected_impl])
+            self.assertNotIn(expected_impl, out["councilActItems"])
+            self.assertIn(expected_copy, out["singleItems"])
+            self.assertIn(expected_impl, out["singleItems"])
+
     def test_ui_chat_syntax_clean(self):
-        path = Path(ui.__file__).with_name("ui_chat.js")
-        res = subprocess.run(["node", "--check", str(path)], capture_output=True, text=True, check=False)
-        self.assertEqual(res.returncode, 0, res.stderr)
+        for name in ("ui_core.js", "ui_chat.js", "ui_panels.js"):
+            path = Path(ui.__file__).with_name(name)
+            res = subprocess.run(["node", "--check", str(path)], capture_output=True, text=True, check=False)
+            self.assertEqual(res.returncode, 0, f"{name}: {res.stderr}")
 
 
 if __name__ == "__main__":

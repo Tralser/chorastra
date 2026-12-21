@@ -184,13 +184,33 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
     record(store, tid, "plan", "cli", pasos=[p["n"] for p in pasos])
     total = len(pasos)
     prev_step = os.environ.get("CHORASTRA_PROGRESS_STEP")
+    step_results_by_step: dict[int, dict] = {
+        int(r["step"]): dict(r)
+        for r in (meta.get("step_results") or [])
+        if isinstance(r, dict) and isinstance(r.get("step"), int)
+    }
     prev_handoff: str | None = None
-    step_results: list[dict] = []
+    if pasos[0]["n"] > 1:
+        prior = sorted(
+            (p for p in validos if p["n"] < pasos[0]["n"] and p["n"] in step_results_by_step),
+            key=lambda p: p["n"],
+        )
+        if prior:
+            last_p = prior[-1]
+            last_rec = step_results_by_step[last_p["n"]]
+            last_tid = last_rec.get("task_id")
+            if last_tid and last_rec.get("status") == "succeeded":
+                _, last_atts = store.task(last_tid)
+                done_att = next((a for a in reversed(last_atts) if a.get("status") == "succeeded"), None)
+                if done_att:
+                    prev_handoff = orquesta.compact_step_handoff(
+                        last_p, "succeeded", str(done_att.get("output") or ""), last_tid
+                    )
     try:
         for idx, p in enumerate(pasos, 1):
             os.environ["CHORASTRA_PROGRESS_STEP"] = f"{idx}/{total}"
             before_ids = {r["id"] for r in store.query("SELECT id FROM tasks ORDER BY created_at DESC LIMIT 20")}
-            isolate = idx > 1
+            isolate = idx > 1 or prev_handoff is not None
             r = run(
                 ejecutar_argv(
                     p,
@@ -202,18 +222,25 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
                 ),
                 stdin=subprocess.DEVNULL,
             )
+            step_tid, step_status, step_output = _latest_step_result(store, before_ids, p["ejecutor"])
             if r.returncode != 0:
+                step_results_by_step[p["n"]] = {
+                    "step": p["n"],
+                    "executor": p["ejecutor"],
+                    "task_id": step_tid,
+                    "status": step_status if step_tid else "failed",
+                    "summary_chars": 0,
+                }
                 say(messages.text("cli_orq_step_failed", home=home, n=p["n"], rc=r.returncode))
                 return r.returncode
-            step_tid, step_status, step_output = _latest_step_result(store, before_ids, p["ejecutor"])
             prev_handoff = orquesta.compact_step_handoff(p, step_status, step_output, step_tid)
-            step_results.append({
+            step_results_by_step[p["n"]] = {
                 "step": p["n"],
                 "executor": p["ejecutor"],
                 "task_id": step_tid,
                 "status": step_status,
                 "summary_chars": len(prev_handoff),
-            })
+            }
             if idx < total:
                 say(messages.text("cli_orq_step_handoff", home=home, n=p["n"], chars=len(prev_handoff)))
     finally:
@@ -221,9 +248,13 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
             os.environ.pop("CHORASTRA_PROGRESS_STEP", None)
         else:
             os.environ["CHORASTRA_PROGRESS_STEP"] = prev_step
-    if step_results:
-        store.set_meta(tid, "plan.step_results", step_results=step_results)
-    if len(pasos) == len(validos):
+        if step_results_by_step:
+            ordered = [step_results_by_step[k] for k in sorted(step_results_by_step)]
+            store.set_meta(tid, "plan.step_results", step_results=ordered)
+    if all(
+        p["n"] in step_results_by_step and step_results_by_step[p["n"]].get("status") in ("succeeded", "completed")
+        for p in validos
+    ):
         store.set_meta(tid, "plan.ejecutado", ejecutado=True)
         if home is not None:
             from .ficha_cli import al_terminar

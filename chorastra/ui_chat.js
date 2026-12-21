@@ -420,6 +420,11 @@ function consilioEntry(t) {
     if (ok && !chosen && !av) { const bb = ghostBtn(uiText("best_answer"), () => verdict(t.id, "aceptada", a.id), `${a.id}:si`);
       bb.title = uiText("best_answer_tooltip"); f.append(bb); }
     else if (av) f.append(el("span", "pick", av.value === "aceptada" ? uiText("picked_best") : uiText("discarded")));
+    if (ok && a.output) {
+      const ib = ghostBtn(uiText("implement_with"), () => implementWithMenu(ib, a.output), `${a.id}:impl`);
+      ib.title = uiText("implement_with_hint");
+      f.append(ib);
+    }
     if (ok && a.output && a.output.length > 900) { const vb = ghostBtn(c.classList.contains("full") ? uiText("show_less") : uiText("show_full"),
       async () => { c.classList.toggle("full"); vb.textContent = c.classList.contains("full") ? uiText("show_less") : uiText("show_full"); }, `${a.id}:full`);
       vb.title = uiText("show_full_tooltip"); f.append(vb); }
@@ -572,8 +577,16 @@ function planEntry(t, pl) {
   }
   const riesgos = (o.plan || {}).riesgos;
   if (riesgos) b.append(el("p", "cost-line", uiText("plan_risks", { risks: riesgos })));
-  if (pl && pl.approvedAt) b.append(el("div", "cost-line", uiText("approved_at", { time: hhmm(pl.approvedAt) })));
-  else if (pl && pl.valid) {
+  if (pl && pl.approvedAt) {
+    b.append(el("div", "cost-line", uiText("approved_at", { time: hhmm(pl.approvedAt) })));
+    const resume = planResumeTargets(pl);
+    if (resume) {
+      const r = el("div", "acts-row");
+      r.append(mainBtn(resume.label, () => resumePlan(t.id, resume.steps), "go", `${t.id}:resume`),
+        mainBtn(uiText("view_in_panel"), () => openPanel("plan"), "", `${t.id}:panel`));
+      b.append(r);
+    }
+  } else if (pl && pl.valid) {
     b.append(el("div", "cost-line", uiText("plan_approval_note")));
     const r = el("div", "acts-row");
     r.append(mainBtn(uiText("approve_and_run"), () => approvePlan(t.id), "go", `${t.id}:aprobar`),
@@ -670,9 +683,11 @@ function turnActs(t, n, step) {
     items.push({ label: uiText("helpful"), hint: uiText("helpful_hint"), fn: () => verdict(t.id, "aceptada") },
       { label: uiText("not_helpful"), fn: () => verdict(t.id, "rechazada") });
   if (t.kind === "ask" && !step) {
-    const doneAtt = (t.attempts || []).find(a => a.status === "succeeded" && String(a.output || "").trim());
+    const isSingle = t.attempts.length === 1;
+    const doneAtt = isSingle ? (t.attempts || []).find(a => a.status === "succeeded" && String(a.output || "").trim()) : null;
     if (doneAtt) {
       items.push(...(items.length ? ["-"] : []),
+        { label: uiText("copy_answer"), fn: () => copyAnswerText(doneAtt.output) },
         { label: uiText("implement_with"), hint: uiText("implement_with_hint"), fn: () => implementWithMenu(r, doneAtt.output) });
     }
     items.push(...(items.length ? ["-"] : []),
@@ -829,7 +844,17 @@ async function run(id, args, after) {
   if (code === 202 || (code === 200 && r.ok !== false)) { if (after) await after(r); lastChange = performance.now(); await refresh(); poll(); }
   else showErr(r.error ? r : { error: (r.out || "").split("\n").slice(-3).join(" ") || uiText("error_generic") });
 }
+function copyAnswerText(text) {
+  const value = String(text || "");
+  if (!value) return;
+  if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    navigator.clipboard.writeText(value).then(() => say(uiText("copied_code")), () => say(uiText("copy_failed"), true));
+  } else {
+    say(uiText("copy_failed"), true);
+  }
+}
 const approvePlan = tid => run("plan-run", { tarea: tid });
+const resumePlan = (tid, steps) => run("plan-run", { tarea: tid, paso: steps.map(String) });
 function approveAgentPlan(tid) {
   ask(uiText("approve_agent_plan"), uiText("approve_agent_plan_preview"), async () => {
     const [code, r] = await api("/api/approve-plan", { task: tid });

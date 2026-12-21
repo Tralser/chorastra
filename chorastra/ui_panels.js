@@ -442,8 +442,8 @@ function panelPlan(p) {
     else if (s.state === "on") m += `, ${uiText("working_since", { time: hhmm(s.task.created_at) })}`;
     const sr = stepResults.get(s.n);
     if (sr && sr.summary_chars) m += ` · ${uiText("plan_handoff_badge", { chars: sr.summary_chars })}`;
-    else if (s.state === "bad") m += `, ${uiText("failed_short")}`;
-    else m += `, ${uiText("waiting")}`;
+    if (s.state === "bad" && s.valido) m += `, ${uiText("failed_short")}`;
+    else if (s.state === "wait") m += `, ${uiText("waiting")}`;
     x.append(el("div", "t", s.tarea || uiText("no_task_label")), el("div", "m", m));
     if (s.state === "on" && s.task) {
       const sa = (s.task.attempts && s.task.attempts[s.task.attempts.length - 1]) || {};
@@ -465,6 +465,10 @@ function panelPlan(p) {
   });
   p.append(ol);
   if (!pl.approvedAt && pl.valid) p.append(mainBtn(uiText("approve_and_run"), () => approvePlan(t.id), "go", "pp:aprobar"));
+  else {
+    const resume = planResumeTargets(pl);
+    if (resume) p.append(mainBtn(resume.label, () => resumePlan(t.id, resume.steps), "go", "pp:resume"));
+  }
   const live = pl.steps.filter(s => s.state === "on");
   if (live.length) { const b = mainBtn(uiText("stop_plan"), async () => { for (const s of live) await cancel(s.task.id); }, "stop", "pp:detener"); b.style.width = "100%"; p.append(b); }
 }
