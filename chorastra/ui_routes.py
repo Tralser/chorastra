@@ -530,9 +530,23 @@ def _post_context(h, body, _root):
     estimates = estimate_context_providers(
         st, cfg, home, proj, mode, providers, len(prompt) + ctx_chars, images_count
     )
+    from . import adapters as _ad, router as _router
+    data_class = body.get("data") if body.get("data") in ("personal", "public", "synthetic", "work") else "personal"
+    prefer_mode = body.get("prefer") if body.get("prefer") in ("auto", "local", "commercial") else "auto"
+    route_kind = "council" if mode == "council" else "ask"
+    routing = _router.explain_routing(st, cfg, _ad.registry(cfg), data=data_class, prefer=prefer_mode, kind=route_kind, images=images_count)
+    has_paid = any(r.get("commercial") for r in estimates)
+    hint = _router.savings_hint(
+        prompt,
+        mode=mode,
+        attached_chars=eff_files,
+        has_paid_target=has_paid,
+    )
     return h._send(200, {
         "capas": layers, "chars": ctx_chars, "prompt_chars": len(prompt),
         "estimates": estimates,
+        "routing": routing,
+        "savings_hint": hint,
         "breakdown": breakdown,
         "mentions": mention_items,
         "excluded": sorted(excluded),

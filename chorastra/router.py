@@ -346,3 +346,32 @@ def route(store, cfg, registry: dict, data: str, n: int = 1, prefer: str = "auto
     if not chosen:
         raise PolicyError(t("router_err_no_provider", reasons="; ".join(reasons)))
     return [x[4] for x in chosen], reasons
+
+
+def explain_routing(store, cfg, registry: dict, data: str = "personal", prefer: str = "auto",
+                    kind: str = "ask", images: int = 0) -> dict:
+    """Return chosen providers and every routing reason without raising when none are admissible (0 tokens)."""
+    try:
+        chosen, reasons = route(store, cfg, registry, data, n=1, prefer=prefer, kind=kind, images=images)
+        return {"ok": True, "chosen": [x.name for x in chosen], "reasons": reasons}
+    except PolicyError as exc:
+        msg = str(exc)
+        return {"ok": False, "chosen": [], "reasons": [msg]}
+
+
+def savings_hint(
+    prompt: str,
+    *,
+    mode: str = "chat",
+    attached_chars: int = 0,
+    has_paid_target: bool = False,
+) -> dict:
+    """Deterministic pre-send token-savings suggestion (0 tokens, advisory only — never forces routing)."""
+    text = prompt or ""
+    fences = text.count("```") // 2
+    total_chars = len(text.strip()) + max(0, int(attached_chars or 0))
+    if mode == "chat" and has_paid_target and total_chars < 180 and fences == 0 and attached_chars == 0:
+        return {"level": "light", "suggest_local": True, "suggest_budget": "economic", "reason": "short_simple"}
+    if total_chars >= 4000 or fences >= 2:
+        return {"level": "heavy", "suggest_local": False, "suggest_budget": "deep", "reason": "heavy_context"}
+    return {"level": "normal", "suggest_local": False, "suggest_budget": None, "reason": "balanced"}

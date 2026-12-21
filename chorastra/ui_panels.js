@@ -313,6 +313,24 @@ function panelContext(p) {
   if (contextResult.plegado_estimado) p.append(el("p", "muted",
     uiText("context_estimated_summary")));
   if (editing) p.append(el("p", "muted", uiText("context_editing_branch")));
+  const sh = contextResult.savings_hint;
+  if (sh && sh.reason === "short_simple") {
+    p.append(el("p", "note", uiText("savings_hint_light")));
+  } else if (sh && sh.reason === "heavy_context") {
+    p.append(el("p", "note", uiText("savings_hint_heavy")));
+  }
+  const rt = contextResult.routing;
+  if (rt && Array.isArray(rt.reasons) && rt.reasons.length) {
+    const det = el("details", "route-explain");
+    const chosenTxt = rt.chosen && rt.chosen.length
+      ? uiText("routing_chosen_summary", { provider: rt.chosen.map(nice).join(", ") })
+      : uiText("routing_none_summary");
+    det.append(el("summary", null, chosenTxt));
+    const rl = el("ul", "route-reasons");
+    for (const r of rt.reasons) rl.append(el("li", null, String(r)));
+    det.append(rl);
+    p.append(det);
+  }
   renderProjectNotes(p);
 }
 let notesQuery = "";
