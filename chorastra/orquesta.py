@@ -47,7 +47,7 @@ _RELEVABLE_FAILED_CLASSES = frozenset({"rate_limited", "provider_error", "parse_
 
 def _validar_proyecto(proyecto: str) -> str:
     if not isinstance(proyecto, str) or not _RE_PROYECTO.fullmatch(proyecto):
-        raise PolicyError(f"Nombre de proyecto inválido: {proyecto!r}")
+        raise PolicyError(f"Invalid project name: {proyecto!r}")
     return proyecto
 
 
@@ -57,22 +57,22 @@ def _validar_lista(
     nombres_validos: Iterable[str] | None = None,
 ) -> list[str]:
     if isinstance(valores, (str, bytes, Mapping)) or not isinstance(valores, (list, tuple)):
-        raise PolicyError(f"{campo} debe ser una lista de nombres")
+        raise PolicyError(f"{campo} must be a list of names")
     lista = list(valores)
     if not lista:
-        raise PolicyError(f"{campo} no puede estar vacía")
+        raise PolicyError(f"{campo} cannot be empty")
     if len(lista) > _MAX_ELEMENTOS:
-        raise PolicyError(f"{campo} admite como máximo {_MAX_ELEMENTOS} elementos")
+        raise PolicyError(f"{campo} accepts at most {_MAX_ELEMENTOS} items")
 
     validos_set = set(nombres_validos) if nombres_validos is not None else None
     vistos: set[str] = set()
     for nombre in lista:
         if not isinstance(nombre, str) or not _RE_NOMBRE.fullmatch(nombre):
-            raise PolicyError(f"Nombre inválido en {campo}: {nombre!r}")
+            raise PolicyError(f"Invalid name in {campo}: {nombre!r}")
         if nombre in vistos:
-            raise PolicyError(f"Nombre duplicado en {campo}: {nombre!r}")
+            raise PolicyError(f"Duplicate name in {campo}: {nombre!r}")
         if validos_set is not None and nombre not in validos_set:
-            raise PolicyError(f"Nombre fuera de nombres_validos en {campo}: {nombre!r}")
+            raise PolicyError(f"Unknown name in {campo}: {nombre!r}")
         vistos.add(nombre)
     return lista
 
@@ -92,9 +92,9 @@ def load(home: str | Path) -> dict:
         contenido = ruta.read_text(encoding="utf-8")
         data = json.loads(contenido)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise PolicyError(f"orquestacion.json inválido: {exc}") from exc
+        raise PolicyError(f"Invalid orquestacion.json: {exc}") from exc
     if not isinstance(data, dict):
-        raise PolicyError("orquestacion.json debe contener un objeto JSON en la raíz")
+        raise PolicyError("orquestacion.json must contain a JSON object at the root")
     return data
 
 
@@ -106,7 +106,7 @@ def get(home: str | Path, proyecto: str) -> dict[str, list[str]]:
     if guardado is None:
         return resultado
     if not isinstance(guardado, dict):
-        raise PolicyError(f"Entrada inválida para proyecto {proyecto!r} en orquestacion.json")
+        raise PolicyError(f"Invalid entry for project {proyecto!r} in orquestacion.json")
     if "cadena" in guardado:
         resultado["cadena"] = _validar_lista(guardado["cadena"], "cadena")
     if "ejecutores" in guardado:
@@ -239,10 +239,10 @@ def parse_plan(texto: str, ejecutores: Iterable[str]) -> dict:
 
             if ejecutor not in permitidos:
                 valido = False
-                motivo: str | None = f"ejecutor no permitido: {ejecutor}"
+                motivo: str | None = f"disallowed executor: {ejecutor}"
             elif not tarea:
                 valido = False
-                motivo = "tarea vacía"
+                motivo = "empty task"
             else:
                 valido = True
                 motivo = None
@@ -269,9 +269,9 @@ def parse_plan(texto: str, ejecutores: Iterable[str]) -> dict:
 
     if total_pasos > _MAX_ELEMENTOS:
         if riesgos:
-            riesgos = f"{riesgos} (plan recortado a 8 pasos)"
+            riesgos = f"{riesgos} (plan trimmed to 8 steps)"
         else:
-            riesgos = "(plan recortado a 8 pasos)"
+            riesgos = "(plan trimmed to 8 steps)"
 
     return {"pasos": pasos, "riesgos": riesgos}
 

@@ -494,8 +494,14 @@ def _audit_after_ask(a, store, cfg, home, task, attempts, auditor, model, imgs):
     else:
         error = msg_text("cli_err_audit_no_answer", cfg)
 
+    verdict = None
+    if audit_attempts:
+        from .stages import parse_audit_verdict
+        last_out = audit_attempts[-1].get("output") or ""
+        verdict = parse_audit_verdict(last_out)
     audit = {"provider": auditor.name, "model": model, "status": status,
-             "task": audit_task["id"] if audit_task else None, "error": error}
+             "task": audit_task["id"] if audit_task else None, "error": error,
+             **({"verdict": verdict} if verdict else {})}
     store.set_meta(task["id"], "audit.result", audit=audit)
     task, _ = store.task(task["id"])
     if a.json:

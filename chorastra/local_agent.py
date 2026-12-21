@@ -21,13 +21,24 @@ _FILE_BLOCK_RE = re.compile(
     r"<<<FILE:\s*(?P<path>[^\r\n>]+?)\s*>>>\r?\n(?P<content>.*?)\r?\n<<<END>>>",
     re.DOTALL,
 )
+_PATCH_BLOCK_RE = re.compile(
+    r"<<<PATCH:\s*(?P<path>[^\r\n>]+?)\s*>>>\r?\n<<<SEARCH>>>\r?\n(?P<search>.*?)\r?\n<<<REPLACE>>>\r?\n(?P<replace>.*?)\r?\n<<<END>>>",
+    re.DOTALL,
+)
 _DELETE_BLOCK_RE = re.compile(
     r"<<<DELETE:\s*(?P<path>[^\r\n>]+?)\s*>>>",
 )
 
 LOCAL_EDIT_RULE = (
     "You are editing files in an isolated working copy. You have no shell tools.\n"
-    "Output edits strictly using these blocks (full file contents for each edited or new file):\n"
+    "For small edits to an existing file, prefer a targeted patch block (SEARCH must match exactly once):\n"
+    "<<<PATCH: relative/path.py>>>\n"
+    "<<<SEARCH>>>\n"
+    "<exact existing lines>\n"
+    "<<<REPLACE>>>\n"
+    "<replacement lines>\n"
+    "<<<END>>>\n"
+    "For new files or full rewrites:\n"
     "<<<FILE: relative/path.py>>>\n"
     "<complete new content>\n"
     "<<<END>>>\n"
@@ -112,9 +123,14 @@ def build_local_prompt(
 
 
 def parse_edit_blocks(text: str) -> list[dict[str, str]]:
-    """Parse structured <<<FILE:...>>> and <<<DELETE:...>>> blocks from model output."""
+    """Parse structured <<<PATCH:...>>>, <<<FILE:...>>>, and <<<DELETE:...>>> blocks from model output."""
     raw = text or ""
     blocks: list[tuple[int, dict[str, str]]] = []
+    for match in _PATCH_BLOCK_RE.finditer(raw):
+        rel = match.group("path").strip()
+        search = match.group("search").replace("\r\n", "\n")
+        replace = match.group("replace").replace("\r\n", "\n")
+        blocks.append((match.start(), {"op": "patch", "path": rel, "search": search, "replace": replace}))
     for match in _FILE_BLOCK_RE.finditer(raw):
         rel = match.group("path").strip()
         content = match.group("content").replace("\r\n", "\n")
@@ -160,6 +176,26 @@ def apply_edit_blocks(
             if target.exists() and target.is_file():
                 target.unlink()
                 deleted.append(norm_rel)
+        elif op == "patch":
+            if not target.exists() or not target.is_file():
+                blocked.append({"path": norm_rel, "reason": "patch target does not exist"})
+                continue
+            search = str(block.get("search") or "")
+            replace = str(block.get("replace") or "")
+            if not search:
+                blocked.append({"path": norm_rel, "reason": "empty patch search block"})
+                continue
+            original = target.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+            count = original.count(search)
+            if count == 0:
+                blocked.append({"path": norm_rel, "reason": "patch search text not found"})
+                continue
+            if count > 1:
+                blocked.append({"path": norm_rel, "reason": f"patch search text matched {count} times (must be unique)"})
+                continue
+            updated = original.replace(search, replace, 1)
+            target.write_bytes(updated.encode("utf-8"))
+            written.append(norm_rel)
         elif op == "write":
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(str(block.get("content") or "").encode("utf-8"))

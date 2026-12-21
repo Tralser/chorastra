@@ -100,6 +100,45 @@ class LocalAgentTests(unittest.TestCase):
         self.assertEqual((self.repo / "app.py").read_text(encoding="utf-8"), "def greet():\n    return 'hello'\n")
         self.assertFalse((self.repo / "old.txt").exists())
 
+    def test_patch_block_requires_unique_match_and_respects_scope(self):
+        (self.repo / "dup.py").write_text("x = 1\nx = 1\n", encoding="utf-8")
+        reply = (
+            "<<<PATCH: app.py>>>\n"
+            "<<<SEARCH>>>\n"
+            "    return 'hi'\n"
+            "<<<REPLACE>>>\n"
+            "    return 'patched'\n"
+            "<<<END>>>\n"
+            "<<<PATCH: dup.py>>>\n"
+            "<<<SEARCH>>>\n"
+            "x = 1\n"
+            "<<<REPLACE>>>\n"
+            "x = 2\n"
+            "<<<END>>>\n"
+            "<<<PATCH: app.py>>>\n"
+            "<<<SEARCH>>>\n"
+            "does_not_exist()\n"
+            "<<<REPLACE>>>\n"
+            "noop()\n"
+            "<<<END>>>\n"
+            "<<<PATCH: ../outside.py>>>\n"
+            "<<<SEARCH>>>\n"
+            "a\n"
+            "<<<REPLACE>>>\n"
+            "b\n"
+            "<<<END>>>\n"
+        )
+        blocks = local_agent.parse_edit_blocks(reply)
+        self.assertEqual(len(blocks), 4)
+        res = local_agent.apply_edit_blocks(self.repo, blocks)
+        self.assertEqual(res["written"], ["app.py"])
+        self.assertEqual((self.repo / "app.py").read_text(encoding="utf-8"), "def greet():\n    return 'patched'\n")
+        self.assertEqual((self.repo / "dup.py").read_text(encoding="utf-8"), "x = 1\nx = 1\n")
+        reasons = {b["path"]: b["reason"] for b in res["blocked"]}
+        self.assertIn("matched 2 times", reasons["dup.py"])
+        self.assertIn("not found", reasons["app.py"])
+        self.assertIn("../outside.py", reasons)
+
     def test_run_agent_with_local_model_edits_isolated_copy_and_allows_work_data(self):
         cfg = load_config(self.home)
         adapter = _FakeLocalModel()

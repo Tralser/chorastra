@@ -179,9 +179,9 @@ class TestPromptYParsePlan(unittest.TestCase):
                     "ejecutor": "desconocido",
                     "tarea": "Tercera tarea",
                     "valido": False,
-                    "motivo": "ejecutor no permitido: desconocido",
+                    "motivo": "disallowed executor: desconocido",
                 },
-                {"n": 4, "ejecutor": "agy", "tarea": "", "valido": False, "motivo": "tarea vacía"},
+                {"n": 4, "ejecutor": "agy", "tarea": "", "valido": False, "motivo": "empty task"},
             ],
         )
 
@@ -189,11 +189,11 @@ class TestPromptYParsePlan(unittest.TestCase):
         res_recorte = orquesta.parse_plan(nueve + "\nRIESGOS: Tiempo", ["agy"])
         self.assertEqual(len(res_recorte["pasos"]), 8)
         self.assertEqual(res_recorte["pasos"][-1]["n"], 8)
-        self.assertEqual(res_recorte["riesgos"], "Tiempo (plan recortado a 8 pasos)")
+        self.assertEqual(res_recorte["riesgos"], "Tiempo (plan trimmed to 8 steps)")
 
         res_recorte_sin_riesgos = orquesta.parse_plan(nueve, ["agy"])
         self.assertEqual(len(res_recorte_sin_riesgos["pasos"]), 8)
-        self.assertEqual(res_recorte_sin_riesgos["riesgos"], "(plan recortado a 8 pasos)")
+        self.assertEqual(res_recorte_sin_riesgos["riesgos"], "(plan trimmed to 8 steps)")
 
 
 if __name__ == "__main__":

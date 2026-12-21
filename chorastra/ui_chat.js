@@ -349,6 +349,51 @@ function turnEls(t, n, step, pl) {
   if (out.length) out[0].dataset.tid = t.id;          // «Ir al turno» desde los hilos
   return out;
 }
+function parseAuditVerdict(text) {
+  const head = String(text || "").slice(0, 600);
+  const m = head.match(/^\s*(?:\*\*\s*)?(?:verdict|veredicto)\s*:\s*(?:\*\*\s*)?([A-Za-zÀ-ÿ _-]+?)(?:\s*\*\*)?\s*$/im);
+  if (!m) return null;
+  const val = m[1].trim().toLowerCase().replace(/\s+/g, " ");
+  if (/^(pass|passed|acceptable|ok|aceptable|aprobado)$/.test(val)) return "pass";
+  if (/^(issues?|needs changes|changes needed|fail|failed|necesita cambios|con hallazgos|hallazgos)$/.test(val)) return "issues";
+  return null;
+}
+function prefillAuditFixes(parentTask, auditText) {
+  const findings = String(auditText || "").trim().slice(0, 3500);
+  if (!findings) return;
+  const solverAtt = parentTask && (parentTask.attempts || []).find(a => a.status === "succeeded");
+  const solverProv = solverAtt ? solverAtt.provider : "";
+  setMode("chat");
+  if (solverProv && installed().some(p => p.name === solverProv && (opts.data !== "work" || !p.commercial))) {
+    chooseModels({ ...modelChoice, providers: [solverProv], model: solverAtt.model || "", auditor: "", auditor_model: "" });
+  }
+  const ta = $("prompt");
+  ta.value = uiText("audit_fixes_prompt", { findings });
+  autoGrow(); paintHint(); ta.focus();
+  say(uiText("audit_fixes_ready_hint"));
+}
+function prefillAgentRepair(t, verify) {
+  const o = t.orq || {}, c = changesCache[t.id];
+  const a = (t.attempts || [])[t.attempts.length - 1] || {};
+  const rawOut = String(verify?.salida || "").trim();
+  const tail = rawOut.length > 1600 ? rawOut.slice(-1600) : rawOut;
+  setMode("agente");
+  if (c?.folder) chooseFolder(c.folder);
+  if (o.scope && (Array.isArray(o.scope.allow) || Array.isArray(o.scope.deny))) {
+    agentScope = { allow: (o.scope.allow || []).slice(), deny: (o.scope.deny || []).slice() };
+  }
+  if (a.provider && installed().some(p => p.name === a.provider && (opts.data !== "work" || !p.commercial))) {
+    chooseModels({ ...modelChoice, providers: [a.provider], model: a.model || "", auditor: "", auditor_model: "" });
+  }
+  const ta = $("prompt");
+  ta.value = uiText("agent_repair_prompt", {
+    task: agentHead(t.objective),
+    rc: verify?.rc ?? -1,
+    output: tail || uiText("agent_repair_no_output"),
+  });
+  autoGrow(); paintHint(); ta.focus();
+  say(uiText("agent_repair_ready_hint"));
+}
 function answerEntry(t, a, step) {
   const run = LIVE.includes(a.status), ok = a.status === "succeeded";
   const [e, b] = entry(t.created_at); e.dataset.aid = a.id;
@@ -377,6 +422,22 @@ function answerEntry(t, a, step) {
   }));
   else if (a.output) b.append(answerEl(a.output, false, a.id));
   else b.append(failEl(a));
+  if (t.orq?.automatic_audit && ok && a.output) {
+    const srcId = t.parent_id || t.orq?.source_task;
+    const parentTask = srcId ? turns.find(x => x.id === srcId) : null;
+    const storedVerdict = parentTask?.orq?.audit?.task === t.id ? parentTask.orq.audit.verdict : null;
+    const av = parseAuditVerdict(a.output) || storedVerdict;
+    const ar = el("div", "acts-row");
+    if (av) {
+      const pill = el("span", "verify-pill", uiText(av === "pass" ? "audit_verdict_pass" : "audit_verdict_issues"));
+      pill.classList.add(av === "pass" ? "ok" : "bad");
+      ar.append(pill);
+    }
+    if (av !== "pass") {
+      ar.append(ghostBtn(uiText("audit_send_fixes"), () => prefillAuditFixes(parentTask, a.output), `${a.id}:fixes`));
+    }
+    b.append(ar);
+  }
   if (t.attempts.length > 1 && ok) {            // consilio: veredicto por respuesta
     const av = ((t.orq || {}).attempt_verdicts || {})[a.id];
     if (av) b.append(el("div", "verdict " + (av.value === "aceptada" ? "ok" : "bad"), av.value === "aceptada" ? uiText("answer_accepted") : uiText("answer_rejected")));
@@ -648,6 +709,9 @@ function agentEntry(t) {
       const pill = el("span", "verify-pill", uiText(ok ? "verify_badge_ok" : "verify_badge_fail"));
       pill.classList.add(ok ? "ok" : "bad");
       r.append(pill);
+      if (!ok) {
+        r.append(ghostBtn(uiText("agent_repair_failures"), () => prefillAgentRepair(t, o.pruebas.copia), `${t.id}:repair`));
+      }
     }
     r.append(mainBtn(uiText("review_changes"), () => openComparison(t.id), "go", `${t.id}:cambios`));
   }

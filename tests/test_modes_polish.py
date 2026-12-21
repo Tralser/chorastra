@@ -242,6 +242,67 @@ class ModesPolishTests(unittest.TestCase):
             self.assertIn(expected_copy, out["singleItems"])
             self.assertIn(expected_impl, out["singleItems"])
 
+    def test_parse_audit_verdict_and_ui_audit_and_agent_repair_controls(self):
+        from chorastra import stages
+        self.assertEqual(stages.parse_audit_verdict("VERDICT: PASS\nLooks solid."), "pass")
+        self.assertEqual(stages.parse_audit_verdict("**Verdict:** ISSUES\n1. Bug"), "issues")
+        self.assertEqual(stages.parse_audit_verdict("VEREDICTO: ACEPTABLE\nTodo bien."), "pass")
+        self.assertEqual(stages.parse_audit_verdict("VEREDICTO: Necesita cambios\n- Falta test"), "issues")
+        self.assertIsNone(stages.parse_audit_verdict("Freeform review without explicit header."))
+
+        from ui_js_harness import node_available, run_ui_v2_probe
+        if not node_available():
+            self.skipTest("node not installed")
+        probe = r"""
+        const solver = {
+          id: "T-sol", kind: "ask", status: "completed", objective: "Write parser", created_at: 100,
+          attempts: [{ id: "A-sol", provider: "ollama", model: "qwen", status: "succeeded", output: "draft" }],
+          orq: { audit: { status: "completed", verdict: "issues" } },
+        };
+        const auditIssues = {
+          id: "T-aud1", kind: "critique", status: "completed", parent_id: "T-sol", objective: "Audit", created_at: 110,
+          attempts: [{ id: "A-aud1", provider: "claude", status: "succeeded", output: "VERDICT: ISSUES\nMissing edge case." }],
+          orq: { automatic_audit: true, source_task: "T-sol" },
+        };
+        const auditPass = {
+          id: "T-aud2", kind: "critique", status: "completed", parent_id: "T-sol", objective: "Audit", created_at: 120,
+          attempts: [{ id: "A-aud2", provider: "claude", status: "succeeded", output: "VERDICT: PASS\nAll good." }],
+          orq: { automatic_audit: true, source_task: "T-sol" },
+        };
+        const agTask = {
+          id: "T-ag", kind: "agent", status: "completed", objective: "Refactor helper", created_at: 130,
+          attempts: [{ id: "A-ag", provider: "ollama", status: "succeeded", output: "Updated." }],
+          orq: { modo: "edicion", scope: { allow: ["src/**"], deny: [] }, pruebas: { copia: { rc: 1, salida: "AssertionError: boom" } } },
+        };
+        S = { tasks: [solver, auditIssues, auditPass, agTask], attempts: [], providers: [{ name: "ollama", installed: true, commercial: false }] };
+        turns = [solver, auditIssues, auditPass, agTask];
+        changesCache["T-ag"] = { folder: "/tmp/demo", files: [{ path: "src/a.py" }] };
+        const collect = root => {
+          const out = [];
+          const walk = n => {
+            if (!n) return;
+            if (n.textContent && (!n.children || !n.children.length)) out.push(n.textContent);
+            for (const ch of n.children || []) walk(ch);
+          };
+          walk(root);
+          return out;
+        };
+        const issuesTexts = collect(answerEntry(auditIssues, auditIssues.attempts[0], null));
+        const passTexts = collect(answerEntry(auditPass, auditPass.attempts[0], null));
+        const agentTexts = collect(agentEntry(agTask));
+        console.log(JSON.stringify({ issuesTexts, passTexts, agentTexts }));
+        """
+        for lang, v_issues, v_pass, send_fixes, repair_lbl in [
+            ("en", "Audit: issues found", "Audit: pass", "Send fixes to solver", "Repair failures"),
+            ("es", "Auditoría: hallazgos", "Auditoría: aprobada", "Enviar correcciones", "Reparar fallos"),
+        ]:
+            out = run_ui_v2_probe(probe, language=lang)
+            self.assertIn(v_issues, out["issuesTexts"])
+            self.assertIn(send_fixes, out["issuesTexts"])
+            self.assertIn(v_pass, out["passTexts"])
+            self.assertNotIn(send_fixes, out["passTexts"])
+            self.assertIn(repair_lbl, out["agentTexts"])
+
     def test_ui_chat_syntax_clean(self):
         for name in ("ui_core.js", "ui_chat.js", "ui_panels.js"):
             path = Path(ui.__file__).with_name(name)
