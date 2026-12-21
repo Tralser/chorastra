@@ -513,7 +513,7 @@ class ModesPolishTests(unittest.TestCase):
             self.assertNotIn(btn, out["refusedTexts"])
 
     def test_ui_chat_syntax_clean(self):
-        for name in ("ui_core.js", "ui_chat.js", "ui_panels.js"):
+        for name in ("ui_core.js", "ui_chat.js", "ui_modes.js", "ui_panels.js"):
             path = Path(ui.__file__).with_name(name)
             res = subprocess.run(["node", "--check", str(path)], capture_output=True, text=True, check=False)
             self.assertEqual(res.returncode, 0, f"{name}: {res.stderr}")

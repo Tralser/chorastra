@@ -45,7 +45,7 @@ class Pagina(unittest.TestCase):
         self.assertIsNone(re.search(r"https?://(?!www\.w3\.org/2000/svg)|@import|url\((?!#)", self.html + self.js))
         scripts = re.findall(r"<script([^>]*)>", self.html)
         self.assertEqual(scripts, [' src="/messages.js"', ' src="/md.js"', ' src="/ui_core.js"',
-                                   ' src="/ui_orrery.js"', ' src="/ui_chat.js"', ' src="/ui_panels.js"',
+                                   ' src="/ui_orrery.js"', ' src="/ui_chat.js"', ' src="/ui_modes.js"', ' src="/ui_panels.js"',
                                    ' src="/ui_project.js"', ' src="/ui_settings.js"', ' src="/ui_templates.js"', ' src="/ui_model_preferences.js"', ' src="/ui_compaction.js"', ' src="/v2.js"',
                                    ' src="/review.js"', ' src="/palette.js"'])
         self.assertIsNone(re.search(r"<link(?! rel=\"icon\" href=\"/favicon.svg\")", self.html))
