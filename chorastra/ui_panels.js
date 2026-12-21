@@ -603,6 +603,21 @@ function paintMetrics() {
       q.unreviewed ? uiText("metrics_unreviewed", { count: q.unreviewed }) : "",
     ),
   );
+  const cs = m.context_savings || {};
+  if (q.accepted_per_100k != null) {
+    grid.append(card(
+      uiText("metrics_efficiency"),
+      String(q.accepted_per_100k),
+      uiText("metrics_efficiency_sub"),
+    ));
+  }
+  if (cs.tasks) {
+    grid.append(card(
+      uiText("metrics_ctx_saved"),
+      `~${kfmt(cs.saved_tokens_est || 0)}`,
+      uiText("metrics_ctx_saved_sub", { count: cs.tasks }),
+    ));
+  }
   box.append(grid);
   if (bal.local_share_pct != null) {
     const bar = el("div", "splitbar");

@@ -324,18 +324,34 @@ function projectBundleEl(project) {
       return r;
     };
     const kBytes = (prev.knowledge || []).reduce((n, x) => n + (x.bytes || 0), 0);
+    const excl = new Set();
+    const optRow = (key, label, val, hasData) => {
+      const r = el("div", "bp-row");
+      const left = el("label", "bp-opt");
+      if (hasData) {
+        const cb = el("input");
+        cb.type = "checkbox";
+        cb.checked = true;
+        cb.setAttribute("aria-label", label);
+        cb.onchange = () => { if (cb.checked) excl.delete(key); else excl.add(key); };
+        left.append(cb, " ");
+      }
+      left.append(label);
+      r.append(left, el("span", null, val));
+      return r;
+    };
     card.append(
       row(uiText("cli_bundle_brief"), prev.brief?.present ? uiText("cli_bundle_present_chars", { chars: prev.brief.chars }) : uiText("cli_bundle_absent")),
       row(uiText("cli_bundle_instructions"), prev.instructions?.present ? uiText("cli_bundle_present_chars", { chars: prev.instructions.chars }) : uiText("cli_bundle_absent")),
-      row(uiText("cli_bundle_knowledge"), (prev.knowledge || []).length ? uiText("cli_bundle_knowledge_count", { count: prev.knowledge.length, bytes: kBytes }) : uiText("cli_bundle_absent")),
+      optRow("knowledge", uiText("cli_bundle_knowledge"), (prev.knowledge || []).length ? uiText("cli_bundle_knowledge_count", { count: prev.knowledge.length, bytes: kBytes }) : uiText("cli_bundle_absent"), Boolean((prev.knowledge || []).length)),
     );
     if ((prev.knowledge || []).length) {
       card.append(el("div", "bp-files", prev.knowledge.map(k => k.name).join(", ")));
     }
     card.append(
-      row(uiText("cli_bundle_notes"), prev.notes?.count ? uiText("cli_bundle_notes_count", { count: prev.notes.count }) : uiText("cli_bundle_absent")),
-      row(uiText("template_heading"), String(prev.templates || 0)),
-      row(uiText("cli_bundle_chats"), prev.chats?.sessions ? uiText("cli_bundle_chats_count", { sessions: prev.chats.sessions, turns: prev.chats.turns, answers: prev.chats.answers }) : uiText("cli_bundle_absent")),
+      optRow("notes", uiText("cli_bundle_notes"), prev.notes?.count ? uiText("cli_bundle_notes_count", { count: prev.notes.count }) : uiText("cli_bundle_absent"), Boolean(prev.notes?.count)),
+      optRow("templates", uiText("template_heading"), String(prev.templates || 0), Boolean(prev.templates)),
+      optRow("chats", uiText("cli_bundle_chats"), prev.chats?.sessions ? uiText("cli_bundle_chats_count", { sessions: prev.chats.sessions, turns: prev.chats.turns, answers: prev.chats.answers }) : uiText("cli_bundle_absent"), Boolean(prev.chats?.sessions)),
     );
     const red = prev.redactions || { secrets: 0, paths: 0 };
     const hasRed = (red.secrets || 0) + (red.paths || 0) > 0;
@@ -350,7 +366,8 @@ function projectBundleEl(project) {
       card.append(el("p", "muted", uiText("bundle_empty_note")));
     } else {
       acts.append(mainBtn(uiText("bundle_download_btn"), async () => {
-        const r = await fetch(`/api/project-bundle?project=${encodeURIComponent(project)}&confirm=1`, {
+        const exclParam = excl.size ? `&exclude=${encodeURIComponent([...excl].sort().join(","))}` : "";
+        const r = await fetch(`/api/project-bundle?project=${encodeURIComponent(project)}&confirm=1${exclParam}`, {
           headers: { "X-Chorastra-Token": TOKEN },
         });
         if (r.status !== 200) {

@@ -309,6 +309,10 @@ def metrics_payload(st: Store, cfg: dict, days: int) -> dict:
             "accept_rate_pct": round(100 * accepted / judged) if judged else None,
             "commercial_in_total": int(rep.get("entrada_comercial_total") or 0),
             "commercial_in_per_accepted": rep.get("entrada_comercial_por_aceptada"),
+            "accepted_per_100k": rep.get("aceptadas_por_100k"),
+        },
+        "context_savings": rep.get("ahorro_contexto") or {
+            "tasks": 0, "full_chars": 0, "sent_chars": 0, "saved_chars": 0, "saved_tokens_est": 0,
         },
         "balance": {
             "local_calls": local_calls,

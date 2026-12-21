@@ -205,11 +205,18 @@ def _get_search(h, st, qs, _root):
         return h._send(400, {"error": str(e)})
 
 
+def _parse_bundle_exclude(qs) -> set[str]:
+    from . import bundle
+    raw = qs.get("exclude", [""])[0]
+    return {p.strip() for p in raw.split(",") if p.strip() in bundle.EXPORT_OPTIONAL_PARTS}
+
+
 def _get_bundle_preview(h, st, qs, _root):
     from . import bundle
     proj = qs.get("project", [""])[0]
     try:
-        return h._send(200, bundle.preview_export(h.server.home, st, proj, cfg=load_config(h.server.home)))
+        excl = _parse_bundle_exclude(qs)
+        return h._send(200, bundle.preview_export(h.server.home, st, proj, cfg=load_config(h.server.home), exclude=excl))
     except (PolicyError, ValueError) as e:
         return h._send(400, {"error": str(e)})
 
@@ -220,7 +227,8 @@ def _get_bundle(h, st, qs, _root):
     if qs.get("confirm", [""])[0] != "1":
         return h._send(400, {"error": "explicit preview confirmation is required"})
     try:
-        _, raw_zip = bundle.build_bundle_bytes(h.server.home, st, proj, cfg=load_config(h.server.home))
+        excl = _parse_bundle_exclude(qs)
+        _, raw_zip = bundle.build_bundle_bytes(h.server.home, st, proj, cfg=load_config(h.server.home), exclude=excl)
     except (PolicyError, ValueError) as e:
         return h._send(400, {"error": str(e)})
     safe = _safe_filename(proj, "project")

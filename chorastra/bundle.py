@@ -234,6 +234,9 @@ def _collect_chats(store, project: str, home: Path, user_home: Path | None) -> t
     return sessions_out, total_turns, total_answers, secrets_n, paths_n
 
 
+EXPORT_OPTIONAL_PARTS = frozenset({"knowledge", "notes", "chats", "templates"})
+
+
 def prepare_export(
     home: Path,
     store,
@@ -241,9 +244,11 @@ def prepare_export(
     *,
     cfg: dict | None = None,
     user_home: Path | None = None,
+    exclude: set[str] | frozenset[str] | None = None,
 ) -> tuple[dict, dict[str, bytes]]:
     """Build both the human-readable preview and sanitized file payloads without writing to disk (0 tokens)."""
     proyectos._validar_nombre(project, "Project")
+    excl = {p for p in (exclude or ()) if p in EXPORT_OPTIONAL_PARTS}
     t = lambda key, **kw: messages.text(key, cfg, **kw)
     secrets_n = 0
     paths_n = 0
@@ -269,7 +274,7 @@ def prepare_export(
     k_included: list[dict] = []
     k_excluded: list[dict] = []
     k_dir = proyectos.carpeta(home, project) / "conocimiento"
-    if (k_dir.is_dir() and k_dir.resolve().is_relative_to(home.resolve())
+    if ("knowledge" not in excl and k_dir.is_dir() and k_dir.resolve().is_relative_to(home.resolve())
             and not any(path.is_symlink() or path.is_junction() for path in (k_dir, k_dir.parent, k_dir.parent.parent))):
         for entry in sorted(k_dir.iterdir(), key=lambda x: x.name):
             if entry.is_symlink() or entry.is_junction() or not entry.is_file() or entry.name.startswith("."):
@@ -301,7 +306,7 @@ def prepare_export(
             k_included.append({"name": entry.name, "bytes": len(payload)})
 
     # 4. Active project notes
-    note_rows = store.query(
+    note_rows = [] if "notes" in excl else store.query(
         "SELECT kind, text, created_at FROM notes WHERE project = ? AND state = 'active' AND closed_at IS NULL ORDER BY id",
         (project,),
     )
@@ -317,21 +322,25 @@ def prepare_export(
         files["notes.json"] = (json.dumps(notes_out, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
     # 5. Chat history
-    chats_out, total_turns, total_answers, s, p = _collect_chats(store, project, home, user_home)
-    secrets_n += s
-    paths_n += p
+    if "chats" in excl:
+        chats_out, total_turns, total_answers = [], 0, 0
+    else:
+        chats_out, total_turns, total_answers, s, p = _collect_chats(store, project, home, user_home)
+        secrets_n += s
+        paths_n += p
     if chats_out:
         files["chats.json"] = (json.dumps(chats_out, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
     # Optional in version 1 so older bundles still import.
     templates_out = []
-    for entry in templates.list_templates(store, project, cfg):
-        clean = {}
-        for key in ("name", "body"):
-            clean[key], s, p = sanitize_text(entry[key], home, user_home=user_home)
-            secrets_n += s
-            paths_n += p
-        templates_out.append(clean)
+    if "templates" not in excl:
+        for entry in templates.list_templates(store, project, cfg):
+            clean = {}
+            for key in ("name", "body"):
+                clean[key], s, p = sanitize_text(entry[key], home, user_home=user_home)
+                secrets_n += s
+                paths_n += p
+            templates_out.append(clean)
     if templates_out:
         files["templates.json"] = (json.dumps(templates_out, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
@@ -368,9 +377,12 @@ def prepare_export(
     return preview, files
 
 
-def preview_export(home: Path, store, project: str, *, cfg: dict | None = None, user_home: Path | None = None) -> dict:
+def preview_export(
+    home: Path, store, project: str, *, cfg: dict | None = None, user_home: Path | None = None,
+    exclude: set[str] | frozenset[str] | None = None,
+) -> dict:
     """Return a zero-write preview of what would be included in a project export bundle."""
-    preview, _ = prepare_export(home, store, project, cfg=cfg, user_home=user_home)
+    preview, _ = prepare_export(home, store, project, cfg=cfg, user_home=user_home, exclude=exclude)
     return preview
 
 
@@ -381,9 +393,10 @@ def build_bundle_bytes(
     *,
     cfg: dict | None = None,
     user_home: Path | None = None,
+    exclude: set[str] | frozenset[str] | None = None,
 ) -> tuple[dict, bytes]:
     """Create the sanitized ZIP archive in memory and return (preview, zip_bytes)."""
-    preview, files = prepare_export(home, store, project, cfg=cfg, user_home=user_home)
+    preview, files = prepare_export(home, store, project, cfg=cfg, user_home=user_home, exclude=exclude)
     if preview["empty"]:
         raise PolicyError(messages.text("cli_bundle_err_empty_project", cfg, project=project))
     buf = io.BytesIO()
