@@ -445,7 +445,7 @@ class TestMessages(unittest.TestCase):
         catalogue = messages.catalog("en")
         targets = [
             (cli, "main"),
-            (agent, "register"),
+            (__import__("chorastra.agent_cli", fromlist=["register"]), "register"),
             (commit_tarea, "register"),
             (orquestar, "register"),
             (proyectos_cli, "register"),

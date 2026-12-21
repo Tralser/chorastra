@@ -132,8 +132,8 @@ def run_app(port: int = DEFAULT_PORT, home: Path | None = None, edge: Path | Non
     first_run = not profile.exists()
     proc = None
     try:
-        kwargs = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if os.name == "nt" else {}
-        proc = popen(edge_argv(edge, url, profile, first_run), **kwargs)
+        proc = popen(edge_argv(edge, url, profile, first_run),
+                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         say(messages.text("app_window_opened", home=home, profile=profile))
         proc.wait()
         while lock_held(profile):          # window is held by another Edge instance using this profile
