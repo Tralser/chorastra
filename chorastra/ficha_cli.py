@@ -86,19 +86,131 @@ def resumidor_ficha(adapter, timeout_s=180):
     return resumir
 
 
+def _meta_of(task_row: dict) -> dict:
+    try:
+        parsed = json.loads(task_row.get("meta") or "{}")
+    except (TypeError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _agent_is_applied(meta: dict) -> bool:
+    applied_meta = meta.get("applied") if isinstance(meta.get("applied"), dict) else {}
+    undone_meta = meta.get("undone") if isinstance(meta.get("undone"), dict) else {}
+    return bool(applied_meta.get("applied")) and not bool(undone_meta.get("undone"))
+
+
+def _plan_code_state(store, t: dict) -> tuple[list[dict], bool, list[str]]:
+    """Return `(applied_code_steps, eligible, applied_agent_ids)` for a plan task."""
+    from . import orquestar
+    meta = _meta_of(t)
+    validos = [p for p in (meta.get("plan") or {}).get("pasos") or [] if isinstance(p, dict) and p.get("valido")]
+    code_steps = [p for p in validos if orquestar.is_code_step(p)]
+    if not code_steps:
+        return [], True, []
+    step_results = {
+        sr.get("step"): sr
+        for sr in (meta.get("step_results") or [])
+        if isinstance(sr, dict)
+    }
+    code_step_nums = {p.get("n") for p in code_steps}
+    candidate_ids: set[str] = set()
+    copy_tid = meta.get("agent_copy_task")
+    if isinstance(copy_tid, str) and copy_tid:
+        candidate_ids.add(copy_tid)
+    for num in code_step_nums:
+        sr = step_results.get(num) or {}
+        if isinstance(sr.get("task_id"), str) and sr.get("task_id"):
+            candidate_ids.add(sr["task_id"])
+    if not candidate_ids:
+        return [], False, []
+    applied_ids: set[str] = set()
+    applied_works: set[str] = set()
+    work_by_tid: dict[str, str] = {}
+    for cid in candidate_ids:
+        row, _ = store.task(cid)
+        if not row:
+            continue
+        cm = _meta_of(row)
+        wc = cm.get("workcopy") if isinstance(cm.get("workcopy"), dict) else {}
+        if isinstance(wc.get("work"), str) and wc["work"]:
+            work_by_tid[cid] = wc["work"]
+        if _agent_is_applied(cm):
+            applied_ids.add(cid)
+            if cid in work_by_tid:
+                applied_works.add(work_by_tid[cid])
+    applied_steps: list[dict] = []
+    for p in code_steps:
+        sr = step_results.get(p.get("n")) or {}
+        stid = sr.get("task_id")
+        if sr.get("status") not in ("succeeded", "completed"):
+            continue
+        if stid in applied_ids or (stid in work_by_tid and work_by_tid[stid] in applied_works):
+            applied_steps.append(p)
+    return applied_steps, bool(applied_steps), sorted(applied_ids)
+
+
+def _plan_owned_agent_ids(store, p: str) -> set[str]:
+    rows = store.query(
+        f"SELECT meta FROM tasks WHERE kind = 'plan' AND {_PROYECTO_SQL} = ?",
+        (p,),
+    )
+    owned: set[str] = set()
+    for row in rows:
+        meta = _meta_of(row)
+        copy_tid = meta.get("agent_copy_task")
+        if isinstance(copy_tid, str) and copy_tid:
+            owned.add(copy_tid)
+        for sr in meta.get("step_results") or []:
+            if isinstance(sr, dict) and isinstance(sr.get("task_id"), str) and sr["task_id"]:
+                owned.add(sr["task_id"])
+    return owned
+
+
 def elegibles(store, p: str, limite: int = 10) -> list[dict]:
     """Fetch tasks pending inclusion, from oldest to newest."""
-    return store.query(
+    if limite <= 0:
+        return []
+    rows = store.query(
         f"""
         SELECT id, kind, objective, status, meta, created_at
         FROM tasks
         WHERE {_PROYECTO_SQL} = ?
           AND {_ELEGIBLE_SQL}
         ORDER BY created_at, rowid
-        LIMIT ?
         """,
-        (p, max(0, limite)),
+        (p,),
     )
+    owned_agents = _plan_owned_agent_ids(store, p)
+    out: list[dict] = []
+    for row in rows:
+        if row["kind"] == "agent" and row["id"] in owned_agents:
+            continue
+        if row["kind"] == "plan":
+            _, ok, _ = _plan_code_state(store, row)
+            if not ok:
+                continue
+        out.append(row)
+        if len(out) >= limite:
+            break
+    return out
+
+
+def eventos_de(store, t: dict) -> list[dict]:
+    """Convert a task into one or more events compatible with ficha.actualizar."""
+    if t["kind"] == "plan":
+        applied_steps, _, _ = _plan_code_state(store, t)
+        if applied_steps:
+            return [
+                {
+                    "tipo": "plan",
+                    "objetivo": str(step.get("tarea") or ""),
+                    "resultado": str(step.get("tarea") or ""),
+                    "ejecutado": True,
+                }
+                for step in applied_steps
+            ]
+    return [evento_de(store, t)]
 
 
 def evento_de(store, t: dict) -> dict:
@@ -131,16 +243,51 @@ def evento_de(store, t: dict) -> dict:
 
 
 def quitar_hecho_tarea(store, home, tid: str) -> bool:
-    """Remove a reverted agent task's Done line from its project brief."""
+    """Remove a reverted agent task and any owning plan step lines from the project brief."""
     t, _ = store.task(tid)
     if not t:
         return False
-    meta = json.loads(t["meta"] or "{}")
+    meta = _meta_of(t)
     proyecto = meta.get("project") or meta.get("proyecto")
     if not sessions.valid(proyecto):
         return False
     kind = "agente" if t["kind"] == "agent" else t["kind"]
-    return ficha.quitar_hecho(Path(home), proyecto, t["objective"], kind=kind)
+    removed = ficha.quitar_hecho(Path(home), proyecto, t["objective"], kind=kind)
+
+    target_work = None
+    wc = meta.get("workcopy") if isinstance(meta.get("workcopy"), dict) else {}
+    if isinstance(wc.get("work"), str) and wc["work"]:
+        target_work = wc["work"]
+
+    plan_rows = store.query(
+        f"SELECT id, objective, meta FROM tasks WHERE kind = 'plan' AND {_PROYECTO_SQL} = ?",
+        (proyecto,),
+    )
+    for prow in plan_rows:
+        pmeta = _meta_of(prow)
+        linked_ids: set[str] = set()
+        if isinstance(pmeta.get("agent_copy_task"), str):
+            linked_ids.add(pmeta["agent_copy_task"])
+        for sr in pmeta.get("step_results") or []:
+            if isinstance(sr, dict) and isinstance(sr.get("task_id"), str):
+                linked_ids.add(sr["task_id"])
+        owns = tid in linked_ids
+        if not owns and target_work:
+            for lid in linked_ids:
+                lrow, _ = store.task(lid)
+                lwc = _meta_of(lrow).get("workcopy") if lrow else None
+                if isinstance(lwc, dict) and lwc.get("work") == target_work:
+                    owns = True
+                    break
+        if not owns:
+            continue
+        for step in (pmeta.get("plan") or {}).get("pasos") or []:
+            if isinstance(step, dict) and step.get("tarea"):
+                removed = ficha.quitar_hecho(Path(home), proyecto, str(step["tarea"]), kind="plan") or removed
+        removed = ficha.quitar_hecho(Path(home), proyecto, prow["objective"], kind="plan") or removed
+        with store.tx() as c:
+            c.execute("UPDATE tasks SET meta = json_remove(meta, '$.ficha') WHERE id = ?", (prow["id"],))
+    return removed
 
 
 def _adquirir_cerrojo(store, ruta: Path) -> os.stat_result | None:
@@ -239,7 +386,7 @@ def actualizar_pendientes(home, store, cfg, p, registry=None) -> dict:
             if adapter is not None and not adapter.commercial:
                 resumidor = resumidor_ficha(adapter)
 
-        eventos = [evento_de(store, t) for t in tareas]
+        eventos = [ev for t in tareas for ev in eventos_de(store, t)]
         resultado = ficha.actualizar(home, p, eventos, resumidor=resumidor)
         marca = {
             "estado": resultado["estado"],
@@ -284,24 +431,37 @@ def programar(home, p, popen=subprocess.Popen, env=None) -> bool:
 
 
 def al_terminar(store, home, tid, popen=subprocess.Popen) -> bool:
-    """Schedule a sheet update if the task is eligible, without disrupting its completion."""
+    """Schedule a sheet update if the task (or its owning plan) is eligible."""
     try:
         filas = store.query(
             f"""
-            SELECT {_PROYECTO_SQL} AS proyecto
+            SELECT id, kind, objective, status, meta, created_at, {_PROYECTO_SQL} AS proyecto
             FROM tasks
             WHERE id = ?
               AND {_ELEGIBLE_SQL}
             """,
             (tid,),
         )
-        if not filas:
-            return False
-
-        proyecto = filas[0]["proyecto"]
-        if not sessions.valid(proyecto):
-            return False
-        return programar(home, proyecto, popen=popen)
+        if filas:
+            row = filas[0]
+            proyecto = row["proyecto"]
+            if sessions.valid(proyecto):
+                if row["kind"] == "plan":
+                    _, ok, _ = _plan_code_state(store, row)
+                    if not ok:
+                        return False
+                if row["kind"] == "agent" and tid in _plan_owned_agent_ids(store, proyecto):
+                    plan_rows = store.query(
+                        f"SELECT id, kind, meta FROM tasks WHERE kind = 'plan' AND {_PROYECTO_SQL} = ?",
+                        (proyecto,),
+                    )
+                    for prow in plan_rows:
+                        _, ok, _ = _plan_code_state(store, prow)
+                        if ok:
+                            return programar(home, proyecto, popen=popen)
+                    return False
+                return programar(home, proyecto, popen=popen)
+        return False
     except Exception:
         return False
 

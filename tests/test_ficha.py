@@ -787,3 +787,102 @@ class TestHechoSoloAplicado(unittest.TestCase):
             ui_agent.post_undo(store, home, t_applied)
             self.assertNotIn("Change hello text", ficha.parse(ficha.leer(home, "demo"))["Hecho"])
             self.assertEqual(ficha_cli.elegibles(store, "demo"), [])
+
+    def test_plan_with_code_steps_tracks_applied_steps_and_undo_removes_plan_lines(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from test_agent import _git, _init_repo
+        from chorastra import ficha_cli, ui_agent, workcopy
+        from chorastra.store import Store
+
+        # Defensive check: legacy "Previous step summary:" never lands in Done.
+        legacy = [
+            {
+                "tipo": "agente",
+                "objetivo": "Previous step summary:\nStep 1 ok\n\nTask:\nClean legacy edit.",
+                "resultado": "ok",
+                "applied": True,
+                "undone": False,
+            }
+        ]
+        with tempfile.TemporaryDirectory() as tmp2:
+            ficha.actualizar(Path(tmp2), "leg", legacy)
+            hecho_leg = ficha.parse(ficha.leer(Path(tmp2), "leg"))["Hecho"]
+            self.assertNotIn("Previous step summary:", hecho_leg)
+            self.assertIn("- agente: Clean legacy edit.", hecho_leg)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo, home = root / "repo", root / "home"
+            home.mkdir()
+            _init_repo(repo)
+            (repo / "greet.py").write_text("def g(): return 'old'\n", encoding="utf-8")
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-m", "init")
+            store = Store(home / "chorastra.db")
+
+            t_a1, (aa1,) = store.create_task(
+                "agent", "Create greet helper", [{"provider": "fake", "simulated": False}],
+                meta={"project": "demo", "mode": "edit"},
+            )
+            store.attempt_finish(aa1, "succeeded", output="step 1 done")
+            info1 = workcopy.prepare(repo, home, t_a1)
+            (Path(info1["cwd"]) / "greet.py").write_text("def g(): return 'v1'\n", encoding="utf-8")
+            store.set_meta(t_a1, "agent.workcopy", workcopy=info1)
+
+            t_a2, (aa2,) = store.create_task(
+                "agent", "Update greet helper", [{"provider": "fake", "simulated": False}],
+                meta={"project": "demo", "mode": "edit", "continued_from": t_a1},
+            )
+            store.attempt_finish(aa2, "succeeded", output="step 2 done")
+            (Path(info1["cwd"]) / "greet.py").write_text("def g(): return 'v2'\n", encoding="utf-8")
+            info2 = {**info1, "continued_from": t_a1}
+            store.set_meta(t_a2, "agent.workcopy", workcopy=info2)
+
+            t_plan, (ap,) = store.create_task(
+                "plan", "Ship greet feature", [{"provider": "fake", "simulated": False}],
+                meta={
+                    "project": "demo",
+                    "ejecutado": True,
+                    "agent_copy_task": t_a1,
+                    "plan": {
+                        "pasos": [
+                            {"n": 1, "ejecutor": "fake", "tipo": "edit", "tarea": "Create greet helper", "valido": True, "motivo": None},
+                            {"n": 2, "ejecutor": "fake", "tipo": "edit", "tarea": "Update greet helper", "valido": True, "motivo": None},
+                            {"n": 3, "ejecutor": "fake", "tipo": "text", "tarea": "Summarize greet.py", "valido": True, "motivo": None},
+                        ],
+                        "riesgos": None,
+                    },
+                    "step_results": [
+                        {"step": 1, "executor": "fake", "task_id": t_a1, "status": "succeeded", "summary_chars": 10},
+                        {"step": 2, "executor": "fake", "task_id": t_a2, "status": "succeeded", "summary_chars": 10},
+                        {"step": 3, "executor": "fake", "task_id": None, "status": "succeeded", "summary_chars": 0},
+                    ],
+                },
+            )
+            store.attempt_finish(ap, "succeeded", output="plan")
+
+            # Before apply: plan with unapplied code steps is NOT eligible / NOT Done.
+            self.assertEqual(ficha_cli.elegibles(store, "demo"), [])
+            ficha_cli.actualizar_pendientes(home, store, {"ficha_resumidor": None}, "demo", registry={})
+            self.assertEqual(ficha.parse(ficha.leer(home, "demo"))["Hecho"], "")
+
+            # Apply the shared working copy via step 2's agent task.
+            _, cp_dir = workcopy.new_checkpoint_dir(home, t_a2)
+            applied = workcopy.apply(info2, {"greet.py": None}, checkpoint_dir=cp_dir)
+            store.set_meta(t_a2, "agent.applied", applied=applied, undone=None)
+
+            self.assertEqual([r["id"] for r in ficha_cli.elegibles(store, "demo")], [t_plan])
+            ficha_cli.actualizar_pendientes(home, store, {"ficha_resumidor": None}, "demo", registry={})
+            hecho = ficha.parse(ficha.leer(home, "demo"))["Hecho"]
+            self.assertIn("- plan: Create greet helper", hecho)
+            self.assertIn("- plan: Update greet helper", hecho)
+            self.assertNotIn("Previous step summary:", hecho)
+            self.assertNotIn("- agente:", hecho)
+
+            # Undo must remove both plan lines from Done and clear plan brief eligibility.
+            ui_agent.post_undo(store, home, t_a2)
+            hecho_after = ficha.parse(ficha.leer(home, "demo"))["Hecho"]
+            self.assertNotIn("Create greet helper", hecho_after)
+            self.assertNotIn("Update greet helper", hecho_after)
+            self.assertEqual(ficha_cli.elegibles(store, "demo"), [])

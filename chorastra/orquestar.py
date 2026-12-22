@@ -428,7 +428,7 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
         for p in validos
     ):
         store.set_meta(tid, "plan.ejecutado", ejecutado=True)
-        if home is not None:
+        if home is not None and not any(is_code_step(p) for p in validos):
             from .ficha_cli import al_terminar
             al_terminar(store, home, tid)
     return 0

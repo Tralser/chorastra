@@ -53,6 +53,7 @@ _MAX_HISTORIAL = 30
 _FORMATO_VERSION = "%Y%m%d-%H%M%S-%f"
 _VERSION_RE = re.compile(r"^\d{8}-\d{6}-\d{6}$")
 _CABECERA_RE = re.compile(r"^##\s+(.+?)\s*$")
+_LEGACY_HANDOFF_RE = re.compile(r"^Previous step summary:\s*.*?\n\nTask:\s*\n?", re.DOTALL)
 
 
 def _seccion_canonica(nombre: str) -> str | None:
@@ -294,8 +295,8 @@ def borrado(anterior: str, nueva: str) -> float:
 
 
 def _primera_frase(objetivo: str) -> str:
-    """Extract the first sentence of the objective, up to 160 characters."""
-    texto = objetivo.strip()
+    """Extract the first sentence of the objective, stripping any legacy handoff prefix."""
+    texto = _LEGACY_HANDOFF_RE.sub("", objetivo or "").strip()
     frase = re.split(r"(?<=[.!?])\s+|[\r\n]+", texto, maxsplit=1)[0]
     return frase[:160].rstrip()
 
