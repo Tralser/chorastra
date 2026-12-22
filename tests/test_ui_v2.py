@@ -168,11 +168,12 @@ class Servidor(unittest.TestCase):
                                 meta={"data": "personal", "project": "p", "session": "2026-12-17 09:30"})
         plan = {"pasos": [{"n": 1, "ejecutor": "fake", "tarea": "maqueta", "valido": True, "motivo": None}]}
         st.set_meta(tid, "orquesta.plan", plan=plan, orquestador="fake")
+        expected_plan = {"pasos": [{"n": 1, "ejecutor": "fake", "tarea": "maqueta", "valido": True, "motivo": None, "tipo": "text"}]}
         _, _, body = self.get("/api/session?project=p&session=" + urllib.request.quote("2026-12-17 09:30"))
         turn = json.loads(body)[0]
-        self.assertEqual((turn["kind"], turn["orq"]["plan"], turn["orq"]["orquestador"]), ("plan", plan, "fake"))
+        self.assertEqual((turn["kind"], turn["orq"]["plan"], turn["orq"]["orquestador"]), ("plan", expected_plan, "fake"))
         _, _, body = self.get("/api/task/" + tid)
-        self.assertEqual(json.loads(body)["task"]["meta"]["plan"], plan)
+        self.assertEqual(json.loads(body)["task"]["meta"]["plan"], expected_plan)
 
 
 class AgenteEnElChat(unittest.TestCase):

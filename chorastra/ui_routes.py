@@ -266,6 +266,9 @@ def _get_session(h, st, qs, _root):
                                              "verdict_by", "session_history", "memory", "selection", "models", "images",
                                              "plan", "orquestador", "step_results", "mode", "modo", "discarded", "applied", "undone",
                                              "audit", "automatic_audit", "pruebas", "commit")}
+        if t["orq"]["plan"]:
+            from . import orquesta as _orq
+            t["orq"]["plan"] = _orq.normalize_plan_types(t["orq"]["plan"])
         if t["orq"]["selection"]:
             t["orq"]["selection"] = {"terms": t["orq"]["selection"].get("terms"),
                                      "chosen": len(t["orq"]["selection"].get("chosen", [])),
@@ -315,6 +318,9 @@ def _get_task(h, st, task_id: str):
     t["meta"] = {k: meta.get(k) for k in ("data", "effort", "route", "context_refs", "verdict",
                                           "verdict_note", "selection", "source_task", "images",
                                           "plan", "orquestador", "project", "session", "mode", "modo")}
+    if t["meta"]["plan"]:
+        from . import orquesta as _orq
+        t["meta"]["plan"] = _orq.normalize_plan_types(t["meta"]["plan"])
     for a in att:
         a["usage"] = json.loads(a["usage"] or "{}")
         a["usage"].pop("raw", None)

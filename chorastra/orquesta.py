@@ -31,6 +31,20 @@ _STEP_TYPE_SYNONYMS: dict[str, str] = {
     "texto": "text",
 }
 
+_CODE_VERBS = (
+    r"add|apply|change|create|delete|edit|fix|implement|migrate|modify|move|patch|"
+    r"refactor|remove|rename|replace|rewrite|update|write|"
+    r"actualiza(?:r)?|agrega(?:r)?|a[ñn]ade|a[ñn]adir|aplica(?:r)?|arregla(?:r)?|borra(?:r)?|"
+    r"cambia(?:r)?|corrige|corregir|crea(?:r)?|edita(?:r)?|elimina(?:r)?|"
+    r"escribe|escribir|implementa(?:r)?|migra(?:r)?|modifica(?:r)?|mueve|mover|"
+    r"parcha(?:r)?|refactoriza(?:r)?|reemplaza(?:r)?|renombra(?:r)?"
+)
+_CODE_STEP_RE = re.compile(
+    rf"(?:^|[,;:]\s*|\b(?:and|then|please|first|next|now|y|luego|despu[eé]s|por favor|primero|ahora)\s+)"
+    rf"(?:{_CODE_VERBS})\b",
+    re.IGNORECASE,
+)
+
 PLAN_RULE: str = (
     "Return only a work plan. Do not execute anything, call tools, or run chorastra.\n"
     "Use at most eight steps, one line per step in this exact format:\n"
@@ -231,6 +245,53 @@ def _normalize_step_type(raw: str) -> str | None:
     return _STEP_TYPE_SYNONYMS.get(token.casefold())
 
 
+def resolve_step_type(paso: Mapping[str, object] | None) -> str:
+    """Resolve a plan step's canonical type (`edit` or `text`) once, using verbs only when absent."""
+    if isinstance(paso, Mapping):
+        explicit = paso.get("tipo") or paso.get("type")
+        if isinstance(explicit, str) and explicit.strip():
+            norm = _normalize_step_type(explicit)
+            if norm in STEP_TYPES:
+                return norm
+        tarea = str(paso.get("tarea") or paso.get("task") or "")
+        if _CODE_STEP_RE.search(tarea):
+            return "edit"
+    return "text"
+
+
+def normalize_plan_types(plan: dict | None) -> dict | None:
+    """Ensure every step in a plan dict carries its resolved server-side `tipo` (`edit` | `text`)."""
+    if not isinstance(plan, dict):
+        return plan
+    pasos = plan.get("pasos")
+    if not isinstance(pasos, list):
+        return plan
+    new_pasos = []
+    by_n: dict[object, str] = {}
+    for p in pasos:
+        if not isinstance(p, dict):
+            new_pasos.append(p)
+            continue
+        resolved = p.get("tipo") if p.get("tipo") in STEP_TYPES else (
+            resolve_step_type(p) if p.get("valido", True) else None
+        )
+        np = {**p, "tipo": resolved}
+        new_pasos.append(np)
+        if resolved is not None and "n" in p:
+            by_n[p["n"]] = resolved
+    out = {**plan, "pasos": new_pasos}
+    if isinstance(plan.get("steps"), list):
+        new_steps = []
+        for s in plan["steps"]:
+            if isinstance(s, dict):
+                resolved = s.get("type") if s.get("type") in STEP_TYPES else by_n.get(s.get("number"), resolve_step_type(s))
+                new_steps.append({**s, "type": resolved})
+            else:
+                new_steps.append(s)
+        out["steps"] = new_steps
+    return out
+
+
 def _clean_executor(raw: str, permitidos: set[str]) -> str:
     token = (raw or "").strip()
     if token in permitidos:
@@ -321,6 +382,9 @@ def parse_plan(texto: str, ejecutores: Iterable[str]) -> dict:
             else:
                 valido = True
                 motivo = None
+
+            if tipo is None and tipo_error is None:
+                tipo = resolve_step_type({"tarea": tarea})
 
             step_entry: dict[str, object] = {
                 "n": int(m_paso.group("n")),

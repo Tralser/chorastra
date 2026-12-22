@@ -173,17 +173,17 @@ class TestPromptYParsePlan(unittest.TestCase):
         self.assertEqual(
             res["pasos"],
             [
-                {"n": 1, "ejecutor": "agy", "tipo": None, "tarea": "Primera tarea", "valido": True, "motivo": None},
-                {"n": 2, "ejecutor": "ollama", "tipo": None, "tarea": "Segunda tarea con | barra", "valido": True, "motivo": None},
+                {"n": 1, "ejecutor": "agy", "tipo": "text", "tarea": "Primera tarea", "valido": True, "motivo": None},
+                {"n": 2, "ejecutor": "ollama", "tipo": "text", "tarea": "Segunda tarea con | barra", "valido": True, "motivo": None},
                 {
                     "n": 3,
                     "ejecutor": "desconocido",
-                    "tipo": None,
+                    "tipo": "text",
                     "tarea": "Tercera tarea",
                     "valido": False,
                     "motivo": "disallowed executor: desconocido",
                 },
-                {"n": 4, "ejecutor": "agy", "tipo": None, "tarea": "", "valido": False, "motivo": "empty task"},
+                {"n": 4, "ejecutor": "agy", "tipo": "text", "tarea": "", "valido": False, "motivo": "empty task"},
             ],
         )
 
@@ -462,7 +462,7 @@ class TestRelevoIntegrado(unittest.TestCase):
         self.assertTrue(pasos[1]["valido"])
         self.assertFalse(pasos[2]["valido"])
         self.assertIn("invalid step type", (pasos[2]["motivo"] or "").lower())
-        self.assertIsNone(pasos[3]["tipo"])
+        self.assertEqual(pasos[3]["tipo"], "text")
 
         from chorastra.orquestar import is_code_step, render_plan
         # Explicit type wins over verb guessing.
@@ -711,3 +711,47 @@ class TestRelevoIntegrado(unittest.TestCase):
         )
         self.assertEqual(len(calls), 1)
         self.assertTrue(any("2" in m for m in run_out), run_out)
+
+    def test_step_type_resolved_once_on_server_and_consistent_in_api_and_execution(self):
+        from chorastra import ui_routes
+        from chorastra.orquestar import is_code_step
+
+        # Legacy 3-column plan without explicit type resolves and saves tipo once in parse_plan.
+        parsed = orquesta.parse_plan(
+            "STEP 1 | fake | Create helper.py\nSTEP 2 | fake | Explain helper.py",
+            ["fake"],
+        )
+        self.assertEqual(parsed["pasos"][0]["tipo"], "edit")
+        self.assertEqual(parsed["pasos"][1]["tipo"], "text")
+        self.assertTrue(is_code_step(parsed["pasos"][0]))
+        self.assertFalse(is_code_step(parsed["pasos"][1]))
+
+        # Legacy DB plan row missing tipo is normalized on the server before reaching the UI.
+        tid, _ = self.store.create_task(
+            "plan", "legacy plan",
+            [{"provider": "fake", "model": None, "simulated": True, "prompt_sha": "a", "prompt_chars": 5}],
+            meta={
+                "project": "demo", "session": "s1", "data": "personal",
+                "plan": {
+                    "pasos": [
+                        {"n": 1, "ejecutor": "fake", "tarea": "Create helper.py", "valido": True, "motivo": None},
+                        {"n": 2, "ejecutor": "fake", "tarea": "Summarize helper.py", "valido": True, "motivo": None},
+                    ],
+                    "riesgos": None,
+                },
+            },
+        )
+        sent = {}
+
+        class _H:
+            def _send(self, code, payload):
+                sent["code"] = code
+                sent["payload"] = payload
+
+        ui_routes._get_session(_H(), self.store, {"project": ["demo"], "session": ["s1"]}, None)
+        self.assertEqual(sent["code"], 200)
+        served_pasos = sent["payload"][0]["orq"]["plan"]["pasos"]
+        self.assertEqual(served_pasos[0]["tipo"], "edit")
+        self.assertEqual(served_pasos[1]["tipo"], "text")
+        self.assertEqual(served_pasos[0]["tipo"] == "edit", is_code_step(served_pasos[0]))
+        self.assertEqual(served_pasos[1]["tipo"] == "edit", is_code_step(served_pasos[1]))

@@ -20,27 +20,9 @@ from . import adapters as ad
 from . import messages, orquesta, term
 from .policy import PolicyError, admit
 
-_CODE_VERBS = (
-    r"add|apply|change|create|delete|edit|fix|implement|migrate|modify|move|patch|"
-    r"refactor|remove|rename|replace|rewrite|update|write|"
-    r"actualiza(?:r)?|agrega(?:r)?|a[ñn]ade|a[ñn]adir|aplica(?:r)?|arregla(?:r)?|borra(?:r)?|"
-    r"cambia(?:r)?|corrige|corregir|crea(?:r)?|edita(?:r)?|elimina(?:r)?|"
-    r"escribe|escribir|implementa(?:r)?|migra(?:r)?|modifica(?:r)?|mueve|mover|"
-    r"parcha(?:r)?|refactoriza(?:r)?|reemplaza(?:r)?|renombra(?:r)?"
-)
-_CODE_STEP_RE = re.compile(
-    rf"(?:^|[,;:]\s*|\b(?:and|then|please|first|next|now|y|luego|despu[eé]s|por favor|primero|ahora)\s+)"
-    rf"(?:{_CODE_VERBS})\b",
-    re.IGNORECASE,
-)
-
-
 def is_code_step(paso: dict) -> bool:
-    """Return True for `edit` steps; fall back to verb heuristic only when explicit type is missing."""
-    explicit = (paso or {}).get("tipo") or (paso or {}).get("type")
-    if isinstance(explicit, str) and explicit.strip():
-        return explicit.strip().casefold() == "edit"
-    return bool(_CODE_STEP_RE.search(str((paso or {}).get("tarea") or "")))
+    """Return True when a plan step's server-resolved type is `edit`."""
+    return orquesta.resolve_step_type(paso) == "edit"
 
 
 def _resolve_folder(folder: str | Path | None) -> Path | None:
@@ -306,7 +288,7 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
         raise PolicyError(messages.text("cli_orq_err_not_plan", home=home, task=tid))
     cfg = load_config(Path(home)) if home is not None and (Path(home) / "config.json").exists() else None
     meta = json.loads(t["meta"])
-    plan = meta.get("plan") or {}
+    plan = orquesta.normalize_plan_types(meta.get("plan") or {}) or {}
     all_pasos = plan.get("pasos", [])
     validos = [p for p in all_pasos if p["valido"]]
     invalidos = [p for p in all_pasos if not p["valido"] and (not pasos_elegidos or p["n"] in pasos_elegidos)]
@@ -487,7 +469,7 @@ def render_plan(tid: str, quien: str, plan: dict, cfg=None, *, theme: term.Theme
     if not plan["pasos"]:
         lines.extend(th.wrap(t("cli_orq_plan_empty").strip(), indent=2, color="warn"))
     for p in plan["pasos"]:
-        step_kind = "edit" if is_code_step(p) else "text"
+        step_kind = orquesta.resolve_step_type(p)
         icon = th.icon("local") if p["valido"] else th.icon("error")
         assigned = f" ({t('plan_executor_assigned')})" if p.get("ejecutor_asignado") else ""
         tag = f"{p['n']}. [{p['ejecutor']}{assigned} {th.sym('dot')} {step_kind}]"

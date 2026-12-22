@@ -216,7 +216,7 @@ function planEntry(t, pl) {
     }
     const textSpan = el("span", "step-txt", s.tarea || uiText("no_task_label"));
     li.append(textSpan);
-    const stepType = (s.tipo || s.type || "").toLowerCase() === "edit" ? "edit" : (s.tipo || s.type || "").toLowerCase() === "text" ? "text" : "text";
+    const stepType = (s.tipo || s.type) === "edit" ? "edit" : "text";
     const typeLabel = stepType === "edit" ? uiText("plan_step_type_edit") : uiText("plan_step_type_text");
     let m = !s.valido ? uiText("step_invalid", { reason: s.motivo || "?" }) : s.state === "on" ? uiText("executor_working", { who: nice(s.ejecutor) })
       : s.state === "ok" ? uiText("executor_done", { who: nice(s.ejecutor) }) : s.state === "bad" ? uiText("executor_failed", { who: nice(s.ejecutor) }) : nice(s.ejecutor);
