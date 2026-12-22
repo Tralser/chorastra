@@ -193,6 +193,142 @@ class BlackBoxCliAndModesTests(unittest.TestCase):
         self.assertTrue(any(t["objective"] == "Saved turn question" for t in imported_tasks))
         self.assertIn("Keep responses short.", (home2 / "proyectos" / "restored" / "instrucciones.md").read_text(encoding="utf-8"))
 
+    def test_two_step_edit_plan_shared_copy_brief_lifecycle_and_undo(self):
+        repo = self.root / "plan_repo"
+        init_git_repo(repo, {"app.py": "def greet():\n    return 'hi'\n"})
+
+        def reply_fn(prompt: str) -> str:
+            if "Return only a work plan." in prompt:
+                return (
+                    "STEP 1 | bb-local | edit | Update app.py greeting to step1\n"
+                    "STEP 2 | bb-local | edit | Update app.py greeting to step2\n"
+                    "STEP 3 | bb-local | text | Summarize app.py\n"
+                    "RISKS: none"
+                )
+            if "Update app.py greeting to step1" in prompt:
+                return (
+                    "<<<PATCH: app.py>>>\n<<<SEARCH>>>\n    return 'hi'\n"
+                    "<<<REPLACE>>>\n    return 'step1'\n<<<END>>>\nStep 1 applied."
+                )
+            if "Update app.py greeting to step2" in prompt:
+                return (
+                    "<<<PATCH: app.py>>>\n<<<SEARCH>>>\n    return 'step1'\n"
+                    "<<<REPLACE>>>\n    return 'step2'\n<<<END>>>\nStep 2 applied."
+                )
+            if "Summarize app.py" in prompt:
+                return "SAW_STEP2: app.py returns step2" if "step2" in prompt else "SAW_OLD"
+            return "fallback"
+
+        def done_section(brief_json: dict) -> str:
+            text = brief_json.get("texto") or ""
+            if "## Hecho" not in text:
+                return ""
+            return text.split("## Hecho", 1)[1].split("## Pendiente", 1)[0].strip()
+
+        with MockOllamaServer(reply_fn) as ollama:
+            _write_config(
+                self.home,
+                local_models=[{
+                    "name": "bb-local",
+                    "model": "bb-model:1b",
+                    "url": ollama.url,
+                    "style": "ollama",
+                    "vision": False,
+                }],
+            )
+            self.assertEqual(run_cli(self.home, "permissions", "demo", "--mode", "edit").returncode, 0)
+            r_plan = run_cli(
+                self.home, "plan", "Update greeting twice and summarize",
+                "--project", "demo", "--chain", "bb-local", "--executors", "bb-local",
+                "--folder", str(repo), "--data", "work",
+            )
+            self.assertEqual(r_plan.returncode, 0, r_plan.stderr + r_plan.stdout)
+            plan_row = db_query(self.home, "SELECT id, meta FROM tasks WHERE kind = 'plan'")[0]
+            plan_tid = plan_row["id"]
+
+            r_run = run_cli(self.home, "plan", "run", plan_tid, "--yes", "--folder", str(repo), timeout=60.0)
+            self.assertEqual(r_run.returncode, 0, r_run.stderr + r_run.stdout)
+
+            # Before apply: real repo unchanged, objectives clean, text step saw step2, brief Done empty.
+            self.assertEqual((repo / "app.py").read_text(encoding="utf-8"), "def greet():\n    return 'hi'\n")
+            plan_meta = json.loads(db_query(self.home, "SELECT meta FROM tasks WHERE id = ?", (plan_tid,))[0]["meta"])
+            step_results = plan_meta["step_results"]
+            self.assertEqual(len(step_results), 3)
+            last_agent_tid = step_results[1]["task_id"]
+            text_tid = step_results[2]["task_id"]
+            for sr in step_results:
+                obj = db_query(self.home, "SELECT objective FROM tasks WHERE id = ?", (sr["task_id"],))[0]["objective"]
+                self.assertNotIn("Previous step summary:", obj)
+            text_out = db_query(self.home, "SELECT output FROM attempts WHERE task_id = ?", (text_tid,))[0]["output"]
+            self.assertIn("SAW_STEP2", text_out)
+
+            run_cli(self.home, "brief", "demo", "update")
+            r_b1 = run_cli(self.home, "brief", "demo", "--json")
+            self.assertEqual(r_b1.returncode, 0, r_b1.stderr)
+            self.assertEqual(done_section(json.loads(r_b1.stdout)), "")
+
+            # After apply: real repo has step2, brief Done lists both original plan steps.
+            r_ap = run_cli(self.home, "apply", last_agent_tid, "--yes")
+            self.assertEqual(r_ap.returncode, 0, r_ap.stderr + r_ap.stdout)
+            self.assertEqual((repo / "app.py").read_text(encoding="utf-8"), "def greet():\n    return 'step2'\n")
+
+            run_cli(self.home, "brief", "demo", "update")
+            r_b2 = run_cli(self.home, "brief", "demo", "--json")
+            self.assertEqual(r_b2.returncode, 0, r_b2.stderr)
+            done_after_apply = done_section(json.loads(r_b2.stdout))
+            self.assertIn("- plan: Update app.py greeting to step1", done_after_apply)
+            self.assertIn("- plan: Update app.py greeting to step2", done_after_apply)
+            self.assertNotIn("Previous step summary:", done_after_apply)
+            self.assertNotIn("- agente:", done_after_apply)
+
+            # After undo: real repo restored and brief Done cleared.
+            r_un = run_cli(self.home, "undo", last_agent_tid, "--yes")
+            self.assertEqual(r_un.returncode, 0, r_un.stderr + r_un.stdout)
+            self.assertEqual((repo / "app.py").read_text(encoding="utf-8"), "def greet():\n    return 'hi'\n")
+
+            r_b3 = run_cli(self.home, "brief", "demo", "--json")
+            self.assertEqual(r_b3.returncode, 0, r_b3.stderr)
+            self.assertEqual(done_section(json.loads(r_b3.stdout)), "")
+
+    def test_plan_spend_threshold_stops_without_confirm_spend(self):
+        import sqlite3, time
+        _write_config(
+            self.home,
+            allow_commercial=True,
+            providers={"claude": {"enabled": True, "data": ["personal"]}},
+        )
+        self.assertEqual(run_cli(self.home, "permissions", "spendproj", "--threshold", "50").returncode, 0)
+        plan_tid = "T-20261222-000001-spend1"
+        plan_meta = {
+            "data": "personal", "project": "spendproj", "session": None,
+            "plan": {
+                "pasos": [
+                    {"n": 1, "ejecutor": "claude", "tipo": "text", "tarea": "Explain spend guard", "valido": True, "motivo": None},
+                ],
+                "riesgos": None,
+            },
+        }
+        now = time.time()
+        conn = sqlite3.connect(self.home / "chorastra.db")
+        try:
+            conn.execute(
+                "INSERT INTO tasks (id, kind, objective, status, meta, created_at, updated_at) VALUES (?, 'plan', ?, 'completed', ?, ?, ?)",
+                (plan_tid, "Spend test plan", json.dumps(plan_meta), now, now),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+        r_dry = run_cli(self.home, "plan", "run", plan_tid)
+        self.assertEqual(r_dry.returncode, 3, r_dry.stderr + r_dry.stdout)
+        self.assertIn("--confirm-spend", r_dry.stdout + r_dry.stderr)
+
+        r_stop = run_cli(self.home, "plan", "run", plan_tid, "--yes")
+        self.assertEqual(r_stop.returncode, 2, r_stop.stderr + r_stop.stdout)
+        self.assertIn("--confirm-spend", r_stop.stderr + r_stop.stdout)
+        children = db_query(self.home, "SELECT id FROM tasks WHERE id != ?", (plan_tid,))
+        self.assertEqual(children, [])
+
 
 if __name__ == "__main__":
     unittest.main()

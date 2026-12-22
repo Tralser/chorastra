@@ -184,14 +184,14 @@ def start_ui_server(home: Path, *, timeout: float = 15.0) -> tuple[subprocess.Po
 class MockOllamaServer:
     """Minimal loopback Ollama stub for black-box local agent testing."""
 
-    def __init__(self, reply_text: str):
+    def __init__(self, reply_text: str | object):
         self.reply_text = reply_text
         self.server: ThreadingHTTPServer | None = None
         self.thread: threading.Thread | None = None
         self.url = ""
 
     def __enter__(self) -> "MockOllamaServer":
-        reply_text = self.reply_text
+        reply_spec = self.reply_text
 
         class _Handler(BaseHTTPRequestHandler):
             def log_message(self, _fmt, *_args):
@@ -213,6 +213,9 @@ class MockOllamaServer:
                 length = int(self.headers.get("Content-Length") or "0")
                 raw = self.rfile.read(length) if length else b"{}"
                 req = json.loads(raw.decode("utf-8") or "{}")
+                msgs = req.get("messages") or []
+                prompt = str((msgs[-1] or {}).get("content") or "") if msgs else ""
+                reply_text = reply_spec(prompt) if callable(reply_spec) else str(reply_spec)
                 if req.get("stream"):
                     chunk = json.dumps({"message": {"role": "assistant", "content": reply_text}, "done": False}) + "\n"
                     final = json.dumps({
