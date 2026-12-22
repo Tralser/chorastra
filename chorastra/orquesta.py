@@ -47,14 +47,17 @@ _CODE_STEP_RE = re.compile(
 
 PLAN_RULE: str = (
     "Return only a work plan. Do not execute anything, call tools, or run chorastra.\n"
-    "Use at most eight steps, one line per step in this exact format:\n"
+    "Use as few steps as the work needs, never more than eight. A small request, even across a few files, is one step. "
+    "A request with several large parts, such as a database, an API, and an interface, is one step per part.\n"
+    "Each step runs as a separate call that reads the files it needs, so never add steps to open, locate, review, test, "
+    "or save.\n"
+    "Write one line per step in this exact format:\n"
     "STEP <number> | <executor> | <edit|text> | <self-contained task on one line>\n"
-    "Use 'edit' for steps that create, modify, or delete files, and 'text' for explanations, reviews, or summaries.\n"
+    "Use 'edit' for steps that create, modify, translate, or delete files. Use 'text' only when the objective itself "
+    "asks for an explanation, a review, or a summary.\n"
     "Always include an executor from the list below as the second field. Example:\n"
-    "STEP 1 | ollama | edit | Update app.py to add input validation\n"
-    "STEP 2 | ollama | text | Summarize the changes in app.py\n"
-    "Choose each executor from the available executors below. "
-    "Describe the tasks in the language of the objective.\n"
+    "STEP 1 | ollama | edit | Add input validation to app.py and cover it in test_app.py\n"
+    "Choose each executor from the available executors below.\n"
     "You may add a final line in this format:\n"
     "RISKS: <main risks>"
 )
@@ -311,6 +314,7 @@ def prompt_plan(paquete_texto: str, objetivo: str, ejecutores: Iterable[str]) ->
     lista_ejecutores = "\n".join(f"- {ejecutor}" for ejecutor in ejec_list)
     partes.append(f"## Available executors\n{lista_ejecutores}")
     partes.append(f"## Objective\n{objetivo}")
+    partes.append("Write every task and risk in the same language as the objective.")
     return "\n\n".join(partes)
 
 

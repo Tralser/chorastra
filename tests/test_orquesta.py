@@ -151,7 +151,8 @@ class TestPromptYParsePlan(unittest.TestCase):
             p1,
             f"{expected_rule}\n\n"
             "## Available executors\n- agy\n- ollama\n\n"
-            "## Objective\nCrear módulo",
+            "## Objective\nCrear módulo\n\n"
+            "Write every task and risk in the same language as the objective.",
         )
 
         con_paquete = orquesta.prompt_plan("CONTEXTO FIJO\nlinea 2", "Crear módulo", ["agy"])
@@ -645,7 +646,7 @@ class TestRelevoIntegrado(unittest.TestCase):
 
         prompt = orquesta.prompt_plan("", "Add check", ["qwen-test", "oss-test"])
         self.assertIn("STEP 1 | qwen-test | edit |", prompt)
-        self.assertIn("STEP 2 | qwen-test | text |", prompt)
+        self.assertNotIn("| ollama |", prompt)
 
         texto = "\n".join([
             "STEP 1 | text | Summarize app.py",
