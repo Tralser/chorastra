@@ -358,7 +358,7 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
         import tempfile
         import time
         from pathlib import Path
-        from chorastra import agent, cli, consumo, memory, orquestar, permisos, report, workcopy
+        from chorastra import agent, cli, usage, memory, orchestrator, permissions, report, workcopy
         from chorastra.policy import DEFAULT_CONFIG
         from chorastra.store import Store
 
@@ -419,7 +419,7 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
                     "reasoning_sum": 0, "seconds_median": 3, "modes": {"consilio": 2},
                 },
             ]
-            mode_rows = consumo.por_modo(store)
+            mode_rows = usage.por_modo(store)
             plan_data = {
                 "pasos": [
                     {"n": 1, "ejecutor": "ollama", "tarea": "Inspect existing cache module and list entry points", "valido": True, "motivo": ""},
@@ -445,13 +445,13 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
                             "list": cli.render_list(list_rows, cfg, theme=th),
                             "show": cli.render_task(task, attempts, cfg, theme=th),
                             "quota": cli.render_quota(quota_rows, cfg, theme=th),
-                            "consumo": consumo.render_consumo(model_rows, mode_rows, cfg, theme=th),
+                            "consumo": usage.render_consumo(model_rows, mode_rows, cfg, theme=th),
                             "report": report.render(rep, cfg, theme=th),
                             "memory": memory.render_brief(bundle, "chorastra", cfg, theme=th),
-                            "orquestador": orquestar.render_orquestador("demo", {"cadena": ["claude", "codex", "ollama"], "ejecutores": ["agy", "ollama"]}, cfg, theme=th),
-                            "plan": orquestar.render_plan(tid, "codex", plan_data, cfg, theme=th),
+                            "orquestador": orchestrator.render_orquestador("demo", {"cadena": ["claude", "codex", "ollama"], "ejecutores": ["agy", "ollama"]}, cfg, theme=th),
+                            "plan": orchestrator.render_plan(tid, "codex", plan_data, cfg, theme=th),
                             "permisos": agent.render_permisos("demo", {"modo": "edicion", "herramientas": None, "umbral_tokens": 50000}, cfg, theme=th),
-                            "aprobaciones": permisos.render(approval_rows, cfg, theme=th),
+                            "aprobaciones": permissions.render(approval_rows, cfg, theme=th),
                             "sessions": cli.render_sessions([{"project": "demo", "session": "arch", "n": 2, "title": "Caching design discussion"}], cfg, theme=th),
                             "cambios": workcopy.render(diff_files, cfg, theme=th),
                         }
@@ -817,7 +817,7 @@ class TestFunctionalCliPolish(unittest.TestCase):
         import tempfile
         from pathlib import Path
         from unittest.mock import patch
-        from chorastra import cli, ficha, provider_setup, workcopy
+        from chorastra import cli, brief, provider_setup, workcopy
         from chorastra.store import Store
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -854,7 +854,7 @@ class TestFunctionalCliPolish(unittest.TestCase):
                 self.assertIn("Rev  (archivo)", tpl_text)
 
                 # 3. Project brief renders sections cleanly without raw `##` walls and localizes states.
-                ficha.guardar(home, "demo", "## Objetivo\n- Mantener cero dependencias.\n\n## Hecho\n- CLI pulida.\n")
+                brief.guardar(home, "demo", "## Objetivo\n- Mantener cero dependencias.\n\n## Hecho\n- CLI pulida.\n")
                 out = io.StringIO()
                 with contextlib.redirect_stdout(out):
                     self.assertEqual(cli.main(["--plain", "brief", "demo"]), 0)

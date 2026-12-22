@@ -1,6 +1,6 @@
 "use strict";
 /* =====================================================================================================
-   Panel derecho, bajo demanda: Plan · Cambios · Cuotas
+   Right panel, on demand: Plan · Changes · Quotas
    ===================================================================================================== */
 function openPanel(tab, task) {
   if (tab) panelTab = tab;
@@ -438,9 +438,9 @@ function renderProjectNotes(p) {
   box.append(search, list, addRow);
   p.append(box);
 }
-/* Hilos: lo que hizo cada modelo en este chat (D44). Al tocar un planeta se abre con ese modelo elegido. */
+/* Threads: what each model did in this chat. Clicking a planet opens them with that model selected. */
 let threadWho = null;
-const thrOpen = {};                     // lo que abriste o cerraste en los hilos se respeta al refrescar
+const thrOpen = {};                     // what you opened or closed in the threads survives a refresh
 const openThreads = who => { threadWho = who || null; openPanel("hilos"); };
 function threadsOf() {
   const pl = planOf(turns), stepOf = {}, out = [];
@@ -462,7 +462,7 @@ function panelThreads(p) {
     b.onclick = () => { threadWho = n; renderPanel(); }; return b; };
   chips.append(chip(null, uiText("all"))); for (const n of who) chips.append(chip(n, nice(n)));
   p.append(chips);
-  if (!threadWho && all.length) {                  // el resumen del chat (lo que abre el núcleo del planetario)
+  if (!threadWho && all.length) {                  // the chat summary (what the planetarium core opens)
     const tk = tokens(all.map(x => x.a)), secs = all.reduce((n, x) => n + (x.a.duration_s || 0), 0);
     const by = {}; for (const x of all) by[x.a.provider] = (by[x.a.provider] || 0) + 1;
     const sum = el("div", "csum");
@@ -473,7 +473,7 @@ function panelThreads(p) {
     acts.append(mainBtn(uiText("export"), () => exportChat(), "", "cs:exp"), mainBtn(uiText("project"), async () => openHome(view.project), "", "cs:home"));
     p.append(sum, acts);
   }
-  if (threadWho) {                                 // la ficha del modelo: papel, cuota y lo que se puede hacer con él
+  if (threadWho) {                                 // the model card: role, quota, and what can be done with it
     const pr = S.providers.find(q => q.name === threadWho) || { name: threadWho }, r = remaining(pr), card = el("div", "who");
     const role = threadWho === crew.cadena[0] ? uiText("role_orchestrates_project") : crew.cadena.includes(threadWho) ? uiText("role_relay_n", { index: crew.cadena.indexOf(threadWho) })
       : crew.ejecutores.includes(threadWho) ? uiText("role_executes_project") : pr.commercial === false ? uiText("local_no_quota") : uiText("role_not_in_crew");

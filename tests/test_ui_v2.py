@@ -207,7 +207,7 @@ class D44(unittest.TestCase):
     """Console windows, chat trash, local-only preference, and updated JS."""
 
     def test_sin_ventanas(self):
-        from chorastra import sin_ventanas as sw
+        from chorastra import no_windows as sw
         self.assertEqual(sw.flags(0), sw.NO_WINDOW)
         self.assertEqual(sw.flags(0x200), 0x200 | sw.NO_WINDOW)          # combined with any existing flags
         self.assertEqual(sw.flags(0x10), 0x10)                          # own console requested: left untouched
@@ -219,21 +219,21 @@ class D44(unittest.TestCase):
             self.assertEqual(r.stdout.strip(), "7")                     # captured output is unchanged
 
     def test_archivar_y_papelera(self):
-        from chorastra import proyectos
+        from chorastra import projects
         from chorastra.policy import PolicyError
         with tempfile.TemporaryDirectory() as d:
             st = Store(Path(d) / "s.db")
-            proyectos.fijar(st, "p", "a", True)
-            proyectos.archivar(st, "p", "a", "eliminado")
-            m = proyectos.meta_sesiones(st)[("p", "a")]
+            projects.fijar(st, "p", "a", True)
+            projects.archivar(st, "p", "a", "eliminado")
+            m = projects.meta_sesiones(st)[("p", "a")]
             self.assertEqual((m["estado"], m["pinned"]), ("eliminado", False))    # hidden from view, unpinned
-            proyectos.archivar(st, "p", "a", None)
-            self.assertIsNone(proyectos.meta_sesiones(st)[("p", "a")]["estado"])
+            projects.archivar(st, "p", "a", None)
+            self.assertIsNone(projects.meta_sesiones(st)[("p", "a")]["estado"])
             with self.assertRaises(PolicyError):
-                proyectos.archivar(st, "p", "a", "borrado")
+                projects.archivar(st, "p", "a", "borrado")
 
     def test_base_anterior_se_migra(self):
-        from chorastra import proyectos
+        from chorastra import projects
         with tempfile.TemporaryDirectory() as d:
             st = Store(Path(d) / "s.db")
             with st.tx() as c:                                          # legacy table schema before the state column was added
@@ -241,7 +241,7 @@ class D44(unittest.TestCase):
                 c.execute("CREATE TABLE session_meta (project TEXT NOT NULL, session TEXT NOT NULL, title TEXT, "
                           "pinned INTEGER NOT NULL DEFAULT 0, updated_at REAL NOT NULL, PRIMARY KEY(project, session))")
                 c.execute("INSERT INTO session_meta VALUES ('p', 'a', 't', 1, 0)")
-            self.assertEqual(proyectos.meta_sesiones(st)[("p", "a")], {"title": "t", "pinned": True, "estado": None})
+            self.assertEqual(projects.meta_sesiones(st)[("p", "a")], {"title": "t", "pinned": True, "estado": None})
 
     def test_prefer_solo_con_auto(self):
         argv = ui.ask_argv({"prompt": "hola", "providers": ["auto"], "prefer": "local"})

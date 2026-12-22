@@ -97,11 +97,11 @@ class Store:
                         c.execute(f"ALTER TABLE attempts ADD COLUMN {col}")
                 from .memory import migrate
                 migrate(c)
-                from .capas import migrate as migrate_capas
+                from .layers import migrate as migrate_capas
                 migrate_capas(c)
-                from .proyectos import migrate as migrate_proyectos
+                from .projects import migrate as migrate_proyectos
                 migrate_proyectos(c)
-                from .ramas import migrate as migrate_ramas
+                from .branches import migrate as migrate_ramas
                 migrate_ramas(c)
                 from .task_metadata import migrate_task_metadata
                 migrate_task_metadata(c, self.path)

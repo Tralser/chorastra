@@ -136,25 +136,25 @@ def ask_stream(store, home: Path, cfg: dict, tid: str) -> dict:
 
 def project_init_payload(folder: str, cfg: dict) -> dict:
     """Return a sanitized `chorastra init` diagnosis for an existing, non-protected folder (0 tokens)."""
-    from . import asistente
+    from . import assistant
     from .policy import is_protected
     if not isinstance(folder, str) or not folder.strip():
         raise ValueError(messages.text("init_err_path", cfg))
     root = Path(folder).expanduser().resolve()
     if not root.is_dir() or is_protected(root):
         raise ValueError(messages.text("init_err_path", cfg))
-    diag = asistente.diagnosticar(root, cfg=cfg)
+    diag = assistant.diagnosticar(root, cfg=cfg)
     status = diag["estado"]
     return {
         "folder": diag["carpeta"],
         "status": status,
-        "status_label": messages.text(asistente._STATUS_KEYS[status], cfg) if status in asistente._STATUS_KEYS else status,
+        "status_label": messages.text(assistant._STATUS_KEYS[status], cfg) if status in assistant._STATUS_KEYS else status,
         "findings": [{"ok": bool(h["ok"]), "text": h["texto"]} for h in diag["hallazgos"]],
         "proposals": [
             {
                 "n": p["n"],
                 "type": p["tipo"],
-                "type_label": messages.text(asistente._TYPE_KEYS[p["tipo"]], cfg) if p["tipo"] in asistente._TYPE_KEYS else p["tipo"],
+                "type_label": messages.text(assistant._TYPE_KEYS[p["tipo"]], cfg) if p["tipo"] in assistant._TYPE_KEYS else p["tipo"],
                 "path": p["ruta"],
                 "reason": p["motivo"],
             }
@@ -165,7 +165,7 @@ def project_init_payload(folder: str, cfg: dict) -> dict:
 
 def apply_project_init(folder: str, approved, confirm, cfg: dict) -> dict:
     """Apply explicitly confirmed `chorastra init` proposals and return results plus fresh diagnosis."""
-    from . import asistente
+    from . import assistant
     from .policy import is_protected
     if confirm is not True:
         raise ValueError(messages.text("init_err_confirm", cfg))
@@ -176,12 +176,12 @@ def apply_project_init(folder: str, approved, confirm, cfg: dict) -> dict:
         raise ValueError(messages.text("init_err_path", cfg))
     if not isinstance(approved, list) or not approved or not all(type(x) is int and x > 0 for x in approved):
         raise ValueError(messages.text("init_err_approved", cfg))
-    diag = asistente.diagnosticar(root, cfg=cfg)
+    diag = assistant.diagnosticar(root, cfg=cfg)
     valid_nums = {p["n"] for p in diag["propuestas"]}
     chosen = set(approved)
     if not chosen.issubset(valid_nums):
         raise ValueError(messages.text("init_err_approved", cfg))
-    res = asistente.aplicar(root, diag, chosen, cfg=cfg)
+    res = assistant.aplicar(root, diag, chosen, cfg=cfg)
     return {
         "results": [{"n": r["n"], "done": bool(r["hecho"]), "detail": r["detalle"]} for r in res],
         "diagnosis": project_init_payload(str(root), cfg),
@@ -199,8 +199,8 @@ def estimate_context_providers(
     images_count: int = 0,
 ) -> list[dict]:
     """Compute measured fixed + prompt/context input token estimates (0 tokens)."""
-    from . import orquesta
-    from .consumo import estimate
+    from . import orchestration
+    from .usage import estimate
     from .images import TOKENS_PER_IMAGE_MAX
     reg = ad.registry(cfg)
     chosen: list[str] = []
@@ -210,7 +210,7 @@ def estimate_context_providers(
                 chosen.append(name)
     if not chosen:
         if mode == "plan":
-            chain = orquesta.get(home, proj).get("cadena") or []
+            chain = orchestration.get(home, proj).get("cadena") or []
             chosen = [n for n in chain[:1] if n in reg]
         elif mode == "chat":
             try:
@@ -233,7 +233,7 @@ def estimate_context_providers(
 
 def metrics_payload(st: Store, cfg: dict, days: int) -> dict:
     """Local usage and quality metrics for 7 or 30 days (SQLite read only, 0 tokens)."""
-    from . import consumo, models, report
+    from . import usage, models, report
     if days not in (7, 30):
         raise ValueError("days must be 7 or 30")
     since = time.time() - days * 86400
@@ -271,10 +271,10 @@ def metrics_payload(st: Store, cfg: dict, days: int) -> dict:
     local_share_pct = round(100 * local_calls / total_calls) if total_calls else None
 
     modes = []
-    for row in consumo.por_modo(st, since=since):
+    for row in usage.por_modo(st, since=since):
         modes.append({
             "mode": row["mode"],
-            "mode_label": consumo._mode_label(row["mode"], cfg),
+            "mode_label": usage._mode_label(row["mode"], cfg),
             "provider": row["provider"],
             "n": row["n"],
             "input_median": row["input_median"],

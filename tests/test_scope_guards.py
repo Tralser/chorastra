@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from chorastra import agent, cli, permisos, ui_agent, workcopy
+from chorastra import agent, cli, permissions, ui_agent, workcopy
 from chorastra.adapters import Spec
 from chorastra.policy import PolicyError, load_config
 from chorastra.store import Store
@@ -72,7 +72,7 @@ class ScopeGuardsTests(unittest.TestCase):
             ".github/workflows/ci.yml": b"name: ci\n",
         })
         self.store = Store(self.home / "chorastra.db")
-        permisos.set_(self.home, "general", modo="edicion", umbral_tokens=None)
+        permissions.set_(self.home, "general", modo="edicion", umbral_tokens=None)
 
     def tearDown(self):
         self.tmp.cleanup()

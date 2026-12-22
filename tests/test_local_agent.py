@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from chorastra import agent, local_agent, permisos, ui, ui_agent, ui_cmds, workcopy
+from chorastra import agent, local_agent, permissions, ui, ui_agent, ui_cmds, workcopy
 from chorastra.adapters import Adapter, Spec
 from chorastra.policy import load_config
 from chorastra.store import Store
@@ -65,7 +65,7 @@ class LocalAgentTests(unittest.TestCase):
         }
         (self.home / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
         self.store = Store(self.home / "chorastra.db")
-        permisos.set_(self.home, "general", modo="edicion", umbral_tokens=None)
+        permissions.set_(self.home, "general", modo="edicion", umbral_tokens=None)
 
     def tearDown(self):
         self.tmp.cleanup()

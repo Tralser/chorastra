@@ -9,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import adapters, agent, permisos
+from . import adapters, agent, permissions
 from .policy import PolicyError, is_protected
 from .runner import CREATE_SUSPENDED, Job, kill_tree, resume_process
 
@@ -108,7 +108,7 @@ def project_failures(home: Path, project: str, folder: Path, *, max_chars: int =
     cwd = Path(folder).expanduser().resolve()
     if not cwd.is_dir() or is_protected(cwd):
         raise PolicyError("The check folder is not available.")
-    settings = permisos.get(home, project)
+    settings = permissions.get(home, project)
     argv, timeout = settings.get("pruebas"), settings.get("pruebas_timeout_s", TIMEOUT)
     validate(argv, timeout)
     if argv is None:
@@ -156,7 +156,7 @@ def task_tests(store, home: Path, tid: str, scope: str) -> dict:
     if not cwd.is_dir() or is_protected(cwd):
         raise PolicyError("La carpeta de pruebas no está disponible.")
     project = meta.get("project") or meta.get("proyecto") or "general"
-    settings = permisos.get(home, project)
+    settings = permissions.get(home, project)
     argv, timeout = settings.get("pruebas"), settings.get("pruebas_timeout_s", TIMEOUT)
     validate(argv, timeout)
     if argv is None:

@@ -233,7 +233,7 @@ function homeEl(d) {
     ["eliminado", uiText("trash"), uiText("trash_help")]]) {
     const hid = hiddenOf(p, estado); if (!hid.length) continue;
     const det = el("details", "hidden-chats"), sm = el("summary"); sm.append(`${label} (${hid.length})`); det.append(sm, el("p", "muted", help));
-    det.open = openHidden.has(estado);                   // el sondeo rehace la página: lo desplegado sigue desplegado
+    det.open = openHidden.has(estado);                   // polling rebuilds the page: whatever was open stays open
     det.ontoggle = () => { if (det.open) openHidden.add(estado); else openHidden.delete(estado); };
     const hl = el("ul", "clist");
     for (const s of hid) {

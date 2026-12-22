@@ -7,9 +7,9 @@ import secrets
 from threading import Lock
 import time
 
-from . import adapters, capas, messages, sessions
+from . import adapters, layers, messages, sessions
 from .cli_common import pick_model, pre_send_checks
-from .consumo import estimate
+from .usage import estimate
 from .policy import PolicyError, admit, prompt_sha
 from .router import claude_quota_needs_confirmation, reserve_state
 from .runner import run_attempt
@@ -73,7 +73,7 @@ def sizes(before, after):
 
 
 def _package(store, project, session, turns, budget, summary=None):
-    return capas.paquete(store, project, session, "", turns, budget, en_seco=True, compaction=summary)
+    return layers.paquete(store, project, session, "", turns, budget, en_seco=True, compaction=summary)
 
 
 def _prepare(store, cfg, project, session, turns, budget, adapter, current):

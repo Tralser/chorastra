@@ -263,7 +263,7 @@ def route(store, cfg, registry: dict, data: str, n: int = 1, prefer: str = "auto
     a provider with proven low quality (>=5 verdicts, <50%). With no data, everything scores 0.5 and other factors decide."""
     from . import messages
     from .quality import stats, low_quality
-    from .consumo import route_cost
+    from .usage import route_cost
     from .localserve import configured_launcher
     t = lambda key, **kw: messages.text(key, cfg, **kw)
     launchable = set()

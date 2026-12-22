@@ -11,9 +11,9 @@ import sys
 import time
 from pathlib import Path
 
-from . import ficha, messages, sessions, sin_ventanas, term
+from . import brief, messages, sessions, no_windows, term
 from .policy import PolicyError
-from .proyectos import carpeta
+from .projects import carpeta
 
 
 _MAX_EDAD_CERROJO = 600
@@ -60,7 +60,7 @@ def resumidor_ficha(adapter, timeout_s=180):
             for t in turnos
         )
         prompt = (
-            ficha.PROMPT_RESUMIDOR.format(max_chars=max_chars)
+            brief.PROMPT_RESUMIDOR.format(max_chars=max_chars)
             + f"\n\nPrevious brief:\n{previa or '(empty)'}\n\nTurns:\n"
             + cuerpo
         )
@@ -102,10 +102,10 @@ def _agent_is_applied(meta: dict) -> bool:
 
 def _plan_code_outcome(store, t: dict) -> tuple[list[dict], bool, list[str], list[str]]:
     """Return `(applied_steps, eligible, applied_agent_ids, unattributed_partial_files)` for a plan."""
-    from . import orquestar
+    from . import orchestrator
     meta = _meta_of(t)
     validos = [p for p in (meta.get("plan") or {}).get("pasos") or [] if isinstance(p, dict) and p.get("valido")]
-    code_steps = [p for p in validos if orquestar.is_code_step(p)]
+    code_steps = [p for p in validos if orchestrator.is_code_step(p)]
     if not code_steps:
         return [], True, [], []
     step_results = {
@@ -318,7 +318,7 @@ def quitar_hecho_tarea(store, home, tid: str) -> bool:
     if not sessions.valid(proyecto):
         return False
     kind = "agente" if t["kind"] == "agent" else t["kind"]
-    removed = ficha.quitar_hecho(Path(home), proyecto, t["objective"], kind=kind)
+    removed = brief.quitar_hecho(Path(home), proyecto, t["objective"], kind=kind)
 
     target_work = None
     wc = meta.get("workcopy") if isinstance(meta.get("workcopy"), dict) else {}
@@ -349,14 +349,14 @@ def quitar_hecho_tarea(store, home, tid: str) -> bool:
             continue
         for step in (pmeta.get("plan") or {}).get("pasos") or []:
             if isinstance(step, dict) and step.get("tarea"):
-                removed = ficha.quitar_hecho(Path(home), proyecto, str(step["tarea"]), kind="plan") or removed
-        removed = ficha.quitar_hecho(Path(home), proyecto, prow["objective"], kind="plan") or removed
+                removed = brief.quitar_hecho(Path(home), proyecto, str(step["tarea"]), kind="plan") or removed
+        removed = brief.quitar_hecho(Path(home), proyecto, prow["objective"], kind="plan") or removed
         applied_meta = meta.get("applied") if isinstance(meta.get("applied"), dict) else {}
         for key in ("applied", "partial_files"):
             flist = applied_meta.get(key) or []
             if flist:
                 partial_label = f"aplicado parcialmente: {', '.join(str(x) for x in flist)}"
-                removed = ficha.quitar_hecho(Path(home), proyecto, partial_label, kind="plan") or removed
+                removed = brief.quitar_hecho(Path(home), proyecto, partial_label, kind="plan") or removed
         with store.tx() as c:
             c.execute("UPDATE tasks SET meta = json_remove(meta, '$.ficha') WHERE id = ?", (prow["id"],))
     return removed
@@ -407,8 +407,8 @@ def guardar_manual(home, store, p: str, texto: str, anterior: str) -> dict | Non
     """Save a manual edit if the read sheet is still current and not being updated."""
     from collections import Counter
 
-    normalizada = ficha.render(ficha.parse(texto))
-    originales = Counter(ficha.canonical_line(line) for line in texto.splitlines() if line.strip())
+    normalizada = brief.render(brief.parse(texto))
+    originales = Counter(brief.canonical_line(line) for line in texto.splitlines() if line.strip())
     conservadas = Counter(line.strip() for line in normalizada.splitlines() if line.strip())
     if originales - conservadas:
         raise PolicyError(messages.text("cli_ficha_err_loss", home=home))
@@ -417,9 +417,9 @@ def guardar_manual(home, store, p: str, texto: str, anterior: str) -> dict | Non
     if propio is None:
         return None
     try:
-        if ficha.leer(home, p) != anterior:
+        if brief.leer(home, p) != anterior:
             return None
-        return ficha.guardar(home, p, texto)
+        return brief.guardar(home, p, texto)
     finally:
         _liberar_cerrojo(store, ruta, propio)
 
@@ -459,7 +459,7 @@ def actualizar_pendientes(home, store, cfg, p, registry=None) -> dict:
                 resumidor = resumidor_ficha(adapter)
 
         eventos = [ev for t in tareas for ev in eventos_de(store, t)]
-        resultado = ficha.actualizar(home, p, eventos, resumidor=resumidor)
+        resultado = brief.actualizar(home, p, eventos, resumidor=resumidor)
         marca = {
             "estado": resultado["estado"],
             "fuente": resultado["fuente"],
@@ -494,7 +494,7 @@ def programar(home, p, popen=subprocess.Popen, env=None) -> bool:
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            creationflags=sin_ventanas.flags(0) if os.name == "nt" else 0,
+            creationflags=no_windows.flags(0) if os.name == "nt" else 0,
             env=entorno,
         )
         return True
@@ -572,7 +572,7 @@ def render_ficha_view(
 ) -> list[str]:
     """Render a project brief cleanly in Planetarium style without empty Markdown walls."""
     th = term.current() if theme is None else theme
-    parsed = ficha.parse(raw_text) if raw_text else {}
+    parsed = brief.parse(raw_text) if raw_text else {}
     non_empty = [(sec, body) for sec, body in parsed.items() if body.strip()]
     out: list[str] = []
     if not non_empty:
@@ -615,7 +615,7 @@ def cmd_ficha(a) -> int:
     if a.accion == "ver":
         if a.version is not None:
             try:
-                texto = ficha.leer_version(home, p, a.version)
+                texto = brief.leer_version(home, p, a.version)
             except FileNotFoundError:
                 raise PolicyError(
                     messages.text("cli_ficha_err_version_missing", cfg, version=a.version, project=p)
@@ -627,8 +627,8 @@ def cmd_ficha(a) -> int:
             }
             mensaje = texto
         else:
-            texto = ficha.leer(home, p)
-            pendiente = ficha.propuesta(home, p)
+            texto = brief.leer(home, p)
+            pendiente = brief.propuesta(home, p)
             resultado = {
                 "proyecto": p,
                 "texto": texto,
@@ -636,7 +636,7 @@ def cmd_ficha(a) -> int:
             }
             mensaje = texto or messages.text("cli_ficha_empty", cfg, project=p)
             if pendiente is not None:
-                porcentaje = ficha.borrado(texto, pendiente) * 100
+                porcentaje = brief.borrado(texto, pendiente) * 100
                 resultado["borrado_pct"] = porcentaje
                 mensaje += messages.text("cli_ficha_pending_proposal", cfg, pct=porcentaje)
 
@@ -659,19 +659,19 @@ def cmd_ficha(a) -> int:
             mensaje += messages.text("cli_ficha_summarizer_err", cfg, error=resultado["error"])
 
     elif a.accion == "historial":
-        resultado = ficha.historial(home, p)
+        resultado = brief.historial(home, p)
         mensaje = "\n".join(
             messages.text("version_chars", cfg, version=v["version"], chars=v["chars"])
             for v in resultado
         ) or messages.text("cli_ficha_no_history", cfg, project=p)
 
     elif a.accion in ("aceptar", "descartar"):
-        if ficha.propuesta(home, p) is None:
+        if brief.propuesta(home, p) is None:
             raise PolicyError(messages.text("cli_ficha_err_no_proposal", cfg, project=p))
 
         if a.accion == "aceptar":
             try:
-                datos = ficha.aceptar_propuesta(home, p)
+                datos = brief.aceptar_propuesta(home, p)
             except FileNotFoundError:
                 raise PolicyError(
                     messages.text("cli_ficha_err_no_proposal", cfg, project=p)
@@ -684,7 +684,7 @@ def cmd_ficha(a) -> int:
                 chars=datos["chars"],
             )
         else:
-            ficha.descartar_propuesta(home, p)
+            brief.descartar_propuesta(home, p)
             resultado = {"estado": "descartada"}
             mensaje = messages.text("cli_ficha_proposal_discarded", cfg, project=p)
 

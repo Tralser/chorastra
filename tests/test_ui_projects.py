@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from chorastra import proyectos, ui  # noqa: E402
+from chorastra import projects, ui  # noqa: E402
 from chorastra.store import Store  # noqa: E402
 
 
@@ -128,7 +128,7 @@ class TestUiProyectos(unittest.TestCase):
 
             doc = Path(tmp) / "notas.md"
             doc.write_text("contenido de prueba", encoding="utf-8")
-            proyectos.agregar_conocimiento(home, "alpha", doc)
+            projects.agregar_conocimiento(home, "alpha", doc)
 
             code, raw, _ = _req(f"{base}/api/project?project=alpha", token=token)
             self.assertEqual(code, 200)

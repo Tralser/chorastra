@@ -4,7 +4,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from . import messages, proyectos as pj, term
+from . import messages, projects as pj, term
 from .policy import PolicyError
 
 
@@ -82,7 +82,7 @@ def cmd_chat(a) -> int:
         destino.write_text(pj.exportar(store, a.proyecto, a.sesion), encoding="utf-8")
         out.extend(th.wrap_item(th.icon("local"), "", t("cli_chat_exported", path=destino), name_width=0, detail_color="cyan"))
     if a.rama:          # edit/retry (without --incluir) or branch (with --incluir) from a turn
-        from .ramas import bifurcar
+        from .branches import bifurcar
         r = bifurcar(store, a.proyecto, a.sesion, a.rama, a.incluir)
         out.extend(th.summary_lines(t("cli_chat_branched", project=a.proyecto, session=r["session"],
                                       title=r["title"], count=r["heredados"], source=a.sesion), color="cyan"))

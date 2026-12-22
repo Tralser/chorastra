@@ -46,16 +46,16 @@ def simulated_edit():
 def simulated_cli(argv):
     """Replace only provider selection, leaving the public entry point and runner intact."""
     sys.path.insert(0, str(ROOT))
-    from chorastra import adapters, agent, cli, permisos
+    from chorastra import adapters, agent, cli, permissions
 
     class SimulatedAgent(adapters.Fake):
         def __init__(self):
             super().__init__("codex")
 
         def spec(self, prompt, model, *, cwd, effort=None, modo, herramientas=None):
-            self.behavior = "ok" if permisos.writes(modo) else "plan"
+            self.behavior = "ok" if permissions.writes(modo) else "plan"
             spec = super().spec(prompt, model)
-            if permisos.writes(modo):
+            if permissions.writes(modo):
                 spec = replace(spec, argv=[sys.executable, "-B", str(HELPER), "--simulated-edit"])
             return replace(spec, cwd=cwd)
 
@@ -298,9 +298,9 @@ class TestHttpWorkflows(WorkflowChecks, unittest.TestCase):
         self.server.children.clear()
 
     def run_agent(self, mode):
-        from chorastra import permisos
+        from chorastra import permissions
 
-        permisos.set_(self.home, "general", modo="edicion" if mode == "edit" else "plan")
+        permissions.set_(self.home, "general", modo="edicion" if mode == "edit" else "plan")
         body = {"folder": str(self.folder), "task": "Update the sample project.",
                 "provider": "codex", "data": "synthetic"}
         self.request("/api/agent", body, status=403, foreign=True)

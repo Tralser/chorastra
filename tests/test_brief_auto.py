@@ -19,9 +19,9 @@ from unittest.mock import Mock, patch
 
 from support_env import override_env
 
-from chorastra import ficha, ficha_cli, messages, sin_ventanas
+from chorastra import brief, brief_cli, messages, no_windows
 from chorastra.policy import PolicyError
-from chorastra.proyectos import carpeta
+from chorastra.projects import carpeta
 from chorastra.store import Store
 
 
@@ -91,7 +91,7 @@ class TestFichaAuto(unittest.TestCase):
         return json.loads(t["meta"] or "{}")
 
     def actualizar(self, cfg=None, registry=None):
-        return ficha_cli.actualizar_pendientes(
+        return brief_cli.actualizar_pendientes(
             self.home,
             self.store,
             cfg if cfg is not None else {},
@@ -107,7 +107,7 @@ class TestFichaAuto(unittest.TestCase):
 
     def orden(self, *args):
         parser = argparse.ArgumentParser()
-        ficha_cli.register(parser.add_subparsers())
+        brief_cli.register(parser.add_subparsers())
         a = parser.parse_args(["brief", *args])
         salida = io.StringIO()
         with patch(
@@ -144,7 +144,7 @@ class TestFichaAuto(unittest.TestCase):
         self.tarea("plan", ejecutado=True, ficha={"estado": "igual"})
         self.tarea("agent", ficha={"estado": "propuesta"})
 
-        ids = [t["id"] for t in ficha_cli.elegibles(self.store, "p")]
+        ids = [t["id"] for t in brief_cli.elegibles(self.store, "p")]
         self.assertEqual(
             ids,
             [plan, agente, agente_sin_sesion, chat, consilio],
@@ -153,9 +153,9 @@ class TestFichaAuto(unittest.TestCase):
     def test_project_prevalece_sobre_proyecto(self):
         tid = self.tarea("agent", proyecto="otro", applied={"applied": ["a.py"]})
         self.store.set_meta(tid, "prueba.proyecto", proyecto="p")
-        self.assertEqual(ficha_cli.elegibles(self.store, "p"), [])
+        self.assertEqual(brief_cli.elegibles(self.store, "p"), [])
         self.assertEqual(
-            [t["id"] for t in ficha_cli.elegibles(self.store, "otro")],
+            [t["id"] for t in brief_cli.elegibles(self.store, "otro")],
             [tid],
         )
 
@@ -165,14 +165,14 @@ class TestFichaAuto(unittest.TestCase):
             for n in range(12)
         ]
         self.assertEqual(
-            [t["id"] for t in ficha_cli.elegibles(self.store, "p")],
+            [t["id"] for t in brief_cli.elegibles(self.store, "p")],
             ids[:10],
         )
         self.assertEqual(
-            [t["id"] for t in ficha_cli.elegibles(self.store, "p", 2)],
+            [t["id"] for t in brief_cli.elegibles(self.store, "p", 2)],
             ids[:2],
         )
-        self.assertEqual(ficha_cli.elegibles(self.store, "p", 0), [])
+        self.assertEqual(brief_cli.elegibles(self.store, "p", 0), [])
 
     def test_eventos_de_plan_agente_y_chat(self):
         pasos = [
@@ -198,8 +198,8 @@ class TestFichaAuto(unittest.TestCase):
         )
 
         eventos = [
-            ficha_cli.evento_de(self.store, t)
-            for t in ficha_cli.elegibles(self.store, "p")
+            brief_cli.evento_de(self.store, t)
+            for t in brief_cli.elegibles(self.store, "p")
         ]
         self.assertEqual(
             eventos,
@@ -228,7 +228,7 @@ class TestFichaAuto(unittest.TestCase):
     def test_evento_sin_respuesta_efectiva(self):
         tid = self.tarea(estado="failed")
         t, _ = self.store.task(tid)
-        self.assertEqual(ficha_cli.evento_de(self.store, t)["resultado"], "")
+        self.assertEqual(brief_cli.evento_de(self.store, t)["resultado"], "")
 
     def test_actualizacion_local_marca_y_no_repite(self):
         chat = self.tarea(verdict="aceptada")
@@ -239,7 +239,7 @@ class TestFichaAuto(unittest.TestCase):
         )
         proceso = SimpleNamespace(stdout="", stderr="", returncode=0)
 
-        with patch("chorastra.ficha_cli.subprocess.run", return_value=proceso) as run:
+        with patch("chorastra.brief_cli.subprocess.run", return_value=proceso) as run:
             r = self.actualizar(registry={"qwen-4b": adapter})
             segunda = self.actualizar(registry={"qwen-4b": adapter})
 
@@ -250,7 +250,7 @@ class TestFichaAuto(unittest.TestCase):
         self.assertEqual(segunda, {"estado": "sin_eventos", "eventos": 0})
         run.assert_called_once()
 
-        texto = ficha.leer(self.home, "p")
+        texto = brief.leer(self.home, "p")
         self.assertIn("Ambos trabajos listos", texto)
         self.assertNotIn("<think>", texto)
         self.assertIn("[chat] Trabajo terminado", adapter.prompt)
@@ -263,9 +263,9 @@ class TestFichaAuto(unittest.TestCase):
         self.assertFalse((carpeta(self.home, "p") / "ficha.lock").exists())
 
     def test_sin_eventos_no_crea_cerrojo_ni_consulta_registro(self):
-        with patch("chorastra.ficha_cli._adquirir_cerrojo") as adquirir:
+        with patch("chorastra.brief_cli._adquirir_cerrojo") as adquirir:
             with patch("chorastra.adapters.registry") as registro:
-                r = ficha_cli.actualizar_pendientes(
+                r = brief_cli.actualizar_pendientes(
                     self.home, self.store, {}, "p",
                 )
         self.assertEqual(r, {"estado": "sin_eventos", "eventos": 0})
@@ -277,7 +277,7 @@ class TestFichaAuto(unittest.TestCase):
             objetivo="Corregir el historial. Segunda frase.",
             verdict="aceptada",
         )
-        with patch("chorastra.ficha_cli.subprocess.run") as run:
+        with patch("chorastra.brief_cli.subprocess.run") as run:
             r = self.actualizar(registry={})
 
         run.assert_not_called()
@@ -287,7 +287,7 @@ class TestFichaAuto(unittest.TestCase):
         self.assertIsNone(r["error"])
         self.assertIn(
             "- chat: Corregir el historial.",
-            ficha.leer(self.home, "p"),
+            brief.leer(self.home, "p"),
         )
         self.assertEqual(
             self.meta(tid)["ficha"],
@@ -297,7 +297,7 @@ class TestFichaAuto(unittest.TestCase):
     def test_resumidor_desactivado_no_consulta_registro(self):
         self.tarea(verdict="aceptada")
         with patch("chorastra.adapters.registry") as registro:
-            r = ficha_cli.actualizar_pendientes(
+            r = brief_cli.actualizar_pendientes(
                 self.home,
                 self.store,
                 {"ficha_resumidor": None, "session_summarizer": "qwen-4b"},
@@ -311,7 +311,7 @@ class TestFichaAuto(unittest.TestCase):
         adapter = AdaptadorSimulado()
         adapter.name = "local-prueba"
         proceso = SimpleNamespace(stdout="", stderr="", returncode=0)
-        with patch("chorastra.ficha_cli.subprocess.run", return_value=proceso):
+        with patch("chorastra.brief_cli.subprocess.run", return_value=proceso):
             r = self.actualizar(
                 cfg={"session_summarizer": "local-prueba"},
                 registry={"local-prueba": adapter},
@@ -321,7 +321,7 @@ class TestFichaAuto(unittest.TestCase):
     def test_comercial_no_se_invoca_con_datos_laborales(self):
         self.tarea(verdict="aceptada", data="laboral")
         comercial = Mock(commercial=True)
-        with patch("chorastra.ficha_cli.subprocess.run") as run:
+        with patch("chorastra.brief_cli.subprocess.run") as run:
             r = self.actualizar(
                 cfg={"ficha_resumidor": "comercial"},
                 registry={"comercial": comercial},
@@ -335,7 +335,7 @@ class TestFichaAuto(unittest.TestCase):
         tid = self.tarea(verdict="aceptada")
         adapter = AdaptadorSimulado()
         with patch(
-            "chorastra.ficha_cli.subprocess.run",
+            "chorastra.brief_cli.subprocess.run",
             side_effect=TimeoutError("Tiempo agotado"),
         ):
             r = self.actualizar(registry={"qwen-4b": adapter})
@@ -357,23 +357,23 @@ class TestFichaAuto(unittest.TestCase):
         self.assertEqual(self.actualizar()["estado"], "sin_eventos")
 
     def test_estado_propuesta_tambien_marca(self):
-        ficha.guardar(
+        brief.guardar(
             self.home,
             "p",
             "## Objetivo\n- Conservar esto\n## Reglas\n- Regla anterior",
         )
-        anterior = ficha.leer(self.home, "p")
+        anterior = brief.leer(self.home, "p")
         tid = self.tarea(verdict="aceptada")
         adapter = AdaptadorSimulado("## Hecho\n- Resultado nuevo")
         proceso = SimpleNamespace(stdout="", stderr="", returncode=0)
 
-        with patch("chorastra.ficha_cli.subprocess.run", return_value=proceso):
+        with patch("chorastra.brief_cli.subprocess.run", return_value=proceso):
             r = self.actualizar(registry={"qwen-4b": adapter})
 
         self.assertEqual(r["estado"], "propuesta")
         self.assertEqual(self.meta(tid)["ficha"]["estado"], "propuesta")
-        self.assertEqual(ficha.leer(self.home, "p"), anterior)
-        self.assertIn("Resultado nuevo", ficha.propuesta(self.home, "p"))
+        self.assertEqual(brief.leer(self.home, "p"), anterior)
+        self.assertIn("Resultado nuevo", brief.propuesta(self.home, "p"))
         self.assertEqual(self.actualizar()["estado"], "sin_eventos")
 
     def test_cerrojo_reciente_devuelve_ocupada(self):
@@ -384,7 +384,7 @@ class TestFichaAuto(unittest.TestCase):
         self.assertEqual(r, {"estado": "ocupada", "eventos": 0})
         self.assertTrue(ruta.exists())
         self.assertNotIn("ficha", self.meta(tid))
-        self.assertEqual(ficha.leer(self.home, "p"), "")
+        self.assertEqual(brief.leer(self.home, "p"), "")
 
     def test_cerrojo_caducado_se_sustituye(self):
         self.tarea(verdict="aceptada")
@@ -399,7 +399,7 @@ class TestFichaAuto(unittest.TestCase):
     def test_error_libera_cerrojo_y_conserva_tarea_pendiente(self):
         tid = self.tarea(verdict="aceptada")
         with patch(
-            "chorastra.ficha_cli.ficha.actualizar",
+            "chorastra.brief_cli.brief.actualizar",
             side_effect=OSError("Fallo de escritura"),
         ):
             with self.assertRaisesRegex(OSError, "Fallo de escritura"):
@@ -413,7 +413,7 @@ class TestFichaAuto(unittest.TestCase):
         adapter = AdaptadorSimulado(
             "<think>línea 1\nlínea 2</think>\n## Hecho\n- Listo"
         )
-        resumir = ficha_cli.resumidor_ficha(adapter, timeout_s=37)
+        resumir = brief_cli.resumidor_ficha(adapter, timeout_s=37)
         turnos = [
             {
                 "kind": "chat",
@@ -428,13 +428,13 @@ class TestFichaAuto(unittest.TestCase):
         ]
         proceso = SimpleNamespace(stdout="", stderr="", returncode=0)
         with patch(
-            "chorastra.ficha_cli.subprocess.run",
+            "chorastra.brief_cli.subprocess.run",
             return_value=proceso,
         ) as run:
             texto, fuente = resumir("", turnos, 2500)
 
         esperado = (
-            ficha.PROMPT_RESUMIDOR.format(max_chars=2500)
+            brief.PROMPT_RESUMIDOR.format(max_chars=2500)
             + "\n\nPrevious brief:\n(empty)\n\nTurns:\n"
             + "[chat] " + "q" * 1500
             + "\nResult: " + "a" * 1500
@@ -449,13 +449,13 @@ class TestFichaAuto(unittest.TestCase):
     def test_resumidor_rechaza_comercial(self):
         comercial = Mock(commercial=True)
         with self.assertRaises(ValueError):
-            ficha_cli.resumidor_ficha(comercial)
+            brief_cli.resumidor_ficha(comercial)
         comercial.spec.assert_not_called()
 
     def test_programar_argumentos_entorno_y_sin_espera(self):
         popen = Mock()
         env = {"VARIABLE_PRUEBA": "valor"}
-        ok = ficha_cli.programar(self.home, "p", popen=popen, env=env)
+        ok = brief_cli.programar(self.home, "p", popen=popen, env=env)
 
         self.assertTrue(ok)
         popen.assert_called_once()
@@ -470,7 +470,7 @@ class TestFichaAuto(unittest.TestCase):
         self.assertEqual(kw["stderr"], subprocess.DEVNULL)
         self.assertEqual(
             kw["creationflags"],
-            sin_ventanas.flags(0) if os.name == "nt" else 0,
+            no_windows.flags(0) if os.name == "nt" else 0,
         )
         self.assertEqual(kw["env"]["CHORASTRA_HOME"], str(self.home))
         self.assertEqual(kw["env"]["VARIABLE_PRUEBA"], "valor")
@@ -481,18 +481,18 @@ class TestFichaAuto(unittest.TestCase):
     def test_programar_desactivado_no_lanza(self):
         popen = Mock()
         with override_env("CHORASTRA_FICHA_AUTO", "0"):
-            self.assertFalse(ficha_cli.programar(self.home, "p", popen=popen, env={}))
+            self.assertFalse(brief_cli.programar(self.home, "p", popen=popen, env={}))
         popen.assert_not_called()
 
     def test_programar_error_no_se_propaga(self):
         popen = Mock(side_effect=OSError("No se pudo lanzar"))
-        self.assertFalse(ficha_cli.programar(self.home, "p", popen=popen))
+        self.assertFalse(brief_cli.programar(self.home, "p", popen=popen))
 
     def test_lo_simulado_no_alimenta_la_ficha(self):
         tid = self.tarea(simulado=True, verdict="aceptada")
-        self.assertEqual(ficha_cli.elegibles(self.store, "p"), [])
+        self.assertEqual(brief_cli.elegibles(self.store, "p"), [])
         llamadas = []
-        self.assertFalse(ficha_cli.al_terminar(self.store, self.home, tid, popen=lambda *a, **k: llamadas.append(a)))
+        self.assertFalse(brief_cli.al_terminar(self.store, self.home, tid, popen=lambda *a, **k: llamadas.append(a)))
         self.assertEqual(llamadas, [])
 
     def test_al_terminar_no_elegible_no_lanza(self):
@@ -507,7 +507,7 @@ class TestFichaAuto(unittest.TestCase):
         for tid in ids:
             with self.subTest(tid=tid):
                 self.assertFalse(
-                    ficha_cli.al_terminar(
+                    brief_cli.al_terminar(
                         self.store, self.home, tid, popen=popen,
                     )
                 )
@@ -519,7 +519,7 @@ class TestFichaAuto(unittest.TestCase):
         popen = Mock()
 
         self.assertTrue(
-            ficha_cli.al_terminar(self.store, self.home, tid, popen=popen)
+            brief_cli.al_terminar(self.store, self.home, tid, popen=popen)
         )
         self.assertEqual(
             popen.call_args.args[0][-3:],
@@ -532,7 +532,7 @@ class TestFichaAuto(unittest.TestCase):
         tid = self.tarea(objetivo="Última", verdict="aceptada")
         popen = Mock()
         self.assertTrue(
-            ficha_cli.al_terminar(self.store, self.home, tid, popen=popen)
+            brief_cli.al_terminar(self.store, self.home, tid, popen=popen)
         )
         popen.assert_called_once()
 
@@ -541,14 +541,14 @@ class TestFichaAuto(unittest.TestCase):
         store.query.side_effect = RuntimeError("Consulta fallida")
         popen = Mock()
         self.assertFalse(
-            ficha_cli.al_terminar(store, self.home, "T", popen=popen)
+            brief_cli.al_terminar(store, self.home, "T", popen=popen)
         )
         popen.assert_not_called()
 
         tid = self.tarea(verdict="aceptada")
         popen.side_effect = OSError("Lanzamiento fallido")
         self.assertFalse(
-            ficha_cli.al_terminar(self.store, self.home, tid, popen=popen)
+            brief_cli.al_terminar(self.store, self.home, tid, popen=popen)
         )
 
     def test_cli_ver_por_defecto_actualizar_e_historial_json(self):
@@ -558,8 +558,8 @@ class TestFichaAuto(unittest.TestCase):
         self.assertEqual(r["fuente"], "extractivo")
         self.assertIn("Primera tarea", self.orden("p"))
 
-        anterior = ficha.leer(self.home, "p")
-        ficha.guardar(self.home, "p", "## Hecho\n- Segunda tarea")
+        anterior = brief.leer(self.home, "p")
+        brief.guardar(self.home, "p", "## Hecho\n- Segunda tarea")
         historial = json.loads(self.orden("p", "historial", "--json"))
         self.assertEqual(len(historial), 1)
         version = historial[0]["version"]
@@ -570,7 +570,7 @@ class TestFichaAuto(unittest.TestCase):
         self.assertIsNone(actual["propuesta"])
 
     def test_cli_ver_aceptar_y_descartar_propuesta(self):
-        ficha.guardar(self.home, "p", "## Objetivo\n- Anterior")
+        brief.guardar(self.home, "p", "## Objetivo\n- Anterior")
         ruta = carpeta(self.home, "p") / "ficha_propuesta.md"
         ruta.write_text("## Objetivo\n- Nuevo", encoding="utf-8")
 
@@ -581,14 +581,14 @@ class TestFichaAuto(unittest.TestCase):
 
         r = json.loads(self.orden("p", "aceptar", "--json"))
         self.assertEqual(r["estado"], "aceptada")
-        self.assertIn("Nuevo", ficha.leer(self.home, "p"))
-        self.assertIsNone(ficha.propuesta(self.home, "p"))
+        self.assertIn("Nuevo", brief.leer(self.home, "p"))
+        self.assertIsNone(brief.propuesta(self.home, "p"))
 
         ruta.write_text("## Objetivo\n- Descartable", encoding="utf-8")
         r = json.loads(self.orden("p", "descartar", "--json"))
         self.assertEqual(r["estado"], "descartada")
-        self.assertIsNone(ficha.propuesta(self.home, "p"))
-        self.assertIn("Nuevo", ficha.leer(self.home, "p"))
+        self.assertIsNone(brief.propuesta(self.home, "p"))
+        self.assertIn("Nuevo", brief.leer(self.home, "p"))
 
     def test_cli_sin_propuesta_y_proyecto_invalido(self):
         expected_err = re.escape(messages.text("cli_ficha_err_no_proposal", {}, project="p"))
@@ -601,7 +601,7 @@ class TestFichaAuto(unittest.TestCase):
             self.orden("../otro", "actualizar")
 
     def test_plan_completo_marca_y_programa(self):
-        from chorastra.orquestar import ejecutar
+        from chorastra.orchestrator import ejecutar
 
         pasos = [
             {"n": 1, "ejecutor": "local", "tarea": "Primero", "valido": True},
@@ -612,8 +612,8 @@ class TestFichaAuto(unittest.TestCase):
             with self.subTest(seleccion=seleccion):
                 tid = self.tarea("plan", plan={"pasos": pasos})
                 run = Mock(return_value=SimpleNamespace(returncode=0))
-                with patch("chorastra.permisos.record"):
-                    with patch("chorastra.ficha_cli.al_terminar") as terminar:
+                with patch("chorastra.permissions.record"):
+                    with patch("chorastra.brief_cli.al_terminar") as terminar:
                         codigo = ejecutar(
                             self.store, tid, seleccion, True,
                             say=lambda mensaje: None,
@@ -627,7 +627,7 @@ class TestFichaAuto(unittest.TestCase):
                 terminar.assert_called_once_with(self.store, self.home, tid)
 
     def test_plan_parcial_fallido_o_sin_confirmar_no_marca(self):
-        from chorastra.orquestar import ejecutar
+        from chorastra.orchestrator import ejecutar
 
         pasos = [
             {"n": 1, "ejecutor": "local", "tarea": "Primero", "valido": True},
@@ -642,8 +642,8 @@ class TestFichaAuto(unittest.TestCase):
             with self.subTest(seleccion=seleccion, si=si, retorno=retorno):
                 tid = self.tarea("plan", plan={"pasos": pasos})
                 run = Mock(return_value=SimpleNamespace(returncode=retorno))
-                with patch("chorastra.permisos.record"):
-                    with patch("chorastra.ficha_cli.al_terminar") as terminar:
+                with patch("chorastra.permissions.record"):
+                    with patch("chorastra.brief_cli.al_terminar") as terminar:
                         codigo = ejecutar(
                             self.store, tid, seleccion, si,
                             say=lambda mensaje: None,
@@ -657,15 +657,15 @@ class TestFichaAuto(unittest.TestCase):
                     run.assert_not_called()
 
     def test_plan_sin_home_marca_sin_programar(self):
-        from chorastra.orquestar import ejecutar
+        from chorastra.orchestrator import ejecutar
 
         pasos = [
             {"n": 1, "ejecutor": "local", "tarea": "Único", "valido": True},
         ]
         tid = self.tarea("plan", plan={"pasos": pasos})
         run = Mock(return_value=SimpleNamespace(returncode=0))
-        with patch("chorastra.permisos.record"):
-            with patch("chorastra.ficha_cli.al_terminar") as terminar:
+        with patch("chorastra.permissions.record"):
+            with patch("chorastra.brief_cli.al_terminar") as terminar:
                 codigo = ejecutar(
                     self.store, tid, None, True,
                     say=lambda mensaje: None,

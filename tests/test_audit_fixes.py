@@ -158,7 +158,7 @@ class TestStartupPerformanceFixes(unittest.TestCase):
     def test_cli_help_does_not_eagerly_import_heavy_runtime_modules(self):
         self._check_not_imported(
             "import chorastra.cli",
-            ["chorastra.consumo", "statistics", "chorastra.handoff", "chorastra.runner", "chorastra.store"],
+            ["chorastra.usage", "statistics", "chorastra.handoff", "chorastra.runner", "chorastra.store"],
         )
 
 

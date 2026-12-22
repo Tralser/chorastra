@@ -5,9 +5,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
-from chorastra import ficha
+from chorastra import brief
 from chorastra.policy import PolicyError
-from chorastra.proyectos import carpeta
+from chorastra.projects import carpeta
 
 
 class TestFicha(unittest.TestCase):
@@ -18,13 +18,13 @@ class TestFicha(unittest.TestCase):
         self.home = Path(self.temporal.name)
         self.p = "prueba"
 
-        self.base = ficha.render(
+        self.base = brief.render(
             {
                 "Objetivo": "- Mantener el contexto del proyecto.",
                 "Decisiones": "- Usar un modelo local.",
                 "Hecho": "- Crear el proyecto.",
                 "Pendiente": "- Revisar las pruebas.",
-                "Archivos clave": "- chorastra/ficha.py",
+                "Archivos clave": "- chorastra/brief.py",
                 "Reglas": "- No enviar datos al exterior.",
             }
         )
@@ -39,7 +39,7 @@ class TestFicha(unittest.TestCase):
 
     def test_constantes(self):
         self.assertEqual(
-            ficha.SECCIONES,
+            brief.SECCIONES,
             (
                 "Objetivo",
                 "Decisiones",
@@ -49,9 +49,9 @@ class TestFicha(unittest.TestCase):
                 "Reglas",
             ),
         )
-        self.assertEqual(ficha.MAX_CHARS, 2500)
+        self.assertEqual(brief.MAX_CHARS, 2500)
 
-        prompt = ficha.PROMPT_RESUMIDOR.format(max_chars=2500)
+        prompt = brief.PROMPT_RESUMIDOR.format(max_chars=2500)
         self.assertIn("2500", prompt)
 
         posiciones = [
@@ -72,9 +72,9 @@ class TestFicha(unittest.TestCase):
             "- Trabajar en local.\n"
         )
 
-        secciones = ficha.parse(texto)
+        secciones = brief.parse(texto)
 
-        self.assertEqual(tuple(secciones), ficha.SECCIONES)
+        self.assertEqual(tuple(secciones), brief.SECCIONES)
         self.assertEqual(
             secciones["Objetivo"],
             "- Primer objetivo.\n- Segundo objetivo.",
@@ -85,12 +85,12 @@ class TestFicha(unittest.TestCase):
         self.assertEqual(secciones["Pendiente"], "")
         self.assertEqual(secciones["Archivos clave"], "")
         self.assertNotIn("Desconocida", secciones)
-        self.assertNotIn("ignorarse", ficha.render(secciones))
+        self.assertNotIn("ignorarse", brief.render(secciones))
 
     def test_parse_vacio(self):
         self.assertEqual(
-            ficha.parse(""),
-            {nombre: "" for nombre in ficha.SECCIONES},
+            brief.parse(""),
+            {nombre: "" for nombre in brief.SECCIONES},
         )
 
     def test_render_orden_y_formato(self):
@@ -112,21 +112,21 @@ class TestFicha(unittest.TestCase):
             "## Reglas\n- Regla."
         )
 
-        self.assertEqual(ficha.render(secciones), esperado)
-        self.assertEqual(ficha.parse(esperado), secciones)
-        self.assertEqual(ficha.render(ficha.parse(esperado)), esperado)
+        self.assertEqual(brief.render(secciones), esperado)
+        self.assertEqual(brief.parse(esperado), secciones)
+        self.assertEqual(brief.render(brief.parse(esperado)), esperado)
         self.assertFalse(esperado.endswith("\n"))
 
     def test_render_incluye_secciones_vacias(self):
-        texto = ficha.render({"Objetivo": "- Uno."})
+        texto = brief.render({"Objetivo": "- Uno."})
 
-        for nombre in ficha.SECCIONES:
+        for nombre in brief.SECCIONES:
             self.assertIn(f"## {nombre}", texto)
 
-        self.assertEqual(ficha.parse(texto)["Objetivo"], "- Uno.")
-        self.assertEqual(ficha.parse(texto)["Reglas"], "")
+        self.assertEqual(brief.parse(texto)["Objetivo"], "- Uno.")
+        self.assertEqual(brief.parse(texto)["Reglas"], "")
         self.assertFalse(texto.endswith("\n"))
-        self.assertEqual(ficha.render(ficha.parse(texto)), texto)
+        self.assertEqual(brief.render(brief.parse(texto)), texto)
 
     def test_render_recorta_sin_cortar_lineas(self):
         originales = [
@@ -134,7 +134,7 @@ class TestFicha(unittest.TestCase):
             for i in range(60)
         ]
 
-        texto = ficha.render(
+        texto = brief.render(
             {
                 "Objetivo": "- Conservar este objetivo.",
                 "Hecho": "\n".join(originales),
@@ -142,9 +142,9 @@ class TestFicha(unittest.TestCase):
             }
         )
 
-        self.assertLessEqual(len(texto), ficha.MAX_CHARS)
+        self.assertLessEqual(len(texto), brief.MAX_CHARS)
 
-        secciones = ficha.parse(texto)
+        secciones = brief.parse(texto)
         resultado = secciones["Hecho"].splitlines()
 
         self.assertEqual(resultado[-1], "…")
@@ -155,25 +155,25 @@ class TestFicha(unittest.TestCase):
             "- Conservar este objetivo.",
         )
         self.assertEqual(secciones["Reglas"], "- Conservar esta regla.")
-        self.assertEqual(ficha.render(secciones), texto)
+        self.assertEqual(brief.render(secciones), texto)
 
     def test_render_linea_individual_demasiado_larga(self):
-        texto = ficha.render(
+        texto = brief.render(
             {
                 "Objetivo": "- Objetivo breve.",
                 "Hecho": "x" * 5000,
             }
         )
 
-        self.assertLessEqual(len(texto), ficha.MAX_CHARS)
-        self.assertEqual(ficha.parse(texto)["Hecho"], "…")
+        self.assertLessEqual(len(texto), brief.MAX_CHARS)
+        self.assertEqual(brief.parse(texto)["Hecho"], "…")
         self.assertEqual(
-            ficha.parse(texto)["Objetivo"],
+            brief.parse(texto)["Objetivo"],
             "- Objetivo breve.",
         )
 
     def test_render_recorta_varias_secciones(self):
-        texto = ficha.render(
+        texto = brief.render(
             {
                 "Decisiones": "\n".join(
                     f"- D{i} " + "d" * 100 for i in range(30)
@@ -185,24 +185,24 @@ class TestFicha(unittest.TestCase):
             }
         )
 
-        secciones = ficha.parse(texto)
-        self.assertLessEqual(len(texto), ficha.MAX_CHARS)
+        secciones = brief.parse(texto)
+        self.assertLessEqual(len(texto), brief.MAX_CHARS)
         self.assertTrue(secciones["Decisiones"].endswith("…"))
         self.assertTrue(secciones["Hecho"].endswith("…"))
         self.assertEqual(secciones["Reglas"], "- Regla breve.")
 
     def test_lectura_inicial(self):
-        self.assertEqual(ficha.leer(self.home, self.p), "")
-        self.assertEqual(ficha.historial(self.home, self.p), [])
-        self.assertIsNone(ficha.propuesta(self.home, self.p))
+        self.assertEqual(brief.leer(self.home, self.p), "")
+        self.assertEqual(brief.historial(self.home, self.p), [])
+        self.assertIsNone(brief.propuesta(self.home, self.p))
 
     def test_guardar_normaliza_y_valida(self):
         texto = "## Objetivo\n- Una tarea.\n\n## Otra\n- Ignorar."
-        resultado = ficha.guardar(self.home, self.p, texto)
+        resultado = brief.guardar(self.home, self.p, texto)
 
-        esperada = ficha.render({"Objetivo": "- Una tarea."})
+        esperada = brief.render({"Objetivo": "- Una tarea."})
 
-        self.assertEqual(ficha.leer(self.home, self.p), esperada)
+        self.assertEqual(brief.leer(self.home, self.p), esperada)
         self.assertEqual(resultado["chars"], len(esperada))
         self.assertEqual(resultado["fuente"], "humano")
         self.assertRegex(
@@ -211,35 +211,35 @@ class TestFicha(unittest.TestCase):
         )
 
         with self.assertRaises(TypeError):
-            ficha.guardar(self.home, self.p, None)
+            brief.guardar(self.home, self.p, None)
 
-        self.assertEqual(ficha.leer(self.home, self.p), esperada)
+        self.assertEqual(brief.leer(self.home, self.p), esperada)
 
     def test_guardar_dos_veces_conserva_anterior(self):
-        ficha.guardar(self.home, self.p, self.base)
-        self.assertEqual(ficha.historial(self.home, self.p), [])
+        brief.guardar(self.home, self.p, self.base)
+        self.assertEqual(brief.historial(self.home, self.p), [])
 
-        nueva = ficha.render({"Objetivo": "- Nuevo objetivo."})
-        resultado = ficha.guardar(
+        nueva = brief.render({"Objetivo": "- Nuevo objetivo."})
+        resultado = brief.guardar(
             self.home,
             self.p,
             nueva,
             fuente="qwen-4b",
         )
 
-        versiones = ficha.historial(self.home, self.p)
+        versiones = brief.historial(self.home, self.p)
 
         self.assertEqual(len(versiones), 1)
         self.assertEqual(versiones[0]["chars"], len(self.base))
         self.assertEqual(
-            ficha.leer_version(
+            brief.leer_version(
                 self.home,
                 self.p,
                 versiones[0]["version"],
             ),
             self.base,
         )
-        self.assertEqual(ficha.leer(self.home, self.p), nueva)
+        self.assertEqual(brief.leer(self.home, self.p), nueva)
         self.assertEqual(resultado["fuente"], "qwen-4b")
         self.assertEqual(resultado["chars"], len(nueva))
 
@@ -258,17 +258,17 @@ class TestFicha(unittest.TestCase):
         for version in versiones:
             with self.subTest(version=version):
                 with self.assertRaises(PolicyError):
-                    ficha.leer_version(self.home, self.p, version)
+                    brief.leer_version(self.home, self.p, version)
 
     def test_historial_maximo_30_versiones(self):
         guardadas = []
 
         for i in range(36):
-            texto = ficha.render({"Objetivo": f"- Versión {i}."})
+            texto = brief.render({"Objetivo": f"- Versión {i}."})
             guardadas.append(texto)
-            ficha.guardar(self.home, self.p, texto)
+            brief.guardar(self.home, self.p, texto)
 
-        versiones = ficha.historial(self.home, self.p)
+        versiones = brief.historial(self.home, self.p)
 
         self.assertEqual(len(versiones), 30)
 
@@ -277,17 +277,17 @@ class TestFicha(unittest.TestCase):
         self.assertEqual(len(set(nombres)), 30)
 
         recuperadas = [
-            ficha.leer_version(self.home, self.p, version)
+            brief.leer_version(self.home, self.p, version)
             for version in nombres
         ]
 
         self.assertEqual(recuperadas, list(reversed(guardadas[-31:-1])))
-        self.assertEqual(ficha.leer(self.home, self.p), guardadas[-1])
+        self.assertEqual(brief.leer(self.home, self.p), guardadas[-1])
 
     def test_borrado_anterior_vacia(self):
-        self.assertEqual(ficha.borrado("", self.base), 0.0)
+        self.assertEqual(brief.borrado("", self.base), 0.0)
         self.assertEqual(
-            ficha.borrado(ficha.render({}), self.base),
+            brief.borrado(brief.render({}), self.base),
             0.0,
         )
 
@@ -295,27 +295,27 @@ class TestFicha(unittest.TestCase):
         anterior = "## Hecho\n- Configuración.\n- Pruebas."
         nueva = "## Hecho\n- configuracion."
 
-        self.assertEqual(ficha.borrado(anterior, nueva), 0.5)
+        self.assertEqual(brief.borrado(anterior, nueva), 0.5)
 
     def test_borrado_ignora_cabeceras_y_movimientos(self):
         anterior = "## Pendiente\n- Revisar código.\n\n"
         nueva = "## Hecho\n- REVISAR CODIGO."
 
-        self.assertEqual(ficha.borrado(anterior, nueva), 0.0)
-        self.assertEqual(ficha.borrado(anterior, ""), 1.0)
+        self.assertEqual(brief.borrado(anterior, nueva), 0.0)
+        self.assertEqual(brief.borrado(anterior, ""), 1.0)
 
     def test_actualizar_sin_resumidor(self):
-        ficha.guardar(self.home, self.p, self.base)
+        brief.guardar(self.home, self.p, self.base)
 
-        resultado = ficha.actualizar(
+        resultado = brief.actualizar(
             self.home,
             self.p,
             self.eventos,
         )
 
-        actual = ficha.leer(self.home, self.p)
-        secciones = ficha.parse(actual)
-        anteriores = ficha.parse(self.base)
+        actual = brief.leer(self.home, self.p)
+        secciones = brief.parse(actual)
+        anteriores = brief.parse(self.base)
 
         self.assertEqual(resultado["estado"], "aplicada")
         self.assertEqual(resultado["fuente"], "extractivo")
@@ -327,11 +327,11 @@ class TestFicha(unittest.TestCase):
         )
         self.assertNotIn("Revisar el resultado.", secciones["Hecho"])
 
-        for nombre in ficha.SECCIONES:
+        for nombre in brief.SECCIONES:
             if nombre != "Hecho":
                 self.assertEqual(secciones[nombre], anteriores[nombre])
 
-        repetido = ficha.actualizar(
+        repetido = brief.actualizar(
             self.home,
             self.p,
             self.eventos,
@@ -339,12 +339,12 @@ class TestFicha(unittest.TestCase):
 
         self.assertEqual(repetido["estado"], "igual")
         self.assertEqual(repetido["fuente"], "extractivo")
-        self.assertEqual(ficha.leer(self.home, self.p), actual)
+        self.assertEqual(brief.leer(self.home, self.p), actual)
         self.assertEqual(
             secciones["Hecho"].count("- plan: Implementar la ficha."),
             1,
         )
-        self.assertEqual(len(ficha.historial(self.home, self.p)), 1)
+        self.assertEqual(len(brief.historial(self.home, self.p)), 1)
 
     def test_extractivo_varios_eventos_y_limite_objetivo(self):
         eventos = [
@@ -365,8 +365,8 @@ class TestFicha(unittest.TestCase):
             },
         ]
 
-        resultado = ficha.actualizar(self.home, self.p, eventos)
-        hecho = ficha.parse(ficha.leer(self.home, self.p))["Hecho"]
+        resultado = brief.actualizar(self.home, self.p, eventos)
+        hecho = brief.parse(brief.leer(self.home, self.p))["Hecho"]
 
         self.assertEqual(resultado["estado"], "aplicada")
         self.assertEqual(
@@ -378,15 +378,15 @@ class TestFicha(unittest.TestCase):
         )
 
     def test_actualizar_con_resumidor_conservador(self):
-        ficha.guardar(self.home, self.p, self.base)
+        brief.guardar(self.home, self.p, self.base)
 
-        secciones = ficha.parse(self.base)
+        secciones = brief.parse(self.base)
         secciones["Hecho"] += "\n- Implementar la ficha."
-        esperada = ficha.render(secciones)
+        esperada = brief.render(secciones)
 
         resumidor = Mock(return_value=(esperada, "qwen-4b"))
 
-        resultado = ficha.actualizar(
+        resultado = brief.actualizar(
             self.home,
             self.p,
             self.eventos,
@@ -402,7 +402,7 @@ class TestFicha(unittest.TestCase):
                     "kind": "plan",
                 }
             ],
-            ficha.MAX_CHARS,
+            brief.MAX_CHARS,
         )
 
         self.assertEqual(
@@ -414,8 +414,8 @@ class TestFicha(unittest.TestCase):
                 "chars": len(esperada),
             },
         )
-        self.assertEqual(ficha.leer(self.home, self.p), esperada)
-        self.assertIsNone(ficha.propuesta(self.home, self.p))
+        self.assertEqual(brief.leer(self.home, self.p), esperada)
+        self.assertIsNone(brief.propuesta(self.home, self.p))
 
     def test_actualizar_recorta_resultado_a_1500(self):
         eventos = [
@@ -428,7 +428,7 @@ class TestFicha(unittest.TestCase):
 
         resumidor = Mock(return_value=(self.base, "qwen-4b"))
 
-        ficha.actualizar(
+        brief.actualizar(
             self.home,
             self.p,
             eventos,
@@ -444,15 +444,15 @@ class TestFicha(unittest.TestCase):
                     "kind": "agente",
                 }
             ],
-            ficha.MAX_CHARS,
+            brief.MAX_CHARS,
         )
         self.assertEqual(len(eventos[0]["resultado"]), 2000)
 
     def test_actualizar_resumidor_sin_cambios(self):
-        ficha.guardar(self.home, self.p, self.base)
+        brief.guardar(self.home, self.p, self.base)
         resumidor = Mock(return_value=(self.base, "qwen-4b"))
 
-        resultado = ficha.actualizar(
+        resultado = brief.actualizar(
             self.home,
             self.p,
             self.eventos,
@@ -468,25 +468,25 @@ class TestFicha(unittest.TestCase):
                 "chars": len(self.base),
             },
         )
-        self.assertEqual(ficha.historial(self.home, self.p), [])
-        self.assertIsNone(ficha.propuesta(self.home, self.p))
+        self.assertEqual(brief.historial(self.home, self.p), [])
+        self.assertIsNone(brief.propuesta(self.home, self.p))
 
     def test_actualizar_borrado_excesivo_y_aceptar(self):
-        ficha.guardar(self.home, self.p, self.base)
+        brief.guardar(self.home, self.p, self.base)
 
-        reducida = ficha.render(
+        reducida = brief.render(
             {"Objetivo": "- Mantener el contexto del proyecto."}
         )
         resumidor = Mock(return_value=(reducida, "qwen-4b"))
 
-        resultado = ficha.actualizar(
+        resultado = brief.actualizar(
             self.home,
             self.p,
             self.eventos,
             resumidor=resumidor,
         )
 
-        self.assertGreater(ficha.borrado(self.base, reducida), 0.20)
+        self.assertGreater(brief.borrado(self.base, reducida), 0.20)
         self.assertEqual(
             resultado,
             {
@@ -496,21 +496,21 @@ class TestFicha(unittest.TestCase):
                 "chars": len(reducida),
             },
         )
-        self.assertEqual(ficha.leer(self.home, self.p), self.base)
-        self.assertEqual(ficha.propuesta(self.home, self.p), reducida)
-        self.assertEqual(ficha.historial(self.home, self.p), [])
+        self.assertEqual(brief.leer(self.home, self.p), self.base)
+        self.assertEqual(brief.propuesta(self.home, self.p), reducida)
+        self.assertEqual(brief.historial(self.home, self.p), [])
 
-        aceptada = ficha.aceptar_propuesta(self.home, self.p)
+        aceptada = brief.aceptar_propuesta(self.home, self.p)
 
         self.assertEqual(aceptada["fuente"], "propuesta")
         self.assertEqual(aceptada["chars"], len(reducida))
-        self.assertEqual(ficha.leer(self.home, self.p), reducida)
-        self.assertIsNone(ficha.propuesta(self.home, self.p))
+        self.assertEqual(brief.leer(self.home, self.p), reducida)
+        self.assertIsNone(brief.propuesta(self.home, self.p))
 
-        versiones = ficha.historial(self.home, self.p)
+        versiones = brief.historial(self.home, self.p)
         self.assertEqual(len(versiones), 1)
         self.assertEqual(
-            ficha.leer_version(
+            brief.leer_version(
                 self.home,
                 self.p,
                 versiones[0]["version"],
@@ -519,60 +519,60 @@ class TestFicha(unittest.TestCase):
         )
 
     def test_descartar_propuesta(self):
-        ficha.guardar(self.home, self.p, self.base)
-        reducida = ficha.render({"Hecho": "- Otra tarea."})
+        brief.guardar(self.home, self.p, self.base)
+        reducida = brief.render({"Hecho": "- Otra tarea."})
         resumidor = Mock(return_value=(reducida, "qwen-4b"))
 
-        ficha.actualizar(
+        brief.actualizar(
             self.home,
             self.p,
             self.eventos,
             resumidor=resumidor,
         )
 
-        self.assertEqual(ficha.propuesta(self.home, self.p), reducida)
+        self.assertEqual(brief.propuesta(self.home, self.p), reducida)
 
-        ficha.descartar_propuesta(self.home, self.p)
-        ficha.descartar_propuesta(self.home, self.p)
+        brief.descartar_propuesta(self.home, self.p)
+        brief.descartar_propuesta(self.home, self.p)
 
-        self.assertIsNone(ficha.propuesta(self.home, self.p))
-        self.assertEqual(ficha.leer(self.home, self.p), self.base)
+        self.assertIsNone(brief.propuesta(self.home, self.p))
+        self.assertEqual(brief.leer(self.home, self.p), self.base)
 
     def test_borrado_exactamente_20_por_ciento_se_aplica(self):
-        anterior = ficha.render(
+        anterior = brief.render(
             {"Hecho": "\n".join(f"- Tarea {i}." for i in range(5))}
         )
-        nueva = ficha.render(
+        nueva = brief.render(
             {"Hecho": "\n".join(f"- Tarea {i}." for i in range(4))}
         )
 
-        ficha.guardar(self.home, self.p, anterior)
+        brief.guardar(self.home, self.p, anterior)
         resumidor = Mock(return_value=(nueva, "qwen-4b"))
 
-        resultado = ficha.actualizar(
+        resultado = brief.actualizar(
             self.home,
             self.p,
             self.eventos,
             resumidor=resumidor,
         )
 
-        self.assertEqual(ficha.borrado(anterior, nueva), 0.20)
+        self.assertEqual(brief.borrado(anterior, nueva), 0.20)
         self.assertEqual(resultado["estado"], "aplicada")
-        self.assertEqual(ficha.leer(self.home, self.p), nueva)
-        self.assertIsNone(ficha.propuesta(self.home, self.p))
+        self.assertEqual(brief.leer(self.home, self.p), nueva)
+        self.assertIsNone(brief.propuesta(self.home, self.p))
 
     def test_actualizar_resumidor_con_excepcion(self):
-        ficha.guardar(self.home, self.p, self.base)
+        brief.guardar(self.home, self.p, self.base)
         resumidor = Mock(side_effect=RuntimeError("Modelo no disponible."))
 
-        resultado = ficha.actualizar(
+        resultado = brief.actualizar(
             self.home,
             self.p,
             self.eventos,
             resumidor=resumidor,
         )
 
-        actual = ficha.leer(self.home, self.p)
+        actual = brief.leer(self.home, self.p)
 
         self.assertEqual(resultado["estado"], "aplicada")
         self.assertEqual(resultado["fuente"], "extractivo")
@@ -588,7 +588,7 @@ class TestFicha(unittest.TestCase):
             "   \n",
             "Texto sin secciones conocidas.",
             "## Desconocida\n- Algo.",
-            ficha.render({}),
+            brief.render({}),
         ]
 
         for i, respuesta in enumerate(respuestas):
@@ -596,7 +596,7 @@ class TestFicha(unittest.TestCase):
                 proyecto = f"prueba{i}"
                 resumidor = Mock(return_value=(respuesta, "qwen-4b"))
 
-                resultado = ficha.actualizar(
+                resultado = brief.actualizar(
                     self.home,
                     proyecto,
                     self.eventos,
@@ -608,35 +608,35 @@ class TestFicha(unittest.TestCase):
                 self.assertTrue(resultado["error"])
                 self.assertIn(
                     "- plan: Implementar la ficha.",
-                    ficha.leer(self.home, proyecto),
+                    brief.leer(self.home, proyecto),
                 )
 
     def test_aislamiento_entre_proyectos(self):
         otro = "otro"
-        ficha.guardar(self.home, self.p, self.base)
+        brief.guardar(self.home, self.p, self.base)
 
-        otra_ficha = ficha.render({"Objetivo": "- Otro proyecto."})
-        ficha.guardar(self.home, otro, otra_ficha)
+        otra_ficha = brief.render({"Objetivo": "- Otro proyecto."})
+        brief.guardar(self.home, otro, otra_ficha)
 
         resumidor = Mock(
-            return_value=(ficha.render({"Hecho": "- Cambio."}), "qwen-4b")
+            return_value=(brief.render({"Hecho": "- Cambio."}), "qwen-4b")
         )
 
-        ficha.actualizar(
+        brief.actualizar(
             self.home,
             self.p,
             self.eventos,
             resumidor=resumidor,
         )
 
-        self.assertIsNotNone(ficha.propuesta(self.home, self.p))
-        self.assertIsNone(ficha.propuesta(self.home, otro))
-        self.assertEqual(ficha.leer(self.home, otro), otra_ficha)
-        self.assertEqual(ficha.historial(self.home, otro), [])
+        self.assertIsNotNone(brief.propuesta(self.home, self.p))
+        self.assertIsNone(brief.propuesta(self.home, otro))
+        self.assertEqual(brief.leer(self.home, otro), otra_ficha)
+        self.assertEqual(brief.historial(self.home, otro), [])
 
     def test_archivos_en_carpeta_del_proyecto(self):
-        ficha.guardar(self.home, self.p, self.base)
-        ficha.guardar(self.home, self.p, self.base)
+        brief.guardar(self.home, self.p, self.base)
+        brief.guardar(self.home, self.p, self.base)
 
         base = carpeta(self.home, self.p)
 
@@ -650,7 +650,7 @@ class TestFicha(unittest.TestCase):
 class TestEvalRecuerda(unittest.TestCase):
     def test_two_independent_conditions_with_synthetic_project(self):
         from types import SimpleNamespace
-        from chorastra.eval_recuerda import HECHOS, evaluar
+        from chorastra.recall_eval import HECHOS, evaluar
 
         def responder(adapter, prompt):
             for tema, valor in HECHOS.items():
@@ -671,15 +671,15 @@ class TestPaqueteDeProyecto(unittest.TestCase):
     """Instructions, project brief, and open notes are passed together to Chat, Plan, and Agent."""
 
     def test_memoria_proyecto_compone_las_tres_capas(self):
-        from chorastra import proyectos
+        from chorastra import projects
         from chorastra.sessions import memoria_proyecto
         from chorastra.store import Store
         with tempfile.TemporaryDirectory() as d:
             home = Path(d)
             st = Store(home / "s.db")
             self.assertEqual(memoria_proyecto(home, "p", st, "x"), "")
-            proyectos.guardar_instrucciones(home, "p", "Responde breve.")
-            ficha.guardar(home, "p", "## Decisiones\n- La UI vive en ui_v2.js")
+            projects.guardar_instrucciones(home, "p", "Responde breve.")
+            brief.guardar(home, "p", "## Decisiones\n- La UI vive en ui_v2.js")
             st.add_note("rule", "Preserve protected folders", project="p")
             st.add_note("rule", "Nota de otro proyecto", project="q")
             m = memoria_proyecto(home, "p", st, "interfaz")
@@ -709,7 +709,7 @@ class TestAgenteRecibeLaMemoria(unittest.TestCase):
             home.mkdir(); _init_repo(repo)
             (repo / "README.md").write_text("hola\n", encoding="utf-8")
             _git(repo, "add", "-A"); _git(repo, "commit", "-m", "init")
-            ficha.guardar(home, "p", "## Pendiente\n- Integrar el paquete de proyecto")
+            brief.guardar(home, "p", "## Pendiente\n- Integrar el paquete de proyecto")
             store = Store(home / "chorastra.db")
             cfg = {"providers": {"fake": {"enabled": True, "data": ["personal"]}}, "allow_commercial": False}
             tid = agent.run_agent(store, cfg, home, repo, "Crea hola.txt", "fake", adapter=Espia(), proyecto="p")
@@ -730,18 +730,18 @@ class TestHechoSoloAplicado(unittest.TestCase):
                 {"tipo": "plan", "objetivo": "Unexecuted plan.", "resultado": "1. step", "ejecutado": False},
                 {"tipo": "plan", "objetivo": "Executed plan.", "resultado": "1. step", "ejecutado": True},
             ]
-            res = ficha.actualizar(home, p, eventos)
+            res = brief.actualizar(home, p, eventos)
             self.assertEqual(res["estado"], "aplicada")
-            hecho = ficha.parse(ficha.leer(home, p))["Hecho"]
+            hecho = brief.parse(brief.leer(home, p))["Hecho"]
             self.assertNotIn("Unapplied edit.", hecho)
             self.assertNotIn("Undone edit.", hecho)
             self.assertNotIn("Unexecuted plan.", hecho)
             self.assertIn("- agente: Applied edit.", hecho)
             self.assertIn("- plan: Executed plan.", hecho)
 
-            removed = ficha.quitar_hecho(home, p, "Applied edit.", kind="agente")
+            removed = brief.quitar_hecho(home, p, "Applied edit.", kind="agente")
             self.assertTrue(removed)
-            hecho_after = ficha.parse(ficha.leer(home, p))["Hecho"]
+            hecho_after = brief.parse(brief.leer(home, p))["Hecho"]
             self.assertNotIn("Applied edit.", hecho_after)
             self.assertIn("- plan: Executed plan.", hecho_after)
 
@@ -749,7 +749,7 @@ class TestHechoSoloAplicado(unittest.TestCase):
         import sys
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from test_agent import _git, _init_repo
-        from chorastra import ficha_cli, ui_agent, workcopy
+        from chorastra import brief_cli, ui_agent, workcopy
         from chorastra.store import Store
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -780,19 +780,19 @@ class TestHechoSoloAplicado(unittest.TestCase):
             applied = workcopy.apply(info, {"hello.txt": None}, checkpoint_dir=cp_dir)
             store.set_meta(t_applied, "agent.applied", applied=applied, undone=None)
 
-            self.assertEqual([r["id"] for r in ficha_cli.elegibles(store, "demo")], [t_applied])
-            ficha_cli.actualizar_pendientes(home, store, {"ficha_resumidor": None}, "demo", registry={})
-            self.assertIn("- agente: Change hello text", ficha.parse(ficha.leer(home, "demo"))["Hecho"])
+            self.assertEqual([r["id"] for r in brief_cli.elegibles(store, "demo")], [t_applied])
+            brief_cli.actualizar_pendientes(home, store, {"ficha_resumidor": None}, "demo", registry={})
+            self.assertIn("- agente: Change hello text", brief.parse(brief.leer(home, "demo"))["Hecho"])
 
             ui_agent.post_undo(store, home, t_applied)
-            self.assertNotIn("Change hello text", ficha.parse(ficha.leer(home, "demo"))["Hecho"])
-            self.assertEqual(ficha_cli.elegibles(store, "demo"), [])
+            self.assertNotIn("Change hello text", brief.parse(brief.leer(home, "demo"))["Hecho"])
+            self.assertEqual(brief_cli.elegibles(store, "demo"), [])
 
     def test_plan_with_code_steps_tracks_applied_steps_and_undo_removes_plan_lines(self):
         import sys
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from test_agent import _git, _init_repo
-        from chorastra import ficha_cli, ui_agent, workcopy
+        from chorastra import brief_cli, ui_agent, workcopy
         from chorastra.store import Store
 
         # Defensive check: legacy "Previous step summary:" never lands in Done.
@@ -806,8 +806,8 @@ class TestHechoSoloAplicado(unittest.TestCase):
             }
         ]
         with tempfile.TemporaryDirectory() as tmp2:
-            ficha.actualizar(Path(tmp2), "leg", legacy)
-            hecho_leg = ficha.parse(ficha.leer(Path(tmp2), "leg"))["Hecho"]
+            brief.actualizar(Path(tmp2), "leg", legacy)
+            hecho_leg = brief.parse(brief.leer(Path(tmp2), "leg"))["Hecho"]
             self.assertNotIn("Previous step summary:", hecho_leg)
             self.assertIn("- agente: Clean legacy edit.", hecho_leg)
 
@@ -863,18 +863,18 @@ class TestHechoSoloAplicado(unittest.TestCase):
             store.attempt_finish(ap, "succeeded", output="plan")
 
             # Before apply: plan with unapplied code steps is NOT eligible / NOT Done.
-            self.assertEqual(ficha_cli.elegibles(store, "demo"), [])
-            ficha_cli.actualizar_pendientes(home, store, {"ficha_resumidor": None}, "demo", registry={})
-            self.assertEqual(ficha.parse(ficha.leer(home, "demo"))["Hecho"], "")
+            self.assertEqual(brief_cli.elegibles(store, "demo"), [])
+            brief_cli.actualizar_pendientes(home, store, {"ficha_resumidor": None}, "demo", registry={})
+            self.assertEqual(brief.parse(brief.leer(home, "demo"))["Hecho"], "")
 
             # Apply the shared working copy via step 2's agent task.
             _, cp_dir = workcopy.new_checkpoint_dir(home, t_a2)
             applied = workcopy.apply(info2, {"greet.py": None}, checkpoint_dir=cp_dir)
             store.set_meta(t_a2, "agent.applied", applied=applied, undone=None)
 
-            self.assertEqual([r["id"] for r in ficha_cli.elegibles(store, "demo")], [t_plan])
-            ficha_cli.actualizar_pendientes(home, store, {"ficha_resumidor": None}, "demo", registry={})
-            hecho = ficha.parse(ficha.leer(home, "demo"))["Hecho"]
+            self.assertEqual([r["id"] for r in brief_cli.elegibles(store, "demo")], [t_plan])
+            brief_cli.actualizar_pendientes(home, store, {"ficha_resumidor": None}, "demo", registry={})
+            hecho = brief.parse(brief.leer(home, "demo"))["Hecho"]
             self.assertIn("- plan: Create greet helper", hecho)
             self.assertIn("- plan: Update greet helper", hecho)
             self.assertNotIn("Previous step summary:", hecho)
@@ -882,16 +882,16 @@ class TestHechoSoloAplicado(unittest.TestCase):
 
             # Undo must remove both plan lines from Done and clear plan brief eligibility.
             ui_agent.post_undo(store, home, t_a2)
-            hecho_after = ficha.parse(ficha.leer(home, "demo"))["Hecho"]
+            hecho_after = brief.parse(brief.leer(home, "demo"))["Hecho"]
             self.assertNotIn("Create greet helper", hecho_after)
             self.assertNotIn("Update greet helper", hecho_after)
-            self.assertEqual(ficha_cli.elegibles(store, "demo"), [])
+            self.assertEqual(brief_cli.elegibles(store, "demo"), [])
 
     def test_partial_plan_apply_file_vs_hunk_records_only_what_was_applied_and_undo_clears(self):
         import sys
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from test_agent import _git, _init_repo
-        from chorastra import ficha_cli, ui_agent, workcopy
+        from chorastra import brief_cli, ui_agent, workcopy
         from chorastra.store import Store
 
         # Case A: two steps edit disjoint files a.py and b.py; applying only a.py records only step 1.
@@ -949,8 +949,8 @@ class TestHechoSoloAplicado(unittest.TestCase):
             self.assertTrue(applied.get("partial"))
             store.set_meta(t2, "agent.applied", applied=applied, undone=None)
 
-            ficha_cli.actualizar_pendientes(home, store, {"ficha_resumidor": None}, "demo", registry={})
-            hecho = ficha.parse(ficha.leer(home, "demo"))["Hecho"]
+            brief_cli.actualizar_pendientes(home, store, {"ficha_resumidor": None}, "demo", registry={})
+            hecho = brief.parse(brief.leer(home, "demo"))["Hecho"]
             self.assertIn("- plan: Update a.py", hecho)
             self.assertNotIn("Update b.py", hecho)
 
@@ -1011,13 +1011,13 @@ class TestHechoSoloAplicado(unittest.TestCase):
             self.assertTrue(applied.get("partial"))
             store.set_meta(t2, "agent.applied", applied=applied, undone=None)
 
-            ficha_cli.actualizar_pendientes(home, store, {"ficha_resumidor": None}, "demo", registry={})
-            hecho = ficha.parse(ficha.leer(home, "demo"))["Hecho"]
+            brief_cli.actualizar_pendientes(home, store, {"ficha_resumidor": None}, "demo", registry={})
+            hecho = brief.parse(brief.leer(home, "demo"))["Hecho"]
             self.assertIn("- plan: aplicado parcialmente: app.py", hecho)
             self.assertNotIn("Change top in app.py", hecho)
             self.assertNotIn("Change bottom in app.py", hecho)
 
             # Undo removes the partial line as well.
             ui_agent.post_undo(store, home, t2)
-            hecho_after = ficha.parse(ficha.leer(home, "demo"))["Hecho"]
+            hecho_after = brief.parse(brief.leer(home, "demo"))["Hecho"]
             self.assertNotIn("aplicado parcialmente", hecho_after)

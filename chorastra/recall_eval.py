@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from .policy import database_path
-from . import adapters, ficha, sessions
+from . import adapters, brief, sessions
 from .policy import PolicyError, load_config, state_home
 from .store import Store
 
@@ -39,7 +39,7 @@ def evaluar(adapter, responder):
                                          [{"provider": "fake", "simulated": True}],
                                          meta={"project": p, "session": f"decision-{i}"})
             store.attempt_finish(aids[0], "succeeded", output="\n".join(decisiones))
-        ficha.guardar(home, p, "## Decisiones\n" + "\n".join(
+        brief.guardar(home, p, "## Decisiones\n" + "\n".join(
             decision for chat in chats for decision in chat
         ))
 

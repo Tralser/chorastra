@@ -1,6 +1,6 @@
 "use strict";
 /* =====================================================================================================
-   El registro del chat: una columna de horas; planes como una pista de pasos
+   The chat log: a column of times; plans shown as a track of steps
    ===================================================================================================== */
 function whenEl(t) {
   const w = el("span", "when");
@@ -28,7 +28,7 @@ function compareAnswerLines(before, after) {
   const lines = text => text ? text.replace(/\n$/, "").split("\n") : [];
   const old = lines(before), next = lines(after), width = next.length + 1;
   const cells = (old.length + 1) * width;
-  if (cells > 250000) return null;                // conserva los bloques originales si la comparación es grande
+  if (cells > 250000) return null;                // keep the original blocks when the comparison is large
   const common = new Uint32Array(cells);
   for (let i = old.length - 1; i >= 0; i--) {
     for (let j = next.length - 1; j >= 0; j--) {
@@ -86,7 +86,7 @@ function proposalFragment(diff, before, after) {
   if (copies.childElementCount) content.append(copies);
   return content;
 }
-/* Fallos conocidos en palabras claras; el texto crudo del proveedor queda plegado como detalle técnico. */
+/* Known failures in plain words; the provider's raw text stays folded as technical detail. */
 const FAIL_HELP = {
   denied_tool: "fail_denied_tool",
   empty_output: "fail_empty_output",
@@ -280,7 +280,7 @@ function elapsedEl(start) {
   return e;
 }
 const startOf = a => ((S && S.attempts.find(x => x.id === a.id)) || {}).started_at;
-function orqTitle(t) {                // qué decidió Chorastra: en la ayuda emergente del coste, no en el texto
+function orqTitle(t) {                // what Chorastra decided: shown in the cost tooltip, not in the text
   const o = t.orq || {}, ms = o.models || {}, parts = [];
   parts.push(t.attempts.map(a => nice(a.provider) + (a.model || (ms[a.provider] || {}).model ? ` (${a.model || ms[a.provider].model})` : "")).join(" + "));
   if (o.route && o.route.length) { const r = o.route.filter(x => String(x).startsWith("elegido")); if (r.length) parts.push(uiText("orq_by_rule", { rules: r.join("; ") })); }
@@ -308,7 +308,7 @@ function renderLog(scroll) {
   if (pl) for (const s of pl.steps) if (s.task) stepTask[s.task.id] = { ...s, total: pl.steps.length };
   turns.forEach((t, i) => nodes.push(...turnEls(t, i + 1, stepTask[t.id], pl)));
   const keys = n => [n.dataset.tid, n.dataset.aid].filter(Boolean);
-  if (seenKey !== turnsKey) { seenKey = turnsKey; seen = new Set(nodes.flatMap(keys)); }   // al abrir un chat, nada entra animado
+  if (seenKey !== turnsKey) { seenKey = turnsKey; seen = new Set(nodes.flatMap(keys)); }   // nothing animates in when a chat opens
   for (const n of nodes) if (keys(n).some(k => !seen.has(k))) n.classList.add("fresh");
   for (const n of nodes) keys(n).forEach(k => seen.add(k));
   if (!nodes.length) nodes.push(el("p", "empty", turnsKey ? uiText("empty_chat")
@@ -319,7 +319,7 @@ function renderLog(scroll) {
 }
 function turnEls(t, n, step, pl) {
   const out = [], o = t.orq || {}, live = LIVE.includes(t.status);
-  if (!step && !o.automatic_audit) { // los pasos de un plan no los escribió el usuario: solo se ve su resultado
+  if (!step && !o.automatic_audit) { // the user did not write a plan's steps: only their result is shown
     const [e, b] = entry(t.created_at, "you");
     const by = byLine(uiText("you"));
     if (t.kind === "plan") by.append(el("span", "tag", uiText("tag_plan_request")));
@@ -335,7 +335,7 @@ function turnEls(t, n, step, pl) {
   const consilio = t.kind !== "plan" && t.kind !== "agent" && t.attempts.length > 1 && !step;
   if (t.kind === "plan") out.push(planEntry(t, pl && pl.task.id === t.id ? pl : null));
   else if (t.kind === "agent") out.push(agentEntry(t));
-  else if (consilio) out.push(consilioEntry(t));      // D46: varios a la vez, en tarjetas
+  else if (consilio) out.push(consilioEntry(t));      // several at once, as cards
   else for (const a of t.attempts) out.push(answerEntry(t, a, step));
   const acts = turnActs(t, n, step);
   if (acts && out.length) out.at(-1).lastChild.append(acts);
@@ -356,7 +356,7 @@ function turnEls(t, n, step, pl) {
   const mem = memoEl(t);
   if (mem && out.length) out[out.length - 1].lastChild.append(mem);
   if (live && !out.length) out.push(entry(t.created_at)[0]);
-  if (out.length) out[0].dataset.tid = t.id;          // «Ir al turno» desde los hilos
+  if (out.length) out[0].dataset.tid = t.id;          // "Go to turn" from the threads
   return out;
 }
 function parseAuditVerdict(text) {
@@ -520,7 +520,7 @@ function answerEntry(t, a, step) {
     }
     b.append(ar);
   }
-  if (t.attempts.length > 1 && ok) {            // consilio: veredicto por respuesta
+  if (t.attempts.length > 1 && ok) {            // council: a verdict per answer
     const av = ((t.orq || {}).attempt_verdicts || {})[a.id];
     if (av) b.append(el("div", "verdict " + (av.value === "aceptada" ? "ok" : "bad"), av.value === "aceptada" ? uiText("answer_accepted") : uiText("answer_rejected")));
     else { const r = el("div", "tacts"); r.append(el("span", "lbl", uiText("is_this_helpful")),
@@ -563,7 +563,7 @@ async function promoteTurnToNote(t, output) {
 function turnActs(t, n, step) {
   const o = t.orq || {}, live = LIVE.includes(t.status), r = el("div", "tacts");
   if (live) { r.classList.add("keep"); r.append(ghostBtn(uiText("stop"), () => cancel(t.id), `${t.id}:detener`)); return r; }
-  // D46: todo en un solo «⋯» discreto; nada de preguntas debajo de cada respuesta
+  // everything behind one discreet "⋯"; no questions under each answer
   const items = [];
   if (!o.verdict && ["completed", "partial"].includes(t.status) && t.kind !== "plan")
     items.push({ label: uiText("helpful"), hint: uiText("helpful_hint"), fn: () => verdict(t.id, "aceptada") },
@@ -589,7 +589,7 @@ function turnActs(t, n, step) {
 }
 const baseName = p => String(p || "").replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
 
-/* texto en vivo de las respuestas y agentes: solo mientras hay indicadores vivos */
+/* live text of answers and agents: only while there are live indicators */
 let streamTimer = null, streaming = false;
 async function streamTick() {
   clearTimeout(streamTimer); streamTimer = null;
@@ -635,12 +635,12 @@ async function streamTick() {
       const box = document.querySelector(`[data-agent-stream][data-task="${CSS.escape(tid)}"]`);
       if (box) box.replaceWith(agentEventBox(box.dataset.agentStream || tid, tid, last));
     }
-  } catch (e) { /* sin conexión: el sondeo general lo indica */ } finally { streaming = false; }
+  } catch (e) { /* offline: the main polling loop reports it */ } finally { streaming = false; }
   if (document.querySelector("[data-stream], [data-agent-stream]")) streamTimer = setTimeout(streamTick, 700);
 }
 
-/* acciones de un turno */
-// D45: lo que el modelo propone recordar (líneas MEMORIA(...)) se decide aquí mismo y queda en el proyecto del chat
+/* actions on a turn */
+// what the model proposes to remember (MEMORIA(...) lines) is decided right here and stays in the chat's project
 const MEMO_KIND = { decision: "memo_kind_decision", next: "memo_kind_next", blocker: "memo_kind_blocker", evidence: "memo_kind_evidence", rule: "memo_kind_rule" };
 function memoEl(t) {
   const ns = t.memoria || []; if (!ns.length) return null;
@@ -702,7 +702,7 @@ async function retry(t, forcedProvs) {
 }
 
 /* =====================================================================================================
-   Confirmación (vista previa de la CLI en seco, estimación de gasto) y /api/run
+   Confirmation (dry-run CLI preview, spend estimate) and /api/run
    ===================================================================================================== */
 let gatePrevFocus = null;
 function trapFocus(box, e) {
@@ -730,7 +730,7 @@ function closeGate() {
   if (gatePrevFocus && gatePrevFocus.isConnected && gatePrevFocus.focus) gatePrevFocus.focus();
   gatePrevFocus = null;
 }
-// /api/run: lo que gasta o es irreversible responde primero con {confirm, preview}; el segundo clic lo ejecuta.
+// /api/run: anything that spends or cannot be undone first answers {confirm, preview}; the second click runs it.
 async function run(id, args, after) {
   const [code, r] = await api("/api/run", { id, args });
   if (code === 200 && r.confirm) {
@@ -774,7 +774,7 @@ function approveAgentPlan(tid) {
 }
 
 /* =====================================================================================================
-   Compositor: Chat · Plan · Agente, «con Auto», carpeta, adjuntos
+   Composer: Chat · Plan · Agent, "with Auto", folder, attachments
    ===================================================================================================== */
 const MODES = {
   chat: [uiText("prompt_chat"), uiText("hint_chat")],
@@ -801,7 +801,7 @@ function setMode(m) {
 }
 document.querySelectorAll(".modes button").forEach(b => b.onclick = () => { setMode(b.dataset.mode); $("prompt").focus(); });
 
-// 0 tokens: ¿parece un trabajo de varios pasos? (verbo de encargo al inicio, una lista, o un texto largo)
+// 0 tokens: does this look like a multi-step job? (starts with a request verb, a list, or a long text)
 const WORK = /^(implementa|crea|construye|haz|añade|agrega|refactoriza|migra|arregla|corrige|diseña|prepara|monta|organiza|automatiza|integra|reescribe|quiero que|necesito que|hay que|implement|create|build|make|add|refactor|migrate|fix|design|prepare|set up|organize|automate|integrate|rewrite|i want you to|i need you to)\b/i;
 function looksLikeWork(t) {
   t = t.trim();
@@ -853,7 +853,7 @@ function scopeMenu(anchor) {
     fn: () => { agentScope = { allow: p.allow.slice(), deny: p.deny.slice() }; paintHint(); },
   })));
 }
-function modeGuide(anchor) {           // qué modo conviene, con un clic para cambiar
+function modeGuide(anchor) {           // which mode fits, with one click to change it
   ctxMenu(anchor, Object.keys(MODES).map(m => ({ label: { chat: uiText("chat"), council: uiText("model_pref_council"), audit: uiText("audit"), plan: uiText("plan"), agente: uiText("agent") }[m] + (m === mode ? " ◆" : ""),
     hint: { chat: uiText("mode_guide_chat"), council: uiText("model_pref_council_hint"), audit: uiText("audit_preview"), plan: uiText("mode_guide_plan"), agente: uiText("mode_guide_agent") }[m],
     fn: () => { setMode(m); say(MODE_HELP[m]); $("prompt").focus(); } })));
@@ -861,11 +861,11 @@ function modeGuide(anchor) {           // qué modo conviene, con un clic para c
 $("prompt").addEventListener("input", () => { if (mode === "chat" && !editing) paintHint(); else scheduleContext(); autoGrow(); });
 function autoGrow() { const t = $("prompt"); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, innerHeight * .4) + "px"; }
 
-/* selector de modelos: Auto, o uno o varios (varios = consilio) con su dial; abajo, datos, esfuerzo e historial */
+/* model picker: Auto, or one or more (several = council) with their dial; below, data, effort, and history */
 const installed = () => S ? S.providers.filter(p => p.installed) : [];
 const POOL_TXT = { pago: "pool_paid", local: "pool_local" };
 const pool = () => mode === "agente" || opts.data === "work" ? "todos" : opts.pool || "todos";
-function paidByQuota() {                 // los de pago instalados, con más cuota primero; nunca los que están en reserva
+function paidByQuota() {                 // installed paid models, highest quota first; never those held in reserve
   return installed().filter(p => p.commercial && !p.reserve && !p.quota_needs_confirmation && p.confirmed !== false)
     .sort((a, b) => (remaining(b) ?? 50) - (remaining(a) ?? 50)).map(p => p.name);
 }
@@ -930,7 +930,7 @@ function buildMenu() {
       : mode === "plan" ? uiText("auto_plan_desc") : uiText("auto_chat_desc")));
     auto.append(ai, el("span"), at, el("span")); ai.onchange = () => chooseModels(emptyModelChoice());
     if (!councilMode() && !auditOn()) m.append(auto);
-    if (mode !== "agente" && opts.data !== "work")      // D44: limitar a los de pago o a los locales, también con Auto
+    if (mode !== "agente" && opts.data !== "work")      // limit to paid or local models, also with Auto
       m.append(seg(uiText("use_label"), "pool", [["todos", uiText("pool_all_opt")], ["pago", uiText("pool_paid_opt")], ["local", uiText("pool_local_opt")]], "todos"));
     m.append(el("hr"), el("h4", null, mode === "plan" ? uiText("menu_plan_heading") : mode === "agente" ? uiText("menu_agent_heading")
       : councilMode() ? uiText("model_pref_council_hint") : uiText("model_pref_choose_one")));
@@ -980,7 +980,7 @@ function hideMenus() {
   if (typeof closeMentionMenu === "function") closeMentionMenu();
 }
 document.addEventListener("click", e => {
-  if (!e.target.isConnected) return;        // el menú se rehízo bajo el clic (una opción cambiada): sigue abierto
+  if (!e.target.isConnected) return;        // the menu was rebuilt under the click (an option changed): keep it open
   for (const [m, b] of [["menu", "mbtn"], ["moreMenu", "moreBtn"]])
     if (!$(m).hidden && !$(m).contains(e.target) && !$(b).contains(e.target)) { $(m).hidden = true; $(b).setAttribute("aria-expanded", "false"); }
   if (!$("fmenu").hidden && !$("fmenu").contains(e.target) && !$("folder").contains(e.target) && !(folderAnchor && folderAnchor.contains(e.target))) hideMenus();
@@ -989,7 +989,7 @@ document.addEventListener("click", e => {
   if (mm && !mm.hidden && !mm.contains(e.target) && e.target !== $("prompt")) closeMentionMenu();
 });
 
-/* carpeta del agente: se elige navegando con /api/dirs (solo lectura), nunca se escribe */
+/* agent folder: chosen by browsing with /api/dirs (read-only), never typed */
 const folderKey = () => "orqFolder:" + (view ? view.project : "general");
 const folderOf = () => store.get(folderKey(), null);
 function paintFolder() {
@@ -1072,7 +1072,7 @@ $("folder").onclick = async e => {
   await openFolderPicker($("folder"));
 };
 
-/* adjuntos: imágenes por /api/image (D26) y texto por /api/attach (V5c); el envío solo lleva su hash */
+/* attachments: images through /api/image and text through /api/attach; sending only carries their hash */
 const IMG_RE = /^image\/(png|jpeg|webp)$/;
 function paintChips() {
   const box = $("chips"); box.textContent = "";
@@ -1130,7 +1130,7 @@ addEventListener("drop", e => { if (hasFiles(e)) e.preventDefault(); });
 
 const auditOn = () => mode === "audit";
 $("auditBtn").onclick = () => { setMode("audit"); $("auditProvider").focus(); };
-/* Los modelos se eligen de la lista que conoce Chorastra; sin lista, decide el propio proveedor. */
+/* Models are picked from the list Chorastra knows; without a list, the provider decides. */
 function fillModels(select, name) {
   const p = installed().find(x => x.name === name), list = p?.models || [];
   const first = !p ? uiText("choose_model") : p.default_model ? uiText("default_model_option", { model: p.default_model })
@@ -1174,7 +1174,7 @@ function paintAudit() {
     : uiText("audit_pick_auditor", { solver: nice(solver) });
 }
 
-/* enviar según el modo */
+/* send according to the mode */
 let sending = false;
 async function send() {
   const text = $("prompt").value.trim();
@@ -1187,7 +1187,7 @@ async function send() {
   if (view.kind !== "chat") go({ kind: "chat", project: view.project, session: newSessionName() });
   sending = true; $("send").disabled = true;
   try {
-    if (editing) {                              // V5b: editar = rama hasta el turno anterior + el mensaje nuevo
+    if (editing) {                              // edit = branch up to the previous turn + the new message
       if (editing.project === view.project && editing.session === view.session) {
         const r = await fork(editing.task, false); if (!r) return;
         view = { kind: "chat", project: r.project, session: r.session }; store.set("orqView", view);
@@ -1270,7 +1270,7 @@ async function send() {
   } catch (e) { if (e.message !== "403") showErr({ error: String(e.message || e) }); }
   finally { sending = false; $("send").disabled = false; }
 }
-function autoAgent() {              // Auto en modo agente: respeta data=work; si no hay agente comercial, usa un local gratis
+function autoAgent() {              // Auto in agent mode: respects data=work; with no commercial agent, use a free local one
   if (opts.data === "work") {
     const locals = installed().filter(p => p.commercial === false);
     return locals.length ? locals[0].name : null;

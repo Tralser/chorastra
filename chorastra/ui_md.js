@@ -2,7 +2,7 @@
   "use strict";
   const mdText = (key, values) => globalThis.chorastraLocale?.text(key, values) ?? key;
 
-  var MAX_PROF = 8; // Límite de anidación para listas y citas
+  var MAX_PROF = 8; // Nesting limit for lists and quotes
   var RE_LANG = /^[\w+#.-]{0,20}$/;
   var RE_PUNCT = /^[!"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~]$/;
   var RE_WORD = /[\p{L}\p{N}_]/u;
@@ -29,7 +29,7 @@
     return !!c && RE_WORD.test(c);
   }
 
-  // Valida que el enlace use solo http:, https: o mailto:
+  // Check that the link only uses http:, https:, or mailto:
   function safeHref(raw) {
     if (typeof raw !== "string") return "";
     var s = raw.trim();
@@ -82,7 +82,7 @@
     return s;
   }
 
-  // Parsea el destino (url) de un enlace o imagen desde después de "("
+  // Parse the destination (URL) of a link or image, starting after "("
   function parseLinkDest(src, start) {
     var i = start;
     var n = src.length;
@@ -142,7 +142,7 @@
     return { href: href, endPos: i + 1 };
   }
 
-  // Convierte una lista doblemente enlazada de nodos inline en array con énfasis resuelto (O(N))
+  // Turn a doubly linked list of inline nodes into an array with emphasis resolved (O(N))
   function resolveInlineList(head, tail) {
     var stack = [];
     var bottoms = Object.create(null);
@@ -182,7 +182,7 @@
           var opener = stack[found];
           var useLen = cur.ch === "~" ? 2 : opener.len >= 2 && cur.len >= 2 ? 2 : 1;
 
-          // Convertir en texto literal los delimitadores intermedios que quedaron sin cerrar
+          // Turn the intermediate delimiters left unclosed into literal text
           for (var m = found + 1; m < stack.length; m++) {
             var dm = stack[m];
             dm.t = "text";
@@ -191,7 +191,7 @@
           stack.length = opener.len > useLen ? found + 1 : found;
           clampBottoms(stack.length);
 
-          // Recoger nodos entre opener y cur
+          // Collect the nodes between opener and cur
           var children = [];
           var p = opener.next;
           while (p && p !== cur) {
@@ -241,10 +241,10 @@
       cur = next;
     }
 
-    // Construir array final uniendo nodos de texto adyacentes
+    // Build the final array, joining adjacent text nodes
     var out = [];
     for (var nodo = head, sig; nodo; nodo = sig) {
-      sig = nodo.next;          // se guarda antes: abajo `it` puede sustituirse por un nodo de texto nuevo
+      sig = nodo.next;          // saved first: below, `it` may be replaced by a new text node
       var it = nodo;
       if (it.t === "delim") {
         it = { t: "text", v: it.ch.repeat(it.len) };
@@ -303,7 +303,7 @@
     while (i < n) {
       var ch = src[i];
 
-      // Escapes y saltos duros con "\"
+      // Escapes and hard breaks with "\"
       if (ch === "\\" && i + 1 < n) {
         var nx = src[i + 1];
         if (nx === "\n") {
@@ -321,7 +321,7 @@
         continue;
       }
 
-      // Espacios y saltos de línea (2+ espacios antes de \n => br)
+      // Spaces and line breaks (2+ spaces before \n => br)
       if (ch === " ") {
         var sp = 1;
         while (i + sp < n && src[i + sp] === " ") sp++;
@@ -342,7 +342,7 @@
         continue;
       }
 
-      // Código inline `...` o ``...``
+      // Inline code `...` or ``...``
       if (ch === "`") {
         var k = 1;
         while (i + k < n && src[i + k] === "`") k++;
@@ -383,7 +383,7 @@
         continue;
       }
 
-      // Imagen ![alt](url)
+      // Image ![alt](url)
       if (ch === "!" && i + 1 < n && src[i + 1] === "[") {
         var imgMark = pushNode({ t: "mark", v: "![" });
         brackets.push({ isImg: true, node: imgMark });
@@ -391,7 +391,7 @@
         continue;
       }
 
-      // Apertura de corchete [
+      // Opening bracket [
       if (ch === "[") {
         var brMark = pushNode({ t: "mark", v: "[" });
         brackets.push({ isImg: false, node: brMark });
@@ -399,7 +399,7 @@
         continue;
       }
 
-      // Cierre de corchete ]
+      // Closing bracket ]
       if (ch === "]" && brackets.length > 0) {
         var br = brackets.pop();
         if (i + 1 < n && src[i + 1] === "(" && !noCloseParen) {
@@ -409,13 +409,13 @@
             dest = null;
           }
           if (dest) {
-            // Desacoplar la sublista interior (br.node.next .. tail)
+            // Detach the inner sublist (br.node.next .. tail)
             var subHead = br.node.next;
             var subTail = subHead ? tail : null;
             if (subHead) subHead.prev = null;
             if (subTail) subTail.next = null;
 
-            // Cortar br.node .. tail de la lista principal
+            // Cut br.node .. tail from the main list
             var before = br.node.prev;
             if (before) before.next = null;
             else head = null;
@@ -426,7 +426,7 @@
             } else {
               var href = safeHref(dest.href);
               if (href) {
-                // Evitar <a> anidados si había URL suelta dentro del texto del enlace
+                // Avoid nested <a> when the link text contains a bare URL
                 for (var u = subHead; u; u = u.next) {
                   if (u.t === "a") {
                     u.t = "text";
@@ -449,7 +449,7 @@
         continue;
       }
 
-      // URLs sueltas http:// o https://
+      // Bare http:// or https:// URLs
       if (
         (ch === "h" || ch === "H") &&
         (i === 0 || !/[a-zA-Z0-9]/.test(src[i - 1])) &&
@@ -539,7 +539,7 @@
         continue;
       }
 
-      // Avance rápido de texto plano hasta el siguiente carácter especial
+      // Skip plain text quickly up to the next special character
       var start = i;
       i++;
       while (i < n) {
@@ -568,7 +568,7 @@
     return resolveInlineList(head, tail);
   }
 
-  // --- Utilidades de bloques ---
+  // --- Block helpers ---
 
   function countIndent(ws) {
     var col = 0;
@@ -635,7 +635,7 @@
     return true;
   }
 
-  // Divide una fila GFM respetando \| escapado y `...`
+  // Split a GFM row, respecting escaped \| and `...`
   function splitTableRow(line) {
     var s = line.trim();
     if (s[0] === "|") s = s.slice(1);
@@ -728,13 +728,13 @@
     while (i < n) {
       var line = lines[i];
 
-      // Línea en blanco
+      // Blank line
       if (/^[ \t]*$/.test(line)) {
         i++;
         continue;
       }
 
-      // Bloque de código con ``` o ~~~
+      // Code block with ``` or ~~~
       var fm = line.match(RE_FENCE);
       if (fm && !(fm[1][0] === "`" && fm[2].indexOf("`") !== -1)) {
         var fCh = fm[1][0];
@@ -760,7 +760,7 @@
         continue;
       }
 
-      // Encabezado
+      // Heading
       var hm = line.match(RE_HDR);
       if (hm) {
         var hTxt = hm[2]
@@ -772,14 +772,14 @@
         continue;
       }
 
-      // Separador horizontal
+      // Horizontal rule
       if (RE_HR.test(line)) {
         blocks.push({ t: "hr" });
         i++;
         continue;
       }
 
-      // Cita (hasta nivel MAX_PROF)
+      // Quote (up to level MAX_PROF)
       if (depth < MAX_PROF && RE_QUOTE.test(line)) {
         var qLines = [];
         while (i < n) {
@@ -792,7 +792,7 @@
         continue;
       }
 
-      // Lista ul / ol (hasta nivel MAX_PROF)
+      // ul / ol list (up to level MAX_PROF)
       var lm = depth < MAX_PROF ? parseListMarker(line) : null;
       if (lm) {
         var listType = lm.type;
@@ -805,7 +805,7 @@
           if (
             !cur ||
             cur.type !== listType ||
-            cur.mark !== lm.mark ||       // cambiar de marcador (- a *, . a ")") abre una lista nueva
+            cur.mark !== lm.mark ||       // changing the marker (- to *, . to ")") starts a new list
             cur.indent < baseIndent ||
             cur.indent >= baseIndent + 2
           ) {
@@ -873,7 +873,7 @@
         continue;
       }
 
-      // Tabla GFM
+      // GFM table
       var tbl = tryParseTableHeader(lines, i);
       if (tbl) {
         var head = [];
@@ -896,14 +896,14 @@
         continue;
       }
 
-      // Más allá de MAX_PROF: listas y citas se dejan como texto plano
+      // Beyond MAX_PROF, lists and quotes stay as plain text
       if (depth >= MAX_PROF && (RE_QUOTE.test(line) || parseListMarker(line))) {
         blocks.push({ t: "p", inl: [{ t: "text", v: line.trim() }] });
         i++;
         continue;
       }
 
-      // Párrafo
+      // Paragraph
       var para = [];
       while (i < n && !/^[ \t]*$/.test(lines[i])) {
         if (para.length > 0) {
@@ -928,7 +928,7 @@
     return parseBlocks(lines, 0);
   }
 
-  // --- Renderizador DOM seguro (sin innerHTML) ---
+  // --- Safe DOM renderer (no innerHTML) ---
 
   function renderInline(nodes, parent) {
     for (var i = 0; i < nodes.length; i++) {
@@ -991,7 +991,7 @@
           timer = null;
         }, 1500);
       };
-      // Respaldo sin la API del portapapeles (ventana sin permiso): selección oculta + execCommand.
+      // Fallback without the clipboard API (window lacks permission): hidden selection + execCommand.
       var viejo = function () {
         var ta = document.createElement("textarea");
         ta.value = b.text;

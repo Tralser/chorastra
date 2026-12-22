@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import permisos, term, workcopy
+from . import permissions, term, workcopy
 from .policy import PolicyError
 
 
@@ -107,7 +107,7 @@ def _cmd_agente(args) -> int:
     if violations:
         out.append("")
         out.extend(agent._render_scope_warnings(violations, cfg, th))
-    if not permisos.writes(effective_mode) and not files and rows and rows[0].get("output"):
+    if not permissions.writes(effective_mode) and not files and rows and rows[0].get("output"):
         from .memory import strip_memory_lines
         cleaned = strip_memory_lines(rows[0]["output"])
         if cleaned:
@@ -193,8 +193,8 @@ def _cmd_aplicar(args) -> int:
         res["partial"] = True
     if res["applied"]:
         store.set_meta(args.tarea, "agent.applied", applied=res, undone=None)
-        permisos.record(store, args.tarea, "aplicar", "cli", archivos=res["applied"])
-        from .ficha_cli import al_terminar
+        permissions.record(store, args.tarea, "aplicar", "cli", archivos=res["applied"])
+        from .brief_cli import al_terminar
         al_terminar(store, home, args.tarea)
     out = [
         th.header(msg_text("cli_apply_title", cfg), args.tarea),
@@ -270,9 +270,9 @@ def _cmd_deshacer(args) -> int:
         return 3
     res = workcopy.undo_apply(info, home, cp_rel)
     store.set_meta(tid, "agent.undone", undone=res)
-    permisos.record(store, tid, "deshacer", "cli", archivos=res["reverted"])
+    permissions.record(store, tid, "deshacer", "cli", archivos=res["reverted"])
     if res.get("undone") or res.get("reverted"):
-        from .ficha_cli import quitar_hecho_tarea
+        from .brief_cli import quitar_hecho_tarea
         quitar_hecho_tarea(store, home, tid)
     if args.json:
         print(json.dumps(res, ensure_ascii=False, indent=2))
@@ -309,7 +309,7 @@ def _cmd_descartar(args) -> int:
         return 3
     workcopy.discard(info, home=home)
     store.set_meta(args.tarea, "agent.discarded", discarded=True)
-    permisos.record(store, args.tarea, "descartar", "cli")
+    permissions.record(store, args.tarea, "descartar", "cli")
     out = [
         th.header(msg_text("cli_discard_title", cfg), args.tarea),
         "",
@@ -352,7 +352,7 @@ def render_permisos(proyecto: str, cfgp: dict, cfg=None, *, theme: term.Theme | 
         th.section(msg_text("cli_perm_section_flags", cfg)),
     ]
     for prov in agent.AGENTS:
-        flags_str = " ".join(permisos.flags(prov, cfgp["modo"], cfgp["herramientas"] if prov == "claude" else None))
+        flags_str = " ".join(permissions.flags(prov, cfgp["modo"], cfgp["herramientas"] if prov == "claude" else None))
         lines.extend(th.wrap_item(th.icon("paid"), "", f"{prov}: {flags_str}", name_width=0, detail_color="muted"))
     return "\n".join(lines)
 
@@ -366,7 +366,7 @@ def _cmd_permisos(args) -> int:
         cambios["herramientas"] = None if args.herramientas in ("all", "todas") else args.herramientas.split(",")
     if args.umbral:
         cambios["umbral_tokens"] = None if args.umbral in ("none", "sin") else int(args.umbral)
-    cfgp = permisos.set_(home, args.proyecto, **cambios) if cambios else permisos.get(home, args.proyecto)
+    cfgp = permissions.set_(home, args.proyecto, **cambios) if cambios else permissions.get(home, args.proyecto)
     print(render_permisos(args.proyecto, cfgp, cfg, theme=term.current()))
     return 0
 
@@ -375,7 +375,7 @@ def _cmd_aprobaciones(args) -> int:
     from .messages import text as msg_text
     store, cfg, _ = _cli_env(args)
     th = term.current()
-    body = permisos.render(permisos.listar(store, args.dias), cfg, theme=th)
+    body = permissions.render(permissions.listar(store, args.dias), cfg, theme=th)
     print("\n".join([th.header(msg_text("cli_approvals_title", cfg), msg_text("cli_zero_tokens", cfg)), "", body]))
     return 0
 

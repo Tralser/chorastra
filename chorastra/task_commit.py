@@ -5,7 +5,7 @@ import json
 import tempfile
 from pathlib import Path
 
-from . import agent, messages, pruebas, term, workcopy
+from . import agent, messages, project_tests, term, workcopy
 from .policy import PolicyError, is_protected
 
 AUTHORS = {"codex": ("Codex", "openai.com"), "claude": ("Claude", "anthropic.com"),
@@ -39,7 +39,7 @@ def prepare(store, tid: str, cfg=None) -> tuple[Path, list[str], dict, str]:
 def details(root: Path, paths: list[str], meta: dict, *, tid: str = "", cfg=None, theme: term.Theme | None = None) -> str:
     th = term.current() if theme is None else theme
     branch = workcopy._git_checked(root, "branch", "--show-current").stdout.strip()
-    result = pruebas.status(meta, "real")
+    result = project_tests.status(meta, "real")
     tests = (messages.text("cli_commit_tests_none", cfg) if result is None
              else messages.text("cli_commit_tests_ok", cfg) if result["rc"] == 0
              else messages.text("cli_commit_tests_fail", cfg))

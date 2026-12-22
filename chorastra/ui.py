@@ -246,7 +246,7 @@ class Handler(BaseHTTPRequestHandler):
             confirm_spend_required = False
             skip_invalid_required = False
             if cid == "plan-run" and isinstance(args.get("tarea"), str):
-                from . import orquestar as orq_mod
+                from . import orchestrator as orq_mod
                 steps_raw = args.get("paso")
                 steps = [int(x) for x in steps_raw if str(x).isdigit()] if isinstance(steps_raw, list) else None
                 warnings = orq_mod.plan_spend_warnings(
@@ -364,7 +364,7 @@ def make_server(port: int = DEFAULT_PORT, home: Path | None = None, *, token: st
 def start_quota_reader(srv):
     """Token-free quota polling for Codex and agy while the page is open.
     config.quota_auto_s sets the interval (300 s by default; 0 disables it)."""
-    from .cuotas_auto import LectorCuotas, lectores
+    from .quota_refresh import LectorCuotas, lectores
     cfg = load_config(srv.home)
     intervalo = cfg.get("quota_auto_s", 300)
     if not intervalo:

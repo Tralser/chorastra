@@ -111,7 +111,7 @@ class Endpoints(unittest.TestCase):
             return e.code, json.loads(e.read())
 
     def test_project_add_filters_secret_content_through_http(self):
-        from chorastra.proyectos import listar_conocimiento
+        from chorastra.projects import listar_conocimiento
 
         home = Path(self.tmp.name)
         safe = home / "sample.md"

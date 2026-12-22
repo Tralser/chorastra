@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from chorastra import orquesta, orquestar, ui, ui_cmds
+from chorastra import orchestration, orchestrator, ui, ui_cmds
 from chorastra.store import Store
 
 
@@ -16,7 +16,7 @@ class ModesPolishTests(unittest.TestCase):
     def test_compact_step_handoff_bounds_and_formats(self):
         step = {"n": 2, "ejecutor": "ollama", "tarea": "Inspect modules"}
         long_output = "\n".join(f"finding line {i}: detail" for i in range(100))
-        packet = orquesta.compact_step_handoff(step, "succeeded", long_output, "T-123", max_chars=400)
+        packet = orchestration.compact_step_handoff(step, "succeeded", long_output, "T-123", max_chars=400)
         self.assertLessEqual(len(packet), 400)
         self.assertIn("Step 2 (ollama)", packet)
         self.assertIn("[T-123]", packet)
@@ -56,7 +56,7 @@ class ModesPolishTests(unittest.TestCase):
                 store.attempt_finish(aid, "succeeded", output="Outline ready: module A and B.", usage={})
                 return SimpleNamespace(returncode=0)
 
-            rc = orquestar.ejecutar(store, tid, None, True, say=logs.append, run=fake_run, home=home)
+            rc = orchestrator.ejecutar(store, tid, None, True, say=logs.append, run=fake_run, home=home)
             self.assertEqual(rc, 0)
             self.assertEqual(len(calls), 2)
             # Step 1 keeps normal session context; step 2 is isolated with compact handoff passed separately.
@@ -129,7 +129,7 @@ class ModesPolishTests(unittest.TestCase):
                 store.attempt_finish(aid, "succeeded", output="Outline ready: module A and B.", usage={})
                 return SimpleNamespace(returncode=0)
 
-            rc = orquestar.ejecutar(store, tid, None, True, say=lambda _m: None, run=fake_run, home=home)
+            rc = orchestrator.ejecutar(store, tid, None, True, say=lambda _m: None, run=fake_run, home=home)
             self.assertEqual(rc, 1)
             meta = json.loads(store.task(tid)[0]["meta"])
             self.assertFalse(meta.get("ejecutado", False))
@@ -138,7 +138,7 @@ class ModesPolishTests(unittest.TestCase):
 
             # Retry only step 2: it should receive step 1's compact handoff and complete the plan.
             fail_step2["active"] = False
-            rc2 = orquestar.ejecutar(store, tid, [2], True, say=lambda _m: None, run=fake_run, home=home)
+            rc2 = orchestrator.ejecutar(store, tid, [2], True, say=lambda _m: None, run=fake_run, home=home)
             self.assertEqual(rc2, 0)
             self.assertIn("--no-history", calls[2])
             self.assertEqual(calls[2][-1], "Implement outline")

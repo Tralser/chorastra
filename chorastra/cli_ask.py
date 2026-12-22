@@ -50,7 +50,7 @@ def cmd_ask(a, *, stream_runner=None):
     if not (a.prompt or "").strip():
         raise PolicyError(msg_text("cli_err_empty_prompt", cfg))
     if getattr(a, "more", None):          # multiple questions, one call, one fixed overhead
-        from .consumo import group_questions
+        from .usage import group_questions
         a.prompt = group_questions([a.prompt] + a.more)
         note(msg_text("cli_grouped_questions", cfg, count=len(a.more) + 1))
     resume = None
@@ -96,7 +96,7 @@ def cmd_ask(a, *, stream_runner=None):
         adapters = resolve_adapters(a.provider, ad.registry(cfg), cfg)
     from .images import TOKENS_PER_IMAGE_MAX, prompt_note
     if a.herramienta:                    # enabled for this call only, warning about fixed overhead first
-        from .herramientas import aviso, flags
+        from .tools import aviso, flags
         for x in adapters:
             flags(x.name, a.herramienta)        # providers that do not support them fail here, before creating the task
             x.herramientas = list(a.herramienta)
@@ -151,7 +151,7 @@ def cmd_ask(a, *, stream_runner=None):
             note(msg_text("cli_mentions_attached", cfg, items=attached))
         checks_block = ""
         if getattr(a, "with_checks", False):
-            from .pruebas import project_failures
+            from .project_tests import project_failures
             chk = project_failures(home, a.project, repo_root)
             if not chk["configured"]:
                 print(msg_text("checks_not_configured", cfg), file=sys.stderr)
@@ -190,7 +190,7 @@ def cmd_ask(a, *, stream_runner=None):
         mem_chars = len("\n\n".join(x for x in (mparts["brief"], mparts["memory"]) if x))
         prefix_parts = []
         if "history" not in excluded:          # layered memory; full history stays local
-            from .capas import ratio
+            from .layers import ratio
             from .sessions import paquete_sesion
             pk = paquete_sesion(store, cfg, home, a.project, a.session, a.prompt, a.presupuesto,
                                  exclude=excluded, en_seco=a.estimate_only)
@@ -215,7 +215,7 @@ def cmd_ask(a, *, stream_runner=None):
             if mem_only:
                 prefix_parts.append(mem_only)
         if "knowledge" not in excluded:
-            from .proyectos import seleccionar_conocimiento        # snippets selected for the question
+            from .projects import seleccionar_conocimiento        # snippets selected for the question
             import re as _re
             active_paths: list[str] = []
             for fpath in files:
@@ -287,7 +287,7 @@ def cmd_ask(a, *, stream_runner=None):
         {"key": "prompt", "chars": len(a.prompt), "tokens": len(a.prompt) // 4,
          "excluded": False},
     ]
-    from .consumo import preview
+    from .usage import preview
     if preview(a, store, adapters, prompt, cfg, breakdown=breakdown):     # estimated cost; --estimate sends nothing
         return 0
     served = start_local(adapters, cfg)      # Strata on demand; shut down on exit (finally)

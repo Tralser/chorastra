@@ -8,7 +8,7 @@ function consilioEntry(t) {
     live ? "var(--live)" : "var(--brass)", live ? elapsedEl(startOf(t.attempts[0])) : costSpan(t.attempts, orqTitle(t))));
   const grid = el("div", "cards"), avs = (t.orq || {}).attempt_verdicts || {};
   const chosen = Object.values(avs).some(v => v && v.value === "aceptada");
-  if (!live && !chosen && t.attempts.some(a => a.status === "succeeded" && !avs[a.id]))     // qué hacer con varias respuestas, en una línea
+  if (!live && !chosen && t.attempts.some(a => a.status === "succeeded" && !avs[a.id]))     // what to do with several answers, in one line
     b.append(el("p", "chelp", uiText("council_help")));
   for (const a of t.attempts) {
     const run = LIVE.includes(a.status), ok = a.status === "succeeded", av = avs[a.id];

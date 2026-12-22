@@ -446,7 +446,7 @@ def cmd_verdict(a):
     store.set_meta(a.task, "task.verdict", **{f"verdict_{a.by}": a.value, f"verdict_{a.by}_note": a.note,
                                               "verdict": effective, "verdict_by": by})
     if effective == "aceptada":
-        from .ficha_cli import al_terminar
+        from .brief_cli import al_terminar
         al_terminar(store, home, a.task)
     msg = (msg_text("cli_verdict_saved", cfg, task=a.task, value=a.value, by=a.by) if by == a.by
            else msg_text("cli_verdict_human_kept", cfg, task=a.task, value=a.value, by=a.by, effective=effective))

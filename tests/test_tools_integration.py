@@ -17,10 +17,10 @@ sys.path.insert(0, str(ROOT))
 from support_env import override_env
 
 from chorastra import adapters as ad  # noqa: E402
-from chorastra import herramientas as hr  # noqa: E402
+from chorastra import tools as hr  # noqa: E402
 from chorastra import messages  # noqa: E402
 from chorastra.cli import main as cli_main  # noqa: E402
-from chorastra.herramientas_cli import auditoria  # noqa: E402
+from chorastra.tools_cli import auditoria  # noqa: E402
 from chorastra.runner import write_argv  # noqa: E402
 from chorastra.store import Store  # noqa: E402
 

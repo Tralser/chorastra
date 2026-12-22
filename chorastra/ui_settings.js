@@ -329,7 +329,7 @@ function settingsEl() {
   const info = n => S.providers.find(q => q.name === n) || {};
   const sorted = () => [...settingsCache[p].proveedores].sort((a, b) => !!info(b).commercial - !!info(a).commercial
     || (remaining(info(b)) ?? -1) - (remaining(info(a)) ?? -1) || nice(a).localeCompare(nice(b)));
-  const save = async (body, text) => {           // cada cambio se guarda al momento, sin botón «Guardar»
+  const save = async (body, text) => {           // every change is saved at once, without a Save button
     const [c, x] = await api("/api/settings", Object.assign({ project: p }, body));
     if (c !== 200) { msg.className = "note err"; msg.textContent = x.error || uiText("error_generic"); return; }
     settingsCache[p] = x; msg.className = "note ok"; msg.textContent = uiText("saved_detail", { detail: text(x) });
@@ -339,7 +339,7 @@ function settingsEl() {
   const paint = () => keepFocus(body, () => {
     body.textContent = "";
     const s = settingsCache[p], cad = s.orquestacion.cadena, cur = cad[0];
-    // 1. quién orquesta: una tarjeta por modelo, un clic
+    // 1. who orchestrates: one card per model, one click
     const h1 = el("h2", null, uiText("who_orchestrates"));
     body.append(h1, el("p", "desc", uiText("orchestrator_desc")));
     const g = el("div", "orchs");
@@ -353,7 +353,7 @@ function settingsEl() {
       g.append(b);
     }
     body.append(g);
-    // 2. relevo
+    // 2. backup
     body.append(el("h2", null, uiText("if_out_of_quota")), el("p", "desc", uiText("relay_desc")));
     const rl = el("ol", "relay");
     cad.slice(1).forEach((n, i) => {
@@ -369,7 +369,7 @@ function settingsEl() {
       for (const n of add) { const c = el("button", "chip"); c.type = "button"; c.dataset.k = "ra:" + n; c.append("+ " + nice(n));
         c.onclick = () => save({ cadena: [...cad, n] }, x => uiText("relay_saved", { list: x.orquestacion.cadena.slice(1).map(nice).join(" → ") })); a.append(c); }
       body.append(a); }
-    // 3. ejecutores
+    // 3. executors
     body.append(el("h2", null, uiText("who_executes_steps")), el("p", "desc", uiText("executors_desc")));
     const ex = el("div", "tchips");
     for (const n of sorted()) { const e = el("button", "chip"); e.type = "button"; e.dataset.k = "se:" + n; e.append(nice(n));
@@ -379,7 +379,7 @@ function settingsEl() {
         save({ ejecutores: list }, x => uiText("executors_saved", { list: x.orquestacion.ejecutores.map(nice).join(", ") })); };
       ex.append(e); }
     body.append(ex);
-    // 4. permisos, umbral, avisos
+    // 4. permissions, threshold, notices
     const grid = el("div", "set");
     const sm = el("div", "seg");
     for (const m of s.modos) { const b = el("button", null, permLabel(m)); b.type = "button"; b.dataset.k = "sm:" + m;

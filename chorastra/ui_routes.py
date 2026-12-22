@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import adapters as ad
-from . import chat_compaction, ficha, messages, model_preferences, proyectos, sessions, templates, ui_agent, ui_cmds
+from . import chat_compaction, brief, messages, model_preferences, projects, sessions, templates, ui_agent, ui_cmds
 from .policy import PolicyError, load_config
 from .ui_actions import ask_argv, save_attachment, save_image, settings_get, settings_post
 from .ui_state import (
@@ -131,7 +131,7 @@ def _get_events(h, st, qs, _root):
 def _get_sessions(h, st, _qs, _root):
     from .sessions import listing
     rows = listing(st)
-    metas = proyectos.meta_sesiones(st)
+    metas = projects.meta_sesiones(st)
     for r in rows:
         m = metas.get((r["project"], r["session"])) or {}
         r["title"] = m.get("title")
@@ -146,10 +146,10 @@ def _get_project(h, _st, qs, _root):
     try:
         return h._send(200, {
             "project": proj,
-            "instrucciones": proyectos.leer_instrucciones(h.server.home, proj),
-            "conocimiento": proyectos.listar_conocimiento(h.server.home, proj),
-            "ficha": ficha.leer(h.server.home, proj),
-            "ficha_historial": ficha.historial(h.server.home, proj),
+            "instrucciones": projects.leer_instrucciones(h.server.home, proj),
+            "conocimiento": projects.listar_conocimiento(h.server.home, proj),
+            "ficha": brief.leer(h.server.home, proj),
+            "ficha_historial": brief.historial(h.server.home, proj),
         })
     except (PolicyError, ValueError) as e:
         return h._send(400, {"error": str(e)})
@@ -167,7 +167,7 @@ def _get_templates(h, st, qs, _root):
 def _get_ficha(h, _st, qs, _root):
     proj, version = qs.get("project", [""])[0], qs.get("version", [""])[0]
     try:
-        return h._send(200, {"texto": ficha.leer_version(h.server.home, proj, version)})
+        return h._send(200, {"texto": brief.leer_version(h.server.home, proj, version)})
     except FileNotFoundError:
         return h._send(404, {"error": "Brief version not found."})
     except (PolicyError, ValueError) as e:
@@ -200,7 +200,7 @@ def _get_search(h, st, qs, _root):
     q = qs.get("q", [""])[0]
     proj = qs.get("project", [None])[0] or None
     try:
-        return h._send(200, proyectos.buscar(st, q, project=proj))
+        return h._send(200, projects.buscar(st, q, project=proj))
     except (PolicyError, ValueError) as e:
         return h._send(400, {"error": str(e)})
 
@@ -244,7 +244,7 @@ def _get_export(h, st, qs, _root):
     proj = qs.get("project", [""])[0]
     sess = qs.get("session", [""])[0]
     try:
-        md = proyectos.exportar(st, proj, sess)
+        md = projects.exportar(st, proj, sess)
     except (PolicyError, ValueError) as e:
         return h._send(400, {"error": str(e)})
     safe = _safe_filename(f"{proj}-{sess}", "chat")
@@ -267,7 +267,7 @@ def _get_session(h, st, qs, _root):
                                              "plan", "orquestador", "step_results", "mode", "modo", "discarded", "applied", "undone",
                                              "audit", "automatic_audit", "pruebas", "commit")}
         if t["orq"]["plan"]:
-            from . import orquesta as _orq
+            from . import orchestration as _orq
             t["orq"]["plan"] = _orq.normalize_plan_types(t["orq"]["plan"])
         if t["orq"]["selection"]:
             t["orq"]["selection"] = {"terms": t["orq"]["selection"].get("terms"),
@@ -319,7 +319,7 @@ def _get_task(h, st, task_id: str):
                                           "verdict_note", "selection", "source_task", "images",
                                           "plan", "orquestador", "project", "session", "mode", "modo")}
     if t["meta"]["plan"]:
-        from . import orquesta as _orq
+        from . import orchestration as _orq
         t["meta"]["plan"] = _orq.normalize_plan_types(t["meta"]["plan"])
     for a in att:
         a["usage"] = json.loads(a["usage"] or "{}")
@@ -387,7 +387,7 @@ def dispatch_get(h, st, parsed, root: Path):
 
 def post_body_limit(path: str) -> int:
     from .images import MAX_IMAGE_BYTES
-    from .adjuntos import MAX_ADJUNTO_BYTES
+    from .attachments import MAX_ADJUNTO_BYTES
     from .bundle import MAX_BUNDLE_BYTES
     if path == "/api/image":
         return MAX_IMAGE_BYTES
@@ -444,7 +444,7 @@ def _post_context(h, body, _root):
     images_count = body.get("images", 0)
     if type(images_count) is not int or not 0 <= images_count <= 4:
         raise ValueError("Invalid images")
-    from .consumo import CONTEXT_PARTS
+    from .usage import CONTEXT_PARTS
     raw_exclude = body.get("exclude") or []
     if not isinstance(raw_exclude, list) or not all(isinstance(x, str) and x in CONTEXT_PARTS for x in raw_exclude):
         raise ValueError("Invalid exclusions")
@@ -486,7 +486,7 @@ def _post_context(h, body, _root):
     active_paths: list[str] = []
     if "files" not in excluded:
         if raw_files:
-            from .adjuntos import rutas
+            from .attachments import rutas
             for fpath in rutas(home, raw_files):
                 active_paths.append(fpath.name)
                 try:
@@ -506,7 +506,7 @@ def _post_context(h, body, _root):
                          for m in parse_mentions(prompt)]
     kn_chars = 0
     if mode in ("chat", "council", "audit"):
-        kn = proyectos.seleccionar_conocimiento(
+        kn = projects.seleccionar_conocimiento(
             home, proj, prompt, cfg.get("knowledge_char_budget", 4000),
             active_paths=active_paths or None,
         )
@@ -548,7 +548,7 @@ def _post_context(h, body, _root):
         attached_chars=eff_files,
         has_paid_target=has_paid,
     )
-    from . import permisos as _permisos
+    from . import permissions as _permisos
     try:
         mem_budget = _permisos.get(home, proj).get("memory_budget") or 1500
     except Exception:
@@ -580,7 +580,7 @@ def _post_compaction(h, body, _root):
         raise PolicyError(messages.text("cli_err_invalid_project_or_session", cfg))
     action = body.get("action")
     if action == "preview":
-        from .capas import PRESUPUESTOS
+        from .layers import PRESUPUESTOS
         budget = body.get("budget") or cfg.get("session_budget", "normal")
         if not isinstance(budget, str) or budget not in PRESUPUESTOS:
             raise PolicyError(messages.text("compact_stale", cfg))
@@ -603,9 +603,9 @@ def _post_compaction(h, body, _root):
 
 def _post_ficha(h, body, _root):
     proj, texto = body.get("project"), body.get("texto")
-    if not isinstance(proj, str) or not isinstance(texto, str) or len(texto) > ficha.MAX_CHARS:
-        raise ValueError(f"Expected a project and brief up to {ficha.MAX_CHARS} characters")
-    from .ficha_cli import guardar_manual
+    if not isinstance(proj, str) or not isinstance(texto, str) or len(texto) > brief.MAX_CHARS:
+        raise ValueError(f"Expected a project and brief up to {brief.MAX_CHARS} characters")
+    from .brief_cli import guardar_manual
     anterior = body.get("anterior")
     if not isinstance(anterior, str):
         raise ValueError("Expected previous brief content")
@@ -620,7 +620,7 @@ def _post_project(h, body, _root):
     inst = body.get("instrucciones")
     if not isinstance(proj, str) or not isinstance(inst, str):
         raise ValueError("project e instrucciones deben ser cadenas")
-    proyectos.guardar_instrucciones(h.server.home, proj, inst)
+    projects.guardar_instrucciones(h.server.home, proj, inst)
     return h._send(200, {"ok": True, "chars": len(inst)})
 
 
@@ -633,14 +633,14 @@ def _post_chat(h, body, _root):
         raise ValueError("Expected title, pinned, or estado")
     st = h._store()
     if "title" in body and body["title"] is not None:
-        proyectos.renombrar(st, proj, sess, body["title"])
+        projects.renombrar(st, proj, sess, body["title"])
     if "pinned" in body and body["pinned"] is not None:
         if not isinstance(body["pinned"], bool):
             raise ValueError("pinned debe ser booleano")
-        proyectos.fijar(st, proj, sess, body["pinned"])
+        projects.fijar(st, proj, sess, body["pinned"])
     if "estado" in body:         # archive, move to trash, or restore; never deletes tasks
-        proyectos.archivar(st, proj, sess, body["estado"])
-    meta = proyectos.meta_sesiones(st).get((proj, sess)) or {}
+        projects.archivar(st, proj, sess, body["estado"])
+    meta = projects.meta_sesiones(st).get((proj, sess)) or {}
     return h._send(200, {
         "project": proj,
         "session": sess,
@@ -706,7 +706,7 @@ def _post_provider_setup(h, body, _root):
 
 
 def _post_fork(h, body, _root):
-    from .ramas import bifurcar
+    from .branches import bifurcar
     proj, sess, tid = body.get("project"), body.get("session"), body.get("task")
     if not all(isinstance(x, str) for x in (proj, sess, tid)) or not isinstance(body.get("include"), bool):
         raise ValueError("Expected project, session, task (strings), and include (boolean)")
@@ -745,12 +745,12 @@ def _post_undo(h, body, _root):
 
 
 def _post_pruebas(h, body, _root):
-    from .pruebas import task_tests
+    from .project_tests import task_tests
     return h._send(200, task_tests(h._store(), h.server.home, body.get("task"), body.get("scope")))
 
 
 def _post_checks(h, body, root):
-    from .pruebas import project_failures
+    from .project_tests import project_failures
     from .sessions import valid
     project = str(body.get("project") or "general").strip() or "general"
     if not valid(project):
@@ -778,7 +778,7 @@ def _post_discard(h, body, _root):
 def _post_memory(h, body, root):
     action = body.get("action")
     if action == "budget":
-        from . import permisos as _permisos
+        from . import permissions as _permisos
         project = str(body.get("project") or "general").strip()
         mb = body.get("memory_budget")
         if mb is not None and (isinstance(mb, bool) or not isinstance(mb, int) or not 300 <= mb <= 12000):

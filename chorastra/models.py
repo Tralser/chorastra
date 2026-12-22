@@ -54,7 +54,7 @@ def fixed_cost(store, provider: str) -> dict | None:
     images (whose cost is not fixed) and, if the client switched to lean mode, uses only attempts since then;
     until new ones exist, earlier attempts are used and marked `regime: anterior`."""
     import statistics
-    from .consumo import LEAN_SINCE
+    from .usage import LEAN_SINCE
     rows = store.query("SELECT a.prompt_chars, a.started_at, json_extract(a.usage,'$.input_total') i FROM attempts a "
                        "JOIN tasks t ON t.id=a.task_id WHERE a.provider=? AND a.status='succeeded' AND a.simulated=0 "
                        "AND a.prompt_chars IS NOT NULL AND json_extract(a.usage,'$.input_total') IS NOT NULL "

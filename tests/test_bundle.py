@@ -16,7 +16,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from chorastra import bundle, cli, ficha, provider_setup, proyectos, term, ui
+from chorastra import bundle, cli, brief, provider_setup, projects, term, ui
 from chorastra.policy import DEFAULT_CONFIG, PolicyError, load_config
 from chorastra.store import Store
 
@@ -27,11 +27,11 @@ def _seed_project(home: Path, store: Store, project: str = "demo", fake_user_hom
     fake_sk = "sk-" + "b" * 26
     fake_aws = "AKIA" + "1234567890ABCDEF"
 
-    ficha.guardar(home, project, f"## Objetivo\nBuild feature from {uh}/work.\n\n## Reglas\nNever leak {fake_sk}.\n")
-    proyectos.guardar_instrucciones(home, project, f"Keep code clean under {uh}/repo.\nToken: {fake_gh}")
+    brief.guardar(home, project, f"## Objetivo\nBuild feature from {uh}/work.\n\n## Reglas\nNever leak {fake_sk}.\n")
+    projects.guardar_instrucciones(home, project, f"Keep code clean under {uh}/repo.\nToken: {fake_gh}")
 
     # Clean knowledge file (with personal path) + secret knowledge file (must be excluded)
-    k_dir = proyectos.carpeta(home, project) / "conocimiento"
+    k_dir = projects.carpeta(home, project) / "conocimiento"
     k_dir.mkdir(parents=True, exist_ok=True)
     (k_dir / "architecture.md").write_text(f"Docs live at {uh}/docs/arch.md\n", encoding="utf-8")
     (k_dir / "leaked.md").write_text(f"aws_key = {fake_aws}\n", encoding="utf-8")
@@ -44,8 +44,8 @@ def _seed_project(home: Path, store: Store, project: str = "demo", fake_user_hom
 
     # Chat session with turn + attempt + title + pin
     now = time.time() - 60
-    proyectos.renombrar(store, project, "2026-12-18 09:00", f"Design chat ({uh})")
-    proyectos.fijar(store, project, "2026-12-18 09:00", True)
+    projects.renombrar(store, project, "2026-12-18 09:00", f"Design chat ({uh})")
+    projects.fijar(store, project, "2026-12-18 09:00", True)
     tid, aids = store.create_task(
         "ask",
         f"Explain module at {uh}/app.py using {fake_sk}",
@@ -147,12 +147,12 @@ class TestProjectBundle(unittest.TestCase):
         rc, out, err = _run_cli(self.dst_home, ["proyecto", "restored", "--importar-paquete", str(dest)])
         self.assertEqual(rc, 0, err)
         self.assertIn("restored", out)
-        self.assertTrue(ficha.leer(self.dst_home, "restored"))
-        self.assertTrue(proyectos.leer_instrucciones(self.dst_home, "restored"))
-        self.assertEqual([k["nombre"] for k in proyectos.listar_conocimiento(self.dst_home, "restored")], ["architecture.md"])
+        self.assertTrue(brief.leer(self.dst_home, "restored"))
+        self.assertTrue(projects.leer_instrucciones(self.dst_home, "restored"))
+        self.assertEqual([k["nombre"] for k in projects.listar_conocimiento(self.dst_home, "restored")], ["architecture.md"])
         notes = self.dst_store.query("SELECT kind, text FROM notes WHERE project='restored' AND state='active'")
         self.assertEqual(len(notes), 1)
-        meta = proyectos.meta_sesiones(self.dst_store).get(("restored", "2026-12-18 09:00"))
+        meta = projects.meta_sesiones(self.dst_store).get(("restored", "2026-12-18 09:00"))
         self.assertIsNotNone(meta)
         self.assertTrue(meta["pinned"])
         self.assertFalse(load_config(self.dst_home)["auto_commercial"])
@@ -189,7 +189,7 @@ class TestProjectBundle(unittest.TestCase):
         res = bundle.import_bundle(self.dst_home, self.dst_store, buf.getvalue())
         self.assertEqual(res["knowledge_added"], 1)
         self.assertEqual(res["knowledge_skipped"], 1)
-        self.assertEqual([k["nombre"] for k in proyectos.listar_conocimiento(self.dst_home, "safe")], ["good.md"])
+        self.assertEqual([k["nombre"] for k in projects.listar_conocimiento(self.dst_home, "safe")], ["good.md"])
 
         # ZIP symlink entry (mode 0o120000) is rejected
         buf = io.BytesIO()

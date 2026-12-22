@@ -5,7 +5,7 @@ sys.path.insert(0, str(ROOT))
 
 from unittest.mock import patch
 
-from chorastra.herramientas import (
+from chorastra.tools import (
     COSTO_FIJO,
     auditar,
     aviso,

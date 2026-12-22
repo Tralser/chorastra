@@ -15,7 +15,7 @@ from urllib.parse import quote
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from chorastra import permisos, proyectos, ui  # noqa: E402
+from chorastra import permissions, projects, ui  # noqa: E402
 
 
 def _req(url, method="GET", token=None, body=None, raw=None, headers=None):
@@ -81,7 +81,7 @@ class TestUiV5c(unittest.TestCase):
     def test_soltar_en_el_proyecto_lo_agrega_al_conocimiento(self):
         code, r = self._attach("guia.md", b"# Guia\nusar cache local", project="alpha")
         self.assertEqual(code, 200, r)
-        nombres = [f["nombre"] for f in proyectos.listar_conocimiento(self.home, "alpha")]
+        nombres = [f["nombre"] for f in projects.listar_conocimiento(self.home, "alpha")]
         self.assertEqual(nombres, ["guia.md"])
 
     def test_ajustes_del_proyecto(self):
@@ -89,18 +89,18 @@ class TestUiV5c(unittest.TestCase):
         self.assertEqual(_req(url + "?project=alpha")[0], 403)
         code, d = _req(url + "?project=alpha", token=self.token)
         self.assertEqual(code, 200, d)
-        self.assertEqual(d["permisos"]["modo"], permisos.get(self.home, "alpha")["modo"])
-        self.assertEqual(set(d["modos"]), set(permisos.MODES))
+        self.assertEqual(d["permisos"]["modo"], permissions.get(self.home, "alpha")["modo"])
+        self.assertEqual(set(d["modos"]), set(permissions.MODES))
         code, d = _req(url, "POST", self.token, {"project": "alpha", "modo": "plan", "umbral_tokens": 5000})
         self.assertEqual(code, 200, d)
-        self.assertEqual(permisos.get(self.home, "alpha")["modo"], "plan")
-        self.assertEqual(permisos.get(self.home, "alpha")["umbral_tokens"], 5000)
+        self.assertEqual(permissions.get(self.home, "alpha")["modo"], "plan")
+        self.assertEqual(permissions.get(self.home, "alpha")["umbral_tokens"], 5000)
         code, d = _req(url, "POST", self.token, {"project": "alpha", "modo": "root"})
         self.assertEqual(code, 400)
         code, d = _req(url, "POST", self.token, {"project": "alpha", "cadena": ["no-existe"]})
         self.assertEqual(code, 400, d)
         self.assertEqual(_req(url, "POST", self.token, {"project": "alpha"})[0], 400)
-        self.assertEqual(permisos.get(self.home, "alpha")["modo"], "plan")     # invalid input did not overwrite existing values
+        self.assertEqual(permissions.get(self.home, "alpha")["modo"], "plan")     # invalid input did not overwrite existing values
 
     def test_presupuesto_y_pagina(self):
         argv = ui.ask_argv({"prompt": "x", "providers": ["fake"], "project": "p", "session": "s",

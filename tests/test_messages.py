@@ -15,26 +15,26 @@ from unittest.mock import patch
 
 from chorastra import (
     agent,
-    asistente,
+    assistant,
     cli,
     cli_admin,
     cli_ask,
     cli_common,
     cli_help,
     cli_tasks,
-    commit_tarea,
-    consumo,
-    eval_recuerda,
-    ficha,
-    ficha_cli,
+    task_commit,
+    usage,
+    recall_eval,
+    brief,
+    brief_cli,
     health,
-    herramientas_cli,
+    tools_cli,
     messages,
     models,
-    orquestar,
-    permisos,
+    orchestrator,
+    permissions,
     provider_setup,
-    proyectos_cli,
+    projects_cli,
     report,
     ui,
     ui_cmds,
@@ -447,13 +447,13 @@ class TestMessages(unittest.TestCase):
         targets = [
             (cli, "main"),
             (__import__("chorastra.agent_cli", fromlist=["register"]), "register"),
-            (commit_tarea, "register"),
-            (orquestar, "register"),
-            (proyectos_cli, "register"),
-            (ficha_cli, "register"),
-            (eval_recuerda, "register"),
-            (asistente, "register"),
-            (herramientas_cli, "register"),
+            (task_commit, "register"),
+            (orchestrator, "register"),
+            (projects_cli, "register"),
+            (brief_cli, "register"),
+            (recall_eval, "register"),
+            (assistant, "register"),
+            (tools_cli, "register"),
         ]
         for module, fn_name in targets:
             tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
@@ -513,13 +513,13 @@ class TestMessages(unittest.TestCase):
             cli_admin,
             cli_help,
             agent,
-            commit_tarea,
-            orquestar,
-            proyectos_cli,
-            ficha_cli,
-            eval_recuerda,
-            asistente,
-            herramientas_cli,
+            task_commit,
+            orchestrator,
+            projects_cli,
+            brief_cli,
+            recall_eval,
+            assistant,
+            tools_cli,
         )
         spanish_chars = re.compile(r"[áéíóúüñÁÉÍÓÚÜÑ¿¡«»]")
         prose = re.compile(r"[A-Za-zÀ-ÿ]{2,}\s+[A-Za-zÀ-ÿ]{2,}")
@@ -647,8 +647,8 @@ class TestMessages(unittest.TestCase):
             (health, ("checks", "render", "render_check")),
             (models, ("render", "format_window_line", "short_window_label")),
             (report, ("render",)),
-            (consumo, ("render_estimate", "render_por_modo", "render_por_modelo", "preview")),
-            (permisos, ("render",)),
+            (usage, ("render_estimate", "render_por_modo", "render_por_modelo", "preview")),
+            (permissions, ("render",)),
             (workcopy, ("render",)),
         )
         spanish_chars = re.compile(r"[áéíóúüñÁÉÍÓÚÜÑ¿¡«»]")
@@ -678,9 +678,9 @@ class TestMessages(unittest.TestCase):
             home = Path(temp)
             store = Store(home / "chorastra.db")
             english_brief = "## Goal\n- Build cache.\n\n## Done\n- Added tests.\n"
-            saved = ficha_cli.guardar_manual(home, store, "demo", english_brief, "")
+            saved = brief_cli.guardar_manual(home, store, "demo", english_brief, "")
             self.assertIsNotNone(saved)
-            parsed = ficha.parse(ficha.leer(home, "demo"))
+            parsed = brief.parse(brief.leer(home, "demo"))
             self.assertIn("Build cache.", parsed["Objetivo"])
             self.assertIn("Added tests.", parsed["Hecho"])
 

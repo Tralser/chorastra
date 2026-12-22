@@ -8,7 +8,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import herramientas as hr, messages, term
+from . import tools as hr, messages, term
 
 NOTA = {("claude", "web"): "cli_tools_note_claude_web", ("claude", "mcp"): "cli_tools_note_claude_mcp",
         ("codex", "web"): "cli_tools_note_codex_web"}

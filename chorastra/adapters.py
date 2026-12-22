@@ -157,7 +157,7 @@ def delta_text(stdout: str) -> str:
 
 
 def tool_flags(provider, pedidas):
-    from .herramientas import flags
+    from .tools import flags
     return flags(provider, pedidas)
 
 class Adapter:
@@ -231,7 +231,7 @@ class Codex(Adapter):
                 # chorastra attaches its own context; the repo's AGENTS.md (the attempt runs inside) is not loaded.
                 "-c", "project_doc_max_bytes=0", *tool_flags("codex", self.herramientas)]   # web off unless requested
         if self.lean:    # disable features chorastra does not use (subagents, plugins, apps, system skills)
-            from .consumo import CODEX_LEAN_ARGS
+            from .usage import CODEX_LEAN_ARGS
             argv += CODEX_LEAN_ARGS
         if model:
             argv += ["-m", model]
@@ -444,7 +444,7 @@ class Claude(Adapter):
             argv += ["--resume", resume]
         env = {k: v for k, v in clean_env().items() if k.upper() not in self.NESTED}
         if self.lean:
-            from .consumo import claude_lean
+            from .usage import claude_lean
             claude_lean(argv, env, self.system_prompt)
         return Spec(argv, prompt, env)
 

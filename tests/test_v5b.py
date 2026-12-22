@@ -16,11 +16,11 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "tests"))
 
-from chorastra import adapters as ad, httpcall, proyectos, ramas, sessions, ui  # noqa: E402
+from chorastra import adapters as ad, httpcall, projects, branches, sessions, ui  # noqa: E402
 from chorastra.policy import PolicyError  # noqa: E402
 from chorastra.runner import run_task  # noqa: E402
 from chorastra.store import Store  # noqa: E402
-from test_ui_proyectos import _req  # noqa: E402
+from test_ui_projects import _req  # noqa: E402
 
 
 class Base(unittest.TestCase):
@@ -43,12 +43,12 @@ class TestRamas(Base):
         t1 = self.turno("s", "uno", "r1")
         t2 = self.turno("s", "dos", "r2")
         self.turno("s", "tres", "r3")
-        r = ramas.bifurcar(self.store, "p", "s", t2, incluir=False)
+        r = branches.bifurcar(self.store, "p", "s", t2, incluir=False)
         self.assertEqual(r["session"], "s-r2")
         self.assertEqual(r["heredados"], 1)
         self.assertEqual([t["id"] for t in sessions.turns(self.store, "p", "s-r2")], [t1])
         self.assertEqual(sessions.turns(self.store, "p", "s-r2")[0]["from_session"], "s")
-        b = ramas.bifurcar(self.store, "p", "s", t2, incluir=True)
+        b = branches.bifurcar(self.store, "p", "s", t2, incluir=True)
         self.assertEqual(b["session"], "s-r3")
         self.assertEqual([t["objective"] for t in sessions.turns(self.store, "p", "s-r3")], ["uno", "dos"])
         # the original session stays intact (append-only)
@@ -57,27 +57,27 @@ class TestRamas(Base):
     def test_rama_de_rama_y_turnos_propios_despues(self):
         t1 = self.turno("s", "uno", "r1")
         self.turno("s", "dos", "r2")
-        r = ramas.bifurcar(self.store, "p", "s", t1, incluir=True)
+        r = branches.bifurcar(self.store, "p", "s", t1, incluir=True)
         t_b = self.turno(r["session"], "dos bis", "r2b")
         self.turno(r["session"], "tres bis", "r3b")
-        r2 = ramas.bifurcar(self.store, "p", r["session"], t_b, incluir=True)
+        r2 = branches.bifurcar(self.store, "p", r["session"], t_b, incluir=True)
         self.assertEqual(r2["session"], "s-r3")          # branch numbering follows the root session, not s-r2-r2
         objs = [t["objective"] for t in sessions.turns(self.store, "p", r2["session"])]
         self.assertEqual(objs, ["uno", "dos bis"])
         # layered context and export see the branch's entire conversation
         self.assertEqual([x["q"] for x in sessions.turnos_capas(self.store, "p", r2["session"])], ["uno", "dos bis"])
-        md = proyectos.exportar(self.store, "p", r2["session"])
+        md = projects.exportar(self.store, "p", r2["session"])
         self.assertIn("uno", md)
         self.assertIn("dos bis", md)
         self.assertNotIn("tres bis", md)
 
     def test_titulo_listado_y_evento(self):
         t1 = self.turno("s", "uno", "r1")
-        proyectos.renombrar(self.store, "p", "s", "Caché")
-        r = ramas.bifurcar(self.store, "p", "s", t1, incluir=True)
+        projects.renombrar(self.store, "p", "s", "Caché")
+        r = branches.bifurcar(self.store, "p", "s", t1, incluir=True)
         self.assertEqual(r["title"], "Caché · rama 2")
         self.turno("s-r2", "propio", "r")
-        r3 = ramas.bifurcar(self.store, "p", "s-r2", t1, incluir=True)
+        r3 = branches.bifurcar(self.store, "p", "s-r2", t1, incluir=True)
         self.assertEqual(r3["title"], "Caché · rama 3")
         rows = {(x["project"], x["session"]): x for x in sessions.listing(self.store)}
         self.assertIn(("p", "s-r2"), rows)                 # visible even before it has its own turns
@@ -90,15 +90,15 @@ class TestRamas(Base):
         self.turno("s", "uno", "r1")
         otro = self.turno("x", "ajeno", "r")
         with self.assertRaises(PolicyError):
-            ramas.bifurcar(self.store, "p", "s", otro, incluir=True)
+            branches.bifurcar(self.store, "p", "s", otro, incluir=True)
         with self.assertRaises(PolicyError):
-            ramas.bifurcar(self.store, "p", "s", "DROP TABLE", incluir=True)
+            branches.bifurcar(self.store, "p", "s", "DROP TABLE", incluir=True)
         with self.assertRaises(PolicyError):
-            ramas.bifurcar(self.store, "p", "../s", otro, incluir=True)
+            branches.bifurcar(self.store, "p", "../s", otro, incluir=True)
 
     def test_editar_el_primer_turno_no_hereda_nada(self):
         t1 = self.turno("s", "uno", "r1")
-        r = ramas.bifurcar(self.store, "p", "s", t1, incluir=False)
+        r = branches.bifurcar(self.store, "p", "s", t1, incluir=False)
         self.assertEqual(r["heredados"], 0)
         self.assertEqual(sessions.turns(self.store, "p", r["session"]), [])
 

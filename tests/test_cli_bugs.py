@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 from support_env import override_env
 
-from chorastra import app, asistente, cli, handoff, health, memory, messages, models, orquesta, policy, term
+from chorastra import app, assistant, cli, handoff, health, memory, messages, models, orchestration, policy, term
 from chorastra.store import Store
 
 
@@ -170,8 +170,8 @@ class TestCliBugsRegression(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("No eligible provider", err)
 
-        # #9 orquesta.py skip reasons
-        usables, skipped = orquesta.disponibles(
+        # #9 orchestration.py skip reasons
+        usables, skipped = orchestration.disponibles(
             ["a", "b", "c"],
             {"a": {"instalado": True, "habilitado": False, "admite_datos": True, "reserva": False}},
             0.0,
@@ -181,7 +181,7 @@ class TestCliBugsRegression(unittest.TestCase):
         self.assertEqual(skipped[0], ("a", "disabled"))
         self.assertEqual(skipped[1], ("b", "no status"))
 
-        # #10 asistente.py (`chorastra init`)
+        # #10 assistant.py (`chorastra init`)
         empty_dir = self.home / "proj"
         empty_dir.mkdir()
         rc, out, err = _run_cli(self.home, ["init", str(empty_dir)])

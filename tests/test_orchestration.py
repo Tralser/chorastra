@@ -8,52 +8,52 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from chorastra import messages, orquesta  # noqa: E402
+from chorastra import messages, orchestration  # noqa: E402
 from chorastra.policy import PolicyError  # noqa: E402
 
 
 class TestOrquestaConfig(unittest.TestCase):
     def test_get_sin_archivo_devuelve_copias_de_defecto(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            cfg1 = orquesta.get(tmp, "mi-proyecto")
-            self.assertEqual(cfg1, orquesta.DEFECTO)
+            cfg1 = orchestration.get(tmp, "mi-proyecto")
+            self.assertEqual(cfg1, orchestration.DEFECTO)
             cfg1["cadena"].append("extra")
             cfg1["ejecutores"].clear()
 
-            cfg2 = orquesta.get(tmp, "mi-proyecto")
-            self.assertEqual(cfg2, orquesta.DEFECTO)
-            self.assertEqual(orquesta.DEFECTO["cadena"], ["claude", "codex", "agy", "ollama"])
-            self.assertEqual(orquesta.DEFECTO["ejecutores"], ["agy", "ollama"])
+            cfg2 = orchestration.get(tmp, "mi-proyecto")
+            self.assertEqual(cfg2, orchestration.DEFECTO)
+            self.assertEqual(orchestration.DEFECTO["cadena"], ["claude", "codex", "agy", "ollama"])
+            self.assertEqual(orchestration.DEFECTO["ejecutores"], ["agy", "ollama"])
 
     def test_set_y_get_redondo_y_parcial(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            guardado = orquesta.set_(
+            guardado = orchestration.set_(
                 tmp,
                 "Proyecto: Alfa-1",
                 cadena=["codex", "claude"],
                 ejecutores=["ollama"],
             )
             self.assertEqual(guardado, {"cadena": ["codex", "claude"], "ejecutores": ["ollama"]})
-            self.assertEqual(orquesta.get(tmp, "Proyecto: Alfa-1"), guardado)
+            self.assertEqual(orchestration.get(tmp, "Proyecto: Alfa-1"), guardado)
 
-            parcial = orquesta.set_(tmp, "Proyecto: Alfa-1", cadena=["agy"])
+            parcial = orchestration.set_(tmp, "Proyecto: Alfa-1", cadena=["agy"])
             self.assertEqual(parcial, {"cadena": ["agy"], "ejecutores": ["ollama"]})
-            self.assertEqual(orquesta.get(tmp, "Proyecto: Alfa-1"), parcial)
+            self.assertEqual(orchestration.get(tmp, "Proyecto: Alfa-1"), parcial)
 
     def test_validacion_policy_error(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(PolicyError):
-                orquesta.set_(tmp, "Mi_Proyecto", cadena=["BadName"])
+                orchestration.set_(tmp, "Mi_Proyecto", cadena=["BadName"])
             with self.assertRaises(PolicyError):
-                orquesta.set_(tmp, "Mi_Proyecto", cadena=["claude", "claude"])
+                orchestration.set_(tmp, "Mi_Proyecto", cadena=["claude", "claude"])
             with self.assertRaises(PolicyError):
-                orquesta.set_(tmp, "Mi_Proyecto", cadena=[])
+                orchestration.set_(tmp, "Mi_Proyecto", cadena=[])
             with self.assertRaises(PolicyError):
-                orquesta.set_(tmp, "Mi_Proyecto", ejecutores=[])
+                orchestration.set_(tmp, "Mi_Proyecto", ejecutores=[])
             with self.assertRaises(PolicyError):
-                orquesta.set_(tmp, "Mi_Proyecto", cadena=[f"p{i}" for i in range(9)])
+                orchestration.set_(tmp, "Mi_Proyecto", cadena=[f"p{i}" for i in range(9)])
             with self.assertRaises(PolicyError):
-                orquesta.set_(
+                orchestration.set_(
                     tmp,
                     "Mi_Proyecto",
                     cadena=["claude", "otro"],
@@ -61,32 +61,32 @@ class TestOrquestaConfig(unittest.TestCase):
                 )
             for proyecto_invalido in ("", "-mal", "mal/ruta", "a" * 61, "salto\nlinea"):
                 with self.assertRaises(PolicyError):
-                    orquesta.set_(tmp, proyecto_invalido, cadena=["claude"])
+                    orchestration.set_(tmp, proyecto_invalido, cadena=["claude"])
 
     def test_json_roto_y_no_objeto(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             ruta = Path(tmp) / "orquestacion.json"
             ruta.write_text("{json roto", encoding="utf-8")
             with self.assertRaises(PolicyError):
-                orquesta.load(tmp)
+                orchestration.load(tmp)
 
             ruta.write_text('["no", "objeto"]', encoding="utf-8")
             with self.assertRaises(PolicyError):
-                orquesta.load(tmp)
+                orchestration.load(tmp)
 
     def test_escritura_atomica_sin_temporales(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
-            orquesta.set_(home, "proj", cadena=["claude"])
+            orchestration.set_(home, "proj", cadena=["claude"])
             archivos = [p.name for p in home.iterdir()]
             self.assertEqual(archivos, ["orquestacion.json"])
 
             with patch("chorastra.policy.os.replace", side_effect=OSError("fallo simulado")):
                 with self.assertRaises(OSError):
-                    orquesta.set_(home, "proj", cadena=["codex"])
+                    orchestration.set_(home, "proj", cadena=["codex"])
 
             self.assertEqual([p.name for p in home.iterdir()], ["orquestacion.json"])
-            self.assertEqual(orquesta.get(home, "proj")["cadena"], ["claude"])
+            self.assertEqual(orchestration.get(home, "proj")["cadena"], ["claude"])
 
 
 class TestDisponiblesYRelevable(unittest.TestCase):
@@ -106,7 +106,7 @@ class TestDisponiblesYRelevable(unittest.TestCase):
             "h": {"instalado": True, "habilitado": True, "admite_datos": True, "reserva": False, "limitado_hasta": None},
         }
         cadena = ["a", "b", "c", "d", "e", "f", "g", "h"]
-        usables, saltados = orquesta.disponibles(cadena, estado, ahora, cfg={"language": "es"})
+        usables, saltados = orchestration.disponibles(cadena, estado, ahora, cfg={"language": "es"})
 
         self.assertEqual(usables, ["f", "h"])
         self.assertEqual(
@@ -137,15 +137,15 @@ class TestDisponiblesYRelevable(unittest.TestCase):
         ]
         for status, error_class, esperado in casos:
             with self.subTest(status=status, error_class=error_class):
-                self.assertEqual(orquesta.relevable(status, error_class), esperado)
+                self.assertEqual(orchestration.relevable(status, error_class), esperado)
 
 
 class TestPromptYParsePlan(unittest.TestCase):
     def test_prompt_plan_determinista_y_sin_paquete(self) -> None:
-        p1 = orquesta.prompt_plan("", "Crear módulo", ["agy", "ollama"])
-        p2 = orquesta.prompt_plan("", "Crear módulo", ["agy", "ollama"])
+        p1 = orchestration.prompt_plan("", "Crear módulo", ["agy", "ollama"])
+        p2 = orchestration.prompt_plan("", "Crear módulo", ["agy", "ollama"])
         self.assertEqual(p1, p2)
-        expected_rule = orquesta.PLAN_RULE.replace("| ollama |", "| agy |")
+        expected_rule = orchestration.PLAN_RULE.replace("| ollama |", "| agy |")
         self.assertTrue(p1.startswith(expected_rule))
         self.assertEqual(
             p1,
@@ -155,7 +155,7 @@ class TestPromptYParsePlan(unittest.TestCase):
             "Write every task and risk in the same language as the objective.",
         )
 
-        con_paquete = orquesta.prompt_plan("CONTEXTO FIJO\nlinea 2", "Crear módulo", ["agy"])
+        con_paquete = orchestration.prompt_plan("CONTEXTO FIJO\nlinea 2", "Crear módulo", ["agy"])
         self.assertIn("\n\nCONTEXTO FIJO\nlinea 2\n\n## Available executors", con_paquete)
 
     def test_parse_plan_formatos_errores_y_recorte(self) -> None:
@@ -169,7 +169,7 @@ class TestPromptYParsePlan(unittest.TestCase):
                 "RISKS: Posible latencia",
             ]
         )
-        res = orquesta.parse_plan(texto, ["agy", "ollama"])
+        res = orchestration.parse_plan(texto, ["agy", "ollama"])
         self.assertEqual(res["riesgos"], "Posible latencia")
         self.assertEqual(
             res["pasos"],
@@ -189,12 +189,12 @@ class TestPromptYParsePlan(unittest.TestCase):
         )
 
         nueve = "\n".join(f"PASO {i} | agy | Tarea {i}" for i in range(1, 10))
-        res_recorte = orquesta.parse_plan(nueve + "\nRIESGOS: Tiempo", ["agy"])
+        res_recorte = orchestration.parse_plan(nueve + "\nRIESGOS: Tiempo", ["agy"])
         self.assertEqual(len(res_recorte["pasos"]), 8)
         self.assertEqual(res_recorte["pasos"][-1]["n"], 8)
         self.assertEqual(res_recorte["riesgos"], "Tiempo (plan trimmed to 8 steps)")
 
-        res_recorte_sin_riesgos = orquesta.parse_plan(nueve, ["agy"])
+        res_recorte_sin_riesgos = orchestration.parse_plan(nueve, ["agy"])
         self.assertEqual(len(res_recorte_sin_riesgos["pasos"]), 8)
         self.assertEqual(res_recorte_sin_riesgos["riesgos"], "(plan trimmed to 8 steps)")
 
@@ -218,7 +218,7 @@ class TestRelevoIntegrado(unittest.TestCase):
         self.tmp.cleanup()
 
     def pedir(self, cadena, ejecutores=("fake", "codex")):
-        from chorastra.orquestar import pedir_plan
+        from chorastra.orchestrator import pedir_plan
         dichos = []
         tid, plan = pedir_plan(self.store, self.cfg, self.home, "añade pruebas", "p", None, "personal",
                                list(cadena), list(ejecutores), say=dichos.append)
@@ -260,7 +260,7 @@ class TestRelevoIntegrado(unittest.TestCase):
         self.assertEqual({a["provider"] for a in self.store.task(tid)[1]}, {"fake:ratelimit"})
 
     def test_sin_comerciales_planifica_el_local_y_los_saltados_quedan_explicados(self):
-        from chorastra.orquestar import pedir_plan
+        from chorastra.orchestrator import pedir_plan
         dichos = []
         # claude and codex are not enabled in this config: skipped with a reason; the local simulated provider plans.
         tid, plan = pedir_plan(self.store, self.cfg, self.home, "x", "p", None, "work", ["claude", "codex", "fake:plan"],
@@ -271,13 +271,13 @@ class TestRelevoIntegrado(unittest.TestCase):
 
     def test_policy_refusal_stops_chain_without_resending(self):
         from chorastra import adapters as ad
-        from chorastra import orquesta
+        from chorastra import orchestration
         from chorastra.policy import PolicyError
 
         self.assertEqual(ad.classify_failure("Request refused due to usage policy violation"), "policy_refusal")
         self.assertEqual(ad.classify_failure("content_policy violation"), "policy_refusal")
         self.assertEqual(ad.classify_failure("HTTP 429 rate limit exceeded"), "rate_limited")
-        self.assertFalse(orquesta.relevable("failed", "policy_refusal"))
+        self.assertFalse(orchestration.relevable("failed", "policy_refusal"))
 
         claude_res = ad.Claude().parse(
             '{"type":"result","subtype":"refusal","is_error":true,"result":"Refused by safety policy"}',
@@ -303,7 +303,7 @@ class TestRelevoIntegrado(unittest.TestCase):
         for lang in ("en", "es"):
             with self.subTest(lang=lang):
                 from chorastra import provider_setup
-                from chorastra.orquestar import pedir_plan
+                from chorastra.orchestrator import pedir_plan
                 import tempfile as _tf
                 from chorastra.store import Store
 
@@ -337,7 +337,7 @@ class TestRelevoIntegrado(unittest.TestCase):
         self.assertEqual(len(self.store.query("SELECT id FROM tasks WHERE kind='plan'")), 1)
 
     def test_ejecutar_sin_si_no_lanza_y_con_si_lanza_cada_paso_valido_via_chorastra(self):
-        from chorastra.orquestar import ejecutar
+        from chorastra.orchestrator import ejecutar
         tid, plan, _ = self.pedir(["fake:plan"], ejecutores=("fake",))
         lanzados = []
 
@@ -356,7 +356,7 @@ class TestRelevoIntegrado(unittest.TestCase):
 
     def test_ejecutar_code_steps_with_folder_use_shared_agent_copy(self):
         import json as _j
-        from chorastra.orquestar import ejecutar
+        from chorastra.orchestrator import ejecutar
         repo = self.home / "repo"
         repo.mkdir()
         tid, _ = self.store.create_task(
@@ -416,7 +416,7 @@ class TestRelevoIntegrado(unittest.TestCase):
         self.assertTrue(any(f"changes {created_agents[-1]}" in m for m in said), said)
 
     def test_ejecutar_code_step_without_folder_warns_text_only(self):
-        from chorastra.orquestar import ejecutar
+        from chorastra.orchestrator import ejecutar
         (self.home / "config.json").write_text('{"language": "en"}\n', encoding="utf-8")
         tid, _ = self.store.create_task(
             "plan", "fix greet",
@@ -455,7 +455,7 @@ class TestRelevoIntegrado(unittest.TestCase):
             "STEP 3 | fake | shell | Run arbitrary command",
             "STEP 4 | fake | Legacy step without explicit type",
         ])
-        parsed = orquesta.parse_plan(texto, ["fake"])
+        parsed = orchestration.parse_plan(texto, ["fake"])
         pasos = parsed["pasos"]
         self.assertEqual(pasos[0]["tipo"], "edit")
         self.assertTrue(pasos[0]["valido"])
@@ -465,7 +465,7 @@ class TestRelevoIntegrado(unittest.TestCase):
         self.assertIn("invalid step type", (pasos[2]["motivo"] or "").lower())
         self.assertEqual(pasos[3]["tipo"], "text")
 
-        from chorastra.orquestar import is_code_step, render_plan
+        from chorastra.orchestrator import is_code_step, render_plan
         # Explicit type wins over verb guessing.
         self.assertTrue(is_code_step(pasos[0]))
         self.assertFalse(is_code_step(pasos[1]))
@@ -480,7 +480,7 @@ class TestRelevoIntegrado(unittest.TestCase):
     def test_plan_handoff_separate_from_objective_and_text_step_reads_shared_copy(self):
         import subprocess, tempfile as _tf
         from chorastra import agent, workcopy
-        from chorastra.orquestar import ejecutar
+        from chorastra.orchestrator import ejecutar
 
         repo_tmp = _tf.TemporaryDirectory()
         self.addCleanup(repo_tmp.cleanup)
@@ -570,8 +570,8 @@ class TestRelevoIntegrado(unittest.TestCase):
 
     def test_ejecutar_does_not_confirm_spend_by_default_and_stops_over_threshold(self):
         import json, subprocess, tempfile as _tf
-        from chorastra import permisos
-        from chorastra.orquestar import ejecutar, ejecutar_argv, plan_spend_warnings
+        from chorastra import permissions
+        from chorastra.orchestrator import ejecutar, ejecutar_argv, plan_spend_warnings
         from chorastra.policy import PolicyError
 
         repo_tmp = _tf.TemporaryDirectory()
@@ -594,7 +594,7 @@ class TestRelevoIntegrado(unittest.TestCase):
         self.assertIn("--confirm-spend", argv_confirmed)
 
         # Commercial step over project threshold stops on run and warns on dry-run.
-        permisos.set_(self.home, "demo", umbral_tokens=100)
+        permissions.set_(self.home, "demo", umbral_tokens=100)
         cfg = {
             "language": "en", "allow_commercial": True, "auto_commercial": False,
             "providers": {"claude": {"enabled": True, "data": ["personal"]}},
@@ -641,10 +641,10 @@ class TestRelevoIntegrado(unittest.TestCase):
         self.assertIn("--confirm-spend", calls[0])
 
     def test_parse_plan_omitted_executor_adorned_types_synonyms_and_invalid_step_gate(self):
-        from chorastra.orquestar import ejecutar
+        from chorastra.orchestrator import ejecutar
         from chorastra.policy import PolicyError
 
-        prompt = orquesta.prompt_plan("", "Add check", ["qwen-test", "oss-test"])
+        prompt = orchestration.prompt_plan("", "Add check", ["qwen-test", "oss-test"])
         self.assertIn("STEP 1 | qwen-test | edit |", prompt)
         self.assertNotIn("| ollama |", prompt)
 
@@ -658,7 +658,7 @@ class TestRelevoIntegrado(unittest.TestCase):
             "STEP 7 | qwen-test | code | Refactor parser",
             "STEP 8 | qwen-test | texto | Describe flow",
         ])
-        parsed = orquesta.parse_plan(texto, ["qwen-test", "oss-test"])
+        parsed = orchestration.parse_plan(texto, ["qwen-test", "oss-test"])
         pasos = parsed["pasos"]
         self.assertEqual(len(pasos), 8)
         self.assertTrue(all(p["valido"] for p in pasos), pasos)
@@ -715,10 +715,10 @@ class TestRelevoIntegrado(unittest.TestCase):
 
     def test_step_type_resolved_once_on_server_and_consistent_in_api_and_execution(self):
         from chorastra import ui_routes
-        from chorastra.orquestar import is_code_step
+        from chorastra.orchestrator import is_code_step
 
         # Legacy 3-column plan without explicit type resolves and saves tipo once in parse_plan.
-        parsed = orquesta.parse_plan(
+        parsed = orchestration.parse_plan(
             "STEP 1 | fake | Create helper.py\nSTEP 2 | fake | Explain helper.py",
             ["fake"],
         )
@@ -759,7 +759,7 @@ class TestRelevoIntegrado(unittest.TestCase):
 
     def test_text_step_without_named_files_attaches_small_repo_or_lists_large_repo(self):
         import tempfile as _tf
-        from chorastra.orquestar import ejecutar
+        from chorastra.orchestrator import ejecutar
 
         # Small folder: text step naming no files attaches all safe files (skipping .env).
         small_tmp = _tf.TemporaryDirectory()

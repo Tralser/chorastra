@@ -443,7 +443,7 @@ def cmd_account(a):
 
 
 def _cmd_consumo_lazy(a):
-    from .consumo import cmd as cmd_consumo
+    from .usage import cmd as cmd_consumo
     return cmd_consumo(a)
 
 

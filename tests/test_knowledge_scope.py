@@ -8,14 +8,14 @@ import unittest
 import urllib.request
 from pathlib import Path
 
-from chorastra import proyectos, ui
+from chorastra import projects, ui
 
 
 class KnowledgeScopeTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name)
-        self.proj_dir = proyectos.carpeta(self.home, "demo") / "conocimiento"
+        self.proj_dir = projects.carpeta(self.home, "demo") / "conocimiento"
         self.proj_dir.mkdir(parents=True)
         (self.proj_dir / "frontend.md").write_text(
             "<!-- scope: ui/**, *.js, *.css -->\nButton contrast rules for layout styles and sidebar spacing.\n",
@@ -34,35 +34,35 @@ class KnowledgeScopeTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_extract_knowledge_scope_parses_and_strips_directive(self):
-        pats, clean = proyectos.extract_knowledge_scope("<!-- scope: docs/**, *.md -->\nBody line\n")
+        pats, clean = projects.extract_knowledge_scope("<!-- scope: docs/**, *.md -->\nBody line\n")
         self.assertEqual(pats, ["docs/**", "*.md"])
         self.assertNotIn("scope:", clean)
         self.assertEqual(clean.strip(), "Body line")
 
-        pats_py, clean_py = proyectos.extract_knowledge_scope("# scope: *.py\nprint(1)\n")
+        pats_py, clean_py = projects.extract_knowledge_scope("# scope: *.py\nprint(1)\n")
         self.assertEqual(pats_py, ["*.py"])
         self.assertEqual(clean_py.strip(), "print(1)")
 
-        pats_none, clean_none = proyectos.extract_knowledge_scope("No directive here\n")
+        pats_none, clean_none = projects.extract_knowledge_scope("No directive here\n")
         self.assertEqual(pats_none, [])
         self.assertEqual(clean_none, "No directive here\n")
 
     def test_seleccionar_conocimiento_filters_by_active_paths_and_strips_header(self):
         q = "layout styles sidebar spacing"
         # Active JS file includes frontend + general, skips backend at 0 tokens.
-        res_js = proyectos.seleccionar_conocimiento(self.home, "demo", q, active_paths=["chorastra/ui_chat.js"])
+        res_js = projects.seleccionar_conocimiento(self.home, "demo", q, active_paths=["chorastra/ui_chat.js"])
         names_js = {f["nombre"] for f in res_js["fragmentos"]}
         self.assertEqual(names_js, {"frontend.md", "general.md"})
         self.assertNotIn("<!-- scope:", res_js["text"])
 
         # Active Python file includes backend + general, skips frontend.
-        res_py = proyectos.seleccionar_conocimiento(self.home, "demo", q, active_paths=["chorastra/store.py"])
+        res_py = projects.seleccionar_conocimiento(self.home, "demo", q, active_paths=["chorastra/store.py"])
         names_py = {f["nombre"] for f in res_py["fragmentos"]}
         self.assertEqual(names_py, {"backend.py", "general.md"})
         self.assertNotIn("# scope:", res_py["text"])
 
         # When no active paths are known, all three remain eligible.
-        res_all = proyectos.seleccionar_conocimiento(self.home, "demo", q)
+        res_all = projects.seleccionar_conocimiento(self.home, "demo", q)
         names_all = {f["nombre"] for f in res_all["fragmentos"]}
         self.assertEqual(names_all, {"frontend.md", "backend.py", "general.md"})
 

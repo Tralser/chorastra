@@ -14,7 +14,7 @@ import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
-from chorastra import cli, permisos, pruebas, ui
+from chorastra import cli, permissions, project_tests, ui
 from chorastra.policy import load_config
 
 
@@ -48,41 +48,41 @@ class AttachFailuresTests(unittest.TestCase):
             "AssertionError: 4 != 5\n"
             "ok line after\n"
         )
-        extracted = pruebas.extract_failures(sample, max_chars=2000)
+        extracted = project_tests.extract_failures(sample, max_chars=2000)
         self.assertIn("FAIL: test_sum", extracted)
         self.assertIn("AssertionError: 4 != 5", extracted)
         self.assertNotIn("noise line 5\n", extracted)
         self.assertNotIn("noise line 10\n", extracted)
 
-        capped = pruebas.extract_failures("FAIL: big\n" + ("x" * 5000), max_chars=300)
+        capped = project_tests.extract_failures("FAIL: big\n" + ("x" * 5000), max_chars=300)
         self.assertLessEqual(len(capped), 300)
         self.assertTrue(capped.endswith("[truncated]"))
 
     def test_project_failures_unconfigured_pass_and_scrubbed_fail(self):
-        res_none = pruebas.project_failures(self.home, "pnone", self.repo)
+        res_none = project_tests.project_failures(self.home, "pnone", self.repo)
         self.assertFalse(res_none["configured"])
         self.assertEqual(res_none["summary"], "")
 
-        permisos.set_(self.home, "pok", pruebas=["python", "-c", "print('all green')"], pruebas_timeout_s=30)
-        res_ok = pruebas.project_failures(self.home, "pok", self.repo)
+        permissions.set_(self.home, "pok", pruebas=["python", "-c", "print('all green')"], pruebas_timeout_s=30)
+        res_ok = project_tests.project_failures(self.home, "pok", self.repo)
         self.assertTrue(res_ok["configured"])
         self.assertTrue(res_ok["ok"])
         self.assertEqual(res_ok["summary"], "")
 
         fake_tok = "ghp_" + "Q" * 32
-        permisos.set_(
+        permissions.set_(
             self.home, "pfail",
             pruebas=["python", "-c", f"import sys; print('FAIL: broken tok={fake_tok}'); sys.exit(1)"],
             pruebas_timeout_s=30,
         )
-        res_fail = pruebas.project_failures(self.home, "pfail", self.repo)
+        res_fail = project_tests.project_failures(self.home, "pfail", self.repo)
         self.assertTrue(res_fail["configured"])
         self.assertFalse(res_fail["ok"])
         self.assertIn("FAIL: broken", res_fail["summary"])
         self.assertNotIn(fake_tok, res_fail["summary"])
 
     def test_cli_ask_estimate_with_checks_en_and_es(self):
-        permisos.set_(
+        permissions.set_(
             self.home, "chkproj",
             pruebas=["python", "-c", "import sys; print('AssertionError: expected 1'); sys.exit(2)"],
             pruebas_timeout_s=30,
@@ -103,7 +103,7 @@ class AttachFailuresTests(unittest.TestCase):
             self.assertIn(expected, err.getvalue())
 
     def test_http_api_checks_endpoint(self):
-        permisos.set_(
+        permissions.set_(
             self.home, "webchk",
             pruebas=["python", "-c", "import sys; print('ERROR: test_boom'); sys.exit(1)"],
             pruebas_timeout_s=30,

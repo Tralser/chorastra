@@ -1,4 +1,4 @@
-"""Tests for chorastra.asistente and the `chorastra nuevo` subcommand."""
+"""Tests for chorastra.assistant and the `chorastra nuevo` subcommand."""
 from __future__ import annotations
 
 import contextlib
@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from chorastra.asistente import aplicar, diagnosticar
+from chorastra.assistant import aplicar, diagnosticar
 from chorastra.cli import main as cli_main
 
 

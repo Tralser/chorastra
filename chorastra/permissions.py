@@ -133,10 +133,10 @@ def set_(home: str | Path, proyecto: str, **cambios) -> dict:
             raise PolicyError(f"umbral_tokens inválido: {umbral!r}")
         entry["umbral_tokens"] = umbral
     if "pruebas" in cambios or "pruebas_timeout_s" in cambios:
-        from . import pruebas
+        from . import project_tests
         argv = cambios.get("pruebas", entry.get("pruebas"))
-        timeout = cambios.get("pruebas_timeout_s", entry.get("pruebas_timeout_s", pruebas.TIMEOUT))
-        pruebas.validate(argv, timeout)
+        timeout = cambios.get("pruebas_timeout_s", entry.get("pruebas_timeout_s", project_tests.TIMEOUT))
+        project_tests.validate(argv, timeout)
         entry.update(pruebas=argv, pruebas_timeout_s=timeout)
     if "allow_paths" in cambios:
         entry["allow_paths"] = _validate_path_patterns(cambios["allow_paths"], "allow_paths")

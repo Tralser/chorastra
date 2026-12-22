@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from chorastra.policy import PolicyError
-from chorastra.proyectos import (
+from chorastra.projects import (
     agregar_conocimiento,
     buscar,
     carpeta,
@@ -285,7 +285,7 @@ class TestTroceo(unittest.TestCase):
     """Blocks that together exceed ~800 characters are split while preserving their line numbers."""
 
     def test_bloques_largos_se_separan_con_lineas_correctas(self):
-        from chorastra.proyectos import _trocear_archivo
+        from chorastra.projects import _trocear_archivo
         largo = "relleno " * 70
         texto = "\n".join([largo, "", "arquitectura sqlite", largo, "", largo])
         frs = _trocear_archivo("a.md", texto)
@@ -297,7 +297,7 @@ class TestCredenciales(unittest.TestCase):
         from unittest.mock import patch
 
         from chorastra.policy import PolicyError
-        from chorastra.proyectos import agregar_conocimiento
+        from chorastra.projects import agregar_conocimiento
 
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
@@ -314,7 +314,7 @@ class TestCredenciales(unittest.TestCase):
 
     def test_archivo_protegido_no_se_copia(self):
         from chorastra.policy import PolicyError
-        from chorastra.proyectos import agregar_conocimiento, listar_conocimiento
+        from chorastra.projects import agregar_conocimiento, listar_conocimiento
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "home"
             sec = Path(tmp) / ".ssh"

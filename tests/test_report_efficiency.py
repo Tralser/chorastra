@@ -110,14 +110,14 @@ class ReportEfficiencyTests(unittest.TestCase):
     def test_bundle_selective_export_excludes_requested_sections(self):
         import io
         import zipfile
-        from chorastra import bundle, policy, proyectos
+        from chorastra import bundle, policy, projects
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             store = Store(home / "chorastra.db")
             cfg = policy.load_config(home)
-            proyectos.guardar_instrucciones(home, "demo", "Keep answers concise.")
+            projects.guardar_instrucciones(home, "demo", "Keep answers concise.")
             store.add_note("decision", "Use stdlib only.", project="demo")
-            kdir = proyectos.carpeta(home, "demo") / "conocimiento"
+            kdir = projects.carpeta(home, "demo") / "conocimiento"
             kdir.mkdir(parents=True, exist_ok=True)
             (kdir / "guide.md").write_text("# Guide\nDetails\n", encoding="utf-8")
 

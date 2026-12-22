@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from pathlib import PurePosixPath
 
-from . import agent, permisos, workcopy
+from . import agent, permissions, workcopy
 from .policy import DATA_CLASSES, PolicyError
 
 AGENT_PROVIDERS = tuple(agent.AGENTS)
@@ -62,7 +62,7 @@ def own_python_changes(data: dict, root: Path) -> bool:
 
 
 def restart_check(store, home: Path, root: Path, tid: str, force: bool) -> dict:
-    from . import pruebas
+    from . import project_tests
     data = get_changes(store, tid)
     if not own_python_changes(data, root):
         raise PolicyError("La tarea no aplicó cambios Python en esta instalación de Chorastra.")
@@ -73,7 +73,7 @@ def restart_check(store, home: Path, root: Path, tid: str, force: bool) -> dict:
         if previous is None or previous["rc"] == 0:
             raise PolicyError("Primero prueba la carpeta real.")
     else:
-        result = pruebas.task_tests(store, home, tid, "real")
+        result = project_tests.task_tests(store, home, tid, "real")
         if not result.get("resultado"):
             return {"restart": False, "error": "Configura o confirma el comando con Probar carpeta real."}
         if result["resultado"]["rc"] != 0:
@@ -175,8 +175,8 @@ def post_apply(store, tid: str, selection) -> dict:
         res["partial"] = True
     if res["applied"]:
         store.set_meta(tid, "agent.applied", applied=res, undone=None)      # same shape as `chorastra apply`
-        permisos.record(store, tid, "aplicar", "ui", archivos=res["applied"])
-        from .ficha_cli import al_terminar
+        permissions.record(store, tid, "aplicar", "ui", archivos=res["applied"])
+        from .brief_cli import al_terminar
         al_terminar(store, store.path.parent, tid)
     return res
 
@@ -204,9 +204,9 @@ def post_undo(store, home: Path, tid: str) -> dict:
         raise LookupError(str(exc)) from exc
     res = workcopy.undo_apply(info, home, cp_rel)
     store.set_meta(tid_res, "agent.undone", undone=res)
-    permisos.record(store, tid_res, "deshacer", "ui", archivos=res["reverted"])
+    permissions.record(store, tid_res, "deshacer", "ui", archivos=res["reverted"])
     if res.get("undone") or res.get("reverted"):
-        from .ficha_cli import quitar_hecho_tarea
+        from .brief_cli import quitar_hecho_tarea
         quitar_hecho_tarea(store, home, tid_res)
     return {"task": tid_res, **res}
 
@@ -216,7 +216,7 @@ def post_discard(store, tid: str) -> dict:
     info = _info_or_404(store, tid)
     workcopy.discard(info, home=store.path.parent)
     store.set_meta(tid, "agent.discarded", discarded=True)
-    permisos.record(store, tid, "descartar", "ui")
+    permissions.record(store, tid, "descartar", "ui")
     return {"discarded": True, "task": tid}
 
 

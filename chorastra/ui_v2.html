@@ -6,9 +6,8 @@
 <title>Chorastra</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>
-  /* D43 · dirección «Planetario» (maqueta docs/maqueta-v2.html, aprobada el 17-12-2026): un instrumento de latón
-     donde los modelos orbitan el núcleo según su papel. Solo fuentes del sistema (CSP 'self'). Sin animaciones:
-     en reposo la página no pide ningún cuadro. */
+  /* Planetarium: a brass instrument where the models orbit the core according to their role.
+     System fonts only (CSP 'self'). At rest, the page requests no frames. */
   :root {
     color-scheme: dark;
     --night: #080c17; --deep: #0c1324; --plate: #101a30; --plate-2: #15203a;
@@ -24,7 +23,7 @@
     --serif-s: "Sitka Small", "Sitka Text", Georgia, serif;
     --num: Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif;
     --code: "Cascadia Code", "Cascadia Mono", Consolas, monospace;
-    /* nombres de la página clásica, para ui_md.js y lo que aún los use */
+    /* classic page names, for ui_md.js and whatever still uses them */
     --bg: var(--night); --pane: var(--plate); --raise: var(--plate-2); --edge: var(--brass-line); --tx: var(--parch);
     --dim: var(--muted); --idle: var(--faint); --warn: var(--amber); --mono: var(--code); --sans: var(--serif-s);
   }
@@ -46,7 +45,7 @@
 
   .app { display: grid; grid-template-columns: 264px minmax(0, 1fr) auto; height: 100%; }
 
-  /* ---------------- barra lateral: el índice del observatorio ---------------- */
+  /* ---------------- sidebar: the observatory index ---------------- */
   .side { border-right: 1px solid var(--brass-line); display: flex; flex-direction: column; min-height: 0;
     background: linear-gradient(180deg, #0b1222cc, #080c17ee); }
   .brand { display: flex; align-items: center; gap: 11px; padding: var(--gutter) var(--gutter) var(--space-16); font: 600 19px var(--serif-h); letter-spacing: .02em; }
@@ -90,7 +89,7 @@
   .results .su { font: italic 13px var(--serif-s); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .results .none { color: var(--faint); font: italic 13.5px var(--serif-s); padding: 6px 10px; }
 
-  /* esferas de cuota: diales de latón */
+  /* quota spheres: brass dials */
   .dials { border-top: 1px solid var(--brass-line); padding: 14px 16px 10px; display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-6);
     background: none; border-left: 0; border-right: 0; border-bottom: 0; text-align: center; }
   .dials:hover .dial span { color: var(--parch); }
@@ -110,7 +109,7 @@
   .foot button.k { margin-left: auto; }
   .foot button.k:hover kbd { color: var(--parch); border-color: var(--brass-dim); }
 
-  /* ---------------- centro ---------------- */
+  /* ---------------- center ---------------- */
   .main { container: center / inline-size; display: flex; flex-direction: column; min-width: 0; min-height: 0; position: relative; }
   .top { display: flex; align-items: baseline; gap: 14px; padding: 18px 28px 0; min-width: 0; }
   .top h1 { margin: 0; font: 600 23px/1.2 var(--serif-h); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -130,7 +129,7 @@
   .ghost[aria-pressed="true"] { color: var(--amber); }
   .ghost svg { width: 15px; height: 15px; }
 
-  /* el planetario: la red del chat, siempre a la vista */
+  /* the planetarium: the chat's network, always visible */
   .orrery { position: relative; margin: 6px 28px 0; border-bottom: 1px solid var(--brass-line); flex: none; }
   .orrery svg.sky { display: block; width: 100%; height: clamp(150px, 26vh, 230px); }
   .orrery.folded svg.sky { height: 0; }
@@ -147,10 +146,10 @@
   .legend { position: absolute; right: 0; bottom: 10px; display: flex; gap: 14px; font: 12px var(--serif-s); color: var(--muted); text-align: right; pointer-events: none; }
   .legend i { display: inline-block; width: 14px; border-top: 1px solid; vertical-align: middle; margin-right: 6px; }
   .fold { position: absolute; left: -10px; top: 4px; }
-  .fold[aria-pressed="true"] svg { transform: rotate(180deg); }   /* plegado: la flecha apunta a desplegar */
+  .fold[aria-pressed="true"] svg { transform: rotate(180deg); }   /* folded: the arrow points to unfold */
   .orrery .fsum { position: absolute; left: 96px; top: 7px; font: italic 13px var(--serif-s); color: var(--muted); }
 
-  .scroll { flex: 1; overflow: hidden auto; min-height: 0; container-type: inline-size; }   /* el registro nunca se desplaza de lado; el código, en su caja */
+  .scroll { flex: 1; overflow: hidden auto; min-height: 0; container-type: inline-size; }   /* the log never scrolls sideways; code scrolls in its own box */
   .log { max-width: 780px; margin: 0 auto; padding: 22px 28px 36px; display: grid; gap: 22px; }
   .entry { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: var(--space-16); }
   .when { text-align: right; padding-top: 3px; color: var(--faint); font: 12.5px var(--num); font-variant-numeric: tabular-nums; }
@@ -179,7 +178,7 @@
   .empty-state small { display: block; color: var(--muted); font-size: inherit; }
   .empty { color: var(--muted); font: italic 15px var(--serif-s); max-width: 60ch; margin: 30px auto 0; text-align: center; }
 
-  /* respuestas en markdown (ui_md.js) */
+  /* Markdown answers (ui_md.js) */
   .md { word-break: break-word; }
   .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
   .md p, .md ul, .md ol, .md blockquote, .md table, .md .codeblock { margin: 0 0 10px; }
@@ -221,7 +220,7 @@
   .md table { border-collapse: collapse; display: block; overflow-x: auto; font: 13.5px var(--serif-s); }
   .md th, .md td { border-bottom: 1px solid var(--brass-line); padding: 4px 10px 4px 0; text-align: left; }
   .md th { color: var(--muted); font-weight: 600; }
-  .md .cursor { color: var(--live); }   /* fijo: sin parpadeo */
+  .md .cursor { color: var(--live); }   /* fixed: no flicker */
   .live-prog { margin-top: 6px; border: 1px solid var(--brass-line); border-left: 2px solid var(--live);
     border-radius: var(--radius); background: var(--plate); padding: 8px 12px; display: grid; gap: var(--space-6); }
   .live-prog.compact { padding: 6px 10px; gap: var(--space-4); margin-top: 0; }
@@ -281,7 +280,7 @@
   .delta { display: inline-flex; gap: var(--space-10); align-items: baseline; font: 13px var(--num); }
   .add { color: var(--ok); } .del { color: var(--bad); }
   .suggest { font: italic 14px var(--serif-s); color: var(--amber); background: none; border: 0; border-bottom: 1px dotted var(--amber); padding: 0; }
-  /* acciones de un turno: discretas, visibles al pasar o con el foco */
+  /* actions on a turn: discreet, visible on hover or focus */
   .tacts { display: flex; gap: 2px; margin-top: 8px; flex-wrap: wrap; align-items: center; visibility: hidden; }
   .entry:hover .tacts, .entry:focus-within .tacts, .tacts.keep { visibility: visible; }
   .tacts .ghost { padding: 1px 8px; font-size: 13px; }
@@ -295,7 +294,7 @@
   .memo-r .ghost { padding: 0 4px; } .memo-s { color: var(--muted); font-style: italic; }
   .memo-r.rejected .memo-t { color: var(--muted); text-decoration: line-through; }
 
-  /* ---------------- compositor ---------------- */
+  /* ---------------- composer ---------------- */
   .composer { position: relative; max-width: 780px; width: calc(100% - 56px); margin: 0 auto 22px; border: 1px solid var(--brass-dim); border-radius: var(--radius);
     background: #0b1222e6; padding: 12px 14px 10px 16px; flex: none; }
   .ctx-excluded { display: flex; flex-wrap: wrap; gap: var(--space-6); margin-bottom: 8px; }
@@ -392,7 +391,7 @@
   .chips { display: flex; flex-wrap: wrap; gap: var(--space-6); margin-bottom: 8px; }
   .chips button { background: none; border: 1px solid var(--brass-line); border-radius: var(--radius); padding: 0 8px; font: 13px var(--serif-s); color: var(--muted); }
   .chips button:hover { border-color: var(--bad); color: var(--parch); }
-  /* confirmación antes de gastar o de algo irreversible: vista previa de la CLI en seco o estimación */
+  /* confirmation before spending or doing something irreversible: dry-run CLI preview or estimate */
   .gate { border-bottom: 1px solid var(--brass-line); margin: -2px 0 10px; padding: 0 0 10px; }
   .gate h4 { margin: 0 0 4px; font: 600 14px var(--serif-s); color: var(--amber); }
   .gate pre { margin: 0 0 8px; font: 12.5px/1.55 var(--code); color: var(--muted); white-space: pre-wrap; max-height: 180px; overflow: auto; }
@@ -437,7 +436,7 @@
   .froots button { background: none; border: 1px solid var(--brass-line); border-radius: var(--radius); padding: 0 6px; font: 12px var(--code); color: var(--muted); }
   .menu .btn { width: 100%; margin-top: 6px; }
 
-  /* ---------------- panel derecho, bajo demanda ---------------- */
+  /* ---------------- right panel, on demand ---------------- */
   .panel { position: relative; z-index: 10; width: 0; overflow: hidden;
     border-left: 1px solid var(--brass-line); background: #0a1120; transition: width .2s ease; }
   .panel.open { width: clamp(380px, 34vw, 540px); }
@@ -498,7 +497,7 @@
   .splitbar .paid { background: var(--brass); }
   .msub { margin: 12px 0 6px; font: 600 13.5px var(--serif-h); color: var(--muted); }
 
-  /* ---------------- inicio del proyecto y ajustes ---------------- */
+  /* ---------------- project home and settings ---------------- */
   .home { max-width: 900px; margin: 0 auto; padding: 8px 28px 40px; display: grid; grid-template-columns: minmax(0, 1fr) 290px; gap: 36px; }
   .home.one { grid-template-columns: minmax(0, 1fr); max-width: 760px; }
   .home h2 { font: 600 16px var(--serif-h); margin: 18px 0 8px; display: flex; align-items: baseline; }
@@ -646,8 +645,8 @@
     .composer { width: calc(100% - 24px); }
   }
 
-  /* ---------- D44: ruedas de opciones, hilos, papelera, orquestador en un clic ---------- */
-  /* D46: los «⋯» van a un lado, en su propio sitio: un clic en la fila entra; los puntos abren las opciones */
+  /* ---------- option wheels, threads, trash, one-click orchestrator ---------- */
+  /* "⋯" buttons sit to one side in their own space: clicking the row enters; the dots open the options */
   .prow, .chats li { display: flex; align-items: center; gap: 2px; }
   .prow > .pb, .chats li > button:first-child { flex: 1; min-width: 0; }
   .wheel { flex: none; width: 24px; height: 24px; padding: 0; display: grid; place-items: center; background: none;
@@ -666,7 +665,7 @@
   .orch svg { width: 13px; height: 13px; color: var(--muted); }
   .orch:hover, .orch[aria-expanded="true"] { border-color: var(--brass); color: var(--amber); }
   .orrery.folded .orch { top: 4px; bottom: auto; left: auto; right: 0; }
-  .orrery.folded .legend { display: none; }      /* plegado: el selector del orquestador ocupa esa esquina */
+  .orrery.folded .legend { display: none; }      /* folded: the orchestrator picker takes that corner */
   .crew button.pick { display: inline-flex; gap: var(--space-6); align-items: center; background: none; border: 1px solid var(--brass-line); border-radius: var(--radius);
     padding: 0 6px 0 4px; font: 14px var(--serif-s); color: var(--parch); }
   .crew button.pick:hover { border-color: var(--brass); color: var(--amber); }
@@ -700,7 +699,7 @@
   .clist li.off .ti { color: var(--muted); }
   .clist li.off .wh { display: flex; gap: var(--space-4); }
 
-  /* ---------- D44: vida. Transiciones al pasar y al aparecer; el movimiento continuo solo mientras algo trabaja ---------- */
+  /* ---------- life: transitions on hover and on appearing; continuous movement only while something works ---------- */
   button, .mitem, .chip, .ghost, .clist li .ti, .proj > button, .chats button:not(.wheel) { transition: color .14s, background-color .14s, border-color .14s, box-shadow .14s; }
   .menu, .gate { transition: opacity .14s ease-out, translate .14s ease-out; }
   @starting-style { .menu, .gate { opacity: 0; translate: 0 4px; } }
@@ -712,7 +711,7 @@
   .orrery .core { cursor: pointer; }
   .orrery .core:hover circle, .orrery .core:focus-visible circle { filter: drop-shadow(0 0 7px #f0b046bb); }
   .orrery .core:focus { outline: none; }
-  /* D46: consilio en tarjetas, lado a lado */
+  /* council as cards, side by side */
   .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(250px, 100%), 1fr)); gap: var(--space-10); margin-top: 8px; }
   .card { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--brass-line); border-radius: var(--radius); background: #0b1222cc;
     transition: border-color .14s; }
@@ -731,10 +730,10 @@
   .card footer .ghost { padding: 1px 8px; font-size: 13px; }
   .card footer .pick { font: italic 12.5px var(--serif-s); color: var(--amber); padding-left: 4px; }
   .entry.consilio > div { min-width: 0; }
-  /* el consilio usa el ancho que sobra a los lados del registro, hasta 180 px por lado */
+  /* the council uses the spare width beside the log, up to 180 px per side */
   .entry.consilio { margin-inline: calc(-1 * clamp(0px, (100cqw - 780px) / 2, 180px)); }
   .consilio .chelp { font: italic 13px var(--serif-s); color: var(--faint); margin: 2px 0 0; }
-  /* D46: ajustes claros */
+  /* clear settings */
   .orchs { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: var(--space-8); margin-bottom: 6px; }
   .ocard { display: flex; gap: var(--space-10); align-items: center; padding: var(--card-inset); text-align: left; background: none; border: 1px solid var(--brass-line); border-radius: var(--radius); color: var(--parch); }
   .ocard:hover { border-color: var(--brass-dim); }
@@ -772,15 +771,15 @@
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
   <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/></symbol>
   <symbol id="i-fold" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
-  <!-- un proyecto = una pequeña órbita con su satélite del color del proyecto -->
+  <!-- a project = a small orbit with a satellite in the project's color -->
   <symbol id="o-proj" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-opacity=".55"/><circle cx="8" cy="8" r="1.8" fill="currentColor" fill-opacity=".7"/></symbol>
-  <!-- el botón de enviar: el logo Órbita en latón -->
+  <!-- the send button: the Orbit logo in brass -->
   <symbol id="o-send" viewBox="0 0 64 64"><circle cx="32" cy="32" r="13" fill="none" stroke="#c9a45c" stroke-width="3"/><circle cx="32" cy="32" r="4.5" fill="#c9a45c"/><circle cx="41.2" cy="22.8" r="5.5" fill="#f0b046"/></symbol>
 </svg>
 
 <a class="skip" href="#main">{{skip_to_main}}</a>
 <div class="app">
-  <!-- ======================= barra lateral ======================= -->
+  <!-- ======================= sidebar ======================= -->
   <aside class="side" aria-label="{{projects_and_chats}}">
     <div class="brand">
       <svg viewBox="0 0 64 64" aria-hidden="true"><use href="/favicon.svg#orbit"/></svg>
@@ -797,7 +796,7 @@
     </div>
   </aside>
 
-  <!-- ======================= centro ======================= -->
+  <!-- ======================= center ======================= -->
   <main class="main" id="main" tabindex="-1">
     <div class="top">
       <h1 id="title">Chorastra</h1>
@@ -812,7 +811,7 @@
       </div>
     </div>
 
-    <!-- ---------- vista chat ---------- -->
+    <!-- ---------- chat view ---------- -->
     <div id="v-chat" style="display:contents">
       <div class="orrery" id="orrery" aria-label="{{planetarium_details}}">
         <svg class="sky" id="sky" viewBox="0 0 760 230" preserveAspectRatio="xMidYMid meet" role="group" aria-label="{{planetarium}}"></svg>
@@ -826,10 +825,10 @@
       </div>
     </div>
 
-    <!-- ---------- inicio del proyecto, ajustes ---------- -->
+    <!-- ---------- project home, settings ---------- -->
     <div class="scroll" id="v-page" hidden></div>
 
-    <!-- ---------- compositor ---------- -->
+    <!-- ---------- composer ---------- -->
     <div class="composer" id="composer">
       <div class="mention-menu" id="mentionMenu" role="listbox" hidden aria-label="{{mention_autocomplete_label}}"></div>
       <div class="gate" id="gate" hidden role="alertdialog" aria-modal="true" aria-label="{{confirmation}}"></div>
@@ -877,7 +876,7 @@
     <p class="hint" id="hint" role="status"></p>
   </main>
 
-  <!-- ======================= panel derecho ======================= -->
+  <!-- ======================= right panel ======================= -->
   <aside class="panel" id="panel" aria-label="{{panel}}" inert>
     <div class="pin">
       <div class="ptop">

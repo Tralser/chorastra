@@ -1,6 +1,6 @@
 "use strict";
 /* =====================================================================================================
-   Inicio del proyecto y ajustes
+   Project home and settings
    ===================================================================================================== */
 let pageSeq = 0;
 async function renderPage() {
@@ -15,7 +15,7 @@ async function renderPage() {
   } else if (view.kind === "welcome") {
     if (box.dataset.k === `welcome:${view.project}` && box.querySelector(".wizard")) return;
     keepFocus(box, () => { box.textContent = ""; box.append(welcomeEl()); });
-  } else {           // D46: se dibuja al momento; el sondeo no la rehace (perdía lo que tocabas); la salud llega después
+  } else {           // drawn at once; polling does not rebuild it (that would lose what you were touching); health arrives later
     if (box.dataset.k === `settings:${view.project}` && box.querySelector(".settings")) { paintHealth(); return; }
     keepFocus(box, () => { box.textContent = ""; box.append(settingsEl()); });
     loadHealth(false);
@@ -87,7 +87,7 @@ function notifyDone() {
   wasLive = live;
 }
 
-/* arranque */
+/* startup */
 setMode(mode);
 paintChips();
 bootAuth().then(() => refresh()).then(async () => {

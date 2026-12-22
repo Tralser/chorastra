@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from chorastra import bundle, cli, messages, proyectos, templates, ui
+from chorastra import bundle, cli, messages, projects, templates, ui
 from chorastra.policy import PolicyError
 from chorastra.store import Store
 
@@ -109,7 +109,7 @@ class ProjectTemplates(unittest.TestCase):
             archive.writestr("templates.json", json.dumps([{"name": "Review", "body": False}]))
         with self.assertRaises(PolicyError):
             bundle.import_bundle(self.home, self.store, raw.getvalue())
-        self.assertFalse((proyectos.carpeta(self.home, "demo") / "instrucciones.md").exists())
+        self.assertFalse((projects.carpeta(self.home, "demo") / "instrucciones.md").exists())
         self.assertEqual(templates.list_templates(self.store, "demo"), [])
 
     def test_local_api_saves_edits_fills_and_removes_without_creating_tasks(self):

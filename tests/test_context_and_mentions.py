@@ -14,7 +14,7 @@ from urllib.parse import urlencode
 from pathlib import Path
 from unittest.mock import patch
 
-from chorastra import cli, consumo, mentions, messages, provider_setup, proyectos, sessions, ui
+from chorastra import cli, usage, mentions, messages, provider_setup, projects, sessions, ui
 from chorastra.policy import PolicyError, load_config
 from chorastra.store import Store
 
@@ -115,7 +115,7 @@ class TestCliBreakdownAndMentions(unittest.TestCase):
             home = Path(tmp)
             repo = _make_repo(Path(repo_tmp))
             (repo / "app.py").write_text("def greet():\n    return 'changed'\n", encoding="utf-8")
-            proyectos.guardar_instrucciones(home, "demo", "Always keep answers short and exact.")
+            projects.guardar_instrucciones(home, "demo", "Always keep answers short and exact.")
             store = Store(home / "chorastra.db")
             store.add_note("rule", "Never invent metrics.", project="demo")
             store.create_task(
@@ -149,7 +149,7 @@ class TestCliBreakdownAndMentions(unittest.TestCase):
     def test_memoria_partes_separates_instructions_and_memory(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
-            proyectos.guardar_instrucciones(home, "proj", "Rule one.")
+            projects.guardar_instrucciones(home, "proj", "Rule one.")
             store = Store(home / "chorastra.db")
             store.add_note("rule", "Note one.", project="proj")
             parts = sessions.memoria_partes(home, "proj", store, "check")
@@ -166,7 +166,7 @@ class TestApiContextAndMentions(unittest.TestCase):
             home = Path(tmp)
             repo = _make_repo(Path(repo_tmp))
             (repo / "app.py").write_text("def greet():\n    return 'modified'\n", encoding="utf-8")
-            proyectos.guardar_instrucciones(home, "demo", "Keep responses compact.")
+            projects.guardar_instrucciones(home, "demo", "Keep responses compact.")
             srv, _ = ui.make_server(0, home)
             port = srv.server_address[1]
             threading.Thread(target=srv.serve_forever, daemon=True).start()

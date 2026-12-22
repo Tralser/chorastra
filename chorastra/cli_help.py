@@ -802,20 +802,20 @@ def build_parser(labels: dict[str, str]) -> argparse.ArgumentParser:
     local.add_argument("--json", action="store_true", help=labels["cli_help_local_models_json"])
     local.set_defaults(fn=cmd_local_models)
     agent.register(s, labels)
-    from . import commit_tarea
-    commit_tarea.register(s, labels)
-    from . import orquestar
-    orquestar.register(s, labels)
-    from . import proyectos_cli          # project, chat, search
-    proyectos_cli.register(s, labels)
-    from . import ficha_cli
-    ficha_cli.register(s, labels)
-    from . import eval_recuerda
-    eval_recuerda.register(s, labels)
-    from . import asistente; asistente.register(s, labels)
+    from . import task_commit
+    task_commit.register(s, labels)
+    from . import orchestrator
+    orchestrator.register(s, labels)
+    from . import projects_cli          # project, chat, search
+    projects_cli.register(s, labels)
+    from . import brief_cli
+    brief_cli.register(s, labels)
+    from . import recall_eval
+    recall_eval.register(s, labels)
+    from . import assistant; assistant.register(s, labels)
     from . import setup_cli; setup_cli.register(s, labels)
     from . import statusline; statusline.register(s, labels)
-    from . import herramientas_cli; herramientas_cli.register(s, labels)     # tools (table and audit) and gh
+    from . import tools_cli; tools_cli.register(s, labels)     # tools (table and audit) and gh
     x = s.add_parser("handoff", help=labels["cli_help_handoff"])
     x.add_argument("--write", action="store_true", help=labels["cli_help_handoff_write"])
     x.set_defaults(fn=cmd_handoff)

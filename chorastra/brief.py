@@ -9,10 +9,10 @@ import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from .capas import Resumidor
+from .layers import Resumidor
 from .memory import fold
 from .policy import PolicyError
-from .proyectos import carpeta
+from .projects import carpeta
 
 
 SECCIONES = (

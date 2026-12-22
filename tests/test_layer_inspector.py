@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from chorastra import permisos, sessions, ui_routes
+from chorastra import permissions, sessions, ui_routes
 from chorastra.policy import PolicyError
 from chorastra.store import Store
 
@@ -20,15 +20,15 @@ class LayerInspectorTests(unittest.TestCase):
                 store.add_note("decision", f"Architectural decision number {i} explaining token efficiency trade-offs.", project="demo")
 
             with self.assertRaises(PolicyError):
-                permisos.set_(home, "demo", memory_budget=100)
+                permissions.set_(home, "demo", memory_budget=100)
             with self.assertRaises(PolicyError):
-                permisos.set_(home, "demo", memory_budget=50000)
+                permissions.set_(home, "demo", memory_budget=50000)
             with self.assertRaises(PolicyError):
-                permisos.set_(home, "demo", memory_budget=True)
+                permissions.set_(home, "demo", memory_budget=True)
 
-            permisos.set_(home, "demo", memory_budget=800)
+            permissions.set_(home, "demo", memory_budget=800)
             lean = sessions.memoria_partes(home, "demo", store)["memory"]
-            permisos.set_(home, "demo", memory_budget=6000)
+            permissions.set_(home, "demo", memory_budget=6000)
             deep = sessions.memoria_partes(home, "demo", store)["memory"]
             self.assertTrue(len(lean) < len(deep), f"expected lean ({len(lean)}) < deep ({len(deep)})")
 
@@ -40,10 +40,10 @@ class LayerInspectorTests(unittest.TestCase):
             ui_routes._post_memory(handler, {"action": "budget", "project": "demo", "memory_budget": 3000}, home)
             self.assertEqual(sent[-1][0], 200)
             self.assertEqual(sent[-1][1]["memory_budget"], 3000)
-            self.assertEqual(permisos.get(home, "demo")["memory_budget"], 3000)
+            self.assertEqual(permissions.get(home, "demo")["memory_budget"], 3000)
 
-            permisos.set_(home, "demo", memory_budget=None)
-            self.assertNotIn("memory_budget", permisos.get(home, "demo"))
+            permissions.set_(home, "demo", memory_budget=None)
+            self.assertNotIn("memory_budget", permissions.get(home, "demo"))
 
     def test_panel_context_renders_attached_turns_and_budget_selector(self):
         from ui_js_harness import node_available, run_ui_v2_probe

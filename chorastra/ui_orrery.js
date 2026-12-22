@@ -1,7 +1,7 @@
 "use strict";
 /* =====================================================================================================
-   El planetario: núcleo; órbita interior = orquesta; media = ejecutan; exterior = local.
-   Hilo de latón = terminado; cian discontinuo = trabajando. Se dibuja solo cuando cambian los datos.
+   The planetarium: core; inner orbit = orchestrates; middle = executes; outer = local.
+   Brass thread = finished; dashed cyan = working. It is drawn only when the data changes.
    ===================================================================================================== */
 const ORBITS = [{ rx: 92, ry: 40, ang: [-131, 49, -40, 140] },
   { rx: 190, ry: 78, ang: [-27, 143, 33, -153, 100, -100] },
@@ -46,7 +46,7 @@ function planets() {
   return out;
 }
 let skyCache = null;
-function skyEl() {                     // fondo fijo: un resplandor tenue en el núcleo y estrellas quietas (se calcula una vez)
+function skyEl() {                     // fixed background: a faint glow at the core and still stars (computed once)
   if (skyCache) return skyCache.cloneNode(true);
   const g = sv("g", { "aria-hidden": "true" }), defs = sv("defs"), rg = sv("radialGradient", { id: "coreGlow" });
   rg.append(sv("stop", { offset: "0", "stop-color": "#f0b046", "stop-opacity": ".16" }), sv("stop", { offset: ".55", "stop-color": "#c9a45c", "stop-opacity": ".05" }),
@@ -94,7 +94,7 @@ function renderOrrery() {
   const working = list.filter(x => x.state === "on").map(x => nice(x.name));
   $("fsum").hidden = !folded;
   $("fsum").textContent = working.length ? uiText("working_summary", { providers: working.join(", ") }) : uiText("idle");
-  $("orrery").classList.toggle("working", working.length > 0);   // el movimiento continuo, solo mientras alguien trabaja
+  $("orrery").classList.toggle("working", working.length > 0);   // continuous movement only while someone is working
   svg.append(skyEl());
   const g = sv("g", { transform: "translate(380 118)" });
   ORBITS.forEach((o, i) => g.append(sv("ellipse", { class: "ring" + (i === 1 ? " ticks" : ""), rx: o.rx, ry: o.ry })));
@@ -105,7 +105,7 @@ function renderOrrery() {
     const o = ORBITS[x.ring], a = o.ang[used[x.ring]++ % o.ang.length] * Math.PI / 180;
     pos.push({ x, px: Math.round(o.rx * Math.cos(a)), py: Math.round(o.ry * Math.sin(a)) });
   }
-  for (const { x, px, py } of pos) {                     // hilos primero: el núcleo y los planetas van encima
+  for (const { x, px, py } of pos) {                     // threads first: the core and the planets go on top
     if (x.state === "on") g.append(sv("line", { class: "flow", x1: 0, y1: 0, x2: px, y2: py, stroke: "#5ad2c6", "stroke-width": 1.6, "stroke-dasharray": "5 4" }));
     else if (x.state === "ok") g.append(sv("line", { x1: 0, y1: 0, x2: px, y2: py, stroke: x.orch ? "#f0b046" : "#c9a45c", "stroke-opacity": x.orch ? .5 : .75 }));
     else if (x.state === "bad") g.append(sv("line", { x1: 0, y1: 0, x2: px, y2: py, stroke: "#e8735e", "stroke-opacity": .45, "stroke-dasharray": "2 4" }));
@@ -114,7 +114,7 @@ function renderOrrery() {
   core.append(sv("circle", { r: 30, fill: "transparent" }), sv("circle", { r: 18, fill: "none", stroke: "#e8e1d2", "stroke-width": 3.5 }),
     sv("circle", { r: 6.5, fill: "#e8e1d2" }), sv("circle", { cx: 12.7, cy: -12.7, r: 6, fill: "#f0b046" }),
     sv("title", null, uiText("chat_summary_details")));
-  core.onclick = () => openThreads(null);                 // D46: el núcleo es el chat entero
+  core.onclick = () => openThreads(null);                 // the core is the whole chat
   core.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openThreads(null); } };
   g.append(core);
   for (const { x, px, py } of pos) {
@@ -126,7 +126,7 @@ function renderOrrery() {
     else if (x.state === "ok") pg.append(sv("circle", { cx: px, cy: py, r, fill: x.orch ? "#f0b046" : "#c9a45c" }));
     else if (x.state === "bad") pg.append(sv("circle", { cx: px, cy: py, r, fill: "none", stroke: "#e8735e" }));
     else pg.append(sv("circle", { cx: px, cy: py, r, fill: x.orch ? "#f0b04633" : "none", stroke: x.orch ? "#f0b046" : "#a89a7c" }));
-    // cerca de los bordes la etiqueta va debajo y centrada, para no salirse del instrumento
+    // near the edges the label goes below and centered, so it stays inside the instrument
     const edge = Math.abs(px) > 230, left = px < 0;
     const lx = edge ? px : left ? px - r - 8 : px + r + 8, anchor = edge ? "middle" : left ? "end" : "start";
     const ly = edge ? Math.min(84, py + r + 14) : Math.max(-104, Math.min(96, py - 2));
@@ -137,7 +137,7 @@ function renderOrrery() {
     const pLabel = `${x.ghost ? uiText("local_title") : nice(x.name)} · ${role}${rem != null ? ` · ${uiText("quota_percent_inline", { remaining: Math.round(rem) })}` : ""} · ${x.sub}`;
     pg.setAttribute("aria-label", pLabel);
     pg.append(sv("title", null, pLabel));
-    const show = () => x.ghost ? openPanel("cuotas") : openThreads(x.name);       // D44: el planeta abre sus hilos
+    const show = () => x.ghost ? openPanel("cuotas") : openThreads(x.name);       // the planet opens its threads
     pg.onclick = show;
     pg.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); show(); } };
     g.append(pg);
@@ -149,7 +149,7 @@ function renderOrrery() {
   ob.title = uiText("change_orchestrator");
 }
 $("orchBtn").onclick = e => { e.stopPropagation(); orchMenu($("orchBtn"), view.project); };
-function orchMenu(anchor, p) {             // quién orquesta, en un clic; el resto de la cadena queda como relevo
+function orchMenu(anchor, p) {             // who orchestrates, in one click; the rest of the chain stays as backup
   const s = settingsCache[p];
   if (!s) { say(uiText("reading_project_settings")); ensureSettings(p, true); return; }
   const cur = s.orquestacion.cadena[0], items = [];

@@ -1,7 +1,7 @@
 """Projects and sessions: group requests as a conversation without resending the full history.
 
 Each task carries meta.project and meta.session. The full history stays local; when continuing a session,
-the layered package (`capas.py`) is attached: project memory, summary made by a local model, literal
+the layered package (`layers.py`) is attached: project memory, summary made by a local model, literal
 turns, and older retrieved turns. What is attached, layer by layer, is recorded on the task for measurement.
 """
 from __future__ import annotations
@@ -26,7 +26,7 @@ def answer_of(store, task_id: str) -> tuple[str | None, str | None]:
 
 def turns(store, project: str, session: str) -> list[dict]:
     """Session turns in order. If it is a branch, prepends those inherited from its parent with `from_session`."""
-    from .ramas import heredados
+    from .branches import heredados
 
     def propios(s):
         return store.query("SELECT id, kind, status, objective, meta, created_at FROM tasks WHERE "
@@ -106,16 +106,16 @@ NOTAS_CHARS = 1500     # open project notes (objective, rules, blockers, next ac
 
 def memoria_partes(home, project: str, store=None, pregunta: str = "") -> dict[str, str]:
     """Return stable project context split into `instructions`, `brief`, and `memory` (open notes)."""
-    from .proyectos import leer_instrucciones
-    from .ficha import leer as leer_ficha
+    from .projects import leer_instrucciones
+    from .brief import leer as leer_ficha
     inst = leer_instrucciones(home, project).strip()
     fic = leer_ficha(home, project).strip()
     notes_txt = ""
     if store is not None:
         from .memory import brief
-        from . import permisos
+        from . import permissions
         try:
-            proj_budget = permisos.get(home, project).get("memory_budget") or NOTAS_CHARS
+            proj_budget = permissions.get(home, project).get("memory_budget") or NOTAS_CHARS
         except Exception:
             proj_budget = NOTAS_CHARS
         b = brief(store, project, pregunta or None, int(proj_budget))
@@ -147,7 +147,7 @@ def memoria_proyecto(home, project: str, store=None, pregunta: str = "", *, excl
 def paquete_sesion(store, cfg: dict, home, project: str, session: str, pregunta: str,
                    presupuesto: str | None = None, *, en_seco: bool = False,
                    exclude=()) -> dict:
-    from .capas import paquete
+    from .layers import paquete
     from .chat_compaction import active, sizes
 
     turns = turnos_capas(store, project, session)

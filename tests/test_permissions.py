@@ -1,4 +1,4 @@
-"""Unit tests for chorastra.permisos."""
+"""Unit tests for chorastra.permissions."""
 
 import os
 from pathlib import Path
@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT))
 
 from support_env import override_env
 
-from chorastra import permisos
+from chorastra import permissions
 from chorastra.policy import PolicyError
 from chorastra.store import Store
 
@@ -33,39 +33,39 @@ class TestPermisos(unittest.TestCase):
         }
         prohibidas = {"Bash", "WebFetch", "WebSearch", "--dangerously-skip-permissions"}
 
-        for modo in permisos.MODES:
-            f_claude = permisos.flags("claude", modo)
-            f_agy = permisos.flags("agy", modo)
+        for modo in permissions.MODES:
+            f_claude = permissions.flags("claude", modo)
+            f_agy = permissions.flags("agy", modo)
             self.assertEqual(f_claude, esperado_claude[modo])
             self.assertEqual(f_agy, esperado_agy[modo])
-            self.assertEqual(permisos.writes(modo), modo == "edicion")
+            self.assertEqual(permissions.writes(modo), modo == "edicion")
             joined = " ".join(f_claude + f_agy)
             for token in prohibidas:
                 self.assertNotIn(token, joined)
 
     def test_flags_interseccion_y_vacia(self):
-        res = permisos.flags("claude", "edicion", ["Write", "Read", "Bash", "WebFetch"])
+        res = permissions.flags("claude", "edicion", ["Write", "Read", "Bash", "WebFetch"])
         self.assertEqual(res, ["--permission-mode", "acceptEdits", "--tools", "Read,Write"])
         self.assertNotIn("Bash", " ".join(res))
         self.assertNotIn("WebFetch", " ".join(res))
 
         with self.assertRaises(PolicyError):
-            permisos.flags("claude", "lectura", ["Edit"])
+            permissions.flags("claude", "lectura", ["Edit"])
         with self.assertRaises(PolicyError):
-            permisos.flags("claude", "plan", ["Bash", "WebSearch"])
+            permissions.flags("claude", "plan", ["Bash", "WebSearch"])
         with self.assertRaises(PolicyError):
-            permisos.flags("claude", "edicion", [])
+            permissions.flags("claude", "edicion", [])
 
     def test_set_get_validacion_y_escritura_atomica(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             self.assertEqual(
-                permisos.get(home, "mi-repo_1.0"),
+                permissions.get(home, "mi-repo_1.0"),
                 {"modo": "preguntar", "herramientas": None, "umbral_tokens": 50000},
             )
 
             with patch("chorastra.policy.os.replace", wraps=os.replace) as spy_replace:
-                actual = permisos.set_(
+                actual = permissions.set_(
                     home,
                     "mi-repo_1.0",
                     modo="edicion",
@@ -81,38 +81,38 @@ class TestPermisos(unittest.TestCase):
                 actual,
                 {"modo": "edicion", "herramientas": ["Read", "Edit"], "umbral_tokens": 12000},
             )
-            self.assertEqual(permisos.get(home, "mi-repo_1.0"), actual)
+            self.assertEqual(permissions.get(home, "mi-repo_1.0"), actual)
             self.assertEqual([p.name for p in home.iterdir()], ["permisos.json"])
 
             with self.assertRaises(PolicyError):
-                permisos.set_(home, "mi-repo_1.0", modo="libre")
+                permissions.set_(home, "mi-repo_1.0", modo="libre")
             with self.assertRaises(PolicyError):
-                permisos.set_(home, "../fuera", modo="plan")
+                permissions.set_(home, "../fuera", modo="plan")
             with self.assertRaises(PolicyError):
-                permisos.set_(home, "a" * 41, modo="plan")
+                permissions.set_(home, "a" * 41, modo="plan")
             with self.assertRaises(PolicyError):
-                permisos.set_(home, "mi-repo_1.0", herramientas=["Read", "Bash"])
+                permissions.set_(home, "mi-repo_1.0", herramientas=["Read", "Bash"])
             with self.assertRaises(PolicyError):
-                permisos.set_(home, "mi-repo_1.0", umbral_tokens=-1)
+                permissions.set_(home, "mi-repo_1.0", umbral_tokens=-1)
 
     def test_check_spend(self):
-        permisos.check_spend({"commercial": True, "total": 40000}, 50000, False)
+        permissions.check_spend({"commercial": True, "total": 40000}, 50000, False)
 
         with self.assertRaises(PolicyError) as ctx:
-            permisos.check_spend({"commercial": True, "total": 60000}, 50000, False)
+            permissions.check_spend({"commercial": True, "total": 60000}, 50000, False)
         self.assertIn("60000", str(ctx.exception))
         self.assertIn("50000", str(ctx.exception))
         self.assertIn("--confirm-spend", str(ctx.exception))
 
-        permisos.check_spend({"commercial": True, "total": 60000}, 50000, True)
+        permissions.check_spend({"commercial": True, "total": 60000}, 50000, True)
 
         with self.assertRaises(PolicyError) as ctx_none:
-            permisos.check_spend({"commercial": True, "total": None}, 50000, False)
+            permissions.check_spend({"commercial": True, "total": None}, 50000, False)
         self.assertIn("--confirm-spend", str(ctx_none.exception))
-        permisos.check_spend({"commercial": True, "total": None}, 50000, True)
+        permissions.check_spend({"commercial": True, "total": None}, 50000, True)
 
-        permisos.check_spend({"commercial": False, "total": 999999}, 10, False)
-        permisos.check_spend({"commercial": False, "total": None}, 10, False)
+        permissions.check_spend({"commercial": False, "total": 999999}, 10, False)
+        permissions.check_spend({"commercial": False, "total": None}, 10, False)
 
     def test_record_listar_y_render(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -123,16 +123,16 @@ class TestPermisos(unittest.TestCase):
                 base_ts = 1_700_000_000.0
 
                 with patch("time.time", return_value=base_ts - 10 * 86400):
-                    permisos.record(store, tid1, "descartar", "cli")
+                    permissions.record(store, tid1, "descartar", "cli")
                 with patch("time.time", return_value=base_ts - 300):
-                    permisos.record(store, tid1, "plan", "cli")
+                    permissions.record(store, tid1, "plan", "cli")
                 with patch("time.time", return_value=base_ts - 200):
-                    permisos.record(store, tid2, "aplicar", "ui")
+                    permissions.record(store, tid2, "aplicar", "ui")
                 with patch("time.time", return_value=base_ts - 100):
-                    permisos.record(store, tid1, "gasto", "cli", total=65000)
+                    permissions.record(store, tid1, "gasto", "cli", total=65000)
 
                 with patch("time.time", return_value=base_ts):
-                    filas = permisos.listar(store, dias=7)
+                    filas = permissions.listar(store, dias=7)
 
                 self.assertEqual(len(filas), 3)
                 self.assertEqual([f["accion"] for f in filas], ["gasto", "aplicar", "plan"])
@@ -143,13 +143,13 @@ class TestPermisos(unittest.TestCase):
                     [base_ts - 100, base_ts - 200, base_ts - 300],
                 )
 
-                tabla = permisos.render(filas)
+                tabla = permissions.render(filas)
                 self.assertIn("gasto", tabla)
                 self.assertIn("aplicar", tabla)
                 self.assertIn("plan", tabla)
                 self.assertIn(tid1, tabla)
                 self.assertIn(tid2, tabla)
-                self.assertTrue(permisos.render([]))
+                self.assertTrue(permissions.render([]))
             finally:
                 if hasattr(store, "close"):
                     store.close()
@@ -197,14 +197,14 @@ class TestIntegracionV2(unittest.TestCase):
         self.assertEqual(self.Fake.calls[-1]["modo"], "edicion")
         self.assertIn("Approved plan:", self.Fake.calls[-1]["prompt"])
         self.assertNotEqual(new, tid)
-        rows = permisos.listar(self.store)
+        rows = permissions.listar(self.store)
         self.assertEqual([(r["accion"], r["task_id"], r["nueva"]) for r in rows], [("plan", tid, new)])
         with self.assertRaises(PolicyError):                    # an already executed plan cannot be approved twice
             agent.approve_plan(self.store, self.cfg, self.home, new, adapter=self.Fake())
 
     def test_irreversible_actions_need_si_and_leave_a_record(self):
         from chorastra import agent
-        permisos.set_(self.home, "general", modo="edicion")
+        permissions.set_(self.home, "general", modo="edicion")
         tid = agent.run_agent(self.store, self.cfg, self.home, self.repo, "Crea hola.txt", "fake", adapter=self.Fake())
         self.assertEqual(self.cli("aplicar", tid)[0], 3)
         self.assertEqual(self.cli("descartar", tid)[0], 3)

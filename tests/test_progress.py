@@ -13,7 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from chorastra import adapters as ad
-from chorastra import agent, cli, messages, orquestar, term, ui
+from chorastra import agent, cli, messages, orchestrator, term, ui
 from chorastra.policy import load_config
 from chorastra.store import Store
 
@@ -205,7 +205,7 @@ class TestCliProgress(unittest.TestCase):
                 return orig(fn, providers, runs_dir, attempt_ids, cfg_arg, **kw)
 
             with patch.object(cli, "_run_with_progress", side_effect=spy):
-                tid, _plan = orquestar.pedir_plan(
+                tid, _plan = orchestrator.pedir_plan(
                     store, cfg, home, "add tests", "p", None, "personal",
                     ["fake:plan"], ["fake"], say=lambda _m: None,
                 )
@@ -226,7 +226,7 @@ class TestCliProgress(unittest.TestCase):
                 ]
             })
             with patch.dict(os.environ, {"CHORASTRA_PROGRESS_STEP": "prev"}):
-                rc = orquestar.ejecutar(store, tid, None, True, say=lambda _m: None, run=fake_run)
+                rc = orchestrator.ejecutar(store, tid, None, True, say=lambda _m: None, run=fake_run)
                 self.assertEqual(os.environ.get("CHORASTRA_PROGRESS_STEP"), "prev")
             self.assertEqual(rc, 0)
             self.assertEqual(steps_seen, ["1/2", "2/2"])

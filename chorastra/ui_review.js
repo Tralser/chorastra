@@ -128,7 +128,7 @@
     .rv-undo-item.conflict { color: var(--bad); }
     .rv-undo-acts { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
-    /* formulario de agente en compositor */
+    /* agent form in the composer */
     #c-agent { margin-top: 8px; font: italic 13px/1.5 var(--serif-s, var(--sans)); color: var(--muted, var(--dim)); }
     #c-agent summary { cursor: pointer; color: var(--muted, var(--dim)); display: inline-block; }
     #c-agent[open] summary { color: var(--brass, var(--amber)); }

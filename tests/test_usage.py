@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 from support_env import LOCAL_MODELS, config_with_local_models
 
 from chorastra import adapters as ad  # noqa: E402
-from chorastra import consumo  # noqa: E402
+from chorastra import usage  # noqa: E402
 from chorastra.policy import DEFAULT_CONFIG  # noqa: E402
 from chorastra.store import Store  # noqa: E402
 
@@ -48,7 +48,7 @@ class TestClaudeLean(unittest.TestCase):
         self.assertIn("--exclude-dynamic-system-prompt-sections", spec.argv)
         self.assertNotIn("--system-prompt", spec.argv)
         self.assertEqual(spec.argv[spec.argv.index("--tools") + 1], "")      # still without tools
-        for k, v in consumo.CLAUDE_LEAN_ENV.items():
+        for k, v in usage.CLAUDE_LEAN_ENV.items():
             self.assertEqual(spec.env[k], v)
 
     def test_custom_system_prompt_replaces_dynamic_flag(self):
@@ -102,51 +102,51 @@ class TestCodexLean(unittest.TestCase):
 
 class TestGrouping(unittest.TestCase):
     def test_numbered_single_call(self):
-        p = consumo.group_questions(["¿A?", "  ", "¿B?", "¿C?"])
+        p = usage.group_questions(["¿A?", "  ", "¿B?", "¿C?"])
         self.assertIn("1. ¿A?", p)
         self.assertIn("2. ¿B?", p)
         self.assertIn("3. ¿C?", p)
         self.assertIn("separately", p)
 
     def test_single_question_is_unchanged(self):
-        self.assertEqual(consumo.group_questions(["¿A?"]), "¿A?")
+        self.assertEqual(usage.group_questions(["¿A?"]), "¿A?")
 
 
 class TestMeasure(Base):
     def test_estimate_uses_measured_fixed_cost_and_never_invents(self):
-        self.assertIsNone(consumo.estimate(self.store, ad.Antigravity(), 400)["total"])   # unmeasured
+        self.assertIsNone(usage.estimate(self.store, ad.Antigravity(), 400)["total"])   # unmeasured
         for i in (12000, 12400, 12800):
             self.real("agy", i + 10)                                            # 40 characters = 10 tokens
-        e = consumo.estimate(self.store, ad.Antigravity(), 4000)
+        e = usage.estimate(self.store, ad.Antigravity(), 4000)
         self.assertEqual((e["fixed"], e["prompt"], e["total"], e["fixed_n"]), (12400, 1000, 13400, 3))
-        local = consumo.estimate(self.store, ad.registry({"local_models": LOCAL_MODELS})["ollama"], 400)
+        local = usage.estimate(self.store, ad.registry({"local_models": LOCAL_MODELS})["ollama"], 400)
         self.assertEqual((local["fixed"], local["total"], local["commercial"]), (0, 100, False))
-        self.assertIn("~13,400", consumo.render_estimate([e, local], {"language": "en"}))
-        self.assertIn("~13.400", consumo.render_estimate([e, local], {"language": "es"}))
+        self.assertIn("~13,400", usage.render_estimate([e, local], {"language": "en"}))
+        self.assertIn("~13.400", usage.render_estimate([e, local], {"language": "es"}))
 
     def test_por_modo_splits_chat_and_sums_real_usage(self):
         self.real("agy", 12000, output=100, reasoning=80)
         self.real("agy", 14000, output=300, reasoning=200)
         self.real("agy", 19000, meta={"session": "s", "project": "p"})
         self.real("ollama", 50, kind="council")
-        rows = {(r["mode"], r["provider"]): r for r in consumo.por_modo(self.store)}
+        rows = {(r["mode"], r["provider"]): r for r in usage.por_modo(self.store)}
         self.assertEqual(rows[("consulta", "agy")]["n"], 2)
         self.assertEqual(rows[("consulta", "agy")]["input_sum"], 26000)
         self.assertEqual(rows[("consulta", "agy")]["input_median"], 13000)
         self.assertEqual(rows[("consulta", "agy")]["reasoning_sum"], 280)
         self.assertEqual(rows[("chat", "agy")]["input_sum"], 19000)
         self.assertIn(("consilio", "ollama"), rows)
-        self.assertIn("consulta", consumo.render_por_modo(list(rows.values()), {"language": "es"}))
+        self.assertIn("consulta", usage.render_por_modo(list(rows.values()), {"language": "es"}))
 
     def test_fixed_cost_only_lean_regime_and_no_images(self):
         from chorastra.models import fixed_cost
         old = [self.real("claude", 5440, prompt_chars=40), self.real("claude", 5460, prompt_chars=40)]
         with self.store.tx() as c:                                    # before enabling lean mode
             c.execute("UPDATE attempts SET started_at=? WHERE task_id IN (?,?)",
-                      (consumo.LEAN_SINCE["claude"] - 3600, *old))
+                      (usage.LEAN_SINCE["claude"] - 3600, *old))
         fc = fixed_cost(self.store, "claude")
         self.assertEqual((fc["tokens"], fc["regime"]), (5440, "anterior"))
-        self.assertIn("antes del modo liviano", consumo.render_estimate([consumo.estimate(self.store, ad.Claude(), 40)], {"language": "es"}))
+        self.assertIn("antes del modo liviano", usage.render_estimate([usage.estimate(self.store, ad.Claude(), 40)], {"language": "es"}))
         self.real("claude", 2660, prompt_chars=84)
         img = self.real("claude", 3974, prompt_chars=152)
         with self.store.tx() as c:                                    # with image: not fixed cost
@@ -164,7 +164,7 @@ class TestMeasure(Base):
         cfg = {"providers": {"opencode-free": {"enabled": False}},
                "model_defaults": {"agy": {"*": "gemini-x"}}}
         reg = dict(ad.registry({"local_models": LOCAL_MODELS}), fake=ad.Fake("fake"))
-        rows = {r["provider"]: r for r in consumo.por_modelo(self.store, cfg, reg)}
+        rows = {r["provider"]: r for r in usage.por_modelo(self.store, cfg, reg)}
         self.assertNotIn("fake", rows)              # simulated
         self.assertNotIn("opencode-free", rows)     # disabled
         self.assertEqual(rows["agy"]["model"], "gemini-x")
@@ -176,7 +176,7 @@ class TestMeasure(Base):
         self.assertEqual(rows["codex"]["n"], 0)                         # available, unmeasured
         self.assertIsNone(rows["codex"]["fixed"])
         self.assertFalse(rows["gpt-oss"]["auto"])
-        self.assertIn("sin datos", consumo.render_por_modelo(list(rows.values()), {"language": "es"}))
+        self.assertIn("sin datos", usage.render_por_modelo(list(rows.values()), {"language": "es"}))
 
 
 class TestRouteByFixedCost(Base):

@@ -7,7 +7,7 @@ sys.path.insert(0, str(ROOT))
 import hashlib
 import os
 
-from chorastra.adjuntos import MAX_ADJUNTO_BYTES, MAX_POR_CONSULTA, guardar, ruta, rutas
+from chorastra.attachments import MAX_ADJUNTO_BYTES, MAX_POR_CONSULTA, guardar, ruta, rutas
 from chorastra.policy import PolicyError
 
 

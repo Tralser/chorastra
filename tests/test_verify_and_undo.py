@@ -14,7 +14,7 @@ import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
-from chorastra import agent, cli, messages, permisos, ui, workcopy
+from chorastra import agent, cli, messages, permissions, ui, workcopy
 from chorastra.adapters import Result, Spec
 from chorastra.policy import PolicyError, load_config
 from chorastra.store import Store
@@ -103,7 +103,7 @@ class AutoVerifyTests(unittest.TestCase):
 
     def _run_with_pruebas(self, argv, *, mode="edicion", proyecto="proj", lang="en") -> str:
         cfg = self._set_lang(lang)
-        permisos.set_(self.home, proyecto, modo=mode, umbral_tokens=None, pruebas=argv, pruebas_timeout_s=30)
+        permissions.set_(self.home, proyecto, modo=mode, umbral_tokens=None, pruebas=argv, pruebas_timeout_s=30)
         stub = _StubAgent({"app.py": b"value = 2\n"})
         with patch.object(agent, "run_attempt", side_effect=_make_fake_run_attempt({"app.py": b"value = 2\n"})):
             return agent.run_agent(
@@ -189,7 +189,7 @@ class CheckpointUndoTests(unittest.TestCase):
 
     def _create_agent_task(self, edits: dict[str, bytes | None]) -> tuple[str, dict]:
         cfg = load_config(self.home)
-        permisos.set_(self.home, "general", modo="edicion", umbral_tokens=None)
+        permissions.set_(self.home, "general", modo="edicion", umbral_tokens=None)
         stub = _StubAgent(edits)
         with patch.object(agent, "run_attempt", side_effect=_make_fake_run_attempt(edits)):
             tid = agent.run_agent(
@@ -245,7 +245,7 @@ class CheckpointUndoTests(unittest.TestCase):
         self.assertEqual((self.repo / "keep.txt").read_bytes(), b"untouched\n")
 
         # Approvals log includes deshacer.
-        approvals = permisos.listar(self.store, 7)
+        approvals = permissions.listar(self.store, 7)
         self.assertTrue(any(a["accion"] == "deshacer" and a["task_id"] == tid for a in approvals))
 
     def test_undo_never_overwrites_or_deletes_user_work(self):
@@ -310,7 +310,7 @@ class UndoWebApiTests(unittest.TestCase):
         cfg = load_config(self.home)
         cfg["language"] = "en"
         (self.home / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
-        permisos.set_(self.home, "general", modo="edicion", umbral_tokens=None)
+        permissions.set_(self.home, "general", modo="edicion", umbral_tokens=None)
         stub = _StubAgent({"hello.txt": b"after\n"})
         with patch.object(agent, "run_attempt", side_effect=_make_fake_run_attempt({"hello.txt": b"after\n"})):
             self.tid = agent.run_agent(

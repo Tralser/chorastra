@@ -15,7 +15,7 @@ import time
 from pathlib import Path
 
 from .adapters import git_exe
-from . import adapters, messages, pruebas
+from . import adapters, messages, project_tests
 from .policy import PolicyError, prompt_sha
 from .runner import run_attempt
 from .store import Store
@@ -61,7 +61,7 @@ def parse_test_command(command: str | list[str], timeout: int = 300) -> list[str
     else:
         raise PolicyError(messages.text("sec_delegate_test_cmd_invalid", reason="expected string or list"))
     try:
-        pruebas.validate(argv, int(timeout))
+        project_tests.validate(argv, int(timeout))
     except (TypeError, ValueError) as e:
         raise PolicyError(messages.text("sec_delegate_test_cmd_invalid", reason=str(e))) from e
     exe = argv[0]
@@ -82,7 +82,7 @@ def parse_test_command(command: str | list[str], timeout: int = 300) -> list[str
 
 def run_tests(cwd, command, timeout=300):
     argv = parse_test_command(command, timeout)
-    res = pruebas.run(argv, Path(cwd), int(timeout))
+    res = project_tests.run(argv, Path(cwd), int(timeout))
     return res["rc"] == 0, res["salida"]
 
 

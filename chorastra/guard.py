@@ -25,7 +25,7 @@ SESSION_PREFIXES = ("CLAUDE", "ANTHROPIC_", "CHORASTRA_", "ORQ_", "CODEX_", "ANT
 SENSITIVE = re.compile(r"TOKEN|SECRET|PASSW|API_?KEY|CREDENTIAL|PRIVATE_KEY|SESSION_ID|COOKIE", re.I)
 KEEP = {"CODEX_HOME", "CHORASTRA_HOME"}  # user-chosen locations, not secrets
 # Non-secret switches set per call by the Claude adapter (consumo.CLAUDE_LEAN_ENV).
-from .consumo import CLAUDE_LEAN_ENV  # noqa: E402
+from .usage import CLAUDE_LEAN_ENV  # noqa: E402
 KEEP |= set(CLAUDE_LEAN_ENV)
 HARD_MAX_BURST = 40                # hard cap in code: config.json cannot raise the limit above this
 # How to detect that chorastra is running INSIDE a client: client env vars and ancestor executable names.

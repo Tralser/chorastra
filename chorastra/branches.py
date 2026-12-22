@@ -43,7 +43,7 @@ def _nombre_libre(store, project: str, session: str) -> str:
 def bifurcar(store, project: str, session: str, task_id: str, incluir: bool) -> dict:
     """Creates a branch of `session` at turn `task_id`: with `incluir`, it inherits it (fork and continue from there);
     without it, it inherits only the previous ones (edit or retry that turn). Returns the new session and its title."""
-    from . import proyectos
+    from . import projects
     from .sessions import turns, valid
     if not (valid(project) and valid(session)):
         raise PolicyError("Proyecto o sesión inválidos.")
@@ -61,10 +61,10 @@ def bifurcar(store, project: str, session: str, task_id: str, incluir: bool) -> 
                   "VALUES (?,?,?,?,?,?,?)", (project, nueva, session, upto, task_id, int(bool(incluir)), time.time()))
         store.event(c, "chat.rama", task_id, project=project, session=nueva, parent=session,
                     include=bool(incluir), heredados=len(previos))
-    madre = (proyectos.meta_sesiones(store).get((project, session)) or {}).get("title") or session
+    madre = (projects.meta_sesiones(store).get((project, session)) or {}).get("title") or session
     madre = re.sub(r"( · rama \d+)+$", "", madre)          # branch of branch: "Cache · rama 3", not "· rama 2 · rama 3"
     titulo = f"{madre[:64]} · rama {nueva.rsplit('-r', 1)[1]}"
-    proyectos.renombrar(store, project, nueva, titulo)
+    projects.renombrar(store, project, nueva, titulo)
     return {"project": project, "session": nueva, "parent": session, "title": titulo, "heredados": len(previos)}
 
 

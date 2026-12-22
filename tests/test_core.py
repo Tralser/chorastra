@@ -637,7 +637,7 @@ class TestStages(Base):
         from io import StringIO
         from support_env import override_env
         from chorastra.cli import main
-        from chorastra.ficha import guardar
+        from chorastra.brief import guardar
         from chorastra.ui import ask_argv
 
         guardar(self.home, "casa", "## Decisiones\nLa baliza aprobada es Cobre.")
@@ -716,7 +716,7 @@ class TestMapAndReport(Base):
         self.assertEqual(build(self.store, 1)["aceptadas"], 1)
 
     def test_audit_cost_counts_without_treating_a_review_as_a_second_deliverable(self):
-        from chorastra.ficha_cli import elegibles
+        from chorastra.brief_cli import elegibles
         from chorastra.report import build
 
         task, aids = self.store.create_task("ask", "Solución", [{"provider": "codex"}],
@@ -741,11 +741,11 @@ class TestUi(Base):
     def test_project_ficha_and_dry_context(self):
         import urllib.error
         import urllib.request
-        from chorastra import capas, ficha, ui
+        from chorastra import layers, brief, ui
 
         original = "## Objetivo\nLa baliza de pruebas se llama Delta."
-        ficha.guardar(self.home, "demo", original)
-        for n in range(capas.PRESUPUESTOS["economico"]["literal"] + capas.PRESUPUESTOS["economico"]["cada"]):
+        brief.guardar(self.home, "demo", original)
+        for n in range(layers.PRESUPUESTOS["economico"]["literal"] + layers.PRESUPUESTOS["economico"]["cada"]):
             _, aids = self.store.create_task("ask", f"Turno {n}", [{"provider": "fake", "simulated": True}],
                                              meta={"project": "demo", "session": "chat"})
             self.store.attempt_finish(aids[0], "succeeded", output=f"Respuesta {n}")
@@ -771,7 +771,7 @@ class TestUi(Base):
             self.assertEqual(code, 200, preview)
             self.assertGreater(preview["capas"]["memoria"], 0)
             self.assertTrue(preview["plegado_estimado"])
-            self.assertIsNone(capas.leer_resumen(self.store, "demo", "chat"))
+            self.assertIsNone(layers.leer_resumen(self.store, "demo", "chat"))
 
             code, project = request("/api/project?project=demo")
             self.assertEqual(code, 200)
@@ -779,11 +779,11 @@ class TestUi(Base):
             edit = {"project": "demo", "texto": new, "anterior": project["ficha"]}
             code, saved = request("/api/ficha", edit)
             self.assertEqual(code, 200, saved)
-            self.assertIn("Alfa", ficha.leer(self.home, "demo"))
+            self.assertIn("Alfa", brief.leer(self.home, "demo"))
             self.assertEqual(request("/api/ficha", edit)[0], 409)
-            invalid = {**edit, "texto": "Texto debajo de un encabezado omitido.", "anterior": ficha.leer(self.home, "demo")}
+            invalid = {**edit, "texto": "Texto debajo de un encabezado omitido.", "anterior": brief.leer(self.home, "demo")}
             self.assertEqual(request("/api/ficha", invalid)[0], 400)
-            self.assertIn("Alfa", ficha.leer(self.home, "demo"))
+            self.assertIn("Alfa", brief.leer(self.home, "demo"))
             code, version = request(f"/api/ficha?project=demo&version={saved['version']}")
             self.assertEqual(code, 200)
             self.assertIn("Delta", version["texto"])

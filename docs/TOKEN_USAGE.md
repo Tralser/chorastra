@@ -49,7 +49,7 @@ Main findings, from the first round of measurements:
 - **Resuming costs more than a fresh turn.** Resuming a session in `agy` cost 17.5K input tokens versus 13.9K
   for a new query.
 - **Chorastra's own context is bounded.** The memory brief weighs ~810 tokens (3,241 characters), layered session
-  history uses three explicit budgets (`chorastra/capas.py`: `economic` = 2 recent turns × 1,200 chars + 800-char
+  history uses three explicit budgets (`chorastra/layers.py`: `economic` = 2 recent turns × 1,200 chars + 800-char
   summary + 1 retrieved older turn; `normal` = 4 × 3,000 + 1,500 + 2 retrieved; `deep` = 8 × 8,000 + 3,000 + 4
   retrieved), and `--find` context is capped at 60,000 characters (largest recorded prompt: 22,360 characters).
 

@@ -1,6 +1,6 @@
 """Swappable orchestrator: per-project roles, fallback chain, and plan. Pure module.
 
-Execution with handoff is in `orquestar.py`.
+Execution with handoff is in `orchestrator.py`.
 """
 from __future__ import annotations
 

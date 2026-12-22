@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 from . import adapters as ad
-from . import messages, model_preferences, proyectos
+from . import messages, model_preferences, projects
 from .policy import state_home
 from .version import project_version
 
@@ -87,7 +87,7 @@ def ask_argv(body: dict, home: Path | None = None) -> list[str]:
     for path in image_paths(body.get("images"), home):     # uploaded earlier via /api/image
         argv += ["--image", str(path)]
     if body.get("exclude") is not None:
-        from .consumo import CONTEXT_PARTS
+        from .usage import CONTEXT_PARTS
         raw_ex = body["exclude"]
         if not isinstance(raw_ex, list) or not all(isinstance(k, str) and k in CONTEXT_PARTS for k in raw_ex):
             raise ValueError("exclude inválido")
@@ -95,7 +95,7 @@ def ask_argv(body: dict, home: Path | None = None) -> list[str]:
             argv += ["--exclude", k]
     excluded = set(body.get("exclude") or ())
     if body.get("files") and "files" not in excluded:      # text dropped in chat, uploaded via /api/attach
-        from .adjuntos import rutas
+        from .attachments import rutas
         for path in rutas(home or state_home(), body["files"]):
             argv += ["-f", str(path)]
     return argv + ["--", prompt]          # a prompt starting with "-" must not be parsed as an option
@@ -130,7 +130,7 @@ def set_auxiliary_model(home: Path, cfg: dict, raw_name) -> str:
 def settings_get(home: Path, cfg: dict, proj: str, *, store=None) -> dict:
     """Project settings editable from the UI (permission mode, spend threshold, and orchestrator chain)
     plus the session budget, auxiliary local model, and application version. Local read, 0 tokens."""
-    from . import orquesta, permisos
+    from . import orchestration, permissions
     if not isinstance(proj, str) or not proj:
         raise ValueError("proyecto obligatorio")
     results = {}
@@ -148,8 +148,8 @@ def settings_get(home: Path, cfg: dict, proj: str, *, store=None) -> dict:
     reg = ad.registry(cfg)
     aux = cfg.get("session_summarizer") or cfg.get("ficha_resumidor") or ""
     local_provs = sorted(k for k, v in reg.items() if not v.commercial)
-    return {"project": proj, "test_results": results, "permisos": permisos.get(home, proj), "modos": list(permisos.MODES),
-            "orquestacion": orquesta.get(home, proj), "proveedores": sorted(reg),
+    return {"project": proj, "test_results": results, "permisos": permissions.get(home, proj), "modos": list(permissions.MODES),
+            "orquestacion": orchestration.get(home, proj), "proveedores": sorted(reg),
             "local_providers": local_provs, "auxiliary_model": aux,
             "presupuesto": cfg.get("session_budget", "normal"), "version": project_version(),
             "model_preferences": model_preferences.get(store, proj) if store is not None else {}}
@@ -157,16 +157,16 @@ def settings_get(home: Path, cfg: dict, proj: str, *, store=None) -> dict:
 
 def settings_post(home: Path, cfg: dict, body: dict, *, store=None) -> dict:
     """Writes only the provided fields, each with its module's validation (and atomic write)."""
-    from . import orquesta, permisos
+    from . import orchestration, permissions
     from .policy import load_config
     proj = body.get("project")
     if not isinstance(proj, str) or not proj:
         raise ValueError("proyecto obligatorio")
     perm = {k: body[k] for k in ("modo", "umbral_tokens", "pruebas", "pruebas_timeout_s") if k in body}
     if perm:
-        permisos.set_(home, proj, **perm)
+        permissions.set_(home, proj, **perm)
     if "cadena" in body or "ejecutores" in body:
-        orquesta.set_(home, proj, cadena=body.get("cadena"), ejecutores=body.get("ejecutores"),
+        orchestration.set_(home, proj, cadena=body.get("cadena"), ejecutores=body.get("ejecutores"),
                       nombres_validos=set(ad.registry(cfg)))
     has_aux = "auxiliary_model" in body
     if has_aux:
@@ -181,10 +181,10 @@ def save_attachment(raw: bytes, name_q: str, home: Path, proj: str | None) -> di
     """Saves a text file dropped in chat. With `proj`, also adds it to the project knowledge base
     (same credential filter as the CLI)."""
     from urllib.parse import unquote
-    from .adjuntos import guardar, ruta
+    from .attachments import guardar, ruta
     r = guardar(home, unquote(name_q or ""), raw)
     if proj:
-        r["conocimiento"] = proyectos.agregar_conocimiento(home, proj, ruta(home, r["sha256_16"]))
+        r["conocimiento"] = projects.agregar_conocimiento(home, proj, ruta(home, r["sha256_16"]))
     return r
 
 

@@ -18,16 +18,16 @@ from chorastra import (
     adapters as ad,
     agent,
     app_supervisor,
-    asistente,
+    assistant,
     bundle,
     cli,
     context as ctx_mod,
     delegate,
     handoff,
-    herramientas,
+    tools,
     policy,
     provider_setup,
-    proyectos,
+    projects,
     runner,
     structure,
     ui,
@@ -446,15 +446,15 @@ class TestAdapterAndToolValidation(unittest.TestCase):
         for bad in (["pr", "view", "1", "-w"], ["issue", "view", "2", "-aw"], ["repo", "view", "--web"]):
             with self.subTest(args=bad):
                 with self.assertRaises(PolicyError):
-                    herramientas.gh_argv(bad)
+                    tools.gh_argv(bad)
         with self.assertRaises(PolicyError):
-            herramientas.flags("claude", ["mcp:-evil.json"])
+            tools.flags("claude", ["mcp:-evil.json"])
         with tempfile.TemporaryDirectory() as tmp:
             prot = Path(tmp) / "Windows" / "System32" / "mcp.json"
             prot.parent.mkdir(parents=True)
             prot.write_text("{}", encoding="utf-8")
             with self.assertRaises(PolicyError):
-                herramientas.flags("claude", [f"mcp:{prot}"])
+                tools.flags("claude", [f"mcp:{prot}"])
 
 
 class TestContextAndKnowledgeBoundaries(unittest.TestCase):
@@ -476,14 +476,14 @@ class TestContextAndKnowledgeBoundaries(unittest.TestCase):
         with self.assertRaises(PolicyError):
             policy.build_context([str(key)], budget=5000)
         with self.assertRaises(PolicyError):
-            proyectos.agregar_conocimiento(self.home, "demo", key)
+            projects.agregar_conocimiento(self.home, "demo", key)
 
         secret_md = self.root / "notes.md"
         secret_md.write_text("token = " + ("ghp_" + "Z" * 34) + "\n", encoding="utf-8")
         with self.assertRaises(PolicyError):
             policy.build_context([str(secret_md)], budget=5000)
         with self.assertRaises(PolicyError):
-            proyectos.agregar_conocimiento(self.home, "demo", secret_md)
+            projects.agregar_conocimiento(self.home, "demo", secret_md)
 
     def test_context_select_and_structure_map_skip_symlinks(self):
         repo = self.root / "repo"
@@ -539,7 +539,7 @@ class TestSanitizedExportsAndLogs(unittest.TestCase):
             meta={"project": "demo", "session": "s1"},
         )
         self.store.attempt_finish(aid, "succeeded", output=f"Leak {fake_sk} from {uh}/notes")
-        md = proyectos.exportar(self.store, "demo", "s1", home=self.home)
+        md = projects.exportar(self.store, "demo", "s1", home=self.home)
         self.assertNotIn(fake_sk, md)
         self.assertNotIn(uh, md)
         self.assertIn("[REDACTED]", md)
@@ -641,7 +641,7 @@ class TestLocalFileAndProcessBoundaries(unittest.TestCase):
                 patch.object(Path, "is_symlink", lambda path: path.name == "link.txt"),
                 patch.object(Path, "is_junction", lambda path: path.name == "junction"),
             ):
-                files, folders = asistente._scan_tree(root)
+                files, folders = assistant._scan_tree(root)
             self.assertEqual([p.name for p in files], ["regular.txt"])
             self.assertEqual(folders, [])
 
@@ -649,7 +649,7 @@ class TestLocalFileAndProcessBoundaries(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             store = Store(home / "chorastra.db")
-            knowledge = proyectos.carpeta(home, "demo") / "conocimiento"
+            knowledge = projects.carpeta(home, "demo") / "conocimiento"
             knowledge.mkdir(parents=True)
             (knowledge / "regular.txt").write_text("Sample notes", encoding="utf-8")
             (knowledge / "linked.txt").write_text("More sample notes", encoding="utf-8")
@@ -672,7 +672,7 @@ class TestLocalFileAndProcessBoundaries(unittest.TestCase):
         # 1. gh_argv rejects inline -w= forms
         for bad in (["pr", "view", "1", "-w=true"], ["pr", "view", "1", "-w=1"], ["issue", "view", "2", "-aw=true"]):
             with self.subTest(args=bad), self.assertRaises(PolicyError):
-                herramientas.gh_argv(bad)
+                tools.gh_argv(bad)
 
         # 2. mcp: rejects symlinked parent directories, not only the leaf file
         with tempfile.TemporaryDirectory() as tmp:
@@ -682,7 +682,7 @@ class TestLocalFileAndProcessBoundaries(unittest.TestCase):
             cfg.write_text("{}", encoding="utf-8")
             with patch.object(Path, "is_symlink", lambda p: p.name == "linkdir"):
                 with self.assertRaises(PolicyError):
-                    herramientas.flags("claude", [f"mcp:{cfg}"])
+                    tools.flags("claude", [f"mcp:{cfg}"])
 
         # 3. write_argv redacts inline flag=value forms
         with tempfile.TemporaryDirectory() as tmp:

@@ -14,7 +14,7 @@ import time
 import zipfile
 from pathlib import Path
 
-from . import adjuntos, ficha, memory, messages, proyectos, sessions, templates, term
+from . import attachments, brief, memory, messages, projects, sessions, templates, term
 from .policy import DATA_CLASSES, PolicyError, atomic_write_bytes, is_protected
 
 _ALLOWED_EFFORTS = frozenset({"none", "low", "medium", "high", "xhigh", "max"})
@@ -93,7 +93,7 @@ def _path_variants(p: Path) -> list[str]:
 
 def contains_secret(text: str) -> bool:
     """Return True if text matches any known secret/credential pattern."""
-    for _, pat in adjuntos._PATRONES_SECRETO:
+    for _, pat in attachments._PATRONES_SECRETO:
         if pat.search(text):
             return True
     for _, pat in _EXTRA_SECRETS:
@@ -116,7 +116,7 @@ def sanitize_text(
     paths_n = 0
 
     # 1. Scrub secrets/tokens first
-    for _, pat in adjuntos._PATRONES_SECRETO:
+    for _, pat in attachments._PATRONES_SECRETO:
         out, n = pat.subn("[REDACTED]", out)
         secrets_n += n
     for name, pat in _EXTRA_SECRETS:
@@ -147,7 +147,7 @@ def sanitize_text(
 
 def _collect_chats(store, project: str, home: Path, user_home: Path | None) -> tuple[list[dict], int, int, int, int]:
     """Export sanitized chat sessions, turns, and safe attempt data for `project`."""
-    meta_map = proyectos.meta_sesiones(store)
+    meta_map = projects.meta_sesiones(store)
     rows = store.query(
         "SELECT DISTINCT json_extract(meta, '$.session') AS session "
         "FROM tasks WHERE json_extract(meta, '$.project') = ? "
@@ -247,7 +247,7 @@ def prepare_export(
     exclude: set[str] | frozenset[str] | None = None,
 ) -> tuple[dict, dict[str, bytes]]:
     """Build both the human-readable preview and sanitized file payloads without writing to disk (0 tokens)."""
-    proyectos._validar_nombre(project, "Project")
+    projects._validar_nombre(project, "Project")
     excl = {p for p in (exclude or ()) if p in EXPORT_OPTIONAL_PARTS}
     t = lambda key, **kw: messages.text(key, cfg, **kw)
     secrets_n = 0
@@ -255,7 +255,7 @@ def prepare_export(
     files: dict[str, bytes] = {}
 
     # 1. Living brief
-    brief_raw = ficha.leer(home, project)
+    brief_raw = brief.leer(home, project)
     brief_clean, s, p = sanitize_text(brief_raw, home, user_home=user_home)
     secrets_n += s
     paths_n += p
@@ -263,7 +263,7 @@ def prepare_export(
         files["brief.md"] = brief_clean.encode("utf-8")
 
     # 2. Project instructions
-    inst_raw = proyectos.leer_instrucciones(home, project)
+    inst_raw = projects.leer_instrucciones(home, project)
     inst_clean, s, p = sanitize_text(inst_raw, home, user_home=user_home)
     secrets_n += s
     paths_n += p
@@ -273,20 +273,20 @@ def prepare_export(
     # 3. Knowledge files (strictly filtered against credential filenames & secret contents)
     k_included: list[dict] = []
     k_excluded: list[dict] = []
-    k_dir = proyectos.carpeta(home, project) / "conocimiento"
+    k_dir = projects.carpeta(home, project) / "conocimiento"
     if ("knowledge" not in excl and k_dir.is_dir() and k_dir.resolve().is_relative_to(home.resolve())
             and not any(path.is_symlink() or path.is_junction() for path in (k_dir, k_dir.parent, k_dir.parent.parent))):
         for entry in sorted(k_dir.iterdir(), key=lambda x: x.name):
             if entry.is_symlink() or entry.is_junction() or not entry.is_file() or entry.name.startswith("."):
                 continue
-            if proyectos._CREDENCIAL_NOMBRE.search(entry.name):
+            if projects._CREDENCIAL_NOMBRE.search(entry.name):
                 k_excluded.append({"name": entry.name, "reason": t("cli_bundle_excl_credential")})
                 continue
-            if entry.suffix.lower() not in proyectos.EXTENSIONES_CONOCIMIENTO:
+            if entry.suffix.lower() not in projects.EXTENSIONES_CONOCIMIENTO:
                 k_excluded.append({"name": entry.name, "reason": t("cli_bundle_excl_invalid")})
                 continue
             raw = entry.read_bytes()
-            if not raw or len(raw) > proyectos.MAX_CONOCIMIENTO_BYTES or b"\x00" in raw:
+            if not raw or len(raw) > projects.MAX_CONOCIMIENTO_BYTES or b"\x00" in raw:
                 k_excluded.append({"name": entry.name, "reason": t("cli_bundle_excl_invalid")})
                 continue
             try:
@@ -505,7 +505,7 @@ def import_bundle(
         raise PolicyError(messages.text("cli_bundle_err_zip", cfg, reason="unsupported bundle format"))
 
     project = target_project or manifest.get("project")
-    proyectos._validar_nombre(project, "Project")
+    projects._validar_nombre(project, "Project")
 
     template_entries = _read_templates(entries, home, cfg, user_home)
     summary = {
@@ -566,18 +566,18 @@ def _read_templates(entries, home, cfg, user_home):
 
 def _import_project_documents(home, project, entries, summary, user_home):
     if "brief.md" in entries:
-        text = entries["brief.md"].decode("utf-8", errors="strict")[: ficha.MAX_CHARS]
+        text = entries["brief.md"].decode("utf-8", errors="strict")[: brief.MAX_CHARS]
         clean, _, _ = sanitize_text(text, home, user_home=user_home)
         if clean.strip():
-            ficha.guardar(home, project, clean)
+            brief.guardar(home, project, clean)
             summary["brief"] = True
 
 
     if "instructions.md" in entries:
-        text = entries["instructions.md"].decode("utf-8", errors="strict")[: proyectos.MAX_INSTRUCCIONES_CHARS]
+        text = entries["instructions.md"].decode("utf-8", errors="strict")[: projects.MAX_INSTRUCCIONES_CHARS]
         clean, _, _ = sanitize_text(text, home, user_home=user_home)
         if clean:
-            proyectos.guardar_instrucciones(home, project, clean)
+            projects.guardar_instrucciones(home, project, clean)
             summary["instructions"] = True
 
 
@@ -587,13 +587,13 @@ def _import_knowledge(home, project, entries, summary, user_home):
         with tempfile.TemporaryDirectory() as tmp_dir:
             for arc, data in k_entries:
                 fname = arc.split("/", 1)[1]
-                if "/" in fname or proyectos._CREDENCIAL_NOMBRE.search(fname):
+                if "/" in fname or projects._CREDENCIAL_NOMBRE.search(fname):
                     summary["knowledge_skipped"] += 1
                     continue
-                if Path(fname).suffix.lower() not in proyectos.EXTENSIONES_CONOCIMIENTO:
+                if Path(fname).suffix.lower() not in projects.EXTENSIONES_CONOCIMIENTO:
                     summary["knowledge_skipped"] += 1
                     continue
-                if not data or len(data) > proyectos.MAX_CONOCIMIENTO_BYTES or b"\x00" in data:
+                if not data or len(data) > projects.MAX_CONOCIMIENTO_BYTES or b"\x00" in data:
                     summary["knowledge_skipped"] += 1
                     continue
                 try:
@@ -607,7 +607,7 @@ def _import_knowledge(home, project, entries, summary, user_home):
                 clean_txt, _, _ = sanitize_text(txt, home, user_home=user_home)
                 tmp_file = Path(tmp_dir) / fname
                 tmp_file.write_text(clean_txt, encoding="utf-8")
-                proyectos.agregar_conocimiento(home, project, tmp_file)
+                projects.agregar_conocimiento(home, project, tmp_file)
                 summary["knowledge_added"] += 1
 
 
@@ -670,11 +670,11 @@ def _import_chats(home, store, project, entries, summary, cfg, user_home):
             title = s_item.get("title")
             if isinstance(title, str) and title.strip():
                 clean_title, _, _ = sanitize_text(title.strip(), home, user_home=user_home)
-                proyectos.renombrar(store, project, sname, clean_title)
+                projects.renombrar(store, project, sname, clean_title)
             if s_item.get("pinned") is True:
-                proyectos.fijar(store, project, sname, True)
+                projects.fijar(store, project, sname, True)
             if s_item.get("state") in ("archivado", "eliminado"):
-                proyectos.archivar(store, project, sname, s_item["state"])
+                projects.archivar(store, project, sname, s_item["state"])
 
             for t_item in s_item.get("turns") or []:
                 if not isinstance(t_item, dict):

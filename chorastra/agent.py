@@ -9,7 +9,7 @@ import sys
 from dataclasses import replace
 from pathlib import Path, PureWindowsPath
 
-from . import messages, permisos, term, workcopy
+from . import messages, permissions, term, workcopy
 from .adapters import Antigravity, Claude, Codex, Spec, clean_env, native_exe, validate_agy_argv
 from .guard import check_nesting, check_self_call, running_inside
 from .policy import PolicyError, admit, prompt_sha
@@ -39,7 +39,7 @@ class ClaudeAgent(Claude):
             "-p",
             "--output-format", "stream-json",
             "--verbose",
-            *permisos.flags("claude", modo, herramientas),       # project mode decides permissions and tools
+            *permissions.flags("claude", modo, herramientas),       # project mode decides permissions and tools
             "--strict-mcp-config",
         ]
         if model:
@@ -65,7 +65,7 @@ class AgyAgent(Antigravity):
             native_exe("agy"),
             "-p", safe,
             "--output-format", "stream-json",
-            *permisos.flags("agy", modo),
+            *permissions.flags("agy", modo),
             "--sandbox",
             "--settings", json.dumps({"useG1Credits": False}),
             "--model", self.resolve_model(model, effort),
@@ -92,8 +92,8 @@ class CodexAgent(Codex):
 
     def spec(self, prompt: str, model: str | None, cwd: str, effort: str | None = None, modo: str = "edicion",
              herramientas=None) -> Spec:
-        permissions = (["--ask-for-approval", "never"], permisos.flags("codex", modo, herramientas))
-        spec = super().spec(prompt, model, effort=effort, permissions=permissions)
+        mode_flags = (["--ask-for-approval", "never"], permissions.flags("codex", modo, herramientas))
+        spec = super().spec(prompt, model, effort=effort, permissions=mode_flags)
         return replace(spec, cwd=cwd, live=True)
 
 
@@ -193,9 +193,9 @@ def _auto_verify(store, home_p: Path, tid: str, cfgp: dict) -> dict | None:
     if not cfgp.get("pruebas"):
         return None
     import time
-    from . import pruebas
+    from . import project_tests
     try:
-        out = pruebas.task_tests(store, home_p, tid, "copia")
+        out = project_tests.task_tests(store, home_p, tid, "copia")
         return out.get("resultado")
     except (PolicyError, ValueError, OSError, RuntimeError) as exc:
         result = {"argv": list(cfgp["pruebas"]), "rc": -1, "duracion": 0.0, "salida": str(exc)}
@@ -264,7 +264,7 @@ def _undo_target(store, home: Path, tid: str | None, cfg=None) -> tuple[str, dic
 
 def _effective_scope(home: Path, proyecto: str, task_meta: dict | None = None,
                      cli_allow=None, cli_deny=None) -> dict[str, list[str]]:
-    cfgp = permisos.get(home, proyecto)
+    cfgp = permissions.get(home, proyecto)
     saved = (task_meta or {}).get("scope") if isinstance((task_meta or {}).get("scope"), dict) else {}
     allow_raw = cli_allow if cli_allow else (saved.get("allow") if saved.get("allow") else cfgp.get("allow_paths"))
     deny_raw = [
@@ -336,22 +336,22 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
     if isinstance(adapter, CodexAgent) and not adapter.simulated:
         check_self_call(adapter, False, running_inside())
     home_p = Path(home)
-    cfgp = permisos.get(home_p, proyecto)
+    cfgp = permissions.get(home_p, proyecto)
     modo = modo or cfgp["modo"]
-    if modo not in permisos.MODES:
+    if modo not in permissions.MODES:
         raise PolicyError(f"Modo inválido: {modo!r}")
     if isinstance(adapter, CodexAgent):
-        permisos.flags("codex", modo, cfgp["herramientas"])
-    note = _TASK_NOTE if permisos.writes(modo) else (
+        permissions.flags("codex", modo, cfgp["herramientas"])
+    note = _TASK_NOTE if permissions.writes(modo) else (
         "Do not edit files. Return a concrete plan listing files and proposed changes.")
     from .sessions import memoria_proyecto       # agent also knows where the project stands
     ctx = memoria_proyecto(home, proyecto, store, task)
     handoff_clean = (handoff or "").strip()
     task_for_prompt = f"Previous step summary:\n{handoff_clean}\n\nTask:\n{task}" if handoff_clean else task
     prompt = f"## Project memory\n{ctx}\n\n## Task\n{task_for_prompt}\n\n{note}" if ctx else f"{task_for_prompt}\n\n{note}"
-    from .consumo import estimate
+    from .usage import estimate
     est = estimate(store, adapter, len(prompt))
-    permisos.check_spend(est, cfgp["umbral_tokens"], confirmo_gasto)
+    permissions.check_spend(est, cfgp["umbral_tokens"], confirmo_gasto)
     reused_info = None
     if continue_from:
         src_task, _ = store.task(continue_from)
@@ -382,7 +382,7 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
     over = est.get("commercial") and cfgp["umbral_tokens"] is not None and (
         est.get("total") is None or est["total"] > cfgp["umbral_tokens"])
     if over:
-        permisos.record(store, tid, "gasto", via, total=est.get("total"), umbral=cfgp["umbral_tokens"])
+        permissions.record(store, tid, "gasto", via, total=est.get("total"), umbral=cfgp["umbral_tokens"])
     if reused_info is not None:
         info = reused_info
     else:
@@ -399,7 +399,7 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
     if is_local_agent:
         from . import local_agent
         prompt, full_files = local_agent.build_local_prompt_info(
-            Path(info["cwd"]), task_for_prompt, writes=permisos.writes(modo), memory_ctx=ctx,
+            Path(info["cwd"]), task_for_prompt, writes=permissions.writes(modo), memory_ctx=ctx,
         )
 
     def _latest_event() -> str | None:
@@ -426,7 +426,7 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
         status_key="cli_progress_agent_running",
         activity_fn=_latest_event,
     )
-    if is_local_agent and permisos.writes(modo):
+    if is_local_agent and permissions.writes(modo):
         rows = store.query("SELECT status, output FROM attempts WHERE id = ?", (aid,))
         if rows and rows[0]["status"] == "succeeded":
             from . import local_agent
@@ -454,11 +454,11 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
                     )
                     store.event(c, "attempt.failed", tid, aid, error_class="no_changes")
                     store._roll_up(c, tid)
-    if auto_verify and permisos.writes(modo) and cfgp.get("pruebas"):
+    if auto_verify and permissions.writes(modo) and cfgp.get("pruebas"):
         rows = store.query("SELECT status FROM attempts WHERE id = ?", (aid,))
         if rows and rows[0]["status"] == "succeeded":
             _auto_verify(store, home_p, tid, cfgp)
-    from .ficha_cli import al_terminar
+    from .brief_cli import al_terminar
     al_terminar(store, home_p, tid)
     return tid
 
@@ -467,7 +467,7 @@ def approve_plan(store, cfg: dict, home: Path, tid: str, via: str = "cli", adapt
     """'Ask' mode: approving a non-writing task's plan relaunches it in edit mode with that plan."""
     task, attempts = store.task(tid)
     meta = json.loads((task or {}).get("meta") or "{}")
-    if not task or task.get("kind") != "agent" or permisos.writes(legacy_agent_mode(meta)):
+    if not task or task.get("kind") != "agent" or permissions.writes(legacy_agent_mode(meta)):
         raise PolicyError(f"{tid} no es un plan de agente pendiente de aprobación.")
     att = attempts[-1] if attempts else None
     if not att or att["status"] != "succeeded" or not att.get("output"):
@@ -478,7 +478,7 @@ def approve_plan(store, cfg: dict, home: Path, tid: str, via: str = "cli", adapt
                     att["provider"], data=meta.get("data", "personal"), adapter=adapter,
                     proyecto=meta.get("project") or meta.get("proyecto", "general"), modo="edicion", via=via,
                     session=meta.get("session"), **kw)
-    permisos.record(store, tid, "plan", via, nueva=new)
+    permissions.record(store, tid, "plan", via, nueva=new)
     workcopy.discard(info, home=home)           # plan did not write anything: its copy is unneeded
     store.set_meta(tid, "agent.discarded", discarded=True)
     return new

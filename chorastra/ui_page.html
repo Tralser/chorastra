@@ -6,15 +6,15 @@
 <title>{{classic_title}}</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <style>
-  /* F5b · dirección A «Consola» (D24): paneles de terminal con el título en el borde, la voz del orquestador
-     en ámbar y la actividad en vivo en cian. Solo fuentes del sistema (la CSP no admite recursos externos). */
+  /* Classic view: terminal panels with the title on the border, the orchestrator's voice in amber, and live
+     activity in cyan. System fonts only (the CSP allows no external resources). */
   :root {
     --bg: #0e1621; --pane: #121c28; --raise: #172332; --edge: #26364a; --tx: #d3dbe3; --dim: #7d8b9a;
     --amber: #f0b046; --live: #4fd1c5; --ok: #7cc68b; --bad: #ef6b5b; --warn: #e0a33a; --idle: #8091a5;
     --radius: 2px;
     --mono: "Cascadia Mono", "Cascadia Code", Consolas, monospace;
     --sans: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-    --fg: var(--tx); --line: var(--edge); --bg2: var(--raise);     /* alias que usaba V5a sin definir */
+    --fg: var(--tx); --line: var(--edge); --bg2: var(--raise);     /* alias that was used without being defined */
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; background: var(--bg); color: var(--tx); font: 13px/1.5 var(--mono); }
@@ -42,7 +42,7 @@
   .body { flex: 1; min-height: 0; overflow: auto; padding: 14px 12px 10px; }
   #p-proj, #p-chat { grid-row: 1 / 3; }
 
-  /* proyectos */
+  /* projects */
   .newsess { display: grid; grid-template-columns: 1fr 1fr auto; gap: 4px; margin-bottom: 12px; }
   .newsess input { min-width: 0; }
   .tree { list-style: none; margin: 0; padding: 0; }
@@ -57,7 +57,7 @@
   .hist li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .g { display: inline-block; width: 14px; }
 
-  /* conversación */
+  /* conversation */
   #log { flex: 1; min-height: 0; overflow: auto; padding: 16px 20px; }
   .turn { margin: 0 0 30px; max-width: 900px; }
   .sep { display: flex; align-items: center; gap: 10px; font-size: 11.5px; color: var(--dim); margin-bottom: 8px; }
@@ -75,7 +75,7 @@
   .ans .h b { color: var(--tx); font-weight: 600; }
   .ans .prose { color: #c4ccd5; margin-top: 3px; }
   .ans.run .prose { color: var(--live); }
-  /* V5b: markdown de las respuestas (ui_md.js) */
+  /* Markdown in answers (ui_md.js) */
   .prose.md { white-space: normal; }
   .md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
   .md p, .md ul, .md ol, .md blockquote, .md table, .md .codeblock { margin: 0 0 8px; }
@@ -97,7 +97,7 @@
   .md th, .md td { border: 1px solid var(--edge); padding: 3px 8px; }
   .md th { background: var(--raise); }
   .ans.run .md { color: #c4ccd5; }
-  .md .cursor { color: var(--live); }     /* fijo: sin animaciones CSS (reposo ≤ 1 % de un núcleo) */
+  .md .cursor { color: var(--live); }     /* fixed: no CSS animations (at rest ≤ 1% of one core) */
   .sep .from { color: var(--idle); }
   #c-where .edit { color: var(--amber); }
   .act { font-size: 12px; color: var(--dim); margin-top: 8px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
@@ -106,7 +106,7 @@
   .check { font-size: 12.5px; margin: 2px 0; }
   .card { border-left: 2px solid var(--edge); padding: 4px 0 4px 12px; margin: 10px 0; }
 
-  /* compositor */
+  /* composer */
   #composer { border-top: 1px solid var(--edge); padding: 8px 20px 10px; }
   #c-where { font-size: 12px; color: var(--dim); }
   .prompt { display: flex; gap: 8px; align-items: flex-start; margin-top: 4px; }
@@ -118,7 +118,7 @@
   .opts { display: flex; gap: 6px 14px; flex-wrap: wrap; align-items: center; font-size: 12px; color: var(--dim); margin-top: 6px; }
   .opts label { display: inline-flex; gap: 4px; align-items: center; }
   .opts label.on { color: var(--tx); }
-  /* selector de modelos: una línea («a: auto (reglas) ▾») que despliega la lista hacia arriba */
+  /* model picker: one line ("to: auto (rules) ▾") that opens the list upwards */
   #c-pick { position: relative; }
   #c-adv summary { cursor: pointer; color: var(--dim); }
   #c-adv .advrow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 4px 0; }
@@ -145,12 +145,12 @@
   #c-imgs { display: inline-flex; gap: 6px; flex-wrap: wrap; }
   #c-imgs button { padding: 0 4px; font-size: 11px; }
 
-  /* red */
+  /* network */
   #g { flex: 1; min-height: 0; width: 100%; display: block; }
   #tip { position: absolute; pointer-events: none; background: #0a1119f0; border: 1px solid var(--edge);
     padding: 5px 8px; font-size: 12px; display: none; max-width: 300px; z-index: 2; }
 
-  /* cuotas */
+  /* quotas */
   .q { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 1px 8px; font-size: 12px; margin-bottom: 10px; }
   .q .name { grid-row: span 4; }
   .q .name small { display: block; color: var(--dim); word-break: break-all; }
@@ -161,7 +161,7 @@
   .q .warnline { color: var(--warn); }
   .local { font-size: 12px; color: var(--dim); border-top: 1px dashed var(--edge); padding-top: 8px; }
 
-  /* barra de estado */
+  /* status bar */
   #status { height: 26px; display: flex; font-size: 12px; background: #0a1119; border-top: 1px solid var(--edge); }
   #status > * { padding: 4px 12px; border: 0; border-right: 1px solid var(--edge); border-radius: 0; color: var(--dim); white-space: nowrap; }
   #status .brand { background: var(--bg); color: var(--tx); font-weight: 700; display: flex; align-items: center; gap: 6px; }
@@ -181,7 +181,7 @@
   #p-results button:hover { border-color: var(--accent); }
   .chat-acts { margin-left: auto; display: inline-flex; gap: 6px; }
   .chat-acts button { font-size: 11px; padding: 1px 6px; }
-  /* V5c: soltar archivos, panel lateral de resultados, ajustes y atajos (sin animaciones: reposo ≤ 1 %) */
+  /* file drop, side results panel, settings, and shortcuts (no animations: at rest ≤ 1%) */
   #composer.drop { outline: 2px dashed var(--live); outline-offset: -4px; }
   .proj-view.drop { outline: 2px dashed var(--live); }
   #side, #keys { position: fixed; right: 8px; z-index: 40; background: var(--pane); border: 1px solid var(--edge);
@@ -309,7 +309,7 @@ const classicProviderKeys = {
   ollama: "provider_name_ollama", lmstudio: "provider_name_lmstudio", llamacpp: "provider_name_llamacpp"
 };
 const classicProvider = name => Object.hasOwn(classicProviderKeys, name) ? classicText(classicProviderKeys[name]) : name;
-// Un código efímero de un solo uso llega en el fragmento (#code=…), se intercambia una vez y se borra de la URL.
+// A short-lived one-time code arrives in the fragment (#code=…), is exchanged once, and is removed from the URL.
 let TOKEN = sessionStorage.getItem("orqToken") || "";
 async function bootAuth() {
   const m = location.hash.match(/code=([\w-]+)/);
@@ -353,7 +353,7 @@ const when = t => { const d = new Date(t * 1000), now = new Date();
   return (d.toDateString() === now.toDateString() ? "" : d.toLocaleDateString(globalThis.chorastraLocale.language, { day: "numeric", month: "short" }) + " ") + hhmm(t); };
 const secs = t => Math.max(0, Math.round(Date.now() / 1000 - t));
 
-// Texto de una respuesta: **negrita** como <b>, todo lo demás como texto (nunca innerHTML con datos).
+// Answer text: **bold** as <b>, everything else as text (never innerHTML with data).
 function prose(text, cls) {
   const p = el("div", "prose" + (cls ? " " + cls : ""));
   String(text || "").split(/(\*\*[^*\n]+\*\*)/).forEach(s => {
@@ -364,11 +364,11 @@ function prose(text, cls) {
 let S = null, stateAt = 0, seq = 0, sessions = [], view = { kind: "empty" }, lastChange = -Infinity, pollTimer = null, healthAt = 0, tick = null;
 
 async function api(path, body) {
-  const raw = body instanceof Blob;      // imagen: bytes crudos (D26)
+  const raw = body instanceof Blob;      // image: raw bytes
   const opt = body ? { method: "POST", headers: { "Content-Type": raw ? (body.type || "application/octet-stream") : "application/json",
     "X-Chorastra-Token": TOKEN }, body: raw ? body : JSON.stringify(body) } : { headers: { "X-Chorastra-Token": TOKEN } };
   const r = await fetch(path, opt);
-  if (r.status === 403) {        // token de otra ejecución de `chorastra ui`: no se reutiliza
+  if (r.status === 403) {        // token from another `chorastra ui` run: not reused
     sessionStorage.removeItem("orqToken"); setLive(classicText("no_token_ui")); throw new Error("403"); }
   let data;
   try { data = await r.json(); } catch (e) { data = { error: classicText("invalid_server_response", { status: r.status }) }; }
@@ -381,7 +381,7 @@ async function refresh() {
   const my = ++refreshSeq;
   const [c1, st] = await api("/api/state");
   const [code, rows] = await api("/api/sessions");
-  if (my !== refreshSeq || c1 !== 200) return;          // una respuesta vieja nunca pisa a una más nueva
+  if (my !== refreshSeq || c1 !== 200) return;          // an old response never overwrites a newer one
   S = st; seq = Math.max(seq, st.seq || 0); stateAt = Date.now();
   if (code === 200) sessions = rows;
   if (view.kind === "empty" && sessions.length) view = { kind: "session", project: sessions[0].project, session: sessions[0].session };
@@ -392,7 +392,7 @@ async function refresh() {
 const busy = () => S && S.attempts.some(a => LIVE.includes(a.status));
 let polling = false, pollAgain = false;
 async function poll() {
-  if (polling) { pollAgain = true; return; }       // un solo sondeo a la vez: nunca dos cadenas de temporizadores
+  if (polling) { pollAgain = true; return; }       // one poll at a time: never two timer chains
   polling = true; clearTimeout(pollTimer);
   try {
     const [, evs] = await api("/api/events?since=" + seq);
@@ -400,17 +400,17 @@ async function poll() {
       for (const e of evs) { seq = Math.max(seq, e.seq); if (e.task_id) flashes[e.task_id] = performance.now(); }
       lastChange = performance.now();
       await refresh();
-    } else if (Date.now() - stateAt > 60000) await refresh();   // V3: cuotas leídas solas y su antigüedad
+    } else if (Date.now() - stateAt > 60000) await refresh();   // quotas read automatically, and their age
     $("s-seq").textContent = classicText("classic_event_seq", { seq });
   } catch (e) { if (e.message !== "403") setLive(classicText("classic_connection_failed")); } finally { polling = false; }
   if (pollAgain) { pollAgain = false; return poll(); }
-  if (document.hidden && !(notifyOn && busy())) return;   // oculta: cero sondeo, salvo para avisar del fin (V5c)
+  if (document.hidden && !(notifyOn && busy())) return;   // hidden: no polling, except to announce completion
   const recent = performance.now() - lastChange < 30000;
   pollTimer = setTimeout(poll, document.hidden ? 5000 : busy() || recent ? 1200 : 4000);
 }
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { poll(); draw(); } });
 
-/* ---------- barra de estado ---------- */
+/* ---------- status bar ---------- */
 function setLive(text, running) {
   const s = $("s-live"); s.textContent = ""; const d = el("i", "dot" + (running ? " run" : "")); s.append(d, text);
 }
@@ -431,14 +431,14 @@ function renderStatus() {
   let inp = 0, out = 0;
   for (const pr of S.providers) if (pr.commercial) { const u = S.usage7d[pr.name] || {}; inp += u.input_total || 0; out += u.output || 0; }
   $("s-u7").textContent = classicText("classic_commercial_usage", { input: fmt(inp), output: fmt(out) });
-  // Reloj de «pensando… N s»: un intervalo de 1 s solo mientras haya algo en curso; en reposo, ninguno.
+  // "thinking… N s" clock: a 1 s interval only while something is in progress; none at rest.
   if (live.length && !tick) tick = setInterval(() => { if (document.hidden) return;
     document.querySelectorAll(".elapsed").forEach(e => { if (e.dataset.start) e.textContent = secs(+e.dataset.start) + " s"; }); }, 1000);
   if (!live.length && tick) { clearInterval(tick); tick = null; }
 }
 
-/* ---------- proyectos, sesiones e historial breve ---------- */
-// Rehace un contenedor sin perder el foco del teclado: el elemento enfocado se reencuentra por su data-k.
+/* ---------- projects, sessions, and short history ---------- */
+// Rebuild a container without losing keyboard focus: the focused element is found again by its data-k.
 function keepFocus(box, build) {
   const a = document.activeElement, k = a && box.contains(a) ? a.dataset.k : null;
   build();
@@ -485,7 +485,7 @@ function buildTree() {
   if (!projects.length && !loose.length) ul.append(el("li", "dim", classicText("classic_no_activity")));
 }
 
-/* ---------- panel central: sesión, tarea o salud ---------- */
+/* ---------- center panel: session, task, or health ---------- */
 function openSession(project, session) { view = { kind: "session", project, session }; renderTree(); renderCenter(true); }
 function openProject(project) { view = { kind: "project", project }; renderTree(); renderCenter(true); }
 function openTask(id) { view = { kind: "task", id }; renderTree(); draw(); renderCenter(true); }
@@ -500,9 +500,9 @@ function whereLine() {
   $("c-mem").disabled = $("c-budget").disabled = !["session", "project"].includes(view.kind);
 }
 
-/* ---------- V5b: markdown, texto en vivo y ramas (editar, reintentar, bifurcar) ---------- */
+/* ---------- Markdown, live text, and branches (edit, retry, fork) ---------- */
 let editing = null;
-const liveText = {};             // texto en vivo por intento, para no repintar si no cambió
+const liveText = {};             // live text per attempt, to avoid repainting when nothing changed
 function answerEl(text, live) {
   const d = window.Md ? Md.render(String(text || ""), {}) : prose(text);
   d.classList.add("prose", "md");
@@ -534,7 +534,7 @@ async function streamTick() {
         if (keep) log.scrollTop = log.scrollHeight;
       }
     }
-  } catch (e) { /* sin conexión: el sondeo general lo indica */ } finally { streaming = false; }
+  } catch (e) { /* offline: the main polling loop reports it */ } finally { streaming = false; }
   if (document.querySelector("[data-stream]")) streamTimer = setTimeout(streamTick, 700);
 }
 async function fork(task, include) {
@@ -542,7 +542,7 @@ async function fork(task, include) {
   if (code !== 200) { showErr(r); return null; }
   return r;
 }
-async function branchHere(t) {                 // bifurcar: rama que hereda hasta este turno, sin gastar nada
+async function branchHere(t) {                 // fork: a branch that inherits up to this turn, spending nothing
   const r = await fork(t.id, true); if (!r) return;
   view = { kind: "session", project: r.project, session: r.session }; editing = null;
   await refresh(); renderCenter(true); $("c-prompt").focus();
@@ -551,7 +551,7 @@ function startEdit(t, n) {
   editing = { task: t.id, n, project: view.project, session: view.session };
   $("c-prompt").value = t.objective; $("c-prompt").focus(); whereLine();
 }
-async function retry(t) {                      // reintentar: rama hasta el turno anterior y la misma pregunta
+async function retry(t) {                      // retry: a branch up to the previous turn with the same question
   const provs = [...new Set(t.attempts.map(a => a.provider))];
   if (!confirm(classicText("classic_retry_confirm", { providers: provs.map(classicProvider).join(" + ") }))) return;
   const r = await fork(t.id, false); if (!r) return;
@@ -567,7 +567,7 @@ async function retry(t) {                      // reintentar: rama hasta el turn
 let centerSeq = 0, pendingScroll = false;
 async function renderCenter(scroll) {
   const my = ++centerSeq, log = $("log");
-  pendingScroll = pendingScroll || !!scroll;       // un refresco no anula el desplazamiento que pidió el usuario
+  pendingScroll = pendingScroll || !!scroll;       // a refresh does not cancel the scroll the user asked for
   whereLine();
   const keep = log.scrollHeight - log.scrollTop - log.clientHeight < 60;
   let nodes = [];
@@ -603,7 +603,7 @@ async function renderCenter(scroll) {
     $("t-chat").append(acts);
     nodes = turns.length ? turns.map((t, i) => turnEl(t, i + 1)) : [el("p", "empty", classicText("classic_new_session_empty"))];
   } else if (view.kind === "project") {
-    if (!scroll && log.dataset.proj === view.project) { renderSide(); return; }    // V5c: un refresco no pisa lo que se edita
+    if (!scroll && log.dataset.proj === view.project) { renderSide(); return; }    // a refresh does not overwrite what is being edited
     const [code, d] = await api(`/api/project?project=${encodeURIComponent(view.project)}`);
     if (code !== 200 || my !== centerSeq) return;
     setTitle(classicText("classic_project_header", { project: view.project }));
@@ -699,7 +699,7 @@ function turnEl(t, n) {
     else h.append(` · ${a.duration_s ?? "?"} s · ${fmt(u.input_total)} → ${fmt(u.output)}` + (u.input_cached ? classicText("classic_cached_inline", { cached: fmt(u.input_cached) }) : ""));
     c.append(h, run ? liveBox(a.id, t.id, liveText[a.id] || "")
       : a.output ? answerEl(a.output) : prose(a.error_class ? `[${a.error_class}] ${(a.error || "").slice(0, 500)}` : ""));
-    if (t.attempts.length > 1 && ok) {                    // veredicto por respuesta en consilio
+    if (t.attempts.length > 1 && ok) {                    // a verdict per answer in council
       const av = (o.attempt_verdicts || {})[a.id], r = el("div", "act");
       if (av) r.append(el("span", null, classicText("classic_verdict_by", { value: verdictWord(av.value), by: byWord(av.by) })));
       else { r.append(el("span", "lbl", classicText("is_this_helpful")));
@@ -736,13 +736,13 @@ async function verdict(id, value, attempt) {
   if (code !== 200) showErr(r);
   await renderCenter();
 }
-async function approvePlan(id) {        // V2: ejecuta el plan en modo edición, en una copia nueva
+async function approvePlan(id) {        // run the plan in edit mode, in a new copy
   if (!confirm(classicText("classic_approve_plan_confirm"))) return;
   const [code, r] = await api("/api/approve-plan", { task: id }); if (code !== 202) showErr(r); await poll(); }
 async function cancel(id) { const [code, r] = await api("/api/cancel", { task: id }); if (code !== 200) showErr(r); await poll(); }
 async function memory(id, action) { const [code, r] = await api("/api/memory", { id, action }); if (code !== 200) showErr(r); await renderCenter(); }
 
-/* ---------- salud y memoria propuesta ---------- */
+/* ---------- health and proposed memory ---------- */
 function paintHealth(h) {
   const warn = h.checks.filter(c => c.s !== "ok").length, fail = h.checks.some(c => c.s === "fallo");
   const b = $("s-health"); b.className = fail ? "bad" : warn ? "warn" : "ok";
@@ -765,7 +765,7 @@ function healthEls(h) {
 }
 $("s-health").onclick = () => loadHealth(true);
 
-/* ---------- compositor ---------- */
+/* ---------- composer ---------- */
 function renderProviders() { keepFocus($("c-provs"), buildProviders); }
 function buildProviders() {
   const box = $("c-provs"), checked = new Set([...box.querySelectorAll("input:checked")].map(i => i.value)), first = !box.children.length;
@@ -780,7 +780,7 @@ function buildProviders() {
   const inst = S.providers.filter(p => p.installed);
   if (inst.some(p => p.commercial)) box.append(el("div", "grp", classicText("classic_paid_group")));
   for (const p of inst.filter(x => x.commercial)) {
-    const rem = (p.windows || []).length ? Math.min(...p.windows.map(w => w.remaining)) : null;    // la ventana que más limita
+    const rem = (p.windows || []).length ? Math.min(...p.windows.map(w => w.remaining)) : null;    // the most limiting window
     const hint = p.confirmed === false ? classicText("classic_unconfirmed_short") : p.reserve ? classicText("classic_reserve_short") : rem != null ? `${Math.round(rem)}%` : classicText("no_data");
     add(p.name, classicProvider(p.name), hint, p.reserve || p.confirmed === false || (rem != null && rem <= 5));
   }
@@ -788,7 +788,7 @@ function buildProviders() {
   for (const p of inst.filter(x => !x.commercial)) add(p.name, classicProvider(p.name));
   showPicked();
 }
-// «auto» excluye a los demás y viceversa; sin ninguno marcado se vuelve a auto.
+// "auto" excludes the others and vice versa; with none checked it returns to auto.
 function pick(value, on) {
   const all = [...$("c-provs").querySelectorAll("input")];
   if (on) all.forEach(i => { if (value === "auto" ? i.value !== "auto" : i.value === "auto") i.checked = false; });
@@ -811,8 +811,8 @@ async function send() {
   if (!providers.length) { msg.textContent = classicText("classic_pick_provider_err"); return; }
   const prompt = $("c-prompt").value.trim(); if (!prompt) return;
   const body = { prompt, providers, data: $("c-data").value, effort: $("c-effort").value };
-  if (view.kind === "project") { view = { kind: "session", project: view.project, session: newSessionName() }; renderTree(); }  // V5c
-  if (editing) {                       // V5b: editar = rama hasta el turno anterior + el mensaje nuevo allí
+  if (view.kind === "project") { view = { kind: "session", project: view.project, session: newSessionName() }; renderTree(); }  // attachments
+  if (editing) {                       // edit = branch up to the previous turn + the new message there
     $("c-send").disabled = true;
     try { const r = await fork(editing.task, false); if (!r) return; view = { kind: "session", project: r.project, session: r.session }; }
     finally { $("c-send").disabled = false; }
@@ -837,7 +837,7 @@ async function send() {
   } catch (e) { showErr({ error: String(e.message || e) }); } finally { $("c-send").disabled = false; }
 }
 $("c-send").onclick = send;
-// D26: imágenes adjuntas. Se suben al pulsar (o pegar) y el envío solo lleva su hash.
+// Attached images. They upload when clicked (or pasted), and sending only carries their hash.
 let imgs = [];
 function paintImgs() {
   const box = $("c-imgs"); box.textContent = "";
@@ -885,8 +885,8 @@ $("c-new").onclick = () => {
   $("c-name").value = ""; openSession(proj, name); $("c-prompt").focus();
 };
 
-/* ---------- V5c: adjuntar texto y arrastrar y soltar ---------- */
-let files = [];                  // texto adjunto, subido por /api/attach; el envío solo lleva su hash (como D26)
+/* ---------- attach text and drag and drop ---------- */
+let files = [];                  // attached text, uploaded through /api/attach; sending only carries its hash (as with images)
 const IMG_RE = /^image\/(png|jpeg|webp)$/;
 const hasFiles = e => [...((e.dataTransfer || {}).types || [])].includes("Files");
 async function uploadText(f, project) {
@@ -909,7 +909,7 @@ async function addFiles(list) {
   }
   paintImgs();
 }
-async function addKnowledge(list) {        // soltar sobre la vista de proyecto = conocimiento del proyecto
+async function addKnowledge(list) {        // dropping on the project view = project knowledge
   const out = [];
   for (const f of list) {
     try { await uploadText(f, view.project); out.push(classicText("file_added", { name: f.name })); } catch (e) { out.push(String(e.message || e)); }
@@ -928,13 +928,13 @@ $("p-chat").addEventListener("drop", e => {
   if (view.kind === "project" && pv) addKnowledge(list.filter(f => !IMG_RE.test(f.type)));
   else addFiles(list);
 });
-addEventListener("dragover", e => { if (hasFiles(e)) e.preventDefault(); });     // soltar fuera no abre el archivo
+addEventListener("dragover", e => { if (hasFiles(e)) e.preventDefault(); });     // dropping elsewhere does not open the file
 addEventListener("drop", e => { if (hasFiles(e)) e.preventDefault(); });
 $("c-budget").value = localStorage.getItem("orqBudget") || "";
 $("c-budget").onchange = () => localStorage.setItem("orqBudget", $("c-budget").value);
 
-/* ---------- V5c: panel lateral de resultados y cambios ---------- */
-const changesCache = {};          // tarea de agente terminada → {plus, minus, n}; solo se pide con el panel abierto
+/* ---------- side panel for results and changes ---------- */
+const changesCache = {};          // finished agent task → {plus, minus, n}; requested only while the panel is open
 function toggleSide(on) {
   const s = $("side"); s.hidden = on === undefined ? !s.hidden : !on;
   if (!s.hidden) renderSide();
@@ -980,7 +980,7 @@ async function loadChanges(id) {
 $("s-side").onclick = () => toggleSide();
 $("side-x").onclick = () => toggleSide(false);
 
-/* ---------- V5c: ajustes del proyecto (modo de permisos V2, umbral, cadena V4, historial V3) ---------- */
+/* ---------- project settings (permission mode, threshold, chain, history) ---------- */
 const MODE_TXT = { preguntar: "classic_mode_ask", lectura: "classic_mode_read", edicion: "classic_mode_edit", plan: "classic_mode_plan" };
 const modeLabel = m => MODE_TXT[m] ? classicText(MODE_TXT[m]) : m;
 function settingsEl(project) {
@@ -1021,7 +1021,7 @@ function settingsEl(project) {
   return box;
 }
 
-/* ---------- V5c: atajos y avisos ---------- */
+/* ---------- shortcuts and notices ---------- */
 const KEYS = [["Ctrl+Enter", classicText("classic_key_send")], ["Esc", classicText("classic_key_esc")],
   ["Ctrl+K", classicText("classic_key_palette")], ["Ctrl+Shift+F", classicText("key_search")], ["Alt+N", classicText("classic_key_new_chat")], ["Ctrl+B", classicText("classic_key_panel")],
   ["Ctrl+,", classicText("classic_key_settings")], ["F1", classicText("classic_key_help")]];
@@ -1034,7 +1034,7 @@ function stopCurrent() {
 }
 $("s-keys").onclick = () => { $("keys").hidden = !$("keys").hidden; };
 $("s-pal").onclick = () => { if (window.Palette) Palette.open(view.kind === "task" ? { task: view.id } : {}); };
-$("q-refresh").onclick = async () => {        // D41: models --refresh desde la app (lectura sin tokens)
+$("q-refresh").onclick = async () => {        // models --refresh from the app (a read without tokens)
   const b = $("q-refresh"); b.disabled = true; b.textContent = classicText("reading");
   try { const [st, r] = await api("/api/run", { id: "models", args: { refresh: true } });
     b.title = st === 200 && r.ok ? classicText("classic_read_at", { time: new Date().toLocaleTimeString(globalThis.chorastraLocale.language) }) : (r.error || r.out || classicText("error_generic")).slice(-300);
@@ -1042,7 +1042,7 @@ $("q-refresh").onclick = async () => {        // D41: models --refresh desde la 
   finally { b.disabled = false; b.textContent = classicText("classic_refresh"); }
 };
 document.addEventListener("keydown", e => {
-  if (e.defaultPrevented || document.querySelector(".rv-dr")) return;     // la revisión tiene sus propias teclas
+  if (e.defaultPrevented || document.querySelector(".rv-dr")) return;     // the review has its own keys
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key, ctrl = e.ctrlKey || e.metaKey;
   if (ctrl && !e.altKey && k === "k") { e.preventDefault(); if (window.Palette) Palette.open(view.kind === "task" ? { task: view.id } : {}); }
   else if (ctrl && e.shiftKey && !e.altKey && k === "f") { e.preventDefault(); $("p-search").focus(); $("p-search").select(); }
@@ -1054,12 +1054,12 @@ document.addEventListener("keydown", e => {
     if (!$("keys").hidden) { $("keys").hidden = true; return; }
     if (!$("side").hidden && $("side").contains(document.activeElement)) { toggleSide(false); return; }
     const a = document.activeElement;
-    if (a === document.body || a === $("c-prompt")) stopCurrent();        // nunca desde otros campos (buscar, ajustes)
+    if (a === document.body || a === $("c-prompt")) stopCurrent();        // never from other fields (search, settings)
   }
 });
 let notifyOn = localStorage.getItem("orqNotify") === "1" && "Notification" in window && Notification.permission === "granted";
 let wasLive = null;
-function notifyDone() {        // sin sondeo extra en reposo: con la ventana oculta solo se sondea mientras hay algo en curso
+function notifyDone() {        // no extra polling at rest: with the window hidden, poll only while something is in progress
   const live = new Set(S.attempts.filter(a => LIVE.includes(a.status)).map(a => a.task_id));
   if (wasLive && notifyOn && document.hidden)
     for (const id of wasLive) {
@@ -1071,7 +1071,7 @@ function notifyDone() {        // sin sondeo extra en reposo: con la ventana ocu
   wasLive = live;
 }
 
-/* ---------- cuotas por modelo ---------- */
+/* ---------- quotas by model ---------- */
 function renderQuotas() {
   const box = $("quotas"); box.textContent = "";
   const bar = r => { const n = Math.round(Math.max(0, Math.min(100, r)) / 10); return "█".repeat(n) + "░".repeat(10 - n); };
@@ -1086,7 +1086,7 @@ function renderQuotas() {
       q.append(m);
     }
     if (!(p.windows || []).length) q.append(el("div", "warnline", classicText("classic_quota_missing")));
-    else {                       // V3: antigüedad de la lectura; Claude solo se actualiza al llamarlo
+    else {                       // age of the reading; Claude only updates when it is called
       const age = Math.min(...p.windows.map(w => w.age_min ?? 0));
       const auto = S.cuotas_auto && (S.cuotas_auto.lecturas || {})[p.name];
       const a = el("div", "cost", classicText("classic_read_ago", { age: age < 1 ? "<1" : age }) + (p.name === "claude" ? classicText("classic_updates_on_call")
@@ -1113,7 +1113,7 @@ function renderQuotas() {
   box.append(l);
 }
 
-/* ---------- red: núcleo → tareas → modelos; cada hilo es un intento real ---------- */
+/* ---------- network: core → tasks → models; each thread is a real attempt ---------- */
 const cv = $("g"), cx = cv.getContext("2d"); let W = 0, H = 0, nodes = [], edges = [], anim = null, hover = null;
 const flashes = {};
 function resize() {
@@ -1122,7 +1122,7 @@ function resize() {
   W = r.width; H = r.height; cv.width = Math.round(W * d); cv.height = Math.round(H * d); cx.setTransform(d, 0, 0, d, 0, 0);
   layout(); draw();
 }
-new ResizeObserver(resize).observe(cv);       // solo cuando cambia el tamaño del panel: sin sondeo
+new ResizeObserver(resize).observe(cv);       // only when the panel size changes: no polling
 
 function layout() {
   if (!S || !W) return;
@@ -1131,7 +1131,7 @@ function layout() {
   const core = { id: "core", kind: "core", x: cxm, y: cym, rad: 20 }; nodes.push(core);
   const tasks = S.tasks.slice(0, 18), shown = new Set(tasks.map(t => t.id));
   const provs = S.providers.filter(p => p.installed || (S.usage7d[p.name] || {}).attempts), pmap = {};
-  for (const a of S.attempts)                 // todo intento visible tiene su nodo, aunque el modelo no esté registrado
+  for (const a of S.attempts)                 // every visible attempt has its node, even when the model is not registered
     if (shown.has(a.task_id) && !provs.some(p => p.name === a.provider))
       provs.push({ name: a.provider, installed: true, commercial: false, adhoc: true });
   provs.forEach((p, i) => {
@@ -1165,7 +1165,7 @@ function draw(now) {
     const run = LIVE.includes(e.status);
     cx.globalAlpha = run ? .9 : .42; cx.strokeStyle = color(e.status); cx.lineWidth = e.w;
     cx.quadraticCurveTo(e.bend[0], e.bend[1], e.b.x, e.b.y); cx.stroke();
-    if (run) {                                                      // pulso: intento en curso
+    if (run) {                                                      // pulse: attempt in progress
       animating = true; cx.globalAlpha = 1; cx.fillStyle = live;
       for (let k = 0; k < 3; k++) { const f = ((now / 1300) + k / 3) % 1, g = 1 - f;
         const x = g * g * e.a.x + 2 * g * f * e.bend[0] + f * f * e.b.x, y = g * g * e.a.y + 2 * g * f * e.bend[1] + f * f * e.b.y;
@@ -1173,7 +1173,7 @@ function draw(now) {
     }
   }
   cx.globalAlpha = 1;
-  const orbit = animating;          // con hilos en vivo el modelo del logo gira; en reposo queda quieto
+  const orbit = animating;          // with live threads the logo's model rotates; at rest it stays still
   for (const n of nodes) {
     const fl = flashes[n.id] ? now - flashes[n.id] : 1e9;
     if (fl < 1600) { animating = true; cx.globalAlpha = 1 - fl / 1600; cx.strokeStyle = live; cx.lineWidth = 2;
@@ -1190,14 +1190,14 @@ function draw(now) {
     cx.fillStyle = css("--dim"); cx.font = "11px " + css("--mono"); cx.textAlign = "center";
     cx.fillText(n.label, n.x, n.y + n.rad + 13);
   }
-  // Solo se anima mientras haya algo vivo (pulsos o destellos); en reposo no se pide ningún cuadro.
+  // Animate only while something is live (pulses or flashes); at rest no frame is requested.
   if (animating && !document.hidden && !anim) anim = requestAnimationFrame(t => { anim = null; draw(t); });
 }
 
-// El núcleo de la red es el logo «Órbita» (D24): anillo, núcleo y un modelo en órbita.
+// The network core is the Orbit logo: ring, core, and one orbiting model.
 function drawOrbit(x, y, turn, amber, live) {
   const R0 = 18, a = -Math.PI / 4 + turn, sx = x + R0 * Math.cos(a), sy = y + R0 * Math.sin(a), bg = css("--bg");
-  cx.fillStyle = bg; cx.beginPath(); cx.arc(x, y, R0 + 3, 0, 7); cx.fill();      // los hilos no cruzan el logo
+  cx.fillStyle = bg; cx.beginPath(); cx.arc(x, y, R0 + 3, 0, 7); cx.fill();      // threads do not cross the logo
   cx.strokeStyle = amber; cx.lineWidth = 4.5; cx.beginPath(); cx.arc(x, y, R0, 0, 7); cx.stroke();
   cx.fillStyle = amber; cx.beginPath(); cx.arc(x, y, 8, 0, 7); cx.fill();
   cx.fillStyle = bg; cx.beginPath(); cx.arc(sx, sy, 7.4, 0, 7); cx.fill();

@@ -586,13 +586,13 @@ class Console:
             self.mention_notes()
 
     def run_agent(self, text: str) -> None:
-        from . import permisos
+        from . import permissions
         s = self.state
         argv = ["agent", "--project", s.project, "--session", s.session, "--data", s.data,
                 "-p", s.providers[0] if s.providers[0] != "auto" else "claude"]
         if s.model:
             argv += ["-m", s.model]
-        if self.keys is not None and not permisos.writes(permisos.get(self.home, s.project)["modo"]):
+        if self.keys is not None and not permissions.writes(permissions.get(self.home, s.project)["modo"]):
             from .tui import Choice
             chosen = self.pick(self.t("console_agent_access"), [
                 Choice("edit", self.t("console_agent_edit"), self.t("console_agent_edit_detail")),
@@ -626,7 +626,7 @@ class Console:
 
     def offer_plan(self, tid: str) -> None:
         """After a plan is ready: run it or leave it for later, showing what would be skipped or spent."""
-        from . import orquestar
+        from . import orchestrator
         task, _ = self.store.task(tid)
         steps = (json.loads((task or {}).get("meta") or "{}").get("plan") or {}).get("pasos") or []
         valid = [p for p in steps if p.get("valido")]
@@ -641,7 +641,7 @@ class Console:
         if len(valid) < len(steps):
             argv.append("--skip-invalid")
             label = self.t("console_run_valid", count=len(valid), skipped=len(steps) - len(valid))
-        spend = orquestar.plan_spend_warnings(self.store, self.cfg, self.home, tid, None, self.state.folder)
+        spend = orchestrator.plan_spend_warnings(self.store, self.cfg, self.home, tid, None, self.state.folder)
         for line in spend:
             print("\n".join(self.th.wrap(line, indent=2, color="warn")))
         if spend:

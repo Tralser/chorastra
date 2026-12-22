@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 
 from .policy import PolicyError
-from .proyectos import EXTENSIONES_CONOCIMIENTO, _CREDENCIAL_NOMBRE
+from .projects import EXTENSIONES_CONOCIMIENTO, _CREDENCIAL_NOMBRE
 
 MAX_ADJUNTO_BYTES = 200_000
 MAX_POR_CONSULTA = 5

@@ -6,7 +6,7 @@ Rules:
 - Never pass a string to a shell: argv is a list; options use `--flag=value` and positionals follow `--`,
   so a value starting with "-" is never parsed as an option.
 - Anything that spends commercial quota or is irreversible (`risk`) returns a preview first: the CLI
-  dry run (without --si), `ask --estimar`, or the estimate from consumo.py; only the second POST with
+  dry run (without --si), `ask --estimar`, or the estimate from usage.py; only the second POST with
   confirm=true adds the confirmation flag (`confirm`). The click is the approval, as in `aprobar-plan`.
 - Excluded from the catalog, with reason: `ui` and `app` (they are this window) and `local` (long-lived
   server until Ctrl+C; queries already start Strata on demand).
@@ -405,13 +405,13 @@ def build(cmd_id: str, args, providers: set[str], confirmed: bool = False, extra
 def estimate_text(store, cfg, home: Path, cmd: dict, args: dict) -> str:
     """Predicted cost without calling any provider (consumo.estimate): measured client fixed cost + prompt/4."""
     from . import adapters as ad
-    from . import orquesta
-    from .consumo import estimate, render_estimate
+    from . import orchestration
+    from .usage import estimate, render_estimate
     field, text_field = cmd.get("est") or (None, None)
     names = args.get(field) if field else None
     names = names if isinstance(names, list) else [names] if names else []
     if not names and cmd["id"] == "plan":
-        names = orquesta.get(home, args.get("project") or "general")["cadena"][:1]
+        names = orchestration.get(home, args.get("project") or "general")["cadena"][:1]
     reg = ad.registry(cfg)
     prompt_chars = len(str(args.get(text_field) or "")) + 2000
     if cmd["id"] == "follow" and args.get("tarea") and args.get("op") in ("critique", "synthesize"):

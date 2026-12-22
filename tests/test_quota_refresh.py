@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from chorastra import ui                                   # noqa: E402
-from chorastra.cuotas_auto import LectorCuotas             # noqa: E402
+from chorastra.quota_refresh import LectorCuotas             # noqa: E402
 from chorastra.router import ObservationError              # noqa: E402
 from chorastra.store import Store                          # noqa: E402
 

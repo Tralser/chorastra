@@ -17,12 +17,12 @@ import sys
 import time
 
 from . import adapters as ad
-from . import messages, orquesta, term
+from . import messages, orchestration, term
 from .policy import PolicyError, admit
 
 def is_code_step(paso: dict) -> bool:
     """Return True when a plan step's server-resolved type is `edit`."""
-    return orquesta.resolve_step_type(paso) == "edit"
+    return orchestration.resolve_step_type(paso) == "edit"
 
 
 def _resolve_folder(folder: str | Path | None) -> Path | None:
@@ -70,7 +70,7 @@ def pedir_plan(store, cfg, home, objetivo: str, project: str, session: str | Non
     from .sessions import memoria_proyecto, paquete_sesion
     reg = ad.registry(cfg)
     estado, adapters = estado_de(store, cfg, reg, cadena, data)
-    usables, saltados = orquesta.disponibles(cadena, estado, time.time(), cfg=cfg)
+    usables, saltados = orchestration.disponibles(cadena, estado, time.time(), cfg=cfg)
     for n, motivo in saltados:
         say(messages.text("cli_orq_skipped", cfg, provider=n, reason=motivo))
     if not usables:
@@ -89,7 +89,7 @@ def pedir_plan(store, cfg, home, objetivo: str, project: str, session: str | Non
     else:
         texto = memoria_proyecto(home, project, store, objetivo)
         texto = f"## Project memory\n{texto}" if texto else ""
-    prompt = orquesta.prompt_plan(texto, objetivo, ejecutores)
+    prompt = orchestration.prompt_plan(texto, objetivo, ejecutores)
     import hashlib
     sha = hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:16]
     primero = adapters[usables[0]]
@@ -131,7 +131,7 @@ def pedir_plan(store, cfg, home, objetivo: str, project: str, session: str | Non
             say(notice)
             raise PolicyError(notice)
         siguiente = i + 1
-        relevable = orquesta.relevable(att["status"], att["error_class"]) or att["error_class"] == "policy"
+        relevable = orchestration.relevable(att["status"], att["error_class"]) or att["error_class"] == "policy"
         if not relevable or siguiente >= len(usables):
             store.set_meta(tid, "orquesta.sin_relevo", orquestacion={"cadena": cadena, "ejecutores": ejecutores,
                                                                      "saltados": saltados, "relevos": relevos})
@@ -147,7 +147,7 @@ def pedir_plan(store, cfg, home, objetivo: str, project: str, session: str | Non
         say(messages.text("cli_orq_handoff", cfg, from_provider=x.name, status=att["status"],
                           to_provider=nuevo.name, sha=sha))
         i = siguiente
-    plan = orquesta.parse_plan(att["output"] or "", ejecutores)
+    plan = orchestration.parse_plan(att["output"] or "", ejecutores)
     from .task_metadata import canonical_plan
     store.set_meta(tid, "orquesta.plan", plan=canonical_plan(plan), orquestador=att["provider"])
     return tid, plan
@@ -165,8 +165,8 @@ def _step_spend_error(
     """Return a PolicyError message if running `paso` exceeds the project's spend threshold."""
     if home is None:
         return None
-    from . import consumo, permisos
-    cfgp = permisos.get(home, project)
+    from . import usage, permissions
+    cfgp = permissions.get(home, project)
     umbral = cfgp.get("umbral_tokens")
     if umbral is None:
         return None
@@ -182,9 +182,9 @@ def _step_spend_error(
             prompt_chars += Path(fp).stat().st_size
         except OSError:
             continue
-    est = consumo.estimate(store, adapter, prompt_chars)
+    est = usage.estimate(store, adapter, prompt_chars)
     try:
-        permisos.check_spend(est, umbral, False)
+        permissions.check_spend(est, umbral, False)
     except PolicyError as exc:
         return str(exc)
     return None
@@ -288,7 +288,7 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
         raise PolicyError(messages.text("cli_orq_err_not_plan", home=home, task=tid))
     cfg = load_config(Path(home)) if home is not None and (Path(home) / "config.json").exists() else None
     meta = json.loads(t["meta"])
-    plan = orquesta.normalize_plan_types(meta.get("plan") or {}) or {}
+    plan = orchestration.normalize_plan_types(meta.get("plan") or {}) or {}
     all_pasos = plan.get("pasos", [])
     validos = [p for p in all_pasos if p["valido"]]
     invalidos = [p for p in all_pasos if not p["valido"] and (not pasos_elegidos or p["n"] in pasos_elegidos)]
@@ -316,7 +316,7 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
         raise PolicyError(messages.text("cli_orq_invalid_steps_confirm", cfg or home, steps=details))
     if resolved_folder and not meta.get("folder"):
         store.set_meta(tid, "plan.folder", folder=str(resolved_folder))
-    from .permisos import record
+    from .permissions import record
     record(store, tid, "plan", "cli", pasos=[p["n"] for p in pasos])
     total = len(pasos)
     shared_copy_tid: str | None = meta.get("agent_copy_task") or None
@@ -341,7 +341,7 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
                 _, last_atts = store.task(last_tid)
                 done_att = next((a for a in reversed(last_atts) if a.get("status") == "succeeded"), None)
                 if done_att:
-                    prev_handoff = orquesta.compact_step_handoff(
+                    prev_handoff = orchestration.compact_step_handoff(
                         last_p, "succeeded", str(done_att.get("output") or ""), last_tid
                     )
     try:
@@ -435,7 +435,7 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
                 }
                 say(messages.text("cli_orq_step_failed", home=home, n=p["n"], rc=r.returncode))
                 return r.returncode
-            prev_handoff = orquesta.compact_step_handoff(p, step_status, step_output, step_tid)
+            prev_handoff = orchestration.compact_step_handoff(p, step_status, step_output, step_tid)
             step_results_by_step[p["n"]] = {
                 "step": p["n"],
                 "executor": p["ejecutor"],
@@ -461,7 +461,7 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
     ):
         store.set_meta(tid, "plan.ejecutado", ejecutado=True)
         if home is not None and not any(is_code_step(p) for p in validos):
-            from .ficha_cli import al_terminar
+            from .brief_cli import al_terminar
             al_terminar(store, home, tid)
     return 0
 
@@ -497,7 +497,7 @@ def render_plan(tid: str, quien: str, plan: dict, cfg=None, *, theme: term.Theme
     if not plan["pasos"]:
         lines.extend(th.wrap(t("cli_orq_plan_empty").strip(), indent=2, color="warn"))
     for p in plan["pasos"]:
-        step_kind = orquesta.resolve_step_type(p)
+        step_kind = orchestration.resolve_step_type(p)
         icon = th.icon("local") if p["valido"] else th.icon("error")
         assigned = f" ({t('plan_executor_assigned')})" if p.get("ejecutor_asignado") else ""
         tag = f"{p['n']}. [{p['ejecutor']}{assigned} {th.sym('dot')} {step_kind}]"
@@ -518,9 +518,9 @@ def cmd_orquestador(a) -> int:
     home, _, cfg = ctx()
     if a.cadena or a.ejecutores:
         validos = set(ad.registry(cfg))
-        orquesta.set_(home, a.proyecto, cadena=_lista(a.cadena), ejecutores=_lista(a.ejecutores),
+        orchestration.set_(home, a.proyecto, cadena=_lista(a.cadena), ejecutores=_lista(a.ejecutores),
                       nombres_validos=validos)
-    r = orquesta.get(home, a.proyecto)
+    r = orchestration.get(home, a.proyecto)
     print(render_orquestador(a.proyecto, r, cfg, theme=term.current()))
     return 0
 
@@ -545,7 +545,7 @@ def cmd_plan(a) -> int:
     a.objetivo = " ".join(a.args).strip()
     if not a.objetivo or not valid(a.project) or (a.session and not valid(a.session)):
         raise PolicyError(messages.text("cli_orq_err_plan_usage", cfg))
-    roles = orquesta.get(home, a.project)
+    roles = orchestration.get(home, a.project)
     cadena = _lista(a.cadena) or roles["cadena"]           # --cadena: only for this call (and tests)
     tid, plan = pedir_plan(store, cfg, home, a.objetivo, a.project, a.session, a.data, cadena, roles["ejecutores"]
                            if not a.ejecutores else _lista(a.ejecutores), a.presupuesto, a.timeout, a.use_reserve,

@@ -10,7 +10,7 @@ import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from . import adapters, orquesta
+from . import adapters, orchestration
 from .local_models import LLAMACPP_URL, LMSTUDIO_URL, OLLAMA_URL, discover_ollama, discover_openai, profiles
 from .models import windows
 from .policy import PolicyError, load_config
@@ -149,4 +149,4 @@ def configure_language(home, value):
 def select_orchestrator(home, status, project, name):
     if name not in status["ready"]:
         raise PolicyError("Choose a ready provider as the default orchestrator.")
-    return orquesta.set_(home, project, cadena=[name])
+    return orchestration.set_(home, project, cadena=[name])

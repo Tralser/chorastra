@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 from support_env import override_env
 
-from chorastra import adapters, agent, commit_tarea, permisos, pruebas, workcopy  # noqa: E402
+from chorastra import adapters, agent, task_commit, permissions, project_tests, workcopy  # noqa: E402
 from chorastra.adapters import Adapter, Claude, Spec  # noqa: E402
 from chorastra.policy import PolicyError  # noqa: E402
 from chorastra.store import Store  # noqa: E402
@@ -94,9 +94,9 @@ class TestWorkcopyAndAgent(unittest.TestCase):
             status_before = _git(repo, "status", "--porcelain")
             from chorastra import messages
             expected_tests = messages.text("cli_commit_tests", tests=messages.text("cli_commit_tests_none"))
-            self.assertIn(expected_tests, commit_tarea.commit(store, tid, None, False))
+            self.assertIn(expected_tests, task_commit.commit(store, tid, None, False))
             self.assertEqual(_git(repo, "status", "--porcelain"), status_before)
-            self.assertIn(messages.text("cli_commit_saved", sha="").split()[0], commit_tarea.commit(store, tid, "Ajusta el archivo", True))
+            self.assertIn(messages.text("cli_commit_saved", sha="").split()[0], task_commit.commit(store, tid, "Ajusta el archivo", True))
             self.assertEqual(_git(repo, "show", "--format=", "--name-only", "HEAD").strip(), "aplicado.txt")
             self.assertIn("Co-Authored-By: Codex <noreply@openai.com>", _git(repo, "log", "-1", "--format=%B"))
             self.assertEqual(_git(repo, "status", "--porcelain").strip(), "MM ajeno.txt")
@@ -117,16 +117,16 @@ class TestWorkcopyAndAgent(unittest.TestCase):
                                        meta={"project": "demo", "workcopy": {"work": str(copy),
                                              "cwd": str(copy), "folder": str(repo), "rel": ""}})
             store.set_task_status(tid, "completed")
-            self.assertEqual(pruebas.task_tests(store, home, tid, "copia")["sugerencia"], pruebas.DEFAULT)
-            self.assertIsNone(permisos.get(home, "demo").get("pruebas"))
+            self.assertEqual(project_tests.task_tests(store, home, tid, "copia")["sugerencia"], project_tests.DEFAULT)
+            self.assertIsNone(permissions.get(home, "demo").get("pruebas"))
             with self.assertRaises(PolicyError):
-                pruebas.task_tests(store, home, tid, "real")
+                project_tests.task_tests(store, home, tid, "real")
             argv = ["python", "-c", "from pathlib import Path; print(Path.cwd().name); print('fin')"]
-            permisos.set_(home, "demo", pruebas=argv, pruebas_timeout_s=20)
-            result = pruebas.task_tests(store, home, tid, "copia")["resultado"]
+            permissions.set_(home, "demo", pruebas=argv, pruebas_timeout_s=20)
+            result = project_tests.task_tests(store, home, tid, "copia")["resultado"]
             self.assertEqual((result["rc"], result["salida"]), (0, "copia\nfin"))
             store.set_meta(tid, "agent.applied", applied={"applied": ["app.py"]})
-            result = pruebas.task_tests(store, home, tid, "real")["resultado"]
+            result = project_tests.task_tests(store, home, tid, "real")["resultado"]
             self.assertEqual((result["rc"], result["salida"]), (0, "real\nfin"))
             meta = json.loads(store.task(tid)[0]["meta"])
             self.assertEqual(meta["pruebas"]["copia"]["argv"], argv)
