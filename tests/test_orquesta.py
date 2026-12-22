@@ -755,3 +755,74 @@ class TestRelevoIntegrado(unittest.TestCase):
         self.assertEqual(served_pasos[1]["tipo"], "text")
         self.assertEqual(served_pasos[0]["tipo"] == "edit", is_code_step(served_pasos[0]))
         self.assertEqual(served_pasos[1]["tipo"] == "edit", is_code_step(served_pasos[1]))
+
+    def test_text_step_without_named_files_attaches_small_repo_or_lists_large_repo(self):
+        import tempfile as _tf
+        from chorastra.orquestar import ejecutar
+
+        # Small folder: text step naming no files attaches all safe files (skipping .env).
+        small_tmp = _tf.TemporaryDirectory()
+        self.addCleanup(small_tmp.cleanup)
+        small_repo = Path(small_tmp.name) / "small"
+        small_repo.mkdir()
+        (small_repo / "a.py").write_text("A = 1\n", encoding="utf-8")
+        (small_repo / "b.py").write_text("B = 2\n", encoding="utf-8")
+        (small_repo / ".env").write_text("SECRET=1\n", encoding="utf-8")
+
+        t_small, _ = self.store.create_task(
+            "plan", "small summary",
+            [{"provider": "fake", "model": None, "simulated": True, "prompt_sha": "a", "prompt_chars": 5}],
+            meta={
+                "data": "personal", "project": "demo", "session": None,
+                "plan": {
+                    "pasos": [
+                        {"n": 1, "ejecutor": "fake", "tipo": "text", "tarea": "Summarize the project", "valido": True, "motivo": None},
+                    ],
+                    "riesgos": None,
+                },
+            },
+        )
+        small_calls = []
+
+        class R:
+            returncode = 0
+
+        self.assertEqual(
+            ejecutar(self.store, t_small, None, True, say=lambda _m: None, run=lambda argv, stdin=None: (small_calls.append(list(argv)), R())[1], home=self.home, folder=small_repo),
+            0,
+        )
+        attached = [Path(small_calls[0][i + 1]).name for i, tok in enumerate(small_calls[0]) if tok == "-f"]
+        self.assertEqual(sorted(attached), ["a.py", "b.py"])
+
+        # Large folder (>20 safe files): text step naming no files sends file list instead of attaching all.
+        big_tmp = _tf.TemporaryDirectory()
+        self.addCleanup(big_tmp.cleanup)
+        big_repo = Path(big_tmp.name) / "big"
+        big_repo.mkdir()
+        for idx in range(24):
+            (big_repo / f"f_{idx:02d}.py").write_text(f"X = {idx}\n", encoding="utf-8")
+
+        t_big, _ = self.store.create_task(
+            "plan", "big summary",
+            [{"provider": "fake", "model": None, "simulated": True, "prompt_sha": "b", "prompt_chars": 5}],
+            meta={
+                "data": "personal", "project": "demo", "session": None,
+                "plan": {
+                    "pasos": [
+                        {"n": 1, "ejecutor": "fake", "tipo": "text", "tarea": "Summarize the project", "valido": True, "motivo": None},
+                    ],
+                    "riesgos": None,
+                },
+            },
+        )
+        big_calls = []
+        self.assertEqual(
+            ejecutar(self.store, t_big, None, True, say=lambda _m: None, run=lambda argv, stdin=None: (big_calls.append(list(argv)), R())[1], home=self.home, folder=big_repo),
+            0,
+        )
+        self.assertNotIn("-f", big_calls[0])
+        self.assertEqual(big_calls[0][-2:], ["--", "Summarize the project"])
+        handoffs = [tok for tok in big_calls[0] if tok.startswith("--handoff=")]
+        self.assertEqual(len(handoffs), 1, big_calls[0])
+        self.assertIn("f_00.py", handoffs[0])
+        self.assertIn("f_23.py", handoffs[0])

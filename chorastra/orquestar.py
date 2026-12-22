@@ -351,6 +351,7 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
             isolate = idx > 1 or prev_handoff is not None
             uses_agent = bool(resolved_folder and is_code_step(p))
             attached_files: list[Path] = []
+            extra_context_note: str | None = None
             if not uses_agent and resolved_folder:
                 read_root = resolved_folder
                 if shared_copy_tid:
@@ -365,11 +366,37 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
                 from . import local_agent
                 listed = local_agent.list_safe_files(read_root)
                 named = local_agent._find_named_files(p["tarea"], listed)
-                attached_files = [read_root / rel for rel in named]
+                if named:
+                    attached_files = [read_root / rel for rel in named]
+                elif listed and len(listed) <= local_agent._SMALL_REPO_MAX_FILES:
+                    used_chars = 0
+                    for rel in listed:
+                        fp = read_root / rel
+                        if not local_agent._is_safe_regular_file(fp):
+                            continue
+                        try:
+                            raw = fp.read_bytes()
+                        except OSError:
+                            continue
+                        if b"\x00" in raw[:4096]:
+                            continue
+                        size = len(raw.decode("utf-8", errors="replace"))
+                        if size > local_agent._MAX_FULL_FILE_CHARS:
+                            continue
+                        if used_chars + size > local_agent._MAX_CONTEXT_CHARS and attached_files:
+                            break
+                        attached_files.append(fp)
+                        used_chars += size
+                    if not attached_files:
+                        extra_context_note = "Project files:\n" + "\n".join(listed)
+                elif listed:
+                    extra_context_note = "Project files:\n" + "\n".join(listed)
+            handoff_parts = [x for x in (prev_handoff if isolate else None, extra_context_note) if x]
+            step_handoff = "\n\n".join(handoff_parts) if handoff_parts else None
             project_name = meta.get("project") or "general"
             spend_err = _step_spend_error(
                 store, cfg, Path(home) if home is not None else None, project_name, p,
-                prev_handoff if isolate else None, attached_files or None,
+                step_handoff, attached_files or None,
             )
             step_confirm_spend = False
             if spend_err:
@@ -383,7 +410,7 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
                     project_name,
                     meta.get("session"),
                     meta.get("data", "personal"),
-                    prev_handoff=prev_handoff if isolate else None,
+                    prev_handoff=step_handoff,
                     isolate=isolate,
                     folder=str(resolved_folder) if uses_agent else None,
                     continue_copy=shared_copy_tid if uses_agent else None,
