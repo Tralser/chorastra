@@ -173,8 +173,9 @@ def pedir_plan(store, cfg, home, objetivo: str, project: str, session: str | Non
 
 def ejecutar_argv(paso: dict, project: str, session: str | None, data: str = "personal",
                   *, prev_handoff: str | None = None, isolate: bool = False,
-                  folder: str | Path | None = None, continue_copy: str | None = None) -> list[str]:
-    task_text = orquesta.compose_step_task(paso["tarea"], prev_handoff) if prev_handoff else paso["tarea"]
+                  folder: str | Path | None = None, continue_copy: str | None = None,
+                  attached_files: list[Path | str] | None = None) -> list[str]:
+    task_text = paso["tarea"]
     if folder and is_code_step(paso):
         argv = [
             sys.executable, "-B", "-m", "chorastra", "agent",
@@ -185,6 +186,8 @@ def ejecutar_argv(paso: dict, project: str, session: str | None, data: str = "pe
             argv += ["--session", session]
         if continue_copy:
             argv += ["--continue-copy", continue_copy]
+        if prev_handoff:
+            argv.append(f"--handoff={prev_handoff}")
         return argv + ["--", str(folder), task_text]
     argv = [sys.executable, "-B", "-m", "chorastra", "ask", "-p", paso["ejecutor"], "--data", data,
             "--project", project]
@@ -192,6 +195,10 @@ def ejecutar_argv(paso: dict, project: str, session: str | None, data: str = "pe
         argv += ["--session", session]
     if isolate:
         argv += ["--no-history"]
+    if prev_handoff:
+        argv.append(f"--handoff={prev_handoff}")
+    for fp in attached_files or ():
+        argv += ["-f", str(fp)]
     return argv + ["--", task_text]
 
 
@@ -266,6 +273,22 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
             before_ids = {r["id"] for r in store.query("SELECT id FROM tasks ORDER BY created_at DESC LIMIT 20")}
             isolate = idx > 1 or prev_handoff is not None
             uses_agent = bool(resolved_folder and is_code_step(p))
+            attached_files: list[Path] = []
+            if not uses_agent and resolved_folder:
+                read_root = resolved_folder
+                if shared_copy_tid:
+                    try:
+                        from . import agent as agent_mod
+                        copy_info = agent_mod.info_of(store, shared_copy_tid, home=home)
+                        candidate = Path(copy_info.get("cwd") or "")
+                        if candidate.is_dir():
+                            read_root = candidate
+                    except Exception:
+                        read_root = resolved_folder
+                from . import local_agent
+                listed = local_agent.list_safe_files(read_root)
+                named = local_agent._find_named_files(p["tarea"], listed)
+                attached_files = [read_root / rel for rel in named]
             r = run(
                 ejecutar_argv(
                     p,
@@ -276,6 +299,7 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
                     isolate=isolate,
                     folder=str(resolved_folder) if uses_agent else None,
                     continue_copy=shared_copy_tid if uses_agent else None,
+                    attached_files=attached_files or None,
                 ),
                 stdin=subprocess.DEVNULL,
             )

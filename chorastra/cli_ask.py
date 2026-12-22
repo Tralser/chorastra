@@ -168,8 +168,10 @@ def cmd_ask(a):
     else:
         context, refs = "", []
     files_chars = len(context)
-    prompt = a.prompt + (CONTEXT_RULE + f"\n\nAttached context (verifiable references):\n{context}"
-                         if context else "") + (prompt_note(imgs) if imgs else "")
+    handoff_clean = (getattr(a, "handoff", None) or "").strip()
+    task_for_prompt = f"Previous step summary:\n{handoff_clean}\n\nTask:\n{a.prompt}" if handoff_clean else a.prompt
+    prompt = task_for_prompt + (CONTEXT_RULE + f"\n\nAttached context (verifiable references):\n{context}"
+                                if context else "") + (prompt_note(imgs) if imgs else "")
     hist = None
     inst_chars = mem_chars = kn_chars = hist_chars = 0
     if a.session:                     # bounded session summary, not the full history
@@ -437,6 +439,7 @@ def _ask_run(a, store, cfg, home, adapters, prompt, resume, route_reasons, selec
               "memory": {"project": a.memory, "notes": memo["included"]} if memo else None,
               "project": a.project if a.session else None, "session": a.session,
               "session_history": hist, "herramientas": a.herramienta or None,
+              **({"handoff": (getattr(a, "handoff", None) or "").strip()} if (getattr(a, "handoff", None) or "").strip() else {}),
               **({"audit": {"provider": auditor.name, "model": audit_model, "status": "pending"}} if auditor else {})})
     err_th = term.current(sys.stderr)
     for line in err_th.wrap(msg_plural("cli_task_created", len(adapters), cfg, task=tid), indent=2, color="muted"):

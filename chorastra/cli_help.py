@@ -347,6 +347,7 @@ def build_parser(labels: dict[str, str]) -> argparse.ArgumentParser:
     q.add_argument("--no-history", dest="no_history", action="store_true",
                    help=labels["cli_help_ask_no_history"])
     q.add_argument("--sin-historial", dest="no_history", action="store_true", help=argparse.SUPPRESS)
+    q.add_argument("--handoff", dest="handoff", default=None, help=argparse.SUPPRESS)
     q.add_argument("--exclude", dest="exclude", action="append", type=exclude_part_type,
                    metavar="{instructions,memory,knowledge,history,files}",
                    help=labels["cli_help_ask_exclude"])

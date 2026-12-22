@@ -328,7 +328,7 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
               proyecto: str = "general", modo: str | None = None, confirmo_gasto: bool = False,
               via: str = "cli", session: str | None = None, progress: bool = True,
               auto_verify: bool = True, allow_paths=None, deny_paths=None,
-              continue_from: str | None = None) -> str:
+              continue_from: str | None = None, handoff: str | None = None) -> str:
     """Create (or continue) the working copy and run the agent with the project's permissions; return the task ID."""
     check_nesting(store)
     adapter, is_local_agent = _resolve_agent_adapter(cfg, provider, adapter)
@@ -346,7 +346,9 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
         "Do not edit files. Return a concrete plan listing files and proposed changes.")
     from .sessions import memoria_proyecto       # agent also knows where the project stands
     ctx = memoria_proyecto(home, proyecto, store, task)
-    prompt = f"## Project memory\n{ctx}\n\n## Task\n{task}\n\n{note}" if ctx else f"{task}\n\n{note}"
+    handoff_clean = (handoff or "").strip()
+    task_for_prompt = f"Previous step summary:\n{handoff_clean}\n\nTask:\n{task}" if handoff_clean else task
+    prompt = f"## Project memory\n{ctx}\n\n## Task\n{task_for_prompt}\n\n{note}" if ctx else f"{task_for_prompt}\n\n{note}"
     from .consumo import estimate
     est = estimate(store, adapter, len(prompt))
     permisos.check_spend(est, cfgp["umbral_tokens"], confirmo_gasto)
@@ -374,6 +376,7 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
               "proyecto": proyecto, "modo": modo,
               **({"local_agent": True} if is_local_agent else {}),
               **({"continued_from": continue_from} if continue_from else {}),
+              **({"handoff": handoff_clean} if handoff_clean else {}),
               **({"scope": scope} if scope["allow"] or scope["deny"] else {}),
               **({"session": session} if session else {})})
     over = est.get("commercial") and cfgp["umbral_tokens"] is not None and (
@@ -396,7 +399,7 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
     if is_local_agent:
         from . import local_agent
         prompt, full_files = local_agent.build_local_prompt_info(
-            Path(info["cwd"]), task, writes=permisos.writes(modo), memory_ctx=ctx,
+            Path(info["cwd"]), task_for_prompt, writes=permisos.writes(modo), memory_ctx=ctx,
         )
 
     def _latest_event() -> str | None:

@@ -62,6 +62,7 @@ def _cmd_agente(args) -> int:
         allow_paths=args.allow_path,
         deny_paths=args.deny_path,
         continue_from=getattr(args, "continue_copy", None),
+        handoff=getattr(args, "handoff", None),
     )
     th = term.current()
     rows = store.query(
@@ -399,6 +400,7 @@ def register(sub) -> None:
     p_ag.add_argument("--allow-path", action="append", default=[], metavar="GLOB", help=labels["cli_help_allow_path"])
     p_ag.add_argument("--deny-path", action="append", default=[], metavar="GLOB", help=labels["cli_help_deny_path"])
     p_ag.add_argument("--continue-copy", dest="continue_copy", default=None, metavar="TASK", help=labels["cli_help_continue_copy"])
+    p_ag.add_argument("--handoff", dest="handoff", default=None, help=argparse.SUPPRESS)
     p_ag.set_defaults(fn=_cmd_agente)
 
     p_ch = sub.add_parser("changes", help=labels["cli_help_changes"])

@@ -59,12 +59,14 @@ class ModesPolishTests(unittest.TestCase):
             rc = orquestar.ejecutar(store, tid, None, True, say=logs.append, run=fake_run, home=home)
             self.assertEqual(rc, 0)
             self.assertEqual(len(calls), 2)
-            # Step 1 keeps normal session context; step 2 is isolated with compact handoff.
+            # Step 1 keeps normal session context; step 2 is isolated with compact handoff passed separately.
             self.assertNotIn("--no-history", calls[0])
             self.assertIn("--no-history", calls[1])
-            self.assertIn("Previous step summary:", calls[1][-1])
-            self.assertIn("Outline ready: module A and B.", calls[1][-1])
-            self.assertIn("Task:\nImplement outline", calls[1][-1])
+            self.assertEqual(calls[1][-1], "Implement outline")
+            self.assertTrue(
+                any(tok.startswith("--handoff=") and "Outline ready: module A and B." in tok for tok in calls[1]),
+                calls[1],
+            )
             plan_task, _ = store.task(tid)
             step_results = json.loads(plan_task["meta"])["step_results"]
             self.assertEqual(len(step_results), 2)
@@ -139,8 +141,11 @@ class ModesPolishTests(unittest.TestCase):
             rc2 = orquestar.ejecutar(store, tid, [2], True, say=lambda _m: None, run=fake_run, home=home)
             self.assertEqual(rc2, 0)
             self.assertIn("--no-history", calls[2])
-            self.assertIn("Outline ready: module A and B.", calls[2][-1])
-            self.assertIn("Task:\nImplement outline", calls[2][-1])
+            self.assertEqual(calls[2][-1], "Implement outline")
+            self.assertTrue(
+                any(tok.startswith("--handoff=") and "Outline ready: module A and B." in tok for tok in calls[2]),
+                calls[2],
+            )
             meta2 = json.loads(store.task(tid)[0]["meta"])
             self.assertTrue(meta2.get("ejecutado", False))
             self.assertEqual([r["status"] for r in meta2["step_results"]], ["succeeded", "succeeded"])

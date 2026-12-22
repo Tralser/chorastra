@@ -474,3 +474,94 @@ class TestRelevoIntegrado(unittest.TestCase):
         rendered = render_plan("T-1", "fake", parsed, {"language": "en"})
         self.assertIn("edit", rendered)
         self.assertIn("text", rendered)
+
+    def test_plan_handoff_separate_from_objective_and_text_step_reads_shared_copy(self):
+        import subprocess, tempfile as _tf
+        from chorastra import agent, workcopy
+        from chorastra.orquestar import ejecutar
+
+        repo_tmp = _tf.TemporaryDirectory()
+        self.addCleanup(repo_tmp.cleanup)
+        repo = Path(repo_tmp.name) / "repo"
+        repo.mkdir()
+        (repo / "greet.py").write_text("OLD_CONTENT\n", encoding="utf-8")
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@localhost", "add", "-A"], cwd=repo, check=True)
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"], cwd=repo, check=True)
+
+        tid, _ = self.store.create_task(
+            "plan", "ship greet",
+            [{"provider": "fake", "model": None, "simulated": True, "prompt_sha": "abc", "prompt_chars": 10}],
+            meta={
+                "data": "personal", "project": "demo", "session": None,
+                "plan": {
+                    "pasos": [
+                        {"n": 1, "ejecutor": "fake", "tipo": "edit", "tarea": "Update greet.py", "valido": True, "motivo": None},
+                        {"n": 2, "ejecutor": "fake", "tipo": "text", "tarea": "Summarize greet.py", "valido": True, "motivo": None},
+                    ],
+                    "riesgos": None,
+                },
+            },
+        )
+        calls = []
+        shared_cwd = []
+
+        class R:
+            returncode = 0
+
+        def run(argv, stdin=None):
+            calls.append(list(argv))
+            if argv[4] == "agent":
+                at, (aa,) = self.store.create_task(
+                    "agent", argv[-1],
+                    [{"provider": "fake", "model": None, "simulated": True, "prompt_sha": "x", "prompt_chars": 5}],
+                    meta={"project": "demo", "mode": "edit"},
+                )
+                info = workcopy.prepare(repo, self.home, at)
+                (Path(info["cwd"]) / "greet.py").write_text("UPDATED_IN_COPY\n", encoding="utf-8")
+                shared_cwd.append(Path(info["cwd"]))
+                self.store.set_meta(at, "agent.workcopy", workcopy=info)
+                self.store.attempt_running(aa, 1)
+                self.store.attempt_finish(aa, "succeeded", output="Updated greet.py cleanly.", usage={})
+            else:
+                qt, (qa,) = self.store.create_task(
+                    "ask", argv[-1],
+                    [{"provider": "fake", "model": None, "simulated": True, "prompt_sha": "y", "prompt_chars": 5}],
+                    meta={"project": "demo"},
+                )
+                self.store.attempt_running(qa, 1)
+                self.store.attempt_finish(qa, "succeeded", output="Summary ready.", usage={})
+            return R()
+
+        rc = ejecutar(self.store, tid, None, True, say=lambda _m: None, run=run, home=self.home, folder=repo)
+        self.assertEqual(rc, 0)
+        self.assertEqual([c[4] for c in calls], ["agent", "ask"])
+        ask_argv = calls[1]
+        # Original step task stays pure; previous summary arrives via --handoff=...
+        self.assertEqual(ask_argv[-2:], ["--", "Summarize greet.py"])
+        self.assertTrue(any(tok.startswith("--handoff=") and "Updated greet.py cleanly." in tok for tok in ask_argv), ask_argv)
+        # Named file is attached from the shared working copy, not the untouched repo.
+        self.assertIn("-f", ask_argv)
+        attached = Path(ask_argv[ask_argv.index("-f") + 1])
+        self.assertEqual(attached.resolve(), (shared_cwd[0] / "greet.py").resolve())
+        self.assertEqual(attached.read_text(encoding="utf-8"), "UPDATED_IN_COPY\n")
+
+        # Verify agent.run_agent stores pure task as objective while sending handoff to the model.
+        seen_prompts = []
+
+        def fake_attempt(store, tid_, aid_, adp, prompt, model, run_dir, timeout_s, opts=None):
+            seen_prompts.append(prompt)
+            store.attempt_running(aid_, 1)
+            store.attempt_finish(aid_, "succeeded", output="done", usage={})
+
+        from chorastra import adapters as ad
+        with patch.object(agent, "run_attempt", side_effect=fake_attempt):
+            at2 = agent.run_agent(
+                self.store,
+                {"language": "en", "allow_commercial": False, "auto_commercial": False,
+                 "providers": {"fake": {"enabled": True, "data": ["personal"]}}},
+                self.home, repo, "Refactor greet.py", "fake", adapter=ad.Fake("fake"),
+                modo="lectura", progress=False, auto_verify=False, handoff="Step 1 changed greeting.",
+            )
+        self.assertEqual(self.store.task(at2)[0]["objective"], "Refactor greet.py")
+        self.assertIn("Step 1 changed greeting.", seen_prompts[0])
