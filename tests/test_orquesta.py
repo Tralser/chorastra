@@ -565,3 +565,75 @@ class TestRelevoIntegrado(unittest.TestCase):
             )
         self.assertEqual(self.store.task(at2)[0]["objective"], "Refactor greet.py")
         self.assertIn("Step 1 changed greeting.", seen_prompts[0])
+
+    def test_ejecutar_does_not_confirm_spend_by_default_and_stops_over_threshold(self):
+        import json, subprocess, tempfile as _tf
+        from chorastra import permisos
+        from chorastra.orquestar import ejecutar, ejecutar_argv, plan_spend_warnings
+        from chorastra.policy import PolicyError
+
+        repo_tmp = _tf.TemporaryDirectory()
+        self.addCleanup(repo_tmp.cleanup)
+        repo = Path(repo_tmp.name) / "repo"
+        repo.mkdir()
+        (repo / "a.py").write_text("x = 1\n", encoding="utf-8")
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+
+        # Default ejecutar_argv never includes --confirm-spend.
+        argv_default = ejecutar_argv(
+            {"n": 1, "ejecutor": "claude", "tipo": "edit", "tarea": "Edit a.py"},
+            "demo", None, "personal", folder=repo,
+        )
+        self.assertNotIn("--confirm-spend", argv_default)
+        argv_confirmed = ejecutar_argv(
+            {"n": 1, "ejecutor": "claude", "tipo": "edit", "tarea": "Edit a.py"},
+            "demo", None, "personal", folder=repo, confirm_spend=True,
+        )
+        self.assertIn("--confirm-spend", argv_confirmed)
+
+        # Commercial step over project threshold stops on run and warns on dry-run.
+        permisos.set_(self.home, "demo", umbral_tokens=100)
+        cfg = {
+            "language": "en", "allow_commercial": True, "auto_commercial": False,
+            "providers": {"claude": {"enabled": True, "data": ["personal"]}},
+        }
+        (self.home / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+        tid, _ = self.store.create_task(
+            "plan", "commercial edit",
+            [{"provider": "fake", "model": None, "simulated": True, "prompt_sha": "a", "prompt_chars": 5}],
+            meta={
+                "data": "personal", "project": "demo", "session": None, "folder": str(repo),
+                "plan": {
+                    "pasos": [
+                        {"n": 1, "ejecutor": "claude", "tipo": "edit", "tarea": "Edit a.py", "valido": True, "motivo": None},
+                    ],
+                    "riesgos": None,
+                },
+            },
+        )
+        warnings = plan_spend_warnings(self.store, cfg, self.home, tid, None, repo)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("100", warnings[0])
+
+        calls = []
+
+        class R:
+            returncode = 0
+
+        def run(argv, stdin=None):
+            calls.append(list(argv))
+            return R()
+
+        dry_lines = []
+        self.assertEqual(ejecutar(self.store, tid, None, False, say=dry_lines.append, run=run, home=self.home, folder=repo), 3)
+        self.assertTrue(any("--confirm-spend" in m for m in dry_lines), dry_lines)
+        with self.assertRaises(PolicyError):
+            ejecutar(self.store, tid, None, True, say=lambda _m: None, run=run, home=self.home, folder=repo)
+        self.assertEqual(calls, [])
+
+        # With explicit confirm_spend=True, step proceeds and passes --confirm-spend.
+        self.assertEqual(
+            ejecutar(self.store, tid, None, True, say=lambda _m: None, run=run, home=self.home, folder=repo, confirm_spend=True),
+            0,
+        )
+        self.assertIn("--confirm-spend", calls[0])

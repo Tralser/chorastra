@@ -171,17 +171,83 @@ def pedir_plan(store, cfg, home, objetivo: str, project: str, session: str | Non
     return tid, plan
 
 
+def _step_spend_error(
+    store,
+    cfg: dict | None,
+    home: Path | None,
+    project: str,
+    paso: dict,
+    prev_handoff: str | None = None,
+    attached_files: list[Path | str] | None = None,
+) -> str | None:
+    """Return a PolicyError message if running `paso` exceeds the project's spend threshold."""
+    if home is None:
+        return None
+    from . import consumo, permisos
+    cfgp = permisos.get(home, project)
+    umbral = cfgp.get("umbral_tokens")
+    if umbral is None:
+        return None
+    name = str(paso.get("ejecutor") or "")
+    if name.startswith("fake"):
+        return None
+    adapter = ad.registry(cfg or {}).get(name)
+    if adapter is None or not adapter.commercial:
+        return None
+    prompt_chars = len(str(paso.get("tarea") or "")) + len(prev_handoff or "")
+    for fp in attached_files or ():
+        try:
+            prompt_chars += Path(fp).stat().st_size
+        except OSError:
+            continue
+    est = consumo.estimate(store, adapter, prompt_chars)
+    try:
+        permisos.check_spend(est, umbral, False)
+    except PolicyError as exc:
+        return str(exc)
+    return None
+
+
+def plan_spend_warnings(
+    store,
+    cfg: dict | None,
+    home: Path | None,
+    tid: str,
+    pasos_elegidos: list[int] | None = None,
+    folder: str | Path | None = None,
+) -> list[str]:
+    """Return spend-threshold warnings for selected steps of plan `tid`."""
+    if home is None:
+        return []
+    t, _ = store.task(tid)
+    if not t or t["kind"] != "plan":
+        return []
+    meta = json.loads(t["meta"] or "{}")
+    validos = [p for p in (meta.get("plan") or {}).get("pasos", []) if p.get("valido")]
+    pasos = [p for p in validos if not pasos_elegidos or p["n"] in pasos_elegidos]
+    project = meta.get("project") or "general"
+    warnings: list[str] = []
+    for p in pasos:
+        err = _step_spend_error(store, cfg, Path(home), project, p)
+        if err:
+            warnings.append(messages.text("cli_orq_spend_warn", cfg, n=p["n"], reason=err))
+    return warnings
+
+
 def ejecutar_argv(paso: dict, project: str, session: str | None, data: str = "personal",
                   *, prev_handoff: str | None = None, isolate: bool = False,
                   folder: str | Path | None = None, continue_copy: str | None = None,
-                  attached_files: list[Path | str] | None = None) -> list[str]:
+                  attached_files: list[Path | str] | None = None,
+                  confirm_spend: bool = False) -> list[str]:
     task_text = paso["tarea"]
     if folder and is_code_step(paso):
         argv = [
             sys.executable, "-B", "-m", "chorastra", "agent",
             "-p", paso["ejecutor"], "--data", data, "--project", project,
-            "--mode", "edit", "--confirm-spend",
+            "--mode", "edit",
         ]
+        if confirm_spend:
+            argv.append("--confirm-spend")
         if session:
             argv += ["--session", session]
         if continue_copy:
@@ -218,11 +284,14 @@ def _latest_step_result(store, before_ids: set[str], executor: str) -> tuple[str
 
 
 def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=print,
-             run=subprocess.run, home=None, folder: str | Path | None = None) -> int:
+             run=subprocess.run, home=None, folder: str | Path | None = None,
+             confirm_spend: bool = False) -> int:
     """Chorastra launches plan steps: code steps via `agent` in one shared copy when a folder is linked, else `ask`."""
+    from .policy import load_config
     t, _ = store.task(tid)
     if not t or t["kind"] != "plan":
         raise PolicyError(messages.text("cli_orq_err_not_plan", home=home, task=tid))
+    cfg = load_config(Path(home)) if home is not None and (Path(home) / "config.json").exists() else None
     meta = json.loads(t["meta"])
     plan = meta.get("plan") or {}
     validos = [p for p in plan.get("pasos", []) if p["valido"]]
@@ -235,6 +304,9 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
     if not resolved_folder and any(is_code_step(p) for p in pasos):
         say(messages.text("cli_orq_no_folder_warn", home=home))
     if not si:
+        if home is not None and not confirm_spend:
+            for warn in plan_spend_warnings(store, cfg, Path(home), tid, pasos_elegidos, resolved_folder):
+                say(warn)
         say(messages.text("cli_orq_dry_note", home=home))
         return 3
     if resolved_folder and not meta.get("folder"):
@@ -289,10 +361,21 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
                 listed = local_agent.list_safe_files(read_root)
                 named = local_agent._find_named_files(p["tarea"], listed)
                 attached_files = [read_root / rel for rel in named]
+            project_name = meta.get("project") or "general"
+            spend_err = _step_spend_error(
+                store, cfg, Path(home) if home is not None else None, project_name, p,
+                prev_handoff if isolate else None, attached_files or None,
+            )
+            step_confirm_spend = False
+            if spend_err:
+                if not confirm_spend:
+                    raise PolicyError(messages.text("cli_orq_spend_stopped", cfg or home, n=p["n"], reason=spend_err))
+                record(store, tid, "gasto", "cli", step=p["n"])
+                step_confirm_spend = True
             r = run(
                 ejecutar_argv(
                     p,
-                    meta.get("project") or "general",
+                    project_name,
                     meta.get("session"),
                     meta.get("data", "personal"),
                     prev_handoff=prev_handoff if isolate else None,
@@ -300,6 +383,7 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
                     folder=str(resolved_folder) if uses_agent else None,
                     continue_copy=shared_copy_tid if uses_agent else None,
                     attached_files=attached_files or None,
+                    confirm_spend=step_confirm_spend,
                 ),
                 stdin=subprocess.DEVNULL,
             )
@@ -420,7 +504,8 @@ def cmd_plan(a) -> int:
         print()
         return ejecutar(store, a.args[1], a.paso, a.si,
                         say=lambda m: print("\n".join(th.wrap(m, indent=2, color="cream"))), home=home,
-                        folder=getattr(a, "folder", None))
+                        folder=getattr(a, "folder", None),
+                        confirm_spend=bool(getattr(a, "confirmo_gasto", False)))
     a.objetivo = " ".join(a.args).strip()
     if not a.objetivo or not valid(a.project) or (a.session and not valid(a.session)):
         raise PolicyError(messages.text("cli_orq_err_plan_usage", cfg))
@@ -469,6 +554,8 @@ def register(sub) -> None:
     x.add_argument("--paso", dest="paso", type=int, action="append", help=argparse.SUPPRESS)
     x.add_argument("--yes", dest="si", action="store_true", help=labels["cli_help_plan_yes"])
     x.add_argument("--si", dest="si", action="store_true", help=argparse.SUPPRESS)
+    x.add_argument("--confirm-spend", dest="confirmo_gasto", action="store_true",
+                   help=labels["cli_help_agent_confirm_spend"])
     x.add_argument("--folder", dest="folder", help=labels["cmd_field_folder"])
     x.add_argument("--repo", dest="folder", help=argparse.SUPPRESS)
     x.set_defaults(fn=cmd_plan)

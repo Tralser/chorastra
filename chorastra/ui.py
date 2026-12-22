@@ -243,7 +243,19 @@ class Handler(BaseHTTPRequestHandler):
                     prev += "\n" + tr["sec_delegate_test_preview"].format(argv=json.dumps(delegate_test_argv, ensure_ascii=False))
             else:
                 prev = tr["cmd_preview_spends_quota"]
-            return self._send(200, {"confirm": True, "risk": cmd["risk"], "title": tr.get(cmd["title"], cmd["title"]), "preview": prev})
+            confirm_spend_required = False
+            if cid == "plan-run" and isinstance(args.get("tarea"), str):
+                from . import orquestar as orq_mod
+                steps_raw = args.get("paso")
+                steps = [int(x) for x in steps_raw if str(x).isdigit()] if isinstance(steps_raw, list) else None
+                warnings = orq_mod.plan_spend_warnings(
+                    self._store(), cfg, self.server.home, args["tarea"], steps or None, args.get("folder"),
+                )
+                confirm_spend_required = bool(warnings)
+            payload = {"confirm": True, "risk": cmd["risk"], "title": tr.get(cmd["title"], cmd["title"]), "preview": prev}
+            if confirm_spend_required:
+                payload["confirm_spend_required"] = True
+            return self._send(200, payload)
         if cmd["run"] == "launch":
             return self._launch(argv)
         return self._send(200, ui_cmds.run_sync(argv, env, ROOT, timeout))

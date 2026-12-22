@@ -734,8 +734,9 @@ function closeGate() {
 async function run(id, args, after) {
   const [code, r] = await api("/api/run", { id, args });
   if (code === 200 && r.confirm) {
+    const nextArgs = r.confirm_spend_required ? { ...(args || {}), confirm_spend: true } : args;
     ask(r.title || id, r.preview || "", async () => {
-      const [c2, r2] = await api("/api/run", { id, args, confirm: true });
+      const [c2, r2] = await api("/api/run", { id, args: nextArgs, confirm: true });
       if (c2 === 202 || (c2 === 200 && r2.ok !== false)) { if (after) await after(r2); lastChange = performance.now(); await refresh(); poll(); }
       else showErr(r2.error ? r2 : { error: (r2.out || "").split("\n").slice(-3).join(" ") || uiText("error_generic") });
     }, r.risk === "irreversible" ? uiText("confirm") : uiText("confirm_and_spend"));
