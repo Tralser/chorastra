@@ -584,6 +584,7 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
 
         # 1. Every Spanish command alias resolves to the exact same handler as its English command.
         sample_pairs = [
+            (["console"], ["consola"]),
             (["agent", ".", "task", "--mode", "edit", "--project", "p", "--confirm-spend"],
              ["agente", ".", "task", "--modo", "edicion", "--proyecto", "p", "--confirmo-gasto"]),
             (["changes", "T-1"], ["cambios", "T-1"]),
@@ -907,3 +908,215 @@ class TestFunctionalCliPolish(unittest.TestCase):
                 self.assertIn("Goal", brief_en)
                 self.assertIn("Done", brief_en)
                 self.assertIn("up to date", brief_en)
+
+
+class TestInteractiveConsole(unittest.TestCase):
+    def test_banner_help_and_prompt_fit_80_and_120_cols_en_es_ascii_and_color(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from chorastra import console
+        from chorastra.policy import DEFAULT_CONFIG
+        from chorastra.store import Store
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / "chorastra.db")
+            store.observe_quota("codex", "available", "codex", window="Five Hour Limit Remaining", unit="%", remaining=42.0)
+            state = console.ConsoleState(project="demo", session="main", mode="chat", providers=["ollama"])
+            for lang in ("en", "es"):
+                cfg = {
+                    **DEFAULT_CONFIG,
+                    "language": lang,
+                    "allow_commercial": True,
+                    "local_models": [{
+                        "name": "ollama",
+                        "url": "http://127.0.0.1:11434",
+                        "model": "qwen3.5:9b",
+                        "style": "ollama",
+                        "vision": False,
+                    }],
+                }
+                for width in (60, 80, 120):
+                    for color_mode in ("24", "none"):
+                        for unicode_ok in (True, False):
+                            th = term.Theme(color_mode=color_mode, unicode_ok=unicode_ok, width=width, plain=(color_mode == "none"))
+                            with patch("chorastra.adapters.Codex.available", return_value=True):
+                                banner = console.render_banner(state, cfg, store, theme=th)
+                            help_box = console.render_help_box(cfg, theme=th)
+                            prompt = console.format_prompt(state, cfg, theme=th)
+                            for label, rendered in (("banner", banner), ("help", help_box), ("prompt", prompt)):
+                                if color_mode == "none":
+                                    self.assertNotIn("\x1b[", rendered)
+                                if not unicode_ok:
+                                    term.strip_ansi(rendered).encode("ascii" if lang == "en" else "cp1252")
+                                for line in rendered.splitlines():
+                                    self.assertLessEqual(
+                                        term.visible_len(line),
+                                        width,
+                                        f"{label} overflow ({lang}, w={width}, uni={unicode_ok}): {line!r}",
+                                    )
+                            self.assertIn("Chorastra", term.strip_ansi(banner))
+                            self.assertIn("42%", term.strip_ansi(banner))
+                            self.assertIn("ollama", term.strip_ansi(banner))
+                            self.assertIn("/help", term.strip_ansi(banner))
+                            self.assertIn("/mode", term.strip_ansi(help_box))
+                            self.assertIn("/exit", term.strip_ansi(help_box))
+                            self.assertIn("demo/main", term.strip_ansi(prompt))
+
+    def test_console_streamer_hides_only_uppercase_memoria_paren_lines_live(self):
+        from chorastra import console
+        buf = io.StringIO()
+        th = term.Theme(color_mode="none", unicode_ok=True, width=80, plain=True)
+        st = console.ConsoleStreamer(buf, th, indent="  ")
+        chunks = [
+            "Hel", "lo!\n",
+            "Mem", "oria RAM: 16 GB\n",
+            "MEM", "ORIA(next): secret note\n",
+            "- MEMORIA(decision) malformed\n",
+            "```\n",
+            "MEMORIA(next): keep in fence\n",
+            "```\n",
+            "Done",
+        ]
+        for ch in chunks:
+            st.write(ch)
+        st.finish()
+        out = buf.getvalue()
+        self.assertIn("Hello!", out)
+        self.assertIn("Memoria RAM: 16 GB", out)
+        self.assertIn("MEMORIA(next): keep in fence", out)
+        self.assertIn("Done", out)
+        self.assertNotIn("secret note", out)
+        self.assertNotIn("malformed", out)
+
+    def test_console_slash_commands_mode_switching_chat_and_confirm_gates(self):
+        import os
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from chorastra import cli, console, provider_setup, workcopy
+        from chorastra.store import Store
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            repo = root / "repo"
+            home.mkdir()
+            repo.mkdir()
+            (repo / "app.py").write_text("print('hi')\n", encoding="utf-8")
+            for g in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"]):
+                subprocess.run(["git", "-C", str(repo), *g], check=True, stdin=subprocess.DEVNULL)
+
+            provider_setup.configure_language(home, "es")
+            inputs = iter([
+                "/help",
+                "/mode agent",
+                "/mode chat",
+                "/p fake",
+                "/project demo",
+                "/new s1",
+                f"/folder {repo}",
+                "Hola consola",
+                "/list 5",
+                "/lang en",
+                "/exit",
+            ])
+            out = io.StringIO()
+            err = io.StringIO()
+            with patch.dict(os.environ, {"CHORASTRA_HOME": str(home), "NO_COLOR": "1"}):
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    rc = console.run_console(input_fn=lambda _p="": next(inputs))
+            self.assertEqual(rc, 0, err.getvalue())
+            txt = out.getvalue()
+            self.assertIn("Chorastra", txt)
+            self.assertIn("Comandos de la consola", txt)
+            self.assertIn("demo/s1", txt)
+            self.assertIn("eco:Hola consola", txt)
+            self.assertIn("Language switched to en.", txt)
+
+            # Verify /apply never writes without explicit confirmation.
+            st = Store(home / "chorastra.db")
+            info = workcopy.prepare(repo, home, "T-apply-gate")
+            (Path(info["work"]) / "app.py").write_text("print('changed')\n", encoding="utf-8")
+            tid = "T-apply-gate"
+            with st.tx() as conn:
+                conn.execute(
+                    "INSERT INTO tasks (id, kind, objective, status, created_at, updated_at, meta) VALUES (?,?,?,?,?,?,?)",
+                    (tid, "agent", "test", "completed", 1.0, 1.0, __import__("json").dumps({"workcopy": info, "project": "demo"})),
+                )
+            from chorastra.cli_help import build_parser
+            from chorastra.messages import catalog
+            parser = build_parser(catalog("en"))
+            th = term.Theme(color_mode="none", unicode_ok=True, width=80, plain=True)
+            state = console.ConsoleState(project="demo", last_agent_task=tid)
+            out_apply = io.StringIO()
+            with patch.dict(os.environ, {"CHORASTRA_HOME": str(home), "NO_COLOR": "1"}):
+                with contextlib.redirect_stdout(out_apply):
+                    console.handle_slash("/apply", state, parser, home, st, {"language": "en"}, th, input_fn=lambda _p="": "n")
+            self.assertEqual((repo / "app.py").read_text(encoding="utf-8"), "print('hi')\n")
+            self.assertIn("Aborted", out_apply.getvalue())
+
+            # Bare `chorastra` opens console automatically only in interactive TTY, never when piped or --plain.
+            with patch.dict(os.environ, {"CHORASTRA_HOME": str(home), "NO_COLOR": "1"}):
+                piped_out = io.StringIO()
+                with contextlib.redirect_stdout(piped_out), \
+                        patch("sys.stdin.isatty", return_value=True), \
+                        patch("sys.stdout.isatty", return_value=True), \
+                        patch("chorastra.console.cmd_console", return_value=0) as mock_console:
+                    self.assertEqual(cli.main([]), 0)
+                    mock_console.assert_called_once()
+                with contextlib.redirect_stdout(piped_out), \
+                        patch("sys.stdin.isatty", return_value=True), \
+                        patch("sys.stdout.isatty", return_value=True), \
+                        patch("chorastra.console.cmd_console", return_value=0) as mock_console:
+                    self.assertEqual(cli.main(["--plain"]), 0)
+                    mock_console.assert_not_called()
+
+    def test_console_streaming_handles_live_attempt_and_ctrl_c_cancel(self):
+        import tempfile
+        from pathlib import Path
+        from chorastra import adapters as ad, console
+        from chorastra.policy import DEFAULT_CONFIG
+        from chorastra.store import Store
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            st = Store(home / "chorastra.db")
+            tid, (aid,) = st.create_task(
+                "ask", "hello",
+                [{"provider": "fake", "model": None, "simulated": True, "prompt_chars": 5}],
+            )
+            stream_out = io.StringIO()
+            th = term.Theme(color_mode="none", unicode_ok=True, width=80, plain=True)
+            task, attempts = console._stream_single_attempt(
+                st, tid, aid, ad.Fake("fake", "ok"), None, "hello", home,
+                {**DEFAULT_CONFIG, "language": "en"}, type("A", (), {"timeout": 10, "effort": None})(),
+                stream=stream_out, theme=th,
+            )
+            self.assertEqual(task["status"], "completed")
+            self.assertEqual(attempts[0]["status"], "succeeded")
+            self.assertIn("eco:hello", stream_out.getvalue())
+            self.assertIn("succeeded", stream_out.getvalue())
+
+    def test_console_has_no_uncatalogued_prose_and_cli_import_stays_lazy(self):
+        import ast
+        import re
+        from pathlib import Path
+        from chorastra import console
+
+        src = Path(console.__file__).read_text(encoding="utf-8")
+        self.assertIsNone(re.search(r"\\x1b\[|\\033\[|\\u001b\[", src))
+        tree = ast.parse(src)
+        spanish_chars = re.compile(r"[áéíóúüñÁÉÍÓÚÜÑ¿¡«»]")
+        prose = re.compile(r"[A-Za-zÀ-ÿ]{2,}\s+[A-Za-zÀ-ÿ]{2,}")
+        findings = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "print":
+                for arg in node.args:
+                    for sub in ast.walk(arg):
+                        if isinstance(sub, ast.Constant) and isinstance(sub.value, str):
+                            val = sub.value.strip()
+                            if val and (spanish_chars.search(val) or prose.search(val)):
+                                findings.append((node.lineno, val))
+        self.assertEqual(findings, [])

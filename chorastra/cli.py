@@ -105,6 +105,9 @@ def main(argv=None):
     try:
         non_plain = [t for t in raw_args if t != "--plain"]
         if not non_plain:
+            if not want_plain and sys.stdin.isatty() and sys.stdout.isatty():
+                from .console import cmd_console
+                return cmd_console(p.parse_args(["console"]))
             print(p.format_help(show_all=False), end="")
             return 0
         if non_plain in (["--help", "all"], ["-h", "all"], ["all", "--help"], ["all", "-h"]):

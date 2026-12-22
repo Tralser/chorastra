@@ -33,7 +33,7 @@ def _note_err(text: str, color: str = "muted") -> None:
         print(line, file=sys.stderr)
 
 
-def cmd_ask(a):
+def cmd_ask(a, *, stream_runner=None):
     home, store, cfg = ctx()
     from .guard import check_nesting
     check_nesting(store)
@@ -293,7 +293,7 @@ def cmd_ask(a):
     served = start_local(adapters, cfg)      # Strata on demand; shut down on exit (finally)
     try:
         return _ask_run(a, store, cfg, home, adapters, prompt, resume, route_reasons, selection, refs, memo, hist,
-                        imgs, auditor, audit_model)
+                        imgs, auditor, audit_model, stream_runner=stream_runner)
     finally:
         for s in served:
             s.close()
@@ -431,7 +431,7 @@ def _run_with_progress(
 
 
 def _ask_run(a, store, cfg, home, adapters, prompt, resume, route_reasons, selection, refs, memo, hist=None,
-             imgs=None, auditor=None, audit_model=None):
+             imgs=None, auditor=None, audit_model=None, *, stream_runner=None):
     sha = prompt_sha(prompt)
     tid, aids = store.create_task(
         "council" if len(adapters) > 1 else "ask", a.prompt,
@@ -451,18 +451,25 @@ def _ask_run(a, store, cfg, home, adapters, prompt, resume, route_reasons, selec
         print(line, file=sys.stderr)
     from .runner import run_task
     from . import cli as _cli
-    task, attempts = _cli._run_with_progress(
-        lambda: run_task(store, tid, list(zip(aids, adapters, [m for m, _ in a.models])), prompt,
-                         home / "runs", timeout_s=a.timeout or cfg["timeout_s"],
-                         opts={"resume": resume, "effort": a.effort, "images": imgs}),
-        [x.name for x in adapters],
-        home / "runs",
-        aids,
-        cfg,
-        enabled=not a.json,
-        step=_parse_progress_step(),
-        non_streaming=all(not ad.supports_streaming(x) for x in adapters),
-    )
+    use_stream = stream_runner is not None and len(adapters) == 1 and not auditor and not a.json
+    if use_stream:
+        task, attempts = stream_runner(
+            store, tid, aids[0], adapters[0], a.models[0][0], prompt, home, cfg, a,
+            opts={"resume": resume, "effort": a.effort, "images": imgs},
+        )
+    else:
+        task, attempts = _cli._run_with_progress(
+            lambda: run_task(store, tid, list(zip(aids, adapters, [m for m, _ in a.models])), prompt,
+                             home / "runs", timeout_s=a.timeout or cfg["timeout_s"],
+                             opts={"resume": resume, "effort": a.effort, "images": imgs}),
+            [x.name for x in adapters],
+            home / "runs",
+            aids,
+            cfg,
+            enabled=not a.json,
+            step=_parse_progress_step(),
+            non_streaming=all(not ad.supports_streaming(x) for x in adapters),
+        )
     if resume and adapters[0].name == "agy":
         turn_usage_from_cumulative(store, attempts[0], a.continue_from)
         task, attempts = store.task(tid)
@@ -470,6 +477,8 @@ def _ask_run(a, store, cfg, home, adapters, prompt, resume, route_reasons, selec
     props = record_proposals(store, attempts, a.memory or (a.project if a.session else None) or "chorastra")
     if auditor:
         rc = _audit_after_ask(a, store, cfg, home, task, attempts, auditor, audit_model, imgs)
+    elif use_stream:
+        rc = 0 if task["status"] == "completed" else 3
     else:
         show(task, attempts, a.json, cfg=cfg)
         rc = 0 if task["status"] == "completed" else 3

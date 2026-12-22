@@ -261,6 +261,7 @@ Existing Spanish command aliases such as `agente`, `ajustes`, and `consumo` stil
 | `chorastra setup` | Guided first-run check of clients, local models and language (0 tokens) |
 | `chorastra check` | Providers, quotas, limits and health at a glance (0 tokens) |
 | `chorastra app` | Open the desktop app |
+| `chorastra console` | Open the interactive terminal console (also opens when running `chorastra` in a terminal) |
 | `chorastra ask "…" -p auto` | Ask the best available model; repeat `-p` for a council |
 | `chorastra ask "…" -p codex --estimate` | Preview what a call would cost, without sending it |
 | `chorastra agent <folder> "…" -p codex --mode edit` | Run an agent in an isolated copy of a folder |

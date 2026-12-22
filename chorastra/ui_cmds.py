@@ -243,7 +243,8 @@ EXCLUDED = {"ui": "es esta misma ventana", "app": "es esta misma ventana",
             "settings": "managed in the Settings screen (Ctrl+,)",
             "setup": "built into the app guided setup screen",
             "template": "managed in project settings and picked directly from the composer or command palette",
-            "statusline": "runs inside Claude Code's status bar, not from this window"}
+            "statusline": "runs inside Claude Code's status bar, not from this window",
+            "console": "interactive terminal console, not run inside the web window"}
 
 # Same names accepted by the CLI for projects and sessions (sessions.valid), e.g. "2026-01-15 09:30";
 # they start with a letter or digit, so they are never parsed as options, and pass in argv without a shell.

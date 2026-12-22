@@ -83,8 +83,13 @@ def install_argparse_translator(language: str) -> None:
         argparse._ = _ORIG_ARGPARSE_GETTEXT
 
 
+def _cmd_console_lazy(a):
+    from .console import cmd_console
+    return cmd_console(a)
+
+
 HELP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("cli_help_group_start", ("setup", "app", "ui", "check", "models", "settings", "init")),
+    ("cli_help_group_start", ("console", "setup", "app", "ui", "check", "models", "settings", "init")),
     ("cli_help_group_ask", ("ask", "show", "list", "follow", "context", "verdict", "reassign", "cancel", "dismiss")),
     ("cli_help_group_agents", ("agent", "changes", "apply", "undo", "discard", "commit-task", "delegate", "plan", "orchestrator", "approve-plan", "permissions", "approvals")),
     ("cli_help_group_projects", ("project", "template", "brief", "sessions", "chat", "search", "memory", "note", "map", "gh")),
@@ -93,7 +98,7 @@ HELP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
 )
 
 ESSENTIAL_COMMANDS: frozenset[str] = frozenset({
-    "setup", "app", "ui", "check", "models", "settings", "init",
+    "console", "setup", "app", "ui", "check", "models", "settings", "init",
     "ask", "show", "list",
     "agent", "changes", "apply", "undo", "plan",
     "brief", "memory", "template",
@@ -101,6 +106,7 @@ ESSENTIAL_COMMANDS: frozenset[str] = frozenset({
 })
 
 SPANISH_COMMAND_ALIASES: dict[str, str] = {
+    "consola": "console",
     "asistente": "setup",
     "ajustes": "settings",
     "agente": "agent",
@@ -123,6 +129,10 @@ SPANISH_COMMAND_ALIASES: dict[str, str] = {
 }
 
 SUBCOMMAND_EXAMPLES: dict[str, tuple[tuple[str, str], ...]] = {
+    "console": (
+        ("chorastra console", "cli_subex_console_open"),
+        ("chorastra console --project demo --folder .", "cli_subex_console_project"),
+    ),
     "ask": (
         ('chorastra ask "Explain @diff" -p auto --estimate', "cli_subex_ask_estimate"),
         ('chorastra ask "Compare cache designs" -p claude -p codex', "cli_subex_ask_council"),
@@ -762,6 +772,14 @@ def build_parser(labels: dict[str, str]) -> argparse.ArgumentParser:
                    help=labels["cli_help_verdict_reviewer"])
     x.add_argument("--por", dest="by", type=verdict_by_type, help=argparse.SUPPRESS)
     x.set_defaults(fn=cmd_verdict)
+    x = s.add_parser("console", help=labels["cli_help_console"])
+    x.add_argument("--project", default="general", metavar="PROJECT", help=labels["cli_help_console_project"])
+    x.add_argument("--session", default="main", metavar="SESSION", help=labels["cli_help_console_session"])
+    x.add_argument("--mode", choices=["chat", "council", "audit", "plan", "agent"], default="chat",
+                   help=labels["cli_help_console_mode"])
+    x.add_argument("-p", "--provider", action="append", metavar="PROVIDER", help=labels["cli_help_console_provider"])
+    x.add_argument("--folder", metavar="FOLDER", help=labels["cli_help_console_folder"])
+    x.set_defaults(fn=_cmd_console_lazy)
     x = s.add_parser("ui", help=labels["cli_help_web_ui"])
     x.add_argument("--port", type=int, default=18800, metavar="PORT", help=labels["cli_help_common_port"])
     x.add_argument("--open", action="store_true", help=labels["cli_help_ui_open"])

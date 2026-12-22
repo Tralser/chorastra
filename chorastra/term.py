@@ -45,6 +45,11 @@ UNICODE_SYMBOLS: dict[str, str] = {
     "corner_top": "┌",
     "corner_bot": "└",
     "bullet": "•",
+    "box_tl": "╭",
+    "box_tr": "╮",
+    "box_bl": "╰",
+    "box_br": "╯",
+    "chevron": "›",
 }
 
 ASCII_SYMBOLS: dict[str, str] = {
@@ -64,6 +69,11 @@ ASCII_SYMBOLS: dict[str, str] = {
     "corner_top": "+",
     "corner_bot": "+",
     "bullet": "-",
+    "box_tl": "+",
+    "box_tr": "+",
+    "box_bl": "+",
+    "box_br": "+",
+    "chevron": ">",
 }
 
 DEFAULT_ICON_COLORS: dict[str, str] = {
@@ -103,6 +113,11 @@ _ASCII_FALLBACK_TRANS = str.maketrans({
     "┌": "+",
     "└": "+",
     "•": "-",
+    "╭": "+",
+    "╮": "+",
+    "╰": "+",
+    "╯": "+",
+    "›": ">",
 })
 _PLAIN = False
 
@@ -409,6 +424,80 @@ class Theme:
         tag = f" {self.style(clean, 'brass', bold=True)} "
         rem = max(2, span - 2 - visible_len(tag))
         return self.truncate(prefix + self.style(ch * 2, color) + tag + self.style(ch * rem, color))
+
+    def box(
+        self,
+        body_lines: Sequence[str],
+        *,
+        title: str = "",
+        right: str = "",
+        indent: int = 2,
+        max_width: int = 86,
+        border_color: str = "brass",
+        title_color: str = "brass_bright",
+        right_color: str = "muted",
+    ) -> list[str]:
+        """Render a rounded Planetarium frame bounded cleanly to terminal width."""
+        pad = " " * max(0, indent)
+        outer = max(24, min(self.width, int(max_width)) - max(0, indent))
+        inner = max(18, outer - 4)  # "| " + content + " |"
+        tl = self.sym("box_tl")
+        tr = self.sym("box_tr")
+        bl = self.sym("box_bl")
+        br = self.sym("box_br")
+        h = self.sym("rule")
+        v = self.sym("bar")
+
+        top_inner = outer - 2
+        left_tag = f" {title} " if title else ""
+        right_tag = f" {right} " if right else ""
+        left_w = visible_len(left_tag)
+        right_w = visible_len(right_tag)
+        styled_left = left_tag if "\x1b[" in left_tag else self.style(left_tag, title_color, bold=True)
+        styled_right = right_tag if "\x1b[" in right_tag else self.style(right_tag, right_color)
+        if left_tag and right_tag and left_w + right_w + 4 <= top_inner:
+            fill = top_inner - 1 - left_w - right_w - 1
+            top = (
+                self.style(tl + h, border_color)
+                + styled_left
+                + self.style(h * fill, border_color)
+                + styled_right
+                + self.style(h + tr, border_color)
+            )
+        elif left_tag and left_w + 3 <= top_inner:
+            fill = top_inner - 1 - left_w
+            top = (
+                self.style(tl + h, border_color)
+                + styled_left
+                + self.style(h * fill + tr, border_color)
+            )
+        else:
+            top = self.style(tl + (h * top_inner) + tr, border_color)
+
+        out = [pad + top]
+        v_styled = self.style(v, border_color)
+        for raw in body_lines:
+            line = self.safe(raw)
+            vis = visible_len(line)
+            if vis > inner:
+                line = self.truncate(line, inner)
+                vis = visible_len(line)
+            fill_sp = " " * max(0, inner - vis)
+            out.append(f"{pad}{v_styled} {line}{fill_sp} {v_styled}")
+        out.append(pad + self.style(bl + (h * top_inner) + br, border_color))
+        return out
+
+    def clear_screen(self) -> str:
+        """Return the ANSI sequence to clear the terminal, or empty string when color is off."""
+        if self.color_mode == "none":
+            return ""
+        return "\x1b[2J\x1b[H"
+
+    def erase_line(self) -> str:
+        """Return the sequence to erase the current line on interactive terminals."""
+        if self.color_mode == "none":
+            return "\r"
+        return "\r\x1b[2K"
 
     def header(self, title: str, right: str = "") -> str:
         """Render the Planetarium command header with 2-space indent."""
