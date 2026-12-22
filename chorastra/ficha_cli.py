@@ -538,6 +538,66 @@ def al_terminar(store, home, tid, popen=subprocess.Popen) -> bool:
         return False
 
 
+_ACTION_LABEL_KEYS: dict[str, str] = {
+    "ver": "cli_ficha_act_view",
+    "actualizar": "cli_ficha_act_update",
+    "historial": "cli_ficha_act_history",
+    "aceptar": "cli_ficha_act_accept",
+    "descartar": "cli_ficha_act_discard",
+}
+_STATE_LABEL_KEYS: dict[str, str] = {
+    "aplicada": "cli_ficha_st_applied",
+    "sin_eventos": "cli_ficha_st_no_events",
+    "igual": "cli_ficha_st_unchanged",
+    "ocupada": "cli_ficha_st_busy",
+    "propuesta": "cli_ficha_st_proposal",
+}
+_SECTION_LABEL_KEYS: dict[str, str] = {
+    "Objetivo": "cli_ficha_sec_goal",
+    "Decisiones": "cli_ficha_sec_decisions",
+    "Hecho": "cli_ficha_sec_done",
+    "Pendiente": "cli_ficha_sec_pending",
+    "Archivos clave": "cli_ficha_sec_files",
+    "Reglas": "cli_ficha_sec_rules",
+}
+
+
+def render_ficha_view(
+    project: str,
+    raw_text: str,
+    cfg=None,
+    *,
+    proposal_delete_pct: float | None = None,
+    theme: term.Theme | None = None,
+) -> list[str]:
+    """Render a project brief cleanly in Planetarium style without empty Markdown walls."""
+    th = term.current() if theme is None else theme
+    parsed = ficha.parse(raw_text) if raw_text else {}
+    non_empty = [(sec, body) for sec, body in parsed.items() if body.strip()]
+    out: list[str] = []
+    if not non_empty:
+        out.append(th.item(th.icon("off"), messages.text("cli_ficha_empty", cfg, project=project),
+                           name_width=1, name_color="muted"))
+    else:
+        for idx, (sec, body) in enumerate(non_empty):
+            if idx > 0:
+                out.append("")
+            sec_title = messages.text(_SECTION_LABEL_KEYS[sec], cfg) if sec in _SECTION_LABEL_KEYS else sec
+            out.append(th.section(sec_title))
+            for raw_line in body.splitlines():
+                item = raw_line.strip()
+                if not item:
+                    continue
+                if item.startswith(("- ", "* ")):
+                    item = item[2:].strip()
+                out.extend(th.wrap_item(th.icon("local"), "", item, name_width=0, detail_color="cream"))
+    if proposal_delete_pct is not None:
+        out.append("")
+        prop_msg = messages.text("cli_ficha_pending_proposal", cfg, pct=proposal_delete_pct).strip()
+        out.extend(th.wrap_item(th.icon("warn"), "", prop_msg, name_width=0, detail_color="warn"))
+    return out
+
+
 def cmd_ficha(a) -> int:
     """Inspect and manage a project's living sheet."""
     from .cli import ctx
@@ -549,6 +609,8 @@ def cmd_ficha(a) -> int:
         raise PolicyError(messages.text("cli_ficha_err_version_action"))
 
     home, store, cfg = ctx()
+    porcentaje: float | None = None
+    texto = ""
 
     if a.accion == "ver":
         if a.version is not None:
@@ -581,16 +643,18 @@ def cmd_ficha(a) -> int:
     elif a.accion == "actualizar":
         resultado = actualizar_pendientes(home, store, cfg, p)
         estado = resultado["estado"]
+        estado_lbl = messages.text(_STATE_LABEL_KEYS[estado], cfg) if estado in _STATE_LABEL_KEYS else estado
         n = resultado["eventos"]
         fuente = resultado.get("fuente")
+        fuente_lbl = messages.text("cli_ficha_src_extractive", cfg) if fuente == "extractivo" else fuente
         detalle = messages.text(
             "cli_ficha_events_one" if n == 1 else "cli_ficha_events_other",
             cfg,
             count=n,
         )
-        if fuente:
-            detalle = f"{fuente}, {detalle}"
-        mensaje = messages.text("cli_ficha_updated", cfg, project=p, state=estado, detail=detalle)
+        if fuente_lbl:
+            detalle = f"{fuente_lbl}, {detalle}"
+        mensaje = messages.text("cli_ficha_updated", cfg, project=p, state=estado_lbl, detail=detalle)
         if resultado.get("error"):
             mensaje += messages.text("cli_ficha_summarizer_err", cfg, error=resultado["error"])
 
@@ -633,7 +697,8 @@ def cmd_ficha(a) -> int:
         print(mensaje)
     else:
         th = term.current()
-        head_right = f"{p} · {a.accion}"
+        act_lbl = messages.text(_ACTION_LABEL_KEYS[a.accion], cfg) if a.accion in _ACTION_LABEL_KEYS else a.accion
+        head_right = f"{p} {th.sym('dot')} {act_lbl}"
         out = [th.header(messages.text("cli_ficha_title", cfg), head_right), ""]
         if a.accion == "historial":
             if resultado:
@@ -645,28 +710,30 @@ def cmd_ficha(a) -> int:
             tone = "warn" if a.accion == "actualizar" and resultado.get("error") else "cyan"
             out.extend(th.summary_lines(mensaje, color=tone))
         else:
-            out.extend(th.wrap(mensaje, indent=2, color="cream"))
+            out.extend(render_ficha_view(p, texto, cfg, proposal_delete_pct=porcentaje, theme=th))
         print("\n".join(out))
     return 0
 
 
-def register(sub) -> None:
+def register(sub, labels: dict[str, str] | None = None) -> None:
     """Register the `chorastra brief` subcommand (with `ficha` as hidden alias)."""
     from .cli import choice_map
-    labels = messages.catalog(messages.installation_language())
+    if labels is None:
+        labels = messages.catalog(messages.installation_language())
     action_type = choice_map(
         {"view": "ver", "update": "actualizar", "history": "historial", "accept": "aceptar", "discard": "descartar",
          "ver": "ver", "actualizar": "actualizar", "historial": "historial", "aceptar": "aceptar", "descartar": "descartar"},
         "view, update, history, accept, discard",
     )
     x = sub.add_parser("brief", help=labels["cli_help_ficha"])
-    x.add_argument("proyecto", metavar="PROJECT")
+    x.add_argument("proyecto", metavar="PROJECT", help=labels["cli_help_project_name"])
     x.add_argument(
         "accion",
         nargs="?",
         default="ver",
         type=action_type,
         metavar="{view,update,history,accept,discard}",
+        help=labels["cli_help_ficha_action"],
     )
     x.add_argument("--version", metavar="VERSION", help=labels["cli_help_ficha_version"])
     x.add_argument("--json", action="store_true", help=labels["cli_help_ficha_json"])

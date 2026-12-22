@@ -394,10 +394,11 @@ def cmd_nuevo(args) -> int:
     return 0
 
 
-def register(subparsers) -> None:
+def register(subparsers, labels: dict[str, str] | None = None) -> None:
     import argparse
     from . import messages
-    labels = messages.catalog(messages.installation_language())
+    if labels is None:
+        labels = messages.catalog(messages.installation_language())
     p = subparsers.add_parser("init", help=labels["cli_help_new"])
     p.add_argument("carpeta", metavar="FOLDER", help=labels["cli_help_new_folder"])
     p.add_argument("--approve", dest="aprobar", help=labels["cli_help_new_approve"])

@@ -128,20 +128,36 @@ def cli_values(args, cfg):
 
 
 def cmd_template(args):
+    from . import term
     from .cli_common import ctx
 
     _, store, cfg = ctx()
+    th = term.current()
     if args.template_action == "list":
         entries = list_templates(store, args.project, cfg)
+        count_key = "cli_template_count_one" if len(entries) == 1 else "cli_template_count_other"
+        badge = f"{args.project} {th.sym('dot')} {messages.text(count_key, cfg, count=len(entries))}"
+        out = [th.header(messages.text("cli_template_title", cfg), badge), ""]
+        if not entries:
+            out.append(th.item(th.icon("off"), messages.text("template_empty", cfg), name_width=1, name_color="muted"))
         for entry in entries:
             names = fields(entry["body"])
-            print(entry["name"] + ("  (" + ", ".join(names) + ")" if names else ""))
-        if not entries:
-            print(messages.text("template_empty", cfg))
+            suffix = f"  ({', '.join(names)})" if names else ""
+            line = f"  {th.icon('local')} {th.style(entry['name'], 'cyan')}{th.style(suffix, 'muted')}"
+            out.append(th.truncate(line))
+        print("\n".join(out))
     elif args.template_action == "add":
         body = sys.stdin.read() if args.body == "-" else args.body
         entry = save(store, args.project, args.name, body, cfg=cfg)
-        print(messages.text("template_saved", cfg, name=entry["name"]))
+        print("\n".join([
+            th.header(messages.text("cli_template_title", cfg), args.project),
+            "",
+            *th.summary_lines(messages.text("template_saved", cfg, name=entry["name"]), color="cyan"),
+        ]))
     else:
         remove(store, args.project, args.name, cfg)
-        print(messages.text("template_removed", cfg, name=args.name))
+        print("\n".join([
+            th.header(messages.text("cli_template_title", cfg), args.project),
+            "",
+            *th.summary_lines(messages.text("template_removed", cfg, name=args.name), color="cyan"),
+        ]))

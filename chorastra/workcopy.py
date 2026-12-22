@@ -291,38 +291,37 @@ def render(files: list[dict], cfg=None, *, theme=None) -> str:
     if not files:
         return th.style(t("workcopy_no_changes"), "muted")
 
+    status_keys = {
+        "added": "cli_diff_status_added",
+        "deleted": "cli_diff_status_deleted",
+        "modified": "cli_diff_status_modified",
+    }
     minus_sym = th.sym("minus")
     out: list[str] = [th.section(t("cli_changes_files_section"))]
     tot_plus = sum(f["plus"] for f in files)
     tot_minus = sum(f["minus"] for f in files)
     for f in files:
-        tag = f" ({f['status']})" if f["status"] != "modified" else ""
+        st_raw = f["status"]
+        st_lbl = t(status_keys[st_raw]) if st_raw in status_keys else st_raw
+        tag = f" ({st_lbl})" if st_raw != "modified" else ""
         sym_tag = t("workcopy_symlink_tag") if f.get("symlink") else ""
         bin_tag = t("workcopy_binary_tag") if f["binary"] else ""
         counts = f"+{f['plus']} {minus_sym}{f['minus']}"
-        icon = th.icon("warn") if f["status"] == "deleted" or f.get("symlink") else th.icon("local")
+        icon = th.icon("warn") if st_raw == "deleted" or f.get("symlink") else th.icon("local")
         out.extend(th.wrap_item(icon, counts, f"{f['path']}{tag}{sym_tag}{bin_tag}", name_width=10, name_color="cyan", detail_color="cream"))
     out.append("")
     out.extend(th.summary_lines(t("workcopy_total", plus=tot_plus, minus=tot_minus, count=len(files)), color="brass_bright"))
 
     for f in files:
+        st_raw = f["status"]
+        st_lbl = t(status_keys[st_raw]) if st_raw in status_keys else st_raw
         out.append("")
-        out.append(th.section(f"{f['path']} ({f['status']})"))
+        out.append(th.section(f"{f['path']} ({st_lbl})"))
         if f["binary"]:
             out.extend(th.wrap(t("workcopy_binary_file").strip(), indent=4, color="muted"))
             continue
         for h in f["hunks"]:
-            hunk_head = f"[#{h['id']}] {h['header']}"
-            out.append(f"  {th.style(hunk_head, 'cyan')}")
-            for op, text in h["lines"]:
-                if op == "+":
-                    out.append(th.style(f"+{text}", "ok"))
-                elif op == "-":
-                    out.append(th.style(f"-{text}", "error"))
-                elif op == "\\":
-                    out.append(th.style(text, "muted"))
-                else:
-                    out.append(f" {text}")
+            out.extend(th.diff_hunk(h["id"], h["header"], h["lines"]))
     return "\n".join(out)
 
 

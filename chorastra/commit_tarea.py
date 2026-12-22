@@ -36,35 +36,37 @@ def prepare(store, tid: str, cfg=None) -> tuple[Path, list[str], dict, str]:
     return root, paths, meta, f"Co-Authored-By: {name} <noreply@{domain}>"
 
 
-def details(root: Path, paths: list[str], meta: dict, *, theme: term.Theme | None = None) -> str:
+def details(root: Path, paths: list[str], meta: dict, *, tid: str = "", cfg=None, theme: term.Theme | None = None) -> str:
     th = term.current() if theme is None else theme
     branch = workcopy._git_checked(root, "branch", "--show-current").stdout.strip()
     result = pruebas.status(meta, "real")
-    tests = (messages.text("cli_commit_tests_none") if result is None
-             else messages.text("cli_commit_tests_ok") if result["rc"] == 0
-             else messages.text("cli_commit_tests_fail"))
+    tests = (messages.text("cli_commit_tests_none", cfg) if result is None
+             else messages.text("cli_commit_tests_ok", cfg) if result["rc"] == 0
+             else messages.text("cli_commit_tests_fail", cfg))
     status = workcopy._git_checked(root, "status", "--porcelain=v1", "--no-renames", "-z").stdout.split("\x00")
     other = [row for row in status if row and row[3:] not in paths]
     lines = [
-        th.header(messages.text("cli_commit_title")),
+        th.header(messages.text("cli_commit_title", cfg), tid),
         "",
-        *th.wrap_item(th.icon("local"), "", messages.text("cli_commit_branch", branch=branch or messages.text("cli_commit_detached")), name_width=0, detail_color="cyan"),
-        *th.wrap_item(th.icon("local") if result and result["rc"] == 0 else th.icon("warn"), "", messages.text("cli_commit_tests", tests=tests), name_width=0, detail_color="cyan" if result and result["rc"] == 0 else "warn"),
+        *th.wrap_item(th.icon("local"), "", messages.text("cli_commit_branch", cfg, branch=branch or messages.text("cli_commit_detached", cfg)), name_width=0, detail_color="cyan"),
+        *th.wrap_item(th.icon("local") if result and result["rc"] == 0 else th.icon("warn"), "", messages.text("cli_commit_tests", cfg, tests=tests), name_width=0, detail_color="cyan" if result and result["rc"] == 0 else "warn"),
         "",
-        th.section(messages.text("cli_commit_files")),
+        th.section(messages.text("cli_commit_files", cfg)),
     ]
     for path in paths:
         lines.extend(th.wrap_item(th.icon("local"), "", path, name_width=0, detail_color="cream"))
     if other:
         lines.append("")
-        lines.extend(th.wrap(messages.text("cli_commit_other_changes", count=len(other)), indent=2, color="muted"))
+        lines.extend(th.wrap(messages.text("cli_commit_other_changes", cfg, count=len(other)), indent=2, color="muted"))
+    if tid:
+        lines.extend(["", *th.summary_lines(messages.text("cli_commit_confirm_hint", cfg, task=tid), color="cream")])
     return "\n".join(lines)
 
 
 def commit(store, tid: str, message: str | None, confirmed: bool, cfg=None) -> str:
     root, paths, meta, trailer = prepare(store, tid, cfg)
     if not confirmed:
-        return details(root, paths, meta)
+        return details(root, paths, meta, tid=tid, cfg=cfg)
     if not isinstance(message, str) or not message.strip() or len(message) > 4000 or "\x00" in message:
         raise PolicyError(messages.text("cli_commit_err_message"))
     if any(line.lstrip().lower().startswith("co-authored-by:") for line in message.splitlines()):
@@ -101,13 +103,14 @@ def command(args) -> int:
     return 0
 
 
-def register(subparsers) -> None:
+def register(subparsers, labels: dict[str, str] | None = None) -> None:
     import argparse
-    labels = messages.catalog(messages.installation_language())
+    if labels is None:
+        labels = messages.catalog(messages.installation_language())
     parser = subparsers.add_parser("commit-task", help=labels["cli_help_commit_task"])
-    parser.add_argument("task", metavar="TASK")
-    parser.add_argument("--message", dest="mensaje")
+    parser.add_argument("task", metavar="TASK", help=labels["cli_help_common_task"])
+    parser.add_argument("--message", dest="mensaje", metavar="MESSAGE", help=labels["cli_help_commit_message"])
     parser.add_argument("--mensaje", dest="mensaje", help=argparse.SUPPRESS)
-    parser.add_argument("--yes", dest="si", action="store_true")
+    parser.add_argument("--yes", dest="si", action="store_true", help=labels["cli_help_commit_yes"])
     parser.add_argument("--si", dest="si", action="store_true", help=argparse.SUPPRESS)
     parser.set_defaults(fn=command)

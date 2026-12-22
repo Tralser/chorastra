@@ -40,6 +40,11 @@ UNICODE_SYMBOLS: dict[str, str] = {
     "ellipsis": "…",
     "arrow": "→",
     "minus": "−",
+    "bar": "│",
+    "rule": "─",
+    "corner_top": "┌",
+    "corner_bot": "└",
+    "bullet": "•",
 }
 
 ASCII_SYMBOLS: dict[str, str] = {
@@ -54,6 +59,11 @@ ASCII_SYMBOLS: dict[str, str] = {
     "ellipsis": "...",
     "arrow": "->",
     "minus": "-",
+    "bar": "|",
+    "rule": "-",
+    "corner_top": "+",
+    "corner_bot": "+",
+    "bullet": "-",
 }
 
 DEFAULT_ICON_COLORS: dict[str, str] = {
@@ -88,6 +98,11 @@ _ASCII_FALLBACK_TRANS = str.maketrans({
     "”": '"',
     "≥": ">=",
     "×": "x",
+    "│": "|",
+    "─": "-",
+    "┌": "+",
+    "└": "+",
+    "•": "-",
 })
 _PLAIN = False
 
@@ -362,6 +377,39 @@ class Theme:
         pct_tone = tone if tone in ("warn", "error") else "cream"
         return f"{bar} {self.style(pct_num, pct_tone)}"
 
+    def prop_bar(self, value: float, total: float, *, cells: int = 8, tone: str = "cyan") -> str:
+        """Render a proportional weight bar (without quota-depletion alarm tones)."""
+        ratio = 0.0 if total <= 0 or value <= 0 else min(1.0, float(value) / float(total))
+        filled = 0 if ratio <= 0 else max(1, min(cells, round(ratio * cells)))
+        empty = cells - filled
+        if not self.unicode_ok:
+            left = self.style("[", "muted")
+            body = self.style("#" * filled, tone) + self.style("-" * empty, "faint")
+            right = self.style("]", "muted")
+            return f"{left}{body}{right}"
+        if filled == 0:
+            fill_s = ""
+        elif filled == 1:
+            fill_s = "▌"
+        elif filled == 2:
+            fill_s = "▐▌"
+        else:
+            fill_s = "▐" + ("█" * (filled - 2)) + "▌"
+        return self.style(fill_s, tone) + self.style("░" * empty, "faint")
+
+    def rule(self, label: str = "", *, indent: int = 2, width: int | None = None, color: str = "faint") -> str:
+        """Render a subtle horizontal rule bounded to terminal width."""
+        ch = self.sym("rule")
+        cap = min(self.width, 84 if width is None else int(width))
+        span = max(8, cap - max(0, indent))
+        prefix = " " * max(0, indent)
+        clean = self.safe(label).strip()
+        if not clean:
+            return prefix + self.style(ch * span, color)
+        tag = f" {self.style(clean, 'brass', bold=True)} "
+        rem = max(2, span - 2 - visible_len(tag))
+        return self.truncate(prefix + self.style(ch * 2, color) + tag + self.style(ch * rem, color))
+
     def header(self, title: str, right: str = "") -> str:
         """Render the Planetarium command header with 2-space indent."""
         left = (
@@ -593,13 +641,201 @@ class Theme:
             self.style(fmt_cell(headers[i], widths[i], col_aligns[i]), "brass", bold=True)
             for i in range(ncols)
         ]
-        out = [self.truncate(prefix + spacer.join(head_cells))]
+        rule_cells = [
+            self.style(self.sym("rule") * widths[i], "faint")
+            for i in range(ncols)
+        ]
+        out = [
+            self.truncate(prefix + spacer.join(head_cells)),
+            self.truncate(prefix + spacer.join(rule_cells)),
+        ]
         for r in data:
             cells = [
                 fmt_cell(r[i] if i < len(r) else "", widths[i], col_aligns[i])
                 for i in range(ncols)
             ]
             out.append(self.truncate(prefix + spacer.join(cells)))
+        return out
+
+    def inline_markdown(self, text: str, base_color: str = "cream") -> str:
+        """Style inline `code` and **bold** spans while keeping visible characters identical."""
+        clean = self.safe(text)
+        if not clean or self.color_mode == "none":
+            return clean
+        out: list[str] = []
+        pos = 0
+        for m in re.finditer(r"(`[^`\n]+`|\*\*[^*\n]+\*\*)", clean):
+            if m.start() > pos:
+                out.append(self.style(clean[pos:m.start()], base_color))
+            tok = m.group(0)
+            if tok.startswith("`"):
+                out.append(self.style(tok, "cyan"))
+            else:
+                out.append(self.style(tok, "cream", bold=True))
+            pos = m.end()
+        if pos < len(clean):
+            out.append(self.style(clean[pos:], base_color))
+        return "".join(out)
+
+    def markdown(self, text: str, *, indent: int = 2) -> str:
+        """Render model markdown cleanly for terminal reading (headings, code fences, lists, quotes)."""
+        clean = self.safe(text or "")
+        if not clean.strip():
+            return ""
+        pad = " " * max(0, indent)
+        bar = self.style(self.sym("bar"), "faint")
+        rule_ch = self.sym("rule")
+        out: list[str] = []
+        in_fence = False
+        fence_marker = ""
+
+        for raw_line in clean.splitlines():
+            stripped = raw_line.strip()
+            fence_m = re.match(r"^\s*(`{3,}|~{3,})(.*)$", raw_line)
+            if fence_m:
+                ticks, info = fence_m.group(1), fence_m.group(2).strip()
+                if not in_fence:
+                    in_fence = True
+                    fence_marker = ticks[0] * len(ticks)
+                    lang = info.split()[0] if info else ""
+                    top = self.sym("corner_top") + rule_ch
+                    tail = rule_ch * 10
+                    if lang:
+                        out.append(f"{pad}{self.style(top, 'faint')} {self.style(lang, 'brass')} {self.style(tail, 'faint')}")
+                    else:
+                        out.append(f"{pad}{self.style(top + tail, 'faint')}")
+                    continue
+                if ticks.startswith(fence_marker[0]) and len(ticks) >= len(fence_marker) and not info:
+                    in_fence = False
+                    fence_marker = ""
+                    bot = self.sym("corner_bot") + (rule_ch * 11)
+                    out.append(f"{pad}{self.style(bot, 'faint')}")
+                    continue
+
+            if in_fence:
+                out.append(f"{pad}{bar} {self.style(raw_line, 'cyan')}")
+                continue
+
+            if not stripped:
+                out.append("")
+                continue
+
+            # Horizontal rule
+            if re.fullmatch(r"([-*_])\s*\1\s*\1[\s\1]*", stripped):
+                out.append(self.rule(indent=indent))
+                continue
+
+            # ATX headings
+            head_m = re.match(r"^\s*(#{1,6})\s+(.+?)\s*$", raw_line)
+            if head_m:
+                lvl = len(head_m.group(1))
+                title = head_m.group(2)
+                tone = "brass_bright" if lvl == 1 else ("brass" if lvl == 2 else "cyan")
+                wrapped = textwrap.wrap(title, width=max(20, self.width - len(pad)), break_long_words=True, break_on_hyphens=False) or [title]
+                for wline in wrapped:
+                    out.append(f"{pad}{self.style(wline, tone, bold=True)}")
+                continue
+
+            # Markdown table row: keep intact without word-wrapping
+            if stripped.startswith("|") and stripped.endswith("|") and stripped.count("|") >= 2:
+                out.append(f"{pad}{self.inline_markdown(raw_line.strip(), 'cream')}")
+                continue
+
+            # Blockquote
+            quote_m = re.match(r"^\s*>\s?(.*)$", raw_line)
+            if quote_m:
+                q_bar = f"{pad}{self.style(self.sym('bar'), 'brass')} "
+                q_body = quote_m.group(1)
+                avail = max(16, self.width - len(pad) - 2)
+                q_lines = textwrap.wrap(q_body, width=avail, break_long_words=True, break_on_hyphens=False) or [""]
+                for ql in q_lines:
+                    out.append(f"{q_bar}{self.inline_markdown(ql, 'muted')}")
+                continue
+
+            # Bullet or numbered list item (preserves marker verbatim for copy/paste)
+            list_m = re.match(r"^(\s*)([-*+]|\d+[.)])(\s+)(.+)$", raw_line)
+            if list_m:
+                extra_ws, marker, gap_ws, item_body = list_m.groups()
+                nesting = min(8, len(extra_ws))
+                item_prefix_plain = f"{pad}{' ' * nesting}{marker} "
+                item_prefix_styled = f"{pad}{' ' * nesting}{self.style(marker, 'brass')} "
+                cont_plain = " " * len(item_prefix_plain)
+                avail = max(16, self.width - len(item_prefix_plain))
+                chunks = textwrap.wrap(item_body, width=avail, break_long_words=True, break_on_hyphens=False) or [item_body]
+                out.append(f"{item_prefix_styled}{self.inline_markdown(chunks[0], 'cream')}")
+                for extra in chunks[1:]:
+                    out.append(f"{cont_plain}{self.inline_markdown(extra, 'cream')}")
+                continue
+
+            # Standard prose line: wrap cleanly to terminal width
+            avail = max(16, self.width - len(pad))
+            chunks = textwrap.wrap(raw_line.strip(), width=avail, break_long_words=True, break_on_hyphens=False) or [raw_line.strip()]
+            for ch in chunks:
+                out.append(f"{pad}{self.inline_markdown(ch, 'cream')}")
+
+        if in_fence:
+            bot = self.sym("corner_bot") + (rule_ch * 11)
+            out.append(f"{pad}{self.style(bot, 'faint')}")
+        return "\n".join(out)
+
+    def diff_hunk(
+        self,
+        hunk_id: int,
+        header: str,
+        lines: Sequence[tuple[str, str]],
+        *,
+        indent: int = 2,
+    ) -> list[str]:
+        """Render a unified diff hunk with line-number gutter and semantic +/- coloring."""
+        pad = " " * max(0, indent)
+        m = re.match(r"^(@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@)(.*)$", header.strip())
+        if m:
+            range_part, old_s, new_s, ctx_tail = m.group(1), int(m.group(2)), int(m.group(3)), m.group(4)
+        else:
+            range_part, old_s, new_s, ctx_tail = header.strip(), 1, 1, ""
+
+        badge = self.style(f"[#{hunk_id}]", "brass_bright", bold=True)
+        head_line = f"{pad}{badge} {self.style(range_part, 'cyan')}"
+        if ctx_tail.strip():
+            head_line += f" {self.style(ctx_tail.strip(), 'muted')}"
+        out = [self.truncate(head_line)]
+
+        old_ln, new_ln = old_s, new_s
+        numbered: list[tuple[str, int | None, int | None, str]] = []
+        max_ln = max(old_s, new_s, 1)
+        for op, raw_text in lines:
+            if op == "+":
+                numbered.append((op, None, new_ln, raw_text))
+                max_ln = max(max_ln, new_ln)
+                new_ln += 1
+            elif op == "-":
+                numbered.append((op, old_ln, None, raw_text))
+                max_ln = max(max_ln, old_ln)
+                old_ln += 1
+            elif op == "\\":
+                numbered.append((op, None, None, raw_text))
+            else:
+                numbered.append((" ", old_ln, new_ln, raw_text))
+                max_ln = max(max_ln, old_ln, new_ln)
+                old_ln += 1
+                new_ln += 1
+
+        ln_w = max(2, len(str(max_ln)))
+        bar = self.sym("bar")
+        for op, o_no, n_no, raw_text in numbered:
+            o_col = f"{o_no:>{ln_w}}" if o_no is not None else (" " * ln_w)
+            n_col = f"{n_no:>{ln_w}}" if n_no is not None else (" " * ln_w)
+            gutter = self.style(f"{o_col} {n_col} {bar}", "faint")
+            safe_txt = self.safe(raw_text)
+            if op == "+":
+                body = self.style(f"+{safe_txt}", "ok")
+            elif op == "-":
+                body = self.style(f"-{safe_txt}", "error")
+            elif op == "\\":
+                body = self.style(f" {safe_txt}", "muted")
+            else:
+                body = self.style(f" {safe_txt}", "cream")
+            out.append(f"{pad}{gutter} {body}")
         return out
 
 

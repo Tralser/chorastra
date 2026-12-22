@@ -20,6 +20,39 @@ from .messages import text as msg_text
 from .policy import PolicyError, admit, check_vision
 
 
+_STATUS_MSG_KEYS: dict[str, str] = {
+    "cancelled": "cli_status_cancelled",
+    "completed": "cli_status_completed",
+    "failed": "cli_status_failed",
+    "interrupted": "cli_status_interrupted",
+    "partial": "cli_status_partial",
+    "queued": "cli_status_queued",
+    "rate_limited": "cli_status_rate_limited",
+    "running": "cli_status_running",
+    "succeeded": "cli_status_succeeded",
+    "timeout": "cli_status_timeout",
+    "waiting_quota": "cli_status_waiting_quota",
+}
+
+
+def status_label(status: str | None, cfg=None) -> str:
+    """Return a localized human-readable label for a task or attempt status."""
+    raw = (status or "").strip()
+    key = _STATUS_MSG_KEYS.get(raw.lower())
+    return msg_text(key, cfg) if key else raw
+
+
+def _localize_provider_statuses(spec: str, cfg=None) -> str:
+    out: list[str] = []
+    for tok in (spec or "").split():
+        if ":" in tok:
+            prov, st = tok.rsplit(":", 1)
+            out.append(f"{prov}:{status_label(st, cfg)}")
+        else:
+            out.append(tok)
+    return " ".join(out)
+
+
 def _format_usage_line(u: dict, cfg, th: term.Theme) -> str:
     parts: list[str] = []
     if u.get("input_total") is not None:
@@ -42,7 +75,7 @@ def render_task(task: dict, attempts: list[dict], cfg=None, *, theme: term.Theme
     """Render a task and all its attempts in Planetarium style without truncating useful content."""
     from .models import display_name
     th = term.current() if theme is None else theme
-    lines = [th.header(task["id"], task["status"]), ""]
+    lines = [th.header(task["id"], status_label(task["status"], cfg)), ""]
     if task.get("objective"):
         lines.extend(th.wrap(task["objective"], indent=2, color="cream"))
 
@@ -57,7 +90,7 @@ def render_task(task: dict, attempts: list[dict], cfg=None, *, theme: term.Theme
         icon = th.status_icon(x["status"])
         if x["status"] == "succeeded" and x["provider"] in ("codex", "claude", "agy", "agy-claude"):
             icon = th.icon("paid")
-        meta_bits = [x["status"]]
+        meta_bits = [status_label(x["status"], cfg)]
         if x.get("duration_s") is not None:
             meta_bits.append(f"{x['duration_s']}s")
         if x.get("model"):
@@ -75,7 +108,7 @@ def render_task(task: dict, attempts: list[dict], cfg=None, *, theme: term.Theme
             cleaned = strip_memory_lines(x["output"])
             if cleaned:
                 lines.append("")
-                lines.append(cleaned)
+                lines.append(th.markdown(cleaned, indent=2))
         else:
             hint = _attempt_error_hint(task["id"], x["provider"], x.get("error_class"), x.get("error") or "", cfg)
             detail = hint or f"[{x['error_class']}] {x['error'] or ''}".strip()
@@ -198,15 +231,16 @@ def render_list(rows: list[dict], cfg=None, *, pending: bool = False, theme: ter
     for t in rows:
         icon = th.status_icon(t["status"])
         tone = th.status_tone(t["status"])
-        provs = (t.get("s") or "").strip()
-        meta = f"{t['status']}  {th.sym('dot')}  {provs}" if provs else t["status"]
+        st_lbl = status_label(t["status"], cfg)
+        provs = _localize_provider_statuses((t.get("s") or "").strip(), cfg)
+        meta = f"{st_lbl}  {th.sym('dot')}  {provs}" if provs else st_lbl
         obj = " ".join((t.get("objective") or "").split())
         # On wide terminals (>= 108 cols), place short objectives inline if the whole row fits without clipping.
         inline_candidate = f"  {icon} {t['id']}  {meta}  {th.sym('dot')}  {obj}"
         if th.width >= 108 and obj and term.visible_len(inline_candidate) <= th.width:
             lines.append(
                 f"  {icon} {th.style(t['id'], 'brass', bold=True)}  "
-                f"{th.style(t['status'], tone)}"
+                f"{th.style(st_lbl, tone)}"
                 + (f"{th.dot()}{th.style(provs, 'muted')}" if provs else "")
                 + f"{th.dot()}{th.style(obj, 'cream')}"
             )
@@ -347,14 +381,20 @@ def cmd_delegate(a):
     meta = json.loads(t["meta"])
     th = term.current()
     out = [
-        th.header(f"{msg_text('cli_delegate_title', cfg)} {th.sym('dot')} {tid}", t["status"]),
+        th.header(f"{msg_text('cli_delegate_title', cfg)} {th.sym('dot')} {tid}", status_label(t["status"], cfg)),
         "",
     ]
     if meta.get("worktree"):
         out.extend(th.kv("worktree", str(meta.get("worktree")), label_width=10, value_color="muted"))
     for x in att:
         u = json.loads(x["usage"] or "{}")
-        detail = f"{x['status']} {th.sym('dot')} {x['duration_s']}s {th.sym('dot')} in={u.get('input_total')} out={u.get('output')}"
+        usage_s = _format_usage_line(u, cfg, th)
+        bits = [status_label(x["status"], cfg)]
+        if x.get("duration_s") is not None:
+            bits.append(f"{x['duration_s']}s")
+        if usage_s:
+            bits.append(usage_s)
+        detail = f" {th.sym('dot')} ".join(bits)
         out.extend(th.wrap_item(th.status_icon(x["status"]), x["provider"], detail, name_width=12, detail_color=th.status_tone(x["status"])))
     if meta.get("diff"):
         out.append("")

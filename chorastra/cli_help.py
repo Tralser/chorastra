@@ -122,6 +122,220 @@ SPANISH_COMMAND_ALIASES: dict[str, str] = {
     "nuevo": "init",
 }
 
+SUBCOMMAND_EXAMPLES: dict[str, tuple[tuple[str, str], ...]] = {
+    "ask": (
+        ('chorastra ask "Explain @diff" -p auto --estimate', "cli_subex_ask_estimate"),
+        ('chorastra ask "Compare cache designs" -p claude -p codex', "cli_subex_ask_council"),
+    ),
+    "plan": (
+        ('chorastra plan "Add input validation" --folder .', "cli_subex_plan_create"),
+        ("chorastra plan run T-20261222-010000 --yes", "cli_subex_plan_run"),
+    ),
+    "agent": (
+        ('chorastra agent . "Fix timezone bug in app.py" -p ollama --mode edit', "cli_subex_agent_run"),
+    ),
+    "apply": (
+        ("chorastra apply T-20261222-010000 --yes", "cli_subex_apply_yes"),
+        ("chorastra apply T-20261222-010000 --hunk app.py:0 --yes", "cli_subex_apply_hunk"),
+    ),
+    "undo": (
+        ("chorastra undo", "cli_subex_undo_preview"),
+        ("chorastra undo --yes", "cli_subex_undo_yes"),
+    ),
+    "brief": (
+        ("chorastra brief general", "cli_subex_brief_view"),
+        ("chorastra brief general update", "cli_subex_brief_update"),
+    ),
+    "memory": (
+        ('chorastra memory brief "auth token refresh"', "cli_subex_memory_brief"),
+    ),
+    "local-models": (
+        ("chorastra local-models --discover", "cli_subex_local_discover"),
+        ("chorastra local-models add qwen3.5:9b", "cli_subex_local_add"),
+    ),
+    "settings": (
+        ("chorastra settings language es", "cli_subex_settings_lang"),
+    ),
+}
+
+
+def _action_value_token(action: argparse.Action) -> str:
+    if action.metavar is not None:
+        if isinstance(action.metavar, tuple):
+            return " ".join(str(m) for m in action.metavar)
+        return str(action.metavar)
+    if action.choices is not None:
+        return "{" + ",".join(str(c) for c in action.choices) + "}"
+    return str(action.dest or "VALUE").upper()
+
+
+def _compact_usage_parts(parser: argparse.ArgumentParser) -> tuple[str, str, str]:
+    """Return (usage_label, prog, args_tail) for clean single-line usage display."""
+    usage_lbl = argparse._("usage: ").strip()
+    opts_word = argparse._("options")
+    if getattr(parser, "_chorastra_sub", None) is not None and parser.prog == "chorastra":
+        return usage_lbl, parser.prog, f"<command> [{opts_word}]"
+
+    has_optional = False
+    req_opts: list[str] = []
+    pos_parts: list[str] = []
+    for act in parser._actions:
+        if act.help == argparse.SUPPRESS:
+            continue
+        if isinstance(act, argparse._SubParsersAction):
+            names = [ca.dest for ca in act._choices_actions]
+            pos_parts.append("{" + ",".join(names) + "} ...")
+            continue
+        if act.option_strings:
+            if "-h" in act.option_strings or "--help" in act.option_strings:
+                continue
+            if getattr(act, "required", False):
+                flag = act.option_strings[-1]
+                if act.nargs == 0:
+                    req_opts.append(flag)
+                else:
+                    req_opts.append(f"{flag} {_action_value_token(act)}")
+            else:
+                has_optional = True
+        else:
+            tok = _action_value_token(act)
+            if act.nargs == "?":
+                pos_parts.append(f"[{tok}]")
+            elif act.nargs == "*":
+                pos_parts.append(f"[{tok} ...]")
+            elif act.nargs == "+":
+                pos_parts.append(tok if (" " in tok or "|" in tok) else f"{tok} ...")
+            else:
+                pos_parts.append(tok)
+
+    pieces: list[str] = []
+    if has_optional:
+        pieces.append(f"[{opts_word}]")
+    pieces.extend(req_opts)
+    pieces.extend(pos_parts)
+    return usage_lbl, parser.prog, " ".join(pieces)
+
+
+def _format_styled_usage(parser: argparse.ArgumentParser, th: term.Theme) -> list[str]:
+    usage_lbl, prog, tail = _compact_usage_parts(parser)
+    plain = f"{usage_lbl} {prog}" + (f" {tail}" if tail else "")
+    if 2 + len(th.safe(plain)) <= th.width:
+        line = f"  {th.style(usage_lbl, 'brass', bold=True)} {th.style(prog, 'cyan')}"
+        if tail:
+            line += f" {th.style(tail, 'cream')}"
+        return [line]
+    wrapped = th.wrap(plain, indent=2, subindent=4, color="cream")
+    if wrapped:
+        prefix_plain = f"  {usage_lbl} {prog}"
+        if wrapped[0].startswith(prefix_plain):
+            rest = wrapped[0][len(prefix_plain):]
+            wrapped[0] = (
+                f"  {th.style(usage_lbl, 'brass', bold=True)} "
+                f"{th.style(prog, 'cyan')}{th.style(rest, 'cream')}"
+            )
+    return wrapped
+
+
+def _planetarium_parse_error(parser: argparse.ArgumentParser, message: str) -> None:
+    th = term.current(sys.stderr)
+    for uline in _format_styled_usage(parser, th):
+        print(uline, file=sys.stderr)
+    print(f"  {th.icon('error')} {th.style('error:', 'error', bold=True)} {th.style(message, 'cream')}", file=sys.stderr)
+    print(th.line(f"{th.icon('summary')} {th.style(f'{parser.prog} --help', 'muted')}"), file=sys.stderr)
+    parser.exit(2)
+
+
+def render_subcommand_help(
+    parser: argparse.ArgumentParser,
+    labels: dict[str, str] | None = None,
+    *,
+    theme: term.Theme | None = None,
+) -> str:
+    """Render Planetarium subcommand `--help` with aligned options, complete descriptions, and examples."""
+    th = term.current() if theme is None else theme
+    cat = labels if labels is not None else getattr(parser, "_chorastra_labels", None) or {}
+    summary = (getattr(parser, "_chorastra_summary", None) or parser.description or "").strip()
+
+    lines: list[str] = [th.header(parser.prog)]
+    if summary:
+        lines.extend(["", *th.wrap(summary, indent=2, color="muted")])
+    lines.extend(["", *_format_styled_usage(parser, th)])
+
+    sub_actions: list[argparse._SubParsersAction] = []
+    pos_actions: list[argparse.Action] = []
+    opt_actions: list[argparse.Action] = []
+    for act in parser._actions:
+        if act.help == argparse.SUPPRESS:
+            continue
+        if isinstance(act, argparse._SubParsersAction):
+            sub_actions.append(act)
+        elif act.option_strings:
+            opt_actions.append(act)
+        else:
+            pos_actions.append(act)
+
+    col_w = 22 if th.width >= 72 else 16
+    desc_col = 2 + col_w + 2
+
+    def append_row(left_plain: str, left_styled: str, desc_raw: str) -> None:
+        desc_txt = argparse._(desc_raw) if desc_raw else ""
+        if not desc_txt:
+            lines.append(f"  {left_styled}")
+            return
+        lw = term.visible_len(left_plain)
+        if lw <= col_w and th.width - desc_col >= 20:
+            wrapped = th.wrap(desc_txt, indent=desc_col, subindent=desc_col, color="cream")
+            pad = " " * (col_w - lw + 2)
+            lines.append(f"  {left_styled}{pad}{wrapped[0][desc_col:]}")
+            lines.extend(wrapped[1:])
+        else:
+            if 2 + lw <= th.width:
+                lines.append(f"  {left_styled}")
+            else:
+                lines.extend(th.wrap(left_plain, indent=2, subindent=4, color="cyan"))
+            sub_ind = desc_col if th.width - desc_col >= 24 else 6
+            lines.extend(th.wrap(desc_txt, indent=sub_ind, subindent=sub_ind, color="cream"))
+
+    for sub_act in sub_actions:
+        lines.extend(["", th.section(f"{argparse._('subcommands')}:")])
+        for ca in sub_act._choices_actions:
+            nm = th.safe(ca.dest)
+            append_row(nm, th.style(nm, "cyan"), ca.help or "")
+
+    if pos_actions:
+        lines.extend(["", th.section(f"{argparse._('positional arguments')}:")])
+        for act in pos_actions:
+            tok = th.safe(_action_value_token(act))
+            append_row(tok, th.style(tok, "cyan"), act.help or "")
+
+    if opt_actions:
+        lines.extend(["", th.section(f"{argparse._('options')}:")])
+        for act in opt_actions:
+            flags = ", ".join(act.option_strings)
+            if act.nargs == 0:
+                plain_spec = th.safe(flags)
+                styled_spec = th.style(plain_spec, "cyan")
+            else:
+                val = _action_value_token(act)
+                if act.nargs == "?":
+                    val = f"[{val}]"
+                plain_spec = th.safe(f"{flags} {val}")
+                styled_spec = f"{th.style(th.safe(flags), 'cyan')} {th.style(th.safe(val), 'muted')}"
+            append_row(plain_spec, styled_spec, act.help or "")
+
+    cmd_key = parser.prog.split(" ", 1)[1] if " " in parser.prog else ""
+    ex_rows = SUBCOMMAND_EXAMPLES.get(cmd_key, ())
+    if ex_rows and cat:
+        ex_title = cat.get("cli_help_examples_section") or "Examples"
+        lines.extend(["", th.section(ex_title)])
+        for ex_cmd, desc_key in ex_rows:
+            desc_str = cat.get(desc_key, "")
+            lines.extend(th.wrap(ex_cmd, indent=2, subindent=4, color="brass"))
+            if desc_str:
+                lines.extend(th.wrap(desc_str, indent=4, subindent=4, color="muted"))
+
+    return "\n".join(lines) + "\n"
+
 
 def render_help(
     labels: dict[str, str],
@@ -234,6 +448,32 @@ def render_help(
     return "\n".join(lines) + "\n"
 
 
+class _PlanetariumSubParser(argparse.ArgumentParser):
+    """Subcommand ArgumentParser with Planetarium help layout and styled parse errors."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._chorastra_labels: dict[str, str] | None = None
+        self._chorastra_summary: str = ""
+        self._missing_prompt_message: str | None = None
+
+    def add_subparsers(self, **kwargs):
+        kwargs.setdefault("parser_class", _PlanetariumSubParser)
+        return super().add_subparsers(**kwargs)
+
+    def parse_known_args(self, args=None, namespace=None):
+        parsed, extra = super().parse_known_args(args, namespace)
+        if self._missing_prompt_message and getattr(parsed, "prompt", None) is None and getattr(parsed, "template", None) is None:
+            self.error(self._missing_prompt_message)
+        return parsed, extra
+
+    def format_help(self) -> str:
+        return render_subcommand_help(self, self._chorastra_labels, theme=term.current())
+
+    def error(self, message: str) -> None:
+        _planetarium_parse_error(self, message)
+
+
 class _PlanetariumParser(argparse.ArgumentParser):
     """Root ArgumentParser that renders Planetarium grouped help on `chorastra --help`."""
 
@@ -264,6 +504,19 @@ class _PlanetariumParser(argparse.ArgumentParser):
         for action in self._chorastra_sub._choices_actions:
             cmd_helps[action.dest] = action.help or ""
         return render_help(self._chorastra_labels, cmd_helps, show_all=show_all, theme=term.current())
+
+    def error(self, message: str) -> None:
+        _planetarium_parse_error(self, message)
+
+
+def _bind_subparser_metadata(parser: argparse.ArgumentParser, labels: dict[str, str]) -> None:
+    for act in parser._actions:
+        if isinstance(act, argparse._SubParsersAction):
+            summaries = {ca.dest: (ca.help or "") for ca in act._choices_actions}
+            for name, subp in act.choices.items():
+                subp._chorastra_labels = labels
+                subp._chorastra_summary = summaries.get(name, "")
+                _bind_subparser_metadata(subp, labels)
 
 
 def build_parser(labels: dict[str, str]) -> argparse.ArgumentParser:
@@ -305,32 +558,32 @@ def build_parser(labels: dict[str, str]) -> argparse.ArgumentParser:
     p.add_argument("--plain", action="store_true", help=labels["cli_help_plain"])
     p.add_argument("--version", action="version", version=f"%(prog)s {project_version() or labels['version_unavailable']}",
                    help=labels["cli_help_version"])
-    s = p.add_subparsers(dest="cmd", required=True)
+    s = p.add_subparsers(dest="cmd", required=True, parser_class=_PlanetariumSubParser)
     p._chorastra_sub = s
     q = s.add_parser("ask", help=labels["cli_help_ask"])
     q._missing_prompt_message = labels["cli_ask_missing_prompt"]
-    q.add_argument("prompt", nargs="?")
+    q.add_argument("prompt", nargs="?", metavar="PROMPT", help=labels["cli_help_ask_prompt"])
     q.add_argument("--template", metavar="NAME", help=labels["template_ask_help"])
     q.add_argument("--var", action="append", metavar="FIELD=VALUE", help=labels["template_var_help"])
-    q.add_argument("-p", "--provider", action="append",
+    q.add_argument("-p", "--provider", action="append", metavar="PROVIDER",
                    help=labels["cli_help_ask_provider"])
     q.add_argument("--map", action="store_true", help=labels["cli_help_ask_map"])
     q.add_argument("--memory", nargs="?", const="chorastra", metavar="PROJECT",
                    help=labels["cli_help_ask_memory"])
     q.add_argument("--prefer", choices=["auto", "local", "commercial"], default="auto", help=labels["cli_help_ask_preference"])
-    q.add_argument("-m", "--model")
-    q.add_argument("--auditor", help=labels["cli_help_ask_auditor"])
-    q.add_argument("--auditor-model", help=labels["cli_help_ask_auditor_model"])
-    q.add_argument("-f", "--file", action="append", help=labels["cli_help_ask_file"])
+    q.add_argument("-m", "--model", metavar="MODEL", help=labels["cli_help_ask_model"])
+    q.add_argument("--auditor", metavar="PROVIDER", help=labels["cli_help_ask_auditor"])
+    q.add_argument("--auditor-model", metavar="MODEL", help=labels["cli_help_ask_auditor_model"])
+    q.add_argument("-f", "--file", action="append", metavar="PATH", help=labels["cli_help_ask_file"])
     q.add_argument("--tool", dest="herramienta", action="append", metavar="NAME",
                    help=labels["cli_help_ask_tool"])
     q.add_argument("--herramienta", dest="herramienta", action="append", help=argparse.SUPPRESS)
     q.add_argument("--image", dest="image", action="append", metavar="PATH",
                    help=labels["cli_help_ask_image"])
     q.add_argument("--imagen", dest="image", action="append", help=argparse.SUPPRESS)
-    q.add_argument("--data", default="personal", help=labels["cli_help_ask_data"])
-    q.add_argument("--timeout", type=float)
-    q.add_argument("--json", action="store_true")
+    q.add_argument("--data", default="personal", metavar="LEVEL", help=labels["cli_help_ask_data"])
+    q.add_argument("--timeout", type=float, metavar="SECONDS", help=labels["cli_help_ask_timeout"])
+    q.add_argument("--json", action="store_true", help=labels["cli_help_common_json"])
     q.add_argument("--use-reserve", action="store_true", help=labels["cli_help_ask_reserve"])
     q.add_argument("--allow-self", action="store_true",
                    help=labels["cli_help_ask_self"])
@@ -375,40 +628,57 @@ def build_parser(labels: dict[str, str]) -> argparse.ArgumentParser:
         op.set_defaults(fn=cmd_template)
 
     x = s.add_parser("context", help=labels["cli_help_context"])
-    x.add_argument("find", nargs="?", help=labels["cli_help_context_terms"])
+    x.add_argument("find", nargs="?", metavar="TERMS", help=labels["cli_help_context_terms"])
     x.add_argument("--find", dest="find_opt", metavar="TERMS", help=labels["cli_help_context_terms"])
-    x.add_argument("--question")
-    x.add_argument("--repo"); x.add_argument("--budget", type=int)
-    x.add_argument("--json", action="store_true"); x.set_defaults(fn=cmd_context)
-    x = s.add_parser("show", help=labels["cli_help_show"]); x.add_argument("task"); x.add_argument("--json", action="store_true"); x.set_defaults(fn=cmd_show)
+    x.add_argument("--question", metavar="TEXT", help=labels["cli_help_context_question"])
+    x.add_argument("--repo", metavar="FOLDER", help=labels["cli_help_ask_repo"])
+    x.add_argument("--budget", type=int, metavar="CHARS", help=labels["cli_help_ask_character_budget"])
+    x.add_argument("--json", action="store_true", help=labels["cli_help_common_json"])
+    x.set_defaults(fn=cmd_context)
+    x = s.add_parser("show", help=labels["cli_help_show"])
+    x.add_argument("task", metavar="TASK", help=labels["cli_help_common_task"])
+    x.add_argument("--json", action="store_true", help=labels["cli_help_common_json"])
+    x.set_defaults(fn=cmd_show)
     x = s.add_parser("sessions", help=labels["cli_help_session_list"])
     x.set_defaults(fn=cmd_sessions)
-    x = s.add_parser("list", help=labels["cli_help_list"]); x.add_argument("-n", type=int, default=15)
+    x = s.add_parser("list", help=labels["cli_help_list"])
+    x.add_argument("-n", type=int, default=15, metavar="COUNT", help=labels["cli_help_list_limit"])
     x.add_argument("--pending", dest="pending", action="store_true", help=labels["cli_help_session_pending"])
     x.add_argument("--pendientes", dest="pending", action="store_true", help=argparse.SUPPRESS)
-    x.add_argument("--since", dest="since", help=labels["cli_help_session_since"])
+    x.add_argument("--since", dest="since", metavar="YYYY-MM-DD", help=labels["cli_help_session_since"])
     x.add_argument("--desde", dest="since", help=argparse.SUPPRESS)
     x.set_defaults(fn=cmd_list)
-    x = s.add_parser("cancel", help=labels["cli_help_cancel"]); x.add_argument("task"); x.set_defaults(fn=cmd_cancel)
+    x = s.add_parser("cancel", help=labels["cli_help_cancel"])
+    x.add_argument("task", metavar="TASK", help=labels["cli_help_common_task"])
+    x.set_defaults(fn=cmd_cancel)
     x = s.add_parser("reconcile", help=labels["cli_help_reconcile"]); x.set_defaults(fn=cmd_reconcile)
     x = s.add_parser("quota", help=labels["cli_help_quota"])
-    x.add_argument("action", nargs="?", choices=["show", "set"], default="show"); x.add_argument("provider", nargs="?")
-    x.add_argument("--remaining", type=float); x.add_argument("--window"); x.add_argument("--resets")
-    x.add_argument("--source", default="observación manual del usuario")
-    x.add_argument("--refresh", action="store_true"); x.set_defaults(fn=cmd_quota)
+    x.add_argument("action", nargs="?", choices=["show", "set"], default="show", help=labels["cli_help_quota_action"])
+    x.add_argument("provider", nargs="?", metavar="PROVIDER", help=labels["cli_help_quota_provider"])
+    x.add_argument("--remaining", type=float, metavar="PCT", help=labels["cli_help_quota_remaining"])
+    x.add_argument("--window", metavar="WINDOW", help=labels["cli_help_quota_window"])
+    x.add_argument("--resets", metavar="TIME", help=labels["cli_help_quota_resets"])
+    x.add_argument("--source", default="observación manual del usuario", metavar="TEXT", help=labels["cli_help_quota_source"])
+    x.add_argument("--refresh", action="store_true", help=labels["cli_help_model_refresh"])
+    x.set_defaults(fn=cmd_quota)
     x = s.add_parser("models", help=labels["cli_help_model_list"])
     x.add_argument("--refresh", action="store_true", help=labels["cli_help_model_refresh"])
     x.add_argument("--list", action="store_true", help=labels["cli_help_model_families"])
     x.set_defaults(fn=cmd_models)
     x = s.add_parser("note", help=labels["cli_help_note"])
-    x.add_argument("action", choices=["add", "close", "list", "show"])
-    x.add_argument("kind", nargs="?"); x.add_argument("text", nargs="?"); x.add_argument("--ref")
-    x.add_argument("--project", default="chorastra", help=labels["cli_help_note_project"])
+    x.add_argument("action", choices=["add", "close", "list", "show"], help=labels["cli_help_note_action"])
+    x.add_argument("kind", nargs="?", metavar="KIND|ID", help=labels["cli_help_note_kind"])
+    x.add_argument("text", nargs="?", metavar="TEXT", help=labels["cli_help_note_text"])
+    x.add_argument("--ref", metavar="REF", help=labels["cli_help_note_ref"])
+    x.add_argument("--project", default="chorastra", metavar="PROJECT", help=labels["cli_help_note_project"])
     x.set_defaults(fn=cmd_note)
     x = s.add_parser("dismiss", help=labels["cli_help_dismiss"])
-    x.add_argument("task"); x.add_argument("--reason", required=True); x.set_defaults(fn=cmd_dismiss)
+    x.add_argument("task", metavar="TASK", help=labels["cli_help_common_task"])
+    x.add_argument("--reason", required=True, metavar="TEXT", help=labels["cli_help_dismiss_reason"])
+    x.set_defaults(fn=cmd_dismiss)
     x = s.add_parser("local", help=labels["cli_help_local"])
-    x.add_argument("name", choices=["qwen-iq4"]); x.set_defaults(fn=cmd_local)
+    x.add_argument("name", choices=["qwen-iq4"], help=labels["cli_help_local_name"])
+    x.set_defaults(fn=cmd_local)
     x = s.add_parser("check", help=labels["cli_help_check"])
     x.set_defaults(fn=cmd_check)
     x = s.add_parser("settings", help=labels["cli_help_settings"])
@@ -416,68 +686,88 @@ def build_parser(labels: dict[str, str]) -> argparse.ArgumentParser:
     x.add_argument("value", nargs="?", metavar="VALUE", help=labels["cli_help_settings_value"])
     x.set_defaults(fn=cmd_settings)
     x = s.add_parser("memory", help=labels["cli_help_memory"])
-    x.add_argument("action", choices=["brief", "pending", "accept", "reject"])
-    x.add_argument("task", nargs="?", help=labels["cli_help_memory_task"])
-    x.add_argument("--project", default="chorastra"); x.add_argument("--budget", type=int, default=3000)
+    x.add_argument("action", choices=["brief", "pending", "accept", "reject"], help=labels["cli_help_memory_action"])
+    x.add_argument("task", nargs="?", metavar="TASK|ID", help=labels["cli_help_memory_task"])
+    x.add_argument("--project", default="chorastra", metavar="PROJECT", help=labels["cli_help_ask_project"])
+    x.add_argument("--budget", type=int, default=3000, metavar="CHARS", help=labels["cli_help_memory_budget"])
     x.set_defaults(fn=cmd_memory)
     x = s.add_parser("reassign", help=labels["cli_help_reassign"])
-    x.add_argument("task"); x.add_argument("--to", required=True); x.add_argument("--attempt")
-    x.add_argument("-m", "--model"); x.add_argument("--timeout", type=float); x.add_argument("--json", action="store_true")
-    x.add_argument("--use-reserve", action="store_true"); x.add_argument("--allow-self", action="store_true")
+    x.add_argument("task", metavar="TASK", help=labels["cli_help_common_task"])
+    x.add_argument("--to", required=True, metavar="PROVIDER", help=labels["cli_help_reassign_to"])
+    x.add_argument("--attempt", metavar="ATTEMPT", help=labels["cli_help_reassign_attempt"])
+    x.add_argument("-m", "--model", metavar="MODEL", help=labels["cli_help_ask_model"])
+    x.add_argument("--timeout", type=float, metavar="SECONDS", help=labels["cli_help_ask_timeout"])
+    x.add_argument("--json", action="store_true", help=labels["cli_help_common_json"])
+    x.add_argument("--use-reserve", action="store_true", help=labels["cli_help_ask_reserve"])
+    x.add_argument("--allow-self", action="store_true", help=labels["cli_help_ask_self"])
     x.set_defaults(fn=cmd_reassign)
     x = s.add_parser("delegate", help=labels["cli_help_delegate"])
-    x.add_argument("--repo", required=True); x.add_argument("--file", required=True)
-    x.add_argument("--function", required=True); x.add_argument("--instruction", required=True)
-    x.add_argument("--tests", required=True, help=labels["cli_help_delegate_tests"])
-    x.add_argument("--test-hint", help=labels["cli_help_delegate_test_file"])
-    x.add_argument("-p", "--provider", default="auto", help=labels["cli_help_delegate_provider"])
-    x.add_argument("-m", "--model")
-    x.add_argument("--base"); x.add_argument("--max-attempts", type=int, default=2)
-    x.add_argument("--data", default="personal"); x.add_argument("--use-reserve", action="store_true")
-    x.add_argument("--allow-self", action="store_true")
+    x.add_argument("--repo", required=True, metavar="FOLDER", help=labels["cli_help_delegate_repo"])
+    x.add_argument("--file", required=True, metavar="PATH", help=labels["cli_help_delegate_file"])
+    x.add_argument("--function", required=True, metavar="NAME", help=labels["cli_help_delegate_function"])
+    x.add_argument("--instruction", required=True, metavar="TEXT", help=labels["cli_help_delegate_instruction"])
+    x.add_argument("--tests", required=True, metavar="COMMAND", help=labels["cli_help_delegate_tests"])
+    x.add_argument("--test-hint", metavar="PATH", help=labels["cli_help_delegate_test_file"])
+    x.add_argument("-p", "--provider", default="auto", metavar="PROVIDER", help=labels["cli_help_delegate_provider"])
+    x.add_argument("-m", "--model", metavar="MODEL", help=labels["cli_help_ask_model"])
+    x.add_argument("--base", metavar="REV", help=labels["cli_help_delegate_base"])
+    x.add_argument("--max-attempts", type=int, default=2, metavar="COUNT", help=labels["cli_help_delegate_max_attempts"])
+    x.add_argument("--data", default="personal", metavar="LEVEL", help=labels["cli_help_ask_data"])
+    x.add_argument("--use-reserve", action="store_true", help=labels["cli_help_ask_reserve"])
+    x.add_argument("--allow-self", action="store_true", help=labels["cli_help_ask_self"])
     x.add_argument("--effort", help=labels["cli_help_delegate_effort"])
     x.set_defaults(fn=cmd_delegate)
     x = s.add_parser("account", help=labels["cli_help_account"])
-    x.add_argument("action", nargs="?", choices=["show", "set"], default="show")
-    x.add_argument("provider", nargs="?"); x.add_argument("label", nargs="?"); x.set_defaults(fn=cmd_account)
+    x.add_argument("action", nargs="?", choices=["show", "set"], default="show", help=labels["cli_help_account_action"])
+    x.add_argument("provider", nargs="?", metavar="PROVIDER", help=labels["cli_help_account_provider"])
+    x.add_argument("label", nargs="?", metavar="LABEL", help=labels["cli_help_account_label"])
+    x.set_defaults(fn=cmd_account)
     x = s.add_parser("follow", help=labels["cli_help_follow"])
-    x.add_argument("task"); x.add_argument("--op", required=True, choices=["compare", "critique", "synthesize"])
-    x.add_argument("--by"); x.add_argument("-m", "--model"); x.add_argument("--effort")
+    x.add_argument("task", metavar="TASK", help=labels["cli_help_common_task"])
+    x.add_argument("--op", required=True, choices=["compare", "critique", "synthesize"], help=labels["cli_help_follow_op"])
+    x.add_argument("--by", metavar="PROVIDER", help=labels["cli_help_follow_by"])
+    x.add_argument("-m", "--model", metavar="MODEL", help=labels["cli_help_ask_model"])
+    x.add_argument("--effort", help=labels["cli_help_ask_effort"])
     x.add_argument("--no-context", action="store_true", help=labels["cli_help_follow_no_context"])
-    x.add_argument("--timeout", type=float); x.add_argument("--json", action="store_true")
-    x.add_argument("--use-reserve", action="store_true"); x.add_argument("--allow-self", action="store_true")
+    x.add_argument("--timeout", type=float, metavar="SECONDS", help=labels["cli_help_ask_timeout"])
+    x.add_argument("--json", action="store_true", help=labels["cli_help_common_json"])
+    x.add_argument("--use-reserve", action="store_true", help=labels["cli_help_ask_reserve"])
+    x.add_argument("--allow-self", action="store_true", help=labels["cli_help_ask_self"])
     x.set_defaults(fn=cmd_follow)
     x = s.add_parser("map", help=labels["cli_help_map"])
-    x.add_argument("--repo"); x.add_argument("--write", metavar="FILE"); x.set_defaults(fn=cmd_map)
+    x.add_argument("--repo", metavar="FOLDER", help=labels["cli_help_ask_repo"])
+    x.add_argument("--write", metavar="FILE", help=labels["cli_help_map_write"])
+    x.set_defaults(fn=cmd_map)
     x = s.add_parser("usage", help=labels["cli_help_usage"])
-    x.add_argument("--days", dest="days", type=float)
+    x.add_argument("--days", dest="days", type=float, metavar="DAYS", help=labels["cli_help_common_days"])
     x.add_argument("--dias", dest="days", type=float, help=argparse.SUPPRESS)
-    x.add_argument("--json", action="store_true")
+    x.add_argument("--json", action="store_true", help=labels["cli_help_common_json"])
     x.add_argument("--by", dest="by", type=usage_by_type, metavar="{mode,model}", help=labels["cli_help_usage_view"])
     x.add_argument("--por", dest="by", type=usage_by_type, help=argparse.SUPPRESS)
     x.set_defaults(fn=_cmd_consumo_lazy)
     x = s.add_parser("report", help=labels["cli_help_report"])
-    x.add_argument("--days", dest="days", type=float, default=7)
+    x.add_argument("--days", dest="days", type=float, default=7, metavar="DAYS", help=labels["cli_help_common_days"])
     x.add_argument("--dias", dest="days", type=float, help=argparse.SUPPRESS)
-    x.add_argument("--json", action="store_true")
-    x.add_argument("--since", dest="since", help=labels["cli_help_report_since"])
+    x.add_argument("--json", action="store_true", help=labels["cli_help_common_json"])
+    x.add_argument("--since", dest="since", metavar="YYYY-MM-DD", help=labels["cli_help_report_since"])
     x.add_argument("--desde", dest="since", help=argparse.SUPPRESS)
     x.set_defaults(fn=cmd_report)
     x = s.add_parser("verdict", help=labels["cli_help_verdict"])
-    x.add_argument("task")
-    x.add_argument("value", type=verdict_val_type, metavar="{accepted,rejected}")
-    x.add_argument("--note")
-    x.add_argument("--attempt", dest="attempt", help=labels["cli_help_verdict_attempt"])
+    x.add_argument("task", metavar="TASK", help=labels["cli_help_common_task"])
+    x.add_argument("value", type=verdict_val_type, metavar="{accepted,rejected}", help=labels["cli_help_verdict_value"])
+    x.add_argument("--note", metavar="TEXT", help=labels["cli_help_verdict_note"])
+    x.add_argument("--attempt", dest="attempt", metavar="ATTEMPT", help=labels["cli_help_verdict_attempt"])
     x.add_argument("--intento", dest="attempt", help=argparse.SUPPRESS)
     x.add_argument("--by", dest="by", type=verdict_by_type, default="humano", metavar="{human,claude}",
                    help=labels["cli_help_verdict_reviewer"])
     x.add_argument("--por", dest="by", type=verdict_by_type, help=argparse.SUPPRESS)
     x.set_defaults(fn=cmd_verdict)
     x = s.add_parser("ui", help=labels["cli_help_web_ui"])
-    x.add_argument("--port", type=int, default=18800); x.add_argument("--open", action="store_true")
+    x.add_argument("--port", type=int, default=18800, metavar="PORT", help=labels["cli_help_common_port"])
+    x.add_argument("--open", action="store_true", help=labels["cli_help_ui_open"])
     x.set_defaults(fn=cmd_ui)
     x = s.add_parser("app", help=labels["cli_help_desktop_app"])
-    x.add_argument("--port", type=int, default=18800)
+    x.add_argument("--port", type=int, default=18800, metavar="PORT", help=labels["cli_help_common_port"])
     x.add_argument("--shortcut", dest="shortcut", nargs="?", const="", metavar="FOLDER",
                    help=labels["cli_help_app_shortcut"])
     x.add_argument("--acceso-directo", dest="shortcut", nargs="?", const="", help=argparse.SUPPRESS)
@@ -493,20 +783,23 @@ def build_parser(labels: dict[str, str]) -> argparse.ArgumentParser:
     local.add_argument("--discover", nargs="?", const="__ALL__", metavar="URL", help=labels["cli_help_local_models_discover"])
     local.add_argument("--json", action="store_true", help=labels["cli_help_local_models_json"])
     local.set_defaults(fn=cmd_local_models)
-    agent.register(s)
+    agent.register(s, labels)
     from . import commit_tarea
-    commit_tarea.register(s)
+    commit_tarea.register(s, labels)
     from . import orquestar
-    orquestar.register(s)
+    orquestar.register(s, labels)
     from . import proyectos_cli          # project, chat, search
-    proyectos_cli.register(s)
+    proyectos_cli.register(s, labels)
     from . import ficha_cli
-    ficha_cli.register(s)
+    ficha_cli.register(s, labels)
     from . import eval_recuerda
-    eval_recuerda.register(s)
-    from . import asistente; asistente.register(s)
-    from . import setup_cli; setup_cli.register(s)
-    from . import statusline; statusline.register(s)
-    from . import herramientas_cli; herramientas_cli.register(s)     # tools (table and audit) and gh
-    x = s.add_parser("handoff", help=labels["cli_help_handoff"]); x.add_argument("--write", action="store_true"); x.set_defaults(fn=cmd_handoff)
+    eval_recuerda.register(s, labels)
+    from . import asistente; asistente.register(s, labels)
+    from . import setup_cli; setup_cli.register(s, labels)
+    from . import statusline; statusline.register(s, labels)
+    from . import herramientas_cli; herramientas_cli.register(s, labels)     # tools (table and audit) and gh
+    x = s.add_parser("handoff", help=labels["cli_help_handoff"])
+    x.add_argument("--write", action="store_true", help=labels["cli_help_handoff_write"])
+    x.set_defaults(fn=cmd_handoff)
+    _bind_subparser_metadata(p, labels)
     return p

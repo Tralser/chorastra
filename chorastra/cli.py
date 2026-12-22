@@ -104,6 +104,9 @@ def main(argv=None):
     prev_plain = term.set_plain(want_plain)
     try:
         non_plain = [t for t in raw_args if t != "--plain"]
+        if not non_plain:
+            print(p.format_help(show_all=False), end="")
+            return 0
         if non_plain in (["--help", "all"], ["-h", "all"], ["all", "--help"], ["all", "-h"]):
             print(p.format_help(show_all=True), end="")
             raise SystemExit(0)

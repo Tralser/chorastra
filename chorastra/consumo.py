@@ -386,20 +386,38 @@ def render_breakdown(breakdown: list[dict], cfg=None, *, theme: term.Theme | Non
     """Render deterministic token breakdown by context part for `ask --estimate`."""
     th = term.current() if theme is None else theme
     t = lambda key, **kw: messages.text(key, cfg, **kw)
-    lines = [th.section(t("consumo_breakdown_title"))]
+    lines = [
+        th.header(t("cli_estimate_title"), t("cli_zero_tokens")),
+        "",
+        th.section(t("consumo_breakdown_title")),
+    ]
     shown = [row for row in breakdown if row.get("chars", 0) > 0 or row.get("excluded")]
     if not shown:
         lines.append(th.item(th.icon("off"), t("consumo_breakdown_empty"), name_width=1, name_color="muted"))
         return "\n".join(lines)
+    total_chars = sum(int(r.get("chars") or 0) for r in shown if not r.get("excluded"))
+    total_tokens = sum(
+        int(r.get("tokens") if r.get("tokens") is not None else int(r.get("chars") or 0) // 4)
+        for r in shown if not r.get("excluded")
+    )
+    bar_w = 10 if th.unicode_ok else 11
     for row in shown:
         key = row["key"]
         label = t(f"ctx_part_{key}")
         if row.get("excluded"):
-            lines.extend(th.wrap(t("consumo_breakdown_excluded", label=label), indent=2, color="muted"))
+            bar = th.prop_bar(0, 1, cells=8)
+            lines.extend(th.wrap_item(th.icon("off"), bar, t("consumo_breakdown_excluded", label=label),
+                                      name_width=bar_w, detail_color="muted"))
         else:
             chars = int(row.get("chars") or 0)
             tokens = int(row.get("tokens") if row.get("tokens") is not None else chars // 4)
-            lines.extend(th.wrap(t("consumo_breakdown_row", label=label, tokens=tokens, chars=chars), indent=2, color="cream"))
+            bar = th.prop_bar(chars, max(total_chars, 1), cells=8)
+            lines.extend(th.wrap_item(th.icon("local"), bar,
+                                      t("consumo_breakdown_row", label=label, tokens=tokens, chars=chars),
+                                      name_width=bar_w, detail_color="cream"))
+    lines.append("")
+    lines.extend(th.wrap(t("cli_estimate_total_ctx", tokens=f"{total_tokens:,}", chars=f"{total_chars:,}"),
+                         indent=2, color="brass"))
     lines.extend(th.wrap(t("consumo_breakdown_hint"), indent=2, color="muted"))
     return "\n".join(lines)
 
@@ -408,10 +426,15 @@ def preview(a, store, adapters, prompt: str, cfg=None, *, breakdown: list[dict] 
     """Shows the expected cost (and breakdown on `--estimate`) before sending. Returns True if estimate-only."""
     th = term.current(sys.stderr)
     est_only = bool(getattr(a, "estimate_only", False))
-    if est_only and breakdown is not None:
-        print(render_breakdown(breakdown, cfg, theme=th), file=sys.stderr)
     detail = "; ".join(render_estimate([estimate(store, x, len(prompt)) for x in adapters
                                         if not x.simulated], cfg).splitlines())
-    for line in th.wrap(messages.text("consumo_preview_prefix", cfg, detail=detail), indent=2, color="muted"):
-        print(line, file=sys.stderr)
+    if est_only and breakdown is not None:
+        print(render_breakdown(breakdown, cfg, theme=th), file=sys.stderr)
+        if detail:
+            print("", file=sys.stderr)
+    if detail:
+        msg = messages.text("consumo_preview_prefix", cfg, detail=detail)
+        out_lines = th.summary_lines(msg, color="cream") if est_only else th.wrap(msg, indent=2, color="muted")
+        for line in out_lines:
+            print(line, file=sys.stderr)
     return est_only

@@ -65,6 +65,7 @@ def _cmd_agente(args) -> int:
         handoff=getattr(args, "handoff", None),
     )
     th = term.current()
+    from .cli_tasks import _attempt_error_hint, _format_usage_line, status_label
     rows = store.query(
         "SELECT status, usage, error, error_class, output FROM attempts WHERE task_id = ? ORDER BY rowid DESC LIMIT 1",
         (tid,),
@@ -73,15 +74,15 @@ def _cmd_agente(args) -> int:
     out = [th.header(msg_text("cli_agent_title", cfg), tid), ""]
     if rows:
         row = rows[0]
-        out.extend(th.wrap_item(th.status_icon(status), args.provider, msg_text("cli_agent_status", cfg, status=status),
+        out.extend(th.wrap_item(th.status_icon(status), args.provider,
+                                msg_text("cli_agent_status", cfg, status=status_label(status, cfg)),
                                 name_width=10, detail_color=th.status_tone(status)))
         u = json.loads(row["usage"]) if row["usage"] else {}
         if u:
-            out.extend(th.wrap(msg_text("cli_agent_tokens", cfg, input=u.get("input_total"),
-                                        cached=u.get("input_cached"), output=u.get("output")), indent=4, color="muted"))
+            usage_str = _format_usage_line(u, cfg, th)
+            if usage_str:
+                out.extend(th.wrap(usage_str, indent=4, color="muted"))
         if row["error"]:
-            from .cli_tasks import _attempt_error_hint
-
             err_th = term.current(sys.stderr)
             hint = _attempt_error_hint(tid, args.provider, row["error_class"], row["error"], cfg)
             detail = hint or msg_text("cli_agent_error", cfg, error=row["error"])
@@ -111,10 +112,12 @@ def _cmd_agente(args) -> int:
         cleaned = strip_memory_lines(rows[0]["output"])
         if cleaned:
             out.append("")
-            out.append(cleaned)
+            out.append(th.markdown(cleaned, indent=2))
     else:
         out.append("")
         out.append(workcopy.render(files, cfg, theme=th))
+        if files and not getattr(args, "continue_copy", None):
+            out.extend(["", *th.summary_lines(msg_text("cli_agent_next_apply", cfg, task=tid), color="cream")])
     print("\n".join(out))
     return 0 if (rows and rows[0]["status"] == "succeeded") else 1
 
@@ -175,6 +178,8 @@ def _cmd_aplicar(args) -> int:
                     out.extend(th.wrap_item(th.icon("error"), "", f"{path}: {desc}", name_width=0, detail_color="error"))
                 else:
                     out.extend(th.wrap_item(th.icon("local"), "", f"{path}: {desc}", name_width=0, detail_color="cream"))
+            if any(p not in blocked for p in selection):
+                out.extend(["", *th.summary_lines(msg_text("cli_apply_confirm_hint", cfg, task=args.tarea), color="cream")])
         print("\n".join(out))
         return 3
     allowed_selection = {p: s for p, s in selection.items() if p not in blocked}
@@ -259,6 +264,8 @@ def _cmd_deshacer(args) -> int:
                 out.append("")
                 key = "undo_only_conflicts" if preview["conflicts"] else "undo_nothing"
                 out.extend(th.wrap(msg_text(key, cfg), indent=2, color="warn" if preview["conflicts"] else "muted"))
+            else:
+                out.extend(["", *th.summary_lines(msg_text("cli_undo_confirm_hint", cfg, task=tid), color="cream")])
         print("\n".join(out))
         return 3
     res = workcopy.undo_apply(info, home, cp_rel)
@@ -295,6 +302,8 @@ def _cmd_descartar(args) -> int:
             th.header(msg_text("cli_discard_title", cfg), args.tarea),
             "",
             *th.wrap_item(th.icon("warn"), "", msg_text("cli_discard_preview", cfg, work=info["work"]), name_width=0, detail_color="warn"),
+            "",
+            *th.summary_lines(msg_text("cli_discard_confirm_hint", cfg, task=args.tarea), color="cream"),
         ]
         print("\n".join(out))
         return 3
@@ -371,13 +380,14 @@ def _cmd_aprobaciones(args) -> int:
     return 0
 
 
-def register(sub) -> None:
+def register(sub, labels: dict[str, str] | None = None) -> None:
     """Register agent subcommands on the main CLI parser."""
     import argparse
     from .cli import choice_map
     from .messages import catalog, installation_language
 
-    labels = catalog(installation_language())
+    if labels is None:
+        labels = catalog(installation_language())
     mode_type = choice_map(
         {"ask": "preguntar", "read": "lectura", "edit": "edicion", "plan": "plan",
          "preguntar": "preguntar", "lectura": "lectura", "edicion": "edicion"},
@@ -385,16 +395,16 @@ def register(sub) -> None:
     )
 
     p_ag = sub.add_parser("agent", help=labels["cli_help_agent"])
-    p_ag.add_argument("carpeta", metavar="FOLDER")
-    p_ag.add_argument("tarea", metavar="TASK")
-    p_ag.add_argument("-p", "--provider", default="claude")
-    p_ag.add_argument("-m", "--model", default=None)
-    p_ag.add_argument("--effort", choices=["none", "low", "medium", "high", "xhigh", "max"])
-    p_ag.add_argument("--data", default="personal")
-    p_ag.add_argument("--timeout", type=float, default=1800)
-    p_ag.add_argument("--project", dest="proyecto", default="general")
+    p_ag.add_argument("carpeta", metavar="FOLDER", help=labels["cli_help_agent_folder"])
+    p_ag.add_argument("tarea", metavar="TASK", help=labels["cli_help_agent_task"])
+    p_ag.add_argument("-p", "--provider", default="claude", metavar="PROVIDER", help=labels["cli_help_agent_provider"])
+    p_ag.add_argument("-m", "--model", default=None, metavar="MODEL", help=labels["cli_help_ask_model"])
+    p_ag.add_argument("--effort", choices=["none", "low", "medium", "high", "xhigh", "max"], help=labels["cli_help_ask_effort"])
+    p_ag.add_argument("--data", default="personal", metavar="LEVEL", help=labels["cli_help_ask_data"])
+    p_ag.add_argument("--timeout", type=float, default=1800, metavar="SECONDS", help=labels["cli_help_ask_timeout"])
+    p_ag.add_argument("--project", dest="proyecto", default="general", metavar="PROJECT", help=labels["cli_help_ask_project"])
     p_ag.add_argument("--proyecto", dest="proyecto", help=argparse.SUPPRESS)
-    p_ag.add_argument("--session", help=labels["cli_help_agent_session"])
+    p_ag.add_argument("--session", metavar="SESSION", help=labels["cli_help_agent_session"])
     p_ag.add_argument("--mode", dest="modo", type=mode_type, metavar="{ask,read,edit,plan}", help=labels["cli_help_agent_mode"])
     p_ag.add_argument("--modo", dest="modo", type=mode_type, help=argparse.SUPPRESS)
     p_ag.add_argument("--confirm-spend", dest="confirmo_gasto", action="store_true", help=labels["cli_help_agent_confirm_spend"])
@@ -406,52 +416,52 @@ def register(sub) -> None:
     p_ag.set_defaults(fn=_cmd_agente)
 
     p_ch = sub.add_parser("changes", help=labels["cli_help_changes"])
-    p_ch.add_argument("tarea", metavar="TASK")
-    p_ch.add_argument("--json", action="store_true")
+    p_ch.add_argument("tarea", metavar="TASK", help=labels["cli_help_common_task"])
+    p_ch.add_argument("--json", action="store_true", help=labels["cli_help_common_json"])
     p_ch.set_defaults(fn=_cmd_cambios)
 
     p_ap = sub.add_parser("apply", help=labels["cli_help_apply"])
-    p_ap.add_argument("tarea", metavar="TASK")
-    p_ap.add_argument("--file", dest="archivo", action="append", default=[])
+    p_ap.add_argument("tarea", metavar="TASK", help=labels["cli_help_common_task"])
+    p_ap.add_argument("--file", dest="archivo", action="append", default=[], metavar="PATH", help=labels["cli_help_apply_file"])
     p_ap.add_argument("--archivo", dest="archivo", action="append", help=argparse.SUPPRESS)
-    p_ap.add_argument("--hunk", dest="bloque", action="append", default=[])
+    p_ap.add_argument("--hunk", dest="bloque", action="append", default=[], metavar="PATH:ID", help=labels["cli_help_apply_hunk"])
     p_ap.add_argument("--bloque", dest="bloque", action="append", help=argparse.SUPPRESS)
-    p_ap.add_argument("--yes", dest="si", action="store_true")
+    p_ap.add_argument("--yes", dest="si", action="store_true", help=labels["cli_help_apply_yes"])
     p_ap.add_argument("--si", dest="si", action="store_true", help=argparse.SUPPRESS)
     p_ap.add_argument("--allow-path", action="append", default=[], metavar="GLOB", help=labels["cli_help_allow_path"])
     p_ap.add_argument("--deny-path", action="append", default=[], metavar="GLOB", help=labels["cli_help_deny_path"])
     p_ap.set_defaults(fn=_cmd_aplicar)
 
     p_un = sub.add_parser("undo", help=labels["cli_help_undo"])
-    p_un.add_argument("tarea", nargs="?", metavar="TASK")
-    p_un.add_argument("--yes", dest="si", action="store_true")
+    p_un.add_argument("tarea", nargs="?", metavar="TASK", help=labels["cli_help_undo_task"])
+    p_un.add_argument("--yes", dest="si", action="store_true", help=labels["cli_help_undo_yes"])
     p_un.add_argument("--si", dest="si", action="store_true", help=argparse.SUPPRESS)
-    p_un.add_argument("--json", action="store_true")
+    p_un.add_argument("--json", action="store_true", help=labels["cli_help_common_json"])
     p_un.set_defaults(fn=_cmd_deshacer)
 
     p_ds = sub.add_parser("discard", help=labels["cli_help_discard"])
-    p_ds.add_argument("tarea", metavar="TASK")
-    p_ds.add_argument("--yes", dest="si", action="store_true")
+    p_ds.add_argument("tarea", metavar="TASK", help=labels["cli_help_common_task"])
+    p_ds.add_argument("--yes", dest="si", action="store_true", help=labels["cli_help_discard_yes"])
     p_ds.add_argument("--si", dest="si", action="store_true", help=argparse.SUPPRESS)
     p_ds.set_defaults(fn=_cmd_descartar)
 
     x = sub.add_parser("approve-plan", help=labels["cli_help_approve_plan"])
-    x.add_argument("tarea", metavar="TASK")
-    x.add_argument("--confirm-spend", dest="confirmo_gasto", action="store_true")
+    x.add_argument("tarea", metavar="TASK", help=labels["cli_help_common_task"])
+    x.add_argument("--confirm-spend", dest="confirmo_gasto", action="store_true", help=labels["cli_help_agent_confirm_spend"])
     x.add_argument("--confirmo-gasto", dest="confirmo_gasto", action="store_true", help=argparse.SUPPRESS)
     x.set_defaults(fn=_cmd_aprobar_plan)
 
     x = sub.add_parser("permissions", help=labels["cli_help_permissions"])
-    x.add_argument("proyecto", nargs="?", default="general", metavar="PROJECT")
-    x.add_argument("--mode", dest="modo", type=mode_type, metavar="{ask,read,edit,plan}")
+    x.add_argument("proyecto", nargs="?", default="general", metavar="PROJECT", help=labels["cli_help_project_name"])
+    x.add_argument("--mode", dest="modo", type=mode_type, metavar="{ask,read,edit,plan}", help=labels["cli_help_agent_mode"])
     x.add_argument("--modo", dest="modo", type=mode_type, help=argparse.SUPPRESS)
-    x.add_argument("--tools", dest="herramientas", help=labels["cli_help_permissions_tools"])
+    x.add_argument("--tools", dest="herramientas", metavar="TOOLS", help=labels["cli_help_permissions_tools"])
     x.add_argument("--herramientas", dest="herramientas", help=argparse.SUPPRESS)
-    x.add_argument("--threshold", dest="umbral", help=labels["cli_help_permissions_threshold"])
+    x.add_argument("--threshold", dest="umbral", metavar="TOKENS", help=labels["cli_help_permissions_threshold"])
     x.add_argument("--umbral", dest="umbral", help=argparse.SUPPRESS)
     x.set_defaults(fn=_cmd_permisos)
 
     x = sub.add_parser("approvals", help=labels["cli_help_approvals"])
-    x.add_argument("--days", dest="dias", type=float, default=7)
+    x.add_argument("--days", dest="dias", type=float, default=7, metavar="DAYS", help=labels["cli_help_common_days"])
     x.add_argument("--dias", dest="dias", type=float, help=argparse.SUPPRESS)
     x.set_defaults(fn=_cmd_aprobaciones)

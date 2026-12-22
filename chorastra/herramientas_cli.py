@@ -98,19 +98,20 @@ def cmd_gh(a) -> int:
     return r.returncode
 
 
-def register(sub) -> None:
+def register(sub, labels: dict[str, str] | None = None) -> None:
     import argparse
-    labels = messages.catalog(messages.installation_language())
+    if labels is None:
+        labels = messages.catalog(messages.installation_language())
     x = sub.add_parser("tools", help=labels["cli_help_tools"])
     x.add_argument("--audit", dest="auditar", action="store_true", help=labels["cli_help_tools_audit"])
     x.add_argument("--auditar", dest="auditar", action="store_true", help=argparse.SUPPRESS)
-    x.add_argument("--days", dest="dias", type=float, default=7)
+    x.add_argument("--days", dest="dias", type=float, default=7, metavar="DAYS", help=labels["cli_help_common_days"])
     x.add_argument("--dias", dest="dias", type=float, help=argparse.SUPPRESS)
     x.add_argument("--json", action="store_true", help=labels["cli_help_tools_json"])
     x.set_defaults(fn=cmd_herramientas)
     x = sub.add_parser("gh", help=labels["cli_help_gh"])
     x.add_argument("--yes", dest="si", action="store_true", help=labels["cli_help_gh_yes"])
     x.add_argument("--si", dest="si", action="store_true", help=argparse.SUPPRESS)
-    x.add_argument("--timeout", type=float, default=60)
+    x.add_argument("--timeout", type=float, default=60, metavar="SECONDS", help=labels["cli_help_gh_timeout"])
     x.add_argument("args", nargs="+", metavar="ARGS", help=labels["cli_help_gh_args"])
     x.set_defaults(fn=cmd_gh)

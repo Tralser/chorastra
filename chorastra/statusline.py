@@ -232,8 +232,9 @@ def cmd_statusline(args) -> int:
     return run(plain=bool(getattr(args, "plain", False)) or term.is_plain())
 
 
-def register(subparsers) -> None:
-    labels = messages.catalog(messages.installation_language())
+def register(subparsers, labels: dict[str, str] | None = None) -> None:
+    if labels is None:
+        labels = messages.catalog(messages.installation_language())
     parser = subparsers.add_parser("statusline", help=labels["cli_help_statusline"])
     parser.add_argument("client", choices=["claude"], help=labels["cli_help_statusline_client"])
     parser.set_defaults(fn=cmd_statusline)

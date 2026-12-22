@@ -101,12 +101,13 @@ def cmd(a):
     return 0
 
 
-def register(sub):
+def register(sub, labels: dict[str, str] | None = None):
     from . import messages
     from .cli import choice_map
-    labels = messages.catalog(messages.installation_language())
+    if labels is None:
+        labels = messages.catalog(messages.installation_language())
     meas_type = choice_map({"recall": "recuerda", "recuerda": "recuerda"}, "recall")
     p = sub.add_parser("eval", help=labels["cli_help_eval"])
-    p.add_argument("medicion", type=meas_type, metavar="{recall}")
-    p.add_argument("--json", action="store_true")
+    p.add_argument("medicion", type=meas_type, metavar="{recall}", help=labels["cli_help_eval_metric"])
+    p.add_argument("--json", action="store_true", help=labels["cli_help_common_json"])
     p.set_defaults(fn=cmd)

@@ -119,16 +119,17 @@ def cmd_buscar(a) -> int:
     return 0
 
 
-def register(sub) -> None:
+def register(sub, labels: dict[str, str] | None = None) -> None:
     import argparse
-    labels = messages.catalog(messages.installation_language())
+    if labels is None:
+        labels = messages.catalog(messages.installation_language())
     x = sub.add_parser("project", help=labels["cli_help_project"])
-    x.add_argument("proyecto", metavar="PROJECT")
+    x.add_argument("proyecto", metavar="PROJECT", help=labels["cli_help_project_name"])
     x.add_argument("--instructions", dest="instrucciones", metavar="FILE", help=labels["cli_help_project_instructions"])
     x.add_argument("--instrucciones", dest="instrucciones", help=argparse.SUPPRESS)
     x.add_argument("--add", dest="agregar", action="append", metavar="PATH", help=labels["cli_help_project_add"])
     x.add_argument("--agregar", dest="agregar", action="append", help=argparse.SUPPRESS)
-    x.add_argument("--remove", dest="quitar", action="append", metavar="NAME")
+    x.add_argument("--remove", dest="quitar", action="append", metavar="NAME", help=labels["cli_help_project_remove"])
     x.add_argument("--quitar", dest="quitar", action="append", help=argparse.SUPPRESS)
     x.add_argument("--export-bundle", dest="export_bundle", metavar="FILE.zip", help=labels["cli_help_project_export_bundle"])
     x.add_argument("--exportar-paquete", dest="export_bundle", help=argparse.SUPPRESS)
@@ -139,16 +140,16 @@ def register(sub) -> None:
     x.set_defaults(fn=cmd_proyecto)
 
     x = sub.add_parser("chat", help=labels["cli_help_chat"])
-    x.add_argument("proyecto", metavar="PROJECT")
-    x.add_argument("sesion", metavar="SESSION")
-    x.add_argument("--title", dest="titulo")
+    x.add_argument("proyecto", metavar="PROJECT", help=labels["cli_help_project_name"])
+    x.add_argument("sesion", metavar="SESSION", help=labels["cli_help_chat_session"])
+    x.add_argument("--title", dest="titulo", metavar="TITLE", help=labels["cli_help_chat_title"])
     x.add_argument("--titulo", dest="titulo", help=argparse.SUPPRESS)
     g = x.add_mutually_exclusive_group()
-    g.add_argument("--pin", dest="fijar", action="store_true", default=None)
-    g.add_argument("--unpin", dest="fijar", action="store_false")
+    g.add_argument("--pin", dest="fijar", action="store_true", default=None, help=labels["cli_help_chat_pin"])
+    g.add_argument("--unpin", dest="fijar", action="store_false", help=labels["cli_help_chat_unpin"])
     g.add_argument("--fijar", dest="fijar", action="store_true", help=argparse.SUPPRESS)
     g.add_argument("--desfijar", dest="fijar", action="store_false", help=argparse.SUPPRESS)
-    x.add_argument("--export", dest="exportar", metavar="FILE.md")
+    x.add_argument("--export", dest="exportar", metavar="FILE.md", help=labels["cli_help_chat_export"])
     x.add_argument("--exportar", dest="exportar", help=argparse.SUPPRESS)
     x.add_argument("--branch", dest="rama", metavar="TASK", help=labels["cli_help_chat_branch"])
     x.add_argument("--rama", dest="rama", help=argparse.SUPPRESS)
@@ -157,5 +158,7 @@ def register(sub) -> None:
     x.set_defaults(fn=cmd_chat)
 
     x = sub.add_parser("search", help=labels["cli_help_search"])
-    x.add_argument("texto", metavar="TEXT"); x.add_argument("--project"); x.add_argument("-n", type=int, default=30)
+    x.add_argument("texto", metavar="TEXT", help=labels["cli_help_search_query"])
+    x.add_argument("--project", metavar="PROJECT", help=labels["cli_help_ask_project"])
+    x.add_argument("-n", type=int, default=30, metavar="COUNT", help=labels["cli_help_search_limit"])
     x.set_defaults(fn=cmd_buscar)

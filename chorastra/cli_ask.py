@@ -27,6 +27,12 @@ from .messages import plural as msg_plural, text as msg_text
 from .policy import PolicyError, admit, build_context, check_vision, prompt_sha
 
 
+def _note_err(text: str, color: str = "muted") -> None:
+    th = term.current(sys.stderr)
+    for line in th.wrap(text, indent=2, color=color):
+        print(line, file=sys.stderr)
+
+
 def cmd_ask(a):
     home, store, cfg = ctx()
     from .guard import check_nesting
@@ -45,7 +51,7 @@ def cmd_ask(a):
     if getattr(a, "more", None):          # multiple questions, one call, one fixed overhead
         from .consumo import group_questions
         a.prompt = group_questions([a.prompt] + a.more)
-        print(msg_text("cli_grouped_questions", cfg, count=len(a.more) + 1), file=sys.stderr)
+        _note_err(msg_text("cli_grouped_questions", cfg, count=len(a.more) + 1))
     resume = None
     if a.continue_from:   # resume native session from a previous attempt to reuse provider cache
         prev = store.query("SELECT provider, native_id, status FROM attempts WHERE id=?", (a.continue_from,))
@@ -54,7 +60,7 @@ def cmd_ask(a):
         if a.provider and a.provider != [prev[0]["provider"]]:
             raise PolicyError(msg_text("cli_err_resume_same_provider", cfg))
         if prev[0]["provider"] in ("agy", "agy-claude"):   # resuming in agy cost more than starting fresh
-            print(msg_text("cli_warn_agy_resume", cfg), file=sys.stderr)
+            _note_err(msg_text("cli_warn_agy_resume", cfg), color="warn")
         a.provider, resume = [prev[0]["provider"]], prev[0]["native_id"]
     if not a.provider:
         raise PolicyError(msg_text("cli_err_choose_provider", cfg))
@@ -74,7 +80,7 @@ def cmd_ask(a):
             if not a.estimate_only:
                 pre_send_checks(store, cfg, auditor, a.use_reserve, allow_self=a.allow_self)
             elif auditor.commercial and cfg.get("allow_commercial") is not True:
-                print(msg_text("cli_estimate_paid_disabled_note", cfg, provider=auditor.name), file=sys.stderr)
+                _note_err(msg_text("cli_estimate_paid_disabled_note", cfg, provider=auditor.name), color="warn")
     route_reasons = None
     if a.provider[0] == "auto":
         from .router import route
@@ -84,7 +90,7 @@ def cmd_ask(a):
         # quota and pre_send_checks requires an observation again before sending anything
         adapters, route_reasons = route(store, cfg, ad.registry(cfg), a.data, n=n, prefer=a.prefer,
                                        kind="council" if n > 1 else "ask", images=len(imgs))
-        print(msg_text("cli_routed", cfg, reasons="; ".join(route_reasons)), file=sys.stderr)
+        _note_err(msg_text("cli_routed", cfg, reasons="; ".join(route_reasons)))
     else:
         adapters = resolve_adapters(a.provider, ad.registry(cfg), cfg)
     from .images import TOKENS_PER_IMAGE_MAX, prompt_note
@@ -103,7 +109,7 @@ def cmd_ask(a):
                                 planned=sum(1 for y in adapters if y.commercial),   # upper bound: prompt + context
                                 est_tokens=(len(a.prompt) + 60000) // 4 + TOKENS_PER_IMAGE_MAX * len(imgs))
             elif x.commercial and cfg.get("allow_commercial") is not True:
-                print(msg_text("cli_estimate_paid_disabled_note", cfg, provider=x.name), file=sys.stderr)
+                _note_err(msg_text("cli_estimate_paid_disabled_note", cfg, provider=x.name), color="warn")
     excluded = set(getattr(a, "exclude", None) or ())
     if a.no_history:
         excluded.add("history")
@@ -111,7 +117,7 @@ def cmd_ask(a):
     destinations = [*adapters, auditor] if auditor else adapters
     budget = context_budget(cfg, destinations, a.prompt)
     if budget < cfg["context_char_budget"]:
-        print(msg_text("cli_context_capped_agy", cfg, budget=budget), file=sys.stderr)
+        _note_err(msg_text("cli_context_capped_agy", cfg, budget=budget), color="warn")
     mention_res = {"items": [], "text": "", "total_chars": 0}
     repo_root = Path(a.repo or ".").resolve()
     if "files" not in excluded:
@@ -141,7 +147,7 @@ def cmd_ask(a):
         mention_res = resolve_mentions(a.prompt, repo_root, budget, cfg, strict=True)
         if mention_res["items"]:
             attached = ", ".join(f"{m['raw']} (~{m['tokens']} tok)" for m in mention_res["items"])
-            print(msg_text("cli_mentions_attached", cfg, items=attached), file=sys.stderr)
+            _note_err(msg_text("cli_mentions_attached", cfg, items=attached))
         checks_block = ""
         if getattr(a, "with_checks", False):
             from .pruebas import project_failures
@@ -199,11 +205,11 @@ def cmd_ask(a):
                 prefix_parts.append(pk["text"])
                 r = ratio(pk)
                 ratio_str = msg_text("cli_session_ratio", cfg, pct=f"{r:.0%}") if r is not None else ""
-                print(msg_text("cli_session_summary", cfg, project=a.project, session=a.session,
-                               budget=pk["presupuesto"], chars=pk["chars"], tokens=pk["chars"] // 4,
-                               ratio=ratio_str, layers=pk["capas"]), file=sys.stderr)
+                _note_err(msg_text("cli_session_summary", cfg, project=a.project, session=a.session,
+                                   budget=pk["presupuesto"], chars=pk["chars"], tokens=pk["chars"] // 4,
+                                   ratio=ratio_str, layers=pk["capas"]))
                 if pk.get("resumen_error"):
-                    print(msg_text("cli_warn_local_summary", cfg, error=pk["resumen_error"]), file=sys.stderr)
+                    _note_err(msg_text("cli_warn_local_summary", cfg, error=pk["resumen_error"]), color="warn")
         else:
             mem_only = memoria_proyecto(home, a.project, store, a.prompt, exclude=excluded)
             if mem_only:
@@ -231,8 +237,7 @@ def cmd_ask(a):
                 prefix_parts.append(kn["text"])
                 if hist is not None:
                     hist["conocimiento"] = kn["fragmentos"]
-                print(msg_text("cli_project_knowledge_attached", cfg, count=len(kn["fragmentos"]), chars=kn["chars"]),
-                      file=sys.stderr)
+                _note_err(msg_text("cli_project_knowledge_attached", cfg, count=len(kn["fragmentos"]), chars=kn["chars"]))
         if prefix_parts:
             prompt = "\n\n".join(prefix_parts) + "\n\n## Current question\n" + prompt
     memo = None
@@ -242,28 +247,28 @@ def cmd_ask(a):
             memo = brief(store, a.memory, a.prompt, cfg.get("memory_char_budget", 3000), cfg=cfg)
             mem_chars += len(memo["text"])
             prompt += f"\n\n{memo['text']}{MEMORY_RULE}"
-            print(msg_text("cli_memory_attached", cfg, included=len(memo["included"]), total=memo["notes_total"],
-                           tokens=memo["tokens_est"]), file=sys.stderr)
+            _note_err(msg_text("cli_memory_attached", cfg, included=len(memo["included"]), total=memo["notes_total"],
+                               tokens=memo["tokens_est"]))
     elif a.session:              # in a chat, memory is already in the package; only ask to propose new items
         from .memory import MEMORY_RULE
         prompt += MEMORY_RULE
     if context and a.effort is None and any(x.commercial for x in adapters):
         a.effort = cfg.get("context_effort", "low")   # bounded question with attached context
-        print(msg_text("cli_effort_context_rule", cfg, effort=a.effort), file=sys.stderr)
+        _note_err(msg_text("cli_effort_context_rule", cfg, effort=a.effort))
     if a.model and len(adapters) > 1:
         raise PolicyError(msg_text("cli_err_model_single_provider", cfg))
     kind = "council" if len(adapters) > 1 else "ask"
     a.models = [pick_model(cfg, x, kind, a.model, a.effort) for x in adapters]
     for x, (m, src) in zip(adapters, a.models):
         if x.commercial:
-            print(msg_text("cli_model_chosen", cfg, provider=x.name,
-                           model=m or msg_text("cli_model_client_choice", cfg), source=src), file=sys.stderr)
+            _note_err(msg_text("cli_model_chosen", cfg, provider=x.name,
+                               model=m or msg_text("cli_model_client_choice", cfg), source=src))
     audit_model = pick_model(cfg, auditor, "critique", a.auditor_model, a.effort)[0] if auditor else None
     if auditor and auditor.name == adapters[0].name:
         if not (a.models[0][0] and audit_model and a.models[0][0] != audit_model):
             raise PolicyError(msg_text("cli_err_audit_different_model", cfg))
     if auditor and a.estimate_only:
-        print(msg_text("cli_audit_estimate_note", cfg), file=sys.stderr)
+        _note_err(msg_text("cli_audit_estimate_note", cfg))
     breakdown = [
         {"key": "instructions", "chars": 0 if "instructions" in excluded else inst_chars,
          "tokens": 0 if "instructions" in excluded else inst_chars // 4,

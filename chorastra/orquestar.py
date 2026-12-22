@@ -505,7 +505,8 @@ def render_plan(tid: str, quien: str, plan: dict, cfg=None, *, theme: term.Theme
                                   detail_color="cream" if p["valido"] else "error"))
     if plan.get("riesgos"):
         lines.append("")
-        lines.extend(th.wrap(t("cli_orq_plan_risks", risks=plan["riesgos"]).strip(), indent=2, color="warn"))
+        lines.extend(th.wrap_item(th.icon("warn"), t("cli_plan_risks_label"), plan["riesgos"],
+                                  name_width=10, name_color="warn", detail_color="cream"))
     lines.append("")
     lines.extend(th.summary_lines(t("cli_orq_plan_run_hint", task=tid), color="cream"))
     return "\n".join(lines)
@@ -554,44 +555,47 @@ def cmd_plan(a) -> int:
     return 0 if plan["pasos"] else 3
 
 
-def register(sub) -> None:
+def register(sub, labels: dict[str, str] | None = None) -> None:
     import argparse
     from .cli import choice_map
-    labels = messages.catalog(messages.installation_language())
+    if labels is None:
+        labels = messages.catalog(messages.installation_language())
     budget_type = choice_map(
         {"economic": "economico", "normal": "normal", "deep": "profundo",
          "economico": "economico", "profundo": "profundo"},
         "economic, normal, deep",
     )
     x = sub.add_parser("orchestrator", help=labels["cli_help_orchestrator"])
-    x.add_argument("proyecto", nargs="?", default="general", metavar="PROJECT")
-    x.add_argument("--chain", dest="cadena", help=labels["cli_help_orchestrator_chain"])
+    x.add_argument("proyecto", nargs="?", default="general", metavar="PROJECT", help=labels["cli_help_project_name"])
+    x.add_argument("--chain", dest="cadena", metavar="CHAIN", help=labels["cli_help_orchestrator_chain"])
     x.add_argument("--cadena", dest="cadena", help=argparse.SUPPRESS)
-    x.add_argument("--executors", dest="ejecutores", help=labels["cli_help_orchestrator_executors"])
+    x.add_argument("--executors", dest="ejecutores", metavar="PROVIDERS", help=labels["cli_help_orchestrator_executors"])
     x.add_argument("--ejecutores", dest="ejecutores", help=argparse.SUPPRESS)
     x.set_defaults(fn=cmd_orquestador)
 
     x = sub.add_parser("plan", help=labels["cli_help_plan"])
     x.add_argument("args", nargs="+", metavar="OBJECTIVE | run TASK",
                    help=labels["cli_help_plan_args"])
-    x.add_argument("--project", default="general"); x.add_argument("--session")
-    x.add_argument("--data", default="personal")
-    x.add_argument("--budget", dest="presupuesto", type=budget_type, metavar="{economic,normal,deep}")
+    x.add_argument("--project", default="general", metavar="PROJECT", help=labels["cli_help_ask_project"])
+    x.add_argument("--session", metavar="SESSION", help=labels["cli_help_ask_session"])
+    x.add_argument("--data", default="personal", metavar="LEVEL", help=labels["cli_help_ask_data"])
+    x.add_argument("--budget", dest="presupuesto", type=budget_type, metavar="{economic,normal,deep}",
+                   help=labels["cli_help_ask_history_budget"])
     x.add_argument("--presupuesto", dest="presupuesto", type=budget_type, help=argparse.SUPPRESS)
-    x.add_argument("--chain", dest="cadena", help=labels["cli_help_plan_chain"])
+    x.add_argument("--chain", dest="cadena", metavar="CHAIN", help=labels["cli_help_plan_chain"])
     x.add_argument("--cadena", dest="cadena", help=argparse.SUPPRESS)
-    x.add_argument("--executors", dest="ejecutores")
+    x.add_argument("--executors", dest="ejecutores", metavar="PROVIDERS", help=labels["cli_help_plan_executors"])
     x.add_argument("--ejecutores", dest="ejecutores", help=argparse.SUPPRESS)
-    x.add_argument("--timeout", type=float)
-    x.add_argument("--use-reserve", action="store_true")
-    x.add_argument("--step", dest="paso", type=int, action="append", help=labels["cli_help_plan_step"])
+    x.add_argument("--timeout", type=float, metavar="SECONDS", help=labels["cli_help_ask_timeout"])
+    x.add_argument("--use-reserve", action="store_true", help=labels["cli_help_ask_reserve"])
+    x.add_argument("--step", dest="paso", type=int, action="append", metavar="STEP", help=labels["cli_help_plan_step"])
     x.add_argument("--paso", dest="paso", type=int, action="append", help=argparse.SUPPRESS)
     x.add_argument("--yes", dest="si", action="store_true", help=labels["cli_help_plan_yes"])
     x.add_argument("--si", dest="si", action="store_true", help=argparse.SUPPRESS)
     x.add_argument("--confirm-spend", dest="confirmo_gasto", action="store_true",
                    help=labels["cli_help_agent_confirm_spend"])
     x.add_argument("--skip-invalid", dest="skip_invalid", action="store_true",
-                   help=labels["cmd_field_skip_invalid"])
-    x.add_argument("--folder", dest="folder", help=labels["cmd_field_folder"])
+                   help=labels["cli_help_plan_skip_invalid"])
+    x.add_argument("--folder", dest="folder", metavar="FOLDER", help=labels["cli_help_plan_folder"])
     x.add_argument("--repo", dest="folder", help=argparse.SUPPRESS)
     x.set_defaults(fn=cmd_plan)

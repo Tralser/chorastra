@@ -164,6 +164,50 @@ class TestThemeRendering(unittest.TestCase):
             p.update("  ◐ Codex · working 3 s")
         self.assertEqual(tty2.getvalue(), "")
 
+    def test_functional_primitives_markdown_diff_and_prop_bar(self):
+        sample_md = (
+            "# Architecture\n\n"
+            "Use `workcopy.prepare` with **zero** extra tokens.\n"
+            "- First bullet item with enough words to verify clean wrapping at narrow widths\n"
+            "1. Numbered step\n"
+            "> Quoted note\n\n"
+            "```python\n"
+            "def greet(name: str) -> str:\n"
+            "    return f'Hello {name}'\n"
+            "```\n"
+        )
+        diff_lines = [
+            (" ", "def greet(name: str) -> str:"),
+            ("-", "    return f'Hello {name}'"),
+            ("+", "    return f'Hola {name}'"),
+        ]
+        for width in (80, 120):
+            for color_mode in ("24", "none"):
+                for unicode_ok in (True, False):
+                    th = term.Theme(color_mode=color_mode, unicode_ok=unicode_ok, width=width, plain=(color_mode == "none"))
+                    bar = th.prop_bar(30, 100, cells=8)
+                    rule = th.rule("Section")
+                    md = th.markdown(sample_md)
+                    hunk = "\n".join(th.diff_hunk(0, "@@ -4,3 +4,3 @@ def module():", diff_lines))
+                    for rendered in (bar, rule, md, hunk):
+                        if color_mode == "none":
+                            self.assertNotIn("\x1b[", rendered)
+                        if not unicode_ok:
+                            term.strip_ansi(rendered).encode("ascii")
+                    self.assertIn("Architecture", term.strip_ansi(md))
+                    self.assertIn("`workcopy.prepare`", term.strip_ansi(md))
+                    self.assertIn("- First bullet item", term.strip_ansi(md))
+                    self.assertIn("def greet(name: str) -> str:", term.strip_ansi(md))
+                    for line in md.splitlines():
+                        self.assertLessEqual(term.visible_len(line), width, line)
+                    plain_hunk = term.strip_ansi(hunk)
+                    self.assertIn("[#0] @@ -4,3 +4,3 @@", plain_hunk)
+                    self.assertIn(" 4  4 ", plain_hunk)
+                    self.assertIn(" 5    ", plain_hunk)
+                    self.assertIn("    5 ", plain_hunk)
+                    self.assertIn("+    return f'Hola {name}'", plain_hunk)
+                    self.assertIn("-    return f'Hello {name}'", plain_hunk)
+
 
 class TestCheckAndModelsPlanetarium(unittest.TestCase):
     def _seeded_store(self, temp_dir):
@@ -711,3 +755,155 @@ class HiddenCommandAliases(unittest.TestCase):
                 build_parser(labels).parse_args(["ask"])
             self.assertEqual(error.exception.code, 2)
             self.assertIn(labels["cli_ask_missing_prompt"], errors.getvalue().replace("\n", " "))
+
+
+class TestFunctionalCliPolish(unittest.TestCase):
+    def test_every_subcommand_help_has_complete_descriptions_and_fits_80_and_120_cols(self):
+        import argparse
+        from chorastra.cli_help import build_parser, install_argparse_translator, render_subcommand_help
+        from chorastra.messages import catalog
+
+        def collect_subparsers(root_parser):
+            found = []
+            for act in root_parser._actions:
+                if isinstance(act, argparse._SubParsersAction):
+                    for name, subp in act.choices.items():
+                        found.append((name, subp))
+                        found.extend(collect_subparsers(subp))
+            return found
+
+        try:
+            for lang in ("en", "es"):
+                install_argparse_translator(lang)
+                labels = catalog(lang)
+                parser = build_parser(labels)
+                subparsers = collect_subparsers(parser)
+                self.assertGreaterEqual(len(subparsers), 35)
+                for name, subp in subparsers:
+                    # Every visible argument (positional or optional) must have a non-empty help description.
+                    for act in subp._actions:
+                        if act.help == argparse.SUPPRESS or isinstance(act, argparse._SubParsersAction):
+                            continue
+                        self.assertTrue(
+                            bool((act.help or "").strip()),
+                            f"Missing help description on `{subp.prog}` argument `{act.dest}` ({lang})",
+                        )
+                    for width in (80, 120):
+                        for unicode_ok in (True, False):
+                            th = term.Theme(color_mode="none", unicode_ok=unicode_ok, width=width, plain=True)
+                            rendered = render_subcommand_help(subp, labels, theme=th)
+                            self.assertIn("Chorastra", rendered)
+                            self.assertIn(subp.prog, rendered)
+                            self.assertNotIn("\x1b[", rendered)
+                            if not unicode_ok:
+                                rendered.encode("ascii" if lang == "en" else "cp1252")
+                            for line in rendered.splitlines():
+                                self.assertLessEqual(
+                                    term.visible_len(line),
+                                    width,
+                                    f"`{subp.prog} --help` overflow ({lang}, w={width}, uni={unicode_ok}): {line!r}",
+                                )
+        finally:
+            install_argparse_translator("en")
+
+    def test_bare_cli_shows_overview_and_polished_commands_localize_cleanly(self):
+        import json
+        import os
+        import subprocess
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from chorastra import cli, ficha, provider_setup, workcopy
+        from chorastra.store import Store
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            home = root / "home"
+            repo = root / "repo"
+            home.mkdir()
+            repo.mkdir()
+            (repo / "app.py").write_text("def greet():\n    return 'old'\n", encoding="utf-8")
+            for git_args in (
+                ["init", "-q"],
+                ["add", "-A"],
+                ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init"],
+            ):
+                subprocess.run(["git", "-C", str(repo), *git_args], check=True, stdin=subprocess.DEVNULL)
+
+            provider_setup.configure_language(home, "es")
+            with patch.dict(os.environ, {"CHORASTRA_HOME": str(home), "NO_COLOR": "1"}):
+                # 1. Bare `chorastra` prints overview and exits 0.
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    rc = cli.main(["--plain"])
+                self.assertEqual(rc, 0)
+                self.assertIn("Chorastra", out.getvalue())
+                self.assertIn("check", out.getvalue())
+
+                # 2. Templates render with Planetarium header and summary.
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(cli.main(["--plain", "template", "add", "Rev", "Revisa {{archivo}}"]), 0)
+                    self.assertEqual(cli.main(["--plain", "template", "list"]), 0)
+                tpl_text = out.getvalue()
+                self.assertIn("plantillas", tpl_text)
+                self.assertIn("Rev  (archivo)", tpl_text)
+
+                # 3. Project brief renders sections cleanly without raw `##` walls and localizes states.
+                ficha.guardar(home, "demo", "## Objetivo\n- Mantener cero dependencias.\n\n## Hecho\n- CLI pulida.\n")
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(cli.main(["--plain", "brief", "demo"]), 0)
+                    self.assertEqual(cli.main(["--plain", "brief", "demo", "update"]), 0)
+                brief_es = out.getvalue()
+                self.assertIn("Objetivo", brief_es)
+                self.assertIn("Mantener cero dependencias.", brief_es)
+                self.assertNotIn("## Decisiones", brief_es)
+                self.assertIn("sin novedades", brief_es)
+                self.assertNotIn("sin_eventos", brief_es)
+
+                # 4. Localized diff status and line-numbered gutter in workcopy.render.
+                diff_sample = [{
+                    "path": "app.py",
+                    "status": "added",
+                    "binary": False,
+                    "plus": 2,
+                    "minus": 0,
+                    "hunks": [{"id": 0, "header": "@@ -0,0 +1,2 @@", "lines": [("+", "x = 1"), ("+", "y = 2")]}],
+                }]
+                diff_es = workcopy.render(diff_sample, {"language": "es"},
+                                          theme=term.Theme(color_mode="none", unicode_ok=True, width=80, plain=True))
+                self.assertIn("app.py (añadido)", diff_es)
+                self.assertIn("│ +x = 1", diff_es)
+
+                # 5. `show` and `list` localize status labels in Spanish and never show `caché None`.
+                st = Store(home / "chorastra.db")
+                tid, (aid,) = st.create_task(
+                    "ask", "Explica ramas",
+                    [{"provider": "fake", "model": "demo", "simulated": True, "prompt_chars": 10}],
+                )
+                st.claim(aid)
+                st.attempt_finish(aid, "succeeded", output="## Resumen\n- Usa `git worktree`.",
+                                  usage={"input_total": 120, "input_cached": None, "output": 35})
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(cli.main(["--plain", "show", tid]), 0)
+                    self.assertEqual(cli.main(["--plain", "list"]), 0)
+                shown_es = out.getvalue()
+                self.assertIn("completada", shown_es)
+                self.assertIn("completado", shown_es)
+                self.assertNotIn("None", shown_es)
+                self.assertIn("Usa `git worktree`.", shown_es)
+
+            # Switch to English and verify English brief localization too.
+            provider_setup.configure_language(home, "en")
+            with patch.dict(os.environ, {"CHORASTRA_HOME": str(home), "NO_COLOR": "1"}):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    self.assertEqual(cli.main(["--plain", "brief", "demo"]), 0)
+                    self.assertEqual(cli.main(["--plain", "brief", "demo", "update"]), 0)
+                brief_en = out.getvalue()
+                self.assertRegex(brief_en, r"demo [·|] view")
+                self.assertIn("Goal", brief_en)
+                self.assertIn("Done", brief_en)
+                self.assertIn("up to date", brief_en)
