@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 import re
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from . import context as ctx_mod
 from . import workcopy
@@ -241,6 +241,10 @@ def parse_edit_blocks(text: str) -> list[dict[str, str]]:
     return [b for _, b in blocks]
 
 
+def _normalize_rel(rel: str) -> str:
+    return PurePosixPath(str(rel).replace("\\", "/")).as_posix()
+
+
 def apply_edit_blocks(
     cwd: Path,
     blocks: list[dict[str, str]],
@@ -254,8 +258,9 @@ def apply_edit_blocks(
     written: list[str] = []
     deleted: list[str] = []
     blocked: list[dict[str, str]] = []
+    unchanged: list[str] = []
     full_set = (
-        {str(p).replace("\\", "/").lstrip("./") for p in full_files}
+        {_normalize_rel(p) for p in full_files}
         if full_files is not None
         else None
     )
@@ -298,6 +303,10 @@ def apply_edit_blocks(
                 blocked.append({"path": norm_rel, "reason": f"patch search text matched {count} times (must be unique)"})
                 continue
             updated = original.replace(search, replace, 1)
+            if updated == original:
+                if norm_rel not in unchanged:
+                    unchanged.append(norm_rel)
+                continue
             target.write_bytes(updated.encode("utf-8"))
             written.append(norm_rel)
         elif op == "write":
@@ -308,9 +317,16 @@ def apply_edit_blocks(
                     "reason": "existing file was not sent as a full file in context; use <<<PATCH:>>> instead",
                 })
                 continue
+            new_bytes = str(block.get("content") or "").encode("utf-8")
+            if existed:
+                before = target.read_bytes()
+                if before.replace(b"\r\n", b"\n") == new_bytes.replace(b"\r\n", b"\n"):
+                    if norm_rel not in unchanged:
+                        unchanged.append(norm_rel)
+                    continue
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(str(block.get("content") or "").encode("utf-8"))
+            target.write_bytes(new_bytes)
             if not existed:
                 created_now.add(norm_rel)
             written.append(norm_rel)
-    return {"written": written, "deleted": deleted, "blocked": blocked}
+    return {"written": written, "deleted": deleted, "blocked": blocked, "unchanged": unchanged}

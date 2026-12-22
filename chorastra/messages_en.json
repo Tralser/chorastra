@@ -1659,6 +1659,7 @@
   "loading_folders": "Loading folders…",
   "local_agent_all_blocked": "Edit mode made no changes because every edit block was blocked: {details}. Use <<<PATCH:>>> for existing files not shown in full, or check allowed paths.",
   "local_agent_hint": "local · edits working copy (no shell)",
+  "local_agent_identical_files": "Edit mode made no changes because the proposed content matched the existing file(s) identically: {files}.",
   "local_agent_no_blocks": "Edit mode made no changes: the local model did not return any <<<PATCH:>>>, <<<FILE:>>>, or <<<DELETE:>>> blocks. Try a clearer instruction, switch to Ask or Plan mode, or pick a larger model.",
   "local_free": "Local free",
   "local_free_short": "local · free",

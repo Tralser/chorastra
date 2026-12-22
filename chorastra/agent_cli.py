@@ -65,7 +65,7 @@ def _cmd_agente(args) -> int:
     )
     th = term.current()
     rows = store.query(
-        "SELECT status, usage, error, error_class FROM attempts WHERE task_id = ? ORDER BY rowid DESC LIMIT 1",
+        "SELECT status, usage, error, error_class, output FROM attempts WHERE task_id = ? ORDER BY rowid DESC LIMIT 1",
         (tid,),
     )
     status = rows[0]["status"] if rows else ""
@@ -93,6 +93,7 @@ def _cmd_agente(args) -> int:
             print(line, file=sys.stderr)
     task_row, _ = store.task(tid)
     task_meta = json.loads((task_row or {}).get("meta") or "{}")
+    effective_mode = args.modo or task_meta.get("modo") or task_meta.get("mode") or "preguntar"
     verify = (task_meta.get("pruebas") or {}).get("copia")
     verify_lines = agent._render_verify_lines(verify, cfg, th, show_output=True)
     if verify_lines:
@@ -104,8 +105,15 @@ def _cmd_agente(args) -> int:
     if violations:
         out.append("")
         out.extend(agent._render_scope_warnings(violations, cfg, th))
-    out.append("")
-    out.append(workcopy.render(files, cfg, theme=th))
+    if not permisos.writes(effective_mode) and not files and rows and rows[0].get("output"):
+        from .memory import strip_memory_lines
+        cleaned = strip_memory_lines(rows[0]["output"])
+        if cleaned:
+            out.append("")
+            out.append(cleaned)
+    else:
+        out.append("")
+        out.append(workcopy.render(files, cfg, theme=th))
     print("\n".join(out))
     return 0 if (rows and rows[0]["status"] == "succeeded") else 1
 

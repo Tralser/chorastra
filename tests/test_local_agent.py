@@ -167,6 +167,91 @@ class LocalAgentTests(unittest.TestCase):
         self.assertIn("big.py", atts[0]["error"])
         self.assertIn("value = 1", (Path(info["cwd"]) / "big.py").read_text(encoding="utf-8"))
 
+    def test_dot_prefixed_full_file_path_is_normalized_without_losing_dot(self):
+        gh_dir = self.repo / ".github"
+        gh_dir.mkdir()
+        ci = gh_dir / "ci.yml"
+        ci.write_text("name: old\n", encoding="utf-8")
+        res = local_agent.apply_edit_blocks(
+            self.repo,
+            [{"op": "write", "path": "./.github/ci.yml", "content": "name: new\n"}],
+            full_files=[".github/ci.yml"],
+        )
+        self.assertEqual(res["written"], [".github/ci.yml"])
+        self.assertEqual(res["blocked"], [])
+        self.assertEqual(ci.read_text(encoding="utf-8"), "name: new\n")
+
+    def test_identical_rewrite_and_noop_patch_fail_as_no_changes(self):
+        # Direct block check: identical FILE and no-op PATCH both leave content unchanged.
+        res = local_agent.apply_edit_blocks(
+            self.repo,
+            [
+                {"op": "write", "path": "app.py", "content": "def greet():\n    return 'hi'\n"},
+                {"op": "patch", "path": "app.py", "search": "'hi'", "replace": "'hi'"},
+            ],
+            full_files=["app.py"],
+        )
+        self.assertEqual(res["written"], [])
+        self.assertEqual(res["unchanged"], ["app.py"])
+
+        # End-to-end edit-mode run: identical rewrite is no_changes, not success.
+        cfg = load_config(self.home)
+        adapter = _FakeLocalModel()
+
+        def _same_file(store, tid, aid, adp, prompt, model, run_dir, timeout_s, opts=None):
+            store.attempt_running(aid, 1)
+            store.attempt_finish(
+                aid, "succeeded",
+                output="<<<FILE: app.py>>>\ndef greet():\n    return 'hi'\n<<<END>>>\n",
+                usage={},
+            )
+
+        with patch.object(agent, "run_attempt", side_effect=_same_file):
+            tid = agent.run_agent(
+                self.store, cfg, self.home, self.repo, "rewrite app.py identically", "local-sim",
+                data="work", adapter=adapter, modo="edicion", progress=False, auto_verify=False,
+            )
+        task, atts = self.store.task(tid)
+        self.assertEqual(task["status"], "failed")
+        self.assertEqual(atts[0]["error_class"], "no_changes")
+        self.assertIn("app.py", atts[0]["error"])
+
+    def test_agent_cli_ask_mode_prints_answer_instead_of_no_changes(self):
+        import io
+        from contextlib import redirect_stdout
+        from types import SimpleNamespace
+        from chorastra import agent_cli
+
+        tid, (aid,) = self.store.create_task(
+            "agent", "explain greet",
+            [{"provider": "local-sim", "model": "qwen3.5:4b", "simulated": True, "prompt_sha": "a", "prompt_chars": 5}],
+            meta={"project": "general", "mode": "ask", "modo": "preguntar"},
+        )
+        self.store.attempt_running(aid, 1)
+        self.store.attempt_finish(
+            aid, "succeeded",
+            output="greet returns the string hi.\nMEMORIA(next): hidden line\n",
+            usage={"input_total": 5, "input_cached": 0, "output": 6},
+        )
+        info = workcopy.prepare(self.repo, self.home, tid)
+        self.store.set_meta(tid, "agent.workcopy", workcopy=info)
+        args = SimpleNamespace(
+            carpeta=str(self.repo), tarea="explain greet", provider="local-sim", model=None,
+            effort=None, data="work", timeout=60, proyecto="general", modo="preguntar",
+            confirmo_gasto=False, session=None, allow_path=[], deny_path=[], continue_copy=None,
+        )
+        out = io.StringIO()
+        with patch.object(agent_cli, "_cli_env", return_value=(self.store, load_config(self.home), self.home)), \
+                patch.object(agent, "run_agent", return_value=tid), \
+                redirect_stdout(out):
+            rc = agent_cli._cmd_agente(args)
+        self.assertEqual(rc, 0)
+        text = out.getvalue()
+        self.assertIn("greet returns the string hi.", text)
+        self.assertNotIn("hidden line", text)
+        self.assertNotIn("no changes", text.lower())
+        self.assertNotIn("sin cambios", text.lower())
+
     def test_parse_and_apply_blocks_enforces_boundaries_and_scope(self):
         reply = (
             "<<<FILE: app.py>>>\n"

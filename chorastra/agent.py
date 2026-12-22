@@ -440,6 +440,8 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
                 if applied_local["blocked"]:
                     details = "; ".join(f"{b['path']}: {b['reason']}" for b in applied_local["blocked"][:5])
                     reason = messages.text("local_agent_all_blocked", cfg, details=details)
+                elif applied_local.get("unchanged"):
+                    reason = messages.text("local_agent_identical_files", cfg, files=", ".join(applied_local["unchanged"][:5]))
                 else:
                     reason = messages.text("local_agent_no_blocks", cfg)
                 with store.tx() as c:
