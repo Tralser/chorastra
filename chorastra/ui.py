@@ -244,6 +244,7 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 prev = tr["cmd_preview_spends_quota"]
             confirm_spend_required = False
+            skip_invalid_required = False
             if cid == "plan-run" and isinstance(args.get("tarea"), str):
                 from . import orquestar as orq_mod
                 steps_raw = args.get("paso")
@@ -252,9 +253,12 @@ class Handler(BaseHTTPRequestHandler):
                     self._store(), cfg, self.server.home, args["tarea"], steps or None, args.get("folder"),
                 )
                 confirm_spend_required = bool(warnings)
+                skip_invalid_required = bool(orq_mod.plan_invalid_steps(self._store(), args["tarea"], steps or None))
             payload = {"confirm": True, "risk": cmd["risk"], "title": tr.get(cmd["title"], cmd["title"]), "preview": prev}
             if confirm_spend_required:
                 payload["confirm_spend_required"] = True
+            if skip_invalid_required:
+                payload["skip_invalid_required"] = True
             return self._send(200, payload)
         if cmd["run"] == "launch":
             return self._launch(argv)

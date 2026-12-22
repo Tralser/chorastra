@@ -81,7 +81,7 @@ class BlackBoxCliAndModesTests(unittest.TestCase):
         self.assertEqual(r_dry.returncode, 3, r_dry.stderr + r_dry.stdout)
         self.assertIn("text", (r_dry.stdout + r_dry.stderr).lower())
 
-        r_run = run_cli(self.home, "plan", "run", plan_tid, "--yes")
+        r_run = run_cli(self.home, "plan", "run", plan_tid, "--yes", "--skip-invalid")
         self.assertEqual(r_run.returncode, 0, r_run.stderr + r_run.stdout)
         plan_meta_after = json.loads(db_query(self.home, "SELECT meta FROM tasks WHERE id = ?", (plan_tid,))[0]["meta"])
         self.assertTrue(plan_meta_after.get("ejecutado"))

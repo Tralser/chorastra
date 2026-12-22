@@ -619,6 +619,7 @@ class TestFichaAuto(unittest.TestCase):
                             say=lambda mensaje: None,
                             run=run,
                             home=self.home,
+                            skip_invalid=(seleccion is None),
                         )
                 self.assertEqual(codigo, 0)
                 self.assertEqual(run.call_count, 2)

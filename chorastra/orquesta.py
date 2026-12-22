@@ -19,11 +19,26 @@ DEFECTO: dict[str, list[str]] = {
 
 STEP_TYPES: tuple[str, ...] = ("edit", "text")
 
+_STEP_TYPE_SYNONYMS: dict[str, str] = {
+    "edit": "edit",
+    "editar": "edit",
+    "edicion": "edit",
+    "edición": "edit",
+    "code": "edit",
+    "codigo": "edit",
+    "código": "edit",
+    "text": "text",
+    "texto": "text",
+}
+
 PLAN_RULE: str = (
     "Return only a work plan. Do not execute anything, call tools, or run chorastra.\n"
     "Use at most eight steps, one line per step in this exact format:\n"
     "STEP <number> | <executor> | <edit|text> | <self-contained task on one line>\n"
     "Use 'edit' for steps that create, modify, or delete files, and 'text' for explanations, reviews, or summaries.\n"
+    "Always include an executor from the list below as the second field. Example:\n"
+    "STEP 1 | ollama | edit | Update app.py to add input validation\n"
+    "STEP 2 | ollama | text | Summarize the changes in app.py\n"
     "Choose each executor from the available executors below. "
     "Describe the tasks in the language of the objective.\n"
     "You may add a final line in this format:\n"
@@ -199,18 +214,48 @@ def relevable(status: str, error_class: str | None) -> bool:
     return False
 
 
+def _normalize_step_type(raw: str) -> str | None:
+    """Strip markdown/bracket adornments and map clear edit/text synonyms."""
+    token = (raw or "").strip()
+    while token:
+        stripped = token.strip("*`_\"': ")
+        if len(stripped) >= 2 and (
+            (stripped[0] == "<" and stripped[-1] == ">")
+            or (stripped[0] == "[" and stripped[-1] == "]")
+            or (stripped[0] == "(" and stripped[-1] == ")")
+        ):
+            stripped = stripped[1:-1].strip()
+        if stripped == token:
+            break
+        token = stripped
+    return _STEP_TYPE_SYNONYMS.get(token.casefold())
+
+
+def _clean_executor(raw: str, permitidos: set[str]) -> str:
+    token = (raw or "").strip()
+    if token in permitidos:
+        return token
+    stripped = token.strip("*`_\"'[]<>() ")
+    return stripped if stripped in permitidos else token
+
+
 def prompt_plan(paquete_texto: str, objetivo: str, ejecutores: Iterable[str]) -> str:
-    partes: list[str] = [PLAN_RULE]
+    ejec_list = list(ejecutores)
+    rule = PLAN_RULE
+    if ejec_list:
+        rule = rule.replace("| ollama |", f"| {ejec_list[0]} |")
+    partes: list[str] = [rule]
     if paquete_texto:
         partes.append(paquete_texto)
-    lista_ejecutores = "\n".join(f"- {ejecutor}" for ejecutor in ejecutores)
+    lista_ejecutores = "\n".join(f"- {ejecutor}" for ejecutor in ejec_list)
     partes.append(f"## Available executors\n{lista_ejecutores}")
     partes.append(f"## Objective\n{objetivo}")
     return "\n\n".join(partes)
 
 
 def parse_plan(texto: str, ejecutores: Iterable[str]) -> dict:
-    permitidos = set(ejecutores)
+    ejec_list = list(ejecutores)
+    permitidos = set(ejec_list)
     pasos: list[dict[str, object]] = []
     riesgos: str | None = None
     total_pasos = 0
@@ -234,24 +279,34 @@ def parse_plan(texto: str, ejecutores: Iterable[str]) -> dict:
 
             tipo: str | None = None
             tipo_error: str | None = None
+            ejecutor_asignado = False
             if "|" in rest:
                 parts = [p.strip() for p in rest.split("|", 2)]
-                ejecutor = parts[0]
-                if len(parts) == 3:
-                    mid_low = parts[1].casefold()
-                    if mid_low in STEP_TYPES:
-                        tipo = mid_low
-                        tarea = parts[2]
-                    elif re.fullmatch(r"[a-z]+", mid_low):
-                        tipo_error = f"invalid step type: {parts[1]}"
-                        tarea = parts[2]
-                    else:
-                        _, tarea_raw = rest.split("|", 1)
-                        tarea = tarea_raw.strip()
+                first_exec = _clean_executor(parts[0], permitidos)
+                first_as_type = _normalize_step_type(parts[0])
+                if first_exec not in permitidos and first_as_type is not None and ejec_list:
+                    ejecutor = ejec_list[0]
+                    ejecutor_asignado = True
+                    tipo = first_as_type
+                    _, tarea_raw = rest.split("|", 1)
+                    tarea = tarea_raw.strip()
                 else:
-                    tarea = parts[1]
+                    ejecutor = first_exec
+                    if len(parts) == 3:
+                        norm_mid = _normalize_step_type(parts[1])
+                        if norm_mid is not None:
+                            tipo = norm_mid
+                            tarea = parts[2]
+                        elif re.fullmatch(r"[A-Za-zÀ-ÿ*`_<>\[\]()\"':-]+", parts[1]):
+                            tipo_error = f"invalid step type: {parts[1]}"
+                            tarea = parts[2]
+                        else:
+                            _, tarea_raw = rest.split("|", 1)
+                            tarea = tarea_raw.strip()
+                    else:
+                        tarea = parts[1]
             else:
-                ejecutor = rest.strip()
+                ejecutor = _clean_executor(rest.strip(), permitidos)
                 tarea = ""
 
             if ejecutor not in permitidos:
@@ -267,16 +322,17 @@ def parse_plan(texto: str, ejecutores: Iterable[str]) -> dict:
                 valido = True
                 motivo = None
 
-            pasos.append(
-                {
-                    "n": int(m_paso.group("n")),
-                    "ejecutor": ejecutor,
-                    "tipo": tipo,
-                    "tarea": tarea,
-                    "valido": valido,
-                    "motivo": motivo,
-                }
-            )
+            step_entry: dict[str, object] = {
+                "n": int(m_paso.group("n")),
+                "ejecutor": ejecutor,
+                "tipo": tipo,
+                "tarea": tarea,
+                "valido": valido,
+                "motivo": motivo,
+            }
+            if ejecutor_asignado:
+                step_entry["ejecutor_asignado"] = True
+            pasos.append(step_entry)
             continue
 
         m_riesgo = _RE_RIESGOS.match(limpia)

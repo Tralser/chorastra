@@ -237,7 +237,7 @@ class TestCliWorkflows(WorkflowChecks, unittest.TestCase):
         self.cli("plan", "run", tid, code=3)
 
     def approve_plan(self, tid):
-        self.cli("plan", "run", tid, "--yes")
+        self.cli("plan", "run", tid, "--yes", "--skip-invalid")
 
     def approve_agent_plan(self, tid):
         self.cli("approve-plan", tid)
@@ -348,9 +348,10 @@ class TestHttpWorkflows(WorkflowChecks, unittest.TestCase):
     def preview_plan(self, tid):
         data = self.request("/api/run", {"id": "plan-run", "args": {"tarea": tid}})
         self.assertIs(data["confirm"], True)
+        self.assertIs(data.get("skip_invalid_required"), True)
 
     def approve_plan(self, tid):
-        self.launch("/api/run", {"id": "plan-run", "args": {"tarea": tid}, "confirm": True})
+        self.launch("/api/run", {"id": "plan-run", "args": {"tarea": tid, "skip_invalid": True}, "confirm": True})
 
     def approve_agent_plan(self, tid):
         self.launch("/api/approve-plan", {"task": tid})

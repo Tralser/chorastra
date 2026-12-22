@@ -48,7 +48,15 @@ def canonical_plan(plan: dict) -> dict:
     old_steps = plan.get("pasos")
     if "steps" in plan or not isinstance(old_steps, list):
         return plan
-    mapping = {"n": "number", "ejecutor": "executor", "tipo": "type", "tarea": "task", "valido": "valid", "motivo": "reason"}
+    mapping = {
+        "n": "number",
+        "ejecutor": "executor",
+        "ejecutor_asignado": "executor_assigned",
+        "tipo": "type",
+        "tarea": "task",
+        "valido": "valid",
+        "motivo": "reason",
+    }
     if any(not isinstance(step, dict) for step in old_steps):
         return plan
     steps = [{field: step[key] for key, field in mapping.items() if key in step} for step in old_steps]

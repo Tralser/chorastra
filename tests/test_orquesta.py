@@ -145,10 +145,11 @@ class TestPromptYParsePlan(unittest.TestCase):
         p1 = orquesta.prompt_plan("", "Crear módulo", ["agy", "ollama"])
         p2 = orquesta.prompt_plan("", "Crear módulo", ["agy", "ollama"])
         self.assertEqual(p1, p2)
-        self.assertTrue(p1.startswith(orquesta.PLAN_RULE))
+        expected_rule = orquesta.PLAN_RULE.replace("| ollama |", "| agy |")
+        self.assertTrue(p1.startswith(expected_rule))
         self.assertEqual(
             p1,
-            f"{orquesta.PLAN_RULE}\n\n"
+            f"{expected_rule}\n\n"
             "## Available executors\n- agy\n- ollama\n\n"
             "## Objective\nCrear módulo",
         )
@@ -347,8 +348,8 @@ class TestRelevoIntegrado(unittest.TestCase):
             return R()
         self.assertEqual(ejecutar(self.store, tid, None, False, say=lambda m: None, run=run), 3)
         self.assertEqual(lanzados, [])
-        self.assertEqual(ejecutar(self.store, tid, None, True, say=lambda m: None, run=run), 0)
-        self.assertEqual(len(lanzados), 1)                              # step 2 (codex) is not allowed
+        self.assertEqual(ejecutar(self.store, tid, None, True, say=lambda m: None, run=run, skip_invalid=True), 0)
+        self.assertEqual(len(lanzados), 1)                              # step 2 (codex) is skipped after confirmation
         self.assertEqual(lanzados[0][4:9], ["ask", "-p", "fake", "--data", "personal"])
         self.assertEqual(lanzados[0][-2:], ["--", "escribe la prueba"])
 
@@ -637,3 +638,76 @@ class TestRelevoIntegrado(unittest.TestCase):
             0,
         )
         self.assertIn("--confirm-spend", calls[0])
+
+    def test_parse_plan_omitted_executor_adorned_types_synonyms_and_invalid_step_gate(self):
+        from chorastra.orquestar import ejecutar
+        from chorastra.policy import PolicyError
+
+        prompt = orquesta.prompt_plan("", "Add check", ["qwen-test", "oss-test"])
+        self.assertIn("STEP 1 | qwen-test | edit |", prompt)
+        self.assertIn("STEP 2 | qwen-test | text |", prompt)
+
+        texto = "\n".join([
+            "STEP 1 | text | Summarize app.py",
+            "STEP 2 | **edit** | Fix bug in app.py",
+            "STEP 3 | qwen-test | `edit` | Add helper",
+            "STEP 4 | qwen-test | <edit> | Update README",
+            "STEP 5 | qwen-test | [text] | Explain diff",
+            "STEP 6 | qwen-test | editar | Patch handler",
+            "STEP 7 | qwen-test | code | Refactor parser",
+            "STEP 8 | qwen-test | texto | Describe flow",
+        ])
+        parsed = orquesta.parse_plan(texto, ["qwen-test", "oss-test"])
+        pasos = parsed["pasos"]
+        self.assertEqual(len(pasos), 8)
+        self.assertTrue(all(p["valido"] for p in pasos), pasos)
+        self.assertEqual(pasos[0]["ejecutor"], "qwen-test")
+        self.assertEqual(pasos[0]["tipo"], "text")
+        self.assertTrue(pasos[0].get("ejecutor_asignado"))
+        self.assertEqual(pasos[1]["ejecutor"], "qwen-test")
+        self.assertEqual(pasos[1]["tipo"], "edit")
+        self.assertTrue(pasos[1].get("ejecutor_asignado"))
+        self.assertEqual([p["tipo"] for p in pasos[2:]], ["edit", "edit", "text", "edit", "edit", "text"])
+        self.assertFalse(pasos[2].get("ejecutor_asignado"))
+
+        # Plan with an invalid step must warn on dry-run and require confirmation before skipping.
+        tid, _ = self.store.create_task(
+            "plan", "mixed plan",
+            [{"provider": "fake", "model": None, "simulated": True, "prompt_sha": "a", "prompt_chars": 5}],
+            meta={
+                "data": "personal", "project": "demo", "session": None,
+                "plan": {
+                    "pasos": [
+                        {"n": 1, "ejecutor": "fake", "tipo": "text", "tarea": "Explain", "valido": True, "motivo": None},
+                        {"n": 2, "ejecutor": "unknown", "tipo": "text", "tarea": "Bad step", "valido": False, "motivo": "disallowed executor: unknown"},
+                    ],
+                    "riesgos": None,
+                },
+            },
+        )
+        (self.home / "config.json").write_text('{"language":"en"}\n', encoding="utf-8")
+        calls = []
+
+        class R:
+            returncode = 0
+
+        def run(argv, stdin=None):
+            calls.append(list(argv))
+            return R()
+
+        dry_out = []
+        self.assertEqual(ejecutar(self.store, tid, None, False, say=dry_out.append, run=run, home=self.home), 3)
+        self.assertTrue(any("2" in m and ("skip" in m.lower() or "omit" in m.lower()) for m in dry_out), dry_out)
+        with self.assertRaises(PolicyError) as ctx:
+            ejecutar(self.store, tid, None, True, say=lambda _m: None, run=run, home=self.home)
+        self.assertIn("--skip-invalid", str(ctx.exception))
+        self.assertEqual(calls, [])
+
+        # With explicit skip_invalid=True, valid step runs and warns about skipped step.
+        run_out = []
+        self.assertEqual(
+            ejecutar(self.store, tid, None, True, say=run_out.append, run=run, home=self.home, skip_invalid=True),
+            0,
+        )
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(any("2" in m for m in run_out), run_out)

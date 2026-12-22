@@ -283,9 +283,22 @@ def _latest_step_result(store, before_ids: set[str], executor: str) -> tuple[str
     return None, "completed", ""
 
 
+def plan_invalid_steps(store, tid: str, pasos_elegidos: list[int] | None = None) -> list[dict]:
+    """Return invalid steps in plan `tid` that would be omitted when executing."""
+    t, _ = store.task(tid)
+    if not t or t["kind"] != "plan":
+        return []
+    meta = json.loads(t["meta"] or "{}")
+    pasos = (meta.get("plan") or {}).get("pasos") or []
+    return [
+        p for p in pasos
+        if isinstance(p, dict) and not p.get("valido") and (not pasos_elegidos or p.get("n") in pasos_elegidos)
+    ]
+
+
 def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=print,
              run=subprocess.run, home=None, folder: str | Path | None = None,
-             confirm_spend: bool = False) -> int:
+             confirm_spend: bool = False, skip_invalid: bool = False) -> int:
     """Chorastra launches plan steps: code steps via `agent` in one shared copy when a folder is linked, else `ask`."""
     from .policy import load_config
     t, _ = store.task(tid)
@@ -294,13 +307,20 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
     cfg = load_config(Path(home)) if home is not None and (Path(home) / "config.json").exists() else None
     meta = json.loads(t["meta"])
     plan = meta.get("plan") or {}
-    validos = [p for p in plan.get("pasos", []) if p["valido"]]
+    all_pasos = plan.get("pasos", [])
+    validos = [p for p in all_pasos if p["valido"]]
+    invalidos = [p for p in all_pasos if not p["valido"] and (not pasos_elegidos or p["n"] in pasos_elegidos)]
     pasos = [p for p in validos if not pasos_elegidos or p["n"] in pasos_elegidos]
     if not pasos:
         raise PolicyError(messages.text("cli_orq_err_no_steps", home=home))
     resolved_folder = _resolve_folder(folder or meta.get("folder") or meta.get("repo"))
     for p in pasos:
         say(messages.text("cli_orq_step_line", home=home, n=p["n"], executor=p["ejecutor"], task=p["tarea"]))
+    for inv in invalidos:
+        say(messages.text(
+            "cli_orq_invalid_step_warn", cfg or home,
+            n=inv["n"], reason=inv.get("motivo") or "?", task=inv.get("tarea") or "",
+        ))
     if not resolved_folder and any(is_code_step(p) for p in pasos):
         say(messages.text("cli_orq_no_folder_warn", home=home))
     if not si:
@@ -309,6 +329,9 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
                 say(warn)
         say(messages.text("cli_orq_dry_note", home=home))
         return 3
+    if invalidos and not skip_invalid:
+        details = ", ".join(f"#{inv['n']} ({inv.get('motivo') or '?'})" for inv in invalidos)
+        raise PolicyError(messages.text("cli_orq_invalid_steps_confirm", cfg or home, steps=details))
     if resolved_folder and not meta.get("folder"):
         store.set_meta(tid, "plan.folder", folder=str(resolved_folder))
     from .permisos import record
@@ -466,9 +489,10 @@ def render_plan(tid: str, quien: str, plan: dict, cfg=None, *, theme: term.Theme
     for p in plan["pasos"]:
         step_kind = "edit" if is_code_step(p) else "text"
         icon = th.icon("local") if p["valido"] else th.icon("error")
-        tag = f"{p['n']}. [{p['ejecutor']} {th.sym('dot')} {step_kind}]"
+        assigned = f" ({t('plan_executor_assigned')})" if p.get("ejecutor_asignado") else ""
+        tag = f"{p['n']}. [{p['ejecutor']}{assigned} {th.sym('dot')} {step_kind}]"
         body = p["tarea"] if p["valido"] else f"{p['tarea']}  {th.sym('error')} {p['motivo']}"
-        lines.extend(th.wrap_item(icon, tag, body, name_width=22, name_color="cyan" if p["valido"] else "error",
+        lines.extend(th.wrap_item(icon, tag, body, name_width=24, name_color="cyan" if p["valido"] else "error",
                                   detail_color="cream" if p["valido"] else "error"))
     if plan.get("riesgos"):
         lines.append("")
@@ -505,7 +529,8 @@ def cmd_plan(a) -> int:
         return ejecutar(store, a.args[1], a.paso, a.si,
                         say=lambda m: print("\n".join(th.wrap(m, indent=2, color="cream"))), home=home,
                         folder=getattr(a, "folder", None),
-                        confirm_spend=bool(getattr(a, "confirmo_gasto", False)))
+                        confirm_spend=bool(getattr(a, "confirmo_gasto", False)),
+                        skip_invalid=bool(getattr(a, "skip_invalid", False)))
     a.objetivo = " ".join(a.args).strip()
     if not a.objetivo or not valid(a.project) or (a.session and not valid(a.session)):
         raise PolicyError(messages.text("cli_orq_err_plan_usage", cfg))
@@ -556,6 +581,8 @@ def register(sub) -> None:
     x.add_argument("--si", dest="si", action="store_true", help=argparse.SUPPRESS)
     x.add_argument("--confirm-spend", dest="confirmo_gasto", action="store_true",
                    help=labels["cli_help_agent_confirm_spend"])
+    x.add_argument("--skip-invalid", dest="skip_invalid", action="store_true",
+                   help=labels["cmd_field_skip_invalid"])
     x.add_argument("--folder", dest="folder", help=labels["cmd_field_folder"])
     x.add_argument("--repo", dest="folder", help=argparse.SUPPRESS)
     x.set_defaults(fn=cmd_plan)
