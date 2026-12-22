@@ -56,38 +56,76 @@ class CliAndReadmeFixesTests(unittest.TestCase):
         self.assertEqual(text.count("| Working, early testing |"), 6)
 
     @unittest.skipUnless(node_available(), "node not installed")
-    def test_answer_el_hides_well_formed_and_malformed_memoria_lines(self):
+    def test_answer_el_and_copy_hide_only_uppercase_memoria_paren_lines(self):
         probe = r"""
         const text = [
           "Hello world.",
+          "Memoria RAM: 16 GB",
+          "- Memoria: usa 300 MB",
+          "memoria(evidence): lowercase stays visible",
+          "MEMORIA: missing paren stays visible",
           "MEMORIA(next): Run tests tomorrow",
           "MEMORIA(bad missing paren",
           "**MEMORIA(decision):** malformed marker",
-          "- MEMORIA: stray bullet marker",
-          "memoria(evidence): lowercase note",
+          "- MEMORIA(rule) bullet marker",
           "```",
           "MEMORIA(next): keep inside code fence",
           "```",
           "Final sentence.",
         ].join("\n");
         const rendered = [];
+        let copied = "";
         Md = { render(src) { rendered.push(src); return el("div", "md", src); } };
-        const node = answerEl(text, false, "k1");
-        console.log(JSON.stringify({ rendered: rendered[0] || "", dom: node.textContent || "" }));
+        navigator = { clipboard: { writeText: async v => { copied = v; } } };
+        answerEl(text, false, "k1");
+        copyAnswerText(text);
+        console.log(JSON.stringify({ rendered: rendered[0] || "", copied }));
         """
         out = run_ui_v2_probe(probe, language="en")
-        body = out["rendered"]
-        self.assertIn("Hello world.", body)
-        self.assertIn("Final sentence.", body)
-        self.assertIn("MEMORIA(next): keep inside code fence", body)
-        for hidden in (
-            "Run tests tomorrow",
-            "bad missing paren",
-            "malformed marker",
-            "stray bullet marker",
-            "lowercase note",
-        ):
-            self.assertNotIn(hidden, body)
+        for label, body in (("rendered", out["rendered"]), ("copied", out["copied"])):
+            with self.subTest(target=label):
+                self.assertIn("Hello world.", body)
+                self.assertIn("Memoria RAM: 16 GB", body)
+                self.assertIn("- Memoria: usa 300 MB", body)
+                self.assertIn("memoria(evidence): lowercase stays visible", body)
+                self.assertIn("MEMORIA: missing paren stays visible", body)
+                self.assertIn("Final sentence.", body)
+                self.assertIn("MEMORIA(next): keep inside code fence", body)
+                for hidden in (
+                    "Run tests tomorrow",
+                    "bad missing paren",
+                    "malformed marker",
+                    "bullet marker",
+                ):
+                    self.assertNotIn(hidden, body)
+
+    def test_cli_render_task_hides_only_uppercase_memoria_paren_lines(self):
+        from chorastra import cli_tasks, memory
+        raw = (
+            "Memoria RAM: 16 GB\n"
+            "- Memoria: usa 300 MB\n"
+            "memoria(evidence): keep lowercase\n"
+            "MEMORIA(decision): hide this line\n"
+            "MEMORIA(unclosed hide too\n"
+            "```\nMEMORIA(next): keep fenced\n```\n"
+        )
+        self.assertEqual(
+            memory.strip_memory_lines(raw),
+            "Memoria RAM: 16 GB\n"
+            "- Memoria: usa 300 MB\n"
+            "memoria(evidence): keep lowercase\n"
+            "```\nMEMORIA(next): keep fenced\n```",
+        )
+        rendered = cli_tasks.render_task(
+            {"id": "T-1", "objective": "obj", "status": "completed"},
+            [{"provider": "fake", "status": "succeeded", "simulated": 1, "usage": "{}", "output": raw}],
+            {"language": "en"},
+        )
+        self.assertIn("Memoria RAM: 16 GB", rendered)
+        self.assertIn("- Memoria: usa 300 MB", rendered)
+        self.assertNotIn("hide this line", rendered)
+        self.assertNotIn("unclosed hide too", rendered)
+        self.assertIn("keep fenced", rendered)
 
 
 if __name__ == "__main__":

@@ -71,8 +71,11 @@ def render_task(task: dict, attempts: list[dict], cfg=None, *, theme: term.Theme
             if usage_str:
                 lines.extend(th.wrap(usage_str, indent=4, color="muted"))
         if x.get("output"):
-            lines.append("")
-            lines.append(x["output"])
+            from .memory import strip_memory_lines
+            cleaned = strip_memory_lines(x["output"])
+            if cleaned:
+                lines.append("")
+                lines.append(cleaned)
         else:
             hint = _attempt_error_hint(task["id"], x["provider"], x.get("error_class"), x.get("error") or "", cfg)
             detail = hint or f"[{x['error_class']}] {x['error'] or ''}".strip()

@@ -174,7 +174,7 @@ function answerProposals(markdown, key) {
   for (const node of rest) node.remove();
   return group;
 }
-const MEMORIA_LINE_RE = /^\s*(?:[-*•]\s+)?(?:\*{1,2}|_{1,2})?MEMORIA\b(?:\s*\([^)\r\n]*\)?)?[^\r\n]*$/i;
+const MEMORIA_LINE_RE = /^\s*(?:[-*•]\s+)?(?:\*{1,2}|_{1,2})?MEMORIA\s*\([^\r\n]*$/;
 function stripMemoryLines(text) {
   let inFence = false;
   return String(text || "").split(/\r?\n/).filter(line => {
@@ -745,7 +745,7 @@ async function run(id, args, after) {
   else showErr(r.error ? r : { error: (r.out || "").split("\n").slice(-3).join(" ") || uiText("error_generic") });
 }
 function copyAnswerText(text) {
-  const value = String(text || "");
+  const value = stripMemoryLines(text);
   if (!value) return;
   if (typeof navigator !== "undefined" && navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
     navigator.clipboard.writeText(value).then(() => say(uiText("copied_code")), () => say(uiText("copy_failed"), true));

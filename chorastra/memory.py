@@ -19,6 +19,22 @@ TITLES = {"objective": "Objetivo", "rule": "Reglas", "blocker": "Bloqueos", "nex
           "decision": "Decisiones", "evidence": "Evidencia"}
 ALWAYS = ("objective", "rule", "blocker", "next")      # always included (if they fit)
 PROPOSAL = re.compile(r"^\s*MEMORIA\s*\((decision|next|blocker|evidence|rule)\)\s*:\s*(.{8,600})$", re.M | re.I)
+_MEMORIA_LINE_RE = re.compile(r"^\s*(?:[-*•]\s+)?(?:\*{1,2}|_{1,2})?MEMORIA\s*\([^\r\n]*$")
+_FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
+
+
+def strip_memory_lines(text: str) -> str:
+    """Hide standalone uppercase MEMORIA(...) lines outside code fences for display and copy."""
+    in_fence = False
+    kept: list[str] = []
+    for line in (text or "").splitlines():
+        if _FENCE_RE.match(line):
+            in_fence = not in_fence
+            kept.append(line)
+            continue
+        if in_fence or not _MEMORIA_LINE_RE.match(line):
+            kept.append(line)
+    return re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip()
 STOP = set("""para como este esta estos estas pero sino sobre entre desde hasta cuando donde porque aunque
 todo toda todos todas cada otro otra otros otras solo sólo tambien también mismo misma ante bajo según
 tiene tienen hace hacer puede pueden debe deben sido será esta está ese esa eso aquí alli allí the and with
