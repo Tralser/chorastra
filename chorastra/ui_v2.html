@@ -243,7 +243,10 @@
   .steps li.ok::before { background: var(--brass); }
   .steps li.on::before { background: var(--live); border-color: var(--live); box-shadow: 0 0 0 4px #5ad2c620; }
   .steps li.bad::before { border-color: var(--bad); }
-  .steps .who { margin-left: auto; font: italic 13px var(--serif-s); color: var(--muted); white-space: nowrap; }
+  .steps .who { display: inline-flex; flex-wrap: nowrap; align-items: center; gap: var(--space-6); padding: 0; border-top: 0;
+    flex: 0 0 auto; margin-left: auto; font: italic 13px var(--serif-s); color: var(--muted); white-space: nowrap; }
+  .steps .who .ghost, .steps .who .pill { flex: 0 0 auto; white-space: nowrap; }
+  .steps .who .ghost { padding: 2px 8px; }
   .steps .step-txt { flex: 1; min-width: 0; }
   .steps .step-edit-wrap { flex: 1; min-width: 0; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
   .steps .step-edit-in { flex: 1; min-width: 180px; background: var(--night); color: var(--parch); border: 1px solid var(--brass-line); border-radius: var(--radius); padding: 3px 8px; font: 14px var(--serif); }

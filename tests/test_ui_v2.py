@@ -517,3 +517,29 @@ const all = (root, pred) => root && typeof root === "object"
         result = subprocess.run([node], input=harness + js + cases,
                                 capture_output=True, text=True, encoding="utf-8", timeout=10)
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_plan_step_controls_stay_on_single_line_css(self):
+        import re
+        style = re.search(r"<style>(.*?)</style>", Pagina.html, re.S).group(1)
+        rules = re.findall(r"([^{}]+)\{([^{}]+)\}", style)
+        # Compute cascaded declarations matching `.steps .who` (specificity: `.steps .who` > `.who`).
+        specific = {}
+        generic = {}
+        for sel, body in rules:
+            sels = [s.strip() for s in sel.split(",")]
+            decls = {}
+            for item in body.split(";"):
+                if ":" in item:
+                    k, v = item.split(":", 1)
+                    decls[k.strip().lower()] = v.strip().lower()
+            if ".who" in sels:
+                generic.update(decls)
+            if ".steps .who" in sels:
+                specific.update(decls)
+        computed = {**generic, **specific}
+        self.assertIn(computed.get("display"), ("inline-flex", "flex"),
+                      f".steps .who inherits {computed.get('display')!r} from .who instead of single-row flex")
+        self.assertEqual(computed.get("flex-wrap"), "nowrap")
+        self.assertEqual(computed.get("white-space"), "nowrap")
+        self.assertIn(computed.get("border-top"), ("0", "none"))
+        self.assertIn(computed.get("padding"), ("0", "0px"))
