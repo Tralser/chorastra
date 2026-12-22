@@ -184,6 +184,8 @@ def _cmd_aplicar(args) -> int:
     }
     for v in violations:
         res["conflicts"].append({"path": v["path"], "reason": agent._scope_violation_text(v, cfg)})
+    if violations:
+        res["partial"] = True
     if res["applied"]:
         store.set_meta(args.tarea, "agent.applied", applied=res, undone=None)
         permisos.record(store, args.tarea, "aplicar", "cli", archivos=res["applied"])

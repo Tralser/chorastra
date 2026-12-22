@@ -100,14 +100,14 @@ def _agent_is_applied(meta: dict) -> bool:
     return bool(applied_meta.get("applied")) and not bool(undone_meta.get("undone"))
 
 
-def _plan_code_state(store, t: dict) -> tuple[list[dict], bool, list[str]]:
-    """Return `(applied_code_steps, eligible, applied_agent_ids)` for a plan task."""
+def _plan_code_outcome(store, t: dict) -> tuple[list[dict], bool, list[str], list[str]]:
+    """Return `(applied_steps, eligible, applied_agent_ids, unattributed_partial_files)` for a plan."""
     from . import orquestar
     meta = _meta_of(t)
     validos = [p for p in (meta.get("plan") or {}).get("pasos") or [] if isinstance(p, dict) and p.get("valido")]
     code_steps = [p for p in validos if orquestar.is_code_step(p)]
     if not code_steps:
-        return [], True, []
+        return [], True, [], []
     step_results = {
         sr.get("step"): sr
         for sr in (meta.get("step_results") or [])
@@ -123,31 +123,88 @@ def _plan_code_state(store, t: dict) -> tuple[list[dict], bool, list[str]]:
         if isinstance(sr.get("task_id"), str) and sr.get("task_id"):
             candidate_ids.add(sr["task_id"])
     if not candidate_ids:
-        return [], False, []
-    applied_ids: set[str] = set()
-    applied_works: set[str] = set()
+        return [], False, [], []
+
+    metas_by_tid: dict[str, dict] = {}
     work_by_tid: dict[str, str] = {}
+    applied_ids: set[str] = set()
+    full_applied_works: set[str] = set()
+    partial_by_work: dict[str, dict] = {}
     for cid in candidate_ids:
         row, _ = store.task(cid)
         if not row:
             continue
         cm = _meta_of(row)
+        metas_by_tid[cid] = cm
         wc = cm.get("workcopy") if isinstance(cm.get("workcopy"), dict) else {}
-        if isinstance(wc.get("work"), str) and wc["work"]:
-            work_by_tid[cid] = wc["work"]
+        work_key = wc.get("work") if isinstance(wc.get("work"), str) and wc["work"] else cid
+        work_by_tid[cid] = work_key
         if _agent_is_applied(cm):
             applied_ids.add(cid)
-            if cid in work_by_tid:
-                applied_works.add(work_by_tid[cid])
-    applied_steps: list[dict] = []
+            am = cm.get("applied") if isinstance(cm.get("applied"), dict) else {}
+            is_partial = bool(am.get("partial")) or bool(am.get("conflicts"))
+            if is_partial:
+                partial_by_work[work_key] = am
+            else:
+                full_applied_works.add(work_key)
+
+    if not applied_ids:
+        return [], False, [], []
+
+    # Map each succeeded code step to the files it edited (when known via local_agent_edits).
+    step_files_by_n: dict[object, set[str]] = {}
+    file_owners: dict[str, set[object]] = {}
     for p in code_steps:
         sr = step_results.get(p.get("n")) or {}
         stid = sr.get("task_id")
         if sr.get("status") not in ("succeeded", "completed"):
             continue
-        if stid in applied_ids or (stid in work_by_tid and work_by_tid[stid] in applied_works):
+        edits = (metas_by_tid.get(stid) or {}).get("local_agent_edits") if isinstance(stid, str) else None
+        if isinstance(edits, dict):
+            touched = {str(x) for x in (edits.get("written") or [])} | {str(x) for x in (edits.get("deleted") or [])}
+            if touched:
+                step_files_by_n[p.get("n")] = touched
+                for fp in touched:
+                    file_owners.setdefault(fp, set()).add(p.get("n"))
+
+    applied_steps: list[dict] = []
+    attributed_files: set[str] = set()
+    for p in code_steps:
+        sr = step_results.get(p.get("n")) or {}
+        stid = sr.get("task_id")
+        if sr.get("status") not in ("succeeded", "completed"):
+            continue
+        wkey = work_by_tid.get(stid) if isinstance(stid, str) else None
+        if wkey in full_applied_works or (stid in applied_ids and wkey not in partial_by_work):
             applied_steps.append(p)
-    return applied_steps, bool(applied_steps), sorted(applied_ids)
+            continue
+        if wkey in partial_by_work:
+            am = partial_by_work[wkey]
+            full_files = {str(x) for x in (am.get("full_applied") or [])}
+            touched = step_files_by_n.get(p.get("n")) or set()
+            if touched and touched <= full_files and all(len(file_owners.get(fp, ())) == 1 for fp in touched):
+                applied_steps.append(p)
+                attributed_files |= touched
+
+    unattributed: list[str] = []
+    seen_unattr: set[str] = set()
+    for wkey, am in partial_by_work.items():
+        if wkey in full_applied_works:
+            continue
+        for fp in am.get("applied") or []:
+            s = str(fp)
+            if s not in attributed_files and s not in seen_unattr:
+                unattributed.append(s)
+                seen_unattr.add(s)
+
+    eligible = bool(applied_steps) or bool(unattributed)
+    return applied_steps, eligible, sorted(applied_ids), unattributed
+
+
+def _plan_code_state(store, t: dict) -> tuple[list[dict], bool, list[str]]:
+    """Return `(applied_code_steps, eligible, applied_agent_ids)` for a plan task."""
+    steps, eligible, aids, _ = _plan_code_outcome(store, t)
+    return steps, eligible, aids
 
 
 def _plan_owned_agent_ids(store, p: str) -> set[str]:
@@ -199,9 +256,9 @@ def elegibles(store, p: str, limite: int = 10) -> list[dict]:
 def eventos_de(store, t: dict) -> list[dict]:
     """Convert a task into one or more events compatible with ficha.actualizar."""
     if t["kind"] == "plan":
-        applied_steps, _, _ = _plan_code_state(store, t)
-        if applied_steps:
-            return [
+        applied_steps, _, _, partial_files = _plan_code_outcome(store, t)
+        if applied_steps or partial_files:
+            out = [
                 {
                     "tipo": "plan",
                     "objetivo": str(step.get("tarea") or ""),
@@ -210,6 +267,15 @@ def eventos_de(store, t: dict) -> list[dict]:
                 }
                 for step in applied_steps
             ]
+            if partial_files:
+                label = f"aplicado parcialmente: {', '.join(partial_files)}"
+                out.append({
+                    "tipo": "plan",
+                    "objetivo": label,
+                    "resultado": label,
+                    "ejecutado": True,
+                })
+            return out
     return [evento_de(store, t)]
 
 
@@ -285,6 +351,12 @@ def quitar_hecho_tarea(store, home, tid: str) -> bool:
             if isinstance(step, dict) and step.get("tarea"):
                 removed = ficha.quitar_hecho(Path(home), proyecto, str(step["tarea"]), kind="plan") or removed
         removed = ficha.quitar_hecho(Path(home), proyecto, prow["objective"], kind="plan") or removed
+        applied_meta = meta.get("applied") if isinstance(meta.get("applied"), dict) else {}
+        for key in ("applied", "partial_files"):
+            flist = applied_meta.get(key) or []
+            if flist:
+                partial_label = f"aplicado parcialmente: {', '.join(str(x) for x in flist)}"
+                removed = ficha.quitar_hecho(Path(home), proyecto, partial_label, kind="plan") or removed
         with store.tx() as c:
             c.execute("UPDATE tasks SET meta = json_remove(meta, '$.ficha') WHERE id = ?", (prow["id"],))
     return removed

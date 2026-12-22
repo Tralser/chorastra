@@ -486,6 +486,8 @@ def apply(info: dict, selection: dict[str, list[int] | None], *, checkpoint_dir:
     by_path = {f["path"]: f for f in diff_files}
 
     applied: list[str] = []
+    full_applied: list[str] = []
+    partial_files: list[str] = []
     conflicts: list[dict[str, str]] = []
     total_plus = 0
     total_minus = 0
@@ -586,6 +588,7 @@ def apply(info: dict, selection: dict[str, list[int] | None], *, checkpoint_dir:
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_bytes(out_bytes)
             applied.append(rel_path)
+            full_applied.append(rel_path)
             total_plus += f["plus"]
             total_minus += f["minus"]
             continue
@@ -602,11 +605,19 @@ def apply(info: dict, selection: dict[str, list[int] | None], *, checkpoint_dir:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(out_bytes)
         applied.append(rel_path)
+        if f["hunks"] and len(chosen) == len(f["hunks"]):
+            full_applied.append(rel_path)
+        else:
+            partial_files.append(rel_path)
         total_plus += sum(1 for h in chosen for op, _ in h["lines"] if op == "+")
         total_minus += sum(1 for h in chosen for op, _ in h["lines"] if op == "-")
 
+    is_partial = bool(conflicts) or bool(partial_files) or set(full_applied) != set(by_path)
     result = {
         "applied": applied,
+        "full_applied": full_applied,
+        "partial_files": partial_files,
+        "partial": is_partial,
         "conflicts": conflicts,
         "plus": total_plus,
         "minus": total_minus,

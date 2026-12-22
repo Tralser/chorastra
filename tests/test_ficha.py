@@ -886,3 +886,138 @@ class TestHechoSoloAplicado(unittest.TestCase):
             self.assertNotIn("Create greet helper", hecho_after)
             self.assertNotIn("Update greet helper", hecho_after)
             self.assertEqual(ficha_cli.elegibles(store, "demo"), [])
+
+    def test_partial_plan_apply_file_vs_hunk_records_only_what_was_applied_and_undo_clears(self):
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from test_agent import _git, _init_repo
+        from chorastra import ficha_cli, ui_agent, workcopy
+        from chorastra.store import Store
+
+        # Case A: two steps edit disjoint files a.py and b.py; applying only a.py records only step 1.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo, home = root / "repo", root / "home"
+            home.mkdir()
+            _init_repo(repo)
+            (repo / "a.py").write_text("A = 1\n", encoding="utf-8")
+            (repo / "b.py").write_text("B = 1\n", encoding="utf-8")
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-m", "init")
+            store = Store(home / "chorastra.db")
+
+            t1, (a1,) = store.create_task(
+                "agent", "Update a.py", [{"provider": "fake", "simulated": False}],
+                meta={"project": "demo", "mode": "edit", "local_agent_edits": {"written": ["a.py"], "deleted": [], "blocked": []}},
+            )
+            store.attempt_finish(a1, "succeeded", output="ok1")
+            info = workcopy.prepare(repo, home, t1)
+            (Path(info["cwd"]) / "a.py").write_text("A = 2\n", encoding="utf-8")
+            store.set_meta(t1, "agent.workcopy", workcopy=info)
+
+            t2, (a2,) = store.create_task(
+                "agent", "Update b.py", [{"provider": "fake", "simulated": False}],
+                meta={"project": "demo", "mode": "edit", "continued_from": t1,
+                      "local_agent_edits": {"written": ["b.py"], "deleted": [], "blocked": []}},
+            )
+            store.attempt_finish(a2, "succeeded", output="ok2")
+            (Path(info["cwd"]) / "b.py").write_text("B = 2\n", encoding="utf-8")
+            store.set_meta(t2, "agent.workcopy", workcopy={**info, "continued_from": t1})
+
+            t_plan, (ap,) = store.create_task(
+                "plan", "Update both files", [{"provider": "fake", "simulated": False}],
+                meta={
+                    "project": "demo", "ejecutado": True, "agent_copy_task": t1,
+                    "plan": {
+                        "pasos": [
+                            {"n": 1, "ejecutor": "fake", "tipo": "edit", "tarea": "Update a.py", "valido": True, "motivo": None},
+                            {"n": 2, "ejecutor": "fake", "tipo": "edit", "tarea": "Update b.py", "valido": True, "motivo": None},
+                        ],
+                        "riesgos": None,
+                    },
+                    "step_results": [
+                        {"step": 1, "executor": "fake", "task_id": t1, "status": "succeeded", "summary_chars": 10},
+                        {"step": 2, "executor": "fake", "task_id": t2, "status": "succeeded", "summary_chars": 10},
+                    ],
+                },
+            )
+            store.attempt_finish(ap, "succeeded", output="plan")
+
+            # Apply ONLY a.py (--file a.py).
+            _, cp = workcopy.new_checkpoint_dir(home, t2)
+            applied = workcopy.apply({**info, "continued_from": t1}, {"a.py": None}, checkpoint_dir=cp)
+            self.assertTrue(applied.get("partial"))
+            store.set_meta(t2, "agent.applied", applied=applied, undone=None)
+
+            ficha_cli.actualizar_pendientes(home, store, {"ficha_resumidor": None}, "demo", registry={})
+            hecho = ficha.parse(ficha.leer(home, "demo"))["Hecho"]
+            self.assertIn("- plan: Update a.py", hecho)
+            self.assertNotIn("Update b.py", hecho)
+
+        # Case B: two steps edit the same file with 2 hunks; applying only hunk 0 writes "aplicado parcialmente: app.py".
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo, home = root / "repo", root / "home"
+            home.mkdir()
+            _init_repo(repo)
+            original = "def top():\n    return 'a'\n" + ("\n" * 10) + "def bottom():\n    return 'b'\n"
+            (repo / "app.py").write_text(original, encoding="utf-8")
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-m", "init")
+            store = Store(home / "chorastra.db")
+
+            t1, (a1,) = store.create_task(
+                "agent", "Change top in app.py", [{"provider": "fake", "simulated": False}],
+                meta={"project": "demo", "mode": "edit", "local_agent_edits": {"written": ["app.py"], "deleted": [], "blocked": []}},
+            )
+            store.attempt_finish(a1, "succeeded", output="ok1")
+            info = workcopy.prepare(repo, home, t1)
+            v1 = original.replace("'a'", "'A'")
+            (Path(info["cwd"]) / "app.py").write_text(v1, encoding="utf-8")
+            store.set_meta(t1, "agent.workcopy", workcopy=info)
+
+            t2, (a2,) = store.create_task(
+                "agent", "Change bottom in app.py", [{"provider": "fake", "simulated": False}],
+                meta={"project": "demo", "mode": "edit", "continued_from": t1,
+                      "local_agent_edits": {"written": ["app.py"], "deleted": [], "blocked": []}},
+            )
+            store.attempt_finish(a2, "succeeded", output="ok2")
+            v2 = v1.replace("'b'", "'B'")
+            (Path(info["cwd"]) / "app.py").write_text(v2, encoding="utf-8")
+            store.set_meta(t2, "agent.workcopy", workcopy={**info, "continued_from": t1})
+
+            t_plan, (ap,) = store.create_task(
+                "plan", "Change top and bottom", [{"provider": "fake", "simulated": False}],
+                meta={
+                    "project": "demo", "ejecutado": True, "agent_copy_task": t1,
+                    "plan": {
+                        "pasos": [
+                            {"n": 1, "ejecutor": "fake", "tipo": "edit", "tarea": "Change top in app.py", "valido": True, "motivo": None},
+                            {"n": 2, "ejecutor": "fake", "tipo": "edit", "tarea": "Change bottom in app.py", "valido": True, "motivo": None},
+                        ],
+                        "riesgos": None,
+                    },
+                    "step_results": [
+                        {"step": 1, "executor": "fake", "task_id": t1, "status": "succeeded", "summary_chars": 10},
+                        {"step": 2, "executor": "fake", "task_id": t2, "status": "succeeded", "summary_chars": 10},
+                    ],
+                },
+            )
+            store.attempt_finish(ap, "succeeded", output="plan")
+
+            # Apply ONLY hunk 0 of app.py.
+            _, cp = workcopy.new_checkpoint_dir(home, t2)
+            applied = workcopy.apply({**info, "continued_from": t1}, {"app.py": [0]}, checkpoint_dir=cp)
+            self.assertTrue(applied.get("partial"))
+            store.set_meta(t2, "agent.applied", applied=applied, undone=None)
+
+            ficha_cli.actualizar_pendientes(home, store, {"ficha_resumidor": None}, "demo", registry={})
+            hecho = ficha.parse(ficha.leer(home, "demo"))["Hecho"]
+            self.assertIn("- plan: aplicado parcialmente: app.py", hecho)
+            self.assertNotIn("Change top in app.py", hecho)
+            self.assertNotIn("Change bottom in app.py", hecho)
+
+            # Undo removes the partial line as well.
+            ui_agent.post_undo(store, home, t2)
+            hecho_after = ficha.parse(ficha.leer(home, "demo"))["Hecho"]
+            self.assertNotIn("aplicado parcialmente", hecho_after)

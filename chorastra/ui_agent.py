@@ -171,6 +171,8 @@ def post_apply(store, tid: str, selection) -> dict:
     }
     for v in violations:
         res["conflicts"].append({"path": v["path"], "reason": agent._scope_violation_text(v, None)})
+    if violations:
+        res["partial"] = True
     if res["applied"]:
         store.set_meta(tid, "agent.applied", applied=res, undone=None)      # same shape as `chorastra apply`
         permisos.record(store, tid, "aplicar", "ui", archivos=res["applied"])
