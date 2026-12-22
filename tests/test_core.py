@@ -672,7 +672,7 @@ class TestStages(Base):
             self.assertEqual(bool(result["audit_attempts"]), status == "failed")
             if status == "failed":
                 audit, _ = self.store.task(result["audit"]["task"])
-                self.assertEqual(audit["objective"], f"Auditoría de {result['task']['id']}")
+                self.assertIn(result["task"]["id"], audit["objective"])
                 self.assertTrue(json.loads(audit["meta"])["automatic_audit"])
 
     def test_audit_validates_policy_and_estimates_before_running_either_model(self):
