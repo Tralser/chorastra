@@ -172,16 +172,17 @@ class TestPromptYParsePlan(unittest.TestCase):
         self.assertEqual(
             res["pasos"],
             [
-                {"n": 1, "ejecutor": "agy", "tarea": "Primera tarea", "valido": True, "motivo": None},
-                {"n": 2, "ejecutor": "ollama", "tarea": "Segunda tarea con | barra", "valido": True, "motivo": None},
+                {"n": 1, "ejecutor": "agy", "tipo": None, "tarea": "Primera tarea", "valido": True, "motivo": None},
+                {"n": 2, "ejecutor": "ollama", "tipo": None, "tarea": "Segunda tarea con | barra", "valido": True, "motivo": None},
                 {
                     "n": 3,
                     "ejecutor": "desconocido",
+                    "tipo": None,
                     "tarea": "Tercera tarea",
                     "valido": False,
                     "motivo": "disallowed executor: desconocido",
                 },
-                {"n": 4, "ejecutor": "agy", "tarea": "", "valido": False, "motivo": "empty task"},
+                {"n": 4, "ejecutor": "agy", "tipo": None, "tarea": "", "valido": False, "motivo": "empty task"},
             ],
         )
 
@@ -444,3 +445,32 @@ class TestRelevoIntegrado(unittest.TestCase):
         self.assertEqual(ejecutar(self.store, tid, None, True, say=said_run.append, run=run, home=self.home), 0)
         self.assertEqual(calls[0][4], "ask")
         self.assertTrue(any("text" in m.lower() and "folder" in m.lower() for m in said_run), said_run)
+
+    def test_parse_plan_explicit_step_type_overrides_verb_heuristic(self):
+        texto = "\n".join([
+            "STEP 1 | fake | edit | Inspect README and note versions",
+            "STEP 2 | fake | text | Update README wording ideas only",
+            "STEP 3 | fake | shell | Run arbitrary command",
+            "STEP 4 | fake | Legacy step without explicit type",
+        ])
+        parsed = orquesta.parse_plan(texto, ["fake"])
+        pasos = parsed["pasos"]
+        self.assertEqual(pasos[0]["tipo"], "edit")
+        self.assertTrue(pasos[0]["valido"])
+        self.assertEqual(pasos[1]["tipo"], "text")
+        self.assertTrue(pasos[1]["valido"])
+        self.assertFalse(pasos[2]["valido"])
+        self.assertIn("invalid step type", (pasos[2]["motivo"] or "").lower())
+        self.assertIsNone(pasos[3]["tipo"])
+
+        from chorastra.orquestar import is_code_step, render_plan
+        # Explicit type wins over verb guessing.
+        self.assertTrue(is_code_step(pasos[0]))
+        self.assertFalse(is_code_step(pasos[1]))
+        # Missing explicit type falls back to verb list.
+        self.assertFalse(is_code_step(pasos[3]))
+        self.assertTrue(is_code_step({"tarea": "Create helper.py", "tipo": None}))
+
+        rendered = render_plan("T-1", "fake", parsed, {"language": "en"})
+        self.assertIn("edit", rendered)
+        self.assertIn("text", rendered)

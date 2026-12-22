@@ -111,7 +111,7 @@ class ContractTests(unittest.TestCase):
             handler = SimpleNamespace(_store=lambda: store, _send=lambda code, data: sent.append((code, data)))
             ui_routes._post_plan_edit(handler, {"task": plan_tid, "step": 1, "text": "new"}, home)
             self.assertEqual(sent[-1][0], 200)
-            self.assertEqual(set(sent[-1][1].keys()), {"ok", "task", "step", "text"})
+            self.assertEqual(set(sent[-1][1].keys()), {"ok", "task", "step", "text", "type"})
 
     def test_cli_json_outputs_and_bundle_preferences_roundtrip(self):
         import json

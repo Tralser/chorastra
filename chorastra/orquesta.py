@@ -17,10 +17,13 @@ DEFECTO: dict[str, list[str]] = {
     "ejecutores": ["agy", "ollama"],
 }
 
+STEP_TYPES: tuple[str, ...] = ("edit", "text")
+
 PLAN_RULE: str = (
     "Return only a work plan. Do not execute anything, call tools, or run chorastra.\n"
     "Use at most eight steps, one line per step in this exact format:\n"
-    "STEP <number> | <executor> | <self-contained task on one line>\n"
+    "STEP <number> | <executor> | <edit|text> | <self-contained task on one line>\n"
+    "Use 'edit' for steps that create, modify, or delete files, and 'text' for explanations, reviews, or summaries.\n"
     "Choose each executor from the available executors below. "
     "Describe the tasks in the language of the objective.\n"
     "You may add a final line in this format:\n"
@@ -229,10 +232,24 @@ def parse_plan(texto: str, ejecutores: Iterable[str]) -> dict:
                 if rest_stripped.endswith("**"):
                     rest = rest_stripped[:-2]
 
+            tipo: str | None = None
+            tipo_error: str | None = None
             if "|" in rest:
-                ejecutor_raw, tarea_raw = rest.split("|", 1)
-                ejecutor = ejecutor_raw.strip()
-                tarea = tarea_raw.strip()
+                parts = [p.strip() for p in rest.split("|", 2)]
+                ejecutor = parts[0]
+                if len(parts) == 3:
+                    mid_low = parts[1].casefold()
+                    if mid_low in STEP_TYPES:
+                        tipo = mid_low
+                        tarea = parts[2]
+                    elif re.fullmatch(r"[a-z]+", mid_low):
+                        tipo_error = f"invalid step type: {parts[1]}"
+                        tarea = parts[2]
+                    else:
+                        _, tarea_raw = rest.split("|", 1)
+                        tarea = tarea_raw.strip()
+                else:
+                    tarea = parts[1]
             else:
                 ejecutor = rest.strip()
                 tarea = ""
@@ -240,6 +257,9 @@ def parse_plan(texto: str, ejecutores: Iterable[str]) -> dict:
             if ejecutor not in permitidos:
                 valido = False
                 motivo: str | None = f"disallowed executor: {ejecutor}"
+            elif tipo_error is not None:
+                valido = False
+                motivo = tipo_error
             elif not tarea:
                 valido = False
                 motivo = "empty task"
@@ -251,6 +271,7 @@ def parse_plan(texto: str, ejecutores: Iterable[str]) -> dict:
                 {
                     "n": int(m_paso.group("n")),
                     "ejecutor": ejecutor,
+                    "tipo": tipo,
                     "tarea": tarea,
                     "valido": valido,
                     "motivo": motivo,

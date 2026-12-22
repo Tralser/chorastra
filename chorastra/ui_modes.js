@@ -216,11 +216,28 @@ function planEntry(t, pl) {
     }
     const textSpan = el("span", "step-txt", s.tarea || uiText("no_task_label"));
     li.append(textSpan);
+    const stepType = (s.tipo || s.type || "").toLowerCase() === "edit" ? "edit" : (s.tipo || s.type || "").toLowerCase() === "text" ? "text" : "text";
+    const typeLabel = stepType === "edit" ? uiText("plan_step_type_edit") : uiText("plan_step_type_text");
     let m = !s.valido ? uiText("step_invalid", { reason: s.motivo || "?" }) : s.state === "on" ? uiText("executor_working", { who: nice(s.ejecutor) })
       : s.state === "ok" ? uiText("executor_done", { who: nice(s.ejecutor) }) : s.state === "bad" ? uiText("executor_failed", { who: nice(s.ejecutor) }) : nice(s.ejecutor);
     const sr = stepResults.get(s.n);
     if (sr && sr.summary_chars) m += ` · ${uiText("plan_handoff_badge", { chars: sr.summary_chars })}`;
     const whoEl = el("span", "who", m);
+    if (s.valido) {
+      if (canPickSteps) {
+        const typeBtn = ghostBtn(typeLabel, async () => {
+          const nextType = stepType === "edit" ? "text" : "edit";
+          const [code, res] = await api("/api/plan/edit", { task: t.id, step: s.n, type: nextType });
+          if (code !== 200) { showErr(res); return; }
+          s.tipo = res.type;
+          await refresh();
+        }, `${t.id}:type:${s.n}`);
+        typeBtn.setAttribute("aria-label", uiText("plan_step_type_aria", { step: s.n, type: typeLabel }));
+        whoEl.append(" ", typeBtn);
+      } else {
+        whoEl.append(" ", el("span", "pill", typeLabel));
+      }
+    }
     if (canPickSteps && s.valido) {
       const editBtn = ghostBtn(uiText("edit_short"), () => {
         const inp = el("input", "step-edit-in");

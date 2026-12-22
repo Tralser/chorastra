@@ -36,7 +36,10 @@ _CODE_STEP_RE = re.compile(
 
 
 def is_code_step(paso: dict) -> bool:
-    """Return True when a plan step appears to create or modify repository files."""
+    """Return True for `edit` steps; fall back to verb heuristic only when explicit type is missing."""
+    explicit = (paso or {}).get("tipo") or (paso or {}).get("type")
+    if isinstance(explicit, str) and explicit.strip():
+        return explicit.strip().casefold() == "edit"
     return bool(_CODE_STEP_RE.search(str((paso or {}).get("tarea") or "")))
 
 
@@ -353,10 +356,11 @@ def render_plan(tid: str, quien: str, plan: dict, cfg=None, *, theme: term.Theme
     if not plan["pasos"]:
         lines.extend(th.wrap(t("cli_orq_plan_empty").strip(), indent=2, color="warn"))
     for p in plan["pasos"]:
+        step_kind = "edit" if is_code_step(p) else "text"
         icon = th.icon("local") if p["valido"] else th.icon("error")
-        tag = f"{p['n']}. [{p['ejecutor']}]"
+        tag = f"{p['n']}. [{p['ejecutor']} {th.sym('dot')} {step_kind}]"
         body = p["tarea"] if p["valido"] else f"{p['tarea']}  {th.sym('error')} {p['motivo']}"
-        lines.extend(th.wrap_item(icon, tag, body, name_width=14, name_color="cyan" if p["valido"] else "error",
+        lines.extend(th.wrap_item(icon, tag, body, name_width=22, name_color="cyan" if p["valido"] else "error",
                                   detail_color="cream" if p["valido"] else "error"))
     if plan.get("riesgos"):
         lines.append("")

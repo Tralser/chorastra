@@ -512,6 +512,78 @@ class ModesPolishTests(unittest.TestCase):
             self.assertIn(btn, out["limitedTexts"])
             self.assertNotIn(btn, out["refusedTexts"])
 
+    def test_plan_step_type_toggle_in_api_and_ui(self):
+        from chorastra import ui_routes
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(Path(tmp) / "chorastra.db")
+            tid, _ = store.create_task(
+                "plan", "ship",
+                [{"provider": "fake", "model": None, "simulated": True, "prompt_sha": "a", "prompt_chars": 4}],
+                meta={
+                    "project": "demo",
+                    "plan": {
+                        "pasos": [{"n": 1, "ejecutor": "fake", "tipo": "text", "tarea": "Check app.py", "valido": True, "motivo": None}],
+                        "steps": [{"number": 1, "executor": "fake", "type": "text", "task": "Check app.py", "valid": True, "reason": None}],
+                        "riesgos": None,
+                    },
+                },
+            )
+            sent = {}
+
+            class _H:
+                def _store(self):
+                    return store
+
+                def _send(self, code, payload):
+                    sent["code"] = code
+                    sent["payload"] = payload
+
+            ui_routes._post_plan_edit(_H(), {"task": tid, "step": 1, "type": "edit"}, None)
+            self.assertEqual(sent["code"], 200)
+            self.assertEqual(sent["payload"]["type"], "edit")
+            meta = json.loads(store.task(tid)[0]["meta"])
+            self.assertEqual(meta["plan"]["pasos"][0]["tipo"], "edit")
+            self.assertEqual(meta["plan"]["steps"][0]["type"], "edit")
+            with self.assertRaises(ValueError):
+                ui_routes._post_plan_edit(_H(), {"task": tid, "step": 1, "type": "shell"}, None)
+
+        from ui_js_harness import node_available, run_ui_v2_probe
+        if node_available():
+            probe = r"""
+            (async () => {
+              const posted = [];
+              fetch = async (url, opt) => {
+                if (String(url) === "/api/plan/edit") {
+                  const body = JSON.parse(opt.body);
+                  posted.push(body);
+                  return { ok: true, status: 200, json: async () => ({ ok: true, task: body.task, step: body.step, text: "Check app.py", type: body.type }) };
+                }
+                return { ok: true, status: 200, json: async () => ({ seq: 0, providers: [], tasks: [], attempts: [], quotas: [], accounts: [], projects: ["demo"] }) };
+              };
+              const planTask = {
+                id: "T-p1", kind: "plan", status: "completed", objective: "ship", created_at: 100,
+                attempts: [{ id: "A-p1", provider: "fake", status: "succeeded", output: "" }],
+                orq: { plan: { pasos: [{ n: 1, ejecutor: "fake", tipo: "edit", tarea: "Check app.py", valido: true }], riesgos: null } },
+              };
+              S = { tasks: [planTask], attempts: planTask.attempts, providers: [] };
+              view = { kind: "chat", project: "demo", session: "s1" };
+              const pl = planOf([planTask]);
+              const node = planEntry(planTask, pl);
+              const findBtn = n => {
+                if (!n) return null;
+                if (n.tagName === "BUTTON" && n.dataset && n.dataset.k === "T-p1:type:1") return n;
+                for (const c of n.children || []) { const hit = findBtn(c); if (hit) return hit; }
+                return null;
+              };
+              const btn = findBtn(node);
+              await btn.onclick({ stopPropagation() {}, preventDefault() {} });
+              console.log(JSON.stringify({ label: btn ? btn.textContent : null, posted }));
+            })();
+            """
+            out = run_ui_v2_probe(probe, language="en")
+            self.assertEqual(out["label"], "edit")
+            self.assertEqual(out["posted"], [{"task": "T-p1", "step": 1, "type": "text"}])
+
     def test_ui_chat_syntax_clean(self):
         for name in ("ui_core.js", "ui_chat.js", "ui_modes.js", "ui_panels.js"):
             path = Path(ui.__file__).with_name(name)

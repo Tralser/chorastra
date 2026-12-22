@@ -819,13 +819,23 @@ def _post_cancel(h, body, root):
 def _post_plan_edit(h, body, _root):
     tid = str(body.get("task") or "").strip()
     step_n = body.get("step")
-    new_text = body.get("text")
+    has_text = "text" in body and body.get("text") is not None
+    raw_type = body.get("type") if "type" in body else body.get("tipo")
+    has_type = raw_type is not None
     if not tid.startswith("T-") or len(tid) > 40:
         raise ValueError("Invalid task ID")
     if type(step_n) is not int or step_n < 1:
         raise ValueError("Invalid step number")
-    if not isinstance(new_text, str) or not new_text.strip() or len(new_text) > 1000:
+    if not has_text and not has_type:
+        raise ValueError("Provide text or type to update")
+    new_text = body.get("text")
+    if has_text and (not isinstance(new_text, str) or not new_text.strip() or len(new_text) > 1000):
         raise ValueError("Step text must be between 1 and 1000 characters")
+    new_type = None
+    if has_type:
+        if not isinstance(raw_type, str) or raw_type.strip().casefold() not in ("edit", "text"):
+            raise ValueError("Step type must be 'edit' or 'text'")
+        new_type = raw_type.strip().casefold()
     st = h._store()
     task, _ = st.task(tid)
     if not task or task.get("kind") != "plan":
@@ -838,10 +848,19 @@ def _post_plan_edit(h, body, _root):
     target = next((p for p in pasos if p.get("n") == step_n and p.get("valido")), None)
     if target is None:
         return h._send(404, {"error": "Editable step not found"})
-    cleaned = " ".join(new_text.strip().splitlines())
-    target["tarea"] = cleaned
+    if has_text:
+        target["tarea"] = " ".join(new_text.strip().splitlines())
+    if new_type is not None:
+        target["tipo"] = new_type
+    if isinstance(plan.get("steps"), list):
+        for s_item in plan["steps"]:
+            if isinstance(s_item, dict) and s_item.get("number") == step_n:
+                if has_text:
+                    s_item["task"] = target["tarea"]
+                if new_type is not None:
+                    s_item["type"] = new_type
     st.set_meta(tid, "plan.edit", plan=plan)
-    return h._send(200, {"ok": True, "task": tid, "step": step_n, "text": cleaned})
+    return h._send(200, {"ok": True, "task": tid, "step": step_n, "text": target["tarea"], "type": target.get("tipo")})
 
 
 def _post_verdict(h, body, root):
