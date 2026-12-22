@@ -71,12 +71,16 @@ def _format_usage_line(u: dict, cfg, th: term.Theme) -> str:
     return f" {th.sym('dot')} ".join(parts)
 
 
-def render_task(task: dict, attempts: list[dict], cfg=None, *, theme: term.Theme | None = None) -> str:
-    """Render a task and all its attempts in Planetarium style without truncating useful content."""
+def render_task(task: dict, attempts: list[dict], cfg=None, *, theme: term.Theme | None = None,
+                compact: bool = False) -> str:
+    """Render a task and all its attempts in Planetarium style without truncating useful content.
+
+    `compact` leaves out what a conversation already shows: the task id, the question, and the totals.
+    """
     from .models import display_name
     th = term.current() if theme is None else theme
-    lines = [th.header(task["id"], status_label(task["status"], cfg)), ""]
-    if task.get("objective"):
+    lines = [] if compact else [th.header(task["id"], status_label(task["status"], cfg)), ""]
+    if task.get("objective") and not compact:
         lines.extend(th.wrap(task["objective"], indent=2, color="cream"))
 
     succeeded = 0
@@ -90,12 +94,12 @@ def render_task(task: dict, attempts: list[dict], cfg=None, *, theme: term.Theme
         icon = th.status_icon(x["status"])
         if x["status"] == "succeeded" and x["provider"] in ("codex", "claude", "agy", "agy-claude"):
             icon = th.icon("paid")
-        meta_bits = [status_label(x["status"], cfg)]
+        meta_bits = [] if compact and x["status"] == "succeeded" else [status_label(x["status"], cfg)]
         if x.get("duration_s") is not None:
-            meta_bits.append(f"{x['duration_s']}s")
+            meta_bits.append(f"{float(x['duration_s']):.1f} s")
         if x.get("model"):
             meta_bits.append(str(x["model"]))
-        if x.get("native_id"):
+        if x.get("native_id") and not compact:
             meta_bits.append(msg_text("cli_show_native_id", cfg, native_id=x["native_id"]))
         detail = f" {th.sym('dot')} ".join(meta_bits)
         lines.extend(th.wrap_item(icon, f"{label}{sim}", detail, name_width=12, detail_color=th.status_tone(x["status"])))
@@ -114,7 +118,7 @@ def render_task(task: dict, attempts: list[dict], cfg=None, *, theme: term.Theme
             detail = hint or f"[{x['error_class']}] {x['error'] or ''}".strip()
             lines.extend(th.wrap(detail, indent=4, color="warn" if hint else "error"))
 
-    if attempts:
+    if attempts and not compact:
         lines.append("")
         tone = "cyan" if succeeded == len(attempts) else ("warn" if succeeded else "error")
         lines.extend(
@@ -147,11 +151,11 @@ def _attempt_error_hint(task_id: str, provider: str, error_class: str | None, er
     return None
 
 
-def show(task, attempts, as_json=False, *, cfg=None, theme: term.Theme | None = None):
+def show(task, attempts, as_json=False, *, cfg=None, theme: term.Theme | None = None, compact: bool = False):
     if as_json:
         print(json.dumps({"task": task, "attempts": attempts}, ensure_ascii=False, indent=2, default=str))
         return
-    print(render_task(task, attempts, cfg, theme=theme))
+    print(render_task(task, attempts, cfg, theme=theme, compact=compact))
 
 
 def cmd_context(a):

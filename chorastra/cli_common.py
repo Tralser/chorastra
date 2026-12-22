@@ -117,27 +117,28 @@ def start_local(adapters, cfg):
     return served
 
 
-def _choose_symbols(question: str, repo: Path) -> list[str]:
-    """Select symbols from the question (no model) and print their scores to stderr."""
+def _choose_symbols(question: str, repo: Path, *, quiet: bool = False) -> list[str]:
+    """Select symbols from the question (no model) and, unless quiet, print their scores to stderr."""
     from .context import pick_symbols, symbol_terms
     hits = symbol_terms(question, repo)
     chosen = pick_symbols(hits)
-    if chosen:
+    if chosen and not quiet:
         scores = dict(hits)
         scored = ", ".join(f"{name}={scores[name]}" for name in chosen)
         print(msg_text("cli_symbols_chosen", scored=scored), file=sys.stderr)
     return chosen
 
 
-def find_terms(spec, question, repo):
+def find_terms(spec, question, repo, *, quiet=False):
     """'auto' derives terms from the question (deterministic); otherwise a comma-separated list."""
     if spec.strip().lower() == "auto":
         from .context import QUOTED, CODEISH, derive_terms
         strong = QUOTED.findall(question) + CODEISH.findall(question)
-        terms = [] if strong else _choose_symbols(question, repo)
+        terms = [] if strong else _choose_symbols(question, repo, quiet=quiet)
         if not terms:
             terms = derive_terms(question, repo)
-            print(msg_text("cli_terms_derived", terms=", ".join(terms) or msg_text("cli_none_paren")), file=sys.stderr)
+            if not quiet:
+                print(msg_text("cli_terms_derived", terms=", ".join(terms) or msg_text("cli_none_paren")), file=sys.stderr)
         if not terms:
             raise PolicyError(msg_text("cli_err_no_terms_found"))
         return terms

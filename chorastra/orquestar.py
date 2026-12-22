@@ -484,7 +484,8 @@ def render_orquestador(proyecto: str, roles: dict, cfg=None, *, theme: term.Them
     return "\n".join(lines)
 
 
-def render_plan(tid: str, quien: str, plan: dict, cfg=None, *, theme: term.Theme | None = None) -> str:
+def render_plan(tid: str, quien: str, plan: dict, cfg=None, *, theme: term.Theme | None = None,
+                hint: bool = True) -> str:
     from .models import display_name
     th = term.current() if theme is None else theme
     t = lambda key, **kw: messages.text(key, cfg, **kw)
@@ -507,8 +508,8 @@ def render_plan(tid: str, quien: str, plan: dict, cfg=None, *, theme: term.Theme
         lines.append("")
         lines.extend(th.wrap_item(th.icon("warn"), t("cli_plan_risks_label"), plan["riesgos"],
                                   name_width=10, name_color="warn", detail_color="cream"))
-    lines.append("")
-    lines.extend(th.summary_lines(t("cli_orq_plan_run_hint", task=tid), color="cream"))
+    if hint:
+        lines.extend(["", *th.summary_lines(t("cli_orq_plan_run_hint", task=tid), color="cream")])
     return "\n".join(lines)
 
 
@@ -551,7 +552,7 @@ def cmd_plan(a) -> int:
                            say=lambda m: print(m, file=sys.stderr), folder=getattr(a, "folder", None))
     t, atts = store.task(tid)
     quien = next(x["provider"] for x in atts if x["status"] == "succeeded")
-    print(render_plan(tid, quien, plan, cfg, theme=term.current()))
+    print(render_plan(tid, quien, plan, cfg, theme=term.current(), hint=not getattr(a, "quiet", False)))
     return 0 if plan["pasos"] else 3
 
 

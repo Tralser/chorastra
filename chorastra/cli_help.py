@@ -773,9 +773,9 @@ def build_parser(labels: dict[str, str]) -> argparse.ArgumentParser:
     x.add_argument("--por", dest="by", type=verdict_by_type, help=argparse.SUPPRESS)
     x.set_defaults(fn=cmd_verdict)
     x = s.add_parser("console", help=labels["cli_help_console"])
-    x.add_argument("--project", default="general", metavar="PROJECT", help=labels["cli_help_console_project"])
-    x.add_argument("--session", default="main", metavar="SESSION", help=labels["cli_help_console_session"])
-    x.add_argument("--mode", choices=["chat", "council", "audit", "plan", "agent"], default="chat",
+    x.add_argument("--project", metavar="PROJECT", help=labels["cli_help_console_project"])
+    x.add_argument("--session", metavar="SESSION", help=labels["cli_help_console_session"])
+    x.add_argument("--mode", choices=["chat", "council", "audit", "plan", "agent"],
                    help=labels["cli_help_console_mode"])
     x.add_argument("-p", "--provider", action="append", metavar="PROVIDER", help=labels["cli_help_console_provider"])
     x.add_argument("--folder", metavar="FOLDER", help=labels["cli_help_console_folder"])

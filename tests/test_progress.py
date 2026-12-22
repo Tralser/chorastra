@@ -59,7 +59,7 @@ class TestCliProgress(unittest.TestCase):
         line = term.strip_ansi(
             p.format_line("Gemini", "12 s", "preparing plan", step="step 2/4", detail="🔧 read_file app.py")
         )
-        self.assertIn("◐", line)
+        self.assertRegex(line, "[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]")
         self.assertIn("Gemini", line)
         self.assertIn("12 s", line)
         self.assertIn("step 2/4", line)
@@ -72,7 +72,7 @@ class TestCliProgress(unittest.TestCase):
         self.assertNotIn("\x1b[", ascii_line)
         ascii_line.encode("ascii")
         self.assertIn("edit_file main.py", ascii_line)
-        self.assertIn("~", ascii_line)
+        self.assertRegex(ascii_line, r"^ *[|/\\-] ")
 
     def test_run_with_progress_bilingual_non_streaming_step_and_activity(self):
         for lang, want_wait, want_step in (

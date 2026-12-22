@@ -23,6 +23,11 @@ _MEMORIA_LINE_RE = re.compile(r"^\s*(?:[-*•]\s+)?(?:\*{1,2}|_{1,2})?MEMORIA\s*
 _FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 
 
+def is_memory_line(line: str) -> bool:
+    """Return True for a standalone uppercase MEMORIA(...) line, which is internal and never shown."""
+    return bool(_MEMORIA_LINE_RE.match(line))
+
+
 def strip_memory_lines(text: str) -> str:
     """Hide standalone uppercase MEMORIA(...) lines outside code fences for display and copy."""
     in_fence = False

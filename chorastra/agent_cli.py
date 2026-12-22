@@ -116,7 +116,7 @@ def _cmd_agente(args) -> int:
     else:
         out.append("")
         out.append(workcopy.render(files, cfg, theme=th))
-        if files and not getattr(args, "continue_copy", None):
+        if files and not getattr(args, "continue_copy", None) and not getattr(args, "quiet", False):
             out.extend(["", *th.summary_lines(msg_text("cli_agent_next_apply", cfg, task=tid), color="cream")])
     print("\n".join(out))
     return 0 if (rows and rows[0]["status"] == "succeeded") else 1

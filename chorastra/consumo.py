@@ -432,6 +432,8 @@ def preview(a, store, adapters, prompt: str, cfg=None, *, breakdown: list[dict] 
         print(render_breakdown(breakdown, cfg, theme=th), file=sys.stderr)
         if detail:
             print("", file=sys.stderr)
+    if getattr(a, "quiet", False) and not any(x.commercial for x in adapters):
+        detail = ""                             # nothing to warn about: local answers cost no quota
     if detail:
         msg = messages.text("consumo_preview_prefix", cfg, detail=detail)
         out_lines = th.summary_lines(msg, color="cream") if est_only else th.wrap(msg, indent=2, color="muted")

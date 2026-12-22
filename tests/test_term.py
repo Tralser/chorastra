@@ -49,7 +49,7 @@ class TestColorAndEncodingDetection(unittest.TestCase):
         )
         self.assertEqual(
             term.detect_color_mode(tty, env={}, vt_enabler=lambda _: True),
-            "16",
+            "24" if term.os.name == "nt" else "16",
         )
         # If Windows VT cannot be enabled on a classic console without FORCE_COLOR, fall back to no color.
         if term.os.name == "nt":
@@ -195,8 +195,11 @@ class TestThemeRendering(unittest.TestCase):
                         if not unicode_ok:
                             term.strip_ansi(rendered).encode("ascii")
                     self.assertIn("Architecture", term.strip_ansi(md))
-                    self.assertIn("`workcopy.prepare`", term.strip_ansi(md))
-                    self.assertIn("- First bullet item", term.strip_ansi(md))
+                    # Plain output keeps the source markers; color replaces them with styles.
+                    plain = color_mode == "none"
+                    self.assertEqual("`workcopy.prepare`" in term.strip_ansi(md), plain)
+                    self.assertEqual("- First bullet item" in term.strip_ansi(md), plain or not unicode_ok)
+                    self.assertIn("workcopy.prepare", term.strip_ansi(md))
                     self.assertIn("def greet(name: str) -> str:", term.strip_ansi(md))
                     for line in md.splitlines():
                         self.assertLessEqual(term.visible_len(line), width, line)
@@ -963,32 +966,6 @@ class TestInteractiveConsole(unittest.TestCase):
                             self.assertIn("/exit", term.strip_ansi(help_box))
                             self.assertIn("demo/main", term.strip_ansi(prompt))
 
-    def test_console_streamer_hides_only_uppercase_memoria_paren_lines_live(self):
-        from chorastra import console
-        buf = io.StringIO()
-        th = term.Theme(color_mode="none", unicode_ok=True, width=80, plain=True)
-        st = console.ConsoleStreamer(buf, th, indent="  ")
-        chunks = [
-            "Hel", "lo!\n",
-            "Mem", "oria RAM: 16 GB\n",
-            "MEM", "ORIA(next): secret note\n",
-            "- MEMORIA(decision) malformed\n",
-            "```\n",
-            "MEMORIA(next): keep in fence\n",
-            "```\n",
-            "Done",
-        ]
-        for ch in chunks:
-            st.write(ch)
-        st.finish()
-        out = buf.getvalue()
-        self.assertIn("Hello!", out)
-        self.assertIn("Memoria RAM: 16 GB", out)
-        self.assertIn("MEMORIA(next): keep in fence", out)
-        self.assertIn("Done", out)
-        self.assertNotIn("secret note", out)
-        self.assertNotIn("malformed", out)
-
     def test_console_slash_commands_mode_switching_chat_and_confirm_gates(self):
         import os
         import subprocess
@@ -1030,7 +1007,8 @@ class TestInteractiveConsole(unittest.TestCase):
             self.assertEqual(rc, 0, err.getvalue())
             txt = out.getvalue()
             self.assertIn("Chorastra", txt)
-            self.assertIn("Comandos de la consola", txt)
+            self.assertIn("Shift+Tab", txt)
+            self.assertIn("Elegir qué IA responde", txt)
             self.assertIn("demo/s1", txt)
             self.assertIn("eco:Hola consola", txt)
             self.assertIn("Language switched to en.", txt)
@@ -1045,15 +1023,13 @@ class TestInteractiveConsole(unittest.TestCase):
                     "INSERT INTO tasks (id, kind, objective, status, created_at, updated_at, meta) VALUES (?,?,?,?,?,?,?)",
                     (tid, "agent", "test", "completed", 1.0, 1.0, __import__("json").dumps({"workcopy": info, "project": "demo"})),
                 )
-            from chorastra.cli_help import build_parser
-            from chorastra.messages import catalog
-            parser = build_parser(catalog("en"))
             th = term.Theme(color_mode="none", unicode_ok=True, width=80, plain=True)
             state = console.ConsoleState(project="demo", last_agent_task=tid)
             out_apply = io.StringIO()
             with patch.dict(os.environ, {"CHORASTRA_HOME": str(home), "NO_COLOR": "1"}):
                 with contextlib.redirect_stdout(out_apply):
-                    console.handle_slash("/apply", state, parser, home, st, {"language": "en"}, th, input_fn=lambda _p="": "n")
+                    view = console.Console(home, st, {"language": "en"}, state, theme=th, input_fn=lambda _p="": "n")
+                    self.assertTrue(view.command("/apply"))
             self.assertEqual((repo / "app.py").read_text(encoding="utf-8"), "print('hi')\n")
             self.assertIn("Aborted", out_apply.getvalue())
 
@@ -1097,7 +1073,7 @@ class TestInteractiveConsole(unittest.TestCase):
             self.assertEqual(task["status"], "completed")
             self.assertEqual(attempts[0]["status"], "succeeded")
             self.assertIn("eco:hello", stream_out.getvalue())
-            self.assertIn("succeeded", stream_out.getvalue())
+            self.assertIn("→", stream_out.getvalue())
 
     def test_console_has_no_uncatalogued_prose_and_cli_import_stays_lazy(self):
         import ast

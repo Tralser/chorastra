@@ -35,6 +35,7 @@ def _note_err(text: str, color: str = "muted") -> None:
 
 def cmd_ask(a, *, stream_runner=None):
     home, store, cfg = ctx()
+    note = (lambda _text: None) if getattr(a, "quiet", False) else _note_err     # the console shows only the answer
     from .guard import check_nesting
     check_nesting(store)
     if getattr(a, "template", None) is not None:
@@ -51,7 +52,7 @@ def cmd_ask(a, *, stream_runner=None):
     if getattr(a, "more", None):          # multiple questions, one call, one fixed overhead
         from .consumo import group_questions
         a.prompt = group_questions([a.prompt] + a.more)
-        _note_err(msg_text("cli_grouped_questions", cfg, count=len(a.more) + 1))
+        note(msg_text("cli_grouped_questions", cfg, count=len(a.more) + 1))
     resume = None
     if a.continue_from:   # resume native session from a previous attempt to reuse provider cache
         prev = store.query("SELECT provider, native_id, status FROM attempts WHERE id=?", (a.continue_from,))
@@ -90,7 +91,7 @@ def cmd_ask(a, *, stream_runner=None):
         # quota and pre_send_checks requires an observation again before sending anything
         adapters, route_reasons = route(store, cfg, ad.registry(cfg), a.data, n=n, prefer=a.prefer,
                                        kind="council" if n > 1 else "ask", images=len(imgs))
-        _note_err(msg_text("cli_routed", cfg, reasons="; ".join(route_reasons)))
+        note(msg_text("cli_routed", cfg, reasons="; ".join(route_reasons)))
     else:
         adapters = resolve_adapters(a.provider, ad.registry(cfg), cfg)
     from .images import TOKENS_PER_IMAGE_MAX, prompt_note
@@ -147,7 +148,7 @@ def cmd_ask(a, *, stream_runner=None):
         mention_res = resolve_mentions(a.prompt, repo_root, budget, cfg, strict=True)
         if mention_res["items"]:
             attached = ", ".join(f"{m['raw']} (~{m['tokens']} tok)" for m in mention_res["items"])
-            _note_err(msg_text("cli_mentions_attached", cfg, items=attached))
+            note(msg_text("cli_mentions_attached", cfg, items=attached))
         checks_block = ""
         if getattr(a, "with_checks", False):
             from .pruebas import project_failures
@@ -205,9 +206,8 @@ def cmd_ask(a, *, stream_runner=None):
                 prefix_parts.append(pk["text"])
                 r = ratio(pk)
                 ratio_str = msg_text("cli_session_ratio", cfg, pct=f"{r:.0%}") if r is not None else ""
-                _note_err(msg_text("cli_session_summary", cfg, project=a.project, session=a.session,
-                                   budget=pk["presupuesto"], chars=pk["chars"], tokens=pk["chars"] // 4,
-                                   ratio=ratio_str, layers=pk["capas"]))
+                note(msg_text("cli_session_summary", cfg, project=a.project, session=a.session,
+                                   chars=pk["chars"], tokens=pk["chars"] // 4, ratio=ratio_str))
                 if pk.get("resumen_error"):
                     _note_err(msg_text("cli_warn_local_summary", cfg, error=pk["resumen_error"]), color="warn")
         else:
@@ -237,7 +237,7 @@ def cmd_ask(a, *, stream_runner=None):
                 prefix_parts.append(kn["text"])
                 if hist is not None:
                     hist["conocimiento"] = kn["fragmentos"]
-                _note_err(msg_text("cli_project_knowledge_attached", cfg, count=len(kn["fragmentos"]), chars=kn["chars"]))
+                note(msg_text("cli_project_knowledge_attached", cfg, count=len(kn["fragmentos"]), chars=kn["chars"]))
         if prefix_parts:
             prompt = "\n\n".join(prefix_parts) + "\n\n## Current question\n" + prompt
     memo = None
@@ -247,28 +247,28 @@ def cmd_ask(a, *, stream_runner=None):
             memo = brief(store, a.memory, a.prompt, cfg.get("memory_char_budget", 3000), cfg=cfg)
             mem_chars += len(memo["text"])
             prompt += f"\n\n{memo['text']}{MEMORY_RULE}"
-            _note_err(msg_text("cli_memory_attached", cfg, included=len(memo["included"]), total=memo["notes_total"],
+            note(msg_text("cli_memory_attached", cfg, included=len(memo["included"]), total=memo["notes_total"],
                                tokens=memo["tokens_est"]))
     elif a.session:              # in a chat, memory is already in the package; only ask to propose new items
         from .memory import MEMORY_RULE
         prompt += MEMORY_RULE
     if context and a.effort is None and any(x.commercial for x in adapters):
         a.effort = cfg.get("context_effort", "low")   # bounded question with attached context
-        _note_err(msg_text("cli_effort_context_rule", cfg, effort=a.effort))
+        note(msg_text("cli_effort_context_rule", cfg, effort=a.effort))
     if a.model and len(adapters) > 1:
         raise PolicyError(msg_text("cli_err_model_single_provider", cfg))
     kind = "council" if len(adapters) > 1 else "ask"
     a.models = [pick_model(cfg, x, kind, a.model, a.effort) for x in adapters]
     for x, (m, src) in zip(adapters, a.models):
         if x.commercial:
-            _note_err(msg_text("cli_model_chosen", cfg, provider=x.name,
+            note(msg_text("cli_model_chosen", cfg, provider=x.name,
                                model=m or msg_text("cli_model_client_choice", cfg), source=src))
     audit_model = pick_model(cfg, auditor, "critique", a.auditor_model, a.effort)[0] if auditor else None
     if auditor and auditor.name == adapters[0].name:
         if not (a.models[0][0] and audit_model and a.models[0][0] != audit_model):
             raise PolicyError(msg_text("cli_err_audit_different_model", cfg))
     if auditor and a.estimate_only:
-        _note_err(msg_text("cli_audit_estimate_note", cfg))
+        note(msg_text("cli_audit_estimate_note", cfg))
     breakdown = [
         {"key": "instructions", "chars": 0 if "instructions" in excluded else inst_chars,
          "tokens": 0 if "instructions" in excluded else inst_chars // 4,
@@ -447,11 +447,12 @@ def _ask_run(a, store, cfg, home, adapters, prompt, resume, route_reasons, selec
               **({"handoff": (getattr(a, "handoff", None) or "").strip()} if (getattr(a, "handoff", None) or "").strip() else {}),
               **({"audit": {"provider": auditor.name, "model": audit_model, "status": "pending"}} if auditor else {})})
     err_th = term.current(sys.stderr)
-    for line in err_th.wrap(msg_plural("cli_task_created", len(adapters), cfg, task=tid), indent=2, color="muted"):
-        print(line, file=sys.stderr)
     from .runner import run_task
     from . import cli as _cli
     use_stream = stream_runner is not None and len(adapters) == 1 and not auditor and not a.json
+    if not getattr(a, "quiet", False):
+        for line in err_th.wrap(msg_plural("cli_task_created", len(adapters), cfg, task=tid), indent=2, color="muted"):
+            print(line, file=sys.stderr)
     if use_stream:
         task, attempts = stream_runner(
             store, tid, aids[0], adapters[0], a.models[0][0], prompt, home, cfg, a,
@@ -480,9 +481,9 @@ def _ask_run(a, store, cfg, home, adapters, prompt, resume, route_reasons, selec
     elif use_stream:
         rc = 0 if task["status"] == "completed" else 3
     else:
-        show(task, attempts, a.json, cfg=cfg)
+        show(task, attempts, a.json, cfg=cfg, compact=getattr(a, "quiet", False))
         rc = 0 if task["status"] == "completed" else 3
-    if props:
+    if props and not getattr(a, "quiet", False):
         for line in err_th.wrap(msg_text("cli_pending_proposals_hint", cfg, count=len(props)), indent=2, color="warn"):
             print(line, file=sys.stderr)
     return rc
@@ -491,6 +492,7 @@ def _ask_run(a, store, cfg, home, adapters, prompt, resume, route_reasons, selec
 def _audit_after_ask(a, store, cfg, home, task, attempts, auditor, model, imgs):
     from .stages import answers, review_prompt
 
+    quiet = getattr(a, "quiet", False)
     audit_task = None
     audit_attempts = []
     error = None
@@ -503,7 +505,7 @@ def _audit_after_ask(a, store, cfg, home, task, attempts, auditor, model, imgs):
             prompt = review_prompt("audit", task, attempts)
             audit_task, audit_attempts = _run_review(
                 store, home, cfg, "critique", task, auditor, model, prompt, a.data, a.effort, a.timeout,
-                imgs=imgs, session={"project": a.project, "session": a.session} if a.session else {},
+                imgs=imgs, session={"project": a.project, "session": a.session} if a.session else {}, quiet=quiet,
             )
             status = audit_task["status"]
         except (OSError, PolicyError, ValueError) as exc:
@@ -525,9 +527,9 @@ def _audit_after_ask(a, store, cfg, home, task, attempts, auditor, model, imgs):
         print(json.dumps({"task": task, "attempts": attempts, "audit": audit,
                           "audit_attempts": audit_attempts}, ensure_ascii=False, indent=2))
     else:
-        show(task, attempts, cfg=cfg)
+        show(task, attempts, cfg=cfg, compact=quiet)
         if audit_task:
-            show(audit_task, audit_attempts, cfg=cfg)
+            show(audit_task, audit_attempts, cfg=cfg, compact=quiet)
         if error:
             print(msg_text("cli_audit_error_line", cfg, error=error), file=sys.stderr)
     return 0 if status == "completed" else 3
@@ -596,18 +598,20 @@ def cmd_follow(a):
 
 
 def _run_review(store, home, cfg, op, source, adapter, model, prompt, data, effort, timeout,
-                *, imgs=None, session=None, automatic_audit=None):
+                *, imgs=None, session=None, automatic_audit=None, quiet=False):
     from .runner import run_task
     served = start_local([adapter], cfg)
     if automatic_audit is None:
         automatic_audit = session is not None
     try:
-        tid, aids = store.create_task(op, f"{'Auditoría' if automatic_audit else op} de {source['id']}", [{
+        title = msg_text("cli_review_title_audit" if automatic_audit else f"cli_review_title_{op}", cfg, task=source["id"])
+        tid, aids = store.create_task(op, title, [{
             "provider": adapter.name, "model": model, "simulated": adapter.simulated,
             "prompt_sha": prompt_sha(prompt), "prompt_chars": len(prompt)}],
             meta={"data": data, "prompt": prompt, "source_task": source["id"], "effort": effort,
                   "automatic_audit": automatic_audit, **(session or {})}, parent_id=source["id"])
-        print(msg_text("cli_review_task_created", cfg, task=tid, op=op, source=source["id"], provider=adapter.name), file=sys.stderr)
+        if not quiet:
+            _note_err(msg_text("cli_review_task_created", cfg, task=tid, op=op, source=source["id"], provider=adapter.name))
         from . import cli as _cli
         return _cli._run_with_progress(
             lambda: run_task(store, tid, [(aids[0], adapter, model)], prompt, home / "runs",

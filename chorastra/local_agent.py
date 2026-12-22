@@ -127,7 +127,7 @@ def build_local_prompt_info(
     terms: list[str] = []
     if listed:
         try:
-            terms = find_terms("auto", task, root)
+            terms = find_terms("auto", task, root, quiet=True)
         except PolicyError:
             terms = []
     sel_excerpts: dict[str, str] = {}

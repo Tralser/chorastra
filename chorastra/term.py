@@ -10,19 +10,21 @@ import re
 import shutil
 import sys
 import textwrap
+import time
+import unicodedata
 from typing import Iterable, Sequence
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 _RESET = "\x1b[0m"
 
 # Planetarium palette from chorastra/ui_v2.html: ((R, G, B), 16-color SGR code)
-PALETTE: dict[str, tuple[tuple[int, int, int], str]] = {
+PALETTE: dict[str, tuple[tuple[int, int, int] | None, str]] = {
     "brass_bright": ((240, 176, 70), "93"),
     "brass": ((201, 164, 92), "33"),
     "cyan": ((90, 210, 198), "96"),
-    "cream": ((232, 225, 210), "97"),
+    "cream": (None, ""),                        # the terminal's own foreground: readable on light and dark themes
     "muted": ((168, 154, 124), "90"),
-    "faint": ((111, 103, 84), "90"),
+    "faint": ((138, 127, 102), "90"),
     "ok": ((156, 201, 138), "32"),
     "warn": ((240, 176, 70), "93"),
     "error": ((232, 115, 94), "91"),
@@ -140,9 +142,39 @@ def strip_ansi(text: str) -> str:
     return ANSI_RE.sub("", text)
 
 
+def char_width(ch: str) -> int:
+    """Return how many terminal cells one character occupies (0, 1, or 2)."""
+    if ch < "\u0300":
+        return 1
+    if unicodedata.combining(ch) or ch in "\u200b\u200d\ufe0e\ufe0f":
+        return 0
+    return 2 if unicodedata.east_asian_width(ch) in "WF" else 1
+
+
 def visible_len(text: str) -> int:
-    """Return the printable character count of text, ignoring ANSI escapes."""
-    return len(strip_ansi(text))
+    """Return the number of terminal cells text occupies, ignoring ANSI escapes."""
+    clean = strip_ansi(text)
+    return len(clean) if clean.isascii() else sum(map(char_width, clean))
+
+
+# --- Cursor control for interactive views. Only this module writes escape sequences. ---
+ESCAPE = "\x1b"                             # also starts the key sequences terminals send
+HIDE_CURSOR = "\x1b[?25l"
+SHOW_CURSOR = "\x1b[?25h"
+CLEAR_DOWN = "\x1b[J"
+PASTE_ON = "\x1b[?2004h"
+PASTE_OFF = "\x1b[?2004l"
+_SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+
+
+def cursor_up(rows: int) -> str:
+    """Return the sequence that moves the cursor up, or nothing for zero rows."""
+    return f"\x1b[{rows}A" if rows > 0 else ""
+
+
+def cursor_right(cells: int) -> str:
+    """Return the sequence that moves the cursor right, or nothing for zero cells."""
+    return f"\x1b[{cells}C" if cells > 0 else ""
 
 
 def enable_windows_vt(stream=None) -> bool:
@@ -189,6 +221,7 @@ def detect_color_mode(stream=None, env=None, plain: bool = False, vt_enabler=Non
         or term_prog in ("vscode", "iterm.app", "wezterm", "hyper", "ghostty", "alacritty")
         or "truecolor" in term_env
         or "24bit" in term_env
+        or (os.name == "nt" and is_tty)         # every Windows console with VT support accepts 24-bit color
     ):
         return "24"
     return "16"
@@ -297,11 +330,9 @@ class Theme:
         if dim:
             codes.append("2")
         if color and color in PALETTE:
-            (r, g, b), sgr16 = PALETTE[color]
-            if self.color_mode == "24":
-                codes.append(f"38;2;{r};{g};{b}")
-            else:
-                codes.append(sgr16)
+            rgb, sgr16 = PALETTE[color]
+            if rgb is not None:
+                codes.append("38;2;{};{};{}".format(*rgb) if self.color_mode == "24" else sgr16)
         if not codes:
             return text
         return f"\x1b[{';'.join(codes)}m{text}{_RESET}"
@@ -313,6 +344,12 @@ class Theme:
         if name == "brand" and color is None and self.unicode_ok and self.color_mode != "none":
             return mark + self.style("˙", "brass_bright")
         return mark
+
+    def spinner(self) -> str:
+        """Return the current frame of the working indicator."""
+        if not self.unicode_ok:
+            return self.style("|/-\\"[int(time.monotonic() * 6) % 4], "brass_bright")
+        return self.style(_SPINNER[int(time.monotonic() * 10) % len(_SPINNER)], "brass_bright")
 
     def dot(self, spaced: bool = True) -> str:
         """Return the styled inline separator."""
@@ -747,125 +784,42 @@ class Theme:
         return out
 
     def inline_markdown(self, text: str, base_color: str = "cream") -> str:
-        """Style inline `code` and **bold** spans while keeping visible characters identical."""
+        """Style inline `code`, **bold**, and links on one line."""
         clean = self.safe(text)
         if not clean or self.color_mode == "none":
             return clean
-        out: list[str] = []
-        pos = 0
-        for m in re.finditer(r"(`[^`\n]+`|\*\*[^*\n]+\*\*)", clean):
-            if m.start() > pos:
-                out.append(self.style(clean[pos:m.start()], base_color))
-            tok = m.group(0)
-            if tok.startswith("`"):
-                out.append(self.style(tok, "cyan"))
-            else:
-                out.append(self.style(tok, "cream", bold=True))
-            pos = m.end()
-        if pos < len(clean):
-            out.append(self.style(clean[pos:], base_color))
-        return "".join(out)
+        return "".join(self.style(t, c, bold=b) for t, c, b in _inline_spans(clean, base_color))
+
+    def wrap_inline(self, text: str, width: int, base_color: str = "cream", *, bold: bool = False) -> list[str]:
+        """Word-wrap one line of inline Markdown to `width` cells, keeping styles across line breaks."""
+        clean = self.safe(text)
+        spans = [(clean, base_color, False)] if self.color_mode == "none" else _inline_spans(clean, base_color)
+        cells = [(ch, (color, heavy or bold)) for part, color, heavy in spans for ch in part]
+        rows = []
+        for start, end in wrap_offsets([ch for ch, _ in cells], max(1, width)):
+            row, pos = [], start
+            while pos < end:
+                stop = pos
+                while stop < end and cells[stop][1] == cells[pos][1]:
+                    stop += 1
+                color, heavy = cells[pos][1]
+                row.append(self.style("".join(ch for ch, _ in cells[pos:stop]), color, bold=heavy))
+                pos = stop
+            rows.append("".join(row))
+        return rows
+
+    def wrap_plain(self, text: str, width: int, color: str = "cream", *, bold: bool = False) -> list[str]:
+        """Word-wrap literal text to `width` cells without reading it as Markdown."""
+        clean = self.safe(text)
+        return [self.style(clean[a:b], color, bold=bold) for a, b in wrap_offsets(clean, max(1, width))]
 
     def markdown(self, text: str, *, indent: int = 2) -> str:
-        """Render model markdown cleanly for terminal reading (headings, code fences, lists, quotes)."""
-        clean = self.safe(text or "")
-        if not clean.strip():
+        """Render model Markdown for terminal reading (headings, code, lists, quotes, and tables)."""
+        if not (text or "").strip():
             return ""
-        pad = " " * max(0, indent)
-        bar = self.style(self.sym("bar"), "faint")
-        rule_ch = self.sym("rule")
-        out: list[str] = []
-        in_fence = False
-        fence_marker = ""
-
-        for raw_line in clean.splitlines():
-            stripped = raw_line.strip()
-            fence_m = re.match(r"^\s*(`{3,}|~{3,})(.*)$", raw_line)
-            if fence_m:
-                ticks, info = fence_m.group(1), fence_m.group(2).strip()
-                if not in_fence:
-                    in_fence = True
-                    fence_marker = ticks[0] * len(ticks)
-                    lang = info.split()[0] if info else ""
-                    top = self.sym("corner_top") + rule_ch
-                    tail = rule_ch * 10
-                    if lang:
-                        out.append(f"{pad}{self.style(top, 'faint')} {self.style(lang, 'brass')} {self.style(tail, 'faint')}")
-                    else:
-                        out.append(f"{pad}{self.style(top + tail, 'faint')}")
-                    continue
-                if ticks.startswith(fence_marker[0]) and len(ticks) >= len(fence_marker) and not info:
-                    in_fence = False
-                    fence_marker = ""
-                    bot = self.sym("corner_bot") + (rule_ch * 11)
-                    out.append(f"{pad}{self.style(bot, 'faint')}")
-                    continue
-
-            if in_fence:
-                out.append(f"{pad}{bar} {self.style(raw_line, 'cyan')}")
-                continue
-
-            if not stripped:
-                out.append("")
-                continue
-
-            # Horizontal rule
-            if re.fullmatch(r"([-*_])\s*\1\s*\1[\s\1]*", stripped):
-                out.append(self.rule(indent=indent))
-                continue
-
-            # ATX headings
-            head_m = re.match(r"^\s*(#{1,6})\s+(.+?)\s*$", raw_line)
-            if head_m:
-                lvl = len(head_m.group(1))
-                title = head_m.group(2)
-                tone = "brass_bright" if lvl == 1 else ("brass" if lvl == 2 else "cyan")
-                wrapped = textwrap.wrap(title, width=max(20, self.width - len(pad)), break_long_words=True, break_on_hyphens=False) or [title]
-                for wline in wrapped:
-                    out.append(f"{pad}{self.style(wline, tone, bold=True)}")
-                continue
-
-            # Markdown table row: keep intact without word-wrapping
-            if stripped.startswith("|") and stripped.endswith("|") and stripped.count("|") >= 2:
-                out.append(f"{pad}{self.inline_markdown(raw_line.strip(), 'cream')}")
-                continue
-
-            # Blockquote
-            quote_m = re.match(r"^\s*>\s?(.*)$", raw_line)
-            if quote_m:
-                q_bar = f"{pad}{self.style(self.sym('bar'), 'brass')} "
-                q_body = quote_m.group(1)
-                avail = max(16, self.width - len(pad) - 2)
-                q_lines = textwrap.wrap(q_body, width=avail, break_long_words=True, break_on_hyphens=False) or [""]
-                for ql in q_lines:
-                    out.append(f"{q_bar}{self.inline_markdown(ql, 'muted')}")
-                continue
-
-            # Bullet or numbered list item (preserves marker verbatim for copy/paste)
-            list_m = re.match(r"^(\s*)([-*+]|\d+[.)])(\s+)(.+)$", raw_line)
-            if list_m:
-                extra_ws, marker, gap_ws, item_body = list_m.groups()
-                nesting = min(8, len(extra_ws))
-                item_prefix_plain = f"{pad}{' ' * nesting}{marker} "
-                item_prefix_styled = f"{pad}{' ' * nesting}{self.style(marker, 'brass')} "
-                cont_plain = " " * len(item_prefix_plain)
-                avail = max(16, self.width - len(item_prefix_plain))
-                chunks = textwrap.wrap(item_body, width=avail, break_long_words=True, break_on_hyphens=False) or [item_body]
-                out.append(f"{item_prefix_styled}{self.inline_markdown(chunks[0], 'cream')}")
-                for extra in chunks[1:]:
-                    out.append(f"{cont_plain}{self.inline_markdown(extra, 'cream')}")
-                continue
-
-            # Standard prose line: wrap cleanly to terminal width
-            avail = max(16, self.width - len(pad))
-            chunks = textwrap.wrap(raw_line.strip(), width=avail, break_long_words=True, break_on_hyphens=False) or [raw_line.strip()]
-            for ch in chunks:
-                out.append(f"{pad}{self.inline_markdown(ch, 'cream')}")
-
-        if in_fence:
-            bot = self.sym("corner_bot") + (rule_ch * 11)
-            out.append(f"{pad}{self.style(bot, 'faint')}")
-        return "\n".join(out)
+        view = MarkdownView(self, indent=indent)
+        rows = [row for line in text.splitlines() for row in view.feed(line)]
+        return "\n".join(rows + view.close())
 
     def diff_hunk(
         self,
@@ -915,16 +869,180 @@ class Theme:
             o_col = f"{o_no:>{ln_w}}" if o_no is not None else (" " * ln_w)
             n_col = f"{n_no:>{ln_w}}" if n_no is not None else (" " * ln_w)
             gutter = self.style(f"{o_col} {n_col} {bar}", "faint")
-            safe_txt = self.safe(raw_text)
-            if op == "+":
-                body = self.style(f"+{safe_txt}", "ok")
-            elif op == "-":
-                body = self.style(f"-{safe_txt}", "error")
-            elif op == "\\":
-                body = self.style(f" {safe_txt}", "muted")
+            sign = op if op in "+-" else " "
+            tone = {"+": "ok", "-": "error", "\\": "muted"}.get(op, "cream")
+            more = self.style(f"{' ' * ln_w} {' ' * ln_w} {bar}", "faint")
+            room = self.width - visible_len(pad) - 2 * ln_w - 5
+            for n, row in enumerate(self.wrap_plain(raw_text, room, tone) if self.color_mode != "none" else [self.safe(raw_text)]):
+                out.append(f"{pad}{more if n else gutter} {self.style(' ' if n else sign, tone)}{row}")
+        return out
+
+
+_INLINE_RE = re.compile(r"`([^`\n]+)`|\*\*([^*\n]+)\*\*|\[([^\]\n]+)\]\((https?://[^)\s]+)\)")
+
+
+def _inline_spans(text: str, base_color: str) -> list[tuple[str, str, bool]]:
+    """Split inline Markdown into `(text, color, bold)` spans without its markers."""
+    spans: list[tuple[str, str, bool]] = []
+    pos = 0
+    for m in _INLINE_RE.finditer(text):
+        spans.append((text[pos:m.start()], base_color, False))
+        if m.group(1):
+            spans.append((m.group(1), "cyan", False))
+        elif m.group(2):
+            spans.append((m.group(2), base_color, True))
+        else:
+            spans.extend([(m.group(3), base_color, True), (f" ({m.group(4)})", "muted", False)])
+        pos = m.end()
+    spans.append((text[pos:], base_color, False))
+    return [s for s in spans if s[0]]
+
+
+def wrap_offsets(chars: Sequence[str], width: int) -> list[tuple[int, int]]:
+    """Return `(start, end)` offsets that wrap `chars` to `width` cells, at spaces when possible."""
+    rows: list[tuple[int, int]] = []
+    start, used, last_space = 0, 0, -1
+    i, n = 0, len(chars)
+    while i < n:
+        w = char_width(chars[i])
+        if used + w > width and i > start:
+            if chars[i] == " ":
+                rows.append((start, i))
+                start = i + 1
+            elif last_space > start:
+                rows.append((start, last_space))
+                start = last_space + 1
             else:
-                body = self.style(f" {safe_txt}", "cream")
-            out.append(f"{pad}{gutter} {body}")
+                rows.append((start, i))
+                start = i
+            i, used, last_space = start, 0, -1
+            continue
+        if chars[i] == " ":
+            last_space = i
+        used += w
+        i += 1
+    rows.append((start, n))
+    return rows
+
+
+class MarkdownView:
+    """Render Markdown one source line at a time, so a streaming answer looks like the finished one."""
+
+    def __init__(self, theme: Theme, *, indent: int = 2):
+        self.theme = theme
+        self.indent = max(0, indent)
+        self.pad = " " * self.indent
+        self.width = max(16, min(theme.width - 1, 100) - self.indent)
+        self.fence = ""
+        self.table: list[str] = []
+
+    def feed(self, line: str) -> list[str]:
+        """Return the finished rows for one complete source line."""
+        if not self.fence and self._is_table(line):
+            self.table.append(line)
+            return []
+        return self._flush_table() + self._line(self.theme.safe(line.expandtabs(4)))
+
+    def preview(self, partial: str) -> list[str]:
+        """Return rows for text still being received, without changing any state."""
+        fence, table = self.fence, self.table
+        try:
+            if not fence and (table or self._is_table(partial)):
+                self.table = table + ([partial] if self._is_table(partial) else [])
+                return self._flush_table()
+            return self._line(self.theme.safe(partial.expandtabs(4)))
+        finally:
+            self.fence, self.table = fence, table
+
+    def close(self) -> list[str]:
+        """Return the rows still pending at the end of the text."""
+        rows = self._flush_table()
+        if self.fence:
+            self.fence = ""
+            rows.append(self._code_edge("corner_bot"))
+        return rows
+
+    def _is_table(self, line: str) -> bool:
+        clean = line.strip()
+        return self.theme.color_mode != "none" and len(clean) > 2 and clean[0] == clean[-1] == "|"
+
+    def _code_edge(self, corner: str, lang: str = "") -> str:
+        th = self.theme
+        edge = th.sym(corner) + th.sym("rule") * 2
+        if lang:
+            return f"{self.pad}{th.style(edge, 'faint')} {th.style(lang, 'brass')}"
+        return self.pad + th.style(edge, "faint")
+
+    def _line(self, line: str) -> list[str]:
+        th, pad = self.theme, self.pad
+        fence = re.match(r"^\s*(`{3,}|~{3,})\s*(\S*).*$", line)
+        if fence and not self.fence:
+            self.fence = fence.group(1)
+            return [self._code_edge("corner_top", fence.group(2))]
+        if self.fence:
+            if fence and fence.group(1).startswith(self.fence) and not fence.group(2):
+                self.fence = ""
+                return [self._code_edge("corner_bot")]
+            return [f"{pad}{th.style(th.sym('bar'), 'faint')} {self._code(line)}"]
+        clean = line.strip()
+        if not clean:
+            return [""]
+        if re.fullmatch(r"([-*_])(?:\s*\1){2,}", clean):
+            return [th.rule(indent=self.indent)]
+        head = re.match(r"^(#{1,6})\s+(.+?)\s*#*$", clean)
+        if head:
+            tone = {1: "brass_bright", 2: "brass"}.get(len(head.group(1)), "cyan")
+            return [pad + row for row in th.wrap_inline(head.group(2), self.width, tone, bold=True)]
+        quote = re.match(r"^>\s?(.*)$", clean)
+        if quote:
+            bar = th.style(th.sym("bar"), "brass")
+            return [f"{pad}{bar} {row}" for row in th.wrap_inline(quote.group(1), self.width - 2, "muted")]
+        item = re.match(r"^(\s*)([-*+]|\d+[.)])\s+(.+)$", line)
+        if item:
+            nest = " " * min(8, len(item.group(1)))
+            mark = item.group(2)
+            if mark in "-*+" and th.color_mode != "none":
+                mark = th.sym("bullet")
+            lead = f"{pad}{nest}{th.style(mark, 'brass')} "
+            hang = " " * visible_len(lead)
+            rows = th.wrap_inline(item.group(3), self.width + self.indent - len(hang))
+            return [(lead if n == 0 else hang) + row for n, row in enumerate(rows)]
+        return [pad + row for row in th.wrap_inline(clean, self.width)]
+
+    def _code(self, line: str) -> str:
+        """Tone down whole-line comments; keep every character so code can be copied."""
+        tone = "muted" if re.match(r"\s*(#|//|--\s|/\*)", line) else "cyan"
+        return self.theme.style(line, tone)
+
+    def _flush_table(self) -> list[str]:
+        if not self.table:
+            return []
+        th = self.theme
+        grid = [[c.strip() for c in re.split(r"(?<!\\)\|", row.strip()[1:-1])] for row in self.table]
+        self.table = []
+        head_rule = len(grid) > 1 and all(re.fullmatch(r":?-+:?", c) for c in grid[1] if c)
+        if head_rule:
+            del grid[1]
+        cols = max(map(len, grid))
+        grid = [row + [""] * (cols - len(row)) for row in grid]
+        plain = lambda cell: "".join(t for t, _, _ in _inline_spans(th.safe(cell), "cream"))
+        widths = [max(1, *(visible_len(plain(row[c])) for row in grid)) for c in range(cols)]
+        room = max(cols * 4, self.width - 3 * (cols - 1))
+        while sum(widths) > room:
+            widths[widths.index(max(widths))] -= 1
+        gap = th.style(f" {th.sym('bar')} ", "faint")
+        out: list[str] = []
+        for n, row in enumerate(grid):
+            is_head = head_rule and n == 0
+            cells = [th.wrap_inline(cell, widths[c], "brass" if is_head else "cream", bold=is_head)
+                     for c, cell in enumerate(row)]
+            for k in range(max(map(len, cells))):
+                parts = [cell[k] if k < len(cell) else "" for cell in cells]
+                out.append(self.pad + gap.join(t + " " * (widths[c] - visible_len(t))
+                                               for c, t in enumerate(parts)).rstrip())
+            if is_head:
+                line = th.sym("rule")
+                out.append(self.pad + th.style(f"{line}{line}{line}".join(line * w for w in widths), "faint"))
         return out
 
 
@@ -981,7 +1099,7 @@ class Progress:
             safe_detail = _sanitize_activity(detail, th.unicode_ok)
             if safe_detail:
                 parts.append(th.style(safe_detail, "muted"))
-        return f"  {th.icon('warn')} {th.dot().join(parts)}"
+        return f"  {th.spinner()} {th.dot().join(parts)}"
 
     def update(self, text: str) -> None:
         if not self._active:

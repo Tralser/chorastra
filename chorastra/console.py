@@ -1,7 +1,9 @@
-"""Interactive Planetarium terminal console (Hermes/Ollama-style REPL, stdlib only)."""
+"""Interactive Planetarium terminal console (standard library only)."""
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass, field
+import difflib
 import json
 from pathlib import Path
 import shlex
@@ -9,20 +11,57 @@ import sys
 import threading
 import time
 
-try:  # Optional on Windows; provides arrow-key history on POSIX terminals.
-    import readline  # noqa: F401
-except ImportError:
-    readline = None
-
 from . import adapters as ad
 from . import messages, term
-from .policy import PolicyError, load_config, state_home
+from .policy import PolicyError, load_config
 
 MODES = ("chat", "council", "audit", "plan", "agent")
 DATA_LEVELS = ("public", "synthetic", "personal", "work")
-_PAID_PROVIDERS = ("codex", "claude", "agy", "agy-claude")
 _STREAM_TAIL_BYTES = 2_000_000
 _YES_TOKENS = frozenset({"y", "yes", "s", "si", "sí"})
+_MODE_ALIASES = {"agente": "agent", "consilio": "council", "consejo": "council", "auditoria": "audit",
+                 "auditoría": "audit"}
+
+# (section, ((command, argument, description, needs free text), ...)). Drives /help and the suggestions menu.
+COMMANDS = (
+    ("console_help_sec_talk", (
+        ("/mode", "", "console_help_mode", False),
+        ("/p", "", "console_help_provider", False),
+        ("/model", "", "console_help_model", False),
+        ("/auditor", "", "console_help_auditor", False),
+        ("/new", "", "console_help_new", False),
+        ("/session", "", "console_help_session", False),
+        ("/project", "", "console_help_project", False),
+        ("/data", "", "console_help_data", False),
+        ("/estimate", "<q>", "console_help_estimate", True),
+    )),
+    ("console_help_sec_agent", (
+        ("/folder", "", "console_help_folder", False),
+        ("/run", "", "console_help_plan_run", False),
+        ("/changes", "", "console_help_changes", False),
+        ("/apply", "", "console_help_apply", False),
+        ("/undo", "", "console_help_undo", False),
+    )),
+    ("console_help_sec_inspect", (
+        ("/check", "", "console_help_check", False),
+        ("/models", "", "console_help_models", False),
+        ("/quota", "", "console_help_quota", False),
+        ("/usage", "", "console_help_usage", False),
+        ("/brief", "", "console_help_brief", False),
+        ("/memory", "", "console_help_memory", False),
+        ("/list", "", "console_help_list", False),
+        ("/show", "", "console_help_show", False),
+    )),
+    ("console_help_sec_ui", (
+        ("/help", "", "console_help_help", False),
+        ("/setup", "", "console_help_setup", False),
+        ("/lang", "", "console_help_lang", False),
+        ("/clear", "", "console_help_clear", False),
+        ("/exit", "", "console_help_exit", False),
+    )),
+)
+_KEYS_HELP = (("Shift+Tab", "console_key_mode"), ("/", "console_key_commands"), ("@", "console_key_mention"),
+              ("Ctrl+Enter", "console_key_newline"), ("Esc", "console_key_esc"), ("Ctrl+C", "console_key_exit"))
 
 
 @dataclass
@@ -40,179 +79,32 @@ class ConsoleState:
     last_plan_task: str | None = None
 
 
-class ConsoleStreamer:
-    """Incrementally write streaming text while hiding uppercase `MEMORIA(` lines outside fences."""
-
-    def __init__(self, stream, theme: term.Theme, *, indent: str = "  "):
-        self.stream = stream
-        self.theme = theme
-        self.indent = indent
-        self.emitted_any = False
-        self._at_line_start = True
-        self._ends_with_nl = True
-        self._in_fence = False
-        self._fence_char = ""
-        self._fence_len = 0
-        self._line_buf = ""
-        self._decided = False
-        self._suppress = False
-
-    def _raw_write(self, text: str) -> None:
-        if not text:
-            return
-        safe = self.theme.safe(text)
-        self.stream.write(safe)
-        self.stream.flush()
-        self.emitted_any = True
-        self._ends_with_nl = safe.endswith("\n")
-
-    def _emit_prefix_if_needed(self) -> None:
-        if self._at_line_start:
-            self._raw_write(self.indent)
-            self._at_line_start = False
-
-    def _check_fence_toggle(self, stripped: str) -> None:
-        ch = stripped[0] if stripped else ""
-        if ch not in ("`", "~"):
-            return
-        count = len(stripped) - len(stripped.lstrip(ch))
-        if count < 3:
-            return
-        rest = stripped[count:].strip()
-        if not self._in_fence:
-            self._in_fence = True
-            self._fence_char = ch
-            self._fence_len = count
-        elif ch == self._fence_char and count >= self._fence_len and not rest:
-            self._in_fence = False
-            self._fence_char = ""
-            self._fence_len = 0
-
-    def _normalize_probe(self, text: str) -> str:
-        s = text.lstrip()
-        while s and s[0] in ("-", "*", "+", ">", "`", "_"):
-            if s.startswith(("- ", "* ", "+ ", "> ")):
-                s = s[2:].lstrip()
-            elif s.startswith(("**", "__")):
-                s = s[2:].lstrip()
-            elif s.startswith(("`", "*", "_")):
-                s = s[1:].lstrip()
-            elif s in ("-", "*", "+", ">"):
-                return ""
-            else:
-                break
-        return s
-
-    def _decide_prefix(self) -> bool:
-        stripped = self._line_buf.lstrip()
-        if not stripped:
-            return False
-        probe = self._normalize_probe(stripped)
-        if not probe:
-            # Wait past leading bullet/quote/emphasis markers before deciding.
-            if len(stripped) < 16:
-                return False
-        if not self._in_fence and probe.startswith("MEMORIA("):
-            self._suppress = True
-            self._decided = True
-            return True
-        # Wait briefly if the prefix could still turn into `MEMORIA(` or a fence marker.
-        if not self._in_fence and probe and "MEMORIA(".startswith(probe) and len(probe) < 8:
-            return False
-        if stripped[0] in ("`", "~") and len(stripped) < 4:
-            return False
-        self._decided = True
-        self._suppress = False
-        self._check_fence_toggle(stripped)
-        self._emit_prefix_if_needed()
-        self._raw_write(self._line_buf)
-        self._line_buf = ""
-        return True
-
-    def write(self, chunk: str) -> None:
-        if not chunk:
-            return
-        for ch in chunk:
-            if ch == "\r":
-                continue
-            if ch == "\n":
-                if not self._decided:
-                    stripped = self._line_buf.lstrip()
-                    probe = self._normalize_probe(stripped)
-                    if not self._in_fence and probe.startswith("MEMORIA("):
-                        self._suppress = True
-                    else:
-                        self._check_fence_toggle(stripped)
-                        if self._line_buf:
-                            self._emit_prefix_if_needed()
-                            self._raw_write(self._line_buf)
-                if not self._suppress:
-                    self._raw_write("\n")
-                self._line_buf = ""
-                self._decided = False
-                self._suppress = False
-                self._at_line_start = True
-                continue
-            if self._decided:
-                if not self._suppress:
-                    self._emit_prefix_if_needed()
-                    self._raw_write(ch)
-            else:
-                self._line_buf += ch
-                self._decide_prefix()
-
-    def finish(self) -> None:
-        if not self._decided and self._line_buf:
-            stripped = self._line_buf.lstrip()
-            probe = self._normalize_probe(stripped)
-            if not (not self._in_fence and probe.startswith("MEMORIA(")):
-                self._emit_prefix_if_needed()
-                self._raw_write(self._line_buf)
-                self._suppress = False
-        self._line_buf = ""
-        if self.emitted_any and not self._ends_with_nl:
-            self._raw_write("\n")
-
-
 def _default_providers(cfg: dict) -> list[str]:
     from .local_models import profiles
-    local_rows = profiles(cfg)
-    if local_rows:
-        return [local_rows[0]["name"]]
-    if cfg.get("allow_commercial") is True:
-        return ["auto"]
-    return ["auto"]
+    rows = profiles(cfg)
+    return [rows[0]["name"]] if rows else ["auto"]
 
 
 def _mode_label(mode: str, cfg: dict) -> str:
-    keys = {
-        "chat": "chat",
-        "council": "console_mode_council",
-        "audit": "console_mode_audit",
-        "plan": "plan",
-        "agent": "console_mode_agent",
-    }
-    return messages.text(keys[mode], cfg).lower() if mode in keys else mode
+    return messages.text(f"console_mode_{mode}", cfg)
+
+
+def _provider_label(name: str) -> str:
+    from .models import display_name
+    return display_name(name)
 
 
 def _providers_label(providers: list[str]) -> str:
-    if not providers:
-        return "auto"
-    if providers[0] == "auto" and len(providers) > 1:
-        return " ".join(providers)
-    return ", ".join(providers)
+    return ", ".join(map(_provider_label, providers)) or "auto"
 
 
 def _provider_display(state: ConsoleState, cfg: dict) -> str:
     from .local_models import profiles
     base = _providers_label(state.providers)
-    if state.model:
-        return f"{base} ({state.model})"
-    if len(state.providers) == 1:
-        prof_map = {p["name"]: p["model"] for p in profiles(cfg)}
-        if state.providers[0] in prof_map:
-            return f"{state.providers[0]} ({prof_map[state.providers[0]]})"
-    return base
+    model = state.model
+    if not model and len(state.providers) == 1:
+        model = {p["name"]: p["model"] for p in profiles(cfg)}.get(state.providers[0])
+    return f"{base} ({model})" if model else base
 
 
 def _paid_summary(store, cfg: dict, th: term.Theme) -> tuple[str, bool]:
@@ -260,801 +152,911 @@ def _local_summary(cfg: dict, th: term.Theme) -> tuple[str, bool]:
 
 
 def _orbit_emblem(th: term.Theme) -> list[str]:
-    """Symmetric 5-line astrolabe emblem inspired by the Chorastra orbit SVG (width 19)."""
+    """Draw the Chorastra orbit: a ring, its core, and one bright planet (14 cells by 7 rows)."""
     if not th.unicode_ok:
         return [
-            th.style("  .            *   ", "faint"),
-            th.style("    +--------", "brass") + th.style("o", "brass_bright", bold=True) + th.style("+    ", "brass"),
-            th.style("    |    ", "brass") + th.style("*", "cream", bold=True) + th.style("    |    ", "brass"),
-            th.style("    +---------+    ", "brass"),
-            th.style("  *       .        ", "faint"),
+            "    .-----.   ",
+            "  .'       " + th.style("O", "brass_bright", bold=True) + "  ",
+            " /           \\",
+            "|      " + th.style("@", "cream", bold=True) + "      ",
+            " \\           /",
+            "  '.       .' ",
+            "    '-----'   ",
         ]
-    return [
-        th.style("  ·    .     *     ", "faint"),
-        (
-            "    "
-            + th.style("╭────────", "brass")
-            + th.style("●", "brass_bright", bold=True)
-            + th.style("╮", "brass")
-            + "    "
-        ),
-        (
-            "    "
-            + th.style("│", "brass")
-            + "    "
-            + th.style("◉", "cyan", bold=True)
-            + "    "
-            + th.style("│", "brass")
-            + "    "
-        ),
-        "    " + th.style("╰─────────╯", "brass") + "    ",
-        th.style("  *       ·     .  ", "faint"),
-    ]
+    size, center = 28, 13.5
+    planet = (center + 8.9, center - 8.9)
+    bits = ((0x01, 0x08), (0x02, 0x10), (0x04, 0x20), (0x40, 0x80))
+    rows = []
+    for cy in range(size // 4):
+        row = []
+        for cx in range(size // 2):
+            mask, tone = 0, "brass"
+            for dy in range(4):
+                for dx in range(2):
+                    x, y = cx * 2 + dx, cy * 4 + dy
+                    to_planet = ((x - planet[0]) ** 2 + (y - planet[1]) ** 2) ** 0.5
+                    radius = ((x - center) ** 2 + (y - center) ** 2) ** 0.5
+                    if to_planet <= 3.3:
+                        mask |= bits[dy][dx]
+                        tone = "brass_bright"
+                    elif to_planet > 5.2 and (abs(radius - 12.4) <= 0.9 or radius <= 3.4):
+                        mask |= bits[dy][dx]
+                        tone = "cream" if radius <= 3.4 else tone
+            row.append(th.style(chr(0x2800 + mask), tone) if mask else " ")
+        rows.append("".join(row))
+    return rows
 
 
-def render_banner(
-    state: ConsoleState,
-    cfg: dict,
-    store,
-    *,
-    theme: term.Theme | None = None,
-) -> str:
-    """Render the Hermes/Ollama-inspired Planetarium opening frame (0 tokens, instant)."""
+def render_banner(state: ConsoleState, cfg: dict, store, *, theme: term.Theme | None = None) -> str:
+    """Render the opening view: orbit, ready models, and where the conversation is (0 tokens, instant)."""
     from .version import project_version
     th = term.current() if theme is None else theme
     t = lambda key, **kw: messages.text(key, cfg, **kw)
-    ver = project_version()
-    brand_title = f"{th.icon('brand')} {th.style('Chorastra', 'brass_bright', bold=True)}"
-    if ver:
-        brand_title += " " + th.style(f"v{ver}", "muted")
+    paid, paid_ready = _paid_summary(store, cfg, th)
+    local, local_ready = _local_summary(cfg, th)
+    label_w = 2 + max(term.visible_len(t(k)) for k in ("local_label", "console_label_paid", "console_label_project",
+                                                      "console_label_folder"))
 
-    paid_str, paid_ready = _paid_summary(store, cfg, th)
-    local_str, local_ready = _local_summary(cfg, th)
-    dot_sp = f" {th.style(th.sym('dot'), 'faint')} "
-    hints = dot_sp.join(th.style(tok, "muted") for tok in ("/help", "/mode", "/p", "/check", "/exit"))
+    def fact(key: str, value: str) -> str:
+        name = t(key)
+        return th.style(name, "muted") + " " * (label_w - term.visible_len(name)) + value
 
-    lbl_w = 11
-    def info_row(label_key: str, val: str) -> str:
-        lbl = t(label_key)
-        pad = " " * max(1, lbl_w - term.visible_len(lbl))
-        return f"{th.style(lbl, 'muted')}{pad}{val}"
-
-    proj_val = f"{th.style(state.project, 'cream', bold=True)}{th.dot()}{th.style(state.session, 'muted')}"
-    mode_val = th.style(_mode_label(state.mode, cfg), "brass")
-    prov_val = th.style(_provider_display(state, cfg), "cyan")
-
-    right_rows = [
-        info_row("console_label_project", proj_val),
-        info_row("console_label_mode", mode_val),
-        info_row("console_label_provider", prov_val),
-        info_row("console_label_paid", paid_str),
-        info_row("local_label", local_str),
+    folder = th.style(state.folder, "cream") if state.folder else th.style(t("console_no_folder"), "faint")
+    where = th.style(state.project, "cream", bold=True) + th.dot() + th.style(state.session, "muted")
+    facts = [
+        th.style("Chorastra", "brass_bright", bold=True) + "  " + th.style(project_version() or "", "faint"),
+        th.style(t("console_banner_tagline"), "muted"),
+        "",
+        fact("local_label", local),
+        fact("console_label_paid", paid),
+        fact("console_label_project", where),
+        fact("console_label_folder", folder),
     ]
-    if state.folder:
-        folder_name = Path(state.folder).name or state.folder
-        right_rows.append(info_row("console_label_folder", th.style(folder_name, "cream")))
-    right_rows.append(info_row("console_label_commands", hints))
-
-    outer_max = min(th.width, 84)
-    if outer_max >= 74:
-        art = _orbit_emblem(th)
-        if len(right_rows) > len(art):
-            art = art + [" " * 19] * (len(right_rows) - len(art))
-        elif len(art) > len(right_rows):
-            right_rows = right_rows + [""] * (len(art) - len(right_rows))
-        body = [f"{a}  {r}" for a, r in zip(art, right_rows)]
-        tag_right = t("console_banner_tagline")
+    width = min(th.width - 1, 100)
+    if width >= 64:
+        rows = [f"  {art}   {text}" for art, text in zip(_orbit_emblem(th), facts)]
     else:
-        body = list(right_rows)
-        tag_right = ""
-
-    lines = th.box(body, title=brand_title, right=tag_right, indent=2, max_width=outer_max)
-    if not (paid_ready or local_ready):
-        tip = t("console_setup_tip")
-        lines.extend(["", *th.summary_lines(tip, color="warn")])
+        rows = [f"  {text}" for text in facts]
+    lines = ["", *(th.truncate(row.rstrip(), width) for row in rows), ""]
+    if paid_ready or local_ready:
+        lines.extend(th.wrap(t("console_ready_tip"), indent=2, color="muted"))
     else:
-        lines.extend(["", *th.wrap(t("console_ready_tip"), indent=2, color="muted")])
+        lines.extend(th.summary_lines(t("console_setup_tip"), color="warn"))
     return "\n".join(lines)
 
 
 def render_help_box(cfg: dict, *, theme: term.Theme | None = None) -> str:
-    """Render grouped slash commands inside a clean Planetarium frame."""
+    """Render the keys and grouped commands."""
     th = term.current() if theme is None else theme
-    t = lambda key, **kw: messages.text(key, cfg, **kw)
-    groups = (
-        ("console_help_sec_talk", (
-            ("/mode [m]", "console_help_mode"),
-            ("/p <name...>", "console_help_provider"),
-            ("/model [id]", "console_help_model"),
-            ("/auditor [p]", "console_help_auditor"),
-            ("/project [p]", "console_help_project"),
-            ("/session [s]", "console_help_session"),
-            ("/new [s]", "console_help_new"),
-            ("/data <lvl>", "console_help_data"),
-            ("/estimate <q>", "console_help_estimate"),
-        )),
-        ("console_help_sec_inspect", (
-            ("/check", "console_help_check"),
-            ("/models", "console_help_models"),
-            ("/quota", "console_help_quota"),
-            ("/usage", "console_help_usage"),
-            ("/brief [upd]", "console_help_brief"),
-            ("/memory [q]", "console_help_memory"),
-            ("/list [n]", "console_help_list"),
-            ("/show <task>", "console_help_show"),
-        )),
-        ("console_help_sec_agent", (
-            ("/folder <dir>", "console_help_folder"),
-            ("/changes [id]", "console_help_changes"),
-            ("/apply [id]", "console_help_apply"),
-            ("/undo [id]", "console_help_undo"),
-            ("/plan run <id>", "console_help_plan_run"),
-        )),
-        ("console_help_sec_ui", (
-            ("/setup", "console_help_setup"),
-            ("/lang en|es", "console_help_lang"),
-            ("/clear", "console_help_clear"),
-            ("/exit", "console_help_exit"),
-        )),
-    )
-    outer_max = min(th.width, 84)
-    inner = max(20, outer_max - 2 - 4)
-    cmd_w = 16
-    body: list[str] = []
-    for gi, (sec_key, rows) in enumerate(groups):
-        if gi > 0:
-            body.append("")
-        body.append(th.style(t(sec_key), "brass", bold=True))
-        for cmd_s, desc_key in rows:
-            desc = t(desc_key)
-            pad = " " * max(1, cmd_w - len(cmd_s))
-            avail = inner - cmd_w
-            if avail >= 22:
-                import textwrap
-                chunks = textwrap.wrap(th.safe(desc), width=avail, break_long_words=True, break_on_hyphens=False) or [""]
-                body.append(f"{th.style(cmd_s, 'cyan')}{pad}{th.style(chunks[0], 'cream')}")
-                for extra in chunks[1:]:
-                    body.append(f"{' ' * cmd_w}{th.style(extra, 'cream')}")
-            else:
-                body.append(th.style(cmd_s, "cyan"))
-                body.append("  " + th.style(th.truncate(desc, max(8, inner - 2)), "muted"))
-    body.extend(["", th.style(t("console_help_multiline"), "muted")])
-    return "\n".join(th.box(body, title=t("console_help_title"), indent=2, max_width=outer_max))
+    t = lambda key: messages.text(key, cfg)
+
+    def row(name: str, desc: str) -> list[str]:
+        return th.wrap_item(" ", name, t(desc), name_width=12, name_color="cyan", detail_color="cream")
+
+    lines = ["", th.section(t("console_help_keys"))]
+    for key, desc in _KEYS_HELP:
+        lines.extend(row(key, desc))
+    for section, rows in COMMANDS:
+        lines.extend(["", th.section(t(section))])
+        for cmd, arg, desc, _ in rows:
+            lines.extend(row(f"{cmd} {arg}".strip(), desc))
+    return "\n".join(lines)
 
 
 def format_prompt(state: ConsoleState, cfg: dict, *, theme: term.Theme | None = None) -> str:
-    """Build the compact Planetarium interactive prompt string."""
+    """Build the one-line prompt used when the interactive editor is unavailable."""
     th = term.current() if theme is None else theme
-    loc = f"{state.project}/{state.session}"
-    mode_lbl = _mode_label(state.mode, cfg)
-    prov_lbl = _providers_label(state.providers)
-    chev = th.sym("chevron")
-    if th.color_mode == "none":
-        return f"  {loc} {th.sym('dot')} {mode_lbl} {th.sym('dot')} {prov_lbl} {chev} "
-    return (
-        f"  {th.style(loc, 'muted')}"
-        f"{th.dot()}"
-        f"{th.style(mode_lbl, 'brass')}"
-        f"{th.dot()}"
-        f"{th.style(prov_lbl, 'cyan')}"
-        f" {th.style(chev, 'brass_bright', bold=True)} "
-    )
+    parts = [th.style(f"{state.project}/{state.session}", "muted"), th.style(_mode_label(state.mode, cfg), "brass"),
+             th.style(_providers_label(state.providers), "cyan")]
+    return f"  {th.dot().join(parts)} {th.style(th.sym('chevron'), 'brass_bright', bold=True)} "
 
 
-def _format_attempt_footer(att: dict, cfg: dict, th: term.Theme) -> str:
+def _attempt_footer(att: dict, cfg: dict, th: term.Theme) -> str:
     from .cli_tasks import status_label
-    parts: list[str] = [status_label(att.get("status"), cfg)]
+    parts = [] if att.get("status") == "succeeded" else [status_label(att.get("status"), cfg)]
     if att.get("duration_s") is not None:
-        parts.append(f"{att['duration_s']}s")
+        parts.append(f"{float(att['duration_s']):.1f} s")
     usage = json.loads(att.get("usage") or "{}")
     if usage.get("input_total") is not None or usage.get("output") is not None:
-        parts.append(messages.text(
-            "console_usage_in_out",
-            cfg,
-            input=int(usage.get("input_total") or 0),
-            output=int(usage.get("output") or 0),
-        ))
+        parts.append(messages.text("console_usage_in_out", cfg, input=int(usage.get("input_total") or 0),
+                                   output=int(usage.get("output") or 0)))
     return f" {th.sym('dot')} ".join(parts)
 
 
-def _stream_single_attempt(
-    store,
-    tid: str,
-    aid: str,
-    adapter,
-    model: str | None,
-    prompt: str,
-    home: Path,
-    cfg: dict,
-    a,
-    *,
-    opts: dict | None = None,
-    stream=None,
-    theme: term.Theme | None = None,
-) -> tuple[dict, list[dict]]:
-    """Run one attempt while streaming deltas live from stream.jsonl and handling Ctrl+C cancel."""
+def _stream_single_attempt(store, tid: str, aid: str, adapter, model: str | None, prompt: str, home: Path, cfg: dict,
+                           a, *, opts: dict | None = None, stream=None, theme: term.Theme | None = None,
+                           keys=None) -> tuple[dict, list[dict]]:
+    """Run one attempt while showing its answer live. Esc or Ctrl+C cancels it."""
     from .cli_tasks import _attempt_error_hint
-    from .memory import strip_memory_lines
-    from .models import display_name
     from .runner import run_task
+    from .tui import LiveAnswer
 
-    out_stream = sys.stdout if stream is None else stream
-    th = term.current(out_stream) if theme is None else theme
-    is_tty = bool(hasattr(out_stream, "isatty") and out_stream.isatty() and not th.plain)
+    out = sys.stdout if stream is None else stream
+    th = term.current(out) if theme is None else theme
+    live = bool(hasattr(out, "isatty") and out.isatty() and th.color_mode != "none")
     can_stream = ad.supports_streaming(adapter)
-    label = display_name(adapter.name)
-    icon_name = "paid" if adapter.commercial else "local"
     stream_path = home / "runs" / aid / "stream.jsonl"
     done = threading.Event()
     box: dict = {}
-    run_opts = opts or {"effort": getattr(a, "effort", None)}
 
-    def _worker():
+    def work():
         try:
-            box["result"] = run_task(
-                store, tid, [(aid, adapter, model)], prompt, home / "runs",
-                timeout_s=getattr(a, "timeout", None) or cfg["timeout_s"],
-                opts=run_opts,
-            )
+            box["result"] = run_task(store, tid, [(aid, adapter, model)], prompt, home / "runs",
+                                     timeout_s=getattr(a, "timeout", None) or cfg["timeout_s"],
+                                     opts=opts or {"effort": getattr(a, "effort", None)})
         except BaseException as exc:
             box["error"] = exc
         finally:
             done.set()
 
-    worker = threading.Thread(target=_worker, daemon=True)
+    def received() -> str:
+        if not (can_stream and stream_path.is_file()):
+            return ""
+        try:
+            with stream_path.open("rb") as fh:
+                size = fh.seek(0, 2)
+                fh.seek(max(0, size - _STREAM_TAIL_BYTES))
+                return adapter.partial(fh.read().decode("utf-8", "replace"))
+        except OSError:
+            return ""
+
+    icon = th.icon("paid" if adapter.commercial else "local")
+    out.write(f"\n  {icon} {th.style(_provider_label(adapter.name), 'brass_bright', bold=True)}\n")
+    answer = LiveAnswer(out, th, live=live)
+    shown, started = "", time.monotonic()
+    worker = threading.Thread(target=work, daemon=True)
     worker.start()
-
-    prog = term.Progress(th, stream=out_stream) if is_tty else None
-    streamer = ConsoleStreamer(out_stream, th, indent="  ")
-    header_printed = False
-    last_len = 0
-    t0 = time.monotonic()
-
     try:
-        while not done.is_set():
-            if can_stream and stream_path.is_file():
-                try:
-                    with stream_path.open("rb") as fh:
-                        size = fh.seek(0, 2)
-                        fh.seek(max(0, size - _STREAM_TAIL_BYTES))
-                        raw = fh.read().decode("utf-8", "replace")
-                    partial = adapter.partial(raw)
-                except OSError:
-                    partial = ""
-                if len(partial) > last_len:
-                    if not header_printed:
-                        if prog is not None:
-                            prog.clear()
-                        out_stream.write(f"\n  {th.icon(icon_name)} {th.style(label, 'brass_bright', bold=True)}\n")
-                        out_stream.flush()
-                        header_printed = True
-                    streamer.write(partial[last_len:])
-                    last_len = len(partial)
-            if not header_printed and prog is not None:
-                secs = max(0, int(time.monotonic() - t0))
-                elapsed = messages.text("cli_progress_elapsed", cfg, secs=secs)
-                st_key = "cli_progress_waiting" if can_stream else "cli_progress_waiting_full"
-                prog.update(prog.format_line(label, elapsed, messages.text(st_key, cfg)))
-            done.wait(0.06 if can_stream else 0.2)
+        with (keys.watch() if keys else contextlib.nullcontext()) as watch:
+            while not done.wait(0.08):
+                text = received()
+                fresh = text[len(shown):] if text.startswith(shown) else ""
+                shown += fresh
+                parts = [messages.text("console_writing" if shown else "console_thinking", cfg),
+                         f"{int(time.monotonic() - started)} s"]
+                if keys:
+                    parts.append(messages.text("console_esc_cancels", cfg))
+                if live or fresh:
+                    answer.write(fresh, f"  {th.spinner()} " + th.style(f" {th.sym('dot')} ".join(parts), "muted"))
+                if watch is not None and watch.escaped():
+                    raise KeyboardInterrupt
     except KeyboardInterrupt:
         store.request_cancel(tid)
-        if prog is not None:
-            prog.clear()
-        if streamer.emitted_any:
-            streamer.finish()
+        answer.finish()
         worker.join(timeout=2.5)
-        out_stream.write(f"\n  {th.icon('warn')} {th.style(messages.text('console_cancelled', cfg), 'warn')}\n")
-        out_stream.flush()
+        out.write(f"\n  {th.style(messages.text('console_cancelled', cfg), 'warn')}\n")
+        out.flush()
         return store.task(tid)
 
-    worker.join(timeout=1.0)
-    if prog is not None and not header_printed:
-        prog.clear()
     if "error" in box:
+        answer.finish()
         raise box["error"]
     task, attempts = box["result"]
     att = next((r for r in attempts if r["id"] == aid), attempts[-1] if attempts else {})
-
-    # Flush any final streamed delta written right before the worker finished.
-    final_text = strip_memory_lines(att.get("output") or "")
-    if header_printed:
-        if stream_path.is_file() and can_stream:
-            try:
-                raw = stream_path.read_bytes()[-_STREAM_TAIL_BYTES:].decode("utf-8", "replace")
-                partial = adapter.partial(raw)
-                if len(partial) > last_len:
-                    streamer.write(partial[last_len:])
-            except OSError:
-                pass
-        streamer.finish()
-    else:
-        out_stream.write(f"\n  {th.icon(icon_name)} {th.style(label, 'brass_bright', bold=True)}\n")
-        if final_text:
-            out_stream.write(th.markdown(final_text, indent=2) + "\n")
-        elif att.get("status") == "succeeded":
-            out_stream.write(f"  {th.style(messages.text('console_stream_empty', cfg), 'muted')}\n")
-        out_stream.flush()
-
+    # The saved answer completes the stream; if they differ, whatever the stream still holds does.
+    final = att.get("output") or ""
+    final = final if final.startswith(shown) else received()
+    if final.startswith(shown):
+        answer.write(final[len(shown):])
+    answer.finish()
+    if att.get("status") == "succeeded" and not answer.wrote:
+        out.write(f"  {th.style(messages.text('console_stream_empty', cfg), 'muted')}\n")
     if att.get("status") != "succeeded":
         hint = _attempt_error_hint(tid, adapter.name, att.get("error_class"), att.get("error") or "", cfg)
-        err_msg = hint or f"[{att.get('error_class')}] {att.get('error') or ''}".strip()
-        for line in th.wrap(err_msg, indent=2, color="warn" if hint else "error"):
-            out_stream.write(line + "\n")
-    footer = _format_attempt_footer(att, cfg, th)
-    out_stream.write(f"  {th.style(footer, 'faint')}\n\n")
-    out_stream.flush()
+        text = hint or f"[{att.get('error_class')}] {att.get('error') or ''}".strip()
+        out.write("\n".join(th.wrap(text, indent=2, color="warn" if hint else "error")) + "\n")
+    out.write(f"\n  {th.style(_attempt_footer(att, cfg, th), 'faint')}\n")
+    out.flush()
     return task, attempts
 
 
-def _confirm_prompt(prompt_text: str, *, input_fn=input) -> bool:
-    try:
-        answer = input_fn(prompt_text).strip().lower()
-    except (EOFError, KeyboardInterrupt):
-        return False
-    return answer in _YES_TOKENS
-
-
 def _latest_task_id(store, kind: str | None = None) -> str | None:
-    if kind:
-        rows = store.query("SELECT id FROM tasks WHERE kind=? ORDER BY created_at DESC LIMIT 1", (kind,))
-    else:
-        rows = store.query("SELECT id FROM tasks ORDER BY created_at DESC LIMIT 1")
+    rows = store.query("SELECT id FROM tasks WHERE ? IS NULL OR kind=? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+                       (kind, kind))
     return rows[0]["id"] if rows else None
 
 
-def _dispatch_cli(parser, argv: list[str], *, ask_stream=None) -> int:
-    ns = parser.parse_args(argv)
-    if ask_stream is not None and getattr(ns, "cmd", None) == "ask":
-        return ask_stream(ns) or 0
-    return ns.fn(ns) or 0
+class Console:
+    """One console: its state, the commands it runs, and the interactive widgets when a terminal is available."""
 
+    def __init__(self, home: Path, store, cfg: dict, state: ConsoleState, *, theme: term.Theme | None = None,
+                 input_fn=input, interactive: bool = False):
+        self.home, self.store, self.state = home, store, state
+        self.input_fn = input_fn
+        self.keys = self.editor = None
+        self._theme = theme
+        self._load(cfg)
+        if interactive:
+            from . import tui
+            self.keys = tui.Keys(sys.stdout)
+            self.editor = tui.LineEditor(self.keys, sys.stdout, lambda: self.th, complete=self.suggest)
+            rows = store.query("SELECT objective, max(created_at) at FROM tasks WHERE json_extract(meta,'$.project')=? "
+                               "AND kind IN ('ask','council') GROUP BY objective ORDER BY at DESC LIMIT 50",
+                               (state.project,))
+            self.editor.history = [r["objective"] for r in reversed(rows)]
 
-def _ask_argv_for_state(state: ConsoleState, prompt: str, *, providers: list[str] | None = None,
-                        auditor: str | None = None, estimate: bool = False) -> list[str]:
-    argv = ["ask", prompt, "--project", state.project, "--session", state.session, "--data", state.data]
-    chosen = state.providers if providers is None else providers
-    for prov in chosen:
-        argv.extend(["-p", prov])
-    if state.model and len(chosen) == 1 and chosen[0] != "auto":
-        argv.extend(["-m", state.model])
-    if state.folder:
-        argv.extend(["--repo", state.folder])
-    if auditor:
-        argv.extend(["--auditor", auditor])
-    if estimate:
-        argv.append("--estimate")
-    return argv
+    @property
+    def th(self) -> term.Theme:
+        return self._theme or term.current(sys.stdout)
 
+    def _load(self, cfg: dict) -> None:
+        from .cli_help import build_parser, install_argparse_translator
+        self.cfg = cfg
+        lang = messages.language(cfg)
+        install_argparse_translator(lang)
+        self.parser = build_parser(messages.catalog(lang))
 
-def _say(th: term.Theme, key: str, cfg: dict, *, color: str = "cream", icon: str | None = None, **kw) -> None:
-    msg = messages.text(key, cfg, **kw)
-    if icon:
-        for line in th.wrap_item(th.icon(icon), "", msg, name_width=0, detail_color=color):
-            print(line)
-    else:
-        for line in th.wrap(msg, indent=2, color=color):
-            print(line)
+    def t(self, key: str, **kw) -> str:
+        return messages.text(key, self.cfg, **kw)
 
+    def say(self, key: str, *, color: str = "cream", icon: str = "local", **kw) -> None:
+        print("\n".join(self.th.wrap(f"{self.th.sym(icon)} {self.t(key, **kw)}", indent=2, subindent=4, color=color)))
 
-def _run_prompt(
-    text: str,
-    state: ConsoleState,
-    parser,
-    store,
-    cfg: dict,
-    th: term.Theme,
-    *,
-    mode_override: str | None = None,
-) -> None:
-    from .cli_ask import cmd_ask
-    mode = mode_override or state.mode
-    if mode == "chat":
-        before = _latest_task_id(store)
-        use_stream = sys.stdout.isatty() and not th.plain
-        stream_fn = (lambda ns: cmd_ask(ns, stream_runner=_stream_single_attempt)) if use_stream else None
-        argv = _ask_argv_for_state(state, text)
-        _dispatch_cli(parser, argv, ask_stream=stream_fn)
-        after = _latest_task_id(store)
-        if after and after != before:
-            state.last_task = after
-        return
+    def warn(self, key: str, **kw) -> None:
+        self.say(key, color="warn", icon="warn", **kw)
 
-    if mode == "council":
-        provs = state.providers
-        if len(provs) < 2 and not (len(provs) == 1 and provs[0] == "auto"):
-            _say(th, "console_need_two_providers", cfg, color="warn", icon="warn")
-            return
-        if provs == ["auto"]:
-            provs = ["auto", "2"]
-        before = _latest_task_id(store)
-        _dispatch_cli(parser, _ask_argv_for_state(state, text, providers=provs))
-        after = _latest_task_id(store)
-        if after and after != before:
-            state.last_task = after
-        return
+    def cli(self, *argv: str, **extra) -> int:
+        """Run a regular CLI command inside the console."""
+        ns = self.parser.parse_args([str(x) for x in argv])
+        for name, value in extra.items():
+            setattr(ns, name, value)
+        return ns.fn(ns) or 0
 
-    if mode == "audit":
-        if not state.auditor:
-            _say(th, "console_need_auditor", cfg, color="warn", icon="warn")
-            return
-        before = _latest_task_id(store)
-        _dispatch_cli(parser, _ask_argv_for_state(state, text, auditor=state.auditor))
-        after = _latest_task_id(store)
-        if after and after != before:
-            state.last_task = after
-        return
+    # --- choosing instead of typing ---
+    def pick(self, title: str, choices, *, current: str | None = None, many=None):
+        from . import tui
+        if self.keys is None or not choices:
+            return None
+        hint = self.t("console_pick_many_hint" if many is not None else "console_pick_hint")
+        return tui.pick(self.keys, sys.stdout, self.th, title, choices, hint=hint, current=current, many=many)
 
-    if mode == "plan":
-        before = _latest_task_id(store, "plan")
-        argv = ["plan", text, "--project", state.project, "--session", state.session, "--data", state.data]
-        if state.folder:
-            argv.extend(["--folder", state.folder])
-        if len(state.providers) >= 1 and state.providers[0] != "auto":
-            argv.extend(["--chain", state.providers[0], "--executors", ",".join(state.providers)])
-        rc = _dispatch_cli(parser, argv)
-        after = _latest_task_id(store, "plan")
-        if after and after != before:
-            state.last_plan_task = after
-            state.last_task = after
-            if rc == 0:
-                print("\n".join(th.summary_lines(messages.text("console_hint_plan_done", cfg, task=after), color="muted")))
-        return
+    def ask_text(self, title: str) -> str | None:
+        if self.editor is None:
+            return None
+        self.editor.complete, saved = (lambda _text, _cursor: None), self.editor.complete
+        try:
+            text = self.editor.read(status=lambda: (self.th.style(self.t("console_text_hint"), "faint"), ""),
+                                    placeholder=title, remember=False)
+        finally:
+            self.editor.complete = saved
+        return text.strip() if text else None
 
-    if mode == "agent":
-        if not state.folder:
-            _say(th, "console_need_folder", cfg, color="warn", icon="warn")
-            return
-        before = _latest_task_id(store, "agent")
-        prov = state.providers[0] if state.providers and state.providers[0] != "auto" else "claude"
-        argv = ["agent", state.folder, text, "-p", prov, "--project", state.project,
-                "--session", state.session, "--data", state.data]
-        if state.model:
-            argv.extend(["-m", state.model])
-        rc = _dispatch_cli(parser, argv)
-        after = _latest_task_id(store, "agent")
-        if after and after != before:
-            state.last_agent_task = after
-            state.last_task = after
-            if rc == 0:
-                print("\n".join(th.summary_lines(messages.text("console_hint_agent_done", cfg, task=after), color="muted")))
+    def confirm(self, question: str, yes: str) -> bool:
+        if self.keys is not None:
+            from .tui import Choice
+            return self.pick(self.t(question), [Choice("yes", self.t(yes)), Choice("no", self.t("console_not_now"))]) == "yes"
+        try:
+            return self.input_fn(f"  {self.t(question)} {self.t('console_yes_no')} ").strip().lower() in _YES_TOKENS
+        except (EOFError, KeyboardInterrupt):
+            return False
 
+    def provider_choices(self, *, auto: bool = True) -> list:
+        from .local_models import profiles
+        from .tui import Choice
+        rows = [Choice("auto", "auto", self.t("console_auto_detail"))] if auto else []
+        rows += [Choice(p["name"], p["name"], f"{p['model']} {self.th.sym('dot')} {self.t('console_free')}")
+                 for p in profiles(self.cfg)]
+        if self.cfg.get("allow_commercial") is True:
+            for name, adapter in ad.registry(self.cfg).items():
+                enabled = (self.cfg.get("providers") or {}).get(name, {}).get("enabled") is not False
+                if adapter.commercial and enabled and adapter.available():
+                    rows.append(Choice(name, _provider_label(name), self.t("console_your_plan")))
+        return rows
 
-def handle_slash(
-    line: str,
-    state: ConsoleState,
-    parser,
-    home: Path,
-    store,
-    cfg: dict,
-    th: term.Theme,
-    *,
-    input_fn=input,
-) -> tuple[bool, dict, object]:
-    """Handle one slash command. Returns (keep_running, cfg, parser)."""
-    from .cli_help import build_parser, install_argparse_translator
-    try:
-        parts = shlex.split(line)
-    except ValueError as exc:
-        _say(th, "console_err_generic", cfg, color="error", icon="error", error=str(exc))
-        return True, cfg, parser
-    if not parts:
-        return True, cfg, parser
-    cmd = parts[0].lower()
-    args = parts[1:]
-    raw_tail = line[len(parts[0]):].strip()
+    def pick_providers(self, *, many: bool = False) -> bool:
+        s = self.state
+        chosen = self.pick(self.t("console_pick_council" if many else "console_pick_provider"),
+                           self.provider_choices(auto=not many), current=s.providers[0],
+                           many=[p for p in s.providers if p != "auto"] if many else None)
+        if not chosen:
+            return False
+        if many and len(chosen) < 2:
+            self.warn("console_need_two_providers")
+            return False
+        s.providers, s.model = (chosen if many else [chosen]), None
+        return True
 
-    if cmd in ("/exit", "/quit", "/q"):
-        _say(th, "console_bye", cfg, color="muted", icon="brand")
-        return False, cfg, parser
-    if cmd in ("/help", "/?"):
-        print(render_help_box(cfg, theme=th))
-        return True, cfg, parser
-    if cmd in ("/clear", "/cls"):
-        seq = th.clear_screen()
-        if seq:
-            sys.stdout.write(seq)
-            sys.stdout.flush()
-        print(render_banner(state, cfg, store, theme=th))
-        return True, cfg, parser
-    if cmd in ("/check", "/status"):
-        _dispatch_cli(parser, ["check"])
-        return True, cfg, parser
-    if cmd == "/models":
-        _dispatch_cli(parser, ["models"])
-        return True, cfg, parser
-    if cmd == "/quota":
-        argv = ["quota"] + (["--refresh"] if args and args[0].lower() == "refresh" else [])
-        _dispatch_cli(parser, argv)
-        return True, cfg, parser
-    if cmd == "/usage":
-        argv = ["usage"] + (["--days", args[0]] if args else [])
-        _dispatch_cli(parser, argv)
-        return True, cfg, parser
-    if cmd == "/setup":
-        _dispatch_cli(parser, ["setup", "--check"])
-        return True, cfg, parser
-    if cmd == "/list":
-        argv = ["list"] + (["-n", args[0]] if args else [])
-        _dispatch_cli(parser, argv)
-        return True, cfg, parser
-    if cmd == "/show":
-        tid = args[0] if args else state.last_task
-        if not tid:
-            _say(th, "console_need_task", cfg, color="warn", icon="warn")
-        else:
-            _dispatch_cli(parser, ["show", tid])
-        return True, cfg, parser
-    if cmd == "/brief":
-        argv = ["brief", state.project] + (["update"] if args and args[0].lower() in ("update", "actualizar") else ["view"])
-        _dispatch_cli(parser, argv)
-        return True, cfg, parser
-    if cmd == "/memory":
-        _dispatch_cli(parser, ["memory", "brief", raw_tail or state.project, "--project", state.project])
-        return True, cfg, parser
-    if cmd == "/mode":
-        if not args:
-            _say(th, "console_status_brief", cfg, color="cream", icon="local",
-                 project=state.project, session=state.session,
-                 mode=_mode_label(state.mode, cfg), provider=_provider_display(state, cfg))
-            return True, cfg, parser
-        want = args[0].lower()
-        mode_map = {"agente": "agent", "consilio": "council", "auditoria": "audit", "auditoría": "audit"}
-        want = mode_map.get(want, want)
-        if want not in MODES:
-            _say(th, "console_invalid_mode", cfg, color="warn", icon="warn")
-            return True, cfg, parser
-        state.mode = want
-        _say(th, "console_set_mode", cfg, color="cyan", icon="local", mode=_mode_label(want, cfg))
-        return True, cfg, parser
-    if cmd in ("/p", "/provider"):
-        if not args:
-            _say(th, "console_set_provider", cfg, color="cyan", icon="local", provider=_provider_display(state, cfg))
-            return True, cfg, parser
-        cleaned = [x.strip() for x in args if x.strip()]
-        if not cleaned:
-            _say(th, "console_err_provider_empty", cfg, color="warn", icon="warn")
-            return True, cfg, parser
-        state.providers = cleaned
-        _say(th, "console_set_provider", cfg, color="cyan", icon="local", provider=_provider_display(state, cfg))
-        return True, cfg, parser
-    if cmd == "/model":
-        if not args:
-            _say(th, "console_set_model", cfg, color="cyan", icon="local",
-                 model=state.model or messages.text("console_model_default", cfg))
-            return True, cfg, parser
-        val = args[0].strip()
-        state.model = None if val.lower() in ("default", "none", "off", "auto") else val
-        _say(th, "console_set_model", cfg, color="cyan", icon="local",
-             model=state.model or messages.text("console_model_default", cfg))
-        return True, cfg, parser
-    if cmd == "/auditor":
-        if not args:
-            _say(th, "console_set_auditor", cfg, color="cyan", icon="local",
-                 auditor=state.auditor or messages.text("console_auditor_off", cfg))
-            return True, cfg, parser
-        val = args[0].strip()
-        state.auditor = None if val.lower() in ("off", "none", "apagado") else val
-        _say(th, "console_set_auditor", cfg, color="cyan", icon="local",
-             auditor=state.auditor or messages.text("console_auditor_off", cfg))
-        return True, cfg, parser
-    if cmd == "/project":
-        if args:
-            from .sessions import valid
-            if not valid(args[0]):
-                raise PolicyError(messages.text("cli_err_invalid_project_or_session", cfg))
-            state.project = args[0]
-        _say(th, "console_set_project", cfg, color="cyan", icon="local", project=state.project)
-        return True, cfg, parser
-    if cmd == "/session":
-        if args:
-            from .sessions import valid
-            if not valid(args[0]):
-                raise PolicyError(messages.text("cli_err_invalid_project_or_session", cfg))
-            state.session = args[0]
-        _say(th, "console_set_session", cfg, color="cyan", icon="local", session=state.session)
-        return True, cfg, parser
-    if cmd == "/new":
-        from .sessions import valid
-        name = args[0] if args else time.strftime("s-%H%M%S")
-        if not valid(name):
-            raise PolicyError(messages.text("cli_err_invalid_project_or_session", cfg))
-        state.session = name
-        _say(th, "console_new_session", cfg, color="cyan", icon="local", project=state.project, session=state.session)
-        return True, cfg, parser
-    if cmd == "/folder":
-        if not args:
-            shown = state.folder or messages.text("console_auditor_off", cfg)
-            _say(th, "console_set_folder", cfg, color="cyan", icon="local", folder=shown)
-            return True, cfg, parser
-        if args[0].lower() in ("off", "none", "clear"):
-            state.folder = None
-            _say(th, "console_folder_cleared", cfg, color="muted", icon="off")
-            return True, cfg, parser
-        path = Path(raw_tail).expanduser().resolve()
+    def pick_folder(self) -> bool:
+        from .policy import is_protected
+        from .tui import Choice
+        rows = self.store.query("SELECT json_extract(meta,'$.workcopy.folder') f, max(created_at) at FROM tasks "
+                                "WHERE kind='agent' AND f IS NOT NULL GROUP BY f ORDER BY at DESC LIMIT 20")
+        known = dict.fromkeys([str(Path.cwd()), *(r["f"] for r in rows)])
+        folders = [f for f in known if Path(f).is_dir() and not is_protected(Path(f))][:8]
+        chosen = self.pick(self.t("console_pick_folder"), [*(Choice(f, Path(f).name or f, f) for f in folders),
+                                                           Choice("\0type", self.t("console_other_folder"))],
+                           current=self.state.folder)
+        if chosen == "\0type":
+            chosen = self.ask_text(self.t("console_type_folder"))
+        return bool(chosen) and self.set_folder(chosen)
+
+    def set_folder(self, raw: str) -> bool:
+        path = Path(raw.strip().strip('"')).expanduser().resolve()
         if not path.is_dir():
-            _say(th, "console_folder_missing", cfg, color="warn", icon="warn", folder=str(path))
-            return True, cfg, parser
-        state.folder = str(path)
-        _say(th, "console_set_folder", cfg, color="cyan", icon="local", folder=state.folder)
-        return True, cfg, parser
-    if cmd == "/data":
-        if not args:
-            _say(th, "console_set_data", cfg, color="cyan", icon="local", data=state.data)
-            return True, cfg, parser
-        val = args[0].lower()
-        if val not in DATA_LEVELS:
-            _say(th, "console_invalid_data", cfg, color="warn", icon="warn")
-            return True, cfg, parser
-        state.data = val
-        _say(th, "console_set_data", cfg, color="cyan", icon="local", data=val)
-        return True, cfg, parser
-    if cmd == "/lang":
-        if not args:
-            _say(th, "console_lang_current", cfg, color="cyan", icon="local", lang=messages.language(cfg))
-            return True, cfg, parser
-        val = args[0].lower()
-        if val not in ("en", "es"):
-            raise PolicyError(messages.text("cli_settings_err_language", cfg, value=args[0]))
+            self.warn("console_folder_missing", folder=str(path))
+            return False
+        self.state.folder = str(path)
+        self.say("console_set_folder", folder=self.state.folder)
+        return True
+
+    def suggest(self, text: str, cursor: int):
+        """Return suggestions for a slash command, its argument, or an `@` mention."""
+        from .tui import Choice, Menu
+        before = text[:cursor]
+        if before.startswith("/") and "\n" not in before:
+            cmd, space, arg = before.partition(" ")
+            if not space:
+                rows = [(c, d, more) for _, group in COMMANDS for c, _, d, more in group]
+                q = cmd[1:].lower()
+                hits = [r for r in rows if r[0][1:].startswith(q)] + [r for r in rows if q and q in r[0][2:]]
+                return Menu(0, [Choice(c, c, self.t(d), more) for c, d, more in dict.fromkeys(hits)])
+            values = {"/mode": [(m, _mode_label(m, self.cfg)) for m in MODES], "/data": [(d, "") for d in DATA_LEVELS],
+                      "/lang": [("en", "English"), ("es", "Español")]}.get(cmd, [])
+            return Menu(len(cmd) + 1, [Choice(v, v, d) for v, d in values if v.startswith(arg.lower())])
+        word = before[max(before.rfind(" "), before.rfind("\n")) + 1:]
+        if word.startswith("@"):
+            from .mentions import list_mention_candidates
+            rows = list_mention_candidates(Path(self.state.folder) if self.state.folder else None, word, self.cfg)
+            return Menu(cursor - len(word), [Choice(r["value"], r["label"], r["desc"]) for r in rows])
+        return None
+
+    def cycle_mode(self) -> None:
+        self.state.mode = MODES[(MODES.index(self.state.mode) + 1) % len(MODES)]
+
+    def status(self) -> tuple[str, str]:
+        th, s = self.th, self.state
+        parts = [th.style(_mode_label(s.mode, self.cfg), "brass_bright", bold=True),
+                 th.style(_provider_display(s, self.cfg), "cyan"), th.style(f"{s.project}/{s.session}", "muted")]
+        if s.folder:
+            parts.append(th.style(Path(s.folder).name, "muted"))
+        return th.dot().join(parts), th.style(self.t("console_status_hint"), "faint")
+
+    # --- sending work ---
+    def ask_argv(self, prompt: str, *extra: str, providers: list[str] | None = None) -> list[str]:
+        s, chosen = self.state, providers or self.state.providers
+        argv = ["ask", "--project", s.project, "--session", s.session, "--data", s.data, *extra]
+        for name in chosen:
+            argv += ["-p", name]
+        if s.model and len(chosen) == 1 and chosen[0] != "auto":
+            argv += ["-m", s.model]
+        if s.folder:
+            argv += ["--repo", s.folder]
+        return [*argv, "--", prompt]
+
+    def prepare(self, mode: str) -> bool:
+        """Ask for whatever the mode still needs. Returns False when the user backs out."""
+        s = self.state
+        if mode == "council" and len(s.providers) < 2 and s.providers != ["auto"]:
+            if self.keys is None:
+                self.warn("console_need_two_providers")
+                return False
+            if not self.pick_providers(many=True):
+                return False
+        if mode == "audit" and not s.auditor:
+            s.auditor = self.pick(self.t("console_pick_auditor"),
+                                  [c for c in self.provider_choices(auto=False) if c.value not in s.providers])
+            if not s.auditor:
+                self.warn("console_need_auditor")
+                return False
+        if mode == "agent":
+            if not s.folder and not self.pick_folder():
+                self.warn("console_need_folder")
+                return False
+            if s.providers[0] == "auto" and self.keys is not None and (
+                    not self.pick_providers() or s.providers[0] == "auto"):
+                self.warn("console_need_agent_provider")
+                return False
+        return True
+
+    def send(self, text: str, mode: str | None = None) -> None:
+        """Send one message in the given or current mode, then offer the next step."""
+        mode = mode or self.state.mode
+        if not self.prepare(mode):
+            return
+        s, before = self.state, _latest_task_id(self.store)
+        if mode == "chat" and self.keys is not None:
+            from .cli_ask import cmd_ask
+            ns = self.parser.parse_args(self.ask_argv(text))
+            ns.quiet = True
+            cmd_ask(ns, stream_runner=lambda *a, **kw: _stream_single_attempt(*a, keys=self.keys, **kw))
+        elif mode in ("chat", "council", "audit"):
+            providers = ["auto", "2"] if mode == "council" and s.providers == ["auto"] else None
+            extra = ["--auditor", s.auditor] if mode == "audit" else []
+            self.cli(*self.ask_argv(text, *extra, providers=providers), quiet=self.keys is not None)
+        elif mode == "plan":
+            argv = ["plan", "--project", s.project, "--session", s.session, "--data", s.data]
+            if s.folder:
+                argv += ["--folder", s.folder]
+            if s.providers[0] != "auto":
+                argv += ["--chain", s.providers[0], "--executors", ",".join(s.providers)]
+            self.cli(*argv, "--", text, quiet=self.keys is not None)
+        else:
+            self.run_agent(text)
+        after = _latest_task_id(self.store)
+        if not after or after == before:
+            return
+        s.last_task = after
+        if mode == "plan":
+            s.last_plan_task = after
+            self.offer_plan(after)
+        elif mode == "agent":
+            s.last_agent_task = after
+            self.offer_changes(after)
+        else:
+            self.mention_notes()
+
+    def run_agent(self, text: str) -> None:
+        from . import permisos
+        s = self.state
+        argv = ["agent", "--project", s.project, "--session", s.session, "--data", s.data,
+                "-p", s.providers[0] if s.providers[0] != "auto" else "claude"]
+        if s.model:
+            argv += ["-m", s.model]
+        if self.keys is not None and not permisos.writes(permisos.get(self.home, s.project)["modo"]):
+            from .tui import Choice
+            chosen = self.pick(self.t("console_agent_access"), [
+                Choice("edit", self.t("console_agent_edit"), self.t("console_agent_edit_detail")),
+                Choice("plan", self.t("console_agent_look"), self.t("console_agent_look_detail"))])
+            if not chosen:
+                return
+            argv += ["--mode", chosen]
+        self.cli(*argv, "--", s.folder, text, quiet=self.keys is not None)
+
+    def offer_changes(self, tid: str) -> None:
+        """After an agent finished: apply, keep for later, or throw the copy away."""
+        from . import agent, workcopy
+        task, _ = self.store.task(tid)
+        if not task or task["status"] != "completed":
+            return
+        if not workcopy.changes(agent.info_of(self.store, tid, self.cfg, home=self.home)):
+            return
+        if self.keys is None:
+            print("\n".join(self.th.summary_lines(self.t("console_hint_agent_done", task=tid), color="muted")))
+            return
+        from .tui import Choice
+        print()
+        chosen = self.pick(self.t("console_changes_ready"), [
+            Choice("apply", self.t("console_apply_now"), self.state.folder or ""),
+            Choice("keep", self.t("console_keep"), self.t("console_keep_detail")),
+            Choice("discard", self.t("console_discard"), self.t("console_discard_detail"))])
+        if chosen in ("apply", "discard"):
+            self.cli(chosen, tid, "--yes")
+        else:
+            self.say("console_kept", color="muted")
+
+    def offer_plan(self, tid: str) -> None:
+        """After a plan is ready: run it or leave it for later, showing what would be skipped or spent."""
+        from . import orquestar
+        task, _ = self.store.task(tid)
+        steps = (json.loads((task or {}).get("meta") or "{}").get("plan") or {}).get("pasos") or []
+        valid = [p for p in steps if p.get("valido")]
+        if not valid:
+            return
+        if self.keys is None:
+            print("\n".join(self.th.summary_lines(self.t("console_hint_plan_done", task=tid), color="muted")))
+            return
+        from .tui import Choice
+        argv = ["plan", "run", tid, "--yes"]
+        label = self.t("console_run_plan", count=len(valid))
+        if len(valid) < len(steps):
+            argv.append("--skip-invalid")
+            label = self.t("console_run_valid", count=len(valid), skipped=len(steps) - len(valid))
+        spend = orquestar.plan_spend_warnings(self.store, self.cfg, self.home, tid, None, self.state.folder)
+        for line in spend:
+            print("\n".join(self.th.wrap(line, indent=2, color="warn")))
+        if spend:
+            argv.append("--confirm-spend")
+        if self.state.folder:
+            argv += ["--folder", self.state.folder]
+        print()
+        if self.pick(self.t("console_plan_ready"), [
+                Choice("run", label, self.t("console_run_spends") if spend else ""),
+                Choice("later", self.t("console_not_now"))]) != "run":
+            self.say("console_plan_kept", color="muted")
+            return
+        self.cli(*argv)
+        copy = json.loads(self.store.task(tid)[0]["meta"])
+        done = [r.get("task_id") for r in copy.get("step_results") or [] if r.get("task_id")]
+        agents = [i for i in done if (self.store.task(i)[0] or {}).get("kind") == "agent"]
+        if agents:
+            self.state.last_agent_task = agents[-1]
+            self.offer_changes(agents[-1])
+
+    def _proposed(self) -> list[dict]:
+        return self.store.query("SELECT id, kind, text FROM notes WHERE state='proposed' AND project=? ORDER BY id",
+                                (self.state.project,))
+
+    def mention_notes(self) -> None:
+        """Say, without interrupting, that answers proposed something to remember."""
+        rows = self._proposed() if self.keys is not None else []
+        if rows:
+            print(f"  {self.th.style(messages.plural('console_notes_waiting', len(rows), self.cfg), 'faint')}")
+
+    def review_notes(self) -> None:
+        """Go through the proposed notes one by one."""
+        from .tui import Choice
+        for row in self._proposed():
+            chosen = self.pick(row["text"], [Choice("active", self.t("console_remember")),
+                                             Choice("rejected", self.t("console_forget"))])
+            if not chosen:
+                return
+            with self.store.tx() as c:
+                c.execute("UPDATE notes SET state=? WHERE id=? AND state='proposed'", (chosen, row["id"]))
+
+    # --- commands ---
+    def command(self, line: str) -> bool:
+        """Run one slash command. Returns False to leave the console."""
+        cmd, _, tail = line.partition(" ")
+        cmd, tail = cmd.lower(), tail.strip()
+        try:
+            args = [a.strip('"') for a in shlex.split(tail, posix=False)]
+        except ValueError as exc:
+            self.say("console_err_generic", color="error", icon="error", error=str(exc))
+            return True
+        name = {"quit": "exit", "q": "exit", "?": "help", "cls": "clear", "status": "check",
+                "provider": "p"}.get(cmd[1:], cmd[1:])
+        if name == "exit":
+            self.say("console_bye", color="muted", icon="brand")
+            return False
+        if name in ("ask", "council", "audit", "plan", "agent"):
+            if name == "plan" and args and args[0].lower() in ("run", "ejecutar"):
+                self._cmd_run(args[1:], tail)
+            elif tail:
+                self.send(tail, "chat" if name == "ask" else name)
+            else:
+                self.warn("console_need_prompt", cmd=cmd)
+            return True
+        handler = getattr(self, f"_cmd_{name}", None)
+        if handler is None:
+            close = difflib.get_close_matches(cmd, [c for _, group in COMMANDS for c, *_ in group], 1, 0.5)
+            if close:
+                self.warn("console_unknown_close", cmd=cmd, close=close[0])
+            else:
+                self.warn("console_unknown_cmd", cmd=cmd)
+            return True
+        handler(args, tail)
+        return True
+
+    def _cmd_help(self, _args, _tail):
+        print(render_help_box(self.cfg, theme=self.th))
+
+    def _cmd_clear(self, _args, _tail):
+        sys.stdout.write(self.th.clear_screen())
+        print(render_banner(self.state, self.cfg, self.store, theme=self.th))
+
+    def _cmd_check(self, _args, _tail):
+        self.cli("check")
+
+    def _cmd_models(self, _args, _tail):
+        self.cli("models")
+
+    def _cmd_setup(self, _args, _tail):
+        self.cli("setup", "--check")
+
+    def _cmd_quota(self, args, _tail):
+        self.cli("quota", *(["--refresh"] if args[:1] == ["refresh"] else []))
+
+    def _cmd_usage(self, args, _tail):
+        self.cli("usage", *(["--days", args[0]] if args else []))
+
+    def _cmd_list(self, args, _tail):
+        self.cli("list", *(["-n", args[0]] if args else []))
+
+    def _cmd_brief(self, args, _tail):
+        update = bool(args) and args[0].lower() in ("update", "actualizar")
+        self.cli("brief", self.state.project, "update" if update else "view")
+
+    def _cmd_memory(self, _args, tail):
+        if self.keys is not None:
+            self.review_notes()
+        self.cli("memory", "brief", tail or self.state.project, "--project", self.state.project)
+
+    def _cmd_show(self, args, _tail):
+        tid = args[0] if args else self.state.last_task
+        if not args and self.keys is not None:
+            from .tui import Choice
+            rows = self.store.query("SELECT id, kind, objective FROM tasks ORDER BY created_at DESC LIMIT 30")
+            tid = self.pick(self.t("console_pick_task"), [
+                Choice(r["id"], " ".join(r["objective"].split())[:60], r["kind"]) for r in rows])
+            if tid is None and rows:
+                return
+        if tid:
+            self.cli("show", tid)
+        else:
+            self.warn("console_need_task")
+
+    def _cmd_mode(self, args, _tail):
+        if args:
+            want = args[0].lower()
+        elif self.keys is None:
+            self.say("console_set_mode", mode=_mode_label(self.state.mode, self.cfg))
+            return
+        else:
+            from .tui import Choice
+            want = self.pick(self.t("console_pick_mode"), [
+                Choice(m, _mode_label(m, self.cfg), self.t(f"console_mode_{m}_detail")) for m in MODES],
+                current=self.state.mode)
+            if want is None:
+                return
+        want = _MODE_ALIASES.get(want, want)
+        if want not in MODES:
+            self.warn("console_invalid_mode")
+            return
+        self.state.mode = want
+        self.say("console_set_mode", mode=_mode_label(want, self.cfg))
+
+    def _cmd_p(self, args, _tail):
+        names = [x for x in " ".join(args).replace(",", " ").split() if x]
+        if not names:
+            if self.keys is not None and not self.pick_providers(many=self.state.mode == "council"):
+                return
+        else:
+            known = {"auto", "fake", *ad.registry(self.cfg)}
+            for n, name in enumerate(names):
+                if name.split(":")[0] not in known and not (n and names[0] == "auto" and name.isdigit()):
+                    close = difflib.get_close_matches(name, known - {"fake"}, 1, 0.4)
+                    self.warn("console_unknown_provider", name=name, close=close[0] if close else "auto")
+                    return
+            self.state.providers, self.state.model = names, None
+        self.say("console_set_provider", provider=_provider_display(self.state, self.cfg))
+
+    def _cmd_model(self, args, _tail):
+        name = args[0] if args else self.ask_text(self.t("console_type_model"))
+        if name:
+            self.state.model = None if name.lower() in ("default", "none", "off", "auto") else name
+        self.say("console_set_model", model=self.state.model or self.t("console_model_default"))
+
+    def _cmd_auditor(self, args, _tail):
+        name = args[0] if args else self.pick(self.t("console_pick_auditor"), self.provider_choices(auto=False),
+                                              current=self.state.auditor)
+        if name:
+            self.state.auditor = None if name.lower() in ("off", "none", "apagado") else name
+        self.say("console_set_auditor", auditor=self.state.auditor or self.t("console_auditor_off"))
+
+    def _valid(self, name: str) -> str:
+        from .sessions import valid
+        if not valid(name):
+            raise PolicyError(self.t("cli_err_invalid_project_or_session"))
+        return name
+
+    def _cmd_project(self, args, _tail):
+        name = args[0] if args else None
+        if name is None and self.keys is not None:
+            from .sessions import listing
+            from .tui import Choice
+            folder = self.home / "proyectos"
+            names = [r["project"] for r in listing(self.store) if r["project"]]
+            names += sorted(p.name for p in folder.iterdir() if p.is_dir()) if folder.is_dir() else []
+            name = self.pick(self.t("console_pick_project"), [
+                *(Choice(n, n) for n in dict.fromkeys([*names, "general"])),
+                Choice("\0new", self.t("console_new_project"))], current=self.state.project)
+            if name == "\0new":
+                name = self.ask_text(self.t("console_type_project"))
+            if name is None:
+                return
+        if name and name != self.state.project:
+            self.state.project, self.state.session, self.state.folder = self._valid(name), "main", None
+        self.say("console_set_project", project=self.state.project)
+
+    def _cmd_session(self, args, _tail):
+        name = args[0] if args else None
+        if name is None and self.keys is not None:
+            from .sessions import listing
+            from .tui import Choice
+            rows = [r for r in listing(self.store) if r["project"] == self.state.project]
+            name = self.pick(self.t("console_pick_session"), [
+                *(Choice(r["session"], " ".join(r["title"].split())[:48], r["session"]) for r in rows),
+                Choice("\0new", self.t("console_new_chat"))], current=self.state.session)
+            if name is None:
+                return
+            if name == "\0new":
+                self._cmd_new([], "")
+                return
+        if name:
+            self.state.session = self._valid(name)
+        self.say("console_set_session", session=self.state.session)
+
+    def _cmd_new(self, args, _tail):
+        self.state.session = self._valid(args[0] if args else time.strftime("chat-%Y%m%d-%H%M%S"))
+        self.say("console_new_session", project=self.state.project, session=self.state.session)
+
+    def _cmd_folder(self, _args, tail):
+        if tail.lower() in ("off", "none", "clear"):
+            self.state.folder = None
+            self.say("console_folder_cleared", color="muted", icon="off")
+        elif tail:
+            self.set_folder(tail)
+        elif self.keys is not None:
+            self.pick_folder()
+        else:
+            self.say("console_set_folder", folder=self.state.folder or self.t("console_no_folder"))
+
+    def _cmd_data(self, args, _tail):
+        value = args[0].lower() if args else self.state.data
+        if not args and self.keys is not None:
+            from .tui import Choice
+            value = self.pick(self.t("console_pick_data"), [
+                Choice(d, d, self.t(f"console_data_{d}")) for d in DATA_LEVELS], current=self.state.data)
+            if value is None:
+                return
+        if value not in DATA_LEVELS:
+            self.warn("console_invalid_data")
+            return
+        self.state.data = value
+        self.say("console_set_data", data=value)
+
+    def _cmd_lang(self, args, _tail):
+        lang = args[0].lower() if args else messages.language(self.cfg)
+        if not args and self.keys is not None:
+            from .tui import Choice
+            lang = self.pick(self.t("console_pick_language"), [Choice("en", "English"), Choice("es", "Español")],
+                             current=lang)
+            if lang is None:
+                return
+        if lang not in ("en", "es"):
+            raise PolicyError(self.t("cli_settings_err_language", value=lang))
         from . import provider_setup
-        provider_setup.configure_language(home, val)
-        cfg = load_config(home)
-        install_argparse_translator(val)
-        parser = build_parser(messages.catalog(val))
-        _say(th, "console_lang_changed", cfg, color="cyan", icon="local", lang=val)
-        return True, cfg, parser
-    if cmd == "/estimate":
-        if not raw_tail:
-            _say(th, "console_need_prompt", cfg, color="warn", icon="warn", cmd=cmd)
-            return True, cfg, parser
-        _dispatch_cli(parser, _ask_argv_for_state(state, raw_tail, estimate=True))
-        return True, cfg, parser
-    if cmd == "/changes":
-        tid = args[0] if args else state.last_agent_task
+        provider_setup.configure_language(self.home, lang)
+        self._load(load_config(self.home))
+        self.say("console_lang_changed", lang=lang)
+
+    def _cmd_estimate(self, _args, tail):
+        if tail:
+            self.cli(*self.ask_argv(tail, "--estimate"))
+        else:
+            self.warn("console_need_prompt", cmd="/estimate")
+
+    def _cmd_changes(self, args, _tail):
+        tid = args[0] if args else self.state.last_agent_task or _latest_task_id(self.store, "agent")
+        if tid:
+            self.cli("changes", tid)
+        else:
+            self.warn("console_need_task")
+
+    def _cmd_run(self, args, _tail):
+        tid = args[0] if args else self.state.last_plan_task or _latest_task_id(self.store, "plan")
         if not tid:
-            _say(th, "console_need_task", cfg, color="warn", icon="warn")
-            return True, cfg, parser
-        _dispatch_cli(parser, ["changes", tid])
-        return True, cfg, parser
-    if cmd == "/apply":
-        tid = next((x for x in args if not x.startswith("-")), None) or state.last_agent_task
+            self.warn("console_need_task")
+        elif self.keys is None:
+            self.cli("plan", "run", tid, *args[1:])
+        else:
+            self.cli("show", tid)
+            self.offer_plan(tid)
+
+    def _cmd_apply(self, args, _tail):
+        tid = next((x for x in args if not x.startswith("-")), None) or self.state.last_agent_task
         if not tid:
-            _say(th, "console_need_task", cfg, color="warn", icon="warn")
-            return True, cfg, parser
-        has_yes = "--yes" in args
-        extra = [x for x in args if x not in (tid, "--yes")]
-        rc = _dispatch_cli(parser, ["apply", tid, *extra, *(["--yes"] if has_yes else [])])
-        if rc == 3 and not has_yes:
-            if _confirm_prompt("  " + messages.text("console_confirm_apply", cfg), input_fn=input_fn):
-                _dispatch_cli(parser, ["apply", tid, *extra, "--yes"])
+            self.warn("console_need_task")
+            return
+        self._gated("apply", [tid, *(x for x in args if x != tid)], "console_confirm_apply", "console_apply_now")
+
+    def _cmd_undo(self, args, _tail):
+        self._gated("undo", list(args), "console_confirm_undo", "console_undo_now")
+
+    def _gated(self, name: str, args: list[str], question: str, yes: str) -> None:
+        """Preview a change to real files and only do it after an explicit yes."""
+        if self.cli(name, *args) == 3 and "--yes" not in args:
+            if self.confirm(question, yes):
+                self.cli(name, *args, "--yes")
             else:
-                _say(th, "console_aborted", cfg, color="muted", icon="off")
-        return True, cfg, parser
-    if cmd == "/undo":
-        tid = next((x for x in args if not x.startswith("-")), None)
-        has_yes = "--yes" in args
-        argv = ["undo", *([tid] if tid else []), *(["--yes"] if has_yes else [])]
-        rc = _dispatch_cli(parser, argv)
-        if rc == 3 and not has_yes:
-            if _confirm_prompt("  " + messages.text("console_confirm_undo", cfg), input_fn=input_fn):
-                _dispatch_cli(parser, ["undo", *([tid] if tid else []), "--yes"])
-            else:
-                _say(th, "console_aborted", cfg, color="muted", icon="off")
-        return True, cfg, parser
-    if cmd in ("/ask", "/council", "/audit", "/plan", "/agent"):
-        if cmd == "/plan" and args and args[0].lower() in ("run", "ejecutar"):
-            _dispatch_cli(parser, ["plan", *args])
-            return True, cfg, parser
-        if not raw_tail:
-            _say(th, "console_need_prompt", cfg, color="warn", icon="warn", cmd=cmd)
-            return True, cfg, parser
-        target_mode = "chat" if cmd == "/ask" else cmd[1:]
-        _run_prompt(raw_tail, state, parser, store, cfg, th, mode_override=target_mode)
-        return True, cfg, parser
+                self.say("console_aborted", color="muted", icon="off")
 
-    _say(th, "console_unknown_cmd", cfg, color="warn", icon="warn", cmd=cmd)
-    return True, cfg, parser
-
-
-def _read_logical_line(prompt_str: str, cont_str: str, *, input_fn=input) -> str | None:
-    lines: list[str] = []
-    cur_prompt = prompt_str
-    while True:
-        try:
-            raw = input_fn(cur_prompt)
-        except EOFError:
-            return "\n".join(lines) if lines else None
-        if raw.endswith("\\"):
-            lines.append(raw[:-1])
-            cur_prompt = cont_str
-            continue
-        lines.append(raw)
-        return "\n".join(lines)
-
-
-def run_console(
-    initial: ConsoleState | None = None,
-    *,
-    input_fn=input,
-) -> int:
-    """Run the interactive Chorastra terminal console loop."""
-    from .cli_common import ctx
-    from .cli_help import build_parser, install_argparse_translator
-    home, store, cfg = ctx()
-    lang = messages.language(cfg)
-    install_argparse_translator(lang)
-    parser = build_parser(messages.catalog(lang))
-    th = term.current(sys.stdout)
-    state = initial or ConsoleState(providers=_default_providers(cfg))
-    if not state.providers:
-        state.providers = _default_providers(cfg)
-
-    interactive = sys.stdin.isatty() and sys.stdout.isatty() and not th.plain
-    print(render_banner(state, cfg, store, theme=th))
-    print()
-
-    while True:
-        prompt_str = format_prompt(state, cfg, theme=th) if interactive else ""
-        cont_str = f"  {th.style('...', 'faint')} {th.style(th.sym('chevron'), 'brass')} " if interactive else ""
-        try:
-            line = _read_logical_line(prompt_str, cont_str, input_fn=input_fn)
-        except KeyboardInterrupt:
+    # --- loop ---
+    def read(self) -> str | None:
+        """Read one message, from the editor or from plain input."""
+        th = self.th
+        if self.editor is not None:
             print()
-            _say(th, "console_ctrl_c_hint", cfg, color="muted", icon="warn")
-            continue
-        if line is None:
-            if interactive:
-                print()
-            _say(th, "console_bye", cfg, color="muted", icon="brand")
-            return 0
-        stripped = line.strip()
-        if not stripped:
-            continue
-        try:
-            if stripped.startswith("/"):
-                keep, cfg, parser = handle_slash(stripped, state, parser, home, store, cfg, th, input_fn=input_fn)
-                if not keep:
+            text = self.editor.read(status=self.status, placeholder=self.t("console_placeholder"),
+                                    on_backtab=self.cycle_mode)
+            if text and text != "/clear":
+                chev = th.style(th.sym("chevron"), "brass_bright", bold=True)
+                rows = [row for line in text.split("\n") for row in th.wrap_plain(line, min(th.width - 6, 96), bold=True)]
+                print("\n".join(f"  {chev if n == 0 else ' '} {row}" for n, row in enumerate(rows)))
+            return text
+        tty = sys.stdin.isatty() and sys.stdout.isatty()
+        lines: list[str] = []
+        prompt = format_prompt(self.state, self.cfg, theme=th) if tty else ""
+        while True:
+            try:
+                lines.append(self.input_fn(prompt))
+            except EOFError:
+                return "\n".join(lines) if lines else None
+            if not lines[-1].endswith("\\"):
+                return "\n".join(lines)
+            lines[-1] = lines[-1][:-1]
+            prompt = f"  {th.sym('ellipsis')} " if tty else ""
+
+    def loop(self) -> int:
+        """Run until the user leaves."""
+        print(render_banner(self.state, self.cfg, self.store, theme=self.th))
+        while True:
+            try:
+                text = self.read()
+                if text is None:
+                    self.say("console_bye", color="muted", icon="brand")
                     return 0
-            else:
-                _run_prompt(stripped, state, parser, store, cfg, th)
-        except PolicyError as exc:
-            err_th = term.current(sys.stderr)
-            for out_line in err_th.wrap_item(
-                err_th.icon("error"), messages.text("cli_rejected_word", cfg), str(exc),
-                name_width=9, name_color="error", detail_color="cream",
-            ):
-                print(out_line, file=sys.stderr)
-        except SystemExit:
-            # Subcommand argument errors exit(2); stay alive inside the console.
-            pass
-        except KeyboardInterrupt:
-            print()
-            _say(th, "console_cancelled", cfg, color="warn", icon="warn")
-        except Exception as exc:
-            _say(th, "console_err_generic", cfg, color="error", icon="error", error=str(exc))
+                text = text.strip()
+                if text.startswith("/"):
+                    if not self.command(text):
+                        return 0
+                elif text:
+                    self.send(text)
+            except PolicyError as exc:
+                th = term.current(sys.stderr)
+                rows = th.wrap_item(th.icon("error"), self.t("cli_rejected_word"), str(exc), name_width=9,
+                                    name_color="error", detail_color="cream")
+                print("\n".join(rows), file=sys.stderr)
+            except SystemExit:
+                pass                            # a command reported wrong arguments; the console stays open
+            except KeyboardInterrupt:
+                print()
+                self.warn("console_cancelled")
+            except Exception as exc:
+                self.say("console_err_generic", color="error", icon="error", error=str(exc))
+
+
+def _remembered(home: Path) -> dict:
+    """Return the project, mode, providers, and folder used last time, if they are still usable."""
+    from .sessions import valid
+    try:
+        saved = json.loads((home / "console.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(saved, dict):
+        return {}
+    known = {"auto", *ad.registry(load_config(home))}
+    out: dict = {}
+    if isinstance(saved.get("project"), str) and valid(saved["project"]):
+        out["project"] = saved["project"]
+    if saved.get("mode") in MODES:
+        out["mode"] = saved["mode"]
+    names = saved.get("providers")
+    if isinstance(names, list) and names and all(isinstance(n, str) and n in known for n in names):
+        out["providers"] = names
+    if isinstance(saved.get("folder"), str) and Path(saved["folder"]).is_dir():
+        out["folder"] = saved["folder"]
+    return out
+
+
+def _remember(home: Path, state: ConsoleState) -> None:
+    keep = {k: getattr(state, k) for k in ("project", "mode", "providers", "folder")}
+    with contextlib.suppress(OSError):
+        (home / "console.json").write_text(json.dumps(keep, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def run_console(initial: ConsoleState | None = None, *, input_fn=input) -> int:
+    """Open the console, with the interactive editor when both ends are a real terminal."""
+    from .cli_common import ctx
+    home, store, cfg = ctx()
+    interactive = (input_fn is input and sys.stdin.isatty() and sys.stdout.isatty()
+                   and term.current(sys.stdout).color_mode != "none")
+    state = initial or ConsoleState(providers=_default_providers(cfg))
+    console = Console(home, store, cfg, state, input_fn=input_fn, interactive=interactive)
+    try:
+        return console.loop()
+    finally:
+        if interactive:
+            _remember(home, state)
 
 
 def cmd_console(args) -> int:
     """CLI handler for `chorastra console`."""
     from .cli_common import ctx
     from .sessions import valid
-    _, _, cfg = ctx()
-    project = getattr(args, "project", None) or "general"
-    session = getattr(args, "session", None) or "main"
+    home, _, cfg = ctx()
+    saved = _remembered(home)
+    project = args.project or saved.get("project") or "general"
+    session = args.session or "main"
     if not (valid(project) and valid(session)):
         raise PolicyError(messages.text("cli_err_invalid_project_or_session", cfg))
-    folder_arg = getattr(args, "folder", None)
-    resolved_folder: str | None = None
-    if folder_arg:
-        path = Path(folder_arg).expanduser().resolve()
+    folder = args.folder or (saved.get("folder") if project == saved.get("project") else None)
+    if folder:
+        path = Path(folder).expanduser().resolve()
         if not path.is_dir():
             raise PolicyError(messages.text("console_folder_missing", cfg, folder=str(path)))
-        resolved_folder = str(path)
-    providers = list(getattr(args, "provider", None) or []) or _default_providers(cfg)
-    state = ConsoleState(
-        project=project,
-        session=session,
-        mode=getattr(args, "mode", None) or "chat",
-        providers=providers,
-        folder=resolved_folder,
-    )
-    return run_console(state)
+        folder = str(path)
+    return run_console(ConsoleState(
+        project=project, session=session, mode=args.mode or saved.get("mode") or "chat", folder=folder,
+        providers=list(args.provider or []) or saved.get("providers") or _default_providers(cfg),
+    ))
