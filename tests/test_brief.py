@@ -56,7 +56,7 @@ class TestFicha(unittest.TestCase):
 
         posiciones = [
             prompt.index(f"## {nombre}")
-            for nombre in ("Objective", "Decisions", "Done", "Pending", "Key files", "Rules")
+            for nombre in ("Goal", "Decisions", "Done", "Pending", "Key files", "Rules")
         ]
         self.assertEqual(posiciones, sorted(posiciones))
 
@@ -661,6 +661,11 @@ class TestEvalRecuerda(unittest.TestCase):
         result = evaluar(SimpleNamespace(default_model="fake"), responder)
         self.assertEqual(result["preguntas"], 10)
         self.assertEqual(result["aciertos"], {"con_paquete": 10, "sin_paquete": 0})
+
+    def test_every_heading_the_summarizer_is_asked_for_is_understood(self):
+        headings = [line for line in brief.PROMPT_RESUMIDOR.splitlines() if line.startswith("## ")]
+        self.assertEqual([brief.canonical_line(h) for h in headings], [f"## {name}" for name in brief.SECCIONES])
+        self.assertEqual(brief.parse("## Objective\n- Ship it")["Objetivo"], "- Ship it")
 
 
 if __name__ == "__main__":

@@ -26,6 +26,7 @@ SECCIONES = (
 
 _ALIAS_SECCIONES = {
     "goal": "Objetivo",
+    "objective": "Objetivo",
     "decisions": "Decisiones",
     "done": "Hecho",
     "pending": "Pendiente",
@@ -38,7 +39,7 @@ MAX_CHARS = 2500
 PROMPT_RESUMIDOR = """Update the project brief using the supplied turns and previous brief.
 Return only the brief in Markdown. Keep the content in its primary language and use these exact headings:
 
-## Objective
+## Goal
 ## Decisions
 ## Done
 ## Pending

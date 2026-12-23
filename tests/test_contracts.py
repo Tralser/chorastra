@@ -196,6 +196,11 @@ class ContractTests(unittest.TestCase):
                         "accepted_per_100k"):
                 self.assertIn(key, metrics["quality"])
 
+    def test_every_http_route_is_covered_by_the_black_box_suite(self):
+        from blackbox.test_http_routes import ROUTES
+        self.assertEqual(set(ui_routes.GET_ROUTES) - set(ROUTES["GET"]), set())
+        self.assertEqual(set(ui_routes.POST_ROUTES) - set(ROUTES["POST"]), set())
+
 
 if __name__ == "__main__":
     unittest.main()
