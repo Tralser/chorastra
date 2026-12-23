@@ -864,6 +864,16 @@ function paintHint() {
     const b = el("button", "suggest", uiText("cancel_lower")); b.type = "button"; b.onclick = () => { editing = null; $("prompt").value = ""; paintHint(); };
     h.append(b); return;
   }
+  const long = longNote();
+  if (long) {
+    h.classList.add("err"); h.append(long);
+    if (!auditOn() && !duelOn()) {
+      const b = el("button", "suggest", uiText("too_long_auto")); b.type = "button";
+      b.onclick = () => { chooseModels(emptyModelChoice()); paintHint(); $("prompt").focus(); };
+      h.append(" ", b);
+    }
+    return;
+  }
   if (mode === "chat" && looksLikeWork($("prompt").value)) {
     h.append(uiText("looks_like_work"));
     const b = el("button", "suggest", uiText("switch_to_plan")); b.type = "button"; b.onclick = () => { setMode("plan"); $("prompt").focus(); };
@@ -914,8 +924,16 @@ const POOL_TXT = { pago: "pool_paid", local: "pool_local" };
 const pool = () => mode === "agente" || opts.data === "work" ? "todos" : opts.pool || "todos";
 // first the plan that would expire unused, last the one that would run out early; then the one with most quota
 const byTurn = (a, b) => (a.turn || 0) - (b.turn || 0) || (remaining(b) ?? 50) - (remaining(a) ?? 50);
+let aroundChars = 0;                     // what the last estimate added to the message: history, memory, files
+const takes = p => !p.max_chars || $("prompt").value.length + aroundChars <= p.max_chars;
+let tooLong = [];                        // chosen models that cannot take the message, from the last estimate
+function longNote() {                    // null when it fits, or when the model was changed since
+  const row = tooLong.find(r => picked.includes(r.provider));
+  if (!row) return null;
+  return uiText("too_long_hint", { provider: nice(row.provider), limit: kfmt(row.max_chars), chars: kfmt($("prompt").value.length + aroundChars) });
+}
 function paidByQuota() {                 // paid models that can be used now; never those held in reserve
-  return installed().filter(p => p.commercial && p.in_auto !== false && !p.access && !p.reserve && !p.quota_needs_confirmation && p.confirmed !== false)
+  return installed().filter(p => p.commercial && p.in_auto !== false && !p.access && !p.reserve && !p.quota_needs_confirmation && p.confirmed !== false && takes(p))
     .sort(byTurn).map(p => p.name);
 }
 let autoPick = null;                     // whom Auto would choose for this message, from the last estimate
@@ -1349,7 +1367,7 @@ function autoAgent() {              // Auto in agent mode: respects data=work; w
     const locals = installed().filter(p => p.commercial === false);
     return locals.length ? locals[0].name : null;
   }
-  const c = installed().filter(p => p.name !== "codex" && AGENTS.includes(p.name) && p.in_auto !== false && !p.access && !p.reserve && !p.quota_needs_confirmation);
+  const c = installed().filter(p => p.name !== "codex" && AGENTS.includes(p.name) && p.in_auto !== false && !p.access && !p.reserve && !p.quota_needs_confirmation && takes(p));
   c.sort(byTurn);
   if (c.length) return c[0].name;
   const locals = installed().filter(p => p.commercial === false);

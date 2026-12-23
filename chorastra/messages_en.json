@@ -3161,7 +3161,7 @@
   "asked_open": "Read that answer",
   "asked_dismiss": "Hide this notice",
   "backup_title": "Safety copies",
-  "backup_desc": "Chorastra copies your chats, memory and projects once a day while it is open. It keeps the last seven days and one copy a week for a month, on this computer.",
+  "backup_desc": "Chorastra copies your chats, with their images and files, your memory and your projects once a day while it is open. It keeps the last seven days and one copy a week for a month, on this computer.",
   "cmd_title_backup": "List safety copies",
   "cmd_title_backup_now": "Make a safety copy now",
   "backup_now": "Copy now",
@@ -3189,5 +3189,8 @@
   "auto_why_expires": "at this pace {pct}% of its week would expire unused",
   "auto_why_only": "the others are less suitable now, although its quota is going fast",
   "auto_why_best": "best measured result and cost among the ones you can use",
-  "err_unexpected": "This could not be completed: {detail}"
+  "err_unexpected": "This could not be completed: {detail}",
+  "router_reason_too_long": "it takes messages of up to {limit} characters and this one has about {chars}",
+  "too_long_hint": "{provider} takes up to {limit} characters and this message, with what it carries, has about {chars}, so it may not go out.",
+  "too_long_auto": "Let Auto choose"
 }

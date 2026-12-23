@@ -42,6 +42,7 @@ POLICY_REFUSAL = re.compile(
     re.I,
 )
 AGY_ARG_LIMIT = 30000  # practical Windows command-line length limit (32,767)
+AGY_MARGIN = 6000      # rules, omitted note, images, and Windows quoting added to the prompt
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 ALLOWED_EFFORTS = frozenset({"none", "low", "medium", "high", "xhigh", "max"})
 
@@ -173,6 +174,7 @@ class Adapter:
     cloud_free = False      # free third-party cloud: public or synthetic data only (hard policy)
     family = None           # quota family within the client (agy: Gemini / Claude and GPT)
     vision = False          # accepts images; admit() rejects or the router excludes those that do not
+    max_chars = None        # longest message it takes, with everything attached; None = no practical limit
     herramientas = None     # tools requested for this call (web, mcp:PATH); None = all off
 
     @property
@@ -326,6 +328,7 @@ class Antigravity(Adapter):
     """`agy -p --output-format json`: a single object with status, response, conversation_id, and usage."""
     name, commercial = "agy", True
     family, model_base = "Gemini Models", "gemini-4-hydrogen"
+    max_chars = AGY_ARG_LIMIT - AGY_MARGIN      # the message travels on the command line
     account_key = "agy"
 
     def resolve_model(self, model, effort):

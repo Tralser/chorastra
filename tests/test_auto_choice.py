@@ -60,6 +60,14 @@ class TestAutoPace(unittest.TestCase):
         with patch("chorastra.quality.stats", return_value={"two": {"puntaje": 0.9, "tasa": 0.9, "aceptadas": 9, "juzgadas": 10, "seg_mediana": 5}}):
             self.assertEqual(self.order()[0][0], "two")
 
+    def test_a_model_that_cannot_take_the_message_is_left_out(self):
+        self.week("three", 90, 1)
+        self.registry["three"].max_chars = 24000
+        self.assertEqual(self.order(chars=24000)[0][0], "three")
+        order, why = self.order(chars=24001)
+        self.assertEqual(order, ["one", "two"])
+        self.assertIn("up to 24000 characters", why)
+
     def test_without_readings_nothing_changes(self):
         self.assertEqual(router.pace_state(self.store, self.registry["one"]), (0, {}))
         self.assertEqual(self.order()[0], ["one", "three", "two"])
@@ -99,6 +107,29 @@ class TestWindow(unittest.TestCase):
 
     def test_paid_choices_follow_the_same_order_and_skip_signed_out_plans(self):
         self.assertEqual(run_ui_v2_probe(self.SCENE + 'console.log(JSON.stringify([paidByQuota(), autoAgent()]));'), [["agy", "claude"], "agy"])
+
+    def test_a_long_message_skips_the_model_that_cannot_take_it(self):
+        result = run_ui_v2_probe(self.SCENE + """
+            S.providers[0].max_chars = 24000;
+            $("prompt").value = "x".repeat(20000); aroundChars = 0;
+            const out = [paidByQuota()];
+            aroundChars = 5000;
+            out.push(paidByQuota(), autoAgent());
+            console.log(JSON.stringify(out));
+        """)
+        self.assertEqual(result, [["agy", "claude"], ["claude"], "claude"])
+
+    def test_the_composer_warns_when_the_chosen_model_cannot_take_it(self):
+        result = run_ui_v2_probe(self.SCENE + """
+            picked = ["agy"]; $("prompt").value = "x".repeat(20000);
+            paintTooLong({ chars: 9000, estimates: [{ provider: "agy", max_chars: 24000 }] });
+            const out = [longNote()];
+            picked = ["claude"]; out.push(longNote());
+            picked = ["agy"]; paintTooLong({ chars: 10, estimates: [{ provider: "agy" }] }); out.push(longNote());
+            console.log(JSON.stringify(out));
+        """)
+        self.assertIn("Gemini takes up to", result[0])
+        self.assertEqual(result[1:], [None, None])
 
     def test_the_composer_names_whom_auto_would_choose(self):
         result = run_ui_v2_probe(self.SCENE + """

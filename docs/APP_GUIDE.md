@@ -17,7 +17,7 @@ Each row has one button that takes you to the exact place. **Not now** takes the
 ## Chat, council, and audit
 
 - **Chat.** Open a project, click **New chat**, choose a model under **with**, and send. You can attach files or images. Open **Context** before sending to see which layers Chorastra prepares and how much each one takes.
-- **Auto.** With nothing chosen under **with**, Chorastra picks the model and shows it there as you write, for example **Auto, Gemini**; hover over it to see why. Among the models you can use now, measured quality decides first. Between equals, it starts with the plan that would lose a quarter or more of its week unused and leaves for last the one that would run out before it renews; then it looks at the measured cost of a call. Paid models take part only if you turned on `auto_commercial`.
+- **Auto.** With nothing chosen under **with**, Chorastra picks the model and shows it there as you write, for example **Auto, Gemini**; hover over it to see why. Among the models you can use now, measured quality decides first. Between equals, it starts with the plan that would lose a quarter or more of its week unused and leaves for last the one that would run out before it renews; then it looks at the measured cost of a call. A model that cannot take the whole message, with its history and files, is left out: Gemini, for example, takes about 24,000 characters. If you chose that model yourself, the composer tells you before you send. Paid models take part only if you turned on `auto_commercial`.
 - **Council.** Under **with**, select multiple models to get independent responses. Click **Best answer** on the response you prefer, or use the direct **Compare**, **Critique**, and **Synthesize** buttons on the council card (also available with **Ctrl+K**).
 - **Already asked.** When you write a question that you asked before, in this project or another, the composer says when and which model answered. **Read that answer** takes you there without spending anything. You can also ignore the notice and send. It compares the words on your computer, and a different number, name or "not" counts as a different question.
 - **Drafts.** Each chat keeps what you were writing, with its attachments, when you change chats or close the app. The sidebar marks chats with a **draft**. In an empty message, **↑** brings back the last one you sent.
@@ -49,9 +49,9 @@ Each row has one button that takes you to the exact place. **Not now** takes the
 
 ## Safety copies
 
-While it is open, Chorastra copies your chats, memory, project instructions and knowledge files once a day, when something changed. It keeps the last seven days and one copy a week for a month, in `backups/copies` inside its data folder. The copies stay on your computer and contain your chats, so treat them as private.
+While it is open, Chorastra copies your chats, memory, project instructions and knowledge files once a day, when something changed. Images and files attached to messages are saved too, once each, in `backups/attachments`, and stay there while a copy needs them. It keeps the last seven days and one copy a week for a month, in `backups/copies` inside its data folder. The copies stay on your computer and contain your chats, so treat them as private.
 
-In **Settings → Safety copies** you can make one now or go back to an earlier one. Restoring copies the present state first, so you can return to it, and it waits until no model is working. Images and files attached to messages, agent copies and `config.json` are not part of the copy. From the command line: `chorastra backup`, `chorastra backup now` and `chorastra backup restore <copy> --yes`.
+In **Settings → Safety copies** you can make one now or go back to an earlier one. Restoring copies the present state first, so you can return to it, and it waits until no model is working. Attached images and files that are gone come back with the copy. Agent copies and `config.json` are not part of it. From the command line: `chorastra backup`, `chorastra backup now` and `chorastra backup restore <copy> --yes`.
 
 ## Claude Code status line
 

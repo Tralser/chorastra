@@ -1,10 +1,13 @@
-"""Safety copies of what cannot be made again: the database, and each project's instructions, brief and knowledge.
+"""Safety copies of what cannot be made again: the database, each project's instructions, brief and knowledge, and
+the images and files attached to messages.
 
-A copy is one zip inside the state folder. The app makes one a day by itself; making or restoring one uses no tokens.
+A copy is one zip inside the state folder. Attachments never change, so each one is saved once, next to the copies, and
+every copy lists the ones it needs. The app makes one a day by itself; making or restoring one uses no tokens.
 Restoring keeps a copy of the present state first, so it can always be undone. Settings of this computer are not included.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -24,6 +27,9 @@ from .store import Store
 
 DATABASE = "chorastra.db"
 FILES = ("proyectos", "orquestacion.json")           # what the database refers to and is not in it
+ATTACHED, LIST = "adjuntos", "adjuntos.json"
+# an image is <hash>.<ext>; a text file is <hash>/<its name>
+ATTACHED_RE = re.compile(r"([0-9a-f]{16})(?:\.(?:png|jpg|webp)|/(?!\.{1,2}$)[^/\\:\x00-\x1f]{1,120})")
 NAME_RE = re.compile(r"^chorastra-(\d{8}-\d{6})(-before-restore)?\.zip$")
 EVERY_S = 86400
 KEEP_NEWEST, KEEP_DAYS, KEEP_WEEKS = 3, 7, 4
@@ -33,6 +39,10 @@ LIVE = ("queued", "starting", "running")
 
 def folder(home: Path) -> Path:
     return home / "backups" / "copies"
+
+
+def saved(home: Path) -> Path:
+    return home / "backups" / "attachments"
 
 
 def _describe(path: Path) -> dict:
@@ -74,6 +84,40 @@ def _state_files(home: Path):
                 yield path, path.relative_to(home).as_posix()
 
 
+def _intact(path: Path, name: str) -> bool:
+    """The name of an attachment starts with the hash of its contents."""
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()[:16] == name[:16]
+    except OSError:
+        return False
+
+
+def _save_attachments(home: Path) -> list[str]:
+    """Save the attachments that were not saved yet and return the names of all of them."""
+    root, names = home / ATTACHED, []
+    for path in sorted(root.rglob("*")) if root.is_dir() and not is_link(root) else []:
+        name = path.relative_to(root).as_posix()
+        if not ATTACHED_RE.fullmatch(name) or is_link(path) or is_link(path.parent) or not path.is_file():
+            continue
+        copy = saved(home) / name
+        if not copy.is_file() or copy.stat().st_size != path.stat().st_size:
+            if not _intact(path, name):
+                continue
+            atomic_write_bytes(copy, path.read_bytes(), mode=0o600)
+        names.append(name)
+    return names
+
+
+def _listed(path: Path) -> list[str]:
+    """Attachments that one copy needs. Copies made before attachments were saved have no list."""
+    with zipfile.ZipFile(path) as z:
+        try:
+            names = json.loads(z.read(LIST))
+        except KeyError:
+            return []
+    return [n for n in names if isinstance(n, str) and ATTACHED_RE.fullmatch(n)] if isinstance(names, list) else []
+
+
 @contextmanager
 def _explained(cfg=None):
     """A full disk or a file in use ends with its reason."""
@@ -103,10 +147,13 @@ def _make(home: Path, before_restore: bool, now: float | None) -> dict:
             source.backup(copy)                       # consistent even while something is being written
             copy.execute("PRAGMA journal_mode=DELETE")
         _check(snapshot)
+        attached = _save_attachments(home)
         with zipfile.ZipFile(packed, "w", zipfile.ZIP_DEFLATED) as z:
             z.write(snapshot, DATABASE)
             for file, name in _state_files(home):
                 z.write(file, name)
+            if attached:
+                z.writestr(LIST, json.dumps(attached))
         harden_posix(packed, 0o600)
         packed.replace(path)
     finally:
@@ -133,8 +180,22 @@ def surplus(copies: list[dict]) -> list[dict]:
 
 
 def prune(home: Path) -> None:
-    for c in surplus(listing(home)):
-        (folder(home) / c["name"]).unlink(missing_ok=True)
+    with _making:
+        for c in surplus(listing(home)):
+            (folder(home) / c["name"]).unlink(missing_ok=True)
+        needed = set()
+        for c in listing(home):
+            try:
+                needed.update(_listed(folder(home) / c["name"]))
+            except (OSError, ValueError, zipfile.BadZipFile):
+                return                                # without every list, nothing can be called unneeded
+        root = saved(home)
+        for path in sorted(root.rglob("*"), reverse=True) if root.is_dir() else []:
+            if path.is_dir():
+                with suppress(OSError):               # only empty ones go
+                    path.rmdir()
+            elif path.relative_to(root).as_posix() not in needed:
+                path.unlink(missing_ok=True)
 
 
 def due(home: Path, now: float | None = None) -> bool:
@@ -182,8 +243,9 @@ def restore(store, home: Path, name: str, cfg=None) -> dict:
             with zipfile.ZipFile(folder(home) / name) as z:
                 snapshot.write_bytes(z.read(DATABASE))
                 files = [(info.filename, z.read(info)) for info in _members(z)]
+            attached = _listed(folder(home) / name)
             _check(snapshot)
-        except (zipfile.BadZipFile, KeyError, sqlite3.DatabaseError) as exc:
+        except (zipfile.BadZipFile, KeyError, ValueError, sqlite3.DatabaseError) as exc:
             raise PolicyError(messages.text("backup_err_damaged", cfg)) from exc
         undo = make(home, before_restore=True)
         with _explained(cfg):
@@ -193,6 +255,10 @@ def restore(store, home: Path, name: str, cfg=None) -> dict:
                 path = home / relative
                 path.parent.mkdir(parents=True, exist_ok=True)
                 atomic_write_bytes(path, data)
+            for relative in attached:                 # only the ones that are gone or damaged
+                path, copy = home / ATTACHED / relative, saved(home) / relative
+                if not _intact(path, relative) and _intact(copy, relative):
+                    atomic_write_bytes(path, copy.read_bytes())
     finally:
         snapshot.unlink(missing_ok=True)
     type(store)(store.path)                           # an older copy is brought up to date at once

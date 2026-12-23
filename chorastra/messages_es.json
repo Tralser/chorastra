@@ -3161,7 +3161,7 @@
   "asked_open": "Leer esa respuesta",
   "asked_dismiss": "Ocultar este aviso",
   "backup_title": "Copias de seguridad",
-  "backup_desc": "Chorastra copia tus chats, memoria y proyectos una vez al día mientras está abierta. Guarda los últimos siete días y una copia por semana durante un mes, en este equipo.",
+  "backup_desc": "Chorastra copia tus chats, con sus imágenes y archivos, tu memoria y tus proyectos una vez al día mientras está abierta. Guarda los últimos siete días y una copia por semana durante un mes, en este equipo.",
   "cmd_title_backup": "Ver las copias de seguridad",
   "cmd_title_backup_now": "Hacer una copia de seguridad ahora",
   "backup_now": "Copiar ahora",
@@ -3189,5 +3189,8 @@
   "auto_why_expires": "a este ritmo caducaría sin usar el {pct} % de su semana",
   "auto_why_only": "los demás convienen menos ahora, aunque su cuota va deprisa",
   "auto_why_best": "el mejor resultado y coste medidos entre los que puedes usar",
-  "err_unexpected": "No se pudo completar: {detail}"
+  "err_unexpected": "No se pudo completar: {detail}",
+  "router_reason_too_long": "acepta mensajes de hasta {limit} caracteres y este tiene unos {chars}",
+  "too_long_hint": "{provider} acepta hasta {limit} caracteres y este mensaje, con lo que lleva adjunto, tiene unos {chars}. Es posible que no salga.",
+  "too_long_auto": "Que elija Auto"
 }

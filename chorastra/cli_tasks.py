@@ -358,7 +358,8 @@ def cmd_delegate(a):
     check_nesting(store)
     if a.provider == "auto":         # local first, ranked by measured delegation quality
         from .router import route
-        (adapter,), why = route(store, cfg, ad.registry(cfg), a.data, n=1, prefer="local", kind="delegate")
+        (adapter,), why = route(store, cfg, ad.registry(cfg), a.data, n=1, prefer="local", kind="delegate",
+                                chars=len(a.instruction))
         print(msg_text("cli_routed", cfg, reasons="; ".join(why)), file=sys.stderr)
     else:
         (adapter,) = resolve_adapters([a.provider], ad.registry(cfg))

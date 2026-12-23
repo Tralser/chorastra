@@ -88,7 +88,7 @@ def state(store: Store, cfg: dict, readiness: LocalReadiness | None = None) -> d
                           "models": ad.model_options(x), "local_ready": local_ready.get(name),
                           "allowed_data": allowed_data, "vision": x.vision, "in_auto": in_auto(cfg, name),
                           "exclusive_local": bool(configured_launcher(cfg, name)),
-                          "remaining": rem, "window": win, "turn": turn, "expires_pct": going.get("left_at_reset"),
+                          "remaining": rem, "window": win, "turn": turn, "max_chars": x.max_chars, "expires_pct": going.get("left_at_reset"),
                           "quota_needs_confirmation": name == "claude" and claude_quota_needs_confirmation(store),
                           "account": acc["label"] if acc else None,
                           "confirmed": bool(acc["confirmed"]) if acc else None,
@@ -205,6 +205,7 @@ def estimate_context_providers(
 ) -> list[dict]:
     """Compute measured fixed + prompt/context input token estimates (0 tokens). `routed`: whom Auto would choose."""
     from . import orchestration
+    from .router import too_long
     from .usage import estimate
     from .images import TOKENS_PER_IMAGE_MAX
     reg = ad.registry(cfg)
@@ -223,6 +224,8 @@ def estimate_context_providers(
     rows = []
     for name in chosen:
         row = estimate(st, reg[name], total_chars)
+        if too_long(reg[name], total_chars):
+            row["max_chars"] = reg[name].max_chars
         if img_tokens:
             row["prompt"] += img_tokens
             if row["total"] is not None:

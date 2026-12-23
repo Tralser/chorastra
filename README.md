@@ -108,7 +108,7 @@ And around them:
 | **Auto that spends well** | Between equally good models, Auto starts with the plan whose quota would expire unused and saves the one that would run out early. You see its choice before sending. |
 | **Send later** | Leave a message ready for a set time or for when a plan renews. It is sent once, while Chorastra is open. |
 | **Safe agents** | Agents work in an isolated copy. Your project's tests run automatically when they finish, you see green or red before applying, and `undo` reverts the last applied change. |
-| **Nothing gets lost** | A verified safety copy of your chats, memory and projects every day, restored with one click. Unsent drafts stay in their chat, also after closing the app. |
+| **Nothing gets lost** | A verified safety copy of your chats, attached files, memory and projects every day, restored with one click. Unsent drafts stay in their chat, also after closing the app. |
 | **App and CLI** | A desktop app with a full English and Spanish interface, and a CLI with the same features, a guided setup and `--json` output for scripts. |
 
 ## How it works

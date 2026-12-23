@@ -140,6 +140,12 @@ function paintAutoPick(result) {
   if (name === autoPick) return;
   autoPick = name; paintModelLabel();
 }
+function paintTooLong(result) {
+  const before = longNote();
+  if (result?.chars != null) aroundChars = result.chars;
+  tooLong = mode === "plan" ? [] : (result?.estimates || []).filter(r => r.max_chars);
+  if (longNote() !== before) paintHint();
+}
 function scheduleContext() {
   if (!view) return;
   const badge = $("contextPreview");
@@ -166,7 +172,7 @@ function scheduleContext() {
   badge.textContent = uiText("context");
   const panelOpen = () => panelTab === "contexto" && $("panel").classList.contains("open");
   if (!promptText && !picked.length && !files.length && !excludedCtx.size && !panelOpen()) {
-    paintCostEstimate(null, ""); paintAutoPick(null);
+    paintCostEstimate(null, ""); paintAutoPick(null); aroundChars = 0; paintTooLong(null);
     contextKey = undefined;
     return;
   }
@@ -183,8 +189,9 @@ function scheduleContext() {
       badge.textContent = uiText("context_badge", { chars: kfmt(contextResult.chars) });
       badge.title = uiText("context_badge_tooltip", { chars: kfmt(contextResult.chars) });
     }
-    paintCostEstimate(contextResult, promptText); paintAutoPick(contextResult);
+    paintCostEstimate(contextResult, promptText); paintAutoPick(contextResult); paintTooLong(contextResult);
     if (panelOpen()) renderPanel();
+    if (String(selectedEstimateProviders()) !== String(providers)) scheduleContext();     // it no longer fits the first choice
   }, 250);
 }
 $("contextPreview").onclick = () => openPanel("contexto");

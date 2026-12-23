@@ -367,12 +367,17 @@ def local_up(adapter) -> bool:
         return False
 
 
+def too_long(adapter, chars: int) -> bool:
+    limit = getattr(adapter, "max_chars", None)
+    return limit is not None and chars > limit
+
+
 def route(store, cfg, registry: dict, data: str, n: int = 1, prefer: str = "auto",
-          kind: str = "ask", images: int = 0) -> tuple[list, list[str]]:
+          kind: str = "ask", images: int = 0, chars: int = 0) -> tuple[list, list[str]]:
     """Select n providers and explain each exclusion and the ranking. prefer: auto | local | commercial.
     Within each group, sorts by measured quality in this mode (verdicts); then paid plans by how their quota is going
     (first the one that would expire unused, last the one that would run out) and fixed cost, local ones by speed. Excludes
-    a provider with proven low quality (>=5 verdicts, <50%). With no data, everything scores 0.5 and other factors decide."""
+    a provider with proven low quality (>=5 verdicts, <50%) and one that cannot take `chars` characters. With no data, everything scores 0.5 and other factors decide."""
     from .quality import stats, low_quality
     from .usage import route_cost
     from .localserve import configured_launcher
@@ -395,6 +400,9 @@ def route(store, cfg, registry: dict, data: str, n: int = 1, prefer: str = "auto
             continue
         if not in_auto(cfg, name):
             reasons.append(f"{name}: {t('router_reason_out_of_auto', name=name)}")
+            continue
+        if too_long(ad, chars):
+            reasons.append(f"{name}: {t('router_reason_too_long', limit=ad.max_chars, chars=chars)}")
             continue
         if low_quality(q.get(name)):
             reasons.append(f"{name}: {t('router_reason_low_quality', quality=qtxt(name), name=name)}")
@@ -467,10 +475,10 @@ def route(store, cfg, registry: dict, data: str, n: int = 1, prefer: str = "auto
 
 
 def explain_routing(store, cfg, registry: dict, data: str = "personal", prefer: str = "auto",
-                    kind: str = "ask", images: int = 0) -> dict:
+                    kind: str = "ask", images: int = 0, chars: int = 0) -> dict:
     """Return chosen providers and every routing reason without raising when none are admissible (0 tokens)."""
     try:
-        chosen, reasons = route(store, cfg, registry, data, n=1, prefer=prefer, kind=kind, images=images)
+        chosen, reasons = route(store, cfg, registry, data, n=1, prefer=prefer, kind=kind, images=images, chars=chars)
         return {"ok": True, "chosen": [x.name for x in chosen], "reasons": reasons}
     except PolicyError as exc:
         msg = str(exc)

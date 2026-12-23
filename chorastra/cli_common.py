@@ -86,15 +86,16 @@ def resolve_adapters(names, reg, cfg=None):
     return out
 
 
-AGY_MARGIN = 6000      # rules, omitted note, images, and Windows quoting added to the prompt
+AGY_MARGIN = ad.AGY_MARGIN
 
 
-def context_budget(cfg: dict, adapters, prompt: str) -> int:
+def context_budget(cfg: dict, adapters, prompt: str, around: int = 0) -> int:
     """agy receives the prompt as a CLI argument (Windows limit); with --find auto, context could exceed that
-    limit and get rejected. When agy is among the destinations, cap the budget so it fits."""
+    limit and get rejected. When agy is among the destinations, cap the budget so it fits together with
+    the prompt and the `around` characters of memory and history."""
     budget = cfg["context_char_budget"]
     if any(isinstance(x, ad.Antigravity) for x in adapters):
-        budget = max(2000, min(budget, ad.AGY_ARG_LIMIT - len(prompt) - AGY_MARGIN))
+        budget = max(2000, min(budget, ad.AGY_ARG_LIMIT - len(prompt) - around - AGY_MARGIN))
     return budget
 
 

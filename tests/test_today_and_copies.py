@@ -170,6 +170,55 @@ class TestCopies(Base):
         with zipfile.ZipFile(backup.folder(self.home) / copy["name"]) as z:
             self.assertEqual(sorted(z.namelist()), ["chorastra.db", "proyectos/web/INSTRUCCIONES.md"])
 
+    def attach(self):
+        from chorastra import attachments
+        from chorastra.ui_actions import save_image
+        note = attachments.guardar(self.home, "list.txt", b"rye and wheat")
+        image = save_image(b"\x89PNG\r\n\x1a\n" + b"pixels" * 9, self.home)
+        root = self.home / "adjuntos"
+        return root / note["sha256_16"] / "list.txt", root / (image["sha256_16"] + ".png")
+
+    def test_attached_files_come_back_and_are_saved_only_once(self):
+        note, image = self.attach()
+        before = image.read_bytes()
+        first, second = backup.make(self.home), backup.make(self.home)
+        store = backup.saved(self.home)
+        self.assertEqual(len([p for p in store.rglob("*") if p.is_file()]), 2)
+        with zipfile.ZipFile(backup.folder(self.home) / second["name"]) as z:
+            self.assertFalse([n for n in z.namelist() if n.startswith("adjuntos/")])
+        note.unlink()
+        image.write_bytes(b"damaged")
+        backup.restore(self.store, self.home, first["name"])
+        self.assertEqual(note.read_bytes(), b"rye and wheat")
+        self.assertEqual(image.read_bytes(), before)
+
+    def test_a_deleted_attachment_goes_away_with_the_last_copy_that_needs_it(self):
+        note, image = self.attach()
+        old = backup.make(self.home, now=self.now - 90 * DAY)
+        note.unlink()
+        for days in range(3):
+            backup.make(self.home, now=self.now - days * DAY)
+        kept = backup.saved(self.home) / note.parent.name / "list.txt"
+        self.assertTrue(kept.is_file())
+        (backup.folder(self.home) / old["name"]).unlink()
+        backup.prune(self.home)
+        self.assertFalse(kept.parent.exists())
+        self.assertTrue((backup.saved(self.home) / image.name).is_file())
+
+    def test_a_damaged_copy_keeps_every_saved_attachment(self):
+        note, _ = self.attach()
+        copy = backup.make(self.home)
+        (backup.folder(self.home) / copy["name"]).write_bytes(b"not a zip")
+        backup.prune(self.home)
+        self.assertTrue((backup.saved(self.home) / note.parent.name / "list.txt").is_file())
+
+    def test_a_copy_cannot_ask_for_attachments_outside_their_folder(self):
+        copy = backup.make(self.home)
+        with zipfile.ZipFile(backup.folder(self.home) / copy["name"], "a") as z:
+            z.writestr("adjuntos.json", json.dumps(["../config.json", "0123456789abcdef/..", "0123456789abcdef/a/b", 7]))
+        self.assertEqual(backup._listed(backup.folder(self.home) / copy["name"]), [])
+        backup.restore(self.store, self.home, copy["name"])
+
     def test_one_copy_a_day_only_when_something_changed(self):
         self.assertIsNotNone(backup.daily(self.home, self.now))
         self.assertIsNone(backup.daily(self.home, self.now + 3600))

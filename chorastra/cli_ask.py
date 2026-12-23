@@ -35,6 +35,34 @@ def _note_err(text: str, color: str = "muted") -> None:
         print(line, file=sys.stderr)
 
 
+def _around_chars(a, store, cfg, home, excluded) -> int:
+    """Characters that memory, history and project knowledge will add around the question (0 tokens)."""
+    from .sessions import memoria_proyecto, paquete_sesion, valid
+    total = len(getattr(a, "handoff", None) or "")
+    if a.memory and "memory" not in excluded:
+        total += cfg.get("memory_char_budget", 3000)
+    if a.session and valid(a.session) and valid(a.project):
+        if "history" in excluded:
+            total += len(memoria_proyecto(home, a.project, store, a.prompt, exclude=excluded) or "")
+        else:
+            total += paquete_sesion(store, cfg, home, a.project, a.session, a.prompt, a.presupuesto,
+                                    exclude=excluded, en_seco=True)["chars"]
+        if "knowledge" not in excluded:
+            from .projects import seleccionar_conocimiento
+            total += seleccionar_conocimiento(home, a.project, a.prompt, cfg.get("knowledge_char_budget", 4000))["chars"]
+    return total
+
+
+def _file_chars(a, cfg, excluded) -> int:
+    """Characters of the files named in the request, as they would be attached without any provider's limit."""
+    if "files" in excluded:
+        return 0
+    from .mentions import resolve_mentions
+    budget = cfg["context_char_budget"]
+    return (len(build_context(list(a.file or []), budget)[0])
+            + resolve_mentions(a.prompt, Path(a.repo or ".").resolve(), budget, cfg, strict=False)["total_chars"])
+
+
 def cmd_ask(a, *, stream_runner=None):
     home, store, cfg = ctx()
     note = (lambda _text: None) if getattr(a, "quiet", False) else _note_err     # the console shows only the answer
@@ -84,6 +112,10 @@ def cmd_ask(a, *, stream_runner=None):
                 pre_send_checks(store, cfg, auditor, a.use_reserve, allow_self=a.allow_self)
             elif auditor.commercial and cfg.get("allow_commercial") is not True:
                 _note_err(msg_text("cli_estimate_paid_disabled_note", cfg, provider=auditor.name), color="warn")
+    excluded = set(getattr(a, "exclude", None) or ())
+    if a.no_history:
+        excluded.add("history")
+    around = _around_chars(a, store, cfg, home, excluded) if a.provider[0] in ("auto", "agy", "agy-claude") or len(a.provider) > 1 else 0
     route_reasons = None
     if a.provider[0] == "auto":
         from .router import route
@@ -94,7 +126,8 @@ def cmd_ask(a, *, stream_runner=None):
             refresh_official(store, cfg, ("claude",), ttl_s=CLAUDE_TTL_S)
         # quota and pre_send_checks requires an observation again before sending anything
         adapters, route_reasons = route(store, cfg, ad.registry(cfg), a.data, n=n, prefer=a.prefer,
-                                       kind="council" if n > 1 else "ask", images=len(imgs))
+                                       kind="council" if n > 1 else "ask", images=len(imgs),
+                                       chars=len(a.prompt) + around + _file_chars(a, cfg, excluded))
         note(msg_text("cli_routed", cfg, reasons="; ".join(route_reasons)))
     else:
         adapters = resolve_adapters(a.provider, ad.registry(cfg), cfg)
@@ -115,12 +148,9 @@ def cmd_ask(a, *, stream_runner=None):
                                 est_tokens=(len(a.prompt) + 60000) // 4 + TOKENS_PER_IMAGE_MAX * len(imgs))
             elif x.commercial and cfg.get("allow_commercial") is not True:
                 _note_err(msg_text("cli_estimate_paid_disabled_note", cfg, provider=x.name), color="warn")
-    excluded = set(getattr(a, "exclude", None) or ())
-    if a.no_history:
-        excluded.add("history")
     files, selection = list(a.file or []), None
     destinations = [*adapters, auditor] if auditor else adapters
-    budget = context_budget(cfg, destinations, a.prompt)
+    budget = context_budget(cfg, destinations, a.prompt, around)
     if budget < cfg["context_char_budget"]:
         _note_err(msg_text("cli_context_capped_agy", cfg, budget=budget), color="warn")
     mention_res = {"items": [], "text": "", "total_chars": 0}

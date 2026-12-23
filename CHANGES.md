@@ -15,7 +15,7 @@
 - Start a chat by picking what you want to do. Chats take their title from the first message.
 - Open Today (`Alt+T`) to see what waits for you in every project, what is working, and which models answered in the last two weeks.
 - Search for several words in any order, or for an exact phrase in quotes, and go straight to the message.
-- Restore the daily safety copy of your chats, memory and projects from Settings or with `chorastra backup`.
+- Restore the daily safety copy of your chats, attached files, memory and projects from Settings or with `chorastra backup`.
 - Use the app comfortably in narrow windows: the sidebar becomes a drawer and the chat keeps its width.
 - Read every error message, and get the files of a new project, in the language you chose.
 - Check the build with `chorastra --version` or in app Settings.
@@ -25,6 +25,7 @@
 - Ask one model in Chat or ask several independently in Council. Compare existing answers locally, record a verdict, or explicitly request a critique or synthesis.
 - Assign one model to answer and another to review the result in Audit.
 - Let Auto spend first the quota that would expire unused, and see which model it would choose, and why, before sending.
+- Know before sending when a message is too long for the model you chose. Auto leaves out the models that cannot take it whole.
 - Read the earlier answer, at no cost, when you are about to ask something you already asked.
 - Leave a message half written: each chat keeps its own draft, also after closing the app. Press ↑ in an empty message to bring back the last one.
 - See a turn as interrupted, instead of working forever, when the computer turned off in the middle of an answer.
