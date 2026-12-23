@@ -17,8 +17,8 @@ companies, and their names and trademarks belong to them.
   stores, copies or logs passwords, API keys or session tokens. It does not create accounts and does not
   manage credentials.
 - **Limits are respected, not worked around.**
-  - Quotas are read only through mechanisms the provider offers, such as Codex's app server, `agy usage`
-    and Claude's rate-limit events, and they cost no tokens.
+  - Quotas are read only through mechanisms the provider offers, such as Claude Code's `/usage`
+    command, Codex's app server and `agy usage`, and they cost no tokens.
   - Chorastra keeps a reserve below the limit and does not send to a provider that has reached it.
   - When a provider reports a limit, the attempt stops and waits. Chorastra never retries in a loop to
     squeeze past it.

@@ -148,6 +148,8 @@ def read_codex_limits(timeout_s: float = 30) -> dict:
                 send({"id": 2, "method": "account/rateLimits/read"})
                 sent = True
             elif msg.get("id") == 2:
+                if "authentication required" in str(msg.get("error")):
+                    raise ObservationError(messages.text("err_codex_signed_out"))
                 if "error" in msg:
                     raise ObservationError(f"codex rateLimits/read: {str(msg['error'])[:300]}")
                 return msg.get("result") or {}
@@ -175,6 +177,90 @@ def account_guard(store, adapter, cfg=None):
     acc = store.account(getattr(adapter, "account_key", adapter.name))
     if acc and not acc["confirmed"]:
         raise PolicyError(messages.text("router_err_account_unconfirmed", cfg, provider=adapter.name, source=acc["source"]))
+
+
+CLAUDE_SOURCE = "claude /usage"
+_CLAUDE_USAGE_RE = re.compile(
+    r"^Current (?P<span>session|week)(?: \((?P<scope>[^)]+)\))?: (?P<used>\d+(?:\.\d+)?)% used"
+    r"(?:.*?\bresets (?P<reset>[^(]+?)(?: \(UTC\))?)?\s*$", re.MULTILINE)
+_CLAUDE_ONE_MODEL_RE = re.compile(r"\bWeekly (?!Limit\b)", re.IGNORECASE)
+_claude_usage_off = False           # set when a client did not answer locally, so it is never asked again
+
+
+def _claude_reset(text: str | None, now: float) -> str | None:
+    """`Dec 23, 4am`, `Dec 23, 3:59am` or `4am`, always UTC, to the format of the quota table."""
+    import datetime as dt
+    if not text:
+        return None
+    today = dt.datetime.fromtimestamp(now, dt.timezone.utc)
+    clean = text.strip().replace(" at ", ", ")
+    day, _, hour = clean.rpartition(", ")
+    for hour_format in ("%I%p", "%I:%M%p"):
+        try:
+            stamp = dt.datetime.strptime(f"{today.year} {day or today.strftime('%b %d')} {hour.replace(' ', '')}",
+                                         f"%Y %b %d {hour_format}").replace(tzinfo=dt.timezone.utc)
+        except ValueError:
+            continue
+        if stamp < today - dt.timedelta(hours=1):       # only a day or a year that has already changed
+            stamp = stamp.replace(year=stamp.year + 1) if day else stamp + dt.timedelta(days=1)
+        return stamp.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return None
+
+
+def claude_usage_windows(text: str, now: float | None = None) -> list[dict]:
+    """Remaining % per window from the text of Claude Code's `/usage`. Unknown lines are ignored."""
+    from .adapters import CLAUDE_WINDOWS
+    now = time.time() if now is None else now
+    out = []
+    for m in _CLAUDE_USAGE_RE.finditer(text or ""):
+        scope = (m["scope"] or "").strip().casefold()
+        if m["span"] == "session":
+            window = CLAUDE_WINDOWS["five_hour"]
+        elif scope in ("", "all models"):
+            window = CLAUDE_WINDOWS["seven_day"]
+        else:
+            window = f"Weekly {m['scope'].strip().removesuffix(' only').title()} Limit Remaining"
+        out.append({"window": f"Claude / {window}", "remaining": max(0.0, round(100 - float(m["used"]), 1)),
+                    "resets_at": _claude_reset(m["reset"], now)})
+    return out
+
+
+def read_claude_usage(timeout_s: float = 30) -> str:
+    """Ask the official client for `/usage`, which it answers by itself: no model turn and no tokens.
+
+    `--safe-mode` skips hooks, plugins and MCP servers. Clients that do not know it reject the call before sending
+    anything. If a client ever answers with a model turn, reading stops until Chorastra restarts."""
+    global _claude_usage_off
+    import tempfile
+    from .adapters import Claude, clean_env, native_exe
+    if _claude_usage_off:
+        raise ObservationError(messages.text("err_claude_usage_turn"))
+    env = {k: v for k, v in clean_env().items() if k.upper() not in Claude.NESTED} | {"TZ": "UTC"}
+    r = subprocess.run([native_exe("claude"), "-p", "/usage", "--safe-mode", "--tools", "", "--model", "haiku",
+                        "--output-format", "json", "--no-session-persistence"],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout_s,
+                       stdin=subprocess.DEVNULL, env=env, cwd=tempfile.gettempdir())
+    try:
+        answer = json.loads(r.stdout)
+    except ValueError:
+        answer = None
+    if not isinstance(answer, dict) or r.returncode:
+        raise ObservationError(messages.text("err_claude_usage", detail=(r.stderr or r.stdout).strip()[-200:]))
+    if answer.get("num_turns") or (answer.get("usage") or {}).get("output_tokens"):
+        _claude_usage_off = True
+        raise ObservationError(messages.text("err_claude_usage_turn"))
+    return str(answer.get("result") or "")
+
+
+def refresh_claude(store) -> list[dict]:
+    """Store the current Claude plan windows. Reads the whole account, other devices included. Zero tokens."""
+    rows = claude_usage_windows(read_claude_usage())
+    if not rows:
+        raise ObservationError(messages.text("err_claude_no_windows"))
+    for r in rows:
+        store.observe_quota("claude", "available" if r["remaining"] > 0 else "limited", CLAUDE_SOURCE,
+                            window=r["window"], unit="%", remaining=r["remaining"], resets_at=r["resets_at"])
+    return rows
 
 
 def drop_superseded(rows: list[dict], provider: str) -> list[dict]:
@@ -238,6 +324,8 @@ def reserve_state(store, cfg, provider, now=None):
         x = registry()[provider]; family, provider = x.family, x.account_key
     best = (None, None)
     for q in quota_windows(store, provider, family, now):
+        if provider == "claude" and _CLAUDE_ONE_MODEL_RE.search(q["window"] or ""):
+            continue                    # the limit of a single model does not stop the others
         if best[0] is None or q["remaining"] < best[0]:
             best = (q["remaining"], q["window"])
     return best

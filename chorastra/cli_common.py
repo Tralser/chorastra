@@ -157,6 +157,26 @@ def reserve_guard(store, cfg, adapter, use_reserve):
                                    window=win or msg_text("cli_quota_word", cfg)))
 
 
+CLAUDE_TTL_S = 60               # the app, the console and the status line often left a newer reading
+
+
+def refresh_official(store, cfg, names=("claude", "codex"), ttl_s=0) -> None:
+    """Read the quota that installed clients report without tokens. A failure warns and keeps the last reading.
+    With `ttl_s`, a provider read more recently than that is left alone."""
+    from . import router
+    readers = {"claude": (ad.Claude, router.refresh_claude), "codex": (ad.Codex, router.refresh_codex)}
+    for name in names:
+        client, read = readers[name]
+        if not client().available() or (ttl_s and store.query(
+                "SELECT 1 FROM quota_obs WHERE provider=? AND unit='%' AND source NOT LIKE '%manual%' "
+                "AND observed_at>? LIMIT 1", (name, time.time() - ttl_s))):
+            continue
+        try:
+            read(store)
+        except (router.ObservationError, OSError, subprocess.SubprocessError, ValueError) as e:
+            print(msg_text("cli_warn_official_quota", cfg, provider=name.capitalize(), error=e), file=sys.stderr)
+
+
 def refresh_agy_safe(store, ttl_s=0, required=False):
     """Observe `agy usage` (~3 s, no tokens). With ttl_s, reuse an observation newer than that and newer than
     the last account change. With required, failure blocks (fail-closed)."""
@@ -217,12 +237,8 @@ def pre_send_checks(store, cfg, adapter, use_reserve, refreshed=False, allow_sel
     check_self_call(adapter, allow_self, inside_clients())
     commercial = tuple(n for n, x in ad.registry(cfg).items() if x.commercial)
     check_spend(store, cfg, adapter, planned=planned, est_tokens=est_tokens, commercial=commercial)
-    if adapter.name == "codex" and not refreshed:           # real quota before spending (no tokens)
-        from .router import refresh_codex, ObservationError
-        try:
-            refresh_codex(store)
-        except (ObservationError, OSError, subprocess.SubprocessError, ValueError) as e:
-            print(msg_text("cli_warn_codex_quota_fallback", cfg, error=e), file=sys.stderr)
+    if adapter.name in ("claude", "codex") and not refreshed:           # real quota before spending (no tokens)
+        refresh_official(store, cfg, (adapter.name,), ttl_s=CLAUDE_TTL_S if adapter.name == "claude" else 0)
     if adapter.account_key == "agy" and cfg.get("account_check", True) and not refreshed:
         refresh_agy_safe(store, cfg.get("account_check_ttl_s", 60), required=True)
     from .router import account_guard

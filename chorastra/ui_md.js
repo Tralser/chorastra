@@ -9,6 +9,7 @@
   var RE_WS = /\s/;
   var RE_HDR = /^ {0,3}(#{1,6})[ \t]+(.*)$/;
   var RE_HR = /^ {0,3}([-*_])\1{2,}[ \t]*$/;
+  var RE_EDIT = /^<{5,9} ?SEARCH>*[ \t]*$/, RE_EDIT_MID = /^={5,9}[ \t]*$/, RE_EDIT_END = /^>{5,9} ?REPLACE/;
   var RE_FENCE = /^ {0,3}(`{3,}|~{3,})(.*)$/;
   var RE_FENCE_FIN = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
   var RE_QUOTE = /^ {0,3}> ?(.*)$/;
@@ -709,7 +710,28 @@
     return { headCells: headCells, align: align };
   }
 
+  // An edit from a local agent (`<<<<<<< SEARCH / ======= / >>>>>>> REPLACE`), shown as a diff.
+  function parseEdit(lines, start) {
+    var mid = -1, end = start + 1;
+    while (end < lines.length && !RE_EDIT_END.test(lines[end])) {
+      if (mid < 0 && RE_EDIT_MID.test(lines[end])) mid = end;
+      end++;
+    }
+    var before = lines.slice(start + 1, mid < 0 ? end : mid);
+    var after = mid < 0 ? [] : lines.slice(mid + 1, end);
+    var head = 0, tail = 0, shared = Math.min(before.length, after.length);
+    while (head < shared && before[head] === after[head]) head++;
+    while (tail < shared - head && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
+    var mark = function (sign) { return function (l) { return sign + l; }; };
+    var out = before.slice(0, head).map(mark("  "))
+      .concat(before.slice(head, before.length - tail).map(mark("- ")))
+      .concat(after.slice(head, after.length - tail).map(mark("+ ")))
+      .concat(before.slice(before.length - tail).map(mark("  ")));
+    return { text: out.join("\n"), next: end + 1 };
+  }
+
   function isBlockInterrupt(line, depth) {
+    if (RE_EDIT.test(line)) return true;
     if (isFenceOpen(line)) return true;
     if (RE_HDR.test(line)) return true;
     if (RE_HR.test(line)) return true;
@@ -731,6 +753,13 @@
       // Blank line
       if (/^[ \t]*$/.test(line)) {
         i++;
+        continue;
+      }
+
+      if (RE_EDIT.test(line)) {
+        var edit = parseEdit(lines, i);
+        blocks.push({ t: "code", lang: "diff", text: edit.text });
+        i = edit.next;
         continue;
       }
 

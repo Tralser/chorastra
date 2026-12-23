@@ -57,7 +57,7 @@ Some of this works today and some is still ahead. [Project status](#project-stat
 
 | When you use several AIs by hand | With Chorastra |
 |---|---|
-| One plan runs out midweek while another renews with most of its quota unused. | Quotas appear on one screen with their reset times (automatically for Codex and Antigravity, and from reply events, Claude Code's status line, or manual entry for Claude). |
+| One plan runs out midweek while another renews with most of its quota unused. | Quotas appear on one screen with their reset times and update by themselves while Chorastra is open. |
 | Each new chat starts from zero, and you explain the project again. | Projects keep a living brief, decisions and notes. Every model receives the parts that matter for the task. |
 | A one-line question quietly costs thousands of tokens. | You see the measured overhead of each provider and the size of your context before sending. |
 | An agent edits the files you are working on. | Agents work in an isolated copy. You review the diff and apply only the files or hunks you want. |
@@ -71,7 +71,7 @@ things we haven't found together in one place:
 | Focus | What it means |
 |---|---|
 | **The plans you already pay for** | Chorastra works through the official command-line clients of Claude, Codex and Antigravity, with your own sign-in. It needs no API keys and adds no per-token bill. |
-| **Every quota in one view** | It reads remaining quota at no token cost — automatically for Codex and Antigravity, and from response events, Claude Code's status line, or manual entry for Claude — and checks it before sending work. |
+| **Every quota in one view** | It reads what is left of your Claude, Codex and Antigravity plans at no token cost, keeps it current while the app or the console is open, and checks it before sending work. |
 | **One memory across vendors** | A project's brief, decisions and notes travel with the work, whichever company's model is doing it. |
 | **Cost before you send** | You see the overhead of each provider and the size of your context before a single token is spent. |
 | **Coordination at zero tokens** | Routing, memory selection and diffs are plain code. Models are used only for the work itself. |
@@ -129,13 +129,18 @@ calls as reported input tokens minus the estimated prompt:
 | Provider | Fixed input tokens per call | Calls measured |
 |---|---:|---:|
 | Local models | ~0 | 30 |
-| Claude | ~2,600 | 2 |
+| Claude | ~2,000 | 2 |
 | Codex | ~8,700 | 9 |
 | Gemini, through Antigravity | ~13,300 | 49 |
 
 These are medians from one machine in December 2026. Some samples are small, and clients change. Run
 `python -m chorastra models` to see the figures for your own calls. [Token usage](docs/TOKEN_USAGE.md) explains
 how they are measured and what Chorastra does to lower them.
+
+Agents are where it adds up, because a client resends the conversation at every step. When the files a task needs fit
+in one message, Chorastra asks for the whole edit in a single call and applies it to the isolated copy itself. On the
+same small edits, all of them correct, that took Claude from about 26,700 input tokens per task to 2,400, and Gemini
+from about 65,600 to 14,600. Larger tasks still use the client's full agent.
 
 ## Quick start
 
@@ -231,12 +236,6 @@ You can also add detected local models under **Settings → Models**, or edit `l
 2. Run `chorastra setup` or `chorastra check` (0 tokens) to verify what Chorastra sees.
    You can preview token overhead before sending with `chorastra ask "Explain Git worktrees" -p codex --estimate`.
 3. Enable explicit paid use in **Settings → Models** or set `"allow_commercial": true` in the state directory's `config.json`.
-4. *Optional, for Claude:* after installing Chorastra, add it as Claude Code's status line so your Claude quota is
-   read automatically at zero tokens. In `~/.claude/settings.json`:
-
-   ```json
-   "statusLine": { "type": "command", "command": "chorastra statusline claude" }
-   ```
 
 Illustrative examples once paid use is enabled (run `agent` inside your own project folder, not inside Chorastra's repo):
 
@@ -281,7 +280,7 @@ Existing Spanish command aliases such as `agente`, `ajustes`, and `consumo` stil
 
 | Provider | Official client | Cost | Agent mode | Quota reading |
 |---|---|---|:---:|---|
-| Claude | Claude Code (`claude`) | Your plan | Yes | Reply events, Claude Code status line, or manual entry |
+| Claude | Claude Code (`claude`) | Your plan | Yes | Automatic |
 | Codex | Codex CLI (`codex`) | Your plan | Yes | Automatic |
 | Gemini | Antigravity CLI (`agy`) | Your plan | Yes | Automatic |
 | Agy Claude | Antigravity CLI (`agy -p agy-claude`) | Your plan | No | Automatic (Antigravity's separate Claude/GPT quota) |
@@ -412,7 +411,7 @@ Use `-p fake-a` to try the flow without a real provider. Repeat `--var FIELD=VAL
 | Project memory, quotas, usage metrics, diff review and project export/import | Working, early testing |
 | Automatic tests after an agent, undo of applied changes, commit from the app | Working, early testing |
 | Context breakdown before sending and `@` mentions | Working, early testing |
-| Automatic Claude quota through Claude Code's status line | Working, early testing |
+| Live quota for Claude, Codex and Antigravity | Working, early testing |
 | English and Spanish interface | Complete |
 | Guided first run and local models (Ollama, LM Studio, llama.cpp) | Working, early testing |
 | Standalone installer | Next |

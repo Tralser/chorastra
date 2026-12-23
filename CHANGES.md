@@ -21,6 +21,7 @@
 
 ### Agents and change review
 
+- Get small plans and edits from Claude, Codex and Gemini in a single call when the needed files fit in one message, for a fraction of the tokens.
 - Run agents in isolated working copies, inspect file and line diffs, and apply selected changes after review.
 - Configure a project test command to run in the agent copy. Review the result before applying and run it again in the project when needed.
 - Undo an applied checkpoint while preserving files edited since the checkpoint. Project permissions control the agent mode and spending confirmation threshold.
@@ -37,4 +38,5 @@
 
 - Connect official Claude Code, Codex, and Antigravity clients, or configure local endpoints for Ollama, LM Studio, and llama.cpp.
 - Remember model selections per project and mode. The app shows when a saved model is unavailable and lets you clear the preference.
+- See what is left of your Claude, Codex, and Antigravity plans update by itself in the app and under the console prompt, at zero tokens.
 - Inspect recorded input, cache, and output usage, available quota readings, and recent activity. Estimate context cost before sending and configure spending thresholds.

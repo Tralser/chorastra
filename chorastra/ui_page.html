@@ -1086,11 +1086,10 @@ function renderQuotas() {
       q.append(m);
     }
     if (!(p.windows || []).length) q.append(el("div", "warnline", classicText("classic_quota_missing")));
-    else {                       // age of the reading; Claude only updates when it is called
+    else {                       // age of the reading
       const age = Math.min(...p.windows.map(w => w.age_min ?? 0));
       const auto = S.cuotas_auto && (S.cuotas_auto.lecturas || {})[p.name];
-      const a = el("div", "cost", classicText("classic_read_ago", { age: age < 1 ? "<1" : age }) + (p.name === "claude" ? classicText("classic_updates_on_call")
-        : S.cuotas_auto ? classicText("classic_auto_every", { mins: Math.round(S.cuotas_auto.intervalo_s / 60) }) : ""));
+      const a = el("div", "cost", classicText("classic_read_ago", { age: age < 1 ? "<1" : age }) + (S.cuotas_auto ? classicText("classic_auto_every", { mins: p.name === "claude" ? 1 : Math.round(S.cuotas_auto.intervalo_s / 60) }) : ""));
       if (auto && !auto.ok) { a.className = "warnline"; a.title = auto.error || ""; a.textContent += classicText("classic_last_read_failed"); }
       q.append(a);
     }
@@ -1099,9 +1098,8 @@ function renderQuotas() {
       button.type = "button";
       button.onclick = () => Palette.open({ command: "quota-set", onSuccess: refresh,
         args: { provider: "claude", window: "Weekly Limit Remaining" } });
-      q.append(el("div", "warnline", p.quota_needs_confirmation
-        ? classicText("claude_quota_unconfirmed")
-        : classicText("claude_direct_use_note")), button);
+      if (p.quota_needs_confirmation) q.append(el("div", "warnline", classicText("claude_quota_unconfirmed")));
+      q.append(button);
     }
     q.append(el("div", "cost", (p.fixed ? classicText("classic_fixed_per_call", { tokens: fmt(p.fixed.tokens) }) : "") + classicText("classic_week_summary", { attempts: u.attempts || 0, input: fmt(u.input_total) })));
     if (p.confirmed === false) q.append(el("div", "warnline", classicText("account_unconfirmed")));

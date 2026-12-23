@@ -57,7 +57,7 @@ Project home shows chats, the linked folder (with integrated `init` diagnosis), 
 
 **Settings** (`Ctrl+,`) lets you configure **Who orchestrates** (one card, one click), **If it runs out of quota** (fallback order with move up, remove, and add), **Who runs the steps**, permissions, spending threshold, models/setup, and alerts. Changes save automatically.
 
-The **Quotas** panel displays quota dials, a **Check now** button, guided actions when a plan is limited, a 7- and 30-day **Usage & quality** overview, and the age of each Claude window (opening **Update quota** with Claude preselected).
+The **Quotas** panel displays quota dials, a **Check now** button, guided actions when a plan is limited, a 7- and 30-day **Usage & quality** overview, and the age of each reading. Readings refresh by themselves while the app is open.
 
 ## Security
 

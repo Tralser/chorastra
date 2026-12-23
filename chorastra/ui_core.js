@@ -153,7 +153,9 @@ async function poll() {
   try {
     const [, evs] = await api("/api/events?since=" + seq);
     if (evs.length) { for (const e of evs) seq = Math.max(seq, e.seq); lastChange = performance.now(); await refresh(); }
-    else if (Date.now() - stateAt > 60000) await refresh();     // quotas read automatically, and their age
+    else if (Date.now() - stateAt > ((S.cuotas_auto || {}).pendiente ? 3000 : 20000)) {
+      await refresh();                                           // quotas read automatically, and their age
+    }
   } catch (e) { if (e.message !== "403") $("where").textContent = uiText("connection_failed"); } finally { polling = false; }
   if (pollAgain) { pollAgain = false; return poll(); }
   if (document.hidden && !(notifyOn && busy())) return;          // hidden: no polling, except to announce completion
@@ -311,7 +313,10 @@ function dialSvg(value, w, h) {
     "stroke-linecap": "round", pathLength: "100", "stroke-dasharray": `${v} 100` }));
   return s;
 }
-const remaining = p => (p.windows || []).length ? Math.min(...p.windows.map(w => w.remaining)) : null;
+const remaining = p => {                // the tightest shared window; the limit of a single model does not stop the others
+  const shared = (p.windows || []).filter(w => p.name !== "claude" || !/\bweekly (?!limit)/i.test(w.window));
+  return shared.length ? Math.min(...shared.map(w => w.remaining)) : null;
+};
 const isLow = r => r != null && r <= 10;
 function commercial() {
   const order = ["claude", "codex", "agy"];

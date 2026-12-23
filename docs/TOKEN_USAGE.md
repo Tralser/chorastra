@@ -6,7 +6,8 @@ Figures in this guide come from one machine in December 2026, with small samples
 
 Usage data comes from `.state/chorastra.db`, which records the token counts reported by each client. You can
 regenerate the tables locally with `python -B -m chorastra usage` or `chorastra usage --by model`. None of
-the measurements below spent extra commercial tokens.
+the tables in this section spent extra commercial tokens; the direct-work, permission-mode and cache figures come from
+short test calls.
 
 Fixed input per call is calculated as the median reported input minus `prompt / 4`. This estimates the tokens
 each client adds on its own (system prompt, tool definitions, and built-in instructions) before your prompt.
@@ -61,10 +62,13 @@ Main findings, from the first round of measurements:
 | `ask --estimate` | Shows measured fixed cost plus `prompt / 4` per provider before sending. | Prevents expensive calls by mistake (0 tokens). |
 | `ask "p1" --and "p2" --and "p3"` | Sends multiple numbered questions in a single call. | Calculated: `(N−1) × fixed`. Three questions to `agy` save ~24.9K (from ~37.3K fixed to ~12.4K). |
 | Router by fixed cost | Under `-p auto`, among commercial providers of equal quality, picks the lowest fixed cost (in thousands), then quota. | Calculated: a short question sent to `claude` instead of `agy` saves ~10.7K fixed tokens. Only acts when `auto_commercial` is `true` (off by default). |
+| Direct work (`agent_direct`) | On by default. When the files a task needs fit in one message, one call returns the whole plan or edit instead of a tool loop. `agent --full-agent` skips it. | Measured on small edits, all correct: `claude` 26,743 → 2,395 input tokens per task (4 tasks, −67% reported cost); `agy` 65,622 → 14,600 (2 and 8 tasks). |
+| No plan mode for `claude` answers | Tools stay denied, but Claude no longer receives plan-mode instructions or answers with a plan nobody asked for. | Measured: fixed input 2,647 → 1,978 (−25%), reported cost −52% on a short question. |
+| Five-minute cache for `claude` | A subscription writes its prompt cache for one hour at twice the input price. A single answer never rereads it that late. | Measured with 14K tokens of context: reported cost $0.055 → $0.035 (−36%). |
 | Claude lean mode (`claude_lean`) | On by default. Disables slash commands, dynamic system prompt sections, `CLAUDE.md` files, auto memory, git instructions, bundled skills, and the Claude API skill per call. | Measured (1 sample): fixed cost drops from ~5,430 to ~2,640 (−51%), with 649 tokens read from cache. |
 | Codex without `AGENTS.md` | Passes `-c project_doc_max_bytes=0` so `codex` does not load repo instructions or explore the repo. | Calculated: ~1K per call minimum; up to ~50K in the council that explored the repo. |
 | Lean Codex (`CODEX_LEAN_ARGS`) | On by default. Disables plugins, apps, tool suggestions, sleep tool, subagents, and bundled/system skills per call while keeping shell, images, and reasoning. | Measured locally (0 tokens): prompt drops 18% without user config (47.9K → 39.2K characters) and 30% with it (70.8K → 49.5K), roughly 2–4K tokens per call. |
-| Custom Claude prompt (`claude_system_prompt`) | Off by default. Replaces Claude Code's agent prompt with a short custom prompt. | Estimated: most of the fixed prompt (may change response style). |
+| Custom Claude prompt (`claude_system_prompt`) | Off by default. Replaces Claude Code's agent prompt with a short custom prompt. | Measured: half the input tokens (2,645 → 1,297) but no lower reported cost, because the default prompt is already read from cache. |
 
 ## How to spend less
 

@@ -362,8 +362,8 @@ def make_server(port: int = DEFAULT_PORT, home: Path | None = None, *, token: st
 
 
 def start_quota_reader(srv):
-    """Token-free quota polling for Codex and agy while the page is open.
-    config.quota_auto_s sets the interval (300 s by default; 0 disables it)."""
+    """Token-free quota polling while the page is open: Claude every minute, Codex and agy every
+    config.quota_auto_s seconds (300 by default; 0 disables all of it)."""
     from .quota_refresh import LectorCuotas, lectores
     cfg = load_config(srv.home)
     intervalo = cfg.get("quota_auto_s", 300)

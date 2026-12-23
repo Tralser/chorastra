@@ -19,7 +19,11 @@ from . import messages, term
 # non-secret switches: guard.child_env lets them pass (KEEP). They do not touch global configuration.
 CLAUDE_LEAN_ENV = {"CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1", "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
                    "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS": "1", "CLAUDE_CODE_DISABLE_BUNDLED_SKILLS": "1",
-                   "CLAUDE_CODE_DISABLE_CLAUDE_API_SKILL": "1"}
+                   "CLAUDE_CODE_DISABLE_CLAUDE_API_SKILL": "1",
+                   # A subscription writes the cache for one hour at twice the input price, but nothing rereads a
+                   # single answer an hour later. Five minutes covers tools and resuming (measured: -36 % reported
+                   # cost with 14K tokens of context).
+                   "FORCE_PROMPT_CACHING_5M": "1"}
 
 
 def claude_lean(argv: list, env: dict, system_prompt: str | None = None) -> None:
@@ -43,7 +47,7 @@ CODEX_LEAN_ARGS = ["--disable", "plugins", "--disable", "apps", "--disable", "to
 
 # Epoch timestamps from when each client runs in lean mode. Fixed cost is measured
 # only with attempts since then: mixing regimes gave ~5.4K for Claude when lean spends ~2.6K.
-LEAN_SINCE = {"claude": 1797403533,
+LEAN_SINCE = {"claude": 1797988953,
               "codex": 1797437235}
 
 

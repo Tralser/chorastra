@@ -14,6 +14,7 @@ from .cli_common import (
     ctx,
     inside_clients,
     refresh_agy_safe,
+    refresh_official,
 )
 from .messages import text as msg_text
 from .policy import PolicyError, load_config, state_home
@@ -83,11 +84,7 @@ def cmd_quota(a):
                             a.source, window=a.window, unit="%", remaining=a.remaining, resets_at=a.resets)
     if a.refresh:
         refresh_agy_safe(store)
-        from .router import refresh_codex, ObservationError
-        try:
-            refresh_codex(store)
-        except (ObservationError, OSError, subprocess.SubprocessError) as e:
-            print(msg_text("cli_warn_codex_quota", cfg, error=e), file=sys.stderr)
+        refresh_official(store, cfg)
     rows = store.query("SELECT provider, window, remaining, unit, resets_at, state, max(observed_at) o "
                        "FROM quota_obs GROUP BY provider, window ORDER BY provider, window")
     print(render_quota(rows, cfg, reserve_pct=cfg.get("quota_reserve_pct", 5), theme=term.current()))
@@ -100,12 +97,8 @@ def cmd_models(a):
     _, store, cfg = ctx()
     if a.refresh and ad.Antigravity().available():
         refresh_agy_safe(store)
-    if a.refresh and ad.Codex().available():
-        from .router import refresh_codex, ObservationError
-        try:
-            refresh_codex(store)
-        except (ObservationError, OSError, subprocess.SubprocessError) as e:
-            print(msg_text("cli_warn_codex_quota", cfg, error=e), file=sys.stderr)
+    if a.refresh:
+        refresh_official(store, cfg)
     families = agy_models() if a.list and ad.Antigravity().available() else None
     print(render(overview(store, cfg), cfg, theme=term.current(),
                  reserve_pct=cfg.get("quota_reserve_pct", 5), families=families))

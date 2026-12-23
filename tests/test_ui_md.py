@@ -350,6 +350,13 @@ class TestUiMd(unittest.TestCase):
                 [{"t": "p", "inl": [{"t": "text", "v": "*literal* [no] `no`"}]}],
             )
 
+    def test_edits_of_local_agents_read_as_a_diff(self):
+        edit = "slug.py\n<<<<<<< SEARCH\ndef a():\n    return 1\n=======\ndef a():\n    return 2\n>>>>>>> REPLACE\n\nDone."
+        self.assertEqual(self._run_parse([edit]), [[
+            {"t": "p", "inl": [{"t": "text", "v": "slug.py"}]},
+            {"t": "code", "lang": "diff", "text": "  def a():\n-     return 1\n+     return 2"},
+            {"t": "p", "inl": [{"t": "text", "v": "Done."}]}]])
+
     def test_rendimiento_200kb(self):
         texto = "*_" * 100000
         # Measure parser work independently of Node startup and pipe I/O on shared runners.

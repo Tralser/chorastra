@@ -430,7 +430,9 @@ class Claude(Adapter):
         validate_cli_token(resume, "resume")
         validate_effort(effort)
         # stream-json (+ --verbose, required) to receive rate_limit_event with subscription quota.
-        argv = [native_exe("claude"), "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "plan",
+        # dontAsk denies whatever was not allowed. Plan mode did too, but it made Claude plan instead of answering.
+        mode = "plan" if any(str(h).startswith("mcp:") for h in self.herramientas or ()) else "dontAsk"
+        argv = [native_exe("claude"), "-p", "--output-format", "stream-json", "--verbose", "--permission-mode", mode,
                 *tool_flags("claude", self.herramientas),     # --tools "" and no MCP, except requested tools
                 "--include-partial-messages"]   # text deltas
         if images:   # with images, the user message goes via stdin as a stream-json event

@@ -323,14 +323,35 @@ def _resolve_agent_adapter(cfg: dict, provider: str, adapter=None):
     raise PolicyError(messages.text("cli_agent_unknown", cfg, provider=provider))
 
 
+def _mark_no_changes(store, tid: str, aid: str, reason: str) -> None:
+    """Turn an answer that did not do the task into a failure with its reason."""
+    with store.tx() as c:
+        c.execute("UPDATE attempts SET status='failed', error_class='no_changes', error=? WHERE id=?", (reason, aid))
+        store.event(c, "attempt.failed", tid, aid, error_class="no_changes")
+        store._roll_up(c, tid)
+
+
+def _direct_failed_before(store, task: str, tid: str) -> bool:
+    """The previous run of this same task was a direct edit that could not be completed: now the full agent does it."""
+    last = store.query("SELECT t.meta, a.error_class FROM tasks t JOIN attempts a ON a.task_id=t.id "
+                       "WHERE t.kind='agent' AND t.objective=? AND t.id!=? ORDER BY t.created_at DESC, t.rowid DESC LIMIT 1",
+                       (task, tid))
+    return bool(last) and last[0]["error_class"] in ("no_changes", "provider_error", "parse_error") \
+        and "direct_edit" in json.loads(last[0]["meta"] or "{}")
+
+
 def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: str, model: str | None = None,
               effort: str | None = None, data: str = "personal", timeout_s: float = 1800, adapter=None,
               proyecto: str = "general", modo: str | None = None, confirmo_gasto: bool = False,
               via: str = "cli", session: str | None = None, progress: bool = True,
               auto_verify: bool = True, allow_paths=None, deny_paths=None,
-              continue_from: str | None = None, handoff: str | None = None) -> str:
-    """Create (or continue) the working copy and run the agent with the project's permissions; return the task ID."""
+              continue_from: str | None = None, handoff: str | None = None, full_agent: bool = False) -> str:
+    """Create (or continue) the working copy and run the agent with the project's permissions; return the task ID.
+
+    When the files the task needs fit in one message, the work is direct: a single call, far cheaper than the
+    client's own tool loop. `full_agent` skips that and lets the client work through the folder."""
     check_nesting(store)
+    given_adapter = adapter is not None
     adapter, is_local_agent = _resolve_agent_adapter(cfg, provider, adapter)
     admit(cfg, adapter, data)
     if isinstance(adapter, CodexAgent) and not adapter.simulated:
@@ -396,6 +417,18 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
     stream_state = {"offset": 0, "last": None}
 
     full_files: list[str] | None = None
+    direct = None
+    if not (is_local_agent or given_adapter or full_agent) \
+            and cfgp["herramientas"] is None and cfg.get("agent_direct", True) is not False \
+            and not _direct_failed_before(store, task, tid):
+        from . import local_agent
+        from .adapters import registry
+        text_client = registry(cfg).get(provider)
+        direct = text_client and local_agent.build_direct_prompt(
+            Path(info["cwd"]), task_for_prompt, writes=permissions.writes(modo), memory_ctx=ctx)
+        if direct:
+            adapter, (prompt, full_files) = text_client, direct
+            store.set_meta(tid, "agent.direct", direct_edit=True)
     if is_local_agent:
         from . import local_agent
         prompt, full_files = local_agent.build_local_prompt_info(
@@ -413,7 +446,7 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
         return stream_state["last"]
 
     from .cli import _run_with_progress
-    attempt_opts = None if is_local_agent else {
+    attempt_opts = None if is_local_agent else {"effort": effort} if direct else {
         "cwd": info["cwd"], "effort": effort, "modo": modo, "herramientas": cfgp["herramientas"],
     }
     _run_with_progress(
@@ -426,7 +459,7 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
         status_key="cli_progress_agent_running",
         activity_fn=_latest_event,
     )
-    if is_local_agent and permissions.writes(modo):
+    if (is_local_agent or direct) and permissions.writes(modo):
         rows = store.query("SELECT status, output FROM attempts WHERE id = ?", (aid,))
         if rows and rows[0]["status"] == "succeeded":
             from . import local_agent
@@ -439,21 +472,25 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
                 else {"written": [], "deleted": [], "blocked": []}
             )
             store.set_meta(tid, "agent.local_edits", local_agent_edits=applied_local)
-            if not applied_local["written"] and not applied_local["deleted"]:
-                if applied_local["blocked"]:
-                    details = "; ".join(f"{b['path']}: {b['reason']}" for b in applied_local["blocked"][:5])
+            changed = applied_local["written"] or applied_local["deleted"]
+            if not changed or (direct and applied_local["blocked"]):
+                details = "; ".join(f"{b['path']}: {b['reason']}" for b in applied_local["blocked"][:5])
+                if direct:
+                    reason = messages.text("direct_edit_failed", cfg, provider=provider,
+                                           details=details or _clip(rows[0].get("output") or ""))
+                elif applied_local["blocked"]:
                     reason = messages.text("local_agent_all_blocked", cfg, details=details)
                 elif applied_local.get("unchanged"):
                     reason = messages.text("local_agent_identical_files", cfg, files=", ".join(applied_local["unchanged"][:5]))
                 else:
                     reason = messages.text("local_agent_no_blocks", cfg)
-                with store.tx() as c:
-                    c.execute(
-                        "UPDATE attempts SET status='failed', error_class='no_changes', error=? WHERE id=?",
-                        (reason, aid),
-                    )
-                    store.event(c, "attempt.failed", tid, aid, error_class="no_changes")
-                    store._roll_up(c, tid)
+                _mark_no_changes(store, tid, aid, reason)
+    elif direct:
+        rows = store.query("SELECT status, output FROM attempts WHERE id = ?", (aid,))
+        answer = ((rows[0]["output"] if rows else "") or "").strip()
+        if rows and rows[0]["status"] == "succeeded" and answer.startswith("NEED:"):
+            _mark_no_changes(store, tid, aid, messages.text("direct_edit_failed", cfg, provider=provider,
+                                                            details=_clip(answer)))
     if auto_verify and permissions.writes(modo) and cfgp.get("pruebas"):
         rows = store.query("SELECT status FROM attempts WHERE id = ?", (aid,))
         if rows and rows[0]["status"] == "succeeded":

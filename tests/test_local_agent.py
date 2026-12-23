@@ -378,6 +378,52 @@ class LocalAgentTests(unittest.TestCase):
         self.assertTrue(meta["local_agent"])
         self.assertEqual(meta["local_agent_edits"]["written"], ["app.py"])
 
+    def _direct_run(self, reply: str, task: str, modo: str = "edicion", **kw):
+        """Run Claude with a fake text client and tell whether the full agent would have been started."""
+        text_client, full = _FakeLocalModel(), []
+        text_client.name = "claude"
+
+        def attempt(store, tid, aid, adapter, prompt, model, run_dir, timeout_s, opts):
+            if isinstance(adapter, agent.ClaudeAgent):
+                full.append(opts["cwd"])
+                store.attempt_finish(aid, "succeeded", output="done")
+            else:
+                self.assertEqual(opts, {"effort": None})
+                self.prompt = prompt
+                store.attempt_finish(aid, "succeeded", output=reply)
+
+        cfg = {**load_config(self.home), "allow_commercial": True}
+        with patch("chorastra.adapters.registry", return_value={"claude": text_client}), \
+                patch.object(agent, "run_attempt", side_effect=attempt), patch.object(agent, "admit"):
+            tid = agent.run_agent(self.store, cfg, self.home, self.repo, task, "claude", modo=modo,
+                                  progress=False, auto_verify=False, **kw)
+        return self.store.task(tid)[1][0], bool(full)
+
+    def test_paid_client_edits_directly_when_the_files_fit(self):
+        edit = "app.py\n<<<<<<< SEARCH\n    return 'hi'\n=======\n    return 'hello'\n>>>>>>> REPLACE\nDone."
+        attempt, full = self._direct_run(edit, "Say hello in app.py")
+        self.assertEqual((attempt["status"], full), ("succeeded", False), attempt["error"])
+        self.assertIn("return 'hi'", self.prompt)
+        self.assertIn("NEED:", self.prompt)
+        self.assertTrue(self._direct_run(edit, "Say hello in app.py", full_agent=True)[1])
+
+    def test_a_direct_edit_that_fails_goes_to_the_full_agent_next_time(self):
+        attempt, full = self._direct_run("NEED: rates.py", "Fix the rate in app.py")
+        self.assertEqual((attempt["status"], attempt["error_class"], full), ("failed", "no_changes", False))
+        self.assertIn("rates.py", attempt["error"])
+        self.assertEqual(self._direct_run("", "Fix the rate in app.py")[1], True)
+
+    def test_plans_are_direct_too(self):
+        attempt, full = self._direct_run("1. Change app.py", "Plan a new greeting in app.py", modo="preguntar")
+        self.assertEqual((attempt["status"], full), ("succeeded", False))
+        self.assertNotIn("SEARCH", self.prompt)
+        attempt, full = self._direct_run("NEED: rates.py", "Plan the rates of app.py", modo="preguntar")
+        self.assertEqual((attempt["status"], attempt["error_class"], full), ("failed", "no_changes", False))
+
+    def test_files_that_do_not_fit_need_the_full_agent(self):
+        (self.repo / "big.py").write_text("x = 1\n" * 10_000, encoding="utf-8")
+        self.assertIsNone(local_agent.build_direct_prompt(self.repo, "Change x in big.py"))
+
     def test_continue_copy_reuses_working_copy_and_large_file_is_trimmed(self):
         cfg = load_config(self.home)
         adapter = _FakeLocalModel()

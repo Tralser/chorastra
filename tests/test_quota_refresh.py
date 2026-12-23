@@ -1,16 +1,19 @@
 """Automatic quota reading, only while the app is open and without spending tokens."""
+import datetime as dt
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
 import urllib.request
 from pathlib import Path
 from threading import Thread
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from chorastra import ui                                   # noqa: E402
+from chorastra import router, ui                                   # noqa: E402
 from chorastra.quota_refresh import LectorCuotas             # noqa: E402
 from chorastra.router import ObservationError              # noqa: E402
 from chorastra.store import Store                          # noqa: E402
@@ -57,7 +60,7 @@ class TestLector(unittest.TestCase):
         self.assertTrue(est["abierta"])
         self.assertTrue(est["lecturas"]["codex"]["ok"])
         self.assertFalse(est["lecturas"]["agy"]["ok"])
-        self.assertIn("ObservationError", est["lecturas"]["agy"]["error"])
+        self.assertIn("agy usage rc=1", est["lecturas"]["agy"]["error"])
         rows = Store(self.db).query("SELECT remaining FROM quota_obs WHERE provider='codex'")
         self.assertEqual(rows[0]["remaining"], 40)
 
@@ -97,7 +100,6 @@ class TestServidor(unittest.TestCase):
                 srv.server_close()
 
     def test_intervalo_cero_apaga_el_lector(self):
-        from unittest.mock import patch
         with tempfile.TemporaryDirectory() as tmp:
             srv, _ = ui.make_server(0, Path(tmp))
             try:
@@ -105,6 +107,66 @@ class TestServidor(unittest.TestCase):
                     self.assertIsNone(ui.start_quota_reader(srv))
             finally:
                 srv.server_close()
+
+
+class TestClaudeUsage(unittest.TestCase):
+    """The official client answers `/usage` by itself; its text becomes quota windows."""
+
+    TEXT = ("You are currently using your subscription to power your Claude Code usage\n\n"
+            "Current session: 25% used · 2h 12m of 5h · resets Dec 23, 4am (UTC)\n"
+            "Current week (all models): 4% used · day 1 of 7 · resets Jan 2, 11:59pm (UTC)\n"
+            "Current week (Opus only): 100% used\n\n"
+            "  94%  Start fresh when you switch tasks · run /clear\n")
+    NOW = dt.datetime(2026, 12, 23, 1, tzinfo=dt.timezone.utc).timestamp()
+
+    def setUp(self):
+        self.addCleanup(setattr, router, "_claude_usage_off", False)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.store = Store(Path(tmp.name) / "chorastra.db")
+
+    def answer(self, **changes):
+        body = {"num_turns": 0, "usage": {"output_tokens": 0}, "result": self.TEXT, **changes}
+        done = subprocess.CompletedProcess([], 0, json.dumps(body), "")
+        return patch.object(router.subprocess, "run", return_value=done)
+
+    def test_text_becomes_windows(self):
+        self.assertEqual(router.claude_usage_windows(self.TEXT, self.NOW), [
+            {"window": "Claude / Five Hour Limit Remaining", "remaining": 75.0, "resets_at": "2026-12-23T04:00:00Z"},
+            {"window": "Claude / Weekly Limit Remaining", "remaining": 96.0, "resets_at": "2027-01-02T23:59:00Z"},
+            {"window": "Claude / Weekly Opus Limit Remaining", "remaining": 0.0, "resets_at": None}])
+        self.assertEqual(router.claude_usage_windows("Not signed in"), [])
+
+    @patch("chorastra.adapters.native_exe", return_value="claude")
+    def test_reading_updates_auto_and_ignores_limits_of_single_models(self, _exe):
+        with self.answer() as run:
+            router.refresh_claude(self.store)
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[1:3], ["-p", "/usage"])
+        self.assertIn("--safe-mode", argv)
+        self.assertNotIn("CLAUDECODE", run.call_args.kwargs["env"])
+        self.assertFalse(router.claude_quota_needs_confirmation(self.store))
+        self.assertEqual(router.reserve_state(self.store, {}, "claude", self.NOW)[0], 75.0)
+
+    @patch("chorastra.adapters.native_exe", return_value="claude")
+    def test_a_client_that_spends_a_turn_is_never_asked_again(self, _exe):
+        with self.answer(num_turns=1) as run:
+            for _ in range(3):
+                self.assertRaises(ObservationError, router.refresh_claude, self.store)
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(self.store.query("SELECT 1 FROM quota_obs"), [])
+
+
+class TestIntervals(unittest.TestCase):
+    def test_claude_is_read_every_minute_and_the_rest_every_five(self):
+        clock, calls = Reloj(), []
+        reader = LectorCuotas(lambda: None, {n: lambda _s, n=n: calls.append(n) for n in ("claude", "codex")},
+                              latido=10_000, reloj=clock)
+        reader.latir()
+        for _ in range(6):
+            reader.ciclo()
+            clock.t += 60
+        self.assertEqual((calls.count("claude"), calls.count("codex")), (6, 2))
 
 
 if __name__ == "__main__":

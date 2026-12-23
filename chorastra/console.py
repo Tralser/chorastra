@@ -17,6 +17,7 @@ from .policy import PolicyError, load_config
 
 MODES = ("chat", "council", "audit", "plan", "agent")
 DATA_LEVELS = ("public", "synthetic", "personal", "work")
+QUOTA_IDLE_S = 900              # stop reading quotas this long after the last message
 _STREAM_TAIL_BYTES = 2_000_000
 _YES_TOKENS = frozenset({"y", "yes", "s", "si", "sí"})
 _MODE_ALIASES = {"agente": "agent", "consilio": "council", "consejo": "council", "auditoria": "audit",
@@ -136,6 +137,23 @@ def _paid_summary(store, cfg: dict, th: term.Theme) -> tuple[str, bool]:
     if not parts:
         return th.style(messages.text("console_no_paid_ready", cfg), "muted"), False
     return f" {th.style(th.sym('dot'), 'faint')} ".join(parts), any_ready
+
+
+def quota_row(store, cfg: dict, names, th: term.Theme) -> str:
+    """What is left of each plan, window by window: `Claude 74% 5 h, 96% week`. Empty without readings."""
+    from .models import display_name, short_window_label, windows
+    reserve = float(cfg.get("quota_reserve_pct", 5))
+    parts = []
+    for name, family in names:
+        left = []
+        for w in windows(store, name, family):
+            pct = float(w["remaining"])
+            tone = th.quota_tone(pct, reserve=reserve)
+            left.append(th.style(f"{pct:.0f}%", "cream" if tone == "cyan" else tone) + " "
+                        + th.style(short_window_label(w["window"], cfg), "faint"))
+        if left:
+            parts.append(th.style(display_name(name), "muted") + " " + th.style(", ", "faint").join(left))
+    return th.dot().join(parts)
 
 
 def _local_summary(cfg: dict, th: term.Theme) -> tuple[str, bool]:
@@ -363,7 +381,9 @@ class Console:
                  input_fn=input, interactive: bool = False):
         self.home, self.store, self.state = home, store, state
         self.input_fn = input_fn
-        self.keys = self.editor = None
+        self.keys = self.editor = self.quota = None
+        self.quota_names: list[tuple[str, str | None]] = []
+        self._quota_row = (-10.0, "")
         self._theme = theme
         self._load(cfg)
         if interactive:
@@ -374,6 +394,32 @@ class Console:
                                "AND kind IN ('ask','council') GROUP BY objective ORDER BY at DESC LIMIT 50",
                                (state.project,))
             self.editor.history = [r["objective"] for r in reversed(rows)]
+
+    # --- live quota ---
+    def start_quota(self) -> None:
+        """Keep the plan quotas current in the background while the console is in use (0 tokens)."""
+        from .quota_refresh import LectorCuotas, lectores
+        from .policy import database_path
+        from .store import Store
+        every = self.cfg.get("quota_auto_s", 300)
+        if not every or self.cfg.get("allow_commercial") is not True:
+            return
+        registry = {name: a for name, a in ad.registry(self.cfg).items()
+                    if (self.cfg.get("providers") or {}).get(name, {}).get("enabled") is not False}
+        readers, db = lectores(registry), database_path(self.home)
+        self.quota_names = [(n, getattr(registry[n], "family", None)) for n in ("claude", "codex", "agy") if n in readers]
+        self.quota = LectorCuotas(lambda: Store(db), readers, intervalo=every, latido=QUOTA_IDLE_S)
+        self.quota.latir()
+        self.quota.start()
+
+    def quota_text(self) -> str:
+        """The quota row, read from the local database at most every two seconds."""
+        if not self.quota:
+            return ""
+        now = time.monotonic()
+        if now - self._quota_row[0] > 2:
+            self._quota_row = (now, quota_row(self.store, self.cfg, self.quota_names, self.th))
+        return self._quota_row[1]
 
     @property
     def th(self) -> term.Theme:
@@ -503,13 +549,15 @@ class Console:
     def cycle_mode(self) -> None:
         self.state.mode = MODES[(MODES.index(self.state.mode) + 1) % len(MODES)]
 
-    def status(self) -> tuple[str, str]:
+    def status(self) -> tuple[str, ...]:
+        """The rows under the prompt: where the conversation goes and what is left of each plan."""
         th, s = self.th, self.state
         parts = [th.style(_mode_label(s.mode, self.cfg), "brass_bright", bold=True),
                  th.style(_provider_display(s, self.cfg), "cyan"), th.style(f"{s.project}/{s.session}", "muted")]
         if s.folder:
             parts.append(th.style(Path(s.folder).name, "muted"))
-        return th.dot().join(parts), th.style(self.t("console_status_hint"), "faint")
+        quota = self.quota_text()
+        return th.dot().join(parts), th.style(self.t("console_status_hint"), "faint"), *([quota] if quota else [])
 
     # --- sending work ---
     def ask_argv(self, prompt: str, *extra: str, providers: list[str] | None = None) -> list[str]:
@@ -945,6 +993,8 @@ class Console:
     def read(self) -> str | None:
         """Read one message, from the editor or from plain input."""
         th = self.th
+        if self.quota:
+            self.quota.latir()
         if self.editor is not None:
             print()
             text = self.editor.read(status=self.status, placeholder=self.t("console_placeholder"),
@@ -1034,8 +1084,12 @@ def run_console(initial: ConsoleState | None = None, *, input_fn=input) -> int:
     state = initial or ConsoleState(providers=_default_providers(cfg))
     console = Console(home, store, cfg, state, input_fn=input_fn, interactive=interactive)
     try:
+        if interactive:
+            console.start_quota()
         return console.loop()
     finally:
+        if console.quota:
+            console.quota.parar.set()
         if interactive:
             _remember(home, state)
 

@@ -74,7 +74,7 @@ class FakeKeys:
     def __exit__(self, *_exc):
         return None
 
-    def get(self) -> str:
+    def get(self, _timeout=None) -> str:
         while callable(self.queue[0]):
             self.queue.popleft()()
         return self.queue.popleft()

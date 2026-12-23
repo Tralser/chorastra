@@ -51,6 +51,7 @@ def fixed_cost(store, provider: str) -> dict | None:
     from .usage import LEAN_SINCE
     rows = store.query("SELECT a.prompt_chars, a.started_at, json_extract(a.usage,'$.input_total') i FROM attempts a "
                        "JOIN tasks t ON t.id=a.task_id WHERE a.provider=? AND a.status='succeeded' AND a.simulated=0 "
+                       "AND t.kind!='agent' "
                        "AND a.prompt_chars IS NOT NULL AND json_extract(a.usage,'$.input_total') IS NOT NULL "
                        "AND json_extract(t.meta,'$.images') IS NULL", (provider,))
     if not rows:

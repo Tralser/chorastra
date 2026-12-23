@@ -61,6 +61,9 @@ def decode_posix(data: str) -> list[str]:
     return keys
 
 
+IDLE_REFRESH_S = 3.0            # how often the status rows are checked while nobody types
+
+
 class _PosixKeys:
     """Read keys from a POSIX terminal in raw mode."""
 
@@ -205,9 +208,12 @@ class Keys:
         """Listen for Esc while output is streaming; Ctrl+C stays a normal interrupt."""
         return _Watch(self._impl)
 
-    def get(self) -> str:
-        """Wait for the next key."""
+    def get(self, timeout: float | None = None) -> str:
+        """Wait for the next key. With `timeout`, return "" when nothing was pressed in that many seconds."""
+        end = None if timeout is None else time.monotonic() + timeout
         while not self._impl.queue:
+            if end is not None and time.monotonic() >= end:
+                return ""
             self._impl.fill(0.25)
         return self._impl.queue.popleft()
 
@@ -313,9 +319,12 @@ class LineEditor:
         self.complete = complete or (lambda _text, _cursor: None)
         self.history: list[str] = []
 
-    def read(self, *, status: Callable[[], tuple[str, str]], placeholder: str = "",
+    def read(self, *, status: Callable[[], tuple[str, ...]], placeholder: str = "",
              on_backtab: Callable[[], None] | None = None, remember: bool = True, text: str = "") -> str | None:
-        """Return the submitted text, or None when the user leaves with Esc, Ctrl+C, or Ctrl+D on an empty prompt."""
+        """Return the submitted text, or None when the user leaves with Esc, Ctrl+C, or Ctrl+D on an empty prompt.
+
+        `status` gives the left and right text under the box and any extra rows. While nobody types it is asked
+        again every few seconds, and the screen is redrawn only when it changed."""
         cursor, pick, hidden = len(text), 0, False
         past, draft = len(self.history), ""
         region = Region(self.stream)
@@ -325,9 +334,12 @@ class LineEditor:
                 menu = None if hidden else self.complete(text, cursor)
                 items = menu.items if menu else []
                 pick = min(pick, max(0, len(items) - 1))
-                rows, spans, pos = self._layout(th, text, cursor, placeholder, status(), items, pick)
+                rows, spans, pos = self._layout(th, text, cursor, placeholder, shown := status(), items, pick)
                 region.draw(rows, pos)
-                key = self.keys.get()
+                while not (key := self.keys.get(IDLE_REFRESH_S)) and status() == shown:
+                    pass
+                if not key:
+                    continue
                 if key in (UP, DOWN) and items:
                     pick = (pick + (1 if key == DOWN else -1)) % len(items)
                     continue
@@ -403,9 +415,10 @@ class LineEditor:
         if items:
             out.extend(_menu_rows(th, items, pick, limit=max(2, min(8, size - len(out) - 2)), width=width))
         else:
-            left, right = status
+            left, right, *below = status
             gap = width - 4 - term.visible_len(left) - term.visible_len(right)
             out.append(th.truncate(f"    {left}{' ' * gap}{right}" if gap >= 2 else f"    {left}", width))
+            out.extend(th.truncate(f"    {row}", width) for row in below)
         col = 6 + term.visible_len(text[spans[row][0]:cursor])
         return out, spans, (1 + row - first, col)
 

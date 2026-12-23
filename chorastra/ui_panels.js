@@ -828,9 +828,11 @@ function panelQuotas(p) {
     d.append(dialSvg(r), el("b", null, r == null ? "—" : `${Math.round(r)} %`));
     const info = el("div"); info.append(el("div", "nm", nice(x.name)));
     const w = el("div", "w");
-    if ((x.windows || []).length) x.windows.forEach((win, i) => { if (i) w.append(el("br")); w.append(windowText(win) + (Number.isFinite(win.age_min) ? ` · ${uiText("time_min_ago", { count: Math.max(0, win.age_min) })}` : "")); });
+    if ((x.windows || []).length) x.windows.forEach((win, i) => { if (i) w.append(el("br")); w.append(windowText(win) + (Number.isFinite(win.age_min) ? ` · ${ago(Date.now() / 1000 - win.age_min * 60)}` : "")); });
     else w.append(uiText("no_official_quota"));
     info.append(w);
+    const auto = ((S.cuotas_auto || {}).lecturas || {})[x.name === "agy-claude" ? "agy" : x.name];
+    if (auto && !auto.ok) { const f = el("div", "w", uiText("quota_auto_failed", { reason: auto.error })); f.classList.add("warn"); info.append(f); }
     const u = (S.usage7d || {})[x.name] || {};
     q.title = uiText("usage_week_calls", { count: u.attempts || 0 }) + (x.fixed ? uiText("fixed_tokens_per_call", { tokens: kfmt(x.fixed.tokens) }) : "");
 
@@ -900,9 +902,7 @@ function panelQuotas(p) {
     }
 
     if (x.name === "claude") {
-      const cw = el("div", "w", x.quota_needs_confirmation ? uiText("claude_quota_unconfirmed") : uiText("claude_direct_use_note"));
-      cw.classList.add("warn");
-      info.append(cw);
+      if (x.quota_needs_confirmation) { const cw = el("div", "w", uiText("claude_quota_unconfirmed")); cw.classList.add("warn"); info.append(cw); }
       if (hasReadings) info.append(el("div", "w", uiText("refresh_note_codex_agy")));
       info.append(ghostBtn(uiText(x.quota_needs_confirmation ? "quota_update_claude" : "fix_quota"), () => Palette.open({
           command: "quota-set", onSuccess: refresh,
