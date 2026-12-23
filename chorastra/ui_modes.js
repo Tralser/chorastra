@@ -139,7 +139,7 @@ function councilFollowMenu(anchor, t, op) {
   const items = cands.map(p => {
     const rem = p.commercial ? remaining(p) : null;
     const fixedTok = p.commercial && p.fixed?.median ? uiText("council_fixed_hint", { tokens: kfmt(p.fixed.median) }) : "";
-    const baseHint = p.commercial ? (rem == null ? uiText("no_data") : pct(rem)) : uiText("free");
+    const baseHint = p.access ? accessText(p) : p.commercial ? (rem == null ? uiText("no_data") : pct(rem)) : uiText("free");
     const hint = fixedTok ? `${baseHint} · ${fixedTok}` : baseHint;
     return {
       label: nice(p.name),

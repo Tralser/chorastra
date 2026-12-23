@@ -10,7 +10,7 @@ import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from . import adapters, messages, orchestration
+from . import access, adapters, messages, orchestration
 from .local_models import LLAMACPP_URL, LMSTUDIO_URL, OLLAMA_URL, discover_ollama, discover_openai, profiles
 from .models import windows
 from .policy import PolicyError, load_config
@@ -24,17 +24,31 @@ CLIENTS = {
 _SAVE_LOCK = threading.Lock()
 
 
+def _without_plan(answer) -> bool:
+    """A Claude account with no subscription. API and cloud accounts are billed elsewhere and stay usable."""
+    try:
+        data = json.loads(answer or "")
+    except ValueError:
+        return False
+    return (isinstance(data, dict) and data.get("authMethod") == "claude.ai" and "subscriptionType" in data
+            and data["subscriptionType"] in (None, "", "free"))
+
+
 def _client_status(name, args):
+    """ready, signed_out, no_plan, missing or unknown. Only Claude's answer is read, for its plan, and never kept."""
     try:
         exe = adapters.native_exe(name)
     except ValueError:
         return "missing"
     try:
-        result = subprocess.run([exe, *args], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        result = subprocess.run([exe, *args], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE if name == "claude" else subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL, timeout=5, env=adapters.clean_env(),
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.TimeoutExpired):
         return "unknown"
+    if name == "claude" and result.returncode == 0 and _without_plan(result.stdout):
+        return "no_plan"
     return {0: "ready", 1: "signed_out"}.get(result.returncode, "unknown")
 
 
@@ -67,6 +81,8 @@ def inspect(store, cfg):
         ollama_fut = pool.submit(_safe_ollama)
         lms_fut = pool.submit(_safe_openai, LMSTUDIO_URL)
         llama_fut = pool.submit(_safe_openai, LLAMACPP_URL)
+        for name, probe in probes.items():
+            access.remember(name, probe.result())
         paid = [{"name": name, "status": probes[name].result(), "login": login, "install": install,
                  "enabled": cfg["allow_commercial"] and cfg["providers"].get(name, {}).get("enabled") is True,
                  "windows": windows(store, name, registry[name].family)} for name, (_, login, install) in CLIENTS.items()]

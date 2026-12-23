@@ -228,13 +228,18 @@ def pre_send_checks(store, cfg, adapter, use_reserve, refreshed=False, allow_sel
         wait_free_limit(store, adapter)
     if not adapter.commercial or adapter.simulated:
         return
+    from .provider_setup import CLIENTS
     if not adapter.available():
-        from .provider_setup import CLIENTS
         key = adapter.account_key if adapter.account_key in CLIENTS else adapter.name
         install_url = CLIENTS.get(key, (None, None, "https://ollama.com"))[2]
         raise PolicyError(msg_text("cli_err_client_missing", cfg, provider=adapter.name, url=install_url))
     from .guard import check_self_call, check_spend
     check_self_call(adapter, allow_self, inside_clients())
+    from . import access
+    if access.blocked(store, adapter) == access.SIGNED_OUT:        # a plan can come back at any time, so that one is tried
+        from .models import display_name
+        raise PolicyError(msg_text("cli_hint_auth", cfg, provider=display_name(adapter.name),
+                                   cmd=CLIENTS[adapter.account_key][1]))
     commercial = tuple(n for n, x in ad.registry(cfg).items() if x.commercial)
     check_spend(store, cfg, adapter, planned=planned, est_tokens=est_tokens, commercial=commercial)
     if adapter.name in ("claude", "codex") and not refreshed:           # real quota before spending (no tokens)

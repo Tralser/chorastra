@@ -8,7 +8,7 @@ from threading import Lock
 from pathlib import Path
 
 from . import adapters as ad
-from . import messages
+from . import access, messages
 from .handoff import usage_by_provider
 from .policy import DATA_CLASSES, PolicyError, admit, in_auto
 from .store import Store
@@ -76,10 +76,12 @@ def state(store: Store, cfg: dict, readiness: LocalReadiness | None = None) -> d
                 continue
             allowed_data.append(data)
         acc = store.account(x.account_key)
-        rem, win = reserve_state(store, cfg, x) if x.commercial else (None, None)
+        blocked = access.known(store, x)
+        rem, win = reserve_state(store, cfg, x) if x.commercial and not blocked else (None, None)
         from .models import windows
         providers.append({"name": name, "commercial": x.commercial, "installed": x.available(),
-                          "windows": windows(store, x.account_key, x.family) if x.commercial else [],
+                          "access": blocked,
+                          "windows": windows(store, x.account_key, x.family) if x.commercial and not blocked else [],
                           "fixed": __import__("chorastra.models", fromlist=["x"]).fixed_cost(store, name) if x.commercial else None,
                           "default_model": ((cfg.get("model_defaults") or {}).get(name) or {}).get("*"),
                           "models": ad.model_options(x), "local_ready": local_ready.get(name),

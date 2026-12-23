@@ -99,6 +99,7 @@
   .dial .none { fill: none; stroke: var(--faint); stroke-width: 3; stroke-dasharray: 3 4; }
   .dial.low .val { stroke: var(--bad); }
   .dial b { display: block; font: 600 13px var(--num); margin-top: -4px; }
+  .dial.off { opacity: .55; }
   .dial.low b { color: var(--bad); }
   .dial span { font: 12px var(--serif-s); color: var(--muted); }
   .foot { display: flex; align-items: center; gap: var(--space-10); padding: 8px 16px 14px; color: var(--muted); font: 14px var(--serif-s); }
@@ -789,6 +790,7 @@
   .relay { margin: 0 0 8px; padding-left: 0; list-style: none; display: grid; gap: 2px; font: 14px var(--serif-s); }
   .relay li { display: flex; gap: var(--space-8); align-items: center; }
   .relay li .nm { min-width: 120px; font-weight: 600; }
+  small.off { color: var(--faint); font: italic 12.5px var(--serif-s); }
   .relay .ghost { padding: 0 6px; font-size: 12.5px; }
   .tchips .lbl { font: italic 13px var(--serif-s); color: var(--faint); align-self: center; }
   .settings h2 { display: flex; align-items: baseline; gap: var(--space-10); }

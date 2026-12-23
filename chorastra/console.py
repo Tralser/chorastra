@@ -12,7 +12,7 @@ import threading
 import time
 
 from . import adapters as ad
-from . import messages, term
+from . import access, messages, term
 from .policy import PolicyError, load_config
 
 MODES = ("chat", "council", "audit", "plan", "agent")
@@ -123,9 +123,13 @@ def _paid_summary(store, cfg: dict, th: term.Theme) -> tuple[str, bool]:
             continue
         if (prov_cfgs.get(name) or {}).get("enabled") is False:
             continue
+        label = display_name(name)
+        state = access.known_state(name)
+        if state in (access.SIGNED_OUT, access.NO_PLAN):
+            parts.append(f"{th.icon('off')} {th.style(label, 'muted')} {th.style(messages.text(f'access_{state}', cfg), 'faint')}")
+            continue
         any_ready = True
         wins = windows(store, name, getattr(adapter, "family", None))
-        label = display_name(name)
         if wins:
             # Show the tightest remaining window so limits stand out immediately.
             pct = round(min(float(w["remaining"]) for w in wins))
@@ -145,6 +149,10 @@ def quota_row(store, cfg: dict, names, th: term.Theme) -> str:
     reserve = float(cfg.get("quota_reserve_pct", 5))
     parts = []
     for name, family in names:
+        state = access.known_state(name)
+        if state in (access.SIGNED_OUT, access.NO_PLAN):
+            parts.append(th.style(f"{display_name(name)} {messages.text(f'access_{state}', cfg)}", "faint"))
+            continue
         left = []
         for w in windows(store, name, family):
             pct = float(w["remaining"])

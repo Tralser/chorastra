@@ -139,6 +139,9 @@ def _attempt_error_hint(task_id: str, provider: str, error_class: str | None, er
         key = "agy" if provider == "agy-claude" else provider
         login_cmd = CLIENTS.get(key, (None, f"{provider} login", None))[1]
         return msg_text("cli_hint_auth", cfg, cmd=login_cmd, provider=display_name(provider))
+    if error_class == "no_plan":
+        from .models import display_name
+        return msg_text("cli_hint_no_plan", cfg, provider=display_name(provider))
     if error_class == "rate_limited":
         return msg_text("cli_hint_rate_limited", cfg, task=task_id)
     if error_class == "unavailable" and provider not in ("claude", "codex", "agy", "agy-claude"):

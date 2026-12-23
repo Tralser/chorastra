@@ -13,10 +13,17 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from chorastra import router, ui                                   # noqa: E402
+from chorastra import access, router, ui                            # noqa: E402
 from chorastra.quota_refresh import LectorCuotas             # noqa: E402
 from chorastra.router import ObservationError              # noqa: E402
 from chorastra.store import Store                          # noqa: E402
+
+
+def setUpModule():
+    """Every client is signed in: these tests do not depend on the accounts of this computer."""
+    for patcher in (patch.object(access, "_probe", return_value="ready"), patch.dict(access._states, clear=True)):
+        patcher.start()
+        unittest.addModuleCleanup(patcher.stop)
 
 
 class Reloj:

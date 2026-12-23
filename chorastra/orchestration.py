@@ -78,7 +78,7 @@ _RE_RIESGOS = re.compile(
 )
 _RELEVABLE_STATUS = frozenset({"rate_limited", "timeout"})
 # Never include "policy_refusal": a provider's policy/safety refusal must stop the chain.
-_RELEVABLE_FAILED_CLASSES = frozenset({"rate_limited", "provider_error", "parse_error", None})
+_RELEVABLE_FAILED_CLASSES = frozenset({"rate_limited", "provider_error", "parse_error", "auth", "no_plan", None})
 
 
 def _validar_proyecto(proyecto: str) -> str:
@@ -203,6 +203,9 @@ def disponibles(
             continue
         if not info.get("instalado", False):
             saltados.append((nombre, t("orq_skip_not_installed")))
+            continue
+        if info.get("acceso"):
+            saltados.append((nombre, t(f"access_{info['acceso']}")))
             continue
         if not info.get("habilitado", False):
             saltados.append((nombre, t("orq_skip_disabled")))

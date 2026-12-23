@@ -813,6 +813,7 @@ function switchComposerProvider(name) {
   paintModels();
   say(uiText("quota_switched_say", { provider: nice(name) }));
 }
+const accessHelp = x => x.access ? uiText(`access_${x.access}_help`) : "";
 function panelQuotas(p) {
   p.append(el("h2", null, uiText("quotas")));
   const loc = installed().filter(x => !x.commercial);
@@ -839,15 +840,15 @@ function panelQuotas(p) {
     const info = el("div"); info.append(el("div", "nm", nice(x.name)));
     const ages = (x.windows || []).map(win => win.age_min).filter(Number.isFinite);
     if ((x.windows || []).length) info.append(...x.windows.map(windowRow));
-    else info.append(el("div", "w", uiText("no_official_quota")));
+    else info.append(el("div", "w", accessHelp(x) || uiText("no_official_quota")));
     if (ages.length) info.append(el("div", "w age", uiText("quota_read_age", { when: ago(Date.now() / 1000 - Math.max(...ages) * 60) })));
     const account = x.name === "agy-claude" ? "agy" : x.name;
     const auto = ((S.cuotas_auto || {}).lecturas || {})[account];
-    if (auto && !auto.ok) { const f = el("div", "w", uiText("quota_auto_failed", { reason: auto.error })); f.classList.add("warn"); info.append(f); }
+    if (auto && !auto.ok && !x.access) { const f = el("div", "w", uiText("quota_auto_failed", { reason: auto.error })); f.classList.add("warn"); info.append(f); }
     const u = (S.usage7d || {})[x.name] || {};
     q.title = uiText("usage_week_calls", { count: u.attempts || 0 }) + (x.fixed ? uiText("fixed_tokens_per_call", { tokens: kfmt(x.fixed.tokens) }) : "");
 
-    if (x.confirmed === false && !asked.has(account)) {      // two providers may share one account: ask once
+    if (x.confirmed === false && !x.access && !asked.has(account)) {      // two providers may share one account: ask once
       asked.add(account);
       const warn = el("div", "w", uiText("account_unconfirmed"));
       warn.classList.add("warn");

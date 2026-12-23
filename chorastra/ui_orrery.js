@@ -8,7 +8,10 @@ const ORBITS = [{ rx: 92, ry: 40, ang: [-131, 49, -40, 140] },
   { rx: 290, ry: 104, ang: [22, -158, 160, -22, 62, -118] }];
 function crewOf(project) {
   const d = settingsCache[project];
-  return d ? d.orquestacion : { cadena: [], ejecutores: [] };
+  if (!d) return { cadena: [], ejecutores: [] };
+  // What would work now: a model without a session or a plan gives way to the next, and the saved lists stay as they are.
+  const { cadena, ejecutores } = d.orquestacion, can = n => !(S?.providers || []).find(p => p.name === n)?.access;
+  return { cadena: [...cadena.filter(can), ...cadena.filter(n => !can(n))], ejecutores: ejecutores.some(can) ? ejecutores.filter(can) : ejecutores };
 }
 function planets() {
   const crew = crewOf(view.project), prov = n => S.providers.find(p => p.name === n) || { name: n, commercial: !/^(ollama|qwen|gpt-oss|strata|fake)/.test(n) };
@@ -39,6 +42,7 @@ function planets() {
       sub = waiting ? uiText("waiting") : ring === 0 ? uiText("orchestrates") : uiText("free");
     }
     if (state === "idle" && isLow(remaining(p))) sub = uiText("low_quota");
+    if (state !== "on" && p.access) sub = accessText(p);
     out.push({ name: n, ring, state, sub, orch: ring === 0, p });
   }
   if (!out.some(x => x.ring === 2) && S.providers.some(p => !p.commercial && p.installed))
@@ -166,7 +170,7 @@ function orchMenu(anchor, p) {             // who orchestrates, in one click; th
   for (const n of order) {
     const pr = info(n), r = remaining(pr);
     if (pr.installed === false && pr.commercial) continue;
-    items.push({ label: (n === cur ? "◆ " : "") + nice(n), hint: n === cur ? uiText("orchestrating_now") : pr.commercial ? (r != null ? uiText("quota_percent_inline", { remaining: Math.round(r) }) : uiText("paid")) : uiText("local_no_quota"),
+    items.push({ label: (n === cur ? "◆ " : "") + nice(n), hint: pr.access ? accessText(pr) : n === cur ? uiText("orchestrating_now") : pr.commercial ? (r != null ? uiText("quota_percent_inline", { remaining: Math.round(r) }) : uiText("paid")) : uiText("local_no_quota"),
       fn: () => setOrch(p, n) });
   }
   items.push("-", { label: uiText("relay_and_executors"), fn: () => openSettings(p) });

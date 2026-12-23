@@ -78,6 +78,7 @@ function providerControls(project) {
           link.href = provider.install; link.target = "_blank"; link.rel = "noopener noreferrer";
           line.append(link);
         } else if (provider.status === "signed_out") line.append(el("code", null, provider.login));
+        else if (provider.status === "no_plan") line.append(uiText("access_no_plan"));
         else if (provider.status === "ready") line.append(provider.enabled ? uiText("ready") : uiText("paid_disabled"),
           ...provider.windows.map(w => el("small", null, ` · ${windowText(w)}`)));
         else line.append(uiText("status_unknown"));
@@ -250,6 +251,9 @@ function welcomeEl() {
       } else if (provider.status === "ready") {
         st.classList.add("warn");
         st.textContent = `! ${uiText("paid_disabled")}`;
+      } else if (provider.status === "no_plan") {
+        st.classList.add("warn");
+        st.textContent = `! ${uiText("access_no_plan")}`;
       } else if (provider.status === "signed_out") {
         st.classList.add("warn");
         st.append(`! ${uiText("welcome_run_login")} `, el("code", "wcode", provider.login));
@@ -352,7 +356,7 @@ function settingsEl() {
       const pr = info(n), r = remaining(pr), b = el("button", "ocard"); b.type = "button"; b.dataset.k = "so:" + n;
       b.setAttribute("aria-pressed", String(n === cur));
       const d = el("span", "dial" + (isLow(r) ? " low" : "")); d.append(dialSvg(pr.commercial ? r : null, 34, 21));
-      const t = el("span"); t.append(el("span", "nm", nice(n)), el("span", "sb", n === cur ? uiText("orchestrating_now") : pr.commercial ? (r != null ? uiText("quota_percent_inline", { remaining: Math.round(r) }) : uiText("paid")) : uiText("local_no_quota")));
+      const t = el("span"); t.append(el("span", "nm", nice(n)), el("span", "sb", pr.access ? accessText(pr) : n === cur ? uiText("orchestrating_now") : pr.commercial ? (r != null ? uiText("quota_percent_inline", { remaining: Math.round(r) }) : uiText("paid")) : uiText("local_no_quota")));
       b.append(d, t);
       b.onclick = () => n !== cur && save({ cadena: [n, ...cad.filter(x => x !== n)] }, x => uiText("provider_orchestrates", { provider: nice(x.orquestacion.cadena[0]) }));
       g.append(b);
@@ -363,6 +367,7 @@ function settingsEl() {
     const rl = el("ol", "relay");
     cad.slice(1).forEach((n, i) => {
       const li = el("li"); li.append(el("span", "ord", `${i + 2}.`), el("span", "nm", nice(n)));
+      if (info(n).access) li.append(el("small", "off", accessText(info(n))));
       if (i > 0) li.append(ghostBtn(uiText("move_up"), () => { const c = [...cad]; [c[i], c[i + 1]] = [c[i + 1], c[i]]; return save({ cadena: c }, x => uiText("relay_saved", { list: x.orquestacion.cadena.slice(1).map(nice).join(" → ") })); }, `rl:up:${n}`));
       li.append(ghostBtn(uiText("remove_lower"), () => save({ cadena: cad.filter(x => x !== n) }, x => uiText("relay_saved", { list: x.orquestacion.cadena.slice(1).map(nice).join(" → ") || uiText("none") })), `rl:x:${n}`));
       rl.append(li);
@@ -377,7 +382,7 @@ function settingsEl() {
     // 3. executors
     body.append(el("h2", null, uiText("who_executes_steps")), el("p", "desc", uiText("executors_desc")));
     const ex = el("div", "tchips");
-    for (const n of sorted()) { const e = el("button", "chip"); e.type = "button"; e.dataset.k = "se:" + n; e.append(nice(n));
+    for (const n of sorted()) { const e = el("button", "chip"); e.type = "button"; e.dataset.k = "se:" + n; e.append(nice(n)); if (info(n).access) e.append(el("small", "off", ` ${accessText(info(n))}`));
       const on = s.orquestacion.ejecutores.includes(n); e.setAttribute("aria-pressed", String(on));
       e.onclick = () => { const list = on ? s.orquestacion.ejecutores.filter(x => x !== n) : [...s.orquestacion.ejecutores, n];
         if (!list.length) { msg.className = "note err"; msg.textContent = uiText("keep_at_least_one"); return; }

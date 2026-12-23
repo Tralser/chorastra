@@ -15,7 +15,8 @@ companies, and their names and trademarks belong to them.
   scrape web chats, automate a browser against a provider's site, or use private or reverse-engineered APIs.
 - **Your own account, signed in by you.** Each CLI keeps its own login. Chorastra never asks for, reads,
   stores, copies or logs passwords, API keys or session tokens. It does not create accounts and does not
-  manage credentials.
+  manage credentials. To know whether a client can be used, it runs that client's own status command and keeps
+  only the result: ready, signed out or without a plan.
 - **Limits are respected, not worked around.**
   - Quotas are read only through mechanisms the provider offers, such as Claude Code's `/usage`
     command, Codex's app server and `agy usage`, and they cost no tokens.
@@ -39,7 +40,7 @@ companies, and their names and trademarks belong to them.
   - Free cloud tiers only receive public or synthetic data.
   - Each request records which provider received what.
 - **One provider is never used to bypass another's restrictions.** Automatic fallback between the providers
-  you configured only reacts to outages, timeouts and exhausted quotas. When a provider declines a request,
+  you configured only reacts to outages, timeouts, exhausted quotas and a missing session or plan. When a provider declines a request,
   you see its answer. Chorastra does not resend the request elsewhere to get around the refusal.
 
 ## What you are responsible for

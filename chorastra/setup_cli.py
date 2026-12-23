@@ -133,6 +133,9 @@ def render_setup(data: dict, cfg: dict, *, theme: term.Theme | None = None) -> s
         elif st == "signed_out":
             icon, ncolor, dcolor = th.icon("warn"), "muted", "cream"
             detail = t("cli_setup_paid_signed_out", cmd=client["login"])
+        elif st == "no_plan":
+            icon, ncolor, dcolor = th.icon("off"), "muted", "muted"
+            detail = t("access_no_plan")
         elif st == "missing":
             icon, ncolor, dcolor = th.icon("off"), "muted", "muted"
             detail = t("cli_setup_paid_missing", url=client["install"])

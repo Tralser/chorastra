@@ -3024,5 +3024,13 @@
   "note_kind_goal": "goal",
   "note_kind_rule": "rule",
   "settings_general": "Language and version",
-  "settings_models_desc": "Connect the AIs you already have. Every option below uses only the connected ones."
+  "settings_models_desc": "Connect the AIs you already have. Every option below uses only the connected ones.",
+  "access_signed_out": "signed out",
+  "access_no_plan": "no active plan",
+  "cli_orq_executor_skipped": "executor {provider} left out of this plan: {reason}",
+  "cli_orq_no_executors": "No executor of this project can be used now ({details}). Add a local model in Settings.",
+  "cli_hint_no_plan": "{provider} has no active plan on this account. Chorastra skips it until the plan is back.",
+  "fail_no_plan": "This account has no active plan for it. Chorastra skips it until the plan is back.",
+  "access_signed_out_help": "Signed out. Chorastra skips it and uses it again once you sign in.",
+  "access_no_plan_help": "No active plan. Chorastra skips it and uses it again when the plan is back."
 }

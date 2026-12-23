@@ -202,6 +202,11 @@ def render_check(
                 paid_lines.extend(th.wrap_item(th.icon("warn"), label, client_info["login"], detail_color="warn"))
                 continue
 
+            if client_info and client_info.get("status") == "no_plan":
+                warnings += 1
+                paid_lines.extend(th.wrap_item(th.icon("off"), label, t("access_no_plan"), name_color="muted", detail_color="muted"))
+                continue
+
             wins = ordered_windows(windows(store, x.account_key, x.family))
             rem, _ = reserve_state(store, cfg, x)
             in_reserve = rem is not None and rem < pct

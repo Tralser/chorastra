@@ -92,6 +92,7 @@ const FAIL_HELP = {
   empty_output: "fail_empty_output",
   rate_limited: "fail_rate_limited",
   auth: "fail_auth",
+  no_plan: "fail_no_plan",
   admission: "fail_admission",
   policy: "fail_policy",
 };
@@ -451,7 +452,7 @@ function continueProviderMenu(anchor, t, failedAtt) {
   if (!cands.length) { say(uiText("council_no_providers"), true); return; }
   const items = cands.map(p => {
     const rem = p.commercial ? remaining(p) : null;
-    const hint = p.commercial ? (rem == null ? uiText("no_data") : pct(rem)) : uiText("free");
+    const hint = p.access ? accessText(p) : p.commercial ? (rem == null ? uiText("no_data") : pct(rem)) : uiText("free");
     return {
       label: nice(p.name),
       hint,
@@ -915,7 +916,7 @@ function optRow(p, kind) {
       : p.name === "agy-claude" ? uiText("claude_via_antigravity") : uiText("client_default_model"))
     : uiText("local_no_quota");
   txt.append(el("span", "nm", nice(p.name)), el("span", "sb", sub));
-  const q = el("span", "q" + (isLow(rem) ? " low" : ""), p.commercial ? (rem == null ? uiText("no_data") : pct(rem)) : uiText("free"));
+  const q = el("span", "q" + (isLow(rem) ? " low" : ""), p.access ? accessText(p) : p.commercial ? (rem == null ? uiText("no_data") : pct(rem)) : uiText("free"));
   if (p.reserve) q.title = uiText("in_reserve");
   l.append(inp, dial, txt, q);
   inp.onchange = () => chooseProvider(p.name, inp.checked);

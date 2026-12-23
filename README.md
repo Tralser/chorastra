@@ -250,6 +250,8 @@ python -m chorastra agent /path/to/your-project "Add a parser test" -p agy --mod
 - **`python` is older than 3.15:** install Python 3.15+ and invoke it explicitly (`py -3.15 -m chorastra check` on Windows or `python3.15 -m chorastra check` on Linux).
 - **`msedge.exe` was not found:** run `python -m chorastra ui --open` to open Chorastra in your default browser.
 - **Ollama is not detected:** start it first (`ollama serve`) and rerun `chorastra local-models discover`.
+- **A paid provider shows as signed out or without a plan:** sign in with its official client. Chorastra skips it
+  meanwhile and uses it again by itself, with your project settings unchanged.
 - **A paid provider shows as limited:** its quota is used up until the reset time shown. Pick another model, or set
   a replacement order in your orchestrator chain; Chorastra never retries around a limit.
 

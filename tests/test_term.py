@@ -918,11 +918,11 @@ class TestInteractiveConsole(unittest.TestCase):
         import tempfile
         from pathlib import Path
         from unittest.mock import patch
-        from chorastra import console
+        from chorastra import access, console
         from chorastra.policy import DEFAULT_CONFIG
         from chorastra.store import Store
 
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(access._states, clear=True):
             store = Store(Path(tmp) / "chorastra.db")
             store.observe_quota("codex", "available", "codex", window="Five Hour Limit Remaining", unit="%", remaining=42.0)
             state = console.ConsoleState(project="demo", session="main", mode="chat", providers=["ollama"])

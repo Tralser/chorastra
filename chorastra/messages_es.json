@@ -3024,5 +3024,13 @@
   "note_kind_goal": "objetivo",
   "note_kind_rule": "regla",
   "settings_general": "Idioma y versión",
-  "settings_models_desc": "Conecta las IAs que ya tienes. Las opciones de abajo usan solo las conectadas."
+  "settings_models_desc": "Conecta las IAs que ya tienes. Las opciones de abajo usan solo las conectadas.",
+  "access_signed_out": "sin sesión",
+  "access_no_plan": "sin plan activo",
+  "cli_orq_executor_skipped": "ejecutor {provider} fuera de este plan: {reason}",
+  "cli_orq_no_executors": "Ahora no se puede usar ningún ejecutor de este proyecto ({details}). Añade un modelo local en Ajustes.",
+  "cli_hint_no_plan": "{provider} no tiene un plan activo en esta cuenta. Chorastra lo salta hasta que vuelva a tenerlo.",
+  "fail_no_plan": "Esta cuenta no tiene un plan activo para este modelo. Chorastra lo salta hasta que vuelva a tenerlo.",
+  "access_signed_out_help": "Sin sesión iniciada. Chorastra lo salta y volverá a usarlo cuando inicies sesión.",
+  "access_no_plan_help": "Sin plan activo. Chorastra lo salta y volverá a usarlo cuando recuperes el plan."
 }

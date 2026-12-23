@@ -27,6 +27,10 @@ BLOCKED_ENV = {"CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "OPENAI_API_KEY", "OPENAI_
 
 RATE_LIMIT = re.compile(r"\b429\b|rate.?limit|usage.?limit|quota|too many requests|limit (?:reached|exceeded)"
                         r"|resource.?exhausted", re.I)
+NO_PLAN = re.compile(r"usage_not_included|to use codex with your chatgpt plan|not included in your (?:current )?plan"
+                     r"|does not have access to claude|no active subscription|subscription (?:has )?(?:expired|ended)", re.I)
+SIGNED_OUT = re.compile(r"not logged in|not signed in|please run /login|401 unauthorized|authentication required"
+                        r"|(?:access|refresh)[ _]token (?:has |was |could not be )?(?:expired|invalid|revoked|refreshed)", re.I)
 POLICY_REFUSAL = re.compile(
     r"\b(?:content[ _-]policy|policy[ _-]violation|usage[ _-]policy|safety[ _-]filter|"
     r"prohibited[ _-]content|content[ _-]filter|blocked by (?:our |the )?safety|"
@@ -134,9 +138,11 @@ def validate_agy_argv(argv: list[str]) -> None:
 
 
 def classify_failure(text: str) -> str:
-    if POLICY_REFUSAL.search(text or ""):
-        return "policy_refusal"
-    return "rate_limited" if RATE_LIMIT.search(text or "") else "provider_error"
+    text = text or ""
+    return ("policy_refusal" if POLICY_REFUSAL.search(text) else
+            "no_plan" if NO_PLAN.search(text) else
+            "rate_limited" if RATE_LIMIT.search(text) else
+            "auth" if SIGNED_OUT.search(text) else "provider_error")
 
 
 def json_lines(stdout: str):
@@ -487,7 +493,8 @@ class Claude(Adapter):
             return Result(True, result, usage, data.get("session_id"))
         err = json.dumps({k: data.get(k) for k in ("subtype", "is_error", "result", "num_turns")},
                          ensure_ascii=False) + stderr[-800:]
-        cls = ("auth" if re.search(r"not logged in|/login|authenticat", result, re.I) else
+        cls = ("no_plan" if NO_PLAN.search(result) else
+               "auth" if re.search(r"not logged in|/login|authenticat", result, re.I) else
                "policy_refusal" if (data.get("subtype") == "refusal" or data.get("stop_reason") == "refusal"
                                     or POLICY_REFUSAL.search(result + "\n" + stderr)) else
                "rate_limited" if RATE_LIMIT.search(result + stderr) else

@@ -11,6 +11,8 @@ import subprocess
 import threading
 import time
 
+from . import access, messages
+
 INTERVALO_S = 300      # every 5 min
 CLAUDE_S = 60           # Claude answers in about 1.5 s and moves fastest
 LATIDO_S = 90          # the page requests /api/state every 1–4 s; 90 s without requesting it = nobody is watching
@@ -58,8 +60,12 @@ class LectorCuotas(threading.Thread):
         """One pass over the readings that are due; returns their providers. Without a heartbeat it reads nothing."""
         if not self.abierta():
             return []
+        access.check(self.lectores)
         leidos = []
         for nombre, leer in self.lectores.items():
+            if access.known_state(nombre) == access.SIGNED_OUT:      # nothing to read; tried again once it signs in
+                self.ultima[nombre] = {"ts": 0, "ok": False, "error": messages.text("access_signed_out")}
+                continue
             previa = self.ultima.get(nombre)
             if previa and self.reloj() - previa["ts"] < self.intervalos.get(nombre, self.intervalo):
                 continue

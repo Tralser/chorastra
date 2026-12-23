@@ -319,6 +319,7 @@ const remaining = p => {                // the tightest shared window; the limit
   const shared = (p.windows || []).filter(w => p.name !== "claude" || !/\bweekly (?!limit)/i.test(w.window));
   return shared.length ? Math.min(...shared.map(w => w.remaining)) : null;
 };
+const accessText = p => p && p.access ? uiText(`access_${p.access}`) : "";      // signed out or without a plan: Chorastra skips it
 const isLow = r => r != null && r <= 10;
 function commercial() {
   const order = ["claude", "codex", "agy"];
@@ -331,6 +332,7 @@ function paintDials() {
   for (const p of list) {
     const r = remaining(p), d = el("div", "dial" + (isLow(r) ? " low" : ""));
     d.append(dialSvg(r), el("b", null, r == null ? "—" : pct(r)), el("span", null, nice(p.name)));
+    if (p.access) { d.classList.add("off"); d.title = `${nice(p.name)}: ${accessText(p)}`; }
     box.append(d);
   }
   box.hidden = !list.length;

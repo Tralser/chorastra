@@ -17,7 +17,7 @@ import sys
 import time
 
 from . import adapters as ad
-from . import messages, orchestration, term
+from . import access, messages, orchestration, term
 from .policy import PolicyError, admit
 
 def is_code_step(paso: dict) -> bool:
@@ -54,10 +54,26 @@ def estado_de(store, cfg, reg: dict, nombres: list[str], data: str) -> tuple[dic
                 msg = str(err)
                 e["habilitado" if ("habilitado" in msg or "allow_commercial" in msg) else "admite_datos"] = False
             if x.commercial:
+                e["acceso"] = access.blocked(store, x) if e["habilitado"] and e["admite_datos"] else None
                 rem, _ = reserve_state(store, cfg, x)
                 e["reserva"] = rem is not None and rem <= cfg.get("quota_reserve_pct", 5)
         estado[n] = e
     return estado, adapters
+
+
+def _con_acceso(store, cfg, reg: dict, ejecutores: list[str], say) -> list[str]:
+    """The executors the plan may use: those of the project minus the ones without a session or a plan today."""
+    out, fuera = [], []
+    for n in ejecutores:
+        motivo = access.blocked(store, reg[n]) if n in reg and cfg.get("allow_commercial") is True else None
+        if motivo:
+            fuera.append(f"{n}: {messages.text(f'access_{motivo}', cfg)}")
+            say(messages.text("cli_orq_executor_skipped", cfg, provider=n, reason=messages.text(f"access_{motivo}", cfg)))
+        else:
+            out.append(n)
+    if ejecutores and not out:
+        raise PolicyError(messages.text("cli_orq_no_executors", cfg, details="; ".join(fuera)))
+    return out
 
 
 def pedir_plan(store, cfg, home, objetivo: str, project: str, session: str | None, data: str,
@@ -69,6 +85,9 @@ def pedir_plan(store, cfg, home, objetivo: str, project: str, session: str | Non
     from .runner import run_attempt
     from .sessions import memoria_proyecto, paquete_sesion
     reg = ad.registry(cfg)
+    if cfg.get("allow_commercial") is True:
+        access.check(reg[n].account_key for n in [*cadena, *ejecutores]
+                     if n in reg and reg[n].commercial and reg[n].available())
     estado, adapters = estado_de(store, cfg, reg, cadena, data)
     usables, saltados = orchestration.disponibles(cadena, estado, time.time(), cfg=cfg)
     for n, motivo in saltados:
@@ -76,6 +95,7 @@ def pedir_plan(store, cfg, home, objetivo: str, project: str, session: str | Non
     if not usables:
         raise PolicyError(messages.text("cli_orq_none_available", cfg,
                                         details="; ".join(f"{n}: {m}" for n, m in saltados)))
+    ejecutores = _con_acceso(store, cfg, reg, ejecutores, say)
     hist = None
     if session:
         pk = paquete_sesion(store, cfg, home, project, session, objetivo, presupuesto)

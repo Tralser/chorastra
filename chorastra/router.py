@@ -14,7 +14,7 @@ import subprocess
 import time
 from datetime import datetime
 
-from . import messages
+from . import access, messages
 from .policy import PolicyError, admit, in_auto
 
 AGY_LINE = re.compile(r"^(.+?)\t(.+?)\t(\d+)%(?:\t(\S+))?$")
@@ -164,7 +164,10 @@ def read_codex_limits(timeout_s: float = 30) -> dict:
 
 
 def refresh_codex(store) -> list[dict]:
-    rows = codex_windows(read_codex_limits())
+    answer = read_codex_limits()
+    rows = codex_windows(answer)
+    credits = (answer.get("rateLimits") or {}).get("credits") or {}
+    access.note_plan("codex", bool(rows or credits.get("hasCredits") or credits.get("unlimited")))
     if not rows:
         raise ObservationError(messages.text("err_codex_no_windows"))
     for r in rows:
@@ -381,6 +384,10 @@ def route(store, cfg, registry: dict, data: str, n: int = 1, prefer: str = "auto
         if ad.commercial:
             if cfg.get("auto_commercial") is not True:
                 reasons.append(f"{name}: {t('router_reason_auto_commercial_off', name=name)}")
+                continue
+            sin_acceso = access.blocked(store, ad)
+            if sin_acceso:
+                reasons.append(f"{name}: {t(f'access_{sin_acceso}')}")
                 continue
             acc = store.account(ad.account_key)
             if acc and not acc["confirmed"]:

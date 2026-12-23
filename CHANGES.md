@@ -41,4 +41,5 @@
 - Connect official Claude Code, Codex, and Antigravity clients, or configure local endpoints for Ollama, LM Studio, and llama.cpp.
 - Remember model selections per project and mode. The app shows when a saved model is unavailable and lets you clear the preference.
 - See what is left of your Claude, Codex, and Antigravity plans update by itself in the app and under the console prompt, at zero tokens.
+- Chorastra detects by itself which paid clients are signed in and have a plan. It skips the ones that cannot be used and brings them back when they can, without changing your project settings.
 - Inspect recorded input, cache, and output usage, available quota readings, and recent activity. Estimate context cost before sending and configure spending thresholds.
