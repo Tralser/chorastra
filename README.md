@@ -203,15 +203,34 @@ needs no administrator rights. The
 [Windows installer workflow](https://github.com/Tralser/chorastra/actions/workflows/windows-installer.yml) builds one,
 installs it, tests it, and keeps it as a downloadable artifact.
 
-<p align="center">
-  <img src="docs/assets/cli-check.png" alt="Output of python -m chorastra check showing paid plan quotas, a local Ollama model, and system health at zero tokens (example data)." width="82%">
-</p>
-<p align="center"><em><code>python -m chorastra check</code> — providers, quotas, local models and system health at zero tokens (example data).</em></p>
+### See it
 
 <p align="center">
-  <img src="docs/assets/app.png" alt="Chorastra desktop app in English showing the planetary orrery, side-by-side Council answers from Claude and Codex, example quota gauges, and usage metrics (example data)." width="100%">
+  <img src="docs/assets/app.png" alt="Chorastra desktop app in English showing the planetary orrery, side-by-side Council answers from Claude and Gemini, and quota dials (example data)." width="100%">
 </p>
-<p align="center"><em>The Chorastra app — project chats, planetary orrery, side-by-side Council answers, quota readings and usage metrics (example data).</em></p>
+<p align="center"><em>Council: two models answer the same question on their own, and you pick the best.</em></p>
+
+<p align="center">
+  <img src="docs/assets/app-duel.png" alt="A duel between Claude, Gemini and a local Qwen model: one card per agent with tests, files, lines, tokens and time, and the suggested result highlighted (example data)." width="100%">
+</p>
+<p align="center"><em>Duel: three agents make the same change in separate copies, and your tests compare them.</em></p>
+
+<p align="center">
+  <img src="docs/assets/app-quotas.png" alt="A new chat with advice about which plan runs out early and which would expire unused, next to the Quotas panel with a pace mark on every bar (example data)." width="100%">
+</p>
+<p align="center"><em>Quota pace: which plan runs out early, and which one would expire unused.</em></p>
+
+<p align="center">
+  <img src="docs/assets/cli-console.png" alt="The interactive Chorastra console: the orbit banner with local and paid models, a question answered by a local Qwen model, and the input box with the current mode (example data)." width="82%">
+</p>
+<p align="center"><em><code>python -m chorastra</code>: the interactive console, here with an answer from a local model.</em></p>
+
+<p align="center">
+  <img src="docs/assets/cli-check.png" alt="Output of python -m chorastra check showing paid plan quotas, a local model, and system health at zero tokens (example data)." width="82%">
+</p>
+<p align="center"><em><code>python -m chorastra check</code>: plans, local models and system health at zero tokens.</em></p>
+
+<p align="center"><em>All screenshots use example data.</em></p>
 
 ### Path A — Free and local in 3 minutes (Ollama)
 
