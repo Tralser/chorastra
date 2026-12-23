@@ -1252,7 +1252,7 @@ async function send(when = null) {              // `when`: {at} or {provider}, f
         modelDraft = null;
         paintModels();
       }
-      $("prompt").value = ""; autoGrow(); imgs = []; files = [];
+      $("prompt").value = ""; autoGrow(); imgs = []; files = []; sentDraft();
       if (typeof excludedCtx !== "undefined") { excludedCtx.clear(); paintExcludedChips(); }
       pendingRepairCopy = null;
       closeMentionMenu();

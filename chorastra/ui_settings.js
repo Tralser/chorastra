@@ -472,7 +472,7 @@ function settingsEl() {
   });
   paint();
   const hb = el("div"); hb.id = "healthBox";
-  sec.append(el("p", "desc", uiText("settings_lead", { project: p })), providerControls(p), body, msg, templateSettings(p), generalSettings(p), lookSettings(), hb);
+  sec.append(el("p", "desc", uiText("settings_lead", { project: p })), providerControls(p), body, msg, templateSettings(p), generalSettings(p), lookSettings(), safetyCopies(), hb);
   wrap.append(sec); return wrap;
 }
 async function memoryAct(id, action) {

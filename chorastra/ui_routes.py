@@ -10,7 +10,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import adapters as ad
-from . import chat_compaction, brief, duel, later, messages, model_preferences, projects, sessions, templates, ui_agent, ui_cmds
+from . import (backup, brief, chat_compaction, duel, later, messages, model_preferences, projects, sessions, templates, today,
+               ui_agent, ui_cmds)
 from .policy import PolicyError, load_config
 from .ui_actions import ask_argv, save_attachment, save_image, settings_get, settings_post
 from .ui_state import (
@@ -205,6 +206,19 @@ def _get_search(h, st, qs, _root):
         return h._send(400, {"error": str(e)})
 
 
+def _get_similar(h, st, qs, _root):
+    from .asked import similar
+    return h._send(200, similar(st, qs.get("q", [""])[0], qs.get("project", [None])[0] or None))
+
+
+def _get_today(h, st, _qs, _root):
+    return h._send(200, today.build(st))
+
+
+def _get_backups(h, _st, _qs, _root):
+    return h._send(200, backup.listing(h.server.home))
+
+
 def _parse_bundle_exclude(qs) -> set[str]:
     from . import bundle
     raw = qs.get("exclude", [""])[0]
@@ -371,6 +385,9 @@ GET_ROUTES = {
     "/api/project-init": _get_project_init,
     "/api/settings": _get_settings,
     "/api/search": _get_search,
+    "/api/similar": _get_similar,
+    "/api/today": _get_today,
+    "/api/backup": _get_backups,
     "/api/project-bundle/preview": _get_bundle_preview,
     "/api/project-bundle": _get_bundle,
     "/api/export": _get_export,
@@ -743,6 +760,23 @@ def _post_later(h, body, _root):
     return h._send(200, {"ok": True})
 
 
+def _post_today(h, body, _root):
+    return h._send(200, {"dismissed": today.dismiss(h._store(), body.get("dismiss"))})
+
+
+def _post_backup(h, body, _root):
+    action, home = body.get("action"), h.server.home
+    if action == "now":
+        copy = backup.make(home)
+        backup.prune(home)
+        return h._send(200, copy)
+    if action == "restore":
+        if body.get("confirm") is not True:
+            raise ValueError(messages.text("backup_err_confirm"))
+        return h._send(200, backup.restore(h._store(), home, body.get("name"), load_config(home)))
+    raise ValueError(messages.text("cmd_err_unknown_action"))
+
+
 def _post_agent(h, body, _root):
     return h._launch(ui_agent.agent_argv(body, h.server.home))
 
@@ -927,6 +961,8 @@ POST_ROUTES = {
     "/api/fork": _post_fork,
     "/api/ask": _post_ask,
     "/api/later": _post_later,
+    "/api/today": _post_today,
+    "/api/backup": _post_backup,
     "/api/agent": _post_agent,
     "/api/run": _post_run,
     "/api/approve-plan": _post_approve_plan,

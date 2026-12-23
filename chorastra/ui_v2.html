@@ -112,7 +112,13 @@
   .chats .live { margin-left: auto; width: 6px; height: 6px; border-radius: 50%; background: var(--live); flex: none; box-shadow: 0 0 0 3px var(--live-wash); }
   .chats .pinmark { margin-left: auto; color: var(--accent); font: 12px var(--num); flex: none; }
   .chats .more { color: var(--faint); }
-  .results { padding: 4px 10px 12px; display: grid; gap: 2px; }
+  .today { margin: 2px 10px 0; padding: 6px 10px; display: flex; align-items: center; gap: var(--space-10); background: none; border: 0; border-radius: var(--radius);
+    font: 600 16px var(--ui); color: var(--muted); text-align: left; }
+  .today svg { width: 26px; height: 22px; flex: none; }
+  .today:hover, .today[aria-current] { color: var(--ink); background: var(--hover); }
+  .today b { margin-left: auto; min-width: 22px; padding: 0 7px; border-radius: 99px; background: var(--star); color: var(--ground); font: 700 13px/21px var(--num); text-align: center; }
+  .results { flex: 1; overflow: auto; align-content: start; padding: 4px 10px 12px; display: grid; gap: 2px; }
+  .results mark { background: none; color: var(--star); font-weight: 700; }
   .results button { background: none; border: 0; border-radius: var(--radius); text-align: left; padding: 6px 10px; display: grid; gap: 1px; }
   .results button:hover { background: var(--hover); }
   .results .ti { font: 600 15px var(--ui); }
@@ -248,6 +254,51 @@
   .advice p { margin: 0; } .advice p + p { margin-top: 6px; }
   .later-list { padding: 9px 20px; text-align: left; background: none; border: 0; border-top: 1px solid var(--line); font: 14.5px var(--ui); color: var(--star); }
   .later-list:hover { color: var(--ink); }
+  .asked { display: flex; align-items: center; gap: var(--space-10); margin: 0 0 10px; padding: 7px 8px 7px 14px; border-radius: 4px var(--radius-l) var(--radius-l) var(--radius-l);
+    background: var(--live-wash); font: 15px/1.4 var(--ui); }
+  .asked > span { flex: 1; min-width: 0; }
+  .asked q { font-style: italic; }
+  .asked .ghost { flex: none; color: var(--ink); }
+
+  /* today: the sky of every project, what waits, and the last two weeks */
+  .home.one.day { max-width: 1060px; }
+  .night { display: block; width: 100%; border-radius: var(--radius-l); background: var(--side); }
+  .night .dust { fill: var(--ink); opacity: .3; }
+  .night .place { cursor: pointer; color: var(--ink); }
+  .night .place .hit { fill: transparent; }
+  .night .place:hover .hit { fill: var(--hover); }
+  .night .place:focus { outline: none; }
+  .night .place:focus-visible .hit { stroke: var(--star); stroke-width: 2; }
+  .night .place.on .stars { color: var(--live); }
+  .night .stars line { stroke-width: .32; stroke-dasharray: .9 .7; }
+  .night .nm { fill: var(--ink); font: 400 24px var(--display); }
+  .night .ag { fill: var(--muted); font: 13.5px var(--ui); }
+  .day .lead { font: 400 40px/1.1 var(--display); margin: 24px 0 10px; display: flex; align-items: baseline; gap: var(--space-12); }
+  .day .lead .ghost { margin-left: auto; }
+  .todo { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+  .todo li { display: grid; grid-template-columns: 68px minmax(0, 1fr) auto; gap: 4px 16px; align-items: center; padding: 9px 2px; border-bottom: 1px solid var(--line); }
+  .todo b { display: block; font: 700 16.5px/1.35 var(--ui); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .todo .su { display: block; color: var(--muted); font: 14.5px/1.4 var(--ui); }
+  .todo .acts-row { margin: 0; flex-wrap: nowrap; }
+  .todo .figure .cross { fill: none; stroke: var(--bad); stroke-width: 2.6; stroke-linecap: round; }
+  .day .weeks { display: block; width: 100%; }
+  .weeks .line { fill: none; stroke: var(--ink); stroke-opacity: .3; }
+  .weeks .lbl { fill: var(--voice); font: 700 15px var(--ui); }
+  .weeks .dy { fill: var(--muted); font: 13px var(--num); }
+  .weeks .dy.now { fill: var(--star); font-weight: 700; }
+  @container (max-width: 640px) {
+    .todo li { grid-template-columns: minmax(0, 1fr); }
+    .todo .figure { display: none; }
+  }
+  @container (max-width: 520px) {
+    .asked { flex-wrap: wrap; gap: 0 var(--space-6); }
+    .asked > span { flex-basis: 100%; }
+  }
+  .copies { list-style: none; margin: 0 0 10px; padding: 0; border-top: 1px solid var(--line); }
+  .copies li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-12); padding: 5px 2px; border-bottom: 1px solid var(--line); font: 15.5px var(--ui); }
+  .copies small { color: var(--muted); font-size: 14px; }
+  .copies .ghost { margin-left: auto; }
+  .copies .sure { flex-basis: 100%; padding: 4px 0 6px; }
   .cards + .cost-line, .cards + .chelp { margin-top: 12px; }
   .dfact { display: flex; justify-content: space-between; gap: var(--space-10); padding: 3px 0; border-bottom: 1px solid var(--line); font: 14.5px var(--ui); color: var(--muted); }
   .dfact:last-child { border-bottom: 0; }
@@ -893,6 +944,7 @@
   <symbol id="i-dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="19" cy="12" r="1.6" fill="currentColor"/></symbol>
   <symbol id="i-fold" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5m6-6-6 6 6 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-today" viewBox="0 0 24 24"><path d="M3 17.5h18M7 17.5a5 5 0 0 1 10 0M12 5v3M4.6 9.6l2 1.8M19.4 9.6l-2 1.8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10-6.5z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
   <symbol id="i-sky" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/></symbol>
   <symbol id="o-note" viewBox="0 0 16 16"><ellipse cx="8" cy="8" rx="5.6" ry="4.2" transform="rotate(-20 8 8)" fill="currentColor"/></symbol>
@@ -910,6 +962,7 @@
     </div>
     <button class="new" type="button" id="newChat"><span class="plus">+</span>{{new_chat}}<kbd>Alt N</kbd></button>
     <label class="find"><svg aria-hidden="true"><use href="#i-search"/></svg><input type="search" id="q" placeholder="{{search_chats}}" aria-label="{{search_chats}}"></label>
+    <button class="today" type="button" id="todayBtn" title="{{today_title}}"><svg aria-hidden="true"><use href="#i-today"/></svg><span>{{today}}</span><b id="todayCount" hidden></b></button>
     <div class="results" id="results" hidden aria-live="polite"></div>
     <nav class="tree" id="tree" aria-label="{{projects}}"></nav>
     <button class="later-list" type="button" id="laterList" aria-haspopup="true" aria-expanded="false" hidden></button>
@@ -963,6 +1016,7 @@
       <div class="gate" id="gate" hidden role="alertdialog" aria-modal="true" aria-label="{{confirmation}}"></div>
       <div class="chips" id="chips" hidden aria-label="{{attachments}}"></div>
       <div class="ctx-excluded" id="ctxExcluded" hidden aria-label="{{ctx_breakdown_aria}}"></div>
+      <div class="asked" id="asked" role="status" hidden></div>
       <textarea id="prompt" rows="2" aria-label="{{message}}"></textarea>
       <div class="audit" id="auditControls" hidden>
         <div class="audit-fields">
@@ -1039,6 +1093,8 @@
 <script src="/ui_compaction.js"></script>
 <script src="/ui_duel.js"></script>
 <script src="/ui_later.js"></script>
+<script src="/ui_drafts.js"></script>
+<script src="/ui_today.js"></script>
 <script src="/v2.js"></script>
 <script src="/review.js"></script>
 <script src="/palette.js"></script>

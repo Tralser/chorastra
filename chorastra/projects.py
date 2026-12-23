@@ -568,6 +568,7 @@ def _extraer_fragmento(texto: str, aguja_plegada: str) -> str:
 def buscar(
     store, texto: str, project: str | None = None, limite: int = 30
 ) -> list[dict]:
+    """Titles, questions and answers that contain every word, in any order; "quoted words" stay together."""
     if not isinstance(texto, str):
         raise PolicyError(messages.text("err_search_text"))
     consulta = texto.strip()
@@ -577,95 +578,40 @@ def buscar(
         _validar_nombre(project, "err_project")
     if limite <= 0:
         return []
-
-    aguja = fold(consulta)
-    if len(aguja) < 2:
+    agujas = [" ".join((frase or palabra).split()) for frase, palabra in re.findall(r'"([^"]+)"|([^\s"]+)', fold(consulta))]
+    agujas = [x for x in agujas if x]
+    if not agujas or max(map(len, agujas)) < 2:
         raise PolicyError(messages.text("err_search_short"))
 
     aciertos: list[dict] = []
 
+    def mirar(texto: str | None, fila: dict, campo: str) -> bool:
+        plegado = fold(texto or "")
+        if not all(x in plegado for x in agujas):
+            return False
+        aciertos.append({"project": fila["project"], "session": fila["session"], "task_id": fila.get("id"), "campo": campo,
+                         "fragmento": _extraer_fragmento(texto, max(agujas, key=len)), "created_at": fila["created_at"]})
+        return True
+
     if _tabla_existe(store, "session_meta"):
-        if project is not None:
-            filas_meta = store.query(
-                """
-                SELECT project, session, title, updated_at
-                FROM session_meta
-                WHERE title IS NOT NULL AND project = ?
-                """,
-                (project,),
-            )
-        else:
-            filas_meta = store.query(
-                """
-                SELECT project, session, title, updated_at
-                FROM session_meta
-                WHERE title IS NOT NULL
-                """,
-                (),
-            )
-        for fila in filas_meta:
-            titulo = fila["title"] or ""
-            if aguja in fold(titulo):
-                aciertos.append(
-                    {
-                        "project": fila["project"],
-                        "session": fila["session"],
-                        "task_id": None,
-                        "campo": "titulo",
-                        "fragmento": _extraer_fragmento(titulo, aguja),
-                        "created_at": fila["updated_at"],
-                    }
-                )
-
+        for fila in store.query("SELECT project, session, title, updated_at created_at FROM session_meta "
+                                "WHERE title IS NOT NULL AND (? IS NULL OR project=?)", (project, project)):
+            mirar(fila["title"], fila, "titulo")
     if _tabla_existe(store, "tasks"):
-        sql_tasks = """
-            SELECT
-                id,
-                objective,
-                created_at,
-                json_extract(meta, '$.project') AS project,
-                json_extract(meta, '$.session') AS session
-            FROM tasks
-            WHERE json_valid(meta)
-              AND json_extract(meta, '$.project') IS NOT NULL
-              AND json_extract(meta, '$.project') != ''
-              AND json_extract(meta, '$.session') IS NOT NULL
-              AND json_extract(meta, '$.session') != ''
-        """
-        args: tuple = ()
-        if project is not None:
-            sql_tasks += " AND json_extract(meta, '$.project') = ?"
-            args = (project,)
-
-        for tarea in store.query(sql_tasks, args):
-            tid = tarea["id"]
-            proj = tarea["project"]
-            sess = tarea["session"]
-            creado = tarea["created_at"]
-            objetivo = tarea["objective"] or ""
-            if objetivo and aguja in fold(objetivo):
-                aciertos.append(
-                    {
-                        "project": proj,
-                        "session": sess,
-                        "task_id": tid,
-                        "campo": "pregunta",
-                        "fragmento": _extraer_fragmento(objetivo, aguja),
-                        "created_at": creado,
-                    }
-                )
-            _, respuesta = answer_of(store, tid)
-            if respuesta and aguja in fold(respuesta):
-                aciertos.append(
-                    {
-                        "project": proj,
-                        "session": sess,
-                        "task_id": tid,
-                        "campo": "respuesta",
-                        "fragmento": _extraer_fragmento(respuesta, aguja),
-                        "created_at": creado,
-                    }
-                )
+        respuestas: dict[str, list[str]] = {}
+        for r in store.query("SELECT task_id, output FROM attempts WHERE status='succeeded' AND superseded_by IS NULL "
+                             "AND output<>'' ORDER BY ended_at"):
+            respuestas.setdefault(r["task_id"], []).append(r["output"])
+        for tarea in store.query(
+            "SELECT id, objective, created_at, json_extract(meta, '$.project') project, json_extract(meta, '$.session') session "
+            "FROM tasks WHERE json_valid(meta) AND coalesce(json_extract(meta, '$.project'), '')<>'' AND "
+            "coalesce(json_extract(meta, '$.session'), '')<>'' AND (? IS NULL OR json_extract(meta, '$.project')=?)",
+            (project, project),
+        ):
+            mirar(tarea["objective"], tarea, "pregunta")
+            for respuesta in respuestas.get(tarea["id"], ()):          # every answer of a council counts, once per turn
+                if mirar(respuesta, tarea, "respuesta"):
+                    break
 
     aciertos.sort(key=lambda item: _a_timestamp(item["created_at"]), reverse=True)
     return aciertos[:limite]

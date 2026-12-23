@@ -326,18 +326,27 @@ class Store:
             return c.execute("UPDATE notes SET closed_at=? WHERE id=? AND closed_at IS NULL",
                              (time.time(), nid)).rowcount
 
-    def reconcile(self, alive) -> list[str]:
+    def reconcile(self, alive, born=lambda pid: None) -> list[str]:
         """After a shutdown or restart: 'running' attempts whose process no longer exists become 'interrupted'.
         They are never relaunched automatically; the decision to retry remains with whoever resumes.
-        Rule: 'running' is judged by the provider PID; 'starting' by the executor PID (owner_pid).
+        Rule: 'running' needs the provider or the executor (owner_pid) alive, because the executor still has to save the
+        answer when the provider ends; 'starting' needs the executor. `born(pid)` tells when a process started: one
+        that is younger than the attempt only reuses its number.
         'queued' is never touched: it has no owner yet and another process may be about to claim it."""
         fixed = []
         with self.conn() as c:
-            rows = c.execute("SELECT id, status, pid, owner_pid FROM attempts "
+            rows = c.execute("SELECT id, status, pid, owner_pid, started_at, (SELECT max(ts) FROM events e WHERE "
+                             "e.attempt_id=attempts.id AND e.type='attempt.running') running_at FROM attempts "
                              "WHERE status IN ('running','starting')").fetchall()
+
+        def ours(pid, seen_at):
+            if pid is None or not alive(pid):
+                return False
+            start = born(pid)
+            return start is None or seen_at is None or start <= seen_at + 5
+
         for r in rows:
-            probe = r["pid"] if r["status"] == "running" else r["owner_pid"]
-            if probe is not None and alive(probe):
+            if ours(r["owner_pid"], r["started_at"]) or (r["status"] == "running" and ours(r["pid"], r["running_at"])):
                 continue
             with self.tx() as c:   # conditional closure: only if nobody changed the state in the meantime
                 n = c.execute("UPDATE attempts SET status='reconciling' WHERE id=? AND status=? AND "

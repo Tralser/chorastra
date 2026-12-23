@@ -12,6 +12,10 @@ async function renderPage() {
     if (my !== pageSeq || view.kind !== "home") return;
     keepFocus(box, () => { box.textContent = ""; box.append(homeEl(code === 200 ? d : { instrucciones: "", conocimiento: [], error: d.error })); });
     paintProjectFolder(view.project, false);
+  } else if (view.kind === "today") {
+    const [code, d] = await api("/api/today");
+    if (my !== pageSeq || view.kind !== "today") return;
+    keepFocus(box, () => { box.replaceChildren(code === 200 ? todayEl(d) : el("p", "empty", d.error)); });
   } else if (view.kind === "welcome") {
     if (box.dataset.k === `welcome:${view.project}` && box.querySelector(".wizard")) return;
     keepFocus(box, () => { box.textContent = ""; box.append(welcomeEl()); });
@@ -33,7 +37,7 @@ $("skyBtn").onclick = e => { e.stopPropagation(); ctxMenu($("skyBtn"), SKIES.map
    Atajos y avisos
    ===================================================================================================== */
 const KEYS = [["Enter", uiText("key_send")], ["Esc", uiText("key_esc")], ["Ctrl K", uiText("key_palette")],
-  ["Alt N", uiText("key_new_chat")], ["Ctrl Shift F", uiText("key_search")], ["Ctrl B", uiText("key_panel")], ["Ctrl ,", uiText("key_settings")], ["F1", uiText("key_help")]];
+  ["Alt N", uiText("key_new_chat")], ["Alt T", uiText("today_title")], ["↑", uiText("key_last_message")], ["Ctrl Shift F", uiText("key_search")], ["Ctrl B", uiText("key_panel")], ["Ctrl ,", uiText("key_settings")], ["F1", uiText("key_help")]];
 for (const [k, d] of KEYS) { const tr = el("tr"), td = el("td"); td.append(el("kbd", null, k)); tr.append(td, el("td", null, d)); $("keysT").append(tr); }
 function stopCurrent() {
   if (view.kind !== "chat") return;
@@ -58,6 +62,7 @@ document.addEventListener("keydown", e => {
   if (ctrl && !e.altKey && !e.shiftKey && k === "k") { e.preventDefault(); if (window.Palette) Palette.open({}); }
   else if (ctrl && e.shiftKey && !e.altKey && k === "f") { e.preventDefault(); $("q").focus(); $("q").select(); }
   else if (e.altKey && !ctrl && k === "n") { e.preventDefault(); newChat(); }
+  else if (e.altKey && !ctrl && k === "t") { e.preventDefault(); openToday(); }
   else if (ctrl && !e.altKey && k === "b") { e.preventDefault(); $("toggle").click(); }
   else if (ctrl && !e.altKey && k === ",") { e.preventDefault(); openSettings(); }
   else if (k === "F1") { e.preventDefault(); $("keys").hidden ? openKeys() : closeKeys(); }
@@ -96,6 +101,7 @@ function notifyDone() {
 setMode(mode);
 paintChips();
 bootAuth().then(() => refresh()).then(async () => {
+  if (view && !$("prompt").value) swapDraft(view);
   paintFolder(); paintHint(); poll();
   if (!sessions.length && (await loadProviderSetup())?.ready.length === 0 && view.kind !== "settings" && view.kind !== "welcome") openWelcome();
 }).catch(e => { if (e.message !== "403") $("where").textContent = uiText("connection_failed"); });

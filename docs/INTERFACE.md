@@ -6,18 +6,19 @@ Console (`Consola`) view remains available at `/clasica` via the chat `⋯` menu
 
 ## Layout
 
-The interface is organized into eight areas:
+The interface is organized into nine areas:
 
 | Area | What it does | Data |
 |---|---|---|
-| Sidebar | Projects (each with its own constellation) and their chats; New chat (`Alt+N`); search (`Ctrl+Shift+F`); New project…; messages waiting to be sent; waning moons with what is left of each plan, opening the Quotas panel; Settings (`Ctrl+,`); the sky picker; `Ctrl+K` command palette | `/api/sessions`, `/api/state`, `/api/search` |
+| Sidebar | Projects (each with its own constellation) and their chats; New chat (`Alt+N`); search (`Ctrl+Shift+F`), which opens the exact message; Today, with the number of things that wait; New project…; messages waiting to be sent; waning moons with what is left of each plan, opening the Quotas panel; Settings (`Ctrl+,`); the sky picker; `Ctrl+K` command palette | `/api/sessions`, `/api/state`, `/api/search` |
 | Header | Chat title (the first message until you rename it) and status (for example, `plan at step 2 of 4`); `⋯` menu (rename, pin, export, classic view); Project; Panel (`Ctrl+B`) | `/api/chat`, `/api/export` |
 | Score | One line per model, one column per turn; filled note = finished, open note = working, cross = failed; Listen plays the chat; collapsible | `/api/session`, `/api/settings` |
 | Log | Timestamp on the left; live markdown responses; council cards with verdict per response and direct Compare/Critique/Synthesize buttons; plan step track; agent runs with `+N −M`; duel cards comparing several agents; messages waiting to be sent; detected memory proposals (`MEMORIA(...)` tags parsed from replies); turn actions | `/api/ask/stream`, `/api/run`, `/api/fork`, `/api/verdict`, `/api/cancel`, `/api/memory`, `/api/duel`, `/api/later` |
-| Composer | Mode selector, model selector, effort, data class, and history (project memory is always included); live cost estimate badge; folder picker; attach, paste, or drop files; `Enter` sends, and the clock sends later | `/api/ask`, `/api/context`, `/api/run`, `/api/dirs`, `/api/image`, `/api/attach`, `/api/later` |
+| Composer | Mode selector, model selector, effort, data class, and history (project memory is always included); live cost estimate badge; folder picker; attach, paste, or drop files; `Enter` sends, and the clock sends later; one draft per chat; a notice when the question already has an answer | `/api/ask`, `/api/similar`, `/api/context`, `/api/run`, `/api/dirs`, `/api/image`, `/api/attach`, `/api/later` |
 | Panel | Plan track and stop, Changes diff and apply/discard, Threads (per-model summary), Context (per-layer token breakdown), and Quotas with Check now plus Usage & quality (7d/30d) | `/api/changes`, `/api/context`, `/api/metrics`, `/api/run` |
+| Today | Every project as a constellation, what waits for you with one action per row, what is working, what goes out later, and a score of the last two weeks | `/api/today` |
 | Project home | Chats, linked folder with integrated `init` diagnosis, editable instructions, knowledge files (add or drop), Backup & transfer (`.zip` bundle preview/export/import), and assigned team | `/api/project`, `/api/project-init`, `/api/project-bundle/*` |
-| Settings | Orchestrator fallback order, executors, permissions, spending threshold, alerts, setup/models, health, and proposed memory across all projects | `/api/settings`, `/api/provider-setup`, `/api/health`, `/api/memory` |
+| Settings | Orchestrator fallback order, executors, permissions, spending threshold, alerts, setup/models, safety copies, health, and proposed memory across all projects | `/api/settings`, `/api/backup`, `/api/provider-setup`, `/api/health`, `/api/memory` |
 
 At rest, the interface runs zero animations and a single poll only when the window is visible. Motion (a soft
 halo around the open note) appears only while something is working. Processes launched by the app do not open empty
@@ -71,7 +72,7 @@ Project home shows chats, the linked folder (with integrated `init` diagnosis), 
 
 ## Settings
 
-**Settings** (`Ctrl+,`) lets you configure **Who orchestrates** (one card, one click), **If it runs out of quota** (fallback order with move up, remove, and add), **Who runs the steps**, permissions, spending threshold, models/setup, templates, language, and alerts. Changes save automatically.
+**Settings** (`Ctrl+,`) lets you configure **Who orchestrates** (one card, one click), **If it runs out of quota** (fallback order with move up, remove, and add), **Who runs the steps**, permissions, spending threshold, models/setup, templates, language, alerts, and **Safety copies**. Changes save automatically.
 
 ## Window sizes
 
@@ -129,6 +130,8 @@ Legend: **yes** = directly in the interface · **palette** = in the `Ctrl+K` pal
 | `gh` | palette | GitHub (`gh`): irreversible actions ask to confirm |
 | `memory brief` / `pending` / `accept` / `reject` | yes | Palette and health panel |
 | `note add` / `close` / `list` / `show` | palette | Add / Close / View notes |
+| `today` | yes | Today page (`Alt+T`); also in the palette |
+| `backup` | yes | **Settings → Safety copies**; the palette lists copies and makes one now |
 | `report`, `usage`, `check`, `handoff`, `tools`, `reconcile` | palette | Reports group (`check` is also in health; 7d/30d usage & quality is also in Quotas) |
 | `ui`, `app` | n/a | They are the window itself |
 | `statusline` | no (justified) | Runs inside Claude Code's status bar, not inside this window |

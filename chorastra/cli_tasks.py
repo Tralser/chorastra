@@ -293,10 +293,10 @@ def cmd_cancel(a):
 
 
 def cmd_reconcile(a):
-    from .runner import pid_alive
+    from .runner import pid_alive, process_started
     _, store, cfg = ctx()
     th = term.current()
-    fixed = store.reconcile(pid_alive)
+    fixed = store.reconcile(pid_alive, process_started)
     msg = msg_text("cli_reconciled", cfg, count=len(fixed), items=", ".join(fixed) or "-")
     print("\n".join([
         th.header(msg_text("cli_reconcile_title", cfg), msg_text("cli_zero_tokens", cfg)),

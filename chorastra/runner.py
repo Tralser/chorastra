@@ -44,6 +44,24 @@ def pid_alive(pid: int) -> bool:
         return False
 
 
+def process_started(pid: int) -> float | None:
+    """When a process started, or None when the system does not tell. It exposes a PID that another process reuses."""
+    if os.name == "nt":
+        h = ctypes.windll.kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:
+            return None
+        times = [ctypes.c_ulonglong() for _ in range(4)]
+        ok = ctypes.windll.kernel32.GetProcessTimes(h, *(ctypes.byref(x) for x in times))
+        ctypes.windll.kernel32.CloseHandle(h)
+        return times[0].value / 1e7 - 11644473600 if ok else None    # 100 ns units since 1601
+    try:
+        ticks = int(Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[19])
+        boot = next(int(ln.split()[1]) for ln in Path("/proc/stat").read_text().splitlines() if ln.startswith("btime"))
+        return boot + ticks / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError, StopIteration):
+        return None
+
+
 class Job:
     """Windows Job Object per attempt. On cancel or timeout, TerminateJobObject kills everything
     the attempt launched, even if the parent already exited and its grandchildren were orphaned, without relying on

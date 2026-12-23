@@ -187,15 +187,20 @@ async function loadTurns() {
 
 function go(v) {
   if (v.kind !== view?.kind || v.project !== view?.project || v.session !== view?.session) panelTask = null;
-  view = v; store.set("orqView", v); hideMenus(); closeGate(); showSide(false);
+  view = v; store.set("orqView", v); swapDraft(v); hideMenus(); closeGate(); showSide(false);
   $("v-page").dataset.k = ""; $("v-page").scrollTop = 0;     // entering a page redraws it with current data
   if (v.kind === "chat") store.set("orqLast", Object.assign(store.get("orqLast", {}), { [v.project]: v.session }));
   if (v.kind !== "chat") { turns = []; turnsKey = ""; }
-  Promise.all([ensureSettings(v.project), v.kind === "chat" ? loadTurns() : null]).then(() => { renderAll(true); paintHint(); });
+  const ready = Promise.all([ensureSettings(v.project), v.kind === "chat" ? loadTurns() : null]).then(() => { renderAll(true); paintHint(); });
   if (v.kind === "chat") { turns = turnsKey === `${v.project}\u0000${v.session}` ? turns : []; }
   renderAll(true);
+  return ready;
 }
 const openChat = (project, session) => go({ kind: "chat", project, session });
+async function openTurn(project, session, task) {       // a chat, at one of its turns
+  if (view.kind !== "chat" || view.project !== project || view.session !== session) await openChat(project, session);
+  if (task) goToTurn(task);
+}
 const openHome = project => go({ kind: "home", project });
 const openSettings = project => go({ kind: "settings", project: project || view.project });
 const openWelcome = project => go({ kind: "welcome", project: project || view.project });
@@ -213,7 +218,7 @@ function renderAll(scroll) {
   const chat = view.kind === "chat";
   $("v-chat").style.display = chat ? "contents" : "none";
   $("v-page").hidden = chat;
-  const noComposer = view.kind === "welcome" || view.kind === "settings";
+  const noComposer = ["welcome", "settings", "today"].includes(view.kind);
   $("composer").hidden = noComposer;
   $("hint").hidden = noComposer;
   if (chat) { renderScore(); renderLog(scroll); } else renderPage();
@@ -244,7 +249,7 @@ function chatsOf(p) {
 }
 function renderSide() {               // polling never overwrites a new project that is being typed
   if (!$("tree").querySelector("input.pname")) keepFocus($("tree"), buildTree);
-  paintDials();
+  paintDials(); paintToday();
 }
 function buildTree() {
   const nav = $("tree"); nav.textContent = "";
@@ -271,6 +276,7 @@ function buildTree() {
         cb.title = s.title && s.title !== s.session ? `${s.title} (${s.session})` : s.session;
         if (s.session === sel) cb.setAttribute("aria-current", "page");
         if (liveSession(p, s.session)) { const i = el("i", "live"); i.title = uiText("active_model"); cb.append(i); }
+        else if (s.session !== sel && hasDraft(p, s.session)) cb.append(el("span", "pinmark", uiText("draft")));
         else if (s.pinned) cb.append(el("span", "pinmark", uiText("pinned")));
         cb.onclick = () => openChat(p, s.session);
         li.append(cb);
@@ -359,13 +365,27 @@ $("q").addEventListener("input", () => {
     if (!hits.length) { box.append(el("div", "none", uiText("no_results"))); return; }
     for (const h of hits.slice(0, 30)) {
       const b = el("button"); b.type = "button";
-      b.append(el("span", "ti", (sessions.find(s => s.project === h.project && s.session === h.session) || {}).title || h.session),
-        el("span", "su", `${h.project} · ${h.fragmento || h.campo || ""}`));
-      b.onclick = () => { clearSearch(); openChat(h.project, h.session); };
+      const found = marked(h.fragmento || "", q);
+      found.className = "su"; found.prepend(`${h.project}: `);
+      b.append(el("span", "ti", (sessions.find(s => s.project === h.project && s.session === h.session) || {}).title || h.session), found);
+      b.onclick = () => { clearSearch(); openTurn(h.project, h.session, h.task_id); };
       box.append(b);
     }
   }, 250);
 });
+const plain = s => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+function marked(text, query) {            // the searched words stand out, with or without accents; it starts near the first one
+  const words = plain(query).replace(/"/g, " ").split(/\s+/).filter(w => w.length > 1), out = el("span"), chars = [...text];
+  const folded = chars.map(c => plain(c) || c), flat = folded.join(""), hit = new Uint8Array(flat.length);
+  for (const w of words) for (let i = flat.indexOf(w); i >= 0; i = flat.indexOf(w, i + 1)) hit.fill(1, i, i + w.length);
+  let at = 0, run = "", on = 0;
+  const flush = () => { if (run) out.append(on ? el("mark", null, run) : run); run = ""; };
+  const skip = Math.max(0, hit.indexOf(1) - 18);
+  chars.forEach((c, i) => { const now = hit[at]; if (at >= skip) { if (now !== on) { flush(); on = now; } run += c; } at += folded[i].length; });
+  flush();
+  if (skip) out.prepend("…");
+  return out;
+}
 function clearSearch() { clearTimeout(searchTimer); $("q").value = ""; $("results").hidden = true; $("tree").hidden = false; }
 $("q").addEventListener("keydown", e => { if (e.key === "Escape") { e.stopPropagation(); clearSearch(); } });
 
@@ -442,6 +462,9 @@ function renderTop() {
   } else if (view.kind === "welcome") {
     $("title").textContent = uiText("welcome_title"); $("title").title = "";
     $("where").textContent = uiText("welcome_where");
+  } else if (view.kind === "today") {
+    $("title").textContent = uiText("today"); $("title").title = "";
+    $("where").textContent = new Date().toLocaleDateString(globalThis.chorastraLocale.language, { weekday: "long", day: "numeric", month: "long" });
   } else {
     $("title").textContent = uiText("settings"); $("title").title = "";
     $("where").textContent = uiText("of_project", { project: view.project });
@@ -451,7 +474,7 @@ function renderTop() {
   const away = view.kind !== "chat", hb = $("homeBtn");      // outside the chat, the same button returns to the score
   hb.textContent = ""; hb.append(icon(away ? "i-back" : "i-proj"), away ? uiText("back_to_chat") : uiText("project"));
   hb.title = away ? uiText("back_to_project_chat") : uiText("project_home_title", { project: view.project });
-  document.title = view.kind === "chat" ? `${$("title").textContent} · Chorastra` : `${view.project} · Chorastra`;
+  document.title = view.kind === "chat" ? `${$("title").textContent} · Chorastra` : view.kind === "today" ? `${uiText("today")} · Chorastra` : `${view.project} · Chorastra`;
 }
 $("homeBtn").onclick = () => view.kind === "chat" ? openHome(view.project) : backToChat(view.project);
 

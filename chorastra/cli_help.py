@@ -89,16 +89,16 @@ def _cmd_console_lazy(a):
 
 
 HELP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("cli_help_group_start", ("console", "setup", "app", "ui", "check", "models", "settings", "init")),
+    ("cli_help_group_start", ("console", "setup", "app", "ui", "today", "check", "models", "settings", "init")),
     ("cli_help_group_ask", ("ask", "show", "list", "follow", "context", "verdict", "reassign", "cancel", "dismiss")),
     ("cli_help_group_agents", ("agent", "duel", "changes", "apply", "undo", "discard", "commit-task", "delegate", "plan", "orchestrator", "approve-plan", "permissions", "approvals")),
     ("cli_help_group_projects", ("project", "template", "brief", "sessions", "chat", "search", "memory", "note", "map", "gh")),
     ("cli_help_group_quotas", ("quota", "usage", "report", "account", "statusline", "tools")),
-    ("cli_help_group_maintenance", ("reconcile", "local", "local-models", "eval", "handoff")),
+    ("cli_help_group_maintenance", ("backup", "reconcile", "local", "local-models", "eval", "handoff")),
 )
 
 ESSENTIAL_COMMANDS: frozenset[str] = frozenset({
-    "console", "setup", "app", "ui", "check", "models", "settings", "init",
+    "console", "setup", "app", "ui", "today", "check", "models", "settings", "init",
     "ask", "show", "list",
     "agent", "duel", "changes", "apply", "undo", "plan",
     "brief", "memory", "template",
@@ -143,6 +143,10 @@ SUBCOMMAND_EXAMPLES: dict[str, tuple[tuple[str, str], ...]] = {
     ),
     "agent": (
         ('chorastra agent . "Fix timezone bug in app.py" -p ollama --mode edit', "cli_subex_agent_run"),
+    ),
+    "backup": (
+        ("chorastra backup now", "cli_subex_backup_now"),
+        ("chorastra backup restore chorastra-20261223-101500.zip --yes", "cli_subex_backup_restore"),
     ),
     "duel": (
         ('chorastra duel . "Fix timezone bug in app.py" -p claude -p agy', "cli_subex_duel"),
@@ -807,6 +811,9 @@ def build_parser(labels: dict[str, str]) -> argparse.ArgumentParser:
     agent.register(s, labels)
     from . import duel
     duel.register(s, labels)
+    from . import backup, today
+    today.register(s, labels)
+    backup.register(s, labels)
     from . import task_commit
     task_commit.register(s, labels)
     from . import orchestrator

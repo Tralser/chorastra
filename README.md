@@ -100,11 +100,14 @@ And around them:
 | **Context you can see** | Before sending, a breakdown shows what is attached (instructions, memory, files, history) and how many tokens each part weighs. Remove any part with one click. |
 | **Quick mentions** | Type `@diff`, `@staged`, `@file` or `@map` in the composer to attach exactly that, resolved locally at zero tokens. |
 | **Project memory** | A living brief, notes, decisions and knowledge files per project, shared by every model. Export or import a whole project as one bundle, including its saved templates. |
+| **Today** | One page for all your projects: plans to approve, changes to review, duels to decide and answers that failed, with what is working now and which models answered in the last two weeks. |
+| **Already answered** | Before you send a question you asked before, Chorastra offers the earlier answer. Reading it again costs nothing. |
 | **Quotas and cost** | Remaining quota and reset times for every plan, the measured overhead of each provider, live cost estimates, and usage and quality panels for the last 7 and 30 days. |
 | **Duels** | Two or three agents do the same task, each in its own copy. Your tests compare the results, Chorastra suggests the smallest change that passes, and you choose. |
 | **Quota pace** | See when a plan will run out at the current pace, or how much of it would expire unused, before it happens. |
 | **Send later** | Leave a message ready for a set time or for when a plan renews. It is sent once, while Chorastra is open. |
 | **Safe agents** | Agents work in an isolated copy. Your project's tests run automatically when they finish, you see green or red before applying, and `undo` reverts the last applied change. |
+| **Nothing gets lost** | A verified safety copy of your chats, memory and projects every day, restored with one click. Unsent drafts stay in their chat, also after closing the app. |
 | **App and CLI** | A desktop app with a full English and Spanish interface, and a CLI with the same features, a guided setup and `--json` output for scripts. |
 
 ## How it works
@@ -211,6 +214,11 @@ installs it, tests it, and keeps it as a downloadable artifact.
 <p align="center"><em>Council: three models answer the same question on their own, and you pick the best. The score above shows who has spoken in the chat.</em></p>
 
 <p align="center">
+  <img src="docs/assets/app-today.png" alt="The Today page: six projects drawn as constellations, four things waiting for the user with one button each, a message that goes out later, and a score with the models that answered on each of the last two weeks (example data)." width="100%">
+</p>
+<p align="center"><em>Today: every project in one sky, what waits for you, and who has answered in the last two weeks.</em></p>
+
+<p align="center">
   <img src="docs/assets/app-duel.png" alt="A duel between Claude, Gemini and a local Qwen model: one card per agent with tests, files, lines, tokens and time, and the suggested result highlighted, in the Daylight look (example data)." width="100%">
 </p>
 <p align="center"><em>Duel: three agents make the same change in separate copies, and your tests compare them.</em></p>
@@ -298,6 +306,8 @@ Existing Spanish command aliases such as `agente`, `ajustes`, and `consumo` stil
 | `chorastra changes <task>` / `apply <task>` | Review an agent's diff, then apply it |
 | `chorastra undo` | Revert the last change an agent applied |
 | `chorastra list` / `show <task>` | Recent tasks, and one task in detail |
+| `chorastra today` | What waits for you in every project (0 tokens) |
+| `chorastra backup` / `backup now` / `backup restore <copy>` | List, make or restore safety copies of your chats and projects |
 | `chorastra usage` | Real token usage by model and mode (0 tokens) |
 | `chorastra settings language en\|es` | Switch the interface language |
 

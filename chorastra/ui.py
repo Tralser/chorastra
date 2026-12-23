@@ -22,6 +22,7 @@ from urllib.parse import urlparse, urlsplit
 from .policy import database_path
 from . import adapters as ad
 from . import later, messages, ui_cmds, ui_routes
+from .keeper import Keeper
 from .policy import PolicyError, load_config, state_home
 from .store import Store
 from .ui_actions import (
@@ -60,9 +61,11 @@ MODEL_PREFERENCES_JS = Path(__file__).with_name("ui_model_preferences.js")
 COMPACTION_JS = Path(__file__).with_name("ui_compaction.js")
 DUEL_JS = Path(__file__).with_name("ui_duel.js")
 LATER_JS = Path(__file__).with_name("ui_later.js")
+DRAFTS_JS = Path(__file__).with_name("ui_drafts.js")
+TODAY_JS = Path(__file__).with_name("ui_today.js")
 V2_JS = Path(__file__).with_name("ui_v2.js")
 V2_SCRIPTS = (SKY_JS, CORE_JS, SCORE_JS, CHAT_JS, MODES_JS, PANELS_JS, PROJECT_JS, SETTINGS_JS, TEMPLATES_JS, MODEL_PREFERENCES_JS, COMPACTION_JS,
-              DUEL_JS, LATER_JS, V2_JS)
+              DUEL_JS, LATER_JS, DRAFTS_JS, TODAY_JS, V2_JS)
 CLASSIC = Path(__file__).with_name("ui_page.html")      # classic "Console" layout, kept at /clasica as fallback
 FAVICON = Path(__file__).with_name("ui_favicon.svg")   # "Orbit" logo, static and data-free
 REVIEW_JS = Path(__file__).with_name("ui_review.js")
@@ -85,6 +88,8 @@ STATIC_ASSETS = {
     "/ui_compaction.js": (COMPACTION_JS, "text/javascript; charset=utf-8"),
     "/ui_duel.js": (DUEL_JS, "text/javascript; charset=utf-8"),
     "/ui_later.js": (LATER_JS, "text/javascript; charset=utf-8"),
+    "/ui_drafts.js": (DRAFTS_JS, "text/javascript; charset=utf-8"),
+    "/ui_today.js": (TODAY_JS, "text/javascript; charset=utf-8"),
     "/v2.js": (V2_JS, "text/javascript; charset=utf-8"),
     "/favicon.svg": (FAVICON, "image/svg+xml"),
     "/review.js": (REVIEW_JS, "text/javascript; charset=utf-8"),
@@ -382,12 +387,15 @@ def make_server(port: int = DEFAULT_PORT, home: Path | None = None, *, token: st
 
 
 def start_quota_reader(srv):
-    """What the app does by itself while open: send the messages scheduled for later, and read quotas without tokens,
+    """What the app does by itself while open: send the messages scheduled for later, close work that was cut short, make
+    the daily safety copy, and read quotas without tokens,
     Claude every minute, Codex and agy every config.quota_auto_s seconds (300 by default; 0 turns the reading off)."""
     from .quota_refresh import LectorCuotas, lectores
     cfg = load_config(srv.home)
     srv.later = later.Sender(lambda: Store(database_path(srv.home)), srv.home, lambda argv: launch(srv, argv))
     srv.later.start()
+    srv.keeper = Keeper(lambda: Store(database_path(srv.home)), srv.home)
+    srv.keeper.start()
     intervalo = cfg.get("quota_auto_s", 300)
     if not intervalo:
         return None

@@ -18,9 +18,9 @@ ROUTES = {
     "GET": """/api/changes /api/undo /api/agent/stream /api/ask/stream /api/commands /api/dirs /api/mentions /api/state
         /api/events /api/sessions /api/project /api/templates /api/ficha /api/provider-setup /api/project-init
         /api/settings /api/search /api/project-bundle/preview /api/project-bundle /api/export /api/session /api/health
-        /api/metrics /api/compare /api/duel /api/task/T-0""".split(),
+        /api/metrics /api/compare /api/duel /api/similar /api/today /api/backup /api/task/T-0""".split(),
     "POST": """/api/context /api/ficha /api/compaction /api/project /api/templates /api/chat /api/settings
-        /api/model-preference /api/project-init /api/provider-setup /api/fork /api/ask /api/later /api/agent /api/run
+        /api/model-preference /api/project-init /api/provider-setup /api/fork /api/ask /api/later /api/today /api/backup /api/agent /api/run
         /api/approve-plan /api/plan/edit /api/apply /api/undo /api/pruebas /api/checks /api/app-restart /api/discard
         /api/memory /api/cancel /api/verdict /api/image /api/attach /api/project-bundle/import""".split(),
 }
@@ -180,6 +180,16 @@ class HttpRoutesTests(unittest.TestCase):
         _, other = self.agent("two")
         self.assertTrue(self.post("/api/discard", task=other)["discarded"])
         self.get("/api/changes", 404, task="T-0")
+
+    def test_a_safety_copy_can_be_made_and_restored(self):
+        name = self.post("/api/backup", action="now")["name"]
+        self.assertIn(name, [c["name"] for c in self.get("/api/backup")])
+        self.post("/api/backup", 400, action="restore", name=name)                # it has to be confirmed
+        undo = self.post("/api/backup", action="restore", name=name, confirm=True)["undo"]
+        self.assertIn(undo, [c["name"] for c in self.get("/api/backup")])
+        self.post("/api/backup", 400, action="delete")
+        self.assertEqual(len(self.get("/api/today")["days"]), 14)
+        self.post("/api/today", 400, dismiss="all")
 
     def test_duel_runs_both_agents_tests_them_and_suggests_one(self):
         folder = self.repo("duel")

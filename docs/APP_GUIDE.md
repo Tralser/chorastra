@@ -4,10 +4,23 @@ From a clone of the repository, run `python -m chorastra app` (or install locall
 
 The sidebar brings together projects and chats. Each project has its own brief, instructions, and memory shared across its chats. A new chat offers four starting points (ask, compare opinions, plan, or change files) and takes its title from your first message; use **Rename** in the `⋯` menu to change it. In a narrow window, open the sidebar with the menu button next to the title.
 
+## Today
+
+Click **Today** in the sidebar, or press **Alt+T**. The number next to it counts what waits for you in all your projects:
+
+- plans to approve, agent changes to review, and duels to decide, from the last two weeks;
+- answers that failed in the last week, until you continue that chat;
+- memory a model proposes, and messages left for later that could not go out.
+
+Each row has one button that takes you to the exact place. **Not now** takes the row off the list and changes nothing else. At the top, every project appears as its constellation: the brighter it is, the more recent its last chat. Click one to open the project. At the bottom, a score shows which models answered on each of the last fourteen days. Everything is read from your own computer, at zero tokens.
+
 ## Chat, council, and audit
 
 - **Chat.** Open a project, click **New chat**, choose a model under **with**, and send. You can attach files or images. Open **Context** before sending to see which layers Chorastra prepares and how much each one takes.
 - **Council.** Under **with**, select multiple models to get independent responses. Click **Best answer** on the response you prefer, or use the direct **Compare**, **Critique**, and **Synthesize** buttons on the council card (also available with **Ctrl+K**).
+- **Already asked.** When you write a question that you asked before, in this project or another, the composer says when and which model answered. **Read that answer** takes you there without spending anything. You can also ignore the notice and send. It compares the words on your computer, and a different number, name or "not" counts as a different question.
+- **Drafts.** Each chat keeps what you were writing, with its attachments, when you change chats or close the app. The sidebar marks chats with a **draft**. In an empty message, **↑** brings back the last one you sent.
+- **Search.** Write several words in any order, or an exact phrase in quotes. The result opens the chat at that message.
 - **Send later.** Write the message, click the clock next to the send button, and choose a time or **When … renews**. The message waits in the chat, where you can send it now or cancel it, and the sidebar lists everything that is waiting. Chorastra must be open: a message that came due while it was closed goes out when you open it, for up to 24 hours. If the plan still has no quota at that time, the message keeps waiting for the next renewal.
 - **Audit.** In Chat, click **Audit** in the composer bar. Choose a single executor under **with** and another provider under **Auditor**; each model is chosen from a list (Codex and local models use their own). When you send, the auditor receives the solution and the context from the first call. If a paid provider is involved, the app asks for confirmation. If the audit fails, the solution remains in the chat.
 
@@ -32,6 +45,12 @@ The sidebar brings together projects and chats. Each project has its own brief, 
 - **Signed out or without a plan.** Chorastra asks each official client whether it is signed in, at zero tokens. A paid model without a session or a plan shows **signed out** or **no active plan**, and Auto, the orchestrator chain and the plan executors skip it. Your saved lists stay as they are, and the model is used again once its client reports it is ready. After a refusal for lack of a plan, Chorastra waits up to an hour before trying it again by itself; choose the model yourself to try it sooner.
 - **Projects.** Use **New project…** in the sidebar. In **Project home** you can link a folder (with integrated `init` diagnosis), edit instructions, manage knowledge files, export or import a sanitized `.zip` bundle, and open **Where we are**.
 - **Brief and notes.** **Where we are** lets you edit the project brief, view its versions, and update it with the local model. When a response proposes saving a note, use **Remember** or **Discard** below that response.
+
+## Safety copies
+
+While it is open, Chorastra copies your chats, memory, project instructions and knowledge files once a day, when something changed. It keeps the last seven days and one copy a week for a month, in `backups/copies` inside its data folder. The copies stay on your computer and contain your chats, so treat them as private.
+
+In **Settings → Safety copies** you can make one now or go back to an earlier one. Restoring copies the present state first, so you can return to it, and it waits until no model is working. Images and files attached to messages, agent copies and `config.json` are not part of the copy. From the command line: `chorastra backup`, `chorastra backup now` and `chorastra backup restore <copy> --yes`.
 
 ## Claude Code status line
 
@@ -70,6 +89,8 @@ Good to know:
 | Keys | Action |
 |---|---|
 | **Alt+N** | **New chat** |
+| **Alt+T** | **Today** |
+| **↑** | In an empty message, bring back the last one |
 | **Ctrl+Shift+F** | **Search chats** |
 | **Ctrl+K** | **Action palette** |
 | **Ctrl+B** | Open or close the panel |
