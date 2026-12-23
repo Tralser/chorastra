@@ -80,13 +80,12 @@
         margin: 0 auto;
         padding: 0;
         overflow: hidden;
-        background: var(--night, var(--bg));
-        color: var(--parch, var(--tx));
-        border: 1px solid var(--brass-dim, var(--edge));
-        border-radius: 2px;
-        box-shadow: 0 24px 60px -24px #000;
-        font: 14px/1.5 var(--serif-s, var(--sans));
-        color-scheme: dark;
+        background: var(--ground, var(--bg));
+        color: var(--ink, var(--tx));
+        border: 1px solid var(--line-2, var(--edge));
+        border-radius: var(--radius);
+        box-shadow: var(--shadow);
+        font: 15px/1.5 var(--ui, var(--sans));
       }
 
       #chorastra-palette[open] {
@@ -95,7 +94,7 @@
       }
 
       #chorastra-palette::backdrop {
-        background: rgb(8 12 23 / 72%);
+        background: var(--veil);
       }
 
       #chorastra-palette [hidden] {
@@ -114,8 +113,8 @@
         flex: none;
         justify-content: space-between;
         padding: 14px 16px;
-        background: var(--plate, var(--pane));
-        border-bottom: 1px solid var(--brass-line, var(--edge));
+        background: var(--surface, var(--pane));
+        border-bottom: 1px solid var(--line, var(--edge));
       }
 
       #chorastra-palette h2,
@@ -128,13 +127,13 @@
 
       #chorastra-palette h2 {
         min-width: 0;
-        color: var(--brass, var(--amber));
-        font: 600 17px/1.35 var(--serif-h, var(--sans));
+        color: var(--accent, var(--star));
+        font: 400 27px/1.2 var(--display, var(--sans));
       }
 
       #chorastra-palette h3 {
-        color: var(--parch, var(--tx));
-        font: 600 14px/1.5 var(--serif-s, var(--sans));
+        color: var(--ink, var(--tx));
+        font: 600 15px/1.5 var(--ui, var(--sans));
       }
 
       #chorastra-palette .pal-content {
@@ -156,11 +155,11 @@
       #chorastra-palette textarea,
       #chorastra-palette select {
         min-width: 0;
-        border: 1px solid var(--brass-dim, var(--edge));
-        border-radius: 2px;
-        background: var(--night, var(--bg));
-        color: var(--parch, var(--tx));
-        font: 14px/1.5 var(--serif-s, var(--sans));
+        border: 1px solid var(--line-2, var(--edge));
+        border-radius: var(--radius);
+        background: var(--ground, var(--bg));
+        color: var(--ink, var(--tx));
+        font: 15px/1.5 var(--ui, var(--sans));
         padding: 7px 10px;
         box-shadow: none;
       }
@@ -180,7 +179,7 @@
       #chorastra-palette input[type="checkbox"] {
         flex: none;
         margin: 0;
-        accent-color: var(--brass, var(--amber));
+        accent-color: var(--accent, var(--star));
       }
 
       #chorastra-palette input[type="number"] {
@@ -191,7 +190,7 @@
       #chorastra-palette input::placeholder,
       #chorastra-palette textarea::placeholder {
         color: var(--muted, var(--dim));
-        font: italic 13px/1.5 var(--serif-s, var(--sans));
+        font: 14px/1.5 var(--ui, var(--sans));
       }
 
       #chorastra-palette button {
@@ -201,11 +200,11 @@
       }
 
       #chorastra-palette button:hover:not(:disabled) {
-        border-color: var(--brass, var(--amber));
+        border-color: var(--accent, var(--star));
       }
 
       #chorastra-palette :focus-visible {
-        outline: 2px solid var(--amber);
+        outline: 2px solid var(--star);
         outline-offset: 3px;
       }
 
@@ -215,16 +214,16 @@
       }
 
       #chorastra-palette .pal-primary {
-        background: var(--brass, var(--amber));
-        color: #1b1407;
-        border-color: var(--brass, var(--amber));
+        background: var(--accent, var(--star));
+        color: var(--on-accent);
+        border-color: var(--accent, var(--star));
         font-weight: 600;
       }
 
       #chorastra-palette .pal-primary:hover:not(:disabled) {
-        background: #d8b46c;
-        border-color: #d8b46c;
-        color: #1b1407;
+        background: var(--accent-2);
+        border-color: var(--accent-2);
+        color: var(--on-accent);
       }
 
       #chorastra-palette .pal-danger {
@@ -233,7 +232,7 @@
       }
 
       #chorastra-palette .pal-danger:hover:not(:disabled) {
-        background: #e8735e17;
+        background: var(--bad-wash);
         border-color: var(--bad);
         color: var(--bad);
       }
@@ -241,7 +240,7 @@
       #chorastra-palette .pal-muted,
       #chorastra-palette .pal-help {
         color: var(--muted, var(--dim));
-        font: italic 13px/1.5 var(--serif-s, var(--sans));
+        font: 14px/1.5 var(--ui, var(--sans));
       }
 
       #chorastra-palette .pal-help {
@@ -254,13 +253,13 @@
         z-index: 1;
         padding: 16px 0 10px;
         margin-top: -16px;
-        background: var(--night, var(--bg));
+        background: var(--ground, var(--bg));
       }
 
       #chorastra-palette .pal-group {
         padding: 12px 8px 5px;
         color: var(--muted, var(--dim));
-        font: 600 12.5px/1.5 var(--serif-s, var(--sans));
+        font: 600 13.5px/1.5 var(--ui, var(--sans));
       }
 
       #chorastra-palette .pal-item {
@@ -271,22 +270,22 @@
         gap: 12px;
         padding: 8px 10px;
         border: 1px solid transparent;
-        border-radius: 2px;
+        border-radius: var(--radius);
         background: transparent;
         text-align: left;
         overflow-wrap: anywhere;
       }
 
       #chorastra-palette .pal-item:hover:not(:disabled) {
-        background: var(--plate-2, var(--raise));
-        border-color: var(--brass-line, var(--edge));
+        background: var(--surface-2, var(--raise));
+        border-color: var(--line, var(--edge));
       }
 
       #chorastra-palette .pal-item[aria-selected="true"],
       #chorastra-palette .pal-item[aria-selected="true"]:hover:not(:disabled) {
-        background: #ffffff06;
-        border-color: var(--brass-line, var(--edge));
-        box-shadow: inset 2px 0 0 var(--amber);
+        background: var(--hover);
+        border-color: var(--line, var(--edge));
+        box-shadow: inset 3px 0 0 var(--accent);
       }
 
       #chorastra-palette fieldset {
@@ -308,11 +307,11 @@
         padding: 0;
         overflow-wrap: anywhere;
         color: var(--muted, var(--dim));
-        font: italic 13px/1.5 var(--serif-s, var(--sans));
+        font: 14px/1.5 var(--ui, var(--sans));
       }
 
       #chorastra-palette .pal-required {
-        color: var(--amber);
+        color: var(--star);
       }
 
       #chorastra-palette .pal-checks {
@@ -328,7 +327,7 @@
         gap: 7px;
         cursor: pointer;
         overflow-wrap: anywhere;
-        font: 14px/1.5 var(--serif-s, var(--sans));
+        font: 15px/1.5 var(--ui, var(--sans));
       }
 
       #chorastra-palette .pal-actions {
@@ -348,10 +347,10 @@
         max-height: 38vh;
         overflow: auto;
         padding: 12px;
-        border: 1px solid var(--brass-line, var(--edge));
-        border-radius: 2px;
-        background: var(--plate, var(--pane));
-        color: var(--parch, var(--tx));
+        border: 1px solid var(--line, var(--edge));
+        border-radius: var(--radius);
+        background: var(--surface, var(--pane));
+        color: var(--ink, var(--tx));
         font: 12.5px/1.65 var(--code, var(--mono));
         white-space: pre-wrap;
         word-break: break-word;
@@ -369,13 +368,13 @@
       #chorastra-palette .pal-confirm {
         padding: 12px;
         border: 1px solid var(--bad);
-        border-radius: 2px;
-        background: var(--plate, var(--pane));
+        border-radius: var(--radius);
+        background: var(--surface, var(--pane));
         box-shadow: none;
       }
 
       #chorastra-palette .pal-confirm.pal-cost {
-        border-color: var(--brass, var(--amber));
+        border-color: var(--accent, var(--star));
       }
 
       #chorastra-palette .pal-risk {
@@ -383,7 +382,7 @@
       }
 
       #chorastra-palette .pal-cost .pal-risk {
-        color: var(--amber);
+        color: var(--star);
         font-family: var(--num, var(--sans));
         font-variant-numeric: tabular-nums;
       }
@@ -396,9 +395,9 @@
 
       #chorastra-palette .pal-path {
         padding: 8px 10px;
-        background: var(--plate, var(--pane));
-        border: 1px solid var(--brass-line, var(--edge));
-        border-radius: 2px;
+        background: var(--surface, var(--pane));
+        border: 1px solid var(--line, var(--edge));
+        border-radius: var(--radius);
         overflow-wrap: anywhere;
         font: 12.5px/1.65 var(--code, var(--mono));
         box-shadow: none;
@@ -407,9 +406,9 @@
       #chorastra-palette .pal-dirs {
         max-height: 40vh;
         overflow-y: auto;
-        border: 1px solid var(--brass-line, var(--edge));
-        border-radius: 2px;
-        background: var(--plate, var(--pane));
+        border: 1px solid var(--line, var(--edge));
+        border-radius: var(--radius);
+        background: var(--surface, var(--pane));
         box-shadow: none;
       }
 
@@ -686,7 +685,7 @@
       const project = typeof view === "undefined" ? null : view?.project;
       const [catalogue, templates] = await Promise.all([
         loadCommands(),
-        project ? templateRequest(project).catch(() => []) : [],
+        project && globalThis.templateRequest ? templateRequest(project).catch(() => []) : [],     // the classic view has no templates
       ]);
       if (!active(token)) return;
       commands = [...catalogue, ...templates.map(item => ({

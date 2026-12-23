@@ -5,11 +5,13 @@
 ### Installation and interface
 
 - Run Chorastra from a Python 3.15 checkout with `python -m chorastra`, or install the `chorastra` command as a Python package.
-- Open the Planetarium in a browser on Windows or Linux, or use the Edge desktop window on Windows. The app and CLI offer English and Spanish, with a language selector and guided provider setup.
+- Open the app in a browser on Windows or Linux, or use the Edge desktop window on Windows. The app and CLI offer English and Spanish, with a language selector and guided provider setup.
 - Install directly from GitHub and create a Windows desktop shortcut from the installed Python environment.
 - Chorastra backs up saved agent and plan history before updating the metadata.
 - Run `chorastra` alone for an interactive console with menus, live formatted answers, file mentions, and change review.
 - Build a Windows installer with its own private Python. It needs no administrator rights.
+- See each chat as a musical score: every model is a voice with its own line and color, and every turn is a column of notes. Click a note to go to its turn, or listen to the whole chat.
+- Choose your sky: Cyanotype, Daylight, or Brass. Quotas appear as waning moons, and each project has its own constellation.
 - Start a chat by picking what you want to do. Chats take their title from the first message.
 - Use the app comfortably in narrow windows: the sidebar becomes a drawer and the chat keeps its width.
 - Read every error message, and get the files of a new project, in the language you chose.

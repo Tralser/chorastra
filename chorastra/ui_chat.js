@@ -301,6 +301,24 @@ const ghostBtn = (label, fn, key) => { const b = el("button", "ghost", label); b
 const mainBtn = (label, fn, cls, key) => { const b = ghostBtn(label, fn, key); b.className = "btn" + (cls ? " " + cls : ""); return b; };
 const agentHead = s => String(s || "").split(/\n\n(?:Approved plan|Plan aprobado):/)[0];
 
+/* every way of working is a figure of music: one voice, a chord, an answer, a rising phrase, a repeat, two in canon */
+const FIGURES = { chat: [[34, 2, 1]], council: [[34, 0, 1], [34, 2, 3], [34, 4, 2]], audit: [[22, 3, 1], [46, 1, 2]],
+  plan: [[13, 4, 1], [27, 3, 2], [41, 2, 3], [55, 1, 1]], agente: [[24, 2, 5, "on"], [44, 2, 5]], duel: [[25, 1, 1], [43, 3, 3]] };
+function figure(mode) {
+  const s = sv("svg", { class: "figure", viewBox: "0 0 68 52", "aria-hidden": "true" }), at = line => 12 + line * 7, notes = FIGURES[mode];
+  for (let i = 0; i < 5; i++) s.append(sv("path", { class: "line", d: `M0 ${at(i) + 2}Q34 ${at(i) - 2} 68 ${at(i) + 2}` }));
+  if (mode === "audit") s.append(sv("path", { class: "slur", d: `M22 ${at(3) + 9}Q38 ${at(3) + 13} 46 ${at(1) + 9}` }));
+  if (mode === "agente") s.append(sv("path", { class: "beam", d: "M62 11V41M58 11V41" }), sv("circle", { class: "dot", cx: 53, cy: 22.5, r: 1.6 }), sv("circle", { class: "dot", cx: 53, cy: 29.5, r: 1.6 }));
+  if (mode === "plan") s.append(sv("path", { class: "beam", d: `M18 ${at(4) - 18}L60 ${at(1) - 18}` }));
+  const tops = mode === "council" ? [at(0) - 14] : null;
+  notes.forEach(([x, line, v, cls], i) => {
+    const down = mode === "duel" && i === 0, y = at(line);
+    s.append(sv("line", { class: "stem", x1: down ? x - 4.8 : x + 4.8, x2: down ? x - 4.8 : x + 4.8, y1: y, y2: tops ? tops[0] : down ? y + 19 : y - 18 }));
+    s.append(sv("ellipse", { class: `head ${cls || "ok"}`, cx: x, cy: y, rx: 5.6, ry: 4.2, transform: `rotate(-20 ${x} ${y})`, style: `--voice:var(--v${v})` }));
+  });
+  return s;
+}
+
 /* an empty chat offers what can be done, so the first message is a pick and not a blank page */
 function starters() {
   const box = el("div", "starters");
@@ -310,7 +328,8 @@ function starters() {
   const grid = el("div", "sgrid");
   for (const m of ["chat", "council", "audit", "plan", "agente", "duel"]) {
     const b = el("button", "scard"); b.type = "button"; b.dataset.k = "start:" + m;
-    b.append(el("b", null, uiText(`starter_${m}`)), el("span", null, uiText(`starter_${m}_desc`)));
+    const text = el("span"); text.append(el("b", null, uiText(`starter_${m}`)), uiText(`starter_${m}_desc`));
+    b.append(figure(m), text);
     b.onclick = () => { setMode(m === "duel" ? "agente" : m); if (m === "duel" || duelOn()) setDuel(m === "duel"); const t = $("prompt"); if (!t.value.trim()) t.value = uiText(`starter_${m}_text`); t.focus(); t.setSelectionRange(t.value.length, t.value.length); paintHint(); };
     grid.append(b);
   }
@@ -500,7 +519,7 @@ function answerEntry(t, a, step) {
     : t.orq?.audit ? uiText("role_solution") : "";
   let who = (auditRole ? auditRole + " · " : "") + nice(a.provider) + (a.simulated ? uiText("simulated_suffix") : "");
   if (auditRole && a.model) who += ` · ${a.model}`;
-  let color = run ? "var(--live)" : ok ? "var(--brass)" : "var(--bad)";
+  const color = run || ok ? voice(a.provider) : "var(--bad)";
   if (step) who = run ? uiText("step_running", { who, step: step.n }) : ok ? uiText("step_done", { who, step: step.n }) : uiText("step_failed", { who, step: step.n });
   else if (run) who = uiText("provider_answering", { who });
   else if (!ok) who = QUOTA.includes(a.status) ? uiText("provider_out_of_quota", { who }) : a.status === "cancelled" ? uiText("provider_stopped", { who }) : uiText("provider_failed", { who });
@@ -918,9 +937,7 @@ function optRow(p, kind) {
   inp.type = kind; inp.name = "m"; inp.value = p.name; inp.checked = picked.includes(p.name); inp.disabled = off;
   inp.dataset.k = "m:" + p.name;
   if (off) l.classList.add("off");
-  const dial = p.commercial ? dialSvg(rem) : (() => { const s = sv("svg", { viewBox: "0 0 62 38", "aria-hidden": "true" });
-    s.append(sv("path", { d: "M6 34 A25 25 0 0 1 56 34", style: "fill:none;stroke:#a89a7c;stroke-width:4;stroke-dasharray:3 4" })); return s; })();
-  dial.querySelectorAll("path").forEach(x => x.setAttribute("stroke-width", 4));
+  voiced(l, p.name);
   const txt = el("span"), sub = mode === "agente" && !canRunAgent(p) ? uiText("not_an_agent")
     : mode === "agente" && p.commercial === false ? uiText("local_agent_hint")
     : opts.data === "work" && p.commercial ? uiText("work_data_blocked")
@@ -930,7 +947,7 @@ function optRow(p, kind) {
   txt.append(el("span", "nm", nice(p.name)), el("span", "sb", sub));
   const q = el("span", "q" + (isLow(rem) ? " low" : ""), p.access ? accessText(p) : p.commercial ? (rem == null ? uiText("no_data") : pct(rem)) : uiText("free"));
   if (p.reserve) q.title = uiText("in_reserve");
-  l.append(inp, dial, txt, q);
+  l.append(inp, moonSvg(rem), txt, q);
   inp.onchange = () => chooseProvider(p.name, inp.checked);
   return l;
 }
@@ -970,7 +987,7 @@ function buildMenu() {
       m.append(el("h4", null, uiText("local_no_quota_heading")));
       const g = el("div", "locs");
       for (const p of loc) {
-        const l = el("label"), i = el("input"); i.type = kind; i.name = "m"; i.value = p.name; i.dataset.k = "m:" + p.name;
+        const l = el("label"), i = el("input"); l.style.color = voice(p.name); i.type = kind; i.name = "m"; i.value = p.name; i.dataset.k = "m:" + p.name;
         i.checked = picked.includes(p.name); i.disabled = mode === "agente" && !canRunAgent(p);
         if (i.disabled) l.classList.add("off");
         i.onchange = () => chooseProvider(p.name, i.checked);

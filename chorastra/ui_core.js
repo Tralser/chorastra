@@ -64,8 +64,6 @@ const NAMES = { claude: "Claude", codex: "Codex", agy: "Gemini", "agy-claude": "
   "qwen-iq4": "Qwen IQ4", strata: "Strata" };
 const nice = p => NAMES[p] || (p && p.startsWith("fake") ? p : p ? p.charAt(0).toUpperCase() + p.slice(1) : "?");
 const AGENTS = ["claude", "agy", "codex"];
-const PCOLORS = ["#f0b046", "#8fb3e8", "#c49ae0", "#9cc98a", "#5ad2c6", "#e8735e", "#d8b46c"];
-const projColor = name => { let h = 0; for (const c of String(name)) h = (h * 31 + c.charCodeAt(0)) >>> 0; return PCOLORS[h % PCOLORS.length]; };
 
 /* ---------- formatting ---------- */
 const kfmt = n => n == null ? "?" : n >= 1000 ? (n / 1000).toLocaleString(globalThis.chorastraLocale.language, { maximumFractionDigits: n >= 10000 ? 0 : 1 }) + " K" : String(Math.round(n));
@@ -190,7 +188,7 @@ async function loadTurns() {
 function go(v) {
   if (v.kind !== view?.kind || v.project !== view?.project || v.session !== view?.session) panelTask = null;
   view = v; store.set("orqView", v); hideMenus(); closeGate(); showSide(false);
-  $("v-page").dataset.k = "";                 // entering a page redraws it with current data
+  $("v-page").dataset.k = ""; $("v-page").scrollTop = 0;     // entering a page redraws it with current data
   if (v.kind === "chat") store.set("orqLast", Object.assign(store.get("orqLast", {}), { [v.project]: v.session }));
   if (v.kind !== "chat") { turns = []; turnsKey = ""; }
   Promise.all([ensureSettings(v.project), v.kind === "chat" ? loadTurns() : null]).then(() => { renderAll(true); paintHint(); });
@@ -218,12 +216,12 @@ function renderAll(scroll) {
   const noComposer = view.kind === "welcome" || view.kind === "settings";
   $("composer").hidden = noComposer;
   $("hint").hidden = noComposer;
-  if (chat) { renderOrrery(); renderLog(scroll); } else renderPage();
+  if (chat) { renderScore(); renderLog(scroll); } else renderPage();
   renderPanel(); paintModels(); clock();
 }
 
 /* =====================================================================================================
-   Sidebar: projects and chats, search, quota dials
+   Sidebar: projects and chats, search, quota moons
    ===================================================================================================== */
 function keepFocus(box, build) {         // rebuild a container without losing focus (found again by data-k)
   const a = document.activeElement, k = a && box.contains(a) ? a.dataset.k : null;
@@ -254,7 +252,7 @@ function buildTree() {
   for (const p of projects()) {
     const box = el("div", "proj"), cur = view.project === p, list = chatsOf(p);
     const b = el("button", "pb" + (cur ? " cur" : "")); b.type = "button"; b.dataset.k = "p:" + p;
-    const o = icon("o-proj", "o"); o.style.color = projColor(p);
+    const o = sigil(p, "sigil o");
     b.append(o, el("span", null, p), el("span", "n", String(list.length || "")));
     b.title = uiText("open_project", { project: p });
     b.onclick = () => lastChat(p) ? openChat(p, lastChat(p)) : openHome(p);     // one click enters; the options live in "⋯"
@@ -288,7 +286,7 @@ function buildTree() {
     nav.append(box);
   }
   const np = el("div", "proj"), nb = el("button", "pb newp"); nb.type = "button"; nb.dataset.k = "newproj";
-  const o = icon("o-proj", "o"); o.style.color = "var(--faint)"; nb.append(o, el("span", null, uiText("new_project")));
+  nb.append(el("span", "plus", "+"), el("span", null, uiText("new_project")));
   nb.onclick = () => {
     const inp = el("input", "pname"); inp.placeholder = uiText("project_name"); inp.setAttribute("aria-label", uiText("new_project_name"));
     inp.maxLength = 60; np.append(inp); nb.hidden = true; inp.focus();
@@ -304,15 +302,14 @@ function buildTree() {
   np.append(nb); nav.append(np);
 }
 
-function dialSvg(value, w, h) {
-  const s = sv("svg", { viewBox: "0 0 62 38", "aria-hidden": "true" });
-  if (w) { s.style.width = w + "px"; s.style.height = h + "px"; }
-  const d = "M6 34 A25 25 0 0 1 56 34";
-  if (value == null) { s.append(sv("path", { class: "none", d, fill: "none", stroke: "#6f6754", "stroke-width": 3, "stroke-dasharray": "3 4" })); return s; }
-  s.append(sv("path", { class: "track", d, fill: "none", stroke: "#c9a45c2e", "stroke-width": 3 }));
-  const v = Math.max(0, Math.min(100, value));
-  if (v > 0) s.append(sv("path", { class: "val", d, fill: "none", stroke: isLow(value) ? "#e8735e" : "#c9a45c", "stroke-width": 3,
-    "stroke-linecap": "round", pathLength: "100", "stroke-dasharray": `${v} 100` }));
+const MOON = 17;                      // radius inside a 40-unit square
+function moonSvg(value) {              // what is left of a quota is a waning moon: full = all of it, dark = none
+  const s = sv("svg", { class: "moon", viewBox: "0 0 40 40", "aria-hidden": "true" });
+  if (value == null) { s.append(sv("circle", { class: "none", cx: 20, cy: 20, r: MOON - .5 })); return s; }
+  const left = Math.max(0, Math.min(100, value)) / 100;
+  s.append(sv("circle", { class: "shade", cx: 20, cy: 20, r: MOON }));
+  if (left > 0) s.append(sv("path", { class: "lit", d: `M20 ${20 - MOON}A${MOON} ${MOON} 0 0 0 20 ${20 + MOON}A${(MOON * Math.abs(2 * left - 1)).toFixed(2)} ${MOON} 0 0 ${left > .5 ? 0 : 1} 20 ${20 - MOON}Z` }));
+  s.append(sv("circle", { class: "rim", cx: 20, cy: 20, r: MOON }));
   return s;
 }
 const remaining = p => {                // the tightest shared window; the limit of a single model does not stop the others
@@ -331,7 +328,7 @@ function paintDials() {
   const list = commercial().slice(0, 3);
   for (const p of list) {
     const r = remaining(p), d = el("div", "dial" + (isLow(r) ? " low" : ""));
-    d.append(dialSvg(r), el("b", null, r == null ? "—" : pct(r)), el("span", null, nice(p.name)));
+    voiced(d, p.name); d.append(moonSvg(r), el("b", null, r == null ? "—" : pct(r)), el("span", null, nice(p.name)));
     if (p.access) { d.classList.add("off"); d.title = `${nice(p.name)}: ${accessText(p)}`; }
     box.append(d);
   }
@@ -451,8 +448,8 @@ function renderTop() {
   }
   $("moreBtn").hidden = view.kind !== "chat" || !curSession().n;
   paintCompactionButton();
-  const away = view.kind !== "chat", hb = $("homeBtn");      // outside the chat, the same button returns to the planetarium
-  hb.textContent = ""; hb.append(icon(away ? "o-proj" : "i-proj"), away ? uiText("back_to_chat") : uiText("project"));
+  const away = view.kind !== "chat", hb = $("homeBtn");      // outside the chat, the same button returns to the score
+  hb.textContent = ""; hb.append(icon(away ? "i-back" : "i-proj"), away ? uiText("back_to_chat") : uiText("project"));
   hb.title = away ? uiText("back_to_project_chat") : uiText("project_home_title", { project: view.project });
   document.title = view.kind === "chat" ? `${$("title").textContent} · Chorastra` : `${view.project} · Chorastra`;
 }

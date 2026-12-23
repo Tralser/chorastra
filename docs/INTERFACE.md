@@ -1,6 +1,6 @@
 # Interface
 
-`chorastra app` (or `chorastra ui`) opens the "Planetarium" web interface (`chorastra/ui_v2.html` and `ui_v2.js`),
+`chorastra app` (or `chorastra ui`) opens the web interface (`chorastra/ui_v2.html` and `ui_v2.js`),
 where you can run chats, councils, plans, agents, and project settings without a terminal. The previous
 Console (`Consola`) view remains available at `/clasica` via the chat `⋯` menu under Open classic view (`Abrir la vista clásica`).
 
@@ -10,18 +10,36 @@ The interface is organized into eight areas:
 
 | Area | What it does | Data |
 |---|---|---|
-| Sidebar | Projects (color orbit) and their chats; New chat (`Alt+N`); search (`Ctrl+Shift+F`); New project…; messages waiting to be sent; quota dials opening the Quotas panel; Settings (`Ctrl+,`); `Ctrl+K` command palette | `/api/sessions`, `/api/state`, `/api/search` |
+| Sidebar | Projects (each with its own constellation) and their chats; New chat (`Alt+N`); search (`Ctrl+Shift+F`); New project…; messages waiting to be sent; waning moons with what is left of each plan, opening the Quotas panel; Settings (`Ctrl+,`); the sky picker; `Ctrl+K` command palette | `/api/sessions`, `/api/state`, `/api/search` |
 | Header | Chat title (the first message until you rename it) and status (for example, `plan at step 2 of 4`); `⋯` menu (rename, pin, export, classic view); Project; Panel (`Ctrl+B`) | `/api/chat`, `/api/export` |
-| Planetarium | Central core; inner orbit = orchestrator, middle = executors, outer = local models; brass = finished, dashed cyan = working; collapsible | `/api/session`, `/api/settings` |
+| Score | One line per model, one column per turn; filled note = finished, open note = working, cross = failed; Listen plays the chat; collapsible | `/api/session`, `/api/settings` |
 | Log | Timestamp on the left; live markdown responses; council cards with verdict per response and direct Compare/Critique/Synthesize buttons; plan step track; agent runs with `+N −M`; duel cards comparing several agents; messages waiting to be sent; detected memory proposals (`MEMORIA(...)` tags parsed from replies); turn actions | `/api/ask/stream`, `/api/run`, `/api/fork`, `/api/verdict`, `/api/cancel`, `/api/memory`, `/api/duel`, `/api/later` |
 | Composer | Mode selector, model selector, effort, data class, and history (project memory is always included); live cost estimate badge; folder picker; attach, paste, or drop files; `Enter` sends, and the clock sends later | `/api/ask`, `/api/context`, `/api/run`, `/api/dirs`, `/api/image`, `/api/attach`, `/api/later` |
 | Panel | Plan track and stop, Changes diff and apply/discard, Threads (per-model summary), Context (per-layer token breakdown), and Quotas with Check now plus Usage & quality (7d/30d) | `/api/changes`, `/api/context`, `/api/metrics`, `/api/run` |
 | Project home | Chats, linked folder with integrated `init` diagnosis, editable instructions, knowledge files (add or drop), Backup & transfer (`.zip` bundle preview/export/import), and assigned team | `/api/project`, `/api/project-init`, `/api/project-bundle/*` |
 | Settings | Orchestrator fallback order, executors, permissions, spending threshold, alerts, setup/models, health, and proposed memory across all projects | `/api/settings`, `/api/provider-setup`, `/api/health`, `/api/memory` |
 
-At rest, the interface runs zero animations and a single poll only when the window is visible. Motion (a flowing
-cyan thread and halo) appears only while something is working. Processes launched by the app do not open empty
+At rest, the interface runs zero animations and a single poll only when the window is visible. Motion (a soft
+halo around the open note) appears only while something is working. Processes launched by the app do not open empty
 console windows.
+
+## The score
+
+In 1619 Johannes Kepler wrote a melody for each planet and imagined them singing together. Chorastra draws every chat
+that way:
+
+- Each model is a voice with its own line and its own color. In the chat, a color always tells you who is speaking.
+- Each turn is a column. Several notes on one stem answered the same question (a council or a duel), and a beam joins
+  the steps of a plan.
+- Click a note to go to its turn. Click a voice to open **Threads** with what that model did in the chat, its quota, and
+  the buttons **Set as orchestrator** and **Answer next**.
+- **Listen** plays the chat, one note per answer. The sound is generated in the window, and nothing is downloaded.
+- The **orchestrator** button under the score changes who orchestrates in one click.
+- Every project has its own constellation, drawn from its name. The same name always gives the same stars.
+
+**Settings**, under **Your sky**, offers three looks: **Cyanotype** (blue, like the first printed star charts),
+**Daylight** (ink on a pale plate), and **Brass** (gold at night). The same place can make each answer play the note of
+its model when it finishes. The sky button in the sidebar switches the look from anywhere.
 
 ## Chats and council
 
@@ -45,11 +63,9 @@ In the composer, choose between Chat (`Chat`), Plan, and Agent (`Agente`) modes:
 
 ## Projects
 
-Clicking a project in the sidebar opens its planetarium; if you are already in it, it opens the project home
-view. Hovering over a project reveals its `⋯` menu: new chat, home, change who orchestrates, settings,
+Clicking a project in the sidebar opens its latest chat, or its home view when it has no chats.
+The **Project** button in the header opens the home view from a chat. Hovering over a project reveals its `⋯` menu: new chat, home, change who orchestrates, settings,
 archived, and trash.
-
-Clicking the planetarium core opens the chat summary in **Threads**. Clicking any planet opens **Threads** with what that model did in the chat, its quota, and the buttons **Set as orchestrator** and **Answer next**. The **Orchestrates ▾** button below the planetarium (and on Project home) changes who orchestrates in one click.
 
 Project home shows chats, the linked folder (with integrated `init` diagnosis), editable instructions, knowledge files (add or drop), Backup & transfer (`.zip` bundle export/import), the assigned team, and the **Where we are** card, which you can edit, inspect by version, and update with the local model.
 
@@ -61,7 +77,7 @@ Project home shows chats, the linked folder (with integrated `init` diagnosis), 
 
 Under 1100 px, opening the panel hides the sidebar so the chat keeps its width. Under 760 px, the sidebar becomes a drawer opened from the header and the panel covers the chat.
 
-The **Quotas** panel displays quota dials, a **Check now** button, guided actions when a plan is limited, a 7- and 30-day **Usage & quality** overview, and the age of each reading. Readings refresh by themselves while the app is open.
+The **Quotas** panel displays a moon and a pace bar for each plan, a **Check now** button, guided actions when a plan is limited, a 7- and 30-day **Usage & quality** overview, and the age of each reading. Readings refresh by themselves while the app is open.
 
 ## Security
 

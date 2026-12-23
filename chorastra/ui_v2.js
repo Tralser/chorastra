@@ -26,6 +26,8 @@ async function renderPage() {
 $("settingsBtn").onclick = () => openSettings();
 $("palBtn").onclick = () => { if (window.Palette) Palette.open({}); };
 $("newChat").onclick = () => newChat();
+$("skyBtn").onclick = e => { e.stopPropagation(); ctxMenu($("skyBtn"), SKIES.map(sky => ({ label: uiText(`sky_${sky}`), hint: sky === currentSky() ? uiText("sky_current") : "",
+  fn: () => { chooseSky(sky); if (view.kind === "settings") { $("v-page").dataset.k = ""; renderPage(); } } }))); };
 
 /* =====================================================================================================
    Atajos y avisos
@@ -74,8 +76,11 @@ document.addEventListener("keydown", e => {
   }
 });
 let notifyOn = store.get("orqNotify", false) && "Notification" in window && Notification.permission === "granted";
-let wasLive = null;
+let wasLive = null, wasSinging = [];
 function notifyDone() {
+  const running = S.attempts.filter(a => LIVE.includes(a.status)).map(a => a.id);
+  if (singOn) { const done = S.attempts.filter(a => wasSinging.includes(a.id) && DONE.includes(a.status)); if (done.length) singDone(done); }
+  wasSinging = running;
   const live = new Set(S.attempts.filter(a => LIVE.includes(a.status)).map(a => a.task_id));
   if (wasLive && notifyOn && document.hidden)
     for (const id of wasLive) {

@@ -55,7 +55,7 @@ function duelResult(row, box) {          // the facts that decide, one per line
 function duelCard(t, row, suggested, decided) {
   const a = t.attempts.at(-1) || {}, o = t.orq || {}, run = LIVE.includes(t.status), ok = a.status === "succeeded";
   const mine = o.verdict === "aceptada";
-  const c = el("article", "card " + (run ? "on" : ok ? "ok" : "bad") + (mine || (suggested && !decided) ? " chosen" : ""));
+  const c = el("article", "card " + (run ? "on" : ok ? "ok" : "bad") + (mine || (suggested && !decided) ? " chosen" : "")); voiced(c, a.provider);
   const h = el("header"), body = el("div", "cb"), f = el("footer");
   h.append(el("span", "nm", nice(a.provider)));
   if (!run) h.append(el("span", "st", mine ? uiText("duel_winner") : suggested ? uiText("duel_suggested") : ""));
@@ -81,7 +81,7 @@ function duelEls(group) {
   const id = duelOf(first), [e, b] = entry(first.created_at, "consilio");
   e.dataset.aid = group.map(t => t.id).join(",");
   const names = group.map(t => nice(t.attempts.at(-1)?.provider)).join(uiText("duel_versus"));
-  b.append(byLine(live ? uiText("duel_running", { names }) : uiText("duel_of", { names }), live ? "var(--live)" : "var(--brass)",
+  b.append(byLine(live ? uiText("duel_running", { names }) : uiText("duel_of", { names }), "var(--ink)",
     live ? null : costSpan(group.flatMap(t => t.attempts))));
   const key = JSON.stringify(group.map(t => [t.id, t.status, t.orq?.verdict, !!t.orq?.applied, !!t.orq?.discarded, t.orq?.pruebas?.copia?.rc]));
   if (!live) loadDuel(id, key);

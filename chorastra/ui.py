@@ -46,9 +46,10 @@ from .ui_state import (
 )
 
 ROOT = Path(__file__).resolve().parent.parent
-PAGE = Path(__file__).with_name("ui_v2.html")           # "Planetarium" layout
+PAGE = Path(__file__).with_name("ui_v2.html")           # the desktop layout
 CORE_JS = Path(__file__).with_name("ui_core.js")
-ORRERY_JS = Path(__file__).with_name("ui_orrery.js")
+SKY_JS = Path(__file__).with_name("ui_sky.js")          # chosen colors, applied before the first paint
+SCORE_JS = Path(__file__).with_name("ui_score.js")
 CHAT_JS = Path(__file__).with_name("ui_chat.js")
 MODES_JS = Path(__file__).with_name("ui_modes.js")
 PANELS_JS = Path(__file__).with_name("ui_panels.js")
@@ -60,7 +61,7 @@ COMPACTION_JS = Path(__file__).with_name("ui_compaction.js")
 DUEL_JS = Path(__file__).with_name("ui_duel.js")
 LATER_JS = Path(__file__).with_name("ui_later.js")
 V2_JS = Path(__file__).with_name("ui_v2.js")
-V2_SCRIPTS = (CORE_JS, ORRERY_JS, CHAT_JS, MODES_JS, PANELS_JS, PROJECT_JS, SETTINGS_JS, TEMPLATES_JS, MODEL_PREFERENCES_JS, COMPACTION_JS,
+V2_SCRIPTS = (SKY_JS, CORE_JS, SCORE_JS, CHAT_JS, MODES_JS, PANELS_JS, PROJECT_JS, SETTINGS_JS, TEMPLATES_JS, MODEL_PREFERENCES_JS, COMPACTION_JS,
               DUEL_JS, LATER_JS, V2_JS)
 CLASSIC = Path(__file__).with_name("ui_page.html")      # classic "Console" layout, kept at /clasica as fallback
 FAVICON = Path(__file__).with_name("ui_favicon.svg")   # "Orbit" logo, static and data-free
@@ -72,7 +73,8 @@ FORBIDDEN_PORTS = {8080}                 # reserved by the user
 
 STATIC_ASSETS = {
     "/ui_core.js": (CORE_JS, "text/javascript; charset=utf-8"),
-    "/ui_orrery.js": (ORRERY_JS, "text/javascript; charset=utf-8"),
+    "/ui_sky.js": (SKY_JS, "text/javascript; charset=utf-8"),
+    "/ui_score.js": (SCORE_JS, "text/javascript; charset=utf-8"),
     "/ui_chat.js": (CHAT_JS, "text/javascript; charset=utf-8"),
     "/ui_modes.js": (MODES_JS, "text/javascript; charset=utf-8"),
     "/ui_panels.js": (PANELS_JS, "text/javascript; charset=utf-8"),
@@ -91,7 +93,7 @@ STATIC_ASSETS = {
 }
 
 __all__ = [
-    "ROOT", "PAGE", "CORE_JS", "ORRERY_JS", "CHAT_JS", "PANELS_JS", "PROJECT_JS", "SETTINGS_JS",
+    "ROOT", "PAGE", "SKY_JS", "CORE_JS", "SCORE_JS", "CHAT_JS", "PANELS_JS", "PROJECT_JS", "SETTINGS_JS",
     "V2_JS", "V2_SCRIPTS", "CLASSIC", "FAVICON", "REVIEW_JS", "PALETTE_JS", "MD_JS",
     "DEFAULT_PORT", "FORBIDDEN_PORTS", "PROVIDER_RE", "STREAM_MAX", "IMAGE_EXT",
     "state", "ask_argv", "settings_get", "settings_post", "save_attachment", "ask_stream",

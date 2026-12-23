@@ -45,7 +45,7 @@ $("laterBtn").onclick = e => {
 function laterCard(x) {
   const [e, b] = entry(x.due_at, "you"), failed = x.state === "failed";
   e.dataset.tid = `later-${x.id}`;
-  b.append(byLine(failed ? uiText("later_failed") : uiText("later_goes_out", { when: whenText(x.due_at) }), failed ? "var(--bad)" : "var(--amber)"),
+  b.append(byLine(failed ? uiText("later_failed") : uiText("later_goes_out", { when: whenText(x.due_at) }), failed ? "var(--bad)" : "var(--star)"),
     el("div", "body", x.objective));
   if (x.error) b.append(el("p", "muted", x.error));
   const act = action => async () => {

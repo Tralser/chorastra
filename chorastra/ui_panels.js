@@ -438,7 +438,7 @@ function renderProjectNotes(p) {
   box.append(search, list, addRow);
   p.append(box);
 }
-/* Threads: what each model did in this chat. Clicking a planet opens them with that model selected. */
+/* Threads: what each model did in this chat. Clicking a voice opens them with that model selected. */
 let threadWho = null;
 const thrOpen = {};                     // what you opened or closed in the threads survives a refresh
 const openThreads = who => { threadWho = who || null; openPanel("hilos"); };
@@ -462,7 +462,7 @@ function panelThreads(p) {
     b.onclick = () => { threadWho = n; renderPanel(); }; return b; };
   chips.append(chip(null, uiText("all"))); for (const n of who) chips.append(chip(n, nice(n)));
   p.append(chips);
-  if (!threadWho && all.length) {                  // the chat summary (what the planetarium core opens)
+  if (!threadWho && all.length) {                  // the chat summary (what the clef opens)
     const tk = tokens(all.map(x => x.a)), secs = all.reduce((n, x) => n + (x.a.duration_s || 0), 0);
     const by = {}; for (const x of all) by[x.a.provider] = (by[x.a.provider] || 0) + 1;
     const sum = el("div", "csum");
@@ -477,8 +477,8 @@ function panelThreads(p) {
     const pr = S.providers.find(q => q.name === threadWho) || { name: threadWho }, r = remaining(pr), card = el("div", "who");
     const role = threadWho === crew.cadena[0] ? uiText("role_orchestrates_project") : crew.cadena.includes(threadWho) ? uiText("role_relay_n", { index: crew.cadena.indexOf(threadWho) })
       : crew.ejecutores.includes(threadWho) ? uiText("role_executes_project") : pr.commercial === false ? uiText("local_no_quota") : uiText("role_not_in_crew");
-    const d = el("div", "dial" + (isLow(r) ? " low" : "")); d.append(dialSvg(pr.commercial === false ? null : r), el("b", null, pr.commercial === false ? uiText("free") : r == null ? "—" : pct(r)));
-    const info = el("div"); info.append(el("div", "nm", nice(threadWho)), el("div", "w", role));
+    const d = el("div", "dial" + (isLow(r) ? " low" : "")); d.append(moonSvg(pr.commercial === false ? null : r), el("b", null, pr.commercial === false ? uiText("free") : r == null ? "—" : pct(r)));
+    const info = el("div"); voiced(card, threadWho); info.append(el("div", "nm", nice(threadWho)), el("div", "w", role));
     const w0 = (pr.windows || [])[0]; if (w0) info.append(el("div", "w", windowText(w0)));
     card.append(d, info); p.append(card);
     const acts = el("div", "acts-row");
@@ -492,9 +492,9 @@ function panelThreads(p) {
   if (!rows.length) { p.append(el("p", "muted", threadWho ? uiText("provider_no_work_yet", { provider: nice(threadWho) }) : uiText("chat_no_answers_yet"))); return; }
   const list = el("div", "threads");
   for (const { t, a, step } of rows) {
-    const it = el("details", "thr " + (LIVE.includes(a.status) ? "on" : DONE.includes(a.status) ? "ok" : "bad"));
+    const it = el("details", "thr " + (LIVE.includes(a.status) ? "on" : DONE.includes(a.status) ? "ok" : "bad")); voiced(it, a.provider);
     const sm = el("summary");
-    const what = t.kind === "plan" ? uiText("planet_planned") : step ? uiText("step_n", { step }) : t.kind === "agent" ? uiText("kind_agent") : uiText("kind_answer");
+    const what = t.kind === "plan" ? uiText("voice_planned") : step ? uiText("step_n", { step }) : t.kind === "agent" ? uiText("kind_agent") : uiText("kind_answer");
     const st = LIVE.includes(a.status) ? uiText("working") : DONE.includes(a.status) ? "" : QUOTA.includes(a.status) ? uiText("out_of_quota") : a.status === "cancelled" ? uiText("stopped") : uiText("failed_short");
     sm.append(el("span", "when", hhmm(t.created_at)), el("span", "nm", threadWho ? what : `${nice(a.provider)}, ${what}`));
     if (st) sm.append(el("span", "st", st));
@@ -841,7 +841,8 @@ function panelQuotas(p) {
   for (const x of comms) {
     const r = remaining(x), q = el("div", "qitem"), d = el("div", "dial");
     if (isLow(r)) d.classList.add("low");
-    d.append(dialSvg(r), el("b", null, r == null ? "—" : pct(r)));
+    voiced(q, x.name);
+    d.append(moonSvg(r), el("b", null, r == null ? "—" : pct(r)));
     const info = el("div"); info.append(el("div", "nm", nice(x.name)));
     const ages = (x.windows || []).map(win => win.age_min).filter(Number.isFinite);
     if ((x.windows || []).length) info.append(...x.windows.map(windowRow));
@@ -928,9 +929,8 @@ function panelQuotas(p) {
     q.append(d, info); list.append(q);
   }
   if (loc.length) {
-    const q = el("div", "qitem"), d = el("div", "dial"), s = sv("svg", { viewBox: "0 0 62 38", "aria-hidden": "true" });
-    s.append(sv("path", { d: "M6 34 A25 25 0 0 1 56 34", fill: "none", stroke: "#a89a7c", "stroke-width": 3, "stroke-dasharray": "3 4" }));
-    const b = el("b", null, uiText("free")); b.style.color = "var(--muted)"; d.append(s, b);
+    const q = el("div", "qitem"), d = el("div", "dial");
+    d.append(moonSvg(null), el("b", null, uiText("free")));
     const info = el("div"); info.append(el("div", "nm", uiText("local_title")), el("div", "w", uiText("local_list_no_quota", { providers: loc.map(x => nice(x.name)).join(", ") })));
     q.append(d, info); list.append(q);
   }

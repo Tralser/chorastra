@@ -5,14 +5,14 @@ function consilioEntry(t) {
   e.dataset.aid = t.attempts.map(a => a.id).join(",");
   const done = t.attempts.filter(a => !LIVE.includes(a.status)).length;
   b.append(byLine(live ? uiText("council_progress", { total: t.attempts.length, done }) : uiText("council_of", { total: t.attempts.length }),
-    live ? "var(--live)" : "var(--brass)", live ? elapsedEl(startOf(t.attempts[0])) : costSpan(t.attempts, orqTitle(t))));
+    "var(--ink)", live ? elapsedEl(startOf(t.attempts[0])) : costSpan(t.attempts, orqTitle(t))));
   const grid = el("div", "cards"), avs = (t.orq || {}).attempt_verdicts || {};
   const chosen = Object.values(avs).some(v => v && v.value === "aceptada");
   if (!live && !chosen && t.attempts.some(a => a.status === "succeeded" && !avs[a.id]))     // what to do with several answers, in one line
     b.append(el("p", "chelp", uiText("council_help")));
   for (const a of t.attempts) {
     const run = LIVE.includes(a.status), ok = a.status === "succeeded", av = avs[a.id];
-    const c = el("article", "card " + (run ? "on" : ok ? "ok" : "bad") + (av && av.value === "aceptada" ? " chosen" : ""));
+    const c = el("article", "card " + (run ? "on" : ok ? "ok" : "bad") + (av && av.value === "aceptada" ? " chosen" : "")); voiced(c, a.provider);
     const h = el("header"); h.append(el("span", "nm", nice(a.provider) + (a.simulated ? uiText("simulated_suffix") : "")));
     if (!run) h.append(el("span", "st", ok ? (tokens([a]) ? uiText("tokens_count", { count: kfmt(tokens([a])) }) : "")
       : QUOTA.includes(a.status) ? uiText("out_of_quota") : a.status === "cancelled" ? uiText("stopped") : uiText("failed_short")));
@@ -165,7 +165,7 @@ function planEntry(t, pl) {
   const [e, b] = entry(t.created_at), a = t.attempts[t.attempts.length - 1] || {}, o = t.orq || {};
   const who = nice(o.orquestador || a.provider);
   if (LIVE.includes(t.status)) {
-    b.append(byLine(uiText("who_preparing_plan", { who }), "var(--live)"));
+    b.append(byLine(uiText("who_preparing_plan", { who }), voice(o.orquestador || a.provider)));
     b.append(progressBar({
       provider: who,
       aid: a.id || "",
@@ -185,7 +185,7 @@ function planEntry(t, pl) {
     b.append(a.output ? answerEl(a.output, false, a.id) : failEl(a));
     return e;
   }
-  b.append(byLine(uiText("who_proposes_plan", { who }), "var(--amber)", costSpan(t.attempts, orqTitle(t))));
+  b.append(byLine(uiText("who_proposes_plan", { who }), voice(o.orquestador || a.provider), costSpan(t.attempts, orqTitle(t))));
   const ol = el("ol", "steps");
   const stepResults = new Map((o.step_results || []).map(r => [r.step, r]));
   const canPickSteps = Boolean(pl && !pl.approvedAt && pl.valid);
@@ -202,6 +202,7 @@ function planEntry(t, pl) {
   };
   for (const s of (pl ? pl.steps : pasos.map(p => ({ ...p, state: p.valido ? "wait" : "bad" })))) {
     const li = el("li", s.state === "wait" ? "" : s.state, "");
+    if (s.valido) voiced(li, s.ejecutor);
     if (canPickSteps && s.valido && chosenSteps) {
       const cb = el("input");
       cb.type = "checkbox";
@@ -324,7 +325,7 @@ function agentEntry(t) {
     ? ["plan", "preguntar", "lectura"].includes(o.modo)
     : ["plan", "ask", "read"].includes(o.mode);
   if (LIVE.includes(t.status)) {
-    b.append(byLine(uiText("agent_working_copy", { who }), "var(--live)"));
+    b.append(byLine(uiText("agent_working_copy", { who }), voice((t.attempts.at(-1) || {}).provider)));
     b.append(progressBar({
       provider: who,
       aid: a.id || t.id,
@@ -342,7 +343,7 @@ function agentEntry(t) {
     b.append(failEl(a, t.status));
     return e;
   }
-  b.append(byLine(planMode ? uiText("agent_proposes_plan", { who }) : uiText("agent_finished_copy", { who }), planMode ? "var(--amber)" : "var(--brass)", costSpan(t.attempts, orqTitle(t))));
+  b.append(byLine(planMode ? uiText("agent_proposes_plan", { who }) : uiText("agent_finished_copy", { who }), voice((t.attempts.at(-1) || {}).provider), costSpan(t.attempts, orqTitle(t))));
   if (a.output) b.append(answerEl(a.output, false, a.id));
   const r = el("div", "acts-row"), c = changesCache[t.id];
   if (planMode && !o.discarded) {

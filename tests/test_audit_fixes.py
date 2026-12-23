@@ -186,14 +186,19 @@ class TestUiAndAccessibilityFixes(unittest.TestCase):
         self.assertIn("option.textContent = command.title", palette)
         self.assertNotIn('"pal-id"', palette)
 
-    def test_wcag_aa_contrast_ratios_for_faint_and_classic_idle(self):
+    def test_wcag_aa_contrast_in_every_sky_and_classic_idle(self):
         v2_html = (ROOT / "chorastra" / "ui_v2.html").read_text(encoding="utf-8")
-        m = re.search(r"--faint:\s*(#[0-9a-fA-F]{6})", v2_html)
-        self.assertIsNotNone(m)
-        faint = m.group(1)
-        for bg in ("#080c17", "#0c1324", "#101a30", "#15203a"):
-            ratio = _contrast_ratio(faint, bg)
-            self.assertGreaterEqual(ratio, 4.5, f"--faint {faint} vs {bg} contrast {ratio:.2f} < 4.5")
+        for sky in ("cyanotype", "daylight", "brass"):
+            block = re.search(rf'\[data-sky="{sky}"\] \{{(.*?)\n  \}}', v2_html, re.S)
+            self.assertIsNotNone(block, sky)
+            colors = dict(re.findall(r"(--[a-z0-9-]+):\s*(#[0-9a-f]{6})\b", block.group(1)))
+            texts = ("--ink", "--muted", "--faint", "--star", "--live", "--ok", "--bad", *(f"--v{n}" for n in range(1, 8)))
+            for text in texts:
+                for bg in ("--ground", "--side", "--surface", "--menu"):
+                    ratio = _contrast_ratio(colors[text], colors[bg])
+                    self.assertGreaterEqual(ratio, 4.5, f"{sky}: {text} on {bg} is {ratio:.2f}")
+            for on in ("--accent", "--accent-2"):
+                self.assertGreaterEqual(_contrast_ratio(colors["--on-accent"], colors[on]), 4.5, f"{sky}: {on}")
 
         classic_html = (ROOT / "chorastra" / "ui_page.html").read_text(encoding="utf-8")
         m2 = re.search(r"--idle:\s*(#[0-9a-fA-F]{6})", classic_html)
@@ -247,8 +252,8 @@ class TestUiAndAccessibilityFixes(unittest.TestCase):
 
         # Focus-ring and wrapping CSS rules (whitespace-normalized)
         flat_css = " ".join(v2_html.split())
-        for rule in (".find:focus-within", ".clist li:focus-visible", ".orrery .planet:focus-visible",
-                     ":focus-visible { outline: 2px solid var(--amber);", ".set > .seg { justify-self: start; flex-wrap: wrap;"):
+        for rule in (".find:focus-within", ".clist li:focus-visible", ".score .voice:focus-visible",
+                     ":focus-visible { outline: 2px solid var(--star);", ".set > .seg { justify-self: start; flex-wrap: wrap;"):
             self.assertIn(rule, flat_css)
 
         if not node_available():

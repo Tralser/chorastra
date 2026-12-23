@@ -49,6 +49,29 @@ function generalSettings(project) {
   block.append(el("h2", null, uiText("settings_general")), grid, status);
   return block;
 }
+function skyPicture(sky) {             // a postcard of each sky, painted with its own colors
+  const s = sv("svg", { viewBox: "0 0 180 74", "data-sky": sky, "aria-hidden": "true" });
+  s.append(sv("rect", { width: 180, height: 74, style: "fill:var(--ground)" }));
+  for (let i = 0; i < 5; i++) s.append(sv("path", { class: "line", d: `M0 ${20 + i * 9}Q90 ${10 + i * 9} 180 ${20 + i * 9}`, style: "fill:none;stroke:var(--ink);stroke-opacity:.3" }));
+  for (const [x, y, v] of [[48, 25, 1], [84, 42, 2], [84, 24, 3], [122, 33, 5]]) s.append(sv("line", { x1: x + 6, x2: x + 6, y1: y, y2: y - 17, style: "stroke:var(--ink);stroke-width:1.3" }), noteHead(x, y, "ok", `var(--v${v})`));
+  return s;
+}
+function lookSettings() {              // the same for every project, saved in this window
+  const block = el("section"), skies = el("div", "skies");
+  const paint = () => skies.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.pick === currentSky())));
+  for (const sky of SKIES) {
+    const b = el("button"); b.type = "button"; b.dataset.pick = sky;
+    b.append(skyPicture(sky), el("b", null, uiText(`sky_${sky}`)), el("small", null, uiText(`sky_${sky}_desc`)));
+    b.onclick = () => { chooseSky(sky); paint(); };
+    skies.append(b);
+  }
+  paint();
+  const row = el("p"), label = el("label"), box = el("input"); box.type = "checkbox"; box.checked = singOn;
+  box.onchange = () => { singOn = box.checked; store.set("orqSing", singOn); if (singOn) sing(2); };
+  label.append(box, " ", uiText("sing_when_done")); row.append(label);
+  block.append(el("h2", null, uiText("sky_title")), skies, row, el("p", "colophon", uiText("colophon")));
+  return block;
+}
 function providerControls(project) {
   const block = el("section"), output = el("p", "note");
   output.setAttribute("role", "status");
@@ -355,7 +378,7 @@ function settingsEl() {
     for (const n of sorted()) {
       const pr = info(n), r = remaining(pr), b = el("button", "ocard"); b.type = "button"; b.dataset.k = "so:" + n;
       b.setAttribute("aria-pressed", String(n === cur));
-      const d = el("span", "dial" + (isLow(r) ? " low" : "")); d.append(dialSvg(pr.commercial ? r : null, 34, 21));
+      const d = el("span", "dial" + (isLow(r) ? " low" : "")); d.append(moonSvg(pr.commercial ? r : null)); voiced(b, n);
       const t = el("span"); t.append(el("span", "nm", nice(n)), el("span", "sb", pr.access ? accessText(pr) : n === cur ? uiText("orchestrating_now") : pr.commercial ? (r != null ? uiText("quota_percent_inline", { remaining: Math.round(r) }) : uiText("paid")) : uiText("local_no_quota")));
       b.append(d, t);
       b.onclick = () => n !== cur && save({ cadena: [n, ...cad.filter(x => x !== n)] }, x => uiText("provider_orchestrates", { provider: nice(x.orquestacion.cadena[0]) }));
@@ -400,7 +423,7 @@ function settingsEl() {
     for (const v of steps) { const b = el("button", null, v == null ? uiText("no_threshold") : kfmt(v)); b.type = "button"; b.dataset.k = "su:" + v;
       b.setAttribute("aria-pressed", String(u === v)); b.onclick = () => save({ umbral_tokens: v }, x => x.permisos.umbral_tokens == null ? uiText("no_threshold") : uiText("threshold_saved", { count: kfmt(x.permisos.umbral_tokens) })); su.append(b); }
     const ub = el("div"); ub.append(su, el("span", "help", uiText("threshold_help")));
-    const nt = el("div"), nl = el("label"), nc = el("input"); nc.type = "checkbox"; nc.checked = notifyOn; nc.style.accentColor = "var(--brass)";
+    const nt = el("div"), nl = el("label"), nc = el("input"); nc.type = "checkbox"; nc.checked = notifyOn; nc.style.accentColor = "var(--accent)";
     nc.onchange = async () => {
       if (nc.checked && "Notification" in window && Notification.permission !== "granted") await Notification.requestPermission();
       notifyOn = nc.checked && "Notification" in window && Notification.permission === "granted";
@@ -449,7 +472,7 @@ function settingsEl() {
   });
   paint();
   const hb = el("div"); hb.id = "healthBox";
-  sec.append(el("p", "desc", uiText("settings_lead", { project: p })), providerControls(p), body, msg, templateSettings(p), generalSettings(p), hb);
+  sec.append(el("p", "desc", uiText("settings_lead", { project: p })), providerControls(p), body, msg, templateSettings(p), generalSettings(p), lookSettings(), hb);
   wrap.append(sec); return wrap;
 }
 async function memoryAct(id, action) {

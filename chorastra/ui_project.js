@@ -403,11 +403,11 @@ function projectBundleEl(project) {
 function crewEl(p) {
   const s = settingsCache[p], box = el("div", "crew");
   if (!s) { box.append(el("span", "muted", uiText("reading"))); return box; }
-  const chip = n => { const x = el("span", "p"), o = icon("o-proj"); o.style.color = n === s.orquestacion.cadena[0] ? "#f0b046" : (S.providers.find(q => q.name === n) || {}).commercial ? "#c9a45c" : "#a89a7c"; x.append(o, nice(n)); return x; };
+  const chip = n => { const x = el("span", "p"), o = icon("o-note"); o.style.color = voice(n); x.append(o, nice(n)); return x; };
   const r1 = el("div"); r1.append(el("em", null, uiText("orchestrates_cap")));
   const [first, ...rest] = s.orquestacion.cadena;
   if (first) { const c = el("button", "p pick"); c.type = "button"; c.id = "crewOrch"; c.dataset.k = "crew:orch"; c.title = uiText("change_orchestrator_short");
-    const o = icon("o-proj"); o.style.color = "#f0b046"; c.append(o, nice(first), icon("i-down"));
+    const o = icon("o-note"); o.style.color = voice(first); c.append(o, nice(first), icon("i-down"));
     c.onclick = e => { e.stopPropagation(); orchMenu(c, p); }; r1.append(c); }
   if (rest.length) { r1.append(el("span", null, uiText("if_no_quota"))); rest.forEach((n, i) => r1.append(el("span", "p", nice(n) + (i < rest.length - 1 ? "," : "")))); }
   const r2 = el("div"); r2.append(el("em", null, uiText("executors_cap"))); s.orquestacion.ejecutores.forEach(n => r2.append(chip(n)));

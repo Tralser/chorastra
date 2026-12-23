@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/hero.svg" alt="Chorastra: Your AIs, one stellar chorus. An orrery with Claude, Codex, Gemini and local models orbiting Chorastra." width="100%">
+  <img src="docs/assets/hero.svg" alt="Chorastra: Your AIs, one stellar chorus. A musical score where Claude, Codex, Gemini and local models are the voices." width="100%">
 </p>
 
 <p align="center">
@@ -206,12 +206,12 @@ installs it, tests it, and keeps it as a downloadable artifact.
 ### See it
 
 <p align="center">
-  <img src="docs/assets/app.png" alt="Chorastra desktop app in English showing the planetary orrery, side-by-side Council answers from Claude and Gemini, and quota dials (example data)." width="100%">
+  <img src="docs/assets/app.png" alt="Chorastra desktop app in English showing the chat as a musical score, side-by-side Council answers from Claude, Gemini and Codex, and quotas as waning moons (example data)." width="100%">
 </p>
-<p align="center"><em>Council: two models answer the same question on their own, and you pick the best.</em></p>
+<p align="center"><em>Council: three models answer the same question on their own, and you pick the best. The score above shows who has spoken in the chat.</em></p>
 
 <p align="center">
-  <img src="docs/assets/app-duel.png" alt="A duel between Claude, Gemini and a local Qwen model: one card per agent with tests, files, lines, tokens and time, and the suggested result highlighted (example data)." width="100%">
+  <img src="docs/assets/app-duel.png" alt="A duel between Claude, Gemini and a local Qwen model: one card per agent with tests, files, lines, tokens and time, and the suggested result highlighted, in the Daylight look (example data)." width="100%">
 </p>
 <p align="center"><em>Duel: three agents make the same change in separate copies, and your tests compare them.</em></p>
 

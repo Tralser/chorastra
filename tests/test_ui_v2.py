@@ -27,15 +27,14 @@ class Pagina(unittest.TestCase):
 
     def test_es_la_maqueta_aprobada(self):
         self.assertEqual(ui.PAGE.name, "ui_v2.html")
-        for token in ("#080c17", "#0c1324", "#c9a45c", "#e8e1d2", "#a89a7c", "#948a73", "#f0b046", "#5ad2c6",
-                      "#9cc98a", "#e8735e", '"Sitka Heading"', "Bahnschrift", '"Cascadia Code"'):
+        for token in ("--display: Gabriola", "--text: Candara", '"Cascadia Code"', '[data-sky="daylight"]', '[data-sky="brass"]'):
             self.assertIn(token, self.html)
         for copy in ("Chat nuevo", "Buscar en los chats", "Proyectos", "Ajustes", "Proyecto", "Panel", ">Chat<",
                      ">Plan<", ">Agente<", ">Auto<", "Cambios", "Cuotas", "terminado", "trabajando"):
             self.assertIn(copy, self.html)
         for key in ("approve_and_run", "review_changes", "stop_plan", "check_now", "who_proposes_plan",
                     "model_pref_choose_one", "auto_chat_desc", "switch_to_plan", "who_works", "instructions",
-                    "knowledge", "local_free"):
+                    "knowledge", "listen"):
             self.assertIn(f'uiText("{key}"', self.js)
         for key in ("apply_selection", "discard_copy"):
             self.assertIn(key, ui.REVIEW_JS.read_text(encoding="utf-8"))
@@ -44,8 +43,8 @@ class Pagina(unittest.TestCase):
     def test_autocontenida_y_sin_html_inyectado(self):
         self.assertIsNone(re.search(r"https?://(?!www\.w3\.org/2000/svg)|@import|url\((?!#)", self.html + self.js))
         scripts = re.findall(r"<script([^>]*)>", self.html)
-        self.assertEqual(scripts, [' src="/messages.js"', ' src="/md.js"', ' src="/ui_core.js"',
-                                   ' src="/ui_orrery.js"', ' src="/ui_chat.js"', ' src="/ui_modes.js"', ' src="/ui_panels.js"',
+        self.assertEqual(scripts, [' src="/ui_sky.js"', ' src="/messages.js"', ' src="/md.js"', ' src="/ui_core.js"',
+                                   ' src="/ui_score.js"', ' src="/ui_chat.js"', ' src="/ui_modes.js"', ' src="/ui_panels.js"',
                                    ' src="/ui_project.js"', ' src="/ui_settings.js"', ' src="/ui_templates.js"', ' src="/ui_model_preferences.js"', ' src="/ui_compaction.js"', ' src="/ui_duel.js"', ' src="/ui_later.js"',
                                    ' src="/v2.js"',
                                    ' src="/review.js"', ' src="/palette.js"'])
@@ -64,7 +63,7 @@ class Pagina(unittest.TestCase):
         self.assertNotIn("animation", rest)
         for sel in re.findall(r"^\s*([^@{}\n][^{}\n]*?)\s*\{[^{}]*animation:", moving.group(1), re.M):
             self.assertTrue(".working" in sel or ".live" in sel, sel)
-        self.assertIn('$("orrery").classList.toggle("working", working.length > 0)', self.js)
+        self.assertIn('box.classList.toggle("working", working.length > 0)', self.js)
         self.assertNotIn("requestAnimationFrame", self.js)
         self.assertEqual(self.js.count("setInterval("), 1)                 # the "N s" timer...
         self.assertIn("if (!live && tick) { clearInterval(tick); tick = null; }", self.js)   # ...stops when idle
@@ -155,9 +154,9 @@ class Servidor(unittest.TestCase):
         self.assertIn('id="sky"', body)
         st, ct, body = self.get("/clasica", token=False)
         self.assertIn('id="p-proj"', body)
-        st, ct, body = self.get("/ui_orrery.js", token=False)
+        st, ct, body = self.get("/ui_score.js", token=False)
         self.assertEqual((st, ct.split(";")[0]), (200, "text/javascript"))
-        self.assertIn("function renderOrrery", body)
+        self.assertIn("function renderScore", body)
         st, ct, body = self.get("/v2.js", token=False)
         self.assertEqual((st, ct.split(";")[0]), (200, "text/javascript"))
         self.assertIn("bootAuth()", body)
@@ -317,6 +316,7 @@ class D46(unittest.TestCase):
         from chorastra import messages
         harness = messages.browser_script("es") + '''
 const uiText = (key, values) => globalThis.chorastraLocale.text(key, values);
+const voiced = node => node;
 const assert = require("node:assert/strict");
 const LIVE = [], QUOTA = [];
 function el(tag, cls, text) {
