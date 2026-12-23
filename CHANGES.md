@@ -18,6 +18,7 @@
 - Restore the daily safety copy of your chats, attached files, memory and projects from Settings or with `chorastra backup`.
 - Use the app comfortably in narrow windows: the sidebar becomes a drawer and the chat keeps its width.
 - Read every error message, and get the files of a new project, in the language you chose.
+- Save settings, review changes, and discard copies on Windows even when another program, such as an antivirus, holds a file for a moment.
 - Check the build with `chorastra --version` or in app Settings.
 
 ### Chats, reviews, and plans

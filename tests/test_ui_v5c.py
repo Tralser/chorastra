@@ -68,6 +68,9 @@ class TestUiV5c(unittest.TestCase):
         with self.assertRaises(LookupError):
             ui.ask_argv({"prompt": "x", "providers": ["fake"], "files": ["0" * 16]}, self.home)
 
+    def test_a_refused_message_always_gets_its_answer(self):
+        self.assertEqual([self._attach("notes.md", b"x" * 60_000, token=False)[0] for _ in range(40)], [403] * 40)
+
     def test_adjunto_rechaza_credenciales_y_secretos(self):
         self.assertEqual(self._attach(".env", b"A=1")[0], 400)
         self.assertEqual(self._attach("token.txt", b"abc")[0], 400)

@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from . import access, adapters, messages, orchestration
 from .local_models import LLAMACPP_URL, LMSTUDIO_URL, OLLAMA_URL, discover_ollama, discover_openai, profiles
 from .models import windows
-from .policy import PolicyError, load_config
+from .policy import PolicyError, load_config, replace_file
 from .router import local_up
 
 CLIENTS = {
@@ -126,7 +126,7 @@ def _save(path, values):
     with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as f:
         json.dump(raw, f, indent=2, ensure_ascii=False)
         f.write("\n")
-    os.replace(f.name, path)
+    replace_file(f.name, path)
 
 
 def select_local(home, model):

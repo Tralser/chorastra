@@ -769,6 +769,16 @@ class TestLocalFileAndProcessBoundaries(unittest.TestCase):
             self.assertEqual(target.read_text(encoding="utf-8"), '{"ok": true}\n')
             self.assertEqual([p.name for p in target.parent.iterdir()], ["data.json"])
 
+            if os.name == "nt":            # held for a moment by another program
+                real, tries = os.replace, iter((PermissionError("busy"), PermissionError("busy"), None))
+                def busy(source, final):
+                    if error := next(tries):
+                        raise error
+                    real(source, final)
+                with patch.object(policy.os, "replace", side_effect=busy):
+                    policy.atomic_write_text(target, '{"ok": true}\n', prefix=".test.")
+                self.assertEqual([p.name for p in target.parent.iterdir()], ["data.json"])
+
             with patch.object(policy.os, "replace", side_effect=OSError("boom")):
                 with self.assertRaises(OSError):
                     policy.atomic_write_bytes(target, b"updated", prefix=".test.")

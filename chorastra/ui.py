@@ -240,7 +240,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": str(e)})
         except ConnectionError:                    # the window went away
             raise
-        except (OSError, sqlite3.Error) as e:
+        except (OSError, RuntimeError, sqlite3.Error) as e:
             return self._send(500, {"error": messages.text("err_unexpected", detail=e)})
 
     def _launch(self, argv: list[str], *, recorded_failure: bool = False):
@@ -298,18 +298,28 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(200, ui_cmds.run_sync(argv, env, ROOT, timeout))
 
     # --- write: token required ---
+    def _refuse(self, error: str):
+        """Read a small body before refusing it: Windows drops the answer when part of the request is left unread."""
+        size = self.headers.get("Content-Length") or ""
+        if size.isascii() and size.isdigit() and int(size) <= 65_536:
+            self.connection.settimeout(2)
+            try:
+                self.rfile.read(int(size))
+            except OSError:
+                pass
+        self.close_connection = True
+        return self._send(403, {"error": error})
+
     def do_POST(self):
         if not self._host_ok():
             return self._send(421, {"error": messages.text("err_host")})
         if not self._origin_ok():
-            self.close_connection = True
-            return self._send(403, {"error": messages.text("sec_origin_rejected", home=self.server.home)})
+            return self._refuse(messages.text("sec_origin_rejected", home=self.server.home))
         u = urlparse(self.path).path
         if u == "/api/auth/exchange":
             return self._exchange_auth_code()
         if not self._token_ok():
-            self.close_connection = True
-            return self._send(403, {"error": messages.text("err_token")})
+            return self._refuse(messages.text("err_token"))
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
@@ -342,7 +352,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(504, {"error": messages.text("err_command_slow")})
         except ConnectionError:
             raise
-        except (OSError, sqlite3.Error) as e:
+        except (OSError, RuntimeError, sqlite3.Error) as e:
             return self._send(500, {"error": messages.text("err_unexpected", detail=e)})
 
 

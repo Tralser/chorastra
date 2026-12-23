@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from dataclasses import replace
 from pathlib import Path
@@ -448,6 +449,24 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
             self.assertIn(f"hola.txt: {messages.text('cli_apply_full_file', home=home)}", out.getvalue())
             self.assertFalse((repo / "hola.txt").exists())
             workcopy.discard(agent.info_of(store, tid), home=home)
+
+    def test_a_copy_in_use_for_a_moment_is_read_and_deleted(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = self._repo_with(root, {"app.py": b"one\n"})
+            info = workcopy.prepare(repo, root / "home", "T-busy")
+            work = Path(info["work"])
+            (work / "app.py").write_text("two\n", encoding="utf-8")
+            lock = Path(_git(work, "rev-parse", "--absolute-git-dir").strip()) / "index.lock"
+            lock.touch()                                     # another Git command is working on the copy
+            timer = threading.Timer(0.3, lock.unlink)
+            timer.start()
+            self.assertEqual([f["path"] for f in workcopy.changes(info)], ["app.py"])
+            timer.join()
+            with subprocess.Popen([sys.executable, "-c", "import time; print(1, flush=True); time.sleep(0.4)"], cwd=work, stdout=subprocess.PIPE) as other:
+                other.stdout.readline()                      # a program that is about to finish still holds the folder
+                workcopy.discard(info, root / "home")
+            self.assertFalse(work.exists())
 
     def _repo_with(self, root: Path, files: dict, autocrlf: bool = False) -> Path:
         repo = root / "repo"

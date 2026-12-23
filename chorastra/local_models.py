@@ -16,7 +16,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from . import messages
 from .httpcall import LOOPBACK, NoRedirect
-from .policy import PolicyError, load_config, owner_restrictions
+from .policy import PolicyError, load_config, owner_restrictions, replace_file
 
 OLLAMA_URL = "http://127.0.0.1:11434"
 LMSTUDIO_URL = "http://127.0.0.1:1234"
@@ -210,7 +210,7 @@ def _save_local_models(home: Path, entries: list[dict]) -> list[dict]:
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as fh:
             json.dump(raw, fh, indent=2, ensure_ascii=False)
             fh.write("\n")
-        os.replace(fh.name, path)
+        replace_file(fh.name, path)
     return validated
 
 

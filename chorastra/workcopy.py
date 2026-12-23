@@ -45,9 +45,13 @@ def _run_git(cwd: Path, *args: str, text: bool = True) -> subprocess.CompletedPr
 
 
 def _git_checked(cwd: Path, *args: str, text: bool = True) -> subprocess.CompletedProcess:
-    res = _run_git(cwd, *args, text=text)
-    if res.returncode != 0:
+    for pause in (0.05, 0.1, 0.25, 0.5, 1, 2, 0):
+        res = _run_git(cwd, *args, text=text)
         err = res.stderr if isinstance(res.stderr, str) else res.stderr.decode("utf-8", errors="replace")
+        if res.returncode == 0 or "index.lock" not in err:
+            break
+        time.sleep(pause)            # another Git command is using the same copy: wait for its turn
+    if res.returncode != 0:
         raise RuntimeError(messages.text("err_git", command=' '.join(args), code=res.returncode, detail=err.strip()))
     return res
 
@@ -842,6 +846,18 @@ def _rmtree_readonly(func, path, _exc_info) -> None:
     func(path)
 
 
+def _remove_tree(work: Path) -> None:
+    """Delete a copy. On Windows a program that has just finished may hold its folder for a moment."""
+    for pause in (0.05, 0.1, 0.25, 0.5, 1, 2) if os.name == "nt" else ():
+        try:
+            return shutil.rmtree(work, onerror=_rmtree_readonly)
+        except FileNotFoundError:
+            return
+        except PermissionError:
+            time.sleep(pause)
+    shutil.rmtree(work, onerror=_rmtree_readonly)
+
+
 def discard(info: dict, home: Path | None = None) -> None:
     """Removes the working copy (Git worktree or copied folder) only under <home>/work."""
     base_home = Path(home if home is not None else state_home()).resolve()
@@ -854,8 +870,8 @@ def discard(info: dict, home: Path | None = None) -> None:
         res = _run_git(top, "worktree", "remove", "--force", str(work))
         if res.returncode != 0 or work.exists():
             if work.exists():
-                shutil.rmtree(work, onerror=_rmtree_readonly)
+                _remove_tree(work)
             _run_git(top, "worktree", "prune")
         return
     if work.exists():
-        shutil.rmtree(work, onerror=_rmtree_readonly)
+        _remove_tree(work)

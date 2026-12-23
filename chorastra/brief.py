@@ -12,7 +12,7 @@ from pathlib import Path
 from . import messages
 from .layers import Resumidor
 from .memory import fold
-from .policy import PolicyError
+from .policy import PolicyError, replace_file
 from .projects import carpeta
 
 
@@ -151,7 +151,7 @@ def _escribir_atomico(ruta: Path, texto: str) -> None:
             archivo.flush()
             os.fsync(archivo.fileno())
 
-        os.replace(temporal, ruta)
+        replace_file(temporal, ruta)
     finally:
         if temporal is not None:
             temporal.unlink(missing_ok=True)

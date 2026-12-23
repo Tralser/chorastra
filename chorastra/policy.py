@@ -6,6 +6,7 @@ import json
 import os
 import re
 import tempfile
+import time
 from functools import lru_cache
 from pathlib import Path
 
@@ -53,6 +54,16 @@ def harden_posix(path: Path, mode: int) -> None:
         pass
 
 
+def replace_file(source: str | Path, target: str | Path) -> None:
+    """Put a finished file in its place. On Windows an antivirus or an indexer may hold a new file for a moment."""
+    for pause in (0.01, 0.03, 0.1, 0.3, 0.6) if os.name == "nt" else ():
+        try:
+            return os.replace(source, target)
+        except PermissionError:
+            time.sleep(pause)
+    os.replace(source, target)
+
+
 def atomic_write_bytes(target: Path, data: bytes, *, prefix: str = ".tmp.", mode: int | None = None) -> None:
     """Atomically write bytes to target using fsync and os.replace, cleaning up on failure."""
     dst = Path(target)
@@ -63,7 +74,7 @@ def atomic_write_bytes(target: Path, data: bytes, *, prefix: str = ".tmp.", mode
             fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
-        os.replace(tmp_name, dst)
+        replace_file(tmp_name, dst)
         if mode is not None:
             harden_posix(dst, mode)
     except Exception:
