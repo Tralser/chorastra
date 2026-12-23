@@ -13,7 +13,7 @@ from pathlib import Path
 
 from . import messages
 from .adapters import git_exe
-from .policy import MAX_FILE_BYTES, is_protected
+from .policy import MAX_FILE_BYTES, crosses_link, is_protected
 
 WINDOW = 8          # context lines around a match outside Python
 HEADER_COST = 60    # approximate header characters per block in build_context
@@ -95,14 +95,7 @@ def select(repo: Path, terms: list[str], budget: int) -> dict:
             full = repo / rel
             if rel not in tracked or is_protected(full):
                 continue
-            cur = repo
-            is_link = False
-            for part in Path(rel).parts:
-                cur = cur / part
-                if cur.is_symlink():
-                    is_link = True
-                    break
-            if is_link or not full.resolve().is_relative_to(repo) or is_protected(full.resolve()):
+            if crosses_link(repo, rel) or not full.resolve().is_relative_to(repo) or is_protected(full.resolve()):
                 continue
             if full.stat().st_size > MAX_FILE_BYTES:
                 continue

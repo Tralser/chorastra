@@ -13,7 +13,7 @@ from pathlib import Path, PurePosixPath
 from . import messages
 from . import context as ctx_mod
 from . import workcopy
-from .policy import PolicyError, is_credential_path, is_protected
+from .policy import PolicyError, is_credential_path, is_link, is_protected
 
 _MAX_LISTED_FILES = 120
 _SMALL_REPO_MAX_FILES = 20
@@ -77,7 +77,7 @@ def list_safe_files(cwd: Path, *, limit: int = _MAX_LISTED_FILES) -> list[str]:
             if name in workcopy.IGNORE_DIRS:                # a Git worktree has a `.git` file with an absolute path
                 continue
             path = Path(cur_root) / name
-            if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
+            if is_link(path):
                 continue
             if is_credential_path(path) or is_protected(path):
                 continue

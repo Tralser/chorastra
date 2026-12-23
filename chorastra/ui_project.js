@@ -144,6 +144,7 @@ async function paintProjectFolder(project, force) {
   content.append(propList, acts, resMsg);
 }
 const openHidden = new Set();
+const autoTitle = text => String(text || "").split("\n")[0].trim();
 const FICHA_HEADINGS = [
   [/^##\s+Objetivo\s*$/gm, "brief_sec_goal"],
   [/^##\s+Decisiones\s*$/gm, "brief_sec_decisions"],
@@ -161,8 +162,9 @@ function projectFicha(project, data) {
   const section = el("section", "project-ficha"), title = el("h2", null, uiText("where_we_are"));
   const text = data.ficha || "";
   const shown = localizeFichaText(text);
-  const body = shown ? answerEl(shown, false) : el("p", "muted", uiText("no_project_brief"));
-  title.append(ghostBtn(uiText("edit"), () => {
+  const filled = shown.replace(/^## [^\n]*\n*(?=## |(?![^]))/gm, "").trim();      // headings with nothing below are not shown
+  const body = filled ? answerEl(filled, false) : el("p", "muted", uiText("no_project_brief"));
+  title.append(el("span", "gap"), ghostBtn(uiText("edit"), () => {
     const form = el("form"), input = el("textarea"), status = el("p", "note");
     input.value = shown || ["brief_sec_goal", "brief_sec_decisions", "brief_sec_done", "brief_sec_pending", "brief_sec_files", "brief_sec_rules"]
       .map(key => "## " + uiText(key)).join("\n\n");
@@ -222,7 +224,7 @@ function homeEl(d) {
     const li = el("li"); li.tabIndex = 0; li.setAttribute("role", "button"); li.dataset.k = `hc:${s.session}`;
     const rec = (s.recent || [])[0], live = liveSession(p, s.session);
     li.append(el("span", "ti", (s.pinned ? "◆ " : "") + (s.title || s.session)),
-      el("span", "su", live ? uiText("model_working_now") : rec ? uiText("last_objective", { text: rec.objective }) : uiText(s.n === 1 ? "turns_one" : "turns_other", { count: s.n })),
+      el("span", "su", live ? uiText("model_working_now") : rec && s.n > 1 && autoTitle(rec.objective) !== s.title ? uiText("last_objective", { text: rec.objective }) : uiText(s.n === 1 ? "turns_one" : "turns_other", { count: s.n })),
       el("span", "wh", live ? uiText("time_now") : ago(s.last)));
     li.onclick = () => openChat(p, s.session);
     li.onkeydown = e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openChat(p, s.session); } };

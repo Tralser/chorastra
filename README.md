@@ -414,7 +414,7 @@ Use `-p fake-a` to try the flow without a real provider. Repeat `--var FIELD=VAL
 | Live quota for Claude, Codex and Antigravity | Working, early testing |
 | English and Spanish interface | Complete |
 | Guided first run and local models (Ollama, LM Studio, llama.cpp) | Working, early testing |
-| Standalone installer | Next |
+| Windows installer | Builds and passes its tests on every change; not signed or published as a release yet |
 | Migration to Rust or another compiled language | Planned (not started yet) |
 | Linux | Unit tests pass in CI; web UI via `chorastra ui` and app window/launcher via `chorastra app` (Edge/Chrome/Chromium/Brave) |
 | macOS | Browser discovery and `.command` launcher supported; not manually tested on macOS hardware yet |

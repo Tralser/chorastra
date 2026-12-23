@@ -1,8 +1,8 @@
 # Chorastra App Quick Guide
 
-From a clone of the repository, run `python -m chorastra app` (or install locally with `pip install .` and run `chorastra app`). On systems without Microsoft Edge, run `python -m chorastra ui --open` to open Chorastra in your browser. You can switch between English and Spanish in **Settings → Models** or via `python -m chorastra settings language en|es`.
+From a clone of the repository, run `python -m chorastra app` (or install locally with `pip install .` and run `chorastra app`). On systems without Microsoft Edge, run `python -m chorastra ui --open` to open Chorastra in your browser. You can switch between English and Spanish in **Settings → Language and version** or via `python -m chorastra settings language en|es`.
 
-The sidebar brings together projects and chats. Each project has its own brief, instructions, and memory shared across its chats.
+The sidebar brings together projects and chats. Each project has its own brief, instructions, and memory shared across its chats. A new chat offers four starting points (ask, compare opinions, plan, or change files) and takes its title from your first message; use **Rename** in the `⋯` menu to change it. In a narrow window, open the sidebar with the menu button next to the title.
 
 ## Chat, council, and audit
 
@@ -24,7 +24,7 @@ The sidebar brings together projects and chats. Each project has its own brief, 
 
 ## Quotas, projects, and memory
 
-- **Quotas.** Click the dials in the sidebar. While the app or the console is open, Chorastra reads Claude every minute and Codex and Antigravity every five, at zero tokens. **Check now** reads all three at once. The age next to each percentage tells when it was read, and a failed reading shows its reason. Set `quota_auto_s` in `config.json` to change the interval, or to `0` to turn automatic reading off.
+- **Quotas.** Click the dials in the sidebar. While the app or the console is open, Chorastra reads Claude every minute and Codex and Antigravity every five, at zero tokens. **Check now** reads all three at once. The age under the windows of each plan tells when they were read, and a failed reading shows its reason. Set `quota_auto_s` in `config.json` to change the interval, or to `0` to turn automatic reading off.
 - **Claude.** Chorastra asks the official client with its own `/usage` command, which covers everything you spend on the plan, other devices included. If your version of Claude Code cannot answer it without spending tokens, Chorastra stops asking and Auto skips Claude until there is a recent figure: update Claude Code, turn on its [status line](#claude-code-status-line), or type the figure with **Update quota**.
 - **Projects.** Use **New project…** in the sidebar. In **Project home** you can link a folder (with integrated `init` diagnosis), edit instructions, manage knowledge files, export or import a sanitized `.zip` bundle, and open **Where we are**.
 - **Brief and notes.** **Where we are** lets you edit the project brief, view its versions, and update it with the local model. When a response proposes saving a note, use **Remember** or **Discard** below that response.

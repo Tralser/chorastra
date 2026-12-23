@@ -213,7 +213,8 @@ function answerEl(text, live, key) {
     if (!key) return;
     const id = `${key}:code:${index}`, detail = el("details", "code-fold"), label = el("summary");
     label.dataset.k = id;
-    label.append(diff ? `${uiText("diff_label")} ` : uiText(lines.length === 1 ? "code_lines_one" : "code_lines_other", { count: lines.length }));
+    const file = block.dataset?.file;
+    label.append(diff ? `${file || uiText("diff_label")} ` : uiText(lines.length === 1 ? "code_lines_one" : "code_lines_other", { count: lines.length }));
     if (diff) label.append(changeDelta(plus, minus));
     detail.open = openAnswerDetails.has(id);
     detail.ontoggle = () => {
@@ -297,7 +298,22 @@ const ghostBtn = (label, fn, key) => { const b = el("button", "ghost", label); b
   b.onclick = async () => { b.disabled = true; try { await fn(); } catch (e) { showErr({ error: String(e.message || e) }); } finally { b.disabled = false; } };
   return b; };
 const mainBtn = (label, fn, cls, key) => { const b = ghostBtn(label, fn, key); b.className = "btn" + (cls ? " " + cls : ""); return b; };
-const agentHead = s => String(s || "").split("\n\nPlan aprobado:")[0];
+const agentHead = s => String(s || "").split(/\n\n(?:Approved plan|Plan aprobado):/)[0];
+
+/* an empty chat offers what can be done, so the first message is a pick and not a blank page */
+function starters() {
+  const box = el("div", "starters");
+  box.append(el("h2", null, uiText("starter_title")));
+  const grid = el("div", "sgrid");
+  for (const m of ["chat", "council", "plan", "agente"]) {
+    const b = el("button", "scard"); b.type = "button"; b.dataset.k = "start:" + m;
+    b.append(el("b", null, uiText(`starter_${m}`)), el("span", null, uiText(`starter_${m}_desc`)));
+    b.onclick = () => { setMode(m); const t = $("prompt"); if (!t.value.trim()) t.value = uiText(`starter_${m}_text`); t.focus(); t.setSelectionRange(t.value.length, t.value.length); paintHint(); };
+    grid.append(b);
+  }
+  box.append(grid);
+  return box;
+}
 
 let seen = new Set(), seenKey = null;
 function renderLog(scroll) {
@@ -311,10 +327,10 @@ function renderLog(scroll) {
   if (seenKey !== turnsKey) { seenKey = turnsKey; seen = new Set(nodes.flatMap(keys)); }   // nothing animates in when a chat opens
   for (const n of nodes) if (keys(n).some(k => !seen.has(k))) n.classList.add("fresh");
   for (const n of nodes) keys(n).forEach(k => seen.add(k));
-  if (!nodes.length) nodes.push(el("p", "empty", turnsKey ? uiText("empty_chat")
-    : uiText("new_empty_chat")));
+  if (!nodes.length) nodes.push(starters());
   keepFocus(log, () => { log.textContent = ""; log.append(...nodes); });
-  if (scroll || keep) box.scrollTop = box.scrollHeight;
+  if (!turns.length) box.scrollTop = 0;
+  else if (scroll || keep) box.scrollTop = box.scrollHeight;
   if (!streamTimer && document.querySelector("[data-stream], [data-agent-stream]")) streamTick();
 }
 function turnEls(t, n, step, pl) {
@@ -435,7 +451,7 @@ function continueProviderMenu(anchor, t, failedAtt) {
   if (!cands.length) { say(uiText("council_no_providers"), true); return; }
   const items = cands.map(p => {
     const rem = p.commercial ? remaining(p) : null;
-    const hint = p.commercial ? (rem == null ? uiText("no_data") : `${Math.round(rem)} %`) : uiText("free");
+    const hint = p.commercial ? (rem == null ? uiText("no_data") : pct(rem)) : uiText("free");
     return {
       label: nice(p.name),
       hint,
@@ -899,7 +915,7 @@ function optRow(p, kind) {
       : p.name === "agy-claude" ? uiText("claude_via_antigravity") : uiText("client_default_model"))
     : uiText("local_no_quota");
   txt.append(el("span", "nm", nice(p.name)), el("span", "sb", sub));
-  const q = el("span", "q" + (isLow(rem) ? " low" : ""), p.commercial ? (rem == null ? uiText("no_data") : `${Math.round(rem)} %`) : uiText("free"));
+  const q = el("span", "q" + (isLow(rem) ? " low" : ""), p.commercial ? (rem == null ? uiText("no_data") : pct(rem)) : uiText("free"));
   if (p.reserve) q.title = uiText("in_reserve");
   l.append(inp, dial, txt, q);
   inp.onchange = () => chooseProvider(p.name, inp.checked);

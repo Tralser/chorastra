@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .adapters import git_exe
 from .context import tracked_files
-from .policy import MAX_FILE_BYTES, is_protected
+from .policy import MAX_FILE_BYTES, crosses_link, is_protected
 
 TEXT_EXT = {".py", ".md", ".json", ".toml", ".txt", ".yml", ".yaml", ".js", ".ts", ".ps1", ".sh", ".cfg", ".ini"}
 
@@ -65,14 +65,7 @@ def build_map(repo: Path, max_symbols: int = 14) -> str:
     current_dir = None
     for rel in files:
         p = repo / rel
-        cur = repo
-        is_link = False
-        for part in Path(rel).parts:
-            cur = cur / part
-            if cur.is_symlink():
-                is_link = True
-                break
-        if is_link or not p.resolve().is_relative_to(repo) or is_protected(p) or is_protected(p.resolve()) or not p.is_file():
+        if crosses_link(repo, rel) or not p.resolve().is_relative_to(repo) or is_protected(p) or is_protected(p.resolve()) or not p.is_file():
             continue
         d = str(Path(rel).parent).replace("\\", "/")
         if d != current_dir:

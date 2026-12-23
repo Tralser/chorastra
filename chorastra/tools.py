@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 
 from . import messages
-from .policy import PolicyError, is_protected
+from .policy import PolicyError, is_link, is_protected
 
 # Extra input per call, measured with the same minimal query with and without the tool. None = unmeasured:
 # Claude is not measured from a Claude session (the self-call guard prevents it) and MCP depends on the server.
@@ -100,7 +100,7 @@ def _has_symlink_component(path: Path) -> bool:
     parts = path.parts[1:] if path.is_absolute() else path.parts
     for part in parts:
         cur = cur / part
-        if cur.is_symlink() or (hasattr(cur, "is_junction") and cur.is_junction()):
+        if is_link(cur):
             return True
     return False
 

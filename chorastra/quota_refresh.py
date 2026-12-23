@@ -50,6 +50,10 @@ class LectorCuotas(threading.Thread):
     def abierta(self) -> bool:
         return self.reloj() - self.visto <= self.latido
 
+    def reintentar_fallos(self):
+        """Read failed providers again on the next pass: their message is stored in the language of that moment."""
+        self.ultima = {nombre: x for nombre, x in self.ultima.items() if x["ok"]}
+
     def ciclo(self) -> list[str]:
         """One pass over the readings that are due; returns their providers. Without a heartbeat it reads nothing."""
         if not self.abierta():

@@ -10,6 +10,8 @@
 - Chorastra backs up saved agent and plan history before updating the metadata.
 - Run `chorastra` alone for an interactive console with menus, live formatted answers, file mentions, and change review.
 - Build a Windows installer with its own private Python. It needs no administrator rights.
+- Start a chat by picking what you want to do. Chats take their title from the first message.
+- Use the app comfortably in narrow windows: the sidebar becomes a drawer and the chat keeps its width.
 - Read every error message, and get the files of a new project, in the language you chose.
 - Check the build with `chorastra --version` or in app Settings.
 

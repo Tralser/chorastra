@@ -14,7 +14,7 @@ import sqlite3
 import time
 
 from chorastra.memory import fold, terms
-from chorastra.policy import PolicyError, atomic_write_bytes
+from chorastra.policy import PolicyError, atomic_write_bytes, crosses_link, is_link
 from chorastra.sessions import answer_of, turns, valid
 
 from . import messages
@@ -110,6 +110,14 @@ def carpeta(home: str | Path, proyecto: str) -> Path:
     return Path(home) / "proyectos" / slug
 
 
+def _carpeta_conocimiento(home: str | Path, p: str) -> Path:
+    """Knowledge folder of the project. A link in its place could read or write outside the data folder."""
+    ruta = carpeta(home, p) / "conocimiento"
+    if crosses_link(Path(home), ruta.relative_to(home)):
+        raise PolicyError(messages.text("sec_symlink_rejected", path=ruta))
+    return ruta
+
+
 def leer_instrucciones(home: str | Path, p: str) -> str:
     ruta = carpeta(home, p) / "instrucciones.md"
     if not ruta.is_file():
@@ -146,7 +154,6 @@ def _parece_credencial(src: Path) -> bool:
 def agregar_conocimiento(home: str | Path, p: str, origen: str | Path) -> dict:
     from .policy import is_protected
 
-    base = carpeta(home, p)
     src = Path(origen)
     if is_protected(src):
         raise PolicyError(messages.text("sec_credential_file_rejected", name=src.name, home=Path(home)))
@@ -182,7 +189,7 @@ def agregar_conocimiento(home: str | Path, p: str, origen: str | Path) -> dict:
 
     sha = _sha256_bytes(raw)
     sha_16 = sha[:16]
-    dir_con = base / "conocimiento"
+    dir_con = _carpeta_conocimiento(home, p)
     dir_con.mkdir(parents=True, exist_ok=True)
 
     stem = src.stem
@@ -200,12 +207,12 @@ def agregar_conocimiento(home: str | Path, p: str, origen: str | Path) -> dict:
 
 
 def listar_conocimiento(home: str | Path, p: str) -> list[dict]:
-    dir_con = carpeta(home, p) / "conocimiento"
+    dir_con = _carpeta_conocimiento(home, p)
     if not dir_con.is_dir():
         return []
     resultado: list[dict] = []
     for entrada in sorted(dir_con.iterdir(), key=lambda x: x.name):
-        if not entrada.is_file() or entrada.name.startswith("."):
+        if is_link(entrada) or not entrada.is_file() or entrada.name.startswith("."):
             continue
         raw = entrada.read_bytes()
         resultado.append(
@@ -219,7 +226,6 @@ def listar_conocimiento(home: str | Path, p: str) -> list[dict]:
 
 
 def quitar_conocimiento(home: str | Path, p: str, nombre: str) -> bool:
-    base = carpeta(home, p)
     if (
         not isinstance(nombre, str)
         or not nombre
@@ -231,7 +237,7 @@ def quitar_conocimiento(home: str | Path, p: str, nombre: str) -> bool:
     ):
         raise PolicyError(messages.text("err_file_name", name=nombre))
 
-    dir_con = base / "conocimiento"
+    dir_con = _carpeta_conocimiento(home, p)
     if not dir_con.is_dir():
         return False
 
@@ -341,7 +347,6 @@ def seleccionar_conocimiento(
     *,
     active_paths: list[str] | None = None,
 ) -> dict:
-    base = carpeta(home, p)
     vacio = {"text": "", "chars": 0, "fragmentos": []}
     if not isinstance(pregunta, str) or presupuesto <= 0:
         return vacio
@@ -350,14 +355,14 @@ def seleccionar_conocimiento(
     if len(terminos_pregunta) < 2:
         return vacio
 
-    dir_con = base / "conocimiento"
+    dir_con = _carpeta_conocimiento(home, p)
     if not dir_con.is_dir():
         return vacio
 
     active_clean = [str(x) for x in (active_paths or []) if x]
     candidatos: list[dict] = []
     for entrada in sorted(dir_con.iterdir(), key=lambda x: x.name):
-        if not entrada.is_file() or entrada.name.startswith("."):
+        if is_link(entrada) or not entrada.is_file() or entrada.name.startswith("."):
             continue
         try:
             raw_contenido = entrada.read_text(encoding="utf-8")

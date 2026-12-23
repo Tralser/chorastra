@@ -28,6 +28,21 @@ def is_credential_path(path: Path) -> bool:
     return bool(parts & _CREDENTIAL_PARTS) or bool(_CREDENTIAL_NAME_RE.search(resolved.name))
 
 
+def is_link(path: Path) -> bool:
+    """A symbolic link or, on Windows, a junction: both can lead outside the folder that holds them."""
+    return path.is_symlink() or path.is_junction()
+
+
+def crosses_link(root: Path, rel: str | Path) -> bool:
+    """Whether any segment of `rel` below `root` is a link, checked before the path is resolved."""
+    cur = root
+    for part in Path(rel).parts:
+        cur = cur / part
+        if is_link(cur):
+            return True
+    return False
+
+
 def harden_posix(path: Path, mode: int) -> None:
     """Apply restrictive file/directory permissions on POSIX hosts; no-op on Windows."""
     if os.name == "nt":

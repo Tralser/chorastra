@@ -192,6 +192,7 @@ const sandbox = {
   clearTimeout: () => {},
   requestAnimationFrame: fn => fn(),
   getComputedStyle: () => ({ getPropertyValue: () => "" }),
+  ResizeObserver: class { observe() {} },
   matchMedia: () => ({ matches: false, addEventListener() {} }),
   Notification: { permission: "denied" },
   confirm: () => { confirmCalls += 1; return false; },

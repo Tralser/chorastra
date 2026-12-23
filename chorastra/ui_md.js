@@ -730,6 +730,11 @@
     return { text: out.join("\n"), next: end + 1 };
   }
 
+  function editPath(line) {
+    var path = line.trim().replace(/^[`*]+|[`*:]+$/g, "");
+    return /^[^\s<>|"?*]+\.[A-Za-z0-9]+$|^[^\s<>|"?*]*\/[^\s<>|"?*]+$/.test(path) ? path : "";
+  }
+
   function isBlockInterrupt(line, depth) {
     if (RE_EDIT.test(line)) return true;
     if (isFenceOpen(line)) return true;
@@ -758,7 +763,14 @@
 
       if (RE_EDIT.test(line)) {
         var edit = parseEdit(lines, i);
-        blocks.push({ t: "code", lang: "diff", text: edit.text });
+        var shown = { t: "code", lang: "diff", text: edit.text };
+        var named = i > 0 ? editPath(lines[i - 1]) : "";
+        if (named) {
+          shown.file = named;
+          // The path alone on its line becomes the header of the diff.
+          if (blocks.length && blocks[blocks.length - 1].t === "p" && (i === 1 || !lines[i - 2].trim())) blocks.pop();
+        }
+        blocks.push(shown);
         i = edit.next;
         continue;
       }
@@ -995,7 +1007,8 @@
     hdr.className = "cb-h";
 
     var lbl = document.createElement("span");
-    lbl.textContent = b.lang || "";
+    lbl.textContent = b.file || b.lang || "";
+    if (b.file) wrap.setAttribute("data-file", b.file);
 
     var btn = document.createElement("button");
     btn.type = "button";

@@ -37,6 +37,12 @@ def turns(store, project: str, session: str) -> list[dict]:
     return heredados(store, project, session, propios) + propios(session)
 
 
+def auto_title(message: str) -> str:
+    """Name a chat after its first message: the opening line without list marks, cut at a word."""
+    line = next((" ".join(ln.split()) for ln in (message or "").splitlines() if ln.strip()), "").lstrip("#*-> ")
+    return line if len(line) <= 60 else line[:60].rsplit(" ", 1)[0].rstrip(",.;:") + "…"
+
+
 def listing(store) -> list[dict]:
     """Projects with their sessions, most recent first, with the brief history of each."""
     rows = store.query(
@@ -46,7 +52,7 @@ def listing(store) -> list[dict]:
     for r in rows:
         objs = store.query("SELECT objective, status FROM tasks WHERE json_extract(meta,'$.project')=? AND "
                            "json_extract(meta,'$.session')=? ORDER BY created_at", (r["project"], r["session"]))
-        r["title"] = objs[0]["objective"][:80] if objs else r["session"]
+        r["title"] = auto_title(objs[0]["objective"]) if objs else r["session"]
         r["recent"] = [{"objective": o["objective"][:80], "status": o["status"]} for o in reversed(objs[-3:])]
     vistos = {(r["project"], r["session"]) for r in rows}
     for f in store.query("SELECT project, session, parent, created_at FROM session_fork ORDER BY created_at DESC"):

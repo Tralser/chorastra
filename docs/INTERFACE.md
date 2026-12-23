@@ -11,7 +11,7 @@ The interface is organized into eight areas:
 | Area | What it does | Data |
 |---|---|---|
 | Sidebar | Projects (color orbit) and their chats; New chat (`Alt+N`); search (`Ctrl+Shift+F`); New project…; quota dials opening the Quotas panel; Settings (`Ctrl+,`); `Ctrl+K` command palette | `/api/sessions`, `/api/state`, `/api/search` |
-| Header | Chat title and status (for example, `plan at step 2 of 4`); `⋯` menu (rename, pin, export, classic view); Project; Panel (`Ctrl+B`) | `/api/chat`, `/api/export` |
+| Header | Chat title (the first message until you rename it) and status (for example, `plan at step 2 of 4`); `⋯` menu (rename, pin, export, classic view); Project; Panel (`Ctrl+B`) | `/api/chat`, `/api/export` |
 | Planetarium | Central core; inner orbit = orchestrator, middle = executors, outer = local models; brass = finished, dashed cyan = working; collapsible | `/api/session`, `/api/settings` |
 | Log | Timestamp on the left; live markdown responses; council cards with verdict per response and direct Compare/Critique/Synthesize buttons; plan step track; agent runs with `+N −M`; detected memory proposals (`MEMORIA(...)` tags parsed from replies); turn actions | `/api/ask/stream`, `/api/run`, `/api/fork`, `/api/verdict`, `/api/cancel`, `/api/memory` |
 | Composer | Mode selector, model selector, effort, data class, and history (project memory is always included); live cost estimate badge; folder picker; attach, paste, or drop files; `Enter` sends | `/api/ask`, `/api/context`, `/api/run`, `/api/dirs`, `/api/image`, `/api/attach` |
@@ -55,7 +55,11 @@ Project home shows chats, the linked folder (with integrated `init` diagnosis), 
 
 ## Settings
 
-**Settings** (`Ctrl+,`) lets you configure **Who orchestrates** (one card, one click), **If it runs out of quota** (fallback order with move up, remove, and add), **Who runs the steps**, permissions, spending threshold, models/setup, and alerts. Changes save automatically.
+**Settings** (`Ctrl+,`) lets you configure **Who orchestrates** (one card, one click), **If it runs out of quota** (fallback order with move up, remove, and add), **Who runs the steps**, permissions, spending threshold, models/setup, templates, language, and alerts. Changes save automatically.
+
+## Window sizes
+
+Under 1100 px, opening the panel hides the sidebar so the chat keeps its width. Under 760 px, the sidebar becomes a drawer opened from the header and the panel covers the chat.
 
 The **Quotas** panel displays quota dials, a **Check now** button, guided actions when a plan is limited, a 7- and 30-day **Usage & quality** overview, and the age of each reading. Readings refresh by themselves while the app is open.
 

@@ -404,7 +404,7 @@ function renderProjectNotes(p) {
     for (const n of rows.slice(0, 20)) {
       const li = el("li", "note-row");
       const meta = el("div", "note-body");
-      meta.append(el("span", "tag", String(n.kind || "")), " ", el("span", null, String(n.text || "")));
+      meta.append(el("span", "tag", NOTE_KINDS.includes(n.kind) ? uiText(`note_kind_${n.kind}`) : String(n.kind || "")), " ", el("span", null, String(n.text || "")));
       const closeBtn = ghostBtn(uiText("notes_close_btn"), async () => {
         const [code, res] = await api("/api/memory", { action: "close", id: n.id });
         if (code !== 200) { showErr(res); return; }
@@ -418,8 +418,8 @@ function renderProjectNotes(p) {
   const addRow = el("div", "notes-add");
   const kindSel = el("select", "notes-kind");
   kindSel.setAttribute("aria-label", uiText("notes_kind_label"));
-  for (const k of ["decision", "next", "blocker", "evidence", "goal", "rule"]) {
-    kindSel.append(el("option", null, k));
+  for (const k of NOTE_KINDS) {
+    const o = el("option", null, uiText(`note_kind_${k}`)); o.value = k; kindSel.append(o);
   }
   const addIn = el("input", "notes-in");
   addIn.type = "text";
@@ -477,7 +477,7 @@ function panelThreads(p) {
     const pr = S.providers.find(q => q.name === threadWho) || { name: threadWho }, r = remaining(pr), card = el("div", "who");
     const role = threadWho === crew.cadena[0] ? uiText("role_orchestrates_project") : crew.cadena.includes(threadWho) ? uiText("role_relay_n", { index: crew.cadena.indexOf(threadWho) })
       : crew.ejecutores.includes(threadWho) ? uiText("role_executes_project") : pr.commercial === false ? uiText("local_no_quota") : uiText("role_not_in_crew");
-    const d = el("div", "dial" + (isLow(r) ? " low" : "")); d.append(dialSvg(pr.commercial === false ? null : r), el("b", null, pr.commercial === false ? uiText("free") : r == null ? "—" : `${Math.round(r)} %`));
+    const d = el("div", "dial" + (isLow(r) ? " low" : "")); d.append(dialSvg(pr.commercial === false ? null : r), el("b", null, pr.commercial === false ? uiText("free") : r == null ? "—" : pct(r)));
     const info = el("div"); info.append(el("div", "nm", nice(threadWho)), el("div", "w", role));
     const w0 = (pr.windows || [])[0]; if (w0) info.append(el("div", "w", windowText(w0)));
     card.append(d, info); p.append(card);
@@ -658,8 +658,18 @@ function backAt(w) {
   if (h < 20) return uiText("resets_at_time", { time: d.toLocaleTimeString(globalThis.chorastraLocale.language, { hour: "2-digit", minute: "2-digit" }) });
   return uiText("resets_on_day", { day: d.toLocaleDateString(globalThis.chorastraLocale.language, { weekday: "long" }) });
 }
+const NOTE_KINDS = ["decision", "next", "blocker", "evidence", "goal", "rule"];
+const windowName = w => w.window === "semanal" ? uiText("window_weekly") : /5/.test(w.window) ? uiText("window_five_hours") : w.window;
+function windowRow(w) {                 // one plan window: name, bar, what is left, and when it renews
+  const r = Math.round(w.remaining), row = el("div", "qwin" + (isLow(r) ? " low" : "")), bar = el("i");
+  const name = windowName(w);
+  bar.style.width = `${Math.max(0, Math.min(100, r))}%`;
+  const track = el("span", "qbar"); track.append(bar);
+  row.append(el("span", "qn", name), el("b", null, pct(r)), track, el("small", null, r >= 100 ? "" : backAt(w)));
+  return row;
+}
 function windowText(w) {
-  const name = w.window === "semanal" ? uiText("window_weekly") : /5/.test(w.window) ? uiText("window_five_hours") : w.window;
+  const name = windowName(w);
   const r = Math.round(w.remaining), back = r >= 100 ? "" : backAt(w);
   return `${r >= 100 ? uiText("window_full", { name }) : uiText("window_remaining", { name, remaining: r })}${back ? `, ${back}` : ""}`;
 }
@@ -708,12 +718,12 @@ function paintMetrics() {
   grid.append(
     card(
       uiText("metrics_accepted_rate"),
-      q.accept_rate_pct != null ? `${q.accept_rate_pct} %` : "—",
+      q.accept_rate_pct != null ? pct(q.accept_rate_pct) : "—",
       q.judged ? uiText("metrics_reviewed", { accepted: q.accepted, judged: q.judged }) : uiText("metrics_no_verdicts"),
     ),
     card(
       uiText("metrics_local_share"),
-      bal.local_share_pct != null ? `${bal.local_share_pct} %` : "—",
+      bal.local_share_pct != null ? pct(bal.local_share_pct) : "—",
       uiText("metrics_local_vs_paid", { local: bal.local_calls || 0, paid: bal.paid_calls || 0 }),
     ),
     card(
@@ -821,34 +831,35 @@ function panelQuotas(p) {
     g.append(acts);
     p.append(g);
   }
-  const list = el("div", "qlist");
+  const list = el("div", "qlist"), asked = new Set();
   for (const x of comms) {
     const r = remaining(x), q = el("div", "qitem"), d = el("div", "dial");
     if (isLow(r)) d.classList.add("low");
-    d.append(dialSvg(r), el("b", null, r == null ? "—" : `${Math.round(r)} %`));
+    d.append(dialSvg(r), el("b", null, r == null ? "—" : pct(r)));
     const info = el("div"); info.append(el("div", "nm", nice(x.name)));
-    const w = el("div", "w");
-    if ((x.windows || []).length) x.windows.forEach((win, i) => { if (i) w.append(el("br")); w.append(windowText(win) + (Number.isFinite(win.age_min) ? ` · ${ago(Date.now() / 1000 - win.age_min * 60)}` : "")); });
-    else w.append(uiText("no_official_quota"));
-    info.append(w);
-    const auto = ((S.cuotas_auto || {}).lecturas || {})[x.name === "agy-claude" ? "agy" : x.name];
+    const ages = (x.windows || []).map(win => win.age_min).filter(Number.isFinite);
+    if ((x.windows || []).length) info.append(...x.windows.map(windowRow));
+    else info.append(el("div", "w", uiText("no_official_quota")));
+    if (ages.length) info.append(el("div", "w age", uiText("quota_read_age", { when: ago(Date.now() / 1000 - Math.max(...ages) * 60) })));
+    const account = x.name === "agy-claude" ? "agy" : x.name;
+    const auto = ((S.cuotas_auto || {}).lecturas || {})[account];
     if (auto && !auto.ok) { const f = el("div", "w", uiText("quota_auto_failed", { reason: auto.error })); f.classList.add("warn"); info.append(f); }
     const u = (S.usage7d || {})[x.name] || {};
     q.title = uiText("usage_week_calls", { count: u.attempts || 0 }) + (x.fixed ? uiText("fixed_tokens_per_call", { tokens: kfmt(x.fixed.tokens) }) : "");
 
-    if (x.confirmed === false) {
+    if (x.confirmed === false && !asked.has(account)) {      // two providers may share one account: ask once
+      asked.add(account);
       const warn = el("div", "w", uiText("account_unconfirmed"));
       warn.classList.add("warn");
       info.append(warn);
       const g = el("div", "qguide");
       g.append(el("div", "qt", uiText("quota_confirm_account_help")));
       const acts = el("div", "qacts");
-      const accProv = x.name === "agy-claude" ? "agy" : x.name;
       for (const [val, labelKey] of [["personal", "quota_label_personal"], ["work", "quota_label_work"]]) {
         const cb = el("button", "chip", uiText(labelKey));
         cb.type = "button";
         cb.dataset.k = `pq:acc:${x.name}:${val}`;
-        cb.onclick = () => run("account", { provider: accProv, label: val }, () => {
+        cb.onclick = () => run("account", { provider: account, label: val }, () => {
           say(uiText("quota_account_confirmed_say", { provider: nice(x.name), label: uiText(labelKey) }));
         });
         acts.append(cb);
@@ -856,7 +867,7 @@ function panelQuotas(p) {
       const ob = el("button", "chip", uiText("quota_label_other"));
       ob.type = "button";
       ob.dataset.k = `pq:acc:${x.name}:other`;
-      ob.onclick = () => Palette.open({ command: "account", onSuccess: refresh, args: { provider: accProv } });
+      ob.onclick = () => Palette.open({ command: "account", onSuccess: refresh, args: { provider: account } });
       acts.append(ob);
       g.append(acts);
       info.append(g);
@@ -903,8 +914,7 @@ function panelQuotas(p) {
 
     if (x.name === "claude") {
       if (x.quota_needs_confirmation) { const cw = el("div", "w", uiText("claude_quota_unconfirmed")); cw.classList.add("warn"); info.append(cw); }
-      if (hasReadings) info.append(el("div", "w", uiText("refresh_note_codex_agy")));
-      info.append(ghostBtn(uiText(x.quota_needs_confirmation ? "quota_update_claude" : "fix_quota"), () => Palette.open({
+      if (!auto?.ok) info.append(ghostBtn(uiText(x.quota_needs_confirmation ? "quota_update_claude" : "fix_quota"), () => Palette.open({
           command: "quota-set", onSuccess: refresh,
           args: { provider: "claude", window: "Weekly Limit Remaining" },
         }), "pq:claude"));
@@ -931,7 +941,7 @@ function panelQuotas(p) {
     } catch (e) { showErr({ error: String(e.message || e) }); }
     finally { b.disabled = false; b.textContent = uiText("check_now"); }
   }, "", "pq:leer");
-  b.style.width = "100%"; b.style.marginTop = "18px"; p.append(b);
+  b.style.width = "100%"; b.style.marginTop = "18px"; p.append(b, el("p", "w note-c", uiText("refresh_note_codex_agy")));
 
   const mHead = el("div", "mhead"), mSeg = el("div", "seg");
   mHead.append(el("h3", null, uiText("metrics_heading")));

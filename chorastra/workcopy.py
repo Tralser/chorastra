@@ -20,7 +20,8 @@ import time
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from . import messages
-from .policy import PolicyError, atomic_write_bytes, atomic_write_text, harden_posix, is_protected, state_home
+from .policy import (PolicyError, atomic_write_bytes, atomic_write_text, crosses_link, harden_posix, is_link,
+                     is_protected, state_home)
 
 IGNORE_DIRS = frozenset({
     ".git", ".state", "node_modules", "__pycache__", ".venv", "venv", "dist", "build",
@@ -329,16 +330,9 @@ def _normalize_eol(data: bytes) -> bytes:
     return data.replace(b"\r\n", b"\n")
 
 
-def _is_link(path: Path) -> bool:
-    return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
-
-
 def _check_no_symlink_components(root: Path, rel_path: str) -> None:
-    cur = root
-    for part in Path(rel_path).parts:
-        cur = cur / part
-        if _is_link(cur):
-            raise PolicyError(messages.text("sec_symlink_rejected", path=rel_path))
+    if crosses_link(root, rel_path):
+        raise PolicyError(messages.text("sec_symlink_rejected", path=rel_path))
 
 
 def _validate_target(folder_root: Path, rel_path: str) -> tuple[str, Path]:
@@ -419,14 +413,14 @@ def _resolve_checkpoint(home: Path, cp_rel: str) -> Path:
     if len(parts) != 2 or any(not _SAFE_ID_RE.fullmatch(p) or p in (".", "..") for p in parts):
         raise PolicyError(messages.text("undo_err_bad_checkpoint"))
     cp_root = _checkpoints_root(home)
-    if _is_link(cp_root):
+    if is_link(cp_root):
         raise PolicyError(messages.text("undo_err_bad_checkpoint"))
     _check_no_symlink_components(cp_root, cp_rel)
     cp_dir = (cp_root / parts[0] / parts[1]).resolve()
     if not cp_dir.is_relative_to(cp_root) or cp_dir == cp_root or not cp_dir.is_dir():
         raise PolicyError(messages.text("undo_err_missing_checkpoint"))
     manifest_path = cp_dir / "manifest.json"
-    if _is_link(manifest_path) or not manifest_path.is_file():
+    if is_link(manifest_path) or not manifest_path.is_file():
         raise PolicyError(messages.text("undo_err_missing_checkpoint"))
     return cp_dir
 

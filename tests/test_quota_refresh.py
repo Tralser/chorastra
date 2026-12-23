@@ -63,6 +63,9 @@ class TestLector(unittest.TestCase):
         self.assertIn("agy usage rc=1", est["lecturas"]["agy"]["error"])
         rows = Store(self.db).query("SELECT remaining FROM quota_obs WHERE provider='codex'")
         self.assertEqual(rows[0]["remaining"], 40)
+        self.assertEqual(self.lector.ciclo(), [])
+        self.lector.reintentar_fallos()                    # after a language change
+        self.assertEqual(self.lector.ciclo(), ["agy"])
 
     def test_app_cerrada_o_pestana_olvidada_deja_de_leer(self):
         self.lector.latir()

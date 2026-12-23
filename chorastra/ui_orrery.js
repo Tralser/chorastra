@@ -82,10 +82,17 @@ function placePlanetLabels(group) {
     }
   }
 }
+// The drawing shrinks with the window, but its labels stay readable.
+function skyTextScale() {
+  const box = $("sky").getBoundingClientRect(), scale = Math.min(box.width / 760, box.height / 230);
+  return scale > 0 ? Math.min(1.5, Math.max(1, .92 / scale)).toFixed(2) : "1";
+}
+new ResizeObserver(() => { if (S && view?.kind === "chat" && $("sky").style.getPropertyValue("--k") !== skyTextScale()) renderOrrery(); }).observe($("sky"));
 function renderOrrery() {
   const svg = $("sky"); svg.textContent = "";
   const folded = store.get("orqFold", false);
   $("orrery").classList.toggle("folded", folded);
+  svg.style.setProperty("--k", skyTextScale());
   $("fold").setAttribute("aria-pressed", String(folded));
   const foldLabel = folded ? uiText("unfold_planetarium") : uiText("fold_planetarium");
   $("fold").title = foldLabel;
@@ -98,7 +105,7 @@ function renderOrrery() {
   svg.append(skyEl());
   const g = sv("g", { transform: "translate(380 118)" });
   ORBITS.forEach((o, i) => g.append(sv("ellipse", { class: "ring" + (i === 1 ? " ticks" : ""), rx: o.rx, ry: o.ry })));
-  g.append(sv("text", { class: "k", x: 96, y: -30 }, uiText("orchestrates")), sv("text", { class: "k", x: 176, y: -60 }, uiText("executors")),
+  g.append(sv("text", { class: "k", x: 66, y: -36 }, uiText("orchestrates")), sv("text", { class: "k", x: 176, y: -60 }, uiText("executors")),
     sv("text", { class: "k", x: 262, y: -80 }, uiText("local_label")));
   const used = [0, 0, 0], pos = [];
   for (const x of list) {

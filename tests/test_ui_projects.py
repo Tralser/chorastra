@@ -13,7 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from chorastra import projects, ui  # noqa: E402
+from chorastra import projects, sessions, ui  # noqa: E402
 from chorastra.store import Store  # noqa: E402
 
 
@@ -157,6 +157,12 @@ class TestUiProyectos(unittest.TestCase):
             self.assertTrue(sess_rows[0]["pinned"])
             self.assertEqual(sess_rows[0]["title"], "Caché local")
             self.assertFalse(sess_rows[1]["pinned"])
+            first = store.query("SELECT objective FROM tasks WHERE json_extract(meta,'$.session')=? ORDER BY created_at",
+                                (sess_rows[1]["session"],))[0]["objective"]
+            self.assertEqual(sess_rows[1]["title"], sessions.auto_title(first))
+            for message, title in (("# Fix the login\n\nDetails", "Fix the login"), ("\n\n- one\n- two", "one"), ("", ""),
+                                   ("word " * 30, " ".join(["word"] * 12) + "…")):
+                self.assertEqual(sessions.auto_title(message), title)
 
             # GET /api/search
             code, raw, _ = _req(f"{base}/api/search?q=LRU&project=alpha", token=token)

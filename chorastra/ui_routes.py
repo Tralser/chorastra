@@ -134,7 +134,7 @@ def _get_sessions(h, st, _qs, _root):
     metas = projects.meta_sesiones(st)
     for r in rows:
         m = metas.get((r["project"], r["session"])) or {}
-        r["title"] = m.get("title")
+        r["title"] = m.get("title") or (r["title"] if r["title"] != r["session"] else None)
         r["pinned"] = bool(m.get("pinned", False))
         r["estado"] = m.get("estado")
     rows.sort(key=lambda r: not r["pinned"])
@@ -701,6 +701,8 @@ def _post_provider_setup(h, body, _root):
         return h._send(200, {"ok": True})
     if action == "language":
         provider_setup.configure_language(home, body.get("language"))
+        if getattr(h.server, "cuotas", None):
+            h.server.cuotas.reintentar_fallos()
         return h._send(200, {"ok": True})
     raise ValueError(messages.text("err_setup_action"))
 

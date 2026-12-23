@@ -1,4 +1,6 @@
+import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import time
@@ -170,6 +172,31 @@ class TestConocimiento(unittest.TestCase):
             # Fewer than 2 matches -> empty
             vacio = seleccionar_conocimiento(home, "p1", "arquitectura", presupuesto=4000)
             self.assertEqual(vacio, {"text": "", "chars": 0, "fragmentos": []})
+
+
+class TestKnowledgeLinks(unittest.TestCase):
+    def test_a_link_in_place_of_the_knowledge_folder_is_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home, outside = Path(tmp) / "home", Path(tmp) / "outside"
+            outside.mkdir()
+            (outside / "notes.md").write_text("release schedule for the harbor project", encoding="utf-8")
+            source = Path(tmp) / "guide.md"
+            source.write_text("guide", encoding="utf-8")
+            folder = carpeta(home, "demo")
+            folder.mkdir(parents=True)
+            link = folder / "conocimiento"
+            if os.name == "nt":            # a junction needs no special permission
+                subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(outside)], check=True, capture_output=True)
+            else:
+                link.symlink_to(outside, target_is_directory=True)
+            for action in (lambda: agregar_conocimiento(home, "demo", source),
+                           lambda: listar_conocimiento(home, "demo"),
+                           lambda: quitar_conocimiento(home, "demo", "notes.md"),
+                           lambda: seleccionar_conocimiento(home, "demo", "harbor release schedule")):
+                with self.assertRaises(PolicyError):
+                    action()
+            self.assertEqual([p.name for p in outside.iterdir()], ["notes.md"])
+            os.rmdir(link) if os.name == "nt" else link.unlink()
 
 
 class TestChatsBuscarYExportar(unittest.TestCase):

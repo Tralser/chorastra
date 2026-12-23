@@ -53,6 +53,7 @@ function emptyState(symbol, message, hint) {
   row.append(icon(symbol), text);
   return row;
 }
+const pct = n => (Math.round(n) / 100).toLocaleString(globalThis.chorastraLocale.language, { style: "percent" });      // "57%" or "57 %"
 const store = { get: (k, d) => { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
   set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) { /* browser storage quota */ } } };
 
@@ -188,7 +189,7 @@ async function loadTurns() {
 
 function go(v) {
   if (v.kind !== view?.kind || v.project !== view?.project || v.session !== view?.session) panelTask = null;
-  view = v; store.set("orqView", v); hideMenus(); closeGate();
+  view = v; store.set("orqView", v); hideMenus(); closeGate(); showSide(false);
   $("v-page").dataset.k = "";                 // entering a page redraws it with current data
   if (v.kind === "chat") store.set("orqLast", Object.assign(store.get("orqLast", {}), { [v.project]: v.session }));
   if (v.kind !== "chat") { turns = []; turnsKey = ""; }
@@ -214,8 +215,9 @@ function renderAll(scroll) {
   const chat = view.kind === "chat";
   $("v-chat").style.display = chat ? "contents" : "none";
   $("v-page").hidden = chat;
-  $("composer").hidden = view.kind === "welcome";
-  $("hint").hidden = view.kind === "welcome";
+  const noComposer = view.kind === "welcome" || view.kind === "settings";
+  $("composer").hidden = noComposer;
+  $("hint").hidden = noComposer;
   if (chat) { renderOrrery(); renderLog(scroll); } else renderPage();
   renderPanel(); paintModels(); clock();
 }
@@ -328,12 +330,21 @@ function paintDials() {
   const list = commercial().slice(0, 3);
   for (const p of list) {
     const r = remaining(p), d = el("div", "dial" + (isLow(r) ? " low" : ""));
-    d.append(dialSvg(r), el("b", null, r == null ? "—" : `${Math.round(r)} %`), el("span", null, nice(p.name)));
+    d.append(dialSvg(r), el("b", null, r == null ? "—" : pct(r)), el("span", null, nice(p.name)));
     box.append(d);
   }
   box.hidden = !list.length;
   box.title = uiText("remaining_quotas_tooltip");
 }
+
+/* narrow windows: the sidebar becomes a drawer */
+function showSide(open) {
+  document.body.classList.toggle("side-open", open);
+  $("sideBtn").setAttribute("aria-expanded", String(open));
+}
+$("sideBtn").onclick = e => { e.stopPropagation(); showSide(true); $("newChat").focus(); };
+$("main").addEventListener("pointerdown", e => { if (!e.target.closest("#sideBtn")) showSide(false); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") showSide(false); });
 
 /* chat search: type the text, pick the result */
 let searchTimer = null;

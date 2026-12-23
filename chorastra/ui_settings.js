@@ -40,14 +40,19 @@ function paidConfirmGate(onConfirm, onCancel) {
   gate.append(row);
   return gate;
 }
+function generalSettings(project) {
+  const block = el("section"), status = el("p", "note"), grid = el("div", "set");
+  status.setAttribute("role", "status");
+  grid.append(el("span", null, uiText("language")), languageSegment(status),
+    el("span", null, uiText("settings_version")),
+    el("span", "muted", settingsCache[project].version || uiText("version_unavailable")));
+  block.append(el("h2", null, uiText("settings_general")), grid, status);
+  return block;
+}
 function providerControls(project) {
   const block = el("section"), output = el("p", "note");
   output.setAttribute("role", "status");
   const head = el("h2", null, uiText("model_settings"));
-  const langGrid = el("div", "set");
-  langGrid.append(el("span", null, uiText("language")), languageSegment(output),
-    el("span", null, uiText("settings_version")),
-    el("span", "muted", settingsCache[project].version || uiText("version_unavailable")));
   let toggleBtn = null;
   const setExpanded = open => { if (toggleBtn) toggleBtn.setAttribute("aria-expanded", String(open)); };
   const paint = async (initial) => {
@@ -117,11 +122,11 @@ function providerControls(project) {
     return paint();
   }, "setup:open");
   toggleBtn.setAttribute("aria-expanded", "false");
-  head.append(
+  head.append(el("span", "gap"),
     ghostBtn(uiText("setup_guide"), () => openWelcome(project), "setup:wizard"),
     toggleBtn,
   );
-  block.append(head, langGrid, output);
+  block.append(head, el("p", "desc", uiText("settings_models_desc")), output);
   if (providerSetup && !providerSetup.ready.length) paint(providerSetup);
   return block;
 }
@@ -129,7 +134,7 @@ function providerControls(project) {
 function welcomeEl() {
   const project = view.project, wrap = el("div", "wizard");
   const head = el("div", "whead");
-  head.append(el("h2", null, uiText("welcome_title")), el("p", "desc", uiText("welcome_subtitle")));
+  head.append(el("p", "desc", uiText("welcome_subtitle")));
   const banner = el("div", "wbanner", uiText("checking_providers"));
   const body = el("div");
   const statusNote = el("p", "note");
@@ -439,7 +444,7 @@ function settingsEl() {
   });
   paint();
   const hb = el("div"); hb.id = "healthBox";
-  sec.append(el("p", "desc", uiText("settings_lead", { project: p })), providerControls(p), templateSettings(p), body, msg, hb);
+  sec.append(el("p", "desc", uiText("settings_lead", { project: p })), providerControls(p), body, msg, templateSettings(p), generalSettings(p), hb);
   wrap.append(sec); return wrap;
 }
 async function memoryAct(id, action) {
