@@ -26,6 +26,18 @@ def validate(argv, timeout):
         raise ValueError("El límite de pruebas debe estar entre 1 y 3600 segundos.")
 
 
+def python_for_projects() -> str:
+    """Return the Python that runs project tests: this one, unless it is the private copy of the Windows installer."""
+    exe = Path(sys.executable)
+    if exe.with_name("chorastra-runtime.txt").is_file():
+        for folder in os.environ.get("PATH", "").split(os.pathsep):
+            found = Path(folder) / "python.exe"
+            # Windows ships an empty python.exe that only opens the Store.
+            if folder and found.is_file() and found.stat().st_size and found.parent != exe.parent:
+                return str(found)
+    return str(exe.with_name("python.exe") if exe.name.lower() == "pythonw.exe" else exe)
+
+
 def run(argv: list[str], cwd: Path, timeout: int) -> dict:
     start = time.monotonic()
     rc, note = None, ""
@@ -35,8 +47,7 @@ def run(argv: list[str], cwd: Path, timeout: int) -> dict:
         try:
             cmd = argv[0]
             if cmd.lower() == "python":
-                exe = Path(sys.executable)
-                cmd = str(exe.with_name("python.exe") if exe.name.lower() == "pythonw.exe" else exe)
+                cmd = python_for_projects()
             else:
                 cmd = adapters.native_exe(cmd)
             with subprocess.Popen([cmd, *argv[1:]], cwd=cwd, env=adapters.clean_env(),
