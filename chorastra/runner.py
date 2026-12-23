@@ -14,6 +14,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import messages
 from .adapters import Adapter
 from .store import Store
 
@@ -135,7 +136,7 @@ def _run_attempt(store, task_id, attempt_id, adapter, prompt, model, workdir, ti
     opts = {k: v for k, v in (opts or {}).items() if k != "images" or v}   # without images, drop the key too
     if opts.get("images") and not adapter.vision:      # second barrier after admit(): never send images blindly
         store.attempt_finish(attempt_id, "failed", error_class="admission",
-                             error=f"{adapter.name} no tiene visión: no recibe imágenes")
+                             error=messages.text("err_no_vision", name=adapter.name))
         return
     try:
         spec = adapter.spec(prompt, model, **opts)
@@ -165,7 +166,7 @@ def _run_attempt(store, task_id, attempt_id, adapter, prompt, model, workdir, ti
     try:
         store.attempt_running(attempt_id, proc.pid)
         if os.name == "nt" and not resume_process(proc):
-            raise OSError("no se pudo reanudar el proceso suspendido")
+            raise OSError(messages.text("err_resume"))
         threading.Thread(target=_feed_stdin, args=(proc, spec.stdin), daemon=True).start()
         deadline = time.time() + timeout_s
         out, err, ended = None, None, None
@@ -243,7 +244,8 @@ def _run_attempt(store, task_id, attempt_id, adapter, prompt, model, workdir, ti
     harden_posix(workdir / "stderr.txt", 0o600)
     if ended:
         store.attempt_finish(attempt_id, ended, error_class=ended, exit_code=proc.returncode,
-                             error=f"Intento detenido ({ended}); proceso {proc.pid} terminado. {err or ''}"[:2000])
+                             error=messages.text("err_attempt_stopped", reason=ended, pid=proc.pid,
+                                                 detail=err or "")[:2000])
         return
     res = adapter.parse(out or "", err or "", proc.returncode)
     if not adapter.simulated:              # quota reported by the client itself in this response

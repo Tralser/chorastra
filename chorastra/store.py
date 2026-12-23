@@ -9,6 +9,8 @@ import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import messages
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS tasks (
   id TEXT PRIMARY KEY,
@@ -106,7 +108,6 @@ class Store:
                 from .task_metadata import migrate_task_metadata
                 migrate_task_metadata(c, self.path)
         except sqlite3.DatabaseError as e:
-            from . import messages
             from .policy import PolicyError
             raise PolicyError(messages.text("cli_err_db_corrupt", path=self.path, error=e)) from e
 
@@ -121,7 +122,6 @@ class Store:
         except sqlite3.DatabaseError as e:
             if c is not None:
                 c.close()
-            from . import messages
             from .policy import PolicyError
             raise PolicyError(messages.text("cli_err_db_corrupt", path=self.path, error=e)) from e
         try:
@@ -181,10 +181,10 @@ class Store:
             row = c.execute("SELECT task_id, status, superseded_by, prompt_sha, prompt_chars FROM attempts "
                             "WHERE id=?", (old_aid,)).fetchone()
         if not row:
-            raise LookupError(f"No existe {old_aid}")
+            raise LookupError(messages.text("err_missing", id=old_aid))
         if row["status"] not in TERMINAL_ATTEMPT or row["status"] == "succeeded" or row["superseded_by"]:
-            raise ValueError(f"{old_aid} está '{row['status']}'"
-                             + (" y ya fue relevado" if row["superseded_by"] else "") + ": no se reasigna.")
+            key = "err_attempt_replaced" if row["superseded_by"] else "err_attempt_state"
+            raise ValueError(messages.text(key, attempt=old_aid, state=row["status"]))
         new = self.add_attempt(row["task_id"], provider, model, simulated, row["prompt_sha"], row["prompt_chars"])
         with self.tx() as c:
             c.execute("UPDATE attempts SET superseded_by=? WHERE id=?", (new, old_aid))
@@ -231,7 +231,7 @@ class Store:
                 self.event(c, "attempt.starting", row["task_id"], aid, owner_pid=os.getpid())
                 cancelled = False
         if cancelled:
-            self.attempt_finish(aid, "cancelled", error_class="cancelled", error="Cancelado antes de lanzar.")
+            self.attempt_finish(aid, "cancelled", error_class="cancelled", error=messages.text("err_cancelled_early"))
             return False
         return True
 
@@ -337,7 +337,7 @@ class Store:
                               "COALESCE(pid,-1)=COALESCE(?,-1)", (r["id"], r["status"], r["pid"])).rowcount
             if n:
                 self.attempt_finish(r["id"], "interrupted", error_class="interrupted",
-                                    error="Proceso ausente al reconciliar; resultado no confirmado.")
+                                    error=messages.text("err_process_lost"))
                 fixed.append(r["id"])
         return fixed
 

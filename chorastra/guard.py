@@ -16,6 +16,7 @@ import re
 import sys
 import time
 
+from . import messages
 from .policy import PolicyError
 
 # Session variables and credentials that must never reach an attempt. Broad denylist instead of
@@ -86,7 +87,7 @@ def attempt_job_root() -> int | None:
         return None
     buf = _PidList()
     if not k.QueryInformationJobObject(None, 3, ctypes.byref(buf), ctypes.sizeof(buf), None):
-        raise PolicyError("No se pudo leer el Job Object de este proceso (fallo cerrado).")
+        raise PolicyError(messages.text("err_job_read"))
     for pid in buf.ids[:buf.listed]:
         h = k.OpenJobObjectW(0x0004, 0, job_name(pid))                # JOB_OBJECT_QUERY
         if not h:
@@ -117,7 +118,7 @@ def process_table() -> dict[int, tuple[int, str]]:
         k.CloseHandle.argtypes = (ctypes.c_void_p,)
         snap = k.CreateToolhelp32Snapshot(0x2, 0)
         if not snap or snap == ctypes.c_void_p(-1).value:
-            raise PolicyError("No se pudo enumerar procesos para comprobar anidamiento (fallo cerrado).")
+            raise PolicyError(messages.text("err_process_list"))
         e = _Entry()
         e.dwSize = ctypes.sizeof(_Entry)
         ok = k.Process32FirstW(snap, ctypes.byref(e))
@@ -144,7 +145,7 @@ def ancestors(pid: int | None = None, table: dict | None = None) -> list[tuple[i
     out, seen = [], set()
     while pid in table and pid not in seen:
         if len(out) >= 256:
-            raise PolicyError("Cadena de procesos anómala (>256 antecesores): anidamiento bloqueado.")
+            raise PolicyError(messages.text("err_process_chain"))
         seen.add(pid)
         ppid, _ = table[pid]
         if ppid in table and ppid not in seen:
@@ -156,18 +157,16 @@ def ancestors(pid: int | None = None, table: dict | None = None) -> list[tuple[i
 def check_nesting(store, chain=None, job_probe=attempt_job_root):
     """Reject if this chorastra runs inside a chorastra attempt: by env var, Job Object, or ancestor process."""
     if _depth():
-        raise PolicyError(f"chorastra invocado desde el intento {os.environ.get('CHORASTRA_ATTEMPT', '?')}: el anidamiento está "
-                          f"bloqueado (un agente no puede lanzar más agentes).")
+        raise PolicyError(messages.text("err_nested_attempt", attempt=os.environ.get('CHORASTRA_ATTEMPT', '?')))
     root = job_probe()
     if root:
-        raise PolicyError(f"chorastra se está ejecutando dentro del Job Object de un intento (PID raíz {root}): "
-                          f"anidamiento bloqueado.")
+        raise PolicyError(messages.text("err_nested_job", pid=root))
     running = store.query("SELECT id, pid FROM attempts WHERE status IN ('running','starting') AND pid IS NOT NULL")
     chain = ancestors() if chain is None else chain
     pids = {p for p, _ in chain}
     hit = [r["id"] for r in running if r["pid"] in pids]
     if hit:
-        raise PolicyError(f"chorastra se está ejecutando dentro del intento {hit[0]}: anidamiento bloqueado.")
+        raise PolicyError(messages.text("err_nested_inside", attempt=hit[0]))
 
 
 def running_inside(environ=None, chain=None) -> set[str]:
@@ -186,13 +185,11 @@ def check_self_call(adapter, allow_self: bool, inside: set[str], interactive: bo
         return
     if allow_self:
         interactive = sys.stdin.isatty() if interactive is None else interactive
-        if interactive and ask(f"Vas a enviar a {adapter.name} desde una sesión de {adapter.name} (misma "
-                               f"suscripción). Escribe SI para confirmar: ").strip().upper() == "SI":
+        question = messages.text("guard_self_confirm", name=adapter.name, same=adapter.name)
+        if interactive and ask(question).strip().upper() in ("YES", "SI", "SÍ"):
             return
-        raise PolicyError("--allow-self exige una terminal interactiva y confirmación escrita.")
-    raise PolicyError(f"Estás dentro de una sesión de {adapter.name}: enviarle desde aquí gasta la misma "
-                      f"suscripción otra vez y paga de nuevo el arranque. Hazlo en la propia sesión o elige "
-                      f"otro proveedor.")
+        raise PolicyError(messages.text("err_allow_self"))
+    raise PolicyError(messages.text("err_self_call", name=adapter.name))
 
 
 def check_spend(store, cfg, adapter, now=None, planned=1, est_tokens=0, commercial=("codex", "agy", "claude")):
@@ -208,13 +205,12 @@ def check_spend(store, cfg, adapter, now=None, planned=1, est_tokens=0, commerci
                     f"a.provider IN ({marks}) AND COALESCE(a.started_at, t.created_at)>?",
                     (*commercial, now - window))[0]["n"]
     if n + planned > limit:
-        raise PolicyError(f"Freno de ráfaga: {n} intentos comerciales en {window // 60} min + {planned} nuevos "
-                          f"superan el límite {limit}. Si no es un bucle, espera unos minutos.")
+        raise PolicyError(messages.text("err_burst", used=n, minutes=window // 60, planned=planned, limit=limit))
     budget = (cfg.get("daily_input_budget") or {}).get(adapter.name)
     if budget:
         used = store.query("SELECT COALESCE(sum(COALESCE(json_extract(usage,'$.input_total'), prompt_chars/4)),0) s "
                            "FROM attempts WHERE provider=? AND simulated=0 AND COALESCE(started_at, ?)>?",
                            (adapter.name, now, now - 86400))[0]["s"]
         if used + est_tokens > budget:
-            raise PolicyError(f"Presupuesto diario de {adapter.name}: {used:,} usados + ~{est_tokens:,} de este envío "
-                              f"superan {budget:,} tokens de entrada en 24 h (config.daily_input_budget).")
+            raise PolicyError(messages.text("err_daily_budget", name=adapter.name, used=used,
+                                            estimate=est_tokens, budget=budget))

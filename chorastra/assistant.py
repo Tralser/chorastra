@@ -6,6 +6,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from . import messages
 from .adapters import git_exe
 from .policy import PolicyError, is_protected
 
@@ -16,52 +17,27 @@ MAX_ENTRIES = 5000
 MAX_ROOT_FILES = 12
 MAX_AGENTS_LINES = 60
 
-AGENTS_TEMPLATE = """# Proyecto
-
-Qué es: (describe brevemente el proyecto).
-
-## Cómo retomar
-
-Lee la ficha de la tarea en `tasks/` y, si no basta, `RELEVO.md` (estado generado).
-
-## Reglas
-
-- Un solo archivo de instrucciones: `AGENTS.md` (≤ 60 líneas).
-- No crear `CLAUDE.md` al lado de `AGENTS.md`.
-- Las guías largas van en `docs/` y se enlazan desde aquí; no se copian.
-
-## Índice
-
-- `docs/DECISIONES.md` — decisiones de diseño numeradas.
-- `tasks/` — fichas de trabajo (`<ID>.json`).
-- `tests/` — pruebas unitarias.
-"""
-
 GITIGNORE_TEMPLATE = """.state/
 .env
 __pycache__/
 *.pyc
 .venv/
 """
+DECISION_LOGS = ("DECISIONS.md", "DECISIONES.md")
 
-DECISIONES_TEMPLATE = """# Decisiones
 
-## D1. Estructura inicial del proyecto
-
-- **Contexto:** Se inicia el proyecto siguiendo la estructura recomendada.
-- **Decisión:** Mantener `AGENTS.md` corto (≤ 60 líneas), fichas en `tasks/` y decisiones en `docs/DECISIONES.md`.
-- **Consecuencia:** Menor consumo de contexto y trazabilidad clara.
-"""
-
-EJEMPLO_TASK = {
-    "id": "EJEMPLO",
-    "objetivo": "Definir la primera tarea del proyecto",
-    "alcance": "Acotar los archivos y el resultado esperado",
-    "archivos": ["AGENTS.md", "docs/DECISIONES.md"],
-    "aceptacion": ["Pruebas unitarias pasando"],
-    "permisos": {"leer": True, "escribir": True, "ejecutar": False},
-    "proximo_paso": "Editar esta ficha con los datos reales de la tarea",
-}
+def _example_task(t) -> str:
+    """Example task sheet in the installation language. Its keys are the format that `chorastra` reads."""
+    task = {
+        "id": t("scaffold_task_id"),
+        "objetivo": t("scaffold_task_objective"),
+        "alcance": t("scaffold_task_scope"),
+        "archivos": ["AGENTS.md", f"docs/{t('scaffold_decisions_file')}"],
+        "aceptacion": [t("scaffold_task_acceptance")],
+        "permisos": {"leer": True, "escribir": True, "ejecutar": False},
+        "proximo_paso": t("scaffold_task_next"),
+    }
+    return json.dumps(task, indent=2, ensure_ascii=False) + "\n"
 
 
 def _scan_tree(root: Path) -> tuple[list[Path], list[Path]]:
@@ -106,7 +82,6 @@ def _line_count(path: Path) -> int:
 
 def diagnosticar(carpeta: str | Path, cfg=None) -> dict:
     """Inspects a folder without modifying anything and returns findings and proposals."""
-    from . import messages
     t = lambda key, **kw: messages.text(key, cfg, **kw)
     root = Path(carpeta).resolve()
     exists = root.exists() and root.is_dir()
@@ -128,7 +103,7 @@ def diagnosticar(carpeta: str | Path, cfg=None) -> dict:
     gitignore_path = root / ".gitignore"
     has_gitignore = gitignore_path.is_file()
     has_docs = (root / "docs").is_dir()
-    has_decisiones = (root / "docs" / "DECISIONES.md").is_file()
+    has_decisiones = any((root / "docs" / name).is_file() for name in DECISION_LOGS)
     tasks_dir = root / "tasks"
     has_tasks_json = tasks_dir.is_dir() and any(
         p.is_file() and p.suffix.lower() == ".json" for p in tasks_dir.iterdir()
@@ -212,17 +187,18 @@ def diagnosticar(carpeta: str | Path, cfg=None) -> dict:
         propuestas.append(item)
 
     if not has_agents:
-        add_prop("crear", "AGENTS.md", t("init_prop_agents"), contenido=AGENTS_TEMPLATE)
+        add_prop("crear", "AGENTS.md", t("init_prop_agents"), contenido=t("scaffold_agents"))
     if not has_gitignore:
         add_prop("crear", ".gitignore", t("init_prop_gitignore"), contenido=GITIGNORE_TEMPLATE)
     if not has_decisiones:
-        add_prop("crear", "docs/DECISIONES.md", t("init_prop_decisions"), contenido=DECISIONES_TEMPLATE)
-    if not (root / "tasks" / "EJEMPLO.json").exists() and not has_tasks_json:
+        add_prop("crear", f"docs/{t('scaffold_decisions_file')}", t("init_prop_decisions"),
+                 contenido=t("scaffold_decisions"))
+    if not has_tasks_json:
         add_prop(
             "crear",
-            "tasks/EJEMPLO.json",
+            f"tasks/{t('scaffold_task_id')}.json",
             t("init_prop_example_task"),
-            contenido=json.dumps(EJEMPLO_TASK, indent=2, ensure_ascii=False) + "\n",
+            contenido=_example_task(t),
         )
     if not has_git:
         add_prop("git_init", ".git", t("init_prop_git_init"))
@@ -256,17 +232,16 @@ def _dentro(root: Path, rel: str) -> Path:
     """Resolves a proposal path, ensuring it stays inside the folder (a tampered proposal cannot escape)."""
     dest = (root / rel).resolve()
     if dest != root and root not in dest.parents:
-        raise PolicyError(f"Ruta fuera de la carpeta: {rel}")
+        raise PolicyError(messages.text("err_path_outside", path=rel))
     return dest
 
 
 def aplicar(carpeta: str | Path, diag: dict, aprobadas: set[int], cfg=None) -> list[dict]:
     """Applies only approved proposals without overwriting existing files."""
-    from . import messages
     t = lambda key, **kw: messages.text(key, cfg, **kw)
     root = Path(carpeta).resolve()
     if is_protected(root):
-        raise PolicyError(f"Carpeta protegida: {root}")
+        raise PolicyError(messages.text("err_folder_protected", path=root))
     resultados: list[dict] = []
 
     for prop in diag.get("propuestas", []):
@@ -328,7 +303,6 @@ def aplicar(carpeta: str | Path, diag: dict, aprobadas: set[int], cfg=None) -> l
 def _parse_aprobar(raw: str | None, cfg=None) -> set[int]:
     if not raw:
         return set()
-    from . import messages
     out: set[int] = set()
     for part in raw.split(","):
         part = part.strip()
@@ -343,7 +317,7 @@ _TYPE_KEYS = {"crear": "init_prop_type_create", "mover": "init_prop_type_move", 
 
 
 def cmd_nuevo(args) -> int:
-    from . import messages, term
+    from . import term
     from .policy import load_config, state_home
     cfg = load_config(state_home())
     t = lambda key, **kw: messages.text(key, cfg, **kw)
@@ -396,7 +370,6 @@ def cmd_nuevo(args) -> int:
 
 def register(subparsers, labels: dict[str, str] | None = None) -> None:
     import argparse
-    from . import messages
     if labels is None:
         labels = messages.catalog(messages.installation_language())
     p = subparsers.add_parser("init", help=labels["cli_help_new"])

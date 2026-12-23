@@ -17,6 +17,8 @@ from chorastra.memory import fold, terms
 from chorastra.policy import PolicyError, atomic_write_bytes
 from chorastra.sessions import answer_of, turns, valid
 
+from . import messages
+
 MAX_INSTRUCCIONES_CHARS = 20_000
 MAX_CONOCIMIENTO_BYTES = 512 * 1024
 MAX_FRAGMENTO_CHARS = 800
@@ -48,9 +50,9 @@ _NOMBRE_SIMPLE_RE = re.compile(r"^[\w.-]+$")
 _SANITIZAR_RE = re.compile(r"[^\w.-]")
 
 
-def _validar_nombre(valor: str, etiqueta: str) -> str:
+def _validar_nombre(valor: str, error: str) -> str:
     if not isinstance(valor, str) or not valid(valor):
-        raise PolicyError(f"{etiqueta} inválido: {valor!r}")
+        raise PolicyError(messages.text(error, name=valor))
     return valor
 
 
@@ -98,7 +100,7 @@ def _formatear_fecha_local(valor) -> str:
 
 
 def carpeta(home: str | Path, proyecto: str) -> Path:
-    _validar_nombre(proyecto, "Proyecto")
+    _validar_nombre(proyecto, "err_project")
     if _NOMBRE_SIMPLE_RE.fullmatch(proyecto):
         slug = proyecto
     else:
@@ -117,10 +119,10 @@ def leer_instrucciones(home: str | Path, p: str) -> str:
 
 def guardar_instrucciones(home: str | Path, p: str, texto: str) -> None:
     if not isinstance(texto, str):
-        raise PolicyError("Las instrucciones deben ser una cadena de texto")
+        raise PolicyError(messages.text("err_instructions_text"))
     if len(texto) > MAX_INSTRUCCIONES_CHARS:
         raise PolicyError(
-            f"Las instrucciones superan el máximo de {MAX_INSTRUCCIONES_CHARS} caracteres"
+            messages.text("err_instructions_size", limit=MAX_INSTRUCCIONES_CHARS)
         )
     base = carpeta(home, p)
     ruta = base / "instrucciones.md"
@@ -142,7 +144,6 @@ def _parece_credencial(src: Path) -> bool:
 
 
 def agregar_conocimiento(home: str | Path, p: str, origen: str | Path) -> dict:
-    from . import messages
     from .policy import is_protected
 
     base = carpeta(home, p)
@@ -153,28 +154,28 @@ def agregar_conocimiento(home: str | Path, p: str, origen: str | Path) -> dict:
     if is_protected(src_res) or _parece_credencial(src_res):
         raise PolicyError(messages.text("sec_credential_file_rejected", name=src.name, home=Path(home)))
     if not src_res.is_file():
-        raise PolicyError(f"Archivo de origen inexistente: {src}")
+        raise PolicyError(messages.text("err_source_missing", path=src))
     ext = src.suffix.lower()
     if ext not in EXTENSIONES_CONOCIMIENTO:
-        raise PolicyError(f"Extensión no permitida para conocimiento: {ext!r}")
+        raise PolicyError(messages.text("err_knowledge_extension", extension=ext))
 
     tamano = src_res.stat().st_size
     if tamano > MAX_CONOCIMIENTO_BYTES:
         raise PolicyError(
-            f"El archivo supera el máximo permitido de {MAX_CONOCIMIENTO_BYTES} bytes"
+            messages.text("err_knowledge_size", limit=MAX_CONOCIMIENTO_BYTES)
         )
 
     raw = src_res.read_bytes()
     if len(raw) > MAX_CONOCIMIENTO_BYTES:
         raise PolicyError(
-            f"El archivo supera el máximo permitido de {MAX_CONOCIMIENTO_BYTES} bytes"
+            messages.text("err_knowledge_size", limit=MAX_CONOCIMIENTO_BYTES)
         )
     if b"\x00" in raw:
-        raise PolicyError("El archivo contiene bytes nulos y no es texto válido")
+        raise PolicyError(messages.text("err_file_null"))
     try:
         decoded = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
-        raise PolicyError("El archivo no es UTF-8 válido") from exc
+        raise PolicyError(messages.text("err_file_utf8")) from exc
     from .bundle import contains_secret
     if contains_secret(decoded):
         raise PolicyError(messages.text("sec_secret_content_rejected", name=src.name, home=Path(home)))
@@ -228,7 +229,7 @@ def quitar_conocimiento(home: str | Path, p: str, nombre: str) -> bool:
         or ".." in nombre
         or Path(nombre).name != nombre
     ):
-        raise PolicyError(f"Nombre de archivo inválido: {nombre!r}")
+        raise PolicyError(messages.text("err_file_name", name=nombre))
 
     dir_con = base / "conocimiento"
     if not dir_con.is_dir():
@@ -238,7 +239,7 @@ def quitar_conocimiento(home: str | Path, p: str, nombre: str) -> bool:
     try:
         objetivo.resolve().relative_to(dir_con.resolve())
     except ValueError as exc:
-        raise PolicyError(f"Ruta fuera de conocimiento: {nombre!r}") from exc
+        raise PolicyError(messages.text("err_knowledge_path", name=nombre)) from exc
 
     if not objetivo.is_file():
         return False
@@ -435,13 +436,13 @@ def migrate(c: sqlite3.Connection) -> None:
 
 
 def renombrar(store, p: str, s: str, titulo: str) -> None:
-    _validar_nombre(p, "Proyecto")
-    _validar_nombre(s, "Sesión")
+    _validar_nombre(p, "err_project")
+    _validar_nombre(s, "err_chat")
     if not isinstance(titulo, str):
-        raise PolicyError("El título debe ser una cadena de texto")
+        raise PolicyError(messages.text("err_title_text"))
     limpio = titulo.strip()
     if not (1 <= len(limpio) <= 80):
-        raise PolicyError("El título debe tener entre 1 y 80 caracteres tras strip")
+        raise PolicyError(messages.text("err_title_size"))
 
     ahora = time.time()
     with store.tx() as c:
@@ -459,8 +460,8 @@ def renombrar(store, p: str, s: str, titulo: str) -> None:
 
 
 def fijar(store, p: str, s: str, fijado: bool) -> None:
-    _validar_nombre(p, "Proyecto")
-    _validar_nombre(s, "Sesión")
+    _validar_nombre(p, "err_project")
+    _validar_nombre(s, "err_chat")
     pin_val = 1 if fijado else 0
     ahora = time.time()
     with store.tx() as c:
@@ -484,10 +485,10 @@ def archivar(store, p: str, s: str, estado: str | None) -> None:
     """Hides a chat (archivado) or moves it to trash (eliminado); None makes it visible again.
 
     Never deletes tasks: spend and quota history is preserved."""
-    _validar_nombre(p, "Proyecto")
-    _validar_nombre(s, "Sesión")
+    _validar_nombre(p, "err_project")
+    _validar_nombre(s, "err_chat")
     if estado not in ESTADOS:
-        raise PolicyError(f"Estado no válido: {estado!r}; se espera archivado, eliminado o nada")
+        raise PolicyError(messages.text("err_chat_state", state=estado))
     with store.tx() as c:
         migrate(c)
         c.execute(
@@ -563,18 +564,18 @@ def buscar(
     store, texto: str, project: str | None = None, limite: int = 30
 ) -> list[dict]:
     if not isinstance(texto, str):
-        raise PolicyError("El texto de búsqueda debe ser una cadena")
+        raise PolicyError(messages.text("err_search_text"))
     consulta = texto.strip()
     if len(consulta) < 2:
-        raise PolicyError("El texto de búsqueda debe tener al menos 2 caracteres")
+        raise PolicyError(messages.text("err_search_short"))
     if project is not None:
-        _validar_nombre(project, "Proyecto")
+        _validar_nombre(project, "err_project")
     if limite <= 0:
         return []
 
     aguja = fold(consulta)
     if len(aguja) < 2:
-        raise PolicyError("El texto de búsqueda debe tener al menos 2 caracteres")
+        raise PolicyError(messages.text("err_search_short"))
 
     aciertos: list[dict] = []
 
@@ -667,8 +668,8 @@ def buscar(
 
 def exportar(store, p: str, s: str, *, home: Path | None = None) -> str:
     from .bundle import sanitize_text
-    _validar_nombre(p, "Proyecto")
-    _validar_nombre(s, "Sesión")
+    _validar_nombre(p, "err_project")
+    _validar_nombre(s, "err_chat")
     state_dir = Path(home) if home is not None else store.path.parent
 
     meta = meta_sesiones(store).get((p, s))
@@ -678,7 +679,7 @@ def exportar(store, p: str, s: str, *, home: Path | None = None) -> str:
     lineas = [
         f"# {titulo}",
         "",
-        f"Proyecto: {p} · Sesión: {s}",
+        messages.text("export_header", home=home, project=p, session=s),
     ]
 
     for indice, turno in enumerate(turns(store, p, s), start=1):
@@ -690,18 +691,18 @@ def exportar(store, p: str, s: str, *, home: Path | None = None) -> str:
         lineas.extend(
             [
                 "",
-                f"## Turno {indice} · {fecha}",
+                messages.text("export_turn", home=home, number=indice, date=fecha),
                 "",
-                "**Usuario**",
+                messages.text("export_user", home=home),
                 "",
                 pregunta,
                 "",
             ]
         )
         if prov is not None and output is not None:
-            lineas.extend([f"**Respuesta ({prov})**", "", output])
+            lineas.extend([messages.text("export_answer", home=home, provider=prov), "", output])
         else:
-            estado = turno.get("status") or "desconocido"
-            lineas.append(f"_(sin respuesta: {estado})_")
+            estado = turno.get("status") or messages.text("state_unknown")
+            lineas.append(messages.text("export_no_answer", home=home, state=estado))
 
     return "\n".join(lineas)

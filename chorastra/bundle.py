@@ -247,7 +247,7 @@ def prepare_export(
     exclude: set[str] | frozenset[str] | None = None,
 ) -> tuple[dict, dict[str, bytes]]:
     """Build both the human-readable preview and sanitized file payloads without writing to disk (0 tokens)."""
-    projects._validar_nombre(project, "Project")
+    projects._validar_nombre(project, "err_project")
     excl = {p for p in (exclude or ()) if p in EXPORT_OPTIONAL_PARTS}
     t = lambda key, **kw: messages.text(key, cfg, **kw)
     secrets_n = 0
@@ -505,7 +505,7 @@ def import_bundle(
         raise PolicyError(messages.text("cli_bundle_err_zip", cfg, reason="unsupported bundle format"))
 
     project = target_project or manifest.get("project")
-    projects._validar_nombre(project, "Project")
+    projects._validar_nombre(project, "err_project")
 
     template_entries = _read_templates(entries, home, cfg, user_home)
     summary = {

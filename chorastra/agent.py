@@ -339,7 +339,7 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
     cfgp = permissions.get(home_p, proyecto)
     modo = modo or cfgp["modo"]
     if modo not in permissions.MODES:
-        raise PolicyError(f"Modo inválido: {modo!r}")
+        raise PolicyError(messages.text("err_mode", mode=modo))
     if isinstance(adapter, CodexAgent):
         permissions.flags("codex", modo, cfgp["herramientas"])
     note = _TASK_NOTE if permissions.writes(modo) else (
@@ -356,17 +356,17 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
     if continue_from:
         src_task, _ = store.task(continue_from)
         if not src_task or src_task.get("kind") != "agent":
-            raise PolicyError(f"Task {continue_from} is not an agent task.")
+            raise PolicyError(messages.text("err_not_agent_task", task=continue_from))
         src_meta = json.loads(src_task.get("meta") or "{}")
         if src_meta.get("discarded"):
-            raise PolicyError(f"Working copy for {continue_from} was already discarded.")
+            raise PolicyError(messages.text("err_copy_gone_discarded", task=continue_from))
         if src_meta.get("applied"):
-            raise PolicyError(f"Working copy for {continue_from} was already applied.")
+            raise PolicyError(messages.text("err_copy_gone_applied", task=continue_from))
         src_info = info_of(store, continue_from, cfg, home=home_p)
         if Path(src_info["folder"]).resolve() != Path(folder).resolve():
-            raise PolicyError("Cannot continue a working copy from a different folder.")
+            raise PolicyError(messages.text("err_copy_other_folder"))
         if not Path(src_info["work"]).exists():
-            raise PolicyError(f"Working copy for {continue_from} no longer exists.")
+            raise PolicyError(messages.text("err_copy_gone", task=continue_from))
         reused_info = {**src_info, "continued_from": continue_from}
     scope = _effective_scope(home_p, proyecto, cli_allow=allow_paths, cli_deny=deny_paths)
     tid, [aid] = store.create_task("agent", task, [{
@@ -468,10 +468,10 @@ def approve_plan(store, cfg: dict, home: Path, tid: str, via: str = "cli", adapt
     task, attempts = store.task(tid)
     meta = json.loads((task or {}).get("meta") or "{}")
     if not task or task.get("kind") != "agent" or permissions.writes(legacy_agent_mode(meta)):
-        raise PolicyError(f"{tid} no es un plan de agente pendiente de aprobación.")
+        raise PolicyError(messages.text("err_agent_plan_not_pending", task=tid))
     att = attempts[-1] if attempts else None
     if not att or att["status"] != "succeeded" or not att.get("output"):
-        raise PolicyError(f"El plan de {tid} no terminó bien: no hay nada que aprobar.")
+        raise PolicyError(messages.text("err_agent_plan_failed", task=tid))
     info = info_of(store, tid, cfg)
     folder = Path(info["folder"]) / info["rel"] if info.get("rel") else Path(info["folder"])
     new = run_agent(store, cfg, home, folder, f"{task['objective']}\n\nApproved plan:\n{att['output']}",

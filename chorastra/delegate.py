@@ -36,7 +36,7 @@ def find_function(source: str, name: str):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
             start = min([d.lineno for d in node.decorator_list] + [node.lineno])
             return start, node.end_lineno
-    raise LookupError(f"Función {name} no encontrada")
+    raise LookupError(messages.text("err_delegate_function", name=name))
 
 
 _SHELL_EXECUTABLES = frozenset({
@@ -88,16 +88,16 @@ def run_tests(cwd, command, timeout=300):
 
 def build_prompt(instruction, rel, func_src, test_hint, previous_error=None):
     parts = [
-        "Tarea de edición acotada. Devuelve SOLO la función completa corregida en un bloque ```python.",
-        "No cambies su nombre ni su firma. No añadas imports ni otras funciones. Sin explicación.",
-        f"Objetivo: {instruction}",
-        f"Archivo: {rel}",
-        "Función actual:", f"```python\n{func_src}\n```",
+        "Small editing task. Return ONLY the complete corrected function in a ```python block.",
+        "Keep its name and signature. Add no imports or other functions. No explanation.",
+        f"Goal: {instruction}",
+        f"File: {rel}",
+        "Current function:", f"```python\n{func_src}\n```",
     ]
     if test_hint:
-        parts += ["Pruebas que deben pasar (extracto):", f"```python\n{test_hint}\n```"]
+        parts += ["Tests that must pass (excerpt):", f"```python\n{test_hint}\n```"]
     if previous_error:
-        parts += ["Tu intento anterior falló con este resultado de pruebas (recortado al final):",
+        parts += ["Your previous attempt failed with this test output (tail only):",
                   f"```\n{previous_error[-1500:]}\n```"]
     return "\n".join(parts)
 
@@ -115,9 +115,9 @@ def delegate(store: Store, adapter, repo: Path, rel: str, func: str, instruction
         raise PolicyError(messages.text("sec_symlink_rejected", path=norm_rel))
     head = git(repo, "rev-parse", "HEAD")
     if base and not head.startswith(base):
-        raise RuntimeError(f"La base declarada {base} no coincide con HEAD {head[:12]}: no se escribe.")
+        raise RuntimeError(messages.text("err_delegate_base", base=base, head=head[:12]))
     if git(repo, "status", "--porcelain"):
-        raise RuntimeError("El repo tiene cambios sin commit: no se delega sobre una base ambigua.")
+        raise RuntimeError(messages.text("err_delegate_dirty"))
     tid, _ = store.create_task("delegate", f"{norm_rel}:{func} — {instruction}", [],
                                meta={"repo": str(repo), "base": head, "file": norm_rel, "function": func,
                                      "tests": test_cmd, "provider": adapter.name})
@@ -138,7 +138,7 @@ def delegate(store: Store, adapter, repo: Path, rel: str, func: str, instruction
         _, atts = store.task(tid)
         att = next(x for x in atts if x["id"] == aid)
         if att["status"] != "succeeded":
-            store.set_task_status(tid, "failed", reason=f"intento {n}: {att['status']}", worktree=str(wt))
+            store.set_task_status(tid, "failed", reason=f"attempt {n}: {att['status']}", worktree=str(wt))
             return tid
         m = CODE_BLOCK.search(att["output"] or "")
         candidate = (m.group(1) if m else att["output"] or "").strip("\n")
@@ -149,7 +149,7 @@ def delegate(store: Store, adapter, repo: Path, rel: str, func: str, instruction
         except SyntaxError as e:
             ok_shape, error = False, f"SyntaxError: {e}"
         if not ok_shape:
-            error = error or "La respuesta no era exactamente una definición de la función pedida."
+            error = error or "The answer was not exactly one definition of the requested function."
             continue
         indent = re.match(r"\s*", lines[a - 1]).group(0)
         new_block = "".join(indent + ln if ln.strip() else ln for ln in candidate.splitlines(keepends=True))
@@ -163,5 +163,5 @@ def delegate(store: Store, adapter, repo: Path, rel: str, func: str, instruction
             return tid
         error = out
         target.write_text(original, encoding="utf-8")  # each attempt starts from the base, not from the previous failure
-    store.set_task_status(tid, "needs_review", worktree=str(wt), reason="pruebas no superadas", last_error=error[-2000:])
+    store.set_task_status(tid, "needs_review", worktree=str(wt), reason="tests not passed", last_error=error[-2000:])
     return tid

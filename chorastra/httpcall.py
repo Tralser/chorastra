@@ -8,12 +8,14 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlparse
 
+from . import messages
+
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        raise urllib.error.HTTPError(req.full_url, code, f"redirección rechazada a {newurl}", headers, fp)
+        raise urllib.error.HTTPError(req.full_url, code, messages.text("err_http_redirect", url=newurl), headers, fp)
 
 
 def fail(msg, cls, rc=1):
@@ -36,7 +38,7 @@ def main():
     p = json.loads(sys.stdin.read())
     u = urlparse(p["url"])
     if u.scheme != "http" or u.hostname not in LOOPBACK:
-        return fail(f"Destino no local rechazado: {u.scheme}://{u.hostname}", "policy", 2)
+        return fail(messages.text("err_http_remote", scheme=u.scheme, host=u.hostname), "policy", 2)
     stream = bool(p.get("stream"))
     body = {"model": p["model"], "messages": [user_message(p)], "stream": stream}
     if p["style"] == "ollama":
@@ -56,9 +58,9 @@ def main():
     except urllib.error.HTTPError as e:
         return fail(f"HTTP {e.code}: {e.read(500)!r}", "rate_limited" if e.code == 429 else "provider_error")
     except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
-        return fail(f"Servicio local no disponible: {e}", "unavailable")
+        return fail(messages.text("err_http_down", detail=e), "unavailable")
     except (http.client.HTTPException, json.JSONDecodeError, OSError) as e:
-        return fail(f"Respuesta inválida: {type(e).__name__}: {e}", "parse_error")
+        return fail(messages.text("err_http_answer", kind=type(e).__name__, detail=e), "parse_error")
     try:
         if p["style"] == "ollama":
             out = data["message"]["content"] if out is None else out
@@ -98,7 +100,7 @@ def leer_stream(r, style: str) -> tuple[str, dict]:
         if not isinstance(ev, dict):
             continue
         if ev.get("error"):
-            raise http.client.HTTPException(f"error del servidor local: {str(ev['error'])[:300]}")
+            raise http.client.HTTPException(messages.text("err_http_server", detail=str(ev['error'])[:300]))
         if style == "ollama":
             piece = (ev.get("message") or {}).get("content") or ""
             if ev.get("done"):

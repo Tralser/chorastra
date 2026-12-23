@@ -67,7 +67,7 @@ def compare(task, attempts) -> dict:
                                                                            ok[j]["output"]).ratio(), 3),
                           "refs_comunes": sorted(ri & rj), "solo_a": sorted(ri - rj), "solo_b": sorted(rj - ri)})
     return {"task": task["id"], "respuestas": items, "pares": pairs,
-            "nota": "Comparación determinista: no juzga corrección; las referencias exclusivas son lo primero a revisar."}
+            "nota": messages.text("compare_note")}
 
 
 def review_prompt(op, task, attempts, with_context=True) -> str:

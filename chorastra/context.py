@@ -11,6 +11,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import messages
 from .adapters import git_exe
 from .policy import MAX_FILE_BYTES, is_protected
 
@@ -35,7 +36,7 @@ class Span:
 def tracked_files(repo: Path) -> set[str]:
     r = subprocess.run([git_exe(), "-C", str(repo), "ls-files", "-z"], capture_output=True)
     if r.returncode:
-        raise RuntimeError(f"{repo} no es un repositorio Git")
+        raise RuntimeError(messages.text("err_not_git", path=repo))
     return {p for p in r.stdout.decode("utf-8").split("\0") if p}
 
 
@@ -121,14 +122,14 @@ def select(repo: Path, terms: list[str], budget: int) -> dict:
                 except SyntaxError:
                     pass
             if rng is None:
-                rng = (max(1, ln - WINDOW), min(len(src_lines), ln + WINDOW), f"líneas cerca de {ln}")
+                rng = (max(1, ln - WINDOW), min(len(src_lines), ln + WINDOW), f"lines near {ln}")
             key = (rel, rng[0], rng[1])
             sp = spans.setdefault(key, Span(rel, rng[0], rng[1], rng[2]))
             sp.terms.add(term)
             sp.hits += 1
     merged = _merge_windows(sorted(spans.values(), key=lambda s: (s.path, s.start)))
     # Code first: a complete symbol is more useful and verifiable than a text window with more terms.
-    ranked = sorted(merged, key=lambda s: (s.label.startswith("líneas"), is_test(s.path), s.label not in s.terms, -len(s.terms), -s.hits,
+    ranked = sorted(merged, key=lambda s: (s.label.startswith("lines"), is_test(s.path), s.label not in s.terms, -len(s.terms), -s.hits,
                                            s.end - s.start))
     chosen, omitted, used = [], [], 0
     for s in ranked:
@@ -154,7 +155,7 @@ def _merge_windows(spans: list[Span]) -> list[Span]:
     for s in spans:
         prev = out[-1] if out else None
         if (prev and prev.path == s.path and s.start <= prev.end + 1
-                and prev.label.startswith("líneas") and s.label.startswith("líneas")):
+                and prev.label.startswith("lines") and s.label.startswith("lines")):
             prev.end = max(prev.end, s.end)
             prev.terms |= s.terms
             prev.hits += s.hits

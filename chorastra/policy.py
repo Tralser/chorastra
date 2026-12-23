@@ -9,6 +9,8 @@ import tempfile
 from functools import lru_cache
 from pathlib import Path
 
+from . import messages
+
 _CREDENTIAL_PARTS = frozenset({
     ".ssh", ".aws", ".gnupg", ".azure", ".kube", ".docker", "secrets", "credentials", ".state",
 })
@@ -135,7 +137,7 @@ def _owner_rules(path: Path, mtime: int, size: int) -> dict:
                 raise ValueError(f"{key} must be a list of nonempty strings")
         return rules
     except (OSError, ValueError) as e:
-        raise PolicyError(f"Invalid local protection file {path}: {e}") from e
+        raise PolicyError(messages.text("err_protection_file", path=path, detail=e)) from e
 
 
 def owner_restrictions(key: str) -> set[str]:
@@ -149,7 +151,7 @@ def owner_restrictions(key: str) -> set[str]:
         except FileNotFoundError:
             continue
         except OSError as e:
-            raise PolicyError(f"Cannot read local protection file {path}: {e}") from e
+            raise PolicyError(messages.text("err_protection_read", path=path, detail=e)) from e
         result.update(value.casefold() for value in _owner_rules(path, st.st_mtime_ns, st.st_size).get(key, ()))
     return result
 
@@ -166,7 +168,6 @@ class PolicyError(ValueError):
 
 
 def load_config(home: Path) -> dict:
-    from . import messages
     p = home / "config.json"
     if not p.exists():
         p.write_text(json.dumps(DEFAULT_CONFIG, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -216,14 +217,12 @@ def load_config(home: Path) -> dict:
 def check_vision(adapter, images: int, cfg: dict | None = None) -> None:
     """Contract rule, also enforced for simulated adapters: images only go to a vision-capable adapter."""
     if images and not getattr(adapter, "vision", False):
-        from . import messages
         raise PolicyError(messages.text("policy_err_no_vision", cfg, provider=adapter.name))
 
 
 def admit(cfg: dict, adapter, data_class: str, images: int = 0, *, allow_disabled_commercial: bool = False):
     """Raise PolicyError if the attempt is not authorized. No implicit exceptions.
     `images` is the number of attached images: only a vision-capable adapter may receive them."""
-    from . import messages
     if data_class not in DATA_CLASSES:
         raise PolicyError(messages.text("policy_err_unknown_data", cfg, data=repr(data_class)))
     check_vision(adapter, images, cfg)
@@ -252,32 +251,30 @@ def build_context(files: list[str], budget: int) -> tuple[str, list[dict]]:
         raw_p = Path(path)
         p = raw_p.resolve()
         if is_protected(raw_p) or is_protected(p):
-            raise PolicyError(f"Ruta protegida: {p}")
+            raise PolicyError(messages.text("err_path_protected", path=p))
         if is_credential_path(p):
-            from . import messages
             raise PolicyError(messages.text("sec_credential_file_rejected", name=p.name))
         if not p.is_file():
-            raise PolicyError(f"No es un archivo: {p}")
+            raise PolicyError(messages.text("err_not_file", path=p))
         if p.stat().st_size > MAX_FILE_BYTES:
-            raise PolicyError(f"{p.name} supera {MAX_FILE_BYTES} bytes; adjunta un rango.")
+            raise PolicyError(messages.text("err_file_big", name=p.name, limit=MAX_FILE_BYTES))
         raw = p.read_bytes()
         sha = hashlib.sha256(raw).hexdigest()[:16]
         try:
             lines = raw.decode("utf-8").splitlines()
         except UnicodeDecodeError:
-            raise PolicyError(f"{p.name} no es texto UTF-8; no se adjunta alterado.")
+            raise PolicyError(messages.text("err_not_utf8", name=p.name))
         a, b = rng if rng else (1, len(lines))
         if not (1 <= a <= b <= max(len(lines), 1)):
-            raise PolicyError(f"Rango {a}-{b} inválido para {p.name} ({len(lines)} líneas).")
+            raise PolicyError(messages.text("err_range", start=a, end=b, name=p.name, lines=len(lines)))
         body = "\n".join(lines[a - 1:b])
         from .bundle import contains_secret
         if contains_secret(body):
-            from . import messages
             raise PolicyError(messages.text("sec_secret_content_rejected", name=p.name))
-        block = f"--- {p.name} (líneas {a}-{b}, sha256:{sha}) ---\n{body}"
+        block = f"--- {p.name} (lines {a}-{b}, sha256:{sha}) ---\n{body}"
         total += len(block) + 2
         if total > budget:
-            raise PolicyError(f"El contexto excede {budget} caracteres en {p.name}; selecciona rangos o divide.")
+            raise PolicyError(messages.text("err_context_budget", limit=budget, name=p.name))
         refs.append({"path": str(p), "sha256_16": sha, "lines": [a, b], "chars": len(body)})
         parts.append(block)
     return "\n\n".join(parts), refs

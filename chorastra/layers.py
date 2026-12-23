@@ -13,6 +13,7 @@ import sqlite3
 import time
 from typing import Callable
 
+from . import messages
 from .memory import terms
 
 PRESUPUESTOS: dict[str, dict[str, int]] = {
@@ -136,7 +137,7 @@ def _ejecutar_resumidor(
         try:
             texto, fuente = resumidor(previo, turnos, max_chars)
             if not isinstance(texto, str) or not texto.strip():
-                raise ValueError("resumidor devolvió texto vacío")
+                raise ValueError(messages.text("err_summary_empty"))
             source = str(fuente or "local")
         except Exception as exc:
             error = str(exc) or type(exc).__name__
@@ -184,7 +185,7 @@ def paquete(
 ) -> dict:
     """Builds the layered context package and folds turns when applicable."""
     if presupuesto not in PRESUPUESTOS:
-        raise ValueError(f"Presupuesto desconocido: {presupuesto!r}")
+        raise ValueError(messages.text("err_budget_unknown", value=presupuesto))
     cfg = PRESUPUESTOS[presupuesto]
 
     enumerados = list(enumerate(turnos, start=1))

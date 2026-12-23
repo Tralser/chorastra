@@ -14,6 +14,7 @@ import subprocess
 import time
 from datetime import datetime
 
+from . import messages
 from .policy import PolicyError, admit, in_auto
 
 AGY_LINE = re.compile(r"^(.+?)\t(.+?)\t(\d+)%(?:\t(\S+))?$")
@@ -90,7 +91,8 @@ def refresh_agy(store) -> dict:
                        timeout=60, stdin=subprocess.DEVNULL)
     rows = parse_agy_usage(r.stdout)
     if r.returncode != 0 or not rows:     # a failed observation cannot pass as valid
-        raise ObservationError(f"agy usage rc={r.returncode}, {len(rows)} filas: {(r.stderr or r.stdout)[-200:]}")
+        raise ObservationError(messages.text("err_agy_usage", code=r.returncode, rows=len(rows),
+                                             detail=(r.stderr or r.stdout)[-200:]))
     return observe_agy(store, rows)
 
 
@@ -149,7 +151,7 @@ def read_codex_limits(timeout_s: float = 30) -> dict:
                 if "error" in msg:
                     raise ObservationError(f"codex rateLimits/read: {str(msg['error'])[:300]}")
                 return msg.get("result") or {}
-        raise ObservationError("codex app-server terminó sin responder (¿sesión iniciada en Codex?)")
+        raise ObservationError(messages.text("err_codex_no_answer"))
     finally:
         timer.cancel()
         try:
@@ -162,7 +164,7 @@ def read_codex_limits(timeout_s: float = 30) -> dict:
 def refresh_codex(store) -> list[dict]:
     rows = codex_windows(read_codex_limits())
     if not rows:
-        raise ObservationError("codex no informó ventanas de uso")
+        raise ObservationError(messages.text("err_codex_no_windows"))
     for r in rows:
         store.observe_quota("codex", "available" if r["remaining"] > 0 else "limited", CODEX_SOURCE,
                             window=r["window"], unit="%", remaining=r["remaining"], resets_at=r["resets_at"])
@@ -172,7 +174,6 @@ def refresh_codex(store) -> list[dict]:
 def account_guard(store, adapter, cfg=None):
     acc = store.account(getattr(adapter, "account_key", adapter.name))
     if acc and not acc["confirmed"]:
-        from . import messages
         raise PolicyError(messages.text("router_err_account_unconfirmed", cfg, provider=adapter.name, source=acc["source"]))
 
 
@@ -261,7 +262,6 @@ def route(store, cfg, registry: dict, data: str, n: int = 1, prefer: str = "auto
     """Select n providers and explain each exclusion and the ranking. prefer: auto | local | commercial.
     Within each group, sorts by measured quality in this mode (verdicts) and then by speed; excludes
     a provider with proven low quality (>=5 verdicts, <50%). With no data, everything scores 0.5 and other factors decide."""
-    from . import messages
     from .quality import stats, low_quality
     from .usage import route_cost
     from .localserve import configured_launcher

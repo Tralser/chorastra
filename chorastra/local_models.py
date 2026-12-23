@@ -34,14 +34,14 @@ _SAVE_LOCK = threading.Lock()
 
 def _loopback(url: str):
     if not isinstance(url, str) or any(ch.isspace() for ch in url):
-        raise PolicyError("The local model URL must be an HTTP loopback address.")
+        raise PolicyError(messages.text("err_local_url"))
     try:
         parts = urlsplit(url)
         if (parts.scheme != "http" or parts.hostname not in LOOPBACK or parts.port == 8080
                 or parts.username is not None or parts.password is not None or parts.query or parts.fragment):
             raise ValueError
     except ValueError as exc:
-        raise PolicyError("Use an HTTP loopback URL without credentials, query parameters, fragments, or port 8080.") from exc
+        raise PolicyError(messages.text("err_local_url_parts")) from exc
     return parts
 
 
@@ -57,20 +57,20 @@ def profiles(cfg: dict) -> list[dict]:
         raw = ([{"name": "ollama", "url": cfg.get("ollama_url", OLLAMA_URL), "model": model,
                  "style": "ollama", "vision": True}] if model else [])
     if not isinstance(raw, list):
-        raise PolicyError("local_models must be a list.")
+        raise PolicyError(messages.text("err_local_list"))
     used = set()
     result = []
     for entry in raw:
         if not isinstance(entry, dict):
-            raise PolicyError("Each local model profile must be an object.")
+            raise PolicyError(messages.text("err_local_object"))
         name, model, style = (entry.get(key) for key in ("name", "model", "style"))
         if (not isinstance(name, str) or not re.fullmatch(r"[a-z0-9-]{1,20}", name)
                 or name in RESERVED or name in used or name.startswith("fake")):
-            raise PolicyError("Local profile names must be unique and cannot replace built-in providers.")
+            raise PolicyError(messages.text("err_local_name"))
         if not isinstance(model, str) or not model.strip() or "\x00" in model:
-            raise PolicyError(f"Local model {name} needs a nonempty model ID.")
+            raise PolicyError(messages.text("err_local_model_id", name=name))
         if not isinstance(style, str) or style not in ENDPOINTS or type(entry.get("vision")) is not bool:
-            raise PolicyError(f"Local model {name} needs style ollama or openai and a JSON boolean vision setting.")
+            raise PolicyError(messages.text("err_local_style", name=name))
         url = _loopback(entry.get("url"))
         path = url.path.rstrip("/")
         if not path or (style == "openai" and path == "/v1"):
@@ -92,7 +92,7 @@ def discover_ollama(url: str = OLLAMA_URL, *, timeout: float = 3.0) -> list[str]
         if not isinstance(models, list):
             raise ValueError("expected a list of models")
     except (OSError, ValueError, KeyError, TypeError) as e:
-        raise PolicyError(f"Ollama did not return a model list: {e}") from e
+        raise PolicyError(messages.text("err_ollama_list", detail=e)) from e
     excluded = owner_restrictions("excluded_local_models")
     names = {item.get("name") or item.get("model") for item in models
              if isinstance(item, dict) and isinstance(item.get("name") or item.get("model"), str)}
@@ -115,7 +115,7 @@ def discover_openai(url: str, *, timeout: float = 2.5) -> list[str]:
         if not isinstance(items, list):
             raise ValueError("expected a list of models")
     except (OSError, ValueError, KeyError, TypeError) as e:
-        raise PolicyError(f"Local OpenAI-compatible server did not return a model list: {e}") from e
+        raise PolicyError(messages.text("err_openai_list", detail=e)) from e
     excluded = owner_restrictions("excluded_local_models")
     names = set()
     for item in items:
@@ -191,7 +191,7 @@ def default_profile_name(model: str, engine: str, existing: set[str]) -> str:
         cand = (base[: 20 - len(suffix)].rstrip("-") or "m") + suffix
         if cand not in existing and cand not in RESERVED and not cand.startswith("fake"):
             return cand
-    raise PolicyError("Could not generate a unique local profile name.")
+    raise PolicyError(messages.text("err_local_unique"))
 
 
 def _save_local_models(home: Path, entries: list[dict]) -> list[dict]:

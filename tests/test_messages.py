@@ -10,6 +10,7 @@ import threading
 import unittest
 import urllib.request
 from html.parser import HTMLParser
+from string import Formatter
 from pathlib import Path
 from unittest.mock import patch
 
@@ -729,3 +730,70 @@ class TestMessages(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
                 thread.join()
+
+
+class CataloguedErrorTests(unittest.TestCase):
+    # Caught and wrapped by the same module, or detail inside an already translated message.
+    INTERNAL = {("local_models.py", "expected a list of models"), ("local_models.py", "expected a JSON object"),
+                ("local_models.py", "empty response"), ("policy.py", "expected a JSON object"),
+                ("policy.py", " must be a list of nonempty strings"), ("tui.py", "no console input"),
+                # argparse wording, translated by cli_help, and a protocol step followed by the original detail.
+                ("cli_common.py", "invalid choice:   (choose from  )"), ("router.py", "codex app-server initialize: ")}
+
+    @staticmethod
+    def _sources():
+        for path in sorted(Path(messages.__file__).parent.glob("*.py")):
+            yield path.name, ast.parse(path.read_text(encoding="utf-8"))
+
+    def test_errors_never_carry_fixed_text(self):
+        """Every sentence shown as an error comes from the catalogs, so it follows the interface language."""
+        found = []
+        for name, tree in self._sources():
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call) and node.exc.args:
+                    values = [node.exc.args[0]]
+                elif isinstance(node, ast.Dict):
+                    values = [v for k, v in zip(node.keys, node.values)
+                              if isinstance(k, ast.Constant) and k.value == "error"]
+                else:
+                    continue
+                for value in values:
+                    if isinstance(value, ast.JoinedStr):
+                        words = " ".join(v.value for v in value.values if isinstance(v, ast.Constant))
+                        if len(re.findall(r"[^\W\d_]{3,}", words)) < 4:     # an identifier plus the original detail
+                            continue
+                    elif isinstance(value, ast.Constant) and isinstance(value.value, str):
+                        words = value.value
+                    else:
+                        continue
+                    if " " in words.strip() and name not in ("term.py", "context.py") and (name, words) not in self.INTERNAL:
+                        found.append(f"{name}:{node.lineno}: {words}")
+        self.assertEqual(found, [])
+
+    def test_every_message_receives_exactly_its_fields(self):
+        catalog = messages.catalog("en")
+        for name, tree in self._sources():
+            for node in ast.walk(tree):
+                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "text"
+                        and isinstance(node.func.value, ast.Name) and node.func.value.id == "messages" and node.args
+                        and isinstance(node.args[0], ast.Constant) and not any(k.arg is None for k in node.keywords)):
+                    continue
+                key = node.args[0].value
+                templates = [catalog[k] for k in (key, f"{key}_one", f"{key}_other") if k in catalog]
+                given = {k.arg for k in node.keywords} - {"config", "home"}
+                with self.subTest(file=name, line=node.lineno, key=key):
+                    self.assertTrue(templates)
+                    for template in templates if given else []:
+                        needed = {re.split(r"[.\[]", f[1])[0] for f in Formatter().parse(template) if f[1]}
+                        self.assertLessEqual(needed, given)
+
+    def test_a_new_project_gets_files_in_the_chosen_language(self):
+        from chorastra import assistant
+        for code, log, task in (("en", "docs/DECISIONS.md", "tasks/EXAMPLE.json"),
+                                ("es", "docs/DECISIONES.md", "tasks/EJEMPLO.json")):
+            with self.subTest(code), tempfile.TemporaryDirectory() as folder:
+                created = {p["ruta"]: p.get("contenido") for p in
+                           assistant.diagnosticar(folder, {"language": code})["propuestas"] if p["tipo"] == "crear"}
+                self.assertLessEqual({log, task, "AGENTS.md"}, set(created))
+                self.assertIn(log, created["AGENTS.md"])
+                self.assertIn(log, json.loads(created[task])["archivos"])

@@ -332,7 +332,7 @@ class TestRelevoIntegrado(unittest.TestCase):
         tid, plan, _ = self.pedir(["fake:nest-plan"])
         out = self.store.task(tid)[1][0]["output"]
         self.assertTrue(out.startswith("rc=") and not out.startswith("rc=0"), out)
-        self.assertIn("anidamiento", out)
+        self.assertRegex(out, r"anidamiento|no\s+puede\s+lanzar|nesting|cannot\s+start\s+more\s+agents")
         self.assertEqual(plan["pasos"], [])
         self.assertEqual(len(self.store.query("SELECT id FROM tasks WHERE kind='plan'")), 1)
 

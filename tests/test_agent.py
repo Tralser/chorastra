@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 from support_env import override_env
 
-from chorastra import adapters, agent, task_commit, permissions, project_tests, workcopy  # noqa: E402
+from chorastra import adapters, agent, messages, task_commit, permissions, project_tests, workcopy  # noqa: E402
 from chorastra.adapters import Adapter, Claude, Spec  # noqa: E402
 from chorastra.policy import PolicyError  # noqa: E402
 from chorastra.store import Store  # noqa: E402
@@ -505,7 +505,7 @@ print(json.dumps({'type':'turn.completed','usage':{'input_tokens':10,'output_tok
             _init_repo(repo)
             with self.assertRaises(PolicyError) as e:
                 workcopy.prepare(repo, Path(tmp) / "home", "TE")
-            self.assertIn("no tiene commits", str(e.exception))
+            self.assertEqual(str(e.exception), messages.text("err_repo_no_commits", path=repo.resolve()))
 
     def test_agent_specs_limit_tools_to_the_copy(self):
         with mock.patch.object(agent, "native_exe", side_effect=lambda name: name), \

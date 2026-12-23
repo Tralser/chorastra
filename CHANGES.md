@@ -8,6 +8,9 @@
 - Open the Planetarium in a browser on Windows or Linux, or use the Edge desktop window on Windows. The app and CLI offer English and Spanish, with a language selector and guided provider setup.
 - Install directly from GitHub and create a Windows desktop shortcut from the installed Python environment.
 - Chorastra backs up saved agent and plan history before updating the metadata.
+- Run `chorastra` alone for an interactive console with menus, live formatted answers, file mentions, and change review.
+- Build a Windows installer with its own private Python. It needs no administrator rights.
+- Read every error message, and get the files of a new project, in the language you chose.
 - Check the build with `chorastra --version` or in app Settings.
 
 ### Chats, reviews, and plans

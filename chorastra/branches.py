@@ -11,6 +11,7 @@ from __future__ import annotations
 import re
 import time
 
+from . import messages
 from .policy import PolicyError
 
 MAX_DEPTH = 20          # chain of branches of branches; beyond this it stops (protects against cycles in a tampered database)
@@ -46,13 +47,13 @@ def bifurcar(store, project: str, session: str, task_id: str, incluir: bool) -> 
     from . import projects
     from .sessions import turns, valid
     if not (valid(project) and valid(session)):
-        raise PolicyError("Proyecto o sesión inválidos.")
+        raise PolicyError(messages.text("err_project_session"))
     if not isinstance(task_id, str) or not task_id.startswith("T-") or len(task_id) > 40:
-        raise PolicyError("Tarea inválida.")
+        raise PolicyError(messages.text("err_task"))
     linea = turns(store, project, session)
     idx = next((i for i, t in enumerate(linea) if t["id"] == task_id), None)
     if idx is None:
-        raise PolicyError(f"{task_id} no es un turno de {project}/{session}.")
+        raise PolicyError(messages.text("err_not_a_turn", task=task_id, project=project, session=session))
     previos = linea[: idx + 1] if incluir else linea[:idx]
     upto = previos[-1]["created_at"] if previos else 0.0
     nueva = _nombre_libre(store, project, session)

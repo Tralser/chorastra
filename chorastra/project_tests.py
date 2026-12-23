@@ -9,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import adapters, agent, permissions
+from . import adapters, agent, messages, permissions
 from .policy import PolicyError, is_protected
 from .runner import CREATE_SUSPENDED, Job, kill_tree, resume_process
 
@@ -21,9 +21,9 @@ def validate(argv, timeout):
     if argv is not None and (not isinstance(argv, list) or not 1 <= len(argv) <= 64
                              or any(not isinstance(x, str) or "\x00" in x or len(x) > 2000 for x in argv)
                              or not argv[0].strip()):
-        raise ValueError("Las pruebas requieren una lista argv con un ejecutable y sus argumentos.")
+        raise ValueError(messages.text("err_tests_argv"))
     if type(timeout) is not int or not 1 <= timeout <= 3600:
-        raise ValueError("El límite de pruebas debe estar entre 1 y 3600 segundos.")
+        raise ValueError(messages.text("err_tests_timeout"))
 
 
 def python_for_projects() -> str:
@@ -57,10 +57,10 @@ def run(argv: list[str], cwd: Path, timeout: int) -> dict:
                 try:
                     job.assign(proc)
                     if windows and not resume_process(proc):
-                        raise OSError("No se pudo iniciar el proceso de pruebas.")
+                        raise OSError(messages.text("err_tests_start"))
                     rc = proc.wait(timeout)
                 except subprocess.TimeoutExpired:
-                    note = f"Tiempo límite agotado ({timeout} s)."
+                    note = messages.text("err_tests_time", seconds=timeout)
                 finally:
                     if proc.poll() is None:
                         kill_tree(proc, job)
@@ -118,7 +118,7 @@ def project_failures(home: Path, project: str, folder: Path, *, max_chars: int =
     from .bundle import sanitize_text
     cwd = Path(folder).expanduser().resolve()
     if not cwd.is_dir() or is_protected(cwd):
-        raise PolicyError("The check folder is not available.")
+        raise PolicyError(messages.text("err_tests_folder"))
     settings = permissions.get(home, project)
     argv, timeout = settings.get("pruebas"), settings.get("pruebas_timeout_s", TIMEOUT)
     validate(argv, timeout)
@@ -153,19 +153,19 @@ def status(meta: dict, scope: str) -> dict | None:
 
 def task_tests(store, home: Path, tid: str, scope: str) -> dict:
     if scope not in ("copia", "real"):
-        raise ValueError("Elige la copia o la carpeta real.")
+        raise ValueError(messages.text("err_tests_scope"))
     info = agent.info_of(store, tid)
     task, _ = store.task(tid)
     meta = json.loads(task["meta"])
     if task["status"] in ("queued", "starting", "running"):
-        raise PolicyError("Espera a que termine el agente.")
+        raise PolicyError(messages.text("err_agent_running"))
     if scope == "copia" and meta.get("discarded"):
-        raise PolicyError("La copia fue descartada.")
+        raise PolicyError(messages.text("err_copy_discarded"))
     if scope == "real" and not (meta.get("applied") or {}).get("applied"):
-        raise PolicyError("Aplica los cambios antes de probar en la carpeta real.")
+        raise PolicyError(messages.text("err_tests_apply_first"))
     cwd = (Path(info["cwd"]) if scope == "copia" else Path(info["folder"]) / info.get("rel", "")).resolve()
     if not cwd.is_dir() or is_protected(cwd):
-        raise PolicyError("La carpeta de pruebas no está disponible.")
+        raise PolicyError(messages.text("err_tests_folder"))
     project = meta.get("project") or meta.get("proyecto") or "general"
     settings = permissions.get(home, project)
     argv, timeout = settings.get("pruebas"), settings.get("pruebas_timeout_s", TIMEOUT)

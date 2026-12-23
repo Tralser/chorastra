@@ -47,7 +47,7 @@ def validate_cli_token(value: str | None, field: str) -> str | None:
     if value is None:
         return None
     if not isinstance(value, str) or not SAFE_ID_RE.match(value):
-        raise ValueError(f"Invalid {field}: {value!r}")
+        raise ValueError(messages.text("err_invalid_field", field=field, value=value))
     return value
 
 
@@ -56,7 +56,7 @@ def validate_effort(effort: str | None) -> str | None:
     if effort is None:
         return None
     if not isinstance(effort, str) or effort not in ALLOWED_EFFORTS:
-        raise ValueError(f"Invalid effort: {effort!r}")
+        raise ValueError(messages.text("err_effort", value=effort))
     return effort
 
 
@@ -220,7 +220,7 @@ class Codex(Adapter):
             read_image(ref)
             imgs += ["-i", ref["path"]]
         if resume and imgs:
-            raise ValueError("Codex no adjunta imágenes al reanudar un hilo; haz una consulta nueva.")
+            raise ValueError(messages.text("err_codex_resume_images"))
         if resume:   # the thread keeps its original sandbox (read-only) and cache
             return Spec([native_exe("codex"), "exec", "resume", "--json", "--skip-git-repo-check",
                          "--ignore-user-config", *tool_flags("codex", self.herramientas), resume, "-"],
@@ -333,7 +333,7 @@ class Antigravity(Adapter):
         validate_cli_token(resume, "resume")
         validate_effort(effort)
         if "\x00" in prompt:
-            raise ValueError("El prompt contiene un byte nulo.")
+            raise ValueError(messages.text("err_prompt_null"))
         # A prompt starting with "/" or "-" would be parsed as a command or flag: prepend a neutral prefix.
         safe = ("Request:\n" + prompt) if prompt.lstrip()[:1] in ("/", "-") else prompt
         argv = [native_exe("agy"), "-p", safe + AGY_TEXT_ONLY, "--output-format", "json", "--mode", "plan",
@@ -357,7 +357,7 @@ class Antigravity(Adapter):
                 continue
         if not isinstance(data, dict):
             cls = classify_failure(stdout + stderr) if rc else "parse_error"
-            return Result(False, stdout[-2000:], {}, None, cls, (stderr or stdout or "salida vacía")[-2000:])
+            return Result(False, stdout[-2000:], {}, None, cls, (stderr or stdout or messages.text("err_empty_output"))[-2000:])
         u = data.get("usage") if isinstance(data.get("usage"), dict) else {}
         # Calibrated against local gen_metadata: input_tokens excludes cache; cache_read is separate.
         # When resuming a conversation, `agy -p` reports cumulative usage: chorastra subtracts the previous turn (cli).
@@ -467,7 +467,7 @@ class Claude(Adapter):
                     rate_events.append(ev)
         if not isinstance(data, dict):
             cls = classify_failure(stdout + stderr) if rc else "parse_error"
-            return Result(False, stdout[-2000:], {}, None, cls, (stderr or stdout or "salida vacía")[-2000:])
+            return Result(False, stdout[-2000:], {}, None, cls, (stderr or stdout or messages.text("err_empty_output"))[-2000:])
         u = data.get("usage") if isinstance(data.get("usage"), dict) else {}
         unc, cr, cc = u.get("input_tokens"), u.get("cache_read_input_tokens"), u.get("cache_creation_input_tokens")
         usage = {"input_total": None if unc is None else unc + (cr or 0) + (cc or 0), "input_cached": cr,
@@ -521,7 +521,7 @@ class HttpLocal(Adapter):
         from .policy import PolicyError, owner_restrictions
         selected = model or self.default_model
         if selected.casefold() in owner_restrictions("excluded_local_models"):
-            raise PolicyError("This local model is excluded by the installation policy.")
+            raise PolicyError(messages.text("err_model_excluded"))
         payload = {"url": self.url, "style": self.style, "model": selected, "prompt": prompt,
                    "stream": True}       # {"delta": ...} per line, with the final result on the last line
         if images:
@@ -535,7 +535,7 @@ class HttpLocal(Adapter):
         except json.JSONDecodeError:
             data = None
         if not isinstance(data, dict):
-            return Result(False, "", {}, None, "parse_error", (stderr or stdout or "salida vacía")[-2000:])
+            return Result(False, "", {}, None, "parse_error", (stderr or stdout or messages.text("err_empty_output"))[-2000:])
         if rc != 0 or "error" in data or "output" not in data:
             return Result(False, "", {}, None, data.get("error_class", "provider_error"), str(data.get("error", stderr)))
         return Result(True, str(data["output"]), data.get("usage") or {}, None)
@@ -574,7 +574,7 @@ class AntigravityClaude(Antigravity):
     def resolve_model(self, model, effort):
         m = agy_model(model or self.model_base, effort)
         if not m.startswith("claude-"):
-            raise ValueError(f"agy-claude solo usa modelos Claude de Antigravity (pediste {m}); usa -p agy.")
+            raise ValueError(messages.text("err_agy_claude_model", model=m))
         return m
 
 

@@ -122,7 +122,7 @@ def _get_events(h, st, qs, _root):
     try:
         since = int(qs.get("since", ["0"])[0] or 0)
     except ValueError:
-        return h._send(400, {"error": "Invalid since parameter"})
+        return h._send(400, {"error": messages.text("err_offset")})
     rows = st.query("SELECT seq, ts, task_id, attempt_id, type FROM events WHERE seq>? ORDER BY seq "
                     "LIMIT 300", (since,))
     return h._send(200, rows)
@@ -169,7 +169,7 @@ def _get_ficha(h, _st, qs, _root):
     try:
         return h._send(200, {"texto": brief.leer_version(h.server.home, proj, version)})
     except FileNotFoundError:
-        return h._send(404, {"error": "Brief version not found."})
+        return h._send(404, {"error": messages.text("err_brief_version_missing")})
     except (PolicyError, ValueError) as e:
         return h._send(400, {"error": str(e)})
 
@@ -225,7 +225,7 @@ def _get_bundle(h, st, qs, _root):
     from . import bundle
     proj = qs.get("project", [""])[0]
     if qs.get("confirm", [""])[0] != "1":
-        return h._send(400, {"error": "explicit preview confirmation is required"})
+        return h._send(400, {"error": messages.text("err_bundle_confirm")})
     try:
         excl = _parse_bundle_exclude(qs)
         _, raw_zip = bundle.build_bundle_bytes(h.server.home, st, proj, cfg=load_config(h.server.home), exclude=excl)
@@ -306,14 +306,14 @@ def _get_compare(h, st, qs, _root):
     tid = qs.get("task", [""])[0]
     t, att = st.task(tid)
     if not t:
-        return h._send(404, {"error": "Not found"})
+        return h._send(404, {"error": messages.text("err_not_found")})
     return h._send(200, compare(t, att))
 
 
 def _get_task(h, st, task_id: str):
     t, att = st.task(task_id)
     if not t:
-        return h._send(404, {"error": "Not found"})
+        return h._send(404, {"error": messages.text("err_not_found")})
     meta = json.loads(t["meta"] or "{}")
     t["meta"] = {k: meta.get(k) for k in ("data", "effort", "route", "context_refs", "verdict",
                                           "verdict_note", "selection", "source_task", "images",
@@ -380,7 +380,7 @@ def dispatch_get(h, st, parsed, root: Path):
         return fn(h, st, parse_qs(parsed.query), root)
     if parsed.path.startswith("/api/task/"):
         return _get_task(h, st, parsed.path.rsplit("/", 1)[-1])
-    return h._send(404, {"error": "Unknown route"})
+    return h._send(404, {"error": messages.text("err_route")})
 
 
 # --- POST body limits and raw upload handlers ---
@@ -434,29 +434,29 @@ def _post_context(h, body, _root):
     if not isinstance(proj, str) or not sessions.valid(proj) or (
         sess is not None and (not isinstance(sess, str) or not sessions.valid(sess))
     ) or not isinstance(prompt, str) or mode not in ("chat", "council", "audit", "plan", "agente"):
-        raise ValueError("Invalid project, session, prompt, or mode")
+        raise ValueError(messages.text("err_context_request"))
     if budget is not None and not isinstance(budget, str):
-        raise ValueError("Invalid budget")
+        raise ValueError(messages.text("err_budget"))
     providers = body.get("providers")
     if providers is not None and (not isinstance(providers, list) or len(providers) > 8
                                   or not all(isinstance(x, str) for x in providers)):
-        raise ValueError("Invalid providers")
+        raise ValueError(messages.text("err_providers"))
     images_count = body.get("images", 0)
     if type(images_count) is not int or not 0 <= images_count <= 4:
-        raise ValueError("Invalid images")
+        raise ValueError(messages.text("err_images_request"))
     from .usage import CONTEXT_PARTS
     raw_exclude = body.get("exclude") or []
     if not isinstance(raw_exclude, list) or not all(isinstance(x, str) and x in CONTEXT_PARTS for x in raw_exclude):
-        raise ValueError("Invalid exclusions")
+        raise ValueError(messages.text("err_exclude"))
     excluded = set(raw_exclude)
     raw_files = body.get("files") or []
     if not isinstance(raw_files, list) or len(raw_files) > 5 or not all(isinstance(x, str) for x in raw_files):
-        raise ValueError("Invalid files")
+        raise ValueError(messages.text("err_files"))
     raw_repo = body.get("repo")
     repo_path = None
     if raw_repo is not None and raw_repo != "":
         if not isinstance(raw_repo, str):
-            raise ValueError("Invalid repository")
+            raise ValueError(messages.text("err_repo"))
         cand = Path(raw_repo).expanduser()
         if cand.is_dir():
             repo_path = cand.resolve()
@@ -604,14 +604,14 @@ def _post_compaction(h, body, _root):
 def _post_ficha(h, body, _root):
     proj, texto = body.get("project"), body.get("texto")
     if not isinstance(proj, str) or not isinstance(texto, str) or len(texto) > brief.MAX_CHARS:
-        raise ValueError(f"Expected a project and brief up to {brief.MAX_CHARS} characters")
+        raise ValueError(messages.text("err_brief_size", limit=brief.MAX_CHARS))
     from .brief_cli import guardar_manual
     anterior = body.get("anterior")
     if not isinstance(anterior, str):
-        raise ValueError("Expected previous brief content")
+        raise ValueError(messages.text("err_brief_previous"))
     saved = guardar_manual(h.server.home, h._store(), proj, texto, anterior)
     if saved is None:
-        return h._send(409, {"error": "La ficha cambió o se está actualizando. Vuelve a abrirla."})
+        return h._send(409, {"error": messages.text("err_brief_changed")})
     return h._send(200, saved)
 
 
@@ -619,7 +619,7 @@ def _post_project(h, body, _root):
     proj = body.get("project")
     inst = body.get("instrucciones")
     if not isinstance(proj, str) or not isinstance(inst, str):
-        raise ValueError("project e instrucciones deben ser cadenas")
+        raise ValueError(messages.text("err_instructions_request"))
     projects.guardar_instrucciones(h.server.home, proj, inst)
     return h._send(200, {"ok": True, "chars": len(inst)})
 
@@ -628,15 +628,15 @@ def _post_chat(h, body, _root):
     proj = body.get("project")
     sess = body.get("session")
     if not isinstance(proj, str) or not isinstance(sess, str):
-        raise ValueError("project and session are required")
+        raise ValueError(messages.text("err_chat_request"))
     if not {"title", "pinned", "estado"} & set(body):
-        raise ValueError("Expected title, pinned, or estado")
+        raise ValueError(messages.text("err_chat_fields"))
     st = h._store()
     if "title" in body and body["title"] is not None:
         projects.renombrar(st, proj, sess, body["title"])
     if "pinned" in body and body["pinned"] is not None:
         if not isinstance(body["pinned"], bool):
-            raise ValueError("pinned debe ser booleano")
+            raise ValueError(messages.text("err_pinned"))
         projects.fijar(st, proj, sess, body["pinned"])
     if "estado" in body:         # archive, move to trash, or restore; never deletes tasks
         projects.archivar(st, proj, sess, body["estado"])
@@ -702,14 +702,14 @@ def _post_provider_setup(h, body, _root):
     if action == "language":
         provider_setup.configure_language(home, body.get("language"))
         return h._send(200, {"ok": True})
-    raise ValueError("Unknown provider setup action.")
+    raise ValueError(messages.text("err_setup_action"))
 
 
 def _post_fork(h, body, _root):
     from .branches import bifurcar
     proj, sess, tid = body.get("project"), body.get("session"), body.get("task")
     if not all(isinstance(x, str) for x in (proj, sess, tid)) or not isinstance(body.get("include"), bool):
-        raise ValueError("Expected project, session, task (strings), and include (boolean)")
+        raise ValueError(messages.text("err_fork_request"))
     return h._send(200, bifurcar(h._store(), proj, sess, tid, body["include"]))
 
 
@@ -736,7 +736,7 @@ def _post_apply(h, body, _root):
 
 def _post_undo(h, body, _root):
     if body.get("confirm") is not True:
-        raise PolicyError("La reversión necesita confirmación desde la app.")
+        raise PolicyError(messages.text("err_undo_confirm"))
     tid = str(body.get("task") or "")
     try:
         return h._send(200, ui_agent.post_undo(h._store(), h.server.home, tid))
@@ -754,7 +754,7 @@ def _post_checks(h, body, root):
     from .sessions import valid
     project = str(body.get("project") or "general").strip() or "general"
     if not valid(project):
-        raise ValueError("invalid project")
+        raise ValueError(messages.text("err_project_invalid"))
     raw_repo = str(body.get("repo") or "").strip()
     folder = Path(raw_repo).expanduser() if raw_repo else Path(root)
     return h._send(200, project_failures(h.server.home, project, folder))
@@ -762,10 +762,10 @@ def _post_checks(h, body, root):
 
 def _post_app_restart(h, body, root):
     if not getattr(h.server, "supervised", False) or body.get("confirm") is not True:
-        raise PolicyError("El reinicio necesita confirmación desde la app.")
+        raise PolicyError(messages.text("err_restart_confirm"))
     h._reap()
     if h.server.children:
-        raise PolicyError("Espera a que terminen las órdenes en curso.")
+        raise PolicyError(messages.text("err_restart_commands"))
     return h._send(200, ui_agent.restart_check(h._store(), h.server.home, root,
                                                body.get("task"), body.get("force") is True))
 
@@ -782,13 +782,13 @@ def _post_memory(h, body, root):
         project = str(body.get("project") or "general").strip()
         mb = body.get("memory_budget")
         if mb is not None and (isinstance(mb, bool) or not isinstance(mb, int) or not 300 <= mb <= 12000):
-            raise ValueError("memory_budget must be between 300 and 12000")
+            raise ValueError(messages.text("err_memory_budget_range"))
         saved = _permisos.set_(h.server.home, project, memory_budget=mb)
         return h._send(200, {"ok": True, "project": project, "memory_budget": saved.get("memory_budget") or 1500})
     if action == "close":
         nid = body.get("id")
         if type(nid) is not int or nid < 1:
-            raise ValueError("Invalid note ID")
+            raise ValueError(messages.text("err_note_id"))
         argv = [sys.executable, "-B", "-m", "chorastra", "note", "close", str(nid)]
     elif action == "add":
         from .memory import KINDS
@@ -796,16 +796,16 @@ def _post_memory(h, body, root):
         text = str(body.get("text") or "").strip()
         project = str(body.get("project") or "general").strip()
         if kind not in KINDS:
-            raise ValueError("Invalid note kind")
+            raise ValueError(messages.text("err_note_kind"))
         if not text or len(text) > 2000:
-            raise ValueError("Note text must be between 1 and 2000 characters")
+            raise ValueError(messages.text("err_note_size"))
         if not sessions.NAME_RE.fullmatch(project):
-            raise ValueError("Invalid project name")
+            raise ValueError(messages.text("err_project_invalid"))
         argv = [sys.executable, "-B", "-m", "chorastra", "note", "add", "--project", project, kind, "--", text]
     else:
         nid = body.get("id")
         if not isinstance(nid, int) or action not in ("accept", "reject"):
-            raise ValueError("Invalid proposal")
+            raise ValueError(messages.text("err_proposal"))
         argv = [sys.executable, "-B", "-m", "chorastra", "memory", action, str(nid)]
     r = subprocess.run(argv, cwd=root, capture_output=True, text=True, encoding="utf-8",
                        errors="replace", stdin=subprocess.DEVNULL, timeout=30, env=h._child_env())
@@ -815,7 +815,7 @@ def _post_memory(h, body, root):
 def _post_cancel(h, body, root):
     tid = str(body.get("task") or "")
     if not tid.startswith("T-") or len(tid) > 40:
-        raise ValueError("tarea inválida")
+        raise ValueError(messages.text("err_task"))
     argv = [sys.executable, "-B", "-m", "chorastra", "cancel", tid]
     r = subprocess.run(argv, cwd=root, capture_output=True, text=True, encoding="utf-8",
                        errors="replace", stdin=subprocess.DEVNULL, timeout=30, env=h._child_env())
@@ -829,31 +829,31 @@ def _post_plan_edit(h, body, _root):
     raw_type = body.get("type") if "type" in body else body.get("tipo")
     has_type = raw_type is not None
     if not tid.startswith("T-") or len(tid) > 40:
-        raise ValueError("Invalid task ID")
+        raise ValueError(messages.text("err_task"))
     if type(step_n) is not int or step_n < 1:
-        raise ValueError("Invalid step number")
+        raise ValueError(messages.text("err_step"))
     if not has_text and not has_type:
-        raise ValueError("Provide text or type to update")
+        raise ValueError(messages.text("err_step_nothing"))
     new_text = body.get("text")
     if has_text and (not isinstance(new_text, str) or not new_text.strip() or len(new_text) > 1000):
-        raise ValueError("Step text must be between 1 and 1000 characters")
+        raise ValueError(messages.text("err_step_size"))
     new_type = None
     if has_type:
         if not isinstance(raw_type, str) or raw_type.strip().casefold() not in ("edit", "text"):
-            raise ValueError("Step type must be 'edit' or 'text'")
+            raise ValueError(messages.text("err_step_type"))
         new_type = raw_type.strip().casefold()
     st = h._store()
     task, _ = st.task(tid)
     if not task or task.get("kind") != "plan":
-        return h._send(404, {"error": "Plan task not found"})
+        return h._send(404, {"error": messages.text("err_plan_missing")})
     meta = json.loads(task.get("meta") or "{}")
     if meta.get("ejecutado") or meta.get("step_results"):
-        return h._send(409, {"error": "Cannot edit steps after execution has started"})
+        return h._send(409, {"error": messages.text("err_plan_started")})
     plan = meta.get("plan") or {}
     pasos = plan.get("pasos") or []
     target = next((p for p in pasos if p.get("n") == step_n and p.get("valido")), None)
     if target is None:
-        return h._send(404, {"error": "Editable step not found"})
+        return h._send(404, {"error": messages.text("err_step_missing")})
     if has_text:
         target["tarea"] = " ".join(new_text.strip().splitlines())
     if new_type is not None:
@@ -872,15 +872,15 @@ def _post_plan_edit(h, body, _root):
 def _post_verdict(h, body, root):
     tid = str(body.get("task") or "")
     if not tid.startswith("T-") or len(tid) > 40:
-        raise ValueError("tarea inválida")
+        raise ValueError(messages.text("err_task"))
     argv = [sys.executable, "-B", "-m", "chorastra", "verdict", tid]
     if body.get("value") not in ("aceptada", "rechazada", "accepted", "rejected"):
-        raise ValueError("veredicto inválido")
+        raise ValueError(messages.text("err_verdict"))
     argv.append(body["value"])
     att = body.get("attempt")
     if att:
         if not (isinstance(att, str) and att.startswith("A-") and len(att) <= 40):
-            raise ValueError("intento inválido")
+            raise ValueError(messages.text("err_attempt"))
         argv += ["--attempt", att]
     r = subprocess.run(argv, cwd=root, capture_output=True, text=True, encoding="utf-8",
                        errors="replace", stdin=subprocess.DEVNULL, timeout=30, env=h._child_env())
@@ -920,5 +920,5 @@ def dispatch_post(h, path: str, body: dict, root: Path):
     """Dispatch an authenticated JSON POST request to its handler."""
     fn = POST_ROUTES.get(path)
     if fn is None:
-        return h._send(404, {"error": "Unknown route"})
+        return h._send(404, {"error": messages.text("err_route")})
     return fn(h, body, root)

@@ -55,25 +55,25 @@ class TestValidation(Base):
         self.assertEqual(sniff(b"RIFF\x00\x00\x00\x00WEBPVP8 "), "image/webp")
         fake = self.home / "falsa.png"
         fake.write_bytes(b"GIF89a....")
-        with self.assertRaisesRegex(PolicyError, "PNG, JPEG ni WebP"):
+        with self.assertRaisesRegex(PolicyError, "PNG, JPEG (ni|or) WebP"):
             load_images([str(fake)])
 
     def test_size_count_duplicates_and_protected_paths(self):
-        with self.assertRaisesRegex(PolicyError, "máximo por imagen"):
+        with self.assertRaisesRegex(PolicyError, "(máximo por imagen|maximum per image)"):
             load_images([str(self.png)], max_bytes=10)
         others = []
         for i in range(3):
             p = self.home / f"o{i}.png"
             p.write_bytes(synthetic_png(left=(i, i, i)))
             others.append(str(p))
-        with self.assertRaisesRegex(PolicyError, "Máximo 2"):
+        with self.assertRaisesRegex(PolicyError, "(Máximo|No more than) 2"):
             load_images(others, max_count=2)
-        with self.assertRaisesRegex(PolicyError, "repetida"):
+        with self.assertRaisesRegex(PolicyError, "repetida|twice"):
             load_images([str(self.png), str(self.png)])
         d = self.home / "Windows" / "System32"
         d.mkdir(parents=True)
         (d / "x.png").write_bytes(synthetic_png())
-        with self.assertRaisesRegex(PolicyError, "protegida"):
+        with self.assertRaisesRegex(PolicyError, "protegida|Protected"):
             load_images([str(d / "x.png")])
 
     def test_refs_keep_hash_not_content_and_detect_changes(self):
@@ -83,7 +83,7 @@ class TestValidation(Base):
         self.assertEqual(read_image(ref), self.png.read_bytes())
         self.assertIn(ref["sha256_16"], prompt_note([ref]))
         self.png.write_bytes(synthetic_png(left=(0, 0, 0)))
-        with self.assertRaisesRegex(ValueError, "cambió"):
+        with self.assertRaisesRegex(ValueError, "(cambió|changed)"):
             read_image(ref)
 
 
@@ -163,7 +163,7 @@ class TestAdapterPayloads(Base):
         with mock.patch.object(ad, "native_exe", lambda n: n):
             argv = ad.Codex().spec("x", None, images=refs).argv
             self.assertEqual(argv[-3:], ["-i", refs[0]["path"], "-"])
-            with self.assertRaisesRegex(ValueError, "reanudar"):
+            with self.assertRaisesRegex(ValueError, "(reanudar|resumes)"):
                 ad.Codex().spec("x", None, resume="thread-1", images=refs)
 
 
@@ -185,7 +185,7 @@ class TestRunnerAndCli(Base):
         self.png.write_bytes(synthetic_png(left=(1, 2, 3)))
         att = self.run_one(ad.Fake("vidente"), refs)
         self.assertEqual((att["status"], att["error_class"]), ("failed", "admission"))
-        self.assertIn("cambió", att["error"])
+        self.assertRegex(att["error"], "cambió|changed")
         self.assertEqual(self.run_one(ad.Fake("sin"), [])["status"], "succeeded")   # empty list = omitted key
 
     def cli(self, *args):
@@ -219,7 +219,7 @@ class TestRunnerAndCli(Base):
         txt.write_text("no soy imagen", encoding="utf-8")
         p = self.cli("ask", "x", "-p", "fake", "--imagen", str(txt))
         self.assertNotEqual(p.returncode, 0)
-        self.assertIn("ni WebP", p.stderr)
+        self.assertRegex(p.stderr, "(ni|or) WebP")
         self.assertFalse((self.home / "cli" / "runs").exists())
 
 

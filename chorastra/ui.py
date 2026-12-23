@@ -173,14 +173,14 @@ class Handler(BaseHTTPRequestHandler):
     # --- read ---
     def do_GET(self):
         if not self._host_ok():
-            return self._send(421, {"error": "host no permitido"})
+            return self._send(421, {"error": messages.text("err_host")})
         if not self._origin_ok():
             return self._send(403, {"error": messages.text("sec_origin_rejected", home=self.server.home)})
         u = urlparse(self.path)
         if ui_routes.serve_public(self, u.path, page_path=PAGE, classic_path=CLASSIC, assets=STATIC_ASSETS):
             return
         if not self._token_ok():
-            return self._send(403, {"error": "token ausente o inválido: abre la URL que imprime `chorastra ui`"})
+            return self._send(403, {"error": messages.text("err_token_open")})
         if getattr(self.server, "cuotas", None):   # the page polls every 1-4 s while visible (app open)
             self.server.cuotas.latir()
         return ui_routes.dispatch_get(self, self._store(), u, ROOT)
@@ -214,7 +214,7 @@ class Handler(BaseHTTPRequestHandler):
                 fh.seek(start)
                 tail = fh.read().decode("utf-8", "replace")
             lines = [x for x in tail.splitlines() if x.strip() and not x.startswith("warning")]
-            return self._send(400, {"error": (lines[-1] if lines else f"la orden terminó con código {rc}")[:500]})
+            return self._send(400, {"error": (lines[-1] if lines else messages.text("err_command_code", code=rc))[:500]})
         return self._send(202, {"started": True})
 
     def _run(self, body: dict):
@@ -267,7 +267,7 @@ class Handler(BaseHTTPRequestHandler):
     # --- write: token required ---
     def do_POST(self):
         if not self._host_ok():
-            return self._send(421, {"error": "host no permitido"})
+            return self._send(421, {"error": messages.text("err_host")})
         if not self._origin_ok():
             self.close_connection = True
             return self._send(403, {"error": messages.text("sec_origin_rejected", home=self.server.home)})
@@ -276,7 +276,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._exchange_auth_code()
         if not self._token_ok():
             self.close_connection = True
-            return self._send(403, {"error": "token ausente o inválido"})
+            return self._send(403, {"error": messages.text("err_token")})
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
@@ -286,18 +286,18 @@ class Handler(BaseHTTPRequestHandler):
             if 0 < n <= limit + 262_144:
                 self.rfile.read(n)   # drain small oversized bodies so Windows does not RST before client reads 413
             self.close_connection = True
-            return self._send(413 if n > limit else 400, {"error": "Content-Length inválido"})
+            return self._send(413 if n > limit else 400, {"error": messages.text("err_length")})
         raw = self.rfile.read(n)
         if ui_routes.handle_raw_post(self, u, self.path, raw):
             return
         if not (self.headers.get("Content-Type") or "").startswith("application/json"):
-            return self._send(415, {"error": "se espera JSON"})
+            return self._send(415, {"error": messages.text("err_expect_json")})
         try:
             body = json.loads(raw or b"{}")
         except (json.JSONDecodeError, UnicodeDecodeError):
-            return self._send(400, {"error": "JSON inválido"})
+            return self._send(400, {"error": messages.text("err_json")})
         if not isinstance(body, dict):
-            return self._send(400, {"error": "se espera un objeto JSON"})
+            return self._send(400, {"error": messages.text("err_expect_object")})
         self._reap()
         try:
             return ui_routes.dispatch_post(self, u, body, ROOT)
@@ -306,7 +306,7 @@ class Handler(BaseHTTPRequestHandler):
         except (PolicyError, ValueError) as e:
             return self._send(400, {"error": str(e)})
         except subprocess.TimeoutExpired:
-            return self._send(504, {"error": "la orden tardó demasiado"})
+            return self._send(504, {"error": messages.text("err_command_slow")})
 
 
 class LoopbackServer(ThreadingHTTPServer):
@@ -345,7 +345,7 @@ def consume_boot_code(srv, code: str) -> bool:
 def make_server(port: int = DEFAULT_PORT, home: Path | None = None, *, token: str | None = None) -> tuple[ThreadingHTTPServer, str]:
     """Ready loopback server (not yet serving) and its startup URL with a one-time bootstrap code."""
     if port in FORBIDDEN_PORTS:
-        raise SystemExit(f"Puerto {port} no permitido.")
+        raise SystemExit(messages.text("err_port", port=port))
     srv = LoopbackServer(("127.0.0.1", port), Handler)
     srv.daemon_threads = True
     srv.home = home or state_home()

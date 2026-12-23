@@ -7,6 +7,7 @@ import unittest
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from chorastra import messages
 from chorastra.policy import PolicyError
 from chorastra.projects import (
     agregar_conocimiento,
@@ -264,13 +265,14 @@ class TestChatsBuscarYExportar(unittest.TestCase):
 
             md = exportar(store, "proj", "s1")
             self.assertIn("# Diseño final", md)
-            self.assertIn("Proyecto: proj · Sesión: s1", md)
-            self.assertIn("## Turno 1 · ", md)
-            self.assertIn("## Turno 2 · ", md)
-            self.assertLess(md.index("## Turno 1"), md.index("## Turno 2"))
-            self.assertIn("**Respuesta (fake)**", md)
+            self.assertIn(messages.text("export_header", project="proj", session="s1"), md)
+            self.assertIn(messages.text("export_turn", number=1, date=""), md)
+            self.assertIn(messages.text("export_turn", number=2, date=""), md)
+            self.assertLess(md.index(messages.text("export_turn", number=1, date="")),
+                            md.index(messages.text("export_turn", number=2, date="")))
+            self.assertIn(messages.text("export_answer", provider="fake"), md)
             self.assertIn(respuesta_larga, md)
-            self.assertIn("_(sin respuesta: ", md)
+            self.assertIn(messages.text("export_no_answer", state="failed")[:10], md)
 
             # Without a custom title, uses the session name
             md_sin_titulo = exportar(store, "proj", "s2")

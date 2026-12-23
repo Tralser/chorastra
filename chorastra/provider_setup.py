@@ -10,7 +10,7 @@ import tempfile
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from . import adapters, orchestration
+from . import adapters, messages, orchestration
 from .local_models import LLAMACPP_URL, LMSTUDIO_URL, OLLAMA_URL, discover_ollama, discover_openai, profiles
 from .models import windows
 from .policy import PolicyError, load_config
@@ -115,7 +115,7 @@ def _save(path, values):
 
 def select_local(home, model):
     if not isinstance(model, str) or not model or model not in discover_ollama():
-        raise PolicyError("Choose an Ollama model from the detected list.")
+        raise PolicyError(messages.text("err_setup_model"))
     with _SAVE_LOCK:
         cfg = load_config(home)
         entries = profiles(cfg)
@@ -132,7 +132,7 @@ def select_local(home, model):
 
 def configure_paid(home, enabled):
     if type(enabled) is not bool:
-        raise PolicyError("Paid provider permission must be a JSON boolean.")
+        raise PolicyError(messages.text("err_setup_paid"))
     with _SAVE_LOCK:
         load_config(home)
         _save(home / "config.json", {"allow_commercial": enabled})
@@ -140,7 +140,7 @@ def configure_paid(home, enabled):
 
 def configure_language(home, value):
     if value not in ("en", "es"):
-        raise PolicyError("Choose English or Spanish.")
+        raise PolicyError(messages.text("err_setup_language"))
     with _SAVE_LOCK:
         load_config(home)
         _save(home / "config.json", {"language": value})
@@ -148,5 +148,5 @@ def configure_language(home, value):
 
 def select_orchestrator(home, status, project, name):
     if name not in status["ready"]:
-        raise PolicyError("Choose a ready provider as the default orchestrator.")
+        raise PolicyError(messages.text("err_setup_orchestrator"))
     return orchestration.set_(home, project, cadena=[name])

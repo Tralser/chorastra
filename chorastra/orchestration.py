@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 import re
 
+from . import messages
 from .policy import PolicyError, atomic_write_text
 
 DEFECTO: dict[str, list[str]] = {
@@ -82,7 +83,7 @@ _RELEVABLE_FAILED_CLASSES = frozenset({"rate_limited", "provider_error", "parse_
 
 def _validar_proyecto(proyecto: str) -> str:
     if not isinstance(proyecto, str) or not _RE_PROYECTO.fullmatch(proyecto):
-        raise PolicyError(f"Invalid project name: {proyecto!r}")
+        raise PolicyError(messages.text("err_project", name=proyecto))
     return proyecto
 
 
@@ -92,22 +93,22 @@ def _validar_lista(
     nombres_validos: Iterable[str] | None = None,
 ) -> list[str]:
     if isinstance(valores, (str, bytes, Mapping)) or not isinstance(valores, (list, tuple)):
-        raise PolicyError(f"{campo} must be a list of names")
+        raise PolicyError(messages.text("err_names_list", field=campo))
     lista = list(valores)
     if not lista:
-        raise PolicyError(f"{campo} cannot be empty")
+        raise PolicyError(messages.text("err_names_empty", field=campo))
     if len(lista) > _MAX_ELEMENTOS:
-        raise PolicyError(f"{campo} accepts at most {_MAX_ELEMENTOS} items")
+        raise PolicyError(messages.text("err_names_count", field=campo, limit=_MAX_ELEMENTOS))
 
     validos_set = set(nombres_validos) if nombres_validos is not None else None
     vistos: set[str] = set()
     for nombre in lista:
         if not isinstance(nombre, str) or not _RE_NOMBRE.fullmatch(nombre):
-            raise PolicyError(f"Invalid name in {campo}: {nombre!r}")
+            raise PolicyError(messages.text("err_names_invalid", field=campo, name=nombre))
         if nombre in vistos:
-            raise PolicyError(f"Duplicate name in {campo}: {nombre!r}")
+            raise PolicyError(messages.text("err_names_repeated", field=campo, name=nombre))
         if validos_set is not None and nombre not in validos_set:
-            raise PolicyError(f"Unknown name in {campo}: {nombre!r}")
+            raise PolicyError(messages.text("err_names_unknown", field=campo, name=nombre))
         vistos.add(nombre)
     return lista
 
@@ -127,9 +128,9 @@ def load(home: str | Path) -> dict:
         contenido = ruta.read_text(encoding="utf-8")
         data = json.loads(contenido)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise PolicyError(f"Invalid orquestacion.json: {exc}") from exc
+        raise PolicyError(messages.text("err_orq_file", detail=exc)) from exc
     if not isinstance(data, dict):
-        raise PolicyError("orquestacion.json must contain a JSON object at the root")
+        raise PolicyError(messages.text("err_orq_object"))
     return data
 
 
@@ -141,7 +142,7 @@ def get(home: str | Path, proyecto: str) -> dict[str, list[str]]:
     if guardado is None:
         return resultado
     if not isinstance(guardado, dict):
-        raise PolicyError(f"Invalid entry for project {proyecto!r} in orquestacion.json")
+        raise PolicyError(messages.text("err_orq_entry", name=proyecto))
     if "cadena" in guardado:
         resultado["cadena"] = _validar_lista(guardado["cadena"], "cadena")
     if "ejecutores" in guardado:
@@ -191,7 +192,6 @@ def disponibles(
     ahora: float,
     cfg: Mapping[str, object] | None = None,
 ) -> tuple[list[str], list[tuple[str, str]]]:
-    from . import messages
     t = lambda key, **kw: messages.text(key, cfg, **kw)
     usables: list[str] = []
     saltados: list[tuple[str, str]] = []

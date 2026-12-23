@@ -26,12 +26,6 @@ NOTE_KEYS = {
     "codex": "models_note_codex",
 }
 
-NOTES = {
-    "claude": "se actualiza en cada respuesta si el CLI informa utilización (rate_limit_event); si no, "
-              "decláralo con `chorastra quota set claude --remaining N`",
-    "codex": "lectura oficial sin tokens con `chorastra models --refresh` (codex app-server)",
-}
-
 
 def windows(store, provider: str, family: str | None, now: float | None = None) -> list[dict]:
     """Latest valid observation for each window (weekly, 5-hour, etc.) of the provider and family."""
@@ -81,7 +75,8 @@ def overview(store, cfg) -> list[dict]:
             default = f"{ad.AGY_ALIASES.get(default, default or x.model_base)}-<esfuerzo>"
         rows.append({"provider": name, "family": x.family or name, "installed": x.available(),
                      "default_model": default or "elección del cliente",
-                     "windows": windows(store, x.account_key, x.family), "note": NOTES.get(name),
+                     "windows": windows(store, x.account_key, x.family),
+                     "note": messages.text(NOTE_KEYS[name]) if name in NOTE_KEYS else None,
                      "fixed": fixed_cost(store, name)})
     return rows
 

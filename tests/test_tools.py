@@ -4,6 +4,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
 from unittest.mock import patch
+from chorastra import messages
 
 from chorastra.tools import (
     COSTO_FIJO,
@@ -84,7 +85,7 @@ class TestHerramientas(unittest.TestCase):
         for prov in ("agy", "ollama"):
             with self.assertRaises(PolicyError) as ctx:
                 flags(prov, ["web"])
-            self.assertIn(f"{prov} no admite herramientas por llamada", str(ctx.exception))
+            self.assertIn(messages.text("err_tools_provider", provider=prov), str(ctx.exception))
 
     def test_flags_nombres_desconocidos_repetidos_y_tipo_invalido(self) -> None:
         with self.assertRaises(PolicyError):
@@ -158,14 +159,13 @@ class TestHerramientas(unittest.TestCase):
         self.assertEqual(aviso("claude", None), "")
         self.assertEqual(aviso("claude", []), "")
         msg = aviso("claude", ["web"])
-        self.assertIn("web en claude:", msg)
-        self.assertTrue(msg.endswith("(sin medir)"))
+        self.assertEqual(msg, messages.text("tools_cost_unknown", tool="web", provider="claude"))
 
     def test_aviso_medido(self) -> None:
         with patch.dict(COSTO_FIJO["claude"], {"web": 1234}):
             self.assertEqual(
                 aviso("claude", ["web"]),
-                "web en claude: +~1.234 tokens de entrada fijos por llamada (medido)",
+                messages.text("tools_cost", tool="web", provider="claude", tokens=1234),
             )
 
     def test_gh_argv_lectura(self) -> None:
@@ -198,7 +198,7 @@ class TestHerramientas(unittest.TestCase):
         ):
             with self.assertRaises(PolicyError) as ctx:
                 gh_argv(args, False)
-            self.assertIn("es irreversible: requiere --si", str(ctx.exception))
+            self.assertEqual(str(ctx.exception), messages.text("err_gh_irreversible", group=args[0], command=args[1]))
             self.assertEqual(gh_argv(args, True), ["gh", *args])
 
     def test_gh_argv_prohibidos_y_web(self) -> None:

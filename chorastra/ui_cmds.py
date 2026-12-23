@@ -238,8 +238,8 @@ _ID_ALIASES = {
 BY_ID = {c["id"]: c for c in CATALOG}
 for _old, _new in _ID_ALIASES.items():
     BY_ID[_old] = BY_ID[_new]
-EXCLUDED = {"ui": "es esta misma ventana", "app": "es esta misma ventana",
-            "local": "servidor hasta Ctrl+C; las consultas ya levantan el lanzador local bajo demanda",
+EXCLUDED = {"ui": "this very window", "app": "this very window",
+            "local": "server until Ctrl+C; questions already start the local launcher on demand",
             "settings": "managed in the Settings screen (Ctrl+,)",
             "setup": "built into the app guided setup screen",
             "template": "managed in project settings and picked directly from the composer or command palette",

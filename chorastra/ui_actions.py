@@ -23,18 +23,18 @@ def ask_argv(body: dict, home: Path | None = None) -> list[str]:
     provs = body.get("providers")
     if not isinstance(provs, list) or not provs or len(provs) > 6 or \
             not all(isinstance(p, str) and re.match(PROVIDER_RE, p) for p in provs):
-        raise ValueError("proveedores inválidos")
+        raise ValueError(messages.text("err_providers"))
     argv = [sys.executable, "-B", "-m", "chorastra", "ask", "--json"]
     for p in provs:
         argv += ["-p", p]
     data = body.get("data") or "personal"
     if data not in ("public", "synthetic", "personal", "work"):
-        raise ValueError("clase de datos inválida")
+        raise ValueError(messages.text("err_data_class"))
     argv += ["--data", data]
     prefer = body.get("prefer")
     if prefer is not None:           # with -p auto, "local only" ranks local providers first
         if prefer not in ("auto", "local", "commercial") or provs != ["auto"]:
-            raise ValueError("prefer inválido (auto, local o commercial, solo con auto)")
+            raise ValueError(messages.text("err_prefer"))
         argv += ["--prefer", prefer]
     repo = body.get("repo")
     if body.get("find"):
@@ -43,14 +43,14 @@ def ask_argv(body: dict, home: Path | None = None) -> list[str]:
         argv += ["--map"]
     if repo:
         if not Path(repo).is_dir():
-            raise ValueError("repo inexistente")
+            raise ValueError(messages.text("err_repo"))
         argv += ["--repo", str(Path(repo).resolve())]
     if body.get("effort") in ("none", "low", "medium", "high", "xhigh", "max"):
         argv += ["--effort", body["effort"]]
     model = body.get("model")                    # specific model (the CLI requires a single provider)
     if model:
         if not (isinstance(model, str) and re.match(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,59}$", model)):
-            raise ValueError("modelo inválido")
+            raise ValueError(messages.text("err_model"))
         argv += ["--model", model]
     auditor, audit_model = body.get("auditor"), body.get("auditor_model")
     if auditor == "":
@@ -60,16 +60,16 @@ def ask_argv(body: dict, home: Path | None = None) -> list[str]:
     if auditor is not None:
         if (not isinstance(auditor, str) or not re.fullmatch(PROVIDER_RE, auditor) or auditor == "auto"
                 or len(provs) != 1 or provs[0] == "auto"):
-            raise ValueError("la auditoría requiere un ejecutor y un auditor explícitos")
+            raise ValueError(messages.text("err_audit_pair"))
         argv += ["--auditor", auditor]
     if audit_model is not None:
         if not auditor or not isinstance(audit_model, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,59}", audit_model):
-            raise ValueError("modelo de auditoría inválido")
+            raise ValueError(messages.text("err_audit_model"))
         argv += ["--auditor-model", audit_model]
     more = body.get("y") or []                   # extra questions in the same call (single fixed cost)
     if not (isinstance(more, list) and len(more) <= 8 and all(isinstance(q, str) and 0 < len(q.strip()) <= 4000
                                                               and "\x00" not in q for q in more)):
-        raise ValueError("preguntas agrupadas inválidas")
+        raise ValueError(messages.text("err_grouped"))
     for q in more:
         argv += [f"--and={q.strip()}"]
     if body.get("use_reserve") is True:
@@ -78,7 +78,7 @@ def ask_argv(body: dict, home: Path | None = None) -> list[str]:
         from .sessions import valid
         proj = body.get("project") or "general"
         if not (valid(body["session"]) and valid(proj)):
-            raise ValueError("proyecto o sesión inválidos")
+            raise ValueError(messages.text("err_project_session"))
         argv += ["--project", proj, "--session", body["session"]]
         if body.get("memory"):
             argv += ["--memory", proj]
@@ -90,7 +90,7 @@ def ask_argv(body: dict, home: Path | None = None) -> list[str]:
         from .usage import CONTEXT_PARTS
         raw_ex = body["exclude"]
         if not isinstance(raw_ex, list) or not all(isinstance(k, str) and k in CONTEXT_PARTS for k in raw_ex):
-            raise ValueError("exclude inválido")
+            raise ValueError(messages.text("err_exclude"))
         for k in dict.fromkeys(raw_ex):
             argv += ["--exclude", k]
     excluded = set(body.get("exclude") or ())
@@ -132,7 +132,7 @@ def settings_get(home: Path, cfg: dict, proj: str, *, store=None) -> dict:
     plus the session budget, auxiliary local model, and application version. Local read, 0 tokens."""
     from . import orchestration, permissions
     if not isinstance(proj, str) or not proj:
-        raise ValueError("proyecto obligatorio")
+        raise ValueError(messages.text("err_project_needed"))
     results = {}
     if store is not None:
         rows = store.query(
@@ -161,7 +161,7 @@ def settings_post(home: Path, cfg: dict, body: dict, *, store=None) -> dict:
     from .policy import load_config
     proj = body.get("project")
     if not isinstance(proj, str) or not proj:
-        raise ValueError("proyecto obligatorio")
+        raise ValueError(messages.text("err_project_needed"))
     perm = {k: body[k] for k in ("modo", "umbral_tokens", "pruebas", "pruebas_timeout_s") if k in body}
     if perm:
         permissions.set_(home, proj, **perm)
@@ -172,7 +172,7 @@ def settings_post(home: Path, cfg: dict, body: dict, *, store=None) -> dict:
     if has_aux:
         set_auxiliary_model(home, cfg, body.get("auxiliary_model"))
     if not perm and "cadena" not in body and "ejecutores" not in body and not has_aux:
-        raise ValueError("nada que cambiar")
+        raise ValueError(messages.text("err_nothing"))
     fresh_cfg = load_config(home) if has_aux else cfg
     return settings_get(home, fresh_cfg, proj, store=store)
 
@@ -198,7 +198,7 @@ def save_image(raw: bytes, home: Path) -> dict:
     import hashlib
     mime = sniff(raw)
     if not mime or len(raw) > MAX_IMAGE_BYTES:
-        raise ValueError(f"se espera PNG, JPEG o WebP de hasta {MAX_IMAGE_BYTES} bytes")
+        raise ValueError(messages.text("err_image_upload", limit=MAX_IMAGE_BYTES))
     sha = hashlib.sha256(raw).hexdigest()[:16]
     d = home / "adjuntos"
     d.mkdir(exist_ok=True)
@@ -214,15 +214,15 @@ def image_paths(shas, home: Path) -> list[Path]:
     if not shas:
         return []
     if home is None:
-        raise ValueError("sin carpeta de estado para resolver imágenes")
+        raise ValueError(messages.text("err_images_no_state"))
     if not isinstance(shas, list) or len(shas) > MAX_IMAGES or \
             not all(isinstance(x, str) and re.fullmatch(r"[0-9a-f]{16}", x) for x in shas):
-        raise ValueError(f"imágenes inválidas (máximo {MAX_IMAGES}, por hash)")
+        raise ValueError(messages.text("err_images", limit=MAX_IMAGES))
     out = []
     for sha in shas:
         found = [home / "adjuntos" / (sha + ext) for ext in IMAGE_EXT.values()]
         found = [f for f in found if f.is_file()]
         if not found:
-            raise ValueError(f"imagen {sha} no adjuntada; súbela de nuevo")
+            raise ValueError(messages.text("err_image_missing", id=sha))
         out.append(found[0])
     return out

@@ -181,7 +181,7 @@ class TestUiAgent(unittest.TestCase):
                     body={"folder": str(folder), "task": "haz algo", "provider": "desconocido", "data": "personal"},
                 )
                 self.assertEqual(code, 400)
-                self.assertIn("provider", json.loads(raw.decode("utf-8"))["error"].lower())
+                self.assertRegex(json.loads(raw.decode("utf-8"))["error"].lower(), "provider|proveedor")
                 popen.assert_not_called()
 
     def test_agent_argv_validation(self):

@@ -189,6 +189,12 @@ python -m chorastra app  # Windows; use python -m chorastra ui --open on Linux
 
 Use a Python 3.15 interpreter for these commands. A source checkout keeps its state in its local `.state/` folder.
 
+**Windows installer.** `python packaging/windows/build.py` creates a folder that runs on computers without Python, and
+[Inno Setup](https://jrsoftware.org/isinfo.php) turns it into an installer with `packaging/windows/chorastra.iss`. It
+needs no administrator rights. The
+[Windows installer workflow](https://github.com/Tralser/chorastra/actions/workflows/windows-installer.yml) builds one,
+installs it, tests it, and keeps it as a downloadable artifact.
+
 <p align="center">
   <img src="docs/assets/cli-check.png" alt="Output of python -m chorastra check showing paid plan quotas, a local Ollama model, and system health at zero tokens (example data)." width="82%">
 </p>

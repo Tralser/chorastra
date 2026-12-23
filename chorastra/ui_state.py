@@ -108,10 +108,10 @@ def ask_stream(store, home: Path, cfg: dict, tid: str) -> dict:
     """Live text for each attempt of a query. While running, reads the attempt's stream.jsonl parsed
     by its adapter (`partial`); once finished, returns the saved output. 0 tokens: local files only."""
     if not isinstance(tid, str) or not tid.startswith("T-") or len(tid) > 40:
-        raise ValueError("tarea inválida")
+        raise ValueError(messages.text("err_task"))
     task, atts = store.task(tid)
     if not task:
-        raise LookupError("no existe")
+        raise LookupError(messages.text("err_task_missing"))
     reg = ad.registry(cfg)
     out = []
     for a in atts:
@@ -235,7 +235,7 @@ def metrics_payload(st: Store, cfg: dict, days: int) -> dict:
     """Local usage and quality metrics for 7 or 30 days (SQLite read only, 0 tokens)."""
     from . import usage, models, report
     if days not in (7, 30):
-        raise ValueError("days must be 7 or 30")
+        raise ValueError(messages.text("err_days_choice"))
     since = time.time() - days * 86400
     rep = report.build(st, days=float(days))
     reg = ad.registry(cfg)

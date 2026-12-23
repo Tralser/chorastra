@@ -22,6 +22,8 @@ from chorastra.policy import DEFAULT_CONFIG, PolicyError, admit, build_context, 
 from chorastra.runner import pid_alive, run_task  # noqa: E402
 from chorastra.store import Store  # noqa: E402
 
+NESTING = r"anidamiento|no\s+puede\s+lanzar|nesting|cannot\s+start\s+more\s+agents"      # either interface language
+
 FIXTURES = ROOT / "tests" / "fixtures"
 
 
@@ -918,7 +920,7 @@ class TestGuards(Base):
         task, att = self.run_fakes(["nest"])
         self.assertEqual(att[0]["status"], "succeeded")
         self.assertIn("rc=2", att[0]["output"])                    # PolicyError -> exit code 2
-        self.assertIn("anidamiento", att[0]["output"])
+        self.assertRegex(att[0]["output"], NESTING)
 
     def test_nesting_detected_by_ancestor_even_without_env(self):
         from chorastra.guard import check_nesting
@@ -966,7 +968,7 @@ class TestGuards(Base):
     @unittest.skipUnless(os.name == "nt", "Job Objects solo en Windows")
     def test_orphaned_orq_launch_is_caught_by_the_attempt_job(self):
         task, att = self.run_fakes(["nest-orphan"], timeout=60)
-        self.assertIn("anidamiento", att[0]["output"])           # parent died: detected via the Job Object
+        self.assertRegex(att[0]["output"], NESTING)           # parent died: detected via the Job Object
 
     def test_burst_brake_and_daily_budget(self):
         from chorastra.guard import check_spend

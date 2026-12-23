@@ -47,7 +47,7 @@ def _git_checked(cwd: Path, *args: str, text: bool = True) -> subprocess.Complet
     res = _run_git(cwd, *args, text=text)
     if res.returncode != 0:
         err = res.stderr if isinstance(res.stderr, str) else res.stderr.decode("utf-8", errors="replace")
-        raise RuntimeError(f"git {' '.join(args)} falló ({res.returncode}): {err.strip()}")
+        raise RuntimeError(messages.text("err_git", command=' '.join(args), code=res.returncode, detail=err.strip()))
     return res
 
 
@@ -84,9 +84,9 @@ def _scan_non_git(folder: Path) -> tuple[list[Path], list[Path]]:
             total_bytes += st.st_size
             files_to_copy.append(rel_root / name)
             if len(files_to_copy) > MAX_FILES:
-                raise PolicyError(f"La carpeta supera el límite de {MAX_FILES} archivos sin Git.")
+                raise PolicyError(messages.text("err_folder_files", limit=MAX_FILES))
             if total_bytes > MAX_BYTES:
-                raise PolicyError(f"La carpeta supera el límite de {MAX_BYTES // (1024 * 1024)} MB sin Git.")
+                raise PolicyError(messages.text("err_folder_size", limit=MAX_BYTES // (1024 * 1024)))
     return dirs_to_make, files_to_copy
 
 
@@ -104,29 +104,29 @@ def prepare(folder: Path, home: Path, wid: str) -> dict:
     """Prepares a Git worktree or an isolated copy with a base commit for the agent."""
     folder_p = Path(folder)
     if not folder_p.exists() or not folder_p.is_dir():
-        raise PolicyError(f"No es una carpeta válida: {folder}")
+        raise PolicyError(messages.text("err_folder", path=folder))
     folder_res = folder_p.resolve()
     home_res = Path(home).resolve()
     if is_protected(folder_p) or is_protected(folder_res):
-        raise PolicyError(f"Carpeta protegida por política: {folder}")
+        raise PolicyError(messages.text("err_folder_policy", path=folder))
     if folder_res.is_relative_to(home_res):
-        raise PolicyError(f"La carpeta no puede estar dentro de home ({home_res}): {folder}")
+        raise PolicyError(messages.text("err_folder_in_home", data_folder=home_res, path=folder))
 
     work_root = (home_res / "work").resolve()
     work = (work_root / wid).resolve()
     if not work.is_relative_to(work_root) or work == work_root:
-        raise PolicyError(f"Identificador de copia inválido: {wid!r}")
+        raise PolicyError(messages.text("err_copy_id", id=wid))
     work_root.mkdir(parents=True, exist_ok=True)
 
     probe = _run_git(folder_res, "rev-parse", "--show-toplevel")
     if probe.returncode == 0 and probe.stdout.strip():
         top = Path(probe.stdout.strip()).resolve()
         if is_protected(top):
-            raise PolicyError(f"Raíz del repositorio protegida por política: {top}")
+            raise PolicyError(messages.text("err_repo_protected", path=top))
         rel_p = folder_res.relative_to(top)
         rel = "" if rel_p == Path(".") else rel_p.as_posix()
         if _run_git(top, "rev-parse", "--verify", "-q", "HEAD").returncode != 0:
-            raise PolicyError(f"El repositorio {top} no tiene commits: haz un primer commit antes de usar un agente.")
+            raise PolicyError(messages.text("err_repo_no_commits", path=top))
         _git_checked(top, "worktree", "add", "--detach", str(work), "HEAD")
         base = _git_checked(top, "rev-parse", "HEAD").stdout.strip()
         status = _git_checked(top, "-c", "core.quotepath=false", "status", "--porcelain").stdout
@@ -343,22 +343,22 @@ def _check_no_symlink_components(root: Path, rel_path: str) -> None:
 
 def _validate_target(folder_root: Path, rel_path: str) -> tuple[str, Path]:
     if not rel_path or rel_path.startswith(("/", "\\")):
-        raise PolicyError(f"Ruta inválida en selección: {rel_path!r}")
+        raise PolicyError(messages.text("err_selection_path", path=rel_path))
     if PureWindowsPath(rel_path).is_absolute() or PurePosixPath(rel_path).is_absolute():
-        raise PolicyError(f"Ruta absoluta rechazada: {rel_path!r}")
+        raise PolicyError(messages.text("err_selection_absolute", path=rel_path))
     if PureWindowsPath(rel_path).drive:
-        raise PolicyError(f"Ruta con unidad rechazada: {rel_path!r}")
+        raise PolicyError(messages.text("err_selection_drive", path=rel_path))
     parts = Path(rel_path).parts
     if ".." in parts:
-        raise PolicyError(f"Ruta con '..' rechazada: {rel_path!r}")
+        raise PolicyError(messages.text("err_selection_parent", path=rel_path))
     if any(part.rstrip(" .").casefold() in (".git", ".state") for part in parts):
         raise PolicyError(messages.text("sec_reserved_path_rejected", path=rel_path))
     _check_no_symlink_components(folder_root, rel_path)
     target = (folder_root / rel_path).resolve()
     if not target.is_relative_to(folder_root) or target == folder_root:
-        raise PolicyError(f"Ruta fuera de la carpeta de destino: {rel_path!r}")
+        raise PolicyError(messages.text("err_target_outside", path=rel_path))
     if is_protected(target):
-        raise PolicyError(f"Ruta destino protegida por política: {rel_path!r}")
+        raise PolicyError(messages.text("err_target_protected", path=rel_path))
     return Path(rel_path).as_posix(), target
 
 
@@ -384,7 +384,7 @@ def _apply_hunks(base_norm: bytes, chosen: list[dict], rel_path: str) -> bytes:
         start_idx = h["old_start"] if h["old_count"] == 0 else h["old_start"] - 1
         end_idx = start_idx + h["old_count"]
         if start_idx < cursor:
-            raise PolicyError(f"Bloques solapados en {rel_path}")
+            raise PolicyError(messages.text("err_hunks_overlap", path=rel_path))
         out_lines.extend(base_lines[cursor:start_idx])
         out_lines.extend(_hunk_new_lines(h))
         cursor = end_idx
@@ -522,7 +522,7 @@ def apply(info: dict, selection: dict[str, list[int] | None], *, checkpoint_dir:
     for rel_path, target, sel in validated:
         f = by_path.get(rel_path)
         if f is None:
-            conflicts.append({"path": rel_path, "reason": "sin cambios en la copia"})
+            conflicts.append({"path": rel_path, "reason": messages.text("conflict_unchanged")})
             continue
         if f.get("symlink"):
             raise PolicyError(messages.text("sec_symlink_rejected", path=rel_path))
@@ -541,7 +541,7 @@ def apply(info: dict, selection: dict[str, list[int] | None], *, checkpoint_dir:
         else:
             show_res = _run_git(work, "show", f"{base}:{rel_path}", text=False)
             if show_res.returncode != 0:
-                conflicts.append({"path": rel_path, "reason": "no se pudo leer la base en git"})
+                conflicts.append({"path": rel_path, "reason": messages.text("conflict_base")})
                 continue
             base_bytes = show_res.stdout
 
@@ -550,20 +550,20 @@ def apply(info: dict, selection: dict[str, list[int] | None], *, checkpoint_dir:
 
         if f["status"] == "added":
             if orig_exists:
-                conflicts.append({"path": rel_path, "reason": "el archivo ya existe en el destino"})
+                conflicts.append({"path": rel_path, "reason": messages.text("conflict_exists")})
                 continue
         else:
             if not orig_exists or orig_bytes is None:
-                conflicts.append({"path": rel_path, "reason": "el archivo ya no existe en el destino"})
+                conflicts.append({"path": rel_path, "reason": messages.text("conflict_missing")})
                 continue
             if _normalize_eol(orig_bytes) != _normalize_eol(base_bytes):
-                conflicts.append({"path": rel_path, "reason": "el archivo original cambió desde la base"})
+                conflicts.append({"path": rel_path, "reason": messages.text("conflict_changed")})
                 continue
 
         if f["status"] == "deleted":
             sel = None                                    # a deletion is applied in full: never leaves an empty file
         if f["binary"] and sel is not None:
-            conflicts.append({"path": rel_path, "reason": "archivo binario solo admite aplicación completa"})
+            conflicts.append({"path": rel_path, "reason": messages.text("conflict_binary")})
             continue
 
         use_crlf = (not f["binary"]) and (

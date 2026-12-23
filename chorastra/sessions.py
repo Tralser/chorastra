@@ -10,6 +10,8 @@ import json
 import re
 import subprocess
 
+from . import messages
+
 NAME_RE = re.compile(r"^[\w][\w .:-]{0,59}$", re.UNICODE)
 
 
@@ -86,7 +88,7 @@ def turnos_capas(store, project: str, session: str) -> list[dict]:
 def resumidor_local(adapter, timeout_s: float = 180):
     """Summarizer using a local model (0 commercial tokens). If it fails, capas uses the extractive one and records it."""
     if adapter.commercial:
-        raise ValueError("el resumidor de sesión debe ser local")
+        raise ValueError(messages.text("err_chat_summary_local"))
 
     def resumir(previo: str, turnos: list[dict], max_chars: int) -> tuple[str, str]:
         cuerpo = "\n\n".join(f"User: {t['q'][:2000]}\nAssistant: {t['a'][:4000]}" for t in turnos)

@@ -10,6 +10,8 @@ import json
 import statistics
 import time
 
+from . import messages
+
 MIN_N = 5            # minimum verdicts to exclude or suggest
 LOW = 0.5            # acceptance rate below which it is excluded from auto mode
 
@@ -51,14 +53,14 @@ def suggestions(store, days: float = 60) -> list[str]:
         st = stats(store, kind, days)
         for p, s in sorted(st.items()):
             if low_quality(s):
-                out.append(f"{kind}: {p} rinde bajo ({s['aceptadas']}/{s['juzgadas']} aceptadas); el modo auto ya "
-                           f"lo excluye. Revisar si conviene quitarlo de este modo.")
+                out.append(messages.text("quality_low", kind=kind, provider=p,
+                                         accepted=s["aceptadas"], judged=s["juzgadas"]))
         good = [(p, s) for p, s in st.items() if s["juzgadas"] >= MIN_N and s["tasa"] >= 0.8]
         if good:
             p, s = min(good, key=lambda x: (x[1]["seg_mediana"] or 1e9))
-            out.append(f"{kind}: {p} es el más rápido con calidad alta ({s['aceptadas']}/{s['juzgadas']}, "
-                       f"{s['seg_mediana']} s mediana).")
+            out.append(messages.text("quality_fastest", kind=kind, provider=p,
+                                     accepted=s["aceptadas"], judged=s["juzgadas"], seconds=s["seg_mediana"]))
         thin = [p for p, s in st.items() if s["juzgadas"] < MIN_N]
         if thin:
-            out.append(f"{kind}: muestra insuficiente (<{MIN_N} veredictos) para {', '.join(sorted(thin))}.")
+            out.append(messages.text("quality_thin", kind=kind, minimum=MIN_N, providers=', '.join(sorted(thin))))
     return out

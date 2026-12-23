@@ -41,7 +41,7 @@ def _config_path(home: str | Path) -> Path:
 
 def _validate_project(proyecto: str) -> str:
     if not isinstance(proyecto, str) or not _PROJECT_RE.fullmatch(proyecto):
-        raise PolicyError(f"Proyecto inválido: {proyecto!r}")
+        raise PolicyError(messages.text("err_project", name=proyecto))
     return proyecto
 
 
@@ -49,11 +49,11 @@ def _validate_tools(herramientas) -> list[str] | None:
     if herramientas is None:
         return None
     if isinstance(herramientas, str) or not isinstance(herramientas, (list, tuple, set)):
-        raise PolicyError("herramientas debe ser una lista de herramientas o None")
+        raise PolicyError(messages.text("err_tools_list"))
     tools = list(herramientas)
     invalid = [t for t in tools if not isinstance(t, str) or t not in CLAUDE_TOOLS]
     if invalid:
-        raise PolicyError(f"Herramientas desconocidas: {', '.join(map(repr, invalid))}")
+        raise PolicyError(messages.text("err_tools_unknown", names=', '.join(map(repr, invalid))))
     return tools
 
 
@@ -73,9 +73,9 @@ def load(home: str | Path) -> dict:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise PolicyError(f"No se pudo leer {path}: {exc}") from exc
+        raise PolicyError(messages.text("err_read", path=path, detail=exc)) from exc
     if not isinstance(data, dict):
-        raise PolicyError(f"Formato inválido en {path}: se esperaba un objeto JSON")
+        raise PolicyError(messages.text("err_json_object", path=path))
     return data
 
 
@@ -88,7 +88,7 @@ def _validate_path_patterns(raw, field: str) -> list[str] | None:
     if raw is None:
         return None
     if isinstance(raw, str) or not isinstance(raw, (list, tuple)):
-        raise PolicyError(f"{field} must be a list of glob patterns or None")
+        raise PolicyError(messages.text("err_globs", field=field))
     from . import workcopy
     return workcopy.normalize_patterns(list(raw))
 
@@ -114,7 +114,7 @@ def set_(home: str | Path, proyecto: str, **cambios) -> dict:
     _validate_project(proyecto)
     unknown = set(cambios) - _ALLOWED_PERM_KEYS
     if unknown:
-        raise PolicyError(f"Campos de configuración desconocidos: {sorted(unknown)}")
+        raise PolicyError(messages.text("err_settings_unknown", fields=sorted(unknown)))
 
     home_dir = Path(home)
     data = load(home_dir)
@@ -123,14 +123,14 @@ def set_(home: str | Path, proyecto: str, **cambios) -> dict:
     if "modo" in cambios:
         modo = cambios["modo"]
         if not isinstance(modo, str) or modo not in MODES:
-            raise PolicyError(f"Modo inválido: {modo!r}")
+            raise PolicyError(messages.text("err_mode", mode=modo))
         entry["modo"] = modo
     if "herramientas" in cambios:
         entry["herramientas"] = _validate_tools(cambios["herramientas"])
     if "umbral_tokens" in cambios:
         umbral = cambios["umbral_tokens"]
         if umbral is not None and (isinstance(umbral, bool) or not isinstance(umbral, int) or umbral < 0):
-            raise PolicyError(f"umbral_tokens inválido: {umbral!r}")
+            raise PolicyError(messages.text("err_threshold", value=umbral))
         entry["umbral_tokens"] = umbral
     if "pruebas" in cambios or "pruebas_timeout_s" in cambios:
         from . import project_tests
@@ -147,7 +147,7 @@ def set_(home: str | Path, proyecto: str, **cambios) -> dict:
         if mb is None:
             entry.pop("memory_budget", None)
         elif isinstance(mb, bool) or not isinstance(mb, int) or not 300 <= mb <= 12000:
-            raise PolicyError(f"memory_budget must be an integer between 300 and 12000 (got {mb!r})")
+            raise PolicyError(messages.text("err_memory_budget", value=mb))
         else:
             entry["memory_budget"] = mb
 
@@ -160,17 +160,17 @@ def set_(home: str | Path, proyecto: str, **cambios) -> dict:
 def flags(provider: str, modo: str, herramientas=None) -> list[str]:
     """Returns the official permission flags for the given provider and mode."""
     if not isinstance(modo, str) or modo not in MODES:
-        raise PolicyError(f"Modo inválido: {modo!r}")
+        raise PolicyError(messages.text("err_mode", mode=modo))
 
     if provider == "claude":
         perm_mode, allowed_tools = _CLAUDE_MODE_SPECS[modo]
         if herramientas is not None:
             if isinstance(herramientas, str) or not isinstance(herramientas, (list, tuple, set)):
-                raise PolicyError("herramientas debe ser una colección de nombres o None")
+                raise PolicyError(messages.text("err_tools_list"))
             requested = set(herramientas)
             tools = [t for t in allowed_tools if t in requested]
             if not tools:
-                raise PolicyError(f"La intersección de herramientas para el modo {modo!r} quedó vacía")
+                raise PolicyError(messages.text("err_tools_empty", mode=modo))
         else:
             tools = list(allowed_tools)
         return ["--permission-mode", perm_mode, "--tools", ",".join(tools)]
@@ -180,13 +180,13 @@ def flags(provider: str, modo: str, herramientas=None) -> list[str]:
 
     if provider == "codex":
         if herramientas is not None and writes(modo):
-            raise PolicyError("Codex no permite limitar las herramientas de edición una a una. Usa los permisos predeterminados o elige otro agente.")
+            raise PolicyError(messages.text("err_codex_tools"))
         if not writes(modo):
             return ["--sandbox", "read-only"]
         return ["--sandbox", "workspace-write", "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
                 "-c", "sandbox_workspace_write.exclude_slash_tmp=true", "-c", "sandbox_workspace_write.network_access=false"]
 
-    raise PolicyError(f"Proveedor no soportado para permisos: {provider!r}")
+    raise PolicyError(messages.text("err_perm_provider", provider=provider))
 
 
 def writes(modo: str) -> bool:
@@ -208,9 +208,9 @@ def check_spend(estimate: dict, umbral: int | None, confirmado: bool) -> None:
 def record(store, tid: str, accion: str, via: str, **detalle) -> None:
     """Records a human approval decision in meta and in the event log."""
     if accion not in APPROVAL_ACTIONS:
-        raise PolicyError(f"Acción de aprobación inválida: {accion!r}")
+        raise PolicyError(messages.text("err_approval_action", action=accion))
     if via not in APPROVAL_VIAS:
-        raise PolicyError(f"Vía de aprobación inválida: {via!r}")
+        raise PolicyError(messages.text("err_approval_via", via=via))
     store.set_meta(
         tid,
         f"approval.{accion}",
@@ -221,7 +221,7 @@ def record(store, tid: str, accion: str, via: str, **detalle) -> None:
 def listar(store, dias: int | float = 7) -> list[dict]:
     """Lists approvals recorded in the last `dias`, from newest to oldest."""
     if isinstance(dias, bool) or dias < 0:
-        raise PolicyError(f"Rango de días inválido: {dias!r}")
+        raise PolicyError(messages.text("err_days", days=dias))
     cutoff = time.time() - dias * 86400
     rows = store.query(
         "SELECT seq, ts, task_id, type, data FROM events "

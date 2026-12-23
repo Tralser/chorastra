@@ -32,7 +32,7 @@ class TestAsistente(unittest.TestCase):
         self._tmp.cleanup()
 
     def test_01_carpeta_nueva_vacia(self) -> None:
-        diag = diagnosticar(self.root)
+        diag = diagnosticar(self.root, {"language": "es"})
         self.assertEqual(diag["estado"], "nueva")
         tipos = {(p["tipo"], p["ruta"]) for p in diag["propuestas"]}
         self.assertIn(("crear", "AGENTS.md"), tipos)

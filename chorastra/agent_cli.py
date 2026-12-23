@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import permissions, term, workcopy
+from . import messages, permissions, term, workcopy
 from .policy import PolicyError
 
 
@@ -23,12 +23,12 @@ def _parse_selection(files: list[dict], archivos: list[str], bloques: list[str])
         selection[path] = None
     for spec in bloques:
         if ":" not in spec:
-            raise PolicyError(f"Invalid hunk format (expected PATH:ID): {spec!r}")
+            raise PolicyError(messages.text("err_hunk_format", value=spec))
         ruta, id_str = spec.rsplit(":", 1)
         try:
             hunk_id = int(id_str)
         except ValueError as e:
-            raise PolicyError(f"Invalid hunk ID in {spec!r}") from e
+            raise PolicyError(messages.text("err_hunk_id", value=spec)) from e
         if ruta not in selection:
             selection[ruta] = [hunk_id]
         elif selection[ruta] is not None:

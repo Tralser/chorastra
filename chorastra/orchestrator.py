@@ -30,7 +30,7 @@ def _resolve_folder(folder: str | Path | None) -> Path | None:
         return None
     path = Path(folder).expanduser().resolve()
     if not path.is_dir():
-        raise PolicyError(f"Project folder does not exist: {folder}")
+        raise PolicyError(messages.text("err_folder", path=folder))
     return path
 
 

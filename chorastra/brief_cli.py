@@ -51,7 +51,7 @@ _ELEGIBLE_SQL = """
 def resumidor_ficha(adapter, timeout_s=180):
     """Create a strictly local sheet summarizer."""
     if adapter.commercial:
-        raise ValueError("El resumidor de ficha debe ser local.")
+        raise ValueError(messages.text("err_brief_local"))
 
     def resumir(previa: str, turnos: list[dict], max_chars: int) -> tuple[str, str]:
         cuerpo = "\n\n".join(

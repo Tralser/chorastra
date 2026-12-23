@@ -6,6 +6,7 @@ import base64
 import hashlib
 from pathlib import Path
 
+from . import messages
 from .policy import PolicyError, is_protected
 
 MAX_IMAGES = 4
@@ -27,24 +28,24 @@ def sniff(raw: bytes) -> str | None:
 def load_images(paths: list[str], max_count: int = MAX_IMAGES, max_bytes: int = MAX_IMAGE_BYTES) -> list[dict]:
     """Validates and describes the images: [{path, name, mime, bytes, sha256_16}]. Does not store their content."""
     if len(paths) > max_count:
-        raise PolicyError(f"Máximo {max_count} imágenes por consulta; adjuntaste {len(paths)}.")
+        raise PolicyError(messages.text("err_image_count", limit=max_count, count=len(paths)))
     refs, seen = [], set()
     for spec in paths:
         p = Path(spec).resolve()
         if is_protected(p):
-            raise PolicyError(f"Ruta protegida: {p}")
+            raise PolicyError(messages.text("err_path_protected", path=p))
         if not p.is_file():
-            raise PolicyError(f"No es un archivo: {p}")
+            raise PolicyError(messages.text("err_not_file", path=p))
         size = p.stat().st_size
         if size > max_bytes:
-            raise PolicyError(f"{p.name} pesa {size} bytes; el máximo por imagen es {max_bytes}.")
+            raise PolicyError(messages.text("err_image_size", name=p.name, size=size, limit=max_bytes))
         raw = p.read_bytes()
         mime = sniff(raw)
         if not mime:
-            raise PolicyError(f"{p.name} no es PNG, JPEG ni WebP (se mira el contenido, no la extensión).")
+            raise PolicyError(messages.text("err_image_format", name=p.name))
         sha = hashlib.sha256(raw).hexdigest()[:16]
         if sha in seen:
-            raise PolicyError(f"{p.name} está repetida en la misma consulta.")
+            raise PolicyError(messages.text("err_image_repeated", name=p.name))
         seen.add(sha)
         refs.append({"path": str(p), "name": p.name, "mime": mime, "bytes": len(raw), "sha256_16": sha})
     return refs
@@ -55,9 +56,9 @@ def read_image(ref: dict) -> bytes:
     try:
         raw = Path(ref["path"]).read_bytes()
     except OSError as e:
-        raise ValueError(f"No se puede leer la imagen {ref.get('name')}: {e}")
+        raise ValueError(messages.text("err_image_read", name=ref.get('name'), detail=e))
     if hashlib.sha256(raw).hexdigest()[:16] != ref["sha256_16"]:
-        raise ValueError(f"La imagen {ref.get('name')} cambió desde que se adjuntó (hash distinto); no se envía.")
+        raise ValueError(messages.text("err_image_changed", name=ref.get('name')))
     return raw
 
 
@@ -67,5 +68,5 @@ def b64(ref: dict) -> str:
 
 def prompt_note(refs: list[dict]) -> str:
     """Line naming the images in the prompt: the model knows what it receives and the prompt hash includes them."""
-    return "\n\nImágenes adjuntas ({}): {}".format(
+    return "\n\nAttached images ({}): {}".format(
         len(refs), ", ".join(f"{r['name']} (sha256:{r['sha256_16']})" for r in refs))

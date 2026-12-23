@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from pathlib import PurePosixPath
 
-from . import agent, permissions, workcopy
+from . import agent, messages, permissions, workcopy
 from .policy import DATA_CLASSES, PolicyError
 
 AGENT_PROVIDERS = tuple(agent.AGENTS)
@@ -15,7 +15,7 @@ AGENT_EFFORTS = ("", "low", "medium", "high")
 
 def _info_or_404(store, tid: str) -> dict:
     if not isinstance(tid, str) or not tid.strip():
-        raise LookupError("Task not found.")
+        raise LookupError(messages.text("err_task_missing"))
     try:
         return agent.info_of(store, tid)
     except PolicyError as e:
@@ -65,19 +65,19 @@ def restart_check(store, home: Path, root: Path, tid: str, force: bool) -> dict:
     from . import project_tests
     data = get_changes(store, tid)
     if not own_python_changes(data, root):
-        raise PolicyError("La tarea no aplicó cambios Python en esta instalación de Chorastra.")
+        raise PolicyError(messages.text("err_restart_not_own"))
     if store.query("SELECT id FROM attempts WHERE status IN ('starting', 'running') LIMIT 1"):
-        raise PolicyError("Espera a que terminen los intentos en curso.")
+        raise PolicyError(messages.text("err_restart_attempts"))
     if force:
         previous = (data.get("pruebas") or {}).get("real")
         if previous is None or previous["rc"] == 0:
-            raise PolicyError("Primero prueba la carpeta real.")
+            raise PolicyError(messages.text("err_restart_test_first"))
     else:
         result = project_tests.task_tests(store, home, tid, "real")
         if not result.get("resultado"):
-            return {"restart": False, "error": "Configura o confirma el comando con Probar carpeta real."}
+            return {"restart": False, "error": messages.text("err_restart_command")}
         if result["resultado"]["rc"] != 0:
-            return {"restart": False, "force_allowed": True, "error": "Las pruebas fallaron. Chorastra sigue abierta.",
+            return {"restart": False, "force_allowed": True, "error": messages.text("err_restart_tests_failed"),
                     "resultado": result["resultado"]}
     return {"restart": True}
 
@@ -85,12 +85,12 @@ def restart_check(store, home: Path, root: Path, tid: str, force: bool) -> dict:
 def get_stream(store, home: Path, tid: str, offset: int) -> dict:
     """Read new lines from the agent attempt event stream and report whether it is still running."""
     if isinstance(offset, bool) or not isinstance(offset, int) or offset < 0:
-        raise ValueError("Invalid offset")
+        raise ValueError(messages.text("err_offset"))
     if not isinstance(tid, str) or not tid.strip():
-        raise LookupError("Task not found.")
+        raise LookupError(messages.text("err_task_missing"))
     task, attempts = store.task(tid)
     if not task or task.get("kind") != "agent":
-        raise LookupError(f"Task {tid} is not an agent task.")
+        raise LookupError(messages.text("err_not_agent_task", task=tid))
     if not attempts:
         return {"lines": [], "offset": offset, "live": False}
     att = attempts[-1]
@@ -102,19 +102,19 @@ def get_stream(store, home: Path, tid: str, offset: int) -> dict:
 def agent_argv(body: dict, home: Path | None = None) -> list[str]:
     """Validate the /api/agent request and build the `chorastra agente` argv."""
     if not isinstance(body, dict):
-        raise ValueError("Expected a JSON object")
+        raise ValueError(messages.text("err_expect_object"))
     raw_folder = body.get("folder")
     folder_s = raw_folder.strip() if isinstance(raw_folder, str) else ""
     if not folder_s or "\x00" in folder_s:
-        raise ValueError("Invalid folder")
+        raise ValueError(messages.text("err_folder_invalid"))
     folder_p = Path(folder_s)
     if not folder_p.exists() or not folder_p.is_dir():
-        raise ValueError("Folder does not exist")
+        raise ValueError(messages.text("err_folder_missing"))
 
     raw_task = body.get("task")
     task = raw_task.strip() if isinstance(raw_task, str) else ""
     if not task or len(task) > 20000 or "\x00" in task:
-        raise ValueError("Task text is empty or too long")
+        raise ValueError(messages.text("err_task_text"))
 
     prov = body.get("provider")
     allowed_provs = set(AGENT_PROVIDERS)
@@ -123,15 +123,15 @@ def agent_argv(body: dict, home: Path | None = None) -> list[str]:
         from .policy import load_config
         allowed_provs |= {name for name, item in ad.registry(load_config(home)).items() if not item.commercial}
     if prov not in allowed_provs:
-        raise ValueError("Invalid provider (expected claude, agy, codex, or a configured local model)")
+        raise ValueError(messages.text("err_agent_provider"))
 
     data = "personal" if ("data" not in body or body.get("data") is None) else body.get("data")
     if data not in DATA_CLASSES:
-        raise ValueError("Invalid data class")
+        raise ValueError(messages.text("err_data_class"))
 
     effort = "" if ("effort" not in body or body.get("effort") is None) else body.get("effort")
     if effort not in AGENT_EFFORTS:
-        raise ValueError("Invalid effort")
+        raise ValueError(messages.text("err_effort_choice"))
 
     argv = [
         sys.executable, "-B", "-m", "chorastra", "agent",
@@ -147,17 +147,17 @@ def post_apply(store, tid: str, selection) -> dict:
     """Validate the selection, apply changes to the real folder, and record the result."""
     info = _info_or_404(store, tid)
     if not isinstance(selection, dict):
-        raise ValueError("Invalid selection")
+        raise ValueError(messages.text("err_selection"))
     clean_sel: dict[str, list[int] | None] = {}
     for path, sel in selection.items():
         if not isinstance(path, str) or not path:
-            raise ValueError("Invalid path in selection")
+            raise ValueError(messages.text("err_selection_entry"))
         if sel is None:
             clean_sel[path] = None
         elif isinstance(sel, list) and all(isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in sel):
             clean_sel[path] = sel
         else:
-            raise ValueError(f"Invalid hunks for {path!r}")
+            raise ValueError(messages.text("err_selection_hunks", path=path))
     task, _ = store.task(tid)
     meta = json.loads((task or {}).get("meta") or "{}")
     project = meta.get("project") or meta.get("proyecto") or "general"
@@ -184,7 +184,7 @@ def post_apply(store, tid: str, selection) -> dict:
 def get_undo_preview(store, home: Path, tid: str) -> dict:
     """Preview reverting the latest saved apply checkpoint for `tid` without modifying files."""
     if not isinstance(tid, str) or not tid.strip():
-        raise LookupError("Task not found.")
+        raise LookupError(messages.text("err_task_missing"))
     try:
         tid_res, info, cp_rel = agent._undo_target(store, home, tid)
     except PolicyError as exc:
@@ -197,7 +197,7 @@ def get_undo_preview(store, home: Path, tid: str) -> dict:
 def post_undo(store, home: Path, tid: str) -> dict:
     """Revert the latest saved apply checkpoint for `tid` while preserving user modifications."""
     if not isinstance(tid, str) or not tid.strip():
-        raise LookupError("Task not found.")
+        raise LookupError(messages.text("err_task_missing"))
     try:
         tid_res, info, cp_rel = agent._undo_target(store, home, tid)
     except PolicyError as exc:
@@ -224,6 +224,6 @@ def approve_plan_argv(body: dict) -> list[str]:
     """Run `chorastra approve-plan` as a child process: execution takes minutes and must not block the request."""
     tid = body.get("task") if isinstance(body, dict) else None
     if not isinstance(tid, str) or not tid.startswith("T-") or len(tid) > 64:
-        raise ValueError("Invalid task ID")
+        raise ValueError(messages.text("err_task"))
     argv = [sys.executable, "-B", "-m", "chorastra", "approve-plan", tid]
     return argv + (["--confirm-spend"] if body.get("confirmo_gasto") is True else [])

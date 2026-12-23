@@ -9,6 +9,7 @@ import tempfile
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from . import messages
 from .layers import Resumidor
 from .memory import fold
 from .policy import PolicyError
@@ -199,7 +200,7 @@ def guardar(
 ) -> dict:
     """Normalize and save the sheet, keeping up to 30 previous versions."""
     if not isinstance(texto, str):
-        raise TypeError("La ficha debe ser una cadena de texto.")
+        raise TypeError(messages.text("err_brief_text"))
 
     base = carpeta(home, p)
     ruta = base / "ficha.md"
@@ -239,7 +240,7 @@ def historial(home: Path, p: str) -> list[dict]:
 def leer_version(home: Path, p: str, version: str) -> str:
     """Read a historical version after validating its identifier."""
     if not isinstance(version, str) or not _VERSION_RE.fullmatch(version):
-        raise PolicyError("Identificador de versión de ficha inválido.")
+        raise PolicyError(messages.text("err_brief_version"))
 
     ruta = carpeta(home, p) / "ficha_hist" / f"{version}.md"
     return ruta.read_text(encoding="utf-8")
@@ -266,7 +267,7 @@ def aceptar_propuesta(home: Path, p: str) -> dict:
     pendiente = propuesta(home, p)
 
     if pendiente is None:
-        raise FileNotFoundError("No hay una propuesta de ficha pendiente.")
+        raise FileNotFoundError(messages.text("err_brief_no_proposal"))
 
     resultado = guardar(home, p, pendiente, fuente="propuesta")
     descartar_propuesta(home, p)
@@ -394,13 +395,13 @@ def actualizar(
             )
 
             if not isinstance(texto, str):
-                raise TypeError("El resumidor no devolvió una cadena de texto.")
+                raise TypeError(messages.text("err_brief_summary_text"))
 
             secciones = parse(texto)
 
             if not any(secciones.values()):
                 raise ValueError(
-                    "El resumidor devolvió una ficha sin secciones con contenido."
+                    messages.text("err_brief_summary_empty")
                 )
 
             nueva = render(secciones)
