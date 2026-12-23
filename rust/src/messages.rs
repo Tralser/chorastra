@@ -20,9 +20,18 @@ impl Texts {
 
     /// The singular or plural text for a number, which is also its `count` field.
     pub fn count(&self, key: &str, count: i64) -> String {
+        self.count_with(key, count, &[])
+    }
+
+    /// The same with more fields.
+    pub fn count_with(&self, key: &str, count: i64, fields: &[(&str, &str)]) -> String {
         let variant = format!("{key}_{}", if count == 1 { "one" } else { "other" });
-        let template = if self.0.contains_key(&variant) { self.get(&variant) } else { self.get(key) };
-        fill(template, &[("count", &count.to_string())])
+        let key = if self.0.contains_key(&variant) { &variant } else { key };
+        self.with(key, &[&[("count", count.to_string().as_str())], fields].concat())
+    }
+
+    pub fn with(&self, key: &str, fields: &[(&str, &str)]) -> String {
+        fill(self.get(key), fields)
     }
 }
 

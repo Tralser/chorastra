@@ -1,87 +1,23 @@
-//! The commands that run here. Each one returns nothing when it meets something it does not know, and the request
-//! then goes to the Python engine untouched.
+//! Recent tasks and chats.
 
-use std::io::{Write, stdout};
-use std::path::PathBuf;
-use std::process::ExitCode;
-
+use super::{Session, title};
 use crate::clock::start_of_day;
-use crate::config;
 use crate::db::{Cell, Db};
-use crate::messages::Texts;
 use crate::term::{Row, Theme, Tone, visible_len};
-use crate::text::{is_blank, lines, squeeze};
+use crate::text::squeeze;
 
-const WAIT_MS: i32 = 30_000;
 const SESSION: &str = "json_extract(meta,'$.session')";
 const PROJECT: &str = "json_extract(meta,'$.project')";
 
-pub fn run(words: &[&str]) -> Option<ExitCode> {
-    // --plain is accepted anywhere before `--`, except for the words that `gh` receives.
-    let first = words.iter().find(|word| !word.starts_with('-'))?;
-    if *first == "gh" || words.contains(&"--") {
-        return None;
-    }
-    let rest: Vec<&str> = words.iter().copied().filter(|word| *word != "--plain").collect();
-    let theme = || Theme::for_stdout(words.len() != rest.len());
-    let (command, args) = rest.split_first()?;
-    let text = match *command {
-        "list" => list(&ListArgs::parse(args)?, &Session::open()?, &theme())?,
-        "sessions" if args.is_empty() => sessions(&Session::open()?, &theme())?,
-        _ => return None,
-    };
-    Some(print(&text))
-}
-
-fn print(text: &str) -> ExitCode {
-    let text = if cfg!(windows) { text.replace('\n', "\r\n") + "\r\n" } else { format!("{text}\n") };
-    let mut out = stdout().lock();
-    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(_) => ExitCode::from(1),
-    }
-}
-
-/// The open database with the language of the texts.
-struct Session {
-    db: Db,
-    texts: Texts,
-}
-
-impl Session {
-    /// Only with sound settings and an up-to-date database: the engine creates, migrates and explains the rest.
-    fn open() -> Option<Self> {
-        let home: PathBuf = config::home();
-        if !config::is_sound(&home) {
-            return None;
-        }
-        let db = Db::open(&config::database(&home), WAIT_MS).ok()?;
-        let has = |table: &str, column: &str| db.columns(table).iter().any(|name| name == column);
-        if !(has("tasks", "meta") && has("attempts", "superseded_by") && has("session_fork", "parent") && has("notes", "state")) {
-            return None;
-        }
-        Some(Session { db, texts: Texts::new(config::language(&home)) })
-    }
-
-    fn status(&self, status: &str) -> String {
-        let key = match status {
-            "cancelled" | "completed" | "failed" | "interrupted" | "partial" | "queued" | "rate_limited" | "running" | "succeeded"
-            | "timeout" | "waiting_quota" => format!("cli_status_{status}"),
-            _ => return status.to_owned(),
-        };
-        self.texts.get(&key).to_owned()
-    }
-}
-
 #[derive(Debug, PartialEq)]
-struct ListArgs {
+pub struct ListArgs {
     count: i64,
     pending: bool,
     since: Option<f64>,
 }
 
 impl ListArgs {
-    fn parse(args: &[&str]) -> Option<Self> {
+    pub fn parse(args: &[&str]) -> Option<Self> {
         let mut out = ListArgs { count: 15, pending: false, since: None };
         let mut args = args.iter();
         while let Some(arg) = args.next() {
@@ -96,7 +32,7 @@ impl ListArgs {
     }
 }
 
-fn list(args: &ListArgs, session: &Session, theme: &Theme) -> Option<String> {
+pub fn list(args: &ListArgs, session: &Session, theme: &Theme) -> Option<String> {
     let (mut conditions, mut values) = (Vec::new(), Vec::new());
     if args.pending {
         // The answers of a council are judged one by one.
@@ -158,18 +94,6 @@ fn list(args: &ListArgs, session: &Session, theme: &Theme) -> Option<String> {
     Some(out.join("\n"))
 }
 
-/// Name a chat after its first message: the opening line without list marks, cut at a word.
-fn title(message: &str) -> String {
-    let line = lines(message).into_iter().find(|line| !is_blank(line)).map(squeeze).unwrap_or_default();
-    let line = line.trim_start_matches(['#', '*', '-', '>', ' ']);
-    if line.chars().count() <= 60 {
-        return line.to_owned();
-    }
-    let cut: String = line.chars().take(60).collect();
-    let words = cut.rsplit_once(' ').map_or(cut.as_str(), |(words, _)| words);
-    format!("{}…", words.trim_end_matches([',', '.', ';', ':']))
-}
-
 struct Chat {
     project: String,
     session: String,
@@ -204,7 +128,7 @@ fn chats(db: &Db) -> Option<Vec<Chat>> {
     Some(branches)
 }
 
-fn sessions(session: &Session, theme: &Theme) -> Option<String> {
+pub fn sessions(session: &Session, theme: &Theme) -> Option<String> {
     let (chats, texts) = (chats(&session.db)?, &session.texts);
     let name = texts.get("cli_sessions_title");
     let mut out = vec![theme.header(name, &chats.len().to_string()), String::new()];
@@ -234,11 +158,5 @@ mod tests {
         for args in [&["-n"][..], &["-n", "-3"], &["--pend"], &["--help"], &["--since", "today"], &["-n", ""]] {
             assert_eq!(ListArgs::parse(args), None, "{args:?}");
         }
-    }
-
-    #[test]
-    fn titles_come_from_the_first_line_and_end_at_a_word() {
-        assert_eq!(title("\n  ## Plan   the garden\nmore"), "Plan the garden");
-        assert_eq!(title(&"word, ".repeat(20)), format!("{}…", "word, ".repeat(10).trim_end_matches([',', ' '])));
     }
 }

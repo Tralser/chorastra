@@ -11,11 +11,14 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from chorastra.projects import migrate as add_chat_table
 from chorastra.store import Store
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,6 +52,68 @@ def fill(home: Path, seed: int, tasks: int) -> None:
             c.execute("INSERT INTO session_fork(project,session,parent,upto,include,created_at) VALUES('web',?,'one',0,1,?)", (name, n))
 
 
+PIECES = ("# Title", "## Part two ##", "### `code` in a title", "#hashtag", "# #", "plain text with **bold words**, `code` and [a link](https://example.org/a) in it",
+          "- item", "  * nested **item**", "+ plus", "12) twelve", "   - a **long bold item** with `code` " + "that wraps " * 20, "1. " + "número " * 40, "٣. digits", "-   ", "- ", "> quoted text " + "long " * 30, ">", "---", "* * *", "--", "```python", "```", "~~~~",
+          "# comment", "    x = 1  // y", "\ttabbed", "", "\n\n\n", "text\n\n\n\nafter a gap", "| a | b |", "|---|:-:|", "| **uno** | `dos` \\| tres | extra |", "| " + "wide cell " * 20 + "| 星の光 |", "||", "|x|",
+          "MEMORIA (rule): never shown", "- **MEMORIA(decision): x**", "palabra " * 40, "星の光" * 30, "e\u0301" * 60, "**open", "`", "[x](ftp://no)", "a ** b ** c", "x" * 200,
+          "\x1b[31mred\x1b[0m", "[label](http://a b)", "**a*b**")
+ERRORS = (("auth", "x"), ("no_plan", ""), ("rate_limited", "429"), ("unavailable", "no server"), ("network", "getaddrinfo ENOTFOUND x"), ("exit", "it broke\n\ntwice"),
+          (None, None), ("", " "))
+USAGES = ("{}", "", '{"input_total": 1234567, "input_cached": 1200, "output": 0, "reasoning": 15}', '{"input_total": 12, "input_cached": 0, "models_used": ["a", "b"]}',
+          '{"output": 999, "models_used": "one"}', '{"other": 1}')
+NOTES = ("Usar siempre árboles A15 para el jardín", "Garden rule about water", "x" * 300, "palabra larga " * 30, "line one\nline two", "agy 429 después")
+
+
+def fill_details(home: Path, seed: int) -> list[str]:
+    """Answers, notes, quotas and chats of these days, always the same for one seed."""
+    pick, now = random.Random(seed), time.time()
+    store, ids = Store(home / "chorastra.db"), []
+    with store.tx() as c:
+        add_chat_table(c)
+        for n in range(60):
+            tid, at = f"D-{n:03d}", now - n * 27_000 - 5000
+            kind = pick.choice(("ask", "ask", "plan", "agent", "council"))
+            meta = {"project": pick.choice(("web", "jardín", "星")), "session": pick.choice(("one", "two", "three", "hidden", "trash"))}
+            if kind == "plan":
+                meta["plan"] = {"pasos": [{"valido": pick.random() < .7} for _ in range(pick.randint(0, 3))]}
+            if kind == "agent":
+                meta |= pick.choice(({"workcopy": {"work": "Z:/no/such/folder"}}, {"duel": f"duel{n // 12}"}, {"duel": f"duel{n // 12}", "verdict": "aceptada"}, {"applied": {"x": 1}}))
+            if pick.random() < .15:
+                meta["dismissed"] = "today"
+            ids.append(tid)
+            c.execute("INSERT INTO tasks(id,kind,objective,status,created_at,updated_at,meta) VALUES(?,?,?,?,?,?,?)",
+                      (tid, kind, " ".join(pick.choices(WORDS, k=pick.randint(1, 9))), pick.choice(STATES), at, at + 60, json.dumps(meta)))
+            for k in range(pick.randint(0, 3)):
+                status, error = pick.choice(ANSWERS), pick.choice(ERRORS)
+                output = "\n".join(pick.choices(PIECES, k=pick.randint(1, 25))) if status == "succeeded" else None
+                c.execute("INSERT INTO attempts(id,task_id,provider,model,simulated,status,native_id,started_at,ended_at,duration_s,output,error_class,error,usage) "
+                          "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                          (f"DA-{n}-{k}", tid, pick.choice(("claude", "codex", "agy", "agy-claude", "ollama", "mine", "other")), pick.choice((None, "opus", "")), pick.random() < .2, status,
+                           pick.choice((None, "native-1")), at, at + k, pick.choice((None, 0.05, 12.25, 1e-05, 3600.0)), output, *(error if output is None else (None, None)), pick.choice(USAGES)))
+        for days in (6.9, 7.1, 13.9, 14.1):       # what is recent enough to be shown
+            for kind, status in (("ask", "failed"), ("plan", "completed")):
+                meta = {"project": "limits", "session": f"{kind} {days}", "plan": {"pasos": [{"valido": True}]}}
+                c.execute("INSERT INTO tasks(id,kind,objective,status,created_at,updated_at,meta) VALUES(?,?,'x',?,?,?,?)",
+                          (f"L-{kind}-{days}", kind, status, now - days * 86400, now - days * 86400, json.dumps(meta)))
+        for project, session, title, state in (("web", "one", "Árbol de Navidad", None), ("jardín", "hidden", None, "archivado"), ("web", "trash", "garden", "eliminado")):
+            c.execute("INSERT INTO session_meta(project,session,title,pinned,updated_at,estado) VALUES(?,?,?,0,?,?)", (project, session, title, now, state))
+        for n in range(40):
+            c.execute("INSERT INTO notes(kind,text,ref,created_at,closed_at,project,state,source) VALUES(?,?,?,?,?,?,?,?)",
+                      (pick.choice(("objective", "rule", "blocker", "next", "decision", "decision", "evidence", "odd")), pick.choice(NOTES), pick.choice((None, "", *ids[:20])), now,
+                       now if pick.random() < .1 else None, pick.choice(("chorastra", "global", "web")), pick.choice(("active", "active", "proposed", "rejected")), pick.choice((None, "claude"))))
+        for n, state in enumerate(("waiting", "failed", "sent", "waiting")):
+            c.execute("INSERT INTO scheduled(project,session,kind,body,objective,provider,due_at,first_due_at,created_at,state) VALUES('web','one','ask','{}',?,?,?,?,?,?)",
+                      (f"later {n} " + "words " * 20, pick.choice((None, "claude")), now + n * 90_000, now, now, state))
+        soon, far = datetime.now(timezone.utc) + timedelta(hours=5), datetime.now(timezone.utc) + timedelta(days=5)
+        for n, (provider, window, unit, left, resets, state) in enumerate((
+                ("claude", "5 horas", "%", 4.4, soon.isoformat(), "available"), ("claude", "semanal", "%", 55.5, far.strftime("%Y-%m-%dT%H:%M:%SZ"), "available"),
+                ("agy", "Gemini Models / Weekly Limit Remaining", "%", 0.45, far.isoformat(timespec="seconds"), "available"), ("agy", "Gemini Models / Five Hour Limit Remaining", None, 100, None, "available"),
+                ("codex", None, "%", 15, soon.strftime("%Y-%m-%d %H:%M"), "limited"), ("codex", "semanal", "%", 0, "", "available"),
+                ("mine", "month", " requests", 12.5, far.isoformat(), "available"), ("mine", "", None, None, None, "limited"), ("mine", "x / y", "%", None, None, "odd"))):
+            c.execute("INSERT INTO quota_obs(provider,window,unit,remaining,resets_at,state,source,observed_at) VALUES(?,?,?,?,?,?,'test',?)", (provider, window, unit, left, resets, state, now + n))
+    return ids
+
+
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
 class TestParity(unittest.TestCase):
     @classmethod
@@ -63,6 +128,13 @@ class TestParity(unittest.TestCase):
                 (home / "config.json").write_text(json.dumps({"language": language}), encoding="utf-8")
                 fill(home, size, size)
                 cls.homes[language, size] = home
+        cls.rich = {}
+        for language in ("en", "es"):
+            home = Path(cls.tmp.name) / f"{language}rich"
+            home.mkdir()
+            mine = {"name": "mine", "model": "m", "style": "ollama", "vision": False, "url": "http://127.0.0.1:11434/api/chat"}
+            (home / "config.json").write_text(json.dumps({"language": language, "quota_reserve_pct": 7.5, "local_models": [mine]}), encoding="utf-8")
+            cls.rich[home] = fill_details(home, 7)
 
     def run_both(self, home, args, stdin=b"", rust_only=False, **env):
         base = {k: v for k, v in os.environ.items() if k not in ("NO_COLOR", "FORCE_COLOR", "COLUMNS", "COLORTERM", "WT_SESSION", "TERM", "TERM_PROGRAM")}
@@ -96,7 +168,36 @@ class TestParity(unittest.TestCase):
     def test_everything_else_is_answered_by_the_engine(self):
         home = self.homes["en", 1]
         self.assert_same([(home, args, {}) for args in (["--version"], [], ["list", "--help"], ["list", "-n", "x"], ["list", "--since", "2025-02-30"],
-                                                        ["show", "T-000000"], ["show", "missing"], ["nonsense"], ["buscar", "año"], ["list", "--pend"])])
+                                                        ["show", "missing"], ["nonsense"], ["buscar", "año"], ["list", "--pend"],
+                                                        ["search", "a"], ["search", "--", "año"], ["search", "año", "--project", "a/b"], ["note", "show", "x"], ["memory", "brief", "--budget", "-1"])])
+
+    def test_consulting_gives_the_same_bytes_without_the_engine(self):
+        looks = ({}, {"COLUMNS": "40", "FORCE_COLOR": "1"}, {"COLUMNS": "93", "FORCE_COLOR": "1", "COLORTERM": "truecolor"}, {"COLUMNS": "200"})
+        fixed = (["today"], ["quota"], ["quota", "show"], ["note", "list"], ["note", "list", "--project", "web"], ["note", "show", "999"], ["memory", "pending"], ["memory", "brief"],
+                 ["memory", "brief", "garden A15 árboles", "--budget", "600"], ["memory", "brief", "429 para", "--project", "web"], ["memory", "brief", "--project", "nobody", "--budget", "0"])
+        found = (["search", "garden"], ["search", "ANO luz", "-n", "3"], ["search", '"two spaces" X'], ["search", "星の"], ["search", "arbol"], ["search", "éclair", "--project", "web"],
+                 ["search", "nothing like this"], ["search", "palabra", "-n", "100"], ["search", "가 zero"], ["today", "--json"])
+        cases = [(home, list(args), {"rust_only": True, **look}) for home in self.rich for look in looks for args in fixed]
+        cases += [(home, args, {"rust_only": True, "COLUMNS": "70"}) for home in self.rich for args in found]
+        cases += [(self.homes["en", size], args, {"rust_only": True}) for size in (0, 30) for args in fixed]
+        cases += [(home, ["note", "show", str(n)], {"rust_only": True}) for home in self.rich for n in range(1, 13)]
+        self.assert_same(cases)
+
+    def test_every_answer_is_drawn_the_same(self):
+        looks = ({}, {"COLUMNS": "40", "FORCE_COLOR": "1"}, {"COLUMNS": "77", "FORCE_COLOR": "1", "COLORTERM": "truecolor"}, {"COLUMNS": "160", "FORCE_COLOR": "1"})
+        cases = [(home, ["show", tid], {"rust_only": True, **looks[n % len(looks)]}) for home, ids in self.rich.items() for n, tid in enumerate(ids)]
+        cases += [(home, ["show", tid, "--json"], {"rust_only": True}) for home, ids in self.rich.items() for tid in ids[:6]]
+        self.assert_same(cases)
+
+    def test_changes_of_an_agent_are_compared_by_the_engine(self):
+        home = Path(self.tmp.name) / "agent"
+        home.mkdir()
+        (home / "config.json").write_text('{"language": "en"}', encoding="utf-8")
+        with Store(home / "chorastra.db").tx() as c:
+            meta = {"project": "web", "session": "one", "workcopy": {"work": str(home), "source": str(home)}}
+            c.execute("INSERT INTO tasks(id,kind,objective,status,created_at,updated_at,meta) VALUES('T-1','agent','x','completed',?,?,?)", (time.time(), time.time(), json.dumps(meta)))
+        self.assert_same([(home, ["today"], {})])
+        self.assertNotEqual(self.run_both(home, ["today"], rust_only=True)[1].returncode, 0)
 
     def test_settings_and_databases_it_does_not_know_go_to_the_engine(self):
         def home(name, config):

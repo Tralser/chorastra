@@ -8,6 +8,8 @@ use crate::text::{is_space, lines, wrap};
 use crate::unicode_tables::{WIDE, ZERO_WIDTH, contains};
 
 const RESET: &str = "\x1b[0m";
+pub const NAME_WIDTH: usize = 12;
+pub const DETAIL_COLUMN: usize = NAME_WIDTH + 5;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tone {
@@ -40,6 +42,7 @@ impl Tone {
 pub enum Icon {
     Brand,
     Local,
+    Paid,
     Warn,
     Off,
     Error,
@@ -51,6 +54,7 @@ impl Icon {
         match self {
             Icon::Brand => ("◉", Tone::Cream),
             Icon::Local => ("○", Tone::Cyan),
+            Icon::Paid => ("●", Tone::Cyan),
             Icon::Warn => ("◐", Tone::Warn),
             Icon::Off => ("◌", Tone::Muted),
             Icon::Error => ("✗", Tone::Error),
@@ -99,6 +103,15 @@ fn columns() -> usize {
     asked.or_else(console::columns).filter(|&n| n > 0).unwrap_or(80).max(40)
 }
 
+pub fn char_cells(ch: char) -> usize {
+    match ch {
+        ..'\u{300}' => 1,
+        _ if contains(&ZERO_WIDTH, ch) => 0,
+        _ if contains(&WIDE, ch) => 2,
+        _ => 1,
+    }
+}
+
 /// Cells that `text` takes on screen, without counting escape sequences.
 pub fn visible_len(text: &str) -> usize {
     let (mut cells, mut rest) = (0, text);
@@ -107,12 +120,7 @@ pub fn visible_len(text: &str) -> usize {
             rest = &rest[length..];
             continue;
         }
-        cells += match ch {
-            ..'\u{300}' => 1,
-            _ if contains(&ZERO_WIDTH, ch) => 0,
-            _ if contains(&WIDE, ch) => 2,
-            _ => 1,
-        };
+        cells += char_cells(ch);
         rest = &rest[ch.len_utf8()..];
     }
     cells
@@ -165,6 +173,10 @@ impl Theme {
         Theme { color: if plain { Color::None } else { color_support(true) }, unicode: !plain, width: 200 }
     }
 
+    pub fn has_color(&self) -> bool {
+        self.color != Color::None
+    }
+
     /// The same text with symbols the terminal can show.
     pub fn safe(&self, text: &str) -> String {
         if self.unicode || text.is_ascii() {
@@ -215,9 +227,9 @@ impl Theme {
 
     pub fn status(&self, status: &str) -> (String, Tone) {
         let (icon, tone) = match status.trim().to_lowercase().as_str() {
-            "completed" | "succeeded" => (Icon::Local, Tone::Cyan),
-            "running" | "starting" | "queued" | "partial" | "waiting_quota" => (Icon::Warn, Tone::Warn),
-            "failed" | "timeout" | "rate_limited" | "interrupted" => (Icon::Error, Tone::Error),
+            "completed" | "succeeded" | "active" => (Icon::Local, Tone::Cyan),
+            "running" | "starting" | "queued" | "partial" | "waiting_quota" | "proposed" => (Icon::Warn, Tone::Warn),
+            "failed" | "timeout" | "rate_limited" | "interrupted" | "rejected" => (Icon::Error, Tone::Error),
             _ => (Icon::Off, Tone::Muted),
         };
         (self.icon(icon), tone)
@@ -282,6 +294,40 @@ impl Theme {
         if used + 2 <= self.width { format!("{left}  {right}") } else { self.truncate(&left, self.width) }
     }
 
+    pub fn section(&self, title: &str) -> String {
+        self.truncate(&format!("  {}", self.bold(title, Tone::Brass)), self.width)
+    }
+
+    pub fn rule(&self) -> String {
+        format!("  {}", self.style(&"─".repeat(self.width.min(84) - 2), Tone::Faint))
+    }
+
+    /// A bar of ten cells and its percentage.
+    pub fn quota_meter(&self, left: f64, reserve: f64) -> String {
+        let left = left.clamp(0.0, 100.0);
+        let filled = if left > 0.0 { ((left / 100.0 * 10.0).round_ties_even() as usize).clamp(1, 10) } else { 0 };
+        let bar = match filled {
+            0 => String::new(),
+            1 => "▌".into(),
+            _ => format!("▐{}▌", "█".repeat(filled - 2)),
+        };
+        let tone = self.quota_tone(left, reserve);
+        let number = if left == 0.0 || left >= 1.0 { format!("{:>3}%", left.round_ties_even()) } else { format!("{left:>3.1}%") };
+        let number_tone = if tone == Tone::Cyan { Tone::Cream } else { tone };
+        format!("{}{} {}", self.style(&bar, tone), self.style(&"░".repeat(10 - filled), Tone::Faint), self.style(&number, number_tone))
+    }
+
+    /// An aligned row cut to one line, for a detail that already has its colors.
+    pub fn item(&self, symbol: &str, name: &str, detail: &str) -> String {
+        let pad = spaces(NAME_WIDTH.saturating_sub(visible_len(name)).max(1));
+        self.truncate(&format!("  {symbol} {}{pad} {detail}", self.style(name, Tone::Cream)), self.width)
+    }
+
+    /// A line under the detail of the row above.
+    pub fn subitem(&self, detail: &str) -> String {
+        self.truncate(&format!("{}{detail}", spaces(DETAIL_COLUMN)), self.width)
+    }
+
     /// Wrap plain text to the width of the terminal without losing any of it.
     pub fn wrap(&self, text: &str, indent: usize, tone: Tone) -> Vec<String> {
         let mut out = Vec::new();
@@ -309,6 +355,14 @@ impl Theme {
         }
         let detail = self.safe(detail);
         let column = visible_len(&head) + 1;
+        if detail.contains("\x1b[") {
+            let line = format!("{head} {detail}");
+            return if visible_len(&line) <= self.width {
+                vec![line]
+            } else {
+                vec![head.trim_end_matches(is_space).to_owned(), format!("    {detail}")]
+            };
+        }
         if self.width < column + 22 {
             let mut out = vec![head.trim_end_matches(is_space).to_owned()];
             out.extend(self.wrap(&detail, 4, look.detail_tone));

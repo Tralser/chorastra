@@ -1,6 +1,6 @@
 //! Text helpers that give exactly the same result as the Python engine.
 
-use crate::unicode_tables::{UNPRINTABLE, contains};
+use crate::unicode_tables::{BASES, DIGITS, MARKS, PARTS, UNPRINTABLE, contains};
 
 pub fn is_space(ch: char) -> bool {
     ch.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&ch)
@@ -17,6 +17,35 @@ pub fn is_blank(text: &str) -> bool {
 
 pub fn is_printable(ch: char) -> bool {
     ch == ' ' || !contains(&UNPRINTABLE, ch)
+}
+
+pub fn is_digit(ch: char) -> bool {
+    ch.is_ascii_digit() || !ch.is_ascii() && contains(&DIGITS, ch)
+}
+
+/// Lowercase text without accents, to compare what people write.
+pub fn fold(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    let mut out = String::with_capacity(text.len());
+    for ch in text.to_lowercase().chars() {
+        if ch.is_ascii() {
+            out.push(ch);
+        } else if let Ok(at) = BASES.binary_search_by_key(&ch, |pair| pair.0) {
+            out.push(BASES[at].1);
+        } else if let Ok(at) = PARTS.binary_search_by_key(&ch, |pair| pair.0) {
+            out.push_str(PARTS[at].1);
+        } else if let '\u{ac00}'..='\u{d7a3}' = ch {
+            // A Korean syllable is made of two or three letters.
+            let at = ch as u32 - 0xac00;
+            let letters = [0x1100 + at / 588, 0x1161 + at % 588 / 28, 0x11a7 + at % 28];
+            out.extend(letters.iter().take(if at.is_multiple_of(28) { 2 } else { 3 }).filter_map(|&code| char::from_u32(code)));
+        } else if !contains(&MARKS, ch) {
+            out.push(ch);
+        }
+    }
+    out
 }
 
 pub fn lines(text: &str) -> Vec<&str> {
@@ -42,12 +71,12 @@ fn is_break(ch: char) -> bool {
     matches!(ch, '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ')
 }
 
-fn expand_tabs(text: &str) -> String {
+pub fn expand_tabs(text: &str, size: usize) -> String {
     let (mut out, mut column) = (String::with_capacity(text.len()), 0);
     for ch in text.chars() {
         match ch {
             '\t' => {
-                let cells = 8 - column % 8;
+                let cells = size - column % size;
                 out.extend(std::iter::repeat_n(' ', cells));
                 column += cells;
             }
@@ -79,7 +108,7 @@ fn pieces(text: &str) -> Vec<Vec<char>> {
 /// Wrap one paragraph by characters: long words are cut, hyphens are not break points.
 /// `keep_breaks` leaves line breaks inside the paragraph as they are instead of turning them into spaces.
 pub fn wrap(text: &str, width: usize, first: &str, rest: &str, keep_breaks: bool) -> Vec<String> {
-    let mut text = expand_tabs(text);
+    let mut text = expand_tabs(text, 8);
     if !keep_breaks {
         text = text.chars().map(|ch| if is_break(ch) { ' ' } else { ch }).collect();
     }
@@ -128,6 +157,11 @@ mod tests {
         assert_eq!(wrap("abcdefghij", 4, "", "", false), ["abcd", "efgh", "ij"]);
         assert_eq!(wrap("a well-known word", 8, "> ", "  ", false), ["> a well", "  -known", "  word"]);
         assert!(wrap("", 8, "", "", false).is_empty());
+    }
+
+    #[test]
+    fn folding_removes_case_and_accents() {
+        assert_eq!(fold("ÁRBOL Ñandú e\u{301} ΣΑΣ 각"), "arbol nandu e σας \u{1100}\u{1161}\u{11a8}");
     }
 
     #[test]

@@ -69,18 +69,19 @@ fn system_language() -> String {
     ["LC_ALL", "LC_CTYPE", "LANG"].iter().filter_map(|name| env::var(name).ok()).find(|v| !v.is_empty()).unwrap_or_default()
 }
 
-/// Whether every setting is one this program knows to be right. Anything else goes to the engine, which explains it.
-pub fn is_sound(home: &Path) -> bool {
-    let Some(settings) = read(home) else { return false };
+/// The settings when this program knows every one of them to be right. Otherwise the engine explains what is wrong.
+pub fn sound(home: &Path) -> Option<Map<String, Value>> {
+    let settings = read(home)?;
     let is_bool = |key: &str| settings.get(key).is_none_or(Value::is_boolean);
     let number = |key: &str, valid: fn(f64) -> bool| settings.get(key).is_none_or(|v| v.as_f64().is_some_and(valid));
-    is_bool("allow_commercial")
+    let sound = is_bool("allow_commercial")
         && is_bool("auto_commercial")
         && number("quota_reserve_pct", |n| (0.0..=100.0).contains(&n))
         && number("context_char_budget", |n| n > 0.0)
         && number("timeout_s", |n| n > 0.0)
         && settings.get("providers").is_none_or(|p| p.as_object().is_some_and(|all| all.values().all(sound_provider)))
-        && settings.get("local_models").is_none_or(sound_models)
+        && settings.get("local_models").is_none_or(sound_models);
+    sound.then_some(settings)
 }
 
 fn sound_provider(provider: &Value) -> bool {

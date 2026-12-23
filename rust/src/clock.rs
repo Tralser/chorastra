@@ -30,16 +30,90 @@ pub fn utc(seconds: i64) -> String {
     format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", time / 3600, time / 60 % 60, time % 60)
 }
 
-/// When a local day written as `YYYY-MM-DD` starts, or nothing when it is not a day.
-pub fn start_of_day(text: &str) -> Option<f64> {
-    let shape = text.len() == 10 && text.bytes().enumerate().all(|(at, b)| if at == 4 || at == 7 { b == b'-' } else { b.is_ascii_digit() });
-    if !shape {
-        return None;
-    }
-    let (year, month, day) = (text[..4].parse().ok()?, text[5..7].parse().ok()?, text[8..].parse().ok()?);
+pub fn now() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |since| since.as_secs_f64())
+}
+
+/// A moment on the local calendar and clock.
+pub struct Local {
+    /// Days since 1970.
+    pub count: i64,
+    pub month: i64,
+    pub day: i64,
+    pub hour: i64,
+    pub minute: i64,
+}
+
+pub fn on_calendar(at: f64) -> Option<Local> {
+    let reading = local(at.floor() as i64)?;
+    let (count, time) = (reading.div_euclid(DAY), reading.rem_euclid(DAY));
+    let (_, month, day) = date(count);
+    Some(Local { count, month, day, hour: time / 3600, minute: time / 60 % 60 })
+}
+
+/// When a local day starts.
+pub fn midnight(count: i64) -> Option<f64> {
+    from_local(count * DAY, local).map(|at| at as f64)
+}
+
+/// A day count as `2026-12-23`.
+pub fn iso_day(count: i64) -> String {
+    let (year, month, day) = date(count);
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+fn number(text: &str, range: std::ops::Range<usize>) -> Option<i64> {
+    text.get(range).filter(|digits| digits.bytes().all(|b| b.is_ascii_digit()))?.parse().ok()
+}
+
+fn day_count(text: &str) -> Option<i64> {
+    let (year, month, day) = (number(text, 0..4)?, number(text, 5..7)?, number(text, 8..10)?);
     let count = days(year, month, day);
     // The C library of Windows knows no local time before 1970.
-    ((1971..3000).contains(&year) && date(count) == (year, month, day)).then(|| from_local(count * DAY, local))?.map(|at| at as f64)
+    let exists = (1971..3000).contains(&year) && date(count) == (year, month, day);
+    (exists && text.as_bytes()[4] == b'-' && text.as_bytes()[7] == b'-').then_some(count)
+}
+
+/// The moment written as `2026-12-23T10:00:00.5Z`, with any offset or in local time. Nothing for other forms.
+pub fn moment(text: &str) -> Option<f64> {
+    let (day, clock) = (day_count(text)?, text.get(11..)?);
+    let (hour, minute) = (number(clock, 0..2)?, number(clock, 3..5)?);
+    if !matches!(text.as_bytes()[10], b'T' | b' ') || clock.as_bytes()[2] != b':' || hour > 23 || minute > 59 {
+        return None;
+    }
+    let (mut rest, mut second, mut micros) = (&clock[5..], 0, 0);
+    if let Some(after) = rest.strip_prefix(':') {
+        second = number(after, 0..2).filter(|&second| second < 60)?;
+        rest = &after[2..];
+        if let Some(after) = rest.strip_prefix('.') {
+            let digits = after.find(|ch: char| !ch.is_ascii_digit()).unwrap_or(after.len());
+            micros = number(after, 0..digits).filter(|_| (1..=6).contains(&digits))? * 10i64.pow(6 - digits as u32);
+            rest = &after[digits..];
+        }
+    }
+    let reading = day * DAY + hour * 3600 + minute * 60 + second;
+    let whole = match rest {
+        "" => from_local(reading, local)?,
+        "Z" => reading,
+        _ => {
+            let sign = match rest.as_bytes()[0] {
+                b'+' => 1,
+                b'-' => -1,
+                _ => return None,
+            };
+            let (hours, minutes) = (number(rest, 1..3)?, number(rest, 4..6)?);
+            if rest.len() != 6 || rest.as_bytes()[3] != b':' || hours > 23 || minutes > 59 {
+                return None;
+            }
+            reading - sign * (hours * 3600 + minutes * 60)
+        }
+    };
+    Some((whole * 1_000_000 + micros) as f64 / 1e6)
+}
+
+/// When a local day written as `YYYY-MM-DD` starts, or nothing when it is not a day.
+pub fn start_of_day(text: &str) -> Option<f64> {
+    midnight(day_count(text).filter(|_| text.len() == 10)?)
 }
 
 /// The moment of a local reading, as Python resolves it: when the clock skips it, the later of both answers;
@@ -123,6 +197,18 @@ mod tests {
         }));
         for text in ["2025-02-30", "2025-13-01", "2025-1-01", "today", "2025-00-10"] {
             assert_eq!(start_of_day(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn moments_with_offsets_and_fractions() {
+        for text in ["2026-12-23T10:00:00Z", "2026-12-23 07:00:00-03:00", "2026-12-23T15:30+05:30"] {
+            assert_eq!(moment(text), Some(1_798_020_000.0), "{text}");
+        }
+        assert_eq!(moment("2026-12-23T10:00:00.25Z"), Some(1_798_020_000.25));
+        for text in ["", "soon", "2026-12-23", "2026-12-23T10:00:00 Z", "2026-12-23T25:00Z", "2026-12-23T10:00+0", "2026-12-23T10:00:00.Z"]
+        {
+            assert_eq!(moment(text), None, "{text}");
         }
     }
 

@@ -9,6 +9,8 @@ mod commands;
 mod config;
 mod db;
 mod engine;
+mod json;
+mod markdown;
 mod messages;
 mod statusline;
 mod term;
