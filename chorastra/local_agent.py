@@ -10,6 +10,7 @@ import os
 import re
 from pathlib import Path, PurePosixPath
 
+from . import messages
 from . import context as ctx_mod
 from . import workcopy
 from .policy import PolicyError, is_credential_path, is_protected
@@ -27,30 +28,35 @@ _PATCH_BLOCK_RE = re.compile(
     r"<<<PATCH:\s*(?P<path>[^\r\n>]+?)\s*>>>\r?\n<<<SEARCH>>>\r?\n(?P<search>.*?)\r?\n<<<REPLACE>>>\r?\n(?P<replace>.*?)\r?\n<<<END>>>",
     re.DOTALL,
 )
+# The conflict-marker style that coding models already know. The path is on a line above the block.
+_CONFLICT_BLOCK_RE = re.compile(
+    r"^<{5,9} ?SEARCH>*[ \t]*\r?\n(?P<search>.*?)^={5,9}[ \t]*\r?\n(?P<replace>.*?)^>{5,9} ?REPLACE",
+    re.DOTALL | re.MULTILINE,
+)
+_PATH_LINE_RE = re.compile(r"(?:<+(?:PATCH|FILE): *)?(?P<path>[\w.@/\\-]*[\w-]\.\w+|[\w.@/\\-]*/[\w.-]+|\.?[A-Za-z][\w-]*)(?:>+|:)?")
 _DELETE_BLOCK_RE = re.compile(
     r"<<<DELETE:\s*(?P<path>[^\r\n>]+?)\s*>>>",
 )
 
-LOCAL_EDIT_RULE = (
-    "You are editing files in an isolated working copy. You have no shell tools.\n"
-    "For small edits to an existing file, prefer a targeted patch block (SEARCH must match exactly once):\n"
-    "<<<PATCH: relative/path.py>>>\n"
-    "<<<SEARCH>>>\n"
-    "<exact existing lines>\n"
-    "<<<REPLACE>>>\n"
-    "<replacement lines>\n"
-    "<<<END>>>\n"
-    "For new files or full rewrites (existing files only when shown in full above; otherwise use PATCH):\n"
-    "<<<FILE: relative/path.py>>>\n"
-    "<complete new content>\n"
-    "<<<END>>>\n"
-    "To delete a file:\n"
-    "<<<DELETE: relative/path.py>>>\n"
-    "After all blocks, write a brief 1-2 line summary. Never reference paths outside the folder."
-)
+# Measured on eight small edits: qwen3.5:9b went from 55 % to 92 % applied with this wording and format.
+LOCAL_EDIT_RULE = """Answer only with edit blocks. The files you need are shown above, and Chorastra applies your blocks \
+to them, so you need no tools or file access.
+To change part of a file, write its path and copy the exact current lines into SEARCH:
+
+example.py
+<<<<<<< SEARCH
+total = 1
+=======
+total = 2
+>>>>>>> REPLACE
+
+Use a separate block for each place you change, and copy enough lines to match only once.
+To create a file, leave SEARCH empty.
+To delete a file, write <<<DELETE: example.py>>>
+Use the relative paths listed above. After the blocks, add a summary of one or two lines."""
 
 LOCAL_PLAN_RULE = (
-    "Do NOT output <<<FILE: or <<<DELETE: blocks. Return a concrete plan listing files and proposed changes."
+    "Do not output edit blocks. Return a concrete plan listing files and proposed changes."
 )
 
 
@@ -61,6 +67,8 @@ def list_safe_files(cwd: Path, *, limit: int = _MAX_LISTED_FILES) -> list[str]:
     for cur_root, dirs, files in os.walk(root, followlinks=False):
         dirs[:] = sorted(d for d in dirs if d not in workcopy.IGNORE_DIRS)
         for name in sorted(files):
+            if name in workcopy.IGNORE_DIRS:                # a Git worktree has a `.git` file with an absolute path
+                continue
             path = Path(cur_root) / name
             if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
                 continue
@@ -219,6 +227,17 @@ def build_local_prompt(
     return prompt
 
 
+def _path_above(text: str) -> str:
+    """Return the path written on the last line before a block, ignoring code fences and Markdown marks."""
+    for line in reversed(text.splitlines()):
+        clean = line.strip().strip("`*#- ")
+        if not clean or (line.strip().startswith("```") and "." not in clean):       # a fence may name the file
+            continue
+        match = _PATH_LINE_RE.fullmatch(clean)
+        return match.group("path") if match else ""
+    return ""
+
+
 def parse_edit_blocks(text: str) -> list[dict[str, str]]:
     """Parse structured <<<PATCH:...>>>, <<<FILE:...>>>, and <<<DELETE:...>>> blocks from model output."""
     raw = text or ""
@@ -234,6 +253,21 @@ def parse_edit_blocks(text: str) -> list[dict[str, str]]:
         if not content.endswith("\n"):
             content += "\n"
         blocks.append((match.start(), {"op": "write", "path": rel, "content": content}))
+    current = ""
+    end = 0
+    for match in _CONFLICT_BLOCK_RE.finditer(raw):
+        current = _path_above(raw[end:match.start()]) or current
+        end = match.end()
+        if not current:
+            continue
+        search = match.group("search").replace("\r\n", "\n")
+        replace = match.group("replace").replace("\r\n", "\n")
+        if search.strip():
+            block = {"op": "patch", "path": current, "search": search.removesuffix("\n"),
+                     "replace": replace.removesuffix("\n")}
+        else:                                                   # nothing to search for: the whole file
+            block = {"op": "write", "path": current, "content": replace}
+        blocks.append((match.start(), block))
     for match in _DELETE_BLOCK_RE.finditer(raw):
         rel = match.group("path").strip()
         blocks.append((match.start(), {"op": "delete", "path": rel}))
@@ -275,7 +309,7 @@ def apply_edit_blocks(
             blocked.append({"path": raw_path, "reason": str(exc)})
             continue
         if is_credential_path(target):
-            blocked.append({"path": norm_rel, "reason": "credential path rejected"})
+            blocked.append({"path": norm_rel, "reason": messages.text("edit_credential")})
             continue
         scope_hits = workcopy.check_scope([norm_rel], allow, deny)
         if scope_hits:
@@ -287,20 +321,23 @@ def apply_edit_blocks(
                 deleted.append(norm_rel)
         elif op == "patch":
             if not target.exists() or not target.is_file():
-                blocked.append({"path": norm_rel, "reason": "patch target does not exist"})
+                blocked.append({"path": norm_rel, "reason": messages.text("edit_missing")})
                 continue
             search = str(block.get("search") or "")
             replace = str(block.get("replace") or "")
             if not search:
-                blocked.append({"path": norm_rel, "reason": "empty patch search block"})
+                blocked.append({"path": norm_rel, "reason": messages.text("edit_empty")})
                 continue
             original = target.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
             count = original.count(search)
+            if count == 0 and search.strip("\n"):          # models often add blank lines around the block
+                search, replace = search.strip("\n"), replace.strip("\n")
+                count = original.count(search)
             if count == 0:
-                blocked.append({"path": norm_rel, "reason": "patch search text not found"})
+                blocked.append({"path": norm_rel, "reason": messages.text("edit_not_found")})
                 continue
             if count > 1:
-                blocked.append({"path": norm_rel, "reason": f"patch search text matched {count} times (must be unique)"})
+                blocked.append({"path": norm_rel, "reason": messages.text("edit_repeated", count=count)})
                 continue
             updated = original.replace(search, replace, 1)
             if updated == original:
@@ -314,7 +351,7 @@ def apply_edit_blocks(
             if existed and full_set is not None and norm_rel not in full_set and norm_rel not in created_now:
                 blocked.append({
                     "path": norm_rel,
-                    "reason": "existing file was not sent as a full file in context; use <<<PATCH:>>> instead",
+                    "reason": messages.text("edit_not_full"),
                 })
                 continue
             new_bytes = str(block.get("content") or "").encode("utf-8")

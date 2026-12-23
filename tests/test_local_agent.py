@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from chorastra import agent, local_agent, permissions, ui, ui_agent, ui_cmds, workcopy
+from chorastra import agent, local_agent, messages, permissions, ui, ui_agent, ui_cmds, workcopy
 from chorastra.adapters import Adapter, Spec
 from chorastra.policy import load_config
 from chorastra.store import Store
@@ -74,7 +74,7 @@ class LocalAgentTests(unittest.TestCase):
         prompt = local_agent.build_local_prompt(self.repo, "update greet in app.py", writes=True)
         self.assertIn("app.py", prompt)
         self.assertNotIn(".env", prompt)
-        self.assertIn("<<<FILE:", prompt)
+        self.assertIn("<<<<<<< SEARCH", prompt)
 
     def test_build_prompt_attaches_named_files_and_all_files_for_small_repo(self):
         (self.repo / "notes.md").write_text("special marker alpha\n", encoding="utf-8")
@@ -118,7 +118,7 @@ class LocalAgentTests(unittest.TestCase):
         self.assertEqual((self.repo / "app.py").read_text(encoding="utf-8"), "def greet():\n    return 'patched'\n")
         self.assertEqual(len(res["blocked"]), 1)
         self.assertEqual(res["blocked"][0]["path"], "app.py")
-        self.assertIn("full file", res["blocked"][0]["reason"].lower())
+        self.assertEqual(res["blocked"][0]["reason"], messages.text("edit_not_full"))
 
     def test_edit_mode_without_changes_fails_with_explanation(self):
         cfg = load_config(self.home)
@@ -276,6 +276,36 @@ class LocalAgentTests(unittest.TestCase):
         self.assertEqual((self.repo / "app.py").read_text(encoding="utf-8"), "def greet():\n    return 'hello'\n")
         self.assertFalse((self.repo / "old.txt").exists())
 
+    def test_conflict_marker_blocks_are_understood_in_the_shapes_models_write(self):
+        edit = "<<<<<<< SEARCH\n    return 'hi'\n=======\n    return 'hey'\n>>>>>>> REPLACE\n"
+        for heading in ("app.py\n", "--- app.py ---\n", "**app.py**\n\n```python\n", "```app.py\n", "<<<PATCH: app.py>>>\n",
+                        "Here is the change.\n\n`app.py`\n"):
+            with self.subTest(heading=heading):
+                self.assertEqual(local_agent.parse_edit_blocks(heading + edit), [
+                    {"op": "patch", "path": "app.py", "search": "    return 'hi'", "replace": "    return 'hey'"}])
+        both = local_agent.parse_edit_blocks("app.py\n" + edit + "\n" + edit)          # the path is written once
+        self.assertEqual([b["path"] for b in both], ["app.py", "app.py"])
+        self.assertEqual(local_agent.parse_edit_blocks("No path anywhere, sorry.\n" + edit), [])
+        self.assertEqual(local_agent.parse_edit_blocks("docs/new.md\n<<<<<<< SEARCH\n=======\n# New\n>>>>>>> REPLACE\n"),
+                         [{"op": "write", "path": "docs/new.md", "content": "# New\n"}])
+
+    def test_blank_lines_around_a_block_do_not_matter(self):
+        reply = "app.py\n<<<<<<< SEARCH\n\n    return 'hi'\n\n\n=======\n\n    return 'hey'\n\n\n>>>>>>> REPLACE\n"
+        res = local_agent.apply_edit_blocks(self.repo, local_agent.parse_edit_blocks(reply))
+        self.assertEqual(res["written"], ["app.py"])
+        self.assertEqual((self.repo / "app.py").read_text(encoding="utf-8"), "def greet():\n    return 'hey'\n")
+
+    def test_the_git_pointer_of_a_working_copy_stays_private(self):
+        copy = Path(self.tmp.name) / "copy"
+        copy.mkdir()
+        (copy / ".git").write_text("gitdir: C:/somewhere/private\n", encoding="utf-8")
+        (copy / "app.py").write_text("x = 1\n", encoding="utf-8")
+        self.assertEqual(local_agent.list_safe_files(copy), ["app.py"])
+        res = local_agent.apply_edit_blocks(copy, [{"op": "write", "path": ".git", "content": "gitdir: elsewhere\n"},
+                                                   {"op": "delete", "path": ".git"}])
+        self.assertEqual((res["written"], res["deleted"], len(res["blocked"])), ([], [], 2))
+        self.assertTrue((copy / ".git").exists())
+
     def test_patch_block_requires_unique_match_and_respects_scope(self):
         (self.repo / "dup.py").write_text("x = 1\nx = 1\n", encoding="utf-8")
         reply = (
@@ -311,8 +341,8 @@ class LocalAgentTests(unittest.TestCase):
         self.assertEqual((self.repo / "app.py").read_text(encoding="utf-8"), "def greet():\n    return 'patched'\n")
         self.assertEqual((self.repo / "dup.py").read_text(encoding="utf-8"), "x = 1\nx = 1\n")
         reasons = {b["path"]: b["reason"] for b in res["blocked"]}
-        self.assertIn("matched 2 times", reasons["dup.py"])
-        self.assertIn("not found", reasons["app.py"])
+        self.assertEqual(reasons["dup.py"], messages.text("edit_repeated", count=2))
+        self.assertEqual(reasons["app.py"], messages.text("edit_not_found"))
         self.assertIn("../outside.py", reasons)
 
     def test_run_agent_with_local_model_edits_isolated_copy_and_allows_work_data(self):
@@ -328,7 +358,8 @@ class LocalAgentTests(unittest.TestCase):
 
         def _fake_attempt(store, tid, aid, adp, prompt, model, run_dir, timeout_s, opts=None):
             self.assertIsNone(opts)
-            self.assertIn("<<<FILE:", prompt)
+            self.assertIn("<<<<<<< SEARCH", prompt)
+            self.assertNotIn("gitdir", prompt)
             store.attempt_running(aid, 1)
             store.attempt_finish(aid, "succeeded", output=reply, usage={"input_total": 10, "input_cached": 0, "output": 8})
 

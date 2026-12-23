@@ -26,7 +26,7 @@ ROUTES = {
 }
 MODEL = "bb-local"
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
-PATCH = "<<<PATCH: app.py>>>\n<<<SEARCH>>>\n    return 'hi'\n<<<REPLACE>>>\n    return 'hello'\n<<<END>>>\n"
+PATCH = "app.py\n<<<<<<< SEARCH\n    return 'hi'\n=======\n    return 'hello'\n>>>>>>> REPLACE\n"
 
 
 def reply(prompt: str) -> str:
@@ -34,7 +34,7 @@ def reply(prompt: str) -> str:
     if "Return only a work plan" in prompt:
         return (f"STEP 1 | {MODEL} | edit | Change the greeting in app.py\n"
                 f"STEP 2 | {MODEL} | text | Explain the greeting in app.py\nRISKS: none")
-    if "<<<PATCH" in prompt:
+    if "<<<<<<< SEARCH" in prompt:
         return PATCH
     return "Plain answer about orbits.\nMEMORIA(decision): Keep greetings short"
 

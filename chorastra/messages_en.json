@@ -1947,10 +1947,10 @@
   "loading_changes": "Loading changes…",
   "loading_commands": "Loading commands…",
   "loading_folders": "Loading folders…",
-  "local_agent_all_blocked": "Edit mode made no changes because every edit block was blocked: {details}. Use <<<PATCH:>>> for existing files not shown in full, or check allowed paths.",
+  "local_agent_all_blocked": "Edit mode made no changes because every edit block was blocked: {details}. Try a clearer instruction, or check the allowed paths.",
   "local_agent_hint": "local · edits working copy (no shell)",
   "local_agent_identical_files": "Edit mode made no changes because the proposed content matched the existing file(s) identically: {files}.",
-  "local_agent_no_blocks": "Edit mode made no changes: the local model did not return any <<<PATCH:>>>, <<<FILE:>>>, or <<<DELETE:>>> blocks. Try a clearer instruction, switch to Ask or Plan mode, or pick a larger model.",
+  "local_agent_no_blocks": "Edit mode made no changes: the local model did not return any edit blocks. Try a clearer instruction, switch to Ask or Plan mode, or pick a larger model.",
   "local_free": "Local free",
   "local_free_short": "local · free",
   "local_label": "local",
@@ -2994,5 +2994,11 @@
   "err_plan_missing": "The plan was not found.",
   "err_plan_started": "Steps cannot be edited after the plan has started.",
   "err_step_missing": "There is no such step to edit.",
-  "local_starting": "Starting {name} on this computer. The first load can take one or two minutes."
+  "local_starting": "Starting {name} on this computer. The first load can take one or two minutes.",
+  "edit_credential": "credential file",
+  "edit_missing": "the file to change does not exist",
+  "edit_empty": "the block does not say which lines to replace",
+  "edit_not_found": "the lines to replace were not found",
+  "edit_repeated": "the lines to replace appear {count} times",
+  "edit_not_full": "the model only saw part of this file, so it cannot rewrite it"
 }

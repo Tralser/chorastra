@@ -1947,10 +1947,10 @@
   "loading_changes": "Cargando cambios…",
   "loading_commands": "Cargando comandos…",
   "loading_folders": "Cargando carpetas…",
-  "local_agent_all_blocked": "El modo edición no hizo cambios porque todos los bloques fueron bloqueados: {details}. Usa <<<PATCH:>>> para archivos existentes que no se enviaron completos o revisa las rutas permitidas.",
+  "local_agent_all_blocked": "El modo edición no hizo cambios porque todos los bloques fueron bloqueados: {details}. Prueba una instrucción más clara o revisa las rutas permitidas.",
   "local_agent_hint": "local · edita la copia (sin shell)",
   "local_agent_identical_files": "El modo edición no hizo cambios porque el contenido propuesto es idéntico al de los archivos existentes: {files}.",
-  "local_agent_no_blocks": "El modo edición no hizo cambios: el modelo local no devolvió bloques <<<PATCH:>>>, <<<FILE:>>> ni <<<DELETE:>>>. Prueba una instrucción más clara, cambia a Preguntar o Planear, o elige un modelo más grande.",
+  "local_agent_no_blocks": "El modo edición no hizo cambios: el modelo local no devolvió ningún bloque de edición. Prueba una instrucción más clara, cambia a Preguntar o Planear, o elige un modelo más grande.",
   "local_free": "Local libre",
   "local_free_short": "local · gratis",
   "local_label": "local",
@@ -2994,5 +2994,11 @@
   "err_plan_missing": "No se encontró el plan.",
   "err_plan_started": "Los pasos no se pueden editar cuando el plan ya empezó.",
   "err_step_missing": "No existe ese paso para editar.",
-  "local_starting": "Iniciando {name} en este equipo. La primera carga puede tardar uno o dos minutos."
+  "local_starting": "Iniciando {name} en este equipo. La primera carga puede tardar uno o dos minutos.",
+  "edit_credential": "archivo de credenciales",
+  "edit_missing": "el archivo que se quiere cambiar no existe",
+  "edit_empty": "el bloque no indica qué líneas reemplazar",
+  "edit_not_found": "no se encontraron las líneas que se quieren reemplazar",
+  "edit_repeated": "las líneas que se quieren reemplazar aparecen {count} veces",
+  "edit_not_full": "el modelo solo vio una parte de este archivo, así que no puede reescribirlo"
 }
