@@ -24,6 +24,7 @@
 
 - Ask one model in Chat or ask several independently in Council. Compare existing answers locally, record a verdict, or explicitly request a critique or synthesis.
 - Assign one model to answer and another to review the result in Audit.
+- Let Auto spend first the quota that would expire unused, and see which model it would choose, and why, before sending.
 - Read the earlier answer, at no cost, when you are about to ask something you already asked.
 - Leave a message half written: each chat keeps its own draft, also after closing the app. Press ↑ in an empty message to bring back the last one.
 - See a turn as interrupted, instead of working forever, when the computer turned off in the middle of an answer.

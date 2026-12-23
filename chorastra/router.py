@@ -15,11 +15,13 @@ import time
 from datetime import datetime
 
 from . import access, messages
+from .pace import pace
 from .policy import PolicyError, admit, in_auto
 
 AGY_LINE = re.compile(r"^(.+?)\t(.+?)\t(\d+)%(?:\t(\S+))?$")
 RESERVE_MAX_AGE_S = 7 * 86400
 CLAUDE_AUTO_MAX_AGE_S = 15 * 60
+SPARE_PCT = 25                    # a plan that would lose this much of its week goes first
 
 
 def parse_agy_usage(text: str) -> list[dict]:
@@ -334,6 +336,23 @@ def reserve_state(store, cfg, provider, now=None):
     return best
 
 
+def pace_state(store, provider, now=None) -> tuple[int, dict]:
+    """Where a paid plan stands: -1 when much of its week would expire unused, 1 when it would run out well before it
+    renews, 0 otherwise. The window that runs out decides, because nobody can work with the other one alone."""
+    now = now or time.time()
+    spare = None
+    for q in quota_windows(store, provider.account_key, provider.family, now):
+        window = q["window"] or ""
+        if provider.name == "claude" and _CLAUDE_ONE_MODEL_RE.search(window):
+            continue
+        state = pace(window, q["remaining"], _ts(q["resets_at"]) if q["resets_at"] else None, q["observed_at"], now) or {}
+        if "out_at" in state:
+            return 1, state
+        if re.search("weekly|semanal", window, re.IGNORECASE) and state.get("left_at_reset", 0) >= SPARE_PCT:
+            spare = state
+    return (-1, spare) if spare else (0, {})
+
+
 def local_up(adapter) -> bool:
     import urllib.request
     url = getattr(adapter, "url", "")
@@ -351,7 +370,8 @@ def local_up(adapter) -> bool:
 def route(store, cfg, registry: dict, data: str, n: int = 1, prefer: str = "auto",
           kind: str = "ask", images: int = 0) -> tuple[list, list[str]]:
     """Select n providers and explain each exclusion and the ranking. prefer: auto | local | commercial.
-    Within each group, sorts by measured quality in this mode (verdicts) and then by speed; excludes
+    Within each group, sorts by measured quality in this mode (verdicts); then paid plans by how their quota is going
+    (first the one that would expire unused, last the one that would run out) and fixed cost, local ones by speed. Excludes
     a provider with proven low quality (>=5 verdicts, <50%). With no data, everything scores 0.5 and other factors decide."""
     from .quality import stats, low_quality
     from .usage import route_cost
@@ -402,7 +422,10 @@ def route(store, cfg, registry: dict, data: str, n: int = 1, prefer: str = "auto
                 continue
             cost, cost_txt = route_cost(store, name, cfg)    # at equal quality, prefer the lower fixed cost
             quota_s = t("router_reason_observed_quota", rem=f"{rem:g}") if rem is not None else t("router_reason_unknown_quota")
-            ok.append((0 if prefer != "local" else 2, score, (cost, -(rem if rem is not None else -1)), name, ad,
+            turn, state = pace_state(store, ad)
+            if turn:
+                quota_s += "; " + (t("router_reason_runs_out") if turn > 0 else t("router_reason_would_expire", pct=state["left_at_reset"]))
+            ok.append((0 if prefer != "local" else 2, score, (turn, cost, -(rem if rem is not None else -1)), name, ad,
                        f"{name}: {quota_s}; {cost_txt}; {qtxt(name)}"))
         else:
             if getattr(ad, "cloud_free", False):

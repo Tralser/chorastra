@@ -912,19 +912,32 @@ function autoGrow() { const t = $("prompt"); t.style.height = "auto"; t.style.he
 const installed = () => S ? S.providers.filter(p => p.installed) : [];
 const POOL_TXT = { pago: "pool_paid", local: "pool_local" };
 const pool = () => mode === "agente" || opts.data === "work" ? "todos" : opts.pool || "todos";
-function paidByQuota() {                 // installed paid models, highest quota first; never those held in reserve
-  return installed().filter(p => p.commercial && !p.reserve && !p.quota_needs_confirmation && p.confirmed !== false)
-    .sort((a, b) => (remaining(b) ?? 50) - (remaining(a) ?? 50)).map(p => p.name);
+// first the plan that would expire unused, last the one that would run out early; then the one with most quota
+const byTurn = (a, b) => (a.turn || 0) - (b.turn || 0) || (remaining(b) ?? 50) - (remaining(a) ?? 50);
+function paidByQuota() {                 // paid models that can be used now; never those held in reserve
+  return installed().filter(p => p.commercial && p.in_auto !== false && !p.access && !p.reserve && !p.quota_needs_confirmation && p.confirmed !== false)
+    .sort(byTurn).map(p => p.name);
+}
+let autoPick = null;                     // whom Auto would choose for this message, from the last estimate
+function autoReason(name) {
+  const p = S.providers.find(x => x.name === name) || {};
+  return !p.commercial ? uiText("auto_why_local") : p.turn < 0 ? uiText("auto_why_expires", { pct: p.expires_pct })
+    : p.turn > 0 ? uiText("auto_why_only") : uiText("auto_why_best");
 }
 function modelLabel() {
+  if (!picked.length && autoPick) return uiText("auto_pool", { pool: nice(autoPick) });
   if (!picked.length) return pool() === "todos" ? uiText("auto") : uiText("auto_pool", { pool: uiText(POOL_TXT[pool()]) });
   if (mode === "plan") return picked.map(nice).join(" → ");
   if (duelOn()) return picked.length > 1 ? picked.map(nice).join(uiText("duel_versus")) : uiText("duel_pick");
   return picked.length === 1 ? providerModelLabel(picked[0], modelChoice.model) : uiText("council_of_lower", { count: picked.length });
 }
+function paintModelLabel() {
+  $("mlabel").textContent = modelLabel();
+  $("mbtn").title = !picked.length && autoPick ? uiText("auto_why", { provider: nice(autoPick), reason: autoReason(autoPick) }) : "";
+}
 function paintModels() {
   const { saved, problems } = syncModelChoice();
-  $("mlabel").textContent = modelLabel();
+  paintModelLabel();
   paintModelPreference(saved, problems);
   paintAudit();
   if (!$("menu").hidden) buildMenu();
@@ -1336,8 +1349,8 @@ function autoAgent() {              // Auto in agent mode: respects data=work; w
     const locals = installed().filter(p => p.commercial === false);
     return locals.length ? locals[0].name : null;
   }
-  const c = installed().filter(p => p.name !== "codex" && AGENTS.includes(p.name) && !p.quota_needs_confirmation);
-  c.sort((a, b) => (remaining(b) ?? 50) - (remaining(a) ?? 50));
+  const c = installed().filter(p => p.name !== "codex" && AGENTS.includes(p.name) && p.in_auto !== false && !p.access && !p.reserve && !p.quota_needs_confirmation);
+  c.sort(byTurn);
   if (c.length) return c[0].name;
   const locals = installed().filter(p => p.commercial === false);
   return locals.length ? locals[0].name : null;

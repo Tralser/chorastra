@@ -12,6 +12,7 @@ import json
 import os
 import secrets
 import socket
+import sqlite3
 import subprocess
 import threading
 import time
@@ -237,6 +238,10 @@ class Handler(BaseHTTPRequestHandler):
             return ui_routes.dispatch_get(self, self._store(), u, ROOT)
         except PolicyError as e:                   # the reason, instead of a connection that just closes
             return self._send(400, {"error": str(e)})
+        except ConnectionError:                    # the window went away
+            raise
+        except (OSError, sqlite3.Error) as e:
+            return self._send(500, {"error": messages.text("err_unexpected", detail=e)})
 
     def _launch(self, argv: list[str], *, recorded_failure: bool = False):
         error = launch(self.server, argv, recorded_failure=recorded_failure)
@@ -335,6 +340,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(400, {"error": str(e)})
         except subprocess.TimeoutExpired:
             return self._send(504, {"error": messages.text("err_command_slow")})
+        except ConnectionError:
+            raise
+        except (OSError, sqlite3.Error) as e:
+            return self._send(500, {"error": messages.text("err_unexpected", detail=e)})
 
 
 class LoopbackServer(ThreadingHTTPServer):

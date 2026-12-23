@@ -88,8 +88,7 @@ function selectedEstimateProviders() {
     }
     const pl = pool();
     if (pl === "pago") return paidByQuota().slice(0, 1);
-    if (pl === "local") return installed().filter(p => !p.commercial).map(p => p.name).slice(0, 1);
-    return [];
+    return [];                              // the server answers with the one Auto would choose
   }
   if (mode === "plan") {
     if (picked.length) return picked.slice(0, 1);
@@ -136,6 +135,11 @@ function paintCostEstimate(result, promptText) {
   chip.title = rows.map(r => `${nice(r.provider)}: ${estimateLine(r)}`).join("\n");
   chip.hidden = false;
 }
+function paintAutoPick(result) {
+  const row = !picked.length && mode !== "plan" ? result?.estimates?.[0] : null, name = row?.provider || null;
+  if (name === autoPick) return;
+  autoPick = name; paintModelLabel();
+}
 function scheduleContext() {
   if (!view) return;
   const badge = $("contextPreview");
@@ -148,6 +152,8 @@ function scheduleContext() {
     mode,
     budget: opts.budget || null,
     providers,
+    data: opts.data,
+    prefer: pool() === "local" ? "local" : "auto",
     images: imgs.length,
     files: files.map(f => f.sha),
     exclude: [...excludedCtx],
@@ -160,7 +166,7 @@ function scheduleContext() {
   badge.textContent = uiText("context");
   const panelOpen = () => panelTab === "contexto" && $("panel").classList.contains("open");
   if (!promptText && !picked.length && !files.length && !excludedCtx.size && !panelOpen()) {
-    paintCostEstimate(null, "");
+    paintCostEstimate(null, ""); paintAutoPick(null);
     contextKey = undefined;
     return;
   }
@@ -177,7 +183,7 @@ function scheduleContext() {
       badge.textContent = uiText("context_badge", { chars: kfmt(contextResult.chars) });
       badge.title = uiText("context_badge_tooltip", { chars: kfmt(contextResult.chars) });
     }
-    paintCostEstimate(contextResult, promptText);
+    paintCostEstimate(contextResult, promptText); paintAutoPick(contextResult);
     if (panelOpen()) renderPanel();
   }, 250);
 }

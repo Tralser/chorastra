@@ -54,7 +54,7 @@ class LocalReadiness:
 
 def state(store: Store, cfg: dict, readiness: LocalReadiness | None = None) -> dict:
     from .localserve import configured_launcher
-    from .router import claude_quota_needs_confirmation, reserve_state
+    from .router import claude_quota_needs_confirmation, pace_state, reserve_state
     tasks = store.query("SELECT id, kind, status, objective, parent_id, created_at, updated_at, "
                         "json_extract(meta,'$.project') project, json_extract(meta,'$.session') session FROM tasks "
                         "ORDER BY created_at DESC LIMIT 40")
@@ -78,6 +78,7 @@ def state(store: Store, cfg: dict, readiness: LocalReadiness | None = None) -> d
         acc = store.account(x.account_key)
         blocked = access.known(store, x)
         rem, win = reserve_state(store, cfg, x) if x.commercial and not blocked else (None, None)
+        turn, going = pace_state(store, x) if x.commercial and not blocked else (0, {})
         from .models import windows
         providers.append({"name": name, "commercial": x.commercial, "installed": x.available(),
                           "access": blocked,
@@ -87,7 +88,7 @@ def state(store: Store, cfg: dict, readiness: LocalReadiness | None = None) -> d
                           "models": ad.model_options(x), "local_ready": local_ready.get(name),
                           "allowed_data": allowed_data, "vision": x.vision, "in_auto": in_auto(cfg, name),
                           "exclusive_local": bool(configured_launcher(cfg, name)),
-                          "remaining": rem, "window": win,
+                          "remaining": rem, "window": win, "turn": turn, "expires_pct": going.get("left_at_reset"),
                           "quota_needs_confirmation": name == "claude" and claude_quota_needs_confirmation(store),
                           "account": acc["label"] if acc else None,
                           "confirmed": bool(acc["confirmed"]) if acc else None,
@@ -200,8 +201,9 @@ def estimate_context_providers(
     providers,
     total_chars: int,
     images_count: int = 0,
+    routed: list[str] | None = None,
 ) -> list[dict]:
-    """Compute measured fixed + prompt/context input token estimates (0 tokens)."""
+    """Compute measured fixed + prompt/context input token estimates (0 tokens). `routed`: whom Auto would choose."""
     from . import orchestration
     from .usage import estimate
     from .images import TOKENS_PER_IMAGE_MAX
@@ -216,12 +218,7 @@ def estimate_context_providers(
             chain = orchestration.get(home, proj).get("cadena") or []
             chosen = [n for n in chain[:1] if n in reg]
         elif mode == "chat":
-            try:
-                from .router import route
-                routed, _ = route(st, cfg, reg, "personal", n=1, kind="ask", images=images_count)
-                chosen = [a.name for a in routed if a.name in reg]
-            except PolicyError:
-                chosen = []
+            chosen = [n for n in routed or [] if n in reg]
     img_tokens = max(0, int(images_count)) * TOKENS_PER_IMAGE_MAX
     rows = []
     for name in chosen:

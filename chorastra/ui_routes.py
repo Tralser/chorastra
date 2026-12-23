@@ -559,14 +559,14 @@ def _post_context(h, body, _root):
         {"key": "prompt", "chars": len(prompt), "tokens": len(prompt) // 4,
          "excluded": False, "removable": False},
     ]
-    estimates = estimate_context_providers(
-        st, cfg, home, proj, mode, providers, len(prompt) + ctx_chars, images_count
-    )
     from . import adapters as _ad, router as _router
     data_class = body.get("data") if body.get("data") in ("personal", "public", "synthetic", "work") else "personal"
     prefer_mode = body.get("prefer") if body.get("prefer") in ("auto", "local", "commercial") else "auto"
     route_kind = "council" if mode == "council" else "ask"
     routing = _router.explain_routing(st, cfg, _ad.registry(cfg), data=data_class, prefer=prefer_mode, kind=route_kind, images=images_count)
+    estimates = estimate_context_providers(
+        st, cfg, home, proj, mode, providers, len(prompt) + ctx_chars, images_count, routing["chosen"]
+    )
     has_paid = any(r.get("commercial") for r in estimates)
     hint = _router.savings_hint(
         prompt,
