@@ -53,7 +53,7 @@ class CliAndReadmeFixesTests(unittest.TestCase):
         cells = [c.strip() for c in local_line.strip("|").split("|")]
         self.assertTrue(cells[3].startswith("Yes"), local_line)
         self.assertNotIn("Complete (in real-world evaluation)", text)
-        self.assertEqual(text.count("| Working, early testing |"), 6)
+        self.assertEqual(text.count("| Working, early testing |"), 7)
 
     @unittest.skipUnless(node_available(), "node not installed")
     def test_answer_el_and_copy_hide_only_uppercase_memoria_paren_lines(self):

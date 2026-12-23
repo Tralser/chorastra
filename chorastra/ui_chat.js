@@ -304,12 +304,14 @@ const agentHead = s => String(s || "").split(/\n\n(?:Approved plan|Plan aprobado
 /* an empty chat offers what can be done, so the first message is a pick and not a blank page */
 function starters() {
   const box = el("div", "starters");
+  const advice = paceAdvice();
+  if (advice) box.append(advice);
   box.append(el("h2", null, uiText("starter_title")));
   const grid = el("div", "sgrid");
-  for (const m of ["chat", "council", "plan", "agente"]) {
+  for (const m of ["chat", "council", "audit", "plan", "agente", "duel"]) {
     const b = el("button", "scard"); b.type = "button"; b.dataset.k = "start:" + m;
     b.append(el("b", null, uiText(`starter_${m}`)), el("span", null, uiText(`starter_${m}_desc`)));
-    b.onclick = () => { setMode(m); const t = $("prompt"); if (!t.value.trim()) t.value = uiText(`starter_${m}_text`); t.focus(); t.setSelectionRange(t.value.length, t.value.length); paintHint(); };
+    b.onclick = () => { setMode(m === "duel" ? "agente" : m); if (m === "duel" || duelOn()) setDuel(m === "duel"); const t = $("prompt"); if (!t.value.trim()) t.value = uiText(`starter_${m}_text`); t.focus(); t.setSelectionRange(t.value.length, t.value.length); paintHint(); };
     grid.append(b);
   }
   box.append(grid);
@@ -323,14 +325,19 @@ function renderLog(scroll) {
   const nodes = [];
   const pl = planOf(turns), stepTask = {};
   if (pl) for (const s of pl.steps) if (s.task) stepTask[s.task.id] = { ...s, total: pl.steps.length };
-  turns.forEach((t, i) => nodes.push(...turnEls(t, i + 1, stepTask[t.id], pl)));
+  turns.forEach((t, i) => {
+    const duel = duelOf(t);
+    if (!duel) nodes.push(...turnEls(t, i + 1, stepTask[t.id], pl));
+    else if (turns.find(x => duelOf(x) === duel) === t) nodes.push(...duelEls(turns.filter(x => duelOf(x) === duel)));
+  });
+  nodes.push(...laterHere().map(laterCard));
   const keys = n => [n.dataset.tid, n.dataset.aid].filter(Boolean);
   if (seenKey !== turnsKey) { seenKey = turnsKey; seen = new Set(nodes.flatMap(keys)); }   // nothing animates in when a chat opens
   for (const n of nodes) if (keys(n).some(k => !seen.has(k))) n.classList.add("fresh");
   for (const n of nodes) keys(n).forEach(k => seen.add(k));
   if (!nodes.length) nodes.push(starters());
   keepFocus(log, () => { log.textContent = ""; log.append(...nodes); });
-  if (!turns.length) box.scrollTop = 0;
+  if (!turns.length && !laterHere().length) box.scrollTop = 0;
   else if (scroll || keep) box.scrollTop = box.scrollHeight;
   if (!streamTimer && document.querySelector("[data-stream], [data-agent-stream]")) streamTick();
 }
@@ -449,7 +456,11 @@ function continueProviderMenu(anchor, t, failedAtt) {
   const cands = installed()
     .filter(p => p.name !== failedAtt.provider && (dataClass !== "work" || !p.commercial))
     .sort((a, b) => Number(!!a.commercial) - Number(!!b.commercial) || (remaining(b) ?? 50) - (remaining(a) ?? 50));
-  if (!cands.length) { say(uiText("council_no_providers"), true); return; }
+  const source = installed().find(p => p.name === failedAtt.provider), back = source?.commercial ? renewalOf(source) : null;
+  const wait = back && QUOTA.includes(failedAtt.status) ? [{ label: uiText("later_renews", { provider: nice(source.name) }), hint: whenText(back),
+    fn: () => addLater("ask", { prompt: t.objective, providers: [source.name], data: dataClass, project: view.project, session: view.session },
+      { provider: source.name }) }, ...(cands.length ? ["-"] : [])] : [];
+  if (!cands.length && !wait.length) { say(uiText("council_no_providers"), true); return; }
   const items = cands.map(p => {
     const rem = p.commercial ? remaining(p) : null;
     const hint = p.access ? accessText(p) : p.commercial ? (rem == null ? uiText("no_data") : pct(rem)) : uiText("free");
@@ -478,7 +489,7 @@ function continueProviderMenu(anchor, t, failedAtt) {
       },
     };
   });
-  ctxMenu(anchor, items);
+  ctxMenu(anchor, [...wait, ...items]);
 }
 function answerEntry(t, a, step) {
   const run = LIVE.includes(a.status), ok = a.status === "succeeded";
@@ -840,7 +851,7 @@ function paintHint() {
     h.append(b); return;
   }
   if (mode === "agente") {
-    h.append(folderOf() ? uiText("agent_mode_hint_ready") : uiText("agent_mode_hint_folder"));
+    h.append(duelOn() ? uiText("duel_hint") : folderOf() ? uiText("agent_mode_hint_ready") : uiText("agent_mode_hint_folder"));
     const scopeBtn = el("button", "suggest", agentScopeLabel());
     scopeBtn.type = "button";
     scopeBtn.onclick = () => scopeMenu(scopeBtn);
@@ -889,6 +900,7 @@ function paidByQuota() {                 // installed paid models, highest quota
 function modelLabel() {
   if (!picked.length) return pool() === "todos" ? uiText("auto") : uiText("auto_pool", { pool: uiText(POOL_TXT[pool()]) });
   if (mode === "plan") return picked.map(nice).join(" → ");
+  if (duelOn()) return picked.length > 1 ? picked.map(nice).join(uiText("duel_versus")) : uiText("duel_pick");
   return picked.length === 1 ? providerModelLabel(picked[0], modelChoice.model) : uiText("council_of_lower", { count: picked.length });
 }
 function paintModels() {
@@ -938,7 +950,7 @@ function seg(label, key, choices, dflt) {
 function buildMenu() {
   keepFocus($("menu"), () => {
     const m = $("menu"); m.textContent = "";
-    const kind = mode === "plan" || councilMode() ? "checkbox" : "radio";
+    const kind = mode === "plan" || councilMode() || duelOn() ? "checkbox" : "radio";
     const auto = el("label", "opt"), ai = el("input"); ai.type = "radio"; ai.name = "m-auto"; ai.checked = !picked.length; ai.dataset.k = "m:auto";
     const pl = pool();
     const at = el("span"); at.append(el("span", "nm", uiText("auto")), el("span", "sb", mode === "agente" ? uiText("auto_agent_desc")
@@ -946,10 +958,11 @@ function buildMenu() {
       : pl === "local" ? (mode === "plan" ? uiText("auto_plan_local_desc") : uiText("auto_local_desc"))
       : mode === "plan" ? uiText("auto_plan_desc") : uiText("auto_chat_desc")));
     auto.append(ai, el("span"), at, el("span")); ai.onchange = () => chooseModels(emptyModelChoice());
-    if (!councilMode() && !auditOn()) m.append(auto);
+    if (!councilMode() && !auditOn() && !duelOn()) m.append(auto);
+    if (mode === "agente") m.append(duelSeg());
     if (mode !== "agente" && opts.data !== "work")      // limit to paid or local models, also with Auto
       m.append(seg(uiText("use_label"), "pool", [["todos", uiText("pool_all_opt")], ["pago", uiText("pool_paid_opt")], ["local", uiText("pool_local_opt")]], "todos"));
-    m.append(el("hr"), el("h4", null, mode === "plan" ? uiText("menu_plan_heading") : mode === "agente" ? uiText("menu_agent_heading")
+    m.append(el("hr"), el("h4", null, mode === "plan" ? uiText("menu_plan_heading") : duelOn() ? uiText("duel_max") : mode === "agente" ? uiText("menu_agent_heading")
       : councilMode() ? uiText("model_pref_council_hint") : uiText("model_pref_choose_one")));
     if (pl !== "local") for (const p of commercial()) m.append(optRow(p, kind));
     const loc = pl === "pago" ? [] : installed().filter(x => !x.commercial);
@@ -958,7 +971,7 @@ function buildMenu() {
       const g = el("div", "locs");
       for (const p of loc) {
         const l = el("label"), i = el("input"); i.type = kind; i.name = "m"; i.value = p.name; i.dataset.k = "m:" + p.name;
-        i.checked = picked.includes(p.name); i.disabled = mode === "agente";
+        i.checked = picked.includes(p.name); i.disabled = mode === "agente" && !canRunAgent(p);
         if (i.disabled) l.classList.add("off");
         i.onchange = () => chooseProvider(p.name, i.checked);
         l.append(i, nice(p.name)); g.append(l);
@@ -966,7 +979,7 @@ function buildMenu() {
       }
       m.append(g);
     }
-    if (modelVariants() && providerForModel(picked[0])?.models?.length) {
+    if (modelVariants() && !duelOn() && providerForModel(picked[0])?.models?.length) {
       const label = el("label", "mrow"), select = el("select");
       fillModels(select, picked[0]);
       select.dataset.k = "composer-model-variant";
@@ -1193,12 +1206,16 @@ function paintAudit() {
 
 /* send according to the mode */
 let sending = false;
-async function send() {
+async function send(when = null) {              // `when`: {at} or {provider}, from the send-later menu
   const text = $("prompt").value.trim();
   if (sending) return;
-  syncModelChoice();
+  const { saved, problems } = syncModelChoice();
+  if (when && modelUnavailable && problems.every(x => x.reason === "model_pref_quota")) {   // it only has to wait
+    modelUnavailable = false; modelChoice = saved; picked = saved.providers.slice();
+  }
   if (modelUnavailable) { say(uiText("model_pref_pick_replacement"), true); return; }
   if (councilMode() && picked.length < 2) { say(uiText("model_pref_council_hint"), true); return; }
+  if (duelOn() && picked.length < 2) { say(uiText("duel_pick"), true); return; }
   if (!text) { say(uiText("ui_err_prompt_empty")); $("prompt").focus(); return; }
   if (mode === "agente" && !folderOf()) { say(uiText("pick_agent_folder_err"), true); $("folder").click(); return; }
   if (view.kind !== "chat") go({ kind: "chat", project: view.project, session: newSessionName() });
@@ -1224,6 +1241,10 @@ async function send() {
       closeMentionMenu();
       paintChips(); paintHint();
     };
+    const launchTurn = async (id, args) => {
+      if (!when) await run(id, args, async () => done());
+      else if (await addLater(id, args, when)) done();
+    };
     if (chatMode()) {
       const pl = pool(), paid = paidByQuota();
       if (!picked.length && pl === "pago" && !paid.length) { say(uiText("no_paid_quota_err"), true); return; }
@@ -1237,6 +1258,7 @@ async function send() {
       if (typeof excludedCtx !== "undefined" && excludedCtx.size) body.exclude = [...excludedCtx];
       if (folderOf()) body.repo = folderOf();
       const doSend = async () => {
+        if (when) { if (await addLater("ask", body, when)) done(); return; }
         const [code, r] = await api("/api/ask", body);
         if (code !== 202) { showErr(r); return; }
         done(); lastChange = performance.now(); await refresh(); poll();
@@ -1252,7 +1274,7 @@ async function send() {
         if (picked[0] === auditor && (!model || !auditorModel || model === auditorModel)) {
           say(uiText("audit_same_model_err"), true); return;
         }
-        if (installed().some(p => p.commercial && [picked[0], auditor].includes(p.name))) {
+        if (!when && installed().some(p => p.commercial && [picked[0], auditor].includes(p.name))) {
           const solverDesc = nice(picked[0]) + (model ? ` (${model})` : "");
           const auditorDesc = nice(auditor) + (auditorModel ? ` (${auditorModel})` : "");
           ask(uiText("confirm_audit_title"),
@@ -1272,7 +1294,12 @@ async function send() {
         if (!args.cadena.length) { say(uiText("no_paid_confirmed_auto"), true); return; }
       }
       else if (pool() === "local") args.cadena = installed().filter(p => !p.commercial).map(p => p.name).slice(0, 3);
-      await run("plan", args, async () => done());
+      await launchTurn("plan", args);
+    } else if (duelOn()) {
+      const args = { folder: folderOf(), task: text, provider: picked.slice(), project: view.project, session: view.session, data: opts.data };
+      if (agentScope.allow.length) args.allow_path = agentScope.allow.slice();
+      if (agentScope.deny.length) args.deny_path = agentScope.deny.slice();
+      await launchTurn("duel", args);
     } else {
       const prov = picked[0] || autoAgent();
       if (!prov) { say(uiText("no_agent_installed"), true); return; }
@@ -1282,10 +1309,10 @@ async function send() {
       if (agentScope.allow.length) args.allow_path = agentScope.allow.slice();
       if (agentScope.deny.length) args.deny_path = agentScope.deny.slice();
       if (pendingRepairCopy) args.continue_copy = pendingRepairCopy;
-      await run("agent", args, async () => done());
+      await launchTurn("agent", args);
     }
   } catch (e) { if (e.message !== "403") showErr({ error: String(e.message || e) }); }
-  finally { sending = false; $("send").disabled = false; }
+  finally { sending = false; $("send").disabled = false; if (when) paintModels(); }
 }
 function autoAgent() {              // Auto in agent mode: respects data=work; with no commercial agent, use a free local one
   if (opts.data === "work") {
@@ -1369,7 +1396,7 @@ function updateMentionMenu() {
   }, 100);
 }
 $("prompt").addEventListener("input", updateMentionMenu);
-$("send").onclick = send;
+$("send").onclick = () => send();
 $("prompt").addEventListener("keydown", e => {
   const menu = $("mentionMenu");
   if (menu && !menu.hidden && mentionItems.length) {

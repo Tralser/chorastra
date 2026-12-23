@@ -21,7 +21,7 @@ from urllib.parse import urlparse, urlsplit
 
 from .policy import database_path
 from . import adapters as ad
-from . import messages, ui_cmds, ui_routes
+from . import later, messages, ui_cmds, ui_routes
 from .policy import PolicyError, load_config, state_home
 from .store import Store
 from .ui_actions import (
@@ -57,8 +57,11 @@ SETTINGS_JS = Path(__file__).with_name("ui_settings.js")
 TEMPLATES_JS = Path(__file__).with_name("ui_templates.js")
 MODEL_PREFERENCES_JS = Path(__file__).with_name("ui_model_preferences.js")
 COMPACTION_JS = Path(__file__).with_name("ui_compaction.js")
+DUEL_JS = Path(__file__).with_name("ui_duel.js")
+LATER_JS = Path(__file__).with_name("ui_later.js")
 V2_JS = Path(__file__).with_name("ui_v2.js")
-V2_SCRIPTS = (CORE_JS, ORRERY_JS, CHAT_JS, MODES_JS, PANELS_JS, PROJECT_JS, SETTINGS_JS, TEMPLATES_JS, MODEL_PREFERENCES_JS, COMPACTION_JS, V2_JS)
+V2_SCRIPTS = (CORE_JS, ORRERY_JS, CHAT_JS, MODES_JS, PANELS_JS, PROJECT_JS, SETTINGS_JS, TEMPLATES_JS, MODEL_PREFERENCES_JS, COMPACTION_JS,
+              DUEL_JS, LATER_JS, V2_JS)
 CLASSIC = Path(__file__).with_name("ui_page.html")      # classic "Console" layout, kept at /clasica as fallback
 FAVICON = Path(__file__).with_name("ui_favicon.svg")   # "Orbit" logo, static and data-free
 REVIEW_JS = Path(__file__).with_name("ui_review.js")
@@ -78,6 +81,8 @@ STATIC_ASSETS = {
     "/ui_templates.js": (TEMPLATES_JS, "text/javascript; charset=utf-8"),
     "/ui_model_preferences.js": (MODEL_PREFERENCES_JS, "text/javascript; charset=utf-8"),
     "/ui_compaction.js": (COMPACTION_JS, "text/javascript; charset=utf-8"),
+    "/ui_duel.js": (DUEL_JS, "text/javascript; charset=utf-8"),
+    "/ui_later.js": (LATER_JS, "text/javascript; charset=utf-8"),
     "/v2.js": (V2_JS, "text/javascript; charset=utf-8"),
     "/favicon.svg": (FAVICON, "image/svg+xml"),
     "/review.js": (REVIEW_JS, "text/javascript; charset=utf-8"),
@@ -95,6 +100,44 @@ __all__ = [
     "Handler", "LoopbackServer", "issue_boot_code", "consume_boot_code",
     "make_server", "start_quota_reader", "serve",
 ]
+
+
+def child_env(server) -> dict:
+    return {**os.environ, "CHORASTRA_HOME": str(server.home)}       # same state directory as the web view
+
+
+def launch(server, argv: list[str], *, recorded_failure: bool = False) -> str | None:
+    """Start a command that outlives the request. Returns the reason when it is refused right away."""
+    log = server.home / "ui-ask.log"
+    max_log, keep_log = 262_144, 65_536
+    try:
+        if log.exists() and log.stat().st_size > max_log:
+            tail_bytes = log.read_bytes()[-keep_log:]
+            log.write_bytes(tail_bytes)
+    except OSError:
+        pass
+    start = log.stat().st_size if log.exists() else 0
+    with open(log, "ab") as fh:     # independent process: survives page reloads; log stderr only
+        if os.name != "nt":
+            try:
+                os.chmod(log, 0o600)
+            except OSError:
+                pass
+        child = subprocess.Popen(
+            argv, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=fh, env=child_env(server),
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        server.children.append(child)
+    try:                            # a policy rejection exits in ~1 s: surface it on the page
+        rc = child.wait(timeout=2.5)
+    except subprocess.TimeoutExpired:
+        rc = None
+    if rc in (None, 0) or (recorded_failure and rc == 3):
+        return None
+    with open(log, "rb") as fh:
+        fh.seek(start)
+        tail = fh.read().decode("utf-8", "replace")
+    lines = [x for x in tail.splitlines() if x.strip() and not x.startswith("warning")]
+    return (lines[-1] if lines else messages.text("err_command_code", code=rc))[:500]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -143,7 +186,7 @@ class Handler(BaseHTTPRequestHandler):
         return secrets.compare_digest(self.headers.get("X-Chorastra-Token", ""), self.server.token)
 
     def _child_env(self):
-        return {**os.environ, "CHORASTRA_HOME": str(self.server.home)}       # same state directory as the web view
+        return child_env(self.server)
 
     def _reap(self):
         self.server.children = [c for c in getattr(self.server, "children", []) if c.poll() is None]
@@ -186,36 +229,11 @@ class Handler(BaseHTTPRequestHandler):
         return ui_routes.dispatch_get(self, self._store(), u, ROOT)
 
     def _launch(self, argv: list[str], *, recorded_failure: bool = False):
-        log = self.server.home / "ui-ask.log"
-        max_log, keep_log = 262_144, 65_536
-        try:
-            if log.exists() and log.stat().st_size > max_log:
-                tail_bytes = log.read_bytes()[-keep_log:]
-                log.write_bytes(tail_bytes)
-        except OSError:
-            pass
-        start = log.stat().st_size if log.exists() else 0
-        with open(log, "ab") as fh:     # independent process: survives page reloads; log stderr only
-            if os.name != "nt":
-                try:
-                    os.chmod(log, 0o600)
-                except OSError:
-                    pass
-            child = subprocess.Popen(
-                argv, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=fh, env=self._child_env(),
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            self.server.children.append(child)
-        try:                            # a policy rejection exits in ~1 s: surface it on the page
-            rc = child.wait(timeout=2.5)
-        except subprocess.TimeoutExpired:
-            rc = None
-        if rc not in (None, 0) and not (recorded_failure and rc == 3):
-            with open(log, "rb") as fh:
-                fh.seek(start)
-                tail = fh.read().decode("utf-8", "replace")
-            lines = [x for x in tail.splitlines() if x.strip() and not x.startswith("warning")]
-            return self._send(400, {"error": (lines[-1] if lines else messages.text("err_command_code", code=rc))[:500]})
-        return self._send(202, {"started": True})
+        error = launch(self.server, argv, recorded_failure=recorded_failure)
+        return self._send(400, {"error": error}) if error else self._send(202, {"started": True})
+
+    def _start(self, argv: list[str]) -> str | None:
+        return launch(self.server, argv)
 
     def _run(self, body: dict):
         cfg = load_config(self.server.home)
@@ -362,10 +380,12 @@ def make_server(port: int = DEFAULT_PORT, home: Path | None = None, *, token: st
 
 
 def start_quota_reader(srv):
-    """Token-free quota polling while the page is open: Claude every minute, Codex and agy every
-    config.quota_auto_s seconds (300 by default; 0 disables all of it)."""
+    """What the app does by itself while open: send the messages scheduled for later, and read quotas without tokens,
+    Claude every minute, Codex and agy every config.quota_auto_s seconds (300 by default; 0 turns the reading off)."""
     from .quota_refresh import LectorCuotas, lectores
     cfg = load_config(srv.home)
+    srv.later = later.Sender(lambda: Store(database_path(srv.home)), srv.home, lambda argv: launch(srv, argv))
+    srv.later.start()
     intervalo = cfg.get("quota_auto_s", 300)
     if not intervalo:
         return None

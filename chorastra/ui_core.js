@@ -337,6 +337,7 @@ function paintDials() {
   }
   box.hidden = !list.length;
   box.title = uiText("remaining_quotas_tooltip");
+  paintLaterList();
 }
 
 /* narrow windows: the sidebar becomes a drawer */

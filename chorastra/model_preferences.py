@@ -32,17 +32,17 @@ def update(store, cfg, project, mode, selection):
         raise invalid()
     registry = adapters.registry(cfg)
     providers = selection.get("providers")
-    low, high = (2, 6) if mode == "council" else (1, 6) if mode == "plan" else (1, 1)
+    low, high = (2, 6) if mode == "council" else (1, 6) if mode == "plan" else (1, 3) if mode == "agente" else (1, 1)
     if (not isinstance(providers, list) or not low <= len(providers) <= high
             or any(not isinstance(p, str) or p not in registry for p in providers)
             or len(set(providers)) != len(providers)):
         raise invalid()
-    if mode == "agente" and providers[0] not in AGENTS and registry[providers[0]].commercial:
+    if mode == "agente" and any(p not in AGENTS and registry[p].commercial for p in providers):
         raise invalid()
     model, auditor, audit_model = (selection.get(field, "") for field in ("model", "auditor", "auditor_model"))
     if not all(isinstance(value, str) for value in (model, auditor, audit_model)):
         raise invalid()
-    if model and (mode not in {"chat", "audit", "agente"} or model not in adapters.model_options(registry[providers[0]])):
+    if model and (len(providers) > 1 or mode not in {"chat", "audit", "agente"} or model not in adapters.model_options(registry[providers[0]])):
         raise invalid()
     if mode == "audit":
         if (auditor not in registry or (audit_model and audit_model not in adapters.model_options(registry[auditor]))

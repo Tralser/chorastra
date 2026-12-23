@@ -10,7 +10,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import adapters as ad
-from . import chat_compaction, brief, messages, model_preferences, projects, sessions, templates, ui_agent, ui_cmds
+from . import chat_compaction, brief, duel, later, messages, model_preferences, projects, sessions, templates, ui_agent, ui_cmds
 from .policy import PolicyError, load_config
 from .ui_actions import ask_argv, save_attachment, save_image, settings_get, settings_post
 from .ui_state import (
@@ -256,6 +256,14 @@ def _get_export(h, st, qs, _root):
     )
 
 
+def _get_duel(h, st, qs, _root):
+    data = duel.compare(st, qs.get("id", [""])[0])
+    if not data["rows"]:
+        return h._send(404, {"error": messages.text("err_not_found")})
+    data["record"] = duel.record(st, qs.get("project", [None])[0])
+    return h._send(200, data)
+
+
 def _get_session(h, st, qs, _root):
     from .sessions import turns
     proj, sess = qs.get("project", [""])[0], qs.get("session", [""])[0]
@@ -265,7 +273,7 @@ def _get_session(h, st, qs, _root):
         t["orq"] = {k: meta.get(k) for k in ("data", "effort", "route", "context_refs", "verdict", "attempt_verdicts",
                                              "verdict_by", "session_history", "memory", "selection", "models", "images",
                                              "plan", "orquestador", "step_results", "mode", "modo", "discarded", "applied", "undone",
-                                             "audit", "automatic_audit", "pruebas", "commit")}
+                                             "audit", "automatic_audit", "pruebas", "commit", "duel")}
         if t["orq"]["plan"]:
             from . import orchestration as _orq
             t["orq"]["plan"] = _orq.normalize_plan_types(t["orq"]["plan"])
@@ -370,6 +378,7 @@ GET_ROUTES = {
     "/api/health": _get_health,
     "/api/metrics": _get_metrics,
     "/api/compare": _get_compare,
+    "/api/duel": _get_duel,
 }
 
 
@@ -719,6 +728,21 @@ def _post_ask(h, body, _root):
     return h._launch(ask_argv(body, h.server.home), recorded_failure=bool(body.get("auditor")))
 
 
+def _post_later(h, body, _root):
+    store, home, action = h._store(), h.server.home, body.get("action")
+    if action == "add":
+        result = later.add(store, load_config(home), home, body.get("project"), body.get("session"), body.get("kind"),
+                           body.get("body"), body.get("when"))
+        return h._send(200, result)
+    if action not in ("cancel", "now") or type(body.get("id")) is not int:
+        raise ValueError(messages.text("later_err_action"))
+    if not (later.cancel if action == "cancel" else later.send_now)(store, body["id"]):
+        raise LookupError(messages.text("later_err_gone"))
+    if action == "now":
+        later.tick(store, home, h._start)
+    return h._send(200, {"ok": True})
+
+
 def _post_agent(h, body, _root):
     return h._launch(ui_agent.agent_argv(body, h.server.home))
 
@@ -902,6 +926,7 @@ POST_ROUTES = {
     "/api/provider-setup": _post_provider_setup,
     "/api/fork": _post_fork,
     "/api/ask": _post_ask,
+    "/api/later": _post_later,
     "/api/agent": _post_agent,
     "/api/run": _post_run,
     "/api/approve-plan": _post_approve_plan,

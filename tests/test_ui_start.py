@@ -11,10 +11,11 @@ class TestFirstSteps(unittest.TestCase):
             view = { kind: "chat", project: "general", session: "new" };
             const cards = starters().querySelectorAll("button"), out = [];
             for (const card of cards) { $("prompt").value = ""; card.click(); out.push([mode, $("prompt").value.length > 0]); }
-            $("prompt").value = "mine"; cards[2].click();
+            $("prompt").value = "mine"; cards[3].click();
             console.log(JSON.stringify({ out, kept: $("prompt").value, mode }));
         """)
-        self.assertEqual(result["out"], [["chat", True], ["council", True], ["plan", True], ["agente", True]])
+        self.assertEqual(result["out"], [["chat", True], ["council", True], ["audit", True], ["plan", True],
+                                         ["agente", True], ["agente", True]])
         self.assertEqual((result["kept"], result["mode"]), ("mine", "plan"))
 
     def test_opening_a_chat_closes_the_sidebar_drawer(self):

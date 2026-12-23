@@ -26,6 +26,7 @@
 - Get small plans and edits from Claude, Codex and Gemini in a single call when the needed files fit in one message, for a fraction of the tokens.
 - Run agents in isolated working copies, inspect file and line diffs, and apply selected changes after review.
 - Configure a project test command to run in the agent copy. Review the result before applying and run it again in the project when needed.
+- Start a duel: two or three agents do the same task in separate copies, your tests compare them, and you choose which result to apply. The project keeps count of who wins.
 - Undo an applied checkpoint while preserving files edited since the checkpoint. Project permissions control the agent mode and spending confirmation threshold.
 
 ### Project memory and context
@@ -42,4 +43,6 @@
 - Remember model selections per project and mode. The app shows when a saved model is unavailable and lets you clear the preference.
 - See what is left of your Claude, Codex, and Antigravity plans update by itself in the app and under the console prompt, at zero tokens.
 - Chorastra detects by itself which paid clients are signed in and have a plan. It skips the ones that cannot be used and brings them back when they can, without changing your project settings.
+- See whether each plan lasts until it renews at the current pace, and get a suggestion when weekly quota is about to expire unused.
+- Send a message later, at a set time or when a plan renews. It goes out once while Chorastra is open.
 - Inspect recorded input, cache, and output usage, available quota readings, and recent activity. Estimate context cost before sending and configure spending thresholds.

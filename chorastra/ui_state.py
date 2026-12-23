@@ -8,7 +8,7 @@ from threading import Lock
 from pathlib import Path
 
 from . import adapters as ad
-from . import access, messages
+from . import access, later, messages
 from .handoff import usage_by_provider
 from .policy import DATA_CLASSES, PolicyError, admit, in_auto
 from .store import Store
@@ -98,9 +98,10 @@ def state(store: Store, cfg: dict, readiness: LocalReadiness | None = None) -> d
         "SELECT DISTINCT project FROM project_templates ORDER BY project"
     )]
     return {"tasks": tasks, "attempts": atts, "providers": providers, "notes": notes, "seq": seq,
-            "template_projects": template_projects,
+            "template_projects": template_projects, "later": later.pending(store),
             "usage7d": usage_by_provider(store, time.time() - 7 * 86400),
-            "policy": {"allow_commercial": cfg.get("allow_commercial"), "auto_commercial": cfg.get("auto_commercial")}}
+            "policy": {"allow_commercial": cfg.get("allow_commercial"), "auto_commercial": cfg.get("auto_commercial"),
+                       "reserve_pct": cfg.get("quota_reserve_pct", 5)}}
 
 
 STREAM_MAX = 4_000_000          # bytes of stream.jsonl read per live attempt (claude sends deltas)

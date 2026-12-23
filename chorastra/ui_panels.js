@@ -665,7 +665,12 @@ function windowRow(w) {                 // one plan window: name, bar, what is l
   const name = windowName(w);
   bar.style.width = `${Math.max(0, Math.min(100, r))}%`;
   const track = el("span", "qbar"); track.append(bar);
+  if (w.pace?.even < 100) {               // where an even pace would be now: a bar short of the mark is being used fast
+    const mark = el("em"); mark.style.left = `${w.pace.even}%`; track.append(mark); track.title = uiText("pace_mark");
+  }
   row.append(el("span", "qn", name), el("b", null, pct(r)), track, el("small", null, r >= 100 ? "" : backAt(w)));
+  const pace = paceText(w);
+  if (pace) row.append(el("small", w.pace.out_at ? "warn" : null, pace));
   return row;
 }
 function windowText(w) {

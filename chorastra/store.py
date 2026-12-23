@@ -63,6 +63,13 @@ CREATE TABLE IF NOT EXISTS project_templates (
   project TEXT NOT NULL, name_key TEXT NOT NULL, name TEXT NOT NULL, body TEXT NOT NULL,
   PRIMARY KEY (project, name_key)
 );
+CREATE TABLE IF NOT EXISTS scheduled (   -- messages to send later (later.py)
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  project TEXT NOT NULL, session TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, objective TEXT NOT NULL,
+  provider TEXT, due_at REAL NOT NULL, first_due_at REAL NOT NULL, created_at REAL NOT NULL,
+  state TEXT NOT NULL DEFAULT 'waiting',   -- waiting|sent|failed|cancelled
+  error TEXT
+);
 CREATE TABLE IF NOT EXISTS notes (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   kind TEXT NOT NULL,              -- objective|rule|decision|next|blocker|evidence (memory.py)

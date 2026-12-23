@@ -23,6 +23,8 @@ companies, and their names and trademarks belong to them.
   - Chorastra keeps a reserve below the limit and does not send to a provider that has reached it.
   - When a provider reports a limit, the attempt stops and waits. Chorastra never retries in a loop to
     squeeze past it.
+  - A message sent later is one you wrote and scheduled yourself. It goes out once, passes the same quota and
+    data checks as any other, and never repeats.
   - A brake caps how many paid calls can go out in a short period.
   - Chorastra never buys extra credits, never triggers paid top-ups, and never calls endpoints that reset or
     extend a limit.

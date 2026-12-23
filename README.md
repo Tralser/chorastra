@@ -57,7 +57,7 @@ Some of this works today and some is still ahead. [Project status](#project-stat
 
 | When you use several AIs by hand | With Chorastra |
 |---|---|
-| One plan runs out midweek while another renews with most of its quota unused. | Quotas appear on one screen with their reset times and update by themselves while Chorastra is open. |
+| One plan runs out midweek while another renews with most of its quota unused. | Quotas appear on one screen, update by themselves and show whether each plan will last until it renews. |
 | Each new chat starts from zero, and you explain the project again. | Projects keep a living brief, decisions and notes. Every model receives the parts that matter for the task. |
 | A one-line question quietly costs thousands of tokens. | You see the measured overhead of each provider and the size of your context before sending. |
 | An agent edits the files you are working on. | Agents work in an isolated copy. You review the diff and apply only the files or hunks you want. |
@@ -101,6 +101,9 @@ And around them:
 | **Quick mentions** | Type `@diff`, `@staged`, `@file` or `@map` in the composer to attach exactly that, resolved locally at zero tokens. |
 | **Project memory** | A living brief, notes, decisions and knowledge files per project, shared by every model. Export or import a whole project as one bundle, including its saved templates. |
 | **Quotas and cost** | Remaining quota and reset times for every plan, the measured overhead of each provider, live cost estimates, and usage and quality panels for the last 7 and 30 days. |
+| **Duels** | Two or three agents do the same task, each in its own copy. Your tests compare the results, Chorastra suggests the smallest change that passes, and you choose. |
+| **Quota pace** | See when a plan will run out at the current pace, or how much of it would expire unused, before it happens. |
+| **Send later** | Leave a message ready for a set time or for when a plan renews. It is sent once, while Chorastra is open. |
 | **Safe agents** | Agents work in an isolated copy. Your project's tests run automatically when they finish, you see green or red before applying, and `undo` reverts the last applied change. |
 | **App and CLI** | A desktop app with a full English and Spanish interface, and a CLI with the same features, a guided setup and `--json` output for scripts. |
 
@@ -272,6 +275,7 @@ Existing Spanish command aliases such as `agente`, `ajustes`, and `consumo` stil
 | `chorastra ask "…" -p auto` | Ask the best available model; repeat `-p` for a council |
 | `chorastra ask "…" -p codex --estimate` | Preview what a call would cost, without sending it |
 | `chorastra agent <folder> "…" -p codex --mode edit` | Run an agent in an isolated copy of a folder |
+| `chorastra duel <folder> "…" -p claude -p agy` | Give several agents the same task and compare the results |
 | `chorastra changes <task>` / `apply <task>` | Review an agent's diff, then apply it |
 | `chorastra undo` | Revert the last change an agent applied |
 | `chorastra list` / `show <task>` | Recent tasks, and one task in detail |
@@ -378,7 +382,7 @@ exclude provider overhead.
 ## Remember model choices
 
 The composer remembers your choices per project and mode. Chat and Agent remember one provider and its
-selected model when a model picker is available. Council remembers the providers that answer in parallel,
+selected model when a model picker is available, and a duel remembers its two or three agents. Council remembers the providers that answer in parallel,
 Audit remembers the solver and reviewer with their selected models, and Plan remembers the ordered
 orchestration chain. Council and Plan use each provider's configured model for that mode.
 
@@ -414,6 +418,7 @@ Use `-p fake-a` to try the flow without a real provider. Repeat `--var FIELD=VAL
 | Automatic tests after an agent, undo of applied changes, commit from the app | Working, early testing |
 | Context breakdown before sending and `@` mentions | Working, early testing |
 | Live quota for Claude, Codex and Antigravity | Working, early testing |
+| Duels between agents, quota pace and messages sent later | Working, early testing |
 | English and Spanish interface | Complete |
 | Guided first run and local models (Ollama, LM Studio, llama.cpp) | Working, early testing |
 | Windows installer | Builds and passes its tests on every change; not signed or published as a release yet |

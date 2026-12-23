@@ -339,7 +339,7 @@ class TestMessages(unittest.TestCase):
             cli_progress_streaming cli_tools_note_codex_web cli_verdict_saved cli_win_five_short
             cli_zero_tokens cmd_field_id cmd_help_check cmd_title_gh commit_label console_mode_chat
             console_mode_plan console_usage_in_out consumo_col_prompt_med
-            consumo_type_local cost_est_badge ctx_tokens_short data_personal_short diff_label error_generic
+            consumo_type_local cost_est_badge ctx_tokens_short data_personal_short diff_label duel_fact_tokens duel_tokens error_generic
             health_mark_ok health_what_local init_prop_type_git_init key_panel local_label local_title
             metrics_kind_local metrics_provider_row mode_worktree model_pref_problem model_pref_variant_label
             no panel panel_shortcut perm_col_via plan plans_count_one project_test_outcome provider_name_agy

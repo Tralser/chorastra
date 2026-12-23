@@ -18,13 +18,13 @@ ROUTES = {
     "GET": """/api/changes /api/undo /api/agent/stream /api/ask/stream /api/commands /api/dirs /api/mentions /api/state
         /api/events /api/sessions /api/project /api/templates /api/ficha /api/provider-setup /api/project-init
         /api/settings /api/search /api/project-bundle/preview /api/project-bundle /api/export /api/session /api/health
-        /api/metrics /api/compare /api/task/T-0""".split(),
+        /api/metrics /api/compare /api/duel /api/task/T-0""".split(),
     "POST": """/api/context /api/ficha /api/compaction /api/project /api/templates /api/chat /api/settings
-        /api/model-preference /api/project-init /api/provider-setup /api/fork /api/ask /api/agent /api/run
+        /api/model-preference /api/project-init /api/provider-setup /api/fork /api/ask /api/later /api/agent /api/run
         /api/approve-plan /api/plan/edit /api/apply /api/undo /api/pruebas /api/checks /api/app-restart /api/discard
         /api/memory /api/cancel /api/verdict /api/image /api/attach /api/project-bundle/import""".split(),
 }
-MODEL = "bb-local"
+MODEL, RIVAL = "bb-local", "bb-rival"
 PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
 PATCH = "app.py\n<<<<<<< SEARCH\n    return 'hi'\n=======\n    return 'hello'\n>>>>>>> REPLACE\n"
 
@@ -51,6 +51,8 @@ class HttpRoutesTests(unittest.TestCase):
         (cls.home / "config.json").write_text(json.dumps({
             "language": "en", "allow_commercial": False, "auto_commercial": False,
             "local_models": [{"name": MODEL, "url": cls.ollama.url, "model": "bb-model:1b", "style": "ollama",
+                              "vision": False},
+                             {"name": RIVAL, "url": cls.ollama.url, "model": "bb-rival:1b", "style": "ollama",
                               "vision": False}],
         }), encoding="utf-8")
         cls.proc, cls.url, _, cls.token = start_ui_server(cls.home)
@@ -178,6 +180,47 @@ class HttpRoutesTests(unittest.TestCase):
         _, other = self.agent("two")
         self.assertTrue(self.post("/api/discard", task=other)["discarded"])
         self.get("/api/changes", 404, task="T-0")
+
+    def test_duel_runs_both_agents_tests_them_and_suggests_one(self):
+        folder = self.repo("duel")
+        self.post("/api/settings", project="arena", pruebas=["git", "--version"], pruebas_timeout_s=30)
+        args = {"folder": str(folder), "task": "Change the greeting in a duel", "provider": [MODEL, RIVAL],
+                "project": "arena", "session": "d1"}
+        self.assertTrue(self.post("/api/run", id="duel", args=args)["confirm"])
+        self.post("/api/run", 202, id="duel", args=args, confirm=True)
+
+        def ended():
+            turns = self.get("/api/session", project="arena", session="d1")
+            done = [t for t in turns if t["status"] == "completed" and (t["orq"]["pruebas"] or {}).get("copia")]
+            return done if len(done) == 2 else None
+        turns = self.wait(ended, "both agents")
+        duel = turns[0]["orq"]["duel"]
+        self.assertEqual({t["orq"]["duel"] for t in turns}, {duel})
+        result = self.get("/api/duel", id=duel, project="arena")
+        self.assertEqual({r["provider"] for r in result["rows"]}, {MODEL, RIVAL})
+        self.assertTrue(all(r["tests"] and r["files"] == 1 for r in result["rows"]), result)
+        self.assertIn(result["suggested"], [t["id"] for t in turns])
+        self.assertIn("return 'hi'", (folder / "app.py").read_text(encoding="utf-8"))      # only the copies changed
+        winner = next(r for r in result["rows"] if r["provider"] == RIVAL)
+        self.post("/api/verdict", task=winner["task"], value="accepted")
+        self.assertEqual(self.get("/api/duel", id=duel, project="arena")["record"], {RIVAL: 1})
+        self.get("/api/duel", 404, id="D-0")
+
+    def test_send_later_waits_sends_once_and_can_be_cancelled(self):
+        body = {"prompt": "Say this later", "providers": [MODEL], "data": "personal", "project": "web", "session": "late"}
+        later = {"action": "add", "project": "web", "session": "late", "kind": "ask", "body": body}
+        kept = self.post("/api/later", **later, when={"at": time.time() + 3600})
+        gone = self.post("/api/later", **later, when={"at": time.time() + 7200})
+        self.assertEqual([x["id"] for x in self.get("/api/state")["later"]], [kept["id"], gone["id"]])
+        self.post("/api/later", action="cancel", id=gone["id"])
+        self.post("/api/later", 404, action="cancel", id=gone["id"])
+        self.post("/api/later", action="now", id=kept["id"])
+        self.finished("Say this later", "ask")
+        self.assertEqual(self.get("/api/state")["later"], [])
+        self.post("/api/later", 404, action="now", id=kept["id"])
+        self.post("/api/later", 400, **later, when={"at": time.time() - 3600})
+        self.post("/api/later", 400, **later, when={"provider": MODEL})
+        self.post("/api/later", 400, **{**later, "kind": "apply"}, when={"at": time.time() + 60})
 
     def test_plan_edit_and_approval_run_the_steps(self):
         folder = self.repo("planned")

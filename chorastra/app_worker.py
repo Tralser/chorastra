@@ -19,6 +19,7 @@ def main():
     finally:
         if reader:
             reader.parar.set()
+        server.later.stop.set()
         server.server_close()
 
 

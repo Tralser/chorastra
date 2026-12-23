@@ -10,11 +10,11 @@ The interface is organized into eight areas:
 
 | Area | What it does | Data |
 |---|---|---|
-| Sidebar | Projects (color orbit) and their chats; New chat (`Alt+N`); search (`Ctrl+Shift+F`); New project…; quota dials opening the Quotas panel; Settings (`Ctrl+,`); `Ctrl+K` command palette | `/api/sessions`, `/api/state`, `/api/search` |
+| Sidebar | Projects (color orbit) and their chats; New chat (`Alt+N`); search (`Ctrl+Shift+F`); New project…; messages waiting to be sent; quota dials opening the Quotas panel; Settings (`Ctrl+,`); `Ctrl+K` command palette | `/api/sessions`, `/api/state`, `/api/search` |
 | Header | Chat title (the first message until you rename it) and status (for example, `plan at step 2 of 4`); `⋯` menu (rename, pin, export, classic view); Project; Panel (`Ctrl+B`) | `/api/chat`, `/api/export` |
 | Planetarium | Central core; inner orbit = orchestrator, middle = executors, outer = local models; brass = finished, dashed cyan = working; collapsible | `/api/session`, `/api/settings` |
-| Log | Timestamp on the left; live markdown responses; council cards with verdict per response and direct Compare/Critique/Synthesize buttons; plan step track; agent runs with `+N −M`; detected memory proposals (`MEMORIA(...)` tags parsed from replies); turn actions | `/api/ask/stream`, `/api/run`, `/api/fork`, `/api/verdict`, `/api/cancel`, `/api/memory` |
-| Composer | Mode selector, model selector, effort, data class, and history (project memory is always included); live cost estimate badge; folder picker; attach, paste, or drop files; `Enter` sends | `/api/ask`, `/api/context`, `/api/run`, `/api/dirs`, `/api/image`, `/api/attach` |
+| Log | Timestamp on the left; live markdown responses; council cards with verdict per response and direct Compare/Critique/Synthesize buttons; plan step track; agent runs with `+N −M`; duel cards comparing several agents; messages waiting to be sent; detected memory proposals (`MEMORIA(...)` tags parsed from replies); turn actions | `/api/ask/stream`, `/api/run`, `/api/fork`, `/api/verdict`, `/api/cancel`, `/api/memory`, `/api/duel`, `/api/later` |
+| Composer | Mode selector, model selector, effort, data class, and history (project memory is always included); live cost estimate badge; folder picker; attach, paste, or drop files; `Enter` sends, and the clock sends later | `/api/ask`, `/api/context`, `/api/run`, `/api/dirs`, `/api/image`, `/api/attach`, `/api/later` |
 | Panel | Plan track and stop, Changes diff and apply/discard, Threads (per-model summary), Context (per-layer token breakdown), and Quotas with Check now plus Usage & quality (7d/30d) | `/api/changes`, `/api/context`, `/api/metrics`, `/api/run` |
 | Project home | Chats, linked folder with integrated `init` diagnosis, editable instructions, knowledge files (add or drop), Backup & transfer (`.zip` bundle preview/export/import), and assigned team | `/api/project`, `/api/project-init`, `/api/project-bundle/*` |
 | Settings | Orchestrator fallback order, executors, permissions, spending threshold, alerts, setup/models, health, and proposed memory across all projects | `/api/settings`, `/api/provider-setup`, `/api/health`, `/api/memory` |
@@ -98,6 +98,7 @@ Legend: **yes** = directly in the interface · **palette** = in the `Ctrl+K` pal
 | `plan run --yes` | palette | Execute an approved plan: dry-run preview with steps, then confirm |
 | `approve-plan` | yes | Agent turn button; also in the palette |
 | `agent` | yes | Chat form; in the palette with folder selector (`/api/dirs`) and permission mode |
+| `duel` | yes | Agent mode, **with** menu, **Duel**; also in the palette |
 | `changes`, `apply`, `discard`, `commit-task` | yes | Red/green review; in the palette with confirmation |
 | `delegate` | palette | Delegate a function with estimated cost and explicit test-command confirmation |
 | `reassign` | palette | Reassign an attempt to another provider with estimated cost |

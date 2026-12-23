@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import subprocess
 import time
+from datetime import datetime, timezone
 
 from . import adapters as ad, messages, term
+from .pace import pace
 from .router import _ts, quota_windows
 
 DISPLAY_NAMES = {
@@ -38,7 +40,8 @@ def windows(store, provider: str, family: str | None, now: float | None = None) 
         if prefix and prefix.casefold() != provider.casefold() and prefix != family:
             name = f"{prefix} / {name}"
         out.append({"window": name, "remaining": q["remaining"], "resets_at": q["resets_at"], "left": left(q["resets_at"], now),
-                    "age_min": round((now - q["observed_at"]) / 60), "source": q["source"]})
+                    "age_min": round((now - q["observed_at"]) / 60), "source": q["source"],
+                    "pace": pace(name, q["remaining"], _ts(q["resets_at"]) if q["resets_at"] else None, q["observed_at"], now)})
     return sorted(out, key=lambda w: w["window"] != "semanal")      # weekly first: it is the one that runs out
 
 
@@ -161,6 +164,17 @@ def format_window_line(w: dict, theme: term.Theme, cfg=None, *, reserve: float =
     return f"{meter}  {wlabel}{reset_part}"
 
 
+def pace_text(w: dict, cfg=None, now: float | None = None) -> str:
+    """Whether the window lasts until it renews, in a few words; empty when there is nothing useful to say."""
+    p = w.get("pace") or {}
+    if "out_at" in p:
+        when = format_reset(datetime.fromtimestamp(p["out_at"], timezone.utc).isoformat(), cfg, now=now)
+        return messages.text("cli_pace_out", cfg, when=when)
+    if w.get("window") == "semanal" and p.get("left_at_reset", 0) >= 25:
+        return messages.text("cli_pace_left", cfg, pct=p["left_at_reset"])
+    return ""
+
+
 def render(
     rows: list[dict],
     cfg=None,
@@ -201,6 +215,11 @@ def render(
             lines.append(th.item(icon, name, format_window_line(wins[0], th, cfg, reserve=reserve_pct), name_color=name_color))
             for extra in wins[1:]:
                 lines.append(th.subitem(format_window_line(extra, th, cfg, reserve=reserve_pct)))
+            for w in wins:
+                note = pace_text(w, cfg)
+                if note:
+                    lines.extend(th.wrap(f"{short_window_label(w['window'], cfg)}: {note}", indent=17,
+                                         color="warn" if "out_at" in w["pace"] else "muted"))
             if paid_disabled:
                 lines.extend(th.wrap(t("paid_disabled"), indent=17, color="warn"))
         else:

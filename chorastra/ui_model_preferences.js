@@ -42,6 +42,7 @@ function validModelChoice(choice) {
   const n = choice.providers.length;
   if (mode === "plan") return n > 0 && n <= 6;
   if (councilMode()) return n >= 2 && n <= 6;
+  if (duelOn()) return n >= 2 && n <= DUEL_MAX;
   if (n !== 1) return false;
   if (mode !== "audit") return true;
   if (choice.auditor !== choice.providers[0]) return Boolean(choice.auditor);
@@ -66,7 +67,7 @@ function alternativeModels(saved) {
     }
     return null;
   }
-  const size = councilMode() ? saved.providers.length : Math.max(1, kept.length);
+  const size = councilMode() || saved.providers.length > 1 && mode === "agente" ? saved.providers.length : Math.max(1, kept.length);
   for (const name of [...new Set([...kept, ...ranked])]) {
     if (councilMode() && providerForModel(name).exclusive_local
         && replacement.providers.some(p => providerForModel(p).exclusive_local)) continue;
@@ -98,7 +99,7 @@ function syncModelChoice() {
 function modelChoiceLabel(choice) {
   const names = choice.providers.map((name, i) => providerModelLabel(name, i === 0 ? choice.model : ""));
   if (choice.auditor) names.push(providerModelLabel(choice.auditor, choice.auditor_model));
-  return names.join(mode === "plan" || mode === "audit" ? " → " : ", ");
+  return names.join(mode === "plan" || mode === "audit" ? " → " : mode === "agente" ? uiText("duel_versus") : ", ");
 }
 
 function providerModelLabel(name, model) {
@@ -176,10 +177,11 @@ function chooseModels(choice) {
 }
 
 function chooseProvider(name, checked) {
-  if (checked && !["plan", "council"].includes(mode)) {
+  if (checked && !["plan", "council"].includes(mode) && !duelOn()) {
     chooseModels({ ...modelChoice, providers: [name], model: "" });
     return;
   }
   const providers = checked ? [...picked.filter(p => p !== name), name] : picked.filter(p => p !== name);
-  if (providers.length <= 6) chooseModels({ ...modelChoice, providers });
+  if (providers.length <= (duelOn() ? DUEL_MAX : 6)) chooseModels({ ...modelChoice, providers, ...(duelOn() ? { model: "" } : {}) });
+  else say(uiText("duel_max"), true);
 }

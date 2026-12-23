@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 from dataclasses import replace
 from pathlib import Path, PureWindowsPath
 
@@ -19,6 +20,10 @@ from .task_metadata import canonical_agent_mode, legacy_agent_mode
 _TASK_NOTE = ("You are working in a temporary copy. Edit files only within this folder. "
               "Do not run terminal commands. Chorastra runs the tests afterwards, and the client "
               "rejects terminal commands and ends the turn. Do not commit.")
+
+
+# Agents of the same duel share the repository and may share what the tests use: these steps go one at a time.
+_GIT_LOCK, _TEST_LOCK = threading.Lock(), threading.Lock()
 
 
 def _clip(text: str, limit: int = 160) -> str:
@@ -345,7 +350,8 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
               proyecto: str = "general", modo: str | None = None, confirmo_gasto: bool = False,
               via: str = "cli", session: str | None = None, progress: bool = True,
               auto_verify: bool = True, allow_paths=None, deny_paths=None,
-              continue_from: str | None = None, handoff: str | None = None, full_agent: bool = False) -> str:
+              continue_from: str | None = None, handoff: str | None = None, full_agent: bool = False,
+              duel: str | None = None) -> str:
     """Create (or continue) the working copy and run the agent with the project's permissions; return the task ID.
 
     When the files the task needs fit in one message, the work is direct: a single call, far cheaper than the
@@ -399,6 +405,7 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
               **({"continued_from": continue_from} if continue_from else {}),
               **({"handoff": handoff_clean} if handoff_clean else {}),
               **({"scope": scope} if scope["allow"] or scope["deny"] else {}),
+              **({"duel": duel} if duel else {}),
               **({"session": session} if session else {})})
     over = est.get("commercial") and cfgp["umbral_tokens"] is not None and (
         est.get("total") is None or est["total"] > cfgp["umbral_tokens"])
@@ -408,7 +415,8 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
         info = reused_info
     else:
         try:
-            info = workcopy.prepare(Path(folder), home_p, tid)
+            with _GIT_LOCK:
+                info = workcopy.prepare(Path(folder), home_p, tid)
         except Exception as e:
             store.attempt_finish(aid, "failed", error_class="admission", error=str(e))
             raise
@@ -494,7 +502,8 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
     if auto_verify and permissions.writes(modo) and cfgp.get("pruebas"):
         rows = store.query("SELECT status FROM attempts WHERE id = ?", (aid,))
         if rows and rows[0]["status"] == "succeeded":
-            _auto_verify(store, home_p, tid, cfgp)
+            with _TEST_LOCK:
+                _auto_verify(store, home_p, tid, cfgp)
     from .brief_cli import al_terminar
     al_terminar(store, home_p, tid)
     return tid
