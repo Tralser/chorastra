@@ -116,6 +116,9 @@ class TestServidor(unittest.TestCase):
                 with patch.object(ui, "load_config", return_value={"quota_auto_s": 0}):
                     self.assertIsNone(ui.start_quota_reader(srv))
             finally:
+                for worker in (srv.later, srv.keeper):       # they write in the folder that is about to go away
+                    worker.stop.set()
+                    worker.join(30)
                 srv.server_close()
 
 
