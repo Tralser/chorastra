@@ -452,7 +452,7 @@ Use `-p fake-a` to try the flow without a real provider. Repeat `--var FIELD=VAL
 | English and Spanish interface | Complete |
 | Guided first run and local models (Ollama, LM Studio, llama.cpp) | Working, early testing |
 | Windows installer | Builds and passes its tests on every change; not signed or published as a release yet |
-| Migration to Rust or another compiled language | Planned (not started yet) |
+| Migration to Rust | Started: the first commands run natively and the rest still run in Python. Not part of the installer yet |
 | Linux | Unit tests pass in CI; web UI via `chorastra ui` and app window/launcher via `chorastra app` (Edge/Chrome/Chromium/Brave) |
 | macOS | Browser discovery and `.command` launcher supported; not manually tested on macOS hardware yet |
 

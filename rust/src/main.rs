@@ -1,0 +1,32 @@
+//! Chorastra in Rust.
+//!
+//! The port moves one command at a time. What is already here runs natively; everything else, and any request this
+//! program does not fully recognize, is handed over unchanged to the Python engine. Both share the same database,
+//! settings and texts, so the change is invisible except for the speed.
+
+mod clock;
+mod commands;
+mod config;
+mod db;
+mod engine;
+mod messages;
+mod statusline;
+mod term;
+mod text;
+mod unicode_tables;
+
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let words: Option<Vec<&str>> = args.iter().map(|a| a.to_str()).collect();
+    if let Some(words) = words {
+        if statusline::requested(&words) {
+            return statusline::run(words.contains(&"--plain"));
+        }
+        if let Some(code) = commands::run(&words) {
+            return code;
+        }
+    }
+    engine::hand_over(&args)
+}

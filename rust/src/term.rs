@@ -1,0 +1,431 @@
+//! How everything looks in the terminal: color, symbols, wrapping and aligned rows.
+//! No other module writes escape sequences.
+
+use std::env;
+use std::io::{IsTerminal, stdout};
+
+use crate::text::{is_space, lines, wrap};
+use crate::unicode_tables::{WIDE, ZERO_WIDTH, contains};
+
+const RESET: &str = "\x1b[0m";
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Tone {
+    BrassBright,
+    Brass,
+    Cyan,
+    Cream,
+    Muted,
+    Faint,
+    Warn,
+    Error,
+}
+
+impl Tone {
+    /// The 24-bit and the 16-color codes. Cream is the terminal's own color, readable on light and dark themes.
+    fn codes(self) -> Option<(&'static str, &'static str)> {
+        Some(match self {
+            Tone::BrassBright | Tone::Warn => ("38;2;240;176;70", "93"),
+            Tone::Brass => ("38;2;201;164;92", "33"),
+            Tone::Cyan => ("38;2;90;210;198", "96"),
+            Tone::Muted => ("38;2;168;154;124", "90"),
+            Tone::Faint => ("38;2;138;127;102", "90"),
+            Tone::Error => ("38;2;232;115;94", "91"),
+            Tone::Cream => return None,
+        })
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Icon {
+    Brand,
+    Local,
+    Warn,
+    Off,
+    Error,
+    Summary,
+}
+
+impl Icon {
+    fn look(self) -> (&'static str, Tone) {
+        match self {
+            Icon::Brand => ("◉", Tone::Cream),
+            Icon::Local => ("○", Tone::Cyan),
+            Icon::Warn => ("◐", Tone::Warn),
+            Icon::Off => ("◌", Tone::Muted),
+            Icon::Error => ("✗", Tone::Error),
+            Icon::Summary => ("✦", Tone::BrassBright),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Color {
+    None,
+    Basic,
+    Full,
+}
+
+pub struct Theme {
+    color: Color,
+    unicode: bool,
+    pub width: usize,
+}
+
+fn given(name: &str) -> String {
+    env::var(name).unwrap_or_default()
+}
+
+fn color_support(forced: bool) -> Color {
+    let terminal = stdout().is_terminal();
+    if !given("NO_COLOR").is_empty() || !(forced || terminal) {
+        return Color::None;
+    }
+    if terminal && !console::enable_colors() && !forced {
+        return Color::None;
+    }
+    let (depth, program, name) = (given("COLORTERM").to_lowercase(), given("TERM_PROGRAM").to_lowercase(), given("TERM").to_lowercase());
+    let full = matches!(depth.as_str(), "truecolor" | "24bit")
+        || env::var_os("WT_SESSION").is_some()
+        || matches!(program.as_str(), "vscode" | "iterm.app" | "wezterm" | "hyper" | "ghostty" | "alacritty")
+        || name.contains("truecolor")
+        || name.contains("24bit")
+        || (cfg!(windows) && terminal);
+    if full { Color::Full } else { Color::Basic }
+}
+
+fn columns() -> usize {
+    let asked = given("COLUMNS").trim().parse().ok().filter(|&n: &usize| n > 0);
+    asked.or_else(console::columns).filter(|&n| n > 0).unwrap_or(80).max(40)
+}
+
+/// Cells that `text` takes on screen, without counting escape sequences.
+pub fn visible_len(text: &str) -> usize {
+    let (mut cells, mut rest) = (0, text);
+    while let Some(ch) = rest.chars().next() {
+        if let Some(length) = escape_len(rest) {
+            rest = &rest[length..];
+            continue;
+        }
+        cells += match ch {
+            ..'\u{300}' => 1,
+            _ if contains(&ZERO_WIDTH, ch) => 0,
+            _ if contains(&WIDE, ch) => 2,
+            _ => 1,
+        };
+        rest = &rest[ch.len_utf8()..];
+    }
+    cells
+}
+
+/// The length of the color sequence at the start of `text`, if there is one.
+fn escape_len(text: &str) -> Option<usize> {
+    let body = text.strip_prefix("\x1b[")?;
+    let end = body.find(|ch: char| !(ch.is_ascii_digit() || ch == ';'))?;
+    body[end..].starts_with('m').then_some(end + 3)
+}
+
+fn ascii(ch: char) -> Option<&'static str> {
+    Some(match ch {
+        '◉' | '●' | '✦' => "*",
+        '○' => "o",
+        '◐' => "~",
+        '◌' | '−' | '—' | '–' | '─' | '•' => "-",
+        '✗' | '×' => "x",
+        '✓' => "v",
+        '·' | '│' => "|",
+        '…' => "...",
+        '→' => "->",
+        '«' | '»' | '“' | '”' => "\"",
+        '≥' => ">=",
+        '┌' | '└' | '╭' | '╮' | '╰' | '╯' => "+",
+        '›' => ">",
+        _ => return None,
+    })
+}
+
+fn spaces(count: usize) -> String {
+    " ".repeat(count)
+}
+
+/// How one row of a list is laid out.
+pub struct Row {
+    pub name_width: usize,
+    pub name_tone: Tone,
+    pub detail_tone: Tone,
+}
+
+impl Theme {
+    pub fn for_stdout(plain: bool) -> Self {
+        Theme { color: if plain { Color::None } else { color_support(!given("FORCE_COLOR").is_empty()) }, unicode: true, width: columns() }
+    }
+
+    /// The host of a status line reads UTF-8 and shows color from a pipe, so both are on unless they are turned off.
+    pub fn for_status_line(plain: bool) -> Self {
+        Theme { color: if plain { Color::None } else { color_support(true) }, unicode: !plain, width: 200 }
+    }
+
+    /// The same text with symbols the terminal can show.
+    pub fn safe(&self, text: &str) -> String {
+        if self.unicode || text.is_ascii() {
+            return text.to_owned();
+        }
+        let mut out = String::with_capacity(text.len());
+        for ch in text.chars() {
+            match ascii(ch) {
+                Some(simple) => out.push_str(simple),
+                None => out.push(ch),
+            }
+        }
+        out
+    }
+
+    fn paint(&self, text: &str, tone: Tone, bold: bool) -> String {
+        let text = self.safe(text);
+        let color = match self.color {
+            Color::None => return text,
+            Color::Full => tone.codes().map(|codes| codes.0),
+            Color::Basic => tone.codes().map(|codes| codes.1),
+        };
+        let codes: Vec<&str> = bold.then_some("1").into_iter().chain(color).collect();
+        if text.is_empty() || codes.is_empty() { text } else { format!("\x1b[{}m{text}{RESET}", codes.join(";")) }
+    }
+
+    pub fn style(&self, text: &str, tone: Tone) -> String {
+        self.paint(text, tone, false)
+    }
+
+    pub fn bold(&self, text: &str, tone: Tone) -> String {
+        self.paint(text, tone, true)
+    }
+
+    pub fn icon(&self, icon: Icon) -> String {
+        let (symbol, tone) = icon.look();
+        let mark = self.style(symbol, tone);
+        if icon == Icon::Brand && self.unicode && self.color != Color::None { mark + &self.style("˙", Tone::BrassBright) } else { mark }
+    }
+
+    pub fn separator(&self) -> String {
+        self.safe("·")
+    }
+
+    pub fn dot(&self) -> String {
+        self.style(" · ", Tone::Faint)
+    }
+
+    pub fn status(&self, status: &str) -> (String, Tone) {
+        let (icon, tone) = match status.trim().to_lowercase().as_str() {
+            "completed" | "succeeded" => (Icon::Local, Tone::Cyan),
+            "running" | "starting" | "queued" | "partial" | "waiting_quota" => (Icon::Warn, Tone::Warn),
+            "failed" | "timeout" | "rate_limited" | "interrupted" => (Icon::Error, Tone::Error),
+            _ => (Icon::Off, Tone::Muted),
+        };
+        (self.icon(icon), tone)
+    }
+
+    /// Calm above the reserve, amber near it and red below it.
+    pub fn quota_tone(&self, left: f64, reserve: f64) -> Tone {
+        if left < reserve {
+            Tone::Error
+        } else if left <= (reserve * 3.0).max(reserve + 10.0) {
+            Tone::Warn
+        } else {
+            Tone::Cyan
+        }
+    }
+
+    /// Cut to `limit` cells without breaking a color sequence.
+    pub fn truncate(&self, text: &str, limit: usize) -> String {
+        let text = self.safe(text);
+        if visible_len(&text) <= limit {
+            return text;
+        }
+        let ellipsis = self.safe("…");
+        let marks = ellipsis.chars().count();
+        if limit <= marks {
+            return ellipsis.chars().take(limit).collect();
+        }
+        let (mut out, mut seen, mut open, mut rest) = (String::new(), 0, false, text.as_str());
+        while let Some(ch) = rest.chars().next().filter(|_| seen < limit - marks) {
+            let length = escape_len(rest).unwrap_or(ch.len_utf8());
+            if escape_len(rest).is_some() {
+                open = &rest[..length] != RESET;
+            } else {
+                seen += 1;
+            }
+            out.push_str(&rest[..length]);
+            rest = &rest[length..];
+        }
+        if open {
+            out.push_str(RESET);
+        }
+        out + &self.style(&ellipsis, Tone::Faint)
+    }
+
+    pub fn header(&self, title: &str, right: &str) -> String {
+        let left = format!(
+            "  {} {}  {}  {}",
+            self.icon(Icon::Brand),
+            self.bold("Chorastra", Tone::BrassBright),
+            self.style("·", Tone::Faint),
+            self.style(title, Tone::Cream)
+        );
+        if right.is_empty() {
+            return self.truncate(&left, self.width);
+        }
+        let right = self.style(right, Tone::Muted);
+        let used = visible_len(&left) + visible_len(&right);
+        let gap = self.width.min(84).saturating_sub(used);
+        if gap >= 2 {
+            return self.truncate(&format!("{left}{}{right}", spaces(gap)), self.width);
+        }
+        if used + 2 <= self.width { format!("{left}  {right}") } else { self.truncate(&left, self.width) }
+    }
+
+    /// Wrap plain text to the width of the terminal without losing any of it.
+    pub fn wrap(&self, text: &str, indent: usize, tone: Tone) -> Vec<String> {
+        let mut out = Vec::new();
+        for paragraph in lines(&self.safe(text)) {
+            if paragraph.chars().all(is_space) {
+                out.push(String::new());
+                continue;
+            }
+            let indent = spaces(indent);
+            for line in wrap(paragraph, self.width, &indent, &indent, true) {
+                let words = line.trim_start_matches(' ');
+                out.push(format!("{}{}", &line[..line.len() - words.len()], self.style(words, tone)));
+            }
+        }
+        out
+    }
+
+    /// An aligned row whose detail continues below when it is long.
+    pub fn row(&self, symbol: &str, name: &str, detail: &str, look: &Row) -> Vec<String> {
+        let name = self.safe(name);
+        let pad = look.name_width.saturating_sub(visible_len(&name)).max(1);
+        let head = format!("  {symbol} {}{}", self.style(&name, look.name_tone), spaces(pad));
+        if detail.is_empty() {
+            return vec![head.trim_end_matches(is_space).to_owned()];
+        }
+        let detail = self.safe(detail);
+        let column = visible_len(&head) + 1;
+        if self.width < column + 22 {
+            let mut out = vec![head.trim_end_matches(is_space).to_owned()];
+            out.extend(self.wrap(&detail, 4, look.detail_tone));
+            return out;
+        }
+        self.hang(&format!("{head} "), column, &detail, look.detail_tone)
+    }
+
+    /// The closing line of a command.
+    pub fn summary(&self, text: &str, tone: Tone) -> Vec<String> {
+        self.hang(&format!("  {} ", self.icon(Icon::Summary)), 4, &self.safe(text), tone)
+    }
+
+    /// Text after a head, with its next lines aligned to the first.
+    fn hang(&self, head: &str, column: usize, text: &str, tone: Tone) -> Vec<String> {
+        let mut parts = wrap(text, self.width.saturating_sub(column).max(16), "", "", false).into_iter();
+        let mut out = vec![format!("{head}{}", self.style(&parts.next().unwrap_or_default(), tone))];
+        out.extend(parts.map(|part| format!("{}{}", spaces(column), self.style(&part, tone))));
+        out
+    }
+
+    /// One line for an empty list.
+    pub fn nothing(&self, text: &str) -> String {
+        let line = format!("  {} {}", self.icon(Icon::Off), self.style(text, Tone::Muted));
+        self.truncate(&line, self.width)
+    }
+}
+
+#[cfg(windows)]
+mod console {
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct ScreenBuffer {
+        size: [i16; 2],
+        cursor: [i16; 2],
+        attributes: u16,
+        window: [i16; 4],
+        largest: [i16; 2],
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetStdHandle(which: u32) -> *mut c_void;
+        fn GetConsoleMode(handle: *mut c_void, mode: *mut u32) -> i32;
+        fn SetConsoleMode(handle: *mut c_void, mode: u32) -> i32;
+        fn GetConsoleScreenBufferInfo(handle: *mut c_void, info: *mut ScreenBuffer) -> i32;
+    }
+
+    const OUTPUT: u32 = -11i32 as u32;
+    const VIRTUAL_TERMINAL: u32 = 4;
+
+    pub fn enable_colors() -> bool {
+        let mut mode = 0;
+        // SAFETY: these calls accept any handle and report failure for one that is not a console.
+        unsafe {
+            let handle = GetStdHandle(OUTPUT);
+            GetConsoleMode(handle, &mut mode) != 0 && (mode & VIRTUAL_TERMINAL != 0 || SetConsoleMode(handle, mode | VIRTUAL_TERMINAL) != 0)
+        }
+    }
+
+    pub fn columns() -> Option<usize> {
+        let mut info = ScreenBuffer::default();
+        // SAFETY: `info` has the layout of CONSOLE_SCREEN_BUFFER_INFO and lives during the call.
+        let found = unsafe { GetConsoleScreenBufferInfo(GetStdHandle(OUTPUT), &mut info) } != 0;
+        found.then(|| usize::try_from(info.window[2] - info.window[0] + 1).unwrap_or(0))
+    }
+}
+
+#[cfg(not(windows))]
+mod console {
+    use std::ffi::{c_int, c_ulong};
+
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    const WINDOW_SIZE: c_ulong = 0x4008_7468;
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    const WINDOW_SIZE: c_ulong = 0x5413;
+
+    unsafe extern "C" {
+        fn ioctl(file: c_int, request: c_ulong, ...) -> c_int;
+    }
+
+    pub fn enable_colors() -> bool {
+        true
+    }
+
+    pub fn columns() -> Option<usize> {
+        let mut size = [0u16; 4];
+        // SAFETY: `size` has the layout of `winsize` and lives during the call.
+        (unsafe { ioctl(1, WINDOW_SIZE, size.as_mut_ptr()) } == 0).then_some(size[1] as usize)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const COLOR: Theme = Theme { color: Color::Full, unicode: true, width: 40 };
+
+    #[test]
+    fn colors_and_accents_do_not_count_as_width() {
+        assert_eq!(visible_len(&COLOR.style("año e\u{301}", Tone::Cyan)), 5);
+        assert_eq!(visible_len("星"), 2);
+        assert_eq!(visible_len("\x1b[2J"), 4);
+    }
+
+    #[test]
+    fn cutting_closes_the_color() {
+        let cut = COLOR.truncate(&COLOR.style("abcdefgh", Tone::Cyan), 4);
+        assert_eq!(visible_len(&cut), 4);
+        assert!(cut.contains("abc\x1b[0m"));
+    }
+
+    #[test]
+    fn plain_symbols_replace_the_ones_a_terminal_cannot_show() {
+        let theme = Theme { color: Color::None, unicode: false, width: 40 };
+        assert_eq!(theme.safe("◉ a · b…"), "* a | b...");
+    }
+}
