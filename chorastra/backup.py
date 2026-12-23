@@ -14,12 +14,13 @@ import tempfile
 import threading
 import time
 import zipfile
-from contextlib import closing, suppress
+from contextlib import closing, contextmanager, suppress
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 from . import messages, term
 from .policy import PolicyError, atomic_write_bytes, database_path, harden_posix, is_link
+from .store import Store
 
 DATABASE = "chorastra.db"
 FILES = ("proyectos", "orquestacion.json")           # what the database refers to and is not in it
@@ -73,9 +74,19 @@ def _state_files(home: Path):
                 yield path, path.relative_to(home).as_posix()
 
 
+@contextmanager
+def _explained(cfg=None):
+    """A full disk or a file in use ends with its reason."""
+    try:
+        yield
+    except (OSError, sqlite3.Error, zipfile.BadZipFile) as exc:
+        raise PolicyError(messages.text("backup_err_failed", cfg, error=exc)) from exc
+
+
 def make(home: Path, *, before_restore: bool = False, now: float | None = None) -> dict:
     """Write one copy, verified before it gets its name. One at a time, so two never take the same name."""
-    with _making:
+    with _making, _explained():
+        Store(database_path(home))                    # on the very first start there may be no database yet
         return _make(home, before_restore, now)
 
 
@@ -175,12 +186,13 @@ def restore(store, home: Path, name: str, cfg=None) -> dict:
         except (zipfile.BadZipFile, KeyError, sqlite3.DatabaseError) as exc:
             raise PolicyError(messages.text("backup_err_damaged", cfg)) from exc
         undo = make(home, before_restore=True)
-        with closing(sqlite3.connect(snapshot)) as source, closing(sqlite3.connect(database_path(home), timeout=30)) as target:
-            source.backup(target)
-        for relative, data in files:
-            path = home / relative
-            path.parent.mkdir(parents=True, exist_ok=True)
-            atomic_write_bytes(path, data)
+        with _explained(cfg):
+            with closing(sqlite3.connect(snapshot)) as source, closing(sqlite3.connect(database_path(home), timeout=30)) as target:
+                source.backup(target)
+            for relative, data in files:
+                path = home / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                atomic_write_bytes(path, data)
     finally:
         snapshot.unlink(missing_ok=True)
     type(store)(store.path)                           # an older copy is brought up to date at once

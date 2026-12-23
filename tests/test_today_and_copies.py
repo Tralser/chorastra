@@ -214,6 +214,17 @@ class TestFirstStart(unittest.TestCase):
                 self.assertEqual(errors, [])
 
 
+    def test_a_copy_can_be_the_first_thing_asked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertGreater(backup.make(Path(tmp))["bytes"], 0)
+
+    def test_a_copy_that_fails_says_why_and_leaves_nothing_behind(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(backup.zipfile, "ZipFile", side_effect=OSError("disk full")):
+            with self.assertRaisesRegex(PolicyError, "disk full"):
+                backup.make(Path(tmp))
+            self.assertEqual(list(backup.folder(Path(tmp)).iterdir()), [])
+
+
 class TestKeeper(Base):
     def live(self, status, pid, owner, running_at=None):
         tid, (aid,) = self.store.create_task("ask", "x", [{"provider": "claude"}], {"project": "web", "session": "s"})

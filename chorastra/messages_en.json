@@ -3173,6 +3173,7 @@
   "backup_err_missing": "Choose a copy from the list of chorastra backup.",
   "backup_err_busy": "A model is working now. Wait for it to finish or stop it, then restore.",
   "backup_err_damaged": "That copy is damaged, so nothing was changed.",
+  "backup_err_failed": "The operation could not be completed: {error}",
   "backup_err_confirm": "Confirm that you want to restore the copy.",
   "cli_help_today": "What waits for you in every project",
   "cli_help_backup": "Make, list or restore safety copies of chats and projects",
