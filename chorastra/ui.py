@@ -233,7 +233,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, {"error": messages.text("err_token_open")})
         if getattr(self.server, "cuotas", None):   # the page polls every 1-4 s while visible (app open)
             self.server.cuotas.latir()
-        return ui_routes.dispatch_get(self, self._store(), u, ROOT)
+        try:
+            return ui_routes.dispatch_get(self, self._store(), u, ROOT)
+        except PolicyError as e:                   # the reason, instead of a connection that just closes
+            return self._send(400, {"error": str(e)})
 
     def _launch(self, argv: list[str], *, recorded_failure: bool = False):
         error = launch(self.server, argv, recorded_failure=recorded_failure)

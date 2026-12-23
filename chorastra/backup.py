@@ -11,9 +11,10 @@ import re
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
 import zipfile
-from contextlib import closing
+from contextlib import closing, suppress
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
@@ -25,6 +26,7 @@ FILES = ("proyectos", "orquestacion.json")           # what the database refers 
 NAME_RE = re.compile(r"^chorastra-(\d{8}-\d{6})(-before-restore)?\.zip$")
 EVERY_S = 86400
 KEEP_NEWEST, KEEP_DAYS, KEEP_WEEKS = 3, 7, 4
+_making = threading.Lock()
 LIVE = ("queued", "starting", "running")
 
 
@@ -32,14 +34,19 @@ def folder(home: Path) -> Path:
     return home / "backups" / "copies"
 
 
+def _describe(path: Path) -> dict:
+    found = NAME_RE.match(path.name)
+    return {"name": path.name, "made_at": datetime.strptime(found.group(1), "%Y%m%d-%H%M%S").timestamp(),
+            "bytes": path.stat().st_size, "before_restore": bool(found.group(2))}
+
+
 def listing(home: Path) -> list[dict]:
     """Copies, newest first."""
     out = []
     for path in folder(home).glob("chorastra-*.zip"):
-        found = NAME_RE.match(path.name)
-        if found and path.is_file():
-            made = datetime.strptime(found.group(1), "%Y%m%d-%H%M%S").timestamp()
-            out.append({"name": path.name, "made_at": made, "bytes": path.stat().st_size, "before_restore": bool(found.group(2))})
+        if NAME_RE.match(path.name):
+            with suppress(FileNotFoundError):         # an old copy can go away meanwhile
+                out.append(_describe(path))
     return sorted(out, key=lambda c: (c["made_at"], c["name"]), reverse=True)
 
 
@@ -67,7 +74,12 @@ def _state_files(home: Path):
 
 
 def make(home: Path, *, before_restore: bool = False, now: float | None = None) -> dict:
-    """Write one copy, verified before it gets its name."""
+    """Write one copy, verified before it gets its name. One at a time, so two never take the same name."""
+    with _making:
+        return _make(home, before_restore, now)
+
+
+def _make(home: Path, before_restore: bool, now: float | None) -> dict:
     target = folder(home)
     target.mkdir(parents=True, exist_ok=True, mode=0o700)
     harden_posix(target, 0o700)
@@ -89,7 +101,7 @@ def make(home: Path, *, before_restore: bool = False, now: float | None = None) 
     finally:
         snapshot.unlink(missing_ok=True)
         packed.unlink(missing_ok=True)
-    return next(c for c in listing(home) if c["name"] == path.name)
+    return _describe(path)
 
 
 def surplus(copies: list[dict]) -> list[dict]:

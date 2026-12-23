@@ -4,9 +4,10 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import threading
 import time
 import uuid
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from . import messages
@@ -90,45 +91,71 @@ def new_id(prefix: str) -> str:
     return f"{prefix}-{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:6]}"
 
 
+OPENING_S = 20
+_opening = threading.Lock()
+
+
+def _being_prepared(error: sqlite3.Error) -> bool:
+    """Another thread or process is creating or updating the same database right now."""
+    return "locked" in str(error) or "duplicate column name" in str(error)
+
+
 class Store:
     def __init__(self, path: Path | str | None = None):
         self.path = Path(path) if path else default_db()
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         from .policy import harden_posix
         harden_posix(self.path.parent, 0o700)
-        try:
-            with self.conn() as c:
-                c.executescript(SCHEMA)
-                harden_posix(self.path, 0o600)
-                cols = {r[1] for r in c.execute("PRAGMA table_info(attempts)")}
-                for col in ("owner_pid INTEGER", "superseded_by TEXT"):   # migration from earlier databases
-                    if col.split()[0] not in cols:
-                        c.execute(f"ALTER TABLE attempts ADD COLUMN {col}")
-                from .memory import migrate
-                migrate(c)
-                from .layers import migrate as migrate_capas
-                migrate_capas(c)
-                from .projects import migrate as migrate_proyectos
-                migrate_proyectos(c)
-                from .branches import migrate as migrate_ramas
-                migrate_ramas(c)
-                from .task_metadata import migrate_task_metadata
-                migrate_task_metadata(c, self.path)
-        except sqlite3.DatabaseError as e:
-            from .policy import PolicyError
-            raise PolicyError(messages.text("cli_err_db_corrupt", path=self.path, error=e)) from e
+        deadline = time.monotonic() + OPENING_S
+        with _opening:
+            while True:
+                try:
+                    self._prepare()
+                    return
+                except sqlite3.DatabaseError as e:
+                    if _being_prepared(e) and time.monotonic() < deadline:   # every step can be repeated
+                        time.sleep(0.05)
+                        continue
+                    from .policy import PolicyError
+                    raise PolicyError(messages.text("cli_err_db_corrupt", path=self.path, error=e)) from e
 
-    @contextmanager
-    def conn(self):
-        c = None
+    def _prepare(self):
+        """Create what is missing in the database, or bring an older one up to date."""
+        from .policy import harden_posix
+        with closing(self._connect()) as c:
+            c.executescript(SCHEMA)
+            harden_posix(self.path, 0o600)
+            cols = {r[1] for r in c.execute("PRAGMA table_info(attempts)")}
+            for col in ("owner_pid INTEGER", "superseded_by TEXT"):   # migration from earlier databases
+                if col.split()[0] not in cols:
+                    c.execute(f"ALTER TABLE attempts ADD COLUMN {col}")
+            from .memory import migrate
+            migrate(c)
+            from .layers import migrate as migrate_capas
+            migrate_capas(c)
+            from .projects import migrate as migrate_proyectos
+            migrate_proyectos(c)
+            from .branches import migrate as migrate_ramas
+            migrate_ramas(c)
+            from .task_metadata import migrate_task_metadata
+            migrate_task_metadata(c, self.path)
+
+    def _connect(self):
+        c = sqlite3.connect(self.path, timeout=30, isolation_level=None)
         try:
-            c = sqlite3.connect(self.path, timeout=30, isolation_level=None)
             c.row_factory = sqlite3.Row
             c.execute("PRAGMA journal_mode=WAL")
             c.execute("PRAGMA busy_timeout=30000")
+        except sqlite3.DatabaseError:
+            c.close()
+            raise
+        return c
+
+    @contextmanager
+    def conn(self):
+        try:
+            c = self._connect()
         except sqlite3.DatabaseError as e:
-            if c is not None:
-                c.close()
             from .policy import PolicyError
             raise PolicyError(messages.text("cli_err_db_corrupt", path=self.path, error=e)) from e
         try:

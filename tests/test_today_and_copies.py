@@ -4,6 +4,7 @@ import io
 import json
 import os
 import tempfile
+import threading
 import time
 import unittest
 import zipfile
@@ -190,6 +191,27 @@ class TestCopies(Base):
         self.assertEqual(kept[:8], ["0", "same day", "1", "2", "3", "4", "5", "6"])
         self.assertEqual(len(kept), 12)
         self.assertLess(int(kept[-1]), 36)
+
+
+class TestFirstStart(unittest.TestCase):
+    def test_a_new_database_can_be_opened_from_everywhere_at_once(self):
+        for _ in range(15):
+            with tempfile.TemporaryDirectory() as tmp:
+                home, together, errors = Path(tmp), threading.Barrier(5), []
+
+                def run(job):
+                    together.wait()
+                    try:
+                        job()
+                    except Exception as e:  # noqa: BLE001 - every error is a failure here
+                        errors.append(repr(e))
+                jobs = [lambda: Store(database_path(home))] * 4 + [lambda: (Store(database_path(home)), backup.daily(home))]
+                threads = [threading.Thread(target=run, args=(job,)) for job in jobs]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join()
+                self.assertEqual(errors, [])
 
 
 class TestKeeper(Base):
