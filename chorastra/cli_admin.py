@@ -10,6 +10,7 @@ from pathlib import Path
 from . import adapters as ad
 from . import term
 from .cli_common import (
+    _date_ts,
     cfg_reserve,
     ctx,
     inside_clients,
