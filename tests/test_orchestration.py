@@ -265,8 +265,9 @@ class TestRelevoIntegrado(unittest.TestCase):
         # claude and codex are not enabled in this config: skipped with a reason; the local simulated provider plans.
         tid, plan = pedir_plan(self.store, self.cfg, self.home, "x", "p", None, "work", ["claude", "codex", "fake:plan"],
                                ["fake"], say=dichos.append)
-        skipped_prefix = messages.text("cli_orq_skipped", self.cfg, provider="claude", reason="").rstrip()
-        self.assertTrue(any(d.startswith(skipped_prefix) for d in dichos))
+        for name in ("claude", "codex"):
+            reason = messages.text("orq_skip_disabled", self.cfg)
+            self.assertIn(messages.text("cli_orq_skipped", self.cfg, provider=name, reason=reason), dichos)
         self.assertEqual(self.store.task(tid)[1][0]["provider"], "fake:plan")
 
     def test_policy_refusal_stops_chain_without_resending(self):
@@ -761,7 +762,7 @@ class TestRelevoIntegrado(unittest.TestCase):
         import tempfile as _tf
         from chorastra.orchestrator import ejecutar
 
-        # Small folder: text step naming no files attaches all safe files (skipping .env).
+        # Small folder: text step naming no files attaches all safe files (skipping .env and what is not UTF-8 text).
         small_tmp = _tf.TemporaryDirectory()
         self.addCleanup(small_tmp.cleanup)
         small_repo = Path(small_tmp.name) / "small"
@@ -769,6 +770,7 @@ class TestRelevoIntegrado(unittest.TestCase):
         (small_repo / "a.py").write_text("A = 1\n", encoding="utf-8")
         (small_repo / "b.py").write_text("B = 2\n", encoding="utf-8")
         (small_repo / ".env").write_text("SECRET=1\n", encoding="utf-8")
+        (small_repo / "old.txt").write_bytes(b"caf\xe9\n")
 
         t_small, _ = self.store.create_task(
             "plan", "small summary",

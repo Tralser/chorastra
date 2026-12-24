@@ -48,11 +48,12 @@ def estado_de(store, cfg, reg: dict, nombres: list[str], data: str) -> tuple[dic
         e = {"instalado": x.simulated or x.available(), "habilitado": True, "admite_datos": True,
              "reserva": False, "limitado_hasta": None}
         if not x.simulated:
+            rule = cfg.get("providers", {}).get(n) or {}
+            e["habilitado"] = rule.get("enabled") is True and (not x.commercial or cfg.get("allow_commercial") is True)
             try:
                 admit(cfg, x, data)
-            except PolicyError as err:
-                msg = str(err)
-                e["habilitado" if ("habilitado" in msg or "allow_commercial" in msg) else "admite_datos"] = False
+            except PolicyError:
+                e["admite_datos"] = False
             if x.commercial:
                 e["acceso"] = access.blocked(store, x) if e["habilitado"] and e["admite_datos"] else None
                 rem, _ = reserve_state(store, cfg, x)
@@ -396,11 +397,11 @@ def ejecutar(store, tid: str, pasos_elegidos: list[int] | None, si: bool, say=pr
                             continue
                         try:
                             raw = fp.read_bytes()
-                        except OSError:
+                            size = len(raw.decode("utf-8"))
+                        except (OSError, UnicodeDecodeError):      # it could not be attached
                             continue
                         if b"\x00" in raw[:4096]:
                             continue
-                        size = len(raw.decode("utf-8", errors="replace"))
                         if size > local_agent._MAX_FULL_FILE_CHARS:
                             continue
                         if used_chars + size > local_agent._MAX_CONTEXT_CHARS and attached_files:
