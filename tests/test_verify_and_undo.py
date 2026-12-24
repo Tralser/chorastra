@@ -298,6 +298,52 @@ class CheckpointUndoTests(unittest.TestCase):
         with self.assertRaises(PolicyError):
             workcopy.preview_undo(bad_info, self.home, cp_rel)
 
+    def test_names_with_spaces_or_quotes_are_applied_and_undone(self):
+        _, info = self._create_agent_task({"two words.txt": b"one\n", "a b/c d.txt": b"two\n", "gone.txt": None})
+        self.assertEqual([f["path"] for f in workcopy.changes(info)], ["a b/c d.txt", "gone.txt", "two words.txt"])
+        _, folder = workcopy.new_checkpoint_dir(self.home, "T-1")
+        result = workcopy.apply(info, {"two words.txt": None, "a b/c d.txt": [0]}, checkpoint_dir=folder)
+        self.assertEqual((result["applied"], result["conflicts"]), (["two words.txt", "a b/c d.txt"], []))
+        self.assertEqual((self.repo / "a b" / "c d.txt").read_bytes(), b"two\n")
+        self.assertTrue(workcopy.undo_apply(info, self.home, result["checkpoint"])["undone"])
+        self.assertFalse((self.repo / "a b").exists() or (self.repo / "two words.txt").exists())
+        self.assertEqual(workcopy._plain_name('"b/a\\"\\\\\\t\\001\u00f1"'), 'b/a"\\\t\x01\u00f1')
+
+    def test_a_rejected_file_leaves_the_others_untouched(self):
+        _, info = self._create_agent_task({"mod.txt": b"line1\nagent\n", "z.txt": b"z\n"})
+        changed = workcopy._parse_diff
+
+        def with_link(text):
+            files = changed(text)
+            files[-1]["symlink"] = True
+            return files
+
+        _, folder = workcopy.new_checkpoint_dir(self.home, "T-1")
+        with patch.object(workcopy, "_parse_diff", side_effect=with_link), self.assertRaises(PolicyError):
+            workcopy.apply(info, {"mod.txt": None, "z.txt": None}, checkpoint_dir=folder)
+        self.assertEqual((self.repo / "mod.txt").read_bytes(), b"line1\r\nline2\r\n")
+        self.assertFalse(folder.exists())
+
+    def test_a_file_that_cannot_be_written_does_not_stop_the_others(self):
+        _, info = self._create_agent_task({"gone.txt": b"new\n", "mod.txt": b"line1\nagent\n"})
+        write = Path.write_bytes
+
+        def locked(path, data):
+            if path.name == "gone.txt":
+                raise PermissionError("in use")
+            return write(path, data)
+
+        _, folder = workcopy.new_checkpoint_dir(self.home, "T-1")
+        with patch.object(Path, "write_bytes", locked):
+            result = workcopy.apply(info, {"gone.txt": None, "mod.txt": None}, checkpoint_dir=folder)
+        self.assertEqual((result["applied"], result["partial"]), (["mod.txt"], True))
+        self.assertEqual([c["path"] for c in result["conflicts"]], ["gone.txt"])
+        with patch.object(Path, "write_bytes", side_effect=PermissionError("in use")):
+            undone = workcopy.undo_apply(info, self.home, result["checkpoint"])
+        self.assertEqual((undone["undone"], undone["conflicts"]), (False, [{"path": "mod.txt", "reason": "write_failed"}]))
+        self.assertTrue(workcopy.undo_apply(info, self.home, result["checkpoint"])["undone"])
+        self.assertEqual((self.repo / "mod.txt").read_bytes(), b"line1\r\nline2\r\n")
+
 
 class UndoWebApiTests(unittest.TestCase):
     def setUp(self):

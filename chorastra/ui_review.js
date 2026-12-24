@@ -298,6 +298,7 @@
       recreated_by_user: "undo_reason_recreated",
       replaced_with_dir: "undo_reason_dir",
       missing_backup: "undo_reason_missing_backup",
+      write_failed: "conflict_write",
       already_reverted: "undo_reason_already",
     };
     return keys[reason] ? reviewText(keys[reason]) : String(reason || "");

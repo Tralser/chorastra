@@ -170,21 +170,21 @@ def prepare(folder: Path, home: Path, wid: str) -> dict:
     }
 
 
+_ESCAPES = {"a": "\a", "b": "\b", "t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r"}
+
+
+def _plain_name(text: str) -> str:
+    """A name as it is on disk: git ends the ones with spaces with a tab and quotes the ones with odd characters."""
+    text = text.removesuffix("\t")
+    if len(text) < 2 or not (text.startswith('"') and text.endswith('"')):
+        return text
+    return re.sub(r"\\([0-7]{3}|.)", lambda m: chr(int(m[1], 8)) if len(m[1]) == 3 else _ESCAPES.get(m[1], m[1]), text[1:-1])
+
+
 def _path_from_diff_header(line: str) -> str:
+    """Without renames both halves name the same file."""
     rest = line[len("diff --git "):]
-    mid = len(rest) // 2
-    if (
-        len(rest) >= 7
-        and rest[mid] == " "
-        and rest.startswith("a/")
-        and rest[mid + 1:].startswith("b/")
-        and rest[2:mid] == rest[mid + 3:]
-    ):
-        return rest[2:mid]
-    parts = rest.split(" b/", 1)
-    if len(parts) == 2 and parts[0].startswith("a/"):
-        return parts[1].strip('"')
-    return rest.strip('"')
+    return _plain_name(rest[len(rest) // 2 + 1:]).removeprefix("b/")
 
 
 def _parse_diff(diff_text: str) -> list[dict]:
@@ -229,13 +229,13 @@ def _parse_diff(diff_text: str) -> list[dict]:
         elif line == "GIT binary patch":
             cur["binary"] = True
         elif cur_hunk is None and line.startswith("--- "):
-            p = line[4:].strip('"')
+            p = _plain_name(line[4:])
             if p == "/dev/null":
                 cur["status"] = "added"
             elif p.startswith("a/") and cur["status"] == "deleted":
                 cur["path"] = p[2:]
         elif cur_hunk is None and line.startswith("+++ "):
-            p = line[4:].strip('"')
+            p = _plain_name(line[4:])
             if p == "/dev/null":
                 cur["status"] = "deleted"
             elif p.startswith("b/"):
@@ -275,8 +275,9 @@ def _raw_diff(info: dict) -> bytes:
     _git_checked(work, "add", "-A", text=False)
     res = _git_checked(
         work,
-        "-c", "core.quotepath=false",
-        "diff", "--cached", "--no-renames", "--no-color", "-U3", base,
+        # The settings of the user must not change the form of what is read here.
+        "-c", "core.quotepath=false", "-c", "diff.suppressBlankEmpty=false",
+        "diff", "--cached", "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "-U3", base,
         text=False,
     )
     return res.stdout
@@ -469,15 +470,20 @@ def _missing_parent_dirs(target: Path, folder_root: Path) -> list[str]:
 
 
 def apply(info: dict, selection: dict[str, list[int] | None], *, checkpoint_dir: Path | None = None) -> dict:
-    """Applies the selected files or hunks to the real folder without using git apply."""
+    """Applies the selected files or hunks to the real folder without using git apply.
+
+    Every file is checked before the first one is written: a rejected selection leaves the folder as it was.
+    """
     folder_root = Path(info["folder"]).resolve()
     work = Path(info["work"])
     base = info["base"]
 
-    validated: list[tuple[str, Path, list[int] | None]] = []
+    validated: dict[str, tuple[Path, list[int] | None]] = {}
     for raw_path, sel in selection.items():
         norm_rel, target = _validate_target(folder_root, raw_path)
-        validated.append((norm_rel, target, sel))
+        _, chosen_before = validated.get(norm_rel, (target, []))      # `a/b` and `a\\b` are one file
+        whole = sel is None or chosen_before is None
+        validated[norm_rel] = target, None if whole else [*chosen_before, *sel]
 
     diff_files = _parse_diff(_raw_diff(info).decode("utf-8", errors="surrogateescape"))
     by_path = {f["path"]: f for f in diff_files}
@@ -517,7 +523,8 @@ def apply(info: dict, selection: dict[str, list[int] | None], *, checkpoint_dir:
         })
         created_dirs.update(new_dirs)
 
-    for rel_path, target, sel in validated:
+    ready: list[tuple[str, Path, dict, bytes | None, bytes | None, list[dict] | None]] = []
+    for rel_path, (target, sel) in validated.items():
         f = by_path.get(rel_path)
         if f is None:
             conflicts.append({"path": rel_path, "reason": messages.text("conflict_unchanged")})
@@ -537,14 +544,14 @@ def apply(info: dict, selection: dict[str, list[int] | None], *, checkpoint_dir:
         if f["status"] == "added":
             base_bytes = b""
         else:
-            show_res = _run_git(work, "show", f"{base}:{rel_path}", text=False)
+            show_res = _run_git(work, "cat-file", "blob", f"{base}:{rel_path}", text=False)
             if show_res.returncode != 0:
                 conflicts.append({"path": rel_path, "reason": messages.text("conflict_base")})
                 continue
             base_bytes = show_res.stdout
 
         orig_exists = target.exists() or target.is_symlink()
-        orig_bytes = target.read_bytes() if orig_exists else None
+        orig_bytes = target.read_bytes() if target.is_file() else None
 
         if f["status"] == "added":
             if orig_exists:
@@ -570,24 +577,15 @@ def apply(info: dict, selection: dict[str, list[int] | None], *, checkpoint_dir:
 
         if sel is None:
             _check_no_symlink_components(folder_root, rel_path)
-            if f["status"] == "deleted":
-                _record_checkpoint(rel_path, orig_exists, orig_bytes, False, None, [])
-                target.unlink()
-            else:
+            out_bytes = None
+            if f["status"] != "deleted":
                 # Read the staged blob from Git rather than following a filesystem entry in work.
-                out_bytes = _git_checked(work, "show", f":{rel_path}", text=False).stdout
+                out_bytes = _git_checked(work, "cat-file", "blob", f":0:{rel_path}", text=False).stdout
                 if not f["binary"]:                       # line endings are decided by the original, not the agent
                     out_bytes = _normalize_eol(out_bytes)
                     if use_crlf:
                         out_bytes = out_bytes.replace(b"\n", b"\r\n")
-                new_dirs = _missing_parent_dirs(target, folder_root)
-                _record_checkpoint(rel_path, orig_exists, orig_bytes, True, out_bytes, new_dirs)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(out_bytes)
-            applied.append(rel_path)
-            full_applied.append(rel_path)
-            total_plus += f["plus"]
-            total_minus += f["minus"]
+            ready.append((rel_path, target, f, orig_bytes, out_bytes, None))
             continue
 
         sel_ids = set(sel)
@@ -597,15 +595,29 @@ def apply(info: dict, selection: dict[str, list[int] | None], *, checkpoint_dir:
         out_bytes = _apply_hunks(_normalize_eol(base_bytes), chosen, rel_path)
         if use_crlf:
             out_bytes = out_bytes.replace(b"\n", b"\r\n")
-        new_dirs = _missing_parent_dirs(target, folder_root)
-        _record_checkpoint(rel_path, orig_exists, orig_bytes, True, out_bytes, new_dirs)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(out_bytes)
+        ready.append((rel_path, target, f, orig_bytes, out_bytes, chosen))
+
+    for rel_path, target, f, orig_bytes, out_bytes, chosen in ready:
+        try:
+            new_dirs = _missing_parent_dirs(target, folder_root) if out_bytes is not None else []
+            _record_checkpoint(rel_path, orig_bytes is not None, orig_bytes, out_bytes is not None, out_bytes, new_dirs)
+            if out_bytes is None:
+                target.unlink()
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(out_bytes)
+        except OSError:                                   # in use or read-only: the others can still be undone
+            conflicts.append({"path": rel_path, "reason": messages.text("conflict_write")})
+            continue
         applied.append(rel_path)
-        if f["hunks"] and len(chosen) == len(f["hunks"]):
+        if chosen is None or len(chosen) == len(f["hunks"]):
             full_applied.append(rel_path)
         else:
             partial_files.append(rel_path)
+        if chosen is None:
+            total_plus += f["plus"]
+            total_minus += f["minus"]
+            continue
         total_plus += sum(1 for h in chosen for op, _ in h["lines"] if op == "+")
         total_minus += sum(1 for h in chosen for op, _ in h["lines"] if op == "-")
 
@@ -630,7 +642,8 @@ def apply(info: dict, selection: dict[str, list[int] | None], *, checkpoint_dir:
             "entries": cp_entries,
             "created_dirs": sorted(created_dirs, key=lambda p: (-p.count("/"), p)),
         })
-        result["checkpoint"] = f"{checkpoint_dir.parent.name}/{checkpoint_dir.name}"
+        if applied:
+            result["checkpoint"] = f"{checkpoint_dir.parent.name}/{checkpoint_dir.name}"
     return result
 
 
@@ -732,22 +745,20 @@ def undo_apply(info: dict, home: Path, cp_rel: str) -> dict:
             continue
         _, target = _validate_target(folder_root, rel_path)
         _check_no_symlink_components(folder_root, rel_path)
-        if action in ("restore", "recreate"):
-            raw = _read_checkpoint_blob(cp_dir, entry.get("before_blob"))
-            if raw is None:
-                conflicts.append({"path": rel_path, "reason": "missing_backup"})
-                continue
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(raw)
-            reverted.append(rel_path)
-        elif action == "delete":
-            if target.exists() and _sha256(target.read_bytes()) == entry.get("after_sha256"):
+        try:
+            if action == "delete":
                 target.unlink()
-                reverted.append(rel_path)
-            elif target.exists():
-                conflicts.append({"path": rel_path, "reason": "modified_by_user"})
             else:
-                skipped.append(rel_path)
+                raw = _read_checkpoint_blob(cp_dir, entry.get("before_blob"))
+                if raw is None:
+                    conflicts.append({"path": rel_path, "reason": "missing_backup"})
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(raw)
+        except OSError:
+            conflicts.append({"path": rel_path, "reason": "write_failed"})
+            continue
+        reverted.append(rel_path)
 
     for rel_dir in manifest.get("created_dirs") or []:
         if not isinstance(rel_dir, str) or not rel_dir:

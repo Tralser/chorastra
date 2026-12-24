@@ -2854,6 +2854,7 @@
   "conflict_exists": "the file already exists in the target",
   "conflict_missing": "the file no longer exists in the target",
   "conflict_changed": "the original file changed since the base",
+  "conflict_write": "the file could not be written (in use or read-only)",
   "err_missing": "{id} does not exist.",
   "export_header": "Project: {project} · Chat: {session}",
   "export_turn": "## Turn {number} · {date}",

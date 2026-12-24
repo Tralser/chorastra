@@ -2854,6 +2854,7 @@
   "conflict_exists": "el archivo ya existe en el destino",
   "conflict_missing": "el archivo ya no existe en el destino",
   "conflict_changed": "el archivo original cambió desde la base",
+  "conflict_write": "no se pudo escribir el archivo (en uso o de solo lectura)",
   "err_json": "JSON inválido.",
   "err_attach_id": "Identificador de adjunto inválido.",
   "err_project": "Proyecto inválido: {name!r}",
