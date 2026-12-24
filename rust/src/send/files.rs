@@ -14,6 +14,7 @@ use super::hash;
 use super::quota::{Answer, wait_for};
 use crate::map::map;
 use crate::plans;
+use crate::server::worker::without_window;
 use crate::text::{is_space, length, lines};
 
 const FILE_MAX: u64 = 2_000_000;
@@ -228,6 +229,12 @@ impl Rules {
 
 /// Something in the project folder, which no link may leave, and its name from there.
 fn inside(repo: &Path, named: &str) -> Option<(PathBuf, String)> {
+    let (path, name) = inner_path(repo, named)?;
+    Some((real(&path).filter(|path| path.starts_with(repo) && path != repo)?, name))
+}
+
+/// A place below a folder, that may not exist yet, reached through no link.
+pub fn inner_path(repo: &Path, named: &str) -> Option<(PathBuf, String)> {
     if named.contains(':') || named.starts_with(['/', '\\']) {
         return None;
     }
@@ -245,20 +252,27 @@ fn inside(repo: &Path, named: &str) -> Option<(PathBuf, String)> {
         }
         parts.push(part);
     }
-    let path = real(&path).filter(|path| path.starts_with(repo) && path != repo)?;
     Some((path, parts.join("/")))
 }
 
 /// What Git answers about a folder. Nothing when it cannot be run.
 pub fn git(folder: &Path, args: &[&str], patience: Duration) -> Option<Answer> {
+    let mut command = git_command(folder)?;
+    command.args(args);
+    wait_for(command, patience, true)
+}
+
+/// Git, ready to work in a folder. Nothing when it is not a program of its own.
+pub fn git_command(folder: &Path) -> Option<Command> {
     let git = if cfg!(windows) { plans::program("git")? } else { "git".into() };
     let name = git.to_string_lossy().to_lowercase();
     if name.ends_with(".cmd") || name.ends_with(".bat") {
         return None;
     }
     let mut command = Command::new(git);
-    command.arg("-C").arg(folder).arg("--no-pager").args(args);
-    wait_for(command, patience, true)
+    command.arg("-C").arg(folder).arg("--no-pager");
+    without_window(&mut command);
+    Some(command)
 }
 
 /// What Git says has changed. Empty when nothing has.

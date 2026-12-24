@@ -5,7 +5,7 @@ pub mod client;
 mod failure;
 pub mod files;
 pub mod guard;
-mod hash;
+pub mod hash;
 pub mod history;
 pub mod images;
 pub mod local;

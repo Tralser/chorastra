@@ -40,16 +40,21 @@ pub fn python_command(package_root: &Path) -> Command {
     command
 }
 
+/// Python, ready to run the engine.
+pub fn command() -> Command {
+    package_root().map_or_else(|| Command::new(python()), |root| python_command(&root))
+}
+
 /// Run the request in Python with the same input, output and exit code.
 pub fn hand_over(args: &[OsString]) -> ExitCode {
-    let mut command = package_root().map_or_else(|| Command::new(python()), |root| python_command(&root));
+    let mut command = command();
     command.args(["-B", "-m", "chorastra"]).args(args);
     launch(command)
 }
 
 /// Run a module of the engine for one part of the work, and come back.
 pub fn run(module: &str, args: &[String]) -> ExitCode {
-    let mut command = package_root().map_or_else(|| Command::new(python()), |root| python_command(&root));
+    let mut command = command();
     let ended = command.args(["-B", "-m", module]).args(args).status();
     ended.map_or_else(failed, |status| ExitCode::from(status.code().and_then(|code| u8::try_from(code).ok()).unwrap_or(1)))
 }

@@ -127,8 +127,8 @@ pub fn wrap(text: &str, width: usize, first: &str, rest: &str, keep_breaks: bool
             used += piece.len() as isize;
             line.push(piece);
         }
-        if let Some(long) = pending.last_mut().filter(|piece| piece.len() as isize > room) {
-            let cut = if room < 1 { 1 } else { (room - used) as usize };
+        let cut = if room < 1 { 1 } else { (room - used) as usize };
+        if let Some(long) = pending.last_mut().filter(|piece| cut > 0 && piece.len() as isize > room) {
             let tail = long.split_off(cut);
             line.push(std::mem::replace(long, tail));
         }

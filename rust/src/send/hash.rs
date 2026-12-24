@@ -15,6 +15,11 @@ pub fn short(content: impl AsRef<[u8]>) -> String {
     sha256(content.as_ref())[..2].iter().map(|word| format!("{word:08x}")).collect()
 }
 
+/// All of them.
+pub fn whole(content: impl AsRef<[u8]>) -> String {
+    sha256(content.as_ref()).iter().map(|word| format!("{word:08x}")).collect()
+}
+
 fn sha256(data: &[u8]) -> [u32; 8] {
     let mut padded = data.to_vec();
     padded.push(0x80);

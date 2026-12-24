@@ -90,13 +90,18 @@ pub fn create(db: &Db, new: &NewTask) -> Result<(String, Vec<String>), Error> {
 
 /// Add something to what is recorded about a task, without changing its state.
 pub fn add_to_meta(db: &Db, task: &str, kind: &str, name: &str, value: &Value) -> Result<(), Error> {
+    add_all_to_meta(db, task, kind, json!({ name: value }))
+}
+
+/// The same with several things at once.
+pub fn add_all_to_meta(db: &Db, task: &str, kind: &str, new: Value) -> Result<(), Error> {
     change(db, || {
         let rows = db.query("SELECT meta FROM tasks WHERE id=?", &[task.into()])?;
         let mut meta = rows.first().and_then(|row| object(&row[0])).ok_or_else(|| Error::new("no task"))?;
-        meta.insert(name.to_owned(), value.clone());
+        meta.extend(new.as_object().cloned().unwrap_or_default());
         let cells = [line(&Value::Object(meta)).as_str().into(), Cell::Real(now()), task.into()];
         db.query("UPDATE tasks SET meta=?, updated_at=? WHERE id=?", &cells)?;
-        event(db, kind, task, None, json!({ name: value }))
+        event(db, kind, task, None, new)
     })
 }
 

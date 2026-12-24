@@ -10,8 +10,10 @@ mod lists;
 mod map;
 mod models;
 mod notes;
+mod permissions;
 mod quota;
 mod report;
+mod review;
 pub mod search;
 mod show;
 pub mod today;
@@ -66,6 +68,12 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
         ["note", "show", id] => notes::show(id, &Session::open(&home())?, &theme())?,
         ["memory", "pending"] => notes::pending(&Session::open(&home())?, &theme())?,
         ["memory", "brief", ref args @ ..] => notes::brief(&notes::BriefArgs::parse(args)?, &Session::open(&home())?, &theme())?,
+        ["approvals", ref args @ ..] => permissions::approvals(args, &Session::open(&home())?, &theme())?,
+        ["permissions", ref args @ ..] => return permissions::permissions(args, &home(), plain),
+        ["changes", ref args @ ..] => return review::changes(args, &home(), plain),
+        ["apply", ref args @ ..] => return review::apply(args, &home(), plain),
+        ["undo", ref args @ ..] => return review::undo(args, &home(), plain),
+        ["discard", ref args @ ..] => return review::discard(args, &home(), plain),
         ["map", ref args @ ..] => return map::map(args, &home(), plain),
         _ => return None,
     };

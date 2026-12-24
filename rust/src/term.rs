@@ -22,6 +22,7 @@ pub enum Tone {
     Faint,
     Warn,
     Error,
+    Ok,
 }
 
 impl Tone {
@@ -34,6 +35,7 @@ impl Tone {
             Tone::Muted => ("38;2;168;154;124", "90"),
             Tone::Faint => ("38;2;138;127;102", "90"),
             Tone::Error => ("38;2;232;115;94", "91"),
+            Tone::Ok => ("38;2;156;201;138", "32"),
             Tone::Cream => return None,
         })
     }
@@ -163,6 +165,33 @@ fn spaces(count: usize) -> String {
     " ".repeat(count)
 }
 
+/// Where each row starts and ends when the line is wrapped by cells, at spaces when possible.
+pub fn cut_at_spaces(line: &[char], width: usize) -> Vec<(usize, usize)> {
+    let mut rows = Vec::new();
+    let (mut start, mut used, mut space, mut at) = (0, 0, None, 0);
+    while at < line.len() {
+        let ch = line[at];
+        let cells = char_cells(ch);
+        if used + cells > width && at > start {
+            let (end, next) = match space.filter(|&space| space > start) {
+                _ if ch == ' ' => (at, at + 1),
+                Some(space) => (space, space + 1),
+                None => (at, at),
+            };
+            rows.push((start, end));
+            (start, used, space, at) = (next, 0, None, next);
+            continue;
+        }
+        if ch == ' ' {
+            space = Some(at);
+        }
+        used += cells;
+        at += 1;
+    }
+    rows.push((start, line.len()));
+    rows
+}
+
 /// How one row of a list is laid out.
 pub struct Row {
     pub name_width: usize,
@@ -225,6 +254,11 @@ impl Theme {
 
     pub fn bold(&self, text: &str, tone: Tone) -> String {
         self.paint(text, tone, true)
+    }
+
+    /// The same symbol in another tone.
+    pub fn icon_in(&self, icon: Icon, tone: Tone) -> String {
+        self.style(icon.look().0, tone)
     }
 
     pub fn icon(&self, icon: Icon) -> String {
@@ -412,8 +446,13 @@ impl Theme {
 
     /// A label and its value, which continues below when it is long.
     pub fn pair(&self, label: &str, value: &str, tone: Tone) -> Vec<String> {
+        self.pair_at(14, label, value, tone)
+    }
+
+    /// The same with the value in another column.
+    pub fn pair_at(&self, column: usize, label: &str, value: &str, tone: Tone) -> Vec<String> {
         let label = self.safe(label);
-        let head = format!("  {}{}", self.style(&label, Tone::Muted), spaces(14usize.saturating_sub(visible_len(&label)).max(1)));
+        let head = format!("  {}{}", self.style(&label, Tone::Muted), spaces(column.saturating_sub(visible_len(&label)).max(1)));
         let column = visible_len(&head) + 1;
         if self.width < column + 20 {
             let mut out = vec![head.trim_end_matches(is_space).to_owned()];
@@ -445,6 +484,53 @@ impl Theme {
         ];
         out.extend(rows.iter().map(|row| line(row.iter().enumerate().map(|(n, text)| cell(text, n)).collect())));
         Some(out)
+    }
+
+    /// Some lines that changed, with their numbers before and after.
+    pub fn diff_hunk(&self, id: i64, header: &str, starts: (usize, usize), lines: impl Iterator<Item = (u8, String)>) -> Vec<String> {
+        let header = header.trim_matches(is_space);
+        let (range, place) = header.split_at(header[2..].find("@@").map_or(header.len(), |at| at + 4));
+        let mut head = format!("  {} {}", self.bold(&format!("[#{id}]"), Tone::BrassBright), self.style(range, Tone::Cyan));
+        let place = place.trim_matches(is_space);
+        if !place.is_empty() {
+            head += &format!(" {}", self.style(place, Tone::Muted));
+        }
+        let mut out = vec![self.truncate(&head, self.width)];
+        let (mut old, mut new) = starts;
+        let mut last = old.max(new).max(1);
+        let mut rows = Vec::new();
+        for (sign, text) in lines {
+            let numbers = (matches!(sign, b'-' | b' ').then_some(old), matches!(sign, b'+' | b' ').then_some(new));
+            last = last.max(numbers.0.unwrap_or(0)).max(numbers.1.unwrap_or(0));
+            old += usize::from(numbers.0.is_some());
+            new += usize::from(numbers.1.is_some());
+            rows.push((sign, numbers, text));
+        }
+        let wide = last.to_string().len().max(2);
+        let gutter = |one: Option<usize>, other: Option<usize>| {
+            let number = |number: Option<usize>| format!("{:>wide$}", number.map(|n| n.to_string()).unwrap_or_default());
+            self.style(&format!("{} {} │", number(one), number(other)), Tone::Faint)
+        };
+        for (sign, (before, after), text) in rows {
+            let (mark, tone) = match sign {
+                b'+' => ("+", Tone::Ok),
+                b'-' => ("-", Tone::Error),
+                b'\\' => (" ", Tone::Muted),
+                _ => (" ", Tone::Cream),
+            };
+            let text = self.safe(&text);
+            if !self.has_color() {
+                out.push(format!("  {} {mark}{text}", gutter(before, after)));
+                continue;
+            }
+            let chars: Vec<char> = text.chars().collect();
+            for (n, (from, to)) in cut_at_spaces(&chars, self.width.saturating_sub(2 * wide + 7).max(1)).into_iter().enumerate() {
+                let (gutter, mark) = if n == 0 { (gutter(before, after), mark) } else { (gutter(None, None), " ") };
+                let row: String = chars[from..to].iter().collect();
+                out.push(format!("  {gutter} {}{}", self.style(mark, tone), self.style(&row, tone)));
+            }
+        }
+        out
     }
 
     /// Text after a head, with its next lines aligned to the first.

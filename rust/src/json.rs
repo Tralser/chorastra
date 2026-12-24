@@ -3,6 +3,7 @@
 use serde_json::{Map, Value};
 
 use crate::db::Cell;
+use crate::text::is_printable;
 
 /// The shortest decimal that reads back as the same number.
 pub fn float(value: f64) -> String {
@@ -136,6 +137,45 @@ pub fn is_set(value: Option<&Value>) -> bool {
     }
 }
 
+/// A value inside a text, as the engine writes it: plain at first, and quoted inside a list.
+pub fn python(value: &Value) -> String {
+    fn inside(value: &Value) -> String {
+        match value {
+            Value::String(text) => {
+                let quote = if text.contains('\'') && !text.contains('"') { '"' } else { '\'' };
+                let mut out = String::from(quote);
+                for ch in text.chars() {
+                    match ch {
+                        '\\' => out.push_str("\\\\"),
+                        '\n' => out.push_str("\\n"),
+                        '\r' => out.push_str("\\r"),
+                        '\t' => out.push_str("\\t"),
+                        _ if ch == quote => out.extend(['\\', ch]),
+                        _ if is_printable(ch) => out.push(ch),
+                        _ => out.push_str(&match ch as u32 {
+                            code @ ..0x100 => format!("\\x{code:02x}"),
+                            code @ ..0x10000 => format!("\\u{code:04x}"),
+                            code => format!("\\U{code:08x}"),
+                        }),
+                    }
+                }
+                out.push(quote);
+                out
+            }
+            Value::Null => "None".to_owned(),
+            Value::Bool(is_true) => if *is_true { "True" } else { "False" }.to_owned(),
+            Value::Array(items) => format!("[{}]", items.iter().map(inside).collect::<Vec<_>>().join(", ")),
+            Value::Object(fields) => {
+                let fields: Vec<String> =
+                    fields.iter().map(|(name, value)| format!("{}: {}", inside(&name.as_str().into()), inside(value))).collect();
+                format!("{{{}}}", fields.join(", "))
+            }
+            Value::Number(_) => line(value),
+        }
+    }
+    value.as_str().map_or_else(|| inside(value), str::to_owned)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,6 +188,13 @@ mod tests {
             pretty(&json!({"a": [], "b": [1, {"ñ": 2.0}], "c": {}})),
             "{\n  \"a\": [],\n  \"b\": [\n    1,\n    {\n      \"ñ\": 2.0\n    }\n  ],\n  \"c\": {}\n}"
         );
+    }
+
+    #[test]
+    fn values_can_go_inside_a_text() {
+        let value = json!(["a", "it's", "\"'", "\n\u{7f}\u{200b}\\ñ", null, true, 1.0, {"k": []}]);
+        assert_eq!(python(&value), r#"['a', "it's", '"\'', '\n\x7f\u200b\\ñ', None, True, 1.0, {'k': []}]"#);
+        assert_eq!(python(&"it's".into()), "it's");
     }
 
     #[test]

@@ -19,7 +19,7 @@ const EXCERPT_MAX: usize = 800;
 const EXCERPTS: &str = "## Project knowledge (excerpts selected locally)";
 
 /// The folder of a project. A name that is not good for a folder gets a part of its fingerprint.
-fn folder(home: &Path, project: &str) -> PathBuf {
+pub fn folder(home: &Path, project: &str) -> PathBuf {
     let fits = |ch: char| is_letter(ch) || matches!(ch, '.' | '-');
     let name = if project.chars().all(fits) {
         project.to_owned()

@@ -1,6 +1,6 @@
 //! Markdown answers drawn for reading in a terminal: headings, code, lists, quotes and tables.
 
-use crate::term::{Theme, Tone, char_cells, visible_len};
+use crate::term::{Theme, Tone, cut_at_spaces, visible_len};
 use crate::text::{expand_tabs, is_blank, is_digit, is_space, lines};
 
 struct Span {
@@ -126,7 +126,8 @@ impl View<'_> {
                 })
                 .collect()
         };
-        offsets(&cells, width.max(1)).into_iter().map(row).collect()
+        let chars: Vec<char> = cells.iter().map(|cell| cell.0).collect();
+        cut_at_spaces(&chars, width.max(1)).into_iter().map(row).collect()
     }
 
     fn finish_table(&mut self, out: &mut Vec<String>) {
@@ -278,33 +279,6 @@ fn inline(text: &str, tone: Tone) -> Option<(usize, Vec<Span>)> {
     let end = address.find(|ch| ch == ')' || is_space(ch)).filter(|&end| end > 0 && address[end..].starts_with(')'))?;
     let link = &link[..link.len() - address.len() + end];
     Some((label.len() + link.len() + 4, vec![Span::new(label, tone, true), Span::new(&format!(" ({link})"), Tone::Muted, false)]))
-}
-
-/// Where each row starts and ends when the line is wrapped by cells, at spaces when possible.
-fn offsets(line: &[(char, Tone, bool)], width: usize) -> Vec<(usize, usize)> {
-    let mut rows = Vec::new();
-    let (mut start, mut used, mut space, mut at) = (0, 0, None, 0);
-    while at < line.len() {
-        let ch = line[at].0;
-        let cells = char_cells(ch);
-        if used + cells > width && at > start {
-            let (end, next) = match space.filter(|&space| space > start) {
-                _ if ch == ' ' => (at, at + 1),
-                Some(space) => (space, space + 1),
-                None => (at, at),
-            };
-            rows.push((start, end));
-            (start, used, space, at) = (next, 0, None, next);
-            continue;
-        }
-        if ch == ' ' {
-            space = Some(at);
-        }
-        used += cells;
-        at += 1;
-    }
-    rows.push((start, line.len()));
-    rows
 }
 
 #[cfg(test)]

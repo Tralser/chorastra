@@ -5,19 +5,23 @@
 //! settings and texts, so the change is invisible except for the speed.
 
 mod api;
+mod brief;
 mod chats;
 mod clock;
 mod commands;
 mod config;
 mod db;
+mod disk;
 mod engine;
 mod json;
 mod map;
 mod markdown;
 mod memory;
 mod messages;
+mod permissions;
 mod plans;
 mod quality;
+mod review;
 mod send;
 mod server;
 mod session;

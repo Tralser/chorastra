@@ -1,0 +1,99 @@
+//! Which files an agent may change, as its project or its task say.
+
+use crate::text::is_space;
+
+/// A file out of reach, and the pattern that decides it.
+pub struct Blocked {
+    pub path: String,
+    pub is_denied: bool,
+    pub pattern: String,
+}
+
+fn relative(path: &str) -> String {
+    let path = path.replace('\\', "/");
+    path.trim_start_matches("./").to_owned()
+}
+
+/// Patterns written the same way. Nothing for one that leaves the folder or that only the engine reads.
+pub fn normalize<'a>(patterns: impl IntoIterator<Item = &'a str>) -> Option<Vec<String>> {
+    let mut out = Vec::new();
+    for pattern in patterns {
+        let pattern = relative(pattern.trim_matches(is_space));
+        if pattern.is_empty() || pattern.starts_with('/') || pattern.contains(['\0', '[']) || pattern.split('/').any(|part| part == "..") {
+            return None;
+        }
+        if !out.contains(&pattern) {
+            out.push(pattern);
+        }
+    }
+    Some(out)
+}
+
+/// `*` is any text, also with folders, and `?` any character.
+fn fits(text: &[char], pattern: &[char]) -> bool {
+    let (mut at, mut next, mut star) = (0, 0, None);
+    while at < text.len() {
+        match pattern.get(next) {
+            Some('*') => {
+                star = Some((next, at));
+                next += 1;
+            }
+            Some(&ch) if ch == '?' || ch == text[at] => (at, next) = (at + 1, next + 1),
+            _ => {
+                let Some((from, taken)) = star else { return false };
+                star = Some((from, taken + 1));
+                (at, next) = (taken + 1, from + 1);
+            }
+        }
+    }
+    pattern[next..].iter().all(|&ch| ch == '*')
+}
+
+fn covers(pattern: &str, path: &str) -> bool {
+    let (path, pattern) = (path.to_lowercase(), pattern.to_lowercase());
+    let chars = |text: &str| text.chars().collect::<Vec<_>>();
+    let is_like = |pattern: &str| fits(&chars(&path), &chars(pattern));
+    let folder = pattern.strip_suffix("/**");
+    is_like(&pattern)
+        || pattern.strip_prefix("**/").is_some_and(is_like)
+        || folder.is_some_and(|folder| path.strip_prefix(folder).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
+}
+
+pub fn blocked<'a>(paths: impl IntoIterator<Item = &'a str>, allowed: &[String], denied: &[String]) -> Vec<Blocked> {
+    let mut out = Vec::new();
+    for path in paths {
+        let own = relative(path);
+        if let Some(pattern) = denied.iter().find(|pattern| covers(pattern, &own)) {
+            out.push(Blocked { path: path.to_owned(), is_denied: true, pattern: pattern.clone() });
+        } else if !allowed.is_empty() && !allowed.iter().any(|pattern| covers(pattern, &own)) {
+            out.push(Blocked { path: path.to_owned(), is_denied: false, pattern: allowed.join(", ") });
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn patterns_cover_files_and_folders() {
+        for (pattern, path, expected) in [
+            ("*.py", "src/a.PY", true),
+            ("src/**", "src", true),
+            ("src/**", "srcs/a", false),
+            ("**/a.md", "a.md", true),
+            ("a?c", "abc", true),
+            ("a?c", "ac", false),
+            ("*a*b", "xxaybzb", true),
+            ("*a*b", "xxaybz", false),
+            ("", "", true),
+        ] {
+            assert_eq!(covers(pattern, path), expected, "{pattern} {path}");
+        }
+        assert_eq!(normalize([" .\\src\\* ", "./src/*", "b"]), Some(vec!["src/*".to_owned(), "b".to_owned()]));
+        for wrong in ["", " ", "/a", "a/../b", "a[b]", "./"] {
+            assert_eq!(normalize([wrong]), None, "{wrong}");
+        }
+    }
+}
