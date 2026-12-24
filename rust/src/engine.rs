@@ -47,6 +47,13 @@ pub fn hand_over(args: &[OsString]) -> ExitCode {
     launch(command)
 }
 
+/// Run a module of the engine for one part of the work, and come back.
+pub fn run(module: &str, args: &[String]) -> ExitCode {
+    let mut command = package_root().map_or_else(|| Command::new(python()), |root| python_command(&root));
+    let ended = command.args(["-B", "-m", module]).args(args).status();
+    ended.map_or_else(failed, |status| ExitCode::from(status.code().and_then(|code| u8::try_from(code).ok()).unwrap_or(1)))
+}
+
 #[cfg(unix)]
 fn launch(mut command: Command) -> ExitCode {
     use std::os::unix::process::CommandExt;

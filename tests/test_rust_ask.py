@@ -52,7 +52,8 @@ if kind == "usage":
         used = 97 if mode == "low" else 12.5
         print(json.dumps({"result": f"Current session: {used}% used · resets {os.environ['STUB_RESET']} (UTC)\nCurrent week (all models): 30% used", "num_turns": 0, "usage": {"output_tokens": 0}}))
     sys.exit()
-if mode == "limit":
+is_review = "Audit the solution" in (text or " ".join(args))
+if mode == "limit" or mode == "review-limit" and is_review:
     print("HTTP 429: too many requests", file=sys.stderr); sys.exit(1)
 if mode == "silent":
     sys.exit()
@@ -60,12 +61,14 @@ if mode == "noise":
     print("not what was expected\r\nñandú"); sys.exit(3)
 if name == "agy":
     denied = mode == "denied"
-    print(json.dumps({"status": "SUCCESS", "response": "" if denied else "Hola\n\n- uno\n- **dos** ñ", "conversation_id": "conv", "denied_actions": ["x"] if denied else [],
+    print(json.dumps({"status": "SUCCESS", "response": "" if denied else os.environ["STUB_REVIEW"] if is_review else "Hola\n\n- uno\n- **dos** ñ", "conversation_id": "conv", "denied_actions": ["x"] if denied else [],
                       "usage": {"input_tokens": 1200, "cache_read_tokens": 300, "output_tokens": 45, "thinking_tokens": 5}}))
     sys.exit()
 print(json.dumps({"type": "system", "subtype": "init"}))
 print(json.dumps({"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": 0.139, "resetsAt": 1893456000}, "seven_day": {"utilization": 0.5}}}}))
 answer = "" if mode == "denied" else "Bien\u2028hecho\n\nMEMORIA(decision): usar siempre pruebas simuladas\nMEMORIA (rule): corta"
+if is_review:
+    answer = os.environ["STUB_REVIEW"]
 print(json.dumps({"type": "result", "subtype": "success", "is_error": mode == "denied", "result": answer, "session_id": "native", "total_cost_usd": 0.0125, "num_turns": 1,
                   "usage": {"input_tokens": 5, "cache_read_input_tokens": 9000, "cache_creation_input_tokens": 700, "output_tokens": 33},
                   "modelUsage": {"b-model": {}, "a-model": {}}}, ensure_ascii=False))
@@ -185,7 +188,7 @@ class Sending(unittest.TestCase):
         base = {k: v for k, v in os.environ.items() if not k.upper().startswith(ours) and k.upper() not in plain}
         system = [p for p in os.environ["PATH"].split(os.pathsep) if "system32" in p.lower()] if os.name == "nt" else ["/usr/bin", "/bin"]
         return base | {"PATH": os.pathsep.join([str(self.clients), *system]), "CHORASTRA_HOME": str(home), "PYTHONPATH": str(ROOT), "CHORASTRA_PYTHON": sys.executable,
-                       "STUB_NOTES": str(home / "notes"), "STUB_RESET": self.reset, "SOME_TOKEN": "x", "ANTHROPIC_API_KEY": "x", "COLUMNS": "100", **env}
+                       "STUB_NOTES": str(home / "notes"), "STUB_RESET": self.reset, "STUB_REVIEW": "**VERDICT: PASS**\n\nTodo bien.", "SOME_TOKEN": "x", "ANTHROPIC_API_KEY": "x", "COLUMNS": "100", **env}
 
     def ask(self, command, home, args, before=None, **env):
         if before:
@@ -248,6 +251,9 @@ class Sending(unittest.TestCase):
                     if case.get("code") == 2:      # both programs ask the client before one of them refuses
                         for trace in (python, rust):
                             del trace["calls"], trace["quota_obs"]
+                    if case.get("engine"):         # what it finishes, it asks the clients about again, for free
+                        for trace in (python, rust):
+                            trace["calls"] = sorted(set(trace.get("calls", [])))
                     for part in python:
                         self.assertEqual(python[part], rust[part], part)
                     self.assertEqual(python["code"], case.get("code", 0), python["err"])

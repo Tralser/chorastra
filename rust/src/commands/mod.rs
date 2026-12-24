@@ -4,6 +4,7 @@
 mod app;
 mod ask;
 mod ask_args;
+mod ask_audit;
 mod lists;
 mod notes;
 mod quota;

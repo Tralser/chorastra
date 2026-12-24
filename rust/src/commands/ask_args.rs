@@ -17,6 +17,9 @@ pub struct AskArgs<'a> {
     /// What goes first when the choice is automatic.
     pub prefer: Option<&'a str>,
     pub timeout: Option<f64>,
+    /// Who reviews the answer.
+    pub auditor: Option<&'a str>,
+    pub auditor_model: Option<&'a str>,
     pub json: bool,
     pub use_reserve: bool,
     pub session: Option<&'a str>,
@@ -58,6 +61,8 @@ impl<'a> AskArgs<'a> {
                 "-p" | "--provider" => args.providers.push(value()?),
                 "--and" | "--y" => args.more.push(value()?),
                 "-m" | "--model" => args.model = Some(value()?),
+                "--auditor" => args.auditor = Some(value()?),
+                "--auditor-model" => args.auditor_model = Some(value()?),
                 "--data" => args.data = Some(value()?),
                 "--effort" => args.effort = Some(value().filter(|v| EFFORTS.contains(v))?),
                 "--prefer" => args.prefer = Some(value().filter(|v| matches!(*v, "auto" | "local" | "commercial"))?),
@@ -84,6 +89,8 @@ impl<'a> AskArgs<'a> {
             && !args.providers.is_empty()
             && args.providers.iter().all(once)
             && (automatic || !args.providers.contains(&"auto"))
+            && (args.auditor.is_none() || args.providers.len() == 1 && !automatic)
+            && (args.auditor_model.is_none() || args.auditor.is_some())
             && (args.session.is_none() || is_name(args.project()));
         let plain = |text: &&str| !text.contains('\0');
         (sound && plain(&args.prompt) && args.more.iter().all(plain)).then_some(args)
@@ -149,6 +156,8 @@ mod tests {
         assert_eq!(args.repo, Some("x"));
         let args = AskArgs::parse(&["x", "-f", "a", "--file=b:1-2", "--image", "c", "--imagen", "d", "-p", "claude"]).unwrap();
         assert_eq!((args.files, args.images), (vec!["a", "b:1-2"], vec!["c", "d"]));
+        let args = AskArgs::parse(&["x", "-p", "claude", "--auditor", "claude", "--auditor-model=opus"]).unwrap();
+        assert_eq!((args.auditor, args.auditor_model), (Some("claude"), Some("opus")));
         assert_eq!(AskArgs::parse(&["x", "--memory", "a b", "-p", "claude"]).unwrap().memory, Some("a b"));
     }
 
@@ -173,6 +182,9 @@ mod tests {
             &["x", "-p", "claude", "--effort", "huge"],
             &["x", "-p", "-m", "y"],
             &["x", "-p", "claude", "-f", "-m"],
+            &["x", "-p", "auto", "--auditor", "agy"],
+            &["x", "-p", "claude", "-p", "mine", "--auditor", "agy"],
+            &["x", "-p", "claude", "--auditor-model", "opus"],
         ] {
             assert_eq!(AskArgs::parse(words), None, "{words:?}");
         }

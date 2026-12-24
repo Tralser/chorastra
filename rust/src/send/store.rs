@@ -4,7 +4,7 @@ use serde_json::{Map, Value, json};
 
 use crate::clock::{iso_day, now, on_calendar};
 use crate::db::{Cell, Db, Error};
-use crate::json::line;
+use crate::json::{line, object};
 use crate::server::socket::random;
 
 /// Run several changes as one: all of them stay, or none.
@@ -38,22 +38,34 @@ pub struct NewAttempt<'a> {
     pub simulated: bool,
 }
 
+pub struct NewTask<'a> {
+    pub kind: &'a str,
+    pub objective: &'a str,
+    /// The task it is about, for a review.
+    pub parent: Option<&'a str>,
+    pub attempts: &'a [NewAttempt<'a>],
+    pub prompt: &'a str,
+    pub meta: &'a Value,
+}
+
 /// Create a task with its attempts, so that it never exists without them.
-pub fn create(
-    db: &Db,
-    kind: &str,
-    objective: &str,
-    attempts: &[NewAttempt],
-    prompt: &str,
-    meta: &Value,
-) -> Result<(String, Vec<String>), Error> {
+pub fn create(db: &Db, new: &NewTask) -> Result<(String, Vec<String>), Error> {
+    let NewTask { kind, objective, parent, attempts, prompt, meta } = *new;
     let (task, created) = (new_id('T')?, now());
     let ids = attempts.iter().map(|_| new_id('A')).collect::<Result<Vec<_>, _>>()?;
     let (sha, length) = (super::hash::short(prompt), prompt.chars().count() as i64);
     change(db, || {
         db.query(
-            "INSERT INTO tasks(id,kind,objective,status,parent_id,created_at,updated_at,meta) VALUES(?,?,?,'queued',NULL,?,?,?)",
-            &[task.as_str().into(), kind.into(), objective.into(), Cell::Real(created), Cell::Real(created), line(meta).as_str().into()],
+            "INSERT INTO tasks(id,kind,objective,status,parent_id,created_at,updated_at,meta) VALUES(?,?,?,'queued',?,?,?,?)",
+            &[
+                task.as_str().into(),
+                kind.into(),
+                objective.into(),
+                parent.map_or(Cell::Null, Cell::from),
+                Cell::Real(created),
+                Cell::Real(created),
+                line(meta).as_str().into(),
+            ],
         )?;
         event(db, "task.created", &task, None, json!({ "kind": kind }))?;
         for (id, attempt) in ids.iter().zip(attempts) {
@@ -74,6 +86,18 @@ pub fn create(
         Ok(())
     })?;
     Ok((task, ids))
+}
+
+/// Add something to what is recorded about a task, without changing its state.
+pub fn add_to_meta(db: &Db, task: &str, kind: &str, name: &str, value: &Value) -> Result<(), Error> {
+    change(db, || {
+        let rows = db.query("SELECT meta FROM tasks WHERE id=?", &[task.into()])?;
+        let mut meta = rows.first().and_then(|row| object(&row[0])).ok_or_else(|| Error::new("no task"))?;
+        meta.insert(name.to_owned(), value.clone());
+        let cells = [line(&Value::Object(meta)).as_str().into(), Cell::Real(now()), task.into()];
+        db.query("UPDATE tasks SET meta=?, updated_at=? WHERE id=?", &cells)?;
+        event(db, kind, task, None, json!({ name: value }))
+    })
 }
 
 /// What became of taking an attempt: only one program runs it, and none once its task is cancelled.
@@ -267,7 +291,11 @@ mod tests {
         ] {
             let db = database();
             let new = || NewAttempt { provider: "fake", model: None, simulated: true };
-            let (task, ids) = create(&db, "council", "x", &[new(), new()], "x", &json!({})).unwrap();
+            let (task, ids) = create(
+                &db,
+                &NewTask { kind: "council", objective: "x", parent: None, attempts: &[new(), new()], prompt: "x", meta: &json!({}) },
+            )
+            .unwrap();
             for (id, status) in ids.iter().zip(ends) {
                 assert_eq!(state(&db, &task), "queued");
                 assert_eq!(claim(&db, &task, id).unwrap(), Claim::Mine);

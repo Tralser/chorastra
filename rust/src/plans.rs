@@ -18,6 +18,7 @@ const WEEK: f64 = 7.0 * 24.0 * HOUR;
 const SPARE: f64 = 25.0;
 pub const DATA_CLASSES: [&str; 4] = ["public", "synthetic", "personal", "work"];
 
+#[derive(Clone)]
 pub struct Provider {
     pub name: String,
     pub commercial: bool,

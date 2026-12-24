@@ -9,6 +9,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use super::ask_args::{AskArgs, EFFORTS};
+use super::ask_audit::Audit;
 use super::{model_name, print, show};
 use crate::json::is_set;
 use crate::memory;
@@ -44,17 +45,17 @@ const MEMORY_RULE: &str = "\n\nProject memory: if you discover a verifiable deci
     proposal requires approval.";
 
 /// What is said on the side while the answer comes.
-struct Notes<'a> {
-    theme: &'a Theme,
-    lines: Vec<String>,
+pub struct Notes<'a> {
+    pub theme: &'a Theme,
+    pub lines: Vec<String>,
 }
 
 impl Notes<'_> {
-    fn add(&mut self, text: &str, tone: Tone) {
+    pub fn add(&mut self, text: &str, tone: Tone) {
         self.lines.extend(self.theme.wrap(text, 2, tone));
     }
 
-    fn say(&mut self) {
+    pub fn say(&mut self) {
         let end = if cfg!(windows) { "\r\n" } else { "\n" };
         let text: String = self.lines.drain(..).map(|line| line + end).collect();
         let _ = stderr().lock().write_all(text.as_bytes());
@@ -134,9 +135,9 @@ impl Message {
 }
 
 /// A client with everything decided about its call.
-struct Chosen {
-    client: Client,
-    model: Option<String>,
+pub struct Chosen {
+    pub client: Client,
+    pub model: Option<String>,
     source: &'static str,
 }
 
@@ -172,7 +173,7 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
         return None;
     }
     let message = Message::new(args, &session, home, &question, &beside, attached.names_files || !args.files.is_empty())?;
-    let mut known = plans::providers(&session, home)?;
+    let known = plans::providers(&session, home)?;
     let mut route = Value::Null;
     let mut names: Vec<String> = args.providers.iter().map(|&name| name.to_owned()).collect();
     if args.is_automatic() {
@@ -188,16 +189,18 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
         notes.add(&texts.with("cli_routed", &[("reasons", &reasons.join("; "))]), Tone::Muted);
         (names, route) = (vec![name], reasons.into());
     }
-    let mut clients = Vec::new();
-    for name in &names {
-        clients.push(if name.starts_with("fake") {
-            Client::fake(name)
-        } else {
-            let at = known.iter().position(|provider| provider.name == *name)?;
-            Client::new(known.swap_remove(at), &session)?
-        });
-    }
-    if !images.is_empty() && !clients.iter().all(|client| client.provider.vision) {
+    let client = |name: &str| {
+        if name.starts_with("fake") {
+            return Some(Client::fake(name));
+        }
+        Client::new(known.iter().find(|provider| provider.name == name)?.clone(), &session)
+    };
+    let clients = names.iter().map(|name| client(name)).collect::<Option<Vec<_>>>()?;
+    let auditor = match args.auditor {
+        Some(name) => Some(client(name)?),
+        None => None,
+    };
+    if !images.is_empty() && !clients.iter().chain(&auditor).all(|client| client.provider.vision) {
         return None;
     }
     // With the files at hand, a paid model has less to think about.
@@ -213,6 +216,18 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
         let (model, source) = client.choose_model(&session, work, args.model, effort)?;
         chosen.push(Chosen { client, model, source });
     }
+    let auditor = match auditor {
+        Some(client) => {
+            let (model, source) = client.choose_model(&session, "critique", args.auditor_model, effort)?;
+            let is_other_provider = client.provider.name != chosen[0].client.provider.name;
+            let is_other_model = model.is_some() && chosen[0].model.is_some() && model != chosen[0].model;
+            if !is_other_provider && !is_other_model {
+                return None;
+            }
+            Some(Chosen { client, model, source })
+        }
+        None => None,
+    };
     let content = Content { text: &message.text, images: &images };
     let calls = chosen.iter().map(|one| one.client.call(&session, &content, one.model.as_deref(), effort));
     let calls = calls.collect::<Option<Vec<_>>>()?;
@@ -224,25 +239,28 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
         around,
         data,
         use_reserve: args.use_reserve,
-        is_alone: chosen.len() == 1,
-        planned,
-        tokens: (asked + ROOM) / 4 + IMAGE_TOKENS * images.len(),
+        is_alone: chosen.len() == 1 && auditor.is_none(),
     };
+    let tokens = (asked + ROOM) / 4 + IMAGE_TOKENS * images.len();
     let classes = message.history.iter().flat_map(|history| &history.classes);
     let may_have = |one: &Chosen, class: &String| {
         one.client.is_simulated() || plans::allowed_data(&session, &one.client.provider).contains(&class.as_str())
     };
-    if !classes.into_iter().all(|class| chosen.iter().all(|one| may_have(one, class))) {
+    if !classes.into_iter().all(|class| chosen.iter().chain(&auditor).all(|one| may_have(one, class))) {
         return None;
     }
+    if let Some(auditor) = &auditor {
+        notes.lines.extend(conditions.check(&auditor.client, 1, 0)?);
+    }
     for one in &chosen {
-        if let Some(warning) = conditions.check(&one.client)? {
-            notes.lines.push(warning);
-        }
+        notes.lines.extend(conditions.check(&one.client, planned, tokens)?);
     }
     let mut room = settings.get("context_char_budget").map_or(Some(ROOM as f64), Value::as_f64)?;
-    if chosen.iter().any(|one| one.client.provider.client == Some("agy")) {
-        let left = (LONGEST_COMMAND.saturating_sub(COMMAND_MARGIN + asked + message.around)).max(2000);
+    let takes_any_length = |one: &Chosen| one.client.provider.client != Some("agy");
+    if !chosen.iter().chain(&auditor).all(takes_any_length) {
+        // An auditor receives what goes around the question too, but the engine only counts it for who answers.
+        let around = if chosen.iter().all(takes_any_length) { 0 } else { message.around };
+        let left = LONGEST_COMMAND.saturating_sub(COMMAND_MARGIN + asked + around).max(2000);
         if (left as f64) < room {
             notes.add(&texts.with("cli_context_capped_agy", &[("budget", &left.to_string())]), Tone::Warn);
         }
@@ -274,13 +292,16 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
     });
     let models = chosen.iter().map(|one| (one.client.provider.name.clone(), json!({"model": one.model, "source": one.source})));
     let seen: Vec<Value> = images.iter().map(Image::record).collect();
-    let meta = json!({
+    let mut meta = json!({
         "data": data, "context_refs": attached.records, "images": Some(seen).filter(|seen| !seen.is_empty()), "prompt": message.text,
         "resumed_native": null, "effort": effort, "route": route,
         "accounts": accounts.collect::<Option<Map<_, _>>>()?, "models": models.collect::<Map<_, _>>(), "continue_from": null,
         "selection": null, "memory": message.notes, "project": args.session.map(|_| args.project()), "session": args.session,
         "session_history": message.history.as_ref().map(|history| history.record(message.excerpts)), "herramientas": null,
     });
+    if let Some(Chosen { client, model, .. }) = &auditor {
+        meta["audit"] = json!({"provider": client.provider.name, "model": model, "status": "pending"});
+    }
     let patience = args.timeout.or_else(|| settings.get("timeout_s")?.as_f64()).unwrap_or(600.0);
     let patience = Duration::try_from_secs_f64(patience).ok()?;
     let attempts: Vec<_> = chosen
@@ -294,7 +315,8 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
     if let (Some(chat), Some(history)) = (args.session, &message.history) {
         history.keep_summary(&session.db, args.project(), chat).ok()?;
     }
-    let (id, ids) = store::create(&session.db, work, &question, &attempts, &message.text, &meta).ok()?;
+    let new = store::NewTask { kind: work, objective: &question, parent: None, attempts: &attempts, prompt: &message.text, meta: &meta };
+    let (id, ids) = store::create(&session.db, &new).ok()?;
 
     // From here on the question is recorded, so this program sees it through.
     send::prepare();
@@ -308,38 +330,41 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
     progress.during(!args.json && !plain, || run::all(&Task { id: &id, home, prompt: &message.text, patience, texts }, &running));
     let project = args.memory.or(args.session.map(|_| args.project())).unwrap_or("chorastra");
     let proposed = send::keep_proposals(&session.db, &id, project).unwrap_or(0);
-    let shown = if args.json { show::json(&id, &session) } else { show::show(&id, &session, &Theme::for_stdout(plain)) };
-    let printed = match shown {
-        Some(text) => print(&text),
-        None => crate::engine::hand_over(&["show".into(), id.as_str().into()]),
+    let ended = if let Some(auditor) = &auditor {
+        let chat = args.session.map(|chat| (args.project(), chat));
+        let (images, json) = (&images[..], args.json);
+        Audit { conditions: &conditions, auditor, effort, images, chat, patience, json, plain }.finish(&id, &message.text, &mut notes)
+    } else {
+        let printed = match args.json.then(|| show::json(&id, &session)).flatten() {
+            Some(text) => print(&text),
+            None => show::print_task(&id, &session, &Theme::for_stdout(plain)),
+        };
+        let state = session.db.query("SELECT status FROM tasks WHERE id=?", &[id.as_str().into()]).ok();
+        let completed = state.is_some_and(|rows| rows.first().is_some_and(|row| row[0].text() == "completed"));
+        if completed { printed } else { ExitCode::from(3) }
     };
     if proposed > 0 {
         notes.add(&texts.count("cli_pending_proposals_hint", proposed), Tone::Warn);
         notes.say();
     }
-    let state = session.db.query("SELECT status FROM tasks WHERE id=?", &[id.as_str().into()]).ok();
-    let completed = state.is_some_and(|rows| rows.first().is_some_and(|row| row[0].text() == "completed"));
-    Some(if completed { printed } else { ExitCode::from(3) })
+    Some(ended)
 }
 
 /// What decides whether a question can be sent.
-struct Conditions<'a> {
-    session: &'a Session,
-    home: &'a Path,
+pub struct Conditions<'a> {
+    pub session: &'a Session,
+    pub home: &'a Path,
     around: Around,
-    data: &'a str,
-    use_reserve: bool,
+    pub data: &'a str,
+    pub use_reserve: bool,
     /// Whether only one provider gets the question.
     is_alone: bool,
-    /// How many paid calls the question makes.
-    planned: usize,
-    /// The most that each one may read.
-    tokens: usize,
 }
 
 impl Conditions<'_> {
-    /// Everything has to be right before a provider gets the question. Inside, a warning to show.
-    fn check(&self, client: &Client) -> Option<Option<String>> {
+    /// Everything has to be right before a provider gets the question, one of so many paid calls that may read so many
+    /// tokens each. Inside, a warning to show.
+    pub fn check(&self, client: &Client, planned: usize, tokens: usize) -> Option<Option<String>> {
         if client.is_simulated() {
             return Some(None);
         }
@@ -353,7 +378,7 @@ impl Conditions<'_> {
             return Some(None);
         };
         must(!self.around.is_inside(program))?;
-        must(has_room(session, provider, self.planned, self.tokens)?)?;
+        must(has_room(session, provider, planned, tokens)?)?;
         // The client answers both questions by itself, so they are asked at the same time.
         let (signed_out, warning) = std::thread::scope(|scope| {
             let signed_out = scope.spawn(|| quota::access(program) == Access::SignedOut);

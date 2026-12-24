@@ -1,9 +1,12 @@
 //! One task with every answer it got.
 
-use serde_json::{Map, Value};
+use std::process::ExitCode;
 
-use super::{Session, model_name};
+use serde_json::{Map, Value, json};
+
+use super::{Session, model_name, print};
 use crate::db::Cell;
+use crate::engine;
 use crate::json::{from_cell, is_set, pretty};
 use crate::markdown;
 use crate::term::{Icon, NAME_WIDTH, Row, Theme, Tone};
@@ -70,8 +73,19 @@ pub fn show(id: &str, session: &Session, theme: &Theme) -> Option<String> {
     Some(out.join("\n"))
 }
 
+/// Print a task, or let the engine do it when something in it is unusual.
+pub fn print_task(id: &str, session: &Session, theme: &Theme) -> ExitCode {
+    show(id, session, theme).map_or_else(|| engine::run("chorastra", &["show".into(), id.into()]), |text| print(&text))
+}
+
 /// Everything stored about a task, as JSON.
 pub fn json(id: &str, session: &Session) -> Option<String> {
+    let (task, attempts) = records(id, session)?;
+    Some(pretty(&json!({"task": task, "attempts": attempts})))
+}
+
+/// A task and its attempts with all their fields.
+pub fn records(id: &str, session: &Session) -> Option<(Value, Value)> {
     let records = |table: &str, filter: &str| -> Option<Vec<Value>> {
         let names = session.db.columns(table);
         let rows = session.db.query(&format!("SELECT * FROM {table} WHERE {filter}"), &[id.into()]).ok()?;
@@ -82,7 +96,7 @@ pub fn json(id: &str, session: &Session) -> Option<String> {
     };
     let task = records("tasks", "id=?")?.pop()?;
     let attempts = records("attempts", "task_id=? ORDER BY rowid")?;
-    Some(pretty(&Value::Object(Map::from_iter([("task".to_owned(), task), ("attempts".to_owned(), Value::Array(attempts))]))))
+    Some((task, attempts.into()))
 }
 
 /// The tokens an answer used, in one line. Nothing when they are not written as the engine writes them.
