@@ -17,7 +17,7 @@ from .cli_common import (
     start_local,
 )
 from .messages import text as msg_text
-from .policy import PolicyError, admit, check_vision
+from .policy import PolicyError, admit, check_vision, is_credential_path
 
 
 _STATUS_MSG_KEYS: dict[str, str] = {
@@ -369,7 +369,15 @@ def cmd_delegate(a):
     hint = ""
     if a.test_hint:   # relative to target repo (like --file); if missing there, relative to current directory
         hp = Path(a.repo) / a.test_hint
-        hint = (hp if hp.exists() else Path(a.test_hint)).read_text(encoding="utf-8")
+        hp = hp if hp.exists() else Path(a.test_hint)
+        if is_credential_path(hp):
+            raise PolicyError(msg_text("sec_credential_file_rejected", cfg, name=hp.name))
+        if not hp.is_file():
+            raise PolicyError(msg_text("err_not_file", cfg, path=hp))
+        try:
+            hint = hp.read_text(encoding="utf-8")
+        except UnicodeDecodeError as e:
+            raise PolicyError(msg_text("err_not_utf8", cfg, name=hp.name)) from e
     from .runner import run_task
     served = start_local([adapter], cfg)
     try:

@@ -7,6 +7,7 @@ retries with the exact error up to `max_attempts`. Never merges into the user's 
 from __future__ import annotations
 
 import ast
+import io
 import os
 import re
 import shlex
@@ -16,7 +17,8 @@ from pathlib import Path
 
 from .adapters import git_exe
 from . import adapters, messages, project_tests
-from .policy import PolicyError, prompt_sha
+from .bundle import contains_secret
+from .policy import PolicyError, is_credential_path, prompt_sha
 from .runner import run_attempt
 from .store import Store
 from .workcopy import _validate_target
@@ -37,6 +39,17 @@ def find_function(source: str, name: str):
             start = min([d.lineno for d in node.decorator_list] + [node.lineno])
             return start, node.end_lineno
     raise LookupError(messages.text("err_delegate_function", name=name))
+
+
+def _lines(text: str) -> list[str]:
+    """The lines as Python counts them in its code: other characters that break a line, such as a form feed, do not."""
+    return io.StringIO(text).readlines()
+
+
+def _read(path: Path) -> tuple[str, str]:
+    """The text of a file with plain line ends, and the line end that it has."""
+    raw = path.read_bytes().decode("utf-8")
+    return raw.replace("\r\n", "\n").replace("\r", "\n"), "\r\n" if "\r\n" in raw else "\n"
 
 
 _SHELL_EXECUTABLES = frozenset({
@@ -106,7 +119,9 @@ def delegate(store: Store, adapter, repo: Path, rel: str, func: str, instruction
              runs_dir: Path, base: str | None = None, test_hint: str = "", max_attempts=2, model=None,
              timeout_s=600, effort=None):
     repo = repo.resolve()
-    norm_rel, _ = _validate_target(repo, rel)
+    norm_rel, target = _validate_target(repo, rel)
+    if is_credential_path(target):
+        raise PolicyError(messages.text("sec_credential_file_rejected", name=target.name))
     parse_test_command(test_cmd)
     tracked = git(repo, "--literal-pathspecs", "ls-files", "-s", "--", norm_rel)
     if not tracked:
@@ -118,16 +133,25 @@ def delegate(store: Store, adapter, repo: Path, rel: str, func: str, instruction
         raise RuntimeError(messages.text("err_delegate_base", base=base, head=head[:12]))
     if git(repo, "status", "--porcelain"):
         raise RuntimeError(messages.text("err_delegate_dirty"))
+    original, line_end = _read(target)                  # nothing is pending, so the copy will have the same
+    try:
+        a, b = find_function(original, func)
+    except SyntaxError as e:
+        raise PolicyError(f"{norm_rel}: SyntaxError: {e}") from e
+    lines = _lines(original)
+    func_src = "".join(lines[a - 1:b]).rstrip("\n")
+    if adapter.commercial and contains_secret(f"{func_src}\n{test_hint}"):
+        raise PolicyError(messages.text("sec_secret_content_rejected", name=target.name))
     tid, _ = store.create_task("delegate", f"{norm_rel}:{func} — {instruction}", [],
                                meta={"repo": str(repo), "base": head, "file": norm_rel, "function": func,
                                      "tests": test_cmd, "provider": adapter.name})
     wt = runs_dir.parent / "worktrees" / tid
-    git(repo, "worktree", "add", "--detach", str(wt), head)
+    try:
+        git(repo, "worktree", "add", "--detach", str(wt), head)
+    except RuntimeError as e:
+        store.set_task_status(tid, "failed", reason=str(e))
+        raise
     norm_rel, target = _validate_target(wt.resolve(), norm_rel)
-    original = target.read_text(encoding="utf-8")
-    a, b = find_function(original, func)
-    lines = original.splitlines(keepends=True)
-    func_src = "".join(lines[a - 1:b]).rstrip("\n")
     error = None
     t0 = time.time()
     for n in range(1, max_attempts + 1):
@@ -142,26 +166,27 @@ def delegate(store: Store, adapter, repo: Path, rel: str, func: str, instruction
             return tid
         m = CODE_BLOCK.search(att["output"] or "")
         candidate = (m.group(1) if m else att["output"] or "").strip("\n")
+        wrong = "The answer was not exactly one definition of the requested function."
         try:
             tree = ast.parse(candidate)
             ok_shape = (len(tree.body) == 1 and isinstance(tree.body[0], (ast.FunctionDef, ast.AsyncFunctionDef))
                         and tree.body[0].name == func)
         except SyntaxError as e:
-            ok_shape, error = False, f"SyntaxError: {e}"
+            ok_shape, wrong = False, f"SyntaxError: {e}"
         if not ok_shape:
-            error = error or "The answer was not exactly one definition of the requested function."
+            error = wrong
             continue
         indent = re.match(r"\s*", lines[a - 1]).group(0)
-        new_block = "".join(indent + ln if ln.strip() else ln for ln in candidate.splitlines(keepends=True))
+        new_block = "".join(indent + ln if ln.strip() else ln for ln in _lines(candidate))
         target.write_text("".join(lines[:a - 1]) + new_block.rstrip("\n") + "\n" + "".join(lines[b:]),
-                          encoding="utf-8")
+                          encoding="utf-8", newline=line_end)
         passed, out = run_tests(wt, test_cmd)
         if passed:
-            diff = git(wt, "diff")
+            diff = git(wt, "diff", "--no-ext-diff", "--no-color")
             store.set_task_status(tid, "completed", worktree=str(wt), attempts=n, diff=diff,
                                   seconds=round(time.time() - t0, 1), integrated=False)
             return tid
         error = out
-        target.write_text(original, encoding="utf-8")  # each attempt starts from the base, not from the previous failure
+        target.write_text(original, encoding="utf-8", newline=line_end)  # each attempt starts from the base, not from the previous failure
     store.set_task_status(tid, "needs_review", worktree=str(wt), reason="tests not passed", last_error=error[-2000:])
     return tid

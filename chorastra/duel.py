@@ -30,18 +30,19 @@ def run(store, cfg: dict, home: Path, folder: Path, task: str, providers: list[s
         if reason:
             raise PolicyError(f"{name}: {messages.text(f'access_{reason}', cfg)}")
     duel_id = "D-" + uuid.uuid4().hex[:10]
-    failed: dict[str, str] = {}
 
-    def one(name: str) -> None:
+    def one(name: str) -> str | None:
+        """Why it could not work, if it could not."""
         try:
             agent.run_agent(store, cfg, home, folder, task, name, data=data, timeout_s=timeout_s, proyecto=project,
                             modo="edicion", confirmo_gasto=confirm_spend, session=session, progress=False,
                             allow_paths=allow_paths, deny_paths=deny_paths, duel=duel_id)
         except (PolicyError, OSError, RuntimeError, ValueError) as exc:
-            failed[name] = str(exc)
+            return str(exc)
+        return None
 
     with ThreadPoolExecutor(max_workers=len(names)) as pool:
-        list(pool.map(one, names))
+        failed = {name: why for name, why in zip(names, pool.map(one, names)) if why is not None}
     if len(failed) == len(names):
         raise PolicyError("; ".join(f"{name}: {why}" for name, why in failed.items()))
     return duel_id, failed
