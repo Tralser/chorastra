@@ -1,6 +1,8 @@
 //! The shared memory: notes, proposals and the brief that fits a budget.
 
-use super::{Session, count, shown, value};
+use super::given::Given;
+use super::{Session, count, said, shown, value};
+use crate::clock::now;
 use crate::db::Cell;
 use crate::memory::{self, ACTIVE, Bundle, KINDS, body, note};
 use crate::term::{Icon, Row, Theme, Tone};
@@ -24,6 +26,44 @@ pub fn list(project: &str, session: &Session, theme: &Theme) -> Option<String> {
         out.extend(theme.row(&theme.icon(Icon::Local), &name, &note.text, &look));
     }
     Some(out.join("\n"))
+}
+
+pub fn add(words: &[&str], session: &Session, theme: &Theme) -> Option<String> {
+    let given = Given::parse(words, 2..=2, &[("--ref", "ref", true), ("--project", "project", true)])?;
+    let (kind, text) = (Some(given.places[0]).filter(|kind| KINDS.contains(kind))?, given.places[1]);
+    let project = given.one("project").unwrap_or("chorastra");
+    let sql = "INSERT INTO notes(kind,text,ref,created_at,project,state,source) VALUES(?,?,?,?,?,'active',NULL)";
+    let reference = given.one("ref").map_or(Cell::Null, Cell::from);
+    session.db.query(sql, &[kind.into(), text.into(), reference, Cell::Real(now()), project.into()]).ok()?;
+    let id = session.db.query("SELECT last_insert_rowid()", &[]).ok()?.first()?[0].int().to_string();
+    let texts = session.texts;
+    Some(said(theme, texts.get("cli_note_title"), project, &texts.with("cli_note_added", &[("id", &id)]), Tone::Cyan))
+}
+
+pub fn close(id: &str, session: &Session, theme: &Theme) -> Option<String> {
+    let cells = [Cell::Real(now()), Cell::Int(count(id)?)];
+    session.db.query("UPDATE notes SET closed_at=? WHERE id=? AND closed_at IS NULL", &cells).ok()?;
+    let texts = session.texts;
+    let (text, tone) = match session.db.changed().ok()? {
+        0 => (texts.get("cli_none_paren").to_owned(), Tone::Muted),
+        _ => (texts.with("cli_note_closed", &[("id", id)]), Tone::Cyan),
+    };
+    Some(said(theme, texts.get("cli_note_title"), &format!("#{id}"), &text, tone))
+}
+
+/// Accept or reject a note that a model proposed.
+pub fn decide(action: &str, id: &str, session: &Session, theme: &Theme) -> Option<String> {
+    let state = if action == "accept" { "active" } else { "rejected" };
+    session.db.query("UPDATE notes SET state=? WHERE id=? AND state='proposed'", &[state.into(), Cell::Int(count(id)?)]).ok()?;
+    let (texts, changed) = (session.texts, session.db.changed().ok()?);
+    let tone = if changed > 0 { Tone::Cyan } else { Tone::Muted };
+    Some(said(
+        theme,
+        texts.get("cli_memory_action_title"),
+        action,
+        &texts.count_with("cli_memory_updated", changed, &[("state", state)]),
+        tone,
+    ))
 }
 
 pub fn show(id: &str, session: &Session, theme: &Theme) -> Option<String> {

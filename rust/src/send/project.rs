@@ -30,8 +30,14 @@ pub fn folder(home: &Path, project: &str) -> PathBuf {
     home.join("proyectos").join(name)
 }
 
+/// The folder of the files that a project knows. Nothing when a link in it may lead out of the data.
+pub fn knowledge_folder(home: &Path, project: &str) -> Option<PathBuf> {
+    let folder = folder(home, project).join("conocimiento");
+    (!folder.ancestors().take(3).any(Path::is_symlink)).then_some(folder)
+}
+
 /// A text file with its ends of line made the same. Nothing inside when it does not exist.
-fn read(path: &Path) -> Option<Option<String>> {
+pub fn read(path: &Path) -> Option<Option<String>> {
     match std::fs::read(path) {
         Ok(raw) => Some(Some(String::from_utf8(raw).ok()?.replace("\r\n", "\n").replace('\r', "\n"))),
         Err(_) if !path.exists() => Some(None),
@@ -97,10 +103,7 @@ pub fn knowledge(session: &Session, home: &Path, project: &str, question: &str, 
     if budget <= 0 || wanted.len() < 2 {
         return Some(Knowledge::default());
     }
-    let folder = folder(home, project).join("conocimiento");
-    if folder.ancestors().take(3).any(Path::is_symlink) {
-        return None;
-    }
+    let folder = knowledge_folder(home, project)?;
     let mut files = Vec::new();
     for entry in std::fs::read_dir(&folder).into_iter().flatten() {
         let entry = entry.ok()?;

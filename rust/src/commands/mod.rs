@@ -10,6 +10,7 @@ mod ask_audit;
 mod commit;
 mod delegate;
 mod duel;
+mod given;
 mod lists;
 mod map;
 mod models;
@@ -17,23 +18,29 @@ mod notes;
 mod permissions;
 mod plan;
 mod plan_run;
+mod projects;
 mod quota;
 mod report;
 mod review;
 pub mod search;
+mod settings;
 mod show;
+mod tasks;
+mod templates;
 pub mod today;
 mod usage;
 
 use std::io::{Write, stdout};
+use std::path::Path;
 use std::process::ExitCode;
 
 use serde_json::{Map, Value};
 
 use crate::config::home;
-use crate::db::Cell;
+use crate::db::{Cell, Db, Error};
 use crate::json::float;
 use crate::messages::Texts;
+use crate::send::store::change;
 use crate::session::Session;
 use crate::term::{Icon, Row, Theme, Tone};
 use crate::text::{is_blank, lines, squeeze};
@@ -55,8 +62,14 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
         ["duel", ref args @ ..] => return duel::duel(&duel::DuelArgs::parse(args)?, &home(), plain),
         ["delegate", ref args @ ..] => return delegate::delegate(&delegate::DelegateArgs::parse(args)?, &home(), plain),
         ["plan", ref args @ ..] => return plan::plan(&plan::PlanArgs::parse(args)?, &home(), plain),
-        _ if end < words.len() => return None,
+        ["project", ref args @ ..] => return projects::project(args, &home(), plain),
         _ => {}
+    }
+    if let Some(text) = decided(&rest, &home(), plain) {
+        return Some(print(&text));
+    }
+    if end < words.len() {
+        return None;
     }
     if let ["app" | "ui", ref args @ ..] = words[..] {
         return app::run(words[0] == "app", app::port(args)?);
@@ -71,7 +84,7 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
         ["today"] => today::today(&Session::open(&home())?, &theme())?,
         ["today", "--json"] => today::json(&Session::open(&home())?)?,
         ["quota"] | ["quota", "show"] => quota::quota(&Session::open(&home())?, &theme())?,
-        ["account"] | ["account", "show"] => account::accounts(&Session::open(&home())?, &theme())?,
+        ["account"] | ["account", "show"] => account::accounts(&Session::open(&home())?, &theme(), Vec::new())?,
         ["models"] => models::models(&Session::open(&home())?, &home(), &theme())?,
         ["usage", ref args @ ..] => usage::usage(&usage::UsageArgs::parse(args)?, &Session::open(&home())?, &home(), &theme())?,
         ["report", ref args @ ..] => report::report(&report::ReportArgs::parse(args)?, &Session::open(&home())?, &theme())?,
@@ -93,6 +106,40 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
         _ => return None,
     };
     Some(print(&text))
+}
+
+/// The commands that only keep something the user decides.
+fn decided(words: &[&str], home: &Path, is_plain: bool) -> Option<String> {
+    let theme = Theme::for_stdout(is_plain);
+    let session = || Session::open(home);
+    match *words {
+        ["cancel", ref args @ ..] => tasks::cancel(args, &session()?, &theme),
+        ["dismiss", ref args @ ..] => tasks::dismiss(args, &session()?, &theme),
+        ["verdict", ref args @ ..] => tasks::verdict(args, &session()?, home, &theme),
+        ["reconcile"] => tasks::reconcile(&session()?, &theme),
+        ["note", "add", ref args @ ..] => notes::add(args, &session()?, &theme),
+        ["note", "close", id] => notes::close(id, &session()?, &theme),
+        ["memory", action @ ("accept" | "reject"), id] => notes::decide(action, id, &session()?, &theme),
+        ["account", "set", ref args @ ..] => account::set(args, &session()?, &theme),
+        ["quota", "set", ref args @ ..] => quota::set(args, &session()?, &theme),
+        ["settings", ref args @ ..] => settings::settings(args, &session()?, home, &theme),
+        ["template", ref args @ ..] => templates::template(args, &session()?, &theme),
+        ["chat", ref args @ ..] => projects::chat(args, &session()?, &theme),
+        _ => None,
+    }
+}
+
+/// Keep something and say how things are now. With an answer that cannot be written here nothing is kept, so that the
+/// engine can do all of it.
+fn recorded(db: &Db, work: impl FnOnce() -> Option<String>) -> Option<String> {
+    change(db, || work().ok_or_else(|| Error::new("for the engine"))).ok()
+}
+
+/// A title and one line that says what was done.
+fn said(theme: &Theme, title: &str, about: &str, text: &str, tone: Tone) -> String {
+    let mut out = vec![theme.header(title, about), String::new()];
+    out.extend(theme.summary(text, tone));
+    out.join("\n")
 }
 
 /// A word that cannot be mistaken for an option.

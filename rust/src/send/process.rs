@@ -11,7 +11,7 @@ pub struct Started {
     job: system::Job,
 }
 
-pub use system::{ancestors, attempt_around, prepare, start};
+pub use system::{ancestors, attempt_around, prepare, start, started};
 
 /// The name that marks the processes of an attempt, whichever engine started it.
 #[cfg(windows)]
@@ -68,6 +68,9 @@ mod system {
         fn SetConsoleCtrlHandler(handler: Option<unsafe extern "system" fn(u32) -> i32>, add: i32) -> i32;
         fn GetStdHandle(stream: u32) -> Handle;
         fn SetHandleInformation(handle: Handle, mask: u32, flags: u32) -> i32;
+        fn OpenProcess(access: u32, inherit: i32, id: u32) -> Handle;
+        fn GetExitCodeProcess(process: Handle, code: *mut u32) -> i32;
+        fn GetProcessTimes(process: Handle, created: *mut u64, ended: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
     }
     #[link(name = "ntdll", kind = "raw-dylib")]
     unsafe extern "system" {
@@ -184,6 +187,28 @@ mod system {
         super::chain(processes()?, std::process::id())
     }
 
+    /// Nothing for a process that has ended. Inside, when it started, if the system tells.
+    pub fn started(id: u32) -> Option<Option<f64>> {
+        const MAY_LOOK: u32 = 0x1000;
+        const RUNNING: u32 = 259;
+        /// From 1601, where Windows starts to count, to 1970.
+        const EPOCH: f64 = 11_644_473_600.0;
+        let (mut code, mut times) = (0, [0u64; 4]);
+        // SAFETY: the pointers are to local values of the declared types, and the handle is closed once.
+        let is_known = unsafe {
+            let process = OpenProcess(MAY_LOOK, 0, id);
+            if process.is_null() {
+                return None;
+            }
+            GetExitCodeProcess(process, &mut code);
+            let [created, ended, kernel, user] = &mut times;
+            let is_known = GetProcessTimes(process, created, ended, kernel, user) != 0;
+            CloseHandle(process);
+            is_known
+        };
+        (code == RUNNING).then(|| is_known.then(|| times[0] as f64 / 1e7 - EPOCH))
+    }
+
     /// Before the first attempt. Ctrl+C stops the ones in progress, which are closed properly, instead of leaving them
     /// behind. And they do not get the output of this program, which would stay open while anything they started lives.
     pub fn prepare() {
@@ -215,6 +240,8 @@ mod system {
         fn setsid() -> c_int;
         fn killpg(group: c_int, signal: c_int) -> c_int;
         fn signal(signal: c_int, handler: extern "C" fn(c_int)) -> usize;
+        fn kill(process: c_int, signal: c_int) -> c_int;
+        fn sysconf(name: c_int) -> std::ffi::c_long;
     }
 
     pub fn start(command: &mut Command, _is_attempt: bool) -> io::Result<Started> {
@@ -256,6 +283,22 @@ mod system {
             out.push(super::Process { id, parent, name: name.to_lowercase() });
         }
         super::chain(out, std::process::id())
+    }
+
+    /// Nothing for a process that has ended. Inside, when it started, if the system tells.
+    pub fn started(id: u32) -> Option<Option<f64>> {
+        const TICKS: c_int = 2;
+        let id = c_int::try_from(id).ok().filter(|&id| id > 0)?;
+        // SAFETY: both only take numbers, and the signal 0 is only a question.
+        let (lives, ticks) = unsafe { (kill(id, 0) == 0, sysconf(TICKS)) };
+        let start = || {
+            let about = String::from_utf8_lossy(&std::fs::read(format!("/proc/{id}/stat")).ok()?).into_owned();
+            let after: f64 = about.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()?;
+            let system = std::fs::read_to_string("/proc/stat").ok()?;
+            let boot: f64 = system.lines().find_map(|line| line.strip_prefix("btime"))?.trim().parse().ok()?;
+            (ticks > 0).then(|| boot + after / ticks as f64)
+        };
+        lives.then(start)
     }
 
     pub fn prepare() {
@@ -305,6 +348,14 @@ mod tests {
         assert_eq!(ids(&[(1, 3), (2, 1), (3, 2)], 3), [2, 1]);
         assert_eq!(ids(&[(0, 0), (5, 0)], 5), [0]);
         assert!(ids(&[(1, 0)], 7).is_empty());
+    }
+
+    #[test]
+    fn a_process_that_has_ended_is_not_running() {
+        let now = crate::clock::now();
+        let start = started(std::process::id()).unwrap();
+        assert!(cfg!(target_os = "macos") || start.is_some_and(|start| (now - 600.0..now + 1.0).contains(&start)), "{start:?}");
+        assert_eq!(started(u32::MAX - 1), None);
     }
 
     #[test]

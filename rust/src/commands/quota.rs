@@ -1,12 +1,29 @@
 //! The plan windows of each provider, as they were last seen.
 
-use super::{Session, model_name, shown};
+use super::given::Given;
+use super::{Session, days, model_name, recorded, shown};
 use crate::clock::{moment, now, on_calendar};
 use crate::db::Cell;
 use crate::term::{DETAIL_COLUMN, Icon, NAME_WIDTH, Row, Theme, Tone};
 use crate::text::is_space;
 
 const DAY: f64 = 86_400.0;
+
+/// Keep what the user saw in the page of a provider.
+pub fn set(words: &[&str], session: &Session, theme: &Theme) -> Option<String> {
+    let known = [("--remaining", "left", true), ("--window", "window", true), ("--resets", "resets", true), ("--source", "source", true)];
+    let given = Given::parse(words, 1..=1, &known)?;
+    let left = given.one("left").and_then(days).filter(|left| *left <= 100.0)?;
+    let state = if left <= session.reserve()? { "limited" } else { "available" };
+    let text = |name| given.one(name).map_or(Cell::Null, Cell::from);
+    let source = given.one("source").unwrap_or("observación manual del usuario");
+    let sql = "INSERT INTO quota_obs(provider,window,unit,remaining,resets_at,state,source,observed_at) VALUES(?,?,'%',?,?,?,?,?)";
+    let cells = [given.places[0].into(), text("window"), Cell::Real(left), text("resets"), state.into(), source.into(), Cell::Real(now())];
+    recorded(&session.db, || {
+        session.db.query(sql, &cells).ok()?;
+        quota(session, theme)
+    })
+}
 
 pub fn quota(session: &Session, theme: &Theme) -> Option<String> {
     let texts = &session.texts;

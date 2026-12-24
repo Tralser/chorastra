@@ -3,6 +3,7 @@
 
 mod chats;
 mod state;
+pub mod tests;
 
 use std::path::Path;
 use std::sync::Arc;

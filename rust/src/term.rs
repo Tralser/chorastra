@@ -339,6 +339,11 @@ impl Theme {
         out + &self.style(&ellipsis, Tone::Faint)
     }
 
+    /// Cut a line to the width of the terminal.
+    pub fn fit(&self, line: &str) -> String {
+        self.truncate(line, self.width)
+    }
+
     pub fn header(&self, title: &str, right: &str) -> String {
         let left = format!(
             "  {} {}  {}  {}",

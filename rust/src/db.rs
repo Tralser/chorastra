@@ -172,6 +172,11 @@ impl Db {
         }
     }
 
+    /// How many rows the last change touched.
+    pub fn changed(&self) -> Result<i64, Error> {
+        Ok(self.query("SELECT changes()", &[])?.first().map_or(0, |row| row[0].int()))
+    }
+
     pub fn columns(&self, table: &str) -> Vec<String> {
         let rows = self.query("SELECT name FROM pragma_table_info(?)", &[table.into()]).unwrap_or_default();
         rows.iter().map(|row| row[0].text().to_owned()).collect()

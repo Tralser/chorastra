@@ -27,8 +27,13 @@ pub fn new_id(kind: char) -> Result<String, Error> {
 }
 
 fn event(db: &Db, kind: &str, task: &str, attempt: Option<&str>, data: Value) -> Result<(), Error> {
-    let attempt = attempt.map_or(Cell::Null, Cell::from);
-    let cells = [Cell::Real(now()), task.into(), attempt, kind.into(), line(&data).as_str().into()];
+    tell(db, kind, Some(task), attempt, data)
+}
+
+/// Record that something happened, about a task or not.
+pub fn tell(db: &Db, kind: &str, task: Option<&str>, attempt: Option<&str>, data: Value) -> Result<(), Error> {
+    let cell = |id: Option<&str>| id.map_or(Cell::Null, Cell::from);
+    let cells = [Cell::Real(now()), cell(task), cell(attempt), kind.into(), line(&data).as_str().into()];
     db.query("INSERT INTO events(ts,task_id,attempt_id,type,data) VALUES(?,?,?,?,?)", &cells).map(drop)
 }
 
@@ -170,6 +175,18 @@ pub fn add_and_tell(db: &Db, task: &str, kind: &str, new: &Value, told: Value) -
     })
 }
 
+/// Record how some tests ended, next to the ones of the other folder.
+pub fn add_tests(db: &Db, task: &str, scope: &str, result: &Value) -> Result<(), Error> {
+    change(db, || {
+        let rows = db.query("SELECT meta FROM tasks WHERE id=?", &[task.into()])?;
+        let meta = rows.first().and_then(|row| object(&row[0])).ok_or_else(|| Error::new("no task"))?;
+        let mut tests = meta.get("pruebas").and_then(Value::as_object).cloned().unwrap_or_default();
+        tests.insert(scope.to_owned(), result.clone());
+        extend_meta(db, task, &json!({ "pruebas": tests }))?;
+        event(db, "agent.pruebas", task, None, json!({"alcance": scope, "rc": result["rc"]}))
+    })
+}
+
 fn extend_meta(db: &Db, task: &str, new: &Value) -> Result<(), Error> {
     let rows = db.query("SELECT meta FROM tasks WHERE id=?", &[task.into()])?;
     let mut meta = rows.first().and_then(|row| object(&row[0])).ok_or_else(|| Error::new("no task"))?;
@@ -214,6 +231,24 @@ pub fn running(db: &Db, task: &str, attempt: &str, process: u32) -> Result<(), E
         let cells = [Cell::Real(now()), task.into()];
         db.query("UPDATE tasks SET status='running', updated_at=? WHERE id=? AND status='queued'", &cells)?;
         event(db, "attempt.running", task, Some(attempt), json!({ "pid": process }))
+    })
+}
+
+/// Ask whoever runs a task to stop.
+pub fn request_cancel(db: &Db, task: &str) -> Result<(), Error> {
+    change(db, || {
+        db.query("UPDATE tasks SET cancel_requested=1, updated_at=? WHERE id=?", &[Cell::Real(now()), task.into()])?;
+        event(db, "task.cancel_requested", task, None, json!({}))
+    })
+}
+
+/// Take an attempt from a program that is gone, unless somebody has changed it meanwhile.
+pub fn take_from(db: &Db, attempt: &str, status: &str, process: &Cell) -> Result<bool, Error> {
+    change(db, || {
+        let same = "id=? AND status=? AND COALESCE(pid,-1)=COALESCE(?,-1)";
+        let cells = [attempt.into(), status.into(), process.clone()];
+        db.query(&format!("UPDATE attempts SET status='reconciling' WHERE {same}"), &cells)?;
+        Ok(db.changed()? > 0)
     })
 }
 

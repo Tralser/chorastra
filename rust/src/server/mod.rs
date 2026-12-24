@@ -159,6 +159,11 @@ impl Server {
             self.worker.retry();
             return Response::json(200, &self.worker.status());
         }
+        if path == "/api/pruebas"
+            && let Some(answer) = api::tests::run(&self.home, body)
+        {
+            return Response::json(200, &answer);
+        }
         let answer = self.worker.forward(request, body);
         let restart = |answer: &Response| serde_json::from_slice::<Value>(&answer.body).is_ok_and(|answer| answer["restart"] == true);
         if path == "/api/app-restart" && answer.status == 200 && restart(&answer) {
