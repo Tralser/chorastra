@@ -602,6 +602,11 @@ class TestClaudeQuota(Base):
         self.assertTrue(res.ok)
         self.assertEqual(res.usage["quota_obs"], [])
 
+    def test_an_answer_with_unicode_line_separators_is_not_lost(self):
+        result = {"type": "result", "subtype": "success", "is_error": False, "result": "one\u2028two\x85three", "usage": {}}
+        res = ad.Claude().parse('{"type": "system"}\n' + json.dumps(result, ensure_ascii=False) + "\n", "", 0)
+        self.assertEqual((res.ok, res.output), (True, result["result"]))
+
 
 class TestCodexQuota(Base):
     """account/rateLimits/read yields quota windows; an official reading supersedes earlier manual data."""

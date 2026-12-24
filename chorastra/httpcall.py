@@ -56,7 +56,7 @@ def main():
                 data = json.loads(r.read())
                 out = None
     except urllib.error.HTTPError as e:
-        return fail(f"HTTP {e.code}: {e.read(500)!r}", "rate_limited" if e.code == 429 else "provider_error")
+        return fail(f"HTTP {e.code}: {e.read(500).decode('utf-8', 'replace')}", "rate_limited" if e.code == 429 else "provider_error")
     except (urllib.error.URLError, ConnectionError, TimeoutError) as e:
         return fail(messages.text("err_http_down", detail=e), "unavailable")
     except (http.client.HTTPException, json.JSONDecodeError, OSError) as e:

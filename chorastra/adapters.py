@@ -148,7 +148,7 @@ def classify_failure(text: str) -> str:
 
 def json_lines(stdout: str):
     """JSON dict events from a JSONL stream, possibly truncated mid-line during live reading."""
-    for line in stdout.splitlines():
+    for line in stdout.split("\n"):
         try:
             ev = json.loads(line)
         except ValueError:
@@ -247,7 +247,7 @@ class Codex(Adapter):
 
     def parse(self, stdout, stderr, rc):
         texts, usage, tid, errors, completed = [], {}, None, [], False
-        for line in stdout.splitlines():
+        for line in stdout.split("\n"):
             try:
                 ev = json.loads(line)
             except json.JSONDecodeError:
@@ -358,7 +358,7 @@ class Antigravity(Adapter):
     def parse(self, stdout, stderr, rc):
         text = stdout.strip()
         data = None
-        for candidate in (text, text.splitlines()[-1] if text else ""):
+        for candidate in (text, text.split("\n")[-1]):
             try:
                 data = json.loads(candidate)
                 break
@@ -467,7 +467,7 @@ class Claude(Adapter):
         except json.JSONDecodeError:
             pass
         if data is None:                              # stream-json: one event per line
-            for line in stdout.splitlines():
+            for line in stdout.split("\n"):
                 try:
                     ev = json.loads(line)
                 except json.JSONDecodeError:
@@ -541,7 +541,7 @@ class HttpLocal(Adapter):
         return Spec([sys.executable, "-B", "-m", "chorastra.httpcall"], json.dumps(payload), clean_env())
 
     def parse(self, stdout, stderr, rc):
-        lines = [x for x in stdout.splitlines() if x.strip()]
+        lines = [x for x in stdout.split("\n") if x.strip()]
         try:
             data = json.loads(lines[-1]) if lines else None      # with streaming, the result is the last line
         except json.JSONDecodeError:
@@ -571,7 +571,7 @@ class Fake(Adapter):
     def parse(self, stdout, stderr, rc):
         if rc != 0:
             return Result(False, "", {}, None, classify_failure(stderr), stderr[-2000:])
-        data = json.loads([x for x in stdout.splitlines() if x.strip()][-1])
+        data = json.loads([x for x in stdout.split("\n") if x.strip()][-1])
         return Result(True, data["output"], data["usage"], data.get("id"))
 
     def partial(self, stdout):
