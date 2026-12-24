@@ -33,11 +33,23 @@ impl Tests {
         let Some(words) = rules.get("pruebas").filter(|words| is_set(Some(words))) else { return Some(None) };
         let words = words.as_array()?.iter().map(|word| word.as_str().map(str::to_owned)).collect::<Option<Vec<_>>>()?;
         let seconds = rules.get("pruebas_timeout_s").map_or(Some(600), Value::as_u64)?;
-        let sound = words.len() <= 64 && words.iter().all(|word| !word.contains('\0') && length(word) <= 2000) && !is_blank(&words[0]);
+        Self::new(words, seconds).map(Some)
+    }
+
+    /// Some words that name a program and what it gets, and the most that it may take.
+    pub fn new(words: Vec<String>, seconds: u64) -> Option<Self> {
+        let sound = (1..=64).contains(&words.len())
+            && words.iter().all(|word| !word.contains('\0') && length(word) <= 2000)
+            && !is_blank(&words[0]);
         // The engine knows more ways to name a program with its folder.
         let named = Path::new(&words[0]);
         let sound = sound && (named.components().count() < 2 || named.is_absolute() && named.is_file());
-        (sound && (1..=3600).contains(&seconds)).then_some(Some(Tests { words, seconds }))
+        (sound && (1..=3600).contains(&seconds)).then_some(Tests { words, seconds })
+    }
+
+    /// Whether the program that they name is here.
+    pub fn can_start(&self, texts: &'static Texts) -> bool {
+        self.program(texts).is_ok()
     }
 
     /// Run them in a folder. `kept` is a file for what they write, which is deleted at the end.
@@ -106,8 +118,8 @@ impl Tests {
     }
 }
 
-/// The Python of the user: the one of the engine, unless it is the private copy of the installer.
-fn python() -> Option<PathBuf> {
+/// The Python of the user, for the code of their projects: the one of the engine, unless it is the private copy of the installer.
+pub fn python() -> Option<PathBuf> {
     let named = PathBuf::from(engine::python());
     let own = if named.is_absolute() { Some(named).filter(|path| path.is_file()) } else { program(&named.to_string_lossy()) };
     // Windows has an empty file with this name that only opens its store.

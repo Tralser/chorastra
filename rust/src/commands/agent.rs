@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
@@ -24,7 +25,7 @@ use crate::permissions;
 use crate::plans;
 use crate::review::copy::Work;
 use crate::review::scope::blocked;
-use crate::send::client::{self, Client, Content, Kind};
+use crate::send::client::{self, Call, Client, Content, Kind};
 use crate::send::files::{Rules, real};
 use crate::send::guard::Around;
 use crate::send::progress::{self, Progress};
@@ -41,7 +42,7 @@ const PLAN_NOTE: &str = "Do not edit files. Return a concrete plan listing files
 /// How a model says that it needs to see something else.
 const NEEDS: &str = "NEED:";
 /// The longest that an agent works, in seconds, if nobody says otherwise.
-const PATIENCE: f64 = 1800.0;
+pub const PATIENCE: f64 = 1800.0;
 
 #[derive(Default, Debug, PartialEq)]
 pub struct AgentArgs<'a> {
@@ -108,33 +109,35 @@ impl<'a> AgentArgs<'a> {
 }
 
 /// What somebody wants an agent to do.
-struct Order<'a> {
-    folder: PathBuf,
-    task: &'a str,
-    provider: &'a str,
-    model: Option<&'a str>,
-    effort: Option<&'a str>,
-    data: &'a str,
-    patience: Duration,
-    project: &'a str,
-    session: Option<&'a str>,
-    mode: Option<&'static str>,
+#[derive(Default)]
+pub struct Order<'a> {
+    pub folder: PathBuf,
+    pub task: &'a str,
+    pub provider: &'a str,
+    pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
+    pub data: &'a str,
+    pub patience: Duration,
+    pub project: &'a str,
+    pub session: Option<&'a str>,
+    pub mode: Option<&'static str>,
     /// Whether the user accepts what it will cost.
-    confirms: bool,
-    allowed: &'a [&'a str],
-    denied: &'a [&'a str],
+    pub confirms: bool,
+    pub allowed: &'a [&'a str],
+    pub denied: &'a [&'a str],
+    /// The duel that this agent takes part in.
+    pub duel: Option<&'a str>,
     /// A task whose copy goes on.
-    copy_of: Option<&'a str>,
+    pub copy_of: Option<&'a str>,
     /// What the step before this one did.
-    handoff: Option<&'a str>,
+    pub handoff: Option<&'a str>,
     /// Whether the client has to read the folder by itself.
-    full: bool,
+    pub full: bool,
 }
 
 /// What is known once everything has been checked.
 struct Ready<'a> {
     order: &'a Order<'a>,
-    session: &'a Session,
     home: &'a Path,
     rules: Rules,
     client: Client,
@@ -149,134 +152,175 @@ struct Ended {
     output: String,
 }
 
+/// An agent that can start. Nothing is recorded about it yet, and its new copy is deleted if it never does.
+pub struct Prepared<'a> {
+    ready: Ready<'a>,
+    pub id: String,
+    /// Nothing when it goes on with the copy of another task.
+    new: Option<Copy>,
+    folder: PathBuf,
+    /// What is known about the copy.
+    about: Value,
+    meta: Value,
+    prompt: String,
+    /// The files that the message has whole.
+    whole_files: Vec<String>,
+    call: Call,
+    is_direct: bool,
+    /// What the user has accepted to spend, over the limit.
+    spent: Option<Value>,
+}
+
 /// Do what an order says. Nothing when the engine has to do it, or to say why it cannot be done: then nothing is left
 /// behind. Inside, the new task, or what went wrong once it had begun.
 fn work(order: &Order, session: &Session, home: &Path, theme: &Theme, is_shown: bool) -> Option<Result<Work, Error>> {
-    Around::look(&session.db)?;
-    let settings = &session.settings;
-    let provider = plans::providers(session, home)?.into_iter().find(|provider| provider.name == order.provider)?;
-    if provider.commercial && !matches!(order.provider, "claude" | "agy") || !plans::allowed_data(session, &provider).contains(&order.data)
-    {
-        return None;
-    }
-    let own = permissions::of(&permissions::read(home)?, permissions::name(order.project)?);
-    let mode = order.mode.or(own.get("modo")?.as_str())?;
-    let mode = permissions::MODES.into_iter().find(|(_, own)| *own == mode)?;
-    let edits = mode.0 == "edit";
-    let tools = own.get("herramientas").filter(|tools| !tools.is_null());
-    let tools = tools.map_or(Some(None), |tools| tools.as_array()?.iter().map(Value::as_str).collect::<Option<Vec<_>>>().map(Some))?;
-    let memory = project::memory(session, home, order.project, order.task, &[])?;
-    let handoff = order.handoff.map(|text| text.trim_matches(is_space)).filter(|text| !text.is_empty());
-    let task = handoff.map_or_else(|| order.task.to_owned(), |text| format!("Previous step summary:\n{text}\n\nTask:\n{}", order.task));
-    let note = if edits { EDITS_NOTE } else { PLAN_NOTE };
-    let mut prompt = format!("{task}\n\n{note}");
-    if !memory.is_empty() {
-        prompt = format!("## Project memory\n{memory}\n\n## Task\n{prompt}");
-    }
-    let mut spent = None;
-    if let Some(limit) = own.get("umbral_tokens").filter(|limit| provider.commercial && !limit.is_null()) {
-        let limit = limit.as_i64()?;
-        let fixed = plans::fixed_cost(&session.db, order.provider)?;
-        let total = if fixed.is_null() { None } else { Some(fixed["tokens"].as_i64()? + (length(&prompt) / 4) as i64) };
-        if total.is_none_or(|total| total > limit) {
-            if !order.confirms {
-                return None;
-            }
-            spent = Some(json!({"total": total, "umbral": limit}));
-        }
-    }
-    let ready = Ready {
-        order,
-        session,
-        home,
-        rules: Rules::read(home)?,
-        client: Client::new(provider, session)?,
-        edits,
-        scope: scope(home, order.project, None, (order.allowed, order.denied))?,
-        tests: if edits { Tests::of(&own)? } else { None },
-    };
-    let is_local = !ready.client.provider.commercial;
-    if !is_local {
-        ready.client.complete(order.model, order.effort)?;
-        client::executable(order.provider)?;
-    }
-    let id = store::new_id('T').ok()?;
-    let mut new = None;
-    let (folder, about) = match order.copy_of {
-        Some(other) => ready.copy_of(other)?,
-        None => {
-            let copy = new.insert(Copy::new(&ready.rules, home, &order.folder, &id)?);
-            (copy.folder.clone(), copy.about.clone())
-        }
-    };
-    let request = Request { rules: &ready.rules, folder: &folder, task: &task, memory: &memory, edits };
-    let may_be_direct = !is_local
-        && !order.full
-        && tools.is_none()
-        && settings.get("agent_direct") != Some(&Value::Bool(false))
-        && !failed_before(session, order.task)?;
-    let mut message = None;
-    if is_local {
-        message = Some(request.message(&LOCAL)?);
-    } else if may_be_direct {
-        message = request.direct(ready.client.provider.max_chars)?;
-    }
-    // A message with many quotes may not fit on a command line: then the client reads the files by itself.
-    let model = ready.client.complete(order.model, order.effort)?;
-    let call = message
-        .as_ref()
-        .and_then(|message| ready.client.call(session, &Content { text: &message.text, images: &[] }, model.as_deref(), order.effort));
-    let is_direct = !is_local && call.is_some();
-    let call = match call {
-        Some(call) => call,
-        None if is_local => return None,
-        None => {
-            message = None;
-            let place = client::Work { folder: &folder, mode: mode.1, tools: tools.as_deref() };
-            ready.client.work(&prompt, model.as_deref(), order.effort, &place)?
-        }
-    };
-    let mut meta = Map::new();
-    let mut tell = |name: &str, value: Value| meta.insert(name.to_owned(), value);
-    tell("data", order.data.into());
-    tell("project", order.project.into());
-    tell("mode", mode.0.into());
-    tell("proyecto", order.project.into());
-    tell("modo", mode.1.into());
-    if is_local {
-        tell("local_agent", true.into());
-    }
-    if let Some(other) = order.copy_of {
-        tell("continued_from", other.into());
-    }
-    if let Some(handoff) = handoff {
-        tell("handoff", handoff.into());
-    }
-    let (allowed, denied) = &ready.scope;
-    if !allowed.is_empty() || !denied.is_empty() {
-        tell("scope", json!({"allow": allowed, "deny": denied}));
-    }
-    if let Some(chat) = order.session {
-        tell("session", chat.into());
-    }
-    let attempt = store::NewAttempt { provider: order.provider, model: order.model, simulated: false };
-    let task = store::NewTask {
-        kind: "agent",
-        objective: order.task,
-        parent: None,
-        attempts: &[attempt],
-        prompt: order.task,
-        meta: &Value::Object(meta),
-    };
-    let attempts = store::create_as(&session.db, &id, &task).ok()?;
-
+    let mut agent = Prepared::new(order, session, home)?;
+    let attempts = agent.record(session).ok()?;
     // From here on the task is recorded, so this program sees it through.
-    if let Some(copy) = &mut new {
-        copy.keep();
-    }
     process::prepare();
-    let (prompt, whole_files) = message.map_or((prompt, Vec::new()), |message| (message.text, message.whole_files));
-    let run = || {
+    Some(agent.run(session, &attempts, theme, is_shown))
+}
+
+impl<'a> Prepared<'a> {
+    /// Check everything and make the copy. Nothing when the engine has to do it or to say why it cannot be done.
+    pub fn new(order: &'a Order<'a>, session: &Session, home: &'a Path) -> Option<Self> {
+        Around::look(&session.db)?;
+        let settings = &session.settings;
+        let provider = plans::providers(session, home)?.into_iter().find(|provider| provider.name == order.provider)?;
+        if provider.commercial && !matches!(order.provider, "claude" | "agy")
+            || !plans::allowed_data(session, &provider).contains(&order.data)
+        {
+            return None;
+        }
+        let own = permissions::of(&permissions::read(home)?, permissions::name(order.project)?);
+        let mode = order.mode.or(own.get("modo")?.as_str())?;
+        let mode = permissions::MODES.into_iter().find(|(_, own)| *own == mode)?;
+        let edits = mode.0 == "edit";
+        let tools = own.get("herramientas").filter(|tools| !tools.is_null());
+        let tools = tools.map_or(Some(None), |tools| tools.as_array()?.iter().map(Value::as_str).collect::<Option<Vec<_>>>().map(Some))?;
+        let memory = project::memory(session, home, order.project, order.task, &[])?;
+        let handoff = order.handoff.map(|text| text.trim_matches(is_space)).filter(|text| !text.is_empty());
+        let task = handoff.map_or_else(|| order.task.to_owned(), |text| format!("Previous step summary:\n{text}\n\nTask:\n{}", order.task));
+        let note = if edits { EDITS_NOTE } else { PLAN_NOTE };
+        let mut prompt = format!("{task}\n\n{note}");
+        if !memory.is_empty() {
+            prompt = format!("## Project memory\n{memory}\n\n## Task\n{prompt}");
+        }
+        let mut spent = None;
+        if let Some(limit) = own.get("umbral_tokens").filter(|limit| provider.commercial && !limit.is_null()) {
+            let limit = limit.as_i64()?;
+            let fixed = plans::fixed_cost(&session.db, order.provider)?;
+            let total = if fixed.is_null() { None } else { Some(fixed["tokens"].as_i64()? + (length(&prompt) / 4) as i64) };
+            if total.is_none_or(|total| total > limit) {
+                if !order.confirms {
+                    return None;
+                }
+                spent = Some(json!({"total": total, "umbral": limit}));
+            }
+        }
+        let ready = Ready {
+            order,
+            home,
+            rules: Rules::read(home)?,
+            client: Client::new(provider, session)?,
+            edits,
+            scope: scope(home, order.project, None, (order.allowed, order.denied))?,
+            tests: if edits { Tests::of(&own)? } else { None },
+        };
+        let is_local = !ready.client.provider.commercial;
+        if !is_local {
+            ready.client.complete(order.model, order.effort)?;
+            client::executable(order.provider)?;
+        }
+        let id = store::new_id('T').ok()?;
+        let mut new = None;
+        let (folder, about) = match order.copy_of {
+            Some(other) => ready.copy_of(session, other)?,
+            None => {
+                let copy = new.insert(Copy::new(&ready.rules, home, &order.folder, &id)?);
+                (copy.folder.clone(), copy.about.clone())
+            }
+        };
+        let request = Request { rules: &ready.rules, folder: &folder, task: &task, memory: &memory, edits };
+        let may_be_direct = !is_local
+            && !order.full
+            && tools.is_none()
+            && settings.get("agent_direct") != Some(&Value::Bool(false))
+            && !failed_before(session, order.task)?;
+        let mut message = None;
+        if is_local {
+            message = Some(request.message(&LOCAL)?);
+        } else if may_be_direct {
+            message = request.direct(ready.client.provider.max_chars)?;
+        }
+        // A message with many quotes may not fit on a command line: then the client reads the files by itself.
+        let model = ready.client.complete(order.model, order.effort)?;
+        let call = message
+            .as_ref()
+            .and_then(|message| ready.client.call(session, &Content { text: &message.text, images: &[] }, model.as_deref(), order.effort));
+        let is_direct = !is_local && call.is_some();
+        let call = match call {
+            Some(call) => call,
+            None if is_local => return None,
+            None => {
+                message = None;
+                let place = client::Work { folder: &folder, mode: mode.1, tools: tools.as_deref() };
+                ready.client.work(&prompt, model.as_deref(), order.effort, &place)?
+            }
+        };
+        let mut meta = Map::new();
+        let mut tell = |name: &str, value: Value| meta.insert(name.to_owned(), value);
+        tell("data", order.data.into());
+        tell("project", order.project.into());
+        tell("mode", mode.0.into());
+        tell("proyecto", order.project.into());
+        tell("modo", mode.1.into());
+        if is_local {
+            tell("local_agent", true.into());
+        }
+        if let Some(other) = order.copy_of {
+            tell("continued_from", other.into());
+        }
+        if let Some(handoff) = handoff {
+            tell("handoff", handoff.into());
+        }
+        let (allowed, denied) = &ready.scope;
+        if !allowed.is_empty() || !denied.is_empty() {
+            tell("scope", json!({"allow": allowed, "deny": denied}));
+        }
+        if let Some(duel) = order.duel {
+            tell("duel", duel.into());
+        }
+        if let Some(chat) = order.session {
+            tell("session", chat.into());
+        }
+        let (prompt, whole_files) = message.map_or((prompt, Vec::new()), |message| (message.text, message.whole_files));
+        Some(Prepared { ready, id, new, folder, about, meta: Value::Object(meta), prompt, whole_files, call, is_direct, spent })
+    }
+
+    /// Write the task down, with its only attempt.
+    pub fn record(&mut self, session: &Session) -> Result<Vec<String>, Error> {
+        let order = self.ready.order;
+        let attempt = store::NewAttempt { provider: order.provider, model: order.model, simulated: false };
+        let task = store::NewTask {
+            kind: "agent",
+            objective: order.task,
+            parent: None,
+            attempts: &[attempt],
+            prompt: order.task,
+            meta: &self.meta,
+        };
+        let attempts = store::create_as(&session.db, &self.id, &task)?;
+        if let Some(copy) = &mut self.new {
+            copy.keep();
+        }
+        Ok(attempts)
+    }
+
+    /// Let it work and look at what it did. The database is the one of the thread where it runs.
+    pub fn run(self, session: &Session, attempts: &[String], theme: &Theme, is_shown: bool) -> Result<Work, Error> {
+        let Prepared { ready, id, folder, about, prompt, whole_files, call, is_direct, spent, .. } = self;
+        let (order, home) = (ready.order, ready.home);
         if let Some(spent) = spent {
             approve(&session.db, &id, "gasto", spent)?;
         }
@@ -285,19 +329,17 @@ fn work(order: &Order, session: &Session, home: &Path, theme: &Theme, is_shown: 
             store::add_to_meta(&session.db, &id, "agent.direct", "direct_edit", &true.into())?;
         }
         let names = model_name(order.provider).to_owned();
-        let progress =
-            Progress { theme, texts: session.texts, names, streams: true, home, attempts: &attempts, work: progress::Work::Files };
+        let progress = Progress { theme, texts: session.texts, names, streams: true, home, attempts, work: progress::Work::Files };
         let running = [Attempt { id: &attempts[0], client: &ready.client, call }];
         let task = Task { id: &id, home, prompt: &prompt, patience: order.patience, texts: session.texts };
         progress.during(is_shown, || run::all(&task, &running));
-        if is_local || is_direct {
-            ready.finish(&id, &attempts[0], &folder, &whole_files)?;
+        if !ready.client.provider.commercial || is_direct {
+            ready.finish(session, &id, &attempts[0], &folder, &whole_files)?;
         }
-        ready.test(&id, &attempts[0], &folder)?;
+        ready.test(session, &id, &attempts[0], &folder)?;
         Work::of(&session.db, home, &ready.rules, &id)
             .ok_or_else(|| Error::new(session.texts.with("agent_err_not_workcopy", &[("task", &id)])))
-    };
-    Some(run())
+    }
 }
 
 /// Whether the same task was tried last in a single call that did not do it. Then the client reads the folder.
@@ -312,8 +354,8 @@ fn failed_before(session: &Session, task: &str) -> Option<bool> {
 
 impl Ready<'_> {
     /// The copy of another task, to go on with it: where to work, and what is known about it.
-    fn copy_of(&self, task: &str) -> Option<(PathBuf, Value)> {
-        let other = Work::of(&self.session.db, self.home, &self.rules, task)?;
+    fn copy_of(&self, session: &Session, task: &str) -> Option<(PathBuf, Value)> {
+        let other = Work::of(&session.db, self.home, &self.rules, task)?;
         let is_gone = ["discarded", "applied"].iter().any(|state| crate::json::is_set(other.meta.get(*state)));
         if is_gone || real(&self.order.folder)? != other.folder {
             return None;
@@ -324,16 +366,16 @@ impl Ready<'_> {
         Some((folder, about))
     }
 
-    fn ended(&self, attempt: &str) -> Result<Ended, Error> {
-        let rows = self.session.db.query("SELECT status, output FROM attempts WHERE id=?", &[attempt.into()])?;
+    fn ended(&self, session: &Session, attempt: &str) -> Result<Ended, Error> {
+        let rows = session.db.query("SELECT status, output FROM attempts WHERE id=?", &[attempt.into()])?;
         let row = rows.first().ok_or_else(|| Error::new("no attempt"))?;
         Ok(Ended { status: row[0].text().to_owned(), output: row[1].text().to_owned() })
     }
 
     /// Turn the answer of a model without tools into changes of the copy. An answer that does not do the task is a failure.
-    fn finish(&self, task: &str, attempt: &str, folder: &Path, whole_files: &[String]) -> Result<(), Error> {
-        let (texts, db) = (self.session.texts, &self.session.db);
-        let Ended { status, output } = self.ended(attempt)?;
+    fn finish(&self, session: &Session, task: &str, attempt: &str, folder: &Path, whole_files: &[String]) -> Result<(), Error> {
+        let (texts, db) = (session.texts, &session.db);
+        let Ended { status, output } = self.ended(session, attempt)?;
         if status != "succeeded" {
             return Ok(());
         }
@@ -376,12 +418,15 @@ impl Ready<'_> {
     }
 
     /// Run the tests that the user approved for the project, if the agent did its part.
-    fn test(&self, task: &str, attempt: &str, folder: &Path) -> Result<(), Error> {
+    fn test(&self, session: &Session, task: &str, attempt: &str, folder: &Path) -> Result<(), Error> {
         let Some(tests) = &self.tests else { return Ok(()) };
-        if self.ended(attempt)?.status != "succeeded" {
+        if self.ended(session, attempt)?.status != "succeeded" {
             return Ok(());
         }
-        let texts = self.session.texts;
+        // The agents of a duel may share what the tests use, so their tests go one at a time.
+        static TURN: Mutex<()> = Mutex::new(());
+        let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+        let texts = session.texts;
         let is_usable = real(folder).is_some_and(|folder| folder.is_dir() && self.rules.allows(&folder));
         let result = if is_usable {
             tests.run(folder, &run::folder(self.home, attempt).join("tests.txt"), texts)
@@ -389,7 +434,7 @@ impl Ready<'_> {
             tests.without_folder(texts)
         };
         let told = json!({"alcance": "copia", "rc": result["rc"]});
-        store::add_and_tell(&self.session.db, task, "agent.pruebas", &json!({"pruebas": {"copia": result}}), told)
+        store::add_and_tell(&session.db, task, "agent.pruebas", &json!({"pruebas": {"copia": result}}), told)
     }
 }
 
@@ -410,6 +455,7 @@ pub fn agent(args: &AgentArgs, home: &Path, is_plain: bool) -> Option<ExitCode> 
         confirms: args.confirms,
         allowed: &args.allowed,
         denied: &args.denied,
+        duel: None,
         copy_of: args.copy_of,
         handoff: args.handoff,
         full: args.full,
@@ -505,19 +551,13 @@ pub fn approve_plan(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCo
         folder: inner.split('/').filter(|part| !part.is_empty()).fold(plan.folder.clone(), |folder, part| folder.join(part)),
         task: &format!("{}\n\nApproved plan:\n{}", plan.objective, row[2].text()),
         provider: row[0].text(),
-        model: None,
-        effort: None,
         data: text("data").unwrap_or(Ok("personal")).ok()?,
         patience: Duration::from_secs_f64(PATIENCE),
         project: plan.project()?,
         session: text("session").transpose().ok()?,
         mode: Some("edicion"),
         confirms,
-        allowed: &[],
-        denied: &[],
-        copy_of: None,
-        handoff: None,
-        full: false,
+        ..Order::default()
     };
     let new = match work(&order, &session, home, &Theme::for_stderr(is_plain), !is_plain)? {
         Ok(new) => new,

@@ -134,6 +134,8 @@ class Models(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.asked.setdefault(body["model"], []).append(body)
         answer = self.answers[body["model"]]
+        if isinstance(answer, list):                # a different one each time
+            answer = answer[min(len(self.asked[body["model"]]), len(answer)) - 1]
         if isinstance(answer, dict):                # another one for plans
             answer = answer["plan" if "Return only a work plan" in json.dumps(body) else "step"]
         if answer is None:
@@ -149,7 +151,7 @@ class Models(BaseHTTPRequestHandler):
 
 class Launching(unittest.TestCase):
     """What a test needs to launch the same agents with both programs."""
-    CLIENT, ANSWER = CLIENT, CHANGE
+    CLIENT, ANSWER, SERVER = CLIENT, CHANGE, Models
 
     @classmethod
     def setUpClass(cls):
@@ -158,7 +160,7 @@ class Launching(unittest.TestCase):
         with mock.patch.object(test_rust_ask, "CLIENT", cls.CLIENT):
             if not test_rust_ask.install_clients(cls.tmp / "clients"):
                 raise unittest.SkipTest("There is no launcher for the simulated clients")
-        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), Models)
+        cls.server = ThreadingHTTPServer(("127.0.0.1", 0), cls.SERVER)
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
         cls.addClassCleanup(cls.server.server_close)
         cls.addClassCleanup(cls.server.shutdown)
@@ -208,9 +210,13 @@ class Launching(unittest.TestCase):
                              "STUB_NOTES": str(home / "notes"), "SOME_TOKEN": "x", "ANTHROPIC_API_KEY": "x", "COLUMNS": "100", "CHORASTRA_FICHA_AUTO": "0",
                              "PYTHONDONTWRITEBYTECODE": "1"} | case.get("env", {})
 
+    def names(self, home: Path) -> dict[str, str]:
+        """How to call some tasks and attempts. The rest get a number when they appear."""
+        return {}
+
     def left(self, home: Path, repo: Path, said: list, key: str) -> dict:
         """Everything that was written and asked, without what is never the same twice."""
-        ids: dict[str, str] = {}
+        ids = self.names(home)
 
         def settle(value):
             if isinstance(value, dict):
@@ -221,8 +227,8 @@ class Launching(unittest.TestCase):
                 value = value.decode("utf-8", "backslashreplace")
             if not isinstance(value, str):
                 return value
-            value = re.sub(r"[AT]-\d{8}-\d{6}-[0-9a-f]{6}", lambda m: ids.setdefault(m[0], f"<{m[0][0]}{len(ids)}>"), value)
-            value = re.sub(r'("(?:owner_)?pid": |"duracion": |"local_seconds": )[\d.]+', r"\1<n>", value)
+            value = re.sub(r"[AT]-\d{8}-\d{6}-[0-9a-f]{6}|D-[0-9a-f]{10}\b", lambda m: ids.setdefault(m[0], f"<{m[0][0]}{len(ids)}>"), value)
+            value = re.sub(r'("(?:owner_)?pid": |"duracion": |"local_seconds": |"seconds": ?|"duration_s": )[\d.]+', r"\1<n>", re.sub(r"(chorastra-hooks-)\w+", r"\1<n>", value))
             return re.sub(r"\b\d+\.\d+ ?s\b", "<s>", steady(value))
         with closing(sqlite3.connect(home / "chorastra.db")) as c:
             rows = {table: c.execute(f"SELECT {columns} FROM {table} WHERE {'task_id' if table != 'tasks' else 'id'} NOT LIKE '%old%' ORDER BY rowid").fetchall()
@@ -245,14 +251,15 @@ class Launching(unittest.TestCase):
             Models.answers[key] = case.get("answer", self.ANSWER)
             root = self.tmp / f"{self.id().rsplit('.', 1)[-1][:12]}{n}"
             (home, repo), said, tasks = self.start(root, case, key), [], []
-            for step in case["steps"]:
+            for at, step in enumerate(case["steps"]):
+                case.get("before", {}).get(at, lambda *_: None)(home, repo)
                 look = step[-1] if isinstance(step[-1], dict) else {}
                 args = [str(repo / word[2:]) if word.startswith("@/") else tasks[int(word[1:])] if re.fullmatch(r"#\d", word) else word for word in step if isinstance(word, str)]
                 env = self.environment(home, program is not PYTHON, case) | look
                 result = subprocess.run([*program, *args], capture_output=True, env=env, cwd=ROOT, timeout=60, stdin=subprocess.DEVNULL)
                 said.append([result.returncode, result.stdout.decode(), result.stderr.decode()])
                 with closing(sqlite3.connect(home / "chorastra.db")) as c:
-                    tasks = [row[0] for row in c.execute("SELECT id FROM tasks WHERE kind IN ('agent', 'plan') AND id NOT LIKE '%old%' ORDER BY rowid")]
+                    tasks = [row[0] for row in c.execute("SELECT id FROM tasks WHERE kind IN ('agent', 'plan', 'delegate') AND id NOT LIKE '%old%' ORDER BY rowid")]
             out.append(self.left(home, repo, said, key))
             clean(root)
         return out

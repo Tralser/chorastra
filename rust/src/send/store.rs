@@ -94,6 +94,41 @@ pub fn create_as(db: &Db, task: &str, new: &NewTask) -> Result<Vec<String>, Erro
     Ok(ids)
 }
 
+/// Add an attempt to a task that goes on.
+pub fn add_attempt(db: &Db, task: &str, new: &NewAttempt, prompt: &str) -> Result<String, Error> {
+    let id = new_id('A')?;
+    change(db, || {
+        db.query(
+            "INSERT INTO attempts(id,task_id,provider,model,simulated,status,prompt_sha,prompt_chars) VALUES(?,?,?,?,?,'queued',?,?)",
+            &[
+                id.as_str().into(),
+                task.into(),
+                new.provider.into(),
+                new.model.map_or(Cell::Null, Cell::from),
+                Cell::Int(new.simulated.into()),
+                super::hash::short(prompt).as_str().into(),
+                Cell::Int(prompt.chars().count() as i64),
+            ],
+        )?;
+        db.query("UPDATE tasks SET status='running', updated_at=? WHERE id=?", &[Cell::Real(now()), task.into()])?;
+        event(db, "attempt.queued", task, Some(&id), json!({ "provider": new.provider }))
+    })?;
+    Ok(id)
+}
+
+/// Close a task by what became of its work, which is not always what its attempts say.
+pub fn end(db: &Db, task: &str, state: &str, new: &Value) -> Result<(), Error> {
+    let mut told = new.clone();
+    if let Some(told) = told.as_object_mut() {
+        told.shift_remove("diff");
+    }
+    change(db, || {
+        db.query("UPDATE tasks SET status=? WHERE id=?", &[state.into(), task.into()])?;
+        extend_meta(db, task, new)?;
+        event(db, &format!("task.{state}"), task, None, told)
+    })
+}
+
 /// Put another attempt in the place of one that failed, which stays as it was. It gets the same message.
 pub fn supersede(db: &Db, task: &str, old: &str, new: &NewAttempt) -> Result<String, Error> {
     let id = new_id('A')?;
@@ -130,13 +165,17 @@ pub fn add_all_to_meta(db: &Db, task: &str, kind: &str, new: Value) -> Result<()
 /// The same when the event says something else.
 pub fn add_and_tell(db: &Db, task: &str, kind: &str, new: &Value, told: Value) -> Result<(), Error> {
     change(db, || {
-        let rows = db.query("SELECT meta FROM tasks WHERE id=?", &[task.into()])?;
-        let mut meta = rows.first().and_then(|row| object(&row[0])).ok_or_else(|| Error::new("no task"))?;
-        meta.extend(new.as_object().cloned().unwrap_or_default());
-        let cells = [line(&Value::Object(meta)).as_str().into(), Cell::Real(now()), task.into()];
-        db.query("UPDATE tasks SET meta=?, updated_at=? WHERE id=?", &cells)?;
+        extend_meta(db, task, new)?;
         event(db, kind, task, None, told)
     })
+}
+
+fn extend_meta(db: &Db, task: &str, new: &Value) -> Result<(), Error> {
+    let rows = db.query("SELECT meta FROM tasks WHERE id=?", &[task.into()])?;
+    let mut meta = rows.first().and_then(|row| object(&row[0])).ok_or_else(|| Error::new("no task"))?;
+    meta.extend(new.as_object().cloned().unwrap_or_default());
+    let cells = [line(&Value::Object(meta)).as_str().into(), Cell::Real(now()), task.into()];
+    db.query("UPDATE tasks SET meta=?, updated_at=? WHERE id=?", &cells).map(drop)
 }
 
 /// What became of taking an attempt: only one program runs it, and none once its task is cancelled.

@@ -59,9 +59,9 @@ def run(*more, task="#0"):
     return ["plan", "run", task, *more]
 
 
-@unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
-class TestPlans(test_rust_agent.Launching):
-    CLIENT, ANSWER = CLIENT, {"plan": PLAN, "step": "Done."}
+class Measured(test_rust_agent.Launching):
+    """The clients also say who is signed in and how much is left."""
+    CLIENT = CLIENT
 
     def start(self, root, case, key):
         account = f"INSERT INTO accounts(provider,label,fingerprint,confirmed,source,observed_at) VALUES('agy','main','Gemini Models=2030-01-05T00:00:00Z',{case.get('confirmed', 1)},'test',1)"
@@ -71,6 +71,11 @@ class TestPlans(test_rust_agent.Launching):
         # Without a buffer, what the Python engine says keeps its place between what each step says.
         reset = (datetime.now(timezone.utc) + timedelta(hours=3)).strftime("%I%p").lstrip("0").lower()
         return super().environment(home, rust, case) | {"PYTHONUNBUFFERED": "1", "STUB_PLAN": PLAN, "STUB_RESET": reset} | case.get("env", {})
+
+
+@unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
+class TestPlans(Measured):
+    ANSWER = {"plan": PLAN, "step": "Done."}
 
     def left(self, home, repo, said, key):
         found = super().left(home, repo, said, key)

@@ -88,7 +88,7 @@ pub fn real(path: &Path) -> Option<PathBuf> {
 }
 
 /// Whether a text looks like it has a password or a key inside.
-fn has_secret(text: &str) -> bool {
+pub fn has_secret(text: &str) -> bool {
     static SECRET: LazyLock<Regex> = LazyLock::new(|| {
         let kinds = [
             r"-----BEGIN [^\r\n]*PRIVATE KEY",

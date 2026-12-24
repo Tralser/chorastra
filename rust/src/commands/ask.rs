@@ -187,7 +187,7 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
             }
         }
         let length = length(&question) + message.around + attached.length();
-        let wish = Wish { data, prefer: args.prefer.unwrap_or("auto"), length, has_images: !images.is_empty() };
+        let wish = Wish { work: "ask", data, prefer: args.prefer.unwrap_or("auto"), length, has_images: !images.is_empty() };
         let Route { name, reasons } = choose(&session, home, &known, &wish)?;
         notes.add(&texts.with("cli_routed", &[("reasons", &reasons.join("; "))]), Tone::Muted);
         (names, route) = (vec![name], reasons.into());

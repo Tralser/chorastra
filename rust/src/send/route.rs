@@ -46,6 +46,8 @@ impl Candidate {
 
 /// What the question needs.
 pub struct Wish<'a> {
+    /// The kind of work, `ask` or `delegate`, whose verdicts count.
+    pub work: &'a str,
     pub data: &'a str,
     /// `auto`, `local` or `commercial`.
     pub prefer: &'a str,
@@ -60,7 +62,7 @@ pub fn route(session: &Session, home: &Path, known: &[Provider], wish: &Wish) ->
         return None;
     }
     let texts = session.texts;
-    let quality = quality(&session.db, "ask", 60.0)?;
+    let quality = quality(&session.db, wish.work, 60.0)?;
     let judge = Judge { session, home, quality: &quality, wish };
     let (mut reasons, mut candidates) = (Vec::new(), Vec::new());
     // Asking a server that is not running takes a moment, so all of them are asked at the same time.
@@ -126,7 +128,7 @@ impl Judge<'_> {
             |quality| {
                 let (accepted, judged) = (quality.accepted.to_string(), quality.judged.to_string());
                 let seconds = seconds.map_or_else(|| "None".to_owned(), float);
-                let fields = [("accepted", accepted.as_str()), ("judged", &judged), ("kind", "ask"), ("secs", &seconds)];
+                let fields = [("accepted", accepted.as_str()), ("judged", &judged), ("kind", self.wish.work), ("secs", &seconds)];
                 texts.with("router_reason_quality_stats", &fields)
             },
         );

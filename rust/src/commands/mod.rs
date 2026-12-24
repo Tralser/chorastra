@@ -7,6 +7,9 @@ mod app;
 mod ask;
 mod ask_args;
 mod ask_audit;
+mod commit;
+mod delegate;
+mod duel;
 mod lists;
 mod map;
 mod models;
@@ -49,6 +52,8 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
     }
     match rest[..] {
         ["agent", ref args @ ..] => return agent::agent(&agent::AgentArgs::parse(args)?, &home(), plain),
+        ["duel", ref args @ ..] => return duel::duel(&duel::DuelArgs::parse(args)?, &home(), plain),
+        ["delegate", ref args @ ..] => return delegate::delegate(&delegate::DelegateArgs::parse(args)?, &home(), plain),
         ["plan", ref args @ ..] => return plan::plan(&plan::PlanArgs::parse(args)?, &home(), plain),
         _ if end < words.len() => return None,
         _ => {}
@@ -82,6 +87,7 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
         ["undo", ref args @ ..] => return review::undo(args, &home(), plain),
         ["discard", ref args @ ..] => return review::discard(args, &home(), plain),
         ["orchestrator", ref args @ ..] => plan::orchestrator(args, &Session::open(&home())?, &home(), &theme())?,
+        ["commit-task", ref args @ ..] => return commit::commit(args, &home(), plain),
         ["approve-plan", ref args @ ..] => return agent::approve_plan(args, &home(), plain),
         ["map", ref args @ ..] => return map::map(args, &home(), plain),
         _ => return None,
