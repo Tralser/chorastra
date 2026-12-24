@@ -48,5 +48,5 @@ jobs:
         shell: bash
         run: |
           export CHORASTRA_BIN="$PWD/rust/target/release/chorastra"
-          if [ "$RUNNER_OS" = Windows ]; then CHORASTRA_BIN="$(cygpath -w "$CHORASTRA_BIN").exe"; fi
+          if [ "$RUNNER_OS" = Windows ]; then CHORASTRA_BIN="$(cygpath -w "$CHORASTRA_BIN.exe")"; fi
           python -B -m unittest tests.blackbox.test_cli_and_modes tests.blackbox.test_http_api tests.blackbox.test_http_routes
