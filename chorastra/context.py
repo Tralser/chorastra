@@ -122,7 +122,7 @@ def select(repo: Path, terms: list[str], budget: int) -> dict:
             sp.hits += 1
     merged = _merge_windows(sorted(spans.values(), key=lambda s: (s.path, s.start)))
     # Code first: a complete symbol is more useful and verifiable than a text window with more terms.
-    ranked = sorted(merged, key=lambda s: (s.label.startswith("lines"), is_test(s.path), s.label not in s.terms, -len(s.terms), -s.hits,
+    ranked = sorted(merged, key=lambda s: (_is_window(s), is_test(s.path), s.label not in s.terms, -len(s.terms), -s.hits,
                                            s.end - s.start))
     chosen, omitted, used = [], [], 0
     for s in ranked:
@@ -142,13 +142,18 @@ def is_test(path: str) -> bool:
     return "tests" in parts[:-1] or parts[-1].startswith("test_")
 
 
+def _is_window(span: Span) -> bool:
+    """Whether it is some lines around a match. A function may also be called `lines`."""
+    return span.label.startswith("lines near ")
+
+
 def _merge_windows(spans: list[Span]) -> list[Span]:
     """Merges overlapping text windows in the same file; Python symbols are not merged."""
     out: list[Span] = []
     for s in spans:
         prev = out[-1] if out else None
         if (prev and prev.path == s.path and s.start <= prev.end + 1
-                and prev.label.startswith("lines") and s.label.startswith("lines")):
+                and _is_window(prev) and _is_window(s)):
             prev.end = max(prev.end, s.end)
             prev.terms |= s.terms
             prev.hits += s.hits

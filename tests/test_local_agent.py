@@ -326,6 +326,19 @@ class LocalAgentTests(unittest.TestCase):
         self.assertEqual(res["written"], ["app.py"])
         self.assertEqual((self.repo / "app.py").read_text(encoding="utf-8"), "def greet():\n    return 'hey'\n")
 
+    def test_an_edit_changes_nothing_else_of_the_file(self):
+        for name, before, expected in (("windows.txt", b"one\r\ntwo\r\n", b"one\r\n2\r\nmore\r\n"),
+                                       ("latin.txt", b"caf\xe9\ntwo\n", b"caf\xe9\n2\nmore\n"),
+                                       ("mixed.txt", b"one\r\ntwo\n", b"one\n2\nmore\n")):
+            with self.subTest(name=name):
+                (self.repo / name).write_bytes(before)
+                patch = {"op": "patch", "path": name, "search": "two", "replace": "2\nmore"}
+                self.assertEqual(local_agent.apply_edit_blocks(self.repo, [patch])["written"], [name])
+                self.assertEqual((self.repo / name).read_bytes(), expected)
+        whole = {"op": "write", "path": "windows.txt", "content": "new\nfile\n"}
+        local_agent.apply_edit_blocks(self.repo, [whole], full_files=["windows.txt"])
+        self.assertEqual((self.repo / "windows.txt").read_bytes(), b"new\r\nfile\r\n")
+
     def test_the_git_pointer_of_a_working_copy_stays_private(self):
         copy = Path(self.tmp.name) / "copy"
         copy.mkdir()

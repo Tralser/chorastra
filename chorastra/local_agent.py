@@ -183,7 +183,7 @@ def build_local_prompt_info(
             continue
         if b"\x00" in raw[:4096]:
             continue
-        content = raw.decode("utf-8", errors="replace")
+        content = raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
         is_full = True
         if len(content) > max_file_chars:
             is_full = False
@@ -300,6 +300,12 @@ def _normalize_rel(rel: str) -> str:
     return PurePosixPath(str(rel).replace("\\", "/")).as_posix()
 
 
+def _as_before(content: bytes, before: bytes) -> bytes:
+    """Give a new content the ends of line that every line of the file had, so only what changed looks changed."""
+    lines = before.count(b"\n")
+    return content.replace(b"\n", b"\r\n") if lines and before.count(b"\r\n") == lines else content
+
+
 def apply_edit_blocks(
     cwd: Path,
     blocks: list[dict[str, str]],
@@ -344,15 +350,16 @@ def apply_edit_blocks(
             if not target.exists() or not target.is_file():
                 blocked.append({"path": norm_rel, "reason": messages.text("edit_missing")})
                 continue
-            search = str(block.get("search") or "")
-            replace = str(block.get("replace") or "")
+            search = str(block.get("search") or "").encode("utf-8", "replace")
+            replace = str(block.get("replace") or "").encode("utf-8", "replace")
             if not search:
                 blocked.append({"path": norm_rel, "reason": messages.text("edit_empty")})
                 continue
-            original = target.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+            before = target.read_bytes()           # as bytes: the rest of the file stays as it is in any encoding
+            original = before.replace(b"\r\n", b"\n")
             count = original.count(search)
-            if count == 0 and search.strip("\n"):          # models often add blank lines around the block
-                search, replace = search.strip("\n"), replace.strip("\n")
+            if count == 0 and search.strip(b"\n"):          # models often add blank lines around the block
+                search, replace = search.strip(b"\n"), replace.strip(b"\n")
                 count = original.count(search)
             if count == 0:
                 blocked.append({"path": norm_rel, "reason": messages.text("edit_not_found")})
@@ -365,7 +372,7 @@ def apply_edit_blocks(
                 if norm_rel not in unchanged:
                     unchanged.append(norm_rel)
                 continue
-            target.write_bytes(updated.encode("utf-8"))
+            target.write_bytes(_as_before(updated, before))
             written.append(norm_rel)
         elif op == "write":
             existed = target.exists() and target.is_file()
@@ -375,13 +382,14 @@ def apply_edit_blocks(
                     "reason": messages.text("edit_not_full"),
                 })
                 continue
-            new_bytes = str(block.get("content") or "").encode("utf-8")
+            new_bytes = str(block.get("content") or "").encode("utf-8", "replace")
             if existed:
                 before = target.read_bytes()
                 if before.replace(b"\r\n", b"\n") == new_bytes.replace(b"\r\n", b"\n"):
                     if norm_rel not in unchanged:
                         unchanged.append(norm_rel)
                     continue
+                new_bytes = _as_before(new_bytes, before)
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(new_bytes)
             if not existed:

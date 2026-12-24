@@ -436,6 +436,11 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
             Path(info["cwd"]), task_for_prompt, writes=permissions.writes(modo), memory_ctx=ctx,
             max_chars=text_client.max_chars)
         if direct:
+            try:
+                text_client.spec(direct[0], model, effort=effort)
+            except ValueError:           # quotes take more room on a command line: the agent reads the files instead
+                direct = None
+        if direct:
             adapter, (prompt, full_files) = text_client, direct
             store.set_meta(tid, "agent.direct", direct_edit=True)
     if is_local_agent:
