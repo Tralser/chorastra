@@ -15,7 +15,7 @@ from . import context as ctx_mod
 from . import workcopy
 from .policy import PolicyError, is_credential_path, is_link, is_protected
 
-_MAX_LISTED_FILES = 120
+_MAX_LISTED_FILES = 120           # in the message; the ones that the task names are searched among all
 _SMALL_REPO_MAX_FILES = 20
 _MAX_CONTEXT_CHARS = 24000
 _MAX_FULL_FILE_CHARS = 6000
@@ -67,7 +67,7 @@ LOCAL_PLAN_RULE = (
 )
 
 
-def list_safe_files(cwd: Path, *, limit: int = _MAX_LISTED_FILES) -> list[str]:
+def list_safe_files(cwd: Path, *, limit: int = workcopy.MAX_FILES) -> list[str]:
     """List relative POSIX paths inside `cwd`, skipping ignored dirs, symlinks, and credentials."""
     root = Path(cwd).resolve()
     out: list[str] = []
@@ -121,6 +121,32 @@ def _is_safe_regular_file(path: Path) -> bool:
     return not is_credential_path(path) and not is_protected(path)
 
 
+def _relevant_lines(root: Path, task: str, budget: int) -> dict[str, list[tuple[int, int]]]:
+    """The lines of each file that have to do with the task, found without a model."""
+    from .cli_common import find_terms
+    try:
+        terms = find_terms("auto", task, root, quiet=True)
+    except PolicyError:                                 # nothing in the task leads to a file
+        return {}
+    out: dict[str, list[tuple[int, int]]] = {}
+    for item in ctx_mod.select(root, terms, budget)["chosen"]:
+        rel, _, lines = item["spec"].rpartition(":")
+        start, end = map(int, lines.split("-"))
+        out.setdefault(rel, []).append((start, end))
+    return out
+
+
+def _excerpt(content: str, ranges: list[tuple[int, int]], limit: int) -> str:
+    """Those lines of a long file, as many ranges as fit."""
+    lines, out, used = content.splitlines(), [], 0
+    for start, end in ranges:
+        part = f"[lines {start}-{end}]\n" + "\n".join(lines[start - 1:end])
+        if used + len(part) + 1 <= limit:
+            out.append(part)
+            used += len(part) + 1
+    return "\n".join([*out, "# ... [excerpt trimmed to save tokens]"]) if out else ""
+
+
 def build_local_prompt_info(
     cwd: Path,
     task: str,
@@ -137,36 +163,12 @@ def build_local_prompt_info(
     the context budget; larger files are trimmed and excluded from `full_files`.
     """
     root = Path(cwd).resolve()
-    from .cli_common import find_terms
     listed = list_safe_files(root)
     named = _find_named_files(task, listed)
-    terms: list[str] = []
-    if listed:
-        try:
-            terms = find_terms("auto", task, root, quiet=True)
-        except PolicyError:
-            terms = []
-    sel_excerpts: dict[str, str] = {}
-    sel_order: list[str] = []
-    if terms:
-        sel = ctx_mod.select(root, terms, max_context_chars)
-        for item in sel.get("chosen") or []:
-            rel = str(item.get("spec") or "").split(":", 1)[0]
-            if not rel:
-                continue
-            sel_order.append(rel)
-            excerpt = str(item.get("text") or "").strip()
-            if excerpt and rel not in sel_excerpts:
-                sel_excerpts[rel] = excerpt
-
-    candidates: list[str] = []
-    seen: set[str] = set()
-    listed_set = set(listed)
-    is_small = bool(listed) and len(listed) <= _SMALL_REPO_MAX_FILES
-    for rel in [*named, *(listed if is_small else sel_order)]:
-        if rel in listed_set and rel not in seen:
-            candidates.append(rel)
-            seen.add(rel)
+    is_small = len(listed) <= _SMALL_REPO_MAX_FILES
+    relevant = None if is_small else _relevant_lines(root, task, max_context_chars)
+    known = set(listed)
+    candidates = [rel for rel in dict.fromkeys([*named, *(listed if is_small else relevant)]) if rel in known]
 
     chunks: list[str] = []
     full_files: list[str] = []
@@ -185,11 +187,10 @@ def build_local_prompt_info(
         is_full = True
         if len(content) > max_file_chars:
             is_full = False
-            excerpt = sel_excerpts.get(rel, "")
-            if excerpt and len(excerpt) <= max_file_chars:
-                content = excerpt + "\n# ... [excerpt trimmed to save tokens]"
-            else:
-                content = content[:max_file_chars].rstrip() + "\n# ... [file trimmed to save tokens]"
+            if relevant is None:
+                relevant = _relevant_lines(root, task, max_context_chars)
+            excerpt = _excerpt(content, relevant.get(rel, []), max_file_chars)
+            content = excerpt or content[:max_file_chars].rstrip() + "\n# ... [file trimmed to save tokens]"
         block = f"--- {rel} ---\n{content}"
         if used + len(block) > max_context_chars and chunks:
             if rel in named:
@@ -212,7 +213,7 @@ def build_local_prompt_info(
     if memory_ctx:
         parts.append(f"## Project memory\n{memory_ctx}")
     if listed:
-        parts.append("## Working copy files\n" + "\n".join(listed))
+        parts.append("## Working copy files\n" + "\n".join(listed[:_MAX_LISTED_FILES]))
     if excerpts_text:
         parts.append(f"## Current file contents\n{excerpts_text}")
     parts.append(f"## Task\n{task}")
@@ -220,11 +221,12 @@ def build_local_prompt_info(
     return "\n\n".join(parts), full_files
 
 
-def build_direct_prompt(cwd: Path, task: str, *, writes: bool = True,
-                        memory_ctx: str = "") -> tuple[str, list[str]] | None:
+def build_direct_prompt(cwd: Path, task: str, *, writes: bool = True, memory_ctx: str = "",
+                        max_chars: int | None = None) -> tuple[str, list[str]] | None:
     """Prompt and complete files for a direct edit or plan, or None when the client has to explore the folder itself.
 
-    It needs every file the task names in full or, when it names none, a small folder shown whole."""
+    It needs every file the task names in full or, when it names none, a small folder shown whole, in a message that the
+    client takes."""
     root = Path(cwd).resolve()
     listed = list_safe_files(root)
     wanted = _find_named_files(task, listed) or (listed if len(listed) <= _SMALL_REPO_MAX_FILES else [])
@@ -233,7 +235,9 @@ def build_direct_prompt(cwd: Path, task: str, *, writes: bool = True,
         return None
     prompt, full = build_local_prompt_info(root, task, writes=writes, memory_ctx=memory_ctx,
                                            max_context_chars=DIRECT_CONTEXT_CHARS, max_file_chars=DIRECT_FILE_CHARS)
-    return (f"{prompt}\n{DIRECT_RULE}", full) if set(wanted) <= set(full) else None
+    prompt += f"\n{DIRECT_RULE}"
+    fits = max_chars is None or len(prompt) <= max_chars
+    return (prompt, full) if fits and set(wanted) <= set(full) else None
 
 
 def _is_binary(path: Path) -> bool:
@@ -242,21 +246,6 @@ def _is_binary(path: Path) -> bool:
             return b"\x00" in fh.read(4096)
     except OSError:
         return False
-
-
-def build_local_prompt(
-    cwd: Path,
-    task: str,
-    *,
-    writes: bool,
-    memory_ctx: str = "",
-    max_context_chars: int = _MAX_CONTEXT_CHARS,
-) -> str:
-    """Build a compact prompt with safe file listing and relevant excerpts for a local model."""
-    prompt, _ = build_local_prompt_info(
-        cwd, task, writes=writes, memory_ctx=memory_ctx, max_context_chars=max_context_chars,
-    )
-    return prompt
 
 
 def _path_above(text: str) -> str:

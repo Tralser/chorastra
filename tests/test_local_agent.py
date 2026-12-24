@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -10,7 +11,7 @@ from unittest.mock import patch
 
 from chorastra import agent, local_agent, messages, permissions, ui, ui_agent, ui_cmds, workcopy
 from chorastra.adapters import Adapter, Spec
-from chorastra.policy import load_config
+from chorastra.policy import is_credential_path, load_config
 from chorastra.store import Store
 
 
@@ -71,7 +72,7 @@ class LocalAgentTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_build_prompt_skips_credentials_and_includes_safe_files(self):
-        prompt = local_agent.build_local_prompt(self.repo, "update greet in app.py", writes=True)
+        prompt = local_agent.build_local_prompt_info(self.repo, "update greet in app.py", writes=True)[0]
         self.assertIn("app.py", prompt)
         self.assertNotIn(".env", prompt)
         self.assertIn("<<<<<<< SEARCH", prompt)
@@ -102,6 +103,36 @@ class LocalAgentTests(unittest.TestCase):
         )
         self.assertIn("explicitly requested body", prompt_big)
         self.assertIn("target_doc.txt", full_big)
+
+    def test_a_named_file_is_found_among_many(self):
+        for idx in range(130):
+            (self.repo / f"a_{idx:03d}.txt").write_text("filler\n", encoding="utf-8")
+        prompt, full = local_agent.build_direct_prompt(self.repo, "Change greet in app.py")
+        self.assertIn("app.py", full)
+        self.assertNotIn("a_125.txt", prompt)
+
+    def test_a_long_file_is_sent_by_the_lines_that_the_task_needs(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.repo, check=True)
+        source = "x = 1\n" * 3000 + "def total_price():\n    return 41\n" + "y = 2\n" * 3000
+        (self.repo / "big.py").write_text(source, encoding="utf-8")
+        subprocess.run(["git", "add", "."], cwd=self.repo, check=True, capture_output=True)
+        prompt, full = local_agent.build_local_prompt_info(self.repo, "Fix total_price in big.py", writes=True)
+        self.assertIn("[lines 3001-3002]\ndef total_price():\n    return 41\n# ... [excerpt", prompt)
+        self.assertNotIn("big.py", full)
+
+    def test_the_copy_of_an_agent_is_not_a_credential_where_the_data_is_private(self):
+        home = Path(self.tmp.name).resolve() / "app" / ".state"
+        cwd = home / "work" / "T-1"
+        for name in ("app.py", "secrets/a.txt", ".env"):
+            (cwd / name).parent.mkdir(parents=True, exist_ok=True)
+            (cwd / name).write_text("x = 1\n", encoding="utf-8")
+        with patch.dict(os.environ, {"CHORASTRA_HOME": str(home)}):
+            self.assertEqual(local_agent.list_safe_files(cwd), ["app.py"])
+            self.assertTrue(local_agent.build_direct_prompt(cwd, "Change x in app.py"))
+            edits = [{"op": "write", "path": path, "content": "x = 2\n"} for path in ("app.py", "secrets/a.txt")]
+            result = local_agent.apply_edit_blocks(cwd, edits)
+            self.assertEqual((result["written"], [b["path"] for b in result["blocked"]]), (["app.py"], ["secrets/a.txt"]))
+            self.assertTrue(is_credential_path(home / "a.txt") and is_credential_path(home / "work"))
 
     def test_file_block_rejected_for_existing_file_not_sent_in_full(self):
         res = local_agent.apply_edit_blocks(
@@ -423,6 +454,9 @@ class LocalAgentTests(unittest.TestCase):
     def test_files_that_do_not_fit_need_the_full_agent(self):
         (self.repo / "big.py").write_text("x = 1\n" * 10_000, encoding="utf-8")
         self.assertIsNone(local_agent.build_direct_prompt(self.repo, "Change x in big.py"))
+        (self.repo / "big.py").write_text("x = 1\n" * 4_000, encoding="utf-8")
+        self.assertTrue(local_agent.build_direct_prompt(self.repo, "Change x in big.py"))
+        self.assertIsNone(local_agent.build_direct_prompt(self.repo, "Change x in big.py", max_chars=24_000))
 
     def test_continue_copy_reuses_working_copy_and_large_file_is_trimmed(self):
         cfg = load_config(self.home)
@@ -431,7 +465,7 @@ class LocalAgentTests(unittest.TestCase):
         big_file.write_text("# header\n" + ("value = 1\n" * 900), encoding="utf-8")
         subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@localhost", "add", "big.py"], cwd=self.repo, check=True)
         subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "big"], cwd=self.repo, check=True)
-        prompt_big = local_agent.build_local_prompt(self.repo, "inspect header in big.py", writes=True)
+        prompt_big = local_agent.build_local_prompt_info(self.repo, "inspect header in big.py", writes=True)[0]
         self.assertIn("trimmed to save tokens", prompt_big)
 
         def _fake_round1(store, tid, aid, adp, prompt, model, run_dir, timeout_s, opts=None):

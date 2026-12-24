@@ -25,8 +25,15 @@ _CREDENTIAL_NAME_RE = re.compile(
 def is_credential_path(path: Path) -> bool:
     """Return True if a path (resolved) looks like a credential directory, .state, or secret file."""
     resolved = path.resolve()
-    parts = {part.casefold() for part in resolved.parts}
+    parts = {part.casefold() for part in _own_parts(resolved)}
     return bool(parts & _CREDENTIAL_PARTS) or bool(_CREDENTIAL_NAME_RE.search(resolved.name))
+
+
+def _own_parts(path: Path) -> tuple[str, ...]:
+    """The parts of a path that tell what it is. The copy of an agent, `work/<task>`, is inside the data folder, which can
+    be `.state`: that place says nothing about the files of the project."""
+    copies = configured_state().resolve() / "work"
+    return path.relative_to(copies).parts[1:] if copies in path.parents else path.parts
 
 
 def is_attachment(path: Path) -> bool:

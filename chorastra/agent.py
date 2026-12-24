@@ -433,7 +433,8 @@ def run_agent(store, cfg: dict, home: Path, folder: Path, task: str, provider: s
         from .adapters import registry
         text_client = registry(cfg).get(provider)
         direct = text_client and local_agent.build_direct_prompt(
-            Path(info["cwd"]), task_for_prompt, writes=permissions.writes(modo), memory_ctx=ctx)
+            Path(info["cwd"]), task_for_prompt, writes=permissions.writes(modo), memory_ctx=ctx,
+            max_chars=text_client.max_chars)
         if direct:
             adapter, (prompt, full_files) = text_client, direct
             store.set_meta(tid, "agent.direct", direct_edit=True)
