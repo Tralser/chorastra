@@ -1,5 +1,5 @@
-//! A question to one model or to several at once, alone or as part of a chat. What needs files or images still belongs
-//! to the engine, and so does explaining why something cannot be sent: nothing is written before being sure.
+//! A question to one model or to several at once, alone or as part of a chat. Explaining why something
+//! cannot be sent still belongs to the engine: nothing is written before being sure.
 
 use std::io::{Write, stderr};
 use std::path::Path;
@@ -8,14 +8,16 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
-use super::ask_args::AskArgs;
+use super::ask_args::{AskArgs, EFFORTS};
 use super::{model_name, print, show};
 use crate::json::is_set;
 use crate::memory;
 use crate::plans;
-use crate::send::client::{Client, LONGEST_COMMAND};
+use crate::send::client::{Client, Content, LONGEST_COMMAND};
+use crate::send::files::{Attached, Rules, attach};
 use crate::send::guard::{Around, has_room};
 use crate::send::history::{Budget, History, history};
+use crate::send::images::{self, Image};
 use crate::send::progress::Progress;
 use crate::send::quota::Access;
 use crate::send::route::{Route, Wish, route as choose};
@@ -29,6 +31,12 @@ use crate::text::length;
 const ROOM: usize = 60_000;
 /// What Antigravity adds to the message on its command line.
 const COMMAND_MARGIN: usize = 6_000;
+/// The most that a model may count for an image.
+const IMAGE_TOKENS: usize = 1_600;
+
+/// What goes before the files.
+const FILES_RULE: &str = "\n\nUse only the attached context. Do not call tools or open files. If you need more information, request \
+    the exact file and line numbers.\n\nAttached context (verifiable references):\n";
 
 /// What a chat or a project asks the models for, at the end of the message.
 const MEMORY_RULE: &str = "\n\nProject memory: if you discover a verifiable decision, blocker, next action, or measured finding another \
@@ -67,7 +75,8 @@ struct Message {
 }
 
 impl Message {
-    fn new(args: &AskArgs, session: &Session, home: &Path, question: &str) -> Option<Self> {
+    /// `beside` is what goes right after the question, and `names_files` whether it is about some files.
+    fn new(args: &AskArgs, session: &Session, home: &Path, question: &str, beside: &str, names_files: bool) -> Option<Self> {
         let texts = session.texts;
         let mut out = Message { text: String::new(), around: 0, history: None, excerpts: Vec::new(), notes: Value::Null, said: Vec::new() };
         let mut before = Vec::new();
@@ -90,7 +99,7 @@ impl Message {
                 before.push(memory);
             }
             if args.has("knowledge") {
-                let found = project::knowledge(session, home, project, question)?;
+                let found = project::knowledge(session, home, project, question, names_files)?;
                 if !found.text.is_empty() {
                     let (count, chars) = (found.excerpts.len() as i64, length(&found.text).to_string());
                     out.said.push(texts.count_with("cli_project_knowledge_attached", count, &[("chars", &chars)]));
@@ -104,6 +113,7 @@ impl Message {
             out.text = format!("{}\n\n## Current question\n", before.join("\n\n"));
         }
         out.text += question;
+        out.text += beside;
         let budget = session.settings.get("memory_char_budget").map_or(Some(3000), Value::as_i64)?;
         match args.memory {
             Some(project) if args.has("memory") => {
@@ -140,12 +150,28 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
     if !args.more.is_empty() {
         notes.add(&texts.with("cli_grouped_questions", &[("count", &(args.more.len() + 1).to_string())]), Tone::Muted);
     }
+    let rules = Rules::read(home)?;
+    let images = images::load(&session, &rules, &args.images)?;
+    if !images.is_empty() {
+        let all: Vec<String> = images.iter().map(Image::about).collect();
+        notes.lines.push(texts.with("cli_images_attached", &[("items", &all.join(", "))]));
+    }
+    let attached =
+        if args.has("files") { attach(&rules, &args.files, &question, Path::new(args.repo.unwrap_or(".")))? } else { Attached::default() };
+    let mut beside = String::new();
+    if !attached.text.is_empty() {
+        beside += FILES_RULE;
+        beside += &attached.text;
+    }
+    if !images.is_empty() {
+        beside += &images::note(&images);
+    }
     let data = args.data.unwrap_or("personal");
     let work = if args.providers.len() > 1 { "council" } else { "ask" };
     if args.model.is_some() && args.providers.len() > 1 {
         return None;
     }
-    let message = Message::new(args, &session, home, &question)?;
+    let message = Message::new(args, &session, home, &question, &beside, attached.names_files || !args.files.is_empty())?;
     let mut known = plans::providers(&session, home)?;
     let mut route = Value::Null;
     let mut names: Vec<String> = args.providers.iter().map(|&name| name.to_owned()).collect();
@@ -156,23 +182,39 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
                 notes.lines.extend(quota::refresh(&session, provider)?);
             }
         }
-        let length = length(&question) + message.around;
-        let Route { name, reasons } = choose(&session, home, &known, &Wish { data, prefer: args.prefer.unwrap_or("auto"), length })?;
+        let length = length(&question) + message.around + attached.length();
+        let wish = Wish { data, prefer: args.prefer.unwrap_or("auto"), length, has_images: !images.is_empty() };
+        let Route { name, reasons } = choose(&session, home, &known, &wish)?;
         notes.add(&texts.with("cli_routed", &[("reasons", &reasons.join("; "))]), Tone::Muted);
         (names, route) = (vec![name], reasons.into());
     }
-    let mut chosen = Vec::new();
+    let mut clients = Vec::new();
     for name in &names {
-        let client = if name.starts_with("fake") {
+        clients.push(if name.starts_with("fake") {
             Client::fake(name)
         } else {
             let at = known.iter().position(|provider| provider.name == *name)?;
             Client::new(known.swap_remove(at), &session)?
-        };
-        let (model, source) = client.choose_model(&session, work, args.model, args.effort)?;
+        });
+    }
+    if !images.is_empty() && !clients.iter().all(|client| client.provider.vision) {
+        return None;
+    }
+    // With the files at hand, a paid model has less to think about.
+    let is_eased = args.effort.is_none() && !attached.text.is_empty() && clients.iter().any(|client| client.provider.commercial);
+    let effort = if is_eased {
+        let usual = settings.get("context_effort").map_or(Some("low"), Value::as_str);
+        Some(usual.filter(|effort| EFFORTS.contains(effort))?)
+    } else {
+        args.effort
+    };
+    let mut chosen = Vec::new();
+    for client in clients {
+        let (model, source) = client.choose_model(&session, work, args.model, effort)?;
         chosen.push(Chosen { client, model, source });
     }
-    let calls = chosen.iter().map(|one| one.client.call(&session, &message.text, one.model.as_deref(), args.effort));
+    let content = Content { text: &message.text, images: &images };
+    let calls = chosen.iter().map(|one| one.client.call(&session, &content, one.model.as_deref(), effort));
     let calls = calls.collect::<Option<Vec<_>>>()?;
     let asked = length(&question);
     let planned = chosen.iter().filter(|one| one.client.provider.commercial).count();
@@ -184,7 +226,7 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
         use_reserve: args.use_reserve,
         is_alone: chosen.len() == 1,
         planned,
-        tokens: (asked + ROOM) / 4,
+        tokens: (asked + ROOM) / 4 + IMAGE_TOKENS * images.len(),
     };
     let classes = message.history.iter().flat_map(|history| &history.classes);
     let may_have = |one: &Chosen, class: &String| {
@@ -198,15 +240,25 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
             notes.lines.push(warning);
         }
     }
+    let mut room = settings.get("context_char_budget").map_or(Some(ROOM as f64), Value::as_f64)?;
     if chosen.iter().any(|one| one.client.provider.client == Some("agy")) {
-        let room = settings.get("context_char_budget").map_or(Some(ROOM as f64), Value::as_f64)?;
         let left = (LONGEST_COMMAND.saturating_sub(COMMAND_MARGIN + asked + message.around)).max(2000);
         if (left as f64) < room {
             notes.add(&texts.with("cli_context_capped_agy", &[("budget", &left.to_string())]), Tone::Warn);
         }
+        room = room.min(left as f64).max(2000.0);
+    }
+    if !attached.fits(room) {
+        return None;
+    }
+    if let Some(items) = &attached.mentioned {
+        notes.add(&texts.with("cli_mentions_attached", &[("items", items)]), Tone::Muted);
     }
     for text in &message.said {
         notes.add(text, Tone::Muted);
+    }
+    if let Some(effort) = effort.filter(|_| is_eased) {
+        notes.add(&texts.with("cli_effort_context_rule", &[("effort", effort)]), Tone::Muted);
     }
     for one in chosen.iter().filter(|one| one.client.provider.commercial) {
         let model = one.model.as_deref().unwrap_or(texts.get("cli_model_client_choice"));
@@ -221,8 +273,10 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
         Some((one.client.provider.name.clone(), account.map_or(Value::Null, |(label, ..)| label)))
     });
     let models = chosen.iter().map(|one| (one.client.provider.name.clone(), json!({"model": one.model, "source": one.source})));
+    let seen: Vec<Value> = images.iter().map(Image::record).collect();
     let meta = json!({
-        "data": data, "context_refs": [], "images": null, "prompt": message.text, "resumed_native": null, "effort": args.effort, "route": route,
+        "data": data, "context_refs": attached.records, "images": Some(seen).filter(|seen| !seen.is_empty()), "prompt": message.text,
+        "resumed_native": null, "effort": effort, "route": route,
         "accounts": accounts.collect::<Option<Map<_, _>>>()?, "models": models.collect::<Map<_, _>>(), "continue_from": null,
         "selection": null, "memory": message.notes, "project": args.session.map(|_| args.project()), "session": args.session,
         "session_history": message.history.as_ref().map(|history| history.record(message.excerpts)), "herramientas": null,

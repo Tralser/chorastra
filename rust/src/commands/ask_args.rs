@@ -1,12 +1,10 @@
 //! What was asked for on the command line. Nothing when some part of it still belongs to the engine.
 
-use std::sync::LazyLock;
-
-use regex::Regex;
-
 use crate::chats::is_name;
 use crate::send::history::Budget;
 use crate::text::{is_blank, is_space};
+
+pub const EFFORTS: [&str; 6] = ["none", "low", "medium", "high", "xhigh", "max"];
 
 #[derive(Default, Debug, PartialEq)]
 pub struct AskArgs<'a> {
@@ -26,6 +24,10 @@ pub struct AskArgs<'a> {
     /// The project whose notes are attached.
     pub memory: Option<&'a str>,
     pub history: Option<Budget>,
+    pub files: Vec<&'a str>,
+    pub images: Vec<&'a str>,
+    /// The folder of what is mentioned, unless it is the current one.
+    pub repo: Option<&'a str>,
     /// The parts of the context that stay out.
     pub left_out: Vec<&'a str>,
 }
@@ -57,15 +59,16 @@ impl<'a> AskArgs<'a> {
                 "--and" | "--y" => args.more.push(value()?),
                 "-m" | "--model" => args.model = Some(value()?),
                 "--data" => args.data = Some(value()?),
-                "--effort" => args.effort = Some(value().filter(|v| matches!(*v, "none" | "low" | "medium" | "high" | "xhigh" | "max"))?),
+                "--effort" => args.effort = Some(value().filter(|v| EFFORTS.contains(v))?),
                 "--prefer" => args.prefer = Some(value().filter(|v| matches!(*v, "auto" | "local" | "commercial"))?),
                 "--timeout" => args.timeout = Some(value()?.parse().ok().filter(|seconds| (0.001..1e7).contains(seconds))?),
                 "--session" => args.session = Some(value().filter(|name| is_name(name))?),
                 "--project" => args.project = Some(value()?),
                 "--history-budget" | "--presupuesto" => args.history = Some(Budget::named(value()?)?),
                 "--exclude" => args.left_out.push(part(value()?)?),
-                // Only files are looked for there, and none are attached here.
-                "--repo" => drop(value()?),
+                "-f" | "--file" => args.files.push(value()?),
+                "--image" | "--imagen" => args.images.push(value()?),
+                "--repo" => args.repo = Some(value()?),
                 "--memory" => {
                     let alone = joined.is_none() && words.peek().is_none_or(|next| next.starts_with('-'));
                     args.memory = Some(if alone { "chorastra" } else { joined.or_else(|| words.next())? }).filter(|name| !name.is_empty());
@@ -82,9 +85,7 @@ impl<'a> AskArgs<'a> {
             && args.providers.iter().all(once)
             && (automatic || !args.providers.contains(&"auto"))
             && (args.session.is_none() || is_name(args.project()));
-        // `@file` and the like attach something.
-        static MENTION: LazyLock<Regex> = LazyLock::new(|| Regex::new("@(?:diff|staged|map|file)").expect("a fixed pattern"));
-        let plain = |text: &&str| !MENTION.is_match(text) && !text.contains('\0');
+        let plain = |text: &&str| !text.contains('\0');
         (sound && plain(&args.prompt) && args.more.iter().all(plain)).then_some(args)
     }
 
@@ -145,6 +146,9 @@ mod tests {
         assert_eq!((args.prompt, args.is_automatic(), args.prefer, args.json), ("--json = 1", true, Some("local"), false));
         assert_eq!((args.session, args.project(), args.memory), (Some("s"), "p", Some("chorastra")));
         assert_eq!((args.history, args.left_out), (Budget::named("deep"), vec!["memory", "history"]));
+        assert_eq!(args.repo, Some("x"));
+        let args = AskArgs::parse(&["x", "-f", "a", "--file=b:1-2", "--image", "c", "--imagen", "d", "-p", "claude"]).unwrap();
+        assert_eq!((args.files, args.images), (vec!["a", "b:1-2"], vec!["c", "d"]));
         assert_eq!(AskArgs::parse(&["x", "--memory", "a b", "-p", "claude"]).unwrap().memory, Some("a b"));
     }
 
@@ -168,7 +172,7 @@ mod tests {
             &["x", "-p", "claude", "--timeout", "nan"],
             &["x", "-p", "claude", "--effort", "huge"],
             &["x", "-p", "-m", "y"],
-            &["see @file:a.py", "-p", "claude"],
+            &["x", "-p", "claude", "-f", "-m"],
         ] {
             assert_eq!(AskArgs::parse(words), None, "{words:?}");
         }

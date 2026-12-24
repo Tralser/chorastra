@@ -19,6 +19,7 @@ import unittest
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -49,7 +50,7 @@ if kind == "usage":
         print(f"Gemini Models\tWeekly Limit Remaining\t{left}\t2030-01-05T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t90%\t2030-01-01T00:00:00Z")
     else:
         used = 97 if mode == "low" else 12.5
-        print(json.dumps({"result": f"Current session: {used}% used · resets 4pm (UTC)\nCurrent week (all models): 30% used", "num_turns": 0, "usage": {"output_tokens": 0}}))
+        print(json.dumps({"result": f"Current session: {used}% used · resets {os.environ['STUB_RESET']} (UTC)\nCurrent week (all models): 30% used", "num_turns": 0, "usage": {"output_tokens": 0}}))
     sys.exit()
 if mode == "limit":
     print("HTTP 429: too many requests", file=sys.stderr); sys.exit(1)
@@ -149,6 +150,8 @@ class Sending(unittest.TestCase):
         cls.clients = cls.tmp / "clients"
         if not install_clients(cls.clients):
             raise unittest.SkipTest("There is no launcher for the simulated clients")
+        # Halfway through its window whatever the time is, because the pace of a plan counts for the automatic choice.
+        cls.reset = (datetime.now(timezone.utc) + timedelta(hours=3)).strftime("%I%p").lstrip("0").lower()
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), LocalServer)
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
         cls.addClassCleanup(cls.server.server_close)
@@ -182,7 +185,7 @@ class Sending(unittest.TestCase):
         base = {k: v for k, v in os.environ.items() if not k.upper().startswith(ours) and k.upper() not in plain}
         system = [p for p in os.environ["PATH"].split(os.pathsep) if "system32" in p.lower()] if os.name == "nt" else ["/usr/bin", "/bin"]
         return base | {"PATH": os.pathsep.join([str(self.clients), *system]), "CHORASTRA_HOME": str(home), "PYTHONPATH": str(ROOT), "CHORASTRA_PYTHON": sys.executable,
-                       "STUB_NOTES": str(home / "notes"), "SOME_TOKEN": "x", "ANTHROPIC_API_KEY": "x", "COLUMNS": "100", **env}
+                       "STUB_NOTES": str(home / "notes"), "STUB_RESET": self.reset, "SOME_TOKEN": "x", "ANTHROPIC_API_KEY": "x", "COLUMNS": "100", **env}
 
     def ask(self, command, home, args, before=None, **env):
         if before:

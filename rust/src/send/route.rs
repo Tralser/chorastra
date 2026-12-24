@@ -111,6 +111,7 @@ pub struct Wish<'a> {
     pub prefer: &'a str,
     /// The characters of the message with everything around it.
     pub length: usize,
+    pub has_images: bool,
 }
 
 /// Choose one provider. Nothing when the engine has to decide or to explain that there is none.
@@ -164,6 +165,9 @@ impl Judge<'_> {
         let no = |key: &str, fields: &[(&str, &str)]| Some(Err(texts.with(key, fields)));
         if provider.client.is_some_and(|client| !plans::installed(client)) {
             return no("router_reason_not_installed", &[]);
+        }
+        if self.wish.has_images && !provider.vision {
+            return no("policy_err_no_vision", &[("provider", &provider.name)]);
         }
         if let Some(reason) = plans::refusal(session, provider, self.wish.data) {
             return Some(Err(reason));

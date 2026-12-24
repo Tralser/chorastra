@@ -11,8 +11,8 @@ const ROUND: [u32; 64] = [
 ];
 
 /// The first 16 hexadecimal digits.
-pub fn short(text: &str) -> String {
-    sha256(text.as_bytes())[..2].iter().map(|word| format!("{word:08x}")).collect()
+pub fn short(content: impl AsRef<[u8]>) -> String {
+    sha256(content.as_ref())[..2].iter().map(|word| format!("{word:08x}")).collect()
 }
 
 fn sha256(data: &[u8]) -> [u32; 8] {
@@ -56,10 +56,10 @@ mod tests {
     fn known_texts_have_their_known_names() {
         assert_eq!(short(""), "e3b0c44298fc1c14");
         assert_eq!(short("abc"), "ba7816bf8f01cfea");
-        assert_eq!(short(&"a".repeat(1_000_000)), "cdc76e5c9914fb92");
+        assert_eq!(short("a".repeat(1_000_000)), "cdc76e5c9914fb92");
         // The length goes in the last block or needs one more.
-        assert_eq!(short(&"a".repeat(55)), "9f4390f8d30c2dd9");
-        assert_eq!(short(&"a".repeat(56)), "b35439a4ac6f0948");
-        assert_eq!(short(&"a".repeat(64)), "ffe054fe7ae0cb6d");
+        assert_eq!(short("a".repeat(55)), "9f4390f8d30c2dd9");
+        assert_eq!(short("a".repeat(56)), "b35439a4ac6f0948");
+        assert_eq!(short("a".repeat(64)), "ffe054fe7ae0cb6d");
     }
 }

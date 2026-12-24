@@ -89,8 +89,9 @@ impl Excerpt {
     }
 }
 
-/// The excerpts that share the most words with the question. Nothing when the folder may lead out of the data.
-pub fn knowledge(session: &Session, home: &Path, project: &str, question: &str) -> Option<Knowledge> {
+/// The excerpts that share the most words with the question. Nothing when the folder may lead out of the data, or when
+/// a file is only for some files and the question names files.
+pub fn knowledge(session: &Session, home: &Path, project: &str, question: &str, names_files: bool) -> Option<Knowledge> {
     let budget = session.settings.get("knowledge_char_budget").map_or(Some(4000), Value::as_i64)?;
     let wanted = terms(question);
     if budget <= 0 || wanted.len() < 2 {
@@ -112,7 +113,11 @@ pub fn knowledge(session: &Session, home: &Path, project: &str, question: &str) 
     let mut found = Vec::new();
     for (name, path) in files {
         let Some(Some(text)) = read(&path) else { continue };
-        for (first, last, text) in split(&without_scope(&text)) {
+        let own = without_scope(&text);
+        if names_files && own.is_some() {
+            return None;
+        }
+        for (first, last, text) in split(own.as_ref().unwrap_or(&text)) {
             let score = terms(&text).intersection(&wanted).count();
             if score >= 2 {
                 found.push(Excerpt { file: name.clone(), first, last, text, score });
@@ -136,20 +141,16 @@ pub fn knowledge(session: &Session, home: &Path, project: &str, question: &str) 
     Some(Knowledge { text: format!("{EXCERPTS}\n\n{}", shown.join("\n\n")), excerpts: found.iter().map(record).collect() })
 }
 
-/// A file can say in its first lines which files it is about. That line is not for the model.
-fn without_scope(text: &str) -> String {
+/// A file can say in its first lines which files it is about. That line is not for the model. Nothing when it does not.
+fn without_scope(text: &str) -> Option<String> {
     static SCOPE: LazyLock<Regex> = LazyLock::new(|| {
         let line = r"(?i)^\s*(?:<!--\s*scope\s*:\s*(.+?)\s*-->|(?:#|//|--)\s*scope\s*:\s*(.+?))\s*$";
         Regex::new(line).expect("the pattern is checked by the tests")
     });
     let mut kept = lines(text);
-    match kept.iter().take(5).position(|line| SCOPE.is_match(line)) {
-        Some(at) => {
-            kept.remove(at);
-            kept.join("\n")
-        }
-        None => text.to_owned(),
-    }
+    let at = kept.iter().take(5).position(|line| SCOPE.is_match(line))?;
+    kept.remove(at);
+    Some(kept.join("\n"))
 }
 
 /// Paragraphs that follow each other, together while they are short: first line, last line and text.
@@ -195,9 +196,9 @@ mod tests {
 
     #[test]
     fn the_scope_is_not_for_the_model() {
-        assert_eq!(without_scope("# T\n<!-- Scope: src/*.py, b -->\ntext\n"), "# T\ntext");
-        assert_eq!(without_scope("# scope: x\r\ny"), "y");
-        assert_eq!(without_scope("1\n2\n3\n4\n5\n# scope: x\n"), "1\n2\n3\n4\n5\n# scope: x\n");
-        assert_eq!(without_scope("scope: x\n"), "scope: x\n");
+        assert_eq!(without_scope("# T\n<!-- Scope: src/*.py, b -->\ntext\n").as_deref(), Some("# T\ntext"));
+        assert_eq!(without_scope("# scope: x\r\ny").as_deref(), Some("y"));
+        assert_eq!(without_scope("1\n2\n3\n4\n5\n# scope: x\n"), None);
+        assert_eq!(without_scope("scope: x\n"), None);
     }
 }

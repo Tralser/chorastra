@@ -47,11 +47,27 @@ fn say(value: &Value) {
     let _ = writeln!(out, "{}", line(value)).and_then(|()| out.flush());
 }
 
+/// The question with its images, which each kind of server expects in its own place.
+fn message(request: &Value, ollama: bool) -> Value {
+    let (text, images) = (&request["prompt"], request["images"].as_array().map(Vec::as_slice).unwrap_or_default());
+    if images.is_empty() {
+        return json!({"role": "user", "content": text});
+    }
+    if ollama {
+        return json!({"role": "user", "content": text, "images": images.iter().map(|image| &image["b64"]).collect::<Vec<_>>()});
+    }
+    let field = |image: &'_ Value, key: &str| image[key].as_str().unwrap_or_default().to_owned();
+    let address = |image| format!("data:{};base64,{}", field(image, "mime"), field(image, "b64"));
+    let mut parts: Vec<Value> = images.iter().map(|image| json!({"type": "image_url", "image_url": {"url": address(image)}})).collect();
+    parts.push(json!({"type": "text", "text": text}));
+    json!({"role": "user", "content": parts})
+}
+
 fn ask(request: &Value, texts: &Texts) -> Result<Value, Failure> {
     let field = |key: &str| request[key].as_str().unwrap_or_default();
     let started = Instant::now();
     let ollama = field("style") == "ollama";
-    let mut body = json!({"model": field("model"), "messages": [{"role": "user", "content": field("prompt")}], "stream": true});
+    let mut body = json!({"model": field("model"), "messages": [message(request, ollama)], "stream": true});
     if ollama {
         body["think"] = false.into();
     } else {

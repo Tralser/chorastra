@@ -22,21 +22,26 @@ use crate::text::{is_space, one_decimal};
 
 const DAY: i64 = 86_400;
 
-struct Answer {
+pub struct Answer {
     /// Nothing when a signal ended it.
-    code: Option<i32>,
-    output: String,
+    pub code: Option<i32>,
+    pub output: String,
     errors: String,
 }
 
 /// Run a client and wait for its answer. Nothing when it cannot start or takes too long.
 fn answer(client: &str, args: &[&str], patience: Duration, kept: bool) -> Option<Answer> {
-    let output = || if kept { Stdio::piped() } else { Stdio::null() };
     let mut command = Command::new(executable(client)?);
     command.args(args).env_clear().envs(client_environment());
     if client == "claude" {
         command.env("TZ", "UTC").current_dir(std::env::temp_dir()); // its dates come without a zone
     }
+    wait_for(command, patience, kept)
+}
+
+/// Run a program without input. Nothing when it cannot start or takes too long.
+pub fn wait_for(mut command: Command, patience: Duration, kept: bool) -> Option<Answer> {
+    let output = || if kept { Stdio::piped() } else { Stdio::null() };
     command.stdin(Stdio::null()).stdout(output()).stderr(output());
     without_window(&mut command);
     let mut child = command.spawn().ok()?;

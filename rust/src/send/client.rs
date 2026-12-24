@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use serde_json::{Map, Value, json};
 
 use super::failure;
+use super::images::Image;
 use super::store::{Outcome, Reading};
 use crate::clock::utc;
 use crate::engine;
@@ -107,6 +108,13 @@ fn with_effort(base: &str, effort: Option<&str>) -> String {
     format!("{base}-{level}")
 }
 
+/// What a provider receives.
+#[derive(Clone, Copy)]
+pub struct Content<'a> {
+    pub text: &'a str,
+    pub images: &'a [Image],
+}
+
 impl Client {
     pub fn fake(name: &str) -> Self {
         let behavior = name.split_once(':').map_or("", |(_, behavior)| behavior);
@@ -186,7 +194,8 @@ impl Client {
     }
 
     /// The program and arguments that send the message. Nothing when the engine has to explain why it cannot be sent.
-    pub fn call(&self, session: &Session, prompt: &str, model: Option<&str>, effort: Option<&str>) -> Option<Call> {
+    pub fn call(&self, session: &Session, content: &Content, model: Option<&str>, effort: Option<&str>) -> Option<Call> {
+        let Content { text: prompt, images } = *content;
         let setting = |key: &str| session.settings.get(key);
         let mut args = Vec::new();
         let mut add = |new: &[&str]| args.extend(new.iter().map(|arg| (*arg).to_owned()));
@@ -194,6 +203,9 @@ impl Client {
             Kind::Claude => {
                 add(&["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk"]);
                 add(&["--tools", "", "--strict-mcp-config", "--include-partial-messages"]);
+                if !images.is_empty() {
+                    add(&["--input-format", "stream-json"]);
+                }
                 if let Some(model) = model {
                     add(&["--model", model]);
                 }
@@ -209,10 +221,11 @@ impl Client {
                     }
                 }
                 let env = if lean { &LEAN[..] } else { &[] }.iter().map(|&(name, value)| (name.into(), value.into())).collect();
-                Some(Call { program: executable("claude")?, args, input: Some(prompt.into()), env })
+                let input = if images.is_empty() { prompt.to_owned() } else { with_images(prompt, images) };
+                Some(Call { program: executable("claude")?, args, input: Some(input), env })
             }
             Kind::Antigravity => {
-                if prompt.contains('\0') {
+                if prompt.contains('\0') || !images.is_empty() {
                     return None;
                 }
                 // A message that starts like a command or an option would be taken for one.
@@ -231,14 +244,19 @@ impl Client {
             }
             Kind::Local { url, style, .. } => {
                 add(&[super::local::ARGUMENT]);
-                let request = json!({"url": url, "style": style, "model": model?, "prompt": prompt, "stream": true});
+                let mut request = json!({"url": url, "style": style, "model": model?, "prompt": prompt, "stream": true});
+                if !images.is_empty() {
+                    request["images"] = images.iter().map(|image| json!({"mime": image.kind, "b64": image.base64()})).collect();
+                }
                 Some(Call { program: std::env::current_exe().ok()?, args, input: Some(line(&request)), env: Vec::new() })
             }
             Kind::Fake { behavior } => {
                 add(&["-B", "-m", "chorastra.fake", behavior]);
                 let package = engine::package_root()?;
                 let env = vec![("PYTHONPATH".into(), package.to_string_lossy().into_owned())];
-                Some(Call { program: engine::python().into(), args, input: Some(prompt.into()), env })
+                let size: usize = images.iter().map(|image| image.raw.len()).sum();
+                let seen = if images.is_empty() { String::new() } else { format!("[{} img {size} B] ", images.len()) };
+                Some(Call { program: engine::python().into(), args, input: Some(seen + prompt), env })
             }
         }
     }
@@ -253,6 +271,14 @@ impl Client {
             Kind::Fake { .. } => (read_local(output, errors, code, nothing), Vec::new()),
         }
     }
+}
+
+/// The message as Claude takes it when it is more than text.
+fn with_images(prompt: &str, images: &[Image]) -> String {
+    let block = |image: &Image| json!({"type": "image", "source": {"type": "base64", "media_type": image.kind, "data": image.base64()}});
+    let mut blocks: Vec<Value> = images.iter().map(block).collect();
+    blocks.push(json!({"type": "text", "text": prompt}));
+    line(&json!({"type": "user", "message": {"role": "user", "content": blocks}})) + "\n"
 }
 
 /// The address that answers questions, when the settings only give the server.

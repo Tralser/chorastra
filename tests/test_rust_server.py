@@ -256,17 +256,26 @@ class TestQuestions(RustServerCase):
     def test_the_window_asks_through_the_program_that_serves_it(self):
         silent = socket.create_server(("127.0.0.1", 0))              # a model that takes its time
         self.addCleanup(silent.close)
-        model = {"name": "slow", "model": "m", "style": "ollama", "vision": False, "url": f"http://127.0.0.1:{silent.getsockname()[1]}"}
+        model = {"name": "slow", "model": "m", "style": "ollama", "vision": True, "url": f"http://127.0.0.1:{silent.getsockname()[1]}"}
         home = self.home(quota_auto_s=0, local_models=[model])
         proc, url, token = self.start(home)
         self.wait_until_ready((proc, url, token))
         store = Store(home / "chorastra.db")
-        body = {"prompt": "--hola", "providers": ["slow"], "project": "web", "session": "s", "presupuesto": "economico"}
+        sent = {}
+        for path, raw in (("/api/attach?project=web", b"lo adjunto"), ("/api/image", b"\x89PNG\r\n\x1a\n" + b"x" * 40)):
+            code, answer, _ = http_request(url, path, method="POST", token=token, body=raw, headers={"X-Nombre": "nota.txt"})
+            self.assertEqual(code, 200, answer)
+            sent[path.split("?")[0]] = json.loads(answer)["sha256_16"]
+        body = {"prompt": "--hola", "providers": ["slow"], "project": "web", "session": "s", "presupuesto": "economico",
+                "files": [sent["/api/attach"]], "images": [sent["/api/image"]]}
         started = time.monotonic()
         code, answer = http_json(url, "/api/ask", method="POST", token=token, body=body, timeout=30)
         self.assertEqual((code, answer), (202, {"started": True}))
         self.assertLess(time.monotonic() - started, 2.4, "it waited although the question was recorded")
         (owner,) = store.query("SELECT owner_pid, prompt_chars FROM attempts")
+        meta = json.loads(store.query("SELECT meta FROM tasks")[0]["meta"])
+        self.assertIn("lo adjunto", meta["prompt"])
+        self.assertEqual([meta["context_refs"][0]["sha256_16"], meta["images"][0]["sha256_16"]], list(sent.values()))
         running = subprocess.run(["tasklist", "/FI", f"PID eq {owner['owner_pid']}", "/NH", "/FO", "CSV"], capture_output=True, text=True, errors="replace").stdout \
             if os.name == "nt" else Path(f"/proc/{owner['owner_pid']}/comm").read_text()
         self.assertIn("chorastra", running)

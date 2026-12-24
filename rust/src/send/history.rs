@@ -159,7 +159,7 @@ fn compacted(db: &Db, project: &str, chat: &str, turns: &[Turn]) -> Option<Optio
 
 fn fingerprint(turns: &[Turn]) -> String {
     let fields = |turn: &Turn| json!({"a": turn.answer, "data": turn.data, "id": turn.id, "prov": turn.provider, "q": turn.question});
-    hash::short(&ascii_line(&turns.iter().map(fields).collect()))
+    hash::short(ascii_line(&turns.iter().map(fields).collect()))
 }
 
 /// Put the parts together, with what changes the least first, so that a client can reuse what it read.
