@@ -1,4 +1,4 @@
-//! Files that go with a question, and what `@diff`, `@staged` and `@file:` ask for. Everything is read here and never
+//! Files that go with a question, and what `@diff`, `@staged`, `@map` and `@file:` ask for. Everything is read here and never
 //! cut. The checks are the ones of the engine or wider: with any doubt it looks again and explains the refusal.
 
 use std::collections::HashSet;
@@ -11,7 +11,8 @@ use regex::Regex;
 use serde_json::{Value, json};
 
 use super::hash;
-use super::quota::wait_for;
+use super::quota::{Answer, wait_for};
+use crate::map::map;
 use crate::plans;
 use crate::text::{is_space, length, lines};
 
@@ -171,7 +172,7 @@ pub fn attach(rules: &Rules, specs: &[&str], question: &str, repo: &Path) -> Opt
                 "file" => rules.file_of(&repo, name?).map(|(block, path)| (block, Some(path)))?,
                 "diff" => (changes(&repo, raw, &["diff", "--no-color"])?, None),
                 "staged" => (changes(&repo, raw, &["diff", "--staged", "--no-color"])?, None),
-                _ => return None,
+                _ => (rules.map_of(&repo, name).map(|map| format!("--- {raw} ---\n{map}"))?, None),
             };
             let chars = length(&block);
             said.push(format!("{raw} (~{} tok)", chars / 4));
@@ -209,44 +210,60 @@ fn mentions(text: &str) -> Vec<(&str, &str, Option<&str>)> {
 }
 
 impl Rules {
-    /// A file of the project folder, which no link may leave.
     fn file_of(&self, repo: &Path, name: &str) -> Option<(String, String)> {
         let (named, range) = split_range(name)?;
-        if named.contains(':') || named.starts_with(['/', '\\']) {
-            return None;
-        }
-        let (mut path, mut parts) = (repo.to_path_buf(), Vec::new());
-        for part in Path::new(named).components() {
-            let part = match part {
-                Component::Normal(part) => part.to_str()?,
-                Component::CurDir => continue,
-                _ => return None,
-            };
-            path.push(part);
-            let own = part.trim_end_matches([' ', '.']).to_lowercase();
-            if matches!(own.as_str(), ".git" | ".state") || path.is_symlink() {
-                return None;
-            }
-            parts.push(part);
-        }
-        let path = real(&path).filter(|path| path.starts_with(repo) && path != repo)?;
+        let (path, name) = inside(repo, named)?;
         let (print, text) = self.read_text(&path)?;
         let (body, from, to) = part(&text, range, |count| count.max(1))?;
-        let name = parts.join("/");
         Some((format!("--- {name} (lines {from}-{to}, sha256:{print}) ---\n{body}"), name))
+    }
+
+    /// The map of the project, or of one of its folders.
+    fn map_of(&self, repo: &Path, name: Option<&str>) -> Option<String> {
+        let folder = name.map_or(Some(repo.to_path_buf()), |name| Some(inside(repo, name)?.0))?;
+        let map = Some(folder).filter(|folder| folder.is_dir() && self.allows(folder)).and_then(|folder| map(self, &folder))?;
+        Some(map.trim_matches(is_space).to_owned())
     }
 }
 
-/// What Git says has changed. Empty when nothing has.
-fn changes(repo: &Path, raw: &str, args: &[&str]) -> Option<String> {
+/// Something in the project folder, which no link may leave, and its name from there.
+fn inside(repo: &Path, named: &str) -> Option<(PathBuf, String)> {
+    if named.contains(':') || named.starts_with(['/', '\\']) {
+        return None;
+    }
+    let (mut path, mut parts) = (repo.to_path_buf(), Vec::new());
+    for part in Path::new(named).components() {
+        let part = match part {
+            Component::Normal(part) => part.to_str()?,
+            Component::CurDir => continue,
+            _ => return None,
+        };
+        path.push(part);
+        let own = part.trim_end_matches([' ', '.']).to_lowercase();
+        if matches!(own.as_str(), ".git" | ".state") || path.is_symlink() {
+            return None;
+        }
+        parts.push(part);
+    }
+    let path = real(&path).filter(|path| path.starts_with(repo) && path != repo)?;
+    Some((path, parts.join("/")))
+}
+
+/// What Git answers about a folder. Nothing when it cannot be run.
+pub fn git(folder: &Path, args: &[&str], patience: Duration) -> Option<Answer> {
     let git = if cfg!(windows) { plans::program("git")? } else { "git".into() };
     let name = git.to_string_lossy().to_lowercase();
     if name.ends_with(".cmd") || name.ends_with(".bat") {
         return None;
     }
     let mut command = Command::new(git);
-    command.arg("-C").arg(repo).arg("--no-pager").args(args);
-    let answer = wait_for(command, Duration::from_secs(15), true).filter(|answer| answer.code == Some(0))?;
+    command.arg("-C").arg(folder).arg("--no-pager").args(args);
+    wait_for(command, patience, true)
+}
+
+/// What Git says has changed. Empty when nothing has.
+fn changes(repo: &Path, raw: &str, args: &[&str]) -> Option<String> {
+    let answer = git(repo, args, Duration::from_secs(15)).filter(|answer| answer.code == Some(0))?;
     let body = answer.output.replace('\r', "\n");
     let body = body.trim_matches(is_space);
     if has_secret(body) {

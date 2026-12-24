@@ -272,7 +272,7 @@ pub fn is_above_reserve(session: &Session, provider: &Provider, use_reserve: boo
     }
     let since = account.map_or(0.0, |(.., since)| since);
     let least = plans::plan(&session.db, provider, since, now())?.remaining;
-    let reserve = session.settings.get("quota_reserve_pct").map_or(Some(5.0), Value::as_f64)?;
+    let reserve = session.reserve()?;
     Some(least.is_none_or(|least| least > reserve))
 }
 

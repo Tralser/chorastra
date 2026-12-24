@@ -10,15 +10,11 @@ use super::client::{executable, local_model};
 use super::local::is_up;
 use super::quota::{self, Access};
 use crate::clock::now;
-use crate::db::{Cell, Db};
-use crate::json::{float, object};
+use crate::json::float;
 use crate::plans::{self, DATA_CLASSES, Provider};
+use crate::quality::{Quality, quality};
 use crate::session::Session;
-use crate::text::one_decimal;
 
-const DAY: f64 = 86_400.0;
-/// With fewer verdicts nothing is concluded about a provider.
-const ENOUGH: usize = 5;
 /// What starting a local server takes, in seconds.
 const START: f64 = 35.0;
 
@@ -26,62 +22,6 @@ pub struct Route {
     pub name: String,
     /// Why each provider was chosen or not.
     pub reasons: Vec<String>,
-}
-
-/// How the user judged the answers of a provider.
-struct Quality {
-    provider: String,
-    judged: usize,
-    accepted: usize,
-    seconds: Vec<f64>,
-}
-
-impl Quality {
-    /// Between 0 and 1, and closer to the middle the fewer verdicts there are.
-    fn score(&self) -> f64 {
-        (self.accepted + 1) as f64 / (self.judged + 2) as f64
-    }
-
-    fn is_low(&self) -> bool {
-        let rate = self.accepted as f64 / self.judged as f64;
-        self.judged >= ENOUGH && format!("{rate:.2}").parse().is_ok_and(|rate: f64| rate < 0.5)
-    }
-
-    /// The seconds that half of its answers took at most.
-    fn usual_seconds(&self) -> Option<f64> {
-        let mut seconds = self.seconds.clone();
-        seconds.sort_by(f64::total_cmp);
-        let last = seconds.len().checked_sub(1)?;
-        Some(one_decimal((seconds[last / 2] + seconds[last.div_ceil(2)]) / 2.0))
-    }
-}
-
-/// The verdicts of the last two months. One for the whole task counts when only one provider answered.
-fn quality(db: &Db, work: &str) -> Option<Vec<Quality>> {
-    let sql = "SELECT t.id, t.meta, a.id, a.provider, a.duration_s FROM tasks t JOIN attempts a ON a.task_id=t.id \
-               WHERE t.created_at>=? AND t.kind=? AND a.simulated=0 AND a.status='succeeded' \
-               AND (json_extract(t.meta,'$.verdict') IS NOT NULL OR json_extract(t.meta,'$.attempt_verdicts') IS NOT NULL) ORDER BY t.rowid";
-    let rows = db.query(sql, &[Cell::Real(now() - 60.0 * DAY), work.into()]).ok()?;
-    let mut out: Vec<Quality> = Vec::new();
-    for answers in rows.chunk_by(|a, b| a[0].text() == b[0].text()) {
-        let meta = object(&answers[0][1])?;
-        let own = |answer: &[Cell]| Some(meta.get("attempt_verdicts")?.get(answer[2].text())?["value"].as_str()?.to_owned());
-        let mut judged: Vec<_> = answers.iter().filter_map(|answer| Some((answer, own(answer)?))).collect();
-        if let ([], [only], Some(verdict)) = (&judged[..], answers, meta.get("verdict").and_then(Value::as_str)) {
-            judged.push((only, verdict.to_owned()));
-        }
-        for (answer, verdict) in judged {
-            let provider = answer[3].text();
-            let at = out.iter().position(|known| known.provider == provider).unwrap_or_else(|| {
-                out.push(Quality { provider: provider.to_owned(), judged: 0, accepted: 0, seconds: Vec::new() });
-                out.len() - 1
-            });
-            out[at].judged += 1;
-            out[at].accepted += usize::from(verdict == "aceptada");
-            out[at].seconds.extend(answer[4].number());
-        }
-    }
-    Some(out)
 }
 
 /// One that can answer. The first one in order is chosen.
@@ -120,7 +60,7 @@ pub fn route(session: &Session, home: &Path, known: &[Provider], wish: &Wish) ->
         return None;
     }
     let texts = session.texts;
-    let quality = quality(&session.db, "ask")?;
+    let quality = quality(&session.db, "ask", 60.0)?;
     let judge = Judge { session, home, quality: &quality, wish };
     let (mut reasons, mut candidates) = (Vec::new(), Vec::new());
     // Asking a server that is not running takes a moment, so all of them are asked at the same time.
@@ -235,7 +175,7 @@ impl Judge<'_> {
         }
         let since = account.map_or(0.0, |(.., since)| since);
         let plan = plans::plan(db, provider, since, now)?;
-        let reserve = self.session.settings.get("quota_reserve_pct").map_or(Some(5.0), Value::as_f64)?;
+        let reserve = self.session.reserve()?;
         let left = plan.remaining.map(|left| (left, short(left)));
         if let Some((_, left)) = left.as_ref().filter(|(left, _)| *left <= reserve) {
             return no("router_reason_in_reserve", &[("rem", left), ("window", plan.window.as_str().unwrap_or("None"))]);
@@ -275,25 +215,6 @@ fn short(value: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn quality(judged: usize, accepted: usize, seconds: &[f64]) -> Quality {
-        Quality { provider: "x".into(), judged, accepted, seconds: seconds.into() }
-    }
-
-    #[test]
-    fn few_verdicts_conclude_nothing() {
-        assert!(quality(5, 2, &[]).is_low() && !quality(4, 0, &[]).is_low() && !quality(6, 3, &[]).is_low());
-        assert_eq!(quality(2, 2, &[]).score(), 0.75);
-    }
-
-    #[test]
-    fn the_usual_time_is_the_one_in_the_middle() {
-        assert_eq!(quality(1, 1, &[]).usual_seconds(), None);
-        assert_eq!(quality(1, 1, &[2.0]).usual_seconds(), Some(2.0));
-        assert_eq!(quality(1, 1, &[9.0, 1.0]).usual_seconds(), Some(5.0));
-        assert_eq!(quality(1, 1, &[9.0, 1.0, 2.0]).usual_seconds(), Some(2.0));
-        assert_eq!(quality(1, 1, &[9.0, 1.0, 2.0, 4.0]).usual_seconds(), Some(3.0));
-    }
 
     #[test]
     fn percentages_are_short() {

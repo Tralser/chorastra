@@ -114,8 +114,30 @@ def fill_details(home: Path, seed: int) -> list[str]:
     return ids
 
 
+class Comparing(unittest.TestCase):
+    """Runs the same command with both programs."""
+    def run_both(self, home, args, stdin=b"", rust_only=False, **env):
+        base = {k: v for k, v in os.environ.items() if k not in ("NO_COLOR", "FORCE_COLOR", "COLUMNS", "COLORTERM", "WT_SESSION", "TERM", "TERM_PROGRAM")}
+        base |= {"CHORASTRA_HOME": str(home), "PYTHONPATH": str(ROOT), "CHORASTRA_PYTHON": sys.executable, **env}
+        broken = base | {"CHORASTRA_PYTHON": "no-such-python"} if rust_only else base
+        return [subprocess.run([*command, *args], input=stdin, capture_output=True, env=e, cwd=ROOT, timeout=60)
+                for command, e in ((PYTHON, base), ([str(RUST)], broken))]
+
+    def same(self, case):
+        home, args, kw = case
+        python, rust = self.run_both(home, args, **kw)
+        return (args, kw, python.returncode, python.stdout, python.stderr) == (args, kw, rust.returncode, rust.stdout, rust.stderr) or \
+            f"{home.name} {args} {kw}\n{python.returncode} {python.stdout!r}\n{rust.returncode} {rust.stdout!r} {rust.stderr!r}"
+
+    def assert_same(self, cases):
+        with ThreadPoolExecutor(8) as pool:
+            for case, result in zip(cases, pool.map(self.same, cases)):
+                with self.subTest(args=case[1], env=case[2]):
+                    self.assertIs(result, True, result)
+
+
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
-class TestParity(unittest.TestCase):
+class TestParity(Comparing):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
@@ -135,25 +157,6 @@ class TestParity(unittest.TestCase):
             mine = {"name": "mine", "model": "m", "style": "ollama", "vision": False, "url": "http://127.0.0.1:11434/api/chat"}
             (home / "config.json").write_text(json.dumps({"language": language, "quota_reserve_pct": 7.5, "local_models": [mine]}), encoding="utf-8")
             cls.rich[home] = fill_details(home, 7)
-
-    def run_both(self, home, args, stdin=b"", rust_only=False, **env):
-        base = {k: v for k, v in os.environ.items() if k not in ("NO_COLOR", "FORCE_COLOR", "COLUMNS", "COLORTERM", "WT_SESSION", "TERM", "TERM_PROGRAM")}
-        base |= {"CHORASTRA_HOME": str(home), "PYTHONPATH": str(ROOT), "CHORASTRA_PYTHON": sys.executable, **env}
-        broken = base | {"CHORASTRA_PYTHON": "no-such-python"} if rust_only else base
-        return [subprocess.run([*command, *args], input=stdin, capture_output=True, env=e, cwd=ROOT, timeout=60)
-                for command, e in ((PYTHON, base), ([str(RUST)], broken))]
-
-    def same(self, case):
-        home, args, kw = case
-        python, rust = self.run_both(home, args, **kw)
-        return (args, kw, python.returncode, python.stdout, python.stderr) == (args, kw, rust.returncode, rust.stdout, rust.stderr) or \
-            f"{home.name} {args} {kw}\n{python.returncode} {python.stdout!r}\n{rust.returncode} {rust.stdout!r} {rust.stderr!r}"
-
-    def assert_same(self, cases):
-        with ThreadPoolExecutor(8) as pool:
-            for case, result in zip(cases, pool.map(self.same, cases)):
-                with self.subTest(args=case[1], env=case[2]):
-                    self.assertIs(result, True, result)
 
     def test_ported_commands_give_the_same_bytes_without_the_engine(self):
         looks = ({}, {"COLUMNS": "40"}, {"COLUMNS": "57", "FORCE_COLOR": "1"}, {"COLUMNS": "150", "FORCE_COLOR": "1", "COLORTERM": "truecolor"},

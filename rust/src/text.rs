@@ -142,9 +142,30 @@ pub fn wrap(text: &str, width: usize, first: &str, rest: &str, keep_breaks: bool
     out
 }
 
-/// Round half to even at one decimal, as printed.
+/// Round half to even at that many decimals, as printed.
+pub fn decimals(value: f64, places: usize) -> f64 {
+    format!("{value:.places$}").parse().unwrap_or(value)
+}
+
 pub fn one_decimal(value: f64) -> f64 {
-    format!("{value:.1}").parse().unwrap_or(value)
+    decimals(value, 1)
+}
+
+/// The value that leaves as many others on each side.
+pub fn median(values: &[f64]) -> Option<f64> {
+    let mut values = values.to_vec();
+    values.sort_by(f64::total_cmp);
+    let last = values.len().checked_sub(1)?;
+    Some((values[last / 2] + values[last.div_ceil(2)]) / 2.0)
+}
+
+/// Six digits at most, without zeros at the end. Only for numbers that need no exponent.
+pub fn short_number(value: f64) -> Option<String> {
+    let rounded: f64 = format!("{value:.5e}").parse().ok()?;
+    if rounded == 0.0 {
+        return Some("0".into());
+    }
+    (1e-4..1e6).contains(&rounded).then(|| rounded.to_string())
 }
 
 pub fn length(text: &str) -> usize {
@@ -176,6 +197,16 @@ mod tests {
     #[test]
     fn lengths_count_characters() {
         assert_eq!((length("añ🎵"), first("añ🎵", 2), first("añ", 9)), (3, "añ", "añ"));
+    }
+
+    #[test]
+    fn numbers_are_shortened() {
+        assert_eq!(
+            [7.0, 3.456_789_1, 0.5, 0.0, 999_999.4].map(short_number),
+            ["7", "3.45679", "0.5", "0", "999999"].map(|n| Some(n.into()))
+        );
+        assert_eq!([999_999.6, 1e-5, -1.0].map(short_number), [None, None, None]);
+        assert_eq!((median(&[3.0, 1.0, 2.0]), median(&[4.0, 1.0]), median(&[])), (Some(2.0), Some(2.5), None));
     }
 
     #[test]

@@ -51,6 +51,11 @@ class TestFiles(Sending):
             if text:
                 (repo / "f.txt").write_text(text, encoding="utf-8")
         cls.git("add", ".", repo=cls.staged)
+        cls.odd = cls.folder / "odd"                # with something that only the engine can read
+        cls.odd.mkdir()
+        cls.git("init", "-q", repo=cls.odd)
+        (cls.odd / "a.json").write_text("[NaN]", encoding="utf-8")
+        cls.git("add", ".", repo=cls.odd)
 
     @classmethod
     def git(cls, *args, repo=None):
@@ -141,7 +146,10 @@ class TestFiles(Sending):
             case("@file:src\\a.py, @file:./b.md", repo=repo, provider="fake") if os.name == "nt" else case("@file:./b.md", repo=repo, provider="fake"),
             case("@diffs", "--and", "@file:b.md", repo=repo),
             case("hola @file:b.md", files=["last.txt"], repo=repo),
-            case("@map", repo=self.clean, engine=True),
+            case("@map", repo=self.clean),
+            case("mira @map:src y @map:./src @file:b.md", repo=repo, config={"language": "es"}),
+            case("@map", repo=repo, provider="agy", config={"protected": ["taboo"]}),
+            case("@map", repo=self.odd, engine=True),
             case("@diff", "--exclude", "files", repo=self.leaks),
             case("@file:taboo/c.md", repo=repo),
         ])
@@ -150,11 +158,12 @@ class TestFiles(Sending):
         case, repo, refused = self.case, self.repo, self.REFUSED
         self.compare([
             *(case(question, repo=repo, **refused) for question in ("@file:../last.txt", "@file:nothing", "@file:src", "@file:.git/config", "@file:secrets/d.md", "@file:src/a.py:2-9",
-                                                                    "@file:/etc/passwd", "@file:C:/x", "@map:nothing")),
+                                                                    "@file:/etc/passwd", "@file:C:/x", "@map:nothing", "@map:../folder", "@map:b.md", "@map:.")),
             case("@diff", repo=self.leaks, **refused),
             case("@diff", repo=self.folder / "nowhere", **refused),
             case("@file:b.md", repo=repo, config={"protected": ["repo"]}, **refused),
             case("@file:taboo/c.md", repo=repo, config={"protected": ["taboo"]}, **refused),
+            case("@map:taboo", repo=repo, config={"protected": ["taboo"]}, **refused),
             case("@diff", repo=repo, config={"context_char_budget": 100}, **refused),
             case("@file:b.md", files=["last.txt"], repo=repo, config={"context_char_budget": 100}, **refused),
         ])

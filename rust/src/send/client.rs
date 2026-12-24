@@ -85,16 +85,30 @@ fn is_plain_name(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:/-".contains(&b))
 }
 
-/// The full name of a model of Antigravity, which includes the effort.
-fn with_effort(base: &str, effort: Option<&str>) -> String {
-    let base = match base {
+/// The model that Antigravity uses when nobody chooses one.
+pub fn usual_family(provider: &str) -> Option<&'static str> {
+    match provider {
+        "agy" => Some("gemini-4-hydrogen"),
+        "agy-claude" => Some("claude-sonnet-5-5"),
+        _ => None,
+    }
+}
+
+/// The name of a model of Antigravity without the effort.
+pub fn family(name: &str) -> &str {
+    match name {
         "opus" => "claude-opus-5-5",
         "sonnet" => "claude-sonnet-5-5",
         "hydrogen" => "gemini-4-hydrogen",
         "neon" => "gemini-4-neon",
         "carbon" => "gemini-4-carbon",
-        base => base,
-    };
+        name => name,
+    }
+}
+
+/// The full name of a model of Antigravity, which includes the effort.
+fn with_effort(base: &str, effort: Option<&str>) -> String {
+    let base = family(base);
     let last = base.rsplit('-').next().unwrap_or(base);
     if matches!(last, "low" | "medium" | "high" | "xhigh") || base.starts_with("gemini-pro-orchestrator") {
         return base.to_owned();
@@ -170,8 +184,7 @@ impl Client {
             (None, None) => (None, ""),
         };
         let own = match &self.kind {
-            Kind::Antigravity if self.provider.name == "agy-claude" => Some("claude-sonnet-5-5"),
-            Kind::Antigravity => Some("gemini-4-hydrogen"),
+            Kind::Antigravity => usual_family(&self.provider.name),
             Kind::Local { model, .. } => Some(model.as_str()),
             _ => None,
         };

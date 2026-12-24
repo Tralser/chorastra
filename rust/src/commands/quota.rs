@@ -1,7 +1,5 @@
 //! The plan windows of each provider, as they were last seen.
 
-use serde_json::Value;
-
 use super::{Session, model_name, shown};
 use crate::clock::{moment, now, on_calendar};
 use crate::db::Cell;
@@ -12,7 +10,7 @@ const DAY: f64 = 86_400.0;
 
 pub fn quota(session: &Session, theme: &Theme) -> Option<String> {
     let texts = &session.texts;
-    let reserve = session.settings.get("quota_reserve_pct").map_or(Some(5.0), Value::as_f64)?;
+    let reserve = session.reserve()?;
     let rows = session
         .db
         .query(
@@ -36,22 +34,20 @@ pub fn quota(session: &Session, theme: &Theme) -> Option<String> {
         let name = model_name(windows[0][0].text());
         for (n, row) in windows.iter().enumerate() {
             let (left, unit, state) = (row[2].number(), row[3].text(), row[5].text());
-            let window = window_label(Some(row[1].text()).filter(|window| !window.is_empty()).unwrap_or("cuota"), session);
-            let resets = if row[4].text().is_empty() { None } else { Some(reset_label(row[4].text(), now, session)?) };
+            let window = Some(row[1].text()).filter(|window| !window.is_empty()).unwrap_or("cuota");
+            let resets_at = Some(row[4].text()).filter(|at| !at.is_empty());
             if let Some(left) = left.filter(|_| unit.is_empty() || unit == "%") {
-                let mut detail = format!("{}  {}", theme.quota_meter(left, reserve), theme.style(&window, Tone::Muted));
-                if let Some(when) = resets {
-                    detail += &(theme.dot() + &theme.style(&texts.with("cli_resets_short", &[("when", &when)]), Tone::Muted));
-                }
-                out.push(if n == 0 { theme.item(&icon, name, &detail) } else { theme.subitem(&detail) });
+                let detail = window_line(window, left, resets_at, reserve, now, session, theme)?;
+                out.push(if n == 0 { theme.item(&icon, name, Tone::Cream, &detail) } else { theme.subitem(&detail) });
                 continue;
             }
+            let resets = resets_at.map_or(Some(None), |at| reset_label(at, now, session).map(Some))?;
             let state = match state {
                 "available" | "limited" => texts.get(&format!("cli_quota_state_{state}")),
                 _ => state,
             };
             let left = if row[2] == Cell::Null { texts.get("cli_unknown_word").to_owned() } else { shown(&row[2]) + unit };
-            let parts: Vec<String> = [window, state.to_owned(), left].into_iter().chain(resets).collect();
+            let parts: Vec<String> = [window_label(window, session), state.to_owned(), left].into_iter().chain(resets).collect();
             let detail = parts.join(&format!(" {} ", theme.separator()));
             out.extend(if n == 0 {
                 theme.row(&icon, name, &detail, &Row { name_width: NAME_WIDTH, name_tone: Tone::Cream, detail_tone: Tone::Muted })
@@ -66,8 +62,26 @@ pub fn quota(session: &Session, theme: &Theme) -> Option<String> {
     Some(out.join("\n"))
 }
 
+/// The bar of a window, its name and when it renews.
+pub fn window_line(
+    window: &str,
+    left: f64,
+    resets_at: Option<&str>,
+    reserve: f64,
+    now: f64,
+    session: &Session,
+    theme: &Theme,
+) -> Option<String> {
+    let mut line = format!("{}  {}", theme.quota_meter(left, reserve), theme.style(&window_label(window, session), Tone::Muted));
+    if let Some(at) = resets_at {
+        let when = reset_label(at, now, session)?;
+        line += &(theme.dot() + &theme.style(&session.texts.with("cli_resets_short", &[("when", &when)]), Tone::Muted));
+    }
+    Some(line)
+}
+
 /// A short name for the usual windows, after the family of models when there is one.
-fn window_label(window: &str, session: &Session) -> String {
+pub fn window_label(window: &str, session: &Session) -> String {
     let (family, name) = window.rsplit_once(" / ").unwrap_or(("", window));
     let (family, name) = (family.trim_matches(is_space), name.trim_matches(is_space));
     let label = match name.to_lowercase().as_str() {
@@ -79,9 +93,13 @@ fn window_label(window: &str, session: &Session) -> String {
     if family.is_empty() { label.to_owned() } else { format!("{family} / {label}") }
 }
 
-/// The hour within a day, or the date. Nothing for a moment only the engine can read.
+/// Nothing for a moment only the engine can read.
 fn reset_label(when: &str, now: f64, session: &Session) -> Option<String> {
-    let at = moment(when)?;
+    reset_at(moment(when)?, now, session)
+}
+
+/// The hour within a day, or the date.
+pub fn reset_at(at: f64, now: f64, session: &Session) -> Option<String> {
     let local = on_calendar(at)?;
     if (at - now).abs() < DAY {
         return Some(format!("{:02}:{:02}", local.hour, local.minute));

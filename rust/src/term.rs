@@ -345,9 +345,9 @@ impl Theme {
     }
 
     /// An aligned row cut to one line, for a detail that already has its colors.
-    pub fn item(&self, symbol: &str, name: &str, detail: &str) -> String {
+    pub fn item(&self, symbol: &str, name: &str, tone: Tone, detail: &str) -> String {
         let pad = spaces(NAME_WIDTH.saturating_sub(visible_len(name)).max(1));
-        self.truncate(&format!("  {symbol} {}{pad} {detail}", self.style(name, Tone::Cream)), self.width)
+        self.truncate(&format!("  {symbol} {}{pad} {detail}", self.style(name, tone)), self.width)
     }
 
     /// A line under the detail of the row above.
@@ -376,7 +376,10 @@ impl Theme {
     pub fn row(&self, symbol: &str, name: &str, detail: &str, look: &Row) -> Vec<String> {
         let name = self.safe(name);
         let pad = look.name_width.saturating_sub(visible_len(&name)).max(1);
-        let head = format!("  {symbol} {}{}", self.style(&name, look.name_tone), spaces(pad));
+        let head = match &*name {
+            "" => format!("  {symbol}"),
+            _ => format!("  {symbol} {}{}", self.style(&name, look.name_tone), spaces(pad)),
+        };
         if detail.is_empty() {
             return vec![head.trim_end_matches(is_space).to_owned()];
         }
@@ -400,7 +403,48 @@ impl Theme {
 
     /// The closing line of a command.
     pub fn summary(&self, text: &str, tone: Tone) -> Vec<String> {
-        self.hang(&format!("  {} ", self.icon(Icon::Summary)), 4, &self.safe(text), tone)
+        let head = format!("  {} ", self.icon(Icon::Summary));
+        if text.contains("\x1b[") {
+            return vec![self.truncate(&(head + text), self.width)];
+        }
+        self.hang(&head, 4, &self.safe(text), tone)
+    }
+
+    /// A label and its value, which continues below when it is long.
+    pub fn pair(&self, label: &str, value: &str, tone: Tone) -> Vec<String> {
+        let label = self.safe(label);
+        let head = format!("  {}{}", self.style(&label, Tone::Muted), spaces(14usize.saturating_sub(visible_len(&label)).max(1)));
+        let column = visible_len(&head) + 1;
+        if self.width < column + 20 {
+            let mut out = vec![head.trim_end_matches(is_space).to_owned()];
+            out.extend(self.wrap(value, 4, tone));
+            return out;
+        }
+        self.hang(&format!("{head} "), column, &self.safe(value), tone)
+    }
+
+    /// Columns under their titles, the first `texts` of them aligned to the left. Nothing when they do not fit.
+    pub fn table(&self, titles: &[&str], texts: usize, rows: &[Vec<String>]) -> Option<Vec<String>> {
+        let widths: Vec<usize> = titles
+            .iter()
+            .enumerate()
+            .map(|(n, title)| rows.iter().map(|row| visible_len(&row[n])).fold(visible_len(title), usize::max))
+            .collect();
+        if 2 + widths.iter().sum::<usize>() + 2 * (widths.len() - 1) > self.width {
+            return None;
+        }
+        let cell = |text: &str, n: usize| {
+            let text = self.truncate(text, widths[n]);
+            let pad = spaces(widths[n].saturating_sub(visible_len(&text)));
+            if n < texts { text + &pad } else { pad + &text }
+        };
+        let line = |cells: Vec<String>| self.truncate(&format!("  {}", cells.join("  ")), self.width);
+        let mut out = vec![
+            line(titles.iter().enumerate().map(|(n, title)| self.bold(&cell(title, n), Tone::Brass)).collect()),
+            line(widths.iter().map(|&width| self.style(&"─".repeat(width), Tone::Faint)).collect()),
+        ];
+        out.extend(rows.iter().map(|row| line(row.iter().enumerate().map(|(n, text)| cell(text, n)).collect())));
+        Some(out)
     }
 
     /// Text after a head, with its next lines aligned to the first.

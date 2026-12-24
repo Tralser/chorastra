@@ -10,7 +10,7 @@ use crate::clock::moment;
 use crate::db::{Cell, Db};
 use crate::json::{from_cell, is_set};
 use crate::session::Session;
-use crate::text::is_space;
+use crate::text::{is_space, median};
 
 const HOUR: f64 = 3600.0;
 const WEEK: f64 = 7.0 * 24.0 * HOUR;
@@ -77,6 +77,11 @@ fn rule(session: &Session, provider: &Provider) -> Option<Value> {
         None => None,
     };
     kept.or_else(|| (!provider.commercial).then(|| json!({"enabled": true, "data": DATA_CLASSES})))
+}
+
+/// Whether the settings turn a provider off.
+pub fn is_off(session: &Session, name: &str) -> bool {
+    session.settings.get("providers").is_some_and(|rules| rules[name]["enabled"] == false)
 }
 
 /// The kinds of data that the settings let a provider receive.
@@ -314,7 +319,7 @@ fn words<'a>(text: &'a str, needle: &'a str) -> impl Iterator<Item = &'a str> {
 }
 
 /// To the nearest whole number, and to the even one from the middle.
-fn round(value: f64) -> i64 {
+pub fn round(value: f64) -> i64 {
     value.round_ties_even() as i64
 }
 
@@ -455,10 +460,8 @@ pub fn fixed_cost(db: &Db, name: &str) -> Option<Value> {
         regime = if any { "liviano" } else { "anterior" }.into();
         costs.retain(|cost| !any || cost.0 >= since);
     }
-    costs.sort_by(|a, b| a.1.total_cmp(&b.1));
-    let middle = costs.len() / 2;
-    let median = if costs.len() % 2 == 1 { costs[middle].1 } else { (costs[middle - 1].1 + costs[middle].1) / 2.0 };
-    Some(json!({"tokens": round(median), "n": costs.len(), "regime": regime}))
+    let costs: Vec<f64> = costs.into_iter().map(|cost| cost.1).collect();
+    Some(json!({"tokens": round(median(&costs)?), "n": costs.len(), "regime": regime}))
 }
 
 #[cfg(test)]

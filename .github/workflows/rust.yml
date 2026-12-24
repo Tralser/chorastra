@@ -42,7 +42,7 @@ jobs:
           cargo build --release --locked
 
       - name: Compare with the Python engine
-        run: python -B -m unittest tests.test_rust_parity tests.test_rust_server tests.test_rust_ask tests.test_rust_chats tests.test_rust_files tests.test_rust_audit
+        run: python -B -m unittest tests.test_rust_parity tests.test_rust_server tests.test_rust_ask tests.test_rust_chats tests.test_rust_files tests.test_rust_audit tests.test_rust_figures tests.test_rust_map
 
       - name: Run the contract with the Rust program
         shell: bash

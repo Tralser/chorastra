@@ -30,6 +30,11 @@ impl Session {
         Some(Session { db, texts: Texts::of(config::language(home)), settings })
     }
 
+    /// Below this percentage a plan is kept for the user.
+    pub fn reserve(&self) -> Option<f64> {
+        self.settings.get("quota_reserve_pct").map_or(Some(5.0), Value::as_f64)
+    }
+
     pub fn status(&self, status: &str) -> String {
         let status = status.trim_matches(is_space);
         let known = status.to_lowercase();

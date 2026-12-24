@@ -1,19 +1,26 @@
 //! The commands that run here. Each one returns nothing when it meets something it does not know, and the request
 //! then goes to the Python engine untouched.
 
+mod account;
 mod app;
 mod ask;
 mod ask_args;
 mod ask_audit;
 mod lists;
+mod map;
+mod models;
 mod notes;
 mod quota;
+mod report;
 pub mod search;
 mod show;
 pub mod today;
+mod usage;
 
 use std::io::{Write, stdout};
 use std::process::ExitCode;
+
+use serde_json::{Map, Value};
 
 use crate::config::home;
 use crate::db::Cell;
@@ -50,11 +57,16 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
         ["today"] => today::today(&Session::open(&home())?, &theme())?,
         ["today", "--json"] => today::json(&Session::open(&home())?)?,
         ["quota"] | ["quota", "show"] => quota::quota(&Session::open(&home())?, &theme())?,
+        ["account"] | ["account", "show"] => account::accounts(&Session::open(&home())?, &theme())?,
+        ["models"] => models::models(&Session::open(&home())?, &home(), &theme())?,
+        ["usage", ref args @ ..] => usage::usage(&usage::UsageArgs::parse(args)?, &Session::open(&home())?, &home(), &theme())?,
+        ["report", ref args @ ..] => report::report(&report::ReportArgs::parse(args)?, &Session::open(&home())?, &theme())?,
         ["note", "list"] => notes::list("chorastra", &Session::open(&home())?, &theme())?,
         ["note", "list", "--project", project] => notes::list(value(project)?, &Session::open(&home())?, &theme())?,
         ["note", "show", id] => notes::show(id, &Session::open(&home())?, &theme())?,
         ["memory", "pending"] => notes::pending(&Session::open(&home())?, &theme())?,
         ["memory", "brief", ref args @ ..] => notes::brief(&notes::BriefArgs::parse(args)?, &Session::open(&home())?, &theme())?,
+        ["map", ref args @ ..] => return map::map(args, &home(), plain),
         _ => return None,
     };
     Some(print(&text))
@@ -63,6 +75,17 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
 /// A word that cannot be mistaken for an option.
 fn value(word: &str) -> Option<&str> {
     (!word.is_empty() && !word.starts_with('-')).then_some(word)
+}
+
+/// Days written with digits and at most one point.
+fn days(word: &str) -> Option<f64> {
+    let is_plain = word.bytes().all(|b| b.is_ascii_digit() || b == b'.') && word.bytes().any(|b| b.is_ascii_digit());
+    word.parse().ok().filter(|_| is_plain)
+}
+
+/// What a client reported about a call. Nothing for a number of another kind, which only the engine can add.
+fn reported(usage: &Map<String, Value>, field: &str) -> Option<Option<i64>> {
+    usage.get(field).filter(|value| !value.is_null()).map_or(Some(None), |value| value.as_i64().map(Some))
 }
 
 /// A number written with digits only.
