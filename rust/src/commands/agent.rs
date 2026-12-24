@@ -27,7 +27,7 @@ use crate::review::scope::blocked;
 use crate::send::client::{self, Client, Content, Kind};
 use crate::send::files::{Rules, real};
 use crate::send::guard::Around;
-use crate::send::progress::Progress;
+use crate::send::progress::{self, Progress};
 use crate::send::run::{self, Attempt, Task};
 use crate::send::{process, project, store};
 use crate::session::Session;
@@ -68,16 +68,18 @@ impl<'a> AgentArgs<'a> {
         let mut args = AgentArgs::default();
         let mut words = words.iter().copied();
         let mut given = Vec::new();
+        let mut only_text = false;
         while let Some(word) = words.next() {
-            if !word.starts_with('-') {
-                given.push(value(word)?);
+            if only_text || !word.starts_with('-') {
+                given.push(Some(word).filter(|word| !word.is_empty() && !word.contains('\0'))?);
                 continue;
             }
             let (name, joined) = word.split_once('=').map_or((word, None), |(name, value)| (name, Some(value)));
             let mut value =
                 || joined.filter(|value| !value.is_empty()).or_else(|| if joined.is_none() { value(words.next()?) } else { None });
             match name {
-                "--confirm-spend" | "--full-agent" if joined.is_some() => return None,
+                "--" | "--confirm-spend" | "--full-agent" if joined.is_some() => return None,
+                "--" => only_text = true,
                 "--confirm-spend" => args.confirms = true,
                 "--full-agent" => args.full = true,
                 "-p" | "--provider" => args.provider = Some(value()?),
@@ -283,7 +285,8 @@ fn work(order: &Order, session: &Session, home: &Path, theme: &Theme, is_shown: 
             store::add_to_meta(&session.db, &id, "agent.direct", "direct_edit", &true.into())?;
         }
         let names = model_name(order.provider).to_owned();
-        let progress = Progress { theme, texts: session.texts, names, streams: true, home, attempts: &attempts, are_agents: true };
+        let progress =
+            Progress { theme, texts: session.texts, names, streams: true, home, attempts: &attempts, work: progress::Work::Files };
         let running = [Attempt { id: &attempts[0], client: &ready.client, call }];
         let task = Task { id: &id, home, prompt: &prompt, patience: order.patience, texts: session.texts };
         progress.during(is_shown, || run::all(&task, &running));
@@ -543,6 +546,8 @@ mod tests_of_arguments {
         let args = AgentArgs::parse(&words).unwrap();
         assert_eq!((args.folder, args.task, args.provider, args.mode), (".", "Fix it", Some("agy"), Some("edicion")));
         assert_eq!((args.allowed, args.full, args.confirms, args.timeout), (vec!["a/**", "b"], true, false, Some(5.0)));
+        let args = AgentArgs::parse(&["--handoff=- done", "--", ".", "-x --full-agent"]).unwrap();
+        assert_eq!((args.folder, args.task, args.handoff, args.full), (".", "-x --full-agent", Some("- done"), false));
     }
 
     #[test]

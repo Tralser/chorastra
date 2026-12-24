@@ -13,7 +13,7 @@ use crate::engine;
 use crate::json::pretty;
 use crate::send::client::Content;
 use crate::send::images::Image;
-use crate::send::progress::Progress;
+use crate::send::progress::{Progress, Work};
 use crate::send::run::{self, Attempt, Task};
 use crate::send::store;
 use crate::term::{Theme, Tone};
@@ -92,7 +92,7 @@ impl Audit<'_> {
             streams: client.streams(),
             home,
             attempts: &attempts,
-            are_agents: false,
+            work: Work::Answer,
         };
         let running = [Attempt { id: &attempts[0], client, call }];
         progress.during(!self.plain, || {

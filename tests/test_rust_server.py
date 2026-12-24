@@ -253,6 +253,11 @@ class TestDoor(RustServerCase):
 
 
 class TestQuestions(RustServerCase):
+    def program_of(self, pid: int) -> str:
+        if os.name != "nt":
+            return Path(f"/proc/{pid}/comm").read_text()
+        return subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"], capture_output=True, text=True, errors="replace").stdout
+
     def test_the_window_asks_through_the_program_that_serves_it(self):
         silent = socket.create_server(("127.0.0.1", 0))              # a model that takes its time
         self.addCleanup(silent.close)
@@ -276,15 +281,21 @@ class TestQuestions(RustServerCase):
         meta = json.loads(store.query("SELECT meta FROM tasks")[0]["meta"])
         self.assertIn("lo adjunto", meta["prompt"])
         self.assertEqual([meta["context_refs"][0]["sha256_16"], meta["images"][0]["sha256_16"]], list(sent.values()))
-        running = subprocess.run(["tasklist", "/FI", f"PID eq {owner['owner_pid']}", "/NH", "/FO", "CSV"], capture_output=True, text=True, errors="replace").stdout \
-            if os.name == "nt" else Path(f"/proc/{owner['owner_pid']}/comm").read_text()
-        self.assertIn("chorastra", running)
+        self.assertIn("chorastra", self.program_of(owner["owner_pid"]))
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        shop = Path(folder.name)
+        (shop / "a.py").write_text("x = 1\n", encoding="utf-8")
+        code, answer = http_json(url, "/api/agent", method="POST", token=token, body={"folder": str(shop), "task": "Fix a.py", "provider": "slow", "data": "personal"}, timeout=30)
+        self.assertEqual((code, answer), (202, {"started": True}))
+        (owner,) = store.query("SELECT owner_pid FROM attempts a JOIN tasks t ON t.id=a.task_id WHERE kind='agent'")
+        self.assertIn("chorastra", self.program_of(owner["owner_pid"]))
         with store.tx() as c:
             c.execute("UPDATE tasks SET cancel_requested=1")
         code, answer = http_json(url, "/api/ask", method="POST", token=token, body={**body, "providers": ["nobody"]}, timeout=30)
         self.assertEqual((code, "nobody" in answer["error"]), (400, True), answer)
         deadline = time.monotonic() + 20
-        while store.query("SELECT status FROM tasks")[0]["status"] != "cancelled":
+        while {row["status"] for row in store.query("SELECT status FROM tasks")} != {"cancelled"}:
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.1)
 

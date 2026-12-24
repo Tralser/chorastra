@@ -19,7 +19,7 @@ use crate::send::files::{Attached, Rules, attach};
 use crate::send::guard::{Around, has_room};
 use crate::send::history::{Budget, History, history};
 use crate::send::images::{self, Image};
-use crate::send::progress::Progress;
+use crate::send::progress::{Progress, Work};
 use crate::send::quota::Access;
 use crate::send::route::{Route, Wish, route as choose};
 use crate::send::run::{Attempt, Task};
@@ -85,8 +85,7 @@ impl Message {
             let project = args.project();
             let memory = project::memory(session, home, project, question, &args.left_out)?;
             if args.has("history") {
-                let usual = || session.settings.get("session_budget").map_or(Some("normal"), Value::as_str).and_then(Budget::named);
-                let history = history(session, project, chat, question, args.history.or_else(usual)?, &memory)?;
+                let history = history(session, project, chat, question, Budget::chosen(args.history, session)?, &memory)?;
                 if !history.text.is_empty() {
                     let share = history.share().map(|share| texts.with("cli_session_ratio", &[("pct", &share)])).unwrap_or_default();
                     let chars = length(&history.text);
@@ -112,6 +111,10 @@ impl Message {
         out.around = before.iter().map(|part| length(part)).sum();
         if !before.is_empty() {
             out.text = format!("{}\n\n## Current question\n", before.join("\n\n"));
+        }
+        out.around += args.handoff.map_or(0, length);
+        if let Some(handoff) = args.handoff() {
+            out.text += &format!("Previous step summary:\n{handoff}\n\nTask:\n");
         }
         out.text += question;
         out.text += beside;
@@ -299,6 +302,9 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
         "selection": null, "memory": message.notes, "project": args.session.map(|_| args.project()), "session": args.session,
         "session_history": message.history.as_ref().map(|history| history.record(message.excerpts)), "herramientas": null,
     });
+    if let Some(handoff) = args.handoff() {
+        meta["handoff"] = handoff.into();
+    }
     if let Some(Chosen { client, model, .. }) = &auditor {
         meta["audit"] = json!({"provider": client.provider.name, "model": model, "status": "pending"});
     }
@@ -324,7 +330,7 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
     notes.say();
     let names: Vec<&str> = chosen.iter().map(|one| model_name(&one.client.provider.name)).collect();
     let streams = chosen.iter().any(|one| one.client.streams());
-    let progress = Progress { theme: &theme, texts, names: names.join(", "), streams, home, attempts: &ids, are_agents: false };
+    let progress = Progress { theme: &theme, texts, names: names.join(", "), streams, home, attempts: &ids, work: Work::Answer };
     let running: Vec<Attempt> =
         ids.iter().zip(&chosen).zip(calls).map(|((id, one), call)| Attempt { id, client: &one.client, call }).collect();
     progress.during(!args.json && !plain, || run::all(&Task { id: &id, home, prompt: &message.text, patience, texts }, &running));
@@ -361,7 +367,12 @@ pub struct Conditions<'a> {
     is_alone: bool,
 }
 
-impl Conditions<'_> {
+impl<'a> Conditions<'a> {
+    /// The ones of a call that is alone.
+    pub fn of_one(session: &'a Session, home: &'a Path, around: Around, data: &'a str, use_reserve: bool) -> Self {
+        Conditions { session, home, around, data, use_reserve, is_alone: true }
+    }
+
     /// Everything has to be right before a provider gets the question, one of so many paid calls that may read so many
     /// tokens each. Inside, a warning to show.
     pub fn check(&self, client: &Client, planned: usize, tokens: usize) -> Option<Option<String>> {

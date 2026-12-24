@@ -21,6 +21,7 @@ mod markdown;
 mod memory;
 mod messages;
 mod permissions;
+mod plan;
 mod plans;
 mod quality;
 mod review;

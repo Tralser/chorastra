@@ -33,6 +33,8 @@ pub struct AskArgs<'a> {
     pub repo: Option<&'a str>,
     /// The parts of the context that stay out.
     pub left_out: Vec<&'a str>,
+    /// What the step of a plan before this one did.
+    pub handoff: Option<&'a str>,
 }
 
 impl<'a> AskArgs<'a> {
@@ -74,6 +76,7 @@ impl<'a> AskArgs<'a> {
                 "-f" | "--file" => args.files.push(value()?),
                 "--image" | "--imagen" => args.images.push(value()?),
                 "--repo" => args.repo = Some(value()?),
+                "--handoff" => args.handoff = Some(value()?),
                 "--memory" => {
                     let alone = joined.is_none() && words.peek().is_none_or(|next| next.starts_with('-'));
                     args.memory = Some(if alone { "chorastra" } else { joined.or_else(|| words.next())? }).filter(|name| !name.is_empty());
@@ -93,7 +96,7 @@ impl<'a> AskArgs<'a> {
             && (args.auditor_model.is_none() || args.auditor.is_some())
             && (args.session.is_none() || is_name(args.project()));
         let plain = |text: &&str| !text.contains('\0');
-        (sound && plain(&args.prompt) && args.more.iter().all(plain)).then_some(args)
+        (sound && plain(&args.prompt) && args.more.iter().chain(&args.handoff).all(plain)).then_some(args)
     }
 
     pub fn is_automatic(&self) -> bool {
@@ -102,6 +105,10 @@ impl<'a> AskArgs<'a> {
 
     pub fn project(&self) -> &'a str {
         self.project.unwrap_or("general")
+    }
+
+    pub fn handoff(&self) -> Option<&'a str> {
+        self.handoff.map(|text| text.trim_matches(is_space)).filter(|text| !text.is_empty())
     }
 
     pub fn has(&self, part: &str) -> bool {
@@ -154,6 +161,7 @@ mod tests {
         assert_eq!((args.session, args.project(), args.memory), (Some("s"), "p", Some("chorastra")));
         assert_eq!((args.history, args.left_out), (Budget::named("deep"), vec!["memory", "history"]));
         assert_eq!(args.repo, Some("x"));
+        assert_eq!(AskArgs::parse(&["-p", "claude", "--handoff=- a=1\nb", "--", "x"]).unwrap().handoff, Some("- a=1\nb"));
         let args = AskArgs::parse(&["x", "-f", "a", "--file=b:1-2", "--image", "c", "--imagen", "d", "-p", "claude"]).unwrap();
         assert_eq!((args.files, args.images), (vec!["a", "b:1-2"], vec!["c", "d"]));
         let args = AskArgs::parse(&["x", "-p", "claude", "--auditor", "claude", "--auditor-model=opus"]).unwrap();

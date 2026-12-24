@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::client::{executable, local_model};
 use super::local::is_up;
-use super::quota::{self, Access};
+use super::quota;
 use crate::clock::now;
 use crate::json::float;
 use crate::plans::{self, DATA_CLASSES, Provider};
@@ -164,10 +164,8 @@ impl Judge<'_> {
             return no("router_reason_auto_commercial_off", &[name]);
         }
         executable(client)?;
-        match quota::access(client) {
-            Access::SignedOut => return no("access_signed_out", &[]),
-            Access::Open if !plans::plan_was_refused(db, &provider.name, now)? => {}
-            _ => return no("access_no_plan", &[]),
+        if let Some(why) = quota::closed(db, provider)? {
+            return no(&format!("access_{why}"), &[]);
         }
         let account = plans::account(db, &provider.account)?;
         if account.as_ref().is_some_and(|(_, confirmed, _)| !confirmed) {

@@ -59,7 +59,7 @@ def main():
     pipe = keep_owner_pipe() if attached else None          # before any other program starts
     server, _ = make_server(0, Path(setup["home"]), token=setup["token"])
     server.supervised = True
-    server.program = setup.get("program")           # the one in front of this one, which sends questions faster
+    server.program = setup.get("program")           # the one in front of this one, which starts commands faster
     reader = start_quota_reader(server)
     if attached:
         ui_routes.GET_ROUTES.update(OWNER_ROUTES)

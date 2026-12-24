@@ -146,6 +146,32 @@ impl Request<'_> {
     }
 }
 
+/// What goes with a question about a folder for a model that cannot open it: the files that the question names or, when it
+/// names none, the ones of a small project. When none of them can go, the names of what there is.
+pub fn beside(rules: &Rules, folder: &Path, question: &str) -> (Vec<String>, Option<String>) {
+    let files = list(rules, folder).unwrap_or_default();
+    let named = named(question, &files);
+    if !named.is_empty() {
+        return (named.into_iter().map(str::to_owned).collect(), None);
+    }
+    let (mut out, mut used) = (Vec::new(), 0);
+    for file in files.iter().filter(|_| files.len() <= SMALL) {
+        // Only a text can be attached.
+        let Ok(text) = std::fs::read_to_string(folder.join(file)) else { continue };
+        let size = length(&text);
+        if text.as_bytes().iter().take(4096).any(|byte| *byte == 0) || size > LOCAL.file {
+            continue;
+        }
+        if used + size > LOCAL.whole && !out.is_empty() {
+            break;
+        }
+        used += size;
+        out.push(file.clone());
+    }
+    let note = (out.is_empty() && !files.is_empty()).then(|| format!("Project files:\n{}", files.join("\n")));
+    (out, note)
+}
+
 /// The start of a text, and a sign that there is more.
 fn cut(text: &str, size: usize) -> String {
     first(text, size).trim_end_matches(is_space).to_owned() + "\n# ... [file trimmed to save tokens]"

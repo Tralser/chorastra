@@ -39,6 +39,11 @@ impl Budget {
             _ => None,
         }
     }
+
+    /// The one that was asked for, or the usual one of the settings.
+    pub fn chosen(asked: Option<Self>, session: &Session) -> Option<Self> {
+        asked.or_else(|| Budget::named(session.settings.get("session_budget").map_or(Some("normal"), Value::as_str)?))
+    }
 }
 
 struct Turn {

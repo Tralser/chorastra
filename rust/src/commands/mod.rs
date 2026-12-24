@@ -12,6 +12,8 @@ mod map;
 mod models;
 mod notes;
 mod permissions;
+mod plan;
+mod plan_run;
 mod quota;
 mod report;
 mod review;
@@ -28,8 +30,9 @@ use serde_json::{Map, Value};
 use crate::config::home;
 use crate::db::Cell;
 use crate::json::float;
+use crate::messages::Texts;
 use crate::session::Session;
-use crate::term::Theme;
+use crate::term::{Icon, Row, Theme, Tone};
 use crate::text::{is_blank, lines, squeeze};
 
 pub fn run(words: &[&str]) -> Option<ExitCode> {
@@ -44,8 +47,11 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
     if let ["ask", ref args @ ..] = rest[..] {
         return ask::ask(&ask_args::AskArgs::parse(args)?, &home(), plain);
     }
-    if end < words.len() {
-        return None;
+    match rest[..] {
+        ["agent", ref args @ ..] => return agent::agent(&agent::AgentArgs::parse(args)?, &home(), plain),
+        ["plan", ref args @ ..] => return plan::plan(&plan::PlanArgs::parse(args)?, &home(), plain),
+        _ if end < words.len() => return None,
+        _ => {}
     }
     if let ["app" | "ui", ref args @ ..] = words[..] {
         return app::run(words[0] == "app", app::port(args)?);
@@ -75,7 +81,7 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
         ["apply", ref args @ ..] => return review::apply(args, &home(), plain),
         ["undo", ref args @ ..] => return review::undo(args, &home(), plain),
         ["discard", ref args @ ..] => return review::discard(args, &home(), plain),
-        ["agent", ref args @ ..] => return agent::agent(&agent::AgentArgs::parse(args)?, &home(), plain),
+        ["orchestrator", ref args @ ..] => plan::orchestrator(args, &Session::open(&home())?, &home(), &theme())?,
         ["approve-plan", ref args @ ..] => return agent::approve_plan(args, &home(), plain),
         ["map", ref args @ ..] => return map::map(args, &home(), plain),
         _ => return None,
@@ -111,6 +117,15 @@ fn print(text: &str) -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(_) => ExitCode::from(1),
     }
+}
+
+/// Say why something that is already recorded could not go on.
+fn refuse(why: &str, texts: &Texts, is_plain: bool) -> ExitCode {
+    let theme = Theme::for_stderr(is_plain);
+    let look = Row { name_width: 9, name_tone: Tone::Error, detail_tone: Tone::Cream };
+    let lines = theme.row(&theme.icon(Icon::Error), texts.get("cli_rejected_word"), why, &look);
+    ask::Notes { theme: &theme, lines }.say();
+    ExitCode::from(2)
 }
 
 fn model_name(provider: &str) -> &str {

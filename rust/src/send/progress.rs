@@ -14,6 +14,15 @@ use crate::term::{Theme, Tone, visible_len};
 
 const BEAT: Duration = Duration::from_millis(250);
 
+/// What is waited for.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Work {
+    Answer,
+    /// Changes in some files.
+    Files,
+    Plan,
+}
+
 pub struct Progress<'a> {
     pub theme: &'a Theme,
     pub texts: &'static Texts,
@@ -22,8 +31,7 @@ pub struct Progress<'a> {
     pub streams: bool,
     pub home: &'a Path,
     pub attempts: &'a [String],
-    /// Whether they work on files instead of answering.
-    pub are_agents: bool,
+    pub work: Work,
 }
 
 impl Progress<'_> {
@@ -37,7 +45,7 @@ impl Progress<'_> {
         std::thread::scope(|scope| {
             scope.spawn(move || {
                 let (started, mut shown) = (Instant::now(), 0);
-                let mut steps = Steps::of(files.first().filter(|_| self.are_agents));
+                let mut steps = Steps::of(files.first().filter(|_| self.work == Work::Files));
                 loop {
                     let text = self
                         .theme
@@ -69,16 +77,20 @@ impl Progress<'_> {
             let fields = [("step", step.as_str()), ("total", total.as_str())];
             parts.push(theme.style(&texts.with("cli_progress_step", &fields), Tone::Brass));
         }
-        let waiting = match (self.are_agents, self.streams || tokens > 0) {
-            (true, _) => "cli_progress_agent_running",
-            (_, true) => "cli_progress_waiting",
-            _ => "cli_progress_waiting_full",
+        let is_moving = self.streams || tokens > 0;
+        let waiting = match self.work {
+            Work::Files => "cli_progress_agent_running",
+            Work::Plan => "cli_progress_planning",
+            Work::Answer if is_moving => "cli_progress_waiting",
+            Work::Answer => "cli_progress_waiting_full",
         };
         parts.push(theme.style(texts.get(waiting), Tone::Cyan));
         if let Some(step) = step_now {
             parts.push(theme.style(&events::plain(step, theme), Tone::Muted));
         } else if tokens > 0 {
             parts.push(theme.style(&texts.with("cli_progress_streaming", &[("tokens:,", &texts.number(tokens))]), Tone::Muted));
+        } else if self.work == Work::Plan && !is_moving {
+            parts.push(theme.style(texts.get("cli_progress_waiting_full"), Tone::Muted));
         }
         format!("  {} {}", theme.spinner(elapsed), parts.join(&theme.dot()))
     }

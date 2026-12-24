@@ -133,20 +133,29 @@ class Models(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.asked.setdefault(body["model"], []).append(body)
-        raw = json.dumps({"message": {"content": self.answers[body["model"]]}, "done": True, "prompt_eval_count": 21, "eval_count": 4}).encode() + b"\n"
+        answer = self.answers[body["model"]]
+        if isinstance(answer, dict):                # another one for plans
+            answer = answer["plan" if "Return only a work plan" in json.dumps(body) else "step"]
+        if answer is None:
+            self.send_response(429)
+            self.send_header("Content-Length", "0")
+            return self.end_headers()
+        raw = json.dumps({"message": {"content": answer}, "done": True, "prompt_eval_count": 21, "eval_count": 4}).encode() + b"\n"
         self.send_response(200)
         self.send_header("Content-Length", str(len(raw)))
         self.end_headers()
         self.wfile.write(raw)
 
 
-@unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
-class TestAgent(unittest.TestCase):
+class Launching(unittest.TestCase):
+    """What a test needs to launch the same agents with both programs."""
+    CLIENT, ANSWER = CLIENT, CHANGE
+
     @classmethod
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp()).resolve()
         cls.addClassCleanup(clean, cls.tmp)
-        with mock.patch.object(test_rust_ask, "CLIENT", CLIENT):
+        with mock.patch.object(test_rust_ask, "CLIENT", cls.CLIENT):
             if not test_rust_ask.install_clients(cls.tmp / "clients"):
                 raise unittest.SkipTest("There is no launcher for the simulated clients")
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), Models)
@@ -166,6 +175,7 @@ class TestAgent(unittest.TestCase):
         if case.get("memory"):
             (home / "proyectos" / "web").mkdir(parents=True)
             (home / "proyectos" / "web" / "instrucciones.md").write_text("Short names.\n", encoding="utf-8")
+        write(home, case.get("home_files", {}))
         write(repo, case.get("files", SMALL))
         if case.get("git", True):
             self.git(repo, "init", "-q")
@@ -178,6 +188,8 @@ class TestAgent(unittest.TestCase):
                 c.execute("INSERT INTO tasks(id,kind,objective,status,created_at,updated_at) VALUES(?,'ask','x','completed',1,1)", (f"T-old{n}",))
                 c.execute("INSERT INTO attempts(id,task_id,provider,status,prompt_chars,started_at,ended_at,usage) VALUES(?,?,'claude','succeeded',40,1,2,?)",
                           (f"A-old{n}", f"T-old{n}", json.dumps({"input_total": 12_345 + n, "output": 5})))
+            for sql in case.get("sql", ()):
+                c.execute(sql)
         return home, repo
 
     def git(self, repo, *args):
@@ -193,7 +205,7 @@ class TestAgent(unittest.TestCase):
         folders = [str(self.tmp / "clients"), *(str(Path(tool).parent) for tool in tools if tool), *system]
         only_rust = rust and not case.get("engine")
         return base | GIT | {"PATH": os.pathsep.join(folders), "CHORASTRA_HOME": str(home), "PYTHONPATH": str(ROOT), "CHORASTRA_PYTHON": "no-such-python" if only_rust else sys.executable,
-                             "STUB_NOTES": str(home / "notes"), "SOME_TOKEN": "x", "ANTHROPIC_API_KEY": "x", "COLUMNS": "100"} | case.get("env", {})
+                             "STUB_NOTES": str(home / "notes"), "SOME_TOKEN": "x", "ANTHROPIC_API_KEY": "x", "COLUMNS": "100", "CHORASTRA_FICHA_AUTO": "0"} | case.get("env", {})
 
     def left(self, home: Path, repo: Path, said: list, key: str) -> dict:
         """Everything that was written and asked, without what is never the same twice."""
@@ -229,7 +241,7 @@ class TestAgent(unittest.TestCase):
         out = []
         for program in (PYTHON, [str(RUST)]):
             key = f"model-{n}"
-            Models.answers[key] = case.get("answer", CHANGE)
+            Models.answers[key] = case.get("answer", self.ANSWER)
             root = self.tmp / f"{self.id().rsplit('.', 1)[-1][:12]}{n}"
             (home, repo), said, tasks = self.start(root, case, key), [], []
             for step in case["steps"]:
@@ -239,7 +251,7 @@ class TestAgent(unittest.TestCase):
                 result = subprocess.run([*program, *args], capture_output=True, env=env, cwd=ROOT, timeout=60, stdin=subprocess.DEVNULL)
                 said.append([result.returncode, result.stdout.decode(), result.stderr.decode()])
                 with closing(sqlite3.connect(home / "chorastra.db")) as c:
-                    tasks = [row[0] for row in c.execute("SELECT id FROM tasks WHERE kind='agent' ORDER BY rowid")]
+                    tasks = [row[0] for row in c.execute("SELECT id FROM tasks WHERE kind IN ('agent', 'plan') AND id NOT LIKE '%old%' ORDER BY rowid")]
             out.append(self.left(home, repo, said, key))
             clean(root)
         return out
@@ -254,6 +266,9 @@ class TestAgent(unittest.TestCase):
                         self.assertEqual(python[part], rust[part], part)
                     self.assertEqual([code for code, *_ in python["said"]], case.get("codes", [0] * len(case["steps"])), python["said"])
 
+
+@unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
+class TestAgent(Launching):
     def test_a_client_answers_with_the_changes(self):
         do = lambda *more, provider="claude", task="Round total_price in main.py": ["agent", "@/", task, "-p", provider, "--project", "web", *more]
         answer = lambda text, **more: {"env": {"STUB_ANSWER": text, "STUB_FILES": '{"main.py": "x = 1\\n"}'}, **more}

@@ -131,7 +131,7 @@ def launch(server, argv: list[str], *, recorded_failure: bool = False) -> str | 
     """Start a command that outlives the request. Returns the reason when it is refused right away."""
     asking = argv[1:5] == ["-B", "-m", "chorastra", "ask"]
     program = getattr(server, "program", None)
-    if asking and program and os.path.isfile(program):       # it hands over to Python what it does not do by itself
+    if argv[1:4] == ["-B", "-m", "chorastra"] and program and os.path.isfile(program):       # what it does not do, it hands over
         argv = [program, *argv[4:]]
     log = server.home / "ui-ask.log"
     max_log, keep_log = 262_144, 65_536

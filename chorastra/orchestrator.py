@@ -82,8 +82,7 @@ def pedir_plan(store, cfg, home, objetivo: str, project: str, session: str | Non
                timeout_s: float | None = None, use_reserve: bool = False, say=print,
                progress: bool = True, folder: str | Path | None = None) -> tuple[str, dict]:
     """Creates the `plan` task, walks the chain with handoff, and returns (task_id, parsed plan)."""
-    from .cli import _run_with_progress, pick_model, pre_send_checks
-    from .runner import run_attempt
+    from .cli import pick_model
     from .sessions import memoria_proyecto, paquete_sesion
     reg = ad.registry(cfg)
     if cfg.get("allow_commercial") is True:
@@ -122,9 +121,21 @@ def pedir_plan(store, cfg, home, objetivo: str, project: str, session: str | Non
         meta={"data": data, "prompt": prompt, "project": project, "session": session, "session_history": hist,
               **({"folder": str(resolved_folder)} if resolved_folder else {}),
               "orquestacion": {"cadena": cadena, "ejecutores": ejecutores, "saltados": saltados, "relevos": []}})
-    relevos, i = [], 0
+    return tid, walk_chain(store, cfg, home, tid, aid, [adapters[n] for n in usables], timeout_s, use_reserve, say, progress)
+
+
+def walk_chain(store, cfg, home, tid: str, aid: str, chain: list, timeout_s: float | None, use_reserve: bool, say,
+               progress: bool = True) -> dict:
+    """Ask each orchestrator of `chain` for the plan of a recorded task until one answers, starting with attempt `aid`."""
+    from .cli import _run_with_progress, pick_model, pre_send_checks
+    from .runner import run_attempt
+    meta = json.loads(store.task(tid)[0]["meta"])
+    prompt, roles = meta["prompt"], meta["orquestacion"]
+    relevos, ejecutores = roles["relevos"], roles["ejecutores"]
+    first = next(a for a in store.task(tid)[1] if a["id"] == aid)
+    model, sha, i = first["model"], first["prompt_sha"], 0
     while True:
-        x = adapters[usables[i]]
+        x = chain[i]
         try:
             if x.commercial and not x.simulated:
                 pre_send_checks(store, cfg, x, use_reserve)
@@ -146,32 +157,29 @@ def pedir_plan(store, cfg, home, objetivo: str, project: str, session: str | Non
         if att["status"] == "succeeded":
             break
         if att["error_class"] == "policy_refusal":
-            store.set_meta(tid, "orquesta.sin_relevo", orquestacion={"cadena": cadena, "ejecutores": ejecutores,
-                                                                     "saltados": saltados, "relevos": relevos})
+            store.set_meta(tid, "orquesta.sin_relevo", orquestacion=roles)
             notice = messages.text("cli_orq_policy_refusal", cfg, provider=x.name, task=tid)
             say(notice)
             raise PolicyError(notice)
         siguiente = i + 1
         relevable = orchestration.relevable(att["status"], att["error_class"]) or att["error_class"] == "policy"
-        if not relevable or siguiente >= len(usables):
-            store.set_meta(tid, "orquesta.sin_relevo", orquestacion={"cadena": cadena, "ejecutores": ejecutores,
-                                                                     "saltados": saltados, "relevos": relevos})
+        if not relevable or siguiente >= len(chain):
+            store.set_meta(tid, "orquesta.sin_relevo", orquestacion=roles)
             raise PolicyError(messages.text("cli_orq_no_fallback", cfg, provider=x.name, status=att["status"],
                                             error_class=att["error_class"], task=tid))
-        nuevo = adapters[usables[siguiente]]
+        nuevo = chain[siguiente]
         model, _ = pick_model(cfg, nuevo, "plan", None, None)
         _, aid = store.supersede(aid, nuevo.name, model, nuevo.simulated)
         relevos.append({"de": x.name, "a": nuevo.name, "motivo": f"{att['status']}/{att['error_class']}",
                         "prompt_sha": sha})
-        store.set_meta(tid, "orquesta.relevo", orquestacion={"cadena": cadena, "ejecutores": ejecutores,
-                                                             "saltados": saltados, "relevos": relevos})
+        store.set_meta(tid, "orquesta.relevo", orquestacion=roles)
         say(messages.text("cli_orq_handoff", cfg, from_provider=x.name, status=att["status"],
                           to_provider=nuevo.name, sha=sha))
         i = siguiente
     plan = orchestration.parse_plan(att["output"] or "", ejecutores)
     from .task_metadata import canonical_plan
     store.set_meta(tid, "orquesta.plan", plan=canonical_plan(plan), orquestador=att["provider"])
-    return tid, plan
+    return plan
 
 
 def _step_spend_error(
@@ -571,9 +579,14 @@ def cmd_plan(a) -> int:
     tid, plan = pedir_plan(store, cfg, home, a.objetivo, a.project, a.session, a.data, cadena, roles["ejecutores"]
                            if not a.ejecutores else _lista(a.ejecutores), a.presupuesto, a.timeout, a.use_reserve,
                            say=lambda m: print(m, file=sys.stderr), folder=getattr(a, "folder", None))
-    t, atts = store.task(tid)
+    return show_plan(store, cfg, tid, plan, hint=not getattr(a, "quiet", False))
+
+
+def show_plan(store, cfg, tid: str, plan: dict, hint: bool = True) -> int:
+    """Print a plan that was just requested. The exit code tells whether it has steps."""
+    _, atts = store.task(tid)
     quien = next(x["provider"] for x in atts if x["status"] == "succeeded")
-    print(render_plan(tid, quien, plan, cfg, theme=term.current(), hint=not getattr(a, "quiet", False)))
+    print(render_plan(tid, quien, plan, cfg, theme=term.current(), hint=hint))
     return 0 if plan["pasos"] else 3
 
 

@@ -84,12 +84,15 @@ pub fn is_off(session: &Session, name: &str) -> bool {
     session.settings.get("providers").is_some_and(|rules| rules[name]["enabled"] == false)
 }
 
+/// Whether the settings let a provider be used at all.
+pub fn is_on(session: &Session, provider: &Provider) -> bool {
+    let may_pay = !provider.commercial || session.settings.get("allow_commercial") == Some(&Value::Bool(true));
+    may_pay && rule(session, provider).is_some_and(|rule| rule["enabled"] == true)
+}
+
 /// The kinds of data that the settings let a provider receive.
 pub fn allowed_data(session: &Session, provider: &Provider) -> Vec<&'static str> {
-    let Some(rule) = rule(session, provider).filter(|rule| rule["enabled"] == true) else { return Vec::new() };
-    if provider.commercial && session.settings.get("allow_commercial") != Some(&Value::Bool(true)) {
-        return Vec::new();
-    }
+    let Some(rule) = rule(session, provider).filter(|_| is_on(session, provider)) else { return Vec::new() };
     let data = rule["data"].as_array().cloned().unwrap_or_default();
     DATA_CLASSES.into_iter().filter(|class| data.iter().any(|allowed| allowed == class)).collect()
 }

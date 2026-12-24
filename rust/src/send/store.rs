@@ -94,6 +94,29 @@ pub fn create_as(db: &Db, task: &str, new: &NewTask) -> Result<Vec<String>, Erro
     Ok(ids)
 }
 
+/// Put another attempt in the place of one that failed, which stays as it was. It gets the same message.
+pub fn supersede(db: &Db, task: &str, old: &str, new: &NewAttempt) -> Result<String, Error> {
+    let id = new_id('A')?;
+    change(db, || {
+        db.query(
+            "INSERT INTO attempts(id,task_id,provider,model,simulated,status,prompt_sha,prompt_chars) \
+             SELECT ?,task_id,?,?,?,'queued',prompt_sha,prompt_chars FROM attempts WHERE id=?",
+            &[
+                id.as_str().into(),
+                new.provider.into(),
+                new.model.map_or(Cell::Null, Cell::from),
+                Cell::Int(new.simulated.into()),
+                old.into(),
+            ],
+        )?;
+        db.query("UPDATE tasks SET status='running', updated_at=? WHERE id=?", &[Cell::Real(now()), task.into()])?;
+        event(db, "attempt.queued", task, Some(&id), json!({ "provider": new.provider }))?;
+        db.query("UPDATE attempts SET superseded_by=? WHERE id=?", &[id.as_str().into(), old.into()])?;
+        event(db, "attempt.superseded", task, Some(old), json!({ "by": id, "provider": new.provider }))
+    })?;
+    Ok(id)
+}
+
 /// Add something to what is recorded about a task, without changing its state.
 pub fn add_to_meta(db: &Db, task: &str, kind: &str, name: &str, value: &Value) -> Result<(), Error> {
     add_all_to_meta(db, task, kind, json!({ name: value }))

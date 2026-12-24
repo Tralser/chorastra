@@ -261,19 +261,31 @@ fn fingerprint(readings: &[Reading]) -> Option<String> {
     (!weekly.is_empty()).then(|| weekly.join("|"))
 }
 
+/// Why a provider that is installed cannot be used now, as a part of the names of some texts.
+pub fn closed(db: &Db, provider: &Provider) -> Option<Option<&'static str>> {
+    let Some(client) = provider.client else { return Some(None) };
+    Some(match access(client) {
+        Access::SignedOut => Some("signed_out"),
+        Access::Open if !plans::plan_was_refused(db, &provider.name, now())? => None,
+        _ => Some("no_plan"),
+    })
+}
+
+/// Whether the last readings leave a plan at its reserve or below.
+pub fn is_in_reserve(session: &Session, provider: &Provider) -> Option<bool> {
+    let since = plans::account(&session.db, &provider.account)?.map_or(0.0, |(.., since)| since);
+    let least = plans::plan(&session.db, provider, since, now())?.remaining;
+    let reserve = session.reserve()?;
+    Some(least.is_some_and(|least| least <= reserve))
+}
+
 /// Whether the account is a known one and has more left than the reserve of the settings.
 pub fn is_above_reserve(session: &Session, provider: &Provider, use_reserve: bool) -> Option<bool> {
     let account = plans::account(&session.db, &provider.account)?;
-    if account.as_ref().is_some_and(|(_, confirmed, _)| !confirmed) {
+    if account.is_some_and(|(_, confirmed, _)| !confirmed) {
         return Some(false);
     }
-    if use_reserve {
-        return Some(true);
-    }
-    let since = account.map_or(0.0, |(.., since)| since);
-    let least = plans::plan(&session.db, provider, since, now())?.remaining;
-    let reserve = session.reserve()?;
-    Some(least.is_none_or(|least| least > reserve))
+    Some(use_reserve || !is_in_reserve(session, provider)?)
 }
 
 #[cfg(test)]

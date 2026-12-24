@@ -143,7 +143,9 @@ fn post(url: &str, body: &str) -> io::Result<(u16, Box<dyn BufRead>)> {
 fn open_answer(mut input: impl BufRead + 'static) -> io::Result<(u16, Box<dyn BufRead>)> {
     let invalid = || io::Error::new(ErrorKind::InvalidData, "HTTP");
     let mut text = String::new();
-    input.read_line(&mut text)?;
+    if input.read_line(&mut text)? == 0 {
+        return Err(io::Error::new(ErrorKind::ConnectionReset, "Remote end closed connection without response"));
+    }
     let status = text.split(' ').nth(1).and_then(|code| code.trim_end().parse().ok()).ok_or_else(invalid)?;
     let (mut length, mut chunked) = (None, false);
     loop {
