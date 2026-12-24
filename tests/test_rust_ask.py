@@ -74,7 +74,7 @@ COLUMNS = {
     "attempts": "id,task_id,provider,model,simulated,status,prompt_sha,prompt_chars,native_id,superseded_by,output,error_class,error,exit_code,usage,"
                 "started_at>1 AND ended_at>=started_at AND abs(ended_at-started_at-duration_s)<0.01 AND pid>0 AND typeof(owner_pid)='integer'",
     "events": "task_id,attempt_id,type,data", "quota_obs": "provider,scope,window,unit,remaining,resets_at,state,source,raw",
-    "notes": "kind,text,ref,closed_at,project,state,source", "accounts": "provider,label,confirmed"}
+    "session_summary": "project,session,upto,covered,text,source,updated_at>1", "notes": "kind,text,ref,closed_at,project,state,source", "accounts": "provider,label,confirmed"}
 
 
 class LocalServer(BaseHTTPRequestHandler):
@@ -84,6 +84,12 @@ class LocalServer(BaseHTTPRequestHandler):
 
     def log_message(self, *_args):
         pass
+
+    def do_GET(self):
+        self.send_response(200 if self.path in ("/api/tags", "/v1/models") else 404)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"{}")
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -133,8 +139,8 @@ def install_clients(folder: Path) -> bool:
     return True
 
 
-@unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
-class TestAsk(unittest.TestCase):
+class Sending(unittest.TestCase):
+    """What a test needs to ask the same to both programs."""
     @classmethod
     def setUpClass(cls):
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -158,7 +164,7 @@ class TestAsk(unittest.TestCase):
                  {"name": "down", "model": "m", "style": "ollama", "vision": False, "url": "http://127.0.0.1:9"}]
         every = {"enabled": True, "data": ["personal", "public"]}
         settings = {"language": language, "allow_commercial": True, "local_models": local,
-                    "providers": {name: every for name in ("claude", "agy", "agy-claude", "mine", "other", "gone", "down")}, **config}
+                    "providers": {name: every for name in ("claude", "agy", "agy-claude", "mine", "other", "down")} | {"gone": {**every, "auto": False}}, **config}
         (home / "config.json").write_text(json.dumps(settings), encoding="utf-8")
         with Store(home / "chorastra.db").tx() as c:
             if account:
@@ -245,6 +251,9 @@ class TestAsk(unittest.TestCase):
                     if not case.get("engine"):
                         self.assertEqual(owners, [(pid,)], "the engine sent it")
 
+
+@unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
+class TestAsk(Sending):
     def test_official_clients_are_called_the_same(self):
         self.compare([
             {"args": ["¿Qué es «esto»?\n\nuna línea", "-p", "claude"]},

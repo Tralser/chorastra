@@ -2,7 +2,7 @@
 //! no redirect, so the message only reaches the port of the settings.
 
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write, stdin, stdout};
-use std::net::TcpStream;
+use std::net::{TcpStream, ToSocketAddrs};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
@@ -16,6 +16,9 @@ use crate::messages::Texts;
 /// The only argument of the process that makes the call. The question comes through its input.
 pub const ARGUMENT: &str = "--local-call";
 const PATIENCE: Duration = Duration::from_secs(600);
+/// A server on this computer accepts at once, or is not there.
+const REACH: Duration = Duration::from_millis(500);
+const PROBE: Duration = Duration::from_millis(1500);
 
 struct Failure {
     class: &'static str,
@@ -84,6 +87,20 @@ fn ask(request: &Value, texts: &Texts) -> Result<Value, Failure> {
     Ok(
         json!({"output": text, "usage": {"input_total": count(read), "output": count(written), "local_seconds": seconds, "coverage": coverage}}),
     )
+}
+
+/// Whether a server of models answers at the address where the questions go.
+pub fn is_up(url: &str, style: &str) -> bool {
+    let server = ["/api/", "/v1/"].iter().fold(url, |url, part| url.split(part).next().unwrap_or(url));
+    let path = if style == "ollama" { "/api/tags" } else { "/v1/models" };
+    let Some(address) = server.strip_prefix("http://") else { return false };
+    let answers = || {
+        let mut stream = address.to_socket_addrs().ok()?.find_map(|place| TcpStream::connect_timeout(&place, REACH).ok())?;
+        stream.set_read_timeout(Some(PROBE)).ok()?;
+        stream.write_all(format!("GET {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n").as_bytes()).ok()?;
+        Some(open_answer(BufReader::new(stream)).ok()?.0 == 200)
+    };
+    answers().unwrap_or(false)
 }
 
 /// Send the question and read the answer up to its body.

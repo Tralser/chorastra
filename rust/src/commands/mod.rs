@@ -3,6 +3,7 @@
 
 mod app;
 mod ask;
+mod ask_args;
 mod lists;
 mod notes;
 mod quota;
@@ -23,17 +24,22 @@ use crate::text::{is_blank, lines, squeeze};
 pub fn run(words: &[&str]) -> Option<ExitCode> {
     // --plain is accepted anywhere before `--`, except for the words that `gh` receives.
     let first = words.iter().find(|word| !word.starts_with('-'))?;
-    if *first == "gh" || words.contains(&"--") {
+    if *first == "gh" {
+        return None;
+    }
+    let end = words.iter().position(|word| *word == "--").unwrap_or(words.len());
+    let plain = words[..end].contains(&"--plain");
+    let rest: Vec<&str> = words.iter().enumerate().filter(|&(at, word)| at > end || *word != "--plain").map(|(_, word)| *word).collect();
+    if let ["ask", ref args @ ..] = rest[..] {
+        return ask::ask(&ask_args::AskArgs::parse(args)?, &home(), plain);
+    }
+    if end < words.len() {
         return None;
     }
     if let ["app" | "ui", ref args @ ..] = words[..] {
         return app::run(words[0] == "app", app::port(args)?);
     }
-    if let ["ask", ref args @ ..] = words.iter().copied().filter(|word| *word != "--plain").collect::<Vec<_>>()[..] {
-        return ask::ask(&ask::AskArgs::parse(args)?, &home(), words.contains(&"--plain"));
-    }
-    let rest: Vec<&str> = words.iter().copied().filter(|word| *word != "--plain").collect();
-    let theme = || Theme::for_stdout(words.len() != rest.len());
+    let theme = || Theme::for_stdout(plain);
     let text = match rest[..] {
         ["list", ref args @ ..] => lists::list(&lists::ListArgs::parse(args)?, &Session::open(&home())?, &theme())?,
         ["sessions"] => lists::sessions(&Session::open(&home())?, &theme())?,

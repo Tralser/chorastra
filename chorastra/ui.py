@@ -114,8 +114,25 @@ def child_env(server) -> dict:
     return {**os.environ, "CHORASTRA_HOME": str(server.home)}       # same state directory as the web view
 
 
+def _refused(server, child, asking: bool) -> int | None:
+    """The exit code of a command that ended at once. A question that is already recorded will not be refused."""
+    recorded = "SELECT 1 FROM attempts WHERE owner_pid=? AND started_at>?"
+    store, started = Store(database_path(server.home)) if asking else None, time.time() - 1
+    for _ in range(50):
+        try:
+            return child.wait(timeout=0.05)
+        except subprocess.TimeoutExpired:
+            if store and store.query(recorded, (child.pid, started)):
+                break
+    return None
+
+
 def launch(server, argv: list[str], *, recorded_failure: bool = False) -> str | None:
     """Start a command that outlives the request. Returns the reason when it is refused right away."""
+    asking = argv[1:5] == ["-B", "-m", "chorastra", "ask"]
+    program = getattr(server, "program", None)
+    if asking and program and os.path.isfile(program):       # it hands over to Python what it does not do by itself
+        argv = [program, *argv[4:]]
     log = server.home / "ui-ask.log"
     max_log, keep_log = 262_144, 65_536
     try:
@@ -135,10 +152,7 @@ def launch(server, argv: list[str], *, recorded_failure: bool = False) -> str | 
             argv, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=fh, env=child_env(server),
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         server.children.append(child)
-    try:                            # a policy rejection exits in ~1 s: surface it on the page
-        rc = child.wait(timeout=2.5)
-    except subprocess.TimeoutExpired:
-        rc = None
+    rc = _refused(server, child, asking)            # a policy rejection exits in ~1 s: surface it on the page
     if rc in (None, 0) or (recorded_failure and rc == 3):
         return None
     with open(log, "rb") as fh:

@@ -95,7 +95,8 @@ impl Worker {
             std::thread::spawn(move || keep_end(errors, &kept));
         }
         // The worker leaves when this pipe closes, so it never outlives this program.
-        let setup = json!({"home": self.home.to_string_lossy(), "token": self.token, "attached": true});
+        let program = std::env::current_exe().ok().map(|program| program.to_string_lossy().into_owned());
+        let setup = json!({"home": self.home.to_string_lossy(), "token": self.token, "attached": true, "program": program});
         let sent = child.stdin.as_mut().is_some_and(|input| writeln!(input, "{setup}").and_then(|()| input.flush()).is_ok());
         let (tell, told) = mpsc::channel();
         if let Some(output) = child.stdout.take().filter(|_| sent) {

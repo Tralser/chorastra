@@ -113,7 +113,7 @@ fn show_provider(
         "allowed_data": plans::allowed_data(session, provider),
         "vision": provider.vision,
         "in_auto": plans::in_auto(session, provider),
-        "exclusive_local": plans::has_launcher(session, around.home(), name)?,
+        "exclusive_local": plans::launcher(session, around.home(), name)?.is_some(),
         "remaining": plan.remaining,
         "window": plan.window,
         "turn": plan.turn,

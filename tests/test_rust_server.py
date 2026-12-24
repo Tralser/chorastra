@@ -80,6 +80,12 @@ class RustServerCase(unittest.TestCase):
         proc.stdout.close()
         proc.stderr.close()
 
+    def wait_until_ready(self, server):
+        deadline = time.monotonic() + 20
+        while not http_json(server[1], "/api/app-status", token=server[2])[1]["ready"]:
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+
     def home(self, **config) -> Path:
         folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(folder.cleanup)
@@ -111,12 +117,6 @@ class TestSameAnswers(RustServerCase):
                     known = route.split("?")[0] == "/api/state"
                     self.assertEqual(self.plain(python, known), self.plain(rust, known))
                     self.assertEqual(alone[0] != 503, route in native, "who answers has changed")
-
-    def wait_until_ready(self, server):
-        deadline = time.monotonic() + 20
-        while not http_json(server[1], "/api/app-status", token=server[2])[1]["ready"]:
-            self.assertLess(time.monotonic(), deadline)
-            time.sleep(0.05)
 
     @staticmethod
     def plain(answer, moving: bool):
@@ -250,6 +250,34 @@ class TestDoor(RustServerCase):
                 other.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             with self.assertRaises(OSError):
                 other.bind(("127.0.0.1", urlsplit(url).port))
+
+
+class TestQuestions(RustServerCase):
+    def test_the_window_asks_through_the_program_that_serves_it(self):
+        silent = socket.create_server(("127.0.0.1", 0))              # a model that takes its time
+        self.addCleanup(silent.close)
+        model = {"name": "slow", "model": "m", "style": "ollama", "vision": False, "url": f"http://127.0.0.1:{silent.getsockname()[1]}"}
+        home = self.home(quota_auto_s=0, local_models=[model])
+        proc, url, token = self.start(home)
+        self.wait_until_ready((proc, url, token))
+        store = Store(home / "chorastra.db")
+        body = {"prompt": "--hola", "providers": ["slow"], "project": "web", "session": "s", "presupuesto": "economico"}
+        started = time.monotonic()
+        code, answer = http_json(url, "/api/ask", method="POST", token=token, body=body, timeout=30)
+        self.assertEqual((code, answer), (202, {"started": True}))
+        self.assertLess(time.monotonic() - started, 2.4, "it waited although the question was recorded")
+        (owner,) = store.query("SELECT owner_pid, prompt_chars FROM attempts")
+        running = subprocess.run(["tasklist", "/FI", f"PID eq {owner['owner_pid']}", "/NH", "/FO", "CSV"], capture_output=True, text=True, errors="replace").stdout \
+            if os.name == "nt" else Path(f"/proc/{owner['owner_pid']}/comm").read_text()
+        self.assertIn("chorastra", running)
+        with store.tx() as c:
+            c.execute("UPDATE tasks SET cancel_requested=1")
+        code, answer = http_json(url, "/api/ask", method="POST", token=token, body={**body, "providers": ["nobody"]}, timeout=30)
+        self.assertEqual((code, "nobody" in answer["error"]), (400, True), answer)
+        deadline = time.monotonic() + 20
+        while store.query("SELECT status FROM tasks")[0]["status"] != "cancelled":
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.1)
 
 
 class TestWorker(RustServerCase):

@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 
 use super::{Session, count, shown, value as word};
+use crate::chats::is_name;
 use crate::db::Cell;
 use crate::json::from_cell;
 use crate::term::{Icon, Row, Theme, Tone};
@@ -40,12 +41,6 @@ impl SearchArgs {
         let long = |text: &str| text.chars().nth(1).is_some();
         (long(text) && needles.iter().any(|needle| long(needle))).then_some(SearchArgs { needles, project, limit })
     }
-}
-
-/// Names in the usual letters. The engine decides about the others.
-fn is_name(name: &str) -> bool {
-    let letter = |ch: char| ch == '_' || ch.is_ascii_alphanumeric() || ('\u{c0}'..='\u{24f}').contains(&ch) && ch.is_alphabetic();
-    name.starts_with(letter) && name.chars().count() <= 60 && name.chars().all(|ch| letter(ch) || matches!(ch, ' ' | '.' | ':' | '-'))
 }
 
 fn needles(text: &str) -> Vec<String> {

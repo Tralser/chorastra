@@ -147,6 +147,15 @@ pub fn one_decimal(value: f64) -> f64 {
     format!("{value:.1}").parse().unwrap_or(value)
 }
 
+pub fn length(text: &str) -> usize {
+    text.chars().count()
+}
+
+/// The first characters of a text.
+pub fn first(text: &str, count: usize) -> &str {
+    text.char_indices().nth(count).map_or(text, |(at, _)| &text[..at])
+}
+
 /// A whole number with a comma between thousands.
 pub fn thousands(value: i64) -> String {
     let digits = value.unsigned_abs().to_string();
@@ -163,6 +172,11 @@ pub fn thousands(value: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lengths_count_characters() {
+        assert_eq!((length("añ🎵"), first("añ🎵", 2), first("añ", 9)), (3, "añ", "añ"));
+    }
 
     #[test]
     fn thousands_are_separated() {

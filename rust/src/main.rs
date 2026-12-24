@@ -5,6 +5,7 @@
 //! settings and texts, so the change is invisible except for the speed.
 
 mod api;
+mod chats;
 mod clock;
 mod commands;
 mod config;
@@ -12,6 +13,7 @@ mod db;
 mod engine;
 mod json;
 mod markdown;
+mod memory;
 mod messages;
 mod plans;
 mod send;

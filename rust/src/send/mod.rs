@@ -5,11 +5,14 @@ pub mod client;
 mod failure;
 pub mod guard;
 mod hash;
+pub mod history;
 pub mod local;
 mod process;
 pub mod progress;
+pub mod project;
 mod proposals;
 pub mod quota;
+pub mod route;
 pub mod run;
 pub mod store;
 

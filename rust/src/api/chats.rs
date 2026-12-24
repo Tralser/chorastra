@@ -4,15 +4,12 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value, json};
 
+use crate::chats::{self, PROJECT, SESSION, Turn};
 use crate::commands::title;
-use crate::db::{Cell, Db, Row};
+use crate::db::{Cell, Row};
 use crate::json::{from_cell, is_set, object, record};
 use crate::session::Session;
 
-const PROJECT: &str = "json_extract(meta,'$.project')";
-const SESSION: &str = "json_extract(meta,'$.session')";
-/// Branches of branches are followed this far, in case a damaged database makes a circle.
-const MAX_DEPTH: usize = 20;
 const TURN: [&str; 25] = [
     "data",
     "effort",
@@ -118,41 +115,10 @@ pub fn list(session: &Session) -> Option<Value> {
     Some(out.into())
 }
 
-/// A turn as it is stored: id, kind, status, objective, meta and the moment it was created.
-struct Turn {
-    row: Row,
-    from: Option<String>,
-}
-
-fn own_turns(db: &Db, project: &str, session: &str) -> Option<Vec<Turn>> {
-    let sql =
-        format!("SELECT id, kind, status, objective, meta, created_at FROM tasks WHERE {PROJECT}=? AND {SESSION}=? ORDER BY created_at");
-    let rows = db.query(&sql, &[project.into(), session.into()]).ok()?;
-    Some(rows.into_iter().map(|row| Turn { row, from: None }).collect())
-}
-
-/// The turns a branch received from the chat it comes from.
-fn inherited(db: &Db, project: &str, session: &str, depth: usize) -> Option<Vec<Turn>> {
-    let rows = db.query("SELECT parent, upto FROM session_fork WHERE project=? AND session=?", &[project.into(), session.into()]).ok()?;
-    let Some(origin) = rows.first().filter(|_| depth < MAX_DEPTH) else { return Some(Vec::new()) };
-    let (parent, until) = (origin[0].text(), origin[1].number()?);
-    let mut turns = inherited(db, project, parent, depth + 1)?;
-    turns.extend(own_turns(db, project, parent)?);
-    let mut out = Vec::new();
-    for turn in turns {
-        if turn.row[5].number()? <= until {
-            out.push(Turn { from: turn.from.or_else(|| Some(parent.to_owned())), ..turn });
-        }
-    }
-    Some(out)
-}
-
 pub fn turns(session: &Session, project: &str, chat: &str) -> Option<Value> {
     let db = &session.db;
-    let mut turns = inherited(db, project, chat, 0)?;
-    turns.extend(own_turns(db, project, chat)?);
     let mut out = Vec::new();
-    for Turn { row, from } in turns {
+    for Turn { row, from } in chats::turns(db, project, chat)? {
         let mut turn = record(&["id", "kind", "status", "objective"], &row)?;
         turn.insert("created_at".into(), from_cell(&row[5])?);
         if let Some(from) = from {

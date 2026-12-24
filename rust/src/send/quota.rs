@@ -2,7 +2,7 @@
 
 use std::io::Read;
 use std::process::{Command, Stdio};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use regex::Regex;
@@ -63,10 +63,42 @@ fn answer(client: &str, args: &[&str], patience: Duration, kept: bool) -> Option
     Some(Answer { code: status.code(), output: output.join().ok()?, errors: errors.join().ok()? })
 }
 
-/// Whether the client says that nobody is signed in. Its answer has the address of the account, so it is not even read.
-pub fn is_signed_out(client: &str) -> bool {
-    let args: &[&str] = if client == "agy" { &["login", "--status"] } else { &["auth", "status"] };
-    answer(client, args, Duration::from_secs(5), false).is_some_and(|answer| answer.code == Some(1))
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Access {
+    SignedOut,
+    NoPlan,
+    /// It can be used, or its answer does not tell.
+    Open,
+}
+
+/// Whether the client can be used now. It is asked once. Its answer has the address of the account, so nothing but the
+/// kind of account and the plan is looked at, and nothing is kept.
+pub fn access(client: &'static str) -> Access {
+    static KNOWN: Mutex<Vec<(&str, Access)>> = Mutex::new(Vec::new());
+    let known = || KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, access)) = known().iter().find(|(name, _)| *name == client) {
+        return *access;
+    }
+    let args: &[&str] = match client {
+        "agy" => &["login", "--status"],
+        "codex" => &["login", "status"],
+        _ => &["auth", "status"],
+    };
+    let answer = answer(client, args, Duration::from_secs(5), client == "claude");
+    let access = match answer {
+        Some(Answer { code: Some(1), .. }) => Access::SignedOut,
+        Some(Answer { code: Some(0), output, .. }) if is_without_plan(&output) => Access::NoPlan,
+        _ => Access::Open,
+    };
+    known().push((client, access));
+    access
+}
+
+/// An account of Claude without a subscription. The ones that pay by use have no plan either, and can be used.
+fn is_without_plan(answer: &str) -> bool {
+    let answer: Value = serde_json::from_str(answer).unwrap_or_default();
+    let plan = answer.get("subscriptionType");
+    answer["authMethod"] == "claude.ai" && plan.is_some_and(|plan| plan.is_null() || plan == "" || plan == "free")
 }
 
 /// Read the plan again unless it was read a moment ago. Nothing when the engine has to decide, or the warning to show.
@@ -244,6 +276,16 @@ mod tests {
     use super::*;
 
     const NOW: i64 = 1_798_027_200; // 2026-12-23T12:00:00Z
+
+    #[test]
+    fn an_account_can_have_no_plan() {
+        let without = |plan: &str| is_without_plan(&format!(r#"{{"authMethod": "claude.ai", "subscriptionType": {plan}}}"#));
+        assert!(without("null") && without("\"free\"") && !without("\"max\""));
+        assert!(
+            !is_without_plan(r#"{"authMethod": "claude.ai"}"#) && !is_without_plan(r#"{"authMethod": "api", "subscriptionType": null}"#)
+        );
+        assert!(!is_without_plan("") && !is_without_plan("[]"));
+    }
 
     #[test]
     fn dates_without_a_year_are_the_next_ones() {

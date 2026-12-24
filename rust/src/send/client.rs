@@ -69,6 +69,14 @@ pub fn executable(client: &str) -> Option<PathBuf> {
     (!name.ends_with(".cmd") && !name.ends_with(".bat")).then_some(path)
 }
 
+/// Where a local model of the settings answers, how, and the name its server knows it by.
+pub fn local_model(session: &Session, name: &str) -> Option<(String, String, String)> {
+    let own = session.settings.get("local_models")?.as_array()?.iter().find(|model| model["name"] == name)?;
+    let field = |key: &str| own[key].as_str().map(|text| text.trim_matches(is_space).to_owned());
+    let style = field("style")?;
+    Some((endpoint(&field("url")?, &style), style, field("model")?))
+}
+
 /// Whether a name can be an argument without being taken for an option.
 fn is_plain_name(name: &str) -> bool {
     name.len() <= 128
@@ -113,14 +121,19 @@ impl Client {
             Some("agy") => Kind::Antigravity,
             Some(_) => return None,
             None => {
-                let models = session.settings.get("local_models")?.as_array()?;
-                let own = models.iter().find(|model| model["name"] == provider.name.as_str())?;
-                let field = |key: &str| own[key].as_str().map(|text| text.trim_matches(is_space).to_owned());
-                let (url, style) = (field("url")?, field("style")?);
-                Kind::Local { url: endpoint(&url, &style), model: field("model")?, style }
+                let (url, style, model) = local_model(session, &provider.name)?;
+                Kind::Local { url, style, model }
             }
         };
         Some(Client { provider, kind })
+    }
+
+    /// Whether its server is running. The clients of the plans need none.
+    pub fn is_up(&self) -> bool {
+        match &self.kind {
+            Kind::Local { url, style, .. } => super::local::is_up(url, style),
+            _ => true,
+        }
     }
 
     pub fn is_simulated(&self) -> bool {

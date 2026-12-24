@@ -1,0 +1,203 @@
+//! What a project adds to a question: its instructions, its brief, its notes and the excerpts of its files that have to
+//! do with it. All of it is chosen here, without a model.
+
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+use regex::Regex;
+use serde_json::{Value, json};
+
+use super::hash;
+use crate::chats::is_letter;
+use crate::json::is_set;
+use crate::memory::{bundle, terms};
+use crate::session::Session;
+use crate::text::{is_blank, is_space, length, lines};
+
+const NOTES_BUDGET: i64 = 1500;
+const EXCERPT_MAX: usize = 800;
+const EXCERPTS: &str = "## Project knowledge (excerpts selected locally)";
+
+/// The folder of a project. A name that is not good for a folder gets a part of its fingerprint.
+fn folder(home: &Path, project: &str) -> PathBuf {
+    let fits = |ch: char| is_letter(ch) || matches!(ch, '.' | '-');
+    let name = if project.chars().all(fits) {
+        project.to_owned()
+    } else {
+        let clean: String = project.chars().map(|ch| if fits(ch) { ch } else { '_' }).collect();
+        format!("{clean}-{}", &hash::short(project)[..8])
+    };
+    home.join("proyectos").join(name)
+}
+
+/// A text file with its ends of line made the same. Nothing inside when it does not exist.
+fn read(path: &Path) -> Option<Option<String>> {
+    match std::fs::read(path) {
+        Ok(raw) => Some(Some(String::from_utf8(raw).ok()?.replace("\r\n", "\n").replace('\r', "\n"))),
+        Err(_) if !path.exists() => Some(None),
+        Err(_) => None,
+    }
+}
+
+/// How much the notes may take, as the project decides.
+fn notes_budget(home: &Path, project: &str) -> Option<i64> {
+    let named = length(project) <= 40 && project.chars().all(|ch| is_letter(ch) || matches!(ch, '.' | '-'));
+    let rules = std::fs::read(home.join("permisos.json")).ok().and_then(|raw| serde_json::from_slice::<Value>(&raw).ok());
+    match rules.as_ref().and_then(|rules| rules.get(project)?.get("memory_budget")).filter(|budget| named && is_set(Some(budget))) {
+        Some(budget) => budget.as_i64(),
+        None => Some(NOTES_BUDGET),
+    }
+}
+
+/// Instructions, brief and notes. They hardly change, so they go first and a client can reuse what it read.
+pub fn memory(session: &Session, home: &Path, project: &str, question: &str, left_out: &[&str]) -> Option<String> {
+    let folder = folder(home, project);
+    let mut parts = Vec::new();
+    for (file, title, part) in
+        [("instrucciones.md", "### Project instructions", "instructions"), ("ficha.md", "### Project brief (current state)", "memory")]
+    {
+        let text = read(&folder.join(file))?.unwrap_or_default();
+        if !is_blank(&text) && !left_out.contains(&part) {
+            parts.push(format!("{title}\n{}", text.trim_matches(is_space)));
+        }
+    }
+    let notes = bundle(session, project, Some(question), notes_budget(home, project)?)?;
+    if !notes.included.is_empty() && !left_out.contains(&"memory") {
+        parts.push(format!("### Project notes\n{}", notes.text.trim_matches(is_space)));
+    }
+    Some(parts.join("\n\n"))
+}
+
+#[derive(Default)]
+pub struct Knowledge {
+    pub text: String,
+    /// Which lines of which files, for the record.
+    pub excerpts: Vec<Value>,
+}
+
+struct Excerpt {
+    file: String,
+    first: usize,
+    last: usize,
+    text: String,
+    score: usize,
+}
+
+impl Excerpt {
+    fn show(&self) -> String {
+        format!("### {}:{}-{}\n{}", self.file, self.first, self.last, self.text)
+    }
+}
+
+/// The excerpts that share the most words with the question. Nothing when the folder may lead out of the data.
+pub fn knowledge(session: &Session, home: &Path, project: &str, question: &str) -> Option<Knowledge> {
+    let budget = session.settings.get("knowledge_char_budget").map_or(Some(4000), Value::as_i64)?;
+    let wanted = terms(question);
+    if budget <= 0 || wanted.len() < 2 {
+        return Some(Knowledge::default());
+    }
+    let folder = folder(home, project).join("conocimiento");
+    if folder.ancestors().take(3).any(Path::is_symlink) {
+        return None;
+    }
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(&folder).into_iter().flatten() {
+        let entry = entry.ok()?;
+        let name = entry.file_name().into_string().ok()?;
+        if entry.file_type().ok()?.is_file() && !name.starts_with('.') {
+            files.push((name, entry.path()));
+        }
+    }
+    files.sort();
+    let mut found = Vec::new();
+    for (name, path) in files {
+        let Some(Some(text)) = read(&path) else { continue };
+        for (first, last, text) in split(&without_scope(&text)) {
+            let score = terms(&text).intersection(&wanted).count();
+            if score >= 2 {
+                found.push(Excerpt { file: name.clone(), first, last, text, score });
+            }
+        }
+    }
+    found.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| (&a.file, a.first).cmp(&(&b.file, b.first))));
+    let mut used = length(EXCERPTS) as i64;
+    found.retain(|excerpt| {
+        let size = 2 + length(&excerpt.show()) as i64;
+        let fits = used + size <= budget;
+        used += if fits { size } else { 0 };
+        fits
+    });
+    if found.is_empty() {
+        return Some(Knowledge::default());
+    }
+    found.sort_by(|a, b| (&a.file, a.first).cmp(&(&b.file, b.first)));
+    let shown: Vec<String> = found.iter().map(Excerpt::show).collect();
+    let record = |excerpt: &Excerpt| json!({"nombre": excerpt.file, "ini": excerpt.first, "fin": excerpt.last, "puntos": excerpt.score});
+    Some(Knowledge { text: format!("{EXCERPTS}\n\n{}", shown.join("\n\n")), excerpts: found.iter().map(record).collect() })
+}
+
+/// A file can say in its first lines which files it is about. That line is not for the model.
+fn without_scope(text: &str) -> String {
+    static SCOPE: LazyLock<Regex> = LazyLock::new(|| {
+        let line = r"(?i)^\s*(?:<!--\s*scope\s*:\s*(.+?)\s*-->|(?:#|//|--)\s*scope\s*:\s*(.+?))\s*$";
+        Regex::new(line).expect("the pattern is checked by the tests")
+    });
+    let mut kept = lines(text);
+    match kept.iter().take(5).position(|line| SCOPE.is_match(line)) {
+        Some(at) => {
+            kept.remove(at);
+            kept.join("\n")
+        }
+        None => text.to_owned(),
+    }
+}
+
+/// Paragraphs that follow each other, together while they are short: first line, last line and text.
+fn split(text: &str) -> Vec<(usize, usize, String)> {
+    let lines = lines(text);
+    let mut paragraphs: Vec<(usize, usize)> = Vec::new();
+    for (at, _) in lines.iter().enumerate().filter(|(_, line)| !is_blank(line)) {
+        match paragraphs.last_mut() {
+            Some((_, last)) if *last + 1 == at => *last = at,
+            _ => paragraphs.push((at, at)),
+        }
+    }
+    let together = |first: usize, last: usize| lines[first..=last].join("\n");
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    for (first, last) in paragraphs {
+        match out.last_mut() {
+            Some((start, end)) if length(&together(*start, last)) <= EXCERPT_MAX => *end = last,
+            _ => out.push((first, last)),
+        }
+    }
+    out.into_iter().map(|(first, last)| (first + 1, last + 1, together(first, last))).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_project_has_its_folder() {
+        let name = |project| folder(Path::new("h"), project).file_name().unwrap().to_str().unwrap().to_owned();
+        assert_eq!(name("jardín-1.b"), "jardín-1.b");
+        assert_eq!(name("a b"), "a_b-c8687a08");
+    }
+
+    #[test]
+    fn short_paragraphs_stay_together() {
+        assert_eq!(split("\na\nb\n\n\nc\n"), [(2, 6, "a\nb\n\n\nc".to_owned())]);
+        let long = "x".repeat(500);
+        let parts: Vec<_> = split(&format!("{long}\n\n{long}\n{long}\n\ny")).into_iter().map(|(first, last, _)| (first, last)).collect();
+        assert_eq!(parts, [(1, 1), (3, 4), (6, 6)]);
+        assert!(split(" \n\n").is_empty());
+    }
+
+    #[test]
+    fn the_scope_is_not_for_the_model() {
+        assert_eq!(without_scope("# T\n<!-- Scope: src/*.py, b -->\ntext\n"), "# T\ntext");
+        assert_eq!(without_scope("# scope: x\r\ny"), "y");
+        assert_eq!(without_scope("1\n2\n3\n4\n5\n# scope: x\n"), "1\n2\n3\n4\n5\n# scope: x\n");
+        assert_eq!(without_scope("scope: x\n"), "scope: x\n");
+    }
+}

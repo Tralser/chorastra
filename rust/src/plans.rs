@@ -16,7 +16,7 @@ const HOUR: f64 = 3600.0;
 const WEEK: f64 = 7.0 * 24.0 * HOUR;
 /// A plan that would lose this much of its week goes first.
 const SPARE: f64 = 25.0;
-const DATA_CLASSES: [&str; 4] = ["public", "synthetic", "personal", "work"];
+pub const DATA_CLASSES: [&str; 4] = ["public", "synthetic", "personal", "work"];
 
 pub struct Provider {
     pub name: String,
@@ -88,6 +88,20 @@ pub fn allowed_data(session: &Session, provider: &Provider) -> Vec<&'static str>
     DATA_CLASSES.into_iter().filter(|class| data.iter().any(|allowed| allowed == class)).collect()
 }
 
+/// Why the settings keep a kind of data from a provider.
+pub fn refusal(session: &Session, provider: &Provider, data: &str) -> Option<String> {
+    let texts = session.texts;
+    let name = ("provider", provider.name.as_str());
+    let Some(rule) = rule(session, provider).filter(|rule| rule["enabled"] == true) else {
+        return Some(texts.with("policy_err_provider_disabled", &[name]));
+    };
+    if provider.commercial && session.settings.get("allow_commercial") != Some(&Value::Bool(true)) {
+        return Some(texts.with("policy_err_commercial_disabled", &[name]));
+    }
+    let allowed = rule["data"].as_array().is_some_and(|all| all.iter().any(|class| class == data));
+    (!allowed).then(|| texts.with("policy_err_data_not_allowed", &[name, ("data", data)]))
+}
+
 /// Whether the automatic mode may choose it.
 pub fn in_auto(session: &Session, provider: &Provider) -> bool {
     let auto = rule(session, provider).and_then(|rule| rule.get("auto")?.as_bool());
@@ -112,8 +126,8 @@ pub fn default_model(session: &Session, name: &str) -> Option<Value> {
     }
 }
 
-/// Whether the settings know how to start the server of a local model. Nothing when the engine has to check them.
-pub fn has_launcher(session: &Session, home: &Path, name: &str) -> Option<bool> {
+/// The program that starts the server of a local model, if the settings have one. Nothing when the engine has to check them.
+pub fn launcher(session: &Session, home: &Path, name: &str) -> Option<Option<PathBuf>> {
     let settings = &session.settings;
     let launchers = settings.get("local_launchers").map_or(Some(None), |all| all.as_object().map(Some))?;
     let entry = launchers.and_then(|all| all.get(name)).filter(|entry| !entry.is_null());
@@ -124,7 +138,7 @@ pub fn has_launcher(session: &Session, home: &Path, name: &str) -> Option<bool> 
             field("script")?
         }
         None if name == "qwen-iq4" && is_set(settings.get("strata_launcher")) => settings["strata_launcher"].as_str()?,
-        None => return Some(false),
+        None => return Some(None),
     };
     let path = Path::new(script);
     if !path.is_absolute() {
@@ -137,7 +151,7 @@ pub fn has_launcher(session: &Session, home: &Path, name: &str) -> Option<bool> 
         !parts.iter().any(|part| protected.contains(part) || part == "..")
             && !parts.windows(2).any(|two| two[0] == "windows" && matches!(two[1].as_str(), "system32" | "syswow64"))
     });
-    own.then_some(true)
+    own.then_some(Some(real))
 }
 
 /// Whether a client is installed, looked up again every half a minute.

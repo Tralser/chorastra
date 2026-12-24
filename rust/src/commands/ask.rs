@@ -1,93 +1,39 @@
-//! A question to one model or to several at once. What needs the project, a chat, files or an automatic choice still
-//! belongs to the engine, and so does explaining why something cannot be sent: nothing is written before being sure.
+//! A question to one model or to several at once, alone or as part of a chat. What needs files or images still belongs
+//! to the engine, and so does explaining why something cannot be sent: nothing is written before being sure.
 
 use std::io::{Write, stderr};
 use std::path::Path;
 use std::process::ExitCode;
-use std::sync::LazyLock;
 use std::time::Duration;
 
-use regex::Regex;
 use serde_json::{Map, Value, json};
 
+use super::ask_args::AskArgs;
 use super::{model_name, print, show};
 use crate::json::is_set;
+use crate::memory;
 use crate::plans;
 use crate::send::client::{Client, LONGEST_COMMAND};
 use crate::send::guard::{Around, has_room};
+use crate::send::history::{Budget, History, history};
 use crate::send::progress::Progress;
+use crate::send::quota::Access;
+use crate::send::route::{Route, Wish, route as choose};
 use crate::send::run::{Attempt, Task};
-use crate::send::{self, quota, run, store};
+use crate::send::{self, project, quota, run, store};
 use crate::session::Session;
 use crate::term::{Theme, Tone};
-use crate::text::{is_blank, is_space};
+use crate::text::length;
 
 /// What a request may carry around the question, in characters.
 const ROOM: usize = 60_000;
 /// What Antigravity adds to the message on its command line.
 const COMMAND_MARGIN: usize = 6_000;
 
-#[derive(Default, Debug, PartialEq)]
-pub struct AskArgs<'a> {
-    prompt: &'a str,
-    providers: Vec<&'a str>,
-    more: Vec<&'a str>,
-    model: Option<&'a str>,
-    effort: Option<&'a str>,
-    data: Option<&'a str>,
-    timeout: Option<f64>,
-    json: bool,
-    use_reserve: bool,
-}
-
-impl<'a> AskArgs<'a> {
-    pub fn parse(words: &[&'a str]) -> Option<Self> {
-        let mut args = AskArgs::default();
-        let mut words = words.iter().copied();
-        while let Some(word) = words.next() {
-            let (name, joined) = match word.split_once('=') {
-                Some((name, value)) if name.starts_with("--") => (name, Some(value)),
-                _ => (word, None),
-            };
-            let mut value = || joined.or_else(|| words.next().filter(|value| !value.starts_with('-'))).filter(|value| !value.is_empty());
-            match name {
-                "--json" if joined.is_none() => args.json = true,
-                "--use-reserve" if joined.is_none() => args.use_reserve = true,
-                "-p" | "--provider" => args.providers.push(value()?),
-                "--and" | "--y" => args.more.push(value()?),
-                "-m" | "--model" => args.model = Some(value()?),
-                "--data" => args.data = Some(value()?),
-                "--effort" => args.effort = Some(value().filter(|v| matches!(*v, "none" | "low" | "medium" | "high" | "xhigh" | "max"))?),
-                "--timeout" => args.timeout = Some(value()?.parse().ok().filter(|seconds| (0.001..1e7).contains(seconds))?),
-                _ if word.starts_with('-') || !args.prompt.is_empty() => return None,
-                _ => args.prompt = word,
-            }
-        }
-        let named = |name: &&str| *name != "auto" && args.providers.iter().filter(|other| *other == name).count() == 1;
-        let sound = !is_blank(args.prompt) && !args.providers.is_empty() && args.providers.iter().all(named);
-        // `@file` and the like attach something.
-        static MENTION: LazyLock<Regex> = LazyLock::new(|| Regex::new("@(?:diff|staged|map|file)").expect("a fixed pattern"));
-        let plain = |text: &&str| !MENTION.is_match(text) && !text.contains('\0');
-        (sound && plain(&args.prompt) && args.more.iter().all(plain)).then_some(args)
-    }
-
-    /// Several questions in one call pay once for what the client adds.
-    fn question(&self) -> String {
-        if self.more.is_empty() {
-            return self.prompt.to_owned();
-        }
-        let all = [&[self.prompt], &self.more[..]].concat();
-        let all: Vec<&str> = all.iter().map(|question| question.trim_matches(is_space)).filter(|question| !question.is_empty()).collect();
-        if let [only] = all[..] {
-            return only.to_owned();
-        }
-        let list: Vec<String> = all.iter().enumerate().map(|(n, question)| format!("{}. {question}", n + 1)).collect();
-        "Answer every question separately and in order. Start each answer with the corresponding number (1., 2., …). \
-         Keep the answers separate.\n\n"
-            .to_owned()
-            + &list.join("\n\n")
-    }
-}
+/// What a chat or a project asks the models for, at the end of the message.
+const MEMORY_RULE: &str = "\n\nProject memory: if you discover a verifiable decision, blocker, next action, or measured finding another \
+    agent should know, add one line per fact at the end. Use the exact format MEMORIA(next|decision|blocker|evidence): text. Each \
+    proposal requires approval.";
 
 /// What is said on the side while the answer comes.
 struct Notes<'a> {
@@ -104,6 +50,76 @@ impl Notes<'_> {
         let end = if cfg!(windows) { "\r\n" } else { "\n" };
         let text: String = self.lines.drain(..).map(|line| line + end).collect();
         let _ = stderr().lock().write_all(text.as_bytes());
+    }
+}
+
+/// The question with what goes around it.
+struct Message {
+    text: String,
+    /// The characters around the question, with the most that the attached notes may take.
+    around: usize,
+    history: Option<History>,
+    excerpts: Vec<Value>,
+    /// The notes of the memory that were attached.
+    notes: Value,
+    /// What to say about each part.
+    said: Vec<String>,
+}
+
+impl Message {
+    fn new(args: &AskArgs, session: &Session, home: &Path, question: &str) -> Option<Self> {
+        let texts = session.texts;
+        let mut out = Message { text: String::new(), around: 0, history: None, excerpts: Vec::new(), notes: Value::Null, said: Vec::new() };
+        let mut before = Vec::new();
+        if let Some(chat) = args.session {
+            let project = args.project();
+            let memory = project::memory(session, home, project, question, &args.left_out)?;
+            if args.has("history") {
+                let usual = || session.settings.get("session_budget").map_or(Some("normal"), Value::as_str).and_then(Budget::named);
+                let history = history(session, project, chat, question, args.history.or_else(usual)?, &memory)?;
+                if !history.text.is_empty() {
+                    let share = history.share().map(|share| texts.with("cli_session_ratio", &[("pct", &share)])).unwrap_or_default();
+                    let chars = length(&history.text);
+                    let (tokens, chars) = ((chars / 4).to_string(), chars.to_string());
+                    let fields = [("project", project), ("session", chat), ("chars", &chars), ("tokens", &tokens), ("ratio", &share)];
+                    out.said.push(texts.with("cli_session_summary", &fields));
+                    before.push(history.text.clone());
+                }
+                out.history = Some(history);
+            } else if !memory.is_empty() {
+                before.push(memory);
+            }
+            if args.has("knowledge") {
+                let found = project::knowledge(session, home, project, question)?;
+                if !found.text.is_empty() {
+                    let (count, chars) = (found.excerpts.len() as i64, length(&found.text).to_string());
+                    out.said.push(texts.count_with("cli_project_knowledge_attached", count, &[("chars", &chars)]));
+                    out.excerpts = found.excerpts;
+                    before.push(found.text);
+                }
+            }
+        }
+        out.around = before.iter().map(|part| length(part)).sum();
+        if !before.is_empty() {
+            out.text = format!("{}\n\n## Current question\n", before.join("\n\n"));
+        }
+        out.text += question;
+        let budget = session.settings.get("memory_char_budget").map_or(Some(3000), Value::as_i64)?;
+        match args.memory {
+            Some(project) if args.has("memory") => {
+                let notes = memory::bundle(session, project, Some(question), budget)?;
+                let (inside, total) = (notes.included.len(), notes.included.len() as i64 + notes.left_out);
+                let tokens = (length(&notes.text) / 4).to_string();
+                let fields = [("included", inside.to_string()), ("total", total.to_string()), ("tokens", tokens)];
+                out.said.push(texts.with("cli_memory_attached", &fields.each_ref().map(|(name, value)| (*name, value.as_str()))));
+                out.text += &format!("\n\n{}{MEMORY_RULE}", notes.text);
+                out.notes = json!({"project": project, "notes": notes.included.iter().map(|note| note.id).collect::<Vec<_>>()});
+                out.around += usize::try_from(budget).ok()?;
+            }
+            None if args.session.is_some() => out.text += MEMORY_RULE,
+            _ => {}
+        }
+        Some(out)
     }
 }
 
@@ -129,9 +145,24 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
     if args.model.is_some() && args.providers.len() > 1 {
         return None;
     }
+    let message = Message::new(args, &session, home, &question)?;
     let mut known = plans::providers(&session, home)?;
+    let mut route = Value::Null;
+    let mut names: Vec<String> = args.providers.iter().map(|&name| name.to_owned()).collect();
+    if args.is_automatic() {
+        for name in ["agy", "claude"].iter().filter(|_| settings.get("auto_commercial") == Some(&Value::Bool(true))) {
+            let provider = known.iter().find(|provider| provider.name == *name)?;
+            if plans::installed(name) {
+                notes.lines.extend(quota::refresh(&session, provider)?);
+            }
+        }
+        let length = length(&question) + message.around;
+        let Route { name, reasons } = choose(&session, home, &known, &Wish { data, prefer: args.prefer.unwrap_or("auto"), length })?;
+        notes.add(&texts.with("cli_routed", &[("reasons", &reasons.join("; "))]), Tone::Muted);
+        (names, route) = (vec![name], reasons.into());
+    }
     let mut chosen = Vec::new();
-    for name in &args.providers {
+    for name in &names {
         let client = if name.starts_with("fake") {
             Client::fake(name)
         } else {
@@ -141,12 +172,27 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
         let (model, source) = client.choose_model(&session, work, args.model, args.effort)?;
         chosen.push(Chosen { client, model, source });
     }
-    let calls = chosen.iter().map(|one| one.client.call(&session, &question, one.model.as_deref(), args.effort));
+    let calls = chosen.iter().map(|one| one.client.call(&session, &message.text, one.model.as_deref(), args.effort));
     let calls = calls.collect::<Option<Vec<_>>>()?;
-    let length = question.chars().count();
+    let asked = length(&question);
     let planned = chosen.iter().filter(|one| one.client.provider.commercial).count();
-    let conditions =
-        Conditions { session: &session, home, around, data, use_reserve: args.use_reserve, planned, tokens: (length + ROOM) / 4 };
+    let conditions = Conditions {
+        session: &session,
+        home,
+        around,
+        data,
+        use_reserve: args.use_reserve,
+        is_alone: chosen.len() == 1,
+        planned,
+        tokens: (asked + ROOM) / 4,
+    };
+    let classes = message.history.iter().flat_map(|history| &history.classes);
+    let may_have = |one: &Chosen, class: &String| {
+        one.client.is_simulated() || plans::allowed_data(&session, &one.client.provider).contains(&class.as_str())
+    };
+    if !classes.into_iter().all(|class| chosen.iter().all(|one| may_have(one, class))) {
+        return None;
+    }
     for one in &chosen {
         if let Some(warning) = conditions.check(&one.client)? {
             notes.lines.push(warning);
@@ -154,17 +200,20 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
     }
     if chosen.iter().any(|one| one.client.provider.client == Some("agy")) {
         let room = settings.get("context_char_budget").map_or(Some(ROOM as f64), Value::as_f64)?;
-        let left = (LONGEST_COMMAND.saturating_sub(COMMAND_MARGIN + length)).max(2000);
+        let left = (LONGEST_COMMAND.saturating_sub(COMMAND_MARGIN + asked + message.around)).max(2000);
         if (left as f64) < room {
             notes.add(&texts.with("cli_context_capped_agy", &[("budget", &left.to_string())]), Tone::Warn);
         }
+    }
+    for text in &message.said {
+        notes.add(text, Tone::Muted);
     }
     for one in chosen.iter().filter(|one| one.client.provider.commercial) {
         let model = one.model.as_deref().unwrap_or(texts.get("cli_model_client_choice"));
         let fields = [("provider", one.client.provider.name.as_str()), ("model", model), ("source", one.source)];
         notes.add(&texts.with("cli_model_chosen", &fields), Tone::Muted);
     }
-    if let Some(cost) = expected_cost(&session, &chosen, length)? {
+    if let Some(cost) = expected_cost(&session, &chosen, length(&message.text))? {
         notes.add(&texts.with("consumo_preview_prefix", &[("detail", &cost)]), Tone::Muted);
     }
     let accounts = chosen.iter().filter(|one| one.client.provider.commercial).map(|one| {
@@ -173,9 +222,10 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
     });
     let models = chosen.iter().map(|one| (one.client.provider.name.clone(), json!({"model": one.model, "source": one.source})));
     let meta = json!({
-        "data": data, "context_refs": [], "images": null, "prompt": question, "resumed_native": null, "effort": args.effort, "route": null,
+        "data": data, "context_refs": [], "images": null, "prompt": message.text, "resumed_native": null, "effort": args.effort, "route": route,
         "accounts": accounts.collect::<Option<Map<_, _>>>()?, "models": models.collect::<Map<_, _>>(), "continue_from": null,
-        "selection": null, "memory": null, "project": null, "session": null, "session_history": null, "herramientas": null,
+        "selection": null, "memory": message.notes, "project": args.session.map(|_| args.project()), "session": args.session,
+        "session_history": message.history.as_ref().map(|history| history.record(message.excerpts)), "herramientas": null,
     });
     let patience = args.timeout.or_else(|| settings.get("timeout_s")?.as_f64()).unwrap_or(600.0);
     let patience = Duration::try_from_secs_f64(patience).ok()?;
@@ -187,7 +237,10 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
             simulated: one.client.is_simulated(),
         })
         .collect();
-    let (id, ids) = store::create(&session.db, work, &question, &attempts, &question, &meta).ok()?;
+    if let (Some(chat), Some(history)) = (args.session, &message.history) {
+        history.keep_summary(&session.db, args.project(), chat).ok()?;
+    }
+    let (id, ids) = store::create(&session.db, work, &question, &attempts, &message.text, &meta).ok()?;
 
     // From here on the question is recorded, so this program sees it through.
     send::prepare();
@@ -198,8 +251,9 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
     let progress = Progress { theme: &theme, texts, names: names.join(", "), streams, home, attempts: &ids };
     let running: Vec<Attempt> =
         ids.iter().zip(&chosen).zip(calls).map(|((id, one), call)| Attempt { id, client: &one.client, call }).collect();
-    progress.during(!args.json && !plain, || run::all(&Task { id: &id, home, prompt: &question, patience, texts }, &running));
-    let proposed = send::keep_proposals(&session.db, &id, "chorastra").unwrap_or(0);
+    progress.during(!args.json && !plain, || run::all(&Task { id: &id, home, prompt: &message.text, patience, texts }, &running));
+    let project = args.memory.or(args.session.map(|_| args.project())).unwrap_or("chorastra");
+    let proposed = send::keep_proposals(&session.db, &id, project).unwrap_or(0);
     let shown = if args.json { show::json(&id, &session) } else { show::show(&id, &session, &Theme::for_stdout(plain)) };
     let printed = match shown {
         Some(text) => print(&text),
@@ -221,6 +275,8 @@ struct Conditions<'a> {
     around: Around,
     data: &'a str,
     use_reserve: bool,
+    /// Whether only one provider gets the question.
+    is_alone: bool,
     /// How many paid calls the question makes.
     planned: usize,
     /// The most that each one may read.
@@ -237,14 +293,16 @@ impl Conditions<'_> {
         let must = |right: bool| right.then_some(());
         must(plans::allowed_data(session, provider).contains(&self.data))?;
         let Some(program) = provider.client else {
-            must(!plans::has_launcher(session, self.home, &provider.name)?)?;
+            // The engine starts the servers that need it.
+            let has_launcher = plans::launcher(session, self.home, &provider.name)?.is_some();
+            must(!has_launcher || self.is_alone && client.is_up())?;
             return Some(None);
         };
         must(!self.around.is_inside(program))?;
         must(has_room(session, provider, self.planned, self.tokens)?)?;
         // The client answers both questions by itself, so they are asked at the same time.
         let (signed_out, warning) = std::thread::scope(|scope| {
-            let signed_out = scope.spawn(|| quota::is_signed_out(program));
+            let signed_out = scope.spawn(|| quota::access(program) == Access::SignedOut);
             let warning = quota::refresh(session, provider);
             (signed_out.join().unwrap_or(false), warning)
         });
@@ -290,40 +348,4 @@ fn expected_cost(session: &Session, chosen: &[Chosen], length: usize) -> Option<
         parts.push(texts.with("consumo_est_paid_total", &[("total:,", &texts.number(paid.iter().sum()))]));
     }
     Some((!parts.is_empty()).then(|| parts.join("; ")))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_plain_question_is_answered_here() {
-        let args =
-            AskArgs::parse(&["What = this?", "-p", "claude", "--provider=agy", "--json", "--timeout", "2.5", "--and=- more"]).unwrap();
-        assert_eq!((args.prompt, args.providers, args.timeout, args.json), ("What = this?", vec!["claude", "agy"], Some(2.5), true));
-        assert_eq!(args.more, ["- more"]);
-        for words in [
-            &["x"][..],
-            &["-p", "claude"],
-            &["-", "-p", "claude"],
-            &["  ", "-p", "claude"],
-            &["x", "y", "-p", "claude"],
-            &["x", "-p", "auto"],
-            &["x", "-p", "claude", "-p", "claude"],
-            &["x", "-p", "claude", "--session", "s"],
-            &["x", "-p", "claude", "--timeout", "nan"],
-            &["x", "-p", "claude", "--effort", "huge"],
-            &["x", "-p", "-m", "y"],
-            &["see @file:a.py", "-p", "claude"],
-        ] {
-            assert_eq!(AskArgs::parse(words), None, "{words:?}");
-        }
-    }
-
-    #[test]
-    fn several_questions_are_numbered() {
-        let args = AskArgs::parse(&[" one ", "-p", "claude", "--and", "two"]).unwrap();
-        assert!(args.question().ends_with("separate.\n\n1. one\n\n2. two"));
-        assert_eq!(AskArgs::parse(&[" one ", "-p", "claude"]).unwrap().question(), " one ");
-    }
 }
