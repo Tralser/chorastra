@@ -7,7 +7,10 @@ use serde_json::{Map, Value};
 const ENGLISH: &str = include_str!("../../chorastra/messages_en.json");
 const SPANISH: &str = include_str!("../../chorastra/messages_es.json");
 
-pub struct Texts(Map<String, Value>);
+pub struct Texts {
+    entries: Map<String, Value>,
+    spanish: bool,
+}
 
 impl Texts {
     /// The texts of a language, read once.
@@ -17,13 +20,14 @@ impl Texts {
     }
 
     fn new(language: &str) -> Self {
-        let source = if language == "es" { SPANISH } else { ENGLISH };
-        Texts(serde_json::from_str(source).expect("the texts are checked when the program is built"))
+        let spanish = language == "es";
+        let entries = serde_json::from_str(if spanish { SPANISH } else { ENGLISH });
+        Texts { entries: entries.expect("the texts are checked when the program is built"), spanish }
     }
 
     /// The text for `key`, or nothing noticeable when it does not exist.
     pub fn get(&self, key: &str) -> &str {
-        self.0.get(key).and_then(Value::as_str).unwrap_or_default()
+        self.entries.get(key).and_then(Value::as_str).unwrap_or_default()
     }
 
     /// The singular or plural text for a number, which is also its `count` field.
@@ -34,8 +38,14 @@ impl Texts {
     /// The same with more fields.
     pub fn count_with(&self, key: &str, count: i64, fields: &[(&str, &str)]) -> String {
         let variant = format!("{key}_{}", if count == 1 { "one" } else { "other" });
-        let key = if self.0.contains_key(&variant) { &variant } else { key };
+        let key = if self.entries.contains_key(&variant) { &variant } else { key };
         self.with(key, &[&[("count", count.to_string().as_str())], fields].concat())
+    }
+
+    /// A whole number with its thousands apart.
+    pub fn number(&self, value: i64) -> String {
+        let text = crate::text::thousands(value);
+        if self.spanish { text.replace(',', ".") } else { text }
     }
 
     pub fn with(&self, key: &str, fields: &[(&str, &str)]) -> String {
@@ -72,8 +82,8 @@ mod tests {
     #[test]
     fn both_languages_have_the_same_texts() {
         let (english, spanish) = (Texts::new("en"), Texts::new("es"));
-        assert_eq!(english.0.len(), spanish.0.len());
-        assert!(english.0.keys().all(|key| !spanish.get(key).is_empty()));
+        assert_eq!(english.entries.len(), spanish.entries.len());
+        assert!(english.entries.keys().all(|key| !spanish.get(key).is_empty()));
     }
 
     #[test]

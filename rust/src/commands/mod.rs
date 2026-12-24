@@ -2,6 +2,7 @@
 //! then goes to the Python engine untouched.
 
 mod app;
+mod ask;
 mod lists;
 mod notes;
 mod quota;
@@ -27,6 +28,9 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
     }
     if let ["app" | "ui", ref args @ ..] = words[..] {
         return app::run(words[0] == "app", app::port(args)?);
+    }
+    if let ["ask", ref args @ ..] = words.iter().copied().filter(|word| *word != "--plain").collect::<Vec<_>>()[..] {
+        return ask::ask(&ask::AskArgs::parse(args)?, &home(), words.contains(&"--plain"));
     }
     let rest: Vec<&str> = words.iter().copied().filter(|word| *word != "--plain").collect();
     let theme = || Theme::for_stdout(words.len() != rest.len());

@@ -20,7 +20,8 @@ pub fn package_root() -> Option<PathBuf> {
     }
 }
 
-fn python() -> OsString {
+/// The interpreter that runs the engine.
+pub fn python() -> OsString {
     env::var_os("CHORASTRA_PYTHON").filter(|p| !p.is_empty()).unwrap_or_else(|| if cfg!(windows) { "python" } else { "python3" }.into())
 }
 

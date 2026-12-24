@@ -35,6 +35,12 @@ impl Provider {
         let max_chars = (client == "agy").then_some(24_000);
         Provider { name: name.into(), commercial: true, vision, family, account: client.into(), models, max_chars, client: Some(client) }
     }
+
+    /// One without an account: a model on this computer or a simulated one.
+    pub fn unpaid(name: &str, vision: bool) -> Self {
+        let (family, models, max_chars, client) = (None, &[][..], None, None);
+        Provider { name: name.into(), commercial: false, vision, family, account: name.into(), models, max_chars, client }
+    }
 }
 
 /// Every provider in the order of the engine. Nothing when the rules of the owner cannot be read.
@@ -49,9 +55,7 @@ pub fn providers(session: &Session, home: &Path) -> Option<Vec<Provider>> {
     for model in session.settings.get("local_models").and_then(Value::as_array).into_iter().flatten() {
         let name = model["name"].as_str()?;
         if !excluded.contains(&model["model"].as_str()?.trim_matches(is_space).to_lowercase()) {
-            let vision = model["vision"].as_bool()?;
-            let (family, models, max_chars, client) = (None, &[][..], None, None);
-            out.push(Provider { name: name.into(), commercial: false, vision, family, account: name.into(), models, max_chars, client });
+            out.push(Provider::unpaid(name, model["vision"].as_bool()?));
         }
     }
     Some(out)
@@ -90,10 +94,15 @@ pub fn in_auto(session: &Session, provider: &Provider) -> bool {
     auto.unwrap_or(!matches!(provider.name.as_str(), "qwen-iq4" | "gpt-oss" | "agy-claude"))
 }
 
+/// The model of each provider for each kind of work.
+pub fn model_rules(session: &Session) -> Value {
+    let usual = || json!({"claude": {"*": "sonnet"}, "agy": {"*": "gemini-4-hydrogen"}, "agy-claude": {"*": "claude-sonnet-5-5"}});
+    session.settings.get("model_defaults").cloned().unwrap_or_else(usual)
+}
+
 /// The model of the settings for any kind of work. Nothing inside means that the client chooses.
 pub fn default_model(session: &Session, name: &str) -> Option<Value> {
-    let usual = json!({"claude": {"*": "sonnet"}, "agy": {"*": "gemini-4-hydrogen"}, "agy-claude": {"*": "claude-sonnet-5-5"}});
-    let rules = session.settings.get("model_defaults").unwrap_or(&usual);
+    let rules = &model_rules(session);
     if !is_set(Some(rules)) {
         return Some(Value::Null);
     }

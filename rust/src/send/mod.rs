@@ -1,0 +1,17 @@
+//! Sending a question to a model: which client to call and how, the checks before spending, the attempt itself and what
+//! is kept of it.
+
+pub mod client;
+mod failure;
+pub mod guard;
+mod hash;
+pub mod local;
+mod process;
+pub mod progress;
+mod proposals;
+pub mod quota;
+pub mod run;
+pub mod store;
+
+pub use process::prepare;
+pub use proposals::keep as keep_proposals;

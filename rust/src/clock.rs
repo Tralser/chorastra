@@ -5,7 +5,7 @@ use std::ffi::c_int;
 const DAY: i64 = 86_400;
 
 /// Days since 1970 of a civil date. Years start in March here, so that leap days come last.
-fn days(year: i64, month: i64, day: i64) -> i64 {
+pub fn days(year: i64, month: i64, day: i64) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
     let (era, year_of_era) = (year.div_euclid(400), year.rem_euclid(400));
     let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
@@ -13,7 +13,7 @@ fn days(year: i64, month: i64, day: i64) -> i64 {
 }
 
 /// The civil date of a day count since 1970.
-fn date(days: i64) -> (i64, i64, i64) {
+pub fn date(days: i64) -> (i64, i64, i64) {
     let shifted = days + 719_468;
     let (era, day_of_era) = (shifted.div_euclid(146_097), shifted.rem_euclid(146_097));
     let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
@@ -42,13 +42,14 @@ pub struct Local {
     pub day: i64,
     pub hour: i64,
     pub minute: i64,
+    pub second: i64,
 }
 
 pub fn on_calendar(at: f64) -> Option<Local> {
     let reading = local(at.floor() as i64)?;
     let (count, time) = (reading.div_euclid(DAY), reading.rem_euclid(DAY));
     let (_, month, day) = date(count);
-    Some(Local { count, month, day, hour: time / 3600, minute: time / 60 % 60 })
+    Some(Local { count, month, day, hour: time / 3600, minute: time / 60 % 60, second: time % 60 })
 }
 
 /// When a local day starts.

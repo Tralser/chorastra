@@ -1,0 +1,329 @@
+//! A question to one model or to several at once. What needs the project, a chat, files or an automatic choice still
+//! belongs to the engine, and so does explaining why something cannot be sent: nothing is written before being sure.
+
+use std::io::{Write, stderr};
+use std::path::Path;
+use std::process::ExitCode;
+use std::sync::LazyLock;
+use std::time::Duration;
+
+use regex::Regex;
+use serde_json::{Map, Value, json};
+
+use super::{model_name, print, show};
+use crate::json::is_set;
+use crate::plans;
+use crate::send::client::{Client, LONGEST_COMMAND};
+use crate::send::guard::{Around, has_room};
+use crate::send::progress::Progress;
+use crate::send::run::{Attempt, Task};
+use crate::send::{self, quota, run, store};
+use crate::session::Session;
+use crate::term::{Theme, Tone};
+use crate::text::{is_blank, is_space};
+
+/// What a request may carry around the question, in characters.
+const ROOM: usize = 60_000;
+/// What Antigravity adds to the message on its command line.
+const COMMAND_MARGIN: usize = 6_000;
+
+#[derive(Default, Debug, PartialEq)]
+pub struct AskArgs<'a> {
+    prompt: &'a str,
+    providers: Vec<&'a str>,
+    more: Vec<&'a str>,
+    model: Option<&'a str>,
+    effort: Option<&'a str>,
+    data: Option<&'a str>,
+    timeout: Option<f64>,
+    json: bool,
+    use_reserve: bool,
+}
+
+impl<'a> AskArgs<'a> {
+    pub fn parse(words: &[&'a str]) -> Option<Self> {
+        let mut args = AskArgs::default();
+        let mut words = words.iter().copied();
+        while let Some(word) = words.next() {
+            let (name, joined) = match word.split_once('=') {
+                Some((name, value)) if name.starts_with("--") => (name, Some(value)),
+                _ => (word, None),
+            };
+            let mut value = || joined.or_else(|| words.next().filter(|value| !value.starts_with('-'))).filter(|value| !value.is_empty());
+            match name {
+                "--json" if joined.is_none() => args.json = true,
+                "--use-reserve" if joined.is_none() => args.use_reserve = true,
+                "-p" | "--provider" => args.providers.push(value()?),
+                "--and" | "--y" => args.more.push(value()?),
+                "-m" | "--model" => args.model = Some(value()?),
+                "--data" => args.data = Some(value()?),
+                "--effort" => args.effort = Some(value().filter(|v| matches!(*v, "none" | "low" | "medium" | "high" | "xhigh" | "max"))?),
+                "--timeout" => args.timeout = Some(value()?.parse().ok().filter(|seconds| (0.001..1e7).contains(seconds))?),
+                _ if word.starts_with('-') || !args.prompt.is_empty() => return None,
+                _ => args.prompt = word,
+            }
+        }
+        let named = |name: &&str| *name != "auto" && args.providers.iter().filter(|other| *other == name).count() == 1;
+        let sound = !is_blank(args.prompt) && !args.providers.is_empty() && args.providers.iter().all(named);
+        // `@file` and the like attach something.
+        static MENTION: LazyLock<Regex> = LazyLock::new(|| Regex::new("@(?:diff|staged|map|file)").expect("a fixed pattern"));
+        let plain = |text: &&str| !MENTION.is_match(text) && !text.contains('\0');
+        (sound && plain(&args.prompt) && args.more.iter().all(plain)).then_some(args)
+    }
+
+    /// Several questions in one call pay once for what the client adds.
+    fn question(&self) -> String {
+        if self.more.is_empty() {
+            return self.prompt.to_owned();
+        }
+        let all = [&[self.prompt], &self.more[..]].concat();
+        let all: Vec<&str> = all.iter().map(|question| question.trim_matches(is_space)).filter(|question| !question.is_empty()).collect();
+        if let [only] = all[..] {
+            return only.to_owned();
+        }
+        let list: Vec<String> = all.iter().enumerate().map(|(n, question)| format!("{}. {question}", n + 1)).collect();
+        "Answer every question separately and in order. Start each answer with the corresponding number (1., 2., …). \
+         Keep the answers separate.\n\n"
+            .to_owned()
+            + &list.join("\n\n")
+    }
+}
+
+/// What is said on the side while the answer comes.
+struct Notes<'a> {
+    theme: &'a Theme,
+    lines: Vec<String>,
+}
+
+impl Notes<'_> {
+    fn add(&mut self, text: &str, tone: Tone) {
+        self.lines.extend(self.theme.wrap(text, 2, tone));
+    }
+
+    fn say(&mut self) {
+        let end = if cfg!(windows) { "\r\n" } else { "\n" };
+        let text: String = self.lines.drain(..).map(|line| line + end).collect();
+        let _ = stderr().lock().write_all(text.as_bytes());
+    }
+}
+
+/// A client with everything decided about its call.
+struct Chosen {
+    client: Client,
+    model: Option<String>,
+    source: &'static str,
+}
+
+pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
+    let session = Session::open(home)?;
+    let (texts, settings) = (session.texts, &session.settings);
+    let around = Around::look(&session.db)?;
+    let theme = Theme::for_stderr(plain);
+    let mut notes = Notes { theme: &theme, lines: Vec::new() };
+    let question = args.question();
+    if !args.more.is_empty() {
+        notes.add(&texts.with("cli_grouped_questions", &[("count", &(args.more.len() + 1).to_string())]), Tone::Muted);
+    }
+    let data = args.data.unwrap_or("personal");
+    let work = if args.providers.len() > 1 { "council" } else { "ask" };
+    if args.model.is_some() && args.providers.len() > 1 {
+        return None;
+    }
+    let mut known = plans::providers(&session, home)?;
+    let mut chosen = Vec::new();
+    for name in &args.providers {
+        let client = if name.starts_with("fake") {
+            Client::fake(name)
+        } else {
+            let at = known.iter().position(|provider| provider.name == *name)?;
+            Client::new(known.swap_remove(at), &session)?
+        };
+        let (model, source) = client.choose_model(&session, work, args.model, args.effort)?;
+        chosen.push(Chosen { client, model, source });
+    }
+    let calls = chosen.iter().map(|one| one.client.call(&session, &question, one.model.as_deref(), args.effort));
+    let calls = calls.collect::<Option<Vec<_>>>()?;
+    let length = question.chars().count();
+    let planned = chosen.iter().filter(|one| one.client.provider.commercial).count();
+    let conditions =
+        Conditions { session: &session, home, around, data, use_reserve: args.use_reserve, planned, tokens: (length + ROOM) / 4 };
+    for one in &chosen {
+        if let Some(warning) = conditions.check(&one.client)? {
+            notes.lines.push(warning);
+        }
+    }
+    if chosen.iter().any(|one| one.client.provider.client == Some("agy")) {
+        let room = settings.get("context_char_budget").map_or(Some(ROOM as f64), Value::as_f64)?;
+        let left = (LONGEST_COMMAND.saturating_sub(COMMAND_MARGIN + length)).max(2000);
+        if (left as f64) < room {
+            notes.add(&texts.with("cli_context_capped_agy", &[("budget", &left.to_string())]), Tone::Warn);
+        }
+    }
+    for one in chosen.iter().filter(|one| one.client.provider.commercial) {
+        let model = one.model.as_deref().unwrap_or(texts.get("cli_model_client_choice"));
+        let fields = [("provider", one.client.provider.name.as_str()), ("model", model), ("source", one.source)];
+        notes.add(&texts.with("cli_model_chosen", &fields), Tone::Muted);
+    }
+    if let Some(cost) = expected_cost(&session, &chosen, length)? {
+        notes.add(&texts.with("consumo_preview_prefix", &[("detail", &cost)]), Tone::Muted);
+    }
+    let accounts = chosen.iter().filter(|one| one.client.provider.commercial).map(|one| {
+        let account = plans::account(&session.db, &one.client.provider.account)?;
+        Some((one.client.provider.name.clone(), account.map_or(Value::Null, |(label, ..)| label)))
+    });
+    let models = chosen.iter().map(|one| (one.client.provider.name.clone(), json!({"model": one.model, "source": one.source})));
+    let meta = json!({
+        "data": data, "context_refs": [], "images": null, "prompt": question, "resumed_native": null, "effort": args.effort, "route": null,
+        "accounts": accounts.collect::<Option<Map<_, _>>>()?, "models": models.collect::<Map<_, _>>(), "continue_from": null,
+        "selection": null, "memory": null, "project": null, "session": null, "session_history": null, "herramientas": null,
+    });
+    let patience = args.timeout.or_else(|| settings.get("timeout_s")?.as_f64()).unwrap_or(600.0);
+    let patience = Duration::try_from_secs_f64(patience).ok()?;
+    let attempts: Vec<_> = chosen
+        .iter()
+        .map(|one| store::NewAttempt {
+            provider: &one.client.provider.name,
+            model: one.model.as_deref(),
+            simulated: one.client.is_simulated(),
+        })
+        .collect();
+    let (id, ids) = store::create(&session.db, work, &question, &attempts, &question, &meta).ok()?;
+
+    // From here on the question is recorded, so this program sees it through.
+    send::prepare();
+    notes.add(&texts.count_with("cli_task_created", ids.len() as i64, &[("task", &id)]), Tone::Muted);
+    notes.say();
+    let names: Vec<&str> = chosen.iter().map(|one| model_name(&one.client.provider.name)).collect();
+    let streams = chosen.iter().any(|one| one.client.streams());
+    let progress = Progress { theme: &theme, texts, names: names.join(", "), streams, home, attempts: &ids };
+    let running: Vec<Attempt> =
+        ids.iter().zip(&chosen).zip(calls).map(|((id, one), call)| Attempt { id, client: &one.client, call }).collect();
+    progress.during(!args.json && !plain, || run::all(&Task { id: &id, home, prompt: &question, patience, texts }, &running));
+    let proposed = send::keep_proposals(&session.db, &id, "chorastra").unwrap_or(0);
+    let shown = if args.json { show::json(&id, &session) } else { show::show(&id, &session, &Theme::for_stdout(plain)) };
+    let printed = match shown {
+        Some(text) => print(&text),
+        None => crate::engine::hand_over(&["show".into(), id.as_str().into()]),
+    };
+    if proposed > 0 {
+        notes.add(&texts.count("cli_pending_proposals_hint", proposed), Tone::Warn);
+        notes.say();
+    }
+    let state = session.db.query("SELECT status FROM tasks WHERE id=?", &[id.as_str().into()]).ok();
+    let completed = state.is_some_and(|rows| rows.first().is_some_and(|row| row[0].text() == "completed"));
+    Some(if completed { printed } else { ExitCode::from(3) })
+}
+
+/// What decides whether a question can be sent.
+struct Conditions<'a> {
+    session: &'a Session,
+    home: &'a Path,
+    around: Around,
+    data: &'a str,
+    use_reserve: bool,
+    /// How many paid calls the question makes.
+    planned: usize,
+    /// The most that each one may read.
+    tokens: usize,
+}
+
+impl Conditions<'_> {
+    /// Everything has to be right before a provider gets the question. Inside, a warning to show.
+    fn check(&self, client: &Client) -> Option<Option<String>> {
+        if client.is_simulated() {
+            return Some(None);
+        }
+        let (session, provider) = (self.session, &client.provider);
+        let must = |right: bool| right.then_some(());
+        must(plans::allowed_data(session, provider).contains(&self.data))?;
+        let Some(program) = provider.client else {
+            must(!plans::has_launcher(session, self.home, &provider.name)?)?;
+            return Some(None);
+        };
+        must(!self.around.is_inside(program))?;
+        must(has_room(session, provider, self.planned, self.tokens)?)?;
+        // The client answers both questions by itself, so they are asked at the same time.
+        let (signed_out, warning) = std::thread::scope(|scope| {
+            let signed_out = scope.spawn(|| quota::is_signed_out(program));
+            let warning = quota::refresh(session, provider);
+            (signed_out.join().unwrap_or(false), warning)
+        });
+        must(!signed_out)?;
+        let warning = warning?;
+        must(quota::is_above_reserve(session, provider, self.use_reserve)?)?;
+        Some(warning)
+    }
+}
+
+/// What the question will cost, as far as earlier calls tell. Nothing inside when only simulated providers get it.
+fn expected_cost(session: &Session, chosen: &[Chosen], length: usize) -> Option<Option<String>> {
+    let texts = session.texts;
+    let tokens = (length / 4) as i64;
+    let prompt = ("prompt:,", texts.number(tokens));
+    let (mut parts, mut paid) = (Vec::new(), Vec::new());
+    for one in chosen.iter().filter(|one| !one.client.is_simulated()) {
+        let provider = &one.client.provider;
+        let name = ("provider", provider.name.clone());
+        let mut say = |key: &str, more: &[(&str, String)]| {
+            let fields: Vec<(&str, &str)> =
+                [&name, &prompt].into_iter().chain(more).map(|(field, value)| (*field, value.as_str())).collect();
+            parts.push(texts.with(key, &fields));
+        };
+        if !provider.commercial {
+            say("consumo_est_local", &[]);
+            continue;
+        }
+        let fixed = plans::fixed_cost(&session.db, &provider.name)?;
+        if !is_set(Some(&fixed)) {
+            say("consumo_est_unmeasured", &[]);
+            continue;
+        }
+        let around = fixed["tokens"].as_i64()?;
+        let old = if fixed["regime"] == "anterior" { texts.get("consumo_est_old_regime") } else { "" };
+        let total = around + tokens;
+        let more =
+            [("total:,", texts.number(total)), ("fixed:,", texts.number(around)), ("n", fixed["n"].to_string()), ("old", old.into())];
+        say("consumo_est_measured", &more);
+        paid.push(total);
+    }
+    if paid.len() > 1 {
+        parts.push(texts.with("consumo_est_paid_total", &[("total:,", &texts.number(paid.iter().sum()))]));
+    }
+    Some((!parts.is_empty()).then(|| parts.join("; ")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_plain_question_is_answered_here() {
+        let args =
+            AskArgs::parse(&["What = this?", "-p", "claude", "--provider=agy", "--json", "--timeout", "2.5", "--and=- more"]).unwrap();
+        assert_eq!((args.prompt, args.providers, args.timeout, args.json), ("What = this?", vec!["claude", "agy"], Some(2.5), true));
+        assert_eq!(args.more, ["- more"]);
+        for words in [
+            &["x"][..],
+            &["-p", "claude"],
+            &["-", "-p", "claude"],
+            &["  ", "-p", "claude"],
+            &["x", "y", "-p", "claude"],
+            &["x", "-p", "auto"],
+            &["x", "-p", "claude", "-p", "claude"],
+            &["x", "-p", "claude", "--session", "s"],
+            &["x", "-p", "claude", "--timeout", "nan"],
+            &["x", "-p", "claude", "--effort", "huge"],
+            &["x", "-p", "-m", "y"],
+            &["see @file:a.py", "-p", "claude"],
+        ] {
+            assert_eq!(AskArgs::parse(words), None, "{words:?}");
+        }
+    }
+
+    #[test]
+    fn several_questions_are_numbered() {
+        let args = AskArgs::parse(&[" one ", "-p", "claude", "--and", "two"]).unwrap();
+        assert!(args.question().ends_with("separate.\n\n1. one\n\n2. two"));
+        assert_eq!(AskArgs::parse(&[" one ", "-p", "claude"]).unwrap().question(), " one ");
+    }
+}

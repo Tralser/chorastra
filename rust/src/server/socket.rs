@@ -54,8 +54,9 @@ pub fn listen(port: u16) -> io::Result<TcpListener> {
     TcpListener::bind(("127.0.0.1", port))
 }
 
+/// Fill with random bytes.
 #[cfg(windows)]
-fn fill(bytes: &mut [u8]) -> io::Result<()> {
+pub fn random(bytes: &mut [u8]) -> io::Result<()> {
     #[link(name = "bcryptprimitives", kind = "raw-dylib")]
     unsafe extern "system" {
         fn ProcessPrng(data: *mut u8, length: usize) -> i32;
@@ -65,7 +66,7 @@ fn fill(bytes: &mut [u8]) -> io::Result<()> {
 }
 
 #[cfg(not(windows))]
-fn fill(bytes: &mut [u8]) -> io::Result<()> {
+pub fn random(bytes: &mut [u8]) -> io::Result<()> {
     use std::io::Read;
     std::fs::File::open("/dev/urandom")?.read_exact(bytes)
 }
@@ -74,7 +75,7 @@ fn fill(bytes: &mut [u8]) -> io::Result<()> {
 pub fn secret() -> io::Result<String> {
     const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     let mut bytes = [0u8; 24];
-    fill(&mut bytes)?;
+    random(&mut bytes)?;
     let letters = bytes.chunks(3).flat_map(|three| {
         let bits = three.iter().fold(0usize, |bits, &byte| bits << 8 | usize::from(byte));
         [18, 12, 6, 0].map(|shift| char::from(LETTERS[bits >> shift & 63]))

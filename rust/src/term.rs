@@ -2,7 +2,8 @@
 //! No other module writes escape sequences.
 
 use std::env;
-use std::io::{IsTerminal, stdout};
+use std::io::{IsTerminal, stderr, stdout};
+use std::time::Duration;
 
 use crate::text::{is_space, lines, wrap};
 use crate::unicode_tables::{WIDE, ZERO_WIDTH, contains};
@@ -80,12 +81,18 @@ fn given(name: &str) -> String {
     env::var(name).unwrap_or_default()
 }
 
-fn color_support(forced: bool) -> Color {
-    let terminal = stdout().is_terminal();
+#[derive(Clone, Copy, PartialEq)]
+enum Stream {
+    Out,
+    Err,
+}
+
+fn color_support(stream: Stream, forced: bool) -> Color {
+    let terminal = if stream == Stream::Out { stdout().is_terminal() } else { stderr().is_terminal() };
     if !given("NO_COLOR").is_empty() || !(forced || terminal) {
         return Color::None;
     }
-    if terminal && !console::enable_colors() && !forced {
+    if terminal && !console::enable_colors(stream) && !forced {
         return Color::None;
     }
     let (depth, program, name) = (given("COLORTERM").to_lowercase(), given("TERM_PROGRAM").to_lowercase(), given("TERM").to_lowercase());
@@ -165,12 +172,21 @@ pub struct Row {
 
 impl Theme {
     pub fn for_stdout(plain: bool) -> Self {
-        Theme { color: if plain { Color::None } else { color_support(!given("FORCE_COLOR").is_empty()) }, unicode: true, width: columns() }
+        Self::of(Stream::Out, plain)
+    }
+
+    pub fn for_stderr(plain: bool) -> Self {
+        Self::of(Stream::Err, plain)
+    }
+
+    fn of(stream: Stream, plain: bool) -> Self {
+        let color = if plain { Color::None } else { color_support(stream, !given("FORCE_COLOR").is_empty()) };
+        Theme { color, unicode: true, width: columns() }
     }
 
     /// The host of a status line reads UTF-8 and shows color from a pipe, so both are on unless they are turned off.
     pub fn for_status_line(plain: bool) -> Self {
-        Theme { color: if plain { Color::None } else { color_support(true) }, unicode: !plain, width: 200 }
+        Theme { color: if plain { Color::None } else { color_support(Stream::Out, true) }, unicode: !plain, width: 200 }
     }
 
     pub fn has_color(&self) -> bool {
@@ -223,6 +239,17 @@ impl Theme {
 
     pub fn dot(&self) -> String {
         self.style(" · ", Tone::Faint)
+    }
+
+    /// The sign that something is in progress, which moves ten times a second.
+    pub fn spinner(&self, elapsed: Duration) -> String {
+        let frame = (elapsed.as_millis() / 100 % 10) as usize;
+        self.style(["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"][frame], Tone::BrassBright)
+    }
+
+    /// Erase a line of so many cells and go back to its start.
+    pub fn clear_line(&self, cells: usize) -> String {
+        if self.has_color() { "\r\x1b[2K".into() } else { format!("\r{}\r", spaces(cells)) }
     }
 
     pub fn status(&self, status: &str) -> (String, Tone) {
@@ -414,13 +441,14 @@ mod console {
     }
 
     const OUTPUT: u32 = -11i32 as u32;
+    const ERRORS: u32 = -12i32 as u32;
     const VIRTUAL_TERMINAL: u32 = 4;
 
-    pub fn enable_colors() -> bool {
+    pub fn enable_colors(stream: super::Stream) -> bool {
         let mut mode = 0;
         // SAFETY: these calls accept any handle and report failure for one that is not a console.
         unsafe {
-            let handle = GetStdHandle(OUTPUT);
+            let handle = GetStdHandle(if stream == super::Stream::Out { OUTPUT } else { ERRORS });
             GetConsoleMode(handle, &mut mode) != 0 && (mode & VIRTUAL_TERMINAL != 0 || SetConsoleMode(handle, mode | VIRTUAL_TERMINAL) != 0)
         }
     }
@@ -446,7 +474,7 @@ mod console {
         fn ioctl(file: c_int, request: c_ulong, ...) -> c_int;
     }
 
-    pub fn enable_colors() -> bool {
+    pub fn enable_colors(_stream: super::Stream) -> bool {
         true
     }
 

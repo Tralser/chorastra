@@ -7,7 +7,7 @@ use crate::db::Cell;
 use crate::json::{from_cell, is_set, pretty};
 use crate::markdown;
 use crate::term::{Icon, NAME_WIDTH, Row, Theme, Tone};
-use crate::text::{is_space, lines};
+use crate::text::{is_space, lines, thousands};
 
 pub fn show(id: &str, session: &Session, theme: &Theme) -> Option<String> {
     let texts = &session.texts;
@@ -116,18 +116,6 @@ fn used(usage: &str, session: &Session, dot: &str) -> Option<String> {
     Some(parts.join(dot))
 }
 
-fn thousands(value: i64) -> String {
-    let digits = value.unsigned_abs().to_string();
-    let mut out = String::from(if value < 0 { "-" } else { "" });
-    for (n, digit) in digits.chars().enumerate() {
-        if n > 0 && (digits.len() - n).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(digit);
-    }
-    out
-}
-
 /// What the user can do about a failure, for the usual ones.
 fn hint(task: &str, provider: &str, class: &str, error: &str, session: &Session) -> Option<String> {
     let texts = &session.texts;
@@ -196,10 +184,5 @@ mod tests {
         assert_eq!(without_proposals("a\n\n- **MEMORIA (rule): x**\n\nb"), "a\n\nb");
         assert_eq!(without_proposals("```\nMEMORIA(x)\n```"), "```\nMEMORIA(x)\n```");
         assert!(!is_proposal("MEMORIA es una palabra") && !is_proposal("memoria(x)"));
-    }
-
-    #[test]
-    fn thousands_are_separated() {
-        assert_eq!([0, 999, 1000, -1234567].map(thousands), ["0", "999", "1,000", "-1,234,567"]);
     }
 }

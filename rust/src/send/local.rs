@@ -1,0 +1,276 @@
+//! One question to a server on this computer, in a process of its own: ending the process ends the call. No proxy and
+//! no redirect, so the message only reaches the port of the settings.
+
+use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write, stdin, stdout};
+use std::net::TcpStream;
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+use serde_json::{Map, Value, json};
+
+use super::store::three_decimals;
+use crate::config;
+use crate::json::line;
+use crate::messages::Texts;
+
+/// The only argument of the process that makes the call. The question comes through its input.
+pub const ARGUMENT: &str = "--local-call";
+const PATIENCE: Duration = Duration::from_secs(600);
+
+struct Failure {
+    class: &'static str,
+    text: String,
+}
+
+pub fn run() -> ExitCode {
+    let texts = Texts::of(config::language(&config::home()));
+    let mut input = String::new();
+    let request = stdin().read_to_string(&mut input).ok().and_then(|_| serde_json::from_str::<Value>(&input).ok()).unwrap_or_default();
+    match ask(&request, texts) {
+        Ok(answer) => {
+            say(&answer);
+            ExitCode::SUCCESS
+        }
+        Err(failure) => {
+            say(&json!({"error": failure.text, "error_class": failure.class}));
+            ExitCode::from(1)
+        }
+    }
+}
+
+/// Each piece goes out at once, on a line of its own, so that it can be shown as it arrives.
+fn say(value: &Value) {
+    let mut out = stdout().lock();
+    let _ = writeln!(out, "{}", line(value)).and_then(|()| out.flush());
+}
+
+fn ask(request: &Value, texts: &Texts) -> Result<Value, Failure> {
+    let field = |key: &str| request[key].as_str().unwrap_or_default();
+    let started = Instant::now();
+    let ollama = field("style") == "ollama";
+    let mut body = json!({"model": field("model"), "messages": [{"role": "user", "content": field("prompt")}], "stream": true});
+    if ollama {
+        body["think"] = false.into();
+    } else {
+        body["stream_options"] = json!({"include_usage": true});
+    }
+    let failed = |error: io::Error| match error.kind() {
+        ErrorKind::InvalidData | ErrorKind::UnexpectedEof => {
+            let kind = format!("{:?}", error.kind());
+            Failure { class: "parse_error", text: texts.with("err_http_answer", &[("kind", &kind), ("detail", &error.to_string())]) }
+        }
+        _ => Failure { class: "unavailable", text: texts.with("err_http_down", &[("detail", &error.to_string())]) },
+    };
+    let (status, mut answer) = post(field("url"), &body.to_string()).map_err(failed)?;
+    if !(200..300).contains(&status) {
+        let mut start = Vec::new();
+        let _ = answer.take(500).read_to_end(&mut start);
+        let class = if status == 429 { "rate_limited" } else { "provider_error" };
+        return Err(Failure { class, text: format!("HTTP {status}: {}", String::from_utf8_lossy(&start)) });
+    }
+    let (text, last) = read_pieces(&mut answer, ollama, |piece| say(&json!({ "delta": piece }))).map_err(|error| match error {
+        Interrupted::Reading(error) => failed(error),
+        Interrupted::Server(detail) => {
+            let detail = texts.with("err_http_server", &[("detail", &detail)]);
+            let text = texts.with("err_http_answer", &[("kind", "HTTPException"), ("detail", &detail)]);
+            Failure { class: "parse_error", text }
+        }
+    })?;
+    let used = if ollama { Some(&last) } else { last.get("usage").and_then(Value::as_object) };
+    let count = |key: &str| used.and_then(|used| used.get(key)).cloned().unwrap_or_default();
+    let (read, written) = if ollama { ("prompt_eval_count", "eval_count") } else { ("prompt_tokens", "completion_tokens") };
+    let coverage = if used.is_some_and(|used| ollama || !used.is_empty()) { "native" } else { "none" };
+    let seconds = three_decimals(started.elapsed().as_secs_f64());
+    Ok(
+        json!({"output": text, "usage": {"input_total": count(read), "output": count(written), "local_seconds": seconds, "coverage": coverage}}),
+    )
+}
+
+/// Send the question and read the answer up to its body.
+fn post(url: &str, body: &str) -> io::Result<(u16, Box<dyn BufRead>)> {
+    let invalid = |why: &str| io::Error::new(ErrorKind::InvalidData, why);
+    let address = url.strip_prefix("http://").ok_or_else(|| invalid("address"))?;
+    let (server, path) = address.split_at(address.find('/').unwrap_or(address.len()));
+    let (host, port) = server.rsplit_once(':').ok_or_else(|| invalid("address"))?;
+    if !matches!(host, "127.0.0.1" | "localhost") {
+        return Err(invalid("address"));
+    }
+    let mut stream = TcpStream::connect((host, port.parse().map_err(|_| invalid("address"))?))?;
+    stream.set_read_timeout(Some(PATIENCE))?;
+    stream.set_write_timeout(Some(PATIENCE))?;
+    let head = format!(
+        "POST {path} HTTP/1.1\r\nHost: {server}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(body.as_bytes())?;
+    open_answer(BufReader::new(stream))
+}
+
+fn open_answer(mut input: impl BufRead + 'static) -> io::Result<(u16, Box<dyn BufRead>)> {
+    let invalid = || io::Error::new(ErrorKind::InvalidData, "HTTP");
+    let mut text = String::new();
+    input.read_line(&mut text)?;
+    let status = text.split(' ').nth(1).and_then(|code| code.trim_end().parse().ok()).ok_or_else(invalid)?;
+    let (mut length, mut chunked) = (None, false);
+    loop {
+        text.clear();
+        if input.read_line(&mut text)? == 0 {
+            return Err(ErrorKind::UnexpectedEof.into());
+        }
+        let field = text.trim_end_matches(['\r', '\n']);
+        if field.is_empty() {
+            break;
+        }
+        let (name, value) = field.split_once(':').ok_or_else(invalid)?;
+        match name.to_ascii_lowercase().as_str() {
+            "content-length" => length = value.trim().parse::<u64>().ok(),
+            "transfer-encoding" => chunked = value.trim().eq_ignore_ascii_case("chunked"),
+            _ => {}
+        }
+    }
+    let body: Box<dyn BufRead> = match length {
+        _ if chunked => Box::new(BufReader::new(Chunks { input, left: 0, ended: false })),
+        Some(length) => Box::new(input.take(length)),
+        None => Box::new(input),
+    };
+    Ok((status, body))
+}
+
+/// A body sent in pieces, each one after its size.
+struct Chunks<R> {
+    input: R,
+    left: u64,
+    ended: bool,
+}
+
+impl<R: BufRead> Chunks<R> {
+    fn next_size(&mut self) -> io::Result<u64> {
+        let mut text = String::new();
+        self.input.read_line(&mut text)?;
+        if text == "\r\n" {
+            text.clear();
+            self.input.read_line(&mut text)?; // the end of the piece before
+        }
+        if text.is_empty() {
+            return Err(ErrorKind::UnexpectedEof.into());
+        }
+        let size = text.split(';').next().unwrap_or_default().trim();
+        u64::from_str_radix(size, 16).map_err(|_| io::Error::new(ErrorKind::InvalidData, "chunk"))
+    }
+}
+
+impl<R: BufRead> Read for Chunks<R> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        if self.ended || out.is_empty() {
+            return Ok(0);
+        }
+        if self.left == 0 {
+            self.left = self.next_size()?;
+            if self.left == 0 {
+                self.ended = true;
+                return Ok(0);
+            }
+        }
+        let most = usize::try_from(self.left).unwrap_or(usize::MAX).min(out.len());
+        let read = self.input.read(&mut out[..most])?;
+        if read == 0 {
+            return Err(ErrorKind::UnexpectedEof.into());
+        }
+        self.left -= read as u64;
+        Ok(read)
+    }
+}
+
+#[derive(Debug)]
+enum Interrupted {
+    Reading(io::Error),
+    Server(String),
+}
+
+/// The whole text and the last object, which has the usage. Ollama sends one object per line; the others, events.
+fn read_pieces(input: &mut dyn BufRead, ollama: bool, mut arrived: impl FnMut(&str)) -> Result<(String, Map<String, Value>), Interrupted> {
+    let (mut text, mut last, mut raw) = (String::new(), Map::new(), Vec::new());
+    loop {
+        raw.clear();
+        if input.read_until(b'\n', &mut raw).map_err(Interrupted::Reading)? == 0 {
+            break;
+        }
+        let whole = String::from_utf8_lossy(&raw);
+        let mut content = whole.trim();
+        if !ollama {
+            let Some(event) = content.strip_prefix("data:") else { continue };
+            content = event.trim();
+            if content == "[DONE]" {
+                break;
+            }
+        }
+        if content.is_empty() {
+            continue;
+        }
+        let wrong = |error: serde_json::Error| Interrupted::Reading(io::Error::new(ErrorKind::InvalidData, error));
+        let Value::Object(event) = serde_json::from_str(content).map_err(wrong)? else { continue };
+        if let Some(error) = event.get("error").filter(|error| crate::json::is_set(Some(error))) {
+            let detail = error.as_str().map_or_else(|| line(error), str::to_owned);
+            return Err(Interrupted::Server(detail.chars().take(300).collect()));
+        }
+        let message = if ollama { event.get("message") } else { event.get("choices").and_then(|all| all.get(0)?.get("delta")) };
+        let piece = message.and_then(|message| message.get("content")?.as_str()).unwrap_or_default().to_owned();
+        if crate::json::is_set(event.get(if ollama { "done" } else { "usage" })) {
+            last = event;
+        }
+        if !piece.is_empty() {
+            text += &piece;
+            arrived(&piece);
+        }
+    }
+    Ok((text, last))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn answer(raw: &'static str) -> io::Result<(u16, String)> {
+        let (status, mut body) = open_answer(raw.as_bytes())?;
+        let mut text = String::new();
+        body.read_to_string(&mut text)?;
+        Ok((status, text))
+    }
+
+    #[test]
+    fn bodies_come_whole_in_pieces_or_until_the_end() {
+        let pieces = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\n{\"a\"\r\n4;x=1\r\n: 1}\r\n0\r\n\r\n";
+        assert_eq!(answer(pieces).unwrap(), (200, "{\"a\": 1}".into()));
+        assert_eq!(answer("HTTP/1.1 404 No\r\nContent-Length: 2\r\n\r\nabcd").unwrap(), (404, "ab".into()));
+        assert_eq!(answer("HTTP/1.0 200 OK\r\n\r\nabcd").unwrap(), (200, "abcd".into()));
+        for broken in ["", "hello\r\n\r\n", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n9\r\nabc", "HTTP/1.1 200 OK\r\nA: b\r\n"]
+        {
+            assert!(answer(broken).is_err(), "{broken}");
+        }
+    }
+
+    #[test]
+    fn both_kinds_of_servers_are_read() {
+        let read = |text: &'static str, ollama| {
+            let mut pieces = Vec::new();
+            let result = read_pieces(&mut text.as_bytes(), ollama, |piece| pieces.push(piece.to_owned()));
+            result.map(|(text, last)| (text, last, pieces))
+        };
+        let (text, last, pieces) =
+            read("{\"message\":{\"content\":\"a\"}}\n\n{\"message\":{\"content\":\"ñ\"},\"done\":true,\"eval_count\":2}\n", true).unwrap();
+        assert_eq!((text.as_str(), &last["eval_count"], pieces.len()), ("añ", &json!(2), 2));
+        let events = ": hi\ndata: {\"choices\":[{\"delta\":{\"content\":\"x\"}}]}\n\ndata: {\"choices\":[],\"usage\":{\"prompt_tokens\":1}}\ndata: [DONE]\ndata: {";
+        let (text, last, _) = read(events, false).unwrap();
+        assert_eq!((text.as_str(), &last["usage"]["prompt_tokens"]), ("x", &json!(1)));
+        assert!(matches!(read("{\"error\":\"no model\"}\n", true), Err(Interrupted::Server(why)) if why == "no model"));
+        assert!(matches!(read("{\"mess", true), Err(Interrupted::Reading(_))));
+    }
+
+    #[test]
+    fn only_this_computer_is_asked() {
+        for url in ["http://example.org:80/x", "https://127.0.0.1:1/x", "http://127.0.0.1/x"] {
+            assert_eq!(post(url, "{}").err().unwrap().kind(), ErrorKind::InvalidData);
+        }
+    }
+}

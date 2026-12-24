@@ -1,0 +1,292 @@
+//! What is written about a task and its attempts. Every change is complete before the next step starts.
+
+use serde_json::{Map, Value, json};
+
+use crate::clock::{iso_day, now, on_calendar};
+use crate::db::{Cell, Db, Error};
+use crate::json::line;
+use crate::server::socket::random;
+
+/// Run several changes as one: all of them stay, or none.
+pub fn change<T>(db: &Db, work: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+    db.query("BEGIN IMMEDIATE", &[])?;
+    let result = work().and_then(|value| db.query("COMMIT", &[]).map(|_| value));
+    if result.is_err() {
+        let _ = db.query("ROLLBACK", &[]);
+    }
+    result
+}
+
+/// `T-20261223-101500-1a2b3c`, in local time.
+fn new_id(kind: char) -> Result<String, Error> {
+    let mut bytes = [0; 3];
+    random(&mut bytes).map_err(|error| Error::new(error.to_string()))?;
+    let at = on_calendar(now()).ok_or_else(|| Error::new("no local time"))?;
+    let end: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(format!("{kind}-{}-{:02}{:02}{:02}-{end}", iso_day(at.count).replace('-', ""), at.hour, at.minute, at.second))
+}
+
+fn event(db: &Db, kind: &str, task: &str, attempt: Option<&str>, data: Value) -> Result<(), Error> {
+    let attempt = attempt.map_or(Cell::Null, Cell::from);
+    let cells = [Cell::Real(now()), task.into(), attempt, kind.into(), line(&data).as_str().into()];
+    db.query("INSERT INTO events(ts,task_id,attempt_id,type,data) VALUES(?,?,?,?,?)", &cells).map(drop)
+}
+
+pub struct NewAttempt<'a> {
+    pub provider: &'a str,
+    pub model: Option<&'a str>,
+    pub simulated: bool,
+}
+
+/// Create a task with its attempts, so that it never exists without them.
+pub fn create(
+    db: &Db,
+    kind: &str,
+    objective: &str,
+    attempts: &[NewAttempt],
+    prompt: &str,
+    meta: &Value,
+) -> Result<(String, Vec<String>), Error> {
+    let (task, created) = (new_id('T')?, now());
+    let ids = attempts.iter().map(|_| new_id('A')).collect::<Result<Vec<_>, _>>()?;
+    let (sha, length) = (super::hash::short(prompt), prompt.chars().count() as i64);
+    change(db, || {
+        db.query(
+            "INSERT INTO tasks(id,kind,objective,status,parent_id,created_at,updated_at,meta) VALUES(?,?,?,'queued',NULL,?,?,?)",
+            &[task.as_str().into(), kind.into(), objective.into(), Cell::Real(created), Cell::Real(created), line(meta).as_str().into()],
+        )?;
+        event(db, "task.created", &task, None, json!({ "kind": kind }))?;
+        for (id, attempt) in ids.iter().zip(attempts) {
+            db.query(
+                "INSERT INTO attempts(id,task_id,provider,model,simulated,status,prompt_sha,prompt_chars) VALUES(?,?,?,?,?,'queued',?,?)",
+                &[
+                    id.as_str().into(),
+                    task.as_str().into(),
+                    attempt.provider.into(),
+                    attempt.model.map_or(Cell::Null, Cell::from),
+                    Cell::Int(attempt.simulated.into()),
+                    sha.as_str().into(),
+                    Cell::Int(length),
+                ],
+            )?;
+            event(db, "attempt.queued", &task, Some(id), json!({ "provider": attempt.provider }))?;
+        }
+        Ok(())
+    })?;
+    Ok((task, ids))
+}
+
+/// What became of taking an attempt: only one program runs it, and none once its task is cancelled.
+#[derive(PartialEq, Debug)]
+pub enum Claim {
+    Mine,
+    Cancelled,
+    Taken,
+}
+
+pub fn claim(db: &Db, task: &str, attempt: &str) -> Result<Claim, Error> {
+    change(db, || {
+        let sql = "SELECT t.cancel_requested FROM attempts a JOIN tasks t ON t.id=a.task_id WHERE a.id=? AND a.status='queued'";
+        let Some(row) = db.query(sql, &[attempt.into()])?.pop() else { return Ok(Claim::Taken) };
+        if row[0].int() != 0 {
+            db.query("UPDATE attempts SET status='starting' WHERE id=?", &[attempt.into()])?;
+            return Ok(Claim::Cancelled);
+        }
+        let owner = i64::from(std::process::id());
+        db.query(
+            "UPDATE attempts SET status='starting', owner_pid=?, started_at=? WHERE id=?",
+            &[Cell::Int(owner), Cell::Real(now()), attempt.into()],
+        )?;
+        event(db, "attempt.starting", task, Some(attempt), json!({ "owner_pid": owner }))?;
+        Ok(Claim::Mine)
+    })
+}
+
+pub fn running(db: &Db, task: &str, attempt: &str, process: u32) -> Result<(), Error> {
+    let process = i64::from(process);
+    change(db, || {
+        db.query(
+            "UPDATE attempts SET status='running', pid=?, started_at=COALESCE(started_at, ?) WHERE id=? AND status IN ('queued','starting')",
+            &[Cell::Int(process), Cell::Real(now()), attempt.into()],
+        )?;
+        let cells = [Cell::Real(now()), task.into()];
+        db.query("UPDATE tasks SET status='running', updated_at=? WHERE id=? AND status='queued'", &cells)?;
+        event(db, "attempt.running", task, Some(attempt), json!({ "pid": process }))
+    })
+}
+
+pub fn cancel_requested(db: &Db, task: &str) -> bool {
+    let rows = db.query("SELECT cancel_requested FROM tasks WHERE id=?", &[task.into()]).unwrap_or_default();
+    rows.first().is_some_and(|row| row[0].int() != 0)
+}
+
+/// How an attempt ended.
+#[derive(Default, Debug)]
+pub struct Outcome {
+    pub status: &'static str,
+    pub output: Option<String>,
+    pub usage: Map<String, Value>,
+    pub native_id: Option<String>,
+    pub class: Option<String>,
+    pub error: Option<String>,
+    pub exit_code: Option<i32>,
+}
+
+impl Outcome {
+    pub fn failed(class: &str, error: String) -> Self {
+        Outcome { status: "failed", class: Some(class.into()), error: Some(error), ..Outcome::default() }
+    }
+}
+
+const ENDED: [&str; 6] = ["succeeded", "failed", "rate_limited", "timeout", "cancelled", "interrupted"];
+
+/// Close an attempt, and its task when it was the last one. A closed attempt never changes.
+pub fn finish(db: &Db, task: &str, attempt: &str, outcome: &Outcome) -> Result<(), Error> {
+    let ended = now();
+    let text = |value: &Option<String>| value.as_deref().map_or(Cell::Null, Cell::from);
+    change(db, || {
+        let Some(row) = db.query("SELECT started_at, status FROM attempts WHERE id=?", &[attempt.into()])?.pop() else { return Ok(()) };
+        if ENDED.contains(&row[1].text()) {
+            return Ok(());
+        }
+        let took = row[0].number().filter(|&started| started != 0.0).map(|started| three_decimals(ended - started));
+        db.query(
+            "UPDATE attempts SET status=?, ended_at=?, duration_s=?, output=?, error_class=?, error=?, exit_code=?, usage=?, \
+             native_id=COALESCE(?, native_id) WHERE id=?",
+            &[
+                outcome.status.into(),
+                Cell::Real(ended),
+                took.map_or(Cell::Null, Cell::Real),
+                text(&outcome.output),
+                text(&outcome.class),
+                text(&outcome.error),
+                outcome.exit_code.map_or(Cell::Null, |code| Cell::Int(code.into())),
+                line(&Value::Object(outcome.usage.clone())).as_str().into(),
+                text(&outcome.native_id),
+                attempt.into(),
+            ],
+        )?;
+        event(db, &format!("attempt.{}", outcome.status), task, Some(attempt), json!({ "error_class": outcome.class }))?;
+        roll_up(db, task)
+    })
+}
+
+/// Give a task the state that follows from its attempts, once all of them have ended.
+fn roll_up(db: &Db, task: &str) -> Result<(), Error> {
+    let rows = db.query("SELECT status FROM attempts WHERE task_id=? AND superseded_by IS NULL", &[task.into()])?;
+    let states: Vec<&str> = rows.iter().map(|row| row[0].text()).collect();
+    if !states.iter().all(|state| ENDED.contains(state)) {
+        return Ok(());
+    }
+    let (all, any) = (|wanted: &str| states.iter().all(|state| *state == wanted), |wanted: &str| states.contains(&wanted));
+    let state = if all("succeeded") {
+        "completed"
+    } else if any("succeeded") {
+        "partial"
+    } else if all("cancelled") {
+        "cancelled"
+    } else if any("rate_limited") {
+        "waiting_quota"
+    } else {
+        "failed"
+    };
+    db.query("UPDATE tasks SET status=?, updated_at=? WHERE id=?", &[state.into(), Cell::Real(now()), task.into()])?;
+    event(db, &format!("task.{state}"), task, None, json!({}))
+}
+
+/// What is left of a plan, as its client said.
+pub struct Reading {
+    pub window: String,
+    pub remaining: f64,
+    pub resets_at: Option<String>,
+    pub raw: Option<String>,
+}
+
+pub fn observe(db: &Db, account: &str, source: &str, reading: &Reading) -> Result<(), Error> {
+    let text = |value: &Option<String>| value.as_deref().map_or(Cell::Null, Cell::from);
+    let state = if reading.remaining > 0.0 { "available" } else { "limited" };
+    db.query(
+        "INSERT INTO quota_obs(provider,scope,window,unit,remaining,resets_at,state,source,observed_at,raw) VALUES(?,NULL,?,'%',?,?,?,?,?,?)",
+        &[
+            account.into(),
+            reading.window.as_str().into(),
+            Cell::Real(reading.remaining),
+            text(&reading.resets_at),
+            state.into(),
+            source.into(),
+            Cell::Real(now()),
+            text(&reading.raw),
+        ],
+    )
+    .map(drop)
+}
+
+/// A provider that answered that its limit is reached, without saying which.
+pub fn observe_limit(db: &Db, provider: &str, attempt: &str, error: &str) -> Result<(), Error> {
+    db.query(
+        "INSERT INTO quota_obs(provider,state,source,observed_at,raw) VALUES(?,'limited',?,?,?)",
+        &[provider.into(), format!("attempt:{attempt}").as_str().into(), Cell::Real(now()), error.into()],
+    )
+    .map(drop)
+}
+
+pub fn three_decimals(value: f64) -> f64 {
+    format!("{value:.3}").parse().unwrap_or(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::Path;
+
+    fn database() -> Db {
+        let db = Db::open_or_create(Path::new(":memory:"), 0).unwrap();
+        for table in [
+            "tasks(id, kind, objective, status, parent_id, created_at, updated_at, cancel_requested DEFAULT 0, meta)",
+            "attempts(id, task_id, provider, model, simulated, status, prompt_sha, prompt_chars, native_id, pid, owner_pid, superseded_by, \
+             started_at, ended_at, duration_s, output, error_class, error, exit_code, usage)",
+            "events(ts, task_id, attempt_id, type, data)",
+        ] {
+            db.query(&format!("CREATE TABLE {table}"), &[]).unwrap();
+        }
+        db
+    }
+
+    fn state(db: &Db, task: &str) -> String {
+        db.query("SELECT status FROM tasks WHERE id=?", &[task.into()]).unwrap()[0][0].text().to_owned()
+    }
+
+    #[test]
+    fn a_task_ends_with_its_last_attempt() {
+        for (ends, expected) in [
+            (["succeeded", "succeeded"], "completed"),
+            (["succeeded", "failed"], "partial"),
+            (["cancelled", "cancelled"], "cancelled"),
+            (["cancelled", "failed"], "failed"),
+            (["failed", "rate_limited"], "waiting_quota"),
+        ] {
+            let db = database();
+            let new = || NewAttempt { provider: "fake", model: None, simulated: true };
+            let (task, ids) = create(&db, "council", "x", &[new(), new()], "x", &json!({})).unwrap();
+            for (id, status) in ids.iter().zip(ends) {
+                assert_eq!(state(&db, &task), "queued");
+                assert_eq!(claim(&db, &task, id).unwrap(), Claim::Mine);
+                assert_eq!(claim(&db, &task, id).unwrap(), Claim::Taken);
+                finish(&db, &task, id, &Outcome { status, ..Outcome::default() }).unwrap();
+                finish(&db, &task, id, &Outcome { status: "timeout", ..Outcome::default() }).unwrap();
+            }
+            assert_eq!(state(&db, &task), expected);
+        }
+    }
+
+    #[test]
+    fn a_failed_change_leaves_nothing() {
+        let db = database();
+        let result: Result<(), Error> = change(&db, || {
+            db.query("INSERT INTO tasks(id) VALUES('x')", &[])?;
+            db.query("SELECT * FROM missing", &[]).map(drop)
+        });
+        assert!(result.is_err() && db.query("SELECT * FROM tasks", &[]).unwrap().is_empty());
+        change(&db, || Ok(())).unwrap();
+    }
+}

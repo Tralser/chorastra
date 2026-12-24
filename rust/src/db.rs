@@ -92,6 +92,12 @@ pub type Row = Vec<Cell>;
 #[derive(Debug)]
 pub struct Error(String);
 
+impl Error {
+    pub fn new(why: impl Into<String>) -> Self {
+        Error(why.into())
+    }
+}
+
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str(&self.0)

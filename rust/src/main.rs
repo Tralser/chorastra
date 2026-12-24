@@ -14,6 +14,7 @@ mod json;
 mod markdown;
 mod messages;
 mod plans;
+mod send;
 mod server;
 mod session;
 mod statusline;
@@ -27,6 +28,9 @@ fn main() -> ExitCode {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let words: Option<Vec<&str>> = args.iter().map(|a| a.to_str()).collect();
     if let Some(words) = words {
+        if words == [send::local::ARGUMENT] {
+            return send::local::run();
+        }
         if statusline::requested(&words) {
             return statusline::run(words.contains(&"--plain"));
         }

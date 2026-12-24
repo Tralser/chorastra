@@ -1,0 +1,312 @@
+//! What the standard library does not offer about processes: ending one with everything it started, and knowing which
+//! programs this one runs inside of.
+
+use std::io;
+use std::process::{Child, Command};
+
+/// A program that has started, with a hold on everything it starts.
+pub struct Started {
+    pub child: Child,
+    #[cfg(windows)]
+    job: system::Job,
+}
+
+pub use system::{ancestors, attempt_around, prepare, start};
+
+/// The name that marks the processes of an attempt, whichever engine started it.
+#[cfg(windows)]
+fn job_name(root: u32) -> Vec<u16> {
+    format!("Local\\chorastra-intento-pid-{root}\0").encode_utf16().collect()
+}
+
+#[cfg(windows)]
+mod system {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+    use std::os::windows::process::CommandExt;
+    use std::ptr::{null, null_mut};
+
+    use super::{Child, Command, Started, io, job_name};
+    use crate::send::run::INTERRUPTED;
+
+    type Handle = *mut c_void;
+
+    #[repr(C)]
+    struct Entry {
+        size: u32,
+        usage: u32,
+        id: u32,
+        heap: usize,
+        module: u32,
+        threads: u32,
+        parent: u32,
+        priority: i32,
+        flags: u32,
+        name: [u16; 260],
+    }
+
+    #[repr(C)]
+    struct Members {
+        assigned: u32,
+        listed: u32,
+        ids: [usize; 4096],
+    }
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateJobObjectW(security: *const c_void, name: *const u16) -> Handle;
+        fn OpenJobObjectW(access: u32, inherit: i32, name: *const u16) -> Handle;
+        fn AssignProcessToJobObject(job: Handle, process: Handle) -> i32;
+        fn TerminateJobObject(job: Handle, code: u32) -> i32;
+        fn IsProcessInJob(process: Handle, job: Handle, result: *mut i32) -> i32;
+        fn QueryInformationJobObject(job: Handle, class: i32, info: *mut c_void, length: u32, returned: *mut u32) -> i32;
+        fn GetCurrentProcess() -> Handle;
+        fn CloseHandle(handle: Handle) -> i32;
+        fn CreateToolhelp32Snapshot(flags: u32, process: u32) -> Handle;
+        fn Process32FirstW(snapshot: Handle, entry: *mut Entry) -> i32;
+        fn Process32NextW(snapshot: Handle, entry: *mut Entry) -> i32;
+        fn SetConsoleCtrlHandler(handler: Option<unsafe extern "system" fn(u32) -> i32>, add: i32) -> i32;
+        fn GetStdHandle(stream: u32) -> Handle;
+        fn SetHandleInformation(handle: Handle, mask: u32, flags: u32) -> i32;
+    }
+    #[link(name = "ntdll", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn NtResumeProcess(process: Handle) -> i32;
+    }
+
+    const OWN_GROUP: u32 = 0x0000_0200;
+    const SUSPENDED: u32 = 0x0000_0004;
+    const NO_WINDOW: u32 = 0x0800_0000;
+
+    /// Closes the handle at the end. The processes inside go on: a client may leave a shared service on purpose.
+    pub struct Job(Handle);
+
+    impl Drop for Job {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: the handle is open and belongs to this value.
+                unsafe { CloseHandle(self.0) };
+            }
+        }
+    }
+
+    /// Start a program that does not run until it is resumed, so nothing it starts can escape from its job.
+    pub fn start(command: &mut Command) -> io::Result<Started> {
+        let child = command.creation_flags(OWN_GROUP | SUSPENDED | NO_WINDOW).spawn()?;
+        // SAFETY: the name ends in zero, and the process handle is valid while `child` lives.
+        let job = unsafe {
+            let job = Job(CreateJobObjectW(null(), job_name(child.id()).as_ptr()));
+            if !job.0.is_null() {
+                AssignProcessToJobObject(job.0, child.as_raw_handle());
+            }
+            job
+        };
+        Ok(Started { child, job })
+    }
+
+    impl Started {
+        pub fn resume(&self) -> bool {
+            // SAFETY: the process handle is valid while `child` lives.
+            unsafe { NtResumeProcess(self.child.as_raw_handle()) == 0 }
+        }
+
+        /// End it with everything it started, even what outlived the program that started it.
+        pub fn end(&mut self) {
+            // SAFETY: the handle is open.
+            if !self.job.0.is_null() && unsafe { TerminateJobObject(self.job.0, 1) } != 0 {
+                return;
+            }
+            end_by_number(&mut self.child);
+        }
+    }
+
+    /// Where jobs cannot be used.
+    fn end_by_number(child: &mut Child) {
+        if matches!(child.try_wait(), Ok(None)) {
+            let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &child.id().to_string()]).creation_flags(NO_WINDOW).output();
+        }
+    }
+
+    /// The first process of the attempt this program belongs to, if any. It does not depend on the environment or the
+    /// database. Fails when the system does not tell.
+    pub fn attempt_around() -> io::Result<Option<u32>> {
+        const PROCESS_LIST: i32 = 3;
+        const MAY_QUERY: u32 = 4;
+        let mut inside = 0;
+        // SAFETY: every pointer is to a local value of the declared type and length, and each job is closed.
+        unsafe {
+            let own = GetCurrentProcess();
+            if IsProcessInJob(own, null_mut(), &mut inside) == 0 || inside == 0 {
+                return Ok(None);
+            }
+            let mut members = Box::new(Members { assigned: 0, listed: 0, ids: [0; 4096] });
+            let length = size_of::<Members>() as u32;
+            if QueryInformationJobObject(null_mut(), PROCESS_LIST, (&raw mut *members).cast(), length, null_mut()) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            for &id in members.ids.iter().take(members.listed as usize) {
+                let id = id as u32;
+                let job = Job(OpenJobObjectW(MAY_QUERY, 0, job_name(id).as_ptr()));
+                if !job.0.is_null() && IsProcessInJob(own, job.0, &mut inside) != 0 && inside != 0 {
+                    return Ok(Some(id));
+                }
+            }
+        }
+        Ok(None)
+    }
+
+    pub fn processes() -> io::Result<Vec<super::Process>> {
+        const PROCESSES: u32 = 2;
+        let mut out = Vec::new();
+        // SAFETY: `entry` declares its own size and lives during the calls. The snapshot is closed once.
+        unsafe {
+            let snapshot = CreateToolhelp32Snapshot(PROCESSES, 0);
+            if snapshot.is_null() || snapshot as isize == -1 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut entry: Entry = std::mem::zeroed();
+            entry.size = size_of::<Entry>() as u32;
+            let mut more = Process32FirstW(snapshot, &mut entry);
+            while more != 0 {
+                let end = entry.name.iter().position(|&unit| unit == 0).unwrap_or(entry.name.len());
+                let name = String::from_utf16_lossy(&entry.name[..end]).to_lowercase();
+                out.push(super::Process { id: entry.id, parent: entry.parent, name });
+                more = Process32NextW(snapshot, &mut entry);
+            }
+            CloseHandle(snapshot);
+        }
+        Ok(out)
+    }
+
+    pub fn ancestors() -> io::Result<Vec<super::Process>> {
+        super::chain(processes()?, std::process::id())
+    }
+
+    /// Before the first attempt. Ctrl+C stops the ones in progress, which are closed properly, instead of leaving them
+    /// behind. And they do not get the output of this program, which would stay open while anything they started lives.
+    pub fn prepare() {
+        unsafe extern "system" fn interrupted(event: u32) -> i32 {
+            INTERRUPTED.store(true, std::sync::atomic::Ordering::Relaxed);
+            i32::from(event <= 1)
+        }
+        const STREAMS: [u32; 3] = [-10i32 as u32, -11i32 as u32, -12i32 as u32];
+        const INHERITED: u32 = 1;
+        // SAFETY: the handler is a plain function that only stores a flag, and a missing stream is only an error.
+        unsafe {
+            SetConsoleCtrlHandler(Some(interrupted), 1);
+            for stream in STREAMS {
+                SetHandleInformation(GetStdHandle(stream), INHERITED, 0);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod system {
+    use std::ffi::c_int;
+    use std::os::unix::process::CommandExt;
+
+    use super::{Command, Started, io};
+    use crate::send::run::INTERRUPTED;
+
+    unsafe extern "C" {
+        fn setsid() -> c_int;
+        fn killpg(group: c_int, signal: c_int) -> c_int;
+        fn signal(signal: c_int, handler: extern "C" fn(c_int)) -> usize;
+    }
+
+    pub fn start(command: &mut Command) -> io::Result<Started> {
+        // SAFETY: `setsid` may be called between fork and exec, and nothing else happens there.
+        unsafe {
+            command.pre_exec(|| if setsid() == -1 { Err(io::Error::last_os_error()) } else { Ok(()) });
+        }
+        Ok(Started { child: command.spawn()? })
+    }
+
+    impl Started {
+        pub fn resume(&self) -> bool {
+            true
+        }
+
+        /// End it with everything in its group, even when the program itself has already ended. Only before collecting
+        /// it: until then its number cannot name another group.
+        pub fn end(&mut self) {
+            const KILL: c_int = 9;
+            // SAFETY: it only takes two numbers.
+            unsafe { killpg(self.child.id() as c_int, KILL) };
+        }
+    }
+
+    /// Only Windows groups processes in a way that survives everything.
+    pub fn attempt_around() -> io::Result<Option<u32>> {
+        Ok(None)
+    }
+
+    pub fn ancestors() -> io::Result<Vec<super::Process>> {
+        let mut out = Vec::new();
+        for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
+            let Some(id) = entry.file_name().to_str().and_then(|name| name.parse().ok()) else { continue };
+            let Ok(about) = std::fs::read(entry.path().join("stat")) else { continue };
+            let about = String::from_utf8_lossy(&about).into_owned();
+            let named = about.split_once('(').and_then(|(_, rest)| rest.rsplit_once(')'));
+            let Some((name, rest)) = named else { continue };
+            let Some(parent) = rest.split_whitespace().nth(1).and_then(|parent| parent.parse().ok()) else { continue };
+            out.push(super::Process { id, parent, name: name.to_lowercase() });
+        }
+        super::chain(out, std::process::id())
+    }
+
+    pub fn prepare() {
+        extern "C" fn interrupted(_signal: c_int) {
+            INTERRUPTED.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        const INTERRUPT: c_int = 2;
+        // SAFETY: the handler only stores a flag, which is allowed inside a signal.
+        unsafe { signal(INTERRUPT, interrupted) };
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Process {
+    pub id: u32,
+    pub parent: u32,
+    pub name: String,
+}
+
+/// The programs above one, the nearest first. Numbers are reused, so a loop ends the chain.
+fn chain(all: Vec<Process>, from: u32) -> io::Result<Vec<Process>> {
+    let find = |id: u32| all.iter().find(|process| process.id == id);
+    let mut out: Vec<Process> = Vec::new();
+    let mut parent = find(from).map(|process| process.parent);
+    while let Some(process) = parent.and_then(find) {
+        if process.id == from || out.iter().any(|known| known.id == process.id) {
+            break;
+        }
+        if out.len() >= 256 {
+            return Err(io::Error::other("too many processes"));
+        }
+        out.push(process.clone());
+        parent = Some(process.parent);
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_chain_ends_at_the_top_or_in_a_loop() {
+        let all = |pairs: &[(u32, u32)]| pairs.iter().map(|&(id, parent)| Process { id, parent, name: String::new() }).collect::<Vec<_>>();
+        let ids = |pairs, from| chain(all(pairs), from).unwrap().iter().map(|process| process.id).collect::<Vec<_>>();
+        assert_eq!(ids(&[(1, 0), (2, 1), (3, 2), (9, 1)], 3), [2, 1]);
+        assert_eq!(ids(&[(1, 3), (2, 1), (3, 2)], 3), [2, 1]);
+        assert_eq!(ids(&[(0, 0), (5, 0)], 5), [0]);
+        assert!(ids(&[(1, 0)], 7).is_empty());
+    }
+
+    #[test]
+    fn this_program_has_a_parent() {
+        assert!(!ancestors().unwrap().is_empty());
+    }
+}

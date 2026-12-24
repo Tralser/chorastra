@@ -1,0 +1,505 @@
+//! The official clients and the local servers: how each one is called, and how its answer is read.
+//!
+//! Every call is a program of its own, so stopping it stops the call. No client gets tools or a key that is billed apart.
+
+use std::path::PathBuf;
+
+use serde_json::{Map, Value, json};
+
+use super::failure;
+use super::store::{Outcome, Reading};
+use crate::clock::utc;
+use crate::engine;
+use crate::json::{is_set, line};
+use crate::plans::{self, Provider, program};
+use crate::session::Session;
+use crate::text::{is_space, one_decimal};
+
+/// What lightens a call of Claude Code without tools: nothing of its own around the message, and a cache of five minutes.
+pub const LEAN: [(&str, &str); 6] = [
+    ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1"),
+    ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
+    ("CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS", "1"),
+    ("CLAUDE_CODE_DISABLE_BUNDLED_SKILLS", "1"),
+    ("CLAUDE_CODE_DISABLE_CLAUDE_API_SKILL", "1"),
+    ("FORCE_PROMPT_CACHING_5M", "1"),
+];
+/// Without it, Antigravity may try a tool, be denied and return an empty answer that is billed whole.
+const TEXT_ONLY: &str = "\n\n[Chorastra] Respond with text only. Do not call tools, run commands, or open files. \
+                         Use the information in this message and state what is missing.";
+/// The longest command line that is safe on Windows.
+pub const LONGEST_COMMAND: usize = 30_000;
+
+pub enum Kind {
+    Claude,
+    Antigravity,
+    /// A server on this computer.
+    Local {
+        url: String,
+        model: String,
+        style: String,
+    },
+    /// The simulated provider of the tests.
+    Fake {
+        behavior: String,
+    },
+}
+
+pub struct Client {
+    pub provider: Provider,
+    pub kind: Kind,
+}
+
+/// A program ready to start.
+pub struct Call {
+    pub program: PathBuf,
+    pub args: Vec<String>,
+    pub input: Option<String>,
+    pub env: Vec<(String, String)>,
+}
+
+/// The program of a client. Nothing for a script, which would pass the message through a shell.
+pub fn executable(client: &str) -> Option<PathBuf> {
+    let usual = || {
+        let path = std::env::home_dir()?.join(".local").join("bin").join("claude.exe");
+        (client == "claude" && path.is_file()).then_some(path)
+    };
+    let path = program(client).or_else(usual)?;
+    let name = path.to_string_lossy().to_lowercase();
+    (!name.ends_with(".cmd") && !name.ends_with(".bat")).then_some(path)
+}
+
+/// Whether a name can be an argument without being taken for an option.
+fn is_plain_name(name: &str) -> bool {
+    name.len() <= 128
+        && name.starts_with(|ch: char| ch.is_ascii_alphanumeric())
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:/-".contains(&b))
+}
+
+/// The full name of a model of Antigravity, which includes the effort.
+fn with_effort(base: &str, effort: Option<&str>) -> String {
+    let base = match base {
+        "opus" => "claude-opus-5-5",
+        "sonnet" => "claude-sonnet-5-5",
+        "hydrogen" => "gemini-4-hydrogen",
+        "neon" => "gemini-4-neon",
+        "carbon" => "gemini-4-carbon",
+        base => base,
+    };
+    let last = base.rsplit('-').next().unwrap_or(base);
+    if matches!(last, "low" | "medium" | "high" | "xhigh") || base.starts_with("gemini-pro-orchestrator") {
+        return base.to_owned();
+    }
+    let highest = if base.starts_with("claude-") || base.starts_with("gemini-4-carbon") { "high" } else { "xhigh" };
+    let level = match effort.unwrap_or("low") {
+        "none" => "low",
+        "max" | "xhigh" => highest,
+        level => level,
+    };
+    format!("{base}-{level}")
+}
+
+impl Client {
+    pub fn fake(name: &str) -> Self {
+        let behavior = name.split_once(':').map_or("", |(_, behavior)| behavior);
+        let behavior = if behavior.is_empty() { "ok" } else { behavior }.to_owned();
+        Client { provider: Provider::unpaid(name, true), kind: Kind::Fake { behavior } }
+    }
+
+    /// Nothing for the ones that the engine still calls.
+    pub fn new(provider: Provider, session: &Session) -> Option<Self> {
+        let kind = match provider.client {
+            Some("claude") => Kind::Claude,
+            Some("agy") => Kind::Antigravity,
+            Some(_) => return None,
+            None => {
+                let models = session.settings.get("local_models")?.as_array()?;
+                let own = models.iter().find(|model| model["name"] == provider.name.as_str())?;
+                let field = |key: &str| own[key].as_str().map(|text| text.trim_matches(is_space).to_owned());
+                let (url, style) = (field("url")?, field("style")?);
+                Kind::Local { url: endpoint(&url, &style), model: field("model")?, style }
+            }
+        };
+        Some(Client { provider, kind })
+    }
+
+    pub fn is_simulated(&self) -> bool {
+        matches!(self.kind, Kind::Fake { .. })
+    }
+
+    /// Whether the text arrives little by little.
+    pub fn streams(&self) -> bool {
+        !matches!(self.kind, Kind::Antigravity)
+    }
+
+    /// The model to ask for and where the choice comes from. No model means that the client chooses.
+    pub fn choose_model(
+        &self,
+        session: &Session,
+        work: &str,
+        asked: Option<&str>,
+        effort: Option<&str>,
+    ) -> Option<(Option<String>, &'static str)> {
+        let rules = plans::model_rules(session);
+        let rule = rules.get(&self.provider.name).filter(|rule| is_set(Some(rule)));
+        let rule = rule.and_then(|rule| [work, "*"].iter().filter_map(|key| rule.get(key)).find(|model| is_set(Some(model))));
+        let (wanted, source) = match (asked, rule) {
+            (Some(asked), _) => (Some(asked), "pedido"),
+            (None, Some(rule)) => (Some(rule.as_str()?), "regla"),
+            (None, None) => (None, ""),
+        };
+        let own = match &self.kind {
+            Kind::Antigravity if self.provider.name == "agy-claude" => Some("claude-sonnet-5-5"),
+            Kind::Antigravity => Some("gemini-4-hydrogen"),
+            Kind::Local { model, .. } => Some(model.as_str()),
+            _ => None,
+        };
+        let mut model = wanted.or(own).map(str::to_owned);
+        if let (Kind::Antigravity, Some(base)) = (&self.kind, &model) {
+            model = Some(with_effort(base, effort));
+        }
+        if self.provider.commercial && !model.as_deref().is_none_or(is_plain_name) {
+            return None;
+        }
+        if self.provider.name == "agy-claude" && !model.as_deref()?.starts_with("claude-") {
+            return None;
+        }
+        let source = match (wanted, &model) {
+            (Some(_), _) => source,
+            (None, Some(_)) => "predeterminado",
+            (None, None) => "cliente",
+        };
+        Some((model, source))
+    }
+
+    /// The program and arguments that send the message. Nothing when the engine has to explain why it cannot be sent.
+    pub fn call(&self, session: &Session, prompt: &str, model: Option<&str>, effort: Option<&str>) -> Option<Call> {
+        let setting = |key: &str| session.settings.get(key);
+        let mut args = Vec::new();
+        let mut add = |new: &[&str]| args.extend(new.iter().map(|arg| (*arg).to_owned()));
+        match &self.kind {
+            Kind::Claude => {
+                add(&["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk"]);
+                add(&["--tools", "", "--strict-mcp-config", "--include-partial-messages"]);
+                if let Some(model) = model {
+                    add(&["--model", model]);
+                }
+                if let Some(effort) = effort {
+                    add(&["--effort", if effort == "none" { "low" } else { effort }]);
+                }
+                let lean = setting("claude_lean") != Some(&Value::Bool(false));
+                if lean {
+                    add(&["--disable-slash-commands"]);
+                    match setting("claude_system_prompt").filter(|own| is_set(Some(own))) {
+                        Some(own) => add(&["--system-prompt", own.as_str()?]),
+                        None => add(&["--exclude-dynamic-system-prompt-sections"]),
+                    }
+                }
+                let env = if lean { &LEAN[..] } else { &[] }.iter().map(|&(name, value)| (name.into(), value.into())).collect();
+                Some(Call { program: executable("claude")?, args, input: Some(prompt.into()), env })
+            }
+            Kind::Antigravity => {
+                if prompt.contains('\0') {
+                    return None;
+                }
+                // A message that starts like a command or an option would be taken for one.
+                let first = prompt.trim_start_matches(is_space).chars().next();
+                let start = if matches!(first, Some('/' | '-')) { "Request:\n" } else { "" };
+                add(&["-p", &format!("{start}{prompt}{TEXT_ONLY}"), "--output-format", "json", "--mode", "plan", "--sandbox"]);
+                add(&["--settings", "{\"useG1Credits\": false}", "--model", model?]);
+                if let Some(effort) = effort {
+                    add(&["--effort", effort]);
+                }
+                let program = executable("agy")?;
+                // Every quote and backslash may need another one before it.
+                let cells = |arg: &str| arg.encode_utf16().count() + arg.matches(['"', '\\']).count() + 3;
+                let length = args.iter().map(|arg| cells(arg)).sum::<usize>() + cells(&program.to_string_lossy());
+                (length <= LONGEST_COMMAND).then_some(Call { program, args, input: None, env: Vec::new() })
+            }
+            Kind::Local { url, style, .. } => {
+                add(&[super::local::ARGUMENT]);
+                let request = json!({"url": url, "style": style, "model": model?, "prompt": prompt, "stream": true});
+                Some(Call { program: std::env::current_exe().ok()?, args, input: Some(line(&request)), env: Vec::new() })
+            }
+            Kind::Fake { behavior } => {
+                add(&["-B", "-m", "chorastra.fake", behavior]);
+                let package = engine::package_root()?;
+                let env = vec![("PYTHONPATH".into(), package.to_string_lossy().into_owned())];
+                Some(Call { program: engine::python().into(), args, input: Some(prompt.into()), env })
+            }
+        }
+    }
+
+    /// What the client answered. The quota it reported on the way comes apart.
+    pub fn read(&self, output: &str, errors: &str, code: i32, nothing: &str) -> (Outcome, Vec<Reading>) {
+        match &self.kind {
+            Kind::Claude => read_claude(output, errors, code, nothing),
+            Kind::Antigravity => (read_antigravity(output, errors, code, nothing), Vec::new()),
+            Kind::Local { .. } => (read_local(output, errors, code, nothing), Vec::new()),
+            Kind::Fake { .. } if code != 0 => (failed(failure::class(errors), last(errors, 2000)), Vec::new()),
+            Kind::Fake { .. } => (read_local(output, errors, code, nothing), Vec::new()),
+        }
+    }
+}
+
+/// The address that answers questions, when the settings only give the server.
+fn endpoint(url: &str, style: &str) -> String {
+    let start = url.find("://").map_or(0, |at| at + 3);
+    let (server, path) = url.split_at(url[start..].find('/').map_or(url.len(), |at| start + at));
+    let path = match (path.trim_end_matches('/'), style) {
+        ("", "ollama") => "/api/chat",
+        ("" | "/v1", "openai") => "/v1/chat/completions",
+        (path, _) => path,
+    };
+    format!("{server}{path}")
+}
+
+fn last(text: &str, count: usize) -> String {
+    let skipped = text.chars().count().saturating_sub(count);
+    text.chars().skip(skipped).collect()
+}
+
+fn first(text: &str, count: usize) -> String {
+    text.chars().take(count).collect()
+}
+
+fn failed(class: &str, error: String) -> Outcome {
+    let status = if class == "rate_limited" { "rate_limited" } else { "failed" };
+    Outcome { status, ..Outcome::failed(class, error) }
+}
+
+/// An answer that is not in the form this program knows.
+fn unreadable(output: &str, errors: &str, code: i32, nothing: &str) -> Outcome {
+    let class = if code != 0 { failure::class(&format!("{output}{errors}")) } else { "parse_error" };
+    let why = [errors, output, nothing].into_iter().find(|text| !text.is_empty()).unwrap_or_default();
+    Outcome { output: Some(last(output, 2000)).filter(|text| !text.is_empty()), ..failed(class, last(why, 2000)) }
+}
+
+fn object(text: &str) -> Option<Map<String, Value>> {
+    serde_json::from_str(text).ok()
+}
+
+fn text_of(value: Option<&Value>) -> String {
+    match value {
+        Some(Value::String(text)) => text.clone(),
+        value if !is_set(value) => String::new(),
+        value => value.map(line).unwrap_or_default(),
+    }
+}
+
+fn usage(fields: Value) -> Map<String, Value> {
+    match fields {
+        Value::Object(fields) => fields,
+        _ => Map::new(),
+    }
+}
+
+fn read_claude(output: &str, errors: &str, code: i32, nothing: &str) -> (Outcome, Vec<Reading>) {
+    let (mut result, mut limits) = (object(output.trim_matches(is_space)), Vec::new());
+    if result.is_none() {
+        for event in output.lines().filter_map(object) {
+            match event.get("type").and_then(Value::as_str) {
+                Some("result") => result = Some(event),
+                Some("rate_limit_event") => limits.push(event),
+                _ => {}
+            }
+        }
+    }
+    let Some(data) = result else { return (unreadable(output, errors, code, nothing), Vec::new()) };
+    let empty = Map::new();
+    let used = data.get("usage").and_then(Value::as_object).unwrap_or(&empty);
+    let field = |key: &str| used.get(key).cloned().unwrap_or_default();
+    let count = |key: &str| used.get(key).and_then(Value::as_i64);
+    let (fresh, read, written) = (count("input_tokens"), count("cache_read_input_tokens"), count("cache_creation_input_tokens"));
+    let mut models: Vec<&String> = data.get("modelUsage").and_then(Value::as_object).map(|all| all.keys().collect()).unwrap_or_default();
+    models.sort();
+    let readings = plan_windows(&limits);
+    let observed: Vec<Value> =
+        readings.iter().map(|r| json!({"window": r.window, "remaining": r.remaining, "resets_at": r.resets_at})).collect();
+    let raw = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens"];
+    let usage = usage(json!({
+        "input_total": fresh.map(|fresh| fresh + read.unwrap_or(0) + written.unwrap_or(0)),
+        "input_cached": field("cache_read_input_tokens"),
+        "input_uncached": fresh.map(|fresh| fresh + written.unwrap_or(0)),
+        "cache_write": field("cache_creation_input_tokens"),
+        "output": field("output_tokens"),
+        "reasoning": used.get("output_tokens_details").and_then(|details| details.get("thinking_tokens")),
+        "cost_usd_reported": data.get("total_cost_usd"),
+        "coverage": "native",
+        "models_used": models,
+        "quota_obs": observed,
+        "rate_events": limits.len(),
+        "raw": raw.iter().map(|key| ((*key).to_owned(), field(key))).collect::<Map<_, _>>(),
+    }));
+    let native_id = data.get("session_id").and_then(Value::as_str).map(str::to_owned);
+    let answer = text_of(data.get("result")).trim_matches(is_space).to_owned();
+    let is = |key: &str, wanted: &str| data.get(key).and_then(Value::as_str) == Some(wanted);
+    if code == 0 && data.get("is_error") == Some(&Value::Bool(false)) && is("subtype", "success") && !answer.is_empty() {
+        return (Outcome { status: "succeeded", output: Some(answer), usage, native_id, ..Outcome::default() }, readings);
+    }
+    let about: Map<_, _> = ["subtype", "is_error", "result", "num_turns"]
+        .iter()
+        .map(|key| ((*key).to_owned(), data.get(*key).cloned().unwrap_or_default()))
+        .collect();
+    let lower = answer.to_lowercase();
+    let class = if failure::is_without_plan(&answer) {
+        "no_plan"
+    } else if ["not logged in", "/login", "authenticat"].iter().any(|sign| lower.contains(sign)) {
+        "auth"
+    } else if is("subtype", "refusal") || is("stop_reason", "refusal") || failure::is_refusal(&format!("{answer}\n{errors}")) {
+        "policy_refusal"
+    } else if failure::is_limit(&format!("{answer}{errors}")) {
+        "rate_limited"
+    } else if answer.is_empty() {
+        "empty_output"
+    } else {
+        "provider_error"
+    };
+    (Outcome { usage, native_id, ..failed(class, line(&Value::Object(about)) + &last(errors, 800)) }, readings)
+}
+
+pub const CLAUDE_WINDOWS: [(&str, &str); 4] = [
+    ("five_hour", "Five Hour Limit Remaining"),
+    ("seven_day", "Weekly Limit Remaining"),
+    ("seven_day_opus", "Weekly Opus Limit Remaining"),
+    ("seven_day_sonnet", "Weekly Sonnet Limit Remaining"),
+];
+
+/// The plan windows that Claude reports while it answers. An event without a figure says nothing.
+fn plan_windows(events: &[Map<String, Value>]) -> Vec<Reading> {
+    let mut found: Vec<(String, Reading)> = Vec::new();
+    for event in events {
+        let about = event.get("rate_limit_info").and_then(Value::as_object).unwrap_or(event);
+        let windows: Vec<(&str, &Map<String, Value>)> = match about.get("unifiedWindows").and_then(Value::as_object) {
+            Some(all) => all.iter().filter_map(|(key, window)| Some((key.as_str(), window.as_object()?))).collect(),
+            None => about.get("rateLimitType").and_then(Value::as_str).map(|key| (key, about)).into_iter().collect(),
+        };
+        for (key, window) in windows {
+            let Some(used) = window.get("utilization").and_then(Value::as_f64) else { continue };
+            let used = if used <= 1.0 { used * 100.0 } else { used };
+            let resets_at = match window.get("resetsAt") {
+                Some(Value::Number(at)) => at.as_f64().map(|at| utc(at.floor() as i64)),
+                Some(Value::String(at)) => Some(at.clone()),
+                _ => None,
+            };
+            let name = CLAUDE_WINDOWS.iter().find(|(known, _)| *known == key).map_or(key, |(_, name)| name);
+            let reading = Reading { window: format!("Claude / {name}"), remaining: one_decimal(100.0 - used), resets_at, raw: None };
+            match found.iter_mut().find(|(known, _)| known == key) {
+                Some((_, kept)) => *kept = reading,
+                None => found.push((key.to_owned(), reading)),
+            }
+        }
+    }
+    found.into_iter().map(|(_, reading)| reading).collect()
+}
+
+fn read_antigravity(output: &str, errors: &str, code: i32, nothing: &str) -> Outcome {
+    let text = output.trim_matches(is_space);
+    let Some(data) = object(text).or_else(|| object(text.lines().last()?)) else { return unreadable(output, errors, code, nothing) };
+    let empty = Map::new();
+    let used = data.get("usage").and_then(Value::as_object).unwrap_or(&empty);
+    let field = |key: &str| used.get(key).cloned().unwrap_or_default();
+    let count = |key: &str| used.get(key).and_then(Value::as_i64);
+    let usage = usage(json!({
+        "input_total": count("input_tokens").map(|fresh| fresh + count("cache_read_tokens").unwrap_or(0)),
+        "input_cached": field("cache_read_tokens"),
+        "input_uncached": field("input_tokens"),
+        "output": field("output_tokens"),
+        "reasoning": field("thinking_tokens"),
+        "coverage": "native",
+        "raw": used,
+    }));
+    let native_id = data.get("conversation_id").and_then(Value::as_str).map(str::to_owned);
+    let answer = text_of(data.get("response")).trim_matches(is_space).to_owned();
+    let success = code == 0 && data.get("status").and_then(Value::as_str) == Some("SUCCESS");
+    if success && !answer.is_empty() {
+        return Outcome { status: "succeeded", output: Some(answer), usage, native_id, ..Outcome::default() };
+    }
+    let denied = is_set(data.get("denied_actions"));
+    let error = first(&line(&Value::Object(data)), 2500) + &last(errors, 1000);
+    // An empty success usually means that a tool was denied.
+    let class = match (denied, success) {
+        (true, _) => "denied_tool",
+        (_, true) => "empty_output",
+        _ => failure::class(&error),
+    };
+    Outcome { output: Some(answer).filter(|answer| !answer.is_empty()), usage, native_id, ..failed(class, error) }
+}
+
+/// The result of a local call is its last line.
+fn read_local(output: &str, errors: &str, code: i32, nothing: &str) -> Outcome {
+    let result = output.lines().rfind(|line| !line.trim_matches(is_space).is_empty()).and_then(object);
+    let Some(mut data) = result else {
+        let why = [errors, output, nothing].into_iter().find(|text| !text.is_empty()).unwrap_or_default();
+        return failed("parse_error", last(why, 2000));
+    };
+    if code != 0 || data.contains_key("error") || !data.contains_key("output") {
+        let class = data.get("error_class").and_then(Value::as_str).unwrap_or("provider_error").to_owned();
+        return failed(&class, data.get("error").map_or_else(|| errors.to_owned(), |error| text_of(Some(error))));
+    }
+    let native_id = data.get("id").and_then(Value::as_str).map(str::to_owned);
+    let usage = usage(data.remove("usage").unwrap_or_default());
+    Outcome { status: "succeeded", output: Some(text_of(data.get("output"))), usage, native_id, ..Outcome::default() }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn models_of_antigravity_carry_their_effort() {
+        for (base, effort, expected) in [
+            ("hydrogen", None, "gemini-4-hydrogen-low"),
+            ("hydrogen", Some("max"), "gemini-4-hydrogen-xhigh"),
+            ("carbon", Some("xhigh"), "gemini-4-carbon-high"),
+            ("opus", Some("none"), "claude-opus-5-5-low"),
+            ("gemini-4-neon-medium", Some("high"), "gemini-4-neon-medium"),
+            ("gemini-pro-orchestrator-x", Some("high"), "gemini-pro-orchestrator-x"),
+        ] {
+            assert_eq!(with_effort(base, effort), expected);
+        }
+    }
+
+    #[test]
+    fn names_cannot_pass_for_options() {
+        assert!(is_plain_name("claude-opus-5-5") && is_plain_name("a/b:c_1.2"));
+        assert!(["-p", "", "a b", "ñ", "a\n"].iter().all(|name| !is_plain_name(name)));
+    }
+
+    #[test]
+    fn a_server_gets_the_address_that_answers() {
+        assert_eq!(endpoint("http://127.0.0.1:11434", "ollama"), "http://127.0.0.1:11434/api/chat");
+        assert_eq!(endpoint("http://127.0.0.1:1234/v1/", "openai"), "http://127.0.0.1:1234/v1/chat/completions");
+        assert_eq!(endpoint("http://localhost:9/own", "openai"), "http://localhost:9/own");
+    }
+
+    #[test]
+    fn claude_reports_its_answer_and_its_plan() {
+        let output = concat!(
+            "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"unifiedWindows\":{\"five_hour\":{\"utilization\":0.256,\"resetsAt\":1798761599},",
+            "\"other\":{\"utilization\":\"x\"}}}}\nnoise\n",
+            "{\"type\":\"rate_limit_event\",\"rate_limit_info\":{\"rateLimitType\":\"seven_day\",\"utilization\":40}}\n",
+            "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\" hi\\u2028there \",\"session_id\":\"s\",",
+            "\"usage\":{\"input_tokens\":3,\"cache_read_input_tokens\":10,\"cache_creation_input_tokens\":4,\"output_tokens\":2}}\n"
+        );
+        let (outcome, readings) = read_claude(output, "", 0, "nothing");
+        assert_eq!((outcome.status, outcome.output.as_deref()), ("succeeded", Some("hi\u{2028}there")));
+        assert_eq!((&outcome.usage["input_total"], &outcome.usage["input_uncached"]), (&json!(17), &json!(7)));
+        let found: Vec<_> = readings.iter().map(|r| (r.window.as_str(), r.remaining, r.resets_at.as_deref())).collect();
+        let five = ("Claude / Five Hour Limit Remaining", 74.4, Some("2026-12-31T23:59:59Z"));
+        assert_eq!(found, [five, ("Claude / Weekly Limit Remaining", 60.0, None)]);
+    }
+
+    #[test]
+    fn failures_keep_what_the_client_said() {
+        let result = |text: &str| format!("{{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"{text}\"}}");
+        let class = |output: &str, errors: &str, code| read_claude(output, errors, code, "nothing").0.class.unwrap();
+        assert_eq!(class(&result("Not logged in"), "", 1), "auth");
+        assert_eq!(class(&result("usage limit reached"), "", 1), "rate_limited");
+        assert_eq!(class(&result(""), "", 0), "empty_output");
+        assert_eq!(class("", "", 0), "parse_error");
+        assert_eq!(class("", "HTTP 429", 1), "rate_limited");
+        let denied = read_antigravity("{\"status\":\"SUCCESS\",\"response\":\"\",\"denied_actions\":[1]}", "", 0, "");
+        assert_eq!(denied.class.unwrap(), "denied_tool");
+    }
+}

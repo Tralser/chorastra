@@ -7,7 +7,7 @@
 mod http;
 mod live;
 mod pages;
-mod socket;
+pub mod socket;
 pub mod worker;
 
 use std::collections::HashMap;
