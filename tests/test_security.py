@@ -485,6 +485,21 @@ class TestContextAndKnowledgeBoundaries(unittest.TestCase):
         with self.assertRaises(PolicyError):
             projects.agregar_conocimiento(self.home, "demo", secret_md)
 
+    def test_what_is_attached_in_the_app_can_be_read_from_the_usual_data_folder(self):
+        home = self.root / ".state"
+        folder = home / "adjuntos" / "0123456789abcdef"
+        folder.mkdir(parents=True)
+        for name in ("report.txt", "my-token.txt"):
+            (folder / name).write_text("hello", encoding="utf-8")
+        (home / "adjuntos" / "loose.txt").write_text("hello", encoding="utf-8")
+        with patch.dict(os.environ, {"CHORASTRA_HOME": str(home)}):
+            self.assertIn("hello", policy.build_context([str(folder / "report.txt")], budget=5000)[0])
+            for private in (folder / "my-token.txt", home / "adjuntos" / "loose.txt"):
+                with self.assertRaises(PolicyError):
+                    policy.build_context([str(private)], budget=5000)
+        with patch.dict(os.environ, {"CHORASTRA_HOME": str(self.home)}), self.assertRaises(PolicyError):
+            policy.build_context([str(folder / "report.txt")], budget=5000)      # the data of another folder
+
     def test_context_select_and_structure_map_skip_symlinks(self):
         repo = self.root / "repo"
         _init_repo(repo)

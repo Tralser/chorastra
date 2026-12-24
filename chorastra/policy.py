@@ -29,6 +29,12 @@ def is_credential_path(path: Path) -> bool:
     return bool(parts & _CREDENTIAL_PARTS) or bool(_CREDENTIAL_NAME_RE.search(resolved.name))
 
 
+def is_attachment(path: Path) -> bool:
+    """A file the user attached in the app: `adjuntos/<fingerprint>/<name>` of the data folder, which can be `.state`."""
+    folder = path.parent
+    return folder.parent == configured_state().resolve() / "adjuntos" and bool(re.fullmatch(r"[0-9a-f]{16}", folder.name))
+
+
 def is_link(path: Path) -> bool:
     """A symbolic link or, on Windows, a junction: both can lead outside the folder that holds them."""
     return path.is_symlink() or path.is_junction()
@@ -278,7 +284,7 @@ def build_context(files: list[str], budget: int) -> tuple[str, list[dict]]:
         p = raw_p.resolve()
         if is_protected(raw_p) or is_protected(p):
             raise PolicyError(messages.text("err_path_protected", path=p))
-        if is_credential_path(p):
+        if _CREDENTIAL_NAME_RE.search(p.name) if is_attachment(p) else is_credential_path(p):
             raise PolicyError(messages.text("sec_credential_file_rejected", name=p.name))
         if not p.is_file():
             raise PolicyError(messages.text("err_not_file", path=p))
