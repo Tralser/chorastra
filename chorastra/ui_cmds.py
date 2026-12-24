@@ -440,6 +440,14 @@ def estimate_text(store, cfg, home: Path, cmd: dict, args: dict) -> str:
     return render_estimate(rows, cfg)
 
 
+def through(server, argv: list[str]) -> list[str]:
+    """The same command for the program in front of the app, which starts faster. What it does not do, it hands over."""
+    program = getattr(server, "program", None)
+    if argv[1:4] == ["-B", "-m", "chorastra"] and program and os.path.isfile(program):
+        return [program, *argv[4:]]
+    return argv
+
+
 def run_sync(argv: list[str], env: dict, cwd: Path, timeout: float = 60) -> dict:
     r = subprocess.run(argv, cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                        stdin=subprocess.DEVNULL, timeout=timeout, env=env,

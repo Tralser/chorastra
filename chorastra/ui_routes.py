@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import re
 import secrets
-import subprocess
 import sys
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
@@ -14,6 +13,7 @@ from . import (backup, brief, chat_compaction, duel, later, messages, model_pref
                ui_agent, ui_cmds)
 from .policy import PolicyError, load_config
 from .ui_actions import ask_argv, save_attachment, save_image, settings_get, settings_post
+from .ui_cmds import run_sync, through
 from .ui_state import (
     apply_project_init,
     ask_stream,
@@ -836,6 +836,11 @@ def _post_discard(h, body, _root):
     return h._send(200, ui_agent.post_discard(h._store(), tid))
 
 
+def _run_command(h, argv, root):
+    result = run_sync(through(getattr(h, "server", None), argv), h._child_env(), root, 30)
+    return h._send(200 if result["ok"] else 400, {"out": result["out"]})
+
+
 def _post_memory(h, body, root):
     action = body.get("action")
     if action == "budget":
@@ -868,19 +873,14 @@ def _post_memory(h, body, root):
         if not isinstance(nid, int) or action not in ("accept", "reject"):
             raise ValueError(messages.text("err_proposal"))
         argv = [sys.executable, "-B", "-m", "chorastra", "memory", action, str(nid)]
-    r = subprocess.run(argv, cwd=root, capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", stdin=subprocess.DEVNULL, timeout=30, env=h._child_env())
-    return h._send(200 if r.returncode == 0 else 400, {"out": (r.stdout + r.stderr).strip()})
+    return _run_command(h, argv, root)
 
 
 def _post_cancel(h, body, root):
     tid = str(body.get("task") or "")
     if not tid.startswith("T-") or len(tid) > 40:
         raise ValueError(messages.text("err_task"))
-    argv = [sys.executable, "-B", "-m", "chorastra", "cancel", tid]
-    r = subprocess.run(argv, cwd=root, capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", stdin=subprocess.DEVNULL, timeout=30, env=h._child_env())
-    return h._send(200 if r.returncode == 0 else 400, {"out": (r.stdout + r.stderr).strip()})
+    return _run_command(h, [sys.executable, "-B", "-m", "chorastra", "cancel", tid], root)
 
 
 def _post_plan_edit(h, body, _root):
@@ -943,9 +943,7 @@ def _post_verdict(h, body, root):
         if not (isinstance(att, str) and att.startswith("A-") and len(att) <= 40):
             raise ValueError(messages.text("err_attempt"))
         argv += ["--attempt", att]
-    r = subprocess.run(argv, cwd=root, capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", stdin=subprocess.DEVNULL, timeout=30, env=h._child_env())
-    return h._send(200 if r.returncode == 0 else 400, {"out": (r.stdout + r.stderr).strip()})
+    return _run_command(h, argv, root)
 
 
 POST_ROUTES = {

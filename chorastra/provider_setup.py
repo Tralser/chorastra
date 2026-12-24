@@ -4,7 +4,6 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import shutil
 import subprocess
 import tempfile
 import threading
@@ -13,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from . import access, adapters, messages, orchestration
 from .local_models import LLAMACPP_URL, LMSTUDIO_URL, OLLAMA_URL, discover_ollama, discover_openai, profiles
 from .models import windows
-from .policy import PolicyError, load_config, replace_file
+from .policy import PolicyError, atomic_write_text, load_config
 from .router import local_up
 
 CLIENTS = {
@@ -116,17 +115,14 @@ def _safe_ollama() -> list[str]:
 
 def _save(path, values):
     """Update a guarded local setting after preserving its previous version."""
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    raw.update(values)
+    previous = path.read_bytes()
     storage = path.parent / "backups"
     storage.mkdir(exist_ok=True)
-    fd, backup = tempfile.mkstemp(dir=storage, prefix="provider-setup-", suffix=".json")
-    os.close(fd)
-    shutil.copyfile(path, backup)
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as f:
-        json.dump(raw, f, indent=2, ensure_ascii=False)
-        f.write("\n")
-    replace_file(f.name, path)
+    fd, _ = tempfile.mkstemp(dir=storage, prefix="provider-setup-", suffix=".json")
+    with os.fdopen(fd, "wb") as f:
+        f.write(previous)
+    settings = json.loads(previous) | values
+    atomic_write_text(path, json.dumps(settings, indent=2, ensure_ascii=False) + "\n", prefix=".config.")
 
 
 def select_local(home, model):

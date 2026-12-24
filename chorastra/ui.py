@@ -130,9 +130,7 @@ def _refused(server, child, asking: bool) -> int | None:
 def launch(server, argv: list[str], *, recorded_failure: bool = False) -> str | None:
     """Start a command that outlives the request. Returns the reason when it is refused right away."""
     asking = argv[1:5] == ["-B", "-m", "chorastra", "ask"]
-    program = getattr(server, "program", None)
-    if argv[1:4] == ["-B", "-m", "chorastra"] and program and os.path.isfile(program):       # what it does not do, it hands over
-        argv = [program, *argv[4:]]
+    argv = ui_cmds.through(server, argv)
     log = server.home / "ui-ask.log"
     max_log, keep_log = 262_144, 65_536
     try:
@@ -281,9 +279,10 @@ class Handler(BaseHTTPRequestHandler):
         env, timeout = self._child_env(), cmd.get("timeout", 60)
         if ui_cmds.needs_confirm(cmd, args) and not confirmed:
             if cmd["preview"] == "dry":            # CLI dry run: without --si it only prints what it would do
-                prev = ui_cmds.run_sync(argv, env, ROOT, timeout)["out"]
+                prev = ui_cmds.run_sync(ui_cmds.through(self.server, argv), env, ROOT, timeout)["out"]
             elif cmd["preview"] == "estimar":      # ask --estimate: 0 tokens
-                prev = ui_cmds.run_sync(ui_cmds.build(cid, args, provs, extra=["--estimate"], lang=lang), env, ROOT, timeout)["out"]
+                estimate = ui_cmds.build(cid, args, provs, extra=["--estimate"], lang=lang)
+                prev = ui_cmds.run_sync(ui_cmds.through(self.server, estimate), env, ROOT, timeout)["out"]
             elif cmd["preview"] == "estimate":
                 prev = ui_cmds.estimate_text(self._store(), cfg, self.server.home, cmd, args)
                 if delegate_test_argv is not None:
@@ -309,7 +308,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, payload)
         if cmd["run"] == "launch":
             return self._launch(argv)
-        return self._send(200, ui_cmds.run_sync(argv, env, ROOT, timeout))
+        return self._send(200, ui_cmds.run_sync(ui_cmds.through(self.server, argv), env, ROOT, timeout))
 
     # --- write: token required ---
     def _refuse(self, error: str):

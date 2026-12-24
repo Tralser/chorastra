@@ -24,7 +24,7 @@ class NotesPanelTests(unittest.TestCase):
 
             sent = []
             handler = SimpleNamespace(_send=lambda code, data: sent.append((code, data)), _child_env=lambda: {})
-            with mock.patch.object(ui_routes.subprocess, "run", return_value=SimpleNamespace(returncode=0, stdout="ok", stderr="")) as run_mock:
+            with mock.patch("chorastra.ui_cmds.subprocess.run", return_value=SimpleNamespace(returncode=0, stdout="ok", stderr="")) as run_mock:
                 ui_routes._post_memory(handler, {"action": "close", "id": nid}, home)
                 self.assertEqual(sent[-1][0], 200)
                 self.assertIn("note", run_mock.call_args.args[0])
