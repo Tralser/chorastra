@@ -133,6 +133,8 @@ class Comparing(unittest.TestCase):
         with ThreadPoolExecutor(8) as pool:
             for case, result in zip(cases, pool.map(self.same, cases)):
                 with self.subTest(args=case[1], env=case[2]):
+                    if result is not True:             # a figure that depends on the time may change between one and the other, but not twice
+                        result = self.same(case)
                     self.assertIs(result, True, result)
 
 

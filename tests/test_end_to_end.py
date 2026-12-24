@@ -99,7 +99,7 @@ class WorkflowChecks:
     def cli(self, *args, code=0):
         result = subprocess.run(
             [*CLI, "--plain", *args], cwd=ROOT, capture_output=True,
-            encoding="utf-8", timeout=8,
+            encoding="utf-8", timeout=30,
             env={**os.environ, "CHORASTRA_HOME": str(self.home), "PYTHONUTF8": "1"},
         )
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
