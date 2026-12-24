@@ -205,7 +205,8 @@ class Launching(unittest.TestCase):
         folders = [str(self.tmp / "clients"), *(str(Path(tool).parent) for tool in tools if tool), *system]
         only_rust = rust and not case.get("engine")
         return base | GIT | {"PATH": os.pathsep.join(folders), "CHORASTRA_HOME": str(home), "PYTHONPATH": str(ROOT), "CHORASTRA_PYTHON": "no-such-python" if only_rust else sys.executable,
-                             "STUB_NOTES": str(home / "notes"), "SOME_TOKEN": "x", "ANTHROPIC_API_KEY": "x", "COLUMNS": "100", "CHORASTRA_FICHA_AUTO": "0"} | case.get("env", {})
+                             "STUB_NOTES": str(home / "notes"), "SOME_TOKEN": "x", "ANTHROPIC_API_KEY": "x", "COLUMNS": "100", "CHORASTRA_FICHA_AUTO": "0",
+                             "PYTHONDONTWRITEBYTECODE": "1"} | case.get("env", {})
 
     def left(self, home: Path, repo: Path, said: list, key: str) -> dict:
         """Everything that was written and asked, without what is never the same twice."""

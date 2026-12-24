@@ -263,8 +263,9 @@ class TestRelevoIntegrado(unittest.TestCase):
         from chorastra.orchestrator import pedir_plan
         dichos = []
         # claude and codex are not enabled in this config: skipped with a reason; the local simulated provider plans.
-        tid, plan = pedir_plan(self.store, self.cfg, self.home, "x", "p", None, "work", ["claude", "codex", "fake:plan"],
-                               ["fake"], say=dichos.append)
+        with patch("chorastra.adapters.find_exe", return_value="installed"):     # as if this computer had both
+            tid, plan = pedir_plan(self.store, self.cfg, self.home, "x", "p", None, "work", ["claude", "codex", "fake:plan"],
+                                   ["fake"], say=dichos.append)
         for name in ("claude", "codex"):
             reason = messages.text("orq_skip_disabled", self.cfg)
             self.assertIn(messages.text("cli_orq_skipped", self.cfg, provider=name, reason=reason), dichos)
