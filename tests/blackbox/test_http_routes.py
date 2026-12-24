@@ -326,7 +326,7 @@ class HttpRoutesTests(unittest.TestCase):
         self.post("/api/provider-setup", action="language", language="es")
         self.assertEqual(self.get("/api/provider-setup")["language"], "es")
         self.post("/api/provider-setup", action="language", language="en")
-        self.post("/api/app-restart", 400, confirm=True)
+        self.post("/api/app-restart", 400)
         code, page, _ = http_request(self.url, "/")
         self.assertEqual(code, 200)
         self.assertIn(b"Chorastra", page)

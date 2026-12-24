@@ -1,7 +1,9 @@
 //! Where the data lives, and the settings file.
 
 use serde_json::{Map, Value};
+use std::collections::HashSet;
 use std::env;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use crate::engine;
@@ -82,6 +84,28 @@ pub fn sound(home: &Path) -> Option<Map<String, Value>> {
         && settings.get("providers").is_none_or(|p| p.as_object().is_some_and(|all| all.values().all(sound_provider)))
         && settings.get("local_models").is_none_or(sound_models);
     sound.then_some(settings)
+}
+
+/// The names in a list of `protected_paths.json`, in lower case, from this installation and from another data folder.
+/// Nothing when a file cannot be read or has another form.
+pub fn owner_rules(home: &Path, list: &str) -> Option<HashSet<String>> {
+    let mut names = HashSet::new();
+    for folder in [default_state(), home.to_path_buf()] {
+        let rules: Value = match std::fs::read(folder.join("protected_paths.json")) {
+            Ok(text) => serde_json::from_slice(&text).ok()?,
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(_) => return None,
+        };
+        for key in ["components", "excluded_local_models"] {
+            for name in rules.as_object()?.get(key).map_or(Some([].as_slice()), |list| list.as_array().map(Vec::as_slice))? {
+                let name = name.as_str().filter(|name| !name.is_empty())?;
+                if key == list {
+                    names.insert(name.to_lowercase());
+                }
+            }
+        }
+    }
+    Some(names)
 }
 
 fn sound_provider(provider: &Value) -> bool {

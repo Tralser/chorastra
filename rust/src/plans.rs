@@ -1,0 +1,480 @@
+//! The providers, their plans, and how fast each window of a plan is being used. Plain arithmetic, no tokens.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use serde_json::{Map, Value, json};
+
+use crate::clock::moment;
+use crate::db::{Cell, Db};
+use crate::json::{from_cell, is_set};
+use crate::session::Session;
+use crate::text::is_space;
+
+const HOUR: f64 = 3600.0;
+const WEEK: f64 = 7.0 * 24.0 * HOUR;
+/// A plan that would lose this much of its week goes first.
+const SPARE: f64 = 25.0;
+const DATA_CLASSES: [&str; 4] = ["public", "synthetic", "personal", "work"];
+
+pub struct Provider {
+    pub name: String,
+    pub commercial: bool,
+    pub vision: bool,
+    pub family: Option<&'static str>,
+    /// Providers of the same client share the account and its plan.
+    pub account: String,
+    pub models: &'static [&'static str],
+    pub max_chars: Option<i64>,
+    pub client: Option<&'static str>,
+}
+
+impl Provider {
+    fn paid(name: &str, client: &'static str, vision: bool, family: Option<&'static str>, models: &'static [&'static str]) -> Self {
+        let max_chars = (client == "agy").then_some(24_000);
+        Provider { name: name.into(), commercial: true, vision, family, account: client.into(), models, max_chars, client: Some(client) }
+    }
+}
+
+/// Every provider in the order of the engine. Nothing when the rules of the owner cannot be read.
+pub fn providers(session: &Session, home: &Path) -> Option<Vec<Provider>> {
+    let mut out = vec![
+        Provider::paid("codex", "codex", true, None, &[]),
+        Provider::paid("agy", "agy", false, Some("Gemini Models"), &["gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"]),
+        Provider::paid("agy-claude", "agy", false, Some("Claude and GPT models"), &["claude-opus-5-5", "claude-sonnet-5-5"]),
+        Provider::paid("claude", "claude", true, None, &["sonnet", "opus", "haiku"]),
+    ];
+    let excluded = crate::config::owner_rules(home, "excluded_local_models")?;
+    for model in session.settings.get("local_models").and_then(Value::as_array).into_iter().flatten() {
+        let name = model["name"].as_str()?;
+        if !excluded.contains(&model["model"].as_str()?.trim_matches(is_space).to_lowercase()) {
+            let vision = model["vision"].as_bool()?;
+            let (family, models, max_chars, client) = (None, &[][..], None, None);
+            out.push(Provider { name: name.into(), commercial: false, vision, family, account: name.into(), models, max_chars, client });
+        }
+    }
+    Some(out)
+}
+
+/// The rule of a provider in the settings; a local model without one is open to every kind of data.
+fn rule(session: &Session, provider: &Provider) -> Option<Value> {
+    let kept = match session.settings.get("providers") {
+        Some(rules) => rules.get(&provider.name).cloned(),
+        None if provider.commercial => {
+            let data = &DATA_CLASSES[..3];
+            Some(if provider.name == "agy-claude" {
+                json!({"enabled": true, "data": data, "auto": false})
+            } else {
+                json!({"enabled": true, "data": data})
+            })
+        }
+        None => None,
+    };
+    kept.or_else(|| (!provider.commercial).then(|| json!({"enabled": true, "data": DATA_CLASSES})))
+}
+
+/// The kinds of data that the settings let a provider receive.
+pub fn allowed_data(session: &Session, provider: &Provider) -> Vec<&'static str> {
+    let Some(rule) = rule(session, provider).filter(|rule| rule["enabled"] == true) else { return Vec::new() };
+    if provider.commercial && session.settings.get("allow_commercial") != Some(&Value::Bool(true)) {
+        return Vec::new();
+    }
+    let data = rule["data"].as_array().cloned().unwrap_or_default();
+    DATA_CLASSES.into_iter().filter(|class| data.iter().any(|allowed| allowed == class)).collect()
+}
+
+/// Whether the automatic mode may choose it.
+pub fn in_auto(session: &Session, provider: &Provider) -> bool {
+    let auto = rule(session, provider).and_then(|rule| rule.get("auto")?.as_bool());
+    auto.unwrap_or(!matches!(provider.name.as_str(), "qwen-iq4" | "gpt-oss" | "agy-claude"))
+}
+
+/// The model of the settings for any kind of work. Nothing inside means that the client chooses.
+pub fn default_model(session: &Session, name: &str) -> Option<Value> {
+    let usual = json!({"claude": {"*": "sonnet"}, "agy": {"*": "gemini-4-hydrogen"}, "agy-claude": {"*": "claude-sonnet-5-5"}});
+    let rules = session.settings.get("model_defaults").unwrap_or(&usual);
+    if !is_set(Some(rules)) {
+        return Some(Value::Null);
+    }
+    match rules.as_object()?.get(name).filter(|rule| is_set(Some(rule))) {
+        Some(rule) => Some(rule.as_object()?.get("*").cloned().unwrap_or(Value::Null)),
+        None => Some(Value::Null),
+    }
+}
+
+/// Whether the settings know how to start the server of a local model. Nothing when the engine has to check them.
+pub fn has_launcher(session: &Session, home: &Path, name: &str) -> Option<bool> {
+    let settings = &session.settings;
+    let launchers = settings.get("local_launchers").map_or(Some(None), |all| all.as_object().map(Some))?;
+    let entry = launchers.and_then(|all| all.get(name)).filter(|entry| !entry.is_null());
+    let script = match entry {
+        Some(entry) => {
+            let field = |key: &str| entry.get(key)?.as_str().filter(|text| !text.is_empty());
+            field("profile")?;
+            field("script")?
+        }
+        None if name == "qwen-iq4" && is_set(settings.get("strata_launcher")) => settings["strata_launcher"].as_str()?,
+        None => return Some(false),
+    };
+    let path = Path::new(script);
+    if !path.is_absolute() {
+        return None;
+    }
+    let protected = crate::config::owner_rules(home, "components")?;
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.into());
+    let parts = |path: &Path| -> Vec<String> { path.iter().map(|part| part.to_string_lossy().to_lowercase()).collect() };
+    let own = [parts(path), parts(&real)].iter().all(|parts| {
+        !parts.iter().any(|part| protected.contains(part) || part == "..")
+            && !parts.windows(2).any(|two| two[0] == "windows" && matches!(two[1].as_str(), "system32" | "syswow64"))
+    });
+    own.then_some(true)
+}
+
+/// Whether a client is installed, looked up again every half a minute.
+pub fn installed(client: &str) -> bool {
+    static KNOWN: Mutex<Vec<(String, bool, Instant)>> = Mutex::new(Vec::new());
+    let mut known = KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
+    known.retain(|(_, _, at)| at.elapsed() < Duration::from_secs(30));
+    if let Some((_, found, _)) = known.iter().find(|(name, ..)| name == client) {
+        return *found;
+    }
+    let found = program(client).is_some()
+        || client == "claude" && std::env::home_dir().is_some_and(|home| home.join(".local").join("bin").join("claude.exe").is_file());
+    known.push((client.to_owned(), found, Instant::now()));
+    found
+}
+
+/// Find a program in the folders of the system, never in the current one.
+pub fn program(name: &str) -> Option<PathBuf> {
+    let folders = std::env::var_os("PATH")?;
+    let endings: Vec<String> = if cfg!(windows) {
+        let endings = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD;.VBS;.JS;.WS;.MSC".into());
+        endings.split(';').filter(|ending| !ending.is_empty()).map(str::to_owned).chain([String::new()]).collect()
+    } else {
+        vec![String::new()]
+    };
+    let runs = |path: &Path| {
+        let Ok(about) = path.metadata() else { return false };
+        #[cfg(unix)]
+        let allowed = std::os::unix::fs::PermissionsExt::mode(&about.permissions()) & 0o111 != 0;
+        #[cfg(not(unix))]
+        let allowed = true;
+        about.is_file() && allowed
+    };
+    std::env::split_paths(&folders)
+        .filter(|folder| folder.is_absolute())
+        .flat_map(|folder| endings.iter().map(move |ending| folder.join(format!("{name}{ending}"))))
+        .find(|path| runs(path))
+}
+
+/// The label of the account that uses a client, whether the user confirmed it, and since when.
+pub fn account(db: &Db, name: &str) -> Option<Option<(Value, bool, f64)>> {
+    let sql = "SELECT label, confirmed, observed_at FROM accounts WHERE provider=? ORDER BY id DESC LIMIT 1";
+    let rows = db.query(sql, &[name.into()]).ok()?;
+    let Some(row) = rows.first() else { return Some(None) };
+    Some(Some((from_cell(&row[0])?, row[1].int() != 0, row[2].number()?)))
+}
+
+/// A plan window as it was last seen.
+struct Window {
+    name: Option<String>,
+    remaining: f64,
+    resets_at: Cell,
+    resets: Option<f64>,
+    observed_at: f64,
+    id: i64,
+    source: String,
+}
+
+/// The valid windows of a plan since the last change of account. Nothing when a date needs the engine.
+fn windows(db: &Db, provider: &Provider, since: f64, now: f64) -> Option<Vec<Window>> {
+    let rows = db
+        .query(
+            "SELECT id, window, remaining, resets_at, observed_at, source FROM (SELECT *, row_number() OVER (PARTITION BY window \
+             ORDER BY observed_at DESC, id DESC) AS rank FROM quota_obs WHERE provider=? AND remaining IS NOT NULL AND observed_at>=?) \
+             WHERE rank=1 ORDER BY window",
+            &[provider.account.as_str().into(), Cell::Real(since - 1.0)],
+        )
+        .ok()?;
+    // The same window under an old and a new name counts once, in the place of the first and with the latest reading.
+    let mut latest: Vec<((String, String), Window)> = Vec::new();
+    let mut official: Option<(f64, i64)> = None;
+    for mut row in rows {
+        let name = (row[1] != Cell::Null).then(|| row[1].text().to_owned());
+        let label = name.clone().unwrap_or_default();
+        if provider.family.is_some_and(|family| !label.starts_with(family)) {
+            continue;
+        }
+        let resets = if row[3].text().is_empty() { None } else { Some(moment(row[3].text())?) };
+        let window = Window {
+            name,
+            remaining: row[2].number()?,
+            resets_at: std::mem::replace(&mut row[3], Cell::Null),
+            resets,
+            observed_at: row[4].number()?,
+            id: row[0].int(),
+            source: row[5].text().to_owned(),
+        };
+        let order = (window.observed_at, window.id);
+        if !window.is_manual() && official.is_none_or(|best| order > best) {
+            official = Some(order);
+        }
+        let label = label.trim_matches(is_space).to_lowercase();
+        let (prefix, kind) = label.rsplit_once(" / ").unwrap_or(("", &label));
+        let prefix = Some(prefix.trim_matches(is_space)).filter(|prefix| *prefix != provider.account).unwrap_or_default();
+        let kind = match kind.trim_matches(is_space) {
+            "semanal" => "weekly limit remaining",
+            "5 horas" => "five hour limit remaining",
+            kind => kind,
+        };
+        let key = (prefix.to_owned(), kind.to_owned());
+        match latest.iter_mut().find(|(known, _)| *known == key) {
+            Some((_, kept)) if order > (kept.observed_at, kept.id) => *kept = window,
+            Some(_) => {}
+            None => latest.push((key, window)),
+        }
+    }
+    let replaced = |key: &(String, String), window: &Window| {
+        let general = key.0.is_empty() && matches!(key.1.as_str(), "" | "cuota del plan (dato del usuario)");
+        general && window.is_manual() && official.is_some_and(|best| (window.observed_at, window.id) < best)
+    };
+    latest.retain(|(key, window)| !replaced(key, window));
+    let valid = |window: &Window| now - window.observed_at <= WEEK && window.resets.is_none_or(|resets| resets >= now);
+    Some(latest.into_iter().map(|(_, window)| window).filter(valid).collect())
+}
+
+impl Window {
+    fn is_manual(&self) -> bool {
+        self.source.to_lowercase().contains("manual")
+    }
+
+    fn label(&self) -> &str {
+        self.name.as_deref().unwrap_or_default()
+    }
+
+    /// The limit of a single model of Claude does not stop the others.
+    fn is_of_one_model(&self, provider: &str) -> bool {
+        provider == "claude"
+            && words(&self.label().to_lowercase(), "weekly ")
+                .any(|rest| !rest.strip_prefix("limit").is_some_and(|after| !after.starts_with(is_word)))
+    }
+
+    fn show(&self, provider: &Provider, now: f64) -> Option<Value> {
+        let full = Some(self.label()).filter(|name| !name.is_empty()).unwrap_or("cuota");
+        let name = full.rsplit(" / ").next().unwrap_or(full);
+        let name = match name.trim_matches(is_space).to_lowercase().as_str() {
+            "weekly limit remaining" => "semanal",
+            "five hour limit remaining" => "5 horas",
+            _ => name,
+        };
+        let prefix = self.label().rsplit_once(" / ").map_or("", |(prefix, _)| prefix).trim_matches(is_space);
+        let own = prefix.is_empty() || prefix.to_lowercase() == provider.account.to_lowercase() || Some(prefix) == provider.family;
+        let name = if own { name.to_owned() } else { format!("{prefix} / {name}") };
+        let pace = pace(&name, self.remaining, self.resets, self.observed_at, now);
+        Some(json!({
+            "window": name, "remaining": self.remaining, "resets_at": from_cell(&self.resets_at)?,
+            "left": self.resets.map(|resets| time_left(resets - now)), "age_min": round((now - self.observed_at) / 60.0),
+            "source": self.source, "pace": pace.map(|pace| pace.show()),
+        }))
+    }
+}
+
+fn is_word(ch: char) -> bool {
+    ch == '_' || ch.is_alphanumeric()
+}
+
+/// What follows each place where `needle` starts a word.
+fn words<'a>(text: &'a str, needle: &'a str) -> impl Iterator<Item = &'a str> {
+    text.match_indices(needle).filter(|(at, _)| !text[..*at].ends_with(is_word)).map(|(at, found)| &text[at + found.len()..])
+}
+
+/// To the nearest whole number, and to the even one from the middle.
+fn round(value: f64) -> i64 {
+    value.round_ties_even() as i64
+}
+
+fn time_left(seconds: f64) -> String {
+    let seconds = (seconds as i64).max(0);
+    let (days, hours, minutes) = (seconds / 86_400, seconds % 86_400 / 3600, seconds % 3600 / 60);
+    match (days, hours) {
+        (0, 0) => format!("{minutes} min"),
+        (0, _) => format!("{hours} h {minutes} min"),
+        _ => format!("{days} d {hours} h"),
+    }
+}
+
+/// Whether a window lasts until it renews, if the average pace so far continues.
+#[derive(Debug, PartialEq)]
+struct Pace {
+    even: i64,
+    out_at: Option<i64>,
+    left_at_reset: Option<i64>,
+}
+
+impl Pace {
+    fn show(&self) -> Value {
+        let mut out = Map::from_iter([("even".to_owned(), self.even.into())]);
+        for (name, value) in [("out_at", self.out_at), ("left_at_reset", self.left_at_reset)] {
+            out.extend(value.map(|value| (name.to_owned(), value.into())));
+        }
+        out.into()
+    }
+}
+
+/// The seconds a window lasts, or nothing when its name does not tell.
+fn length(window: &str) -> Option<f64> {
+    let name = window.to_lowercase();
+    let whole = |needle: &str| words(&name, needle).any(|rest| !rest.starts_with(is_word));
+    if ["5 horas", "five hour", "5 hour", "5 hours", "5-hour", "5-hours"].into_iter().any(whole) {
+        return Some(5.0 * HOUR);
+    }
+    (name.contains("semanal") || name.contains("weekly")).then_some(WEEK)
+}
+
+fn pace(window: &str, remaining: f64, resets: Option<f64>, observed_at: f64, now: f64) -> Option<Pace> {
+    let (span, resets) = (length(window)?, resets.filter(|&at| at != 0.0)?);
+    if !(now < resets && resets <= now + span * 1.02) {
+        return None;
+    }
+    let mut out = Pace { even: round((100.0 * (resets - now) / span).min(100.0)), out_at: None, left_at_reset: None };
+    let (elapsed, used) = (observed_at - (resets - span), 100.0 - remaining);
+    if elapsed < span * 0.10 || remaining <= 0.0 {
+        return Some(out);
+    }
+    let rate = used / elapsed;
+    if rate * span > 100.0 {
+        let out_at = now.max(observed_at + remaining / rate);
+        if resets - out_at >= span * 0.10 {
+            out.out_at = Some(round(out_at));
+        }
+    } else {
+        out.left_at_reset = Some(round(100.0 - rate * span));
+    }
+    Some(out)
+}
+
+/// Where a paid plan stands.
+#[derive(Default)]
+pub struct Plan {
+    /// The windows to show, the weekly one first.
+    pub windows: Vec<Value>,
+    /// The least that is left, and in which window.
+    pub remaining: Option<f64>,
+    pub window: Value,
+    /// -1 when much of the week would be lost, 1 when it would run out well before it renews, 0 otherwise.
+    pub turn: i64,
+    pub left_at_reset: Option<i64>,
+}
+
+pub fn plan(db: &Db, provider: &Provider, since: f64, now: f64) -> Option<Plan> {
+    let windows = windows(db, provider, since, now)?;
+    let mut plan = Plan::default();
+    for window in &windows {
+        plan.windows.push(window.show(provider, now)?);
+        if window.is_of_one_model(&provider.account) {
+            continue;
+        }
+        if plan.remaining.is_none_or(|least| window.remaining < least) {
+            (plan.remaining, plan.window) = (Some(window.remaining), window.name.clone().into());
+        }
+        if plan.turn == 1 {
+            continue;
+        }
+        let Some(pace) = pace(window.label(), window.remaining, window.resets, window.observed_at, now) else { continue };
+        let name = window.label().to_lowercase();
+        if pace.out_at.is_some() {
+            (plan.turn, plan.left_at_reset) = (1, None);
+        } else if (name.contains("weekly") || name.contains("semanal")) && pace.left_at_reset.is_some_and(|left| left as f64 >= SPARE) {
+            (plan.turn, plan.left_at_reset) = (-1, pace.left_at_reset);
+        }
+    }
+    plan.windows.sort_by_key(|window| window["window"] != "semanal");
+    Some(plan)
+}
+
+/// An old reading stays in sight, but Claude is not chosen by itself with it.
+pub fn is_stale(db: &Db, provider: &Provider, since: f64, now: f64) -> Option<bool> {
+    let windows = windows(db, provider, since, now)?;
+    Some(windows.is_empty() || windows.iter().any(|window| now - window.observed_at > 900.0))
+}
+
+/// Whether the last clear answer of a provider was that the account has no plan, less than an hour ago.
+pub fn plan_was_refused(db: &Db, name: &str, now: f64) -> Option<bool> {
+    let sql = "SELECT status, ended_at FROM attempts WHERE provider=? AND simulated=0 AND (status='succeeded' OR error_class='no_plan') \
+               ORDER BY ended_at DESC LIMIT 1";
+    let rows = db.query(sql, &[name.into()]).ok()?;
+    Some(rows.first().is_some_and(|row| row[0].text() != "succeeded" && now - row[1].number().unwrap_or(0.0) < HOUR))
+}
+
+/// What a client adds to every call by itself: the median of what it reported beyond the text it received.
+pub fn fixed_cost(db: &Db, name: &str) -> Option<Value> {
+    let sql = "SELECT a.prompt_chars, a.started_at, json_extract(a.usage,'$.input_total') FROM attempts a JOIN tasks t ON t.id=a.task_id \
+               WHERE a.provider=? AND a.status='succeeded' AND a.simulated=0 AND t.kind!='agent' AND a.prompt_chars IS NOT NULL \
+               AND json_extract(a.usage,'$.input_total') IS NOT NULL AND json_extract(t.meta,'$.images') IS NULL";
+    let mut costs = Vec::new();
+    for row in db.query(sql, &[name.into()]).ok()? {
+        costs.push((row[1].number().unwrap_or(0.0), row[2].number()? - row[0].number()? / 4.0));
+    }
+    if costs.is_empty() {
+        return Some(Value::Null);
+    }
+    // Since these moments the clients are called with less around the message.
+    let lean_since = match name {
+        "claude" => Some(1_797_988_953.0),
+        "codex" => Some(1_797_437_235.0),
+        _ => None,
+    };
+    let mut regime = Value::Null;
+    if let Some(since) = lean_since {
+        let any = costs.iter().any(|cost| cost.0 >= since);
+        regime = if any { "liviano" } else { "anterior" }.into();
+        costs.retain(|cost| !any || cost.0 >= since);
+    }
+    costs.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let middle = costs.len() / 2;
+    let median = if costs.len() % 2 == 1 { costs[middle].1 } else { (costs[middle - 1].1 + costs[middle].1) / 2.0 };
+    Some(json!({"tokens": round(median), "n": costs.len(), "regime": regime}))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_tell_how_long_they_last() {
+        assert_eq!(["5 horas", "Claude / Five Hour Limit Remaining", "5-hour"].map(length), [Some(5.0 * HOUR); 3]);
+        assert_eq!(["Weekly Opus Limit", "semanal"].map(length), [Some(WEEK); 2]);
+        assert_eq!(["15 horas", "monthly", "", "five hours"].map(length), [None; 4]);
+    }
+
+    #[test]
+    fn pace_projects_only_when_enough_time_has_passed() {
+        let (now, span) = (1_800_000_000.0, 5.0 * HOUR);
+        let at = |left: f64, remaining: f64| pace("5 horas", remaining, Some(now + left * span), now, now).unwrap();
+        assert_eq!(at(0.95, 10.0), Pace { even: 95, out_at: None, left_at_reset: None });
+        assert_eq!(at(0.5, 80.0), Pace { even: 50, out_at: None, left_at_reset: Some(60) });
+        assert_eq!(at(0.5, 20.0), Pace { even: 50, out_at: Some(1_800_002_250), left_at_reset: None });
+        assert_eq!(at(0.05, 4.0), Pace { even: 5, out_at: None, left_at_reset: None });
+        assert_eq!(pace("5 horas", 50.0, Some(now - 1.0), now, now), None);
+    }
+
+    #[test]
+    fn a_limit_of_one_model_is_told_apart() {
+        let window = |name: &str| Window {
+            name: Some(name.into()),
+            remaining: 1.0,
+            resets_at: Cell::Null,
+            resets: None,
+            observed_at: 0.0,
+            id: 1,
+            source: String::new(),
+        };
+        assert!(window("Claude / Weekly Opus Limit Remaining").is_of_one_model("claude"));
+        assert!(window("Weekly limits").is_of_one_model("claude"));
+        for name in ["Claude / Weekly Limit Remaining", "Biweekly Opus", "semanal"] {
+            assert!(!window(name).is_of_one_model("claude"), "{name}");
+        }
+        assert!(!window("Weekly Opus").is_of_one_model("codex"));
+    }
+}

@@ -57,7 +57,7 @@ pub fn requested(words: &[&str]) -> bool {
 pub fn run(plain: bool) -> ExitCode {
     let status = parse(&input());
     let home = config::home();
-    let line = render(&status, &Texts::new(config::language(&home)), &Theme::for_status_line(plain));
+    let line = render(&status, Texts::of(config::language(&home)), &Theme::for_status_line(plain));
     let mut out = stdout().lock();
     let _ = out.write_all((line + "\n").as_bytes()).and_then(|()| out.flush());
     let _ = keep(&home, &status);

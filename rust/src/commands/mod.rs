@@ -1,27 +1,23 @@
 //! The commands that run here. Each one returns nothing when it meets something it does not know, and the request
 //! then goes to the Python engine untouched.
 
+mod app;
 mod lists;
 mod notes;
 mod quota;
-mod search;
+pub mod search;
 mod show;
-mod today;
+pub mod today;
 
 use std::io::{Write, stdout};
-use std::path::PathBuf;
 use std::process::ExitCode;
 
-use serde_json::{Map, Value};
-
-use crate::config;
-use crate::db::{Cell, Db};
+use crate::config::home;
+use crate::db::Cell;
 use crate::json::float;
-use crate::messages::Texts;
+use crate::session::Session;
 use crate::term::Theme;
-use crate::text::{is_blank, is_space, lines, squeeze};
-
-const WAIT_MS: i32 = 30_000;
+use crate::text::{is_blank, lines, squeeze};
 
 pub fn run(words: &[&str]) -> Option<ExitCode> {
     // --plain is accepted anywhere before `--`, except for the words that `gh` receives.
@@ -29,22 +25,25 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
     if *first == "gh" || words.contains(&"--") {
         return None;
     }
+    if let ["app" | "ui", ref args @ ..] = words[..] {
+        return app::run(words[0] == "app", app::port(args)?);
+    }
     let rest: Vec<&str> = words.iter().copied().filter(|word| *word != "--plain").collect();
     let theme = || Theme::for_stdout(words.len() != rest.len());
     let text = match rest[..] {
-        ["list", ref args @ ..] => lists::list(&lists::ListArgs::parse(args)?, &Session::open()?, &theme())?,
-        ["sessions"] => lists::sessions(&Session::open()?, &theme())?,
-        ["show", "--json", task] | ["show", task, "--json"] => show::json(value(task)?, &Session::open()?)?,
-        ["show", task] => show::show(value(task)?, &Session::open()?, &theme())?,
-        ["search", ref args @ ..] => search::search(&search::SearchArgs::parse(args)?, &Session::open()?, &theme())?,
-        ["today"] => today::today(&Session::open()?, &theme())?,
-        ["today", "--json"] => today::json(&Session::open()?)?,
-        ["quota"] | ["quota", "show"] => quota::quota(&Session::open()?, &theme())?,
-        ["note", "list"] => notes::list("chorastra", &Session::open()?, &theme())?,
-        ["note", "list", "--project", project] => notes::list(value(project)?, &Session::open()?, &theme())?,
-        ["note", "show", id] => notes::show(id, &Session::open()?, &theme())?,
-        ["memory", "pending"] => notes::pending(&Session::open()?, &theme())?,
-        ["memory", "brief", ref args @ ..] => notes::brief(&notes::BriefArgs::parse(args)?, &Session::open()?, &theme())?,
+        ["list", ref args @ ..] => lists::list(&lists::ListArgs::parse(args)?, &Session::open(&home())?, &theme())?,
+        ["sessions"] => lists::sessions(&Session::open(&home())?, &theme())?,
+        ["show", "--json", task] | ["show", task, "--json"] => show::json(value(task)?, &Session::open(&home())?)?,
+        ["show", task] => show::show(value(task)?, &Session::open(&home())?, &theme())?,
+        ["search", ref args @ ..] => search::search(&search::SearchArgs::parse(args)?, &Session::open(&home())?, &theme())?,
+        ["today"] => today::today(&Session::open(&home())?, &theme())?,
+        ["today", "--json"] => today::json(&Session::open(&home())?)?,
+        ["quota"] | ["quota", "show"] => quota::quota(&Session::open(&home())?, &theme())?,
+        ["note", "list"] => notes::list("chorastra", &Session::open(&home())?, &theme())?,
+        ["note", "list", "--project", project] => notes::list(value(project)?, &Session::open(&home())?, &theme())?,
+        ["note", "show", id] => notes::show(id, &Session::open(&home())?, &theme())?,
+        ["memory", "pending"] => notes::pending(&Session::open(&home())?, &theme())?,
+        ["memory", "brief", ref args @ ..] => notes::brief(&notes::BriefArgs::parse(args)?, &Session::open(&home())?, &theme())?,
         _ => return None,
     };
     Some(print(&text))
@@ -69,37 +68,6 @@ fn print(text: &str) -> ExitCode {
     }
 }
 
-/// The open database with the settings and the language of the texts.
-struct Session {
-    db: Db,
-    texts: Texts,
-    settings: Map<String, Value>,
-}
-
-impl Session {
-    /// Only with sound settings and an up-to-date database: the engine creates, migrates and explains the rest.
-    fn open() -> Option<Self> {
-        let home: PathBuf = config::home();
-        let settings = config::sound(&home)?;
-        let db = Db::open(&config::database(&home), WAIT_MS).ok()?;
-        let has = |table: &str, column: &str| db.columns(table).iter().any(|name| name == column);
-        if !(has("tasks", "meta") && has("attempts", "superseded_by") && has("session_fork", "parent") && has("notes", "state")) {
-            return None;
-        }
-        Some(Session { db, texts: Texts::new(config::language(&home)), settings })
-    }
-
-    fn status(&self, status: &str) -> String {
-        let status = status.trim_matches(is_space);
-        let known = status.to_lowercase();
-        match known.as_str() {
-            "cancelled" | "completed" | "failed" | "interrupted" | "partial" | "queued" | "rate_limited" | "running" | "succeeded"
-            | "timeout" | "waiting_quota" => self.texts.get(&format!("cli_status_{known}")).to_owned(),
-            _ => status.to_owned(),
-        }
-    }
-}
-
 fn model_name(provider: &str) -> &str {
     match provider {
         "codex" => "Codex",
@@ -121,7 +89,7 @@ fn shown(cell: &Cell) -> String {
 }
 
 /// Name a chat after its first message: the opening line without list marks, cut at a word.
-fn title(message: &str) -> String {
+pub fn title(message: &str) -> String {
     let line = lines(message).into_iter().find(|line| !is_blank(line)).map(squeeze).unwrap_or_default();
     let line = line.trim_start_matches(['#', '*', '-', '>', ' ']);
     if line.chars().count() <= 60 {

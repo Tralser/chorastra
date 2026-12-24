@@ -28,8 +28,10 @@ struct Task {
     meta: Map<String, Value>,
 }
 
+type Changed<'a> = &'a dyn Fn(&str, f64) -> Option<bool>;
+
 /// Something that waits, with its place in the list.
-struct Item {
+pub struct Item {
     at: f64,
     fields: Map<String, Value>,
 }
@@ -103,7 +105,7 @@ fn tasks(session: &Session, since: f64) -> Option<Vec<Task>> {
 }
 
 /// Messages left for later: waiting ones, and failed ones until they are dismissed.
-fn later(session: &Session) -> Option<Vec<Map<String, Value>>> {
+pub fn later(session: &Session) -> Option<Vec<Map<String, Value>>> {
     const FIELDS: [&str; 9] = ["id", "project", "session", "kind", "objective", "provider", "due_at", "state", "error"];
     let sql = format!("SELECT {} FROM scheduled WHERE state IN ('waiting','failed') ORDER BY due_at, id", FIELDS.join(", "));
     let rows = session.db.query(&sql, &[]).ok()?;
@@ -118,8 +120,16 @@ fn steps(meta: &Map<String, Value>) -> Option<usize> {
     Some(valid?.into_iter().filter(|&valid| valid).count())
 }
 
-/// Nothing when an agent left changes to compare with the folder, which the engine does.
-fn waiting(session: &Session, later: &[Map<String, Value>], now: f64) -> Option<Vec<Item>> {
+/// Whether an agent may write in the folder of the user.
+fn writes(meta: &Map<String, Value>) -> bool {
+    match (meta.get("modo").and_then(Value::as_str), meta.get("mode").and_then(Value::as_str)) {
+        (Some(mode @ ("preguntar" | "lectura" | "edicion" | "plan")), _) => mode == "edicion",
+        (_, mode) => !matches!(mode, Some("ask" | "read" | "plan")),
+    }
+}
+
+/// `changed` tells whether a finished agent left changes to review. When it does not know, neither does this.
+pub fn waiting(session: &Session, later: &[Map<String, Value>], now: f64, changed: Changed) -> Option<Vec<Item>> {
     let db = &session.db;
     let mut proposals = HashMap::new();
     let proposed = "SELECT ref, count(*) n FROM notes WHERE state='proposed' AND closed_at IS NULL AND ref IS NOT NULL GROUP BY ref";
@@ -155,8 +165,17 @@ fn waiting(session: &Session, later: &[Map<String, Value>], now: f64) -> Option<
                 out.push(Item::new("plan", task, &[("steps", steps.into())]));
             }
         } else if agent && completed && !settled && is_set(work) {
-            if Path::new(work?.as_str()?).is_dir() {
-                return None;
+            let tests = task
+                .meta
+                .get("pruebas")
+                .filter(|tests| is_set(Some(tests)))
+                .map_or(Some(None), |tests| Some(tests.as_object()?.get("copia")))?;
+            let passed = tests.filter(|tests| !tests.is_null()).map_or(Some(None), |tests| {
+                Some(Some(tests.as_object()?.get("rc").is_some_and(|code| code.as_f64() == Some(0.0) || *code == false)))
+            })?;
+            let present = Path::new(work?.as_str()?).is_dir() && writes(&task.meta);
+            if present && out.len() < MAX_ITEMS && changed(&task.id, task.updated_at)? {
+                out.push(Item::new("changes", task, &[("tests", passed.into())]));
             }
         } else if last && matches!(task.status.as_str(), "failed" | "waiting_quota") && now - task.updated_at < FAILED {
             let why = db
@@ -206,9 +225,9 @@ struct Today {
     later: Vec<Map<String, Value>>,
 }
 
-fn build(session: &Session, now: f64) -> Option<Today> {
+fn build(session: &Session, now: f64, changed: Changed) -> Option<Today> {
     let mut later = later(session)?;
-    let mut waiting = waiting(session, &later, now)?;
+    let mut waiting = waiting(session, &later, now, changed)?;
     let more = waiting.len().saturating_sub(MAX_ITEMS);
     waiting.truncate(MAX_ITEMS);
     later.retain(|message| message["state"] == "waiting");
@@ -231,13 +250,19 @@ fn build(session: &Session, now: f64) -> Option<Today> {
     Some(Today { waiting, more, working, later })
 }
 
+/// The commands leave the comparison of folders to the engine.
+const UNKNOWN: Changed = &|_, _| None;
+
 pub fn json(session: &Session) -> Option<String> {
-    let now = now();
-    let today = build(session, now)?;
+    value(session, now(), UNKNOWN).map(|today| pretty(&today))
+}
+
+pub fn value(session: &Session, now: f64, changed: Changed) -> Option<Value> {
+    let today = build(session, now, changed)?;
     let waiting: Vec<Value> = today.waiting.into_iter().map(|item| Value::Object(item.fields)).collect();
-    Some(pretty(&json!({
+    Some(json!({
         "waiting": waiting, "more": today.more, "working": today.working, "later": today.later, "days": fortnight(session, now)?,
-    })))
+    }))
 }
 
 fn detail(item: &Item, session: &Session) -> String {
@@ -262,7 +287,7 @@ fn detail(item: &Item, session: &Session) -> String {
 
 pub fn today(session: &Session, theme: &Theme) -> Option<String> {
     let texts = &session.texts;
-    let today = build(session, now())?;
+    let today = build(session, now(), UNKNOWN)?;
     let look = Row { name_width: NAME_WIDTH, name_tone: Tone::Cream, detail_tone: Tone::Cream };
     let mut rows = Vec::new();
     for work in &today.working {

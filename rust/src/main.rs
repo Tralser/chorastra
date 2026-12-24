@@ -4,6 +4,7 @@
 //! program does not fully recognize, is handed over unchanged to the Python engine. Both share the same database,
 //! settings and texts, so the change is invisible except for the speed.
 
+mod api;
 mod clock;
 mod commands;
 mod config;
@@ -12,6 +13,9 @@ mod engine;
 mod json;
 mod markdown;
 mod messages;
+mod plans;
+mod server;
+mod session;
 mod statusline;
 mod term;
 mod text;

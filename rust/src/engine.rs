@@ -13,7 +13,7 @@ pub fn checkout() -> Option<PathBuf> {
 }
 
 /// The folder that contains the `chorastra` Python package.
-fn package_root() -> Option<PathBuf> {
+pub fn package_root() -> Option<PathBuf> {
     match env::var_os("CHORASTRA_ENGINE") {
         Some(dir) if !dir.is_empty() => Some(PathBuf::from(dir)),
         _ => checkout(),
@@ -32,13 +32,17 @@ fn with_package(path: &Path) -> OsString {
     env::join_paths(dirs).unwrap_or_else(|_| path.into())
 }
 
+/// Python, ready to run a module of the package.
+pub fn python_command(package_root: &Path) -> Command {
+    let mut command = Command::new(python());
+    command.env("PYTHONPATH", with_package(package_root));
+    command
+}
+
 /// Run the request in Python with the same input, output and exit code.
 pub fn hand_over(args: &[OsString]) -> ExitCode {
-    let mut command = Command::new(python());
+    let mut command = package_root().map_or_else(|| Command::new(python()), |root| python_command(&root));
     command.args(["-B", "-m", "chorastra"]).args(args);
-    if let Some(root) = package_root() {
-        command.env("PYTHONPATH", with_package(&root));
-    }
     launch(command)
 }
 

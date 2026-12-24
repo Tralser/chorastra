@@ -1,0 +1,223 @@
+//! The server of the window. It listens on this computer only, answers what is already ported, and passes everything
+//! else on to the Python worker.
+//!
+//! Every `/api` address needs the token of the session. The address of the window carries only a code that works once
+//! and for a short time, and requests that come from another site or for another host are refused.
+
+mod http;
+mod live;
+mod pages;
+mod socket;
+pub mod worker;
+
+use std::collections::HashMap;
+use std::io::{self, BufReader, Read};
+use std::net::{TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use serde_json::{Value, json};
+
+use crate::api;
+use crate::config;
+use crate::messages::Texts;
+use http::{Request, Response};
+use live::Live;
+use worker::Worker;
+
+/// Kept free for another program of the user.
+pub const FORBIDDEN_PORT: u16 = 8080;
+const CODE_LIFE: Duration = Duration::from_secs(30);
+const IDLE: Duration = Duration::from_secs(30);
+const BODY_LIMIT: usize = 100_000;
+/// Files are checked again, each with its own limit, where they are stored.
+const UPLOAD_LIMIT: usize = 20 * 1024 * 1024;
+
+pub struct Server {
+    package: PathBuf,
+    home: PathBuf,
+    port: u16,
+    token: String,
+    codes: Mutex<HashMap<String, Instant>>,
+    worker: Arc<Worker>,
+    live: Arc<Live>,
+}
+
+impl Server {
+    /// Listen on a port and start the worker, without waiting for it.
+    pub fn open(package_root: &Path, home: &Path, port: u16) -> io::Result<(TcpListener, Arc<Self>)> {
+        let listener = socket::listen(port)?;
+        let token = socket::secret()?;
+        let worker = Arc::new(Worker::new(package_root.into(), home, &token));
+        let starting = Arc::clone(&worker);
+        starting.prepare();
+        std::thread::spawn(move || starting.finish());
+        let server = Server {
+            package: package_root.join("chorastra"),
+            home: home.into(),
+            port: listener.local_addr()?.port(),
+            token,
+            codes: Mutex::default(),
+            worker,
+            live: Arc::default(),
+        };
+        Ok((listener, Arc::new(server)))
+    }
+
+    /// The address of the window, with a new code.
+    pub fn address(&self) -> io::Result<String> {
+        let code = socket::secret()?;
+        self.codes.lock().unwrap_or_else(PoisonError::into_inner).insert(code.clone(), Instant::now() + CODE_LIFE);
+        Ok(format!("http://127.0.0.1:{}/#code={code}", self.port))
+    }
+
+    /// Answer every connection until the program ends.
+    pub fn serve(self: Arc<Self>, listener: &TcpListener) {
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else {
+                std::thread::sleep(Duration::from_millis(50));
+                continue;
+            };
+            let server = Arc::clone(&self);
+            // A connection that cannot be answered is closed; the window asks again.
+            let _ = std::thread::Builder::new().spawn(move || server.attend(stream));
+        }
+    }
+
+    fn attend(&self, mut stream: TcpStream) -> io::Result<()> {
+        stream.set_read_timeout(Some(IDLE))?;
+        stream.set_write_timeout(Some(IDLE))?;
+        let mut input = BufReader::new(stream.try_clone()?);
+        let request = match Request::read(&mut input) {
+            Ok(Some(request)) => request,
+            Ok(None) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => return Response::error(400, "HTTP").write(&mut stream),
+            Err(error) => return Err(error),
+        };
+        self.answer(&request, &mut input)?.write(&mut stream)
+    }
+
+    fn answer(&self, request: &Request, input: &mut impl Read) -> io::Result<Response> {
+        let texts = Texts::of(config::language(&self.home));
+        let refuse = |status: u16, key: &str| Ok(Response::error(status, texts.get(key)));
+        if !self.is_own_host(request.header("host").unwrap_or_default()) {
+            return refuse(421, "err_host");
+        }
+        let path = request.path();
+        match request.method.as_str() {
+            "GET" => {
+                if !self.is_own_origin(request) {
+                    return refuse(403, "sec_origin_rejected");
+                }
+                if let Some(page) = pages::serve(&self.package, config::language(&self.home), path) {
+                    return Ok(page);
+                }
+                if !self.has_token(request) {
+                    return refuse(403, "err_token_open");
+                }
+                if path == "/api/app-status" {
+                    return Ok(Response::json(200, &self.worker.status()));
+                }
+                Ok(api::answer(self, path, &|name| request.field(name))
+                    .map(|value| Response::json(200, &value))
+                    .unwrap_or_else(|| self.worker.forward(request, &[])))
+            }
+            "POST" => {
+                let own = self.is_own_origin(request);
+                if own && path == "/api/auth/exchange" {
+                    return self.exchange(request, input);
+                }
+                if !own || !self.has_token(request) {
+                    // Windows drops the answer when part of the request is left unread, so a small one is read first.
+                    if let Some(length) = request.length().filter(|&length| length <= 65_536) {
+                        let _ = read_body(input, length);
+                    }
+                    return refuse(403, if own { "err_token" } else { "sec_origin_rejected" });
+                }
+                let upload = matches!(path, "/api/image" | "/api/attach" | "/api/project-bundle/import");
+                let limit = if upload { UPLOAD_LIMIT } else { BODY_LIMIT };
+                match request.length() {
+                    Some(length) if length <= limit => Ok(self.act(request, &read_body(input, length)?)),
+                    Some(length) => {
+                        if length <= limit + 262_144 {
+                            let _ = read_body(input, length);
+                        }
+                        refuse(413, "err_length")
+                    }
+                    None => refuse(400, "err_length"),
+                }
+            }
+            _ => Ok(Response::error(501, "HTTP")),
+        }
+    }
+
+    /// Something the window asks to do.
+    fn act(&self, request: &Request, body: &[u8]) -> Response {
+        let path = request.path();
+        if path == "/api/app-retry" {
+            self.worker.retry();
+            return Response::json(200, &self.worker.status());
+        }
+        let answer = self.worker.forward(request, body);
+        let restart = |answer: &Response| serde_json::from_slice::<Value>(&answer.body).is_ok_and(|answer| answer["restart"] == true);
+        if path == "/api/app-restart" && answer.status == 200 && restart(&answer) {
+            self.worker.start();
+            return Response::json(200, &self.worker.status());
+        }
+        answer
+    }
+
+    fn is_own_host(&self, host: &str) -> bool {
+        let port = self.port;
+        [format!("127.0.0.1:{port}"), format!("localhost:{port}")].iter().any(|own| host.eq_ignore_ascii_case(own))
+    }
+
+    /// Whether the request comes from this window, or from no page at all.
+    fn is_own_origin(&self, request: &Request) -> bool {
+        let site = request.header("sec-fetch-site").unwrap_or_default().to_ascii_lowercase();
+        let origin = request.header("origin").unwrap_or_default();
+        let own_page = |origin: &str| {
+            let host = ["http://", "https://"].iter().find_map(|scheme| origin.strip_prefix(scheme)).unwrap_or_default();
+            self.is_own_host(host.split('/').next().unwrap_or_default())
+        };
+        matches!(site.as_str(), "" | "same-origin" | "none") && (origin.is_empty() || own_page(origin))
+    }
+
+    fn has_token(&self, request: &Request) -> bool {
+        socket::same(request.header("x-chorastra-token").unwrap_or_default(), &self.token)
+    }
+
+    /// Give the token once for a code that has not expired.
+    fn exchange(&self, request: &Request, input: &mut impl Read) -> io::Result<Response> {
+        let invalid = |status| Ok(Response::error(status, Texts::of(config::language(&self.home)).get("sec_auth_code_invalid")));
+        let Some(length) = request.length().filter(|length| (1..=4096).contains(length)) else { return invalid(400) };
+        let Ok(body) = serde_json::from_slice::<Value>(&read_body(input, length)?) else { return invalid(400) };
+        let mut codes = self.codes.lock().unwrap_or_else(PoisonError::into_inner);
+        codes.retain(|_, expires| *expires > Instant::now());
+        let known = body["code"].as_str().and_then(|code| codes.keys().find(|known| socket::same(code, known)).cloned());
+        let Some(known) = known else { return invalid(403) };
+        codes.remove(&known);
+        Ok(Response::json(200, &json!({"token": self.token})))
+    }
+}
+
+impl api::Surroundings for Server {
+    fn home(&self) -> &Path {
+        &self.home
+    }
+
+    fn news(&self) -> Arc<Value> {
+        self.live.news(&self.worker)
+    }
+
+    fn changed(&self, task: &str, updated_at: f64) -> Option<bool> {
+        self.live.changed(&self.worker, task, updated_at)
+    }
+}
+
+fn read_body(input: &mut impl Read, length: usize) -> io::Result<Vec<u8>> {
+    let mut body = Vec::new();
+    input.take(length as u64).read_to_end(&mut body)?;
+    if body.len() == length { Ok(body) } else { Err(io::ErrorKind::UnexpectedEof.into()) }
+}

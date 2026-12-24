@@ -1,0 +1,42 @@
+//! What every answer needs: the database, the settings and the texts.
+
+use std::path::Path;
+
+use serde_json::{Map, Value};
+
+use crate::config;
+use crate::db::Db;
+use crate::messages::Texts;
+use crate::text::is_space;
+
+const WAIT_MS: i32 = 30_000;
+
+/// The open database with the settings and the language of the texts.
+pub struct Session {
+    pub db: Db,
+    pub texts: &'static Texts,
+    pub settings: Map<String, Value>,
+}
+
+impl Session {
+    /// Only with sound settings and an up-to-date database: the engine creates, migrates and explains the rest.
+    pub fn open(home: &Path) -> Option<Self> {
+        let settings = config::sound(home)?;
+        let db = Db::open(&config::database(home), WAIT_MS).ok()?;
+        let has = |table: &str, column: &str| db.columns(table).iter().any(|name| name == column);
+        if !(has("tasks", "meta") && has("attempts", "superseded_by") && has("session_fork", "parent") && has("notes", "state")) {
+            return None;
+        }
+        Some(Session { db, texts: Texts::of(config::language(home)), settings })
+    }
+
+    pub fn status(&self, status: &str) -> String {
+        let status = status.trim_matches(is_space);
+        let known = status.to_lowercase();
+        match known.as_str() {
+            "cancelled" | "completed" | "failed" | "interrupted" | "partial" | "queued" | "rate_limited" | "running" | "succeeded"
+            | "timeout" | "waiting_quota" => self.texts.get(&format!("cli_status_{known}")).to_owned(),
+            _ => status.to_owned(),
+        }
+    }
+}

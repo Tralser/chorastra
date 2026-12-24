@@ -37,12 +37,12 @@ jobs:
         shell: bash
         run: |
           cargo fmt --check
-          cargo clippy --locked -- -D warnings
+          cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
           cargo build --release --locked
 
       - name: Compare with the Python engine
-        run: python -B -m unittest tests.test_rust_parity
+        run: python -B -m unittest tests.test_rust_parity tests.test_rust_server
 
       - name: Run the contract with the Rust program
         shell: bash

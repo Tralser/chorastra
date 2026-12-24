@@ -1,0 +1,47 @@
+//! What the window reads most often, answered here. Each answer is nothing when it meets something this program does
+//! not know, and the Python worker then gives it.
+
+mod chats;
+mod state;
+
+use std::path::Path;
+use std::sync::Arc;
+
+use serde_json::{Value, json};
+
+use crate::clock::now;
+use crate::commands::{search, today};
+use crate::db::Cell;
+use crate::json::record;
+use crate::session::Session;
+
+/// What an answer can ask to the server that needs it.
+pub trait Surroundings {
+    fn home(&self) -> &Path;
+    /// The latest news of the worker about readings, local models and clients.
+    fn news(&self) -> Arc<Value>;
+    /// Whether a finished agent left changes to review.
+    fn changed(&self, task: &str, updated_at: f64) -> Option<bool>;
+}
+
+pub fn answer(around: &impl Surroundings, path: &str, field: &dyn Fn(&str) -> Option<String>) -> Option<Value> {
+    let open = || Session::open(around.home());
+    let text = |name: &str| field(name).unwrap_or_default();
+    match path {
+        "/api/state" => state::state(&open()?, around),
+        "/api/events" => events(&open()?, &field("since").unwrap_or_else(|| "0".into())),
+        "/api/sessions" => chats::list(&open()?),
+        "/api/session" => chats::turns(&open()?, &text("project"), &text("session")),
+        "/api/today" => today::value(&open()?, now(), &|task, at| around.changed(task, at)),
+        "/api/search" => search::value(&open()?, &text("q"), field("project").as_deref()),
+        _ => chats::task(&open()?, path.strip_prefix("/api/task/")?),
+    }
+}
+
+fn events(session: &Session, since: &str) -> Option<Value> {
+    let since: i64 = since.bytes().all(|b| b.is_ascii_digit()).then(|| since.parse().ok())??;
+    let names = ["seq", "ts", "task_id", "attempt_id", "type"];
+    let sql = "SELECT seq, ts, task_id, attempt_id, type FROM events WHERE seq>? ORDER BY seq LIMIT 300";
+    let rows = session.db.query(sql, &[Cell::Int(since)]).ok()?;
+    rows.iter().map(|row| Some(json!(record(&names, row)?))).collect()
+}

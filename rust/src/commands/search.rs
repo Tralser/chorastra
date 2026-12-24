@@ -2,8 +2,11 @@
 
 use std::collections::HashMap;
 
-use super::{Session, count, shown, value};
+use serde_json::{Value, json};
+
+use super::{Session, count, shown, value as word};
 use crate::db::Cell;
+use crate::json::from_cell;
 use crate::term::{Icon, Row, Theme, Tone};
 use crate::text::{fold, is_space, squeeze};
 
@@ -21,16 +24,21 @@ impl SearchArgs {
         let mut args = args.iter();
         while let Some(arg) = args.next() {
             match *arg {
-                "--project" => project = Some(value(args.next()?).filter(|name| is_name(name))?.to_owned()),
+                "--project" => project = Some(word(args.next()?).filter(|name| is_name(name))?.to_owned()),
                 "-n" => limit = count(args.next()?).filter(|&n| n > 0)?,
-                _ if text.is_none() => text = Some(value(arg)?),
+                _ if text.is_none() => text = Some(word(arg)?),
                 _ => return None,
             }
         }
-        let text = text?.trim_matches(is_space);
+        Self::new(text?, project, limit as usize)
+    }
+
+    /// Nothing for a search that is too short, which the engine explains.
+    fn new(text: &str, project: Option<String>, limit: usize) -> Option<Self> {
+        let text = text.trim_matches(is_space);
         let needles = needles(&fold(text));
         let long = |text: &str| text.chars().nth(1).is_some();
-        (long(text) && needles.iter().any(|needle| long(needle))).then_some(SearchArgs { needles, project, limit: limit as usize })
+        (long(text) && needles.iter().any(|needle| long(needle))).then_some(SearchArgs { needles, project, limit })
     }
 }
 
@@ -60,22 +68,37 @@ fn needles(text: &str) -> Vec<String> {
 }
 
 struct Hit {
-    chat: String,
-    about: String,
+    chat: [Cell; 2],
+    task: Option<String>,
+    place: &'static str,
     fragment: String,
-    at: f64,
+    at: Cell,
 }
 
-pub fn search(args: &SearchArgs, session: &Session, theme: &Theme) -> Option<String> {
+/// The same search for the window.
+pub fn value(session: &Session, text: &str, project: Option<&str>) -> Option<Value> {
+    let project = project.map_or(Some(None), |name| is_name(name).then(|| Some(name.to_owned())))?;
+    let hits = find(&SearchArgs::new(text, project, 30)?, session)?;
+    let show = |hit: Hit| {
+        Some(json!({
+            "project": from_cell(&hit.chat[0])?, "session": from_cell(&hit.chat[1])?, "task_id": hit.task, "campo": hit.place,
+            "fragmento": hit.fragment, "created_at": from_cell(&hit.at)?,
+        }))
+    };
+    hits.into_iter().map(show).collect()
+}
+
+fn find(args: &SearchArgs, session: &Session) -> Option<Vec<Hit>> {
     let mut hits = Vec::new();
     // The first of the longest ones is what the fragment shows.
     let longest = args.needles.iter().rev().max_by_key(|needle| needle.chars().count())?;
-    let mut look = |text: &str, chat: &[Cell], about: &str, at: &Cell| -> Option<bool> {
+    let mut look = |text: &str, chat: &[Cell], task: Option<&str>, place: &'static str, at: &Cell| -> Option<bool> {
         let folded = fold(text);
         let found = args.needles.iter().all(|needle| folded.contains(needle.as_str()));
         if found {
-            let chat = format!("{}/{}", shown(&chat[0]), shown(&chat[1]));
-            hits.push(Hit { chat, about: about.to_owned(), fragment: fragment(text, &folded, longest), at: at.number()? });
+            at.number()?;
+            let (chat, fragment) = ([chat[0].clone(), chat[1].clone()], fragment(text, &folded, longest));
+            hits.push(Hit { chat, task: task.map(str::to_owned), place, fragment, at: at.clone() });
         }
         Some(found)
     };
@@ -84,7 +107,7 @@ pub fn search(args: &SearchArgs, session: &Session, theme: &Theme) -> Option<Str
     if !session.db.columns("session_meta").is_empty() {
         let titles = "SELECT project, session, title, updated_at FROM session_meta WHERE title IS NOT NULL AND (? IS NULL OR project=?)";
         for row in session.db.query(titles, &filter).ok()? {
-            look(row[2].text(), &row, "[titulo]", &row[3])?;
+            look(row[2].text(), &row, None, "titulo", &row[3])?;
         }
     }
     let mut answers: HashMap<String, Vec<Cell>> = HashMap::new();
@@ -99,15 +122,21 @@ pub fn search(args: &SearchArgs, session: &Session, theme: &Theme) -> Option<Str
                  coalesce(json_extract(meta, '$.session'), '')<>'' AND (? IS NULL OR json_extract(meta, '$.project')=?)";
     for row in session.db.query(tasks, &filter).ok()? {
         let id = row[2].text();
-        look(row[3].text(), &row, &format!("[pregunta] {id}"), &row[4])?;
+        look(row[3].text(), &row, Some(id), "pregunta", &row[4])?;
         for answer in answers.get(id).into_iter().flatten() {
-            if look(answer.text(), &row, &format!("[respuesta] {id}"), &row[4])? {
+            if look(answer.text(), &row, Some(id), "respuesta", &row[4])? {
                 break;
             }
         }
     }
-    hits.sort_by(|a, b| b.at.total_cmp(&a.at));
+    let at = |hit: &Hit| hit.at.number().unwrap_or(0.0);
+    hits.sort_by(|a, b| at(b).total_cmp(&at(a)));
     hits.truncate(args.limit);
+    Some(hits)
+}
+
+pub fn search(args: &SearchArgs, session: &Session, theme: &Theme) -> Option<String> {
+    let hits = find(args, session)?;
 
     let texts = &session.texts;
     let count = texts.count("cli_search_count", hits.len() as i64);
@@ -118,7 +147,9 @@ pub fn search(args: &SearchArgs, session: &Session, theme: &Theme) -> Option<Str
     }
     for hit in &hits {
         let look = Row { name_width: 20, name_tone: Tone::Brass, detail_tone: Tone::Muted };
-        out.extend(theme.row(&theme.icon(Icon::Local), &hit.chat, &hit.about, &look));
+        let chat = format!("{}/{}", shown(&hit.chat[0]), shown(&hit.chat[1]));
+        let about = format!("[{}]{}", hit.place, hit.task.as_ref().map(|task| format!(" {task}")).unwrap_or_default());
+        out.extend(theme.row(&theme.icon(Icon::Local), &chat, &about, &look));
         out.extend(theme.wrap(&hit.fragment, 4, Tone::Cream));
     }
     out.push(String::new());

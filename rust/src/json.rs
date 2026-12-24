@@ -1,6 +1,6 @@
 //! JSON and decimal numbers written the way the Python engine writes them, two spaces per level.
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::db::Cell;
 
@@ -55,6 +55,65 @@ fn write(value: &Value, level: usize, out: &mut String) {
     }
 }
 
+/// In a single line.
+pub fn line(value: &Value) -> String {
+    let mut out = String::new();
+    write_line(value, &|text, out| out.push_str(&Value::from(text).to_string()), &mut out);
+    out
+}
+
+/// In a single line with every other alphabet escaped.
+pub fn ascii_line(value: &Value) -> String {
+    let mut out = String::new();
+    let quoted = |text: &str, out: &mut String| {
+        for ch in Value::from(text).to_string().chars() {
+            if ch.is_ascii() && ch != '\u{7f}' {
+                out.push(ch);
+            } else {
+                out.extend(ch.encode_utf16(&mut [0; 2]).iter().map(|unit| format!("\\u{unit:04x}")));
+            }
+        }
+    };
+    write_line(value, &quoted, &mut out);
+    out
+}
+
+fn write_line(value: &Value, quoted: &dyn Fn(&str, &mut String), out: &mut String) {
+    match value {
+        Value::String(text) => quoted(text, out),
+        Value::Array(items) => {
+            out.push('[');
+            for (n, item) in items.iter().enumerate() {
+                out.push_str(if n > 0 { ", " } else { "" });
+                write_line(item, quoted, out);
+            }
+            out.push(']');
+        }
+        Value::Object(fields) => {
+            out.push('{');
+            for (n, (name, item)) in fields.iter().enumerate() {
+                out.push_str(if n > 0 { ", " } else { "" });
+                quoted(name, out);
+                out.push_str(": ");
+                write_line(item, quoted, out);
+            }
+            out.push('}');
+        }
+        Value::Number(n) if n.is_f64() => out.push_str(&float(n.as_f64().unwrap_or_default())),
+        _ => out.push_str(&value.to_string()),
+    }
+}
+
+/// A row with the names of its columns.
+pub fn record(names: &[&str], row: &[Cell]) -> Option<Map<String, Value>> {
+    names.iter().zip(row).map(|(name, cell)| Some(((*name).to_owned(), from_cell(cell)?))).collect()
+}
+
+/// The object kept in a text column. Empty when there is nothing in it, and nothing when it is something else.
+pub fn object(cell: &Cell) -> Option<Map<String, Value>> {
+    if cell.text().is_empty() { Some(Map::new()) } else { serde_json::from_str(cell.text()).ok() }
+}
+
 /// Nothing for an infinite number, which JSON cannot hold.
 pub fn from_cell(cell: &Cell) -> Option<Value> {
     Some(match cell {
@@ -89,5 +148,12 @@ mod tests {
             pretty(&json!({"a": [], "b": [1, {"ñ": 2.0}], "c": {}})),
             "{\n  \"a\": [],\n  \"b\": [\n    1,\n    {\n      \"ñ\": 2.0\n    }\n  ],\n  \"c\": {}\n}"
         );
+    }
+
+    #[test]
+    fn single_lines_can_keep_or_escape_other_alphabets() {
+        let value = json!({"ñ": ["a\"\n", 1.0, null], "🎵": {}, "x": []});
+        assert_eq!(line(&value), "{\"ñ\": [\"a\\\"\\n\", 1.0, null], \"🎵\": {}, \"x\": []}");
+        assert_eq!(ascii_line(&value), "{\"\\u00f1\": [\"a\\\"\\n\", 1.0, null], \"\\ud83c\\udfb5\": {}, \"x\": []}");
     }
 }

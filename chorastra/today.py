@@ -21,7 +21,7 @@ LIVE = ("queued", "starting", "running")
 _changed: dict[tuple[str, float], bool] = {}         # a finished copy is compared with the folder only once
 
 
-def _has_changes(tid: str, updated_at: float, info: dict) -> bool:
+def has_changes(tid: str, updated_at: float, info: dict) -> bool:
     key = (tid, updated_at)
     if key not in _changed:
         if len(_changed) > 500:
@@ -77,7 +77,7 @@ def waiting(store, now: float) -> list[dict]:
         elif t["kind"] == "agent" and t["status"] == "completed" and not settled and isinstance(info, dict) and info.get("work"):
             if Path(info["work"]).is_dir() and writes(legacy_agent_mode(meta)):
                 tests = (meta.get("pruebas") or {}).get("copia")
-                if len(out) < MAX_ITEMS and _has_changes(t["id"], t["updated_at"], info):
+                if len(out) < MAX_ITEMS and has_changes(t["id"], t["updated_at"], info):
                     out.append(_item("changes", t, tests=None if tests is None else tests.get("rc") == 0))
         elif last and t["status"] in ("failed", "waiting_quota") and now - t["updated_at"] < FAILED_S:
             why = store.query("SELECT provider, status, error_class FROM attempts WHERE task_id=? ORDER BY rowid DESC LIMIT 1", (t["id"],))

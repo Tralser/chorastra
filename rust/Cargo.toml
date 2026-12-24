@@ -8,7 +8,7 @@ description = "Your AIs, one stellar chorus."
 publish = false
 
 [dependencies]
-serde_json = { version = "1", features = ["preserve_order"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 
 [profile.release]
 lto = true

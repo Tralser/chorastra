@@ -62,17 +62,19 @@ def known_state(name: str) -> str:
     return _states.get(name, ("", 0))[0]
 
 
+def reported(client: str) -> str | None:
+    """Why a client cannot be used, as far as its own answers since this program started tell."""
+    state = known_state(client)
+    if state in (SIGNED_OUT, NO_PLAN):
+        return state
+    return NO_PLAN if time.time() - _without_windows.get(client, 0) < NO_PLAN_S else None
+
+
 def known(store, adapter) -> str | None:
     """`signed_out`, `no_plan` or None (usable, or not known yet), from what is already recorded."""
     if not adapter.commercial or adapter.simulated:
         return None
-    client = adapter.account_key
-    state = known_state(client)
-    if state in (SIGNED_OUT, NO_PLAN):
-        return state
-    if time.time() - _without_windows.get(client, 0) < NO_PLAN_S or _plan_refused(store, adapter.name):
-        return NO_PLAN
-    return None
+    return reported(adapter.account_key) or (NO_PLAN if _plan_refused(store, adapter.name) else None)
 
 
 def blocked(store, adapter) -> str | None:

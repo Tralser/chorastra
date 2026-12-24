@@ -1,5 +1,7 @@
 //! The English and Spanish texts, shared with the Python engine.
 
+use std::sync::OnceLock;
+
 use serde_json::{Map, Value};
 
 const ENGLISH: &str = include_str!("../../chorastra/messages_en.json");
@@ -8,7 +10,13 @@ const SPANISH: &str = include_str!("../../chorastra/messages_es.json");
 pub struct Texts(Map<String, Value>);
 
 impl Texts {
-    pub fn new(language: &str) -> Self {
+    /// The texts of a language, read once.
+    pub fn of(language: &str) -> &'static Self {
+        static READ: [OnceLock<Texts>; 2] = [OnceLock::new(), OnceLock::new()];
+        READ[usize::from(language == "es")].get_or_init(|| Texts::new(language))
+    }
+
+    fn new(language: &str) -> Self {
         let source = if language == "es" { SPANISH } else { ENGLISH };
         Texts(serde_json::from_str(source).expect("the texts are checked when the program is built"))
     }
