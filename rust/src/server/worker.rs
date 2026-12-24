@@ -160,14 +160,31 @@ impl Worker {
         match self.ask(port, &request.method, &request.target, &headers, body, ANSWER) {
             Ok(answer) => answer,
             Err(_) => {
+                let closed = self.has_closed(port);
                 let mut state = self.state();
-                if state.port == Some(port) && state.child.as_mut().is_none_or(|child| !matches!(child.try_wait(), Ok(None))) {
+                if closed && state.port == Some(port) {
                     state.port = None;
                     state.error = texts.get("err_app_closed").into();
                 }
                 Response::error(503, if state.error.is_empty() { texts.get("err_server_down") } else { &state.error })
             }
         }
+    }
+
+    /// Whether the worker on this port has ended. Its connections close a moment before the system says so.
+    fn has_closed(&self, port: u16) -> bool {
+        for _ in 0..25 {
+            let mut state = self.state();
+            if state.port != Some(port) {
+                return false;
+            }
+            if state.child.as_mut().is_none_or(|child| !matches!(child.try_wait(), Ok(None))) {
+                return true;
+            }
+            drop(state);
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
     }
 
     /// A question of this program to the worker. Nothing while it is not ready.

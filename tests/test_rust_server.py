@@ -19,6 +19,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from chorastra import workcopy
+from chorastra.keeper import close_lost
 from chorastra.sessions import turns
 from chorastra.store import Store
 
@@ -94,6 +95,8 @@ class TestSameAnswers(RustServerCase):
         fill(home, seed, 12)
         ids = fill_details(home, seed)
         add_unusual_chats(home)
+        # Every server closes lost attempts when it starts. Done before, the data does not change while it is compared.
+        close_lost(Store(home / "chorastra.db"))
         return home, ids
 
     def compare(self, home: Path, routes: list[str], native: set[str]):
