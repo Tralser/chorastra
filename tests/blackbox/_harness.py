@@ -251,3 +251,15 @@ class MockOllamaServer:
         if self.server:
             self.server.shutdown()
             self.server.server_close()
+
+
+def clean_up(folder, patience: float = 15) -> None:
+    """Delete a temporary folder. The helper of a server that was stopped may still be ending what it was writing."""
+    until = time.monotonic() + patience
+    while True:
+        try:
+            return folder.cleanup()
+        except OSError:
+            if time.monotonic() > until:
+                raise
+            time.sleep(0.1)

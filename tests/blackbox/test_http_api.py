@@ -9,7 +9,7 @@ import zipfile
 from io import BytesIO
 from pathlib import Path
 
-from ._harness import db_query, http_json, http_request, start_ui_server
+from ._harness import clean_up, db_query, http_json, http_request, start_ui_server
 
 
 class BlackBoxHttpApiTests(unittest.TestCase):
@@ -33,7 +33,7 @@ class BlackBoxHttpApiTests(unittest.TestCase):
         for stream in (self.proc.stdout, self.proc.stderr):
             if stream:
                 stream.close()
-        self.tmp.cleanup()
+        clean_up(self.tmp)
 
     def test_auth_exchange_and_foreign_origin_rejection(self):
         # Missing token rejected.

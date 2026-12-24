@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 from urllib.parse import urlencode
 
-from ._harness import MockOllamaServer, http_json, http_request, init_git_repo, start_ui_server
+from ._harness import MockOllamaServer, clean_up, http_json, http_request, init_git_repo, start_ui_server
 
 ROUTES = {
     "GET": """/api/changes /api/undo /api/agent/stream /api/ask/stream /api/commands /api/dirs /api/mentions /api/state
@@ -43,7 +43,7 @@ class HttpRoutesTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(cls.tmp.cleanup)
+        cls.addClassCleanup(clean_up, cls.tmp)
         cls.home = Path(cls.tmp.name) / "home"
         cls.home.mkdir()
         cls.ollama = MockOllamaServer(reply).__enter__()
