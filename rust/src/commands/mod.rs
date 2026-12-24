@@ -2,6 +2,7 @@
 //! then goes to the Python engine untouched.
 
 mod account;
+mod agent;
 mod app;
 mod ask;
 mod ask_args;
@@ -74,6 +75,8 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
         ["apply", ref args @ ..] => return review::apply(args, &home(), plain),
         ["undo", ref args @ ..] => return review::undo(args, &home(), plain),
         ["discard", ref args @ ..] => return review::discard(args, &home(), plain),
+        ["agent", ref args @ ..] => return agent::agent(&agent::AgentArgs::parse(args)?, &home(), plain),
+        ["approve-plan", ref args @ ..] => return agent::approve_plan(args, &home(), plain),
         ["map", ref args @ ..] => return map::map(args, &home(), plain),
         _ => return None,
     };

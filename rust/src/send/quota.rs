@@ -26,7 +26,7 @@ pub struct Answer {
     /// Nothing when a signal ended it.
     pub code: Option<i32>,
     pub output: String,
-    errors: String,
+    pub errors: String,
 }
 
 /// Run a client and wait for its answer. Nothing when it cannot start or takes too long.

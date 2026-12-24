@@ -23,7 +23,7 @@ use crate::send::progress::Progress;
 use crate::send::quota::Access;
 use crate::send::route::{Route, Wish, route as choose};
 use crate::send::run::{Attempt, Task};
-use crate::send::{self, project, quota, run, store};
+use crate::send::{self, process, project, quota, run, store};
 use crate::session::Session;
 use crate::term::{Theme, Tone};
 use crate::text::length;
@@ -319,12 +319,12 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
     let (id, ids) = store::create(&session.db, &new).ok()?;
 
     // From here on the question is recorded, so this program sees it through.
-    send::prepare();
+    process::prepare();
     notes.add(&texts.count_with("cli_task_created", ids.len() as i64, &[("task", &id)]), Tone::Muted);
     notes.say();
     let names: Vec<&str> = chosen.iter().map(|one| model_name(&one.client.provider.name)).collect();
     let streams = chosen.iter().any(|one| one.client.streams());
-    let progress = Progress { theme: &theme, texts, names: names.join(", "), streams, home, attempts: &ids };
+    let progress = Progress { theme: &theme, texts, names: names.join(", "), streams, home, attempts: &ids, are_agents: false };
     let running: Vec<Attempt> =
         ids.iter().zip(&chosen).zip(calls).map(|((id, one), call)| Attempt { id, client: &one.client, call }).collect();
     progress.during(!args.json && !plain, || run::all(&Task { id: &id, home, prompt: &message.text, patience, texts }, &running));

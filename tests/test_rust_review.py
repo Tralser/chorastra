@@ -114,7 +114,7 @@ def clean(folder: Path) -> None:
     for _ in range(20):
         try:
             return shutil.rmtree(folder, onexc=free)
-        except PermissionError:
+        except OSError:                          # something still has a file open, or Windows has not finished deleting it
             time.sleep(0.1)
     shutil.rmtree(folder, onexc=free)
 

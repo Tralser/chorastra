@@ -91,11 +91,13 @@ mod system {
     }
 
     /// Start a program that does not run until it is resumed, so nothing it starts can escape from its job.
-    pub fn start(command: &mut Command) -> io::Result<Started> {
+    /// An attempt has a mark that keeps it from starting others.
+    pub fn start(command: &mut Command, is_attempt: bool) -> io::Result<Started> {
         let child = command.creation_flags(OWN_GROUP | SUSPENDED | NO_WINDOW).spawn()?;
-        // SAFETY: the name ends in zero, and the process handle is valid while `child` lives.
+        // SAFETY: a name ends in zero and lives until the job has it, and the process handle is valid while `child` lives.
         let job = unsafe {
-            let job = Job(CreateJobObjectW(null(), job_name(child.id()).as_ptr()));
+            let name = is_attempt.then(|| job_name(child.id()));
+            let job = Job(CreateJobObjectW(null(), name.as_ref().map_or(null(), |name| name.as_ptr())));
             if !job.0.is_null() {
                 AssignProcessToJobObject(job.0, child.as_raw_handle());
             }
@@ -215,7 +217,7 @@ mod system {
         fn signal(signal: c_int, handler: extern "C" fn(c_int)) -> usize;
     }
 
-    pub fn start(command: &mut Command) -> io::Result<Started> {
+    pub fn start(command: &mut Command, _is_attempt: bool) -> io::Result<Started> {
         // SAFETY: `setsid` may be called between fork and exec, and nothing else happens there.
         unsafe {
             command.pre_exec(|| if setsid() == -1 { Err(io::Error::last_os_error()) } else { Ok(()) });

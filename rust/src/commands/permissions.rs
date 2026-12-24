@@ -36,14 +36,7 @@ pub fn permissions(args: &[&str], home: &Path, plain: bool) -> Option<ExitCode> 
     let mut rules = of(&all, project);
     let is_change = mode.or(tools).or(limit).is_some();
     if let Some(mode) = mode {
-        let mode = match mode {
-            "ask" => "preguntar",
-            "read" => "lectura",
-            "edit" => "edicion",
-            "plan" => "plan",
-            _ => return None,
-        };
-        rules.insert("modo".into(), mode.into());
+        rules.insert("modo".into(), crate::permissions::mode(mode)?.into());
     }
     if let Some(tools) = tools {
         let chosen: Vec<&str> = tools.split(',').collect();

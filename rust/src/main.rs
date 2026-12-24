@@ -4,12 +4,14 @@
 //! program does not fully recognize, is handed over unchanged to the Python engine. Both share the same database,
 //! settings and texts, so the change is invisible except for the speed.
 
+mod agent;
 mod api;
 mod brief;
 mod chats;
 mod clock;
 mod commands;
 mod config;
+mod context;
 mod db;
 mod disk;
 mod engine;

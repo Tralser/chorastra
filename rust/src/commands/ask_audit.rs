@@ -85,8 +85,15 @@ impl Audit<'_> {
         let fields = [("task", task.as_str()), ("op", "critique"), ("source", id), ("provider", name)];
         notes.add(&texts.with("cli_review_task_created", &fields), Tone::Muted);
         notes.say();
-        let progress =
-            Progress { theme: notes.theme, texts, names: model_name(name).into(), streams: client.streams(), home, attempts: &attempts };
+        let progress = Progress {
+            theme: notes.theme,
+            texts,
+            names: model_name(name).into(),
+            streams: client.streams(),
+            home,
+            attempts: &attempts,
+            are_agents: false,
+        };
         let running = [Attempt { id: &attempts[0], client, call }];
         progress.during(!self.plain, || {
             run::all(&Task { id: &task, home, prompt: &prompt, patience: self.patience, texts }, &running);

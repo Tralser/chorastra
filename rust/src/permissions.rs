@@ -10,6 +10,8 @@ use crate::disk;
 use crate::json::pretty;
 
 pub const TOOLS: [&str; 5] = ["Read", "Glob", "Grep", "Edit", "Write"];
+/// What an agent may do, as the user writes it and as it is stored.
+pub const MODES: [(&str, &str); 4] = [("ask", "preguntar"), ("read", "lectura"), ("edit", "edicion"), ("plan", "plan")];
 const KNOWN: [&str; 8] =
     ["modo", "herramientas", "umbral_tokens", "pruebas", "pruebas_timeout_s", "allow_paths", "deny_paths", "memory_budget"];
 
@@ -41,6 +43,11 @@ pub fn of(all: &Map<String, Value>, project: &str) -> Map<String, Value> {
 pub fn save(home: &Path, mut all: Map<String, Value>, project: &str, rules: &Map<String, Value>) -> io::Result<()> {
     all.insert(project.to_owned(), Value::Object(rules.clone()));
     disk::replace(&home.join("permisos.json"), (pretty(&Value::Object(all)) + "\n").as_bytes())
+}
+
+/// The stored name of a mode.
+pub fn mode(named: &str) -> Option<&'static str> {
+    MODES.iter().find(|(name, _)| *name == named).map(|(_, stored)| *stored)
 }
 
 /// The official options that hold a client to a mode. Nothing for a mode that cannot be asked of it.

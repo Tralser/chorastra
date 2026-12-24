@@ -17,7 +17,7 @@ use crate::plans;
 use crate::server::worker::without_window;
 use crate::text::{is_space, length, lines};
 
-const FILE_MAX: u64 = 2_000_000;
+pub const FILE_MAX: u64 = 2_000_000;
 const PRIVATE_FOLDERS: [&str; 9] = [".ssh", ".aws", ".gnupg", ".azure", ".kube", ".docker", "secrets", "credentials", ".state"];
 const PRIVATE_NAMES: [&str; 11] =
     ["credential", "secret", "token", "password", "passwd", ".pem", ".key", "auth.json", ".netrc", ".npmrc", ".pypirc"];
@@ -31,12 +31,15 @@ fn fold(name: &str) -> String {
 pub struct Rules {
     protected: HashSet<String>,
     attachments: PathBuf,
+    /// Where the agents have their copies.
+    copies: PathBuf,
 }
 
 impl Rules {
     pub fn read(home: &Path) -> Option<Self> {
         let protected = crate::config::owner_rules(home, "components")?.iter().map(|name| fold(name)).collect();
-        Some(Rules { protected, attachments: real(home)?.join("adjuntos") })
+        let home = real(home)?;
+        Some(Rules { protected, attachments: home.join("adjuntos"), copies: home.join("work") })
     }
 
     pub fn allows(&self, path: &Path) -> bool {
@@ -45,9 +48,9 @@ impl Rules {
         !parts.iter().any(|part| self.protected.contains(part)) && !parts.windows(2).any(system)
     }
 
-    /// Whether a file may hold credentials, by its name and its folders. The folder of what the user attaches in the
-    /// app says nothing, because it is inside the data folder.
-    fn is_private(&self, path: &Path) -> bool {
+    /// Whether a file may hold credentials, by its name and its folders. The places for what the user attaches in the app
+    /// and for the copies of the agents say nothing, because they are inside the data folder.
+    pub fn is_private(&self, path: &Path) -> bool {
         let name = fold(&path.file_name().unwrap_or_default().to_string_lossy());
         let starts = [".env", "id_rsa", "id_ed25519", "id_ecdsa"].iter().any(|start| name.starts_with(start));
         if starts || PRIVATE_NAMES.iter().any(|part| name.contains(part)) {
@@ -58,7 +61,9 @@ impl Rules {
         let attached = folder.parent() == Some(&self.attachments)
             && digits.len() == 16
             && digits.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-        !attached && path.iter().any(|part| PRIVATE_FOLDERS.contains(&fold(&part.to_string_lossy()).as_str()))
+        let copied = path.strip_prefix(&self.copies).ok().filter(|rest| rest.iter().count() > 0);
+        let own: PathBuf = copied.map_or_else(|| path.into(), |rest| rest.iter().skip(1).collect());
+        !attached && own.iter().any(|part| PRIVATE_FOLDERS.contains(&fold(&part.to_string_lossy()).as_str()))
     }
 
     /// The whole file, if it is a text that may be sent.
@@ -321,7 +326,11 @@ mod tests {
     #[test]
     fn private_files_are_told_by_their_place() {
         let base = if cfg!(windows) { "C:\\" } else { "/" };
-        let rules = Rules { protected: ["strasse".to_owned()].into(), attachments: Path::new(base).join(".state").join("adjuntos") };
+        let rules = Rules {
+            protected: ["strasse".to_owned()].into(),
+            attachments: Path::new(base).join(".state").join("adjuntos"),
+            copies: Path::new(base).join(".state").join("work"),
+        };
         let is_private = |path: &str| rules.is_private(&Path::new(base).join(path));
         assert!(
             ["a/.env.local", "a/My-Token.txt", "Secrets/a.txt", ".state/a.txt", "x/id_rsa", "a.PEM", "\u{17f}ecret.txt"]
@@ -329,6 +338,8 @@ mod tests {
                 .all(is_private)
         );
         assert!(is_private(".state/adjuntos/0123456789abcdef/x/a.txt") && is_private(".state/adjuntos/0123456789abcdef/token.txt"));
+        assert!(is_private(".state/work") && is_private(".state/work/T-1/secrets/a.txt") && is_private(".state/work/T-1/.env"));
+        assert!(!is_private(".state/work/T-1/a/b.py"));
         assert!(!is_private("a/b.py") && !is_private(".state/adjuntos/0123456789abcdef/a.txt"));
         assert!(
             !rules.allows(Path::new("a/Stra\u{df}e/b")) && !rules.allows(Path::new("Windows/System32/x")) && rules.allows(Path::new("a/b"))

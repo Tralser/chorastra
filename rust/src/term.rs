@@ -218,6 +218,10 @@ impl Theme {
         Theme { color: if plain { Color::None } else { color_support(Stream::Out, true) }, unicode: !plain, width: 200 }
     }
 
+    pub fn has_unicode(&self) -> bool {
+        self.unicode
+    }
+
     pub fn has_color(&self) -> bool {
         self.color != Color::None
     }

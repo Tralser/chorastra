@@ -9,7 +9,7 @@ pub mod hash;
 pub mod history;
 pub mod images;
 pub mod local;
-mod process;
+pub mod process;
 pub mod progress;
 pub mod project;
 mod proposals;
@@ -18,5 +18,4 @@ pub mod route;
 pub mod run;
 pub mod store;
 
-pub use process::prepare;
 pub use proposals::keep as keep_proposals;

@@ -1,0 +1,143 @@
+//! The tests that the user approved for a project, run on what an agent did. They cost no tokens.
+
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+use serde_json::{Map, Value, json};
+
+use crate::engine;
+use crate::json::is_set;
+use crate::messages::Texts;
+use crate::plans::program;
+use crate::send::guard::client_environment;
+use crate::send::process;
+use crate::send::run::INTERRUPTED;
+use crate::send::store::three_decimals;
+use crate::text::{is_blank, length, lines};
+
+/// How much of what they write is kept.
+const KEPT_BYTES: u64 = 65_536;
+const KEPT_LINES: usize = 60;
+
+pub struct Tests {
+    words: Vec<String>,
+    seconds: u64,
+}
+
+impl Tests {
+    /// The command of a project. Inside, nothing when it has none. Outside, when the engine has to say what is wrong.
+    pub fn of(rules: &Map<String, Value>) -> Option<Option<Self>> {
+        let Some(words) = rules.get("pruebas").filter(|words| is_set(Some(words))) else { return Some(None) };
+        let words = words.as_array()?.iter().map(|word| word.as_str().map(str::to_owned)).collect::<Option<Vec<_>>>()?;
+        let seconds = rules.get("pruebas_timeout_s").map_or(Some(600), Value::as_u64)?;
+        let sound = words.len() <= 64 && words.iter().all(|word| !word.contains('\0') && length(word) <= 2000) && !is_blank(&words[0]);
+        // The engine knows more ways to name a program with its folder.
+        let named = Path::new(&words[0]);
+        let sound = sound && (named.components().count() < 2 || named.is_absolute() && named.is_file());
+        (sound && (1..=3600).contains(&seconds)).then_some(Some(Tests { words, seconds }))
+    }
+
+    /// Run them in a folder. `kept` is a file for what they write, which is deleted at the end.
+    pub fn run(&self, folder: &Path, kept: &Path, texts: &'static Texts) -> Value {
+        let started = Instant::now();
+        let (code, note) = match self.launch(folder, kept, texts) {
+            Ok(code) => (code, code.is_none().then(|| texts.with("err_tests_time", &[("seconds", &self.seconds.to_string())]))),
+            Err(why) => (None, Some(why)),
+        };
+        let seconds = three_decimals(started.elapsed().as_secs_f64());
+        let written = tail(kept).unwrap_or_default();
+        let _ = std::fs::remove_file(kept);
+        let mut said = lines(&written);
+        said.extend(note.as_deref());
+        json!({"argv": self.words, "rc": code, "duracion": seconds, "salida": said[said.len().saturating_sub(KEPT_LINES)..].join("\n")})
+    }
+
+    /// The same record for tests that could not even start.
+    pub fn without_folder(&self, texts: &'static Texts) -> Value {
+        json!({"argv": self.words, "rc": -1, "duracion": 0.0, "salida": texts.get("err_tests_folder")})
+    }
+
+    /// How they ended, or nothing when they had to be stopped.
+    fn launch(&self, folder: &Path, kept: &Path, texts: &'static Texts) -> Result<Option<i64>, String> {
+        let program = self.program(texts)?;
+        let said = |error: io::Error| error.to_string();
+        let output = std::fs::File::create(kept).map_err(said)?;
+        let errors = output.try_clone().map_err(said)?;
+        let mut command = Command::new(program);
+        command.args(&self.words[1..]).current_dir(folder).env_clear().envs(client_environment());
+        command.stdin(Stdio::null()).stdout(output).stderr(errors);
+        let mut started = process::start(&mut command, false).map_err(said)?;
+        if !started.resume() {
+            started.end();
+            return Err(texts.get("err_tests_start").to_owned());
+        }
+        let begun = Instant::now();
+        loop {
+            match started.child.try_wait().map_err(said)? {
+                Some(status) => return Ok(Some(code(status))),
+                None if begun.elapsed() < Duration::from_secs(self.seconds) && !INTERRUPTED.load(Ordering::Relaxed) => {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                None => {
+                    started.end();
+                    let _ = started.child.wait();
+                    return Ok(None);
+                }
+            }
+        }
+    }
+
+    fn program(&self, texts: &'static Texts) -> Result<PathBuf, String> {
+        let name = self.words[0].as_str();
+        if name.eq_ignore_ascii_case("python") {
+            return python().ok_or_else(|| texts.with("cli_executable_missing", &[("name", name)]));
+        }
+        let named = Path::new(name);
+        let found = if named.is_absolute() { Some(named.to_owned()) } else { program(name) };
+        let path = found.ok_or_else(|| texts.with("cli_executable_missing", &[("name", name)]))?;
+        let shown = path.to_string_lossy();
+        if [".cmd", ".bat"].iter().any(|end| shown.to_lowercase().ends_with(end)) {
+            return Err(texts.with("cli_executable_shim", &[("name", name), ("path", &shown)]));
+        }
+        Ok(path)
+    }
+}
+
+/// The Python of the user: the one of the engine, unless it is the private copy of the installer.
+fn python() -> Option<PathBuf> {
+    let named = PathBuf::from(engine::python());
+    let own = if named.is_absolute() { Some(named).filter(|path| path.is_file()) } else { program(&named.to_string_lossy()) };
+    // Windows has an empty file with this name that only opens its store.
+    let works = |path: &PathBuf| path.metadata().is_ok_and(|about| about.is_file() && about.len() > 0);
+    let is_private = |path: &PathBuf| path.with_file_name("chorastra-runtime.txt").is_file();
+    own.filter(|path| works(path) && !is_private(path)).or_else(|| {
+        let folders = std::env::var_os("PATH")?;
+        let names: &[&str] = if cfg!(windows) { &["python.exe"] } else { &["python3", "python"] };
+        let all = std::env::split_paths(&folders).flat_map(|folder| names.iter().map(move |name| folder.join(name)));
+        all.filter(|path| path.is_absolute()).find(|path| works(path) && !is_private(path))
+    })
+}
+
+#[cfg(windows)]
+fn code(status: std::process::ExitStatus) -> i64 {
+    // A program that breaks ends with a large number, which must not look negative.
+    status.code().map_or(-1, |code| i64::from(code as u32))
+}
+
+#[cfg(unix)]
+fn code(status: std::process::ExitStatus) -> i64 {
+    use std::os::unix::process::ExitStatusExt;
+    status.code().or_else(|| status.signal().map(|signal| -signal)).unwrap_or(-1).into()
+}
+
+fn tail(path: &Path) -> io::Result<String> {
+    let mut file = std::fs::File::open(path)?;
+    let length = file.metadata()?.len();
+    file.seek(SeekFrom::Start(length.saturating_sub(KEPT_BYTES)))?;
+    let mut raw = Vec::new();
+    file.read_to_end(&mut raw)?;
+    Ok(String::from_utf8_lossy(&raw).into_owned())
+}

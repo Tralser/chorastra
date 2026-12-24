@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use super::run::folder;
+use crate::agent::events::{self, Steps};
 use crate::messages::Texts;
 use crate::term::{Theme, Tone, visible_len};
 
@@ -21,6 +22,8 @@ pub struct Progress<'a> {
     pub streams: bool,
     pub home: &'a Path,
     pub attempts: &'a [String],
+    /// Whether they work on files instead of answering.
+    pub are_agents: bool,
 }
 
 impl Progress<'_> {
@@ -34,8 +37,11 @@ impl Progress<'_> {
         std::thread::scope(|scope| {
             scope.spawn(move || {
                 let (started, mut shown) = (Instant::now(), 0);
+                let mut steps = Steps::of(files.first().filter(|_| self.are_agents));
                 loop {
-                    let text = self.theme.truncate(&self.line(started.elapsed(), &files), self.theme.width.saturating_sub(1).max(20));
+                    let text = self
+                        .theme
+                        .truncate(&self.line(started.elapsed(), &files, steps.last()), self.theme.width.saturating_sub(1).max(20));
                     let cells = visible_len(&text);
                     let rest = " ".repeat(shown.max(cells) - cells);
                     let _ = write!(stderr(), "\r{text}{rest}");
@@ -52,7 +58,7 @@ impl Progress<'_> {
         })
     }
 
-    fn line(&self, elapsed: Duration, files: &[PathBuf]) -> String {
+    fn line(&self, elapsed: Duration, files: &[PathBuf], step_now: Option<&str>) -> String {
         let (theme, texts) = (self.theme, self.texts);
         let tokens: i64 = files.iter().filter_map(|file| tokens_so_far(file)).sum();
         let mut parts = vec![
@@ -63,9 +69,15 @@ impl Progress<'_> {
             let fields = [("step", step.as_str()), ("total", total.as_str())];
             parts.push(theme.style(&texts.with("cli_progress_step", &fields), Tone::Brass));
         }
-        let waiting = if self.streams || tokens > 0 { "cli_progress_waiting" } else { "cli_progress_waiting_full" };
+        let waiting = match (self.are_agents, self.streams || tokens > 0) {
+            (true, _) => "cli_progress_agent_running",
+            (_, true) => "cli_progress_waiting",
+            _ => "cli_progress_waiting_full",
+        };
         parts.push(theme.style(texts.get(waiting), Tone::Cyan));
-        if tokens > 0 {
+        if let Some(step) = step_now {
+            parts.push(theme.style(&events::plain(step, theme), Tone::Muted));
+        } else if tokens > 0 {
             parts.push(theme.style(&texts.with("cli_progress_streaming", &[("tokens:,", &texts.number(tokens))]), Tone::Muted));
         }
         format!("  {} {}", theme.spinner(elapsed), parts.join(&theme.dot()))

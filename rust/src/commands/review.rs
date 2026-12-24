@@ -69,7 +69,7 @@ impl<'a> Args<'a> {
 }
 
 /// How the lines without a name look.
-fn plain(tone: Tone) -> Row {
+pub fn plain(tone: Tone) -> Row {
     Row { name_width: 0, name_tone: Tone::Cream, detail_tone: tone }
 }
 
@@ -79,7 +79,7 @@ fn end(text: &str, code: u8) -> ExitCode {
 }
 
 /// Something was written and the rest could not be finished: there is no way back to the engine.
-fn broken(error: impl std::fmt::Display) -> ExitCode {
+pub fn broken(error: impl std::fmt::Display) -> ExitCode {
     eprintln!("Chorastra: {error}");
     ExitCode::from(1)
 }
@@ -93,7 +93,7 @@ fn status_name(texts: &'static Texts, status: Status) -> &'static str {
 }
 
 /// The list of files and then what changed in each one.
-fn show(files: &[File], texts: &'static Texts, theme: &Theme) -> Vec<String> {
+pub fn show(files: &[File], texts: &'static Texts, theme: &Theme) -> Vec<String> {
     if files.is_empty() {
         return vec![theme.style(texts.get("workcopy_no_changes"), Tone::Muted)];
     }
@@ -129,17 +129,20 @@ fn show(files: &[File], texts: &'static Texts, theme: &Theme) -> Vec<String> {
     out
 }
 
+/// The patterns that allow files, and the ones that keep them out of reach.
+pub type Scope = (Vec<String>, Vec<String>);
+
 /// The patterns of the project, of the task and of this request. The ones that allow are taken from the closest place.
-fn scope(home: &Path, work: &Work, args: &Args) -> Option<(Vec<String>, Vec<String>)> {
+pub fn scope(home: &Path, project: &str, own: Option<&Value>, (allowed, denied): (&[&str], &[&str])) -> Option<Scope> {
     fn list<'a>(from: Option<&'a Value>, name: &str) -> Option<Vec<&'a str>> {
         let list = from.and_then(|from| from.get(name)).filter(|list| is_set(Some(list)));
         list.map_or(Some(Vec::new()), |list| list.as_array()?.iter().map(Value::as_str).collect())
     }
     let rules = permissions::read(home)?;
-    let rules = rules.get(permissions::name(work.project()?)?).filter(|rules| rules.is_object());
-    let own = work.meta.get("scope").filter(|own| own.is_object());
-    let allowed = [args.allowed.clone(), list(own, "allow")?, list(rules, "allow_paths")?].into_iter().find(|list| !list.is_empty());
-    let denied = [list(rules, "deny_paths")?, list(own, "deny")?, args.denied.clone()].concat();
+    let rules = rules.get(permissions::name(project)?).filter(|rules| rules.is_object());
+    let own = own.filter(|own| own.is_object());
+    let allowed = [allowed.to_vec(), list(own, "allow")?, list(rules, "allow_paths")?].into_iter().find(|list| !list.is_empty());
+    let denied = [list(rules, "deny_paths")?, list(own, "deny")?, denied.to_vec()].concat();
     Some((normalize(allowed.unwrap_or_default())?, normalize(denied)?))
 }
 
@@ -148,18 +151,19 @@ fn why(blocked: &Blocked, texts: &Texts) -> String {
     texts.with(key, &[("path", &blocked.path), ("pattern", &blocked.pattern)])
 }
 
-fn warnings(out_of_reach: &[Blocked], texts: &Texts, theme: &Theme) -> Vec<String> {
+pub fn warnings(out_of_reach: &[Blocked], texts: &Texts, theme: &Theme) -> Vec<String> {
     let mut out = vec![theme.section(&texts.count("cli_scope_warning_header", out_of_reach.len() as i64))];
     out.extend(out_of_reach.iter().flat_map(|one| theme.row(&theme.icon(Icon::Error), "", &why(one, texts), &plain(Tone::Error))));
     out
 }
 
-/// Whether the tests of the project passed in the copy.
-fn tests(meta: &Map<String, Value>, texts: &Texts, theme: &Theme) -> Option<Vec<String>> {
-    let Some(tests) = meta.get("pruebas").filter(|tests| is_set(Some(tests))).and_then(|tests| tests.get("copia")).filter(|t| !t.is_null())
-    else {
-        return Some(vec![theme.nothing(texts.get("cli_verify_none"))]);
-    };
+/// The record of the tests of the project in the copy.
+pub fn tested(meta: &Map<String, Value>) -> Option<&Value> {
+    meta.get("pruebas").filter(|tests| is_set(Some(tests)))?.get("copia").filter(|tests| !tests.is_null())
+}
+
+/// Whether they passed.
+pub fn tests(tests: &Value, texts: &Texts, theme: &Theme) -> Option<Vec<String>> {
     let words = tests.get("argv").filter(|words| is_set(Some(words)));
     let words: Vec<&str> = words.map_or(Some(Vec::new()), |words| words.as_array()?.iter().map(Value::as_str).collect())?;
     let number = |name: &str, other: &str| match tests.get(name) {
@@ -186,7 +190,7 @@ pub fn changes(args: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
         return Some(print(&pretty(&files.iter().map(File::json).collect())));
     }
     let (texts, theme) = (session.texts, Theme::for_stdout(plain));
-    let (allowed, denied) = scope(home, &work, &args)?;
+    let (allowed, denied) = scope(home, work.project()?, work.meta.get("scope"), (&args.allowed, &args.denied))?;
     let mut out = vec![theme.header(texts.get("cli_changes_title"), &work.task), String::new()];
     let out_of_reach = blocked(files.iter().map(|file| file.path.as_str()), &allowed, &denied);
     if !out_of_reach.is_empty() {
@@ -226,13 +230,16 @@ pub fn apply(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
     let work = Work::of(&session.db, home, &rules, args.task?)?;
     let files = work.changes()?;
     let selection = selection(&args, &files)?;
-    let (allowed, denied) = scope(home, &work, &args)?;
+    let (allowed, denied) = scope(home, work.project()?, work.meta.get("scope"), (&args.allowed, &args.denied))?;
     let out_of_reach = blocked(selection.iter().map(|(path, _)| path.as_str()), &allowed, &denied);
     let is_blocked = |path: &str| out_of_reach.iter().any(|one| one.path == path);
     let (texts, theme) = (session.texts, Theme::for_stdout(is_plain));
     let mut out = vec![theme.header(texts.get("cli_apply_title"), &work.task), String::new()];
     if !args.yes {
-        out.extend(tests(&work.meta, texts, &theme)?);
+        out.extend(match tested(&work.meta) {
+            Some(record) => tests(record, texts, &theme)?,
+            None => vec![theme.nothing(texts.get("cli_verify_none"))],
+        });
         if !out_of_reach.is_empty() {
             out.push(String::new());
             out.extend(warnings(&out_of_reach, texts, &theme));
@@ -271,7 +278,7 @@ pub fn apply(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
     applied.leave_out(out_of_reach.iter().map(|one| (one.path.clone(), why(one, texts))).collect());
     if !applied.files.is_empty() {
         let saved = add_all_to_meta(&session.db, &work.task, "agent.applied", json!({"applied": applied.json(), "undone": null}))
-            .and_then(|()| approve(&session.db, &work.task, "aplicar", Some(&applied.files)));
+            .and_then(|()| approve(&session.db, &work.task, "aplicar", json!({"archivos": applied.files})));
         if let Err(error) = saved {
             return Some(broken(error));
         }
@@ -301,13 +308,15 @@ fn with_conflicts(text: &str, conflicts: &[String], plain: bool) -> ExitCode {
     printed
 }
 
-/// Record what the user decided.
-fn approve(db: &Db, task: &str, action: &str, files: Option<&[String]>) -> Result<(), Error> {
-    let mut approval = json!({"accion": action, "via": "cli", "ts": now()});
-    if let Some(files) = files {
-        approval["archivos"] = json!(files);
-    }
+/// Record what the user decided, with some details.
+pub fn approve(db: &Db, task: &str, action: &str, details: Value) -> Result<(), Error> {
+    let mut approval = object(json!({"accion": action, "via": "cli", "ts": now()}));
+    approval.extend(object(details));
     add_all_to_meta(db, task, &format!("approval.{action}"), json!({ "approval": approval }))
+}
+
+fn object(value: Value) -> Map<String, Value> {
+    if let Value::Object(fields) = value { fields } else { Map::new() }
 }
 
 /// The project whose brief tells what this task did.
@@ -387,7 +396,7 @@ pub fn undo(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
         Err(error) => return Some(broken(error)),
     };
     let saved = add_all_to_meta(&session.db, &task, "agent.undone", json!({"undone": undone.json()}))
-        .and_then(|()| approve(&session.db, &task, "deshacer", Some(&undone.reverted)));
+        .and_then(|()| approve(&session.db, &task, "deshacer", json!({"archivos": undone.reverted})));
     if let Err(error) = saved {
         return Some(broken(error));
     }
@@ -426,7 +435,7 @@ pub fn discard(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
         return Some(broken(error));
     }
     let saved = add_all_to_meta(&session.db, &work.task, "agent.discarded", json!({"discarded": true}))
-        .and_then(|()| approve(&session.db, &work.task, "descartar", None));
+        .and_then(|()| approve(&session.db, &work.task, "descartar", json!({})));
     if let Err(error) = saved {
         return Some(broken(error));
     }

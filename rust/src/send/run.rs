@@ -89,8 +89,12 @@ fn one(db: &Db, task: &Task, attempt: &Attempt) -> Result<(), Trouble> {
     write(&folder, "argv.json", &without_message(&attempt.call, task.prompt))?;
     let mut command = Command::new(&attempt.call.program);
     command.args(&attempt.call.args).env_clear().envs(attempt_environment(&attempt.call.env, task.id, attempt.id));
-    command.current_dir(&folder).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut started = match process::start(&mut command) {
+    command
+        .current_dir(attempt.call.folder.as_ref().unwrap_or(&folder))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut started = match process::start(&mut command, true) {
         Ok(started) => started,
         Err(error) => return close(Outcome::failed("unavailable", error.to_string())),
     };
@@ -258,7 +262,7 @@ mod tests {
     #[test]
     fn the_recorded_command_has_no_message() {
         let args = ["-p", "hello there", "--tools", "", "--settings", "say hello there now", "--mode", "plan"].map(str::to_owned);
-        let call = Call { program: "agy".into(), args: args.into(), input: None, env: Vec::new() };
+        let call = Call { program: "agy".into(), args: args.into(), input: None, env: Vec::new(), folder: None };
         let expected =
             "[\"agy\", \"-p\", \"<11 caracteres>\", \"--tools\", \"\", \"--settings\", \"<19 caracteres>\", \"--mode\", \"plan\"]";
         assert_eq!(without_message(&call, "hello there"), expected);

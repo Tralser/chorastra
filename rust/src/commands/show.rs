@@ -100,7 +100,7 @@ pub fn records(id: &str, session: &Session) -> Option<(Value, Value)> {
 }
 
 /// The tokens an answer used, in one line. Nothing when they are not written as the engine writes them.
-fn used(usage: &str, session: &Session, dot: &str) -> Option<String> {
+pub fn used(usage: &str, session: &Session, dot: &str) -> Option<String> {
     let usage: Map<String, Value> = if usage.is_empty() { Map::new() } else { serde_json::from_str(usage).ok()? };
     let tokens = |key: &str| match usage.get(key) {
         None | Some(Value::Null) => Some(None),
@@ -131,7 +131,7 @@ fn used(usage: &str, session: &Session, dot: &str) -> Option<String> {
 }
 
 /// What the user can do about a failure, for the usual ones.
-fn hint(task: &str, provider: &str, class: &str, error: &str, session: &Session) -> Option<String> {
+pub fn hint(task: &str, provider: &str, class: &str, error: &str, session: &Session) -> Option<String> {
     let texts = &session.texts;
     let paid = matches!(provider, "claude" | "codex" | "agy" | "agy-claude");
     let name = ("provider", model_name(provider));
@@ -165,7 +165,7 @@ fn hint(task: &str, provider: &str, class: &str, error: &str, session: &Session)
 }
 
 /// The answer without the lines where a model proposes something to remember, which are shown elsewhere.
-fn without_proposals(answer: &str) -> String {
+pub fn without_proposals(answer: &str) -> String {
     let (mut in_code, mut kept, mut blank) = (false, Vec::new(), 0);
     for line in lines(answer) {
         let start = line.trim_start_matches(is_space);

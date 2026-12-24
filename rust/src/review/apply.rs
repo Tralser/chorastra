@@ -48,7 +48,7 @@ fn plain(content: &[u8]) -> Vec<u8> {
     out
 }
 
-fn for_windows(content: &[u8]) -> Vec<u8> {
+pub fn for_windows(content: &[u8]) -> Vec<u8> {
     content.iter().flat_map(|&byte| if byte == b'\n' { vec![b'\r', b'\n'] } else { vec![byte] }).collect()
 }
 

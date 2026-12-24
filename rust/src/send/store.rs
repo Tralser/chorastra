@@ -18,7 +18,7 @@ pub fn change<T>(db: &Db, work: impl FnOnce() -> Result<T, Error>) -> Result<T, 
 }
 
 /// `T-20261223-101500-1a2b3c`, in local time.
-fn new_id(kind: char) -> Result<String, Error> {
+pub fn new_id(kind: char) -> Result<String, Error> {
     let mut bytes = [0; 3];
     random(&mut bytes).map_err(|error| Error::new(error.to_string()))?;
     let at = on_calendar(now()).ok_or_else(|| Error::new("no local time"))?;
@@ -50,15 +50,21 @@ pub struct NewTask<'a> {
 
 /// Create a task with its attempts, so that it never exists without them.
 pub fn create(db: &Db, new: &NewTask) -> Result<(String, Vec<String>), Error> {
+    let task = new_id('T')?;
+    Ok((task.clone(), create_as(db, &task, new)?))
+}
+
+/// The same with an identifier chosen before.
+pub fn create_as(db: &Db, task: &str, new: &NewTask) -> Result<Vec<String>, Error> {
     let NewTask { kind, objective, parent, attempts, prompt, meta } = *new;
-    let (task, created) = (new_id('T')?, now());
+    let created = now();
     let ids = attempts.iter().map(|_| new_id('A')).collect::<Result<Vec<_>, _>>()?;
     let (sha, length) = (super::hash::short(prompt), prompt.chars().count() as i64);
     change(db, || {
         db.query(
             "INSERT INTO tasks(id,kind,objective,status,parent_id,created_at,updated_at,meta) VALUES(?,?,?,'queued',?,?,?,?)",
             &[
-                task.as_str().into(),
+                task.into(),
                 kind.into(),
                 objective.into(),
                 parent.map_or(Cell::Null, Cell::from),
@@ -67,13 +73,13 @@ pub fn create(db: &Db, new: &NewTask) -> Result<(String, Vec<String>), Error> {
                 line(meta).as_str().into(),
             ],
         )?;
-        event(db, "task.created", &task, None, json!({ "kind": kind }))?;
+        event(db, "task.created", task, None, json!({ "kind": kind }))?;
         for (id, attempt) in ids.iter().zip(attempts) {
             db.query(
                 "INSERT INTO attempts(id,task_id,provider,model,simulated,status,prompt_sha,prompt_chars) VALUES(?,?,?,?,?,'queued',?,?)",
                 &[
                     id.as_str().into(),
-                    task.as_str().into(),
+                    task.into(),
                     attempt.provider.into(),
                     attempt.model.map_or(Cell::Null, Cell::from),
                     Cell::Int(attempt.simulated.into()),
@@ -81,11 +87,11 @@ pub fn create(db: &Db, new: &NewTask) -> Result<(String, Vec<String>), Error> {
                     Cell::Int(length),
                 ],
             )?;
-            event(db, "attempt.queued", &task, Some(id), json!({ "provider": attempt.provider }))?;
+            event(db, "attempt.queued", task, Some(id), json!({ "provider": attempt.provider }))?;
         }
         Ok(())
     })?;
-    Ok((task, ids))
+    Ok(ids)
 }
 
 /// Add something to what is recorded about a task, without changing its state.
@@ -95,13 +101,18 @@ pub fn add_to_meta(db: &Db, task: &str, kind: &str, name: &str, value: &Value) -
 
 /// The same with several things at once.
 pub fn add_all_to_meta(db: &Db, task: &str, kind: &str, new: Value) -> Result<(), Error> {
+    add_and_tell(db, task, kind, &new, new.clone())
+}
+
+/// The same when the event says something else.
+pub fn add_and_tell(db: &Db, task: &str, kind: &str, new: &Value, told: Value) -> Result<(), Error> {
     change(db, || {
         let rows = db.query("SELECT meta FROM tasks WHERE id=?", &[task.into()])?;
         let mut meta = rows.first().and_then(|row| object(&row[0])).ok_or_else(|| Error::new("no task"))?;
         meta.extend(new.as_object().cloned().unwrap_or_default());
         let cells = [line(&Value::Object(meta)).as_str().into(), Cell::Real(now()), task.into()];
         db.query("UPDATE tasks SET meta=?, updated_at=? WHERE id=?", &cells)?;
-        event(db, kind, task, None, new)
+        event(db, kind, task, None, told)
     })
 }
 
@@ -196,6 +207,16 @@ pub fn finish(db: &Db, task: &str, attempt: &str, outcome: &Outcome) -> Result<(
             ],
         )?;
         event(db, &format!("attempt.{}", outcome.status), task, Some(attempt), json!({ "error_class": outcome.class }))?;
+        roll_up(db, task)
+    })
+}
+
+/// Turn an answer that did not do the task into a failure.
+pub fn reject(db: &Db, task: &str, attempt: &str, why: &str) -> Result<(), Error> {
+    change(db, || {
+        let sql = "UPDATE attempts SET status='failed', error_class='no_changes', error=? WHERE id=?";
+        db.query(sql, &[why.into(), attempt.into()])?;
+        event(db, "attempt.failed", task, Some(attempt), json!({"error_class": "no_changes"}))?;
         roll_up(db, task)
     })
 }

@@ -1,6 +1,7 @@
 //! An outline of Python code: what a file says about itself and the functions and classes at its top level. It reads
 //! just enough of the language to find them, and notices the usual mistakes that keep a file from compiling.
 
+use crate::text::expand_tabs;
 use crate::unicode_tables::{MARKS, contains};
 
 /// What a file declares.
@@ -10,6 +11,16 @@ pub enum Outline {
     Of { purpose: String, symbols: Vec<String> },
 }
 
+/// A function or a class, wherever it is.
+pub struct Definition<'a> {
+    pub name: &'a str,
+    /// The line of its first decorator, if it has any.
+    pub first_line: usize,
+    pub last_line: usize,
+    /// The first line of the text that explains it.
+    pub purpose: String,
+}
+
 /// A statement with all the lines it takes, up to the colon that opens a block if it has one.
 struct Statement {
     indent: usize,
@@ -17,6 +28,8 @@ struct Statement {
     last_line: usize,
     start: usize,
     opens: bool,
+    /// What follows its first colon outside brackets.
+    body: usize,
 }
 
 /// Why the reading stopped.
@@ -78,6 +91,50 @@ pub fn outline(text: &str) -> Option<Outline> {
     Some(Outline::Of { purpose, symbols })
 }
 
+/// Every function and class of a file. Inside, nothing when it does not compile. Outside, when only the engine can tell.
+pub fn definitions(text: &str) -> Option<Option<Vec<Definition<'_>>>> {
+    let statements = match (Reader { text, at: 0, line: 1 }).statements() {
+        Ok(statements) => statements,
+        Err(Stop::Broken) => return Some(None),
+        Err(Stop::Unknown) => return None,
+    };
+    let mut out = Vec::new();
+    for (n, statement) in statements.iter().enumerate() {
+        let Some((_, name)) = definition(&text[statement.start..]) else { continue };
+        if !name.is_ascii() {
+            return None; // such names have several spellings
+        }
+        let body = statements[n + 1..].iter().take_while(|inner| inner.indent > statement.indent);
+        let decorators = statements[..n].iter().rev().take_while(|before| text[before.start..].starts_with('@'));
+        let opening = if statement.opens { statements.get(n + 1)?.start } else { statement.body };
+        let purpose = match opening_text(text, opening) {
+            Ok(purpose) => purpose,
+            Err(Stop::Broken) => return Some(None),
+            Err(Stop::Unknown) => return None,
+        };
+        out.push(Definition {
+            name,
+            first_line: decorators.last().map_or(statement.first_line, |first| first.first_line),
+            last_line: body.last().map_or(statement.last_line, |last| last.last_line),
+            purpose: first_line(&purpose),
+        });
+    }
+    Some(Some(out))
+}
+
+/// The first line that says something in a text whose other lines carry the indent of the code.
+fn first_line(text: &str) -> String {
+    let text = expand_tabs(text, 8);
+    let lines: Vec<&str> = text.split('\n').collect();
+    let first = lines[0].trim_start_matches(' ');
+    if !first.is_empty() {
+        return first.to_owned();
+    }
+    let indent = |line: &&str| line.len() - line.trim_start_matches(' ').len();
+    let margin = lines[1..].iter().filter(|line| indent(line) < line.len()).map(indent).min().unwrap_or(0);
+    lines[1..].iter().find_map(|line| line.get(margin..).filter(|line| !line.is_empty())).unwrap_or_default().to_owned()
+}
+
 /// Whether a statement defines a function or a class, and its name.
 fn definition(statement: &str) -> Option<(&'static str, &str)> {
     let word = |text: &str| text.find(|ch| !is_word(ch)).unwrap_or(text.len());
@@ -107,7 +164,7 @@ fn opening_text(text: &str, start: usize) -> Result<String, Stop> {
     loop {
         reader.skip_spaces();
         match reader.peek() {
-            Some('(') if out.is_empty() => return Err(Stop::Unknown),
+            Some('(') if out.is_empty() && reader.may_open_a_text() => return Err(Stop::Unknown),
             None | Some('\n' | '#' | ';') => return Ok(out),
             Some('\'' | '"') => out += &reader.literal("")?,
             Some(ch) if is_word(ch) => {
@@ -168,6 +225,13 @@ impl<'a> Reader<'a> {
         }
     }
 
+    /// Whether some brackets may have only a text inside.
+    fn may_open_a_text(&self) -> bool {
+        let inside = self.text[self.at..].trim_start_matches(['(', ' ', '\t', '\u{c}', '\n']);
+        let text = inside.strip_prefix(['r', 'R', 'u', 'U']).unwrap_or(inside);
+        text.starts_with(['\'', '"']) || inside.starts_with(['#', '\\'])
+    }
+
     fn skip_comment(&mut self) {
         let rest = &self.text[self.at..];
         self.at += rest.find('\n').unwrap_or(rest.len());
@@ -216,23 +280,24 @@ impl<'a> Reader<'a> {
                 return Err(Stop::Broken);
             }
             let (first_line, start) = (self.line, self.at);
-            let (opens, last_line) = self.statement()?;
-            out.push(Statement { indent, first_line, last_line, start, opens });
+            let (opens, last_line, body) = self.statement()?;
+            out.push(Statement { indent, first_line, last_line, start, opens, body });
         }
         if out.last().is_some_and(|last| last.opens) { Err(Stop::Broken) } else { Ok(out) }
     }
 
-    /// Go past a statement. Whether it ends with a colon, and the line of its last word.
-    fn statement(&mut self) -> Result<(bool, usize), Stop> {
-        let (mut open, mut opens, mut last_line) = (Vec::new(), false, self.line);
+    /// Go past a statement. Whether it ends with a colon, the line of its last word, and what follows its first colon.
+    fn statement(&mut self) -> Result<(bool, usize, usize), Stop> {
+        let (mut open, mut opens, mut last_line, mut body) = (Vec::new(), false, self.line, None);
         loop {
             match self.peek() {
-                None if open.is_empty() => return Ok((opens, last_line)),
+                None if open.is_empty() => return Ok((opens, last_line, body.unwrap_or(self.at))),
                 None => return Err(Stop::Broken),
                 Some('\n') => {
+                    let end = self.at;
                     self.next();
                     if open.is_empty() {
-                        return Ok((opens, last_line));
+                        return Ok((opens, last_line, body.unwrap_or(end)));
                     }
                 }
                 Some('#') => self.skip_comment(),
@@ -246,6 +311,9 @@ impl<'a> Reader<'a> {
                 Some(ch) => {
                     self.token(ch, &mut open)?;
                     (opens, last_line) = (ch == ':' && open.is_empty(), self.line);
+                    if opens {
+                        body.get_or_insert(self.at);
+                    }
                 }
             }
         }

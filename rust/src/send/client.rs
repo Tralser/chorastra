@@ -2,7 +2,7 @@
 //!
 //! Every call is a program of its own, so stopping it stops the call. No client gets tools or a key that is billed apart.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
@@ -12,6 +12,7 @@ use super::store::{Outcome, Reading};
 use crate::clock::utc;
 use crate::engine;
 use crate::json::{is_set, line};
+use crate::permissions;
 use crate::plans::{self, Provider, program};
 use crate::session::Session;
 use crate::text::{is_space, one_decimal};
@@ -28,6 +29,8 @@ pub const LEAN: [(&str, &str); 6] = [
 /// Without it, Antigravity may try a tool, be denied and return an empty answer that is billed whole.
 const TEXT_ONLY: &str = "\n\n[Chorastra] Respond with text only. Do not call tools, run commands, or open files. \
                          Use the information in this message and state what is missing.";
+/// Antigravity never pays with the credits of the user.
+const WITHOUT_CREDITS: &str = "{\"useG1Credits\": false}";
 /// The longest command line that is safe on Windows.
 pub const LONGEST_COMMAND: usize = 30_000;
 
@@ -57,6 +60,32 @@ pub struct Call {
     pub args: Vec<String>,
     pub input: Option<String>,
     pub env: Vec<(String, String)>,
+    /// Where it runs, for an agent. Any other call has a folder of its own.
+    pub folder: Option<PathBuf>,
+}
+
+/// How an agent works on some files.
+pub struct Work<'a> {
+    pub folder: &'a Path,
+    pub mode: &'a str,
+    /// The only tools it may have, or all the usual ones.
+    pub tools: Option<&'a [&'a str]>,
+}
+
+/// The length of a command line on Windows, with the marks that some arguments need.
+fn command_length(program: &Path, args: &[String]) -> usize {
+    let cells = |arg: &str| {
+        let is_quoted = arg.is_empty() || arg.contains([' ', '\t']);
+        let (mut cells, mut slashes) = (arg.encode_utf16().count() + if is_quoted { 2 } else { 0 }, 0);
+        for ch in arg.chars() {
+            if ch == '"' {
+                cells += slashes + 1;
+            }
+            slashes = if ch == '\\' { slashes + 1 } else { 0 };
+        }
+        cells + if is_quoted { slashes } else { 0 }
+    };
+    args.iter().map(|arg| cells(arg) + 1).sum::<usize>() + cells(&program.to_string_lossy())
 }
 
 /// The program of a client. Nothing for a script, which would pass the message through a shell.
@@ -183,6 +212,17 @@ impl Client {
             (None, Some(rule)) => (Some(rule.as_str()?), "regla"),
             (None, None) => (None, ""),
         };
+        let model = self.complete(wanted, effort)?;
+        let source = match (wanted, &model) {
+            (Some(_), _) => source,
+            (None, Some(_)) => "predeterminado",
+            (None, None) => "cliente",
+        };
+        Some((model, source))
+    }
+
+    /// The full name of the model that somebody wants, or of the usual one. Nothing when it cannot be asked for.
+    pub fn complete(&self, wanted: Option<&str>, effort: Option<&str>) -> Option<Option<String>> {
         let own = match &self.kind {
             Kind::Antigravity => usual_family(&self.provider.name),
             Kind::Local { model, .. } => Some(model.as_str()),
@@ -198,12 +238,41 @@ impl Client {
         if self.provider.name == "agy-claude" && !model.as_deref()?.starts_with("claude-") {
             return None;
         }
-        let source = match (wanted, &model) {
-            (Some(_), _) => source,
-            (None, Some(_)) => "predeterminado",
-            (None, None) => "cliente",
-        };
-        Some((model, source))
+        Some(model)
+    }
+
+    /// The program and arguments that let the client work on some files by itself, with its own tools. Nothing when the
+    /// engine has to explain why it cannot.
+    pub fn work(&self, prompt: &str, model: Option<&str>, effort: Option<&str>, work: &Work) -> Option<Call> {
+        let mut args = Vec::new();
+        let mut add = |new: &[&str]| args.extend(new.iter().map(|arg| (*arg).to_owned()));
+        let limits = permissions::options(self.provider.client?, work.mode, work.tools)?;
+        let limits: Vec<&str> = limits.iter().map(String::as_str).collect();
+        let is_claude = matches!(self.kind, Kind::Claude);
+        if is_claude {
+            add(&["-p", "--output-format", "stream-json", "--verbose"]);
+            add(&limits);
+            add(&["--strict-mcp-config"]);
+        } else {
+            add(&["-p", &as_message(prompt)?, "--output-format", "stream-json"]);
+            add(&limits);
+            add(&["--sandbox", "--settings", WITHOUT_CREDITS]);
+        }
+        if let Some(model) = model {
+            add(&["--model", model]);
+        }
+        if let Some(effort) = effort {
+            add(&["--effort", if is_claude && effort == "none" { "low" } else { effort }]);
+        }
+        let program = executable(self.provider.client?)?;
+        let input = is_claude.then(|| prompt.to_owned());
+        (is_claude || command_length(&program, &args) <= LONGEST_COMMAND).then_some(Call {
+            program,
+            args,
+            input,
+            env: Vec::new(),
+            folder: Some(work.folder.to_owned()),
+        })
     }
 
     /// The program and arguments that send the message. Nothing when the engine has to explain why it cannot be sent.
@@ -235,25 +304,20 @@ impl Client {
                 }
                 let env = if lean { &LEAN[..] } else { &[] }.iter().map(|&(name, value)| (name.into(), value.into())).collect();
                 let input = if images.is_empty() { prompt.to_owned() } else { with_images(prompt, images) };
-                Some(Call { program: executable("claude")?, args, input: Some(input), env })
+                Some(Call { program: executable("claude")?, args, input: Some(input), env, folder: None })
             }
             Kind::Antigravity => {
-                if prompt.contains('\0') || !images.is_empty() {
+                if !images.is_empty() {
                     return None;
                 }
-                // A message that starts like a command or an option would be taken for one.
-                let first = prompt.trim_start_matches(is_space).chars().next();
-                let start = if matches!(first, Some('/' | '-')) { "Request:\n" } else { "" };
-                add(&["-p", &format!("{start}{prompt}{TEXT_ONLY}"), "--output-format", "json", "--mode", "plan", "--sandbox"]);
-                add(&["--settings", "{\"useG1Credits\": false}", "--model", model?]);
+                add(&["-p", &(as_message(prompt)? + TEXT_ONLY), "--output-format", "json", "--mode", "plan", "--sandbox"]);
+                add(&["--settings", WITHOUT_CREDITS, "--model", model?]);
                 if let Some(effort) = effort {
                     add(&["--effort", effort]);
                 }
                 let program = executable("agy")?;
-                // Every quote and backslash may need another one before it.
-                let cells = |arg: &str| arg.encode_utf16().count() + arg.matches(['"', '\\']).count() + 3;
-                let length = args.iter().map(|arg| cells(arg)).sum::<usize>() + cells(&program.to_string_lossy());
-                (length <= LONGEST_COMMAND).then_some(Call { program, args, input: None, env: Vec::new() })
+                let fits = command_length(&program, &args) <= LONGEST_COMMAND;
+                fits.then_some(Call { program, args, input: None, env: Vec::new(), folder: None })
             }
             Kind::Local { url, style, .. } => {
                 add(&[super::local::ARGUMENT]);
@@ -261,7 +325,7 @@ impl Client {
                 if !images.is_empty() {
                     request["images"] = images.iter().map(|image| json!({"mime": image.kind, "b64": image.base64()})).collect();
                 }
-                Some(Call { program: std::env::current_exe().ok()?, args, input: Some(line(&request)), env: Vec::new() })
+                Some(Call { program: std::env::current_exe().ok()?, args, input: Some(line(&request)), env: Vec::new(), folder: None })
             }
             Kind::Fake { behavior } => {
                 add(&["-B", "-m", "chorastra.fake", behavior]);
@@ -269,7 +333,7 @@ impl Client {
                 let env = vec![("PYTHONPATH".into(), package.to_string_lossy().into_owned())];
                 let size: usize = images.iter().map(|image| image.raw.len()).sum();
                 let seen = if images.is_empty() { String::new() } else { format!("[{} img {size} B] ", images.len()) };
-                Some(Call { program: engine::python().into(), args, input: Some(seen + prompt), env })
+                Some(Call { program: engine::python().into(), args, input: Some(seen + prompt), env, folder: None })
             }
         }
     }
@@ -284,6 +348,13 @@ impl Client {
             Kind::Fake { .. } => (read_local(output, errors, code, nothing), Vec::new()),
         }
     }
+}
+
+/// The message as an argument of Antigravity. One that starts like a command or an option would be taken for one.
+fn as_message(prompt: &str) -> Option<String> {
+    let first = prompt.trim_start_matches(is_space).chars().next();
+    let start = if matches!(first, Some('/' | '-')) { "Request:\n" } else { "" };
+    (!prompt.contains('\0')).then(|| format!("{start}{prompt}"))
 }
 
 /// The message as Claude takes it when it is more than text.
@@ -447,7 +518,11 @@ fn plan_windows(events: &[Map<String, Value>]) -> Vec<Reading> {
 
 fn read_antigravity(output: &str, errors: &str, code: i32, nothing: &str) -> Outcome {
     let text = output.trim_matches(is_space);
-    let Some(data) = object(text).or_else(|| object(text.lines().last()?)) else { return unreadable(output, errors, code, nothing) };
+    // An agent tells every step, and its answer comes in an event of its own.
+    let event = |line| object(line).filter(|event| event.get("event").and_then(Value::as_str) == Some("result"));
+    let answer = text.lines().rev().find_map(|line| event(line)?.remove("result")?.as_object().cloned());
+    let answer = answer.or_else(|| object(text)).or_else(|| object(text.lines().last()?));
+    let Some(data) = answer else { return unreadable(output, errors, code, nothing) };
     let empty = Map::new();
     let used = data.get("usage").and_then(Value::as_object).unwrap_or(&empty);
     let field = |key: &str| used.get(key).cloned().unwrap_or_default();
