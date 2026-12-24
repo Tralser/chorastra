@@ -120,9 +120,9 @@ def cmd_ask(a, *, stream_runner=None):
     if a.provider[0] == "auto":
         from .router import route
         n = int(a.provider[1]) if len(a.provider) > 1 and a.provider[1].isdigit() else 1
-        if cfg.get("account_check", True) and ad.Antigravity().available():
-            refresh_agy_safe(store, cfg.get("account_check_ttl_s", 60))   # if it fails, agy has no observed
-        if cfg.get("auto_commercial") is True:
+        if cfg.get("auto_commercial") is True:        # otherwise no plan can be chosen, so none is read
+            if cfg.get("account_check", True) and ad.Antigravity().available():
+                refresh_agy_safe(store, cfg.get("account_check_ttl_s", 60))   # if it fails, agy has no observed
             refresh_official(store, cfg, ("claude",), ttl_s=CLAUDE_TTL_S)
         # quota and pre_send_checks requires an observation again before sending anything
         adapters, route_reasons = route(store, cfg, ad.registry(cfg), a.data, n=n, prefer=a.prefer,
