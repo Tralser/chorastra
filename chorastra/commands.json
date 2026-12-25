@@ -1,0 +1,268 @@
+{
+ "commands": [
+  {"id": "local-models", "group": "cmd_group_models", "title": "cmd_title_local_models", "argv": ["local-models"], "fields": [
+    {"n": "discover", "t": "bool", "flag": "--discover", "label": "cmd_field_discover", "req": false}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "models", "group": "cmd_group_models", "title": "cmd_title_models", "argv": ["models"], "fields": [
+    {"n": "refresh", "t": "bool", "flag": "--refresh", "label": "cmd_field_models_refresh", "req": false},
+    {"n": "list", "t": "bool", "flag": "--list", "label": "cmd_field_models_list", "req": false}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": "cmd_help_models", "timeout": 120},
+  {"id": "ask", "group": "cmd_group_query", "title": "cmd_title_ask", "argv": ["ask"], "fields": [
+    {"n": "prompt", "t": "area", "flag": null, "label": "cmd_field_prompt", "req": true},
+    {"n": "provider", "t": "multi", "flag": "--provider", "label": "cmd_field_ask_provider", "req": false, "choices": "providers"},
+    {"n": "model", "t": "text", "flag": "--model", "label": "cmd_field_ask_model", "req": false},
+    {"n": "auditor", "t": "choice", "flag": "--auditor", "label": "cmd_field_ask_auditor", "req": false, "choices": "providers"},
+    {"n": "auditor_model", "t": "text", "flag": "--auditor-model", "label": "cmd_field_ask_auditor_model", "req": false},
+    {"n": "y", "t": "multi", "flag": "--and", "label": "cmd_field_ask_y", "req": false},
+    {"n": "data", "t": "choice", "flag": "--data", "label": "cmd_field_data", "req": false, "choices": ["personal", "public", "synthetic", "work"], "dflt": "personal"},
+    {"n": "effort", "t": "choice", "flag": "--effort", "label": "cmd_field_effort", "req": false, "choices": ["none", "low", "medium", "high", "xhigh", "max"]},
+    {"n": "project", "t": "name", "flag": "--project", "label": "cmd_field_project", "req": false},
+    {"n": "session", "t": "name", "flag": "--session", "label": "cmd_field_session", "req": false},
+    {"n": "memory", "t": "name", "flag": "--memory", "label": "cmd_field_ask_memory", "req": false},
+    {"n": "presupuesto", "t": "choice", "flag": "--history-budget", "label": "cmd_field_history_budget", "req": false, "choices": ["economic", "normal", "deep"]},
+    {"n": "budget", "t": "int", "flag": "--budget", "label": "cmd_field_memory_budget", "req": false},
+    {"n": "use_reserve", "t": "bool", "flag": "--use-reserve", "label": "cmd_field_use_reserve", "req": false}
+  ], "run": "launch", "risk": "gasto", "confirm": null, "preview": "estimar", "help": "cmd_help_ask"},
+  {"id": "follow", "group": "cmd_group_query", "title": "cmd_title_follow", "argv": ["follow"], "fields": [
+    {"n": "tarea", "t": "task", "flag": null, "label": "cmd_field_task", "req": true},
+    {"n": "op", "t": "choice", "flag": "--op", "label": "cmd_field_op", "req": true, "choices": ["compare", "critique", "synthesize"]},
+    {"n": "by", "t": "choice", "flag": "--by", "label": "cmd_field_by", "req": false, "choices": "providers"},
+    {"n": "model", "t": "text", "flag": "--model", "label": "cmd_field_model", "req": false},
+    {"n": "effort", "t": "choice", "flag": "--effort", "label": "cmd_field_effort", "req": false, "choices": ["none", "low", "medium", "high", "xhigh", "max"]},
+    {"n": "no_context", "t": "bool", "flag": "--no-context", "label": "cmd_field_no_context", "req": false},
+    {"n": "use_reserve", "t": "bool", "flag": "--use-reserve", "label": "cmd_field_use_reserve", "req": false}
+  ], "run": "launch", "risk": "gasto", "confirm": null, "preview": "estimate", "help": "cmd_help_follow", "risk_if": ["op", ["critique", "synthesize"]], "est": ["by", null]},
+  {"id": "context", "group": "cmd_group_query", "title": "cmd_title_context", "argv": ["context"], "fields": [
+    {"n": "find", "t": "text", "flag": null, "label": "cmd_field_find", "req": true},
+    {"n": "question", "t": "area", "flag": "--question", "label": "cmd_field_prompt", "req": false},
+    {"n": "repo", "t": "folder", "flag": "--repo", "label": "cmd_field_repo", "req": false},
+    {"n": "budget", "t": "int", "flag": "--budget", "label": "cmd_field_budget", "req": false}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": "cmd_help_context"},
+  {"id": "verdict", "group": "cmd_group_query", "title": "cmd_title_verdict", "argv": ["verdict"], "fields": [
+    {"n": "tarea", "t": "task", "flag": null, "label": "cmd_field_task", "req": true},
+    {"n": "value", "t": "choice", "flag": null, "label": "cmd_field_verdict", "req": true, "choices": ["accepted", "rejected"]},
+    {"n": "intento", "t": "attempt", "flag": "--attempt", "label": "cmd_field_attempt_only", "req": false},
+    {"n": "note", "t": "text", "flag": "--note", "label": "cmd_field_note", "req": false},
+    {"n": "por", "t": "choice", "flag": "--by", "label": "cmd_field_reviewer", "req": false, "choices": ["human", "claude"], "dflt": "human"}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "show", "group": "cmd_group_query", "title": "cmd_title_show", "argv": ["show"], "fields": [
+    {"n": "tarea", "t": "task", "flag": null, "label": "cmd_field_task", "req": true}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "list", "group": "cmd_group_query", "title": "cmd_title_list", "argv": ["list"], "fields": [
+    {"n": "n", "t": "int", "flag": "-n", "label": "cmd_field_how_many", "req": false},
+    {"n": "pendientes", "t": "bool", "flag": "--pending", "label": "cmd_field_pending_only", "req": false},
+    {"n": "desde", "t": "text", "flag": "--since", "label": "cmd_field_since", "req": false}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "cancel", "group": "cmd_group_query", "title": "cmd_title_cancel", "argv": ["cancel"], "fields": [
+    {"n": "tarea", "t": "task", "flag": null, "label": "cmd_field_task", "req": true}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "dismiss", "group": "cmd_group_query", "title": "cmd_title_dismiss", "argv": ["dismiss"], "fields": [
+    {"n": "tarea", "t": "task", "flag": null, "label": "cmd_field_task", "req": true},
+    {"n": "reason", "t": "text", "flag": "--reason", "label": "cmd_field_reason", "req": false}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "sessions", "group": "cmd_group_projects", "title": "cmd_title_sessions", "argv": ["sessions"], "fields": [], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "search", "group": "cmd_group_projects", "title": "cmd_title_buscar", "argv": ["search"], "fields": [
+    {"n": "texto", "t": "text", "flag": null, "label": "cmd_field_text", "req": true},
+    {"n": "project", "t": "name", "flag": "--project", "label": "cmd_field_project", "req": false},
+    {"n": "n", "t": "int", "flag": "-n", "label": "cmd_field_max", "req": false}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "orchestrator", "group": "cmd_group_orchestration", "title": "cmd_title_orquestador", "argv": ["orchestrator"], "fields": [
+    {"n": "proyecto", "t": "name", "flag": null, "label": "cmd_field_project", "req": false, "dflt": "general"},
+    {"n": "cadena", "t": "multi", "flag": "--chain", "label": "cmd_field_chain", "req": false, "choices": "providers", "join": ","},
+    {"n": "ejecutores", "t": "multi", "flag": "--executors", "label": "cmd_field_executors", "req": false, "choices": "providers", "join": ","}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": "cmd_help_orquestador"},
+  {"id": "plan", "group": "cmd_group_orchestration", "title": "cmd_title_plan", "argv": ["plan"], "fields": [
+    {"n": "objetivo", "t": "area", "flag": null, "label": "cmd_field_objective", "req": true},
+    {"n": "project", "t": "name", "flag": "--project", "label": "cmd_field_project", "req": false, "dflt": "general"},
+    {"n": "session", "t": "name", "flag": "--session", "label": "cmd_field_session", "req": false},
+    {"n": "data", "t": "choice", "flag": "--data", "label": "cmd_field_data", "req": false, "choices": ["personal", "public", "synthetic", "work"], "dflt": "personal"},
+    {"n": "presupuesto", "t": "choice", "flag": "--budget", "label": "cmd_field_budget", "req": false, "choices": ["economic", "normal", "deep"]},
+    {"n": "cadena", "t": "multi", "flag": "--chain", "label": "cmd_field_chain_once", "req": false, "choices": "providers", "join": ","},
+    {"n": "ejecutores", "t": "multi", "flag": "--executors", "label": "cmd_field_executors_once", "req": false, "choices": "providers", "join": ","},
+    {"n": "use_reserve", "t": "bool", "flag": "--use-reserve", "label": "cmd_field_use_reserve", "req": false}
+  ], "run": "launch", "risk": "gasto", "confirm": null, "preview": "estimate", "help": "cmd_help_plan", "est": ["cadena", "objetivo"]},
+  {"id": "plan-run", "group": "cmd_group_orchestration", "title": "cmd_title_plan_ejecutar", "argv": ["plan", "run"], "fields": [
+    {"n": "tarea", "t": "task", "flag": null, "label": "cmd_field_task", "req": true},
+    {"n": "paso", "t": "multi", "flag": "--step", "label": "cmd_field_steps", "req": false},
+    {"n": "folder", "t": "folder", "flag": "--folder", "label": "cmd_field_folder", "req": false},
+    {"n": "confirm_spend", "t": "bool", "flag": "--confirm-spend", "label": "cmd_field_confirm_spend", "req": false},
+    {"n": "skip_invalid", "t": "bool", "flag": "--skip-invalid", "label": "cmd_field_skip_invalid", "req": false}
+  ], "run": "launch", "risk": "gasto", "confirm": "--yes", "preview": "dry", "help": "cmd_help_plan_ejecutar"},
+  {"id": "approve-plan", "group": "cmd_group_orchestration", "title": "cmd_title_aprobar_plan", "argv": ["approve-plan"], "fields": [
+    {"n": "tarea", "t": "task", "flag": null, "label": "cmd_field_task", "req": true}
+  ], "run": "launch", "risk": "gasto", "confirm": "--confirm-spend", "preview": null, "help": "cmd_help_aprobar_plan"},
+  {"id": "agent", "group": "cmd_group_agents", "title": "cmd_title_agente", "argv": ["agent"], "fields": [
+    {"n": "carpeta", "t": "folder", "flag": null, "label": "cmd_field_folder", "req": true},
+    {"n": "tarea_txt", "t": "area", "flag": null, "label": "cmd_field_agent_task", "req": true},
+    {"n": "provider", "t": "choice", "flag": "--provider", "label": "cmd_field_agent", "req": false, "choices": "providers"},
+    {"n": "model", "t": "text", "flag": "--model", "label": "cmd_field_model", "req": false},
+    {"n": "effort", "t": "choice", "flag": "--effort", "label": "cmd_field_effort", "req": false, "choices": ["none", "low", "medium", "high", "xhigh", "max"]},
+    {"n": "data", "t": "choice", "flag": "--data", "label": "cmd_field_data", "req": false, "choices": ["personal", "public", "synthetic", "work"], "dflt": "personal"},
+    {"n": "proyecto", "t": "name", "flag": "--project", "label": "cmd_field_project", "req": false},
+    {"n": "modo", "t": "choice", "flag": "--mode", "label": "cmd_field_permissions", "req": false, "choices": ["ask", "read", "edit", "plan"]},
+    {"n": "session", "t": "name", "flag": "--session", "label": "cmd_field_chat_session", "req": false},
+    {"n": "allow_path", "t": "multi", "flag": "--allow-path", "label": "cmd_field_allow_paths", "req": false},
+    {"n": "deny_path", "t": "multi", "flag": "--deny-path", "label": "cmd_field_deny_paths", "req": false},
+    {"n": "continue_copy", "t": "task", "flag": "--continue-copy", "label": "cmd_field_continue_copy", "req": false}
+  ], "run": "launch", "risk": "gasto", "confirm": "--confirm-spend", "preview": "estimate", "help": "cmd_help_agente", "est": ["provider", "tarea_txt"]},
+  {"id": "duel", "group": "cmd_group_agents", "title": "cmd_title_duel", "argv": ["duel"], "fields": [
+    {"n": "folder", "t": "folder", "flag": null, "label": "cmd_field_folder", "req": true},
+    {"n": "task", "t": "area", "flag": null, "label": "cmd_field_agent_task", "req": true},
+    {"n": "provider", "t": "multi", "flag": "--provider", "label": "cmd_field_duel_agents", "req": true, "choices": "providers"},
+    {"n": "data", "t": "choice", "flag": "--data", "label": "cmd_field_data", "req": false, "choices": ["personal", "public", "synthetic", "work"], "dflt": "personal"},
+    {"n": "project", "t": "name", "flag": "--project", "label": "cmd_field_project", "req": false},
+    {"n": "session", "t": "name", "flag": "--session", "label": "cmd_field_chat_session", "req": false},
+    {"n": "allow_path", "t": "multi", "flag": "--allow-path", "label": "cmd_field_allow_paths", "req": false},
+    {"n": "deny_path", "t": "multi", "flag": "--deny-path", "label": "cmd_field_deny_paths", "req": false}
+  ], "run": "launch", "risk": "gasto", "confirm": "--confirm-spend", "preview": "estimate", "help": "cmd_help_duel", "est": ["provider", "task"]},
+  {"id": "changes", "group": "cmd_group_agents", "title": "cmd_title_cambios", "argv": ["changes"], "fields": [
+    {"n": "tarea", "t": "task", "flag": null, "label": "cmd_field_task", "req": true}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": "cmd_help_cambios", "review": true},
+  {"id": "apply", "group": "cmd_group_agents", "title": "cmd_title_aplicar", "argv": ["apply"], "fields": [
+    {"n": "tarea", "t": "task", "flag": null, "label": "cmd_field_task", "req": true},
+    {"n": "archivo", "t": "multi", "flag": "--file", "label": "cmd_field_files_only", "req": false},
+    {"n": "bloque", "t": "multi", "flag": "--hunk", "label": "cmd_field_hunks_only", "req": false},
+    {"n": "allow_path", "t": "multi", "flag": "--allow-path", "label": "cmd_field_allow_paths", "req": false},
+    {"n": "deny_path", "t": "multi", "flag": "--deny-path", "label": "cmd_field_deny_paths", "req": false}
+  ], "run": "sync", "risk": "irreversible", "confirm": "--yes", "preview": "dry", "help": ""},
+  {"id": "undo", "group": "cmd_group_agents", "title": "cmd_title_undo", "argv": ["undo"], "fields": [
+    {"n": "tarea", "t": "task", "flag": null, "label": "cmd_field_task", "req": false}
+  ], "run": "sync", "risk": "irreversible", "confirm": "--yes", "preview": "dry", "help": "cmd_help_undo"},
+  {"id": "discard", "group": "cmd_group_agents", "title": "cmd_title_descartar", "argv": ["discard"], "fields": [
+    {"n": "tarea", "t": "task", "flag": null, "label": "cmd_field_task", "req": true}
+  ], "run": "sync", "risk": "irreversible", "confirm": "--yes", "preview": "dry", "help": ""},
+  {"id": "commit-task", "group": "cmd_group_agents", "title": "cmd_title_commit_tarea", "argv": ["commit-task"], "fields": [
+    {"n": "tarea", "t": "task", "flag": null, "label": "cmd_field_task", "req": true},
+    {"n": "mensaje", "t": "area", "flag": "--message", "label": "cmd_field_message", "req": false}
+  ], "run": "sync", "risk": "irreversible", "confirm": "--yes", "preview": "dry", "help": ""},
+  {"id": "delegate", "group": "cmd_group_agents", "title": "cmd_title_delegate", "argv": ["delegate"], "fields": [
+    {"n": "repo", "t": "folder", "flag": "--repo", "label": "cmd_field_repo", "req": true},
+    {"n": "file", "t": "text", "flag": "--file", "label": "cmd_field_file", "req": true},
+    {"n": "function", "t": "text", "flag": "--function", "label": "cmd_field_function", "req": true},
+    {"n": "instruction", "t": "area", "flag": "--instruction", "label": "cmd_field_instruction", "req": true},
+    {"n": "tests", "t": "text", "flag": "--tests", "label": "cmd_field_tests_cmd", "req": false},
+    {"n": "test_hint", "t": "text", "flag": "--test-hint", "label": "cmd_field_test_hint", "req": false},
+    {"n": "provider", "t": "multi", "flag": "--provider", "label": "cmd_field_providers", "req": false, "choices": "providers"},
+    {"n": "model", "t": "text", "flag": "--model", "label": "cmd_field_model", "req": false},
+    {"n": "base", "t": "text", "flag": "--base", "label": "cmd_field_base_branch", "req": false},
+    {"n": "max_attempts", "t": "int", "flag": "--max-attempts", "label": "cmd_field_max_attempts", "req": false},
+    {"n": "data", "t": "choice", "flag": "--data", "label": "cmd_field_data", "req": false, "choices": ["personal", "public", "synthetic", "work"], "dflt": "personal"},
+    {"n": "effort", "t": "choice", "flag": "--effort", "label": "cmd_field_effort", "req": false, "choices": ["none", "low", "medium", "high", "xhigh", "max"]},
+    {"n": "use_reserve", "t": "bool", "flag": "--use-reserve", "label": "cmd_field_use_reserve", "req": false}
+  ], "run": "launch", "risk": "irreversible", "confirm": null, "preview": "estimate", "help": "", "est": ["provider", "instruction"]},
+  {"id": "reassign", "group": "cmd_group_agents", "title": "cmd_title_reassign", "argv": ["reassign"], "fields": [
+    {"n": "tarea", "t": "task", "flag": null, "label": "cmd_field_task", "req": true},
+    {"n": "to", "t": "choice", "flag": "--to", "label": "cmd_field_reassign_to", "req": true, "choices": "providers"},
+    {"n": "attempt", "t": "attempt", "flag": "--attempt", "label": "cmd_field_attempt", "req": false},
+    {"n": "model", "t": "text", "flag": "--model", "label": "cmd_field_model", "req": false},
+    {"n": "use_reserve", "t": "bool", "flag": "--use-reserve", "label": "cmd_field_use_reserve", "req": false}
+  ], "run": "launch", "risk": "gasto", "confirm": null, "preview": "estimate", "help": "", "est": ["to", null]},
+  {"id": "permissions", "group": "cmd_group_agents", "title": "cmd_title_permisos", "argv": ["permissions"], "fields": [
+    {"n": "proyecto", "t": "name", "flag": null, "label": "cmd_field_project", "req": true, "dflt": "general"},
+    {"n": "modo", "t": "choice", "flag": "--mode", "label": "cmd_field_mode", "req": false, "choices": ["ask", "read", "edit", "plan"]},
+    {"n": "herramientas", "t": "text", "flag": "--tools", "label": "cmd_field_tool_rules", "req": false},
+    {"n": "umbral", "t": "int", "flag": "--threshold", "label": "cmd_field_threshold", "req": false}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": "cmd_help_permisos"},
+  {"id": "approvals", "group": "cmd_group_agents", "title": "cmd_title_aprobaciones", "argv": ["approvals"], "fields": [
+    {"n": "dias", "t": "int", "flag": "--days", "label": "cmd_field_days", "req": false}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "init", "group": "cmd_group_projects", "title": "cmd_title_nuevo", "argv": ["init"], "fields": [
+    {"n": "carpeta", "t": "folder", "flag": null, "label": "cmd_field_folder", "req": true},
+    {"n": "aprobar", "t": "text", "flag": "--approve", "label": "cmd_field_approve_items", "req": false}
+  ], "run": "sync", "risk": "irreversible", "confirm": "--yes", "preview": "dry", "help": "cmd_help_nuevo", "risk_if": ["aprobar", true]},
+  {"id": "project", "group": "cmd_group_projects", "title": "cmd_title_proyecto", "argv": ["project"], "fields": [
+    {"n": "proyecto", "t": "name", "flag": null, "label": "cmd_field_project", "req": true, "dflt": "general"},
+    {"n": "agregar", "t": "multi", "flag": "--add", "label": "cmd_field_add_files", "req": false},
+    {"n": "quitar", "t": "multi", "flag": "--remove", "label": "cmd_field_remove_files", "req": false}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": "cmd_help_proyecto"},
+  {"id": "brief", "group": "cmd_group_projects", "title": "cmd_title_ficha", "argv": ["brief"], "fields": [
+    {"n": "proyecto", "t": "name", "flag": null, "label": "cmd_field_project", "req": true, "dflt": "general"},
+    {"n": "accion", "t": "choice", "flag": null, "label": "cmd_field_action", "req": false, "choices": ["view", "update", "history", "accept", "discard"], "dflt": "view"}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": "cmd_help_ficha", "timeout": 200},
+  {"id": "chat", "group": "cmd_group_projects", "title": "cmd_title_chat", "argv": ["chat"], "fields": [
+    {"n": "proyecto", "t": "name", "flag": null, "label": "cmd_field_project", "req": true, "dflt": "general"},
+    {"n": "sesion", "t": "name", "flag": null, "label": "cmd_field_session", "req": true},
+    {"n": "titulo", "t": "text", "flag": "--title", "label": "cmd_field_title", "req": false},
+    {"n": "fijar", "t": "bool", "flag": "--pin", "label": "cmd_field_pin", "req": false},
+    {"n": "desfijar", "t": "bool", "flag": "--unpin", "label": "cmd_field_unpin", "req": false},
+    {"n": "rama", "t": "text", "flag": "--branch", "label": "cmd_field_branch_from", "req": false},
+    {"n": "incluir", "t": "bool", "flag": "--include", "label": "cmd_field_include_turn", "req": false}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": "cmd_help_chat"},
+  {"id": "map", "group": "cmd_group_projects", "title": "cmd_title_map", "argv": ["map"], "fields": [
+    {"n": "repo", "t": "folder", "flag": "--repo", "label": "cmd_field_repo", "req": false}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "gh", "group": "cmd_group_projects", "title": "cmd_title_gh", "argv": ["gh"], "fields": [
+    {"n": "args", "t": "words", "flag": null, "label": "cmd_field_gh_args", "req": true}
+  ], "run": "sync", "risk": "irreversible", "confirm": "--yes", "preview": "dry", "help": "cmd_help_gh", "timeout": 90},
+  {"id": "memory-brief", "group": "cmd_group_memory", "title": "cmd_title_memory_brief", "argv": ["memory", "brief"], "fields": [
+    {"n": "consulta", "t": "text", "flag": null, "label": "cmd_field_for_task", "req": true},
+    {"n": "project", "t": "name", "flag": "--project", "label": "cmd_field_project", "req": false},
+    {"n": "budget", "t": "int", "flag": "--budget", "label": "cmd_field_budget", "req": false}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "memory-pending", "group": "cmd_group_memory", "title": "cmd_title_memory_pending", "argv": ["memory", "pending"], "fields": [], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "memory-accept", "group": "cmd_group_memory", "title": "cmd_title_memory_accept", "argv": ["memory", "accept"], "fields": [
+    {"n": "id", "t": "int", "flag": null, "label": "cmd_field_id", "req": true}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "memory-reject", "group": "cmd_group_memory", "title": "cmd_title_memory_reject", "argv": ["memory", "reject"], "fields": [
+    {"n": "id", "t": "int", "flag": null, "label": "cmd_field_id", "req": true}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "note-list", "group": "cmd_group_memory", "title": "cmd_title_note_list", "argv": ["note", "list"], "fields": [
+    {"n": "project", "t": "name", "flag": "--project", "label": "cmd_field_project", "req": false}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "note-show", "group": "cmd_group_memory", "title": "cmd_title_note_show", "argv": ["note", "show"], "fields": [
+    {"n": "id", "t": "int", "flag": null, "label": "cmd_field_id", "req": true}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "note-add", "group": "cmd_group_memory", "title": "cmd_title_note_add", "argv": ["note", "add"], "fields": [
+    {"n": "kind", "t": "choice", "flag": null, "label": "cmd_field_kind", "req": true, "choices": ["objective", "rule", "blocker", "next", "decision", "evidence"]},
+    {"n": "text", "t": "area", "flag": null, "label": "cmd_field_text", "req": true},
+    {"n": "ref", "t": "text", "flag": "--ref", "label": "cmd_field_ref", "req": false},
+    {"n": "project", "t": "name", "flag": "--project", "label": "cmd_field_project", "req": false}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "note-close", "group": "cmd_group_memory", "title": "cmd_title_note_close", "argv": ["note", "close"], "fields": [
+    {"n": "id", "t": "int", "flag": null, "label": "cmd_field_id", "req": true}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "report", "group": "cmd_group_reports", "title": "cmd_title_report", "argv": ["report"], "fields": [
+    {"n": "days", "t": "int", "flag": "--days", "label": "cmd_field_days", "req": false},
+    {"n": "desde", "t": "text", "flag": "--since", "label": "cmd_field_since", "req": false}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "usage", "group": "cmd_group_reports", "title": "cmd_title_consumo", "argv": ["usage"], "fields": [
+    {"n": "dias", "t": "int", "flag": "--days", "label": "cmd_field_days", "req": false},
+    {"n": "por", "t": "choice", "flag": "--by", "label": "cmd_field_group_by", "req": false, "choices": ["mode", "model"]}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "today", "group": "cmd_group_reports", "title": "today_title", "argv": ["today"], "fields": [], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "backup", "group": "cmd_group_reports", "title": "cmd_title_backup", "argv": ["backup"], "fields": [], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "backup-now", "group": "cmd_group_reports", "title": "cmd_title_backup_now", "argv": ["backup", "now"], "fields": [], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "check", "group": "cmd_group_reports", "title": "cmd_title_check", "argv": ["check"], "fields": [], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": "cmd_help_check"},
+  {"id": "eval-recall", "group": "cmd_group_reports", "title": "cmd_title_eval_recuerda", "argv": ["eval", "recall"], "fields": [], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": "cmd_help_eval_recuerda", "timeout": 2500},
+  {"id": "handoff", "group": "cmd_group_reports", "title": "cmd_title_handoff", "argv": ["handoff"], "fields": [
+    {"n": "write", "t": "bool", "flag": "--write", "label": "cmd_field_write_handoff", "req": false}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "tools", "group": "cmd_group_reports", "title": "cmd_title_herramientas", "argv": ["tools"], "fields": [
+    {"n": "auditar", "t": "bool", "flag": "--audit", "label": "cmd_field_audit_argv", "req": false},
+    {"n": "dias", "t": "int", "flag": "--days", "label": "cmd_field_days", "req": false}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "reconcile", "group": "cmd_group_reports", "title": "cmd_title_reconcile", "argv": ["reconcile"], "fields": [], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "quota-set", "group": "cmd_group_models", "title": "cmd_title_quota_set", "argv": ["quota", "set"], "fields": [
+    {"n": "provider", "t": "choice", "flag": null, "label": "cmd_field_provider", "req": true, "choices": "providers"},
+    {"n": "remaining", "t": "int", "flag": "--remaining", "label": "cmd_field_remaining_pct", "req": true},
+    {"n": "window", "t": "text", "flag": "--window", "label": "cmd_field_window", "req": false},
+    {"n": "resets", "t": "text", "flag": "--resets", "label": "cmd_field_resets", "req": false},
+    {"n": "source", "t": "text", "flag": "--source", "label": "cmd_field_source", "req": false}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "account", "group": "cmd_group_models", "title": "cmd_title_account", "argv": ["account", "set"], "fields": [
+    {"n": "provider", "t": "choice", "flag": null, "label": "cmd_field_provider", "req": true, "choices": "providers"},
+    {"n": "label", "t": "text", "flag": null, "label": "cmd_field_label", "req": true}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""}
+ ],
+ "older_names": {"agente": "agent", "cambios": "changes", "aplicar": "apply", "descartar": "discard", "commit-tarea": "commit-task", "orquestador": "orchestrator", "aprobar-plan": "approve-plan", "permisos": "permissions", "aprobaciones": "approvals", "proyecto": "project", "ficha": "brief", "buscar": "search", "consumo": "usage", "herramientas": "tools", "nuevo": "init", "plan-ejecutar": "plan-run", "eval-recuerda": "eval-recall"},
+ "excluded": {
+  "ui": "this very window",
+  "app": "this very window",
+  "local": "server until Ctrl+C; questions already start the local launcher on demand",
+  "settings": "managed in the Settings screen (Ctrl+,)",
+  "setup": "built into the app guided setup screen",
+  "template": "managed in project settings and picked directly from the composer or command palette",
+  "statusline": "runs inside Claude Code's status bar, not from this window",
+  "console": "interactive terminal console, not run inside the web window"
+ }
+}

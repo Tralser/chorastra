@@ -9,7 +9,7 @@ import unittest
 import urllib.request
 from pathlib import Path
 
-from chorastra import cli, ui, ui_cmds
+from chorastra import cli, memory, ui, ui_cmds
 
 PROVS = {"codex", "claude", "agy", "ollama"}
 
@@ -60,6 +60,10 @@ class Catalogo(unittest.TestCase):
                                 "auditor_model": "qwen3.5:9b"})
         self.assertEqual((ns["provider"], ns["auditor"], ns["auditor_model"]),
                          (["codex"], "ollama", "qwen3.5:9b"))
+
+    def test_the_kinds_of_a_note_are_the_known_ones(self):
+        fields = {command["id"]: command["fields"] for command in ui_cmds.CATALOG}
+        self.assertEqual([field["choices"] for field in fields["note-add"] if field["n"] == "kind"], [list(memory.KINDS)])
 
     def test_rechaza_valores_invalidos(self):
         malos = [("show", {"tarea": "T-1; rm"}), ("ask", {"prompt": "x", "provider": ["nadie"]}),
