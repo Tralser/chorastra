@@ -1,7 +1,8 @@
 //! `chorastra project` and `chorastra chat`: what a project tells its models, and the name and the branches of a chat.
 
-use std::io;
-use std::path::{Path, PathBuf};
+use std::fs::OpenOptions;
+use std::io::{self, Write};
+use std::path::Path;
 use std::process::ExitCode;
 use std::sync::LazyLock;
 
@@ -10,11 +11,12 @@ use serde_json::json;
 
 use super::given::Given;
 use super::review::{broken, plain};
-use super::{print, settings::usual};
-use crate::chats::{PROJECT, SESSION, is_name, turns};
+use super::{bundle, print, settings::usual};
+use crate::chats::{PROJECT, SESSION, about, is_name, pin, rename, text, turns};
 use crate::clock::now;
 use crate::db::{Cell, Db, Error};
 use crate::disk;
+use crate::knowledge;
 use crate::send::files::{Rules, has_secret, real};
 use crate::send::project::{folder, knowledge_folder, read};
 use crate::send::{hash, store};
@@ -23,13 +25,10 @@ use crate::term::{Icon, Row, Theme, Tone};
 use crate::text::{first, is_space, length};
 
 const INSTRUCTIONS_MAX: usize = 20_000;
-const FILE_MAX: u64 = 512 * 1024;
-const KINDS: [&str; 13] = ["md", "txt", "py", "json", "csv", "toml", "yaml", "yml", "html", "js", "ts", "css", "sql"];
 const TITLE_MAX: usize = 80;
 
 /// A file that the project will know.
 struct Source {
-    path: PathBuf,
     name: String,
     content: Vec<u8>,
 }
@@ -40,35 +39,14 @@ impl Source {
         let given = Path::new(named);
         let path = real(given)?;
         let name = given.file_name()?.to_str().filter(|name| !name.contains(':'))?;
-        let kind = given.extension()?.to_str()?.to_lowercase();
         let about = path.metadata().ok()?;
-        let sound = rules.allows(given) && rules.allows(&path) && !rules.is_private(&path) && KINDS.contains(&kind.as_str());
-        if !sound || !about.is_file() || about.len() > FILE_MAX {
+        let sound = rules.allows(given) && rules.allows(&path) && !rules.is_private(&path) && knowledge::is_known_kind(name);
+        if !sound || !about.is_file() || about.len() > knowledge::FILE_MAX as u64 {
             return None;
         }
         let content = std::fs::read(&path).ok()?;
         let text = std::str::from_utf8(&content).ok()?;
-        (!text.contains('\0') && !has_secret(text)).then(|| Source { name: name.to_owned(), path: given.to_owned(), content })
-    }
-
-    /// Save it with its name, or with a number when another file has it.
-    fn keep(&self, folder: &Path) -> io::Result<String> {
-        let stem = self.path.file_stem().unwrap_or_default().to_string_lossy();
-        let end = self.path.extension().unwrap_or_default().to_string_lossy();
-        let mut name = self.name.clone();
-        let mut number = 1;
-        loop {
-            let path = folder.join(&name);
-            if !path.exists() {
-                disk::replace(&path, &self.content)?;
-                return Ok(name);
-            }
-            if path.is_file() && std::fs::read(&path)? == self.content {
-                return Ok(name);
-            }
-            number += 1;
-            name = format!("{stem}-{number}.{end}");
-        }
+        (!text.contains('\0') && !has_secret(text)).then(|| Source { name: name.to_owned(), content })
     }
 }
 
@@ -80,10 +58,23 @@ pub fn project(words: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> 
         ("--agregar", "add", true),
         ("--remove", "remove", true),
         ("--quitar", "remove", true),
+        ("--export-bundle", "export", true),
+        ("--exportar-paquete", "export", true),
+        ("--import-bundle", "import", true),
+        ("--importar-paquete", "import", true),
+        ("--yes", "yes", false),
+        ("--si", "yes", false),
     ];
     let given = Given::parse(words, 1..=1, &known)?;
     let project = Some(given.places[0]).filter(|project| is_name(project))?;
     let session = Session::open(home)?;
+    let theme = Theme::for_stdout(is_plain);
+    if let Some(to) = given.one("export") {
+        return bundle::write(project, to, given.has("yes"), &session, home, &theme);
+    }
+    if let Some(from) = given.one("import") {
+        return bundle::read(project, from, &session, home, &theme);
+    }
     let place = folder(home, project);
     let files = knowledge_folder(home, project)?;
     let instructions = place.join("instrucciones.md");
@@ -102,9 +93,8 @@ pub fn project(words: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> 
     if !gone.iter().all(is_simple) {
         return None;
     }
-    list(&files).ok()?;
+    knowledge::list(&files).ok()?;
 
-    let theme = Theme::for_stdout(is_plain);
     let texts = session.texts;
     let mut out = vec![theme.header(texts.get("cli_project_title"), project), String::new()];
     let change = || -> io::Result<()> {
@@ -117,7 +107,7 @@ pub fn project(words: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> 
             kept = new;
         }
         for source in &sources {
-            let (name, bytes) = (source.keep(&files)?, source.content.len().to_string());
+            let (name, bytes) = (knowledge::keep(&files, &source.name, &source.content)?, source.content.len().to_string());
             let text = texts.with("cli_proj_knowledge_added", &[("name", &name), ("bytes", &bytes)]);
             out.extend(theme.row(&theme.icon(Icon::Local), "", &text, &plain(Tone::Cyan)));
         }
@@ -139,7 +129,7 @@ pub fn project(words: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> 
     out.extend(theme.pair(texts.get("cli_project_label_instructions"), &length(&kept).to_string(), Tone::Cream));
     out.extend(theme.pair(texts.get("cli_project_label_folder"), &usual(&place).to_string_lossy(), Tone::Muted));
     out.extend([String::new(), theme.section(texts.get("cli_project_knowledge_section"))]);
-    let files = match list(&files) {
+    let files = match knowledge::list(&files) {
         Ok(files) => files,
         Err(error) => return Some(broken(error)),
     };
@@ -158,21 +148,7 @@ pub fn project(words: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> 
     Some(print(&out.join("\n")))
 }
 
-/// The files that a project knows, by name.
-fn list(folder: &Path) -> io::Result<Vec<(String, Vec<u8>)>> {
-    let mut out = Vec::new();
-    for entry in std::fs::read_dir(folder).into_iter().flatten() {
-        let entry = entry?;
-        let name = entry.file_name().into_string().map_err(|_| io::ErrorKind::InvalidData)?;
-        if entry.file_type()?.is_file() && !name.starts_with('.') {
-            out.push((name, std::fs::read(entry.path())?));
-        }
-    }
-    out.sort();
-    Ok(out)
-}
-
-pub fn chat(words: &[&str], session: &Session, theme: &Theme) -> Option<String> {
+pub fn chat(words: &[&str], session: &Session, home: &Path, theme: &Theme) -> Option<String> {
     let known = [
         ("--title", "title", true),
         ("--titulo", "title", true),
@@ -180,6 +156,8 @@ pub fn chat(words: &[&str], session: &Session, theme: &Theme) -> Option<String> 
         ("--fijar", "pin", false),
         ("--unpin", "unpin", false),
         ("--desfijar", "unpin", false),
+        ("--export", "export", true),
+        ("--exportar", "export", true),
         ("--branch", "branch", true),
         ("--rama", "branch", true),
         ("--include", "include", false),
@@ -200,20 +178,38 @@ pub fn chat(words: &[&str], session: &Session, theme: &Theme) -> Option<String> 
     if !db.columns("session_meta").iter().any(|name| name == "estado") {
         return None;
     }
-    // Both are done, or neither: with a turn that is not in the chat the engine starts again.
+    let file = given.one("export").map(|path| usual(Path::new(path)));
+    if file.as_ref().is_some_and(|path| path.exists()) {
+        return None;
+    }
+    // All is done, or nothing: with a turn that is not in the chat, or a file that cannot be written, the engine starts again.
+    let mut written = None;
     let made = store::change(db, || {
         if let Some(title) = title {
             rename(db, project, chat, title)?;
         }
         if given.has("pin") || given.has("unpin") {
-            let sql = "INSERT INTO session_meta (project, session, title, pinned, updated_at) VALUES (?, ?, NULL, ?, ?) \
-                       ON CONFLICT(project, session) DO UPDATE SET pinned = excluded.pinned, updated_at = excluded.updated_at";
-            db.query(sql, &[project.into(), chat.into(), Cell::Int(given.has("pin").into()), Cell::Real(now())])?;
+            pin(db, project, chat, given.has("pin"))?;
+        }
+        if let Some(path) = &file {
+            let text = text(session, home, project, chat).ok_or_else(|| Error::new("not a chat"))?;
+            let place = OpenOptions::new().write(true).create_new(true).open(path).map_err(|error| Error::new(error.to_string()))?;
+            written = Some(path);
+            { place }.write_all(text.as_bytes()).map_err(|error| Error::new(error.to_string()))?;
         }
         branch.map(|task| split(db, project, chat, task, given.has("include"))).transpose()
     });
+    if made.is_err()
+        && let Some(path) = written
+    {
+        let _ = std::fs::remove_file(path);
+    }
     let made = made.ok()?;
-    let head = vec![theme.header(texts.get("cli_chat_title"), &format!("{project}/{chat}")), String::new()];
+    let mut head = vec![theme.header(texts.get("cli_chat_title"), &format!("{project}/{chat}")), String::new()];
+    if let Some(path) = &file {
+        let text = texts.with("cli_chat_exported", &[("path", &path.to_string_lossy())]);
+        head.extend(theme.row(&theme.icon(Icon::Local), "", &text, &plain(Tone::Cyan)));
+    }
     let (text, tone) = if let Some(made) = made {
         let fields = [("project", project), ("session", &made.name), ("title", &made.title), ("source", chat)];
         (texts.count_with("cli_chat_branched", made.turns, &fields), Tone::Cyan)
@@ -225,19 +221,6 @@ pub fn chat(words: &[&str], session: &Session, theme: &Theme) -> Option<String> 
         (texts.with("cli_chat_summary", &fields), Tone::Cream)
     };
     Some([head, theme.summary(&text, tone)].concat().join("\n"))
-}
-
-/// The title that a chat was given, and whether it is pinned.
-fn about(db: &Db, project: &str, chat: &str) -> Result<(Option<String>, bool), Error> {
-    let rows = db.query("SELECT title, pinned FROM session_meta WHERE project=? AND session=?", &[project.into(), chat.into()])?;
-    let title = rows.first().map(|row| row[0].text().to_owned()).filter(|title| !title.is_empty());
-    Ok((title, rows.first().is_some_and(|row| row[1].int() != 0)))
-}
-
-fn rename(db: &Db, project: &str, chat: &str, title: &str) -> Result<(), Error> {
-    let sql = "INSERT INTO session_meta (project, session, title, pinned, updated_at) VALUES (?, ?, ?, 0, ?) \
-               ON CONFLICT(project, session) DO UPDATE SET title = excluded.title, updated_at = excluded.updated_at";
-    db.query(sql, &[project.into(), chat.into(), title.into(), Cell::Real(now())]).map(drop)
 }
 
 struct Branch {

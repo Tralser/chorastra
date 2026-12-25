@@ -7,15 +7,19 @@
 mod agent;
 mod api;
 mod brief;
+mod bundle;
 mod chats;
+mod clean;
 mod clock;
 mod commands;
 mod config;
 mod context;
+mod copies;
 mod db;
 mod disk;
 mod engine;
 mod json;
+mod knowledge;
 mod map;
 mod markdown;
 mod memory;
@@ -33,6 +37,7 @@ mod statusline;
 mod term;
 mod text;
 mod unicode_tables;
+mod zip;
 
 use std::process::ExitCode;
 

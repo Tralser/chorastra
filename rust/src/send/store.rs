@@ -2,7 +2,7 @@
 
 use serde_json::{Map, Value, json};
 
-use crate::clock::{iso_day, now, on_calendar};
+use crate::clock::{compact, now};
 use crate::db::{Cell, Db, Error};
 use crate::json::{line, object};
 use crate::server::socket::random;
@@ -21,9 +21,9 @@ pub fn change<T>(db: &Db, work: impl FnOnce() -> Result<T, Error>) -> Result<T, 
 pub fn new_id(kind: char) -> Result<String, Error> {
     let mut bytes = [0; 3];
     random(&mut bytes).map_err(|error| Error::new(error.to_string()))?;
-    let at = on_calendar(now()).ok_or_else(|| Error::new("no local time"))?;
+    let at = compact(now()).ok_or_else(|| Error::new("no local time"))?;
     let end: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    Ok(format!("{kind}-{}-{:02}{:02}{:02}-{end}", iso_day(at.count).replace('-', ""), at.hour, at.minute, at.second))
+    Ok(format!("{kind}-{at}-{end}"))
 }
 
 fn event(db: &Db, kind: &str, task: &str, attempt: Option<&str>, data: Value) -> Result<(), Error> {

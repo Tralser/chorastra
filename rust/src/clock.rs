@@ -52,6 +52,25 @@ pub fn on_calendar(at: f64) -> Option<Local> {
     Some(Local { count, month, day, hour: time / 3600, minute: time / 60 % 60, second: time % 60 })
 }
 
+/// The local day of a moment, counted since 1970.
+pub fn day_of(at: f64) -> Option<i64> {
+    on_calendar(at).map(|at| at.count)
+}
+
+/// A local moment as `20261223-101500`.
+pub fn compact(at: f64) -> Option<String> {
+    let at = on_calendar(at)?;
+    Some(format!("{}-{:02}{:02}{:02}", iso_day(at.count).replace('-', ""), at.hour, at.minute, at.second))
+}
+
+/// A local moment as `2026-12-23T10:15-03:00`.
+pub fn local_minute(at: f64) -> Option<String> {
+    let (whole, moment) = (at.floor() as i64, on_calendar(at)?);
+    let ahead = (local(whole)? - whole) / 60;
+    let (sign, minutes) = (if ahead < 0 { '-' } else { '+' }, ahead.abs());
+    Some(format!("{}T{:02}:{:02}{sign}{:02}:{:02}", iso_day(moment.count), moment.hour, moment.minute, minutes / 60, minutes % 60))
+}
+
 /// When a local day starts.
 pub fn midnight(count: i64) -> Option<f64> {
     from_local(count * DAY, local).map(|at| at as f64)

@@ -7,10 +7,10 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::clock::{iso_day, now, on_calendar};
+use crate::clock::{compact, now};
 use crate::disk;
 use crate::engine;
-use crate::send::project::folder;
+use crate::send::project::{folder, read};
 use crate::server::worker::without_window;
 use crate::text::{first, fold, is_blank, is_space, length, lines};
 
@@ -23,7 +23,7 @@ const SECTIONS: [(&str, &[&str]); 6] = [
     ("Reglas", &["rules"]),
 ];
 const DONE: usize = 2;
-const MAX: usize = 2500;
+pub const MAX: usize = 2500;
 const VERSIONS: usize = 30;
 
 type Sections = [String; SECTIONS.len()];
@@ -101,10 +101,7 @@ impl Change {
     pub fn without(home: &Path, project: &str, objective: &str) -> Option<Option<Self>> {
         let folder = folder(home, project);
         let path = folder.join("ficha.md");
-        if !path.exists() {
-            return Some(None);
-        }
-        let before = String::from_utf8(std::fs::read(path).ok()?).ok()?.replace("\r\n", "\n").replace('\r', "\n");
+        let Some(before) = read(&path)? else { return Some(None) };
         let mut sections = parse(&before);
         let wanted = fold(&told(objective));
         let done = lines(&sections[DONE]);
@@ -117,21 +114,33 @@ impl Change {
         Some(Some(Change { folder, before, after }))
     }
 
-    /// Save it, and the previous one among the last versions.
     pub fn save(self) -> io::Result<()> {
-        let old = self.folder.join("ficha_hist");
+        replace(&self.folder, Some(&self.before), &self.after)
+    }
+}
+
+/// Save a whole brief.
+pub fn save(home: &Path, project: &str, text: &str) -> io::Result<()> {
+    let folder = folder(home, project);
+    let before = read(&folder.join("ficha.md")).ok_or(io::ErrorKind::InvalidData)?;
+    replace(&folder, before.as_deref(), &render(&parse(text)))
+}
+
+/// Put a brief in its place, and the one that was there among the last versions.
+fn replace(folder: &Path, before: Option<&str>, after: &str) -> io::Result<()> {
+    if let Some(before) = before {
+        let old = folder.join("ficha_hist");
         let mut moment = now();
         let path = loop {
-            let at = on_calendar(moment).ok_or_else(|| io::Error::other("no local time"))?;
+            let at = compact(moment).ok_or_else(|| io::Error::other("no local time"))?;
             let micros = (moment.fract() * 1e6) as i64;
-            let day = iso_day(at.count).replace('-', "");
-            let path = old.join(format!("{day}-{:02}{:02}{:02}-{micros:06}.md", at.hour, at.minute, at.second));
+            let path = old.join(format!("{at}-{micros:06}.md"));
             if !path.exists() {
                 break path;
             }
             moment += 1e-6;
         };
-        disk::replace(&path, self.before.as_bytes())?;
+        disk::replace(&path, before.as_bytes())?;
         let is_version = |name: &str| {
             let digits = |part: &str, size| part.len() == size && part.bytes().all(|b| b.is_ascii_digit());
             matches!(name.strip_suffix(".md").map(|name| name.split('-').collect::<Vec<_>>()).as_deref(),
@@ -143,8 +152,8 @@ impl Change {
         for name in names.iter().skip(VERSIONS) {
             std::fs::remove_file(old.join(name))?;
         }
-        disk::replace(&self.folder.join("ficha.md"), self.after.as_bytes())
     }
+    disk::replace(&folder.join("ficha.md"), after.as_bytes())
 }
 
 /// Bring the brief up to date in the background, which only the engine can do.

@@ -12,6 +12,10 @@ struct Connection {
 struct Statement {
     _private: [u8; 0],
 }
+#[repr(C)]
+struct Backup {
+    _private: [u8; 0],
+}
 
 // Windows ships SQLite as winsqlite3.dll; other systems provide libsqlite3.
 #[cfg_attr(windows, link(name = "winsqlite3", kind = "raw-dylib"))]
@@ -40,9 +44,14 @@ unsafe extern "C" {
     fn sqlite3_column_double(statement: *mut Statement, at: c_int) -> f64;
     fn sqlite3_column_text(statement: *mut Statement, at: c_int) -> *const u8;
     fn sqlite3_column_bytes(statement: *mut Statement, at: c_int) -> c_int;
+    fn sqlite3_backup_init(to: *mut Connection, name: *const c_char, from: *mut Connection, named: *const c_char) -> *mut Backup;
+    fn sqlite3_backup_step(backup: *mut Backup, pages: c_int) -> c_int;
+    fn sqlite3_backup_finish(backup: *mut Backup) -> c_int;
 }
 
 const OK: c_int = 0;
+const BUSY: c_int = 5;
+const LOCKED: c_int = 6;
 const ROW: c_int = 100;
 const DONE: c_int = 101;
 const READ_WRITE: c_int = 0x2;
@@ -101,6 +110,12 @@ impl Error {
 impl std::fmt::Display for Error {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str(&self.0)
+    }
+}
+
+impl From<Error> for std::io::Error {
+    fn from(error: Error) -> Self {
+        std::io::Error::other(error.0)
     }
 }
 
@@ -177,6 +192,25 @@ impl Db {
         Ok(self.query("SELECT changes()", &[])?.first().map_or(0, |row| row[0].int()))
     }
 
+    /// Put everything it has in another database, instead of what that one had. It is one moment of it, even while
+    /// something is being written.
+    pub fn copy_to(&self, other: &Db) -> Result<(), Error> {
+        const MAIN: *const c_char = c"main".as_ptr();
+        // SAFETY: both connections are open and outlive the backup, which is finished once and not used afterwards.
+        unsafe {
+            let backup = sqlite3_backup_init(other.0, MAIN, self.0, MAIN);
+            if backup.is_null() {
+                return Err(other.error());
+            }
+            let mut tries = 0;
+            while matches!(sqlite3_backup_step(backup, -1), BUSY | LOCKED) && tries < 120 {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            if sqlite3_backup_finish(backup) == OK { Ok(()) } else { Err(other.error()) }
+        }
+    }
+
     pub fn columns(&self, table: &str) -> Vec<String> {
         let rows = self.query("SELECT name FROM pragma_table_info(?)", &[table.into()]).unwrap_or_default();
         rows.iter().map(|row| row[0].text().to_owned()).collect()
@@ -239,5 +273,18 @@ mod tests {
         assert_eq!(db.query("SELECT ?, ?, ?, ?, ?", &sent).unwrap(), [sent]);
         assert_eq!(db.query("SELECT * FROM missing", &[]).unwrap_err().to_string(), "no such table: missing");
         assert!(Db::open(Path::new("no/such/file.db"), 0).is_err());
+    }
+
+    #[test]
+    fn a_whole_database_can_be_copied() {
+        let [one, other] = [0, 1].map(|_| Db::open_or_create(Path::new(":memory:"), 0).unwrap());
+        for (db, sql) in [(&one, "CREATE TABLE a AS SELECT 7 x"), (&other, "CREATE TABLE b AS SELECT 8 x")] {
+            db.query(sql, &[]).unwrap();
+        }
+        one.copy_to(&other).unwrap();
+        assert_eq!(other.query("SELECT x FROM a", &[]).unwrap(), [[Cell::Int(7)]]);
+        assert!(other.query("SELECT x FROM b", &[]).is_err());
+        other.query("BEGIN IMMEDIATE", &[]).unwrap();
+        assert!(one.copy_to(&other).is_err());
     }
 }

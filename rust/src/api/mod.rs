@@ -2,6 +2,8 @@
 //! not know, and the Python worker then gives it.
 
 mod chats;
+pub mod copies;
+pub mod downloads;
 mod state;
 pub mod tests;
 
@@ -33,6 +35,8 @@ pub fn answer(around: &impl Surroundings, path: &str, field: &dyn Fn(&str) -> Op
         "/api/events" => events(&open()?, &field("since").unwrap_or_else(|| "0".into())),
         "/api/sessions" => chats::list(&open()?),
         "/api/session" => chats::turns(&open()?, &text("project"), &text("session")),
+        "/api/backup" => Some(copies::list(around.home())),
+        "/api/project-bundle/preview" => downloads::preview(around.home(), field),
         "/api/today" => today::value(&open()?, now(), &|task, at| around.changed(task, at)),
         "/api/search" => search::value(&open()?, &text("q"), field("project").as_deref()),
         _ => chats::task(&open()?, path.strip_prefix("/api/task/")?),

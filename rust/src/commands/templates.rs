@@ -68,7 +68,7 @@ fn list(project: &str, session: &Session, theme: &Theme) -> Option<String> {
 
 /// The name without its case, to tell it from the others. Nothing for a name that is not valid, or in an alphabet whose
 /// case only the engine knows.
-fn key(name: &str) -> Option<String> {
+pub fn key(name: &str) -> Option<String> {
     let known = |ch: char| {
         let lower = ch.to_lowercase();
         ch.to_uppercase().flat_map(char::to_lowercase).eq(lower.clone()) && (ch < '\u{250}' || lower.eq([ch]) && ch.to_uppercase().eq([ch]))

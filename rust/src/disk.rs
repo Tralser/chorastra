@@ -1,8 +1,8 @@
 //! Files that are replaced whole: whoever reads one finds what it had or the new content, never a part.
 
-use std::fs::{OpenOptions, create_dir_all, remove_file, rename};
+use std::fs::{File, OpenOptions, create_dir_all, remove_file, rename};
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::server::socket::random;
@@ -14,21 +14,45 @@ pub fn unique() -> io::Result<String> {
     Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
+/// A new file that only its owner can read. It goes away unless it is put in its place.
+pub struct Draft(PathBuf);
+
+impl Draft {
+    pub fn new(folder: &Path, name: &str) -> io::Result<(Self, File)> {
+        let path = folder.join(format!(".{name}.{}.tmp", unique()?));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(&path)?;
+        Ok((Draft(path), file))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    /// Windows only does it once the file is closed.
+    pub fn place(self, path: &Path) -> io::Result<()> {
+        patiently(|| rename(&self.0, path))
+    }
+}
+
+impl Drop for Draft {
+    fn drop(&mut self) {
+        let _ = remove_file(&self.0);
+    }
+}
+
 /// Write a file that only its owner can read, creating its folder.
 pub fn replace(path: &Path, content: &[u8]) -> io::Result<()> {
     let folder = path.parent().unwrap_or(path);
     create_dir_all(folder)?;
-    let new = folder.join(format!(".{}.{}.tmp", path.file_name().unwrap_or_default().to_string_lossy(), unique()?));
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let written = options.open(&new).and_then(|mut file| file.write_all(content).and_then(|()| file.sync_all()));
-    let placed = written.and_then(|()| patiently(|| rename(&new, path)));
-    if placed.is_err() {
-        let _ = remove_file(&new);
-    }
-    placed
+    let (new, mut file) = Draft::new(folder, &path.file_name().unwrap_or_default().to_string_lossy())?;
+    file.write_all(content)?;
+    file.sync_all()?;
+    drop(file);
+    new.place(path)
 }
 
 /// On Windows an antivirus, an indexer or a program that has just finished may hold a file for a moment.

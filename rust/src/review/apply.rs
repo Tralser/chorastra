@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 
 use super::copy::{Work, target};
 use super::diff::{File, Hunk, Status};
-use crate::clock::{iso_day, now, on_calendar};
+use crate::clock::{compact, now};
 use crate::disk;
 use crate::json::pretty;
 use crate::messages::Texts;
@@ -230,8 +230,8 @@ impl Applied {
 
 /// Write a plan. A file that cannot be written is told apart, and the others can still be undone.
 pub fn write_all(plan: Plan, work: &Work, home: &Path, texts: &Texts) -> io::Result<Applied> {
-    let at = on_calendar(now()).ok_or_else(|| io::Error::other("no local time"))?;
-    let name = format!("{}T{:02}{:02}{:02}-{}", iso_day(at.count).replace('-', ""), at.hour, at.minute, at.second, disk::unique()?);
+    let at = compact(now()).ok_or_else(|| io::Error::other("no local time"))?;
+    let name = format!("{}-{}", at.replace('-', "T"), disk::unique()?);
     let mut checkpoint =
         Checkpoint { folder: home.join("checkpoints").join(&work.task).join(&name), entries: Vec::new(), new_folders: BTreeSet::new() };
     let conflicts = plan.conflicts.into_iter().map(|(path, reason)| (path, texts.get(reason).to_owned())).collect();

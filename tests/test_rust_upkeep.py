@@ -44,8 +44,14 @@ def add_tasks(c) -> None:
     task("T-plan", kind="plan", project="web", ejecutado=True, step_results=[{"task_id": "T-mine"}])
 
 
+def tables(c) -> dict:
+    names = [name for name, in c.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
+    return {name: c.execute(f"SELECT * FROM {name} ORDER BY rowid").fetchall() for name in names}
+
+
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
-class TestUpkeep(unittest.TestCase):
+class SameSteps(unittest.TestCase):
+    """The same steps with each program, from the same data in the same folder."""
     @classmethod
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp()).resolve()
@@ -66,6 +72,8 @@ class TestUpkeep(unittest.TestCase):
             add_tasks(c)
             for sql in case.get("sql", ()):
                 c.execute(sql)
+        if "prepare" in case:
+            case["prepare"](home)
         return home
 
     def left(self, root: Path, home: Path, said: list) -> dict:
@@ -82,10 +90,12 @@ class TestUpkeep(unittest.TestCase):
             return [settle(item) for item in value] if isinstance(value, (list, tuple)) else value
         with closing(sqlite3.connect(home / "chorastra.db")) as c:
             c.execute("UPDATE attempts SET duration_s='<long>' WHERE abs(ended_at-started_at-duration_s)<0.01 AND error IS NOT NULL")
-            tables = [name for name, in c.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
-            found = {table: settle(c.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()) for table in tables}
-        files = sorted((settle(path.relative_to(root).as_posix()), settle(path.read_bytes())) for path in root.rglob("*") if path.is_file() and "chorastra.db" not in path.name)
+            found = {table: settle(rows) for table, rows in tables(c).items()}
+        files = sorted((settle(path.relative_to(root).as_posix()), settle(self.content(path))) for path in root.rglob("*") if path.is_file() and "chorastra.db" not in path.name)
         return {"said": settle(said), "files": files, **found}
+
+    def content(self, path: Path):
+        return path.read_bytes()
 
     def both(self, numbered) -> list:
         n, case = numbered
@@ -117,6 +127,8 @@ class TestUpkeep(unittest.TestCase):
                     with self.subTest(steps=case["steps"], part=name):
                         self.assertEqual(rust[name], python[name])
 
+
+class TestUpkeep(SameSteps):
     def test_what_is_said_about_a_task(self):
         narrow = {"COLUMNS": "44", "FORCE_COLOR": "1"}
         verdicts = [["verdict", "T-done", "accepted"], ["verdict", "T-done", "rejected", "--by", "claude", "--note", "No año"], ["verdict", "T-two", "rechazada", "--por=claude", "--note", "It is wrong"],

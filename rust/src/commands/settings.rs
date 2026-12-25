@@ -1,6 +1,6 @@
 //! `chorastra settings`: the language, the local model that helps with summaries, and a view of the rest.
 
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use serde_json::{Map, Value};
 
@@ -115,9 +115,9 @@ fn saved(theme: &Theme, texts: &Texts, text: &str) -> String {
     said(theme, texts.get("cli_settings_title"), texts.get("cli_zero_tokens"), text, Tone::Cyan)
 }
 
-/// A path with the usual separators of the system.
+/// A path with the usual separators of the system, and without the parts that only mean "here".
 pub fn usual(path: &Path) -> PathBuf {
-    path.components().collect()
+    path.components().filter(|part| *part != Component::CurDir).collect()
 }
 
 /// A copy of the settings as they were, next to the other backups.

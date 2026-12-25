@@ -7,6 +7,8 @@ mod app;
 mod ask;
 mod ask_args;
 mod ask_audit;
+mod backup;
+mod bundle;
 mod commit;
 mod delegate;
 mod duel;
@@ -26,7 +28,7 @@ pub mod search;
 mod settings;
 mod show;
 mod tasks;
-mod templates;
+pub mod templates;
 pub mod today;
 mod usage;
 
@@ -63,6 +65,7 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
         ["delegate", ref args @ ..] => return delegate::delegate(&delegate::DelegateArgs::parse(args)?, &home(), plain),
         ["plan", ref args @ ..] => return plan::plan(&plan::PlanArgs::parse(args)?, &home(), plain),
         ["project", ref args @ ..] => return projects::project(args, &home(), plain),
+        ["backup", ref args @ ..] => return backup::backup(args, &home(), plain),
         _ => {}
     }
     if let Some(text) = decided(&rest, &home(), plain) {
@@ -124,7 +127,7 @@ fn decided(words: &[&str], home: &Path, is_plain: bool) -> Option<String> {
         ["quota", "set", ref args @ ..] => quota::set(args, &session()?, &theme),
         ["settings", ref args @ ..] => settings::settings(args, &session()?, home, &theme),
         ["template", ref args @ ..] => templates::template(args, &session()?, &theme),
-        ["chat", ref args @ ..] => projects::chat(args, &session()?, &theme),
+        ["chat", ref args @ ..] => projects::chat(args, &session()?, home, &theme),
         _ => None,
     }
 }

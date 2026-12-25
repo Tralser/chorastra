@@ -4,7 +4,7 @@
 //! Every `/api` address needs the token of the session. The address of the window carries only a code that works once
 //! and for a short time, and requests that come from another site or for another host are refused.
 
-mod http;
+pub mod http;
 mod live;
 mod pages;
 pub mod socket;
@@ -119,8 +119,10 @@ impl Server {
                 if path == "/api/app-status" {
                     return Ok(Response::json(200, &self.worker.status()));
                 }
-                Ok(api::answer(self, path, &|name| request.field(name))
+                let field = |name: &str| request.field(name);
+                Ok(api::answer(self, path, &field)
                     .map(|value| Response::json(200, &value))
+                    .or_else(|| api::downloads::answer(&self.home, path, &field))
                     .unwrap_or_else(|| self.worker.forward(request, &[])))
             }
             "POST" => {
@@ -159,10 +161,14 @@ impl Server {
             self.worker.retry();
             return Response::json(200, &self.worker.status());
         }
-        if path == "/api/pruebas"
-            && let Some(answer) = api::tests::run(&self.home, body)
-        {
-            return Response::json(200, &answer);
+        let done = match path {
+            "/api/pruebas" => api::tests::run(&self.home, body).map(|answer| Response::json(200, &answer)),
+            "/api/backup" => api::copies::act(&self.home, body),
+            "/api/project-bundle/import" => api::downloads::import(&self.home, body, request.field("project").as_deref()),
+            _ => None,
+        };
+        if let Some(done) = done {
+            return done;
         }
         let answer = self.worker.forward(request, body);
         let restart = |answer: &Response| serde_json::from_slice::<Value>(&answer.body).is_ok_and(|answer| answer["restart"] == true);
