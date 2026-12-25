@@ -227,7 +227,7 @@ impl Found {
                 chats::pin(db, project, &chat.name, true)?;
             }
             if let Some(state) = &chat.state {
-                chats::put_away(db, project, &chat.name, state)?;
+                chats::put_away(db, project, &chat.name, Some(state))?;
             }
             for turn in &chat.turns {
                 if said.insert((chat.name.clone(), turn.objective.clone(), moment(turn.created_at))) {

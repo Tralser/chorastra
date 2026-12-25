@@ -149,27 +149,30 @@ class LocalServer(BaseHTTPRequestHandler):
         self.wfile.write(b"0\r\n\r\n")
 
 
-def install_clients(folder: Path, names=("claude", "agy")) -> bool:
-    """Put the simulated clients in a folder. Scripts are not enough on Windows, where the real ones are programs."""
-    folder.mkdir()
-    for name in names:
-        if os.name != "nt":
-            path = folder / name
-            path.write_text(f"#!{sys.executable}\n{CLIENT}", encoding="utf-8")
-            path.chmod(0o755)
-            continue
-        try:
-            import pip
-        except ImportError:
-            return False
-        launcher = Path(pip.__file__).parent / "_vendor" / "distlib" / "t64.exe"
-        if not launcher.is_file():
-            return False
-        script = io.BytesIO()
-        with zipfile.ZipFile(script, "w") as z:
-            z.writestr("__main__.py", CLIENT)
-        (folder / f"{name}.exe").write_bytes(launcher.read_bytes() + f'#!"{sys.executable}"\n'.encode() + script.getvalue())
+def install_program(path: Path, code: str) -> bool:
+    """Make a program of some Python code. A script is not enough on Windows, where the real ones are programs."""
+    if os.name != "nt":
+        path.write_text(f"#!{sys.executable}\n{code}", encoding="utf-8")
+        path.chmod(0o755)
+        return True
+    try:
+        import pip
+    except ImportError:
+        return False
+    launcher = Path(pip.__file__).parent / "_vendor" / "distlib" / "t64.exe"
+    if not launcher.is_file():
+        return False
+    script = io.BytesIO()
+    with zipfile.ZipFile(script, "w") as z:
+        z.writestr("__main__.py", code)
+    path.with_suffix(".exe").write_bytes(launcher.read_bytes() + f'#!"{sys.executable}"\n'.encode() + script.getvalue())
     return True
+
+
+def install_clients(folder: Path, names=("claude", "agy")) -> bool:
+    """Put the simulated clients in a folder."""
+    folder.mkdir()
+    return all([install_program(folder / name, CLIENT) for name in names])
 
 
 class Sending(unittest.TestCase):

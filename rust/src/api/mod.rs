@@ -2,20 +2,35 @@
 //! not know, and the Python worker then gives it.
 
 mod chats;
+pub mod commands;
+pub mod context;
 pub mod copies;
 pub mod downloads;
+mod health;
+pub mod later;
+mod metrics;
+mod places;
+pub mod plans;
+pub mod projects;
+pub mod requests;
+pub mod review;
+pub mod settings;
 mod state;
+mod streams;
+pub mod templates;
 pub mod tests;
+pub mod uploads;
 
 use std::path::Path;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
 
+use crate::asked;
 use crate::brief;
 use crate::chats::is_name;
 use crate::clock::now;
-use crate::commands::{search, today};
+use crate::commands::{duel, search, today};
 use crate::compare::compare;
 use crate::db::Cell;
 use crate::json::record;
@@ -44,6 +59,20 @@ pub fn answer(around: &impl Surroundings, path: &str, field: &dyn Fn(&str) -> Op
         "/api/project-bundle/preview" => downloads::preview(around.home(), field),
         "/api/today" => today::value(&open()?, now(), &|task, at| around.changed(task, at)),
         "/api/search" => search::value(&open()?, &text("q"), field("project").as_deref()),
+        "/api/changes" => review::changes(around.home(), &text("task")),
+        "/api/undo" => review::undo_preview(around.home(), &text("task")),
+        "/api/templates" => templates::list(&open()?, &text("project")),
+        "/api/project" => projects::about(around.home(), &text("project")),
+        "/api/duel" => duel::standing(&open()?, around.home(), &text("id"), field("project").as_deref()),
+        "/api/ask/stream" => streams::question(&open()?, around.home(), &text("task")),
+        "/api/agent/stream" => streams::agent(&open()?, around.home(), &text("task"), &text("offset")),
+        "/api/dirs" => places::folders(around.home(), &text("path")),
+        "/api/mentions" => places::mentions(around.home(), open()?.texts, &text("repo"), &text("q")),
+        "/api/settings" => settings::read(&open()?, around.home(), &text("project")),
+        "/api/commands" => commands::list(&open()?, around.home()),
+        "/api/health" => health::health(&open()?, around.home()),
+        "/api/metrics" => metrics::metrics(&open()?, around.home(), &text("days")),
+        "/api/similar" => asked::similar(&open()?.db, &text("q"), field("project").as_deref(), 2),
         "/api/ficha" => brief::version(around.home(), &Some(text("project")).filter(|name| is_name(name))?, &text("version"))
             .map(|text| json!({"texto": text})),
         "/api/compare" => compared(&open()?, &text("task")),

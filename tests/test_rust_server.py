@@ -66,8 +66,8 @@ def add_unusual_chats(home: Path) -> None:
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
 class RustServerCase(unittest.TestCase):
-    def start(self, home: Path, rust: bool = True, engine: str = sys.executable):
-        env = {"CHORASTRA_BIN": str(RUST) if rust else "", "CHORASTRA_PYTHON": engine, "CHORASTRA_ENGINE": str(ROOT)}
+    def start(self, home: Path, rust: bool = True, engine: str = sys.executable, program: Path = RUST):
+        env = {"CHORASTRA_BIN": str(program) if rust else "", "CHORASTRA_PYTHON": engine, "CHORASTRA_ENGINE": str(ROOT)}
         with patch.dict(os.environ, env):
             proc, url, _, token = start_ui_server(home)
         self.addCleanup(self.stop, proc)
@@ -151,7 +151,7 @@ class TestSameAnswers(RustServerCase):
             by_engine = {f"/api/task/{tid}" for tid in guessed} | {r for r in sessions if self.has_untyped_step(home, r)}
             self.assertTrue(by_engine < set(native))
             handed = ["/api/search?q=a", "/api/search?q=garden&project=a%2Fb", "/api/events?since=x", "/api/task/nothing", "/api/compare?task=nothing", "/api/nothing", "/nothing",
-                      "/api/project?project=web", "/api/state", "/api/today"]
+                      "/api/state", "/api/today"]
             self.compare(home, native + handed, set(native) - by_engine)
 
     @staticmethod
@@ -342,6 +342,11 @@ class TestWorker(RustServerCase):
             self.assertLess(time.monotonic(), deadline, "the worker outlived the server")
             time.sleep(0.1)
 
+    @staticmethod
+    def of_the_engine(url, token):
+        """What a mention brings along is only read by the engine."""
+        return http_json(url, "/api/context", method="POST", token=token, body={"project": "web", "mode": "plan", "prompt": "@diff"})
+
     def test_it_leaves_with_the_server_and_can_be_started_again(self):
         home = self.home(quota_auto_s=0)
         with patch.dict(os.environ, {"PYTHONPATH": self.watched(home)}):
@@ -351,11 +356,11 @@ class TestWorker(RustServerCase):
         (first,) = self.workers(home)
         os.kill(first, 9)
         self.gone(first)
-        code, answer = http_json(url, "/api/project?project=web", token=token)
+        code, answer = self.of_the_engine(url, token)
         self.assertEqual((code, answer["error"]), (503, "The Chorastra process closed."))
         self.assertEqual(http_request(url, "/api/state", token=token)[0], 200)          # what is ported goes on
         self.assertEqual(http_json(url, "/api/app-retry", method="POST", token=token, body={})[1], {"ready": True, "error": ""})
-        self.assertEqual(http_json(url, "/api/project?project=web", token=token)[0], 200)
+        self.assertEqual(self.of_the_engine(url, token)[0], 200)
         (second,) = self.workers(home) - {first}
         proc.kill()
         self.gone(second)
@@ -383,7 +388,7 @@ class TestWorker(RustServerCase):
         self.assertEqual(len(self.workers(home)), 1)
         self.assertEqual(restart(force=True), (200, {"ready": True, "error": ""}))
         self.assertEqual(len(self.workers(home)), 2)
-        self.assertEqual(http_json(url, "/api/project?project=web", token=token)[0], 200)
+        self.assertEqual(self.of_the_engine(url, token)[0], 200)
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")

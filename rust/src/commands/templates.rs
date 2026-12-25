@@ -12,7 +12,7 @@ use crate::term::{Icon, Theme, Tone};
 use crate::text::{is_blank, is_printable, is_space, length};
 
 const NAME_MAX: usize = 80;
-const BODY_MAX: usize = 20_000;
+pub const BODY_MAX: usize = 20_000;
 
 pub fn template(words: &[&str], session: &Session, theme: &Theme) -> Option<String> {
     let (action, words) = words.split_first()?;
@@ -42,9 +42,14 @@ pub fn template(words: &[&str], session: &Session, theme: &Theme) -> Option<Stri
     }
 }
 
-fn list(project: &str, session: &Session, theme: &Theme) -> Option<String> {
+/// A place in a template for something to fill in.
+pub fn field() -> &'static Regex {
     static FIELD: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\{\{[ \t]*([A-Za-z_][A-Za-z0-9_]{0,63})[ \t]*\}\}").expect("the pattern is checked by the tests"));
+    &FIELD
+}
+
+fn list(project: &str, session: &Session, theme: &Theme) -> Option<String> {
     let sql = "SELECT name, body FROM project_templates WHERE project = ? ORDER BY name_key";
     let (rows, texts) = (session.db.query(sql, &[project.into()]).ok()?, session.texts);
     let about = format!("{project} {} {}", theme.separator(), texts.count("cli_template_count", rows.len() as i64));
@@ -54,7 +59,7 @@ fn list(project: &str, session: &Session, theme: &Theme) -> Option<String> {
     }
     for row in &rows {
         let mut fields: Vec<&str> = Vec::new();
-        for field in FIELD.captures_iter(row[1].text()).filter_map(|found| found.get(1)) {
+        for field in field().captures_iter(row[1].text()).filter_map(|found| found.get(1)) {
             if !fields.contains(&field.as_str()) {
                 fields.push(field.as_str());
             }

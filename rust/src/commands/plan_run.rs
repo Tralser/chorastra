@@ -190,7 +190,7 @@ impl Plan<'_> {
         if let Some(folder) = self.folder.as_ref().filter(|_| !is_set(self.meta.get("folder"))) {
             add_to_meta(db, self.task, "plan.folder", "folder", &folder.to_string_lossy().into())?;
         }
-        approve(db, self.task, "plan", json!({"pasos": chosen.iter().map(|step| step.n).collect::<Vec<_>>()}))?;
+        approve(db, self.task, "plan", "cli", json!({"pasos": chosen.iter().map(|step| step.n).collect::<Vec<_>>()}))?;
         // The first step that changes files made the copy, and the last one knows all that has changed in it.
         let mut copy = self.field("agent_copy_task").map(str::to_owned);
         let mut last = copy.clone();
@@ -208,7 +208,7 @@ impl Plan<'_> {
                     let why = texts.with("cli_orq_spend_stopped", &[("n", &n), ("reason", why)]);
                     return Ok(Some(refuse(&why, texts, self.is_plain)));
                 }
-                approve(db, self.task, "gasto", json!({"step": step.n}))?;
+                approve(db, self.task, "gasto", "cli", json!({"step": step.n}))?;
             }
             let start = Start {
                 handoff: &handoff,

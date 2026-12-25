@@ -322,7 +322,7 @@ impl<'a> Prepared<'a> {
         let Prepared { ready, id, folder, about, prompt, whole_files, call, is_direct, spent, .. } = self;
         let (order, home) = (ready.order, ready.home);
         if let Some(spent) = spent {
-            approve(&session.db, &id, "gasto", spent)?;
+            approve(&session.db, &id, "gasto", "cli", spent)?;
         }
         store::add_to_meta(&session.db, &id, "agent.workcopy", "workcopy", &about)?;
         if is_direct {
@@ -564,7 +564,7 @@ pub fn approve_plan(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCo
         Err(error) => return Some(broken(error)),
     };
     // The plan did not write anything, so nobody needs its copy.
-    let closed = approve(&session.db, &plan.task, "plan", json!({"nueva": new.task}))
+    let closed = approve(&session.db, &plan.task, "plan", "cli", json!({"nueva": new.task}))
         .and_then(|()| plan.discard().map_err(|error| Error::new(error.to_string())))
         .and_then(|()| store::add_to_meta(&session.db, &plan.task, "agent.discarded", "discarded", &true.into()));
     if let Err(error) = closed {

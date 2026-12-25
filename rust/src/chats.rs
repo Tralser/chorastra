@@ -77,11 +77,12 @@ pub fn pin(db: &Db, project: &str, chat: &str, is_pinned: bool) -> Result<(), Er
     db.query(sql, &[project.into(), chat.into(), Cell::Int(is_pinned.into()), Cell::Real(now())]).map(drop)
 }
 
-/// Archive a chat or move it to the trash. Its turns stay.
-pub fn put_away(db: &Db, project: &str, chat: &str, state: &str) -> Result<(), Error> {
+/// Archive a chat, move it to the trash, or bring it back without a state. Its turns stay.
+pub fn put_away(db: &Db, project: &str, chat: &str, state: Option<&str>) -> Result<(), Error> {
     let sql = "INSERT INTO session_meta (project, session, title, pinned, updated_at, estado) VALUES (?, ?, NULL, 0, ?, ?) \
-               ON CONFLICT(project, session) DO UPDATE SET estado = excluded.estado, pinned = 0, updated_at = excluded.updated_at";
-    db.query(sql, &[project.into(), chat.into(), Cell::Real(now()), state.into()]).map(drop)
+               ON CONFLICT(project, session) DO UPDATE SET estado = excluded.estado, updated_at = excluded.updated_at, \
+               pinned = CASE WHEN excluded.estado IS NULL THEN session_meta.pinned ELSE 0 END";
+    db.query(sql, &[project.into(), chat.into(), Cell::Real(now()), state.map_or(Cell::Null, Cell::from)]).map(drop)
 }
 
 /// A whole chat to read elsewhere, without secrets or personal folders.

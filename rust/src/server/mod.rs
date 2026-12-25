@@ -4,6 +4,7 @@
 //! Every `/api` address needs the token of the session. The address of the window carries only a code that works once
 //! and for a short time, and requests that come from another site or for another host are refused.
 
+pub mod commands;
 pub mod http;
 mod live;
 mod pages;
@@ -17,9 +18,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
-use crate::api;
+use crate::api::{self, requests};
 use crate::config;
 use crate::keeper;
 use crate::messages::Texts;
@@ -163,11 +164,38 @@ impl Server {
             self.worker.retry();
             return Response::json(200, &self.worker.status());
         }
+        let home = self.home.as_path();
+        let asked = || serde_json::from_slice::<Map<String, Value>>(body).ok();
         let done = match path {
-            "/api/pruebas" => api::tests::run(&self.home, body).map(|answer| Response::json(200, &answer)),
-            "/api/backup" => api::copies::act(&self.home, body),
-            "/api/ficha" => api::write_brief(&self.home, body),
-            "/api/project-bundle/import" => api::downloads::import(&self.home, body, request.field("project").as_deref()),
+            "/api/ask" => asked().and_then(|asked| commands::launch(home, &requests::ask(home, &asked)?)),
+            "/api/agent" => asked().and_then(|asked| commands::launch(home, &requests::agent(home, &asked)?)),
+            "/api/approve-plan" => asked().and_then(|asked| commands::launch(home, &requests::approve_plan(&asked)?)),
+            "/api/verdict" => asked().and_then(|asked| commands::run(home, &requests::verdict(&asked)?)),
+            "/api/cancel" => asked().and_then(|asked| commands::run(home, &requests::cancel(&asked)?)),
+            "/api/memory" => asked().and_then(|asked| match asked.get("action")? {
+                Value::String(action) if action == "budget" => api::settings::change_notes_budget(home, &asked),
+                _ => commands::run(home, &requests::memory(&asked)?),
+            }),
+            "/api/later" => api::later::act(home, body),
+            "/api/run" => api::commands::run(home, body),
+            "/api/context" => api::context::context(home, body),
+            "/api/settings" => api::settings::write(home, body),
+            "/api/model-preference" => api::settings::prefer(home, body),
+            "/api/pruebas" => api::tests::run(home, body).map(|answer| Response::json(200, &answer)),
+            "/api/backup" => api::copies::act(home, body),
+            "/api/apply" => api::review::apply(home, body),
+            "/api/undo" => api::review::undo(home, body),
+            "/api/discard" => api::review::discard(home, body),
+            "/api/templates" => api::templates::act(home, body),
+            "/api/plan/edit" => api::plans::edit(home, body),
+            "/api/project" => api::projects::instruct(home, body),
+            "/api/chat" => api::projects::change_chat(home, body),
+            "/api/fork" => api::projects::fork(home, body),
+            "/api/today" => api::projects::dismiss(home, body),
+            "/api/image" => api::uploads::image(home, body),
+            "/api/attach" => api::uploads::attach(home, request.header("x-nombre"), request.field("project").as_deref(), body),
+            "/api/ficha" => api::write_brief(home, body),
+            "/api/project-bundle/import" => api::downloads::import(home, body, request.field("project").as_deref()),
             _ => None,
         };
         if let Some(done) = done {

@@ -1,0 +1,163 @@
+//! The folders and the files that the window offers to choose from.
+
+use crate::messages::Texts;
+use crate::send::files;
+use crate::text;
+use serde_json::{Value, json};
+use std::env;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const FOLDER_LIMIT: usize = 500;
+const MENTION_LIMIT: usize = 15;
+const GIT_PATIENCE: Duration = Duration::from_secs(15);
+const EXCLUDED_PARTS: [&str; 4] = [".git", ".state", "node_modules", "__pycache__"];
+const BASE_MENTIONS: [(&str, &str, &str); 3] =
+    [("@diff", "diff", "mention_desc_diff"), ("@staged", "staged", "mention_desc_staged"), ("@map", "map", "mention_desc_map")];
+
+pub fn folders(home: &Path, path: &str) -> Option<Value> {
+    if path.starts_with('~') {
+        return None;
+    }
+    let user = user_home()?;
+    let target = if path.is_empty() { user.clone() } else { PathBuf::from(path) };
+    if !target.is_dir() {
+        return None;
+    }
+    let base = files::real(&target)?;
+    let rules = files::Rules::read(home)?;
+    if !rules.allows(&base) || rules.is_private(&base) {
+        return None;
+    }
+    let mut names = subfolders(&base)?;
+    names.sort_by_cached_key(|name| name.to_lowercase());
+    let more = names.len() > FOLDER_LIMIT;
+    names.truncate(FOLDER_LIMIT);
+    let parent = match base.parent().filter(|parent| *parent != base.as_path()) {
+        Some(parent) => Some(parent.to_str()?),
+        None => None,
+    };
+    Some(json!({
+        "path": base.to_str()?,
+        "parent": parent,
+        "dirs": names,
+        "more": more,
+        "home": user.to_str()?,
+        "roots": roots(),
+    }))
+}
+
+pub fn mentions(home: &Path, session_texts: &Texts, folder: &str, query: &str) -> Option<Value> {
+    let resolved = resolve_folder(home, folder)?;
+    let filter = query.trim_matches(text::is_space).trim_start_matches('@').to_lowercase();
+    let mut items = Vec::with_capacity(MENTION_LIMIT);
+    for (value, kind, key) in BASE_MENTIONS {
+        if filter.is_empty() || value.contains(&filter) {
+            items.push(json!({
+                "value": value,
+                "kind": kind,
+                "label": value,
+                "desc": session_texts.get(key),
+            }));
+        }
+    }
+    let has_repository = resolved.is_some();
+    if let Some((repository, rules)) = resolved {
+        let file_filter = if let Some(rest) = filter.strip_prefix("file:") {
+            rest
+        } else if filter == "file" {
+            ""
+        } else {
+            filter.as_str()
+        };
+        append_tracked_files(&repository, &rules, file_filter, session_texts.get("mention_desc_file"), &mut items);
+    }
+    items.truncate(MENTION_LIMIT);
+    Some(json!({
+        "items": items,
+        "has_repo": has_repository,
+    }))
+}
+
+fn user_home() -> Option<PathBuf> {
+    let variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    let value = env::var_os(variable)?;
+    (!value.is_empty()).then(|| PathBuf::from(value))
+}
+
+fn subfolders(base: &Path) -> Option<Vec<String>> {
+    let mut names = Vec::new();
+    for entry in fs::read_dir(base).ok()? {
+        let entry = entry.ok()?;
+        // The links to a folder are folders too.
+        if !entry.file_type().ok()?.is_dir() && !entry.path().is_dir() {
+            continue;
+        }
+        let name = entry.file_name().into_string().ok()?;
+        if !name.starts_with('.') {
+            names.push(name);
+        }
+    }
+    Some(names)
+}
+
+fn roots() -> Vec<String> {
+    if !cfg!(windows) {
+        return vec!["/".to_owned()];
+    }
+    ('A'..='Z').map(|letter| format!("{letter}:\\")).filter(|drive| Path::new(drive).is_dir()).collect()
+}
+
+fn resolve_folder(home: &Path, folder: &str) -> Option<Option<(PathBuf, files::Rules)>> {
+    let trimmed = folder.trim_matches(text::is_space);
+    if trimmed.is_empty() {
+        return Some(None);
+    }
+    if trimmed.starts_with('~') {
+        return None;
+    }
+    let candidate = Path::new(trimmed);
+    if !candidate.is_dir() {
+        return Some(None);
+    }
+    let rules = files::Rules::read(home)?;
+    let resolved = files::real(candidate)?;
+    Some(rules.allows(&resolved).then_some((resolved, rules)))
+}
+
+fn append_tracked_files(repository: &Path, rules: &files::Rules, file_filter: &str, description: &str, items: &mut Vec<Value>) {
+    let Some(answer) = files::git(repository, &["ls-files"], GIT_PATIENCE).filter(|answer| answer.code == Some(0)) else {
+        return;
+    };
+    for line in text::lines(&answer.output) {
+        if items.len() >= MENTION_LIMIT {
+            break;
+        }
+        let relative = line.trim_matches(text::is_space);
+        if relative.is_empty() || (!file_filter.is_empty() && !relative.to_lowercase().contains(file_filter)) {
+            continue;
+        }
+        if is_excluded(relative) {
+            continue;
+        }
+        let full = repository.join(relative);
+        if full.is_symlink() || !rules.allows(&full) || rules.is_private(&full) {
+            continue;
+        }
+        let value = format!("@file:{relative}");
+        items.push(json!({
+            "value": &value,
+            "kind": "file",
+            "label": &value,
+            "desc": description,
+        }));
+    }
+}
+
+fn is_excluded(relative: &str) -> bool {
+    Path::new(relative).iter().any(|part| {
+        let clean = part.to_string_lossy().trim_end_matches([' ', '.']).to_uppercase().to_lowercase();
+        EXCLUDED_PARTS.contains(&clean.as_str())
+    })
+}

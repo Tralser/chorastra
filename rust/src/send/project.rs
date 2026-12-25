@@ -14,7 +14,7 @@ use crate::memory::{bundle, terms};
 use crate::session::Session;
 use crate::text::{is_blank, is_space, length, lines};
 
-const NOTES_BUDGET: i64 = 1500;
+pub const NOTES_BUDGET: i64 = 1500;
 const EXCERPT_MAX: usize = 800;
 const EXCERPTS: &str = "## Project knowledge (excerpts selected locally)";
 
@@ -46,7 +46,7 @@ pub fn read(path: &Path) -> Option<Option<String>> {
 }
 
 /// How much the notes may take, as the project decides.
-fn notes_budget(home: &Path, project: &str) -> Option<i64> {
+pub fn notes_budget(home: &Path, project: &str) -> Option<i64> {
     let named = length(project) <= 40 && project.chars().all(|ch| is_letter(ch) || matches!(ch, '.' | '-'));
     let rules = std::fs::read(home.join("permisos.json")).ok().and_then(|raw| serde_json::from_slice::<Value>(&raw).ok());
     match rules.as_ref().and_then(|rules| rules.get(project)?.get("memory_budget")).filter(|budget| named && is_set(Some(budget))) {

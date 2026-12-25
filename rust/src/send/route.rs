@@ -207,7 +207,7 @@ impl Judge<'_> {
 }
 
 /// A percentage with as few digits as it needs.
-fn short(value: f64) -> String {
+pub fn short(value: f64) -> String {
     let text = format!("{value:.4}");
     text.trim_end_matches('0').trim_end_matches('.').to_owned()
 }

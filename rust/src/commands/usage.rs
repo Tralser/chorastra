@@ -46,7 +46,7 @@ impl UsageArgs {
 }
 
 /// A call to a model.
-struct Call {
+pub struct Call {
     mode: String,
     provider: String,
     model: String,
@@ -64,7 +64,7 @@ struct Usage {
     reasoning: i64,
 }
 
-fn calls(db: &Db, since: Option<f64>) -> Option<Vec<Call>> {
+pub fn calls(db: &Db, since: Option<f64>) -> Option<Vec<Call>> {
     let filter = if since.is_some() { " AND a.started_at>=?" } else { "" };
     let sql = format!(
         "SELECT t.kind, t.meta, a.provider, a.model, a.prompt_chars, a.status, a.duration_s, a.usage FROM attempts a \
@@ -107,7 +107,7 @@ fn middle(values: impl Iterator<Item = f64>) -> Value {
     median(&values.collect::<Vec<_>>()).map_or(Value::Null, |value| round(value).into())
 }
 
-fn by_mode(calls: &[Call]) -> Vec<Value> {
+pub fn by_mode(calls: &[Call]) -> Vec<Value> {
     let mut groups: BTreeMap<(&str, &str), Vec<(&Call, &Usage)>> = BTreeMap::new();
     for call in calls {
         if let Some(usage) = &call.usage {
@@ -204,7 +204,46 @@ pub fn usage(args: &UsageArgs, session: &Session, home: &Path, theme: &Theme) ->
     Some(out.join("\n"))
 }
 
-fn mode_name<'a>(mode: &'a str, texts: &'a Texts) -> &'a str {
+/// What a message would cost: the fixed cost that was measured in its client, and its own characters.
+pub fn estimate(db: &Db, provider: &plans::Provider, chars: usize) -> Option<Value> {
+    let (name, prompt) = (&provider.name, (chars / 4) as i64);
+    if !provider.commercial {
+        return Some(json!({"provider": name, "fixed": 0, "fixed_n": null, "prompt": prompt, "total": prompt, "commercial": false}));
+    }
+    let cost = plans::fixed_cost(db, name)?;
+    let total = cost["tokens"].as_i64().map(|fixed| fixed + prompt);
+    let measured = if cost.is_null() { 0.into() } else { cost["n"].clone() };
+    Some(json!({
+        "provider": name, "fixed": cost["tokens"], "fixed_n": measured, "prompt": prompt, "total": total, "commercial": true,
+        "regime": cost["regime"],
+    }))
+}
+
+/// Some estimates, one in each line, and their sum when several of them spend a plan.
+pub fn draw_estimates(rows: &[Value], texts: &Texts) -> String {
+    let amount = |value: &Value| texts.number(value.as_i64().unwrap_or_default());
+    let line = |row: &Value| {
+        let (provider, prompt) = (row["provider"].as_str().unwrap_or_default(), amount(&row["prompt"]));
+        if row["commercial"] == false {
+            return texts.with("consumo_est_local", &[("provider", provider), ("prompt:,", &prompt)]);
+        }
+        if row["fixed"].is_null() {
+            return texts.with("consumo_est_unmeasured", &[("provider", provider), ("prompt:,", &prompt)]);
+        }
+        let old = if row["regime"] == "anterior" { texts.get("consumo_est_old_regime") } else { "" };
+        let (total, fixed, n) = (amount(&row["total"]), amount(&row["fixed"]), row["fixed_n"].to_string());
+        let fields = [("provider", provider), ("total:,", &*total), ("fixed:,", &fixed), ("n", &n), ("old", old), ("prompt:,", &prompt)];
+        texts.with("consumo_est_measured", &fields)
+    };
+    let mut out: Vec<String> = rows.iter().map(line).collect();
+    let paid: Vec<i64> = rows.iter().filter(|row| row["commercial"] == true).filter_map(|row| row["total"].as_i64()).collect();
+    if paid.len() > 1 {
+        out.push(texts.with("consumo_est_paid_total", &[("total:,", &texts.number(paid.iter().sum()))]));
+    }
+    out.join("\n")
+}
+
+pub fn mode_name<'a>(mode: &'a str, texts: &'a Texts) -> &'a str {
     match mode {
         "consulta" => texts.get("kind_ask"),
         "consilio" => texts.get("kind_council"),

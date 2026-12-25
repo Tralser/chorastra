@@ -68,7 +68,13 @@ impl Request {
     }
 }
 
+/// A piece of an address, where a space can also be a `+`.
 fn decode(text: &str) -> String {
+    unquote(&text.replace('+', " "))
+}
+
+/// A text without its `%` codes.
+pub fn unquote(text: &str) -> String {
     let (mut out, bytes, mut at) = (Vec::with_capacity(text.len()), text.as_bytes(), 0);
     while at < bytes.len() {
         let code = (bytes[at] == b'%')
@@ -76,7 +82,7 @@ fn decode(text: &str) -> String {
             .flatten()
             .filter(|pair| pair.iter().all(u8::is_ascii_hexdigit))
             .and_then(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok());
-        out.push(code.unwrap_or(if bytes[at] == b'+' { b' ' } else { bytes[at] }));
+        out.push(code.unwrap_or(bytes[at]));
         at += if code.is_some() { 3 } else { 1 };
     }
     String::from_utf8_lossy(&out).into_owned()

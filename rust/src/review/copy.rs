@@ -27,6 +27,12 @@ pub struct Work {
     base: String,
 }
 
+/// The project of a task.
+pub fn project_of(meta: &Map<String, Value>) -> Option<&str> {
+    let named = ["project", "proyecto"].iter().filter_map(|name| meta.get(*name)).find(|name| is_set(Some(name)));
+    named.map_or(Some("general"), Value::as_str)
+}
+
 impl Work {
     pub fn of(db: &Db, home: &Path, rules: &Rules, task: &str) -> Option<Self> {
         let rows = db.query("SELECT kind, objective, meta FROM tasks WHERE id=?", &[task.into()]).ok()?;
@@ -41,8 +47,7 @@ impl Work {
     }
 
     pub fn project(&self) -> Option<&str> {
-        let named = ["project", "proyecto"].iter().filter_map(|name| self.meta.get(*name)).find(|name| is_set(Some(name)));
-        named.map_or(Some("general"), Value::as_str)
+        project_of(&self.meta)
     }
 
     fn git(&self, args: &[&str]) -> Option<Vec<u8>> {

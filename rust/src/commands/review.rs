@@ -14,11 +14,11 @@ use crate::db::{Db, Error};
 use crate::json::{is_set, pretty};
 use crate::messages::Texts;
 use crate::permissions;
-use crate::review::apply::{Selection, is_safe, plan, write_all};
+use crate::review::apply::{Applied, Plan, Selection, is_safe, plan, write_all};
 use crate::review::copy::Work;
 use crate::review::diff::{File, Status, shown};
 use crate::review::scope::{Blocked, blocked, normalize};
-use crate::review::undo::{Action, Undo, last};
+use crate::review::undo::{Action, Undo, Undone, last};
 use crate::send::files::{Rules, real};
 use crate::send::store::add_all_to_meta;
 use crate::session::Session;
@@ -271,19 +271,10 @@ pub fn apply(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
     let plan = plan(&work, &rules, &files, &allowed)?;
     let own = real(home)?;
     // From here on things are written, so the engine cannot start again.
-    let mut applied = match write_all(plan, &work, &own, texts) {
+    let applied = match carry_out(&session.db, &own, &work, plan, &out_of_reach, (texts, "cli")) {
         Ok(applied) => applied,
         Err(error) => return Some(broken(error)),
     };
-    applied.leave_out(out_of_reach.iter().map(|one| (one.path.clone(), why(one, texts))).collect());
-    if !applied.files.is_empty() {
-        let saved = add_all_to_meta(&session.db, &work.task, "agent.applied", json!({"applied": applied.json(), "undone": null}))
-            .and_then(|()| approve(&session.db, &work.task, "aplicar", json!({"archivos": applied.files})));
-        if let Err(error) = saved {
-            return Some(broken(error));
-        }
-        brief::tell(&session.db, &own, &work.task);
-    }
     let fields = [("plus", applied.plus.to_string()), ("minus", applied.minus.to_string())];
     let fields = [("plus", fields[0].1.as_str()), ("minus", &fields[1].1)];
     out.extend(theme.summary(&texts.count_with("cli_apply_done", applied.files.len() as i64, &fields), Tone::Cyan));
@@ -292,6 +283,25 @@ pub fn apply(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
     }
     let said = applied.conflicts.iter().map(|(path, reason)| texts.with("cli_apply_conflict", &[("path", path), ("reason", reason)]));
     Some(with_conflicts(&out.join("\n"), &said.collect::<Vec<_>>(), is_plain))
+}
+
+/// Write what was chosen in the folder of the user, and record it with the place where it was decided.
+pub fn carry_out(
+    db: &Db,
+    home: &Path,
+    work: &Work,
+    plan: Plan,
+    out_of_reach: &[Blocked],
+    (texts, place): (&Texts, &str),
+) -> Result<Applied, Box<dyn std::error::Error>> {
+    let mut applied = write_all(plan, work, home, texts)?;
+    applied.leave_out(out_of_reach.iter().map(|one| (one.path.clone(), why(one, texts))).collect());
+    if !applied.files.is_empty() {
+        add_all_to_meta(db, &work.task, "agent.applied", json!({"applied": applied.json(), "undone": null}))?;
+        approve(db, &work.task, "aplicar", place, json!({"archivos": applied.files}))?;
+        brief::tell(db, home, &work.task);
+    }
+    Ok(applied)
 }
 
 /// The answer, and below, in the errors, what could not be done.
@@ -305,8 +315,8 @@ fn with_conflicts(text: &str, conflicts: &[String], plain: bool) -> ExitCode {
 }
 
 /// Record what the user decided, with some details.
-pub fn approve(db: &Db, task: &str, action: &str, details: Value) -> Result<(), Error> {
-    let mut approval = object(json!({"accion": action, "via": "cli", "ts": now()}));
+pub fn approve(db: &Db, task: &str, action: &str, place: &str, details: Value) -> Result<(), Error> {
+    let mut approval = object(json!({"accion": action, "via": place, "ts": now()}));
     approval.extend(object(details));
     add_all_to_meta(db, task, &format!("approval.{action}"), json!({ "approval": approval }))
 }
@@ -372,29 +382,40 @@ pub fn undo(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
         }
         return Some(end(&out.join("\n"), PREVIEW));
     }
-    let forgetting = |project| Forgetting::of(&session.db, home, project, &task, &work.objective, &work.meta).map(Some);
-    let brief = own_project(&work).map_or(Some(None), forgetting)?;
-    // From here on things are written, so the engine cannot start again.
-    let undone = match undo.write_all() {
+    let undone = match take_back(&session.db, home, &work, undo, "cli")? {
         Ok(undone) => undone,
         Err(error) => return Some(broken(error)),
     };
-    let saved = add_all_to_meta(&session.db, &task, "agent.undone", json!({"undone": undone.json()}))
-        .and_then(|()| approve(&session.db, &task, "deshacer", json!({"archivos": undone.reverted})));
-    if let Err(error) = saved {
-        return Some(broken(error));
-    }
-    if (undone.conflicts.is_empty() || !undone.reverted.is_empty())
-        && let Some(Err(error)) = brief.map(|brief| brief.save(&session.db))
-    {
-        return Some(broken(error));
-    }
     if args.json {
         return Some(end(&pretty(&undone.json()), u8::from(!undone.conflicts.is_empty())));
     }
     out.extend(theme.summary(&texts.count("cli_undo_done", undone.reverted.len() as i64), Tone::Cyan));
     let said: Vec<String> = undone.conflicts.iter().map(|(path, why)| left(path, why)).collect();
     Some(with_conflicts(&out.join("\n"), &said, is_plain))
+}
+
+/// Return the files of the user to what they were, and record it with the place where it was decided.
+pub fn take_back(db: &Db, home: &Path, work: &Work, undo: Undo, place: &str) -> Option<Result<Undone, Box<dyn std::error::Error>>> {
+    let forgetting = |project| Forgetting::of(db, home, project, &work.task, &work.objective, &work.meta).map(Some);
+    let brief = own_project(work).map_or(Some(None), forgetting)?;
+    // From here on things are written, so the engine cannot start again.
+    let write = || {
+        let undone = undo.write_all()?;
+        add_all_to_meta(db, &work.task, "agent.undone", json!({"undone": undone.json()}))?;
+        approve(db, &work.task, "deshacer", place, json!({"archivos": undone.reverted}))?;
+        if let Some(brief) = brief.filter(|_| undone.conflicts.is_empty() || !undone.reverted.is_empty()) {
+            brief.save(db)?;
+        }
+        Ok(undone)
+    };
+    Some(write())
+}
+
+/// Delete the copy of an agent, and record it with the place where it was decided.
+pub fn throw_away(db: &Db, work: &Work, place: &str) -> Result<(), Box<dyn std::error::Error>> {
+    work.discard()?;
+    add_all_to_meta(db, &work.task, "agent.discarded", json!({"discarded": true}))?;
+    Ok(approve(db, &work.task, "descartar", place, json!({}))?)
 }
 
 pub fn discard(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
@@ -415,12 +436,7 @@ pub fn discard(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
         out.extend(theme.summary(&texts.with("cli_discard_confirm_hint", &task), Tone::Cream));
         return Some(end(&out.join("\n"), PREVIEW));
     }
-    if let Err(error) = work.discard() {
-        return Some(broken(error));
-    }
-    let saved = add_all_to_meta(&session.db, &work.task, "agent.discarded", json!({"discarded": true}))
-        .and_then(|()| approve(&session.db, &work.task, "descartar", json!({})));
-    if let Err(error) = saved {
+    if let Err(error) = throw_away(&session.db, &work, "cli") {
         return Some(broken(error));
     }
     out.extend(theme.summary(&texts.with("cli_discard_done", &task), Tone::Cyan));

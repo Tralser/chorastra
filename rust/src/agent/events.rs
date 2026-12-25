@@ -2,7 +2,7 @@
 
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
@@ -25,25 +25,26 @@ impl Steps {
     }
 
     pub fn last(&mut self) -> Option<&str> {
-        for line in String::from_utf8_lossy(&self.new_lines().unwrap_or_default()).lines() {
-            let event = serde_json::from_str::<Map<String, Value>>(line).ok();
-            if let Some(step) = event.and_then(|event| about(&event)) {
-                self.last = Some(step);
-            }
-        }
+        let (steps, read) = since(self.file.as_ref()?, self.read);
+        self.read = read;
+        self.last = steps.into_iter().next_back().or(self.last.take());
         self.last.as_deref()
     }
+}
 
-    /// The lines that are complete and have not been read yet.
-    fn new_lines(&mut self) -> Option<Vec<u8>> {
-        let mut file = File::open(self.file.as_ref()?).ok()?;
-        file.seek(SeekFrom::Start(self.read)).ok()?;
+/// The steps in the lines of a file that are complete, from a place on, and where the next ones will start.
+pub fn since(path: &Path, start: u64) -> (Vec<String>, u64) {
+    let read = || {
+        let mut file = File::open(path).ok()?;
+        file.seek(SeekFrom::Start(start)).ok()?;
         let mut raw = Vec::new();
         file.read_to_end(&mut raw).ok()?;
         raw.truncate(raw.iter().rposition(|&byte| byte == b'\n')? + 1);
-        self.read += raw.len() as u64;
         Some(raw)
-    }
+    };
+    let raw = read().unwrap_or_default();
+    let step = |line: &str| about(&serde_json::from_str::<Map<String, Value>>(line).ok()?);
+    (String::from_utf8_lossy(&raw).lines().filter_map(step).collect(), start + raw.len() as u64)
 }
 
 /// The same with characters that any terminal can show.
@@ -89,6 +90,20 @@ fn about(event: &Map<String, Value>) -> Option<String> {
             let is_success = event.get("subtype").is_none_or(|kind| kind.is_null() || kind == "success");
             return ended(is_success && event.get("is_error") != Some(&Value::Bool(true)));
         }
+        Some("item.completed") => {
+            let item = event.get("item")?;
+            return match item.get("type")?.as_str()? {
+                "agent_message" => Some(short(&format!("💬 {}", text(Some(item), &["text"])?))),
+                "file_change" => {
+                    let paths = item.get("changes").and_then(Value::as_array).into_iter().flatten();
+                    let paths: Vec<&str> =
+                        paths.filter(|change| change.is_object()).map(|change| text(Some(change), &["path"]).unwrap_or_default()).collect();
+                    Some(short(&format!("🔧 {}", paths.join(", "))))
+                }
+                _ => None,
+            };
+        }
+        Some(kind @ ("turn.completed" | "turn.failed")) => return ended(kind == "turn.completed"),
         Some(_) => return None,
         None => {}
     }

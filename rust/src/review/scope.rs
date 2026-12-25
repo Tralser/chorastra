@@ -1,5 +1,7 @@
 //! Which files an agent may change, as its project or its task say.
 
+use serde_json::{Value, json};
+
 use crate::text::is_space;
 
 /// A file out of reach, and the pattern that decides it.
@@ -7,6 +9,12 @@ pub struct Blocked {
     pub path: String,
     pub is_denied: bool,
     pub pattern: String,
+}
+
+impl Blocked {
+    pub fn json(&self) -> Value {
+        json!({"path": self.path, "reason": if self.is_denied { "denied_pattern" } else { "outside_allowed" }, "pattern": self.pattern})
+    }
 }
 
 fn relative(path: &str) -> String {

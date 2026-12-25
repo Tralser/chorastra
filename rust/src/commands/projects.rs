@@ -223,14 +223,14 @@ pub fn chat(words: &[&str], session: &Session, home: &Path, theme: &Theme) -> Op
     Some([head, theme.summary(&text, tone)].concat().join("\n"))
 }
 
-struct Branch {
-    name: String,
-    title: String,
-    turns: i64,
+pub struct Branch {
+    pub name: String,
+    pub title: String,
+    pub turns: i64,
 }
 
 /// Go on from a turn in another chat, with that turn or only with the ones before it. The first chat stays as it is.
-fn split(db: &Db, project: &str, chat: &str, task: &str, with_it: bool) -> Result<Branch, Error> {
+pub fn split(db: &Db, project: &str, chat: &str, task: &str, with_it: bool) -> Result<Branch, Error> {
     static NUMBERS: LazyLock<[Regex; 2]> =
         LazyLock::new(|| [r"(-r\d+)+$", r"( · rama \d+)+$"].map(|end| Regex::new(end).expect("the patterns are checked by the tests")));
     let turns = turns(db, project, chat).ok_or_else(|| Error::new("no turns"))?;

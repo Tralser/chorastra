@@ -101,6 +101,8 @@ pub struct History {
     verbatim: Vec<String>,
     found: Vec<String>,
     summary: Option<Summary>,
+    /// How many of the oldest turns go as a summary.
+    folded: usize,
     /// The length of the whole conversation.
     whole: usize,
     budget: &'static str,
@@ -203,6 +205,7 @@ fn package(turns: &[Turn], question: &str, budget: Budget, memory: &str, saved: 
         verbatim: ids(&mut (folded..turns.len())),
         found: ids(&mut found.into_iter()),
         summary,
+        folded,
         whole: turns.iter().map(|turn| length(&turn.question) + length(&turn.answer)).sum(),
         budget: budget.name,
         compaction: None,
@@ -289,6 +292,16 @@ impl History {
         ];
         let sql = "INSERT OR REPLACE INTO session_summary(project, session, upto, covered, text, source, updated_at) VALUES(?,?,?,?,?,?,?)";
         change(db, || db.query(sql, &cells).map(drop))
+    }
+
+    /// What the window tells about it before the question is sent.
+    pub fn preview(&self) -> Value {
+        let [memory, summary, verbatim, found] = self.parts;
+        json!({
+            "layers": {"memoria": memory, "resumen": summary, "literales": verbatim, "recuperados": found},
+            "literal": self.verbatim, "retrieved": self.found, "folded": self.folded - self.found.len(),
+            "is_new": self.summary.as_ref().is_some_and(|summary| summary.is_new), "compaction": self.compaction,
+        })
     }
 
     /// What is written about it in the task.

@@ -127,13 +127,33 @@ pub fn check(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
         local.extend(theme.wrap(&line, 4, Tone::Muted));
     }
 
-    let mut system = System::new(&session, &theme);
-    system.look(&providers)?;
-    warnings += system.warnings;
-    let errors = system.errors;
+    let mut facts = system(&session, &providers)?;
+    let is_handed = |fact: &Fact| fact.part == "handoff" && fact.state == State::Good;
+    if let Some(at) = facts.iter().position(is_handed) {
+        if facts.iter().any(|fact| fact.part == "handoff" && fact.state != State::Good) {
+            facts.remove(at);
+        } else {
+            facts[at].detail = texts.get("cli_check_handoff_ok").to_owned();
+        }
+    }
+    let count = |state: State| facts.iter().filter(|fact| fact.state == state).count();
+    warnings += count(State::Warned);
+    let errors = count(State::Wrong);
+    let named = |part: &str| texts.get(&format!("health_what_{part}"));
+    let width = (PARTS.iter().map(|part| length(named(part))).max().unwrap_or(0) + 1).max(15);
+    let show = |fact: &Fact| {
+        let (icon, detail_tone) = match fact.state {
+            State::Good => (Icon::Local, Tone::Muted),
+            State::Warned => (Icon::Warn, Tone::Warn),
+            State::Wrong => (Icon::Error, Tone::Error),
+        };
+        let look = Row { name_width: width, name_tone: Tone::Cream, detail_tone };
+        theme.row(&theme.icon(icon), named(fact.part), &fact.detail, &look)
+    };
+    let known: Vec<String> = facts.iter().flat_map(show).collect();
 
     let mut out = vec![theme.header(texts.get("cli_check_title"), texts.get("cli_zero_tokens")), String::new()];
-    for (title, lines) in [("cli_section_paid", paid), ("cli_section_local", local), ("cli_section_system", system.lines)] {
+    for (title, lines) in [("cli_section_paid", paid), ("cli_section_local", local), ("cli_section_system", known)] {
         if !lines.is_empty() {
             out.push(theme.section(texts.get(title)));
             out.extend(lines);
@@ -163,84 +183,74 @@ fn is_client_on(session: &Session, providers: &[plans::Provider], client: &str) 
     providers.iter().any(|provider| provider.name == client && plans::is_on(session, provider))
 }
 
-/// The database and what is recorded in it.
-struct System<'a> {
-    session: &'a Session,
-    theme: &'a Theme,
-    width: usize,
-    lines: Vec<String>,
-    warnings: usize,
-    errors: usize,
+/// Whether a part of the system is well.
+#[derive(Clone, Copy, PartialEq)]
+pub enum State {
+    Good,
+    Warned,
+    Wrong,
 }
 
-impl<'a> System<'a> {
-    fn new(session: &'a Session, theme: &'a Theme) -> Self {
-        let longest = PARTS.iter().map(|part| length(session.texts.get(&format!("health_what_{part}")))).max().unwrap_or(0);
-        System { session, theme, width: (longest + 1).max(15), lines: Vec::new(), warnings: 0, errors: 0 }
+impl State {
+    pub fn warned(is_warned: bool) -> Self {
+        if is_warned { State::Warned } else { State::Good }
+    }
+}
+
+/// What is known about one part of the system.
+pub struct Fact {
+    pub part: &'static str,
+    pub state: State,
+    pub detail: String,
+}
+
+/// The database and what is recorded in it. The abandoned attempts are only told when there are some.
+pub fn system(session: &Session, providers: &[plans::Provider]) -> Option<Vec<Fact>> {
+    let Session { db, texts, settings } = session;
+    let count = |sql: &str, fields: &[Cell]| Some(db.query(sql, fields).ok()?.first()?[0].int());
+    let mut facts = Vec::new();
+    let mut say = |part, state, detail| facts.push(Fact { part, state, detail });
+
+    match db.query("PRAGMA quick_check", &[]).ok()?.first()?[0].text() {
+        "ok" => say("db", State::Good, texts.get("cli_check_db_ok").to_owned()),
+        detail => say("db", State::Wrong, texts.with("cli_check_db_err", &[("detail", detail)])),
     }
 
-    fn say(&mut self, part: &str, detail: &str, icon: Icon) {
-        let detail_tone = match icon {
-            Icon::Warn => Tone::Warn,
-            Icon::Error => Tone::Error,
-            _ => Tone::Muted,
-        };
-        self.warnings += usize::from(detail_tone == Tone::Warn);
-        self.errors += usize::from(detail_tone == Tone::Error);
-        let look = Row { name_width: self.width, name_tone: Tone::Cream, detail_tone };
-        let name = self.session.texts.get(&format!("health_what_{part}"));
-        self.lines.extend(self.theme.row(&self.theme.icon(icon), name, detail, &look));
+    let number = |key: &str, usual: i64| settings.get(key).map_or(Some(usual), Value::as_i64);
+    let (window, limit) = (number("burst_window_s", 600)?, number("burst_max_commercial", 15)?);
+    let paid: Vec<String> = providers.iter().filter(|one| one.commercial).map(|one| format!("'{}'", one.name)).collect();
+    let sql = format!("SELECT count(*) FROM attempts WHERE simulated=0 AND provider IN ({}) AND started_at>?", paid.join(","));
+    let sent = count(&sql, &[Cell::Real(now() - window as f64)])?;
+    let fields = [("count", &*sent.to_string()), ("limit", &limit.to_string()), ("mins", &(window.div_euclid(60)).to_string())];
+    say("burst", State::warned(sent >= limit), texts.with("health_burst_detail", &fields));
+
+    let running = db.query("SELECT pid, owner_pid, status FROM attempts WHERE status IN ('running','starting')", &[]).ok()?;
+    let lives = |row: &Vec<Cell>| {
+        let id = row[usize::from(row[2].text() != "running")].int();
+        id != 0 && u32::try_from(id).is_ok_and(|id| process::started(id).is_some())
+    };
+    let lost = running.iter().filter(|row| !lives(row)).count();
+    if lost > 0 {
+        say("handoff", State::Warned, texts.count("health_orphans_detail", lost as i64));
     }
+    let sql = "SELECT DISTINCT t.id FROM tasks t JOIN attempts a ON a.task_id=t.id WHERE a.simulated=0 AND \
+               t.status IN ('partial','failed','waiting_quota') AND a.status IN ('failed','rate_limited','timeout',\
+               'interrupted') AND a.superseded_by IS NULL AND t.created_at>? AND json_extract(t.meta,'$.dismissed') IS NULL";
+    let open = db.query(sql, &[Cell::Real(now() - WEEK)]).ok()?;
+    let ids: Vec<&str> = open.iter().take(3).map(|row| row[0].text()).collect();
+    let ids = if ids.is_empty() { String::new() } else { format!(": {}", ids.join(", ")) };
+    let detail = texts.count_with("health_reassignable_detail", open.len() as i64, &[("ids", &ids)]);
+    say("handoff", State::warned(!open.is_empty()), detail);
 
-    fn look(&mut self, providers: &[plans::Provider]) -> Option<()> {
-        let Session { db, texts, settings } = self.session;
-        let warned = |is_warned: bool| if is_warned { Icon::Warn } else { Icon::Local };
-        let count = |sql: &str, fields: &[Cell]| Some(db.query(sql, fields).ok()?.first()?[0].int());
+    let proposed = count("SELECT count(*) FROM notes WHERE state='proposed'", &[])?;
+    let blockers = count("SELECT count(*) FROM notes WHERE kind='blocker' AND closed_at IS NULL AND state='active'", &[])?;
+    let fields = [("pending", &*proposed.to_string()), ("blockers", &blockers.to_string())];
+    say("memory", State::warned(proposed > 0), texts.with("health_memory_detail", &fields));
 
-        match db.query("PRAGMA quick_check", &[]).ok()?.first()?[0].text() {
-            "ok" => self.say("db", texts.get("cli_check_db_ok"), Icon::Local),
-            detail => self.say("db", &texts.with("cli_check_db_err", &[("detail", detail)]), Icon::Error),
-        }
-
-        let number = |key: &str, usual: i64| settings.get(key).map_or(Some(usual), Value::as_i64);
-        let (window, limit) = (number("burst_window_s", 600)?, number("burst_max_commercial", 15)?);
-        let paid: Vec<String> = providers.iter().filter(|one| one.commercial).map(|one| format!("'{}'", one.name)).collect();
-        let sql = format!("SELECT count(*) FROM attempts WHERE simulated=0 AND provider IN ({}) AND started_at>?", paid.join(","));
-        let sent = count(&sql, &[Cell::Real(now() - window as f64)])?;
-        let fields = [("count", &*sent.to_string()), ("limit", &limit.to_string()), ("mins", &(window.div_euclid(60)).to_string())];
-        self.say("burst", &texts.with("health_burst_detail", &fields), warned(sent >= limit));
-
-        let running = db.query("SELECT pid, owner_pid, status FROM attempts WHERE status IN ('running','starting')", &[]).ok()?;
-        let lives = |row: &Vec<Cell>| {
-            let id = row[usize::from(row[2].text() != "running")].int();
-            id != 0 && u32::try_from(id).is_ok_and(|id| process::started(id).is_some())
-        };
-        let lost = running.iter().filter(|row| !lives(row)).count();
-        if lost > 0 {
-            self.say("handoff", &texts.count("health_orphans_detail", lost as i64), Icon::Warn);
-        }
-        let sql = "SELECT DISTINCT t.id FROM tasks t JOIN attempts a ON a.task_id=t.id WHERE a.simulated=0 AND \
-                   t.status IN ('partial','failed','waiting_quota') AND a.status IN ('failed','rate_limited','timeout',\
-                   'interrupted') AND a.superseded_by IS NULL AND t.created_at>? AND json_extract(t.meta,'$.dismissed') IS NULL";
-        let open = db.query(sql, &[Cell::Real(now() - WEEK)]).ok()?;
-        if !open.is_empty() {
-            let ids: Vec<&str> = open.iter().take(3).map(|row| row[0].text()).collect();
-            let ids = format!(": {}", ids.join(", "));
-            self.say("handoff", &texts.count_with("health_reassignable_detail", open.len() as i64, &[("ids", &ids)]), Icon::Warn);
-        } else if lost == 0 {
-            self.say("handoff", texts.get("cli_check_handoff_ok"), Icon::Local);
-        }
-
-        let proposed = count("SELECT count(*) FROM notes WHERE state='proposed'", &[])?;
-        let blockers = count("SELECT count(*) FROM notes WHERE kind='blocker' AND closed_at IS NULL AND state='active'", &[])?;
-        let fields = [("pending", &*proposed.to_string()), ("blockers", &blockers.to_string())];
-        self.say("memory", &texts.with("health_memory_detail", &fields), warned(proposed > 0));
-
-        let week = report::build(self.session, 7.into())?;
-        let amount = |name: &str| week[name].to_string();
-        let (accepted, rejected, open) = (amount("aceptadas"), amount("rechazadas"), amount("completadas_sin_revisar"));
-        let fields = [("accepted", &*accepted), ("rejected", &rejected), ("unreviewed", &open), ("hint", "")];
-        self.say("quality", &texts.with("health_quality_detail", &fields), warned(open != "0"));
-        Some(())
-    }
+    let week = report::build(session, 7.into())?;
+    let amount = |name: &str| week[name].to_string();
+    let (accepted, rejected, open) = (amount("aceptadas"), amount("rechazadas"), amount("completadas_sin_revisar"));
+    let fields = [("accepted", &*accepted), ("rejected", &rejected), ("unreviewed", &open), ("hint", "")];
+    say("quality", State::warned(open != "0"), texts.with("health_quality_detail", &fields));
+    Some(facts)
 }

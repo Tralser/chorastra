@@ -12,9 +12,10 @@ use super::ask_args::seconds;
 use super::review::broken;
 use super::{model_name, print, refuse, value};
 use crate::chats::is_name;
+use crate::db::Cell;
 use crate::db::Error;
 use crate::disk::unique;
-use crate::json::{object, pretty};
+use crate::json::{is_set, object, pretty};
 use crate::messages::Texts;
 use crate::plans;
 use crate::review::copy::Work;
@@ -91,6 +92,9 @@ struct Agent {
     minus: usize,
     tokens: i64,
     seconds: Value,
+    chosen: bool,
+    applied: bool,
+    discarded: bool,
 }
 
 impl Agent {
@@ -99,7 +103,8 @@ impl Agent {
                    WHERE a.task_id=? ORDER BY a.rowid DESC LIMIT 1";
         let row = session.db.query(sql, &[task.into()]).ok()?.pop()?;
         let (usage, meta) = (if row[3].text().is_empty() { Map::new() } else { object(&row[3])? }, object(&row[4])?);
-        let has_changes = row[1].text() == "succeeded";
+        let is = |name: &str| is_set(meta.get(name));
+        let has_changes = row[1].text() == "succeeded" && !is("discarded");
         let files = if has_changes { Work::of(&session.db, home, rules, task)?.changes()? } else { Vec::new() };
         let tokens = |name: &str| usage.get(name).and_then(Value::as_i64).unwrap_or(0);
         let tests = meta.get("pruebas").and_then(|tests| tests.get("copia")).filter(|tests| !tests.is_null());
@@ -114,6 +119,9 @@ impl Agent {
             minus: lines(b'-'),
             tokens: tokens("input_total") + tokens("output"),
             seconds: row[2].number().map_or(Value::Null, Value::from),
+            chosen: meta.get("verdict").is_some_and(|verdict| verdict == "aceptada"),
+            applied: is("applied"),
+            discarded: is("discarded"),
         })
     }
 
@@ -123,8 +131,29 @@ impl Agent {
 
     fn json(&self) -> Value {
         json!({"task": self.task, "provider": self.provider, "status": self.status, "tests": self.passed, "files": self.files, "plus": self.plus,
-               "minus": self.minus, "tokens": self.tokens, "duration_s": self.seconds, "chosen": false, "applied": false, "discarded": false})
+               "minus": self.minus, "tokens": self.tokens, "duration_s": self.seconds, "chosen": self.chosen, "applied": self.applied,
+               "discarded": self.discarded})
     }
+}
+
+/// How the agents of a duel are doing, and how many each provider has won. Nothing without agents.
+pub fn standing(session: &Session, home: &Path, duel: &str, project: Option<&str>) -> Option<Value> {
+    let (rules, sql) =
+        (Rules::read(home)?, "SELECT id FROM tasks WHERE kind='agent' AND json_extract(meta,'$.duel')=? ORDER BY created_at, id");
+    let tasks = session.db.query(sql, &[duel.into()]).ok()?;
+    let agents: Vec<Agent> = tasks.iter().map(|row| Agent::of(session, home, &rules, row[0].text())).collect::<Option<_>>()?;
+    let is_live = agents.iter().any(|agent| matches!(agent.status.as_str(), "queued" | "starting" | "running"));
+    let project = project.map_or(Cell::Null, Cell::from);
+    let sql = "SELECT a.provider, count(DISTINCT t.id) n FROM tasks t JOIN attempts a ON a.task_id=t.id WHERE t.kind='agent' \
+               AND json_extract(t.meta,'$.duel') IS NOT NULL AND json_extract(t.meta,'$.verdict')='aceptada' \
+               AND (?1 IS NULL OR json_extract(t.meta,'$.project')=?1) GROUP BY a.provider ORDER BY n DESC, a.provider";
+    let won = session.db.query(sql, &[project]).ok()?;
+    let won: Map<String, Value> = won.iter().map(|row| (row[0].text().to_owned(), row[1].int().into())).collect();
+    (!agents.is_empty()).then(|| {
+        json!({"duel": duel, "live": is_live, "rows": agents.iter().map(Agent::json).collect::<Vec<_>>(),
+               "tested": agents.iter().any(|agent| agent.passed.is_some()),
+               "suggested": best(&agents).filter(|_| !is_live).map(|agent| &agent.task), "record": won})
+    })
 }
 
 /// The one that passes the tests with the smallest change.
@@ -272,6 +301,9 @@ mod tests {
             minus: 1,
             tokens,
             seconds: Value::Null,
+            chosen: false,
+            applied: false,
+            discarded: false,
         };
         let agents = [
             agent("a", Some(true), 1, 9, 1),
