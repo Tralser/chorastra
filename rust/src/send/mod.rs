@@ -1,7 +1,9 @@
 //! Sending a question to a model: which client to call and how, the checks before spending, the attempt itself and what
 //! is kept of it.
 
+pub mod antigravity;
 pub mod client;
+mod codex;
 mod failure;
 pub mod files;
 pub mod guard;

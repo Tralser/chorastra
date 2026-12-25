@@ -8,6 +8,7 @@ mod ask;
 mod ask_args;
 mod ask_audit;
 mod backup;
+mod brief;
 mod bundle;
 mod check;
 mod commit;
@@ -49,6 +50,7 @@ use crate::config::home;
 use crate::db::{Cell, Db, Error};
 use crate::json::float;
 use crate::messages::Texts;
+use crate::send::quota::read_all;
 use crate::send::store::change;
 use crate::session::Session;
 use crate::term::{Icon, Row, Theme, Tone};
@@ -73,6 +75,7 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
         ["plan", ref args @ ..] => return plan::plan(&plan::PlanArgs::parse(args)?, &home(), plain),
         ["project", ref args @ ..] => return projects::project(args, &home(), plain),
         ["backup", ref args @ ..] => return backup::backup(args, &home(), plain),
+        ["brief", ref args @ ..] => return brief::brief(args, &home(), plain),
         ["check", ref args @ ..] => return check::check(args, &home(), plain),
         ["context", ref args @ ..] => return context::context(args, &home(), plain),
         ["follow", ref args @ ..] => return follow::follow(args, &home(), plain),
@@ -101,8 +104,13 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
         ["today"] => today::today(&Session::open(&home())?, &theme())?,
         ["today", "--json"] => today::json(&Session::open(&home())?)?,
         ["quota"] | ["quota", "show"] => quota::quota(&Session::open(&home())?, &theme())?,
+        ["quota", "--refresh"] | ["quota", "show", "--refresh"] | ["quota", "--refresh", "show"] => {
+            let session = Session::open(&home())?;
+            read_all(&session);
+            quota::quota(&session, &theme())?
+        }
         ["account"] | ["account", "show"] => account::accounts(&Session::open(&home())?, &theme(), Vec::new())?,
-        ["models"] => models::models(&Session::open(&home())?, &home(), &theme())?,
+        ["models", ref args @ ..] => models::models(args, &Session::open(&home())?, &home(), &theme())?,
         ["usage", ref args @ ..] => usage::usage(&usage::UsageArgs::parse(args)?, &Session::open(&home())?, &home(), &theme())?,
         ["report", ref args @ ..] => report::report(&report::ReportArgs::parse(args)?, &Session::open(&home())?, &theme())?,
         ["note", "list"] => notes::list("chorastra", &Session::open(&home())?, &theme())?,

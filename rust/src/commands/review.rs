@@ -7,8 +7,8 @@ use serde_json::{Map, Value, json};
 
 use super::ask::Notes;
 use super::{count, print, value};
-use crate::brief::{Change, update_later};
-use crate::chats::{PROJECT, is_name};
+use crate::brief::{self, Forgetting};
+use crate::chats::is_name;
 use crate::clock::now;
 use crate::db::{Db, Error};
 use crate::json::{is_set, pretty};
@@ -264,7 +264,7 @@ pub fn apply(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
         }
         return Some(end(&out.join("\n"), PREVIEW));
     }
-    if !is_safe(&work.task) || work.is_of_a_plan(&session.db)? {
+    if !is_safe(&work.task) {
         return None;
     }
     let allowed: Selection = selection.iter().filter(|(path, _)| !is_blocked(path)).cloned().collect();
@@ -282,11 +282,7 @@ pub fn apply(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
         if let Err(error) = saved {
             return Some(broken(error));
         }
-        if is_news(&session.db, &work.task)
-            && let Some(project) = own_project(&work)
-        {
-            update_later(&own, project);
-        }
+        brief::tell(&session.db, &own, &work.task);
     }
     let fields = [("plus", applied.plus.to_string()), ("minus", applied.minus.to_string())];
     let fields = [("plus", fields[0].1.as_str()), ("minus", &fields[1].1)];
@@ -322,16 +318,6 @@ fn object(value: Value) -> Map<String, Value> {
 /// The project whose brief tells what this task did.
 fn own_project(work: &Work) -> Option<&str> {
     work.project().filter(|name| is_name(name) && ["project", "proyecto"].iter().any(|key| is_set(work.meta.get(*key))))
-}
-
-/// Whether the brief has something new to tell: a real task, finished, applied and not rejected.
-fn is_news(db: &Db, task: &str) -> bool {
-    let sql = format!(
-        "SELECT 1 FROM tasks WHERE id=? AND json_extract(meta,'$.ficha') IS NULL AND COALESCE(json_extract(meta,'$.automatic_audit'),0)=0
-         AND EXISTS (SELECT 1 FROM attempts a WHERE a.task_id=tasks.id AND a.simulated=0) AND status='completed'
-         AND COALESCE(json_extract(meta,'$.verdict'),'')<>'rechazada' AND COALESCE({PROJECT},json_extract(meta,'$.proyecto')) IS NOT NULL"
-    );
-    db.query(&sql, &[task.into()]).is_ok_and(|rows| !rows.is_empty())
 }
 
 fn reason(reason: &'static str, texts: &'static Texts) -> &'static str {
@@ -386,10 +372,8 @@ pub fn undo(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
         }
         return Some(end(&out.join("\n"), PREVIEW));
     }
-    if work.is_of_a_plan(&session.db)? {
-        return None;
-    }
-    let brief = own_project(&work).map_or(Some(None), |project| Change::without(home, project, &work.objective))?;
+    let forgetting = |project| Forgetting::of(&session.db, home, project, &task, &work.objective, &work.meta).map(Some);
+    let brief = own_project(&work).map_or(Some(None), forgetting)?;
     // From here on things are written, so the engine cannot start again.
     let undone = match undo.write_all() {
         Ok(undone) => undone,
@@ -401,7 +385,7 @@ pub fn undo(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
         return Some(broken(error));
     }
     if (undone.conflicts.is_empty() || !undone.reverted.is_empty())
-        && let Some(Err(error)) = brief.map(Change::save)
+        && let Some(Err(error)) = brief.map(|brief| brief.save(&session.db))
     {
         return Some(broken(error));
     }

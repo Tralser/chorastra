@@ -11,6 +11,7 @@ use serde_json::Value;
 use super::client::{CLAUDE_WINDOWS, executable};
 use super::guard::client_environment;
 use super::store::{Reading, change, observe};
+use super::{antigravity, codex};
 use crate::clock::{date, days, now, utc};
 use crate::db::{Cell, Db};
 use crate::json::is_set;
@@ -30,7 +31,7 @@ pub struct Answer {
 }
 
 /// Run a client and wait for its answer. Nothing when it cannot start or takes too long.
-fn answer(client: &str, args: &[&str], patience: Duration, kept: bool) -> Option<Answer> {
+pub fn answer(client: &str, args: &[&str], patience: Duration, kept: bool) -> Option<Answer> {
     let mut command = Command::new(executable(client)?);
     command.args(args).env_clear().envs(client_environment());
     if client == "claude" {
@@ -118,12 +119,35 @@ pub fn refresh(session: &Session, provider: &Provider) -> Option<Option<String>>
             if !session.db.query(sql, &[Cell::Real(now() - 60.0)]).ok()?.is_empty() {
                 return Some(None);
             }
-            let read = claude(session.texts).and_then(|readings| save(&session.db, "claude", "claude /usage", &readings));
-            Some(read.err().map(|error| session.texts.with("cli_warn_official_quota", &[("provider", "Claude"), ("error", &error)])))
+            Some(read_official(session, "claude"))
         }
-        "agy" => antigravity(session).map(|()| None),
+        "agy" => antigravity::check(session).map(|()| None),
         _ => None,
     }
+}
+
+/// Read what is left of a plan and keep it. The warning to show when it cannot be read, which keeps the last reading.
+fn read_official(session: &Session, client: &str) -> Option<String> {
+    let texts = session.texts;
+    let (name, source, read) = match client {
+        "codex" => ("Codex", "codex app-server account/rateLimits/read", codex::windows(texts)),
+        _ => ("Claude", "claude /usage", claude(texts)),
+    };
+    let kept = read.and_then(|readings| save(&session.db, client, source, &readings));
+    kept.err().map(|error| texts.with("cli_warn_official_quota", &[("provider", name), ("error", &error)]))
+}
+
+/// Read again what is left of every plan whose client is installed. A warning goes out for each one that cannot be read.
+pub fn read_all(session: &Session) {
+    for client in ["agy", "claude", "codex"].into_iter().filter(|client| executable(client).is_some()) {
+        let warning = if client == "agy" { antigravity::read(session).err() } else { read_official(session, client) };
+        warning.iter().for_each(|text| warn(text));
+    }
+}
+
+pub fn warn(text: &str) {
+    let end = if cfg!(windows) { "\r\n" } else { "\n" };
+    eprint!("{}{end}", text.replace('\n', end));
 }
 
 fn save(db: &Db, account: &str, source: &str, readings: &[Reading]) -> Result<(), String> {
@@ -209,61 +233,6 @@ fn renewal(text: &str, now: i64) -> Option<i64> {
     in_year(year).and_then(|at| if at < late { in_year(year + 1) } else { Some(at) })
 }
 
-/// Antigravity has one account at a time, told by the dates its weeks renew. Nothing when the reading failed or the
-/// account may be another one, which the engine sorts out with the user.
-fn antigravity(session: &Session) -> Option<()> {
-    let setting = |key: &str| session.settings.get(key);
-    if setting("account_check").is_some_and(|check| !is_set(Some(check))) {
-        return Some(());
-    }
-    let recent = setting("account_check_ttl_s").map_or(Some(60.0), Value::as_f64)?;
-    let rows = session.db.query("SELECT fingerprint, observed_at FROM accounts WHERE provider='agy' ORDER BY id DESC LIMIT 1", &[]).ok()?;
-    let account = rows.first();
-    if recent != 0.0 {
-        let since = account.and_then(|row| row[1].number()).unwrap_or(0.0).max(now() - recent);
-        let sql = "SELECT 1 FROM quota_obs WHERE provider='agy' AND source='agy usage' AND observed_at>?";
-        if !session.db.query(sql, &[Cell::Real(since)]).ok()?.is_empty() {
-            return Some(());
-        }
-    }
-    let answer = answer("agy", &["usage"], Duration::from_secs(60), true).filter(|answer| answer.code == Some(0))?;
-    let readings = antigravity_windows(&answer.output);
-    if readings.is_empty() || fingerprint(&readings).is_some_and(|dates| account.is_none_or(|row| row[0].text() != dates)) {
-        return None;
-    }
-    save(&session.db, "agy", "agy usage", &readings).ok()
-}
-
-/// `family, window, 45%, date` in columns separated by tabs.
-fn antigravity_windows(text: &str) -> Vec<Reading> {
-    let reading = |line: &str| {
-        let line = line.trim_matches(is_space);
-        let columns: Vec<&str> = line.split('\t').collect();
-        let (columns, resets_at) = match columns[..] {
-            [.., last] if last.ends_with('%') => (&columns[..], None),
-            [ref rest @ .., last] if !last.is_empty() && !last.contains(is_space) => (rest, Some(last.to_owned())),
-            _ => return None,
-        };
-        let [family, window @ .., left] = columns else { return None };
-        let left = left.strip_suffix('%').filter(|left| !left.is_empty() && left.bytes().all(|b| b.is_ascii_digit()))?;
-        let window = window.join("\t");
-        let named = !family.is_empty() && !window.is_empty();
-        let window = format!("{family} / {window}");
-        named.then_some(Reading { window, remaining: left.parse().ok()?, resets_at, raw: Some(line.to_owned()) })
-    };
-    text.lines().filter_map(reading).collect()
-}
-
-fn fingerprint(readings: &[Reading]) -> Option<String> {
-    let weekly = readings.iter().filter_map(|reading| {
-        let (family, window) = reading.window.split_once(" / ")?;
-        window.contains("Weekly").then_some(format!("{family}={}", reading.resets_at.as_ref()?))
-    });
-    let mut weekly: Vec<String> = weekly.collect();
-    weekly.sort();
-    (!weekly.is_empty()).then(|| weekly.join("|"))
-}
-
 /// Why a provider that is installed cannot be used now, as a part of the names of some texts.
 pub fn closed(db: &Db, provider: &Provider) -> Option<Option<&'static str>> {
     let Some(client) = provider.client else { return Some(None) };
@@ -336,16 +305,5 @@ mod tests {
             row("Weekly Opus", 97.0, Some("2026-12-24T04:00:00Z")),
         ];
         assert_eq!(found, expected);
-    }
-
-    #[test]
-    fn the_account_of_antigravity_is_told_by_its_dates() {
-        let readings = antigravity_windows(
-            "Usage\nB\tWeekly Limit\t45%\t2026-12-30\nA\tWeekly Limit\t5%\t2026-12-29\nA\tFive Hour\t0%\nA\t9%\n\tx\t9%\n",
-        );
-        let found: Vec<_> = readings.iter().map(|r| (r.window.as_str(), r.remaining)).collect();
-        assert_eq!(found, [("B / Weekly Limit", 45.0), ("A / Weekly Limit", 5.0), ("A / Five Hour", 0.0)]);
-        assert_eq!(fingerprint(&readings).unwrap(), "A=2026-12-29|B=2026-12-30");
-        assert_eq!(fingerprint(&readings[2..]), None);
     }
 }

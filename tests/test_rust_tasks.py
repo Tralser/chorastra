@@ -53,7 +53,7 @@ class TestCommit(test_rust_agent.Launching):
         env = ME | {"STUB_ANSWER": CHANGE}
         done = [agent(), ["apply", "#0", "--yes"]]
         broken = self.tmp / "gitconfig"
-        broken.write_text("[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = no-such-program\n", encoding="utf-8")
+        broken.write_text("[core]\n\tautocrlf = false\n[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = no-such-program\n", encoding="utf-8")
         stage = {2: lambda _, repo: self.git(repo, "add", "main.py")}
 
         def refuse(_, repo):

@@ -289,7 +289,11 @@ class TestQuestions(RustServerCase):
         (shop / "a.py").write_text("x = 1\n", encoding="utf-8")
         code, answer = http_json(url, "/api/agent", method="POST", token=token, body={"folder": str(shop), "task": "Fix a.py", "provider": "slow", "data": "personal"}, timeout=30)
         self.assertEqual((code, answer), (202, {"started": True}))
-        (owner,) = store.query("SELECT owner_pid FROM attempts a JOIN tasks t ON t.id=a.task_id WHERE kind='agent'")
+        deadline = time.monotonic() + 20                             # the copy of the folder may take longer than the answer
+        while not (owners := store.query("SELECT owner_pid FROM attempts a JOIN tasks t ON t.id=a.task_id WHERE kind='agent'")):
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+        (owner,) = owners
         self.assertIn("chorastra", self.program_of(owner["owner_pid"]))
         with store.tx() as c:
             c.execute("UPDATE tasks SET cancel_requested=1")

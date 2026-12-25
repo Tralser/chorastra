@@ -21,16 +21,16 @@ const PATIENCE: Duration = Duration::from_secs(600);
 const REACH: Duration = Duration::from_millis(500);
 const PROBE: Duration = Duration::from_millis(1500);
 
-struct Failure {
-    class: &'static str,
-    text: String,
+pub struct Failure {
+    pub class: &'static str,
+    pub text: String,
 }
 
 pub fn run() -> ExitCode {
     let texts = Texts::of(config::language(&config::home()));
     let mut input = String::new();
     let request = stdin().read_to_string(&mut input).ok().and_then(|_| serde_json::from_str::<Value>(&input).ok()).unwrap_or_default();
-    match ask(&request, texts) {
+    match ask(&request, texts, |piece| say(&json!({ "delta": piece }))) {
         Ok(answer) => {
             say(&answer);
             ExitCode::SUCCESS
@@ -64,7 +64,8 @@ fn message(request: &Value, ollama: bool) -> Value {
     json!({"role": "user", "content": parts})
 }
 
-fn ask(request: &Value, texts: &Texts) -> Result<Value, Failure> {
+/// `told` receives each piece of the answer when it arrives.
+pub fn ask(request: &Value, texts: &Texts, told: impl FnMut(&str)) -> Result<Value, Failure> {
     let field = |key: &str| request[key].as_str().unwrap_or_default();
     let started = Instant::now();
     let ollama = field("style") == "ollama";
@@ -88,7 +89,7 @@ fn ask(request: &Value, texts: &Texts) -> Result<Value, Failure> {
         let class = if status == 429 { "rate_limited" } else { "provider_error" };
         return Err(Failure { class, text: format!("HTTP {status}: {}", String::from_utf8_lossy(&start)) });
     }
-    let (text, last) = read_pieces(&mut answer, ollama, |piece| say(&json!({ "delta": piece }))).map_err(|error| match error {
+    let (text, last) = read_pieces(&mut answer, ollama, told).map_err(|error| match error {
         Interrupted::Reading(error) => failed(error),
         Interrupted::Server(detail) => {
             let detail = texts.with("err_http_server", &[("detail", &detail)]);

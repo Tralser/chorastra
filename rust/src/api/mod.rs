@@ -12,12 +12,16 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 
+use crate::brief;
+use crate::chats::is_name;
 use crate::clock::now;
 use crate::commands::{search, today};
 use crate::compare::compare;
 use crate::db::Cell;
 use crate::json::record;
+use crate::server::http::Response;
 use crate::session::Session;
+use crate::text::length;
 
 /// What an answer can ask to the server that needs it.
 pub trait Surroundings {
@@ -40,9 +44,24 @@ pub fn answer(around: &impl Surroundings, path: &str, field: &dyn Fn(&str) -> Op
         "/api/project-bundle/preview" => downloads::preview(around.home(), field),
         "/api/today" => today::value(&open()?, now(), &|task, at| around.changed(task, at)),
         "/api/search" => search::value(&open()?, &text("q"), field("project").as_deref()),
+        "/api/ficha" => brief::version(around.home(), &Some(text("project")).filter(|name| is_name(name))?, &text("version"))
+            .map(|text| json!({"texto": text})),
         "/api/compare" => compared(&open()?, &text("task")),
         _ => chats::task(&open()?, path.strip_prefix("/api/task/")?),
     }
+}
+
+/// Keep the brief that the user has written.
+pub fn write_brief(home: &Path, body: &[u8]) -> Option<Response> {
+    let asked: Value = serde_json::from_slice(body).ok()?;
+    let text = |name: &str| asked.get(name)?.as_str();
+    let project = text("project").filter(|name| is_name(name))?;
+    let written = text("texto").filter(|text| length(text) <= brief::MAX)?;
+    let session = Session::open(home)?;
+    Some(match brief::save_by_hand(&session, home, project, written, text("anterior")?)? {
+        Some(saved) => Response::json(200, &json!({"chars": saved.chars, "version": saved.version, "fuente": "humano"})),
+        None => Response::error(409, session.texts.get("err_brief_changed")),
+    })
 }
 
 /// Nothing for a task that does not exist.

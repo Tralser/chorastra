@@ -8,7 +8,6 @@ use std::time::Duration;
 use serde_json::{Map, Value};
 
 use super::diff::{File, parse};
-use crate::chats::PROJECT;
 use crate::db::Db;
 use crate::disk::patiently;
 use crate::json::{is_set, object};
@@ -44,23 +43,6 @@ impl Work {
     pub fn project(&self) -> Option<&str> {
         let named = ["project", "proyecto"].iter().filter_map(|name| self.meta.get(*name)).find(|name| is_set(Some(name)));
         named.map_or(Some("general"), Value::as_str)
-    }
-
-    /// Whether a plan takes this task or its copy as its own: the engine keeps the accounts of plans.
-    pub fn is_of_a_plan(&self, db: &Db) -> Option<bool> {
-        let sql = format!("SELECT meta FROM tasks WHERE kind='plan' AND {PROJECT}=?");
-        for row in db.query(&sql, &[self.project()?.into()]).ok()? {
-            let plan = object(&row[0])?;
-            let steps = plan.get("step_results").and_then(Value::as_array).into_iter().flatten().filter_map(|step| step.get("task_id"));
-            for task in steps.chain(plan.get("agent_copy_task")).filter_map(Value::as_str) {
-                let rows = db.query("SELECT meta FROM tasks WHERE id=?", &[task.into()]).ok()?;
-                let Some(row) = rows.first() else { continue };
-                if object(&row[0])?.get("workcopy").and_then(|copy| copy.get("work")).and_then(Value::as_str) == Some(&self.shown) {
-                    return Some(true);
-                }
-            }
-        }
-        Some(false)
     }
 
     fn git(&self, args: &[&str]) -> Option<Vec<u8>> {

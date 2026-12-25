@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from tests import test_rust_agent
 from tests.test_rust_agent import CHANGE, LARGE
 from tests.test_rust_parity import RUST
+from tests.test_rust_review import wait_for_brief
 
 # The clients say how much is left, give a plan when they are asked for one, and each of them can fail in its own way.
 CLIENT = test_rust_agent.CLIENT.replace('skip = ("CHORASTRA_TASK"', '''\
@@ -168,25 +169,17 @@ class TestPlans(Measured):
         )
 
     def test_the_brief_is_updated_when_there_is_nothing_to_apply(self):
-        """Only the engine can do it: here a stand-in tells how many times it was asked."""
-        for n, (kind, expected) in enumerate((("text", 1), ("edit", 0))):
-            home, repo = self.start(self.tmp / f"brief{n}", {}, f"brief-{n}")
+        for n, kind in enumerate(("text", "edit")):
+            home, repo = self.start(self.tmp / f"brief{n}", {"config": {"ficha_resumidor": None}}, f"brief-{n}")
             test_rust_agent.Models.answers[f"brief-{n}"] = {"plan": lines(f"mine | {kind} | Fix total_price in main.py"), "step": CHANGE}
-            engine = home.parent / "engine" / "chorastra"
-            engine.mkdir(parents=True)
-            (engine / "__main__.py").write_text("import os, pathlib, sys\npathlib.Path(os.environ['CHORASTRA_HOME'], 'notes', f'{os.getpid()}.txt').write_text(' '.join(sys.argv[1:]))\n", encoding="utf-8")
-            env = self.environment(home, True, {"engine": True, "env": {"CHORASTRA_ENGINE": str(engine.parent), "CHORASTRA_FICHA_AUTO": "1", "PYTHONPATH": ""}})
+            env = self.environment(home, True, {"env": {"CHORASTRA_PYTHON": "no-such-python", "CHORASTRA_FICHA_AUTO": "1"}})
             say = lambda *args: subprocess.run([str(RUST), *args], capture_output=True, text=True, encoding="utf-8", env=env, cwd=self.tmp, timeout=60, stdin=subprocess.DEVNULL)
             asked = say(*plan("--chain", "mine", "--executors", "mine", "--folder", str(repo)))
             task = re.search(r"T-\d{8}-\d{6}-[0-9a-f]{6}", asked.stdout)
             self.assertIsNotNone(task, asked.stderr)
             done = say(*run("--yes", task=task[0]))
             self.assertEqual(done.returncode, 0, done.stderr)
-            until = time.monotonic() + (20 if expected else 1.5)
-            told = lambda: [path.read_text() for path in (home / "notes").glob("*.txt")]
-            while len(told()) < max(expected, 1) and time.monotonic() < until:
-                time.sleep(0.05)
-            self.assertEqual(told(), ["brief web update"] * expected)
+            self.assertEqual("- plan: " in wait_for_brief(home, kind == "text"), kind == "text")
 
     def test_the_steps_may_stop(self):
         yes = run("--yes")

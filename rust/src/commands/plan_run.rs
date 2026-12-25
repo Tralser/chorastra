@@ -13,8 +13,7 @@ use super::plan::{PlanArgs, folder};
 use super::review::{approve, broken};
 use super::{print, refuse};
 use crate::agent::message::beside;
-use crate::brief::update_later;
-use crate::chats::is_name;
+use crate::brief;
 use crate::db::{Db, Error};
 use crate::json::{is_set, object};
 use crate::permissions;
@@ -331,7 +330,7 @@ impl Plan<'_> {
         add_to_meta(&self.session.db, self.task, "plan.step_results", "step_results", &json!(results))
     }
 
-    /// Record that the plan is done when all of its steps are, and tell the brief of the project if there is nothing to apply.
+    /// Record that the plan is done when all of its steps are, and tell it in the brief of the project.
     fn close(&self, valid: &[Step]) -> Result<(), Error> {
         let results = self.results.borrow();
         let is_done = |step: &Step| {
@@ -343,12 +342,7 @@ impl Plan<'_> {
         }
         let db = &self.session.db;
         add_to_meta(db, self.task, "plan.ejecutado", "ejecutado", &true.into())?;
-        let sql = "SELECT 1 FROM tasks WHERE id=? AND json_extract(meta,'$.ficha') IS NULL \
-                   AND EXISTS (SELECT 1 FROM attempts a WHERE a.task_id=tasks.id AND a.simulated=0)";
-        let is_told = is_set(self.meta.get("project")) && is_name(self.project) && !valid.iter().any(|step| step.edits);
-        if is_told && !db.query(sql, &[self.task.into()])?.is_empty() {
-            update_later(self.home, self.project);
-        }
+        brief::tell(db, self.home, self.task);
         Ok(())
     }
 }

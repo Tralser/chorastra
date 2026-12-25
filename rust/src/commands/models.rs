@@ -1,15 +1,18 @@
 //! What is left of each paid plan, the model that the settings choose, and what each client adds to a call.
 
 use std::path::Path;
+use std::time::Duration;
 
 use serde_json::Value;
 
+use super::given::Given;
 use super::quota::{reset_at, window_label, window_line};
 use super::{Session, model_name};
 use crate::clock::now;
 use crate::plans;
-use crate::send::client;
+use crate::send::{client, quota};
 use crate::term::{DETAIL_COLUMN, Icon, Theme, Tone};
+use crate::text::is_space;
 
 /// The shortest window first, then the week.
 pub fn by_time(windows: &mut [Value]) {
@@ -24,7 +27,29 @@ pub fn by_time(windows: &mut [Value]) {
     });
 }
 
-pub fn models(session: &Session, home: &Path, theme: &Theme) -> Option<String> {
+/// The models that Antigravity can use, by the plan that pays for them.
+fn families() -> Vec<(&'static str, String)> {
+    let answer = quota::answer("agy", &["models"], Duration::from_secs(60), true);
+    let answer = answer.map(|answer| answer.output).unwrap_or_default();
+    let names = answer.lines().filter_map(|line| line.split('\t').next()).map(|name| name.trim_matches(is_space));
+    let mut found: Vec<(&str, Vec<&str>)> = Vec::new();
+    for name in names.filter(|name| !name.is_empty() && !name.contains(' ')) {
+        let is_other = name.starts_with("claude-") || name.starts_with("gpt-");
+        let family = if is_other { "Claude and GPT models (-p agy-claude)" } else { "Gemini Models (-p agy)" };
+        match found.iter_mut().find(|(known, _)| *known == family) {
+            Some((_, names)) => names.push(name),
+            None => found.push((family, vec![name])),
+        }
+    }
+    found.into_iter().map(|(family, names)| (family, names.join(", "))).collect()
+}
+
+pub fn models(words: &[&str], session: &Session, home: &Path, theme: &Theme) -> Option<String> {
+    let given = Given::parse(words, 0..=0, &[("--refresh", "refresh", false), ("--list", "list", false)])?;
+    if given.has("refresh") {
+        quota::read_all(session);
+    }
+    let families = if given.has("list") { families() } else { Vec::new() };
     let (texts, now) = (session.texts, now());
     let reserve = session.reserve()?;
     let mut out = vec![
@@ -98,6 +123,13 @@ pub fn models(session: &Session, home: &Path, theme: &Theme) -> Option<String> {
         if matches!(provider.name.as_str(), "claude" | "codex") {
             out.extend(theme.wrap(texts.get(&format!("models_note_{}", provider.name)), DETAIL_COLUMN, Tone::Faint));
         }
+    }
+    if !families.is_empty() {
+        out.extend([String::new(), theme.section(texts.get("cli_section_families"))]);
+    }
+    for (family, names) in &families {
+        out.extend(theme.wrap(family, 2, Tone::Cream));
+        out.extend(theme.wrap(names, 4, Tone::Muted));
     }
     out.push(String::new());
     let count = texts.with("cli_models_summary", &[("installed", &installed.to_string()), ("total", &total.to_string())]);

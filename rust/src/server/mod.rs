@@ -166,6 +166,7 @@ impl Server {
         let done = match path {
             "/api/pruebas" => api::tests::run(&self.home, body).map(|answer| Response::json(200, &answer)),
             "/api/backup" => api::copies::act(&self.home, body),
+            "/api/ficha" => api::write_brief(&self.home, body),
             "/api/project-bundle/import" => api::downloads::import(&self.home, body, request.field("project").as_deref()),
             _ => None,
         };

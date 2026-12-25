@@ -6,15 +6,19 @@ use super::given::Given;
 use super::{Session, model_name, recorded};
 use crate::clock::now;
 use crate::db::Cell;
-use crate::send::store;
+use crate::send::quota::warn;
+use crate::send::{antigravity, store};
 use crate::term::{Icon, Row, Theme, Tone};
 
 const DECLARED: &str = "declarada por el usuario";
 
-/// Keep the label that the user gives to an account. The one of Antigravity also has a mark, which the engine reads.
+/// Keep the label that the user gives to an account.
 pub fn set(words: &[&str], session: &Session, theme: &Theme) -> Option<String> {
     let given = Given::parse(words, 2..=2, &[])?;
-    let (client, label) = (Some(given.places[0]).filter(|client| *client != "agy")?, given.places[1]);
+    let (client, label) = (given.places[0], given.places[1]);
+    if client == "agy" {
+        return set_antigravity(label, session, theme);
+    }
     let sql = "SELECT label, confirmed FROM accounts WHERE provider=? ORDER BY id DESC LIMIT 1";
     if session.db.query(sql, &[client.into()]).ok()?.first().is_some_and(|known| known[1].int() != 0 && known[0].text() == label) {
         let text = session.texts.with("cli_account_unchanged", &[("provider", client), ("label", label)]);
@@ -27,6 +31,23 @@ pub fn set(words: &[&str], session: &Session, theme: &Theme) -> Option<String> {
         store::tell(&session.db, "account.observed", None, None, told).ok()?;
         accounts(session, theme, Vec::new())
     })
+}
+
+/// The one of Antigravity goes with the mark that tells it from another.
+fn set_antigravity(label: &str, session: &Session, theme: &Theme) -> Option<String> {
+    let read = antigravity::read(session);
+    let known = antigravity::account(&session.db).ok()?;
+    // Without a new reading, the mark that was known may be the one of another account.
+    let mark = known.as_ref().filter(|account| read.is_ok() && !account.mark.is_empty()).map(|account| account.mark.as_str());
+    if let Err(warning) = &read {
+        warn(warning);
+    }
+    if known.as_ref().is_some_and(|account| account.is_confirmed && account.label.text() == label) {
+        let text = session.texts.with("cli_account_unchanged", &[("provider", "agy"), ("label", label)]);
+        return accounts(session, theme, theme.wrap(&text, 2, Tone::Muted));
+    }
+    antigravity::record(&session.db, &label.into(), mark, true, DECLARED).ok()?;
+    accounts(session, theme, Vec::new())
 }
 
 pub fn accounts(session: &Session, theme: &Theme, notice: Vec<String>) -> Option<String> {

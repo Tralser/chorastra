@@ -20,7 +20,7 @@ from pathlib import Path
 from chorastra.store import Store
 from tests.blackbox._harness import http_json
 from tests.test_rust_parity import PYTHON, ROOT, RUST, fill, fill_details
-from tests.test_rust_review import World, clean, steady, write
+from tests.test_rust_review import World, clean, steady, wait_for_brief, write
 from tests.test_rust_server import NO_ENGINE, RustServerCase
 
 ENGINE = "engine"               # a command that only the Python engine can do
@@ -213,20 +213,13 @@ class TestUpkeep(SameSteps):
         self.compare({"steps": steps, "sql": turns}, {"steps": steps, "sql": turns, "config": {"language": "es"}}, {"steps": [[*step, ENGINE] for step in refused], "sql": turns})
 
     def test_an_accepted_answer_goes_to_the_brief(self):
-        """Only the engine can do it: here a stand-in tells what it was asked."""
-        engine = self.tmp / "engine" / "chorastra"
-        engine.mkdir(parents=True)
-        (engine / "__main__.py").write_text("import os, pathlib, sys\npathlib.Path(os.environ['CHORASTRA_HOME'], 'asked.txt').write_text(' '.join(sys.argv[1:]))\n", encoding="utf-8")
-        for n, (task, value, expected) in enumerate((("T-done", "accepted", "brief web update"), ("T-done", "rejected", None), ("T-agent", "accepted", "brief web update"), ("T-failed", "accepted", None), ("T-mine", "accepted", "verdict T-mine accepted"), ("T-plan", "accepted", "verdict T-plan accepted"))):
+        for n, (task, value, expected) in enumerate((("T-done", "accepted", True), ("T-done", "rejected", False), ("T-agent", "accepted", True), ("T-failed", "accepted", False), ("T-mine", "accepted", False), ("T-plan", "accepted", True))):
             with self.subTest(task=task, value=value):
-                home = self.start(self.tmp / f"brief{n}", {})
-                env = os.environ | {"CHORASTRA_HOME": str(home), "CHORASTRA_ENGINE": str(engine.parent), "CHORASTRA_PYTHON": sys.executable, "CHORASTRA_FICHA_AUTO": "1", "PYTHONPATH": ""}
+                home = self.start(self.tmp / f"brief{n}", {"config": {"ficha_resumidor": None}})
+                env = os.environ | {"CHORASTRA_HOME": str(home), "CHORASTRA_PYTHON": "no-such-python", "CHORASTRA_FICHA_AUTO": "1"}
                 done = subprocess.run([str(RUST), "verdict", task, value], capture_output=True, env=env, cwd=self.tmp, timeout=60)
                 self.assertEqual(done.returncode, 0, done.stderr)
-                asked, until = home / "asked.txt", time.monotonic() + (20 if expected else 1.5)
-                while not (asked.exists() and asked.read_text()) and time.monotonic() < until:
-                    time.sleep(0.05)
-                self.assertEqual(asked.read_text() if asked.exists() else None, expected)
+                self.assertEqual("- " in wait_for_brief(home, expected), expected)
 
 
 class TestWindow(RustServerCase):
@@ -264,6 +257,27 @@ class TestWindow(RustServerCase):
             with self.subTest(path=path, body=body):
                 self.assertEqual(self.ask(rust, path, body), self.ask(python, path, body))
         self.assertEqual(self.stored(homes[1]), self.stored(homes[0]))
+
+    def test_the_brief_is_written_by_hand(self):
+        old, text = "## Objetivo\nA garden, año 1\n", "## Goal\nA garden\n\n## Done\n- plan: one\n- plan: one"
+        homes = [self.home(quota_auto_s=0) for _ in range(3)]
+        for home in homes:
+            Store(home / "chorastra.db")
+            for name, content in (("ficha.md", old), ("ficha_hist/20250101-000000-000000.md", "old ñ")):
+                write(home / "proyectos" / "web", {name: content.encode()})
+        servers = self.servers(*homes)
+        save = lambda text, before, project="web": {"project": project, "texto": text, "anterior": before}
+        steps = [(save(text, old), True), (save(text, old), True), (save(text, "", "año"), True), (save("## Rules\n" + "- x\n" * 1200, ""), False), (save("lost\n" + text, ""), False), (save(text + "\n" * 2500, ""), False), (save("## Goal\n" + "- line of the brief\n" * 124 + "- end of the brief\n", ""), False),
+                 (save(text, old, "a/b"), False), ({"project": "web", "texto": text}, False), ({"project": "web", "anterior": ""}, False), ("?project=web&version=20250101-000000-000000", True), ("?project=web&version=x", False), ("?project=web", False), ("?project=a/b&version=20250101-000000-000000", False), ("?project=web&version=20250102-000000-000000", False)]
+        clear = lambda answer: re.sub(r"\b20\d{6}-\d{6}-\d{6}", "<version>", json.dumps(answer))
+        for step, is_native in steps:
+            with self.subTest(step=str(step)[:80]):
+                said = [clear(http_json(server[1], f"/api/ficha{step}", token=server[2], timeout=60) if isinstance(step, str) else self.ask(server, "/api/ficha", step)) for server in servers]
+                self.assertEqual(said[1], said[0])
+                self.assertEqual(said[2] == said[0], is_native, said[2])
+        kept = [sorted((clear(path.relative_to(home).as_posix()), path.read_bytes()) for path in (home / "proyectos").rglob("*") if path.is_file()) for home in homes]
+        self.assertEqual(kept[1], kept[0])
+        self.assertEqual(kept[2], kept[0])
 
     def test_the_tests_of_a_project_run_by_themselves(self):
         code = "import os, sys; sys.stdout.reconfigure(encoding='utf-8'); print('año', os.path.basename(os.getcwd()), open('b.txt').read()); sys.exit(3)"

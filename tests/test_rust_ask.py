@@ -29,6 +29,33 @@ from tests.test_rust_parity import PYTHON, ROOT, RUST
 CLIENT = r'''
 import json, os, sys, time
 name, args = os.path.basename(sys.argv[0]).split(".")[0], sys.argv[1:]
+if "app-server" in args:                    # Codex answers one line for each question
+    def say(**message):
+        print("noise\n" * (os.environ.get("STUB_CODEX") == "noise") + json.dumps({"id": told["id"], **message}), flush=True)
+    for line in sys.stdin:
+        told, state = json.loads(line), os.environ.get("STUB_CODEX", "ok")
+        with open(os.path.join(os.environ["STUB_NOTES"], f"{time.time_ns()}-{os.getpid()}.json"), "w", encoding="utf-8") as f:
+            json.dump({"name": name, "told": told}, f)
+        if "id" not in told:
+            continue
+        if state == "gone" or state == "closed" and told["id"] == 2:
+            sys.exit()
+        if state == "old" or told["id"] == 2 and state in ("signed-out", "error"):
+            why = {"old": "unknown año", "signed-out": "codex account authentication required to read rate limits", "error": "x" * 400}[state]
+            say(error={"code": -32600, "message": why})
+        elif told["id"] == 1:
+            print(json.dumps({"method": "some/news", "params": {}}), flush=True)
+            say(result={"userAgent": "stub"})
+        else:
+            week, short = {"usedPercent": 30, "windowDurationMins": 10080, "resetsAt": 1893456000}, {"usedPercent": 12.5, "windowDurationMins": 300}
+            limits = {"rateLimits": {"primary": short, "secondary": week}}
+            if state == "many":
+                limits["rateLimitsByLimitId"] = {"codex": {"limitName": "x", "primary": week}, "b": {"limitName": "Spark", "primary": {"usedPercent": 101, "windowDurationMins": 60, "resetsAt": None}, "secondary": None}, "c": {"limitName": None, "secondary": short}}
+            say(result={"rateLimits": {}} if state == "nothing" else limits)
+    sys.exit()
+if args == ["models"]:
+    print("Models\n\ngemini-4\tNew one\n  claude-x \ntwo words\ngpt-oss\tFree\ngemini-3\tOld" if os.environ.get("STUB_MODE") != "usage-fails" else "")
+    sys.exit()
 kind = "status" if "status" in args or "--status" in args else "usage" if "usage" in args or "/usage" in args else "ask"
 mode = os.environ.get("STUB_MODE", "ok")
 sys.stdout.reconfigure(encoding="utf-8", newline="\n"); sys.stderr.reconfigure(encoding="utf-8")
@@ -45,9 +72,11 @@ if kind == "status":
 if kind == "usage":
     if mode == "usage-fails":
         sys.exit("no usage today")
+    if mode == "usage-noise":
+        print("Usage\n\n45%"); sys.exit()
     if name == "agy":
         left = "3%" if mode == "low" else "60%"
-        print(f"Gemini Models\tWeekly Limit Remaining\t{left}\t2030-01-05T00:00:00Z\nGemini Models\tFive Hour Limit Remaining\t90%\t2030-01-01T00:00:00Z")
+        print(f"Gemini Models\tWeekly Limit Remaining\t{left}\t{os.environ.get('STUB_WEEK', '2030-01-05T00:00:00Z')}\nGemini Models\tFive Hour Limit Remaining\t90%\t2030-01-01T00:00:00Z")
     else:
         used = 97 if mode == "low" else 12.5
         print(json.dumps({"result": f"Current session: {used}% used · resets {os.environ['STUB_RESET']} (UTC)\nCurrent week (all models): 30% used", "num_turns": 0, "usage": {"output_tokens": 0}}))
@@ -78,7 +107,7 @@ COLUMNS = {
     "attempts": "id,task_id,provider,model,simulated,status,prompt_sha,prompt_chars,native_id,superseded_by,output,error_class,error,exit_code,usage,"
                 "started_at>1 AND ended_at>=started_at AND abs(ended_at-started_at-duration_s)<0.01 AND pid>0 AND typeof(owner_pid)='integer'",
     "events": "task_id,attempt_id,type,data", "quota_obs": "provider,scope,window,unit,remaining,resets_at,state,source,raw",
-    "session_summary": "project,session,upto,covered,text,source,updated_at>1", "notes": "kind,text,ref,closed_at,project,state,source", "accounts": "provider,label,confirmed"}
+    "session_summary": "project,session,upto,covered,text,source,updated_at>1", "notes": "kind,text,ref,closed_at,project,state,source", "accounts": "provider,label,fingerprint,confirmed,source"}
 
 
 class LocalServer(BaseHTTPRequestHandler):
@@ -120,10 +149,10 @@ class LocalServer(BaseHTTPRequestHandler):
         self.wfile.write(b"0\r\n\r\n")
 
 
-def install_clients(folder: Path) -> bool:
+def install_clients(folder: Path, names=("claude", "agy")) -> bool:
     """Put the simulated clients in a folder. Scripts are not enough on Windows, where the real ones are programs."""
     folder.mkdir()
-    for name in ("claude", "agy"):
+    for name in names:
         if os.name != "nt":
             path = folder / name
             path.write_text(f"#!{sys.executable}\n{CLIENT}", encoding="utf-8")
@@ -145,13 +174,15 @@ def install_clients(folder: Path) -> bool:
 
 class Sending(unittest.TestCase):
     """What a test needs to ask the same to both programs."""
+    CLIENTS = ("claude", "agy")
+
     @classmethod
     def setUpClass(cls):
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         cls.addClassCleanup(tmp.cleanup)
         cls.tmp = Path(tmp.name).resolve()
         cls.clients = cls.tmp / "clients"
-        if not install_clients(cls.clients):
+        if not install_clients(cls.clients, cls.CLIENTS):
             raise unittest.SkipTest("There is no launcher for the simulated clients")
         # Halfway through its window whatever the time is, because the pace of a plan counts for the automatic choice.
         cls.reset = (datetime.now(timezone.utc) + timedelta(hours=3)).strftime("%I%p").lstrip("0").lower()

@@ -107,6 +107,14 @@ def steady(text):
     return re.sub(r'("(?:ts|applied_at|undone_at)": )[0-9.e+]+', r"\1T", re.sub(r"\d{8}T\d{6}-[0-9a-f]{6}|\b[0-9a-f]{40}\b", "ID", text))
 
 
+def wait_for_brief(home: Path, expected: bool) -> str:
+    """The brief of `web` when it is written, or nothing after a while."""
+    folder, until = home / "proyectos" / "web", time.monotonic() + (20 if expected else 1.5)
+    while time.monotonic() < until and not ((folder / "ficha.md").exists() and not (folder / "ficha.lock").exists()):
+        time.sleep(0.05)
+    return (folder / "ficha.md").read_text(encoding="utf-8") if (folder / "ficha.md").exists() else ""
+
+
 def clean(folder: Path) -> None:
     def free(call, path, _):
         os.chmod(path, stat.S_IWRITE)
@@ -240,13 +248,11 @@ class TestReview(unittest.TestCase):
 
         wrong = [["changes", "T-2", engine], ["changes", "nothing", engine], ["changes", engine], ["apply", "T-1", "--file", "../x", "--yes", engine], ["apply", "T-1", "--file", ".git/config", "--yes", engine], ["apply", "T-1", "--file", "C:/x", "--yes", engine],
                  ["apply", "T-1", "--hunk", "lf.txt", engine], ["apply", "T-1", "--deny-path", "../x", engine], ["apply", "T-1", "--si", "--archivo", "lf.txt", engine], ["undo", "T-2", engine], ["discard", "T-2", "--yes", engine], ["apply", "T-1", "--help", engine]]
-        owned = {"project": "web", "step_results": [{"step": 1, "task_id": "T-1", "status": "succeeded"}], "plan": {"pasos": [{"n": 1, "tarea": "Do", "valido": True, "tipo": "code"}]}}
         self.compare(
             (wrong, {"after": FEW}),
             ([link, ["changes", "T-1"], ["apply", "T-1", "--yes", engine]], {"after": {"lf.txt": b"1\n"}}),
             ([["apply", "T-1", "--yes"], damage, ["undo", engine], ["undo", "--yes", engine]], {"after": FEW}),
-            ([["apply", "T-1", "--yes", engine], ["undo", "--yes", engine]], {"after": FEW, "meta": {"project": "web"}, "plan": owned, "brief": BRIEF}),
-            ([["changes", "T-1", engine]], {"after": FEW, "rules": {"general": {"allow_paths": ["[a-z]*"]}}}),
+                        ([["changes", "T-1", engine]], {"after": FEW, "rules": {"general": {"allow_paths": ["[a-z]*"]}}}),
         )
 
     def test_permissions_are_read_and_changed(self):
@@ -264,20 +270,14 @@ class TestReview(unittest.TestCase):
         self.compare(([empty, ["permissions", "--mode", "edit", engine]], small), (asked + changed + refused, small | {"rules": own}), (asked + changed, small | {"config": {"language": "es"}}))
 
     def test_the_brief_is_updated_in_the_background(self):
-        """Only the engine can do it: here a stand-in tells what it was asked."""
-        engine = self.tmp / "engine" / "chorastra"
-        engine.mkdir(parents=True)
-        (engine / "__main__.py").write_text("import json, os, sys, pathlib\npathlib.Path(os.environ['CHORASTRA_HOME'], 'asked.tmp').write_text(json.dumps(sys.argv[1:]))\n"
-                                            "os.replace(pathlib.Path(os.environ['CHORASTRA_HOME'], 'asked.tmp'), pathlib.Path(os.environ['CHORASTRA_HOME'], 'asked'))\n", encoding="utf-8")
-        for n, (options, expected) in enumerate((({"meta": {"project": "web"}}, ["brief", "web", "update"]), ({"meta": {"project": "web", "verdict": "rechazada"}}, None), ({"status": "failed", "meta": {"project": "web"}}, None), ({}, None))):
-            world = World(self.tmp / f"b{n}", after=FEW, **options)
-            env = {k: v for k, v in os.environ.items() if k != "CHORASTRA_FICHA_AUTO"} | {"CHORASTRA_HOME": str(world.home), "CHORASTRA_ENGINE": str(engine.parent), "CHORASTRA_PYTHON": sys.executable}
+        """By the same program, without the engine."""
+        for n, (options, expected) in enumerate((({"meta": {"project": "web"}}, True), ({"meta": {"project": "web", "verdict": "rechazada"}}, False), ({"status": "failed", "meta": {"project": "web"}}, False), ({}, False))):
+            world = World(self.tmp / f"b{n}", after=FEW, config={"language": "en", "ficha_resumidor": None}, **options)
+            env = {k: v for k, v in os.environ.items() if k != "CHORASTRA_FICHA_AUTO"} | {"CHORASTRA_HOME": str(world.home), "CHORASTRA_PYTHON": "no-such-python"}
             result = subprocess.run([str(RUST), "apply", "T-1", "--yes"], capture_output=True, env=env, cwd=self.tmp, timeout=60)
             self.assertEqual(result.returncode, 0, result.stderr)
-            until = time.monotonic() + (20 if expected else 1.5)
-            while not (world.home / "asked").exists() and time.monotonic() < until:
-                time.sleep(0.05)
-            self.assertEqual(json.loads((world.home / "asked").read_text()) if (world.home / "asked").exists() else None, expected)
+            told = wait_for_brief(world.home, expected)
+            self.assertEqual("- agente: \u00c1rboles primero." in told, expected, told)
 
 
 if __name__ == "__main__":
