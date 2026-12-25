@@ -606,7 +606,7 @@ def _import_knowledge(home, project, entries, summary, user_home):
                     continue
                 clean_txt, _, _ = sanitize_text(txt, home, user_home=user_home)
                 tmp_file = Path(tmp_dir) / fname
-                tmp_file.write_text(clean_txt, encoding="utf-8")
+                tmp_file.write_bytes(clean_txt.encode("utf-8"))
                 projects.agregar_conocimiento(home, project, tmp_file)
                 summary["knowledge_added"] += 1
 

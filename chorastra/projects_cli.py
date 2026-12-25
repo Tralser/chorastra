@@ -79,7 +79,7 @@ def cmd_chat(a) -> int:
         destino = Path(a.exportar)
         if destino.exists():
             raise PolicyError(t("cli_chat_err_exists", path=destino))
-        destino.write_text(pj.exportar(store, a.proyecto, a.sesion), encoding="utf-8")
+        destino.write_text(pj.exportar(store, a.proyecto, a.sesion), encoding="utf-8", newline="\n")
         out.extend(th.wrap_item(th.icon("local"), "", t("cli_chat_exported", path=destino), name_width=0, detail_color="cyan"))
     if a.rama:          # edit/retry (without --incluir) or branch (with --incluir) from a turn
         from .branches import bifurcar

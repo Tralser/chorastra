@@ -164,6 +164,15 @@ class TestProjectBundle(unittest.TestCase):
         self.assertEqual(res2["turns_added"], 0)
         self.assertEqual(res2["turns_skipped"], 1)
 
+    def test_files_keep_their_ends_of_line(self):
+        content = b"one\r\ntwo\nthree\r\n"
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("manifest.json", json.dumps({"format": bundle.BUNDLE_FORMAT, "schema_version": 1, "project": "ends"}))
+            zf.writestr("knowledge/ends.md", content)
+        bundle.import_bundle(self.dst_home, self.dst_store, buf.getvalue())
+        self.assertEqual((projects.carpeta(self.dst_home, "ends") / "conocimiento" / "ends.md").read_bytes(), content)
+
     def test_import_rejects_zip_slip_bad_manifest_and_tampered_secrets(self):
         # Zip slip
         buf = io.BytesIO()
