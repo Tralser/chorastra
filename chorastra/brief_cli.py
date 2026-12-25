@@ -130,7 +130,7 @@ def _plan_code_outcome(store, t: dict) -> tuple[list[dict], bool, list[str], lis
     applied_ids: set[str] = set()
     full_applied_works: set[str] = set()
     partial_by_work: dict[str, dict] = {}
-    for cid in candidate_ids:
+    for cid in sorted(candidate_ids):
         row, _ = store.task(cid)
         if not row:
             continue

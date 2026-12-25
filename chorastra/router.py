@@ -124,6 +124,10 @@ def codex_windows(resp: dict) -> list[dict]:
     return out
 
 
+def _codex_error(error) -> str:
+    return str(error.get("message") or error if isinstance(error, dict) else error)[:300]
+
+
 def read_codex_limits(timeout_s: float = 30) -> dict:
     """Talk to `codex app-server` over stdio: initialize + account/rateLimits/read, then close. Never calls
     consuming methods (e.g. rateLimitResetCredit/consume): the method list is fixed."""
@@ -145,7 +149,7 @@ def read_codex_limits(timeout_s: float = 30) -> dict:
                 continue
             if msg.get("id") == 1 and not sent:
                 if "error" in msg:
-                    raise ObservationError(f"codex app-server initialize: {msg['error']}")
+                    raise ObservationError(f"codex app-server initialize: {_codex_error(msg['error'])}")
                 send({"method": "initialized"})
                 send({"id": 2, "method": "account/rateLimits/read"})
                 sent = True
@@ -153,7 +157,7 @@ def read_codex_limits(timeout_s: float = 30) -> dict:
                 if "authentication required" in str(msg.get("error")):
                     raise ObservationError(messages.text("err_codex_signed_out"))
                 if "error" in msg:
-                    raise ObservationError(f"codex rateLimits/read: {str(msg['error'])[:300]}")
+                    raise ObservationError(f"codex rateLimits/read: {_codex_error(msg['error'])}")
                 return msg.get("result") or {}
         raise ObservationError(messages.text("err_codex_no_answer"))
     finally:

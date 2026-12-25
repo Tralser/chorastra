@@ -84,7 +84,8 @@ def cmd_quota(a):
         store.observe_quota(a.provider, "limited" if a.remaining <= cfg_reserve() else "available",
                             a.source, window=a.window, unit="%", remaining=a.remaining, resets_at=a.resets)
     if a.refresh:
-        refresh_agy_safe(store)
+        if ad.Antigravity().available():
+            refresh_agy_safe(store)
         refresh_official(store, cfg)
     rows = store.query("SELECT provider, window, remaining, unit, resets_at, state, max(observed_at) o "
                        "FROM quota_obs GROUP BY provider, window ORDER BY provider, window")
