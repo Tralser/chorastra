@@ -338,7 +338,7 @@ def cmd_reassign(a):
     from . import cli as _cli
     _cli._run_with_progress(
         lambda: run_attempt(store, t["id"], new, adapter, meta["prompt"], a.model, home / "runs" / new,
-                            a.timeout or cfg["timeout_s"], opts={"images": imgs}),
+                            a.timeout or cfg["timeout_s"], opts={"images": imgs, "effort": meta.get("effort")}),
         [adapter.name],
         home / "runs",
         [new],

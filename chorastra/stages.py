@@ -70,6 +70,27 @@ def compare(task, attempts) -> dict:
             "nota": messages.text("compare_note")}
 
 
+def render_compare(found: dict, cfg, th) -> str:
+    """The comparison for the terminal: each answer, then how each pair differs."""
+    from .models import display_name as name
+    t = lambda key, **kw: messages.text(key, cfg, **kw)
+    out = [th.header(t("cli_compare_title"), found["task"]), ""]
+    for a in found["respuestas"]:
+        took = f" {th.sym('dot')} {a['duration_s']:.1f} s" if a["duration_s"] is not None else ""
+        out += th.wrap(t("council_cmp_answer_row", who=name(a["provider"]), chars=a["chars"]) + took, indent=2)
+    for pair in found["pares"]:
+        a, b = name(pair["a"]), name(pair["b"])
+        out += ["", *th.wrap(t("council_cmp_similarity", a=a, b=b, pct=int(pair["similitud_texto"] * 100 + 0.5)), indent=2)]
+        rows = [t("council_cmp_common_refs", refs=", ".join(pair["refs_comunes"]))] if pair["refs_comunes"] else []
+        rows += [t("council_cmp_only_refs", who=who, refs=", ".join(refs))
+                 for who, refs in ((a, pair["solo_a"]), (b, pair["solo_b"])) if refs]
+        for row in rows or [t("council_cmp_no_refs")]:
+            out += th.wrap(row, indent=4, color="muted")
+    if not found["respuestas"]:
+        return "\n".join([*out, *th.wrap(t("stage_error_no_answers"), indent=2, color="muted")])
+    return "\n".join([*out, "", *th.wrap(found["nota"], indent=2, color="muted")])
+
+
 def review_prompt(op, task, attempts, with_context=True) -> str:
     if op not in PROMPTS:
         raise ValueError(messages.text("stage_error_unknown", operation=op))

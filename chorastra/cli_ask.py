@@ -586,7 +586,7 @@ def turn_usage_from_cumulative(store, att, prev_id):
 
 def cmd_follow(a):
     """Explicit optional stage on an existing task: compare (local, 0 tokens), critique, synthesize."""
-    from .stages import compare, review_prompt
+    from .stages import compare, render_compare, review_prompt
     home, store, cfg = ctx()
     if a.op != "compare":
         from .guard import check_nesting
@@ -599,17 +599,7 @@ def cmd_follow(a):
         if a.json:
             print(json.dumps(cmp, ensure_ascii=False, indent=2))
             return 0
-        th = term.current()
-        out = [th.header(msg_text("cli_compare_title", cfg), t["id"]), ""]
-        for ans in cmp.get("answers", []):
-            meta = f"{ans.get('chars', 0)} chars {th.sym('dot')} {ans.get('duration_s')}s"
-            out.extend(th.wrap_item(th.icon("local"), ans.get("provider", ""), meta, name_width=12, detail_color="muted"))
-        if cmp.get("shared"):
-            out.extend(["", *th.kv("shared", ", ".join(cmp["shared"]), label_width=10, value_color="cyan")])
-        for prov, uniq in (cmp.get("unique") or {}).items():
-            if uniq:
-                out.extend(th.kv(prov, ", ".join(uniq), label_width=10, value_color="muted"))
-        print("\n".join(out))
+        print(render_compare(cmp, cfg, term.current()))
         return 0
     if not a.by:
         raise PolicyError(msg_text("cli_err_follow_by", cfg, op=a.op))

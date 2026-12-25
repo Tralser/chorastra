@@ -207,7 +207,7 @@ def _save_local_models(home: Path, entries: list[dict]) -> list[dict]:
         fd, backup = tempfile.mkstemp(dir=storage, prefix="local-models-", suffix=".json")
         os.close(fd)
         shutil.copyfile(path, backup)
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as fh:
+        with tempfile.NamedTemporaryFile("w", encoding="utf-8", newline="\n", dir=path.parent, delete=False) as fh:
             json.dump(raw, fh, indent=2, ensure_ascii=False)
             fh.write("\n")
         replace_file(fh.name, path)

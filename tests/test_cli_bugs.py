@@ -286,6 +286,28 @@ class TestCliBugsRegression(unittest.TestCase):
         self.assertEqual(rc_unk, 2)
         self.assertIn("unknown_key", err_unk)
 
+    def test_a_comparison_shows_the_answers_and_what_each_one_names(self) -> None:
+        _write_cfg(self.home)
+        store = Store(self.home / "chorastra.db")
+        task, attempts = store.create_task("ask", "x", [{"provider": "claude"}, {"provider": "agy"}])
+        with store.tx() as c:
+            for attempt, text in zip(attempts, ("See a.py:1 and b.py:2", "See a.py:1")):
+                c.execute("UPDATE attempts SET status='succeeded', output=? WHERE id=?", (text, attempt))
+        code, out, _ = _run_cli(self.home, ["follow", task, "--op", "compare"])
+        self.assertEqual(code, 0)
+        for shown in ("Claude", "Gemini", "a.py:1", "b.py:2", "%"):
+            self.assertIn(shown, out)
+
+    def test_another_provider_answers_with_the_effort_of_the_task(self) -> None:
+        _write_cfg(self.home)
+        store = Store(self.home / "chorastra.db")
+        task, (attempt,) = store.create_task("ask", "x", [{"provider": "claude"}], {"prompt": "x", "effort": "high"})
+        with store.tx() as c:
+            c.execute("UPDATE attempts SET status='failed' WHERE id=?", (attempt,))
+        with mock.patch("chorastra.runner.run_attempt") as run:
+            _run_cli(self.home, ["reassign", task, "--to", "fake"])
+        self.assertEqual(run.call_args.kwargs["opts"]["effort"], "high")
+
 
 if __name__ == "__main__":
     unittest.main()
