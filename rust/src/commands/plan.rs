@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::ask::{Conditions, Notes};
+use super::ask_args::seconds;
 use super::review::broken;
 use super::{count, model_name, plan_run, print, refuse, shown, value};
 use crate::chats::is_name;
@@ -98,7 +99,7 @@ impl<'a> PlanArgs<'a> {
                 "--budget" | "--presupuesto" => args.history = Some(Budget::named(given)?),
                 "--chain" | "--cadena" => args.chain = Some(names(given)?),
                 "--executors" | "--ejecutores" => args.executors = Some(names(given)?),
-                "--timeout" => args.timeout = Some(given.parse().ok().filter(|seconds| (0.001..1e7).contains(seconds))?),
+                "--timeout" => args.timeout = Some(seconds(given)?),
                 "--step" | "--paso" => args.steps.push(count(given)?),
                 "--folder" | "--repo" => args.folder = Some(given),
                 _ => return None,

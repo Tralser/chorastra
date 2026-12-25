@@ -12,6 +12,7 @@ use super::store::three_decimals;
 use crate::config;
 use crate::json::line;
 use crate::messages::Texts;
+use crate::text::is_space;
 
 /// The only argument of the process that makes the call. The question comes through its input.
 pub const ARGUMENT: &str = "--local-call";
@@ -80,7 +81,7 @@ fn ask(request: &Value, texts: &Texts) -> Result<Value, Failure> {
         }
         _ => Failure { class: "unavailable", text: texts.with("err_http_down", &[("detail", &error.to_string())]) },
     };
-    let (status, mut answer) = post(field("url"), &body.to_string()).map_err(failed)?;
+    let (status, mut answer) = post(field("url"), &body.to_string(), PATIENCE).map_err(failed)?;
     if !(200..300).contains(&status) {
         let mut start = Vec::new();
         let _ = answer.take(500).read_to_end(&mut start);
@@ -109,18 +110,33 @@ fn ask(request: &Value, texts: &Texts) -> Result<Value, Failure> {
 pub fn is_up(url: &str, style: &str) -> bool {
     let server = ["/api/", "/v1/"].iter().fold(url, |url, part| url.split(part).next().unwrap_or(url));
     let path = if style == "ollama" { "/api/tags" } else { "/v1/models" };
-    let Some(address) = server.strip_prefix("http://") else { return false };
-    let answers = || {
-        let mut stream = address.to_socket_addrs().ok()?.find_map(|place| TcpStream::connect_timeout(&place, REACH).ok())?;
-        stream.set_read_timeout(Some(PROBE)).ok()?;
-        stream.write_all(format!("GET {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n").as_bytes()).ok()?;
-        Some(open_answer(BufReader::new(stream)).ok()?.0 == 200)
-    };
-    answers().unwrap_or(false)
+    get(server, path, PROBE).is_ok_and(|(status, _)| status == 200)
+}
+
+/// Ask a server on this computer for something of its own.
+pub fn get(server: &str, path: &str, patience: Duration) -> io::Result<(u16, Box<dyn BufRead>)> {
+    let invalid = || io::Error::new(ErrorKind::InvalidData, "address");
+    let address = server.strip_prefix("http://").ok_or_else(invalid)?;
+    let place = address.to_socket_addrs()?.find_map(|place| TcpStream::connect_timeout(&place, REACH).ok());
+    let mut stream = place.ok_or(ErrorKind::ConnectionRefused)?;
+    stream.set_read_timeout(Some(patience))?;
+    stream.write_all(format!("GET {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n").as_bytes())?;
+    open_answer(BufReader::new(stream))
+}
+
+/// The server of an address on this computer with its port, and the path after them. Nothing for an address that the
+/// engine has to refuse.
+pub fn parts(url: &str) -> Option<(&str, u16, &str)> {
+    let address = url.strip_prefix("http://")?;
+    let (server, path) = address.split_at(address.find('/').unwrap_or(address.len()));
+    let (host, port) = server.rsplit_once(':')?;
+    let is_plain = !path.contains(['?', '#']) && !url.contains(is_space) && port.bytes().all(|b| b.is_ascii_digit());
+    let port = port.parse().ok().filter(|port| *port != 8080 && *port != 0)?;
+    (is_plain && matches!(host, "127.0.0.1" | "localhost")).then_some((&url[..7 + server.len()], port, path))
 }
 
 /// Send the question and read the answer up to its body.
-fn post(url: &str, body: &str) -> io::Result<(u16, Box<dyn BufRead>)> {
+pub fn post(url: &str, body: &str, patience: Duration) -> io::Result<(u16, Box<dyn BufRead>)> {
     let invalid = |why: &str| io::Error::new(ErrorKind::InvalidData, why);
     let address = url.strip_prefix("http://").ok_or_else(|| invalid("address"))?;
     let (server, path) = address.split_at(address.find('/').unwrap_or(address.len()));
@@ -129,8 +145,8 @@ fn post(url: &str, body: &str) -> io::Result<(u16, Box<dyn BufRead>)> {
         return Err(invalid("address"));
     }
     let mut stream = TcpStream::connect((host, port.parse().map_err(|_| invalid("address"))?))?;
-    stream.set_read_timeout(Some(PATIENCE))?;
-    stream.set_write_timeout(Some(PATIENCE))?;
+    stream.set_read_timeout(Some(patience))?;
+    stream.set_write_timeout(Some(patience))?;
     let head = format!(
         "POST {path} HTTP/1.1\r\nHost: {server}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
@@ -305,7 +321,7 @@ mod tests {
     #[test]
     fn only_this_computer_is_asked() {
         for url in ["http://example.org:80/x", "https://127.0.0.1:1/x", "http://127.0.0.1/x"] {
-            assert_eq!(post(url, "{}").err().unwrap().kind(), ErrorKind::InvalidData);
+            assert_eq!(post(url, "{}", PATIENCE).err().unwrap().kind(), ErrorKind::InvalidData);
         }
     }
 }

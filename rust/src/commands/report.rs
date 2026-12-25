@@ -128,7 +128,7 @@ struct Task {
     is_audit: bool,
 }
 
-fn build(session: &Session, days: Value) -> Option<Value> {
+pub fn build(session: &Session, days: Value) -> Option<Value> {
     let (db, length) = (&session.db, days.as_f64()?);
     let since = now() - length * DAY;
     let sql = "SELECT id, kind, status, meta, json_extract(meta, '$.automatic_audit') automatic_audit FROM tasks WHERE created_at>=? AND EXISTS \

@@ -9,11 +9,16 @@ mod ask_args;
 mod ask_audit;
 mod backup;
 mod bundle;
+mod check;
 mod commit;
+mod context;
 mod delegate;
 mod duel;
+mod follow;
 mod given;
+mod handoff;
 mod lists;
+mod local_models;
 mod map;
 mod models;
 mod notes;
@@ -22,10 +27,12 @@ mod plan;
 mod plan_run;
 mod projects;
 mod quota;
+mod reassign;
 mod report;
 mod review;
 pub mod search;
 mod settings;
+mod setup;
 mod show;
 mod tasks;
 pub mod templates;
@@ -66,6 +73,13 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
         ["plan", ref args @ ..] => return plan::plan(&plan::PlanArgs::parse(args)?, &home(), plain),
         ["project", ref args @ ..] => return projects::project(args, &home(), plain),
         ["backup", ref args @ ..] => return backup::backup(args, &home(), plain),
+        ["check", ref args @ ..] => return check::check(args, &home(), plain),
+        ["context", ref args @ ..] => return context::context(args, &home(), plain),
+        ["follow", ref args @ ..] => return follow::follow(args, &home(), plain),
+        ["handoff", ref args @ ..] => return handoff::handoff(args, &home(), plain),
+        ["local-models", ref args @ ..] => return local_models::models(args, &home(), plain),
+        ["reassign", ref args @ ..] => return reassign::reassign(args, &home(), plain),
+        ["setup", ref args @ ..] => return setup::setup(args, &home(), plain),
         _ => {}
     }
     if let Some(text) = decided(&rest, &home(), plain) {

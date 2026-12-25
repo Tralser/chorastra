@@ -244,6 +244,28 @@ pub fn prune(home: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether a day has passed since the last copy, and something changed since then.
+fn is_due(home: &Path, at: f64) -> bool {
+    const DAY: f64 = 86_400.0;
+    let changed = |ending: &str| {
+        let mut file = database(home).into_os_string();
+        file.push(ending);
+        let at = Path::new(&file).metadata().and_then(|about| about.modified()).ok()?;
+        Some(at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs_f64())
+    };
+    let Some(whole) = changed("") else { return false };
+    all(home).first().is_none_or(|last| at - last.made_at >= DAY && changed("-wal").unwrap_or(whole).max(whole) > last.made_at)
+}
+
+/// The copy that the app makes by itself while it is open.
+pub fn daily(home: &Path) -> io::Result<()> {
+    if is_due(home, now()) {
+        make(home, false)?;
+        prune(home)?;
+    }
+    Ok(())
+}
+
 /// Whether an entry is a file that a copy may bring back. A path that leaves the data folder never is.
 fn may_return(name: &str) -> bool {
     let is_sound = !name.contains(['\\', ':', '\0']) && name.split('/').all(|part| !matches!(part, "" | "." | ".."));
@@ -327,6 +349,26 @@ mod tests {
         {
             assert!(!may_return(name), "{name}");
         }
+    }
+
+    #[test]
+    fn a_copy_is_due_a_day_later_if_something_changed() {
+        let home = std::env::temp_dir().join(format!("chorastra-due-{}", disk::unique().unwrap()));
+        fs::create_dir_all(folder(&home)).unwrap();
+        let at = |seconds: f64| std::time::UNIX_EPOCH + std::time::Duration::from_secs_f64(seconds);
+        let write = |path: PathBuf, seconds: f64| File::create(path).unwrap().set_modified(at(seconds)).unwrap();
+        let (day, copy) = (86_400.0, 1_800_000_000.0);
+        assert!(!is_due(&home, copy), "there is no database");
+        write(database(&home), copy + 10.0);
+        assert!(is_due(&home, copy), "there is no copy");
+        let stamp = compact(copy).unwrap();
+        write(folder(&home).join(format!("chorastra-{stamp}.zip")), copy);
+        assert_eq!([copy + day - 1.0, copy + day].map(|now| is_due(&home, now)), [false, true]);
+        write(database(&home), copy - 10.0);
+        assert!(!is_due(&home, copy + day), "nothing changed");
+        write(home.join("chorastra.db-wal"), copy + 10.0);
+        assert!(is_due(&home, copy + day), "what changed is not in the database yet");
+        fs::remove_dir_all(home).unwrap();
     }
 
     #[test]

@@ -40,8 +40,8 @@ if kind == "ask":
 with open(os.path.join(os.environ["STUB_NOTES"], f"{time.time_ns()}-{os.getpid()}.json"), "w", encoding="utf-8") as f:
     json.dump(note, f)
 if kind == "status":
-    print("someone@example.org")
-    sys.exit(mode == "signed-out")
+    print('{"authMethod": "claude.ai", "subscriptionType": null}' if mode == "no-plan" else "someone@example.org")
+    sys.exit(5 if mode == "unclear" else mode == "signed-out")
 if kind == "usage":
     if mode == "usage-fails":
         sys.exit("no usage today")
@@ -204,6 +204,7 @@ class Sending(unittest.TestCase):
             for table, columns in COLUMNS.items():
                 found[table] = c.execute(f"SELECT {columns} FROM {table} ORDER BY rowid").fetchall()
         found["files"] = {path.relative_to(home).as_posix(): path.read_text(encoding="utf-8") for path in sorted((home / "runs").rglob("*")) if path.is_file()}
+        found["settings"] = sorted((re.sub(r"-[^-]*\.json$", "", path.name), path.read_bytes().decode()) for path in [home / "config.json", *(home / "backups").glob("*.json")])
         notes = [json.loads(path.read_text(encoding="utf-8")) for path in (home / "notes").iterdir()]
         found["calls"] = sorted(json.dumps(note, ensure_ascii=False) for note in notes)
         attempts = [row[0] for row in found["attempts"]]
@@ -220,6 +221,7 @@ class Sending(unittest.TestCase):
             value = re.sub(r'("(?:owner_)?pid": )\d+', r"\1<pid>", value)
             value = re.sub(r"(process |proceso |pid )\d+", r"\1<pid>", value)
             value = re.sub(r'"((?:created|updated|started|ended)_at|duration_s)": [\d.]+', r'"\1": <time>', value)
+            value = re.sub(r'"elapsed_s": [\d.]+', '"elapsed_s": <s>', value)
             value = re.sub(r"local_seconds(\W+)[\d.]+", r"local_seconds\1<s>", value)
             return re.sub(r"\b\d+[.,]\d+ ?s\b", "<s>", value)
         found = clean(found)
@@ -237,8 +239,10 @@ class Sending(unittest.TestCase):
         def both(case):
             sides = []
             for command in (PYTHON, [str(RUST)]):
-                home = self.home(**case.get("config", {}))
-                pid, trace = self.ask(command, home, ["ask", *case["args"]], case.get("before"), **case.get("env", {}))
+                home, env = self.home(**case.get("config", {})), case.get("env", {})
+                if not case.get("owned", True) and not case.get("engine"):       # nothing is recorded that tells who did it
+                    env = {"CHORASTRA_PYTHON": sys.executable if command is PYTHON else "no-such-python", **env}
+                pid, trace = self.ask(command, home, [*case.get("command", ["ask"]), *case["args"]], case.get("before"), **env)
                 sides.append((pid, trace, self.owner(home)))
             return sides
         with ThreadPoolExecutor(6) as pool:
@@ -257,7 +261,7 @@ class Sending(unittest.TestCase):
                     for part in python:
                         self.assertEqual(python[part], rust[part], part)
                     self.assertEqual(python["code"], case.get("code", 0), python["err"])
-                    if not case.get("engine"):
+                    if not case.get("engine") and case.get("owned", True):
                         self.assertEqual(owners, [(pid,)], "the engine sent it")
 
 

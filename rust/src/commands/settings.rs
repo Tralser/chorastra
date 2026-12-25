@@ -121,11 +121,11 @@ pub fn usual(path: &Path) -> PathBuf {
 }
 
 /// A copy of the settings as they were, next to the other backups.
-fn keep_previous(path: &Path) -> Option<()> {
+pub fn keep_previous(path: &Path) -> Option<()> {
     let name = format!("provider-setup-{}.json", disk::unique().ok()?);
     disk::replace(&path.parent()?.join("backups").join(name), &std::fs::read(path).ok()?).ok()
 }
 
-fn save(path: &Path, settings: Map<String, Value>) -> Option<()> {
+pub fn save(path: &Path, settings: Map<String, Value>) -> Option<()> {
     disk::replace(path, (pretty(&Value::Object(settings)) + "\n").as_bytes()).ok()
 }

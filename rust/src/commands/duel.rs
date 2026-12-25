@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use super::agent::{Order, PATIENCE, Prepared};
+use super::ask_args::seconds;
 use super::review::broken;
 use super::{model_name, print, refuse, value};
 use crate::chats::is_name;
@@ -64,7 +65,7 @@ impl<'a> DuelArgs<'a> {
                     }
                 }
                 "--data" => args.data = Some(value()?),
-                "--timeout" => args.timeout = Some(value()?.parse().ok().filter(|seconds| (0.001..1e7).contains(seconds))?),
+                "--timeout" => args.timeout = Some(seconds(value()?)?),
                 "--project" => args.project = Some(value().filter(|name| is_name(name))?),
                 "--session" => args.session = Some(value().filter(|name| is_name(name))?),
                 "--allow-path" => args.allowed.push(value()?),

@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use crate::clock::now;
 use crate::commands::{search, today};
+use crate::compare::compare;
 use crate::db::Cell;
 use crate::json::record;
 use crate::session::Session;
@@ -39,8 +40,15 @@ pub fn answer(around: &impl Surroundings, path: &str, field: &dyn Fn(&str) -> Op
         "/api/project-bundle/preview" => downloads::preview(around.home(), field),
         "/api/today" => today::value(&open()?, now(), &|task, at| around.changed(task, at)),
         "/api/search" => search::value(&open()?, &text("q"), field("project").as_deref()),
+        "/api/compare" => compared(&open()?, &text("task")),
         _ => chats::task(&open()?, path.strip_prefix("/api/task/")?),
     }
+}
+
+/// Nothing for a task that does not exist.
+fn compared(session: &Session, task: &str) -> Option<Value> {
+    session.db.query("SELECT 1 FROM tasks WHERE id=?", &[task.into()]).ok()?.first()?;
+    compare(&session.db, task, session.texts)
 }
 
 fn events(session: &Session, since: &str) -> Option<Value> {

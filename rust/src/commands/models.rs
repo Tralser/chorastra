@@ -11,6 +11,19 @@ use crate::plans;
 use crate::send::client;
 use crate::term::{DETAIL_COLUMN, Icon, Theme, Tone};
 
+/// The shortest window first, then the week.
+pub fn by_time(windows: &mut [Value]) {
+    windows.sort_by_key(|window| {
+        let name = window["window"].as_str().unwrap_or_default().to_lowercase();
+        let rank = if name.contains("5 horas") || name.contains("five hour") {
+            0
+        } else {
+            2 - i32::from(matches!(name.as_str(), "semanal" | "weekly limit remaining"))
+        };
+        (rank, name)
+    });
+}
+
 pub fn models(session: &Session, home: &Path, theme: &Theme) -> Option<String> {
     let (texts, now) = (session.texts, now());
     let reserve = session.reserve()?;
@@ -26,15 +39,7 @@ pub fn models(session: &Session, home: &Path, theme: &Theme) -> Option<String> {
         total += 1;
         let since = plans::account(&session.db, &provider.account)?.map_or(0.0, |account| account.2);
         let mut windows = plans::plan(&session.db, provider, since, now)?.windows;
-        windows.sort_by_key(|window| {
-            let name = window["window"].as_str().unwrap_or_default().to_lowercase();
-            let rank = if name.contains("5 horas") || name.contains("five hour") {
-                0
-            } else {
-                2 - i32::from(matches!(name.as_str(), "semanal" | "weekly limit remaining"))
-            };
-            (rank, name)
-        });
+        by_time(&mut windows);
         let is_closed = session.settings.get("allow_commercial") != Some(&Value::Bool(true)) || plans::is_off(session, &provider.name);
         let is_low = windows.iter().any(|window| window["remaining"].as_f64().is_some_and(|left| left < reserve));
         let (icon, tone) = match (is_installed, is_low || is_closed) {

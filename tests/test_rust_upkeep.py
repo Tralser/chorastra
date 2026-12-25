@@ -113,7 +113,7 @@ class SameSteps(unittest.TestCase):
                 plain = ("NO_COLOR", "FORCE_COLOR", "COLORTERM", "WT_SESSION", "TERM", "TERM_PROGRAM")
                 env = {k: v for k, v in os.environ.items() if not k.startswith(ours) and k not in plain}
                 engine = sys.executable if program is PYTHON or ENGINE in step else "no-such-python"
-                env |= {"CHORASTRA_HOME": str(home), "PYTHONPATH": str(ROOT), "CHORASTRA_PYTHON": engine, "CHORASTRA_FICHA_AUTO": "0", "COLUMNS": "400"} | look
+                env |= {"CHORASTRA_HOME": str(home), "PYTHONPATH": str(ROOT), "CHORASTRA_PYTHON": engine, "CHORASTRA_FICHA_AUTO": "0", "COLUMNS": "400"} | {name: text.replace("@/", f"{root}{os.sep}") for name, text in look.items()}
                 done = subprocess.run([*program, *args], capture_output=True, env=env, cwd=root, timeout=60, stdin=subprocess.DEVNULL)
                 said.append((step, done.returncode, done.stdout, done.stderr))
             out.append(self.left(root, home, said))

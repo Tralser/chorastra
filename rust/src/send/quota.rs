@@ -70,10 +70,12 @@ pub fn wait_for(mut command: Command, patience: Duration, kept: bool) -> Option<
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Access {
+    Open,
     SignedOut,
     NoPlan,
-    /// It can be used, or its answer does not tell.
-    Open,
+    Missing,
+    /// Its answer does not tell. It can be used all the same.
+    Unknown,
 }
 
 /// Whether the client can be used now. It is asked once. Its answer has the address of the account, so nothing but the
@@ -89,11 +91,12 @@ pub fn access(client: &'static str) -> Access {
         "codex" => &["login", "status"],
         _ => &["auth", "status"],
     };
-    let answer = answer(client, args, Duration::from_secs(5), client == "claude");
-    let access = match answer {
+    let access = match answer(client, args, Duration::from_secs(5), client == "claude") {
+        _ if executable(client).is_none() => Access::Missing,
         Some(Answer { code: Some(1), .. }) => Access::SignedOut,
         Some(Answer { code: Some(0), output, .. }) if is_without_plan(&output) => Access::NoPlan,
-        _ => Access::Open,
+        Some(Answer { code: Some(0), .. }) => Access::Open,
+        _ => Access::Unknown,
     };
     known().push((client, access));
     access
@@ -266,8 +269,9 @@ pub fn closed(db: &Db, provider: &Provider) -> Option<Option<&'static str>> {
     let Some(client) = provider.client else { return Some(None) };
     Some(match access(client) {
         Access::SignedOut => Some("signed_out"),
-        Access::Open if !plans::plan_was_refused(db, &provider.name, now())? => None,
-        _ => Some("no_plan"),
+        Access::NoPlan => Some("no_plan"),
+        _ if plans::plan_was_refused(db, &provider.name, now())? => Some("no_plan"),
+        _ => None,
     })
 }
 

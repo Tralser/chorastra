@@ -60,7 +60,7 @@ def main():
     server, _ = make_server(0, Path(setup["home"]), token=setup["token"])
     server.supervised = True
     server.program = setup.get("program")           # the one in front of this one, which starts commands faster
-    reader = start_quota_reader(server)
+    reader = start_quota_reader(server, keeps_house=not attached)
     if attached:
         ui_routes.GET_ROUTES.update(OWNER_ROUTES)
         threading.Thread(target=leave_with_owner, args=(server, pipe), daemon=True).start()

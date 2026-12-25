@@ -453,6 +453,11 @@ impl Theme {
         self.hang(&head, 4, &self.safe(text), tone)
     }
 
+    /// The closing line of a command, cut to one line, for a text that already has its colors.
+    pub fn last_line(&self, text: &str) -> String {
+        self.truncate(&format!("  {} {text}", self.icon(Icon::Summary)), self.width)
+    }
+
     /// A label and its value, which continues below when it is long.
     pub fn pair(&self, label: &str, value: &str, tone: Tone) -> Vec<String> {
         self.pair_at(14, label, value, tone)

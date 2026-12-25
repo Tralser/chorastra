@@ -6,6 +6,11 @@ use crate::text::{is_blank, is_space};
 
 pub const EFFORTS: [&str; 6] = ["none", "low", "medium", "high", "xhigh", "max"];
 
+/// How long to wait, as it is written.
+pub fn seconds(text: &str) -> Option<f64> {
+    text.parse().ok().filter(|seconds| (0.001..1e7).contains(seconds))
+}
+
 #[derive(Default, Debug, PartialEq)]
 pub struct AskArgs<'a> {
     pub prompt: &'a str,
@@ -68,7 +73,7 @@ impl<'a> AskArgs<'a> {
                 "--data" => args.data = Some(value()?),
                 "--effort" => args.effort = Some(value().filter(|v| EFFORTS.contains(v))?),
                 "--prefer" => args.prefer = Some(value().filter(|v| matches!(*v, "auto" | "local" | "commercial"))?),
-                "--timeout" => args.timeout = Some(value()?.parse().ok().filter(|seconds| (0.001..1e7).contains(seconds))?),
+                "--timeout" => args.timeout = Some(seconds(value()?)?),
                 "--session" => args.session = Some(value().filter(|name| is_name(name))?),
                 "--project" => args.project = Some(value()?),
                 "--history-budget" | "--presupuesto" => args.history = Some(Budget::named(value()?)?),

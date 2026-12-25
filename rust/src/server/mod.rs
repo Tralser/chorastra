@@ -21,6 +21,7 @@ use serde_json::{Value, json};
 
 use crate::api;
 use crate::config;
+use crate::keeper;
 use crate::messages::Texts;
 use http::{Request, Response};
 use live::Live;
@@ -53,6 +54,7 @@ impl Server {
         let starting = Arc::clone(&worker);
         starting.prepare();
         std::thread::spawn(move || starting.finish());
+        keeper::keep(home.into());
         let server = Server {
             package: package_root.join("chorastra"),
             home: home.into(),

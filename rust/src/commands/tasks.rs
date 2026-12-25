@@ -10,8 +10,8 @@ use crate::brief::update_later;
 use crate::chats::is_name;
 use crate::db::Db;
 use crate::json::{is_set, object};
-use crate::send::process;
-use crate::send::store::{self, Outcome, add_all_to_meta};
+use crate::keeper::close_abandoned;
+use crate::send::store::{self, add_all_to_meta};
 use crate::session::Session;
 use crate::term::{Theme, Tone};
 use crate::text::is_blank;
@@ -133,61 +133,18 @@ fn told_in_the_brief(db: &Db, task: &str) -> Option<String> {
     Some(row[0].text().to_owned()).filter(|project| is_name(project))
 }
 
-/// Close the attempts whose programs are gone, for example after a power cut. None is sent again by itself.
+/// Close the attempts whose programs are gone. None is sent again by itself.
 pub fn reconcile(session: &Session, theme: &Theme) -> Option<String> {
-    let (db, texts) = (&session.db, session.texts);
-    let sql = "SELECT id, task_id, status, pid, owner_pid, started_at, (SELECT max(ts) FROM events e WHERE e.attempt_id=attempts.id \
-               AND e.type='attempt.running') FROM attempts WHERE status IN ('running','starting')";
-    let mut closed = Vec::new();
-    for row in db.query(sql, &[]).ok()? {
-        let is_running = row[2].text() == "running";
-        let lives = |id: usize, seen: usize| is_ours(row[id].number(), row[seen].number(), process::started);
-        // While it runs, one of the two is enough: this program still has to save what the client answers.
-        if lives(4, 5) || is_running && lives(3, 6) {
-            continue;
-        }
-        let (attempt, task) = (row[0].text(), row[1].text());
-        if store::take_from(db, attempt, row[2].text(), &row[3]).ok()? {
-            let lost = texts.get("err_process_lost").to_owned();
-            let ended = Outcome { status: "interrupted", ..Outcome::failed("interrupted", lost) };
-            store::finish(db, task, attempt, &ended).ok()?;
-            closed.push(attempt.to_owned());
-        }
-    }
+    let texts = session.texts;
+    let closed = close_abandoned(&session.db, texts).ok()?;
     let (items, tone) = if closed.is_empty() { ("-".to_owned(), Tone::Cyan) } else { (closed.join(", "), Tone::Warn) };
     let text = texts.count_with("cli_reconciled", closed.len() as i64, &[("items", &items)]);
     Some(said(theme, texts.get("cli_reconcile_title"), texts.get("cli_zero_tokens"), &text, tone))
 }
 
-/// Whether a process is still the one that was seen. A younger one only has the same number.
-fn is_ours(id: Option<f64>, seen: Option<f64>, started: impl Fn(u32) -> Option<Option<f64>>) -> bool {
-    let Some(start) = id.and_then(|id| started(id as u32)) else { return false };
-    start.zip(seen).is_none_or(|(start, seen)| start <= seen + 5.0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_number_that_is_used_again_is_another_process() {
-        let started = |id| match id {
-            1 => Some(Some(100.0)),
-            2 => Some(None),
-            _ => None,
-        };
-        for (id, seen, expected) in [
-            (Some(1.0), Some(100.0), true),
-            (Some(1.0), Some(96.0), true),
-            (Some(1.0), Some(94.0), false),
-            (Some(1.0), None, true),
-            (Some(2.0), Some(1.0), true),
-            (Some(3.0), Some(100.0), false),
-            (None, Some(100.0), false),
-        ] {
-            assert_eq!(is_ours(id, seen, started), expected, "{id:?} {seen:?}");
-        }
-    }
 
     #[test]
     fn the_brief_tells_what_is_real() {

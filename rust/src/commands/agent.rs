@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use super::ask::Notes;
-use super::ask_args::EFFORTS;
+use super::ask_args::{EFFORTS, seconds};
 use super::review::{Scope, approve, broken, scope, show as show_files, tested, tests, warnings};
 use super::{model_name, print, show, value};
 use crate::agent::copy::Copy;
@@ -87,7 +87,7 @@ impl<'a> AgentArgs<'a> {
                 "-m" | "--model" => args.model = Some(value()?),
                 "--effort" => args.effort = Some(value().filter(|effort| EFFORTS.contains(effort))?),
                 "--data" => args.data = Some(value()?),
-                "--timeout" => args.timeout = Some(value()?.parse().ok().filter(|seconds| (0.001..1e7).contains(seconds))?),
+                "--timeout" => args.timeout = Some(seconds(value()?)?),
                 "--project" => args.project = Some(value()?),
                 "--session" => args.session = Some(value().filter(|name| is_name(name))?),
                 "--mode" => args.mode = Some(permissions::mode(value()?)?),

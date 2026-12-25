@@ -71,6 +71,12 @@ pub fn local_minute(at: f64) -> Option<String> {
     Some(format!("{}T{:02}:{:02}{sign}{:02}:{:02}", iso_day(moment.count), moment.hour, moment.minute, minutes / 60, minutes % 60))
 }
 
+/// A local moment as `2026-12-23 10:15`.
+pub fn plain_minute(at: f64) -> Option<String> {
+    let at = on_calendar(at)?;
+    Some(format!("{} {:02}:{:02}", iso_day(at.count), at.hour, at.minute))
+}
+
 /// When a local day starts.
 pub fn midnight(count: i64) -> Option<f64> {
     from_local(count * DAY, local).map(|at| at as f64)

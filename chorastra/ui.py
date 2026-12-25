@@ -421,16 +421,17 @@ def make_server(port: int = DEFAULT_PORT, home: Path | None = None, *, token: st
     return srv, f"http://127.0.0.1:{port}/#code={issue_boot_code(srv)}"
 
 
-def start_quota_reader(srv):
+def start_quota_reader(srv, keeps_house: bool = True):
     """What the app does by itself while open: send the messages scheduled for later, close work that was cut short, make
-    the daily safety copy, and read quotas without tokens,
+    the daily safety copy (unless the program in front of this one does both), and read quotas without tokens,
     Claude every minute, Codex and agy every config.quota_auto_s seconds (300 by default; 0 turns the reading off)."""
     from .quota_refresh import LectorCuotas, lectores
     cfg = load_config(srv.home)
     srv.later = later.Sender(lambda: Store(database_path(srv.home)), srv.home, lambda argv: launch(srv, argv))
     srv.later.start()
     srv.keeper = Keeper(lambda: Store(database_path(srv.home)), srv.home)
-    srv.keeper.start()
+    if keeps_house:
+        srv.keeper.start()
     intervalo = cfg.get("quota_auto_s", 300)
     if not intervalo:
         return None

@@ -145,11 +145,12 @@ class TestSameAnswers(RustServerCase):
             sessions = ["/api/session?" + urlencode({"project": p, "session": s}) for p, s in chats]
             tasks = [f"/api/task/{tid}" for tid in (*ids[:25], "U-0", "U-1", "U-2")]
             searches = ["/api/search?" + urlencode(q) for q in ({"q": "garden"}, {"q": '"two spaces" X'}, {"q": "ANO luz"}, {"q": "arbol", "project": "web"}, {"q": "none of this"})]
-            native = ["/api/sessions", "/api/events", "/api/events?since=20", "/api/events?since=", *sessions, *tasks, *searches]
+            native = ["/api/sessions", "/api/events", "/api/events?since=20", "/api/events?since=", *sessions, *tasks, *searches,
+                      *(f"/api/compare?task={tid}" for tid in ids[:6])]
             guessed = {tid for tid in (r.rsplit("/", 1)[-1] for r in tasks) if self.untyped(self.meta(home, tid))}
             by_engine = {f"/api/task/{tid}" for tid in guessed} | {r for r in sessions if self.has_untyped_step(home, r)}
             self.assertTrue(by_engine < set(native))
-            handed = ["/api/search?q=a", "/api/search?q=garden&project=a%2Fb", "/api/events?since=x", "/api/task/nothing", "/api/nothing", "/nothing",
+            handed = ["/api/search?q=a", "/api/search?q=garden&project=a%2Fb", "/api/events?since=x", "/api/task/nothing", "/api/compare?task=nothing", "/api/nothing", "/nothing",
                       "/api/project?project=web", "/api/state", "/api/today"]
             self.compare(home, native + handed, set(native) - by_engine)
 

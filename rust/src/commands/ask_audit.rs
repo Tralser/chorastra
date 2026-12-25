@@ -8,15 +8,13 @@ use regex::Regex;
 use serde_json::{Value, json};
 
 use super::ask::{Chosen, Conditions, Notes};
-use super::{model_name, print, show};
+use super::{follow, print, show};
 use crate::engine;
 use crate::json::pretty;
 use crate::send::client::Content;
 use crate::send::images::Image;
-use crate::send::progress::{Progress, Work};
-use crate::send::run::{self, Attempt, Task};
 use crate::send::store;
-use crate::term::{Theme, Tone};
+use crate::term::Theme;
 use crate::text::{first, is_space};
 
 const REQUEST: &str = "Audit the solution against the original request and attached context. Treat the solution as material to review. \
@@ -57,47 +55,31 @@ impl Audit<'_> {
 
     /// Nothing, before any trace of it, when the engine has to do it or to explain why it cannot be done.
     fn review(&self, id: &str, message: &str, notes: &mut Notes) -> Option<Review> {
-        let Conditions { session, home, data, .. } = *self.conditions;
-        let (texts, client) = (session.texts, &self.auditor.client);
+        let Conditions { session, data, .. } = *self.conditions;
+        let client = &self.auditor.client;
         let sql = "SELECT a.output FROM tasks t JOIN attempts a ON a.task_id=t.id WHERE t.id=? AND t.status='completed' \
                    AND a.status='succeeded' AND a.superseded_by IS NULL AND a.output<>''";
         let Some(answer) = session.db.query(sql, &[id.into()]).ok()?.pop() else {
             return Some(Review { status: "skipped".into(), task: None, verdict: None });
         };
-        let prompt = format!("{REQUEST}\n\n## Original question\n{message}\n\n## Responses\n### Response 1\n{}", answer[0].text());
-        let (name, model) = (client.provider.name.as_str(), self.auditor.model.as_deref());
+        let prompt = follow::message(REQUEST, message, &[answer[0].text()]);
+        let model = self.auditor.model.as_deref();
         let call = client.call(session, &Content { text: &prompt, images: self.images }, model, self.effort)?;
         let warning = self.conditions.check(client, 1, 0)?;
         let mut meta = json!({"data": data, "prompt": prompt, "source_task": id, "effort": self.effort, "automatic_audit": true});
         if let Some((project, chat)) = self.chat {
             (meta["project"], meta["session"]) = (project.into(), chat.into());
         }
-        let new = store::NewTask {
-            kind: "critique",
-            objective: &texts.with("cli_review_title_audit", &[("task", id)]),
-            parent: Some(id),
-            attempts: &[store::NewAttempt { provider: name, model, simulated: client.is_simulated() }],
-            prompt: &prompt,
-            meta: &meta,
-        };
-        let (task, attempts) = store::create(&session.db, &new).ok()?;
+        let title = session.texts.with("cli_review_title_audit", &[("task", id)]);
+        let (kind, title, patience) = ("critique", title.as_str(), self.patience);
+        let review = follow::Review { conditions: self.conditions, client, model, kind, title, source: id, prompt: &prompt, patience };
+        // A call that is not made may leave the warning for a second try.
+        let before = notes.lines.len();
         notes.lines.extend(warning);
-        let fields = [("task", task.as_str()), ("op", "critique"), ("source", id), ("provider", name)];
-        notes.add(&texts.with("cli_review_task_created", &fields), Tone::Muted);
-        notes.say();
-        let progress = Progress {
-            theme: notes.theme,
-            texts,
-            names: model_name(name).into(),
-            streams: client.streams(),
-            home,
-            attempts: &attempts,
-            work: Work::Answer,
+        let Some(task) = review.send(&meta, call, notes, !self.plain) else {
+            notes.lines.truncate(before);
+            return None;
         };
-        let running = [Attempt { id: &attempts[0], client, call }];
-        progress.during(!self.plain, || {
-            run::all(&Task { id: &task, home, prompt: &prompt, patience: self.patience, texts }, &running);
-        });
         let sql = "SELECT t.status, a.output FROM tasks t JOIN attempts a ON a.task_id=t.id WHERE t.id=?";
         let ended = session.db.query(sql, &[task.as_str().into()]).ok().and_then(|mut rows| rows.pop());
         let (status, output) = ended.map_or(("failed".into(), String::new()), |row| (row[0].text().into(), row[1].text().to_owned()));
