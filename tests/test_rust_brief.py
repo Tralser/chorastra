@@ -30,6 +30,8 @@ WRITTEN = {
 
 class Scribes(LocalServer):
     """A server with models that write briefs."""
+    asked: list = []                # not the one of the other tests
+
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         type(self).asked.append(body)
