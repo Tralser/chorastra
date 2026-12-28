@@ -9,13 +9,14 @@ use std::process::{Command, ExitCode, Stdio};
 
 use serde_json::{Map, Value, json};
 
-use super::plan::{PlanArgs, folder};
+use super::plan::{PlanArgs, folder_checked};
 use super::review::{approve, broken};
 use super::{print, refuse};
 use crate::agent::message::beside;
 use crate::brief;
 use crate::db::{Db, Error};
 use crate::json::{is_set, object};
+use crate::outcome::{Answer, Defer, Stop};
 use crate::permissions;
 use crate::plan::steps;
 use crate::plans;
@@ -73,43 +74,50 @@ struct Ended {
     answer: String,
 }
 
-pub fn run(task: &str, args: &PlanArgs, home: &Path, is_plain: bool) -> Option<ExitCode> {
-    let session = Session::open(home)?;
-    Around::look(&session.db)?;
+pub fn run_checked(task: &str, args: &PlanArgs, home: &Path, is_plain: bool, stdout_prefix: &mut Vec<String>) -> Answer<ExitCode> {
+    let session = Session::open_checked(home)?;
+    Around::look_checked(&session.db, home)?;
     let texts = session.texts;
-    let rows = session.db.query("SELECT kind, meta FROM tasks WHERE id=?", &[task.into()]).ok()?;
-    let meta = object(&rows.first().filter(|row| row[0].text() == "plan")?[1])?;
-    let all = meta.get("plan").and_then(|plan| plan.get("pasos")).and_then(Value::as_array)?;
+    let theme = Theme::for_stdout(is_plain);
+    stdout_prefix.push(theme.header(texts.get("cli_plan_exec_title"), task));
+    stdout_prefix.push(String::new());
+    let rows = session.db.query("SELECT kind, meta FROM tasks WHERE id=?", &[task.into()]).defer()?;
+    let Some(row) = rows.first().filter(|row| row[0].text() == "plan") else {
+        return Err(Stop::refuse(texts, "cli_orq_err_not_plan", &[("task", task)]));
+    };
+    let meta = object(&row[1]).defer()?;
+    let all = meta.get("plan").and_then(|plan| plan.get("pasos")).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
     let step = |step| {
         let (n, executor, task) = steps::parts(step)?;
         Some(Step { n, executor, task, edits: steps::kind(step) == "edit" })
     };
     let is_chosen = |n: i64| args.steps.is_empty() || args.steps.contains(&n);
-    let valid: Vec<Step> = all.iter().filter(|one| steps::is_valid(one)).map(step).collect::<Option<_>>()?;
+    let valid: Vec<Step> = all.iter().filter(|one| steps::is_valid(one)).map(step).collect::<Option<_>>().defer()?;
     let chosen: Vec<&Step> = valid.iter().filter(|step| is_chosen(step.n)).collect();
     if chosen.is_empty() {
-        return None;
+        return Err(Stop::refuse(texts, "cli_orq_err_no_steps", &[]));
     }
     let text = |name: &str| meta.get(name).filter(|value| is_set(Some(value))).map(|value| value.as_str().ok_or(()));
-    let own_folder = ["folder", "repo"].iter().find_map(|name| text(name)).transpose().ok()?;
-    let folder = match args.folder.or(own_folder) {
-        Some(named) => Some(folder(named)?),
+    let own_folder = ["folder", "repo"].iter().find_map(|name| text(name)).transpose().ok().defer()?;
+    let folder = match args.folder.filter(|s| !s.is_empty()).or(own_folder) {
+        Some(named) => Some(folder_checked(home, named)?),
         None => None,
     };
-    let project = text("project").transpose().ok()?.unwrap_or("general");
-    let own = permissions::of(&permissions::read(home)?, permissions::name(project)?);
-    let limit = own.get("umbral_tokens").filter(|limit| !limit.is_null()).map(|limit| limit.as_i64().ok_or(())).transpose().ok()?;
+    let project = text("project").transpose().ok().defer()?.unwrap_or("general");
+    let perm_all = permissions::read_checked(home)?;
+    let own = permissions::of(&perm_all, permissions::check_project(home, project)?);
+    let limit = own.get("umbral_tokens").filter(|limit| !limit.is_null()).map(|limit| limit.as_i64().ok_or(())).transpose().ok().defer()?;
     let mut said = Vec::new();
     for Step { n, executor, task, .. } in &chosen {
         said.push(texts.with("cli_orq_step_line", &[("n", &n.to_string()), ("executor", executor), ("task", task)]));
     }
     let mut left_out = Vec::new();
     for one in all.iter().filter(|one| !steps::is_valid(one)) {
-        let (n, _, task) = steps::parts(one)?;
+        let (n, _, task) = steps::parts(one).defer()?;
         if is_chosen(n) {
             let reason = one.get("motivo").and_then(Value::as_str).filter(|reason| !reason.is_empty()).unwrap_or("?");
             said.push(texts.with("cli_orq_invalid_step_warn", &[("n", &n.to_string()), ("reason", reason), ("task", task)]));
-            left_out.push(n);
+            left_out.push((n, reason.to_owned()));
         }
     }
     if folder.is_none() && chosen.iter().any(|step| step.edits) {
@@ -118,7 +126,7 @@ pub fn run(task: &str, args: &PlanArgs, home: &Path, is_plain: bool) -> Option<E
     let plan = Plan {
         session: &session,
         home,
-        rules: Rules::read(home)?,
+        rules: Rules::read_checked(home)?,
         task,
         meta: &meta,
         project,
@@ -126,30 +134,34 @@ pub fn run(task: &str, args: &PlanArgs, home: &Path, is_plain: bool) -> Option<E
         limit,
         confirms: args.confirms,
         is_plain,
-        theme: Theme::for_stdout(is_plain),
-        results: RefCell::new(known_results(&meta)?),
+        theme,
+        results: RefCell::new(known_results(&meta).defer()?),
     };
     if !args.yes {
         for step in chosen.iter().filter(|_| !args.confirms) {
-            if let Some(why) = plan.too_much(step, 0)? {
+            if let Some(why) = plan.too_much(step, 0).defer()? {
                 said.push(texts.with("cli_orq_spend_warn", &[("n", &step.n.to_string()), ("reason", &why)]));
             }
         }
         said.push(texts.get("cli_orq_dry_note").to_owned());
     } else if !left_out.is_empty() && !args.skips_invalid {
-        return None;
+        for text in &said {
+            stdout_prefix.extend(plan.theme.wrap(text, 2, Tone::Cream));
+        }
+        let details = left_out.iter().map(|(n, r)| format!("#{n} ({r})")).collect::<Vec<_>>().join(", ");
+        return Err(Stop::refuse(texts, "cli_orq_invalid_steps_confirm", &[("steps", &details)]));
     }
     let _ = print(&format!("{}\n", plan.theme.header(texts.get("cli_plan_exec_title"), task)));
     said.iter().for_each(|text| plan.say(text));
     if !args.yes {
-        return Some(ExitCode::from(3));
+        return Ok(ExitCode::from(3));
     }
 
     // From here on something is done, so this program sees it through.
     process::prepare();
     let ended = plan.run(&chosen, &valid);
     let recorded = plan.record();
-    Some(match ended.and_then(|code| recorded.map(|()| code)) {
+    Ok(match ended.and_then(|code| recorded.map(|()| code)) {
         Ok(Some(code)) => code,
         Ok(None) => plan.close(&valid).map_or_else(broken, |()| ExitCode::SUCCESS),
         Err(error) => broken(error),

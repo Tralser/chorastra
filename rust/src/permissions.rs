@@ -6,8 +6,10 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use crate::chats::is_letter;
+use crate::config;
 use crate::disk;
 use crate::json::pretty;
+use crate::messages::Texts;
 use crate::outcome::{Answer, Defer, Stop, py_repr_str};
 
 pub const TOOLS: [&str; 5] = ["Read", "Glob", "Grep", "Edit", "Write"];
@@ -134,5 +136,23 @@ pub fn options_checked(home: &Path, client: &str, mode: &str, tools: Option<&Val
             return Err(Stop::install(home, "err_tools_empty", &[("mode", &shown)]));
         }
     }
+    if client == "codex" && mode == "edicion" && !matches!(tools, None | Some(Value::Null)) {
+        return Err(Stop::install(home, "err_codex_tools", &[]));
+    }
     options(client, mode, list.as_deref()).defer()
+}
+
+/// Checked spend threshold guard matching `permissions.check_spend` (`perm_err_spend` / `perm_err_spend_unmeasured`).
+/// Returns `Ok(true)` when spend exceeded the threshold and was explicitly confirmed.
+pub fn check_spend(home: &Path, commercial: bool, total: Option<i64>, threshold: Option<i64>, confirms: bool) -> Answer<bool> {
+    let Some(limit) = threshold.filter(|_| commercial) else { return Ok(false) };
+    let over = total.is_none_or(|total| total > limit);
+    if over && !confirms {
+        let estimated = match total {
+            Some(total) => total.to_string(),
+            None => Texts::of(config::language(home)).get("perm_err_spend_unmeasured").to_owned(),
+        };
+        return Err(Stop::install(home, "perm_err_spend", &[("estimated", &estimated), ("threshold", &limit.to_string())]));
+    }
+    Ok(over)
 }

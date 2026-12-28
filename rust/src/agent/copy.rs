@@ -7,6 +7,8 @@ use serde_json::{Value, json};
 
 use super::message::{LEFT_OUT, MOST_FILES};
 use crate::disk::patiently;
+use crate::outcome::{Answer, Defer, Stop};
+use crate::review::copy::resolve_best;
 use crate::send::files::{Rules, git, real};
 use crate::text::{first, is_space, length, lines};
 
@@ -32,22 +34,34 @@ fn done(folder: &Path, args: &[&str]) -> Option<String> {
 }
 
 impl Copy {
-    /// Nothing when the engine has to say why this folder cannot be copied. Then nothing is left behind.
-    pub fn new(rules: &Rules, home: &Path, named: &Path, task: &str) -> Option<Self> {
-        let (folder, home) = (real(named).filter(|folder| folder.is_dir())?, real(home)?);
-        if !rules.allows(named) || !rules.allows(&folder) || folder.starts_with(&home) {
-            return None;
+    /// Checked version matching `workcopy.prepare` exact refusal order and installation language messages.
+    pub fn new_checked(rules: &Rules, home: &Path, named: &Path, task: &str) -> Answer<Self> {
+        let shown = named.to_str().defer()?;
+        if !named.exists() || !named.is_dir() {
+            return Err(Stop::install(home, "err_folder", &[("path", shown)]));
         }
-        let place = home.join("work").join(task);
-        std::fs::create_dir_all(place.parent()?).ok()?;
-        let top = git(&folder, &["rev-parse", "--show-toplevel"], PATIENCE)?;
+        let (folder, home_res) = (real(named).defer()?, real(home).defer()?);
+        if !rules.allows(named) || !rules.allows(&folder) {
+            return Err(Stop::install(home, "err_folder_policy", &[("path", shown)]));
+        }
+        if folder.starts_with(&home_res) {
+            let data_folder = home_res.to_str().defer()?;
+            return Err(Stop::install(home, "err_folder_in_home", &[("data_folder", data_folder), ("path", shown)]));
+        }
+        let work_root = home_res.join("work");
+        let place = resolve_best(&work_root.join(task)).defer()?;
+        if !place.starts_with(&work_root) || place == work_root {
+            return Err(Stop::install(home, "err_copy_id", &[("id", task)]));
+        }
+        std::fs::create_dir_all(&work_root).ok().defer()?;
+        let top = git(&folder, &["rev-parse", "--show-toplevel"], PATIENCE).defer()?;
         let top = Some(top.output.trim_matches(is_space)).filter(|path| top.code == Some(0) && !path.is_empty());
         let mut out = Copy { folder: place.clone(), place, tree_of: None, about: Value::Null, is_kept: false };
         match top {
-            Some(top) => out.grow(rules, &folder, &real(Path::new(top))?)?,
-            None => out.fill(&folder)?,
+            Some(top) => out.grow_checked(home, rules, &folder, &real(Path::new(top)).defer()?)?,
+            None => out.fill_checked(home, &folder)?,
         }
-        Some(out)
+        Ok(out)
     }
 
     /// Nobody has to delete it any more.
@@ -56,26 +70,39 @@ impl Copy {
     }
 
     /// Another tree of the same repository, from its last commit.
-    fn grow(&mut self, rules: &Rules, folder: &Path, top: &Path) -> Option<()> {
-        let inner = folder.strip_prefix(top).ok().filter(|_| rules.allows(top))?;
-        done(top, &["rev-parse", "--verify", "-q", "HEAD"])?;
+    fn grow_checked(&mut self, home: &Path, rules: &Rules, folder: &Path, top: &Path) -> Answer<()> {
+        let top_str = top.to_str().defer()?;
+        if !rules.allows(top) {
+            return Err(Stop::install(home, "err_repo_protected", &[("path", top_str)]));
+        }
+        let inner = folder.strip_prefix(top).ok().defer()?;
+        if done(top, &["rev-parse", "--verify", "-q", "HEAD"]).is_none() {
+            return Err(Stop::install(home, "err_repo_no_commits", &[("path", top_str)]));
+        }
         self.tree_of = Some(top.to_owned());
-        done(top, &["worktree", "add", "--detach", self.place.to_str()?, "HEAD"])?;
-        let base = done(top, &["rev-parse", "HEAD"])?;
-        let state = done(top, &["-c", "core.quotepath=false", "status", "--porcelain"])?;
+        done(top, &["worktree", "add", "--detach", self.place.to_str().defer()?, "HEAD"]).defer()?;
+        let base = done(top, &["rev-parse", "HEAD"]).defer()?;
+        let state = done(top, &["-c", "core.quotepath=false", "status", "--porcelain"]).defer()?;
         self.folder = self.place.join(inner);
         if inner.as_os_str().is_empty() {
             self.folder = self.place.clone();
         }
-        let inner = inner.iter().map(|part| part.to_str()).collect::<Option<Vec<_>>>()?.join("/");
-        self.tell("worktree", top, &inner, &base, &changed(&state))
+        let inner = inner.iter().map(|part| part.to_str()).collect::<Option<Vec<_>>>().defer()?.join("/");
+        self.tell("worktree", top, &inner, &base, &changed(&state)).defer()
     }
 
-    /// The files of a folder that Git does not follow, with a first commit to compare with.
-    fn fill(&mut self, folder: &Path) -> Option<()> {
-        let (mut waiting, mut files, mut bytes) = (vec![PathBuf::new()], Vec::new(), 0);
-        while let Some(inner) = waiting.pop() {
-            for entry in std::fs::read_dir(folder.join(&inner)).into_iter().flatten().filter_map(Result::ok) {
+    /// The files of a folder that Git does not follow, scanned for limits before creating the copy.
+    fn fill_checked(&mut self, home: &Path, folder: &Path) -> Answer<()> {
+        let (mut dirs, mut files, mut bytes) = (Vec::new(), Vec::new(), 0u64);
+        let mut stack = vec![PathBuf::new()];
+        while let Some(inner) = stack.pop() {
+            if !inner.as_os_str().is_empty() {
+                dirs.push(inner.clone());
+            }
+            let mut entries: Vec<_> = std::fs::read_dir(folder.join(&inner)).into_iter().flatten().filter_map(Result::ok).collect();
+            entries.sort_by_key(|entry| entry.file_name());
+            let mut subdirs = Vec::new();
+            for entry in entries {
                 let (name, Ok(kind)) = (entry.file_name(), entry.file_type()) else { continue };
                 let path = inner.join(&name);
                 if kind.is_symlink() {
@@ -83,27 +110,37 @@ impl Copy {
                 }
                 if kind.is_dir() {
                     if !LEFT_OUT.iter().any(|left_out| name == *left_out) {
-                        waiting.push(path);
+                        subdirs.push(path);
                     }
                     continue;
                 }
-                bytes += entry.metadata().ok()?.len();
+                let Ok(meta) = entry.metadata() else { continue };
+                bytes += meta.len();
                 files.push(path);
-                if files.len() > MOST_FILES || bytes > MOST_BYTES {
-                    return None;
+                if files.len() > MOST_FILES {
+                    return Err(Stop::install(home, "err_folder_files", &[("limit", &MOST_FILES.to_string())]));
+                }
+                if bytes > MOST_BYTES {
+                    return Err(Stop::install(home, "err_folder_size", &[("limit", &(MOST_BYTES / (1024 * 1024)).to_string())]));
                 }
             }
-            std::fs::create_dir_all(self.place.join(inner)).ok()?;
+            for sub in subdirs.into_iter().rev() {
+                stack.push(sub);
+            }
+        }
+        std::fs::create_dir_all(&self.place).ok().defer()?;
+        for dir in dirs {
+            std::fs::create_dir_all(self.place.join(dir)).ok().defer()?;
         }
         for file in files {
-            copy(&folder.join(&file), &self.place.join(&file)).ok()?;
+            copy(&folder.join(&file), &self.place.join(&file)).ok().defer()?;
         }
-        done(&self.place, &["init", "-q"])?;
-        done(&self.place, &["add", "-A"])?;
+        done(&self.place, &["init", "-q"]).defer()?;
+        done(&self.place, &["add", "-A"]).defer()?;
         let own = ["-c", "user.name=chorastra", "-c", "user.email=chorastra@localhost", "-c", "commit.gpgsign=false"];
-        done(&self.place, &[&own[..], &["commit", "-q", "-m", "base", "--allow-empty"]].concat())?;
-        let base = done(&self.place, &["rev-parse", "HEAD"])?;
-        self.tell("copy", folder, "", &base, &[])
+        done(&self.place, &[&own[..], &["commit", "-q", "-m", "base", "--allow-empty"]].concat()).defer()?;
+        let base = done(&self.place, &["rev-parse", "HEAD"]).defer()?;
+        self.tell("copy", folder, "", &base, &[]).defer()
     }
 
     fn tell(&mut self, mode: &str, folder: &Path, inner: &str, base: &str, changed: &[String]) -> Option<()> {

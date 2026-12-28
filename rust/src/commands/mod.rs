@@ -73,7 +73,7 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
         return ask::ask(&ask_args::AskArgs::parse(args)?, &home(), plain);
     }
     match rest[..] {
-        ["agent", ref args @ ..] => return agent::agent(&agent::AgentArgs::parse(args)?, &home(), plain),
+        ["agent", ref args @ ..] => return finish(agent::agent(&agent::AgentArgs::parse(args)?, &home(), plain), &home(), plain),
         ["duel", ref args @ ..] => return duel::duel(&duel::DuelArgs::parse(args)?, &home(), plain),
         ["delegate", ref args @ ..] => return delegate::delegate(&delegate::DelegateArgs::parse(args)?, &home(), plain),
         ["plan", ref args @ ..] => return plan::plan(&plan::PlanArgs::parse(args)?, &home(), plain),
@@ -125,12 +125,11 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
         return app::run(words[0] == "app", app::port(args)?);
     }
     let theme = || Theme::for_stdout(plain);
-    let text = match rest[..] {
-        ["orchestrator", ref args @ ..] => plan::orchestrator(args, &Session::open(&home())?, &home(), &theme())?,
-        ["approve-plan", ref args @ ..] => return agent::approve_plan(args, &home(), plain),
-        _ => return None,
-    };
-    Some(print(&text))
+    match rest[..] {
+        ["orchestrator", ref args @ ..] => finish_text(plan::orchestrator(args, &home(), &theme()), &home(), plain),
+        ["approve-plan", ref args @ ..] => finish(agent::approve_plan(args, &home(), plain), &home(), plain),
+        _ => None,
+    }
 }
 
 /// The commands that only keep something the user decides.
