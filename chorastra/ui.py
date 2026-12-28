@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import socket
 import sqlite3
+import stat
 import subprocess
 import threading
 import time
@@ -127,37 +129,175 @@ def _refused(server, child, asking: bool) -> int | None:
     return None
 
 
+_OWN_LOG_RE = re.compile(r"^ui-ask-[0-9a-f]{16}\.log$")
+_LOG_MAX = 262_144
+_LOG_KEPT = 65_536
+_STALE_LOG_S = 86_400
+_COMMON_LOG_LOCK = threading.Lock()
+
+
+def _create_own_log(home: Path) -> tuple[Path, int]:
+    """Create a fresh private stderr log file for one command without reusing an existing name."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
+    if hasattr(os, "O_BINARY"):
+        flags |= os.O_BINARY
+    for _ in range(32):
+        path = home / f"ui-ask-{secrets.token_hex(8)}.log"
+        try:
+            return path, os.open(path, flags, 0o600)
+        except FileExistsError:
+            continue
+    raise FileExistsError("could not create unique command log")
+
+
+def _read_reason(own: Path, rc: int, home: Path) -> str:
+    """Extract the refusal reason solely from the command's own stderr log."""
+    try:
+        tail = own.read_bytes().decode("utf-8", "replace")
+    except OSError:
+        tail = ""
+    lines = [x for x in tail.splitlines() if x.strip() and not x.startswith("warning")]
+    return (lines[-1] if lines else messages.text("err_command_code", home=home, code=rc))[:500]
+
+
+def _append_common_log(home: Path, data: bytes) -> None:
+    """Trim `ui-ask.log` when over limit and append `data` in a single write."""
+    with _COMMON_LOG_LOCK:
+        common = home / "ui-ask.log"
+        try:
+            if common.exists() and common.stat().st_size > _LOG_MAX:
+                common.write_bytes(common.read_bytes()[-_LOG_KEPT:])
+        except OSError:
+            pass
+        if not data:
+            return
+        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT
+        if hasattr(os, "O_BINARY"):
+            flags |= os.O_BINARY
+        fd = os.open(common, flags, 0o600)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
+
+
+def _remove_own_log(own: Path) -> None:
+    pauses = (0.01, 0.03, 0.1, 0.3) if os.name == "nt" else ()
+    for pause in pauses:
+        try:
+            own.unlink()
+            return
+        except FileNotFoundError:
+            return
+        except PermissionError:
+            time.sleep(pause)
+        except OSError:
+            return
+    try:
+        own.unlink()
+    except OSError:
+        pass
+
+
+def _collect_log(home: Path, own: Path) -> None:
+    """Fold a finished command's stderr log into `ui-ask.log`, removing it only if appending succeeded."""
+    try:
+        data = own.read_bytes()
+    except OSError:
+        return
+    try:
+        _append_common_log(home, data)
+    except OSError:
+        return
+    _remove_own_log(own)
+
+
+def sweep_stale_logs(home: Path) -> None:
+    """On server startup, fold leftover per-command logs older than one day into `ui-ask.log` and remove them."""
+    try:
+        entries = list(os.scandir(home))
+    except OSError:
+        return
+    cutoff = time.time() - _STALE_LOG_S
+    for entry in entries:
+        if not _OWN_LOG_RE.match(entry.name):
+            continue
+        try:
+            st = entry.stat(follow_symlinks=False)
+        except OSError:
+            continue
+        if not stat.S_ISREG(st.st_mode):
+            continue
+        if st.st_mtime < cutoff:
+            _collect_log(home, Path(entry.path))
+
+
+def _reap_children(server) -> None:
+    """Drop finished commands from `server.children` and fold their own stderr logs into `ui-ask.log`."""
+    lock = getattr(server, "_children_lock", None)
+    to_collect: list[Path] = []
+    if lock is not None:
+        lock.acquire()
+    try:
+        children = list(getattr(server, "children", []))
+        alive, finished = [], []
+        for child in children:
+            if child.poll() is None:
+                alive.append(child)
+            else:
+                finished.append(child)
+        server.children = alive
+        logs = getattr(server, "_child_logs", None)
+        if logs is not None:
+            for child in finished:
+                own = logs.pop(child, None)
+                if own is not None:
+                    to_collect.append(own)
+            alive_set = set(alive)
+            for child in list(logs):
+                if child not in alive_set and child.poll() is not None:
+                    own = logs.pop(child, None)
+                    if own is not None:
+                        to_collect.append(own)
+    finally:
+        if lock is not None:
+            lock.release()
+    for own in to_collect:
+        _collect_log(server.home, own)
+
+
 def launch(server, argv: list[str], *, recorded_failure: bool = False) -> str | None:
     """Start a command that outlives the request. Returns the reason when it is refused right away."""
     asking = argv[1:5] == ["-B", "-m", "chorastra", "ask"]
     argv = ui_cmds.through(server, argv)
-    log = server.home / "ui-ask.log"
-    max_log, keep_log = 262_144, 65_536
+    own, fd = _create_own_log(server.home)
     try:
-        if log.exists() and log.stat().st_size > max_log:
-            tail_bytes = log.read_bytes()[-keep_log:]
-            log.write_bytes(tail_bytes)
-    except OSError:
-        pass
-    start = log.stat().st_size if log.exists() else 0
-    with open(log, "ab") as fh:     # independent process: survives page reloads; log stderr only
-        if os.name != "nt":
-            try:
-                os.chmod(log, 0o600)
-            except OSError:
-                pass
-        child = subprocess.Popen(
-            argv, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=fh, env=child_env(server),
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        with os.fdopen(fd, "wb") as fh:     # independent process: survives page reloads; log stderr only
+            child = subprocess.Popen(
+                argv, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=fh, env=child_env(server),
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except BaseException:
+        _remove_own_log(own)
+        raise
+    lock = getattr(server, "_children_lock", None)
+    if lock is not None:
+        with lock:
+            server.children.append(child)
+    else:
         server.children.append(child)
     rc = _refused(server, child, asking)            # a policy rejection exits in ~1 s: surface it on the page
-    if rc in (None, 0) or (recorded_failure and rc == 3):
+    if rc is None:
+        if lock is not None:
+            with lock:
+                if child.poll() is None:
+                    server._child_logs[child] = own
+                    return None
+        _collect_log(server.home, own)
         return None
-    with open(log, "rb") as fh:
-        fh.seek(start)
-        tail = fh.read().decode("utf-8", "replace")
-    lines = [x for x in tail.splitlines() if x.strip() and not x.startswith("warning")]
-    return (lines[-1] if lines else messages.text("err_command_code", code=rc))[:500]
+    if rc == 0 or (recorded_failure and rc == 3):
+        _collect_log(server.home, own)
+        return None
+    reason = _read_reason(own, rc, server.home)
+    _collect_log(server.home, own)
+    return reason
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -209,7 +349,7 @@ class Handler(BaseHTTPRequestHandler):
         return child_env(self.server)
 
     def _reap(self):
-        self.server.children = [c for c in getattr(self.server, "children", []) if c.poll() is None]
+        _reap_children(self.server)
 
     def _send(self, code, body, ctype="application/json; charset=utf-8", headers=None, *, csp_nonce: str | None = None):
         data = body if isinstance(body, bytes) else json.dumps(body, ensure_ascii=False, default=str).encode()
@@ -244,6 +384,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if not self._token_ok():
             return self._send(403, {"error": messages.text("err_token_open")})
+        self._reap()
         if getattr(self.server, "cuotas", None):   # the page polls every 1-4 s while visible (app open)
             self.server.cuotas.latir()
         try:
@@ -402,7 +543,13 @@ def consume_boot_code(srv, code: str) -> bool:
         return True
 
 
-def make_server(port: int = DEFAULT_PORT, home: Path | None = None, *, token: str | None = None) -> tuple[ThreadingHTTPServer, str]:
+def make_server(
+    port: int = DEFAULT_PORT,
+    home: Path | None = None,
+    *,
+    token: str | None = None,
+    sweep_logs: bool = True,
+) -> tuple[ThreadingHTTPServer, str]:
     """Ready loopback server (not yet serving) and its startup URL with a one-time bootstrap code."""
     if port in FORBIDDEN_PORTS:
         raise SystemExit(messages.text("err_port", port=port))
@@ -415,6 +562,10 @@ def make_server(port: int = DEFAULT_PORT, home: Path | None = None, *, token: st
     port = srv.server_address[1]                     # with port=0 (tests), the OS picks a free port
     srv.allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
     srv.children = []
+    srv._children_lock = threading.Lock()
+    srv._child_logs = {}
+    if sweep_logs:
+        sweep_stale_logs(srv.home)
     from .chat_compaction import Compaction
     srv.local_readiness = LocalReadiness()
     srv.compaction = Compaction()

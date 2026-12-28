@@ -46,7 +46,7 @@ def main():
     setup = json.loads(sys.stdin.readline())
     attached = bool(setup.get("attached"))
     pipe = keep_owner_pipe() if attached else None          # before any other program starts
-    server, _ = make_server(0, Path(setup["home"]), token=setup["token"])
+    server, _ = make_server(0, Path(setup["home"]), token=setup["token"], sweep_logs=not attached)
     server.supervised = True
     server.program = setup.get("program")           # the one in front of this one, which starts commands faster
     reader = start_quota_reader(server, keeps_house=not attached, read_quotas=not attached, send_later=not attached)

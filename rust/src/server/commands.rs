@@ -1,20 +1,23 @@
 //! The commands that the window runs: this same program, with the data folder of the window. What a command does not do
 //! by itself, it hands over to the engine.
 
-use std::fs::{File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom};
-use std::path::Path;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::time::Duration;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
 
 use serde_json::json;
 
 use super::http::Response;
+use super::socket;
 use super::worker::without_window;
 use crate::clock::now;
 use crate::config;
 use crate::db::{Cell, Db};
+use crate::disk;
 use crate::engine;
 use crate::messages::Texts;
 use crate::send::quota::wait_for;
@@ -24,10 +27,12 @@ const PATIENCE: Duration = Duration::from_secs(30);
 const OUTPUT_MAX: usize = 30_000;
 const LOG_MAX: u64 = 262_144;
 const LOG_KEPT: usize = 65_536;
+const STALE_AGE: Duration = Duration::from_secs(86_400);
 /// The auditor failed after the question was answered, and the answer is there.
 const AUDIT_FAILED: i32 = 3;
 
 static ACTIVE_LAUNCHES: AtomicUsize = AtomicUsize::new(0);
+static COMMON_LOG_LOCK: Mutex<()> = Mutex::new(());
 
 /// Tracks one background command spawned by `launch` until the child exits.
 struct ActiveLaunch;
@@ -83,20 +88,33 @@ pub fn run_for(home: &Path, args: &[String], patience: Duration) -> Option<Optio
 pub fn start(home: &Path, args: &[String], recorded_failure: bool) -> Result<(), String> {
     let texts = Texts::of(config::language(home));
     let mut command = command(home, args).ok_or_else(|| texts.with("err_command_code", &[("code", "1")]))?;
-    let (log, start_at) = log(home).map_err(|error| error.to_string())?;
+    let (own_path, own_file) = create_own_log(home).map_err(|error| error.to_string())?;
     let since = now() - 1.0;
-    let stderr = log.try_clone().map_err(|error| error.to_string())?;
-    let child = command.stdout(Stdio::null()).stderr(stderr).spawn().map_err(|error| error.to_string())?;
+    let child = match command.stdout(Stdio::null()).stderr(Stdio::from(own_file)).spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            let _ = fs::remove_file(&own_path);
+            return Err(error.to_string());
+        }
+    };
+    drop(command);
     let active = ActiveLaunch::enter();
     let is_question = args.first().is_some_and(|name| name == "ask");
-    match ended(child, active, is_question.then(|| Db::open(&config::database(home), 1000).ok()).flatten(), since) {
-        None | Some(0) => Ok(()),
-        Some(AUDIT_FAILED) if recorded_failure => Ok(()),
+    let db = is_question.then(|| Db::open(&config::database(home), 1000).ok()).flatten();
+    match ended(child, active, home.to_path_buf(), own_path.clone(), db, since) {
+        None => Ok(()),
+        Some(0) => {
+            collect_log(home, &own_path);
+            Ok(())
+        }
+        Some(AUDIT_FAILED) if recorded_failure => {
+            collect_log(home, &own_path);
+            Ok(())
+        }
         Some(code) => {
-            let said = written(log, start_at);
-            let last = lines(&said).into_iter().rfind(|line| !is_blank(line) && !line.starts_with("warning"));
-            let coded = || texts.with("err_command_code", &[("code", &code.to_string())]);
-            Err(first(&last.map_or_else(coded, str::to_owned), 500).to_owned())
+            let reason = read_reason(&own_path, code, texts);
+            collect_log(home, &own_path);
+            Err(reason)
         }
     }
 }
@@ -111,31 +129,93 @@ pub fn launch(home: &Path, args: &[String]) -> Option<Response> {
     })
 }
 
-/// What the commands complain about is kept in a file, that is cut when it grows too much.
-fn log(home: &Path) -> io::Result<(File, u64)> {
-    let path = home.join("ui-ask.log");
-    if std::fs::metadata(&path).is_ok_and(|log| log.len() > LOG_MAX) {
-        // A running command can have it open. It will be cut the next time.
-        let _ = std::fs::read(&path).and_then(|text| std::fs::write(&path, &text[text.len().saturating_sub(LOG_KEPT)..]));
-    }
-    let mut options = OpenOptions::new();
-    options.read(true).append(true).create(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    let log = options.open(path)?;
-    let start = log.metadata()?.len();
-    Ok((log, start))
+/// Exact name pattern of a per-command stderr log file inside the data folder.
+fn is_own_log_name(name: &str) -> bool {
+    name.strip_prefix("ui-ask-")
+        .and_then(|rest| rest.strip_suffix(".log"))
+        .is_some_and(|id| id.len() == 16 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
 }
 
-fn written(mut log: File, start: u64) -> String {
-    let mut text = Vec::new();
-    // Without its reason, the code of the command is told.
-    let _ = log.seek(SeekFrom::Start(start)).and_then(|_| log.read_to_end(&mut text));
-    String::from_utf8_lossy(&text).into_owned()
+/// Create a fresh, private stderr log file for a single command without reusing an existing one.
+fn create_own_log(home: &Path) -> io::Result<(PathBuf, File)> {
+    for _ in 0..32 {
+        let mut bytes = [0u8; 8];
+        socket::random(&mut bytes)?;
+        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        let path = home.join(format!("ui-ask-{hex}.log"));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        match options.open(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Err(io::Error::new(io::ErrorKind::AlreadyExists, "could not create unique command log"))
+}
+
+/// Extract the refusal reason solely from the command's own stderr log.
+fn read_reason(own: &Path, code: i32, texts: &Texts) -> String {
+    let raw = fs::read(own).unwrap_or_default();
+    let said = String::from_utf8_lossy(&raw);
+    let last = lines(&said).into_iter().rfind(|line| !is_blank(line) && !line.starts_with("warning"));
+    let coded = || texts.with("err_command_code", &[("code", &code.to_string())]);
+    first(&last.map_or_else(coded, str::to_owned), 500).to_owned()
+}
+
+/// Trim `ui-ask.log` when over limit and append `data` in a single write.
+fn append_common(home: &Path, data: &[u8]) -> io::Result<()> {
+    let _guard = COMMON_LOG_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let path = home.join("ui-ask.log");
+    if fs::metadata(&path).is_ok_and(|meta| meta.len() > LOG_MAX) {
+        let _ = fs::read(&path).and_then(|text| fs::write(&path, &text[text.len().saturating_sub(LOG_KEPT)..]));
+    }
+    if data.is_empty() {
+        return Ok(());
+    }
+    let mut options = OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut common = options.open(&path)?;
+    common.write_all(data)
+}
+
+/// Fold a finished command's own stderr log into `ui-ask.log`, removing it only if appending succeeded.
+fn collect_log(home: &Path, own: &Path) {
+    let Ok(data) = fs::read(own) else { return };
+    if append_common(home, &data).is_ok() {
+        let _ = disk::patiently(|| fs::remove_file(own));
+    }
+}
+
+/// On server startup, fold leftover per-command logs older than one day into `ui-ask.log` and remove them.
+/// Recent files, symlinks, directories, and differently named files are left untouched.
+pub fn sweep_stale(home: &Path) {
+    let Ok(entries) = fs::read_dir(home) else { return };
+    let now = SystemTime::now();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !is_own_log_name(name) {
+            continue;
+        }
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else { continue };
+        if !meta.file_type().is_file() {
+            continue;
+        }
+        let Ok(modified) = meta.modified() else { continue };
+        if now.duration_since(modified).is_ok_and(|age| age > STALE_AGE) {
+            collect_log(home, &path);
+        }
+    }
 }
 
 /// The code of a command that ends soon. A question that is already recorded will not be refused.
-fn ended(mut child: Child, active: ActiveLaunch, questions: Option<Db>, since: f64) -> Option<i32> {
+fn ended(mut child: Child, active: ActiveLaunch, home: PathBuf, own_path: PathBuf, questions: Option<Db>, since: f64) -> Option<i32> {
     let process = [Cell::Int(child.id().into()), Cell::Real(since)];
     let is_recorded = |db: &Db| {
         let rows = db.query("SELECT 1 FROM attempts WHERE owner_pid=? AND started_at>?", &process);
@@ -147,13 +227,17 @@ fn ended(mut child: Child, active: ActiveLaunch, questions: Option<Db>, since: f
             Ok(None) if questions.as_ref().is_some_and(is_recorded) => break,
             Ok(None) => {}
             Ok(Some(status)) => return Some(status.code().unwrap_or(1)),
-            Err(_) => return None,
+            Err(_) => {
+                collect_log(&home, &own_path);
+                return None;
+            }
         }
     }
     // Somebody has to wait for it, or it would stay in the list of the system when it ends.
     std::thread::spawn(move || {
         let _active = active;
         let _ = child.wait();
+        collect_log(&home, &own_path);
     });
     None
 }
@@ -171,5 +255,20 @@ mod tests {
             assert_eq!(ACTIVE_LAUNCHES.load(Ordering::Acquire), before + 1);
         }
         assert_eq!(ACTIVE_LAUNCHES.load(Ordering::Acquire), before);
+    }
+
+    #[test]
+    fn own_log_name_matches_only_exact_hex_pattern() {
+        assert!(is_own_log_name("ui-ask-0123456789abcdef.log"));
+        for other in [
+            "ui-ask.log",
+            "ui-ask-.log",
+            "ui-ask-0123456789abcdef.log.bak",
+            "ui-ask-0123456789ABCDEF.log",
+            "ui-ask-short.log",
+            "x-ui-ask-0123456789abcdef.log",
+        ] {
+            assert!(!is_own_log_name(other), "{other}");
+        }
     }
 }

@@ -566,6 +566,395 @@ os._exit({"FAIL": 1, "THREE": 3}.get(said[-1], 0))
                     self.assertEqual((python[0] < 300, len(python[2])), (step in good, 1))
 
 
+class TestCommandLogs(RustServerCase):
+    """Each launched command keeps its own stderr log so concurrent rejections never mix reasons."""
+
+    HOOK = textwrap.dedent("""\
+        import os, sys, time
+        from pathlib import Path
+
+        said = sys.orig_argv[sys.orig_argv.index("-m") + 1:] if "-m" in sys.orig_argv else []
+        if said[:1] == ["chorastra.app_worker"]:
+            os._exit(1)
+        if said[:1] == ["chorastra"] and len(said) > 1 and said[1] != "ui":
+            signals = Path(os.environ["CMD_LOG_SIGNALS"])
+            prompt = said[-1]
+
+            def wait_for(name: str, limit: float) -> bool:
+                deadline = time.monotonic() + limit
+                target = signals / name
+                while time.monotonic() < deadline:
+                    if target.exists():
+                        return True
+                    time.sleep(0.005)
+                return False
+
+            if prompt == "ORDER_A":
+                (signals / "a_ready").write_text("1", encoding="utf-8")
+                wait_for("sigue", 2.0)
+                sys.stderr.write("FIRST_A_LINE\\nREASON_FROM_A\\n")
+                sys.stderr.flush()
+                (signals / "hecho").write_text("1", encoding="utf-8")
+                os._exit(2)
+            if prompt == "ORDER_B":
+                sys.stderr.write("FIRST_B_LINE\\nREASON_FROM_B\\nwarning: trailing warning\\n")
+                sys.stderr.flush()
+                (signals / "sigue").write_text("1", encoding="utf-8")
+                wait_for("hecho", 1.5)
+                os._exit(2)
+            if prompt == "CONC_1":
+                (signals / "c1_ready").write_text("1", encoding="utf-8")
+                wait_for("c2_ready", 1.5)
+                sys.stderr.write("FIRST_C1\\nREASON_CONC_1\\n")
+                sys.stderr.flush()
+                (signals / "c1_written").write_text("1", encoding="utf-8")
+                wait_for("c2_written", 1.5)
+                os._exit(2)
+            if prompt == "CONC_2":
+                (signals / "c2_ready").write_text("1", encoding="utf-8")
+                wait_for("c1_ready", 1.5)
+                sys.stderr.write("FIRST_C2\\nREASON_CONC_2\\n")
+                sys.stderr.flush()
+                (signals / "c2_written").write_text("1", encoding="utf-8")
+                wait_for("c1_written", 1.5)
+                os._exit(2)
+            if prompt == "WARN_ONLY":
+                sys.stderr.write("warning: one\\n   \\nwarning: two\\n")
+                sys.stderr.flush()
+                os._exit(2)
+            if prompt == "EMPTY_ERR":
+                os._exit(7)
+            if prompt == "LONG_UNICODE":
+                line = ("áñ🎵🌟é" * 120) + "TAIL_END"
+                sys.stderr.write("ignored first line\\n" + line + "\\nwarning: tail\\n")
+                sys.stderr.flush()
+                os._exit(2)
+            if prompt == "BAD_UTF8":
+                sys.stderr.buffer.write(b"first\\nbad \\xff\\xfe bytes \\xc3( end\\n")
+                sys.stderr.buffer.flush()
+                os._exit(2)
+            if prompt == "OK_CMD":
+                sys.stdout.write("STDOUT_SECRET_OK\\n")
+                sys.stdout.flush()
+                sys.stderr.write("STDERR_OK_ONCE\\n")
+                sys.stderr.flush()
+                os._exit(0)
+            if prompt == "FAIL_CMD":
+                sys.stdout.write("STDOUT_SECRET_FAIL\\n")
+                sys.stdout.flush()
+                sys.stderr.write("STDERR_FAIL_ONCE\\n")
+                sys.stderr.flush()
+                os._exit(2)
+            if prompt == "AUDIT_FAIL":
+                sys.stdout.write("STDOUT_SECRET_AUDIT\\n")
+                sys.stdout.flush()
+                sys.stderr.write("STDERR_AUDIT_ONCE\\n")
+                sys.stderr.flush()
+                os._exit(3)
+            if prompt == "SILENT_OK":
+                sys.stdout.write("STDOUT_SECRET_SILENT\\n")
+                sys.stdout.flush()
+                os._exit(0)
+            if prompt == "LONG_CMD":
+                sys.stdout.write("STDOUT_SECRET_LONG\\n")
+                sys.stdout.flush()
+                (signals / "long_started").write_text("1", encoding="utf-8")
+                wait_for("release_long", 10.0)
+                sys.stderr.write("STDERR_LONG_ONCE\\n")
+                sys.stderr.flush()
+                (signals / "long_exiting").write_text("1", encoding="utf-8")
+                os._exit(0)
+            if prompt == "KEEP_OWN":
+                sys.stderr.write("KEEP_OWN_LOG_REASON\\n")
+                sys.stderr.flush()
+                os._exit(2)
+            if prompt == "LATER_ORDER":
+                sys.stderr.write("FIRST_LATER\\nREASON_FROM_LATER\\n")
+                sys.stderr.flush()
+                (signals / "sigue").write_text("1", encoding="utf-8")
+                wait_for("hecho", 1.5)
+                os._exit(2)
+            os._exit(0)
+    """)
+
+    def _start_hooked(self, is_rust: bool, *, language: str = "en", setup=None):
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        signals = Path(folder.name) / "signals"
+        signals.mkdir()
+        (Path(folder.name) / "sitecustomize.py").write_text(self.HOOK, encoding="utf-8")
+        home = self.home(quota_auto_s=0, language=language)
+        Store(home / "chorastra.db")
+        if setup is not None:
+            setup(home, Path(folder.name))
+        with patch.dict(os.environ, {"PYTHONPATH": folder.name, "CMD_LOG_SIGNALS": str(signals)}):
+            proc, url, token = self.start(home, rust=is_rust)
+        return proc, url, token, home, signals
+
+    @staticmethod
+    def _own_logs(home: Path) -> list[Path]:
+        return sorted(p for p in home.iterdir() if re.fullmatch(r"ui-ask-[0-9a-f]{16}\.log", p.name))
+
+    @staticmethod
+    def _ask(url: str, token: str, prompt: str, **extra):
+        return http_request(
+            url,
+            "/api/ask",
+            method="POST",
+            token=token,
+            body={"prompt": prompt, "providers": ["codex"], **extra},
+            timeout=15,
+        )
+
+    def test_interleaved_rejections_keep_each_reason_apart(self):
+        for label, is_rust in (("python", False), ("rust", True)):
+            with self.subTest(server=label):
+                _, url, token, home, signals = self._start_hooked(is_rust)
+                res_a: list = []
+
+                def run_a():
+                    res_a.append(self._ask(url, token, "ORDER_A"))
+
+                t_a = threading.Thread(target=run_a, daemon=True)
+                t_a.start()
+                deadline = time.monotonic() + 5.0
+                while not (signals / "a_ready").exists():
+                    self.assertLess(time.monotonic(), deadline, f"{label}: ORDER_A did not start")
+                    time.sleep(0.01)
+
+                status_b, body_b, _ = self._ask(url, token, "ORDER_B")
+                t_a.join(timeout=10)
+                self.assertEqual(len(res_a), 1, f"{label}: ORDER_A did not finish")
+                payload_b = json.loads(body_b)
+                payload_a = json.loads(res_a[0][1])
+                self.assertEqual((status_b, res_a[0][0]), (400, 400))
+                self.assertEqual(payload_b["error"], "REASON_FROM_B", f"{label}: {payload_b}")
+                self.assertNotIn("REASON_FROM_A", payload_b["error"])
+                self.assertEqual(payload_a["error"], "REASON_FROM_A", f"{label}: {payload_a}")
+                common = (home / "ui-ask.log").read_text(encoding="utf-8")
+                self.assertEqual(common.count("REASON_FROM_A"), 1)
+                self.assertEqual(common.count("REASON_FROM_B"), 1)
+                self.assertEqual(self._own_logs(home), [])
+
+    def test_two_concurrent_rejections_each_get_own_reason(self):
+        for label, is_rust in (("python", False), ("rust", True)):
+            with self.subTest(server=label):
+                _, url, token, home, _ = self._start_hooked(is_rust)
+                out: dict[str, tuple] = {}
+
+                def run(tag: str):
+                    out[tag] = self._ask(url, token, tag)
+
+                t1 = threading.Thread(target=run, args=("CONC_1",), daemon=True)
+                t2 = threading.Thread(target=run, args=("CONC_2",), daemon=True)
+                t1.start()
+                t2.start()
+                t1.join(timeout=10)
+                t2.join(timeout=10)
+                self.assertEqual((out["CONC_1"][0], out["CONC_2"][0]), (400, 400))
+                self.assertEqual(json.loads(out["CONC_1"][1])["error"], "REASON_CONC_1")
+                self.assertEqual(json.loads(out["CONC_2"][1])["error"], "REASON_CONC_2")
+                common = (home / "ui-ask.log").read_text(encoding="utf-8")
+                self.assertEqual(common.count("REASON_CONC_1"), 1)
+                self.assertEqual(common.count("REASON_CONC_2"), 1)
+                self.assertEqual(self._own_logs(home), [])
+
+    def test_warning_only_and_empty_stderr_fall_back_to_code_message(self):
+        from chorastra import messages
+
+        for language in ("en", "es"):
+            for label, is_rust in (("python", False), ("rust", True)):
+                with self.subTest(language=language, server=label):
+                    _, url, token, home, _ = self._start_hooked(is_rust, language=language)
+                    status_w, body_w, _ = self._ask(url, token, "WARN_ONLY")
+                    status_e, body_e, _ = self._ask(url, token, "EMPTY_ERR")
+                    self.assertEqual((status_w, status_e), (400, 400))
+                    self.assertEqual(json.loads(body_w)["error"], messages.text("err_command_code", {"language": language}, code=2))
+                    self.assertEqual(json.loads(body_e)["error"], messages.text("err_command_code", {"language": language}, code=7))
+                    self.assertEqual(self._own_logs(home), [])
+
+    def test_long_unicode_emoji_and_invalid_utf8_reason(self):
+        results: dict[str, dict[str, str]] = {}
+        for label, is_rust in (("python", False), ("rust", True)):
+            _, url, token, home, _ = self._start_hooked(is_rust)
+            st_l, body_l, _ = self._ask(url, token, "LONG_UNICODE")
+            st_u, body_u, _ = self._ask(url, token, "BAD_UTF8")
+            self.assertEqual((st_l, st_u), (400, 400))
+            err_l = json.loads(body_l)["error"]
+            err_u = json.loads(body_u)["error"]
+            self.assertEqual(len(err_l), 500)
+            self.assertEqual(err_l, ("áñ🎵🌟é" * 100))
+            self.assertIn("\ufffd", err_u)
+            self.assertTrue(err_u.startswith("bad ") and err_u.endswith(" end"))
+            self.assertEqual(self._own_logs(home), [])
+            results[label] = {"long": err_l, "utf8": err_u}
+        self.assertEqual(results["rust"], results["python"])
+
+    def test_ok_rejected_audited_and_long_commands_fold_once_and_clean_up(self):
+        for label, is_rust in (("python", False), ("rust", True)):
+            with self.subTest(server=label):
+                def seed_big_log(home: Path, _tmp: Path):
+                    (home / "ui-ask.log").write_bytes(b"X" * 300_000)
+
+                _, url, token, home, signals = self._start_hooked(is_rust, setup=seed_big_log)
+
+                # Empty stderr still trims an oversized common ui-ask.log and drops stdout.
+                st_s, _, _ = self._ask(url, token, "SILENT_OK")
+                self.assertEqual(st_s, 202)
+                self.assertLess((home / "ui-ask.log").stat().st_size, 100_000)
+                self.assertEqual(self._own_logs(home), [])
+
+                # Succeeded, rejected, and auditor-failed (code 3 -> 202) commands.
+                self.assertEqual(self._ask(url, token, "OK_CMD")[0], 202)
+                st_f, body_f, _ = self._ask(url, token, "FAIL_CMD")
+                self.assertEqual((st_f, json.loads(body_f)["error"]), (400, "STDERR_FAIL_ONCE"))
+                self.assertEqual(self._ask(url, token, "AUDIT_FAIL", auditor="agy")[0], 202)
+                self.assertEqual(self._own_logs(home), [])
+
+                # Long command that outlives the 2.5 s wait window.
+                st_long, body_long, _ = self._ask(url, token, "LONG_CMD")
+                self.assertEqual((st_long, json.loads(body_long)), (202, {"started": True}))
+                self.assertTrue((signals / "long_started").exists())
+                # While alive, its own log exists on disk.
+                self.assertEqual(len(self._own_logs(home)), 1)
+                (signals / "release_long").write_text("1", encoding="utf-8")
+
+                deadline = time.monotonic() + 10.0
+                while time.monotonic() < deadline:
+                    if not is_rust:
+                        http_request(url, "/api/state", method="GET", token=token, timeout=5)
+                    common_bytes = (home / "ui-ask.log").read_bytes()
+                    if b"STDERR_LONG_ONCE" in common_bytes and not self._own_logs(home):
+                        break
+                    time.sleep(0.05)
+
+                self.assertEqual(self._own_logs(home), [], f"{label}: leftover own log after long command")
+                common = (home / "ui-ask.log").read_text(encoding="utf-8", errors="replace")
+                for marker in ("STDERR_OK_ONCE", "STDERR_FAIL_ONCE", "STDERR_AUDIT_ONCE", "STDERR_LONG_ONCE"):
+                    self.assertEqual(common.count(marker), 1, f"{label}: {marker} count mismatch")
+                # Trigger another reap/request to verify nothing gets appended twice.
+                http_request(url, "/api/state", method="GET", token=token, timeout=5)
+                common_again = (home / "ui-ask.log").read_text(encoding="utf-8", errors="replace")
+                self.assertEqual(common_again.count("STDERR_LONG_ONCE"), 1)
+                # Stdout must never appear in any file inside home.
+                for path in home.iterdir():
+                    if path.is_file():
+                        self.assertNotIn(b"STDOUT_SECRET_", path.read_bytes(), f"{label}: stdout leaked into {path.name}")
+
+    def test_unwritable_common_log_preserves_own_log_and_still_answers(self):
+        for label, is_rust in (("python", False), ("rust", True)):
+            with self.subTest(server=label):
+                def block_common_log(home: Path, _tmp: Path):
+                    # A directory at ui-ask.log forces append to fail on every OS (even as root on Linux).
+                    (home / "ui-ask.log").mkdir()
+
+                _, url, token, home, _ = self._start_hooked(is_rust, setup=block_common_log)
+                st, body, _ = self._ask(url, token, "KEEP_OWN")
+                self.assertEqual(st, 400)
+                self.assertEqual(json.loads(body)["error"], "KEEP_OWN_LOG_REASON")
+                kept = self._own_logs(home)
+                self.assertEqual(len(kept), 1, f"{label}: own log should stay when common append fails")
+                self.assertIn("KEEP_OWN_LOG_REASON", kept[0].read_text(encoding="utf-8"))
+
+    def test_startup_sweeps_only_old_regular_own_logs(self):
+        for label, is_rust in (("python", False), ("rust", True)):
+            with self.subTest(server=label):
+                symlink_created: list[bool] = [False]
+                outside_holder: list[Path] = []
+
+                def plant_leftovers(home: Path, tmp: Path):
+                    old_ts = time.time() - 2 * 86_400
+                    recent_ts = time.time() - 60
+
+                    stale = home / "ui-ask-0123456789abcdef.log"
+                    stale.write_text("STALE_TWO_DAYS\n", encoding="utf-8")
+                    os.utime(stale, (old_ts, old_ts))
+
+                    recent = home / "ui-ask-fedcba9876543210.log"
+                    recent.write_text("RECENT_STAY\n", encoding="utf-8")
+                    os.utime(recent, (recent_ts, recent_ts))
+
+                    similar_1 = home / "ui-ask-similar.log"
+                    similar_1.write_text("SIMILAR_STAY\n", encoding="utf-8")
+                    os.utime(similar_1, (old_ts, old_ts))
+
+                    similar_2 = home / "ui-ask-0123456789abcdef.log.bak"
+                    similar_2.write_text("BACKUP_STAY\n", encoding="utf-8")
+                    os.utime(similar_2, (old_ts, old_ts))
+
+                    folder_named = home / "ui-ask-aaaaaaaaaaaaaaaa.log"
+                    folder_named.mkdir()
+                    (folder_named / "inside.txt").write_text("DIR_STAY\n", encoding="utf-8")
+                    os.utime(folder_named, (old_ts, old_ts))
+
+                    outside = tmp / "outside_secret.txt"
+                    outside.write_text("OUTSIDE_SYMLINK_SECRET\n", encoding="utf-8")
+                    os.utime(outside, (old_ts, old_ts))
+                    outside_holder.append(outside)
+                    link = home / "ui-ask-bbbbbbbbbbbbbbbb.log"
+                    try:
+                        os.symlink(outside, link)
+                        symlink_created[0] = True
+                    except OSError:
+                        pass
+
+                _, _, _, home, _ = self._start_hooked(is_rust, setup=plant_leftovers)
+                self.assertFalse((home / "ui-ask-0123456789abcdef.log").exists(), f"{label}: stale own log not removed")
+                common = (home / "ui-ask.log").read_text(encoding="utf-8")
+                self.assertEqual(common.count("STALE_TWO_DAYS"), 1)
+                self.assertNotIn("RECENT_STAY", common)
+                self.assertNotIn("SIMILAR_STAY", common)
+                self.assertNotIn("BACKUP_STAY", common)
+                self.assertNotIn("OUTSIDE_SYMLINK_SECRET", common)
+                self.assertTrue((home / "ui-ask-fedcba9876543210.log").is_file())
+                self.assertTrue((home / "ui-ask-similar.log").is_file())
+                self.assertTrue((home / "ui-ask-0123456789abcdef.log.bak").is_file())
+                self.assertTrue((home / "ui-ask-aaaaaaaaaaaaaaaa.log").is_dir())
+                self.assertTrue((home / "ui-ask-aaaaaaaaaaaaaaaa.log" / "inside.txt").is_file())
+                if symlink_created[0]:
+                    self.assertTrue((home / "ui-ask-bbbbbbbbbbbbbbbb.log").is_symlink())
+                    self.assertTrue(outside_holder[0].is_file())
+
+    def test_scheduled_message_rejection_keeps_its_own_reason(self):
+        for label, is_rust in (("python", False), ("rust", True)):
+            with self.subTest(server=label):
+                _, url, token, home, signals = self._start_hooked(is_rust)
+                store = Store(home / "chorastra.db")
+                future = time.time() + 3600
+                body_json = json.dumps({"prompt": "LATER_ORDER", "providers": ["codex"], "use_reserve": True})
+                with store.tx() as c:
+                    c.execute(
+                        "INSERT INTO scheduled(project,session,kind,body,objective,provider,due_at,first_due_at,created_at,state) "
+                        "VALUES('general','s','ask',?,'LATER_ORDER',NULL,?,?,?,'waiting')",
+                        (body_json, future, future, time.time()),
+                    )
+                    sched_id = c.execute("SELECT last_insert_rowid()").fetchone()[0]
+
+                res_a: list = []
+                t_a = threading.Thread(target=lambda: res_a.append(self._ask(url, token, "ORDER_A")), daemon=True)
+                t_a.start()
+                deadline = time.monotonic() + 5.0
+                while not (signals / "a_ready").exists():
+                    self.assertLess(time.monotonic(), deadline)
+                    time.sleep(0.01)
+
+                st, ans, _ = http_request(
+                    url,
+                    "/api/later",
+                    method="POST",
+                    token=token,
+                    body={"action": "now", "id": sched_id},
+                    timeout=15,
+                )
+                t_a.join(timeout=10)
+                self.assertEqual(st, 200, ans)
+                (row,) = store.query("SELECT state, error FROM scheduled WHERE id=?", (sched_id,))
+                self.assertEqual(row["state"], "failed", f"{label}: {row}")
+                self.assertEqual(row["error"], "REASON_FROM_LATER", f"{label}: {row}")
+                self.assertNotIn("REASON_FROM_A", row["error"])
+                self.assertEqual(self._own_logs(home), [])
+
+
 class TestReview(RustServerCase):
     """An agent's changes, reviewed from the window, each program with the same folder."""
     def both(self, steps: list, **options) -> list:

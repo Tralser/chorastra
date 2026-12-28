@@ -293,7 +293,11 @@ class TestHttpWorkflows(WorkflowChecks, unittest.TestCase):
                 child.wait(timeout=2)
                 raise
             if rc != (2 if rejected else 0):
-                log = (self.home / "ui-ask.log").read_text(encoding="utf-8")
+                parts = []
+                for path in sorted(self.home.glob("ui-ask*.log")):
+                    if path.is_file():
+                        parts.append(f"--- {path.name} ---\n{path.read_text(encoding='utf-8', errors='replace')}")
+                log = "\n".join(parts)
                 self.fail(f"Unexpected child exit {rc}: {data}\n{log}")
         self.server.children.clear()
 

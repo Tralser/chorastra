@@ -64,6 +64,7 @@ impl Server {
     pub fn open(package_root: &Path, home: &Path, port: u16) -> io::Result<(TcpListener, Arc<Self>)> {
         let listener = socket::listen(port)?;
         let token = socket::secret()?;
+        commands::sweep_stale(home);
         let worker = Arc::new(Worker::new(package_root.into(), home, &token));
         let starting = Arc::clone(&worker);
         starting.prepare();
