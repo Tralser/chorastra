@@ -45,6 +45,7 @@ mod statusline;
 mod templates;
 mod term;
 mod text;
+mod tui;
 mod unicode_tables;
 mod zip;
 
@@ -56,6 +57,10 @@ fn main() -> ExitCode {
     if let Some(words) = words {
         if words == [send::local::ARGUMENT] {
             return send::local::run();
+        }
+        #[cfg(debug_assertions)]
+        if words == ["--tui-test"] {
+            return tui::harness::run();
         }
         if statusline::requested(&words) {
             return statusline::run(words.contains(&"--plain"));

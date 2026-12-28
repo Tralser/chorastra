@@ -13,7 +13,7 @@ pub const NAME_WIDTH: usize = 12;
 pub const DETAIL_COLUMN: usize = NAME_WIDTH + 5;
 
 /// Cursor and paste control sequences for interactive views. Only this module writes escape sequences.
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
+#[expect(dead_code, reason = "used by the interactive console in the next port step")]
 pub const ESCAPE: &str = "\x1b";
 #[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub const HIDE_CURSOR: &str = "\x1b[?25l";
@@ -21,9 +21,9 @@ pub const HIDE_CURSOR: &str = "\x1b[?25l";
 pub const SHOW_CURSOR: &str = "\x1b[?25h";
 #[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub const CLEAR_DOWN: &str = "\x1b[J";
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
+#[expect(dead_code, reason = "used by the interactive console in the next port step")]
 pub const PASTE_ON: &str = "\x1b[?2004h";
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
+#[expect(dead_code, reason = "used by the interactive console in the next port step")]
 pub const PASTE_OFF: &str = "\x1b[?2004l";
 
 /// Move the cursor up by `rows`, or return an empty string for zero rows.
@@ -173,7 +173,7 @@ fn columns() -> usize {
 }
 
 /// Resolve terminal height in rows, matching `shutil.get_terminal_size((80, 24)).lines`.
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
+#[expect(dead_code, reason = "used by the interactive console in the next port step")]
 pub fn terminal_lines() -> usize {
     let asked = given("LINES").trim().parse().ok().filter(|&n: &usize| n > 0);
     asked.or_else(console::rows).filter(|&n| n > 0).unwrap_or(24)
@@ -440,6 +440,7 @@ impl Theme {
         self.truncate(&format!("  {}", self.bold(title, Tone::Brass)), self.width)
     }
 
+    #[expect(dead_code, reason = "used by the interactive console in the next port step")]
     pub fn rule(&self) -> String {
         format!("  {}", self.style(&"─".repeat(self.width.min(84) - 2), Tone::Faint))
     }
@@ -771,7 +772,7 @@ mod console {
         found.then(|| usize::try_from(info.window[2] - info.window[0] + 1).unwrap_or(0))
     }
 
-    #[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
+    #[expect(dead_code, reason = "used by the interactive console in the next port step")]
     pub fn rows() -> Option<usize> {
         let mut info = ScreenBuffer::default();
         // SAFETY: `info` has the layout of CONSOLE_SCREEN_BUFFER_INFO and lives during the call.
@@ -803,7 +804,7 @@ mod console {
         (unsafe { ioctl(1, WINDOW_SIZE, size.as_mut_ptr()) } == 0).then_some(size[1] as usize)
     }
 
-    #[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
+    #[expect(dead_code, reason = "used by the interactive console in the next port step")]
     pub fn rows() -> Option<usize> {
         let mut size = [0u16; 4];
         // SAFETY: `size` has the layout of `winsize` and lives during the call.
