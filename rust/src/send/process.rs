@@ -237,7 +237,7 @@ mod system {
 
 #[cfg(not(windows))]
 mod system {
-    use std::ffi::c_int;
+    use std::ffi::{c_int, c_void};
     use std::os::unix::process::CommandExt;
 
     use super::{Command, Started, io};
@@ -247,7 +247,7 @@ mod system {
         fn setsid() -> c_int;
         fn _exit(code: c_int) -> !;
         fn killpg(group: c_int, signal: c_int) -> c_int;
-        fn signal(signal: c_int, handler: extern "C" fn(c_int)) -> usize;
+        fn signal(sig: c_int, handler: *mut c_void) -> *mut c_void;
         fn kill(process: c_int, signal: c_int) -> c_int;
         fn sysconf(name: c_int) -> std::ffi::c_long;
     }
@@ -318,8 +318,9 @@ mod system {
             INTERRUPTED.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         const INTERRUPT: c_int = 2;
-        // SAFETY: the handler only stores a flag, which is allowed inside a signal.
-        unsafe { signal(INTERRUPT, interrupted) };
+        let handler: extern "C" fn(c_int) = interrupted;
+        // SAFETY: the handler has the C ABI and only does what is allowed inside a signal.
+        unsafe { signal(INTERRUPT, handler as *const () as *mut c_void) };
     }
 }
 

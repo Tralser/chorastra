@@ -267,8 +267,8 @@ mod imp {
         fn tcgetattr(fd: c_int, termios_p: *mut Termios) -> c_int;
         fn tcsetattr(fd: c_int, optional_actions: c_int, termios_p: *const Termios) -> c_int;
         fn poll(fds: *mut PollFd, nfds: Nfds, timeout: c_int) -> c_int;
-        fn read(fd: c_int, buf: *mut u8, count: usize) -> isize;
-        fn write(fd: c_int, buf: *const u8, count: usize) -> isize;
+        fn read(fd: c_int, buf: *mut c_void, count: usize) -> isize;
+        fn write(fd: c_int, buf: *const c_void, count: usize) -> isize;
         fn signal(sig: c_int, handler: *mut c_void) -> *mut c_void;
         fn raise(sig: c_int) -> c_int;
     }
@@ -295,7 +295,7 @@ mod imp {
     fn write_all_raw(bytes: &[u8]) {
         // SAFETY: `write` to stdout (fd 1) is async-signal-safe; errors during cleanup are ignored.
         unsafe {
-            let _ = write(1, bytes.as_ptr(), bytes.len());
+            let _ = write(1, bytes.as_ptr().cast(), bytes.len());
         }
     }
 
@@ -393,7 +393,7 @@ mod imp {
             }
             let mut buf = [0u8; 65536];
             // SAFETY: `buf` is valid writable memory of 65536 bytes.
-            let n = unsafe { read(0, buf.as_mut_ptr(), buf.len()) };
+            let n = unsafe { read(0, buf.as_mut_ptr().cast(), buf.len()) };
             if n <= 0 {
                 self.queue.push_back(Key::CtrlD);
                 return;
@@ -412,7 +412,7 @@ mod imp {
                     }
                 }
                 // SAFETY: `buf` is valid writable memory of 65536 bytes.
-                let more = unsafe { read(0, buf.as_mut_ptr(), buf.len()) };
+                let more = unsafe { read(0, buf.as_mut_ptr().cast(), buf.len()) };
                 if more <= 0 {
                     break;
                 }

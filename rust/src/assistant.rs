@@ -161,13 +161,16 @@ pub fn expand_user(raw: &str) -> Option<PathBuf> {
 /// Whether `path` is a symbolic link or (on Windows) a directory junction.
 pub fn is_link(path: &Path) -> bool {
     let Ok(meta) = path.symlink_metadata() else { return false };
-    if meta.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    if std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x0400 != 0 {
-        return windows_reparse_link(path);
-    }
+    meta.file_type().is_symlink() || is_junction(path, &meta)
+}
+
+#[cfg(windows)]
+fn is_junction(path: &Path, meta: &std::fs::Metadata) -> bool {
+    std::os::windows::fs::MetadataExt::file_attributes(meta) & 0x0400 != 0 && windows_reparse_link(path)
+}
+
+#[cfg(not(windows))]
+fn is_junction(_path: &Path, _meta: &std::fs::Metadata) -> bool {
     false
 }
 
