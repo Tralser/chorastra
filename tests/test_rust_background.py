@@ -670,9 +670,12 @@ class TestLaterBackground(RustServerCase):
         code, res_fail = add_later({"at": time.time() + 600}, providers=["codex"], prompt="FAIL")
         self.assertEqual(code, 200)
         self.assertEqual(http_json(url, "/api/later", method="POST", token=tok, body={"action": "now", "id": res_fail["id"]}), (200, {"ok": True}))
-        row = store.query("SELECT state, error FROM scheduled WHERE id=?", (res_fail["id"],))[0]
-        self.assertEqual(row["state"], "failed")
-        self.assertTrue(row["error"])
+        failed_row = _wait_until(
+            lambda: next((r for r in store.query("SELECT state, error FROM scheduled WHERE id=?", (res_fail["id"],)) if r["state"] == "failed"), None),
+            timeout=3.0,
+        )
+        self.assertIsNotNone(failed_row, "failed scheduled launch did not record state='failed'")
+        self.assertTrue(failed_row["error"])
 
         with store.tx() as c:
             body_ok = json.dumps({"prompt": "fixed-now", "providers": ["codex"], "data": "personal", "project": "web", "session": "s"})

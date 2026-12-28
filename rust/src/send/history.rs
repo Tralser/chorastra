@@ -217,13 +217,13 @@ pub fn read_draft(db: &Db, task_id: &str) -> Option<Option<Draft>> {
     };
     Some(Some(Draft {
         task: task_id.to_owned(),
-        project: about.get("project")?.as_str()?.to_owned(),
-        session: about.get("session")?.as_str()?.to_owned(),
+        project: about.get("project").and_then(Value::as_str).unwrap_or_default().to_owned(),
+        session: about.get("session").and_then(Value::as_str).unwrap_or_default().to_owned(),
         base,
         upto: about.get("upto")?.as_str()?.to_owned(),
         covered: about.get("covered")?.as_i64()?,
         fingerprint: about.get("fingerprint")?.as_str()?.to_owned(),
-        budget: about.get("budget")?.as_str()?.to_owned(),
+        budget: about.get("budget").and_then(Value::as_str).unwrap_or_default().to_owned(),
         target,
         text,
         source: format!("manual:{}", attempt[0].text()),
