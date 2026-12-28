@@ -25,6 +25,7 @@ mod db;
 mod disk;
 mod engine;
 mod failures;
+mod help;
 mod json;
 mod keeper;
 mod knowledge;
@@ -57,13 +58,6 @@ fn main() -> ExitCode {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let words: Option<Vec<&str>> = args.iter().map(|a| a.to_str()).collect();
     if let Some(words) = words {
-        if words.is_empty()
-            && std::io::stdin().is_terminal()
-            && std::io::stdout().is_terminal()
-            && let Some(code) = console::loop_run::cmd_console(&[], &config::home(), false)
-        {
-            return code;
-        }
         if words == [send::local::ARGUMENT] {
             return send::local::run();
         }
@@ -71,10 +65,23 @@ fn main() -> ExitCode {
         if words == ["--tui-test"] {
             return tui::harness::run();
         }
+        let tty = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+        if let Some(code) = help::handle_early(&words, tty) {
+            return code;
+        }
+        if words.is_empty()
+            && tty
+            && let Some(code) = console::loop_run::cmd_console(&[], &config::home(), false)
+        {
+            return code;
+        }
         if statusline::requested(&words) {
             return statusline::run(words.contains(&"--plain"));
         }
         if let Some(code) = commands::run(&words) {
+            return code;
+        }
+        if let Some(code) = help::check_error(&words) {
             return code;
         }
     }

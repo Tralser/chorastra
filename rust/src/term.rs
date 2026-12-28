@@ -143,6 +143,11 @@ enum Stream {
     Err,
 }
 
+fn unicode_support() -> bool {
+    let encoding = given("PYTHONIOENCODING").to_ascii_lowercase();
+    encoding.is_empty() || encoding.contains("utf")
+}
+
 fn color_support(stream: Stream, forced: bool) -> Color {
     let terminal = if stream == Stream::Out { stdout().is_terminal() } else { stderr().is_terminal() };
     if !given("NO_COLOR").is_empty() || !(forced || terminal) {
@@ -275,7 +280,7 @@ impl Theme {
 
     fn of(stream: Stream, plain: bool) -> Self {
         let color = if plain { Color::None } else { color_support(stream, !given("FORCE_COLOR").is_empty()) };
-        Theme { color, unicode: true, width: columns() }
+        Theme { color, unicode: unicode_support(), width: columns() }
     }
 
     /// The host of a status line reads UTF-8 and shows color from a pipe, so both are on unless they are turned off.

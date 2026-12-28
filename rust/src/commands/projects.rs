@@ -153,9 +153,9 @@ pub fn chat(words: &[&str], session: &Session, home: &Path, theme: &Theme) -> Op
         ("--title", "title", true),
         ("--titulo", "title", true),
         ("--pin", "pin", false),
-        ("--fijar", "pin", false),
+        ("--fijar", "fijar", false),
         ("--unpin", "unpin", false),
-        ("--desfijar", "unpin", false),
+        ("--desfijar", "desfijar", false),
         ("--export", "export", true),
         ("--exportar", "export", true),
         ("--branch", "branch", true),
@@ -167,9 +167,12 @@ pub fn chat(words: &[&str], session: &Session, home: &Path, theme: &Theme) -> Op
     let (project, chat) = (given.places[0], given.places[1]);
     let title = given.one("title").map(|title| title.trim_matches(is_space));
     let branch = given.one("branch");
+    let pin_flags = ["pin", "fijar", "unpin", "desfijar"].iter().filter(|k| given.has(k)).count();
+    let want_pin = given.has("pin") || given.has("fijar");
+    let want_unpin = given.has("unpin") || given.has("desfijar");
     if ![project, chat].into_iter().all(is_name)
         || title.is_some_and(|title| !(1..=TITLE_MAX).contains(&length(title)))
-        || given.has("pin") && given.has("unpin")
+        || pin_flags > 1
         || branch.is_some_and(|task| !task.starts_with("T-") || length(task) > 40)
     {
         return None;
@@ -188,8 +191,8 @@ pub fn chat(words: &[&str], session: &Session, home: &Path, theme: &Theme) -> Op
         if let Some(title) = title {
             rename(db, project, chat, title)?;
         }
-        if given.has("pin") || given.has("unpin") {
-            pin(db, project, chat, given.has("pin"))?;
+        if want_pin || want_unpin {
+            pin(db, project, chat, want_pin)?;
         }
         if let Some(path) = &file {
             let text = text(session, home, project, chat).ok_or_else(|| Error::new("not a chat"))?;
