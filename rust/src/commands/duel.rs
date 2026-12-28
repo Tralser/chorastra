@@ -7,16 +7,17 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
-use super::agent::{Order, PATIENCE, Prepared};
+use super::agent::{Order, PATIENCE, Prepared, resolve_agent_provider};
 use super::ask_args::seconds;
 use super::review::broken;
-use super::{model_name, print, refuse, value};
+use super::{model_name, print, refuse};
 use crate::chats::is_name;
 use crate::db::Cell;
 use crate::db::Error;
 use crate::disk::unique;
 use crate::json::{is_set, object, pretty};
 use crate::messages::Texts;
+use crate::outcome::{Answer, Defer, Stop};
 use crate::plans;
 use crate::review::copy::Work;
 use crate::send::files::Rules;
@@ -30,7 +31,7 @@ const AGENTS: std::ops::RangeInclusive<usize> = 2..=3;
 pub struct DuelArgs<'a> {
     folder: &'a str,
     task: &'a str,
-    /// Each one once.
+    /// Each one once, preserving order.
     providers: Vec<&'a str>,
     data: Option<&'a str>,
     timeout: Option<f64>,
@@ -47,36 +48,46 @@ impl<'a> DuelArgs<'a> {
         let mut args = DuelArgs::default();
         let mut words = words.iter().copied();
         let mut given = Vec::new();
+        let mut only_text = false;
         while let Some(word) = words.next() {
-            if !word.starts_with('-') {
-                given.push(Some(word).filter(|word| !word.is_empty() && !word.contains('\0'))?);
+            if only_text || !word.starts_with('-') {
+                given.push(Some(word).filter(|word| !word.contains('\0'))?);
                 continue;
             }
             let (name, joined) = word.split_once('=').map_or((word, None), |(name, value)| (name, Some(value)));
-            let mut value =
-                || joined.filter(|value| !value.is_empty()).or_else(|| if joined.is_none() { value(words.next()?) } else { None });
+            let mut raw_value = || joined.or_else(|| words.next().filter(|value| !value.starts_with('-')));
+            let mut value = || raw_value().filter(|value| !value.is_empty());
             match name {
-                "--confirm-spend" | "--json" if joined.is_some() => return None,
+                "--" | "--confirm-spend" | "--json" if joined.is_some() => return None,
+                "--" => only_text = true,
                 "--confirm-spend" => args.confirms = true,
                 "--json" => args.json = true,
                 "-p" | "--provider" => {
-                    let provider = value()?;
+                    let provider = raw_value()?;
                     if !args.providers.contains(&provider) {
                         args.providers.push(provider);
                     }
                 }
-                "--data" => args.data = Some(value()?),
+                "--data" => args.data = Some(raw_value()?),
                 "--timeout" => args.timeout = Some(seconds(value()?)?),
-                "--project" => args.project = Some(value().filter(|name| is_name(name))?),
-                "--session" => args.session = Some(value().filter(|name| is_name(name))?),
-                "--allow-path" => args.allowed.push(value()?),
-                "--deny-path" => args.denied.push(value()?),
+                "--project" => args.project = Some(raw_value()?),
+                "--session" => args.session = Some(raw_value()?),
+                "--allow-path" => args.allowed.push(raw_value()?),
+                "--deny-path" => args.denied.push(raw_value()?),
                 _ => return None,
             }
         }
         let [folder, task] = given[..] else { return None };
         (args.folder, args.task) = (folder, task);
-        AGENTS.contains(&args.providers.len()).then_some(args)
+        (!args.providers.is_empty()).then_some(args)
+    }
+
+    fn project(&self) -> &'a str {
+        self.project.unwrap_or("general")
+    }
+
+    fn session_name(&self) -> Option<&'a str> {
+        self.session.filter(|s| !s.is_empty())
     }
 }
 
@@ -162,62 +173,102 @@ fn best(agents: &[Agent]) -> Option<&Agent> {
     passing.min_by_key(|agent| (agent.plus + agent.minus, agent.tokens))
 }
 
-pub fn duel(args: &DuelArgs, home: &Path, is_plain: bool) -> Option<ExitCode> {
-    let (session, rules) = (Session::open(home)?, Rules::read(home)?);
-    let known = plans::providers(&session, home)?;
-    let id = format!("D-{}{}", unique().ok()?, &unique().ok()?[..4]);
-    let orders = args.providers.iter().map(|&provider| Order {
-        folder: args.folder.into(),
-        task: args.task,
-        provider,
-        data: args.data.unwrap_or("personal"),
-        patience: Duration::from_secs_f64(args.timeout.unwrap_or(PATIENCE)),
-        project: args.project.unwrap_or("general"),
-        session: args.session,
-        mode: Some("edicion"),
-        confirms: args.confirms,
-        allowed: &args.allowed,
-        denied: &args.denied,
-        duel: Some(&id),
-        ..Order::default()
-    });
-    let orders: Vec<Order> = orders.collect();
+pub fn duel(args: &DuelArgs, home: &Path, is_plain: bool) -> Answer<ExitCode> {
+    let session = Session::open_checked(home)?;
+    let texts = session.texts;
+    let project = args.project();
+    if !is_name(project) || args.session_name().is_some_and(|s| !is_name(s)) {
+        return Err(Stop::refuse(texts, "cli_err_invalid_project_or_session", &[]));
+    }
+    if !AGENTS.contains(&args.providers.len()) {
+        return Err(Stop::refuse(texts, "duel_err_count", &[("low", "2"), ("high", "3")]));
+    }
+    let data = args.data.unwrap_or("personal");
     // All of them can start, or none spends anything.
-    for order in &orders {
-        let provider = known.iter().find(|provider| provider.name == order.provider)?;
-        if quota::closed(&session.db, provider)?.is_some() {
-            return None;
+    for &name in &args.providers {
+        let (provider, _) = resolve_agent_provider(&session, home, name)?;
+        plans::admit_checked(&session, &provider, data, 0, false)?;
+        if let Some(reason) = quota::closed(&session.db, &provider).defer()? {
+            return Err(Stop::Refuse(format!("{name}: {}", texts.get(&format!("access_{reason}")))));
         }
     }
-    let mut agents = orders.iter().map(|order| Prepared::new(order, &session, home)).collect::<Option<Vec<_>>>()?;
-    let attempts = agents.iter_mut().map(|agent| agent.record(&session));
-    let attempts: Vec<Result<Vec<String>, Error>> = attempts.collect();
-    if attempts.iter().all(Result::is_err) {
-        return None;
+    let rules = Rules::read_checked(home)?;
+    let id = format!("D-{}{}", unique().ok().defer()?, &unique().ok().defer()?[..4]);
+    let patience = Duration::try_from_secs_f64(args.timeout.unwrap_or(PATIENCE)).ok().defer()?;
+    let orders: Vec<Order> = args
+        .providers
+        .iter()
+        .map(|&provider| Order {
+            folder: args.folder.into(),
+            task: args.task,
+            provider,
+            data,
+            patience,
+            project,
+            session: args.session_name(),
+            mode: Some("edicion"),
+            confirms: args.confirms,
+            allowed: &args.allowed,
+            denied: &args.denied,
+            duel: Some(&id),
+            ..Order::default()
+        })
+        .collect();
+    let mut prepared: Vec<Result<Prepared, String>> = Vec::with_capacity(orders.len());
+    for order in &orders {
+        match Prepared::new_checked(order, &session, home, true) {
+            Ok(agent) => prepared.push(Ok(agent)),
+            Err(Stop::Refuse(why)) => prepared.push(Err(why)),
+            Err(Stop::Defer) => return Err(Stop::Defer),
+        }
+    }
+    if prepared.iter().all(Result::is_err) {
+        let all: Vec<String> =
+            args.providers.iter().zip(&prepared).filter_map(|(name, res)| Some(format!("{name}: {}", res.as_ref().err()?))).collect();
+        return Err(Stop::Refuse(all.join("; ")));
+    }
+    let mut ready_agents: Vec<(usize, Prepared, Vec<String>)> = Vec::new();
+    let mut failed_map: Vec<Option<String>> = vec![None; orders.len()];
+    for (idx, item) in prepared.into_iter().enumerate() {
+        match item {
+            Ok(mut agent) => match agent.record(&session) {
+                Ok(attempts) => ready_agents.push((idx, agent, attempts)),
+                Err(error) => failed_map[idx] = Some(error.to_string()),
+            },
+            Err(why) => failed_map[idx] = Some(why),
+        }
+    }
+    if ready_agents.is_empty() {
+        let all: Vec<String> =
+            args.providers.iter().zip(&failed_map).filter_map(|(name, why)| Some(format!("{name}: {}", why.as_deref()?))).collect();
+        return Err(Stop::Refuse(all.join("; ")));
     }
 
     // From here on something is recorded, so this program sees it through.
     process::prepare();
-    let recorded = agents.iter().zip(&attempts).filter(|(_, attempts)| attempts.is_ok());
-    let tasks: Vec<String> = recorded.map(|(agent, _)| agent.id.clone()).collect();
+    let tasks: Vec<String> = ready_agents.iter().map(|(_, agent, _)| agent.id.clone()).collect();
     let quiet = Theme::for_stderr(true);
-    let work = |agent: Prepared, attempts: Result<Vec<String>, Error>| {
+    let work = |agent: Prepared, attempts: Vec<String>| {
         let own = Session::open(home).ok_or_else(|| Error::new("no database"))?;
-        agent.run(&own, &attempts?, &quiet, false).map(drop)
+        agent.run(&own, &attempts, &quiet, false).map(drop)
     };
-    let ended: Vec<Result<(), Error>> = std::thread::scope(|scope| {
-        let started: Vec<_> = agents.into_iter().zip(attempts).map(|(agent, attempts)| scope.spawn(|| work(agent, attempts))).collect();
-        started.into_iter().map(|agent| agent.join().unwrap_or_else(|_| Err(Error::new("it broke")))).collect()
+    let outcomes: Vec<(usize, Result<(), Error>)> = std::thread::scope(|scope| {
+        let started: Vec<_> = ready_agents.into_iter().map(|(idx, agent, attempts)| (idx, scope.spawn(|| work(agent, attempts)))).collect();
+        started.into_iter().map(|(idx, handle)| (idx, handle.join().unwrap_or_else(|_| Err(Error::new("it broke"))))).collect()
     });
-    let failed: Vec<(&str, String)> =
-        args.providers.iter().zip(&ended).filter_map(|(name, end)| Some((*name, end.as_ref().err()?.to_string()))).collect();
-    if failed.len() == ended.len() {
+    for (idx, res) in outcomes {
+        if let Err(err) = res {
+            failed_map[idx] = Some(err.to_string());
+        }
+    }
+    let failed: Vec<(&str, String)> = args.providers.iter().zip(failed_map).filter_map(|(&name, why)| Some((name, why?))).collect();
+    if failed.len() == orders.len() {
         let all: Vec<String> = failed.iter().map(|(name, why)| format!("{name}: {why}")).collect();
-        return Some(refuse(&all.join("; "), session.texts, is_plain));
+        return Ok(refuse(&all.join("; "), texts, is_plain));
     }
     let agents: Option<Vec<Agent>> = tasks.iter().map(|task| Agent::of(&session, home, &rules, task)).collect();
     let Some(agents) = agents else {
-        return Some(broken(session.texts.with("agent_err_not_workcopy", &[("task", &tasks.join(", "))])));
+        return Ok(broken(texts.with("agent_err_not_workcopy", &[("task", &tasks.join(", "))])));
     };
     let printed = if args.json {
         let failed: Map<String, Value> = failed.into_iter().map(|(name, why)| (name.to_owned(), why.into())).collect();
@@ -226,9 +277,9 @@ pub fn duel(args: &DuelArgs, home: &Path, is_plain: bool) -> Option<ExitCode> {
             "suggested": best(&agents).map(|agent| &agent.task), "failed": failed,
         })))
     } else {
-        print(&show(&id, &agents, &failed, session.texts, &Theme::for_stdout(is_plain)))
+        print(&show(&id, &agents, &failed, texts, &Theme::for_stdout(is_plain)))
     };
-    Some(if agents.iter().any(Agent::succeeded) { printed } else { ExitCode::from(1) })
+    Ok(if agents.iter().any(Agent::succeeded) { printed } else { ExitCode::from(1) })
 }
 
 fn show(id: &str, agents: &[Agent], failed: &[(&str, String)], texts: &Texts, theme: &Theme) -> String {
@@ -278,13 +329,11 @@ mod tests {
     fn a_duel_has_two_or_three_agents() {
         let args = DuelArgs::parse(&[".", "Fix it", "-p", "claude", "-p=agy", "--provider", "claude", "--json"]).unwrap();
         assert_eq!((args.folder, args.task, args.providers, args.json), (".", "Fix it", vec!["claude", "agy"], true));
-        for words in [
-            &[".", "Fix it", "-p", "claude", "-p", "claude"][..],
-            &[".", "Fix it", "-p", "a", "-p", "b", "-p", "c", "-p", "d"],
-            &[".", "-p", "a", "-p", "b"],
-            &[".", "Fix it", "-p", "a", "-p", "b", "--project", "../x"],
-            &[".", "Fix it", "-p", "a", "-p", "b", "--mode", "plan"],
-        ] {
+        // Runtime-refusable counts and invalid project names now parse cleanly.
+        assert_eq!(DuelArgs::parse(&[".", "Fix it", "-p", "claude", "-p", "claude"]).unwrap().providers, vec!["claude"]);
+        assert_eq!(DuelArgs::parse(&[".", "Fix it", "-p", "a", "-p", "b", "-p", "c", "-p", "d"]).unwrap().providers.len(), 4);
+        assert!(DuelArgs::parse(&[".", "Fix it", "-p", "a", "-p", "b", "--project", "../x"]).is_some());
+        for words in [&[".", "-p", "a", "-p", "b"][..], &[".", "Fix it", "-p", "a", "-p", "b", "--mode", "plan"]] {
             assert_eq!(DuelArgs::parse(words), None, "{words:?}");
         }
     }

@@ -199,11 +199,6 @@ fn work_checked(order: &Order, session: &Session, home: &Path, theme: &Theme, is
 }
 
 impl<'a> Prepared<'a> {
-    /// Check everything and make the copy. Nothing when the engine has to do it or to say why it cannot be done.
-    pub fn new(order: &'a Order<'a>, session: &Session, home: &'a Path) -> Option<Self> {
-        Self::new_checked(order, session, home, false).ok()
-    }
-
     /// Checked version matching `agent.run_agent` exact refusal order and DB admission record on `workcopy.prepare` refusal.
     pub fn new_checked(order: &'a Order<'a>, session: &Session, home: &'a Path, record_copy_refusal: bool) -> Answer<Self> {
         let around = Around::look_checked(&session.db, home)?;

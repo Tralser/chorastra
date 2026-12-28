@@ -10,11 +10,15 @@ use serde_json::{Value, json};
 use super::ask::{Conditions, Notes};
 use super::ask_args::{EFFORTS, seconds};
 use super::given::Given;
-use super::{model_name, print, show};
+use super::{model_name, print, refuse, show};
 use crate::compare::compare;
+use crate::config;
 use crate::json::{is_set, object, pretty};
+use crate::messages::Texts;
+use crate::outcome::{Answer, Defer, Stop};
 use crate::plans;
-use crate::send::client::{Call, Client, Content};
+use crate::send::checks;
+use crate::send::client::{Call, Client, Content, choose_model_for_provider};
 use crate::send::guard::Around;
 use crate::send::progress::{Progress, Work};
 use crate::send::run::{self, Attempt, Task};
@@ -28,6 +32,19 @@ const SYNTHESIZE: &str = "Combine the answers into one response to the original 
     resolve contradictions, and mark unverifiable claims. Keep it under 150 words. Answer in the language of the original question.";
 
 pub fn follow(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
+    let theme = Theme::for_stderr(plain);
+    let mut notes = Notes { theme: &theme, lines: Vec::new() };
+    match follow_checked(words, home, plain, &mut notes) {
+        Ok(code) => Some(code),
+        Err(Stop::Defer) => None,
+        Err(Stop::Refuse(why)) => {
+            notes.say();
+            Some(refuse(&why, Texts::of(config::language(home)), plain))
+        }
+    }
+}
+
+fn follow_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes) -> Answer<ExitCode> {
     let known = [
         ("--op", "op", true),
         ("--by", "by", true),
@@ -38,69 +55,96 @@ pub fn follow(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
         ("--no-context", "alone", false),
         ("--json", "json", false),
         ("--use-reserve", "reserve", false),
+        ("--allow-self", "allow_self", false),
     ];
-    let given = Given::parse(words, 1..=1, &known)?;
-    let session = Session::open(home)?;
-    let source = given.places[0];
-    let request = match given.one("op")? {
-        "compare" => return compared(source, &session, given.has("json"), plain),
-        "critique" => CRITIQUE,
-        "synthesize" => SYNTHESIZE,
-        _ => return None,
+    let given = Given::parse_raw(words, 1..=1, &known).defer()?;
+    let op = given.one("op").defer()?;
+    let request = match op {
+        "compare" => None,
+        "critique" => Some(CRITIQUE),
+        "synthesize" => Some(SYNTHESIZE),
+        _ => return Err(Stop::Defer),
     };
-    let kind = given.one("op")?;
-    let around = Around::look(&session.db)?;
-    let row = session.db.query("SELECT objective, meta FROM tasks WHERE id=?", &[source.into()]).ok()?.pop()?;
-    let (objective, about) = (row[0].text(), object(&row[1])?);
+    let effort = match given.one("effort") {
+        Some(effort) => Some(Some(effort).filter(|effort| EFFORTS.contains(effort)).defer()?),
+        None => None,
+    };
+    let session = Session::open_checked(home)?;
+    let texts = session.texts;
+    let around = if op != "compare" { Some(Around::look_checked(&session.db, home)?) } else { None };
+    let source = given.places[0];
+    let rows = session.db.query("SELECT objective, meta FROM tasks WHERE id=?", &[source.into()]).defer()?;
+    let Some(row) = rows.first() else {
+        return Err(Stop::refuse(texts, "cli_err_task_not_found", &[("task", source)]));
+    };
+    if op == "compare" {
+        return compared(source, &session, given.has("json"), plain).defer();
+    }
+    let Some(by) = given.one("by").filter(|s| !s.is_empty()) else {
+        return Err(Stop::refuse(texts, "cli_err_follow_by", &[("op", op)]));
+    };
+    let known_providers = plans::providers_checked(&session, home)?;
+    let provider = checks::resolve_provider_checked(&session, home, &known_providers, by)?;
+    let (objective, about) = (row[0].text(), object(&row[1]).defer()?);
+    let data = about.get("data").map_or(Some("personal"), Value::as_str).defer()?;
+    let around = around.defer()?;
+    if !provider.name.starts_with("fake") {
+        plans::admit_checked(&session, &provider, data, 0, false)?;
+        checks::pre_send_checked(
+            &session,
+            home,
+            &around,
+            &provider,
+            given.has("reserve"),
+            given.has("allow_self"),
+            1,
+            0,
+            &mut notes.lines,
+        )?;
+    }
+    let sql = "SELECT output FROM attempts WHERE task_id=? AND status='succeeded' AND superseded_by IS NULL AND output<>'' ORDER BY rowid";
+    let answer_rows = session.db.query(sql, &[source.into()]).defer()?;
+    let answers: Vec<&str> = answer_rows.iter().map(|row| row[0].text()).collect();
+    if answers.is_empty() {
+        return Err(Stop::install(home, "stage_error_no_answers", &[]));
+    }
+    if op == "synthesize" && answers.len() < 2 {
+        return Err(Stop::install(home, "stage_error_synthesis_count", &[]));
+    }
     let text = |name: &str| match about.get(name).filter(|value| is_set(Some(value))) {
         Some(value) => value.as_str().map(Some),
         None => Some(None),
     };
-    let sql = "SELECT output FROM attempts WHERE task_id=? AND status='succeeded' AND superseded_by IS NULL AND output<>'' ORDER BY rowid";
-    let answers = session.db.query(sql, &[source.into()]).ok()?;
-    let answers: Vec<&str> = answers.iter().map(|row| row[0].text()).collect();
-    if answers.len() < if kind == "synthesize" { 2 } else { 1 } {
-        return None;
-    }
-    let question = if given.has("alone") { None } else { text("prompt")? };
-    let prompt = message(request, question.unwrap_or(objective), &answers);
-    let effort = match given.one("effort") {
-        Some(effort) => Some(effort).filter(|effort| EFFORTS.contains(effort)).map(Some)?,
-        None => None,
-    };
-    let patience = patience(given.one("timeout"), &session)?;
-    let client = client(&session, home, given.one("by")?)?;
-    let (model, _) = client.choose_model(&session, kind, given.one("model"), effort)?;
-    let call = client.call(&session, &Content { text: &prompt, images: &[] }, model.as_deref(), effort)?;
-    let data = about.get("data").map_or(Some("personal"), Value::as_str)?;
+    let question = if given.has("alone") { None } else { text("prompt").defer()? };
+    let prompt = message(request.defer()?, question.unwrap_or(objective), &answers);
+    let (model, _) = choose_model_for_provider(home, &session, &provider, op, given.one("model").filter(|s| !s.is_empty()), effort)?;
+    checks::start_local_checked(&session, home, std::slice::from_ref(&provider))?;
+    let patience = patience(given.one("timeout"), &session).defer()?;
+    let client = if provider.name.starts_with("fake") { Client::fake(&provider.name) } else { Client::new(provider, &session).defer()? };
+    let call = client.call(&session, &Content { text: &prompt, images: &[] }, model.as_deref(), effort).defer()?;
     let conditions = Conditions::of_one(&session, home, around, data, given.has("reserve"));
-    let theme = Theme::for_stderr(plain);
-    let mut notes = Notes { theme: &theme, lines: conditions.check(&client, 1, 0)?.into_iter().collect() };
     let mut meta = json!({"data": data, "prompt": prompt, "source_task": source, "effort": effort, "automatic_audit": false});
     for name in ["project", "session"] {
-        if let Some(value) = text(name)? {
+        if let Some(value) = text(name).defer()? {
             meta[name] = value.into();
         }
     }
-    let title = session.texts.with(&format!("cli_review_title_{kind}"), &[("task", source)]);
+    let title = texts.with(&format!("cli_review_title_{op}"), &[("task", source)]);
     let review = Review {
         conditions: &conditions,
         client: &client,
         model: model.as_deref(),
-        kind,
+        kind: op,
         title: &title,
         source,
         prompt: &prompt,
         patience,
     };
-    let task = review.send(&meta, call, &mut notes, !plain)?;
-    Some(ended(&task, &session, given.has("json"), plain))
+    let task = review.send(&meta, call, notes, !plain).defer()?;
+    Ok(ended(&task, &session, given.has("json"), plain))
 }
 
 fn compared(task: &str, session: &Session, as_json: bool, plain: bool) -> Option<ExitCode> {
-    if session.db.query("SELECT 1 FROM tasks WHERE id=?", &[task.into()]).ok()?.is_empty() {
-        return None;
-    }
     let texts = session.texts;
     let found = compare(&session.db, task, texts)?;
     if as_json {
@@ -146,14 +190,6 @@ fn compared(task: &str, session: &Session, as_json: bool, plain: bool) -> Option
 pub fn message(request: &str, question: &str, answers: &[&str]) -> String {
     let answers: Vec<String> = answers.iter().enumerate().map(|(n, answer)| format!("### Response {}\n{answer}", n + 1)).collect();
     format!("{request}\n\n## Original question\n{question}\n\n## Responses\n{}", answers.join("\n\n"))
-}
-
-/// A provider by its name, simulated ones included.
-pub fn client(session: &Session, home: &Path, name: &str) -> Option<Client> {
-    if name.starts_with("fake") {
-        return Some(Client::fake(name));
-    }
-    Client::new(plans::providers(session, home)?.into_iter().find(|provider| provider.name == name)?, session)
 }
 
 /// How long an answer is waited for.

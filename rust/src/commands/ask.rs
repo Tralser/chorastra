@@ -23,11 +23,10 @@ use crate::plans::{self, Provider};
 use crate::send::checks;
 use crate::send::client::{Client, Content, LONGEST_COMMAND, choose_model_for_provider};
 use crate::send::files::{Rules, file_chars_checked};
-use crate::send::guard::{Around, has_room};
+use crate::send::guard::Around;
 use crate::send::history::{Budget, History, history};
 use crate::send::images::{self, Image};
 use crate::send::progress::{Progress, Work};
-use crate::send::quota::Access;
 use crate::send::route::{Wish, route_n_checked};
 use crate::send::run::{Attempt, Task};
 use crate::send::{self, process, project, quota, run, store};
@@ -552,15 +551,7 @@ fn ask_checked(
         (Some(p), Some((model, source))) => Some(Chosen { client: to_client(p).defer()?, model, source }),
         _ => None,
     };
-    let conditions = Conditions {
-        session: &session,
-        home,
-        around,
-        data,
-        use_reserve: args.use_reserve,
-        allow_self: args.allow_self,
-        is_alone: chosen.len() == 1 && auditor.is_none(),
-    };
+    let conditions = Conditions { session: &session, home, around, data, use_reserve: args.use_reserve, allow_self: args.allow_self };
     commit_and_run(
         args,
         &session,
@@ -717,14 +708,12 @@ pub struct Conditions<'a> {
     pub data: &'a str,
     pub use_reserve: bool,
     pub allow_self: bool,
-    /// Whether only one provider gets the question.
-    is_alone: bool,
 }
 
 impl<'a> Conditions<'a> {
     /// The ones of a call that is alone.
     pub fn of_one(session: &'a Session, home: &'a Path, around: Around, data: &'a str, use_reserve: bool) -> Self {
-        Conditions { session, home, around, data, use_reserve, allow_self: false, is_alone: true }
+        Conditions { session, home, around, data, use_reserve, allow_self: false }
     }
 
     /// Checked pre-send checks for a single provider, matching `cli_common.pre_send_checks`.
@@ -740,34 +729,5 @@ impl<'a> Conditions<'a> {
             tokens,
             warnings,
         )
-    }
-
-    /// Everything has to be right before a provider gets the question, one of so many paid calls that may read so many
-    /// tokens each. Inside, a warning to show.
-    pub fn check(&self, client: &Client, planned: usize, tokens: usize) -> Option<Option<String>> {
-        if client.is_simulated() {
-            return Some(None);
-        }
-        let (session, provider) = (self.session, &client.provider);
-        let must = |right: bool| right.then_some(());
-        must(plans::allowed_data(session, provider).contains(&self.data))?;
-        let Some(program) = provider.client else {
-            // The engine starts the servers that need it.
-            let has_launcher = plans::launcher(session, self.home, &provider.name)?.is_some();
-            must(!has_launcher || self.is_alone && client.is_up())?;
-            return Some(None);
-        };
-        must(!self.around.is_inside(program))?;
-        must(has_room(session, provider, planned, tokens)?)?;
-        // The client answers both questions by itself, so they are asked at the same time.
-        let (signed_out, warning) = std::thread::scope(|scope| {
-            let signed_out = scope.spawn(|| quota::access(program) == Access::SignedOut);
-            let warning = quota::refresh(session, provider);
-            (signed_out.join().unwrap_or(false), warning)
-        });
-        must(!signed_out)?;
-        let warning = warning?;
-        must(quota::is_above_reserve(session, provider, self.use_reserve)?)?;
-        Some(warning)
     }
 }

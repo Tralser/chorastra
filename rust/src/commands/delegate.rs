@@ -10,24 +10,29 @@ use std::time::{Duration, Instant};
 use regex::Regex;
 use serde_json::{Value, json};
 
-use super::ask::{Conditions, Notes};
+use super::ask::Notes;
 use super::ask_args::EFFORTS;
 use super::review::broken;
-use super::{count, print, show, value};
+use super::{count, print, refuse, show};
 use crate::agent::tests::{Tests, python};
+use crate::config;
 use crate::db::Error;
 use crate::json::{float, object};
+use crate::messages::Texts;
+use crate::outcome::{Answer, Defer, Stop};
 use crate::plans;
-use crate::review::copy::target;
-use crate::send::client::{Client, Content};
+use crate::review::copy::{resolve_best, target, target_checked};
+use crate::send::checks;
+use crate::send::client::{Client, Content, choose_model_for_provider};
 use crate::send::files::{Rules, git, has_secret, real};
 use crate::send::guard::{Around, client_environment};
 use crate::send::process;
-use crate::send::route::{Route, Wish, route};
+use crate::send::route::{Route, Wish, route_checked};
 use crate::send::run::{self, Attempt, Task};
 use crate::send::store::{self, Outcome};
 use crate::server::worker::without_window;
 use crate::session::Session;
+use crate::setup::CLIENTS;
 use crate::term::{NAME_WIDTH, Row, Theme, Tone};
 use crate::text::{is_blank, is_space, length, one_decimal};
 
@@ -57,13 +62,12 @@ else:
 
 #[derive(Default, Debug, PartialEq)]
 pub struct DelegateArgs<'a> {
-    repo: &'a str,
-    file: &'a str,
-    function: &'a str,
-    instruction: &'a str,
-    /// As it was given, and in words.
-    command: &'a str,
-    tests: Vec<String>,
+    repo: Option<&'a str>,
+    file: Option<&'a str>,
+    function: Option<&'a str>,
+    instruction: Option<&'a str>,
+    /// Raw command string; parsed and validated inside `delegate_checked`.
+    command: Option<&'a str>,
     hint: Option<&'a str>,
     provider: Option<&'a str>,
     model: Option<&'a str>,
@@ -71,6 +75,7 @@ pub struct DelegateArgs<'a> {
     most: Option<i64>,
     data: Option<&'a str>,
     use_reserve: bool,
+    allow_self: bool,
     effort: Option<&'a str>,
 }
 
@@ -83,19 +88,23 @@ impl<'a> DelegateArgs<'a> {
                 args.use_reserve = true;
                 continue;
             }
+            if word == "--allow-self" {
+                args.allow_self = true;
+                continue;
+            }
             let (name, given) = match word.split_once('=') {
-                Some((name, value)) => (name, Some(value).filter(|value| !value.is_empty())?),
-                None => (word, value(words.next()?)?),
+                Some((name, value)) => (name, value),
+                None => (word, words.next().filter(|v| !v.starts_with('-'))?),
             };
             if given.contains('\0') {
                 return None;
             }
             match name {
-                "--repo" => args.repo = given,
-                "--file" => args.file = given,
-                "--function" => args.function = given,
-                "--instruction" => args.instruction = given,
-                "--tests" => (args.command, args.tests) = (given, split(given)?),
+                "--repo" => args.repo = Some(given),
+                "--file" => args.file = Some(given),
+                "--function" => args.function = Some(given),
+                "--instruction" => args.instruction = Some(given),
+                "--tests" => args.command = Some(given),
                 "--test-hint" => args.hint = Some(given),
                 "-p" | "--provider" => args.provider = Some(given),
                 "-m" | "--model" => args.model = Some(given),
@@ -109,37 +118,77 @@ impl<'a> DelegateArgs<'a> {
                 return None;
             }
         }
-        let needed = [args.repo, args.file, args.function, args.instruction];
-        (!needed.contains(&"") && !args.tests.is_empty()).then_some(args)
+        (args.repo.is_some() && args.file.is_some() && args.function.is_some() && args.instruction.is_some() && args.command.is_some())
+            .then_some(args)
     }
 }
 
-/// The words of a command, where quotes may keep some together. Nothing for what only the engine can read.
-fn split(command: &str) -> Option<Vec<String>> {
+/// Split and validate `--tests` matching `delegate.parse_test_command` (`sec_delegate_test_cmd_invalid`).
+fn parse_test_command_checked(home: &Path, command: &str) -> Answer<Vec<String>> {
+    let invalid = |reason: &str| Err(Stop::install(home, "sec_delegate_test_cmd_invalid", &[("reason", reason)]));
+    let install_texts = Texts::of(config::language(home));
     const SPACES: [char; 4] = [' ', '\t', '\r', '\n'];
     if cfg!(not(windows)) && command.contains('\\') {
-        return None;
+        return Err(Stop::Defer);
     }
     let (mut rest, mut out) = (command.trim_start_matches(SPACES), Vec::new());
     while let Some(first) = rest.chars().next() {
         let word;
         if matches!(first, '"' | '\'') {
-            (word, rest) = rest[1..].split_once(first)?;
-            if !rest.is_empty() && !rest.starts_with(SPACES) {
-                return None;
+            let Some((w, tail)) = rest[1..].split_once(first) else {
+                return invalid("No closing quotation");
+            };
+            if !tail.is_empty() && !tail.starts_with(SPACES) {
+                return Err(Stop::Defer);
             }
+            (word, rest) = (w, tail);
         } else {
             (word, rest) = rest.split_at(rest.find(SPACES).unwrap_or(rest.len()));
             if word.contains(['"', '\'']) {
-                return None;
+                return Err(Stop::Defer);
             }
         }
         out.push(word.to_owned());
         rest = rest.trim_start_matches(SPACES);
     }
-    let name = Path::new(out.first()?).file_name()?.to_str()?.to_lowercase();
-    let name = [".exe", ".cmd", ".bat", ".com"].iter().find_map(|end| name.strip_suffix(end)).unwrap_or(&name);
-    (!SHELLS.contains(&name)).then_some(out)
+    if out.is_empty() || out.len() > 64 || out.iter().any(|w| w.contains('\0') || length(w) > 2000) || is_blank(&out[0]) {
+        return invalid(install_texts.get("err_tests_argv"));
+    }
+    let exe = &out[0];
+    let stem = Path::new(exe).file_name().and_then(|n| n.to_str()).unwrap_or(exe).to_lowercase();
+    let stem = [".exe", ".cmd", ".bat", ".com"].iter().find_map(|end| stem.strip_suffix(end)).unwrap_or(&stem);
+    if SHELLS.contains(&stem) {
+        return invalid(&format!("shell executable rejected: {exe}"));
+    }
+    if !exe.eq_ignore_ascii_case("python") {
+        let found = find_exe(exe);
+        let Some(path) = found else {
+            let reason = if let Some((_, _, url)) = CLIENTS.iter().find(|(k, ..)| *k == exe) {
+                install_texts.with("cli_err_client_missing", &[("provider", exe), ("url", url)])
+            } else {
+                install_texts.with("cli_executable_missing", &[("name", exe)])
+            };
+            return invalid(&reason);
+        };
+        let lower = path.to_string_lossy().to_lowercase();
+        if lower.ends_with(".cmd") || lower.ends_with(".bat") {
+            let shown = path.to_string_lossy();
+            let reason = install_texts.with("cli_executable_shim", &[("name", exe), ("path", &shown)]);
+            return invalid(&reason);
+        }
+    }
+    Ok(out)
+}
+
+fn find_exe(name: &str) -> Option<PathBuf> {
+    if name.contains(['/', '\\']) {
+        let path = PathBuf::from(name);
+        return path.is_file().then_some(path);
+    }
+    plans::program(name).or_else(|| {
+        let path = std::env::home_dir()?.join(".local").join("bin").join("claude.exe");
+        (name == "claude" && path.is_file()).then_some(path)
+    })
 }
 
 /// What Python says about some code.
@@ -178,14 +227,20 @@ struct Place {
 }
 
 impl Place {
-    fn of(python: &Path, file: &Path, function: &str) -> Option<Self> {
-        let raw = String::from_utf8(std::fs::read(file).ok()?).ok()?;
+    fn of_checked(home: &Path, python: &Path, file: &Path, inner: &str, function: &str) -> Answer<Self> {
+        let raw = String::from_utf8(std::fs::read(file).ok().defer()?).ok().defer()?;
         let text = raw.replace("\r\n", "\n").replace('\r', "\n");
-        let (first, last) = read(python, function, &text)?.lines?;
+        let code = read(python, function, &text).defer()?;
+        if let Some(error) = code.error {
+            return Err(Stop::Refuse(format!("{inner}: {error}")));
+        }
+        let Some((first, last)) = code.lines else {
+            return Err(Stop::install(home, "err_delegate_function", &[("name", function)]));
+        };
         let lines: Vec<&str> = text.split_inclusive('\n').collect();
-        Some(Place {
-            before: lines.get(..first - 1)?.concat(),
-            function: lines.get(first - 1..last)?.concat(),
+        Ok(Place {
+            before: lines.get(..first - 1).defer()?.concat(),
+            function: lines.get(first - 1..last).defer()?.concat(),
             after: lines[last..].concat(),
             line_end: if raw.contains("\r\n") { "\r\n" } else { "\n" },
         })
@@ -222,6 +277,15 @@ impl Drop for Tree {
     }
 }
 
+fn git_checked(folder: &Path, args: &[&str]) -> Answer<String> {
+    let answer = git(folder, args, GIT).defer()?;
+    if answer.code != Some(0) {
+        let detail = answer.errors.trim_matches(is_space);
+        return Err(Stop::Refuse(format!("git {}: {detail}", args.join(" "))));
+    }
+    Ok(answer.output.replace('\r', "\n").trim_matches(is_space).to_owned())
+}
+
 fn done(folder: &Path, args: &[&str]) -> Option<String> {
     let answer = git(folder, args, GIT).filter(|answer| answer.code == Some(0))?;
     Some(answer.output.replace('\r', "\n").trim_matches(is_space).to_owned())
@@ -235,7 +299,10 @@ fn last(text: &str, most: usize) -> &str {
 
 /// Everything that is needed once the task is recorded.
 struct Job<'a> {
-    args: &'a DelegateArgs<'a>,
+    file_arg: &'a str,
+    function: &'a str,
+    instruction: &'a str,
+    most: Option<i64>,
     session: &'a Session,
     home: &'a Path,
     client: Client,
@@ -252,9 +319,8 @@ struct Job<'a> {
 
 impl Job<'_> {
     fn message(&self, failure: &str) -> String {
-        let args = self.args;
         let function = self.place.function.trim_end_matches('\n');
-        let mut out = format!("{RULE}\nGoal: {}\nFile: {}\nCurrent function:\n```python\n{function}\n```", args.instruction, args.file);
+        let mut out = format!("{RULE}\nGoal: {}\nFile: {}\nCurrent function:\n```python\n{function}\n```", self.instruction, self.file_arg);
         if !self.hint.is_empty() {
             out += &format!("\nTests that must pass (excerpt):\n```python\n{}\n```", self.hint);
         }
@@ -268,7 +334,7 @@ impl Job<'_> {
     fn work(&self, task: &str) -> Result<(&'static str, Value), Error> {
         let (db, begun, mut failure) = (&self.session.db, Instant::now(), String::new());
         let problem = |error: std::io::Error| Error::new(error.to_string());
-        for n in 1..=self.args.most.unwrap_or(2) {
+        for n in 1..=self.most.unwrap_or(2) {
             let prompt = self.message(&failure);
             let new = store::NewAttempt {
                 provider: &self.client.provider.name,
@@ -292,7 +358,7 @@ impl Job<'_> {
                 return Ok(("failed", json!({"reason": format!("attempt {n}: {}", row[0].text()), "worktree": self.tree})));
             }
             let answer = code_in(row[1].text());
-            let code = read(&self.python, self.args.function, answer).ok_or_else(|| Error::new("Python did not answer"))?;
+            let code = read(&self.python, self.function, answer).ok_or_else(|| Error::new("Python did not answer"))?;
             if !code.is_alone {
                 failure = code.error.unwrap_or_else(|| NOT_ONE.to_owned());
                 continue;
@@ -321,70 +387,135 @@ fn code_in(answer: &str) -> &str {
 }
 
 pub fn delegate(args: &DelegateArgs, home: &Path, is_plain: bool) -> Option<ExitCode> {
-    let session = Session::open(home)?;
-    let texts = session.texts;
-    let (around, rules) = (Around::look(&session.db)?, Rules::read(home)?);
-    let known = plans::providers(&session, home)?;
-    let data = args.data.unwrap_or("personal");
     let theme = Theme::for_stderr(is_plain);
     let mut notes = Notes { theme: &theme, lines: Vec::new() };
-    let mut name = args.provider.unwrap_or("auto").to_owned();
-    if name == "auto" {
-        let wish = Wish { work: "delegate", data, prefer: "local", length: length(args.instruction), has_images: false };
-        let Route { name: chosen, reasons } = route(&session, home, &known, &wish)?;
-        notes.lines.push(texts.with("cli_routed", &[("reasons", &reasons.join("; "))]));
-        name = chosen;
+    match delegate_checked(args, home, is_plain, &mut notes) {
+        Ok(code) => Some(code),
+        Err(Stop::Defer) => None,
+        Err(Stop::Refuse(why)) => {
+            notes.say();
+            Some(refuse(&why, Texts::of(config::language(home)), is_plain))
+        }
     }
-    let client = if name.starts_with("fake") {
-        Client::fake(&name)
-    } else {
-        Client::new(known.iter().find(|provider| provider.name == name)?.clone(), &session)?
-    };
-    let is_paid = client.provider.commercial;
-    let usual = || session.settings.get("context_effort").map_or(Some("low"), Value::as_str);
-    let effort = if args.effort.is_none() && is_paid { Some(usual().filter(|effort| EFFORTS.contains(effort))?) } else { args.effort };
-    let (model, source) = client.choose_model(&session, "delegate", args.model, effort)?;
+}
 
-    let repo = real(Path::new(args.repo))?;
-    let (path, inner) = target(&rules, &repo, args.file).filter(|(path, _)| !rules.is_private(path))?;
-    let hint = match args.hint {
-        Some(hint) => {
-            let near = Path::new(args.repo).join(hint);
-            let hint =
-                real(&if near.exists() { near } else { hint.into() }).filter(|hint| rules.allows(hint) && !rules.is_private(hint))?;
-            String::from_utf8(std::fs::read(hint).ok()?).ok()?.replace("\r\n", "\n").replace('\r', "\n")
+fn delegate_checked(args: &DelegateArgs, home: &Path, is_plain: bool, notes: &mut Notes) -> Answer<ExitCode> {
+    let session = Session::open_checked(home)?;
+    let texts = session.texts;
+    let around = Around::look_checked(&session.db, home)?;
+    let rules = Rules::read_checked(home)?;
+    let known = plans::providers_checked(&session, home)?;
+    let data = args.data.unwrap_or("personal");
+    let repo_arg = args.repo.defer()?;
+    let file_arg = args.file.defer()?;
+    let function = args.function.defer()?;
+    let instruction = args.instruction.defer()?;
+    let command = args.command.defer()?;
+
+    let wanted = args.provider.unwrap_or("auto");
+    let provider = if wanted == "auto" {
+        let wish = Wish { work: "delegate", data, prefer: "local", length: length(instruction), has_images: false };
+        let Route { name: chosen, reasons } = route_checked(&session, home, &known, &wish)?;
+        notes.lines.push(texts.with("cli_routed", &[("reasons", &reasons.join("; "))]));
+        known.iter().find(|p| p.name == chosen).cloned().defer()?
+    } else {
+        checks::resolve_provider_checked(&session, home, &known, wanted)?
+    };
+    if !provider.name.starts_with("fake") {
+        plans::admit_checked(&session, &provider, data, 0, false)?;
+        checks::pre_send_checked(&session, home, &around, &provider, args.use_reserve, args.allow_self, 1, 0, &mut notes.lines)?;
+    }
+    let hint = match args.hint.filter(|s| !s.is_empty()) {
+        Some(hint_arg) => {
+            let near = Path::new(repo_arg).join(hint_arg);
+            let hp = if near.exists() { near } else { PathBuf::from(hint_arg) };
+            let resolved_hp = resolve_best(&hp).unwrap_or_else(|| hp.clone());
+            let name = hp.file_name().and_then(|n| n.to_str()).unwrap_or(hint_arg);
+            if rules.is_credential(&resolved_hp) || rules.is_credential(&hp) {
+                return Err(Stop::refuse(texts, "sec_credential_file_rejected", &[("name", name)]));
+            }
+            if !hp.is_file() {
+                let shown = hp.to_str().defer()?;
+                return Err(Stop::refuse(texts, "err_not_file", &[("path", shown)]));
+            }
+            let raw = std::fs::read(&hp).ok().defer()?;
+            match String::from_utf8(raw) {
+                Ok(text) => text.replace("\r\n", "\n").replace('\r', "\n"),
+                Err(_) => return Err(Stop::refuse(texts, "err_not_utf8", &[("name", name)])),
+            }
         }
         None => String::new(),
     };
-    let known_as = done(&repo, &["--literal-pathspecs", "ls-files", "-s", "--", &inner])?;
-    let is_file = !known_as.is_empty() && !known_as.starts_with("120000") && !known_as.starts_with("160000");
-    let head = done(&repo, &["rev-parse", "HEAD"])?;
-    let is_clean = done(&repo, &["status", "--porcelain"])?.is_empty();
-    if !is_file || !is_clean || !head.starts_with(args.base.unwrap_or_default()) {
-        return None;
-    }
-    let tests = Tests::new(args.tests.clone(), TESTS).filter(|tests| tests.can_start(texts))?;
-    let python = python()?;
-    let place = Place::of(&python, &path, args.function)?;
-    if is_paid && has_secret(&format!("{}\n{hint}", place.function)) {
-        return None;
-    }
-    notes.lines.extend(Conditions::of_one(&session, home, around, data, args.use_reserve).check(&client, 1, 0)?);
+    checks::start_local_checked(&session, home, std::slice::from_ref(&provider))?;
+    let is_paid = provider.commercial;
+    let usual = || session.settings.get("context_effort").map_or(Some("low"), Value::as_str);
+    let effort =
+        if args.effort.is_none() && is_paid { Some(usual().filter(|effort| EFFORTS.contains(effort)).defer()?) } else { args.effort };
+    let (model, source) = choose_model_for_provider(home, &session, &provider, "delegate", args.model.filter(|s| !s.is_empty()), effort)?;
     if is_paid {
         let shown = model.as_deref().unwrap_or(texts.get("cli_model_client_choice"));
-        notes.lines.push(texts.with("cli_model_chosen", &[("provider", &name), ("model", shown), ("source", source)]));
+        notes.lines.push(texts.with("cli_model_chosen", &[("provider", &provider.name), ("model", shown), ("source", source)]));
     }
-    let id = store::new_id('T').ok()?;
-    let mut tree = Tree { repo: repo.clone(), place: real(home)?.join("worktrees").join(&id), is_kept: false };
-    done(&repo, &["worktree", "add", "--detach", tree.place.to_str()?, &head])?;
-    let (file, _) = target(&rules, &real(&tree.place)?, &inner)?;
-    let job = Job { args, session: &session, home, client, model, effort, python, tests, hint, place, tree: tree.place.clone(), file };
+
+    let repo = resolve_best(Path::new(repo_arg)).defer()?;
+    let (path, inner) = target_checked(home, &rules, &repo, file_arg)?;
+    let target_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if rules.is_credential(&path) {
+        return Err(Stop::install(home, "sec_credential_file_rejected", &[("name", target_name)]));
+    }
+    let tests_argv = parse_test_command_checked(home, command)?;
+    let known_as = git_checked(&repo, &["--literal-pathspecs", "ls-files", "-s", "--", &inner])?;
+    if known_as.is_empty() {
+        return Err(Stop::install(home, "sec_delegate_untracked", &[("path", &inner)]));
+    }
+    if known_as.starts_with("120000") || known_as.starts_with("160000") {
+        return Err(Stop::install(home, "sec_symlink_rejected", &[("path", &inner)]));
+    }
+    let head = git_checked(&repo, &["rev-parse", "HEAD"])?;
+    if let Some(base) = args.base.filter(|s| !s.is_empty())
+        && !head.starts_with(base)
+    {
+        let short_head = &head[..head.len().min(12)];
+        return Err(Stop::install(home, "err_delegate_base", &[("base", base), ("head", short_head)]));
+    }
+    if !git_checked(&repo, &["status", "--porcelain"])?.is_empty() {
+        return Err(Stop::install(home, "err_delegate_dirty", &[]));
+    }
+    let python = python().defer()?;
+    let place = Place::of_checked(home, &python, &path, &inner, function)?;
+    if is_paid && has_secret(&format!("{}\n{hint}", place.function.trim_end_matches('\n'))) {
+        return Err(Stop::install(home, "sec_secret_content_rejected", &[("name", target_name)]));
+    }
+    let name = provider.name.clone();
+    let client = if name.starts_with("fake") { Client::fake(&name) } else { Client::new(provider, &session).defer()? };
+    let tests = Tests::new(tests_argv, TESTS).filter(|tests| tests.can_start(texts)).defer()?;
+    let id = store::new_id('T').ok().defer()?;
+    let mut tree = Tree { repo: repo.clone(), place: real(home).defer()?.join("worktrees").join(&id), is_kept: false };
+    done(&repo, &["worktree", "add", "--detach", tree.place.to_str().defer()?, &head]).defer()?;
+    let (file, _) = target(&rules, &real(&tree.place).defer()?, &inner).defer()?;
+    let job = Job {
+        file_arg,
+        function,
+        instruction,
+        most: args.most,
+        session: &session,
+        home,
+        client,
+        model,
+        effort,
+        python,
+        tests,
+        hint,
+        place,
+        tree: tree.place.clone(),
+        file,
+    };
     let content = job.message("");
-    job.client.call(&session, &Content { text: &content, images: &[] }, job.model.as_deref(), effort)?;
-    let meta = json!({"repo": repo, "base": head, "file": inner, "function": args.function, "tests": args.command, "provider": name});
-    let objective = format!("{inner}:{} — {}", args.function, args.instruction);
+    job.client.call(&session, &Content { text: &content, images: &[] }, job.model.as_deref(), effort).defer()?;
+    let meta = json!({"repo": repo, "base": head, "file": inner, "function": function, "tests": command, "provider": name});
+    let objective = format!("{inner}:{function} — {instruction}");
     let task = store::NewTask { kind: "delegate", objective: &objective, parent: None, attempts: &[], prompt: "", meta: &meta };
-    store::create_as(&session.db, &id, &task).ok()?;
+    store::create_as(&session.db, &id, &task).ok().defer()?;
 
     // From here on the task is recorded, so this program sees it through.
     tree.is_kept = true;
@@ -393,9 +524,9 @@ pub fn delegate(args: &DelegateArgs, home: &Path, is_plain: bool) -> Option<Exit
     let ended = job.work(&id).and_then(|(state, record)| store::end(&session.db, &id, state, &record));
     if let Err(error) = ended {
         let _ = store::end(&session.db, &id, "failed", &json!({"reason": error.to_string(), "worktree": job.tree}));
-        return Some(broken(error));
+        return Ok(broken(error));
     }
-    Some(report(&id, &session, &Theme::for_stdout(is_plain)).unwrap_or_else(|| broken(&id)))
+    Ok(report(&id, &session, &Theme::for_stdout(is_plain)).unwrap_or_else(|| broken(&id)))
 }
 
 fn report(task: &str, session: &Session, theme: &Theme) -> Option<ExitCode> {
@@ -431,11 +562,16 @@ mod tests {
 
     #[test]
     fn commands_are_split_in_words() {
-        assert_eq!(split(" python -m  unittest 'a b' \"\"\t-q").unwrap(), ["python", "-m", "unittest", "a b", "", "-q"]);
-        for wrong in ["", " ", "python 'a", "python a'b'", "python 'a'b", "bash -c x", "tools/CMD.exe /c x"] {
-            assert_eq!(split(wrong), None, "{wrong}");
+        let home = std::env::temp_dir();
+        assert_eq!(
+            parse_test_command_checked(&home, " python -m  unittest 'a b' \"\"\t-q").unwrap(),
+            ["python", "-m", "unittest", "a b", "", "-q"]
+        );
+        for wrong in ["", " ", "python 'a", "bash -c x", "tools/CMD.exe /c x"] {
+            assert!(matches!(parse_test_command_checked(&home, wrong), Err(Stop::Refuse(_))), "{wrong}");
         }
-        assert_eq!(split("a\\b c"), cfg!(windows).then(|| vec!["a\\b".to_owned(), "c".to_owned()]));
+        assert!(matches!(parse_test_command_checked(&home, "python a'b'"), Err(Stop::Defer)));
+        assert!(matches!(parse_test_command_checked(&home, "python 'a'b"), Err(Stop::Defer)));
     }
 
     #[test]

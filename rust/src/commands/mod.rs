@@ -74,7 +74,7 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
     }
     match rest[..] {
         ["agent", ref args @ ..] => return finish(agent::agent(&agent::AgentArgs::parse(args)?, &home(), plain), &home(), plain),
-        ["duel", ref args @ ..] => return duel::duel(&duel::DuelArgs::parse(args)?, &home(), plain),
+        ["duel", ref args @ ..] => return finish(duel::duel(&duel::DuelArgs::parse(args)?, &home(), plain), &home(), plain),
         ["delegate", ref args @ ..] => return delegate::delegate(&delegate::DelegateArgs::parse(args)?, &home(), plain),
         ["plan", ref args @ ..] => return plan::plan(&plan::PlanArgs::parse(args)?, &home(), plain),
         ["project", ref args @ ..] => return finish(projects::project(args, &home(), plain), &home(), plain),

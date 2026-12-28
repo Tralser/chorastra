@@ -237,14 +237,6 @@ impl Client {
         Some(Client { provider, kind })
     }
 
-    /// Whether its server is running. The clients of the plans need none.
-    pub fn is_up(&self) -> bool {
-        match &self.kind {
-            Kind::Local { url, style, .. } => super::local::is_up(url, style),
-            _ => true,
-        }
-    }
-
     pub fn is_simulated(&self) -> bool {
         matches!(self.kind, Kind::Fake { .. })
     }
