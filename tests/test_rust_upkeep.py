@@ -78,6 +78,9 @@ class SameSteps(unittest.TestCase):
 
     def left(self, root: Path, home: Path, said: list) -> dict:
         """Everything that is stored, without the time of now and the name of the folder."""
+        def recent(found):          # a minute can end between one program and the other
+            return "<now>" if abs(time.mktime(time.strptime(found[0], "%Y-%m-%d %H:%M")) - time.time()) < 900 else found[0]
+
         def settle(value):
             if isinstance(value, float) and abs(value - time.time()) < 900 and value != SEEN:
                 return "<now>"
@@ -86,6 +89,7 @@ class SameSteps(unittest.TestCase):
             if isinstance(value, str):
                 for own in (str(root), str(root).replace("\\", "/"), str(root).replace("\\", "\\\\")):
                     value = value.replace(own, "<root>")
+                value = re.sub(r"\d{4}-\d\d-\d\d \d\d:\d\d(?=\r?\n)", recent, value)
                 return re.sub(r"provider-setup-\w+", "provider-setup-<n>", value)
             return [settle(item) for item in value] if isinstance(value, (list, tuple)) else value
         with closing(sqlite3.connect(home / "chorastra.db")) as c:
