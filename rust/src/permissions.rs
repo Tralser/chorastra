@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 use crate::chats::is_letter;
 use crate::disk;
 use crate::json::pretty;
+use crate::outcome::{Answer, Defer, Stop};
 
 pub const TOOLS: [&str; 5] = ["Read", "Glob", "Grep", "Edit", "Write"];
 /// What an agent may do, as the user writes it and as it is stored.
@@ -17,17 +18,36 @@ const KNOWN: [&str; 8] =
 
 /// The rules of every project. Nothing when the file is damaged.
 pub fn read(home: &Path) -> Option<Map<String, Value>> {
+    read_checked(home).ok()
+}
+
+/// Checked `permisos.json` loader matching `permissions.load` (`err_json_object` for non-object JSON; IO/parse defers).
+pub fn read_checked(home: &Path) -> Answer<Map<String, Value>> {
     let path = home.join("permisos.json");
     if !path.exists() {
-        return Some(Map::new());
+        return Ok(Map::new());
     }
-    serde_json::from_slice(&std::fs::read(path).ok()?).ok()
+    let raw = std::fs::read(&path).defer()?;
+    let value: Value = serde_json::from_slice(&raw).defer()?;
+    match value {
+        Value::Object(map) => Ok(map),
+        _ => Err(Stop::install(home, "err_json_object", &[("path", &path.to_string_lossy())])),
+    }
 }
 
 /// A project that can have rules, by its name.
 pub fn name(project: &str) -> Option<&str> {
     let fits = |ch| is_letter(ch) || matches!(ch, '.' | '-');
     ((1..=40).contains(&project.chars().count()) && project.chars().all(fits)).then_some(project)
+}
+
+/// Validate a project name for `permisos.json` matching `permissions._validate_project` (`[\w.-]{1,40}`).
+pub fn check_project<'a>(home: &Path, project: &'a str) -> Answer<&'a str> {
+    let is_word = |ch: char| ch == '_' || ch.is_alphanumeric() || matches!(ch, '.' | '-');
+    if project.is_empty() || project.chars().count() > 40 || !project.chars().all(is_word) {
+        return Err(Stop::install(home, "err_project", &[("name", project)]));
+    }
+    name(project).defer()
 }
 
 /// The rules of one project, with the usual ones for what it does not say.
@@ -45,9 +65,9 @@ pub fn save(home: &Path, mut all: Map<String, Value>, project: &str, rules: &Map
     disk::replace(&home.join("permisos.json"), (pretty(&Value::Object(all)) + "\n").as_bytes())
 }
 
-/// The stored name of a mode.
+/// The stored name of a mode (accepts English and Spanish names).
 pub fn mode(named: &str) -> Option<&'static str> {
-    MODES.iter().find(|(name, _)| *name == named).map(|(_, stored)| *stored)
+    MODES.iter().find(|(name, stored)| *name == named || *stored == named).map(|(_, stored)| *stored)
 }
 
 /// The official options that hold a client to a mode. Nothing for a mode that cannot be asked of it.
@@ -86,4 +106,30 @@ pub fn options(client: &str, mode: &str, tools: Option<&[&str]>) -> Option<Vec<S
         ],
     };
     Some(words.into_iter().map(str::to_owned).collect())
+}
+
+/// Checked version of `options` matching `permissions.flags` refusals (`err_mode`, `err_tools_list`, `err_tools_empty`).
+pub fn options_checked(home: &Path, client: &str, mode: &str, tools: Option<&Value>) -> Answer<Vec<String>> {
+    if !matches!(mode, "preguntar" | "lectura" | "edicion" | "plan") {
+        return Err(Stop::install(home, "err_mode", &[("mode", mode)]));
+    }
+    let list: Option<Vec<&str>> = match tools {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(items)) => Some(items.iter().map(|v| v.as_str().unwrap_or("")).collect()),
+        Some(_) => {
+            if client == "claude" {
+                return Err(Stop::install(home, "err_tools_list", &[]));
+            }
+            None
+        }
+    };
+    if client == "claude"
+        && let Some(chosen) = &list
+    {
+        let usual: &[&str] = if mode == "edicion" { &["Read", "Edit", "Write", "Glob", "Grep"] } else { &["Read", "Glob", "Grep"] };
+        if !usual.iter().any(|t| chosen.contains(t)) {
+            return Err(Stop::install(home, "err_tools_empty", &[("mode", mode)]));
+        }
+    }
+    options(client, mode, list.as_deref()).defer()
 }

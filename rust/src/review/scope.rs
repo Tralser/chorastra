@@ -1,7 +1,10 @@
 //! Which files an agent may change, as its project or its task say.
 
+use std::path::Path;
+
 use serde_json::{Value, json};
 
+use crate::outcome::{Answer, Stop};
 use crate::text::is_space;
 
 /// A file out of reach, and the pattern that decides it.
@@ -22,19 +25,28 @@ fn relative(path: &str) -> String {
     path.trim_start_matches("./").to_owned()
 }
 
-/// Patterns written the same way. Nothing for one that leaves the folder or that only the engine reads.
-pub fn normalize<'a>(patterns: impl IntoIterator<Item = &'a str>) -> Option<Vec<String>> {
+/// Checked version of `normalize` matching `workcopy.normalize_patterns`.
+pub fn normalize_checked<'a>(home: &Path, patterns: impl IntoIterator<Item = &'a str>) -> Answer<Vec<String>> {
     let mut out = Vec::new();
-    for pattern in patterns {
-        let pattern = relative(pattern.trim_matches(is_space));
-        if pattern.is_empty() || pattern.starts_with('/') || pattern.contains(['\0', '[']) || pattern.split('/').any(|part| part == "..") {
-            return None;
+    for raw in patterns {
+        if raw.contains('\0') {
+            return Err(Stop::Defer);
+        }
+        let mut pattern = raw.trim_matches(is_space).replace('\\', "/");
+        while let Some(rest) = pattern.strip_prefix("./") {
+            pattern = rest.to_owned();
+        }
+        if pattern.is_empty() || pattern.starts_with('/') || pattern.split('/').any(|part| part == "..") {
+            return Err(Stop::install(home, "scope_err_invalid_pattern", &[("pattern", raw)]));
+        }
+        if pattern.contains('[') {
+            return Err(Stop::Defer);
         }
         if !out.contains(&pattern) {
             out.push(pattern);
         }
     }
-    Some(out)
+    Ok(out)
 }
 
 /// `*` is any text, also with folders, and `?` any character.
@@ -99,9 +111,11 @@ mod tests {
         ] {
             assert_eq!(covers(pattern, path), expected, "{pattern} {path}");
         }
-        assert_eq!(normalize([" .\\src\\* ", "./src/*", "b"]), Some(vec!["src/*".to_owned(), "b".to_owned()]));
-        for wrong in ["", " ", "/a", "a/../b", "a[b]", "./"] {
-            assert_eq!(normalize([wrong]), None, "{wrong}");
+        let home = Path::new(".");
+        assert_eq!(normalize_checked(home, [" .\\src\\* ", "./src/*", "b"]), Ok(vec!["src/*".to_owned(), "b".to_owned()]));
+        for wrong in ["", " ", "/a", "a/../b", "./"] {
+            assert!(matches!(normalize_checked(home, [wrong]), Err(Stop::Refuse(_))), "{wrong}");
         }
+        assert_eq!(normalize_checked(home, ["a[b]"]), Err(Stop::Defer));
     }
 }

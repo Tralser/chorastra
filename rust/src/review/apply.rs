@@ -9,12 +9,13 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-use super::copy::{Work, target};
+use super::copy::{Work, target_checked};
 use super::diff::{File, Hunk, Status};
 use crate::clock::{compact, now};
 use crate::disk;
 use crate::json::pretty;
 use crate::messages::Texts;
+use crate::outcome::{Answer, Defer, Stop};
 use crate::send::files::Rules;
 use crate::send::hash;
 
@@ -79,9 +80,14 @@ fn build(base: &[u8], chosen: &[&Hunk]) -> Option<Vec<u8>> {
 
 /// Check every file. Nothing when one of them may not be written.
 pub fn plan<'a>(work: &Work, rules: &Rules, files: &'a [File], selection: &Selection) -> Option<Plan<'a>> {
+    plan_checked(Path::new("."), work, rules, files, selection).ok()
+}
+
+/// Checked version of `plan` matching `workcopy.apply` validation and refusal messages.
+pub fn plan_checked<'a>(home: &Path, work: &Work, rules: &Rules, files: &'a [File], selection: &Selection) -> Answer<Plan<'a>> {
     let mut chosen: Vec<(String, PathBuf, Option<Vec<i64>>)> = Vec::new();
     for (path, blocks) in selection {
-        let (path, name) = target(rules, &work.folder, path)?;
+        let (path, name) = target_checked(home, rules, &work.folder, path)?;
         match chosen.iter_mut().find(|(known, ..)| *known == name) {
             Some((_, _, Some(known))) if blocks.is_some() => known.extend(blocks.iter().flatten()),
             Some((_, _, known)) => *known = None,
@@ -90,24 +96,26 @@ pub fn plan<'a>(work: &Work, rules: &Rules, files: &'a [File], selection: &Selec
     }
     let changed = |name: &str| files.iter().find(|file| file.path == name);
     let known: Vec<&File> = chosen.iter().filter_map(|(name, ..)| changed(name)).collect();
-    if known.iter().any(|file| file.is_link || file.is_module || file.status != Status::Deleted && !work.holds(&file.path)) {
-        return None;
+    for file in &known {
+        if file.is_link || file.is_module || (file.status != Status::Deleted && !work.holds(&file.path)) {
+            return Err(Stop::install(home, "sec_symlink_rejected", &[("path", &file.path)]));
+        }
     }
     let wanted: Vec<(&str, bool)> = known.iter().flat_map(|file| [(file.path.as_str(), true), (file.path.as_str(), false)]).collect();
-    let mut contents = work.contents(&wanted)?.into_iter();
+    let mut contents = work.contents(&wanted).defer()?.into_iter();
     let mut plan = Plan { steps: Vec::new(), conflicts: Vec::new(), files: files.len() };
     for (name, path, blocks) in chosen {
         let Some(file) = changed(&name) else {
             plan.conflicts.push((name, "conflict_unchanged"));
             continue;
         };
-        let (base, new) = (contents.next()?, contents.next()?);
+        let (base, new) = (contents.next().defer()?, contents.next().defer()?);
         let is_new = file.status == Status::Added;
         let Some(base) = (if is_new { Some(Vec::new()) } else { base }) else {
             plan.conflicts.push((file.path.clone(), "conflict_base"));
             continue;
         };
-        let before = if path.is_file() { Some(std::fs::read(&path).ok()?) } else { None };
+        let before = if path.is_file() { Some(std::fs::read(&path).defer()?) } else { None };
         let blocks = blocks.filter(|_| file.status != Status::Deleted); // never leaves an empty file
         let problem = match &before {
             _ if is_new && path.exists() => Some("conflict_exists"),
@@ -125,19 +133,22 @@ pub fn plan<'a>(work: &Work, rules: &Rules, files: &'a [File], selection: &Selec
         let ended = |content: Vec<u8>| if is_for_windows { for_windows(&content) } else { content };
         let (after, chosen) = match blocks {
             _ if file.status == Status::Deleted => (None, None),
-            None if file.is_binary => (Some(new?), None),
-            None => (Some(ended(plain(&new?))), None),
+            None if file.is_binary => (Some(new.defer()?), None),
+            None => (Some(ended(plain(&new.defer()?))), None),
             Some(blocks) => {
                 let chosen: Vec<&Hunk> = file.hunks.iter().filter(|hunk| blocks.contains(&hunk.id)).collect();
                 if chosen.is_empty() {
                     continue;
                 }
-                (Some(ended(build(&plain(&base), &chosen)?)), Some(chosen))
+                let Some(built) = build(&plain(&base), &chosen) else {
+                    return Err(Stop::install(home, "err_hunks_overlap", &[("path", &file.path)]));
+                };
+                (Some(ended(built)), Some(chosen))
             }
         };
         plan.steps.push(Step { file, target: path, before, after, chosen });
     }
-    Some(plan)
+    Ok(plan)
 }
 
 /// Where what is replaced is kept, so that it can be undone.

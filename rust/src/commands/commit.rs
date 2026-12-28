@@ -6,12 +6,14 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use super::given::Given;
+use super::print;
 use super::review::{broken, plain};
-use super::{print, value};
 use crate::db::Cell;
 use crate::disk::unique;
 use crate::json::is_set;
-use crate::review::copy::{Work, target};
+use crate::outcome::{Answer, Defer, Stop};
+use crate::review::copy::{Work, target_checked};
 use crate::send::files::{Rules, git, real};
 use crate::send::store::add_all_to_meta;
 use crate::session::Session;
@@ -33,57 +35,58 @@ struct Args<'a> {
 
 impl<'a> Args<'a> {
     fn parse(words: &[&'a str]) -> Option<Self> {
-        let mut args = Args::default();
-        let mut words = words.iter().copied();
-        while let Some(word) = words.next() {
-            match word {
-                "--yes" => args.yes = true,
-                "--message" => args.message = Some(value(words.next()?)?),
-                _ => match word.strip_prefix("--message=") {
-                    Some(message) => args.message = Some(message),
-                    None if args.task.is_none() => args.task = Some(value(word)?),
-                    None => return None,
-                },
-            }
-        }
-        Some(args)
+        let known = [("--yes", "yes", false), ("--si", "yes", false), ("--message", "message", true), ("--mensaje", "message", true)];
+        let given = Given::parse_raw(words, 1..=1, &known)?;
+        Some(Args { task: given.places.first().copied(), message: given.one("message"), yes: given.has("yes") })
     }
 }
 
-/// What Git answers, if it did what it was asked.
-fn done(root: &Path, args: &[&str]) -> Option<String> {
-    Some(git(root, args, PATIENCE).filter(|answer| answer.code == Some(0))?.output)
+/// Run Git and wrap non-zero exit codes as `err_git` PolicyError, matching `task_commit.command`.
+fn done_checked(home: &Path, root: &Path, args: &[&str]) -> Answer<String> {
+    let answer = git(root, args, PATIENCE).defer()?;
+    if answer.code == Some(0) {
+        return Ok(answer.output);
+    }
+    let code = answer.code.defer()?.to_string();
+    let command = args.join(" ");
+    let detail = answer.errors.trim_matches(is_space);
+    Err(Stop::install(home, "err_git", &[("command", &command), ("code", &code), ("detail", detail)]))
 }
 
 /// The same about some files.
-fn about(root: &Path, args: &[&str], files: &[&str]) -> Option<String> {
-    done(root, &[&[BY_NAME], args, &["--"], files].concat())
+fn about_checked(home: &Path, root: &Path, args: &[&str], files: &[&str]) -> Answer<String> {
+    done_checked(home, root, &[&[BY_NAME], args, &["--"], files].concat())
 }
 
-/// What a commit of a task needs. The engine explains why there cannot be one.
+/// What a commit of a task needs, refusing every invalid state in the exact order of `task_commit.prepare`.
 struct Ready {
     root: PathBuf,
     files: Vec<String>,
 }
 
 impl Ready {
-    fn of(work: &Work, rules: &Rules) -> Option<Self> {
-        if work.mode != "worktree" || is_set(work.meta.get("commit")) {
-            return None;
+    fn of(home: &Path, work: &Work, rules: &Rules) -> Answer<Self> {
+        let applied = work.meta.get("applied").and_then(Value::as_object).and_then(|a| a.get("applied")).and_then(Value::as_array);
+        let has_paths = applied.is_some_and(|list| !list.is_empty());
+        if !has_paths || work.mode != "worktree" || !rules.allows(&work.folder) {
+            return Err(Stop::install(home, "cli_commit_err_need_git", &[]));
+        }
+        if is_set(work.meta.get("commit")) {
+            return Err(Stop::install(home, "cli_commit_err_already", &[]));
         }
         let root = work.folder.clone();
-        let top = done(&root, &["rev-parse", "--show-toplevel"])?;
-        if real(Path::new(top.trim_matches(is_space)))? != root {
-            return None;
+        let top = done_checked(home, &root, &["rev-parse", "--show-toplevel"])?;
+        if real(Path::new(top.trim_matches(is_space))).defer()? != root {
+            return Err(Stop::install(home, "cli_commit_err_root", &[]));
         }
         let mut files = Vec::new();
-        for file in work.meta.get("applied")?.get("applied")?.as_array()? {
-            let (_, name) = target(rules, &root, file.as_str()?)?;
+        for file in applied.defer()? {
+            let (_, name) = target_checked(home, rules, &root, file.as_str().defer()?)?;
             if !files.contains(&name) {
                 files.push(name);
             }
         }
-        (!files.is_empty()).then_some(Ready { root, files })
+        Ok(Ready { root, files })
     }
 
     fn names(&self) -> Vec<&str> {
@@ -91,22 +94,22 @@ impl Ready {
     }
 
     /// What would go in, for the user to decide.
-    fn preview(&self, work: &Work, session: &Session, theme: &Theme) -> Option<String> {
+    fn preview(&self, home: &Path, work: &Work, session: &Session, theme: &Theme) -> Answer<String> {
         let texts = session.texts;
-        let branch = done(&self.root, &["branch", "--show-current"])?;
+        let branch = done_checked(home, &self.root, &["branch", "--show-current"])?;
         let branch = Some(branch.trim_matches(is_space)).filter(|branch| !branch.is_empty());
         let tests = work.meta.get("pruebas").filter(|tests| is_set(Some(tests)));
         let tests = tests.and_then(|tests| tests.get("real")).filter(|tests| !tests.is_null());
         let passed = match tests {
             None => None,
-            Some(tests) => Some(tests.get("rc")?.as_i64() == Some(0)),
+            Some(tests) => Some(tests.get("rc").defer()?.as_i64() == Some(0)),
         };
         let tests = texts.get(match passed {
             None => "cli_commit_tests_none",
             Some(true) => "cli_commit_tests_ok",
             Some(false) => "cli_commit_tests_fail",
         });
-        let pending = done(&self.root, &["status", "--porcelain=v1", "--no-renames", "-z"])?;
+        let pending = done_checked(home, &self.root, &["status", "--porcelain=v1", "--no-renames", "-z"])?;
         let is_other = |row: &&str| !row.is_empty() && !self.files.iter().any(|file| row[first(row, 3).len()..] == **file);
         let others = pending.split('\0').filter(is_other).count();
         let (icon, tone) = if passed == Some(true) { (Icon::Local, Tone::Cyan) } else { (Icon::Warn, Tone::Warn) };
@@ -123,24 +126,23 @@ impl Ready {
         }
         out.push(String::new());
         out.extend(theme.summary(&texts.with("cli_commit_confirm_hint", &[("task", &work.task)]), Tone::Cream));
-        Some(out.join("\n"))
+        Ok(out.join("\n"))
     }
 
     /// Make the commit and say which one it is. If Git refuses, everything is left as it was.
-    fn commit(&self, message: &str, author: &str) -> Option<String> {
+    fn commit(&self, home: &Path, message: &str, author: &str) -> Answer<String> {
         let (root, files) = (&self.root, self.names());
-        if !about(root, &["diff", "--cached", "--name-only", "-z"], &files)?.is_empty() {
-            return None;
+        if !about_checked(home, root, &["diff", "--cached", "--name-only", "-z"], &files)?.is_empty() {
+            return Err(Stop::install(home, "cli_commit_err_staged", &[]));
         }
-        let hooks = NoHooks::new()?;
-        let hooks = format!("core.hooksPath={}", hooks.0.to_str()?);
-        let is_done = about(root, &["add"], &files).is_some()
-            && about(root, &["-c", &hooks, "commit", "--only", "-m", message, "-m", author], &files).is_some();
-        if !is_done {
-            about(root, &["reset", "-q", "HEAD"], &files);
-            return None;
+        about_checked(home, root, &["add"], &files)?;
+        let hooks = NoHooks::new().defer()?;
+        let hooks = format!("core.hooksPath={}", hooks.0.to_str().defer()?);
+        if let Err(err) = about_checked(home, root, &["-c", &hooks, "commit", "--only", "-m", message, "-m", author], &files) {
+            let _ = about_checked(home, root, &["reset", "-q", "HEAD"], &files);
+            return Err(err);
         }
-        Some(done(root, &["rev-parse", "HEAD"]).unwrap_or_default().trim_matches(is_space).to_owned())
+        Ok(done_checked(home, root, &["rev-parse", "HEAD"])?.trim_matches(is_space).to_owned())
     }
 }
 
@@ -177,29 +179,38 @@ fn author(session: &Session, task: &str) -> Option<String> {
     Some(format!("Co-Authored-By: {name}{model} <noreply@{domain}>"))
 }
 
-fn is_sound(message: &str) -> bool {
+fn check_message<'a>(home: &Path, message: Option<&'a str>) -> Answer<&'a str> {
+    let Some(message) = message else {
+        return Err(Stop::install(home, "cli_commit_err_message", &[]));
+    };
+    if is_blank(message) || length(message) > LONGEST || message.contains('\0') {
+        return Err(Stop::install(home, "cli_commit_err_message", &[]));
+    }
     let names_author = |line: &&str| line.trim_start_matches(is_space).to_lowercase().starts_with("co-authored-by:");
-    !is_blank(message) && length(message) <= LONGEST && !message.contains('\0') && !lines(message).iter().any(names_author)
+    if lines(message).iter().any(names_author) {
+        return Err(Stop::install(home, "cli_commit_err_coauthor", &[]));
+    }
+    Ok(message.trim_matches(is_space))
 }
 
-pub fn commit(words: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
-    let args = Args::parse(words)?;
-    let (session, rules) = (Session::open(home)?, Rules::read(home)?);
-    let work = Work::of(&session.db, home, &rules, args.task?)?;
-    let ready = Ready::of(&work, &rules)?;
+pub fn commit(words: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
+    let args = Args::parse(words).defer()?;
+    let (session, rules) = (Session::open_checked(home)?, Rules::read_checked(home)?);
+    let work = Work::of_checked(&session.db, home, &rules, session.texts, args.task.defer()?, true)?;
+    let ready = Ready::of(home, &work, &rules)?;
     let (texts, theme) = (session.texts, Theme::for_stdout(is_plain));
     if !args.yes {
-        return Some(print(&ready.preview(&work, &session, &theme)?));
+        return Ok(print(&ready.preview(home, &work, &session, &theme)?));
     }
-    let message = args.message.filter(|message| is_sound(message))?;
-    let sha = ready.commit(message.trim_matches(is_space), &author(&session, &work.task)?)?;
+    let message = check_message(home, args.message)?;
+    let sha = ready.commit(home, message, &author(&session, &work.task).defer()?)?;
     let record = json!({"commit": {"sha": sha, "archivos": Value::from(ready.files)}});
     if let Err(error) = add_all_to_meta(&session.db, &work.task, "agent.commit", record) {
-        return Some(broken(error));
+        return Ok(broken(error));
     }
     let mut out = vec![theme.header(texts.get("cli_commit_title"), &work.task), String::new()];
     out.extend(theme.summary(&texts.with("cli_commit_saved", &[("sha", first(&sha, 12))]), Tone::Cyan));
-    Some(print(&out.join("\n")))
+    Ok(print(&out.join("\n")))
 }
 
 #[cfg(test)]
@@ -211,16 +222,19 @@ mod tests {
         let args = Args::parse(&["T-1", "--message", "Fix it", "--yes"]).unwrap();
         assert_eq!(args, Args { task: Some("T-1"), message: Some("Fix it"), yes: true });
         assert_eq!(Args::parse(&["--message=- a", "T-1"]).unwrap().message, Some("- a"));
-        for words in [&["T-1", "T-2"][..], &["T-1", "--message"], &["T-1", "--message", "-x"], &["T-1", "--si"]] {
+        assert!(Args::parse(&["T-1", "--si"]).unwrap().yes);
+        for words in [&["T-1", "T-2"][..], &["T-1", "--message"], &["T-1", "--message", "-x"]] {
             assert_eq!(Args::parse(words), None, "{words:?}");
         }
     }
 
     #[test]
     fn only_this_program_names_the_author() {
-        assert!(is_sound("Fix it\n\nBy hand") && is_sound(&"x".repeat(LONGEST)));
+        let home = std::env::temp_dir();
+        assert!(check_message(&home, Some("Fix it\n\nBy hand")).is_ok());
+        assert!(check_message(&home, Some(&"x".repeat(LONGEST))).is_ok());
         for wrong in ["", " \n", "a\0", "Fix\n  CO-authored-by: me", &"x".repeat(LONGEST + 1)] {
-            assert!(!is_sound(wrong), "{wrong}");
+            assert!(matches!(check_message(&home, Some(wrong)), Err(Stop::Refuse(_))), "{wrong}");
         }
     }
 }

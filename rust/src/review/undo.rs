@@ -7,11 +7,14 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 
 use super::apply::is_safe;
-use super::copy::{Work, target};
+use super::copy::{Work, crosses_link, target, target_checked};
+use crate::assistant::is_link;
 use crate::clock::now;
 use crate::db::Db;
 use crate::disk;
 use crate::json::{is_set, object, pretty};
+use crate::messages::Texts;
+use crate::outcome::{Answer, Defer, Stop};
 use crate::send::files::{Rules, inner_path, real};
 use crate::send::hash;
 
@@ -64,11 +67,23 @@ pub fn last(db: &Db) -> Option<String> {
     None
 }
 
-/// What was kept of a file, if it is still the same.
-fn kept(folder: &Path, name: Option<&Value>) -> Option<Vec<u8>> {
-    let digest = name?.as_str()?.strip_prefix("blobs/").filter(|name| name.len() == 64 && is_safe(name))?;
-    let (path, _) = inner_path(folder, &format!("blobs/{digest}"))?;
-    std::fs::read(path).ok().filter(|content| hash::whole(content) == digest)
+/// What was kept of a file, if it is still the same. Refuses symlinks along `blob_rel`.
+fn kept_checked(home: &Path, folder: &Path, name: Option<&Value>) -> Answer<Option<Vec<u8>>> {
+    let Some(raw) = name.and_then(Value::as_str) else { return Ok(None) };
+    let Some(digest) =
+        raw.strip_prefix("blobs/").filter(|d| d.len() == 64 && d.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+    else {
+        return Ok(None);
+    };
+    if crosses_link(folder, &["blobs", digest]) {
+        return Err(Stop::install(home, "sec_symlink_rejected", &[("path", raw)]));
+    }
+    let Some((path, _)) = inner_path(folder, raw) else { return Ok(None) };
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let bytes = std::fs::read(&path).defer()?;
+    Ok((hash::whole(&bytes) == digest).then_some(bytes))
 }
 
 /// What to do with one file: what it was, what was applied and what there is now decide it.
@@ -88,34 +103,90 @@ fn decide(before: Option<&str>, after: Option<&str>, present: Option<&str>, has_
 
 impl Undo {
     pub fn read(work: &Work, home: &Path, rules: &Rules) -> Option<Self> {
-        let name = work.meta.get("applied")?.get("checkpoint")?.as_str()?;
-        let (task, moment) = name.split_once('/').filter(|(task, moment)| is_safe(task) && is_safe(moment))?;
-        let root = real(home)?.join("checkpoints");
-        let (folder, _) = inner_path(&root, &format!("{task}/{moment}")).filter(|_| !root.is_symlink())?;
-        let (path, _) = inner_path(&folder, "manifest.json")?;
-        let Value::Object(manifest) = serde_json::from_slice(&std::fs::read(path).ok()?).ok()? else { return None };
-        if real(Path::new(manifest.get("folder")?.as_str()?))? != work.folder {
-            return None;
+        Self::read_checked(work, home, rules, Texts::of("en")).ok()
+    }
+
+    /// Checked checkpoint loader matching `agent._undo_target`, `workcopy._resolve_checkpoint`, `_load_manifest`,
+    /// and `preview_undo` refusal order and messages.
+    pub fn read_checked(work: &Work, home: &Path, rules: &Rules, texts: &Texts) -> Answer<Self> {
+        let bad = || Stop::install(home, "undo_err_bad_checkpoint", &[]);
+        let missing = || Stop::install(home, "undo_err_missing_checkpoint", &[]);
+        let cp_val = work.meta.get("applied").and_then(Value::as_object).and_then(|a| a.get("checkpoint")).filter(|v| is_set(Some(v)));
+        let Some(cp_val) = cp_val else {
+            return Err(Stop::refuse(texts, "cli_undo_no_checkpoint", &[("task", &work.task)]));
+        };
+        let name = match cp_val {
+            Value::String(s) => s.clone(),
+            _ => return Err(Stop::Defer),
+        };
+        if name.contains('\\') || name.starts_with('/') {
+            return Err(bad());
+        }
+        let parts: Vec<&str> = name.split('/').collect();
+        if parts.len() != 2 || !is_safe(parts[0]) || !is_safe(parts[1]) {
+            return Err(bad());
+        }
+        let root = real(home).defer()?.join("checkpoints");
+        if is_link(&root) {
+            return Err(bad());
+        }
+        if crosses_link(&root, &parts) {
+            return Err(Stop::install(home, "sec_symlink_rejected", &[("path", &name)]));
+        }
+        let cp_dir_raw = root.join(parts[0]).join(parts[1]);
+        let Some(folder) = real(&cp_dir_raw).filter(|d| d.starts_with(&root) && *d != root && d.is_dir()) else {
+            return Err(missing());
+        };
+        let manifest_path = folder.join("manifest.json");
+        if is_link(&manifest_path) || !manifest_path.is_file() {
+            return Err(missing());
+        }
+        let raw_manifest = std::fs::read(&manifest_path).map_err(|_| bad())?;
+        let Value::Object(manifest) = serde_json::from_slice(&raw_manifest).map_err(|_| bad())? else {
+            return Err(bad());
+        };
+        let Some(entries) = manifest.get("entries").and_then(Value::as_array) else {
+            return Err(bad());
+        };
+        let manifest_folder = manifest.get("folder").and_then(Value::as_str).unwrap_or("");
+        let manifest_real = real(Path::new(manifest_folder));
+        if manifest_real.as_deref() != Some(work.folder.as_path()) || !rules.allows(&work.folder) {
+            return Err(bad());
         }
         let mut items = Vec::new();
-        for entry in manifest.get("entries")?.as_array()? {
-            let (path, name) = target(rules, &work.folder, entry.get("path")?.as_str()?)?;
-            let side = |exists: &str, digest: &str| -> Option<Option<&str>> {
-                if entry.get(exists)?.as_bool()? { entry.get(digest)?.as_str().map(Some) } else { Some(None) }
+        for entry in entries {
+            let Some(entry_obj) = entry.as_object() else {
+                return Err(bad());
             };
-            let (before, after) = (side("existed_before", "before_sha256")?, side("after_exists", "after_sha256")?);
+            let Some(rel) = entry_obj.get("path").and_then(Value::as_str) else {
+                return Err(bad());
+            };
+            let (path, name) = target_checked(home, rules, &work.folder, rel)?;
+            let existed_before = is_set(entry_obj.get("existed_before"));
+            let after_exists = is_set(entry_obj.get("after_exists"));
+            let before = if existed_before { entry_obj.get("before_sha256").and_then(Value::as_str) } else { None };
+            let after = if after_exists { entry_obj.get("after_sha256").and_then(Value::as_str) } else { None };
             if path.is_dir() {
                 items.push(Item { path: name, action: Action::Conflict, reason: "replaced_with_dir", target: path, before: None });
                 continue;
             }
-            let present = if path.exists() { Some(hash::whole(std::fs::read(&path).ok()?)) } else { None };
-            let backup = kept(&folder, entry.get("before_blob"));
-            let (action, reason) = decide(before, after, present.as_deref(), || backup.is_some());
+            let present = if path.exists() { Some(hash::whole(std::fs::read(&path).defer()?)) } else { None };
+            let needs_blob = matches!(
+                (existed_before, after_exists, before, after, present.as_deref()),
+                (true, true, _, Some(a), Some(p)) if p == a
+            ) || (existed_before && !after_exists && present.is_none());
+            let backup = if needs_blob { kept_checked(home, &folder, entry_obj.get("before_blob"))? } else { None };
+            let (action, reason) = decide(
+                existed_before.then_some(before.unwrap_or("")),
+                after_exists.then_some(after.unwrap_or("")),
+                present.as_deref(),
+                || backup.is_some(),
+            );
             items.push(Item { path: name, action, reason, target: path, before: backup });
         }
         let folders = manifest.get("created_dirs").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
         let new_folders = folders.filter_map(|name| Some(target(rules, &work.folder, name)?.0)).collect();
-        Some(Undo { items, name: name.to_owned(), folder, new_folders, manifest })
+        Ok(Undo { items, name, folder, new_folders, manifest })
     }
 
     fn paths(&self, wanted: &[Action]) -> Vec<&str> {

@@ -6,23 +6,27 @@ use std::process::ExitCode;
 use serde_json::{Map, Value, json};
 
 use super::ask::Notes;
-use super::{count, print, value};
+use super::given::{Given, Known};
+use super::print;
 use crate::brief::{self, Forgetting};
 use crate::chats::is_name;
 use crate::clock::now;
+use crate::config;
 use crate::db::{Db, Error};
 use crate::json::{is_set, pretty};
 use crate::messages::Texts;
+use crate::outcome::{Answer, Defer, Stop};
 use crate::permissions;
-use crate::review::apply::{Applied, Plan, Selection, is_safe, plan, write_all};
+use crate::review::apply::{Applied, Plan, Selection, is_safe, plan_checked, write_all};
 use crate::review::copy::Work;
 use crate::review::diff::{File, Status, shown};
-use crate::review::scope::{Blocked, blocked, normalize};
+use crate::review::scope::{Blocked, blocked, normalize_checked};
 use crate::review::undo::{Action, Undo, Undone, last};
 use crate::send::files::{Rules, real};
 use crate::send::store::add_all_to_meta;
 use crate::session::Session;
 use crate::term::{Icon, Row, Theme, Tone};
+use crate::text::is_space;
 
 /// The text was only a preview, and nothing was done.
 const PREVIEW: u8 = 3;
@@ -40,31 +44,17 @@ struct Args<'a> {
 }
 
 impl<'a> Args<'a> {
-    fn parse(args: &[&'a str], known: &[&str]) -> Option<Self> {
-        let mut out = Args::default();
-        let mut args = args.iter();
-        while let Some(arg) = args.next() {
-            if !arg.starts_with('-') {
-                if out.task.replace(value(arg)?).is_some() {
-                    return None;
-                }
-                continue;
-            }
-            match *known.iter().find(|name| *name == arg)? {
-                "--json" => out.json = true,
-                "--yes" => out.yes = true,
-                name => {
-                    let list = match name {
-                        "--file" => &mut out.files,
-                        "--hunk" => &mut out.hunks,
-                        "--allow-path" => &mut out.allowed,
-                        _ => &mut out.denied,
-                    };
-                    list.push(value(args.next()?)?);
-                }
-            }
-        }
-        Some(out)
+    fn parse(args: &[&'a str], places: std::ops::RangeInclusive<usize>, known: &[Known]) -> Option<Self> {
+        let given = Given::parse_raw(args, places, known)?;
+        Some(Args {
+            task: given.places.first().copied(),
+            json: given.has("json"),
+            yes: given.has("yes"),
+            files: given.all("file").collect(),
+            hunks: given.all("hunk").collect(),
+            allowed: given.all("allow").collect(),
+            denied: given.all("deny").collect(),
+        })
     }
 }
 
@@ -142,16 +132,23 @@ pub type Scope = (Vec<String>, Vec<String>);
 
 /// The patterns of the project, of the task and of this request. The ones that allow are taken from the closest place.
 pub fn scope(home: &Path, project: &str, own: Option<&Value>, (allowed, denied): (&[&str], &[&str])) -> Option<Scope> {
+    scope_checked(home, project, own, (allowed, denied)).ok()
+}
+
+/// Checked version of `scope` matching `agent._effective_scope` and `workcopy.normalize_patterns`.
+pub fn scope_checked(home: &Path, project: &str, own: Option<&Value>, (allowed, denied): (&[&str], &[&str])) -> Answer<Scope> {
     fn list<'a>(from: Option<&'a Value>, name: &str) -> Option<Vec<&'a str>> {
         let list = from.and_then(|from| from.get(name)).filter(|list| is_set(Some(list)));
         list.map_or(Some(Vec::new()), |list| list.as_array()?.iter().map(Value::as_str).collect())
     }
-    let rules = permissions::read(home)?;
-    let rules = rules.get(permissions::name(project)?).filter(|rules| rules.is_object());
+    let project = permissions::check_project(home, project)?;
+    let rules = permissions::read_checked(home)?;
+    let rules = rules.get(project).filter(|rules| rules.is_object());
     let own = own.filter(|own| own.is_object());
-    let allowed = [allowed.to_vec(), list(own, "allow")?, list(rules, "allow_paths")?].into_iter().find(|list| !list.is_empty());
-    let denied = [list(rules, "deny_paths")?, list(own, "deny")?, denied.to_vec()].concat();
-    Some((normalize(allowed.unwrap_or_default())?, normalize(denied)?))
+    let allowed =
+        [allowed.to_vec(), list(own, "allow").defer()?, list(rules, "allow_paths").defer()?].into_iter().find(|list| !list.is_empty());
+    let denied = [list(rules, "deny_paths").defer()?, list(own, "deny").defer()?, denied.to_vec()].concat();
+    Ok((normalize_checked(home, allowed.unwrap_or_default())?, normalize_checked(home, denied)?))
 }
 
 fn why(blocked: &Blocked, texts: &Texts) -> String {
@@ -189,16 +186,16 @@ pub fn tests(tests: &Value, texts: &Texts, theme: &Theme) -> Option<Vec<String>>
     })
 }
 
-pub fn changes(args: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
-    let args = Args::parse(args, &["--json"])?;
-    let (session, rules) = (Session::open(home)?, Rules::read(home)?);
-    let work = Work::of(&session.db, home, &rules, args.task?)?;
-    let files = work.changes()?;
+pub fn changes(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
+    let args = Args::parse(args, 1..=1, &[("--json", "json", false)]).defer()?;
+    let (session, rules) = (Session::open_checked(home)?, Rules::read_checked(home)?);
+    let work = Work::of_checked(&session.db, home, &rules, session.texts, args.task.defer()?, true)?;
+    let files = work.changes().defer()?;
     if args.json {
-        return Some(print(&pretty(&files.iter().map(File::json).collect())));
+        return Ok(print(&pretty(&files.iter().map(File::json).collect())));
     }
     let (texts, theme) = (session.texts, Theme::for_stdout(plain));
-    let (allowed, denied) = scope(home, work.project()?, work.meta.get("scope"), (&args.allowed, &args.denied))?;
+    let (allowed, denied) = scope_checked(home, work.project().defer()?, work.meta.get("scope"), (&args.allowed, &args.denied))?;
     let mut out = vec![theme.header(texts.get("cli_changes_title"), &work.task), String::new()];
     let out_of_reach = blocked(files.iter().map(|file| file.path.as_str()), &allowed, &denied);
     if !out_of_reach.is_empty() {
@@ -206,13 +203,13 @@ pub fn changes(args: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
         out.push(String::new());
     }
     out.extend(show(&files, texts, &theme));
-    Some(print(&out.join("\n")))
+    Ok(print(&out.join("\n")))
 }
 
-/// What the request names, or everything that changed.
-fn selection(args: &Args, files: &[File]) -> Option<Selection> {
+/// What the request names, or everything that changed, matching `agent_cli._parse_selection`.
+fn selection_checked(home: &Path, args: &Args, files: &[File]) -> Answer<Selection> {
     if args.files.is_empty() && args.hunks.is_empty() {
-        return Some(files.iter().map(|file| (file.path.clone(), None)).collect());
+        return Ok(files.iter().map(|file| (file.path.clone(), None)).collect());
     }
     let mut out = Selection::new();
     for file in &args.files {
@@ -221,35 +218,60 @@ fn selection(args: &Args, files: &[File]) -> Option<Selection> {
         }
     }
     for hunk in &args.hunks {
-        let (file, id) = hunk.rsplit_once(':').filter(|(file, id)| !file.is_empty() && !id.is_empty())?;
-        let id = count(id)?;
+        let Some((file, id_str)) = hunk.rsplit_once(':') else {
+            return Err(Stop::install(home, "err_hunk_format", &[("value", hunk)]));
+        };
+        let Ok(id) = id_str.trim_matches(is_space).parse::<i64>() else {
+            return Err(Stop::install(home, "err_hunk_id", &[("value", hunk)]));
+        };
         match out.iter_mut().find(|(path, _)| path == file) {
             Some((_, Some(ids))) => ids.push(id),
             Some(_) => {}
             None => out.push((file.to_owned(), Some(vec![id]))),
         }
     }
-    Some(out)
+    Ok(out)
 }
 
-pub fn apply(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
-    apply_code(args, home, is_plain).map(ExitCode::from)
+pub fn apply(args: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
+    apply_inner(args, home, is_plain).map(ExitCode::from)
 }
 
 pub fn apply_code(args: &[&str], home: &Path, is_plain: bool) -> Option<u8> {
-    let args = Args::parse(args, &["--yes", "--file", "--hunk", "--allow-path", "--deny-path"])?;
-    let (session, rules) = (Session::open(home)?, Rules::read(home)?);
-    let work = Work::of(&session.db, home, &rules, args.task?)?;
-    let files = work.changes()?;
-    let selection = selection(&args, &files)?;
-    let (allowed, denied) = scope(home, work.project()?, work.meta.get("scope"), (&args.allowed, &args.denied))?;
+    match apply_inner(args, home, is_plain) {
+        Ok(code) => Some(code),
+        Err(Stop::Refuse(why)) => {
+            let _ = super::refuse(&why, Texts::of(config::language(home)), is_plain);
+            Some(2)
+        }
+        Err(Stop::Defer) => None,
+    }
+}
+
+fn apply_inner(args: &[&str], home: &Path, is_plain: bool) -> Answer<u8> {
+    let known = [
+        ("--yes", "yes", false),
+        ("--si", "yes", false),
+        ("--file", "file", true),
+        ("--archivo", "file", true),
+        ("--hunk", "hunk", true),
+        ("--bloque", "hunk", true),
+        ("--allow-path", "allow", true),
+        ("--deny-path", "deny", true),
+    ];
+    let args = Args::parse(args, 1..=1, &known).defer()?;
+    let (session, rules) = (Session::open_checked(home)?, Rules::read_checked(home)?);
+    let work = Work::of_checked(&session.db, home, &rules, session.texts, args.task.defer()?, true)?;
+    let files = work.changes().defer()?;
+    let selection = selection_checked(home, &args, &files)?;
+    let (allowed, denied) = scope_checked(home, work.project().defer()?, work.meta.get("scope"), (&args.allowed, &args.denied))?;
     let out_of_reach = blocked(selection.iter().map(|(path, _)| path.as_str()), &allowed, &denied);
     let is_blocked = |path: &str| out_of_reach.iter().any(|one| one.path == path);
     let (texts, theme) = (session.texts, Theme::for_stdout(is_plain));
     let mut out = vec![theme.header(texts.get("cli_apply_title"), &work.task), String::new()];
     if !args.yes {
         out.extend(match tested(&work.meta) {
-            Some(record) => tests(record, texts, &theme)?,
+            Some(record) => tests(record, texts, &theme).defer()?,
             None => vec![theme.nothing(texts.get("cli_verify_none"))],
         });
         if !out_of_reach.is_empty() {
@@ -259,7 +281,7 @@ pub fn apply_code(args: &[&str], home: &Path, is_plain: bool) -> Option<u8> {
         out.push(String::new());
         if selection.is_empty() {
             out.push(theme.nothing(texts.get("cli_apply_no_changes")));
-            return Some(end_code(&out.join("\n"), PREVIEW));
+            return Ok(end_code(&out.join("\n"), PREVIEW));
         }
         out.push(theme.section(texts.get("cli_apply_preview_header")));
         for (path, blocks) in &selection {
@@ -274,18 +296,18 @@ pub fn apply_code(args: &[&str], home: &Path, is_plain: bool) -> Option<u8> {
             out.push(String::new());
             out.extend(theme.summary(&texts.with("cli_apply_confirm_hint", &[("task", &work.task)]), Tone::Cream));
         }
-        return Some(end_code(&out.join("\n"), PREVIEW));
-    }
-    if !is_safe(&work.task) {
-        return None;
+        return Ok(end_code(&out.join("\n"), PREVIEW));
     }
     let allowed: Selection = selection.iter().filter(|(path, _)| !is_blocked(path)).cloned().collect();
-    let plan = plan(&work, &rules, &files, &allowed)?;
-    let own = real(home)?;
+    if !allowed.is_empty() && !is_safe(&work.task) {
+        return Err(Stop::install(home, "undo_err_bad_checkpoint", &[]));
+    }
+    let plan = plan_checked(home, &work, &rules, &files, &allowed)?;
+    let own = real(home).defer()?;
     // From here on things are written, so the engine cannot start again.
     let applied = match carry_out(&session.db, &own, &work, plan, &out_of_reach, (texts, "cli")) {
         Ok(applied) => applied,
-        Err(error) => return Some(broken_code(error)),
+        Err(error) => return Ok(broken_code(error)),
     };
     let fields = [("plus", applied.plus.to_string()), ("minus", applied.minus.to_string())];
     let fields = [("plus", fields[0].1.as_str()), ("minus", &fields[1].1)];
@@ -294,7 +316,7 @@ pub fn apply_code(args: &[&str], home: &Path, is_plain: bool) -> Option<u8> {
         out.extend(theme.wrap(&texts.with("cli_apply_checkpoint_saved", &[("task", &work.task)]), 2, Tone::Muted));
     }
     let said = applied.conflicts.iter().map(|(path, reason)| texts.with("cli_apply_conflict", &[("path", path), ("reason", reason)]));
-    Some(with_conflicts_code(&out.join("\n"), &said.collect::<Vec<_>>(), is_plain))
+    Ok(with_conflicts_code(&out.join("\n"), &said.collect::<Vec<_>>(), is_plain))
 }
 
 /// Write what was chosen in the folder of the user, and record it with the place where it was decided.
@@ -354,26 +376,41 @@ fn reason(reason: &'static str, texts: &'static Texts) -> &'static str {
     })
 }
 
-pub fn undo(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
-    undo_code(args, home, is_plain).map(ExitCode::from)
+pub fn undo(args: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
+    undo_inner(args, home, is_plain).map(ExitCode::from)
 }
 
 pub fn undo_code(args: &[&str], home: &Path, is_plain: bool) -> Option<u8> {
-    let args = Args::parse(args, &["--yes", "--json"])?;
-    let (session, rules) = (Session::open(home)?, Rules::read(home)?);
-    let task = args.task.map_or_else(|| last(&session.db), |task| Some(task.to_owned()))?;
-    let work = Work::of(&session.db, home, &rules, &task)?;
-    let undo = Undo::read(&work, home, &rules)?;
+    match undo_inner(args, home, is_plain) {
+        Ok(code) => Some(code),
+        Err(Stop::Refuse(why)) => {
+            let _ = super::refuse(&why, Texts::of(config::language(home)), is_plain);
+            Some(2)
+        }
+        Err(Stop::Defer) => None,
+    }
+}
+
+fn undo_inner(args: &[&str], home: &Path, is_plain: bool) -> Answer<u8> {
+    let known = [("--yes", "yes", false), ("--si", "yes", false), ("--json", "json", false)];
+    let args = Args::parse(args, 0..=1, &known).defer()?;
+    let (session, rules) = (Session::open_checked(home)?, Rules::read_checked(home)?);
+    let task = match args.task.filter(|t| !t.is_empty()) {
+        Some(task) => task.to_owned(),
+        None => last(&session.db).ok_or_else(|| Stop::refuse(session.texts, "cli_undo_none", &[]))?,
+    };
+    let work = Work::of_checked(&session.db, home, &rules, session.texts, &task, true)?;
+    let undo = Undo::read_checked(&work, home, &rules, session.texts)?;
     let (texts, theme) = (session.texts, Theme::for_stdout(is_plain));
     let mut out = vec![theme.header(texts.get("cli_undo_title"), &task), String::new()];
     let left = |path: &str, why| texts.with("undo_conflict_item", &[("path", path), ("reason", reason(why, texts))]);
     if !args.yes {
         if args.json {
-            return Some(end_code(&pretty(&undo.json(&work)), PREVIEW));
+            return Ok(end_code(&pretty(&undo.json(&work)), PREVIEW));
         }
         if undo.items.is_empty() {
             out.push(theme.nothing(texts.get("undo_nothing")));
-            return Some(end_code(&out.join("\n"), PREVIEW));
+            return Ok(end_code(&out.join("\n"), PREVIEW));
         }
         out.push(theme.section(texts.get("cli_undo_preview_header")));
         for item in &undo.items {
@@ -396,18 +433,18 @@ pub fn undo_code(args: &[&str], home: &Path, is_plain: bool) -> Option<u8> {
             let (key, tone) = if undo.has_conflicts() { ("undo_only_conflicts", Tone::Warn) } else { ("undo_nothing", Tone::Muted) };
             out.extend(theme.wrap(texts.get(key), 2, tone));
         }
-        return Some(end_code(&out.join("\n"), PREVIEW));
+        return Ok(end_code(&out.join("\n"), PREVIEW));
     }
-    let undone = match take_back(&session.db, home, &work, undo, "cli")? {
+    let undone = match take_back(&session.db, home, &work, undo, "cli").defer()? {
         Ok(undone) => undone,
-        Err(error) => return Some(broken_code(error)),
+        Err(error) => return Ok(broken_code(error)),
     };
     if args.json {
-        return Some(end_code(&pretty(&undone.json()), u8::from(!undone.conflicts.is_empty())));
+        return Ok(end_code(&pretty(&undone.json()), u8::from(!undone.conflicts.is_empty())));
     }
     out.extend(theme.summary(&texts.count("cli_undo_done", undone.reverted.len() as i64), Tone::Cyan));
     let said: Vec<String> = undone.conflicts.iter().map(|(path, why)| left(path, why)).collect();
-    Some(with_conflicts_code(&out.join("\n"), &said, is_plain))
+    Ok(with_conflicts_code(&out.join("\n"), &said, is_plain))
 }
 
 /// Return the files of the user to what they were, and record it with the place where it was decided.
@@ -434,10 +471,10 @@ pub fn throw_away(db: &Db, work: &Work, place: &str) -> Result<(), Box<dyn std::
     Ok(approve(db, &work.task, "descartar", place, json!({}))?)
 }
 
-pub fn discard(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
-    let args = Args::parse(args, &["--yes"])?;
-    let (session, rules) = (Session::open(home)?, Rules::read(home)?);
-    let work = Work::of(&session.db, home, &rules, args.task?)?;
+pub fn discard(args: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
+    let args = Args::parse(args, 1..=1, &[("--yes", "yes", false), ("--si", "yes", false)]).defer()?;
+    let (session, rules) = (Session::open_checked(home)?, Rules::read_checked(home)?);
+    let work = Work::of_checked(&session.db, home, &rules, session.texts, args.task.defer()?, true)?;
     let (texts, theme) = (session.texts, Theme::for_stdout(is_plain));
     let mut out = vec![theme.header(texts.get("cli_discard_title"), &work.task), String::new()];
     let task = [("task", work.task.as_str())];
@@ -450,11 +487,11 @@ pub fn discard(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
         ));
         out.push(String::new());
         out.extend(theme.summary(&texts.with("cli_discard_confirm_hint", &task), Tone::Cream));
-        return Some(end(&out.join("\n"), PREVIEW));
+        return Ok(end(&out.join("\n"), PREVIEW));
     }
     if let Err(error) = throw_away(&session.db, &work, "cli") {
-        return Some(broken(error));
+        return Ok(broken(error));
     }
     out.extend(theme.summary(&texts.with("cli_discard_done", &task), Tone::Cyan));
-    Some(print(&out.join("\n")))
+    Ok(print(&out.join("\n")))
 }
