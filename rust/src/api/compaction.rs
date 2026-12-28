@@ -6,6 +6,7 @@ use serde_json::{Map, Value, json};
 
 use crate::chats::is_name;
 use crate::compaction::{self, CompactionState};
+use crate::compaction_run;
 use crate::send::history::Budget;
 use crate::server::http::Response;
 use crate::session::Session;
@@ -28,7 +29,7 @@ pub fn act(home: &Path, body: &[u8], state: &CompactionState) -> Option<Response
         return Some(Response::error(400, session.texts.get("compact_confirm")));
     }
     match action {
-        "generate" => None,
+        "generate" => compaction_run::generate(state, &session, home, project, chat, asked.get("ticket").and_then(Value::as_str)),
         "apply" => match compaction::apply(&session, project, chat, asked.get("task").and_then(Value::as_str))? {
             Ok(()) => Some(Response::json(200, &json!({"applied": true}))),
             Err(why) => Some(Response::error(400, &why)),

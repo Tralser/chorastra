@@ -39,11 +39,12 @@ const MAX_SPENT: usize = 256;
 const READINESS_TTL: Duration = Duration::from_secs(20);
 const READINESS_PROBE: Duration = Duration::from_millis(750);
 
-/// In-memory server state for compaction previews, single-use tickets, and local readiness.
+/// In-memory server state for compaction previews, single-use tickets, local readiness, and exclusive generation.
 #[derive(Default)]
 pub struct CompactionState {
     readiness: LocalReadiness,
     tickets: Mutex<TicketBook>,
+    pub running: Mutex<()>,
 }
 
 type ReadinessCache = HashMap<(String, String), (Instant, Vec<String>)>;
@@ -106,7 +107,6 @@ impl LocalReadiness {
 
 /// One single-use approval bound to a preview snapshot and cost estimate.
 #[derive(Clone, Debug)]
-#[allow(dead_code)]
 pub struct TicketEntry {
     pub code: String,
     pub expires: Instant,
@@ -158,7 +158,6 @@ impl TicketBook {
 
     /// Look up and consume a ticket using constant-time comparison.
     /// Returns `TicketLookup::Unknown` only if Rust never issued this code (so Python can check its own tickets).
-    #[cfg(test)]
     fn take(&mut self, given: &str, at: Instant) -> TicketLookup {
         if let Some(pos) = self.live.iter().position(|entry| socket::same(&entry.code, given)) {
             let entry = self.live.remove(pos);
@@ -172,9 +171,8 @@ impl TicketBook {
     }
 }
 
-#[cfg(test)]
 #[derive(Debug)]
-enum TicketLookup {
+pub enum TicketLookup {
     Valid(Box<TicketEntry>),
     Expired,
     Spent,
@@ -184,6 +182,14 @@ enum TicketLookup {
 impl CompactionState {
     pub fn issue_ticket(&self, entry: TicketEntry) -> String {
         self.tickets.lock().unwrap_or_else(PoisonError::into_inner).issue(entry, Instant::now())
+    }
+
+    pub fn take_ticket(&self, given: &str) -> TicketLookup {
+        self.tickets.lock().unwrap_or_else(PoisonError::into_inner).take(given, Instant::now())
+    }
+
+    pub fn readiness_map(&self, session: &Session, home: &Path, providers: &[Provider]) -> Option<HashMap<String, bool>> {
+        self.readiness.get(session, home, providers)
     }
 }
 

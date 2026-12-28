@@ -9,22 +9,24 @@ import os
 import random
 import re
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from chorastra import chat_compaction, sessions
+from chorastra import chat_compaction, messages, sessions
 from chorastra.store import Store
 from tests.blackbox._harness import http_request, start_ui_server
 from tests.test_rust_ask import CLIENT, install_clients
-from tests.test_rust_parity import ROOT, RUST
+from tests.test_rust_parity import PYTHON, ROOT, RUST
 from tests.test_rust_server import NO_ENGINE, RustServerCase
 
 
@@ -275,8 +277,16 @@ class TestCompactionApplyRestore(RustServerCase):
                 def setup(home: Path) -> dict[str, str]:
                     _seed_turns(home, "demo", "Chat ñ", n=3)
                     d1 = _seed_draft(home, "demo", "Chat ñ", covered=3)
-                    # Draft whose summary is huge (exceeds savings -> compact_no_saving)
-                    d_huge = _seed_draft(home, "demo", "Chat ñ", covered=3, output="x" * 2900, target=3000)
+                    # Short chat where a 500-char draft is larger than the original turns -> compact_no_saving
+                    store = Store(home / "chorastra.db")
+                    for i in range(2):
+                        tid, (aid,) = store.create_task(
+                            "ask", f"short q {i}", [{"provider": "fake", "simulated": True}],
+                            meta={"project": "demo", "session": "ShortNoSave", "data": "synthetic"},
+                        )
+                        store.claim(aid)
+                        store.attempt_finish(aid, "succeeded", output=f"short a {i}")
+                    d_huge = _seed_draft(home, "demo", "ShortNoSave", covered=2, output="x" * 500, target=600)
                     # Draft exceeding target -> _read returns None -> compact_stale
                     d_over = _seed_draft(home, "demo", "Chat ñ", covered=3, output="y" * 250, target=200)
                     # Draft with mismatched base
@@ -311,7 +321,7 @@ class TestCompactionApplyRestore(RustServerCase):
                         {**base, "action": "apply", "task": ctx["d_other"], "confirm": True},
                         {**base, "action": "apply", "task": ctx["d_bad_base"], "confirm": True},
                         # No token savings -> 400 compact_no_saving
-                        {**base, "action": "apply", "task": ctx["d_huge"], "confirm": True},
+                        {"project": "demo", "session": "ShortNoSave", "action": "apply", "task": ctx["d_huge"], "confirm": True},
                         # Cannot apply d2 before d1 is active (base mismatch) -> 400 compact_stale
                         {**base, "action": "apply", "task": ctx["d2"], "confirm": True},
                         # Apply d1 -> 200
@@ -570,6 +580,449 @@ class TestCompactionPreview(CompactionServerBase):
                     self.assertEqual(rs_res, py_res)
 
         self.assertGreaterEqual(total_chats, 40)
+
+
+def _fresh_claude_quota(home: Path) -> None:
+    now = time.time()
+    future = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + 7200))
+    with Store(home / "chorastra.db").tx() as c:
+        c.execute(
+            "INSERT INTO quota_obs(provider,window,unit,remaining,resets_at,state,source,observed_at) VALUES(?,?,?,?,?,?,?,?)",
+            ("claude", "Claude / Five Hour Limit Remaining", "%", 80.0, future, "available", "claude /usage", now - 20),
+        )
+        for k in range(3):
+            c.execute("INSERT INTO tasks(id,kind,objective,status,created_at,updated_at,meta) VALUES(?,'ask','x','completed',1,1,'{}')", (f"T-fc{k}",))
+            c.execute(
+                "INSERT INTO attempts(id,task_id,provider,status,simulated,prompt_chars,started_at,ended_at,usage) VALUES(?,?,'claude','succeeded',0,40,?,?,'{\"input_total\": 2600}')",
+                (f"A-fc{k}", f"T-fc{k}", 1_798_000_000.0 + k, 1_798_000_005.0 + k),
+            )
+
+
+def _ask_notes(home: Path) -> list[dict]:
+    notes = [json.loads(p.read_text(encoding="utf-8")) for p in sorted((home / "notes").iterdir())]
+    return [n for n in notes if n.get("kind") == "ask"]
+
+
+@unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
+class TestCompactionGenerate(CompactionServerBase):
+    """Piece 3: `generate` end-to-end journey, rejections, concurrency, and ticket ownership."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        with CompactionLocalServer.lock:
+            CompactionLocalServer.calls.clear()
+            CompactionLocalServer.reply_text = "Short verified summary of the chat objective, decisions, and next steps."
+            CompactionLocalServer.reply_delay_s = 0.0
+
+    def _ask_cli(self, home: Path, is_rust: bool, project: str, session: str, prompt: str, provider: str = "mine") -> dict:
+        system = [p for p in os.environ["PATH"].split(os.pathsep) if "system32" in p.lower()] if os.name == "nt" else ["/usr/bin", "/bin"]
+        env = {
+            **{k: v for k, v in os.environ.items() if not k.upper().startswith(("CLAUDE", "ANTIGRAVITY", "AGY", "CHORASTRA", "ORQ"))},
+            "PATH": os.pathsep.join([str(self.clients), *system]),
+            "USERPROFILE": str(self.fake_profile),
+            "HOME": str(self.fake_profile),
+            "CHORASTRA_HOME": str(home),
+            "PYTHONPATH": str(ROOT),
+            "CHORASTRA_PYTHON": NO_ENGINE if is_rust else sys.executable,
+            "STUB_NOTES": str(home / "notes"),
+            "STUB_RESET": self.reset,
+            "STUB_REVIEW": "**VERDICT: PASS**",
+        }
+        cmd = [str(RUST)] if is_rust else list(PYTHON)
+        proc = subprocess.run(
+            [*cmd, "ask", prompt, "-p", provider, "--project", project, "--session", session],
+            cwd=ROOT, env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+        )
+        self.assertEqual(proc.returncode, 0, f"ask failed (rust={is_rust}):\n{proc.stderr}")
+        row = Store(home / "chorastra.db").query(
+            "SELECT meta FROM tasks WHERE objective=? ORDER BY created_at DESC LIMIT 1", (prompt,)
+        )[0]
+        return json.loads(row["meta"])
+
+    def test_full_journey_preview_generate_apply_ask_restore_parity(self) -> None:
+        for language, provider in (("en", "mine"), ("es", "claude")):
+            with self.subTest(language=language, provider=provider):
+                journeys = []
+                dbs = []
+                for is_rust in (False, True):
+                    home = self.isolated_home(language=language, allow_commercial=True)
+                    _seed_turns(home, "demo", "Journey ñ", n=3, data="synthetic", label="ARCHIVED DETAIL")
+                    if provider == "claude":
+                        _fresh_claude_quota(home)
+                    _, url, token = self.start_isolated(home, rust=is_rust, engine=NO_ENGINE if is_rust else sys.executable)
+
+                    # 1. Preview
+                    st, raw, _ = http_request(
+                        url, "/api/compaction",
+                        body={"project": "demo", "session": "Journey ñ", "action": "preview"},
+                        token=token, timeout=30,
+                    )
+                    self.assertEqual(st, 200, raw)
+                    prev = json.loads(raw)
+                    opt = next(o for o in prev["options"] if o["provider"] == provider)
+
+                    # 2. Generate
+                    with CompactionLocalServer.lock:
+                        before_local = len(CompactionLocalServer.calls)
+                    st, raw, _ = http_request(
+                        url, "/api/compaction",
+                        body={"project": "demo", "session": "Journey ñ", "action": "generate", "ticket": opt["ticket"], "confirm": True},
+                        token=token, timeout=30,
+                    )
+                    self.assertEqual(st, 200, raw)
+                    draft = json.loads(raw)
+                    self.assertGreater(draft["savings"]["saved"], 0)
+                    if provider == "mine":
+                        with CompactionLocalServer.lock:
+                            self.assertEqual(len(CompactionLocalServer.calls) - before_local, 1)
+                    else:
+                        self.assertEqual(len(_ask_notes(home)), 1)
+
+                    # 3. Preview shows recent draft; then apply
+                    st, raw, _ = http_request(
+                        url, "/api/compaction",
+                        body={"project": "demo", "session": "Journey ñ", "action": "preview"},
+                        token=token, timeout=30,
+                    )
+                    self.assertEqual(st, 200)
+                    self.assertEqual(json.loads(raw)["draft"]["text"], draft["text"])
+
+                    st, raw, _ = http_request(
+                        url, "/api/compaction",
+                        body={"project": "demo", "session": "Journey ñ", "action": "apply", "task": draft["task"], "confirm": True},
+                        token=token, timeout=30,
+                    )
+                    self.assertEqual((st, json.loads(raw)), (200, {"applied": True}))
+
+                    # 4. Ask a new question -> sent prompt carries summary & fresh turn, omits archived turns!
+                    _seed_turns(home, "demo", "Journey ñ", n=1, data="synthetic", label="FRESH TURN")
+                    with CompactionLocalServer.lock:
+                        CompactionLocalServer.reply_text = "Regular follow-up answer."
+                    meta_compacted = self._ask_cli(home, is_rust, "demo", "Journey ñ", "Next follow-up", provider="mine")
+                    self.assertIn("## Session summary", meta_compacted["prompt"])
+                    self.assertIn(draft["text"], meta_compacted["prompt"])
+                    self.assertIn("FRESH TURN", meta_compacted["prompt"])
+                    self.assertNotIn("ARCHIVED DETAIL", meta_compacted["prompt"])
+                    self.assertGreater(meta_compacted["session_history"]["compaction"]["saved"], 0)
+
+                    # 5. Restore -> ask again -> archived turns are back and summary is gone!
+                    st, raw, _ = http_request(
+                        url, "/api/compaction",
+                        body={"project": "demo", "session": "Journey ñ", "action": "restore", "confirm": True},
+                        token=token, timeout=30,
+                    )
+                    self.assertEqual((st, json.loads(raw)), (200, {"restored": True}))
+
+                    meta_restored = self._ask_cli(home, is_rust, "demo", "Journey ñ", "After restore", provider="mine")
+                    self.assertIn("ARCHIVED DETAIL", meta_restored["prompt"])
+                    self.assertNotIn("## Session summary", meta_restored["prompt"])
+                    self.assertNotIn(draft["text"], meta_restored["prompt"])
+                    with CompactionLocalServer.lock:
+                        CompactionLocalServer.reply_text = "Short verified summary of the chat objective, decisions, and next steps."
+
+                    journeys.append((
+                        _normalize_preview(prev),
+                        {**draft, "task": "<task>"},
+                        meta_compacted["prompt"],
+                        meta_compacted["session_history"]["compaction"],
+                        meta_restored["prompt"],
+                    ))
+                    dbs.append(_compaction_tables(home))
+
+                self.assertEqual(journeys[1], journeys[0])
+                self.assertEqual(dbs[1], dbs[0])
+
+    def test_paid_failure_and_oversized_summary_no_retry_no_fallback(self) -> None:
+        # 1. Paid refusal on claude: 400 compact_failed, exactly 1 claude call, 0 local calls, ticket spent.
+        for language in ("en", "es"):
+            with self.subTest(language=language):
+                home = self.isolated_home(language=language, allow_commercial=True)
+                _seed_turns(home, "demo", "FailPaid", n=3, data="synthetic")
+                _fresh_claude_quota(home)
+                _, url, token = self.start_isolated(home, rust=True, engine=NO_ENGINE, STUB_MODE="denied")
+                _, raw, _ = http_request(
+                    url, "/api/compaction",
+                    body={"project": "demo", "session": "FailPaid", "action": "preview"},
+                    token=token, timeout=30,
+                )
+                ticket = next(o["ticket"] for o in json.loads(raw)["options"] if o["provider"] == "claude")
+                with CompactionLocalServer.lock:
+                    CompactionLocalServer.calls.clear()
+                st, raw, _ = http_request(
+                    url, "/api/compaction",
+                    body={"project": "demo", "session": "FailPaid", "action": "generate", "ticket": ticket, "confirm": True},
+                    token=token, timeout=30,
+                )
+                self.assertEqual(st, 400)
+                self.assertEqual(json.loads(raw)["error"], messages.catalog(language)["compact_failed"])
+                self.assertEqual(len(_ask_notes(home)), 1, "Must never retry a failed compaction call")
+                with CompactionLocalServer.lock:
+                    self.assertEqual(len(CompactionLocalServer.calls), 0, "Must never fall back to local model")
+                # Reusing the consumed ticket returns compact_stale with 0 extra calls.
+                st2, raw2, _ = http_request(
+                    url, "/api/compaction",
+                    body={"project": "demo", "session": "FailPaid", "action": "generate", "ticket": ticket, "confirm": True},
+                    token=token, timeout=30,
+                )
+                self.assertEqual(st2, 400)
+                self.assertEqual(json.loads(raw2)["error"], messages.catalog(language)["compact_stale"])
+                self.assertEqual(len(_ask_notes(home)), 1)
+
+        # 2. Oversized local summary (> target) -> 400 compact_failed, exactly 1 call, chat_compaction untouched.
+        home = self.isolated_home(language="en", allow_commercial=False)
+        _seed_turns(home, "demo", "OverSize", n=3, data="synthetic")
+        _, url, token = self.start_isolated(home, rust=True, engine=NO_ENGINE)
+        _, raw, _ = http_request(
+            url, "/api/compaction",
+            body={"project": "demo", "session": "OverSize", "action": "preview"},
+            token=token, timeout=30,
+        )
+        ticket = next(o["ticket"] for o in json.loads(raw)["options"] if o["provider"] == "mine")
+        with CompactionLocalServer.lock:
+            CompactionLocalServer.calls.clear()
+            CompactionLocalServer.reply_text = "z" * 4000
+        st, raw, _ = http_request(
+            url, "/api/compaction",
+            body={"project": "demo", "session": "OverSize", "action": "generate", "ticket": ticket, "confirm": True},
+            token=token, timeout=30,
+        )
+        self.assertEqual(st, 400)
+        self.assertEqual(json.loads(raw)["error"], messages.catalog("en")["compact_failed"])
+        with CompactionLocalServer.lock:
+            self.assertEqual(len(CompactionLocalServer.calls), 1)
+
+    def test_all_rejections_make_zero_model_calls(self) -> None:
+        home = self.isolated_home(language="en", allow_commercial=True)
+        _seed_turns(home, "demo", "Rej", n=3, data="synthetic")
+        _fresh_claude_quota(home)
+        _, url, token = self.start_isolated(home, rust=True, engine=NO_ENGINE)
+
+        def get_ticket(provider: str = "mine") -> str:
+            st, raw, _ = http_request(
+                url, "/api/compaction",
+                body={"project": "demo", "session": "Rej", "action": "preview"},
+                token=token, timeout=30,
+            )
+            self.assertEqual(st, 200, raw)
+            return next(o["ticket"] for o in json.loads(raw)["options"] if o["provider"] == provider)
+
+        with CompactionLocalServer.lock:
+            CompactionLocalServer.calls.clear()
+
+        # 1. Unconfirmed (missing, false, "true") -> 400 compact_confirm, 0 calls
+        t_unconf = get_ticket("mine")
+        for extra in ({}, {"confirm": False}, {"confirm": "true"}):
+            st, raw, _ = http_request(
+                url, "/api/compaction",
+                body={"project": "demo", "session": "Rej", "action": "generate", "ticket": t_unconf, **extra},
+                token=token, timeout=30,
+            )
+            self.assertEqual((st, json.loads(raw)["error"]), (400, messages.catalog("en")["compact_confirm"]))
+
+        # 2. Invented ticket with NO_ENGINE -> handed to Python (503) without touching anything, 0 calls
+        st, _, _ = http_request(
+            url, "/api/compaction",
+            body={"project": "demo", "session": "Rej", "action": "generate", "ticket": "invented-unknown-ticket", "confirm": True},
+            token=token, timeout=30,
+        )
+        self.assertEqual(st, 503)
+
+        # 3. Non-string ticket -> 400 compact_stale, 0 calls
+        st, raw, _ = http_request(
+            url, "/api/compaction",
+            body={"project": "demo", "session": "Rej", "action": "generate", "ticket": 999, "confirm": True},
+            token=token, timeout=30,
+        )
+        self.assertEqual((st, json.loads(raw)["error"]), (400, messages.catalog("en")["compact_stale"]))
+
+        # 4. Wrong project / wrong session -> 400 compact_stale AND consumes the ticket, 0 calls
+        t_wrong = get_ticket("mine")
+        st, raw, _ = http_request(
+            url, "/api/compaction",
+            body={"project": "demo", "session": "OtherSession", "action": "generate", "ticket": t_wrong, "confirm": True},
+            token=token, timeout=30,
+        )
+        self.assertEqual((st, json.loads(raw)["error"]), (400, messages.catalog("en")["compact_stale"]))
+        # Now trying the SAME ticket on the original session ALSO fails (was consumed!)
+        st, raw, _ = http_request(
+            url, "/api/compaction",
+            body={"project": "demo", "session": "Rej", "action": "generate", "ticket": t_wrong, "confirm": True},
+            token=token, timeout=30,
+        )
+        self.assertEqual((st, json.loads(raw)["error"]), (400, messages.catalog("en")["compact_stale"]))
+
+        # 5. Cost estimate changes between preview & generate -> 400 compact_stale, 0 calls
+        t_cost = get_ticket("claude")
+        with Store(home / "chorastra.db").tx() as c:
+            for k in range(5):
+                c.execute("INSERT INTO tasks(id,kind,objective,status,created_at,updated_at,meta) VALUES(?,'ask','x','completed',1,1,'{}')", (f"T-shift{k}",))
+                c.execute(
+                    "INSERT INTO attempts(id,task_id,provider,status,simulated,prompt_chars,started_at,ended_at,usage) VALUES(?,?,'claude','succeeded',0,40,?,?,'{\"input_total\": 9900}')",
+                    (f"A-shift{k}", f"T-shift{k}", 1_798_001_000.0 + k, 1_798_001_005.0 + k),
+                )
+        st, raw, _ = http_request(
+            url, "/api/compaction",
+            body={"project": "demo", "session": "Rej", "action": "generate", "ticket": t_cost, "confirm": True},
+            token=token, timeout=30,
+        )
+        self.assertEqual((st, json.loads(raw)["error"]), (400, messages.catalog("en")["compact_stale"]))
+
+        # 6. Provider disabled between preview & generate (allow_commercial flipped to False) -> 400 compact_stale, 0 calls
+        t_policy = get_ticket("claude")
+        cfg = json.loads((home / "config.json").read_text(encoding="utf-8"))
+        cfg["allow_commercial"] = False
+        (home / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
+        st, raw, _ = http_request(
+            url, "/api/compaction",
+            body={"project": "demo", "session": "Rej", "action": "generate", "ticket": t_policy, "confirm": True},
+            token=token, timeout=30,
+        )
+        self.assertEqual((st, json.loads(raw)["error"]), (400, messages.catalog("en")["compact_stale"]))
+
+        # 7. Same-length in-place history edit (cost_prompt unchanged, fingerprint changed!) -> 400 compact_stale, 0 calls
+        t_fp = get_ticket("mine")
+        with Store(home / "chorastra.db").tx() as c:
+            c.execute("UPDATE tasks SET objective = replace(objective, 'DETAIL', 'EDITED') WHERE objective LIKE '%DETAIL%'")
+        st, raw, _ = http_request(
+            url, "/api/compaction",
+            body={"project": "demo", "session": "Rej", "action": "generate", "ticket": t_fp, "confirm": True},
+            token=token, timeout=30,
+        )
+        self.assertEqual((st, json.loads(raw)["error"]), (400, messages.catalog("en")["compact_stale"]))
+
+        # 8. Chat changed between preview & generate (new turn added) -> 400 compact_stale, 0 calls
+        t_chat = get_ticket("mine")
+        _seed_turns(home, "demo", "Rej", n=1, data="work", label="NEW")
+        st, raw, _ = http_request(
+            url, "/api/compaction",
+            body={"project": "demo", "session": "Rej", "action": "generate", "ticket": t_chat, "confirm": True},
+            token=token, timeout=30,
+        )
+        self.assertEqual((st, json.loads(raw)["error"]), (400, messages.catalog("en")["compact_stale"]))
+
+        # ZERO calls made across ALL rejections above!
+        with CompactionLocalServer.lock:
+            self.assertEqual(len(CompactionLocalServer.calls), 0, "Rejections must make 0 local calls")
+        self.assertEqual(len(_ask_notes(home)), 0, "Rejections must make 0 paid CLI calls")
+        self.assertEqual(Store(home / "chorastra.db").query("SELECT id FROM tasks WHERE kind='compaction'"), [])
+
+    def test_concurrent_same_ticket_and_two_simultaneous_generates(self) -> None:
+        home = self.isolated_home(language="en", allow_commercial=False)
+        _seed_turns(home, "demo", "Race", n=3, data="synthetic")
+        _, url, token = self.start_isolated(home, rust=True, engine=NO_ENGINE)
+
+        # Case 1: Two simultaneous `generate` with the SAME ticket -> 1 succeeds, 1 gets compact_stale, exactly 1 call!
+        _, raw, _ = http_request(
+            url, "/api/compaction",
+            body={"project": "demo", "session": "Race", "action": "preview"},
+            token=token, timeout=30,
+        )
+        same_ticket = next(o["ticket"] for o in json.loads(raw)["options"] if o["provider"] == "mine")
+        with CompactionLocalServer.lock:
+            CompactionLocalServer.calls.clear()
+            CompactionLocalServer.reply_delay_s = 0.45
+
+        barrier = threading.Barrier(2)
+
+        def hit(ticket: str) -> tuple[int, dict]:
+            barrier.wait(timeout=10)
+            st, body, _ = http_request(
+                url, "/api/compaction",
+                body={"project": "demo", "session": "Race", "action": "generate", "ticket": ticket, "confirm": True},
+                token=token, timeout=30,
+            )
+            return st, json.loads(body)
+
+        with ThreadPoolExecutor(2) as pool:
+            res_same = list(pool.map(hit, [same_ticket, same_ticket]))
+        statuses = sorted(st for st, _ in res_same)
+        self.assertEqual(statuses, [200, 400], res_same)
+        err_same = next(body["error"] for st, body in res_same if st == 400)
+        self.assertEqual(err_same, messages.catalog("en")["compact_stale"])
+        with CompactionLocalServer.lock:
+            self.assertEqual(len(CompactionLocalServer.calls), 1, "Same ticket must only send once")
+
+        # Case 2: Two simultaneous `generate` with DIFFERENT valid tickets + a wrong-chat ticket while busy
+        # -> 1 succeeds (200), 1 gets compact_busy, wrong-chat gets compact_stale (checked before busy lock!), exactly 1 call!
+        _, raw, _ = http_request(
+            url, "/api/compaction",
+            body={"project": "demo", "session": "Race", "action": "preview"},
+            token=token, timeout=30,
+        )
+        opts = json.loads(raw)["options"]
+        t1 = next(o["ticket"] for o in opts if o["provider"] == "mine")
+        t2 = next(o["ticket"] for o in opts if o["provider"] == "other")
+        _, raw_w, _ = http_request(
+            url, "/api/compaction",
+            body={"project": "demo", "session": "Race", "action": "preview"},
+            token=token, timeout=30,
+        )
+        t_wrong_busy = next(o["ticket"] for o in json.loads(raw_w)["options"] if o["provider"] == "mine")
+        with CompactionLocalServer.lock:
+            CompactionLocalServer.calls.clear()
+            CompactionLocalServer.reply_delay_s = 0.65
+
+        barrier = threading.Barrier(2)
+
+        def hit_wrong_while_busy() -> tuple[int, dict]:
+            time.sleep(0.15)
+            st, body, _ = http_request(
+                url, "/api/compaction",
+                body={"project": "demo", "session": "WrongWhileBusy", "action": "generate", "ticket": t_wrong_busy, "confirm": True},
+                token=token, timeout=30,
+            )
+            return st, json.loads(body)
+
+        with ThreadPoolExecutor(3) as pool:
+            f1 = pool.submit(hit, t1)
+            f2 = pool.submit(hit, t2)
+            fw = pool.submit(hit_wrong_while_busy)
+            res_busy = [f1.result(), f2.result()]
+            st_w, body_w = fw.result()
+        statuses = sorted(st for st, _ in res_busy)
+        self.assertEqual(statuses, [200, 400], res_busy)
+        err_busy = next(body["error"] for st, body in res_busy if st == 400)
+        self.assertEqual(err_busy, messages.catalog("en")["compact_busy"])
+        self.assertEqual((st_w, body_w["error"]), (400, messages.catalog("en")["compact_stale"]))
+        with CompactionLocalServer.lock:
+            self.assertEqual(len(CompactionLocalServer.calls), 1, "Server must allow only one compaction at a time")
+
+    def test_python_issued_ticket_and_invented_ticket_handoff_through_rust_server(self) -> None:
+        home = self.isolated_home(language="en", allow_commercial=False)
+        _seed_turns(home, "demo", "星", n=3, data="synthetic")
+        server = self.start_isolated(home, rust=True, engine=sys.executable)
+        self.wait_until_ready(server)
+        _, url, token = server
+
+        # Invented ticket forwarded cleanly to Python -> 400 compact_stale, 0 calls
+        with CompactionLocalServer.lock:
+            CompactionLocalServer.calls.clear()
+        st, raw, _ = http_request(
+            url, "/api/compaction",
+            body={"project": "demo", "session": "星", "action": "generate", "ticket": "invented-ticket", "confirm": True},
+            token=token, timeout=30,
+        )
+        self.assertEqual((st, json.loads(raw)["error"]), (400, messages.catalog("en")["compact_stale"]))
+        with CompactionLocalServer.lock:
+            self.assertEqual(len(CompactionLocalServer.calls), 0)
+
+        # Non-Latin session name hands preview to Python -> Python issues ticket -> Rust hands generate to Python -> 200!
+        st, raw, _ = http_request(
+            url, "/api/compaction",
+            body={"project": "demo", "session": "星", "action": "preview"},
+            token=token, timeout=30,
+        )
+        self.assertEqual(st, 200, raw)
+        py_ticket = next(o["ticket"] for o in json.loads(raw)["options"] if o["provider"] == "mine")
+        st, raw, _ = http_request(
+            url, "/api/compaction",
+            body={"project": "demo", "session": "星", "action": "generate", "ticket": py_ticket, "confirm": True},
+            token=token, timeout=30,
+        )
+        self.assertEqual(st, 200, raw)
+        self.assertGreater(json.loads(raw)["savings"]["saved"], 0)
+        with CompactionLocalServer.lock:
+            self.assertEqual(len(CompactionLocalServer.calls), 1)
 
 
 if __name__ == "__main__":

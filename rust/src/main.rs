@@ -15,6 +15,7 @@ mod clean;
 mod clock;
 mod commands;
 mod compaction;
+mod compaction_run;
 mod compare;
 mod config;
 mod context;
