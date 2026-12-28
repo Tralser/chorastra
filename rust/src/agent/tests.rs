@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 
 use crate::engine;
-use crate::json::is_set;
 use crate::messages::Texts;
 use crate::plans::program;
 use crate::send::guard::client_environment;
@@ -30,17 +29,30 @@ pub struct Tests {
 impl Tests {
     /// The command of a project. Inside, nothing when it has none. Outside, when the engine has to say what is wrong.
     pub fn of(rules: &Map<String, Value>) -> Option<Option<Self>> {
-        let Some(words) = rules.get("pruebas").filter(|words| is_set(Some(words))) else { return Some(None) };
-        let words = words.as_array()?.iter().map(|word| word.as_str().map(str::to_owned)).collect::<Option<Vec<_>>>()?;
-        let seconds = rules.get("pruebas_timeout_s").map_or(Some(600), Value::as_u64)?;
+        let seconds = match rules.get("pruebas_timeout_s") {
+            None => 600,
+            Some(Value::Number(n)) => n.as_u64().filter(|s| (1..=3600).contains(s))?,
+            Some(_) => return None,
+        };
+        let words = match rules.get("pruebas") {
+            None | Some(Value::Null) => return Some(None),
+            Some(Value::Array(items)) => items.iter().map(|word| word.as_str().map(str::to_owned)).collect::<Option<Vec<_>>>()?,
+            Some(_) => return None,
+        };
         Self::new(words, seconds).map(Some)
+    }
+
+    /// The approved command joined with spaces for display.
+    pub fn command(&self) -> String {
+        self.words.join(" ")
     }
 
     /// Some words that name a program and what it gets, and the most that it may take.
     pub fn new(words: Vec<String>, seconds: u64) -> Option<Self> {
-        let sound = (1..=64).contains(&words.len())
-            && words.iter().all(|word| !word.contains('\0') && length(word) <= 2000)
-            && !is_blank(&words[0]);
+        if !(1..=64).contains(&words.len()) {
+            return None;
+        }
+        let sound = words.iter().all(|word| !word.contains('\0') && length(word) <= 2000) && !is_blank(&words[0]);
         // The engine knows more ways to name a program with its folder.
         let named = Path::new(&words[0]);
         let sound = sound && (named.components().count() < 2 || named.is_absolute() && named.is_file());
@@ -152,4 +164,23 @@ fn tail(path: &Path) -> io::Result<String> {
     let mut raw = Vec::new();
     file.read_to_end(&mut raw)?;
     Ok(String::from_utf8_lossy(&raw).into_owned())
+}
+
+#[cfg(test)]
+mod validation {
+    use super::*;
+
+    #[test]
+    fn tests_of_validates_argv_and_timeout_even_when_unconfigured() {
+        let map = |v: Value| v.as_object().cloned().unwrap();
+        assert!(Tests::of(&map(json!({}))).unwrap().is_none());
+        assert!(Tests::of(&map(json!({"pruebas": null, "pruebas_timeout_s": 30}))).unwrap().is_none());
+        assert!(Tests::of(&map(json!({"pruebas": null, "pruebas_timeout_s": 0}))).is_none());
+        assert!(Tests::of(&map(json!({"pruebas": null, "pruebas_timeout_s": 3601}))).is_none());
+        assert!(Tests::of(&map(json!({"pruebas": null, "pruebas_timeout_s": true}))).is_none());
+        assert!(Tests::of(&map(json!({"pruebas": []}))).is_none());
+        assert!(Tests::of(&map(json!({"pruebas": "python"}))).is_none());
+        let configured = Tests::of(&map(json!({"pruebas": ["python", "-c", "print(1)"], "pruebas_timeout_s": 45}))).unwrap().unwrap();
+        assert_eq!(configured.command(), "python -c print(1)");
+    }
 }

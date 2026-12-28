@@ -195,6 +195,21 @@ impl Worker {
         serde_json::from_slice(&answer.body).ok()
     }
 
+    /// Whether the Python worker has any launched commands still running.
+    /// Returns `Some(false)` when no worker is running, and `None` when a running worker cannot confirm safely.
+    pub fn has_children(&self) -> Option<bool> {
+        let port = {
+            let state = self.settled();
+            state.port
+        };
+        let Some(port) = port else { return Some(false) };
+        let answer = self.ask(port, "GET", "/api/children", &[], &[], Duration::from_secs(5)).ok()?;
+        if answer.status != 200 {
+            return None;
+        }
+        serde_json::from_slice::<Value>(&answer.body).ok()?.get("busy")?.as_bool()
+    }
+
     fn ask(
         &self,
         port: u16,

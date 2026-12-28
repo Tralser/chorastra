@@ -5,6 +5,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use serde_json::json;
@@ -25,6 +26,29 @@ const LOG_MAX: u64 = 262_144;
 const LOG_KEPT: usize = 65_536;
 /// The auditor failed after the question was answered, and the answer is there.
 const AUDIT_FAILED: i32 = 3;
+
+static ACTIVE_LAUNCHES: AtomicUsize = AtomicUsize::new(0);
+
+/// Tracks one background command spawned by `launch` until the child exits.
+struct ActiveLaunch;
+
+impl ActiveLaunch {
+    fn enter() -> Self {
+        ACTIVE_LAUNCHES.fetch_add(1, Ordering::AcqRel);
+        Self
+    }
+}
+
+impl Drop for ActiveLaunch {
+    fn drop(&mut self) {
+        ACTIVE_LAUNCHES.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Whether the Rust server currently has any launched background commands still running.
+pub fn has_running() -> bool {
+    ACTIVE_LAUNCHES.load(Ordering::Acquire) > 0
+}
 
 fn command(home: &Path, args: &[String]) -> Option<Command> {
     let mut command = Command::new(std::env::current_exe().ok()?);
@@ -61,9 +85,10 @@ pub fn launch(home: &Path, args: &[String]) -> Option<Response> {
     let (log, start) = log(home).ok()?;
     let since = now() - 1.0;
     let child = command.stdout(Stdio::null()).stderr(log.try_clone().ok()?).spawn().ok()?;
+    let active = ActiveLaunch::enter();
     let is_audited = args.iter().take_while(|arg| *arg != "--").any(|arg| arg == "--auditor");
     let is_question = args.first().is_some_and(|name| name == "ask");
-    Some(match ended(child, is_question.then(|| Db::open(&config::database(home), 1000).ok()).flatten(), since) {
+    Some(match ended(child, active, is_question.then(|| Db::open(&config::database(home), 1000).ok()).flatten(), since) {
         None | Some(0) => Response::json(202, &json!({"started": true})),
         Some(AUDIT_FAILED) if is_audited => Response::json(202, &json!({"started": true})),
         Some(code) => {
@@ -99,7 +124,7 @@ fn written(mut log: File, start: u64) -> String {
 }
 
 /// The code of a command that ends soon. A question that is already recorded will not be refused.
-fn ended(mut child: Child, questions: Option<Db>, since: f64) -> Option<i32> {
+fn ended(mut child: Child, active: ActiveLaunch, questions: Option<Db>, since: f64) -> Option<i32> {
     let process = [Cell::Int(child.id().into()), Cell::Real(since)];
     let is_recorded = |db: &Db| {
         let rows = db.query("SELECT 1 FROM attempts WHERE owner_pid=? AND started_at>?", &process);
@@ -115,6 +140,25 @@ fn ended(mut child: Child, questions: Option<Db>, since: f64) -> Option<i32> {
         }
     }
     // Somebody has to wait for it, or it would stay in the list of the system when it ends.
-    std::thread::spawn(move || child.wait());
+    std::thread::spawn(move || {
+        let _active = active;
+        let _ = child.wait();
+    });
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn active_launch_tracks_running_count() {
+        let before = ACTIVE_LAUNCHES.load(Ordering::Acquire);
+        {
+            let _guard = ActiveLaunch::enter();
+            assert!(has_running());
+            assert_eq!(ACTIVE_LAUNCHES.load(Ordering::Acquire), before + 1);
+        }
+        assert_eq!(ACTIVE_LAUNCHES.load(Ordering::Acquire), before);
+    }
 }

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 import shutil
 import socket
@@ -18,8 +19,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from chorastra import messages, permissions, project_tests
 from chorastra.store import Store
-from tests.blackbox._harness import http_request
+from tests.blackbox._harness import http_json, http_request
 from tests.test_rust_ask import install_program
 from tests.test_rust_parity import ROOT, RUST
 from tests.test_rust_ready import hide, readings, serve
@@ -479,6 +481,509 @@ class TestInteractiveSetup(unittest.TestCase):
             with self.subTest(case=label):
                 self.assertEqual(rs_res, py_res)
                 self.assertEqual(_normalize_files(rs_home), _normalize_files(py_home))
+
+
+@unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
+class TestExtractFailures(unittest.TestCase):
+    """Compare Rust `failures::extract` against Python `project_tests.extract_failures` on 50+ outputs."""
+
+    def test_50_failure_outputs_match_python_including_seeded_random(self) -> None:
+        cases: list[tuple[str, str, int]] = [
+            ("empty", "", 3500),
+            ("spaces_only", "   \n\t\n  ", 3500),
+            ("single_plain_line", "all green, 12 tests passed", 3500),
+            ("plain_under_40", "\n".join(f"log línea {i}" for i in range(15)), 3500),
+            ("plain_exact_40", "\n".join(f"log línea {i}" for i in range(40)), 3500),
+            ("plain_over_40", "\n".join(f"log línea {i} — revisión" for i in range(95)), 3500),
+            ("unittest_fail", "\n".join(f"ok {i}" for i in range(50)) + "\nFAIL: test_suma (t.T)\nTraceback (most recent call last):\n  File \"a.py\", line 9\n    assert False\nAssertionError: 4 != 5\nfin\notra línea", 3500),
+            ("unittest_error", "inicio\nERROR: test_red\nTraceback (most recent call last):\n  File \"net.py\", line 1\n    raise RuntimeError('caído')\nRuntimeError: caído\nRan 1 test", 3500),
+            ("pytest_short", "collecting ...\ncollected 12 items\ntests/test_api.py::test_ruta FAILED\nE   AssertionError: código 500\n=== 1 failed ===", 3500),
+            ("rust_error", "   Compiling app v0.1.0\nerror[E0308]: mismatched types\n  --> src/main.rs:12:5\n   |\n   = note: expected i32\ndone", 3500),
+            ("ts_error", "src/ui.ts(10,3): error TS2322: Type 'string' is not assignable\nFound 1 error.", 3500),
+            ("go_fail", "=== RUN   TestSuma\n--- FAIL: TestSuma (0.01s)\n    math_test.go:11: got 3\nFAIL\n", 3500),
+            ("traceback_indented_error_stays_in_trace", "pre\nTraceback (most recent call last):\n  File \"x.py\", line 2\n    raise ValueError('Error interno')\n    # sigue indentado\nValueError: Error real\ndespués 1\ndespués 2\ndespués 3", 3500),
+            ("traceback_unindented_non_error_stays_in_trace", "pre\nTraceback (most recent call last):\n  File \"x.py\", line 2\ncontexto sin sangría\notra línea\nKeyError: 'clave'\npost 1\npost 2", 3500),
+            ("traceback_custom_exception_closes", "a\nTraceback (most recent call last):\n  File \"x.py\", line 5\nCustomException: boom\nsiguiente\nno incluida", 3500),
+            ("two_tracebacks", "ok 0\nTraceback (most recent call last):\n  File \"a.py\", line 1\nSyntaxError: malo\nok 1\nok 2\nok 3\nTraceback (most recent call last):\n  File \"b.py\", line 2\nImportError: falta\nok 4\nok 5", 3500),
+            ("marker_name_error", "l1\nl2\nNameError: 'x' no existe\nl3\nl4\nl5", 3500),
+            ("marker_type_error", "l1\nTypeError: esperado str\nl2\nl3", 3500),
+            ("marker_module_not_found", "l1\nModuleNotFoundError: No module named 'foo'\nl2\nl3", 3500),
+            ("marker_attribute_error", "l1\nAttributeError: 'NoneType'\nl2\nl3", 3500),
+            ("marker_exception_colon", "l1\nException: algo falló\nl2\nl3", 3500),
+            ("marker_file_only", "l1\n  File \"ruta/con/acento_ñ.py\", line 33\nl2\nl3\nl4", 3500),
+            ("crlf_and_unicode_breaks", "l1\r\nFAIL: crlf\rAssertionError: áéíóú\u2028siguiente\r\nfinal", 3500),
+            ("exact_3500_chars", "FAIL: " + ("á" * 3494), 3500),
+            ("exact_3501_chars", "FAIL: " + ("á" * 3495), 3500),
+            ("very_long_accents_and_emoji", "FAILED módulo::test_🚀\n" + ("línea con acentos áéíóúñü y símbolo ⚠️ " * 250), 3500),
+            ("truncate_trailing_unicode_space", "FAIL: " + ("a" * 278) + "\u00a0\u2003   " + ("b" * 50), 300),
+            ("small_cap_120", "ERROR: fallo largo\n" + ("detalle con ñ " * 40), 120),
+            ("no_marker_very_long", "\n".join(f"salida libre {i}: {'ñ' * 140}" for i in range(60)), 3500),
+            ("marker_on_first_and_last_line", "FAIL: primero\nok 1\nok 2\nok 3\nok 4\nERROR: último", 3500),
+        ]
+
+        # Add 22 deterministic random outputs generated with a fixed seed.
+        rng = random.Random(20261228)
+        markers = [
+            "FAIL: test_azar", "ERROR: caso_ñ", "FAILED tests/a.py::test_x",
+            "Traceback (most recent call last):", "AssertionError: distinto",
+            "TypeError: malo", "ValueError: fuera", "Exception: corte",
+            "error[E0599]: no method", "error TS2304: Cannot find", "--- FAIL: TestGo",
+            '  File "módulo.py", line 7',
+        ]
+        words = ["ok", "paso", "revisión", "código", "árbol", "pingüino", "🚀", "dato", "línea", "   ", "\t"]
+        for i in range(22):
+            n_lines = rng.randint(1, 140)
+            out_lines = []
+            for ln in range(n_lines):
+                roll = rng.random()
+                if roll < 0.08:
+                    out_lines.append(rng.choice(markers) + " " + " ".join(rng.choices(words, k=rng.randint(1, 6))))
+                elif roll < 0.14:
+                    out_lines.append("    " + " ".join(rng.choices(words, k=rng.randint(2, 10))))
+                else:
+                    out_lines.append(f"{ln}: " + " ".join(rng.choices(words, k=rng.randint(2, 18))))
+            cap = rng.choice([200, 500, 1200, 3500, 3500])
+            cases.append((f"random_seed_{i}", rng.choice(["\n", "\r\n"]).join(out_lines), cap))
+
+        self.assertGreaterEqual(len(cases), 50)
+        py_results = [project_tests.extract_failures(text, max_chars=cap) for _, text, cap in cases]
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            spec_file = Path(tmp) / "failures_in.json"
+            out_file = Path(tmp) / "failures_out.json"
+            spec_file.write_text(
+                json.dumps({"cases": [{"output": text, "max_chars": cap} for _, text, cap in cases], "out": str(out_file)}),
+                encoding="utf-8",
+            )
+            run = subprocess.run(
+                [_find_cargo(), "test", "--offline", "--manifest-path", str(ROOT / "rust" / "Cargo.toml"),
+                 "--", "--exact", "failures::tests::extract_failures_replay_from_env"],
+                cwd=ROOT,
+                env=os.environ | {"CHORASTRA_FAILURES_REPLAY": str(spec_file)},
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            self.assertEqual(run.returncode, 0, f"Rust failure replay failed:\n{run.stdout}\n{run.stderr}")
+            rs_results = json.loads(out_file.read_text(encoding="utf-8"))
+
+        for (label, _, cap), py_out, rs_out in zip(cases, py_results, rs_results, strict=True):
+            with self.subTest(case=label, max_chars=cap):
+                self.assertEqual(rs_out, py_out)
+                self.assertLessEqual(len(rs_out), cap)
+
+
+@unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
+class TestChecksRoute(RustServerCase):
+    """Compare `POST /api/checks` natively (`NO_ENGINE`) and with rejections handed to Python."""
+
+    def test_checks_unconfigured_pass_fail_redaction_and_rejections(self) -> None:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+            base = Path(tmp).resolve()
+            repo = base / "repo"
+            repo.mkdir()
+            protected_repo = base / "secret_repo"
+            protected_repo.mkdir()
+            missing_repo = base / "does_not_exist"
+
+            # Helper scripts in repo for unittest, pytest-like, secret+home-path, and long accented failures.
+            fake_secret = "ghp_" + "A" * 34
+            (repo / "fail_unittest.py").write_text(
+                "import os, sys\n"
+                "home = os.environ.get('CHORASTRA_HOME', '')\n"
+                "for i in range(15): print(f'noise {i}')\n"
+                "print('FAIL: test_acento (t.T)')\n"
+                "print('Traceback (most recent call last):')\n"
+                "print('  File \"módulo.py\", line 7, in test_acento')\n"
+                f"print('AssertionError: tok={fake_secret} path=' + home + '/cfg')\n"
+                "sys.exit(1)\n",
+                encoding="utf-8",
+            )
+            (repo / "fail_pytest.py").write_text(
+                "import sys\n"
+                "print('tests/test_x.py::test_uno FAILED')\n"
+                "print('AssertionError: esperado 1, recibido 2')\n"
+                "sys.exit(2)\n",
+                encoding="utf-8",
+            )
+            (repo / "fail_long.py").write_text(
+                "import sys\n"
+                "for i in range(45): print(f'ERROR: línea {i}: ' + ('áéíóúñ ' * 20))\n"
+                "sys.exit(1)\n",
+                encoding="utf-8",
+            )
+
+            def prepare(home: Path) -> None:
+                Store(home / "chorastra.db")
+                (home / "protected_paths.json").write_text(
+                    json.dumps({"components": ["secret_repo"]}), encoding="utf-8"
+                )
+                permissions.set_(home, "pok", pruebas=["python", "-c", "print('all green')"], pruebas_timeout_s=30)
+                permissions.set_(home, "punit", pruebas=["python", "fail_unittest.py"], pruebas_timeout_s=30)
+                permissions.set_(home, "ppytest", pruebas=["python", "fail_pytest.py"], pruebas_timeout_s=30)
+                permissions.set_(home, "plong", pruebas=["python", "fail_long.py"], pruebas_timeout_s=30)
+                # Inject invalid raw entries directly to test rejection handover.
+                raw = json.loads((home / "permisos.json").read_text(encoding="utf-8"))
+                raw["pempty"] = {"modo": "preguntar", "pruebas": [], "pruebas_timeout_s": 30}
+                raw["pbadto"] = {"modo": "preguntar", "pruebas": None, "pruebas_timeout_s": 0}
+                raw["pboolto"] = {"modo": "preguntar", "pruebas": None, "pruebas_timeout_s": True}
+                (home / "permisos.json").write_text(json.dumps(raw, indent=2), encoding="utf-8")
+
+            homes = [self.home(language="en", quota_auto_s=0) for _ in range(3)]
+            for h in homes:
+                prepare(h)
+            py_srv = self.start(homes[0], rust=False)
+            rs_srv = self.start(homes[1], rust=True)
+            alone_srv = self.start(homes[2], rust=True, engine=NO_ENGINE)
+            self.wait_until_ready(rs_srv)
+
+            def norm(code: int, raw: bytes) -> tuple[int, dict]:
+                data = json.loads(raw)
+                if "duration_s" in data:
+                    self.assertIsInstance(data["duration_s"], (int, float))
+                    self.assertGreaterEqual(data["duration_s"], 0)
+                    data["duration_s"] = "<duration>"
+                return code, data
+
+            # Valid requests answered identically by Rust without Python engine (`NO_ENGINE`).
+            native_bodies = [
+                ("unconfigured_default", {"repo": str(repo)}),
+                ("unconfigured_ignores_rogue_command", {"project": "unconf", "repo": str(repo), "command": ["python", "-c", "print('pwn')"], "argv": ["echo", "pwn"]}),
+                ("passing", {"project": "pok", "repo": str(repo)}),
+                ("failing_unittest_redacted", {"project": "punit", "repo": str(repo)}),
+                ("failing_pytest", {"project": "ppytest", "repo": str(repo)}),
+                ("failing_long_accents", {"project": "plong", "repo": str(repo)}),
+            ]
+            for label, body in native_bodies:
+                with self.subTest(valid=label):
+                    py_code, py_body, _ = http_request(py_srv[1], "/api/checks", body=body, token=py_srv[2], timeout=30)
+                    rs_code, rs_body, _ = http_request(rs_srv[1], "/api/checks", body=body, token=rs_srv[2], timeout=30)
+                    al_code, al_body, _ = http_request(alone_srv[1], "/api/checks", body=body, token=alone_srv[2], timeout=30)
+                    self.assertEqual(norm(al_code, al_body), norm(py_code, py_body))
+                    self.assertEqual(norm(rs_code, rs_body), norm(py_code, py_body))
+                    parsed = json.loads(al_body)
+                    if label == "failing_unittest_redacted":
+                        self.assertFalse(parsed["ok"])
+                        self.assertIn("[REDACTED]", parsed["summary"])
+                        self.assertNotIn(fake_secret, parsed["summary"])
+                        self.assertIn("<CHORASTRA_HOME>", parsed["summary"])
+                        self.assertNotIn(str(homes[2]), parsed["summary"])
+                    elif label == "failing_long_accents":
+                        self.assertFalse(parsed["ok"])
+                        self.assertLessEqual(len(parsed["summary"]), 3500)
+                        self.assertTrue(parsed["summary"].endswith("[truncated]"))
+
+            # Rejections must be handed over to Python (503 on NO_ENGINE, exact matching 400 with worker).
+            rejections = [
+                ("invalid_project_space", {"project": "bad project", "repo": str(repo)}),
+                ("invalid_project_dot", {"project": ".hidden", "repo": str(repo)}),
+                ("invalid_project_long", {"project": "x" * 45, "repo": str(repo)}),
+                ("missing_repo", {"project": "pok", "repo": str(missing_repo)}),
+                ("protected_repo", {"project": "pok", "repo": str(protected_repo)}),
+                ("empty_argv", {"project": "pempty", "repo": str(repo)}),
+                ("zero_timeout_when_null", {"project": "pbadto", "repo": str(repo)}),
+                ("bool_timeout_when_null", {"project": "pboolto", "repo": str(repo)}),
+            ]
+            for label, body in rejections:
+                with self.subTest(rejection=label):
+                    py_code, py_body, _ = http_request(py_srv[1], "/api/checks", body=body, token=py_srv[2], timeout=30)
+                    rs_code, rs_body, _ = http_request(rs_srv[1], "/api/checks", body=body, token=rs_srv[2], timeout=30)
+                    al_code, _, _ = http_request(alone_srv[1], "/api/checks", body=body, token=alone_srv[2], timeout=30)
+                    self.assertEqual(al_code, 503, f"expected handover to Python for {label}")
+                    self.assertEqual((rs_code, json.loads(rs_body)), (py_code, json.loads(py_body)))
+                    self.assertEqual(py_code, 400)
+
+
+SLOW_CLIENT = r'''
+import os, sys, time
+from pathlib import Path
+args = sys.argv[1:]
+if "login" in args and "status" in args:
+    print("someone@example.org")
+    sys.exit(0)
+if "usage" in args or "/usage" in args or "app-server" in args:
+    sys.stderr.write("usage broken\n")
+    sys.exit(1)
+ready = Path(__READY__)
+release = Path(__RELEASE__)
+ready.write_text("started", encoding="utf-8")
+deadline = time.monotonic() + 20
+while not release.exists() and time.monotonic() < deadline:
+    time.sleep(0.05)
+print('{"type":"item.completed","item":{"type":"agent_message","text":"done"}}')
+print('{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}')
+sys.exit(0)
+'''
+
+
+@unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
+class TestAppRestartRoute(RustServerCase):
+    """Compare `/api/app-restart` natively, verify real worker replacement, and block while commands run."""
+
+    def ready(self, url: str, token: str) -> dict:
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            code, status = http_json(url, "/api/app-status", token=token)
+            self.assertEqual(code, 200)
+            if status["ready"] or status["error"]:
+                return status
+            time.sleep(0.05)
+        self.fail("the worker did not start")
+
+    @staticmethod
+    def workers(home: Path) -> set[int]:
+        return {int(p.name) for p in (home / "pids").iterdir()}
+
+    @staticmethod
+    def watched(home: Path) -> str:
+        (home / "pids").mkdir()
+        (home / "sitecustomize.py").write_text(
+            f"import os, sys\nif 'app_worker' in ' '.join(sys.orig_argv): open(os.path.join({str(home / 'pids')!r}, str(os.getpid())), 'w').close()\n",
+            encoding="utf-8",
+        )
+        return str(home)
+
+    def _seed_task(self, store: Store, home: Path, *, project: str = "general", folder: Path = ROOT,
+                   applied: list[str] | None = None, pruebas: dict | None = None,
+                   kind: str = "agent", status: str = "completed", work: Path | None = None) -> str:
+        meta: dict = {
+            "project": project,
+            "workcopy": {"work": str(work or (home / "work" / "copy")), "folder": str(folder), "rel": ""},
+        }
+        if applied is not None:
+            meta["applied"] = {"applied": applied}
+        if pruebas is not None:
+            meta["pruebas"] = pruebas
+        tid, _ = store.create_task(kind, "restart test", [], meta=meta)
+        store.set_task_status(tid, status)
+        return tid
+
+    def test_restart_non_restarting_paths_native_and_rejections_handed_over(self) -> None:
+        home_rs = self.home(language="en", quota_auto_s=0)
+        home_alone = self.home(language="en", quota_auto_s=0)
+        other_dir = home_rs.parent / "other_repo"
+        other_dir.mkdir()
+
+        def populate(home: Path) -> dict[str, str]:
+            st = Store(home / "chorastra.db")
+            permissions.set_(
+                home, "pfail",
+                pruebas=["python", "-c", "import sys; print('FAIL: broken check'); sys.exit(1)"],
+                pruebas_timeout_s=30,
+            )
+            tids = {
+                "unconf": self._seed_task(st, home, project="general", applied=["chorastra/app.py"]),
+                "fail": self._seed_task(st, home, project="pfail", applied=["chorastra/ui.py"]),
+                "not_own_file": self._seed_task(st, home, project="general", applied=["tests/test_app.py"]),
+                "not_own_ext": self._seed_task(st, home, project="general", applied=["chorastra/ui.js"]),
+                "not_own_folder": self._seed_task(st, home, project="general", folder=other_dir, applied=["chorastra/app.py"]),
+                "escape_work": self._seed_task(st, home, project="general", applied=["chorastra/app.py"], work=home.parent / "outside"),
+                "not_agent": self._seed_task(st, home, project="general", applied=["chorastra/app.py"], kind="ask"),
+                "rc_zero": self._seed_task(st, home, project="general", applied=["chorastra/app.py"], pruebas={"real": {"rc": 0}}),
+                "no_prior": self._seed_task(st, home, project="general", applied=["chorastra/app.py"]),
+            }
+            return tids
+
+        tids_rs = populate(home_rs)
+        tids_al = populate(home_alone)
+        with patch.dict(os.environ, {"PYTHONPATH": self.watched(home_rs)}):
+            _, url_rs, tok_rs = self.start(home_rs, rust=True)
+        self.ready(url_rs, tok_rs)
+        _, url_al, tok_al = self.start(home_alone, rust=True, engine=NO_ENGINE)
+
+        # Native `restart: false` (unconfigured command) answered without Python engine.
+        c_al, b_al = http_json(url_al, "/api/app-restart", method="POST", token=tok_al, body={"task": tids_al["unconf"], "confirm": True})
+        c_rs, b_rs = http_json(url_rs, "/api/app-restart", method="POST", token=tok_rs, body={"task": tids_rs["unconf"], "confirm": True})
+        self.assertEqual((c_al, b_al), (200, {"restart": False, "error": messages.text("err_restart_command", {"language": "en"})}))
+        self.assertEqual((c_rs, b_rs), (c_al, b_al))
+
+        # Native `restart: false` with failing real tests answered without Python engine and persisted to SQLite.
+        c_al, b_al = http_json(url_al, "/api/app-restart", method="POST", token=tok_al, body={"task": tids_al["fail"], "confirm": True}, timeout=30)
+        self.assertEqual(c_al, 200)
+        self.assertFalse(b_al["restart"])
+        self.assertTrue(b_al["force_allowed"])
+        self.assertEqual(b_al["error"], messages.text("err_restart_tests_failed", {"language": "en"}))
+        self.assertEqual(b_al["resultado"]["rc"], 1)
+        self.assertIn("FAIL: broken check", b_al["resultado"]["salida"])
+        # Verify DB recorded pruebas.real and agent.pruebas event.
+        st_al = Store(home_alone / "chorastra.db")
+        task_row, _ = st_al.task(tids_al["fail"])
+        self.assertEqual(json.loads(task_row["meta"])["pruebas"]["real"]["rc"], 1)
+        events = st_al.query("SELECT type, data FROM events WHERE task_id=? AND type='agent.pruebas'", (tids_al["fail"],))
+        self.assertEqual(len(events), 1)
+        self.assertEqual(json.loads(events[0]["data"]), {"alcance": "real", "rc": 1})
+
+        # Rejections must hand over to Python (503 with NO_ENGINE, 400/404 with real worker, worker NEVER restarted).
+        rejections = [
+            ("missing_confirm", {"task": tids_al["unconf"]}, {"task": tids_rs["unconf"]}, 400),
+            ("false_confirm", {"task": tids_al["unconf"], "confirm": False}, {"task": tids_rs["unconf"], "confirm": False}, 400),
+            ("missing_task", {"task": "T-does-not-exist", "confirm": True}, {"task": "T-does-not-exist", "confirm": True}, 404),
+            ("not_agent", {"task": tids_al["not_agent"], "confirm": True}, {"task": tids_rs["not_agent"], "confirm": True}, 404),
+            ("escape_work", {"task": tids_al["escape_work"], "confirm": True}, {"task": tids_rs["escape_work"], "confirm": True}, 404),
+            ("not_own_file", {"task": tids_al["not_own_file"], "confirm": True}, {"task": tids_rs["not_own_file"], "confirm": True}, 400),
+            ("not_own_ext", {"task": tids_al["not_own_ext"], "confirm": True}, {"task": tids_rs["not_own_ext"], "confirm": True}, 400),
+            ("not_own_folder", {"task": tids_al["not_own_folder"], "confirm": True}, {"task": tids_rs["not_own_folder"], "confirm": True}, 400),
+            ("force_without_prior", {"task": tids_al["no_prior"], "confirm": True, "force": True}, {"task": tids_rs["no_prior"], "confirm": True, "force": True}, 400),
+            ("force_after_pass", {"task": tids_al["rc_zero"], "confirm": True, "force": True}, {"task": tids_rs["rc_zero"], "confirm": True, "force": True}, 400),
+        ]
+        for label, body_al, body_rs, expected_code in rejections:
+            with self.subTest(rejection=label):
+                code_al, _ = http_json(url_al, "/api/app-restart", method="POST", token=tok_al, body=body_al)
+                code_rs, _ = http_json(url_rs, "/api/app-restart", method="POST", token=tok_rs, body=body_rs)
+                self.assertEqual(code_al, 503, f"expected handover for {label}")
+                self.assertEqual(code_rs, expected_code)
+
+        # Active attempt in DB also rejects and hands over without restarting.
+        for home_x, url_x, tok_x, tids_x, expected in ((home_alone, url_al, tok_al, tids_al, 503), (home_rs, url_rs, tok_rs, tids_rs, 400)):
+            st_x = Store(home_x / "chorastra.db")
+            _, (aid,) = st_x.create_task("ask", "running", [{"provider": "codex", "model": "m", "simulated": 1, "prompt_sha": "a", "prompt_chars": 1}])
+            with st_x.tx() as c:
+                c.execute("UPDATE attempts SET status='running' WHERE id=?", (aid,))
+            code_x, body_x = http_json(url_x, "/api/app-restart", method="POST", token=tok_x, body={"task": tids_x["unconf"], "confirm": True})
+            self.assertEqual(code_x, expected)
+            if expected == 400:
+                self.assertEqual(body_x["error"], messages.text("err_restart_attempts", {"language": "en"}))
+        self.assertEqual(len(self.workers(home_rs)), 1)
+
+    def test_restart_replaces_worker_and_blocks_on_running_rust_or_worker_commands(self) -> None:
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        tmp_dir = Path(tmp.name).resolve()
+        clients = tmp_dir / "clients"
+        clients.mkdir()
+        ready_rust = tmp_dir / "rust_ready.flag"
+        release_rust = tmp_dir / "rust_release.flag"
+        client_code = SLOW_CLIENT.replace("__READY__", repr(str(ready_rust))).replace("__RELEASE__", repr(str(release_rust)))
+        for name in ("codex", "claude", "agy"):
+            if not install_program(clients / name, client_code):
+                self.skipTest("No launcher available for simulated clients")
+
+        home = self.home(
+            language="en",
+            quota_auto_s=0,
+            allow_commercial=True,
+            auto_commercial=False,
+            providers={"codex": {"enabled": True, "data": ["public"], "auto": False}},
+            local_models=[],
+        )
+        st = Store(home / "chorastra.db")
+        permissions.set_(home, "ppass", pruebas=["python", "-c", "print('ok')"], pruebas_timeout_s=30)
+        permissions.set_(home, "pfail", pruebas=["python", "-c", "import sys; print('FAIL: x'); sys.exit(1)"], pruebas_timeout_s=30)
+        tid_pass = self._seed_task(st, home, project="ppass", applied=["chorastra/app.py"])
+        tid_fail = self._seed_task(st, home, project="pfail", applied=["chorastra/ui.py"])
+        tid_null_rc = self._seed_task(st, home, project="general", applied=["chorastra/app.py"], pruebas={"real": {"rc": None}})
+
+        env = _isolated_client_env(
+            clients,
+            home,
+            PYTHONPATH=self.watched(home),
+        )
+        # Keep Python's own directory on PATH so `python` in approved `pruebas` resolves cleanly.
+        env["PATH"] = os.pathsep.join([str(Path(sys.executable).parent), env["PATH"]])
+        with patch.dict(os.environ, env):
+            _, url, token = self.start(home, rust=True)
+        def _release_slow() -> None:
+            if tmp_dir.exists():
+                release_rust.write_text("go", encoding="utf-8")
+                time.sleep(0.4)
+        self.addCleanup(_release_slow)
+        self.ready(url, token)
+        self.assertEqual(len(self.workers(home)), 1)
+
+        # 1. Passing real tests restarts the worker natively (1 -> 2).
+        code, body = http_json(url, "/api/app-restart", method="POST", token=token, body={"task": tid_pass, "confirm": True}, timeout=30)
+        self.assertEqual((code, body), (200, {"ready": True, "error": ""}))
+        self.assertEqual(len(self.workers(home)), 2)
+
+        # 2. Failing real tests does not restart, then force=True restarts (2 -> 3).
+        code, body = http_json(url, "/api/app-restart", method="POST", token=token, body={"task": tid_fail, "confirm": True}, timeout=30)
+        self.assertEqual(code, 200)
+        self.assertFalse(body["restart"])
+        self.assertEqual(len(self.workers(home)), 2)
+
+        code, body = http_json(url, "/api/app-restart", method="POST", token=token, body={"task": tid_fail, "confirm": True, "force": True}, timeout=30)
+        self.assertEqual((code, body), (200, {"ready": True, "error": ""}))
+        self.assertEqual(len(self.workers(home)), 3)
+
+        # 3. Prior rc=None (timeout/error) also allows force=True restart (3 -> 4).
+        code, body = http_json(url, "/api/app-restart", method="POST", token=token, body={"task": tid_null_rc, "confirm": True, "force": True}, timeout=30)
+        self.assertEqual((code, body), (200, {"ready": True, "error": ""}))
+        self.assertEqual(len(self.workers(home)), 4)
+
+        # 4. Active Rust-launched command (/api/ask) MUST block restart with `err_restart_commands` (not restart!).
+        code, body = http_json(
+            url, "/api/ask", method="POST", token=token,
+            body={"prompt": "wait", "providers": ["codex"], "data": "public", "project": "general", "session": "s1"},
+            timeout=30,
+        )
+        self.assertEqual((code, body), (202, {"started": True}))
+        deadline = time.monotonic() + 15
+        while not ready_rust.exists():
+            self.assertLess(time.monotonic(), deadline, "Rust-launched slow client never started")
+            time.sleep(0.05)
+
+        code, body = http_json(url, "/api/app-restart", method="POST", token=token, body={"task": tid_fail, "confirm": True, "force": True}, timeout=30)
+        self.assertEqual(code, 400)
+        self.assertEqual(body["error"], messages.text("err_restart_commands", {"language": "en"}))
+        self.assertEqual(len(self.workers(home)), 4)
+
+        # Release the Rust-launched command and wait for it to finish, then restart succeeds (4 -> 5).
+        release_rust.write_text("go", encoding="utf-8")
+        deadline = time.monotonic() + 20
+        restarted = False
+        while time.monotonic() < deadline:
+            code, body = http_json(url, "/api/app-restart", method="POST", token=token, body={"task": tid_fail, "confirm": True, "force": True}, timeout=30)
+            if code == 200 and body.get("ready") is True:
+                restarted = True
+                break
+            time.sleep(0.15)
+        self.assertTrue(restarted, "restart did not succeed after Rust-launched command finished")
+        self.assertEqual(len(self.workers(home)), 5)
+
+        # 5. Active Python-worker-launched command (`/api/later` action="now") MUST also block restart with `err_restart_commands`.
+        ready_rust.unlink(missing_ok=True)
+        release_rust.unlink(missing_ok=True)
+        code, added = http_json(
+            url, "/api/later", method="POST", token=token,
+            body={
+                "action": "add",
+                "project": "general",
+                "session": "s2",
+                "kind": "ask",
+                "body": {"prompt": "later wait", "providers": ["codex"], "data": "public", "project": "general", "session": "s2"},
+                "when": {"at": time.time() + 3600},
+            },
+            timeout=30,
+        )
+        self.assertEqual(code, 200, added)
+        code, sent = http_json(url, "/api/later", method="POST", token=token, body={"action": "now", "id": added["id"]}, timeout=30)
+        self.assertEqual((code, sent), (200, {"ok": True}))
+        deadline = time.monotonic() + 15
+        while not ready_rust.exists():
+            self.assertLess(time.monotonic(), deadline, "Worker-launched slow client never started")
+            time.sleep(0.05)
+
+        # Clear any active attempt row so only the worker's live `h.server.children` stands in the way
+        # (matching the window before an attempt is recorded, or commands without attempt rows).
+        with st.tx() as c:
+            c.execute("UPDATE attempts SET status='succeeded' WHERE status IN ('starting', 'running')")
+
+        code, body = http_json(url, "/api/app-restart", method="POST", token=token, body={"task": tid_fail, "confirm": True, "force": True}, timeout=30)
+        self.assertEqual(code, 400)
+        self.assertEqual(body["error"], messages.text("err_restart_commands", {"language": "en"}))
+        self.assertEqual(len(self.workers(home)), 5)
+
+        release_rust.write_text("go", encoding="utf-8")
+        deadline = time.monotonic() + 20
+        restarted = False
+        while time.monotonic() < deadline:
+            code, body = http_json(url, "/api/app-restart", method="POST", token=token, body={"task": tid_fail, "confirm": True, "force": True}, timeout=30)
+            if code == 200 and body.get("ready") is True:
+                restarted = True
+                break
+            time.sleep(0.15)
+        self.assertTrue(restarted, "restart did not succeed after worker-launched command finished")
+        self.assertEqual(len(self.workers(home)), 6)
 
 
 if __name__ == "__main__":

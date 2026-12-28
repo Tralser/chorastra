@@ -1,0 +1,140 @@
+//! Deterministic extraction of failing lines and tracebacks from test output (0 tokens).
+
+use crate::text::{is_space, lines};
+
+/// Default character limit for extracted failure summaries.
+pub const MAX_CHARS: usize = 3500;
+
+const FAILURE_MARKERS: [&str; 20] = [
+    "FAIL:",
+    "ERROR:",
+    "FAILED",
+    "Traceback (most recent call last):",
+    "AssertionError",
+    "SyntaxError",
+    "TypeError",
+    "NameError",
+    "ImportError",
+    "ModuleNotFoundError",
+    "RuntimeError",
+    "ValueError",
+    "KeyError",
+    "AttributeError",
+    "Exception:",
+    "error[",
+    "error TS",
+    "--- FAIL:",
+    "::test_",
+    "  File \"",
+];
+
+const FALLBACK_LINES: usize = 40;
+const TRUNCATED_SUFFIX: &str = "\n... [truncated]";
+
+/// Extract concise failing lines and tracebacks with 1 line of context around each hit,
+/// matching `chorastra.project_tests.extract_failures`.
+pub fn extract(output: &str, max_chars: usize) -> String {
+    let all = lines(output);
+    if all.is_empty() {
+        return String::new();
+    }
+    let mut picked: Vec<&str> = Vec::new();
+    let mut seen = vec![false; all.len()];
+    let mut in_trace = false;
+    for (idx, &line) in all.iter().enumerate() {
+        let stripped = line.trim_matches(is_space);
+        if line.contains("Traceback (most recent call last):") {
+            in_trace = true;
+        }
+        let is_hit = in_trace || FAILURE_MARKERS.iter().any(|marker| line.contains(marker));
+        if is_hit {
+            let start = idx.saturating_sub(1);
+            let end = (idx + 2).min(all.len());
+            for j in start..end {
+                if !seen[j] {
+                    seen[j] = true;
+                    picked.push(all[j]);
+                }
+            }
+            if in_trace
+                && !stripped.is_empty()
+                && !line.starts_with(' ')
+                && !line.starts_with('\t')
+                && !line.starts_with("Traceback")
+                && (line.contains("Error") || line.contains("Exception"))
+            {
+                in_trace = false;
+            }
+        }
+    }
+    let chosen: &[&str] = if picked.is_empty() { &all[all.len().saturating_sub(FALLBACK_LINES)..] } else { &picked };
+    let joined = chosen.join("\n");
+    let text = joined.trim_matches(is_space);
+    if text.chars().count() > max_chars {
+        let keep = max_chars.saturating_sub(TRUNCATED_SUFFIX.len());
+        let cut = text.char_indices().nth(keep).map_or(text.len(), |(at, _)| at);
+        let mut out = text[..cut].trim_end_matches(is_space).to_owned();
+        out.push_str(TRUNCATED_SUFFIX);
+        return out;
+    }
+    text.to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn extracts_unittest_pytest_and_fallback_with_char_truncation() {
+        assert_eq!(extract("", MAX_CHARS), "");
+
+        let mut noise = String::new();
+        for i in 0..60 {
+            noise.push_str(&format!("noise line {i}\n"));
+        }
+        let sample = format!(
+            "{noise}FAIL: test_sum (tests.test_math.MathTests)\n\
+             Traceback (most recent call last):\n\
+               File \"math.py\", line 4, in test_sum\n\
+                 self.assertEqual(2 + 2, 5)\n\
+             AssertionError: 4 != 5\n\
+             ok line after\n\
+             later unrelated line\n"
+        );
+        let got = extract(&sample, 2000);
+        assert!(got.contains("FAIL: test_sum"));
+        assert!(got.contains("AssertionError: 4 != 5"));
+        assert!(got.contains("ok line after"));
+        assert!(!got.contains("noise line 5\n"));
+        assert!(!got.contains("later unrelated line"));
+
+        // Accent-heavy truncation must slice by Unicode scalar count, never bytes.
+        let accented = format!("FAILED módulo::test_ñ\n{}", "áéíóúñ ".repeat(600));
+        let capped = extract(&accented, 300);
+        assert!(capped.chars().count() <= 300);
+        assert!(capped.ends_with(TRUNCATED_SUFFIX));
+
+        // Arbitrary text without markers falls back to the last 40 lines.
+        let plain: String = (0..55).map(|i| format!("plain line {i}\n")).collect();
+        let fallback = extract(&plain, MAX_CHARS);
+        assert!(!fallback.contains("plain line 14"));
+        assert!(fallback.contains("plain line 15"));
+        assert!(fallback.contains("plain line 54"));
+    }
+
+    /// Test-only replay harness invoked by `tests/test_rust_setup.py` to compare `extract`
+    /// directly against `chorastra.project_tests.extract_failures` across 40+ outputs.
+    #[test]
+    fn extract_failures_replay_from_env() {
+        let Ok(spec_path) = std::env::var("CHORASTRA_FAILURES_REPLAY") else { return };
+        let spec: Value = serde_json::from_slice(&std::fs::read(&spec_path).unwrap()).unwrap();
+        let mut results = Vec::new();
+        for case in spec["cases"].as_array().unwrap() {
+            let output = case["output"].as_str().unwrap();
+            let max_chars = case["max_chars"].as_u64().unwrap() as usize;
+            results.push(json!(extract(output, max_chars)));
+        }
+        std::fs::write(spec["out"].as_str().unwrap(), serde_json::to_vec(&results).unwrap()).unwrap();
+    }
+}

@@ -182,6 +182,8 @@ impl Server {
             "/api/settings" => api::settings::write(home, body),
             "/api/model-preference" => api::settings::prefer(home, body),
             "/api/pruebas" => api::tests::run(home, body).map(|answer| Response::json(200, &answer)),
+            "/api/checks" => api::checks::run(home, body),
+            "/api/app-restart" => api::restart::act(home, body, &self.worker),
             "/api/backup" => api::copies::act(home, body),
             "/api/apply" => api::review::apply(home, body),
             "/api/undo" => api::review::undo(home, body),

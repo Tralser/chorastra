@@ -21,6 +21,7 @@ mod copies;
 mod db;
 mod disk;
 mod engine;
+mod failures;
 mod json;
 mod keeper;
 mod knowledge;

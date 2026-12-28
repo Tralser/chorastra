@@ -37,8 +37,19 @@ def _get_retry_quotas(h, _st, _qs, _root):
     return h._send(200, {"ok": True})
 
 
+def _get_children(h, _st, _qs, _root):
+    """Whether the worker currently has any launched child commands still running."""
+    h._reap()
+    return h._send(200, {"busy": bool(h.server.children)})
+
+
 # Questions of the Rust server in front of this one; the window never asks them.
-OWNER_ROUTES = {"/api/live": _get_live, "/api/changed": _get_changed, "/api/retry-quotas": _get_retry_quotas}
+OWNER_ROUTES = {
+    "/api/live": _get_live,
+    "/api/changed": _get_changed,
+    "/api/retry-quotas": _get_retry_quotas,
+    "/api/children": _get_children,
+}
 
 
 def keep_owner_pipe() -> int:

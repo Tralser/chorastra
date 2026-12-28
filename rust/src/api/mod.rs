@@ -2,6 +2,7 @@
 //! not know, and the Python worker then gives it.
 
 mod chats;
+pub mod checks;
 pub mod commands;
 pub mod context;
 pub mod copies;
@@ -14,6 +15,7 @@ mod places;
 pub mod plans;
 pub mod projects;
 pub mod requests;
+pub mod restart;
 pub mod review;
 pub mod settings;
 pub mod setup;
