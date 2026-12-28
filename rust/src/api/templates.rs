@@ -1,17 +1,16 @@
 //! Project prompt templates, as the window lists and manages them.
 
+use std::collections::HashMap;
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
 use crate::chats::is_name;
-use crate::commands::templates::{BODY_MAX, field, key};
 use crate::db::Db;
 use crate::server::http::Response;
 use crate::session::Session;
+use crate::templates::{self, BODY_MAX, fields, key};
 use crate::text::{is_blank, is_space, length};
-
-const PROMPT_MAX: usize = 80_000;
 
 pub fn list(session: &Session, project: &str) -> Option<Value> {
     if !is_name(project) {
@@ -42,7 +41,7 @@ pub fn act(home: &Path, body: &[u8]) -> Option<Response> {
     let result = match action {
         "save" => save(&session.db, &asked, project, name, &name_key)?,
         "remove" => remove(&session.db, project, &name_key)?,
-        "expand" => expand(&session.db, &asked, project, &name_key)?,
+        "expand" => expand(&session.db, &asked, project, raw_name)?,
         _ => return None,
     };
     Some(Response::json(200, &result))
@@ -77,52 +76,15 @@ fn remove(db: &Db, project: &str, name_key: &str) -> Option<Value> {
     (db.changed().ok()? > 0).then(|| json!({"removed": true}))
 }
 
-fn expand(db: &Db, asked: &Value, project: &str, name_key: &str) -> Option<Value> {
+fn expand(db: &Db, asked: &Value, project: &str, raw_name: &str) -> Option<Value> {
     let empty = Map::new();
-    let values = match asked.get("values") {
+    let raw_values = match asked.get("values") {
         None => &empty,
         Some(value) => value.as_object()?,
     };
-    let sql = "SELECT body FROM project_templates WHERE project = ? AND name_key = ?";
-    let rows = db.query(sql, &[project.into(), name_key.into()]).ok()?;
-    let body = rows.first()?.first()?.text();
-    let required = fields(body);
-    if values.len() != required.len() {
-        return None;
+    let mut values = HashMap::with_capacity(raw_values.len());
+    for (k, v) in raw_values {
+        values.insert(k.as_str(), v.as_str()?);
     }
-    for name in required {
-        let value = values.get(name)?.as_str()?;
-        if is_blank(value) || value.contains('\0') {
-            return None;
-        }
-    }
-    let mut size = length(body);
-    for found in field().captures_iter(body) {
-        let (whole, name) = (found.get(0)?.as_str(), found.get(1)?.as_str());
-        let replacement = values.get(name)?.as_str()?;
-        size = size.checked_sub(length(whole))?.checked_add(length(replacement))?;
-    }
-    if size > PROMPT_MAX {
-        return None;
-    }
-    let mut prompt = String::new();
-    let mut cursor = 0;
-    for found in field().captures_iter(body) {
-        let (whole, name) = (found.get(0)?, found.get(1)?);
-        prompt.push_str(&body[cursor..whole.start()]);
-        prompt.push_str(values.get(name.as_str())?.as_str()?);
-        cursor = whole.end();
-    }
-    prompt.push_str(&body[cursor..]);
-    Some(json!({"prompt": prompt}))
-}
-
-fn fields(body: &str) -> Vec<&str> {
-    let mut found = Vec::new();
-    for name in field().captures_iter(body).filter_map(|capture| capture.get(1)) {
-        if !found.contains(&name.as_str()) {
-            found.push(name.as_str());
-        }
-    }
-    found
+    Some(json!({"prompt": templates::expand(db, project, raw_name, &values)?}))
 }

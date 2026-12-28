@@ -1,18 +1,12 @@
 //! `chorastra template`: the prompts that a project keeps to use again.
 
-use std::sync::LazyLock;
-
-use regex::Regex;
-
 use super::given::Given;
 use super::said;
 use crate::chats::is_name;
 use crate::session::Session;
+use crate::templates::{BODY_MAX, fields, key};
 use crate::term::{Icon, Theme, Tone};
-use crate::text::{is_blank, is_printable, is_space, length};
-
-const NAME_MAX: usize = 80;
-pub const BODY_MAX: usize = 20_000;
+use crate::text::{is_blank, is_space, length};
 
 pub fn template(words: &[&str], session: &Session, theme: &Theme) -> Option<String> {
     let (action, words) = words.split_first()?;
@@ -42,13 +36,6 @@ pub fn template(words: &[&str], session: &Session, theme: &Theme) -> Option<Stri
     }
 }
 
-/// A place in a template for something to fill in.
-pub fn field() -> &'static Regex {
-    static FIELD: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\{\{[ \t]*([A-Za-z_][A-Za-z0-9_]{0,63})[ \t]*\}\}").expect("the pattern is checked by the tests"));
-    &FIELD
-}
-
 fn list(project: &str, session: &Session, theme: &Theme) -> Option<String> {
     let sql = "SELECT name, body FROM project_templates WHERE project = ? ORDER BY name_key";
     let (rows, texts) = (session.db.query(sql, &[project.into()]).ok()?, session.texts);
@@ -58,40 +45,10 @@ fn list(project: &str, session: &Session, theme: &Theme) -> Option<String> {
         out.push(theme.nothing(texts.get("template_empty")));
     }
     for row in &rows {
-        let mut fields: Vec<&str> = Vec::new();
-        for field in field().captures_iter(row[1].text()).filter_map(|found| found.get(1)) {
-            if !fields.contains(&field.as_str()) {
-                fields.push(field.as_str());
-            }
-        }
-        let fields = if fields.is_empty() { String::new() } else { format!("  ({})", fields.join(", ")) };
-        let line = format!("  {} {}{}", theme.icon(Icon::Local), theme.style(row[0].text(), Tone::Cyan), theme.style(&fields, Tone::Muted));
+        let names = fields(row[1].text());
+        let suffix = if names.is_empty() { String::new() } else { format!("  ({})", names.join(", ")) };
+        let line = format!("  {} {}{}", theme.icon(Icon::Local), theme.style(row[0].text(), Tone::Cyan), theme.style(&suffix, Tone::Muted));
         out.push(theme.fit(&line));
     }
     Some(out.join("\n"))
-}
-
-/// The name without its case, to tell it from the others. Nothing for a name that is not valid, or in an alphabet whose
-/// case only the engine knows.
-pub fn key(name: &str) -> Option<String> {
-    let known = |ch: char| {
-        let lower = ch.to_lowercase();
-        ch.to_uppercase().flat_map(char::to_lowercase).eq(lower.clone()) && (ch < '\u{250}' || lower.eq([ch]) && ch.to_uppercase().eq([ch]))
-    };
-    let trimmed = name.trim_matches(is_space);
-    ((1..=NAME_MAX).contains(&length(trimmed)) && name.chars().all(|ch| is_printable(ch) && known(ch))).then(|| trimmed.to_lowercase())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_are_the_same_in_any_case() {
-        assert_eq!(key(" Niño ÁRBOL "), Some("niño árbol".into()));
-        assert_eq!(key("計画 ☂"), Some("計画 ☂".into()));
-        for unknown in ["", " ", "a\nb", "Straße", "ſ", "Σ", "Ꭰ", &"x".repeat(81)] {
-            assert_eq!(key(unknown), None, "{unknown}");
-        }
-    }
 }

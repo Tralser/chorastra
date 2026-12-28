@@ -25,8 +25,9 @@ use crate::send::route::{Route, Wish, route as choose};
 use crate::send::run::{Attempt, Task};
 use crate::send::{self, process, project, quota, run, store};
 use crate::session::Session;
+use crate::templates;
 use crate::term::{Theme, Tone};
-use crate::text::length;
+use crate::text::{is_blank, length};
 
 /// What a request may carry around the question, in characters.
 const ROOM: usize = 60_000;
@@ -150,7 +151,17 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
     let around = Around::look(&session.db)?;
     let theme = Theme::for_stderr(plain);
     let mut notes = Notes { theme: &theme, lines: Vec::new() };
-    let question = args.question();
+    let base_prompt = match args.template {
+        Some(name) => {
+            let values = templates::cli_values(&args.vars)?;
+            templates::expand(&session.db, args.project(), name, &values)?
+        }
+        None => args.prompt.to_owned(),
+    };
+    if is_blank(&base_prompt) {
+        return None;
+    }
+    let question = AskArgs::group_questions(&base_prompt, &args.more);
     if !args.more.is_empty() {
         notes.add(&texts.with("cli_grouped_questions", &[("count", &(args.more.len() + 1).to_string())]), Tone::Muted);
     }

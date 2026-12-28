@@ -14,6 +14,8 @@ pub fn seconds(text: &str) -> Option<f64> {
 #[derive(Default, Debug, PartialEq)]
 pub struct AskArgs<'a> {
     pub prompt: &'a str,
+    pub template: Option<&'a str>,
+    pub vars: Vec<&'a str>,
     pub providers: Vec<&'a str>,
     pub more: Vec<&'a str>,
     pub model: Option<&'a str>,
@@ -66,6 +68,8 @@ impl<'a> AskArgs<'a> {
                 "--use-reserve" if joined.is_none() => args.use_reserve = true,
                 "--no-history" | "--sin-historial" if joined.is_none() => args.left_out.push("history"),
                 "-p" | "--provider" => args.providers.push(value()?),
+                "--template" => args.template = Some(value()?),
+                "--var" => args.vars.push(value()?),
                 "--and" | "--y" => args.more.push(value()?),
                 "-m" | "--model" => args.model = Some(value()?),
                 "--auditor" => args.auditor = Some(value()?),
@@ -92,8 +96,11 @@ impl<'a> AskArgs<'a> {
         }
         let once = |name: &&str| args.providers.iter().filter(|other| *other == name).count() == 1;
         let automatic = args.is_automatic();
-        let sound = !is_blank(args.prompt)
-            && args.prompt != "-"
+        let has_prompt = match args.template {
+            Some(_) => args.prompt.is_empty(),
+            None => args.vars.is_empty() && !is_blank(args.prompt) && args.prompt != "-",
+        };
+        let sound = has_prompt
             && !args.providers.is_empty()
             && args.providers.iter().all(once)
             && (automatic || !args.providers.contains(&"auto"))
@@ -101,7 +108,8 @@ impl<'a> AskArgs<'a> {
             && (args.auditor_model.is_none() || args.auditor.is_some())
             && (args.session.is_none() || is_name(args.project()));
         let plain = |text: &&str| !text.contains('\0');
-        (sound && plain(&args.prompt) && args.more.iter().chain(&args.handoff).all(plain)).then_some(args)
+        let all_plain = plain(&args.prompt) && args.template.iter().chain(&args.vars).chain(&args.more).chain(&args.handoff).all(plain);
+        (sound && all_plain).then_some(args)
     }
 
     pub fn is_automatic(&self) -> bool {
@@ -121,12 +129,15 @@ impl<'a> AskArgs<'a> {
     }
 
     /// Several questions in one call pay once for what the client adds.
-    pub fn question(&self) -> String {
-        if self.more.is_empty() {
-            return self.prompt.to_owned();
+    pub fn group_questions(first: &str, more: &[&str]) -> String {
+        if more.is_empty() {
+            return first.to_owned();
         }
-        let all = [&[self.prompt], &self.more[..]].concat();
-        let all: Vec<&str> = all.iter().map(|question| question.trim_matches(is_space)).filter(|question| !question.is_empty()).collect();
+        let all: Vec<&str> = std::iter::once(first)
+            .chain(more.iter().copied())
+            .map(|question| question.trim_matches(is_space))
+            .filter(|q| !q.is_empty())
+            .collect();
         if let [only] = all[..] {
             return only.to_owned();
         }
@@ -135,6 +146,11 @@ impl<'a> AskArgs<'a> {
          Keep the answers separate.\n\n"
             .to_owned()
             + &list.join("\n\n")
+    }
+
+    #[cfg(test)]
+    pub fn question(&self) -> String {
+        Self::group_questions(self.prompt, &self.more)
     }
 }
 
@@ -172,6 +188,8 @@ mod tests {
         let args = AskArgs::parse(&["x", "-p", "claude", "--auditor", "claude", "--auditor-model=opus"]).unwrap();
         assert_eq!((args.auditor, args.auditor_model), (Some("claude"), Some("opus")));
         assert_eq!(AskArgs::parse(&["x", "--memory", "a b", "-p", "claude"]).unwrap().memory, Some("a b"));
+        let args = AskArgs::parse(&["--template", "Explain", "--var", "error=a=b", "--var=x=1", "-p", "claude"]).unwrap();
+        assert_eq!((args.prompt, args.template, &args.vars[..]), ("", Some("Explain"), &["error=a=b", "x=1"][..]));
     }
 
     #[test]
@@ -179,6 +197,11 @@ mod tests {
         for words in [
             &["x"][..],
             &["-p", "claude"],
+            &["x", "--template", "Explain", "-p", "claude"],
+            &["--template", "Explain", "x", "-p", "claude"],
+            &["x", "--var", "a=1", "-p", "claude"],
+            &["--var", "a=1", "-p", "claude"],
+            &["--template", "", "-p", "claude"],
             &["-", "-p", "claude"],
             &["-p", "claude", "--", "-"],
             &["-p", "claude", "--", "x", "y"],

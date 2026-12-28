@@ -40,6 +40,7 @@ mod session;
 mod setup;
 mod source;
 mod statusline;
+mod templates;
 mod term;
 mod text;
 mod unicode_tables;
