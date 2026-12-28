@@ -343,6 +343,12 @@ impl Theme {
         if icon == Icon::Brand && self.unicode && self.color != Color::None { mark + &self.style("˙", Tone::BrassBright) } else { mark }
     }
 
+    /// Plain Unicode or ASCII fallback glyph for `icon`, without ANSI color codes.
+    #[expect(dead_code, reason = "used by the interactive console commands in the next step")]
+    pub fn sym(&self, icon: Icon) -> String {
+        self.safe(icon.look().0)
+    }
+
     pub fn separator(&self) -> String {
         self.safe("·")
     }
@@ -568,19 +574,39 @@ impl Theme {
 
     /// Wrap plain text to the width of the terminal without losing any of it.
     pub fn wrap(&self, text: &str, indent: usize, tone: Tone) -> Vec<String> {
+        self.wrap_sub(text, indent, indent, tone)
+    }
+
+    /// Wrap plain text with distinct first-line and continuation indentation, matching `Theme.wrap(indent, subindent)`.
+    pub fn wrap_sub(&self, text: &str, indent: usize, subindent: usize, tone: Tone) -> Vec<String> {
         let mut out = Vec::new();
+        let first = spaces(indent);
+        let cont = spaces(subindent);
         for paragraph in lines(&self.safe(text)) {
             if paragraph.chars().all(is_space) {
                 out.push(String::new());
                 continue;
             }
-            let indent = spaces(indent);
-            for line in wrap(paragraph, self.width, &indent, &indent, true) {
+            for line in wrap(paragraph, self.width, &first, &cont, true) {
                 let words = line.trim_start_matches(' ');
                 out.push(format!("{}{}", &line[..line.len() - words.len()], self.style(words, tone)));
             }
         }
         out
+    }
+
+    /// Word-wrap literal text to `width` cells without parsing Markdown, matching `Theme.wrap_plain`.
+    #[expect(dead_code, reason = "used by the interactive console prompt echo")]
+    pub fn wrap_plain(&self, text: &str, width: usize, tone: Tone, bold: bool) -> Vec<String> {
+        let clean = self.safe(text);
+        let chars: Vec<char> = clean.chars().collect();
+        cut_at_spaces(&chars, width.max(1))
+            .into_iter()
+            .map(|(a, b)| {
+                let slice: String = chars[a..b].iter().collect();
+                self.paint(&slice, tone, bold)
+            })
+            .collect()
     }
 
     /// An aligned row whose detail continues below when it is long.

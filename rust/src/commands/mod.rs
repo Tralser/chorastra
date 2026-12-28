@@ -30,7 +30,7 @@ mod permissions;
 mod plan;
 mod plan_run;
 pub mod projects;
-mod quota;
+pub mod quota;
 mod reassign;
 pub mod report;
 pub mod review;
@@ -38,7 +38,7 @@ pub mod search;
 pub mod settings;
 pub mod setup;
 mod setup_interactive;
-mod show;
+pub mod show;
 mod tasks;
 pub mod templates;
 pub mod today;
@@ -211,7 +211,7 @@ fn refuse(why: &str, texts: &Texts, is_plain: bool) -> ExitCode {
     ExitCode::from(2)
 }
 
-fn model_name(provider: &str) -> &str {
+pub fn model_name(provider: &str) -> &str {
     match provider {
         "codex" => "Codex",
         "agy" => "Gemini",

@@ -64,7 +64,7 @@ pub fn compare(db: &Db, task: &str, texts: &Texts) -> Option<Value> {
 }
 
 /// How much of two texts is the same, from 0 to 1, with the method of the `difflib` module of Python.
-fn likeness(one: &str, other: &str) -> f64 {
+pub fn likeness(one: &str, other: &str) -> f64 {
     let (a, b): (Vec<char>, Vec<char>) = (one.chars().collect(), other.chars().collect());
     if a.is_empty() && b.is_empty() {
         return 1.0;
