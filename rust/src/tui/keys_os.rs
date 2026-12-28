@@ -338,7 +338,7 @@ mod imp {
     }
 
     fn utf8_ignore(bytes: &[u8]) -> String {
-        bytes.utf8_chunks().map(std::str::Utf8Chunk::valid).collect()
+        bytes.utf8_chunks().map(|chunk| chunk.valid()).collect()
     }
 
     pub struct Reader {
