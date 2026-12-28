@@ -79,28 +79,37 @@ pub enum Access {
     Unknown,
 }
 
+static KNOWN_ACCESS: Mutex<Vec<(&str, Access)>> = Mutex::new(Vec::new());
+
 /// Whether the client can be used now. It is asked once. Its answer has the address of the account, so nothing but the
 /// kind of account and the plan is looked at, and nothing is kept.
 pub fn access(client: &'static str) -> Access {
-    static KNOWN: Mutex<Vec<(&str, Access)>> = Mutex::new(Vec::new());
-    let known = || KNOWN.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((_, access)) = known().iter().find(|(name, _)| *name == client) {
+    if let Some((_, access)) = KNOWN_ACCESS.lock().unwrap_or_else(PoisonError::into_inner).iter().find(|(name, _)| *name == client) {
         return *access;
     }
+    check_access(client)
+}
+
+/// Ask a client about its account right now and keep its latest result.
+pub fn check_access(client: &'static str) -> Access {
     let args: &[&str] = match client {
         "agy" => &["login", "--status"],
         "codex" => &["login", "status"],
         _ => &["auth", "status"],
     };
-    let access = match answer(client, args, Duration::from_secs(5), client == "claude") {
+    let state = match answer(client, args, Duration::from_secs(5), client == "claude") {
         _ if executable(client).is_none() => Access::Missing,
         Some(Answer { code: Some(1), .. }) => Access::SignedOut,
         Some(Answer { code: Some(0), output, .. }) if is_without_plan(&output) => Access::NoPlan,
         Some(Answer { code: Some(0), .. }) => Access::Open,
         _ => Access::Unknown,
     };
-    known().push((client, access));
-    access
+    let mut known = KNOWN_ACCESS.lock().unwrap_or_else(PoisonError::into_inner);
+    match known.iter_mut().find(|(name, _)| *name == client) {
+        Some((_, kept)) => *kept = state,
+        None => known.push((client, state)),
+    }
+    state
 }
 
 /// An account of Claude without a subscription. The ones that pay by use have no plan either, and can be used.

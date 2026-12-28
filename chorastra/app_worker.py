@@ -30,8 +30,15 @@ def _get_changed(h, st, qs, _root):
     return h._send(200, {"changed": isinstance(info, dict) and today.has_changes(task["id"], task["updated_at"], info)})
 
 
+def _get_retry_quotas(h, _st, _qs, _root):
+    """Drop failed automatic quota readings after a language change so their messages refresh."""
+    if getattr(h.server, "cuotas", None):
+        h.server.cuotas.reintentar_fallos()
+    return h._send(200, {"ok": True})
+
+
 # Questions of the Rust server in front of this one; the window never asks them.
-OWNER_ROUTES = {"/api/live": _get_live, "/api/changed": _get_changed}
+OWNER_ROUTES = {"/api/live": _get_live, "/api/changed": _get_changed, "/api/retry-quotas": _get_retry_quotas}
 
 
 def keep_owner_pipe() -> int:

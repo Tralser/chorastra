@@ -34,7 +34,7 @@ pub mod report;
 pub mod review;
 pub mod search;
 pub mod settings;
-mod setup;
+pub mod setup;
 mod show;
 mod tasks;
 pub mod templates;

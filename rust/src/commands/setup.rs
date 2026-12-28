@@ -2,6 +2,7 @@
 
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::{Mutex, PoisonError};
 
 use serde_json::{Value, json};
 
@@ -9,15 +10,17 @@ use super::given::Given;
 use super::print;
 use super::settings::{keep_previous, save};
 use crate::clock::now;
-use crate::config::{language, owner_rules};
+use crate::config::{self, language, owner_rules};
 use crate::json::pretty;
 use crate::messages::Texts;
 use crate::plans;
 use crate::send::hash::whole;
 use crate::send::quota::Access;
 use crate::session::Session;
-use crate::setup::{CLIENTS, OLLAMA, PATIENCE, detected, is_allowed, local_models, look, served};
+use crate::setup::{CLIENTS, OLLAMA, PATIENCE, detected, is_allowed, local_models, look, look_fresh, served};
 use crate::term::{Icon, Row, Theme, Tone};
+
+static SAVE_LOCK: Mutex<()> = Mutex::new(());
 
 pub fn setup(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
     let known = [
@@ -63,7 +66,7 @@ pub fn setup(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
     }
 
     let session = Session::open(home)?;
-    let found = inspect(&session, home)?;
+    let found = inspect(&session, home, false)?;
     if as_json {
         let mut all = json!({"language": language(home)});
         let next = next_step(&found, session.texts)?;
@@ -75,14 +78,61 @@ pub fn setup(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
     Some(print(&said.join("\n")))
 }
 
+/// Update one setting in `config.json` after preserving its previous bytes under `backups/`.
+fn save_setting(home: &Path, key: &str, value: Value) -> Option<()> {
+    let _guard = SAVE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut settings = config::sound(home)?;
+    let path = home.join("config.json");
+    keep_previous(&path)?;
+    settings.insert(key.into(), value);
+    save(&path, settings)
+}
+
+/// Persist the interface language (`"en"` or `"es"`).
+pub fn save_language(home: &Path, wanted: &str) -> Option<()> {
+    matches!(wanted, "en" | "es").then_some(())?;
+    save_setting(home, "language", wanted.into())
+}
+
+/// Persist explicit paid usage (`allow_commercial`), never touching `auto_commercial`.
+pub fn save_paid(home: &Path, enabled: bool) -> Option<()> {
+    save_setting(home, "allow_commercial", Value::Bool(enabled))
+}
+
+/// Add a detected Ollama model to `local_models` (or return its existing name) under `SAVE_LOCK`.
+pub fn save_local(home: &Path, model: &str) -> Option<String> {
+    save_local_from(home, model, OLLAMA.url)
+}
+
+fn save_local_from(home: &Path, model: &str, url: &str) -> Option<String> {
+    if model.is_empty() {
+        return None;
+    }
+    let _guard = SAVE_LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let session = Session::open(home)?;
+    let (name, models) = profile_from(&session, home, model, url)?;
+    if let Some(models) = models {
+        let path = home.join("config.json");
+        keep_previous(&path)?;
+        let mut settings = session.settings.clone();
+        settings.insert("local_models".into(), models);
+        save(&path, settings)?;
+    }
+    Some(name)
+}
+
 /// The provider for a model of Ollama, and the local models with it when it is a new one. Nothing when Ollama does not
 /// have the model.
-fn profile(session: &Session, home: &Path, model: &str) -> Option<(String, Option<Value>)> {
+pub fn profile(session: &Session, home: &Path, model: &str) -> Option<(String, Option<Value>)> {
+    profile_from(session, home, model, OLLAMA.url)
+}
+
+fn profile_from(session: &Session, home: &Path, model: &str, url: &str) -> Option<(String, Option<Value>)> {
     let excluded = owner_rules(home, "excluded_local_models")?;
-    let models = served(OLLAMA.url, OLLAMA.style, PATIENCE, &|name| excluded.contains(&name.to_lowercase()))?;
+    let models = served(url, OLLAMA.style, PATIENCE, &|name| excluded.contains(&name.to_lowercase()))?;
     models.iter().find(|name| *name == model)?;
     let mut known = local_models(session)?;
-    let address = format!("{}/api/chat", OLLAMA.url);
+    let address = format!("{url}/api/chat");
     if let Some(same) = known.iter().find(|one| one["style"] == OLLAMA.style && one["model"] == model && one["url"] == address) {
         return Some((same["name"].as_str()?.to_owned(), None));
     }
@@ -90,7 +140,7 @@ fn profile(session: &Session, home: &Path, model: &str) -> Option<(String, Optio
     if known.iter().any(|one| one["name"] == name) {
         return None;
     }
-    known.push(json!({"name": name, "url": OLLAMA.url, "model": model, "style": OLLAMA.style, "vision": false}));
+    known.push(json!({"name": name, "url": url, "model": model, "style": OLLAMA.style, "vision": false}));
     Some((name, Some(known.into())))
 }
 
@@ -99,12 +149,12 @@ fn language_name<'a>(language: &str, texts: &'a Texts) -> &'a str {
 }
 
 /// Everything that can be used on this computer, and what each thing lacks.
-fn inspect(session: &Session, home: &Path) -> Option<Value> {
+pub fn inspect(session: &Session, home: &Path, fresh: bool) -> Option<Value> {
     let models = local_models(session)?;
     let known = plans::providers(session, home)?;
     let (found, served) = std::thread::scope(|scope| {
         let served = scope.spawn(|| detected(home));
-        (look(&models), served.join().ok().flatten())
+        (if fresh { look_fresh(&models) } else { look(&models) }, served.join().ok().flatten())
     });
     let served = served?;
     let now = now();
@@ -233,4 +283,67 @@ fn draw(found: &Value, language: &str, texts: &Texts, theme: &Theme) -> Option<S
     out.push(String::new());
     out.extend(theme.summary(&next_step(found, texts)?, Tone::Cream));
     Some(out.join("\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    fn mock_ollama(models: &[&str]) -> (String, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let body = json!({"models": models.iter().map(|m| json!({"name": m})).collect::<Vec<_>>()}).to_string();
+        let handle = std::thread::spawn(move || {
+            for _ in 0..4 {
+                let Ok((mut stream, _)) = listener.accept() else { break };
+                let mut buf = [0u8; 512];
+                let _ = stream.read(&mut buf);
+                let resp = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+        (url, handle)
+    }
+
+    fn test_home(label: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("chorastra_setup_{label}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.json"), "{\"language\": \"en\", \"allow_commercial\": false, \"local_models\": []}\n").unwrap();
+        let db_path = crate::config::database(&dir);
+        std::fs::File::create(&db_path).unwrap();
+        let db = crate::db::Db::open(&db_path, 5000).unwrap();
+        for sql in [
+            "CREATE TABLE tasks(id TEXT, meta TEXT)",
+            "CREATE TABLE attempts(id TEXT, superseded_by TEXT)",
+            "CREATE TABLE session_fork(parent TEXT)",
+            "CREATE TABLE notes(state TEXT)",
+        ] {
+            db.query(sql, &[]).unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn save_local_adds_once_and_rejects_unknown_or_excluded() {
+        let home = test_home("save_local");
+        std::fs::write(home.join("protected_paths.json"), "{\"excluded_local_models\": [\"hidden:1b\"]}").unwrap();
+        let (url, _srv) = mock_ollama(&["gemma:2b", "Hidden:1b"]);
+
+        assert_eq!(save_local_from(&home, "", &url), None);
+        assert_eq!(save_local_from(&home, "invented:1b", &url), None);
+        assert_eq!(save_local_from(&home, "Hidden:1b", &url), None);
+
+        let name = save_local_from(&home, "gemma:2b", &url).unwrap();
+        assert!(name.starts_with("ollama-"));
+        let backups_after_add = std::fs::read_dir(home.join("backups")).unwrap().count();
+        assert_eq!(backups_after_add, 1);
+
+        // Idempotent second call returns the same provider name without writing another backup.
+        assert_eq!(save_local_from(&home, "gemma:2b", &url).as_deref(), Some(name.as_str()));
+        assert_eq!(std::fs::read_dir(home.join("backups")).unwrap().count(), 1);
+        let _ = std::fs::remove_dir_all(&home);
+    }
 }

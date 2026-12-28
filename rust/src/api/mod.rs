@@ -16,6 +16,7 @@ pub mod projects;
 pub mod requests;
 pub mod review;
 pub mod settings;
+pub mod setup;
 mod state;
 mod streams;
 pub mod templates;
@@ -70,6 +71,7 @@ pub fn answer(around: &impl Surroundings, path: &str, field: &dyn Fn(&str) -> Op
         "/api/dirs" => places::folders(around.home(), &text("path")),
         "/api/mentions" => places::mentions(around.home(), open()?.texts, &text("repo"), &text("q")),
         "/api/settings" => settings::read(&open()?, around.home(), &text("project")),
+        "/api/provider-setup" => setup::read(&open()?, around.home()),
         "/api/commands" => commands::list(&open()?, around.home()),
         "/api/health" => health::health(&open()?, around.home()),
         "/api/metrics" => metrics::metrics(&open()?, around.home(), &text("days")),

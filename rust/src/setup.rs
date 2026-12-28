@@ -12,7 +12,7 @@ use crate::config::owner_rules;
 use crate::plans;
 use crate::send::client::local_model;
 use crate::send::local::{get, is_up};
-use crate::send::quota::{Access, access};
+use crate::send::quota::{Access, access, check_access};
 use crate::session::Session;
 use crate::text::is_space;
 
@@ -95,8 +95,17 @@ pub struct Found {
 }
 
 pub fn look(models: &[Value]) -> Found {
+    look_with(models, false)
+}
+
+/// Ask every client and local server fresh, without relying on cached client access.
+pub fn look_fresh(models: &[Value]) -> Found {
+    look_with(models, true)
+}
+
+fn look_with(models: &[Value], fresh: bool) -> Found {
     thread::scope(|scope| {
-        let clients = CLIENTS.map(|(name, ..)| scope.spawn(move || access(name)));
+        let clients = CLIENTS.map(|(name, ..)| scope.spawn(move || if fresh { check_access(name) } else { access(name) }));
         let field = |model: &Value, name: &str| model[name].as_str().unwrap_or_default().to_owned();
         let servers: Vec<_> = models
             .iter()
