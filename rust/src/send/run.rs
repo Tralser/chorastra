@@ -23,7 +23,7 @@ use crate::messages::Texts;
 
 /// Set by Ctrl+C.
 pub static INTERRUPTED: AtomicBool = AtomicBool::new(false);
-const POLL: Duration = Duration::from_millis(400);
+const POLL: Duration = Duration::from_millis(100);
 /// How long the end of a stopped program is waited for.
 const END: Duration = Duration::from_secs(10);
 

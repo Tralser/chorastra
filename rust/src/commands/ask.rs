@@ -205,7 +205,15 @@ pub struct Chosen {
     source: &'static str,
 }
 
+/// Optional streaming hook used by the interactive console for single-provider answers.
+pub type StreamRunner<'a> = &'a mut dyn FnMut(&Session, &Task, &Attempt);
+
 pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
+    ask_with(args, home, plain, false, None)
+}
+
+/// Shared `ask` implementation supporting console quiet output and live single-attempt streaming.
+pub fn ask_with(args: &AskArgs, home: &Path, plain: bool, quiet: bool, stream_runner: Option<StreamRunner<'_>>) -> Option<ExitCode> {
     let session = Session::open(home)?;
     let (texts, settings) = (session.texts, &session.settings);
     let around = Around::look(&session.db)?;
@@ -455,14 +463,26 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
 
     // From here on the question is recorded, so this program sees it through.
     process::prepare();
-    notes.add(&texts.count_with("cli_task_created", ids.len() as i64, &[("task", &id)]), Tone::Muted);
+    if !quiet {
+        notes.add(&texts.count_with("cli_task_created", ids.len() as i64, &[("task", &id)]), Tone::Muted);
+    }
     notes.say();
     let names: Vec<&str> = chosen.iter().map(|one| model_name(&one.client.provider.name)).collect();
     let streams = chosen.iter().any(|one| one.client.streams());
     let progress = Progress { theme: &theme, texts, names: names.join(", "), streams, home, attempts: &ids, work: Work::Answer };
     let running: Vec<Attempt> =
         ids.iter().zip(&chosen).zip(calls).map(|((id, one), call)| Attempt { id, client: &one.client, call }).collect();
-    progress.during(!args.json && !plain, || run::all(&Task { id: &id, home, prompt: &message.text, patience, texts }, &running));
+    let task_ctx = Task { id: &id, home, prompt: &message.text, patience, texts };
+    let used_stream = match stream_runner {
+        Some(runner) if running.len() == 1 && auditor.is_none() && !args.json => {
+            runner(&session, &task_ctx, &running[0]);
+            true
+        }
+        _ => {
+            progress.during(!args.json && !plain, || run::all(&task_ctx, &running));
+            false
+        }
+    };
     if resume.is_some()
         && chosen[0].client.provider.name == "agy"
         && let Some(prev) = args.continue_from
@@ -475,16 +495,22 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
         let chat = args.session.map(|chat| (args.project(), chat));
         let (images, json) = (&images[..], args.json);
         Audit { conditions: &conditions, auditor, effort, images, chat, patience, json, plain }.finish(&id, &message.text, &mut notes)
+    } else if used_stream {
+        let state = session.db.query("SELECT status FROM tasks WHERE id=?", &[id.as_str().into()]).ok();
+        let completed = state.is_some_and(|rows| rows.first().is_some_and(|row| row[0].text() == "completed"));
+        if completed { ExitCode::SUCCESS } else { ExitCode::from(3) }
     } else {
+        let out_theme = Theme::for_stdout(plain);
         let printed = match args.json.then(|| show::json(&id, &session)).flatten() {
             Some(text) => print(&text),
-            None => show::print_task(&id, &session, &Theme::for_stdout(plain)),
+            None if quiet => show::print_task_compact(&id, &session, &out_theme),
+            None => show::print_task(&id, &session, &out_theme),
         };
         let state = session.db.query("SELECT status FROM tasks WHERE id=?", &[id.as_str().into()]).ok();
         let completed = state.is_some_and(|rows| rows.first().is_some_and(|row| row[0].text() == "completed"));
         if completed { printed } else { ExitCode::from(3) }
     };
-    if proposed > 0 {
+    if proposed > 0 && !quiet {
         notes.add(&texts.count("cli_pending_proposals_hint", proposed), Tone::Warn);
         notes.say();
     }

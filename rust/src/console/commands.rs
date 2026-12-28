@@ -117,18 +117,17 @@ pub struct Console<K: KeySource, W: Write> {
     pub session: Session,
     pub state: ConsoleState,
     pub plain: bool,
+    pub is_tty: bool,
     pub keys: Option<K>,
     pub editor: Option<LineEditor>,
     pub out: W,
     pub access: Arc<AccessCache>,
     pub quota: Option<Arc<QuotaReader>>,
-    #[expect(dead_code, reason = "used by console background quota loop in the next commit")]
     pub quota_names: Vec<&'static str>,
-    #[expect(dead_code, reason = "used by console background quota loop in the next commit")]
     quota_cache: Option<(Instant, String)>,
-    theme_override: Option<Box<dyn FnMut() -> Theme>>,
-    lines_fn: Box<dyn Fn() -> usize>,
-    input_fn: InputFn,
+    pub(super) theme_override: Option<Box<dyn FnMut() -> Theme>>,
+    pub(super) lines_fn: Box<dyn Fn() -> usize>,
+    pub(super) input_fn: InputFn,
     cli_override: Option<CliRunner>,
 }
 
@@ -157,6 +156,7 @@ impl<K: KeySource, W: Write> Console<K, W> {
             session,
             state,
             plain,
+            is_tty: keys.is_some(),
             keys,
             editor,
             out,
@@ -578,7 +578,7 @@ impl<K: KeySource, W: Write> Console<K, W> {
                 self.cmd_run(&args[1..]);
             } else if !tail.is_empty() {
                 let mode = if name == "ask" { "chat" } else { name };
-                self.send_via_cli(tail, mode);
+                self.send(tail, Some(mode));
             } else {
                 self.warn("console_need_prompt", &[("cmd", &cmd)]);
             }
@@ -672,25 +672,6 @@ impl<K: KeySource, W: Write> Console<K, W> {
             }
         }
         true
-    }
-
-    fn send_via_cli(&mut self, text: &str, mode: &str) {
-        let argv = match mode {
-            "council" => {
-                let auto_two = [String::from("auto"), String::from("2")];
-                let providers = (self.state.providers == ["auto"]).then_some(&auto_two[..]);
-                self.ask_argv(text, &[], providers)
-            }
-            "audit" => {
-                let Some(auditor) = self.state.auditor.clone() else {
-                    self.warn("console_need_auditor", &[]);
-                    return;
-                };
-                self.ask_argv(text, &["--auditor", &auditor], None)
-            }
-            _ => self.ask_argv(text, &[], None),
-        };
-        self.cli(&argv);
     }
 
     fn cmd_help(&mut self) {

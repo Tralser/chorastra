@@ -21,7 +21,7 @@ pub mod review;
 pub mod settings;
 pub mod setup;
 mod state;
-mod streams;
+pub mod streams;
 pub mod templates;
 pub mod tests;
 pub mod uploads;

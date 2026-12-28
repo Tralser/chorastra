@@ -302,6 +302,11 @@ pub trait KeySource {
     fn start(&mut self, signals: bool) -> io::Result<()>;
     fn stop(&mut self);
     fn get(&mut self, timeout: Option<Duration>) -> Option<Key>;
+
+    /// Non-blocking poll for Esc or Ctrl+C while streaming; keeps other typed keys queued for the next prompt.
+    fn poll_cancel(&mut self) -> bool {
+        false
+    }
 }
 
 /// Keyboard reader shared by the editor, pickers, and live answer watcher.
@@ -359,6 +364,15 @@ impl KeySource for Keys {
             self.inner.fill(wait);
         }
         self.inner.queue.pop_front()
+    }
+
+    fn poll_cancel(&mut self) -> bool {
+        self.inner.fill(Duration::ZERO);
+        if !self.inner.queue.iter().any(|k| matches!(k, Key::Esc | Key::CtrlC)) {
+            return false;
+        }
+        self.inner.queue.clear();
+        true
     }
 }
 

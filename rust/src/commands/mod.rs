@@ -4,8 +4,8 @@
 mod account;
 mod agent;
 mod app;
-mod ask;
-mod ask_args;
+pub mod ask;
+pub mod ask_args;
 mod ask_audit;
 mod ask_context;
 mod ask_estimate;

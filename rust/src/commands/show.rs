@@ -13,6 +13,15 @@ use crate::term::{Icon, NAME_WIDTH, Row, Theme, Tone};
 use crate::text::{is_space, lines, thousands};
 
 pub fn show(id: &str, session: &Session, theme: &Theme) -> Option<String> {
+    render_task(id, session, theme, false)
+}
+
+/// Compact task view for the interactive console: omits header, prompt echo, native id, and totals.
+pub fn show_compact(id: &str, session: &Session, theme: &Theme) -> Option<String> {
+    render_task(id, session, theme, true)
+}
+
+fn render_task(id: &str, session: &Session, theme: &Theme, compact: bool) -> Option<String> {
     let texts = &session.texts;
     let task = session.db.query("SELECT status, objective FROM tasks WHERE id=?", &[id.into()]).ok()?.pop()?;
     let attempts = session
@@ -23,8 +32,10 @@ pub fn show(id: &str, session: &Session, theme: &Theme) -> Option<String> {
             &[id.into()],
         )
         .ok()?;
-    let mut out = vec![theme.header(id, &session.status(task[0].text())), String::new()];
-    out.extend(theme.wrap(task[1].text(), 2, Tone::Cream));
+    let mut out = if compact { Vec::new() } else { vec![theme.header(id, &session.status(task[0].text())), String::new()] };
+    if !compact {
+        out.extend(theme.wrap(task[1].text(), 2, Tone::Cream));
+    }
     let dot = format!(" {} ", theme.separator());
     let mut succeeded = 0;
     for attempt in &attempts {
@@ -38,10 +49,12 @@ pub fn show(id: &str, session: &Session, theme: &Theme) -> Option<String> {
             }
         }
         out.push(String::new());
-        let mut about = vec![session.status(status)];
+        let mut about = if compact && status == "succeeded" { Vec::new() } else { vec![session.status(status)] };
         about.extend(duration.number().map(|seconds| format!("{seconds:.1} s")));
         about.extend((!model.text().is_empty()).then(|| model.text().to_owned()));
-        about.extend((!native.text().is_empty()).then(|| texts.with("cli_show_native_id", &[("native_id", native.text())])));
+        if !compact {
+            about.extend((!native.text().is_empty()).then(|| texts.with("cli_show_native_id", &[("native_id", native.text())])));
+        }
         let name = format!("{}{}", model_name(provider), if simulated.int() != 0 { texts.get("cli_simulated_tag") } else { "" });
         out.extend(theme.row(&icon, &name, &about.join(&dot), &Row { name_width: NAME_WIDTH, name_tone: Tone::Cream, detail_tone: tone }));
         out.extend(theme.wrap(&used(usage.text(), session, &dot)?, 4, Tone::Muted));
@@ -60,7 +73,7 @@ pub fn show(id: &str, session: &Session, theme: &Theme) -> Option<String> {
             out.extend([String::new(), markdown::render(theme, &answer)]);
         }
     }
-    if !attempts.is_empty() {
+    if !compact && !attempts.is_empty() {
         out.push(String::new());
         let tone = match succeeded {
             0 => Tone::Error,
@@ -76,6 +89,11 @@ pub fn show(id: &str, session: &Session, theme: &Theme) -> Option<String> {
 /// Print a task, or let the engine do it when something in it is unusual.
 pub fn print_task(id: &str, session: &Session, theme: &Theme) -> ExitCode {
     show(id, session, theme).map_or_else(|| engine::run("chorastra", &["show".into(), id.into()]), |text| print(&text))
+}
+
+/// Print a compact task for the interactive console.
+pub fn print_task_compact(id: &str, session: &Session, theme: &Theme) -> ExitCode {
+    show_compact(id, session, theme).map_or_else(|| engine::run("chorastra", &["show".into(), id.into()]), |text| print(&text))
 }
 
 /// Everything stored about a task, as JSON.

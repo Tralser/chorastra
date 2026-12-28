@@ -62,8 +62,12 @@ impl QuotaReader {
     /// Start the background reader thread for all installed official clients.
     pub fn start(home: PathBuf, intervalo: f64, access: Arc<AccessCache>) -> Arc<Self> {
         let clients: Vec<&'static str> = READERS.into_iter().filter(|client| executable(client).is_some()).collect();
-        let reader =
-            Arc::new(Self { home, clients, intervalo, latido: heartbeat_ttl(), access, state: Mutex::default(), wake: Condvar::new() });
+        Self::start_with_idle(home, intervalo, heartbeat_ttl(), access, clients)
+    }
+
+    /// Start the background reader thread with an explicit idle timeout and client list (reused by the console).
+    pub fn start_with_idle(home: PathBuf, intervalo: f64, latido: f64, access: Arc<AccessCache>, clients: Vec<&'static str>) -> Arc<Self> {
+        let reader = Arc::new(Self { home, clients, intervalo, latido, access, state: Mutex::default(), wake: Condvar::new() });
         let bg = Arc::clone(&reader);
         let _ = std::thread::Builder::new().name("chorastra-cuotas".into()).spawn(move || bg.run());
         reader

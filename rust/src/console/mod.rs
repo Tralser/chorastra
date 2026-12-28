@@ -6,7 +6,9 @@
 pub mod banner;
 pub mod commands;
 pub mod mentions;
+pub mod send;
 pub mod state;
+pub mod stream;
 
 use crate::compare::likeness;
 
