@@ -4,6 +4,7 @@
 //! Every `/api` address needs the token of the session. The address of the window carries only a code that works once
 //! and for a short time, and requests that come from another site or for another host are refused.
 
+pub mod access;
 pub mod commands;
 pub mod http;
 mod live;
@@ -27,6 +28,7 @@ use crate::config;
 use crate::db::Db;
 use crate::keeper;
 use crate::messages::Texts;
+use access::AccessCache;
 use http::{Request, Response};
 use live::Live;
 use readiness::LocalReadiness;
@@ -48,6 +50,7 @@ pub struct Server {
     codes: Mutex<HashMap<String, Instant>>,
     worker: Arc<Worker>,
     live: Arc<Live>,
+    access: Arc<AccessCache>,
     compaction: Arc<CompactionState>,
 }
 
@@ -62,6 +65,7 @@ impl Server {
         std::thread::spawn(move || starting.finish());
         keeper::keep(home.into());
         let readiness = Arc::new(LocalReadiness::default());
+        let access = Arc::new(AccessCache::default());
         let server = Server {
             package: package_root.join("chorastra"),
             home: home.into(),
@@ -69,7 +73,8 @@ impl Server {
             token,
             codes: Mutex::default(),
             worker,
-            live: Arc::new(Live::new(Arc::clone(&readiness))),
+            live: Arc::new(Live::new(Arc::clone(&readiness), Arc::clone(&access))),
+            access,
             compaction: Arc::new(CompactionState::new(readiness)),
         };
         Ok((listener, Arc::new(server)))
@@ -267,6 +272,10 @@ impl api::Surroundings for Server {
 
     fn changed(&self, db: &Db, task: &str, updated_at: f64) -> Option<bool> {
         self.live.changed(db, &self.home, task, updated_at)
+    }
+
+    fn access(&self) -> &AccessCache {
+        &self.access
     }
 }
 

@@ -37,11 +37,12 @@ class LectorCuotas(threading.Thread):
     `intervalos` overrides the interval of single providers."""
 
     def __init__(self, store_factory, lectores_: dict, intervalo=INTERVALO_S, latido=LATIDO_S, reloj=time.time,
-                 intervalos: dict | None = None):
+                 intervalos: dict | None = None, check_access: bool = True):
         super().__init__(name="chorastra-cuotas", daemon=True)
         self.store_factory, self.lectores = store_factory, dict(lectores_)
         self.intervalo, self.latido, self.reloj = intervalo, latido, reloj
         self.intervalos = {"claude": min(CLAUDE_S, intervalo), **(intervalos or {})}
+        self.check_access = check_access
         self.visto = 0.0                 # last heartbeat (authenticated state request)
         self.ultima: dict[str, dict] = {}   # provider -> {"ts", "ok", "error"}
         self.parar = threading.Event()
@@ -60,10 +61,11 @@ class LectorCuotas(threading.Thread):
         """One pass over the readings that are due; returns their providers. Without a heartbeat it reads nothing."""
         if not self.abierta():
             return []
-        access.check(self.lectores)
+        if self.check_access:
+            access.check(self.lectores)
         leidos = []
         for nombre, leer in self.lectores.items():
-            if access.known_state(nombre) == access.SIGNED_OUT:      # nothing to read; tried again once it signs in
+            if self.check_access and access.known_state(nombre) == access.SIGNED_OUT:      # nothing to read; tried again once it signs in
                 self.ultima[nombre] = {"ts": 0, "ok": False, "error": messages.text("access_signed_out")}
                 continue
             previa = self.ultima.get(nombre)

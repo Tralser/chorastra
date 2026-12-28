@@ -10,6 +10,7 @@ use crate::commands::setup::{inspect, save_language, save_local, save_paid};
 use crate::config;
 use crate::plan::roles::Roles;
 use crate::plans;
+use crate::server::access::AccessCache;
 use crate::server::http::Response;
 use crate::server::worker::Worker;
 use crate::session::Session;
@@ -17,8 +18,15 @@ use crate::session::Session;
 const NOTIFY_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// GET `/api/provider-setup`: live readiness of clients and local servers, plus active language.
-pub fn read(session: &Session, home: &Path) -> Option<Value> {
+pub fn read(session: &Session, home: &Path, access: &AccessCache) -> Option<Value> {
     let mut data = inspect(session, home, true)?;
+    if let Some(paid) = data.get("paid").and_then(Value::as_array) {
+        for entry in paid {
+            if let (Some(name), Some(status)) = (entry.get("name").and_then(Value::as_str), entry.get("status").and_then(Value::as_str)) {
+                access.remember_status(name, status);
+            }
+        }
+    }
     data.as_object_mut()?.insert("language".into(), config::language(home).into());
     Some(data)
 }

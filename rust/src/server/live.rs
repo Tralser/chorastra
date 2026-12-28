@@ -8,8 +8,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::access::AccessCache;
 use super::readiness::LocalReadiness;
 use super::worker::Worker;
+use crate::config;
 use crate::db::Db;
 use crate::review::copy::Work;
 
@@ -31,11 +33,12 @@ pub struct Live {
     arrived: Condvar,
     changed: Mutex<HashMap<String, bool>>,
     readiness: Arc<LocalReadiness>,
+    access: Arc<AccessCache>,
 }
 
 impl Live {
-    pub fn new(readiness: Arc<LocalReadiness>) -> Self {
-        Self { readiness, ..Self::default() }
+    pub fn new(readiness: Arc<LocalReadiness>, access: Arc<AccessCache>) -> Self {
+        Self { readiness, access, ..Self::default() }
     }
 
     /// The latest news. Asking for them also tells the worker that somebody is watching.
@@ -68,8 +71,12 @@ impl Live {
         }
         let mut out = news.last.as_deref().cloned().unwrap_or_else(|| json!({"cuotas_auto": {"pendiente": true, "lecturas": {}}}));
         drop(news);
+        if auto_interval(home).is_some() {
+            self.access.refresh_installed();
+        }
         if let Some(map) = out.as_object_mut() {
             map.insert("local_ready".into(), Value::Object(self.readiness.snapshot(home)));
+            map.insert("access".into(), Value::Object(self.access.snapshot()));
         }
         Arc::new(out)
     }
@@ -87,5 +94,18 @@ impl Live {
         }
         known.insert(key, changed);
         Some(changed)
+    }
+}
+
+/// Configured automatic quota/access interval in seconds, or `None` when turned off (`quota_auto_s: 0`).
+pub fn auto_interval(home: &Path) -> Option<f64> {
+    let Some(settings) = config::read(home) else {
+        return Some(300.0);
+    };
+    match settings.get("quota_auto_s") {
+        None => Some(300.0),
+        Some(Value::Number(value)) => value.as_f64().filter(|&secs| secs > 0.0),
+        Some(Value::Bool(true)) => Some(1.0),
+        Some(_) => None,
     }
 }

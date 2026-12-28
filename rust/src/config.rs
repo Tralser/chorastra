@@ -37,7 +37,7 @@ pub fn database(home: &Path) -> PathBuf {
     home.join("chorastra.db")
 }
 
-fn read(home: &Path) -> Option<Map<String, Value>> {
+pub fn read(home: &Path) -> Option<Map<String, Value>> {
     match serde_json::from_slice(&std::fs::read(home.join("config.json")).ok()?) {
         Ok(Value::Object(settings)) => Some(settings),
         _ => None,

@@ -39,6 +39,7 @@ use crate::commands::{duel, search, today};
 use crate::compare::compare;
 use crate::db::{Cell, Db};
 use crate::json::record;
+use crate::server::access::AccessCache;
 use crate::server::http::Response;
 use crate::session::Session;
 use crate::text::length;
@@ -50,6 +51,8 @@ pub trait Surroundings {
     fn news(&self) -> Arc<Value>;
     /// Whether a finished agent left changes to review.
     fn changed(&self, db: &Db, task: &str, updated_at: f64) -> Option<bool>;
+    /// Cached signed-in status of official clients.
+    fn access(&self) -> &AccessCache;
 }
 
 pub fn answer(around: &impl Surroundings, path: &str, field: &dyn Fn(&str) -> Option<String>) -> Option<Value> {
@@ -77,7 +80,7 @@ pub fn answer(around: &impl Surroundings, path: &str, field: &dyn Fn(&str) -> Op
         "/api/dirs" => places::folders(around.home(), &text("path")),
         "/api/mentions" => places::mentions(around.home(), open()?.texts, &text("repo"), &text("q")),
         "/api/settings" => settings::read(&open()?, around.home(), &text("project")),
-        "/api/provider-setup" => setup::read(&open()?, around.home()),
+        "/api/provider-setup" => setup::read(&open()?, around.home(), around.access()),
         "/api/commands" => commands::list(&open()?, around.home()),
         "/api/health" => health::health(&open()?, around.home()),
         "/api/metrics" => metrics::metrics(&open()?, around.home(), &text("days")),
