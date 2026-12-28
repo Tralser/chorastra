@@ -1,5 +1,6 @@
-//! `chorastra setup`: what is ready, what is missing and the next step. The engine asks the questions, when there are any.
+//! `chorastra setup`: what is ready, what is missing, guided prompts and the next step.
 
+use std::io::IsTerminal;
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::{Mutex, PoisonError};
@@ -9,6 +10,7 @@ use serde_json::{Value, json};
 use super::given::Given;
 use super::print;
 use super::settings::{keep_previous, save};
+use super::setup_interactive;
 use crate::clock::now;
 use crate::config::{self, language, owner_rules};
 use crate::json::pretty;
@@ -34,9 +36,7 @@ pub fn setup(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
     let given = Given::parse(words, 0..=0, &known)?;
     let as_json = given.has("json");
     let wanted = given.one("language");
-    if !(as_json || given.has("check") || wanted.is_some() || given.has("add"))
-        || !wanted.is_none_or(|language| matches!(language, "en" | "es"))
-    {
+    if !wanted.is_none_or(|language| matches!(language, "en" | "es")) {
         return None;
     }
     let session = Session::open(home)?;
@@ -74,8 +74,29 @@ pub fn setup(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
         all["next_step"] = next.into();
         return Some(print(&pretty(&all)));
     }
-    said.push(draw(&found, language(home), session.texts, &Theme::for_stdout(plain))?);
-    Some(print(&said.join("\n")))
+    let theme = Theme::for_stdout(plain);
+    said.push(draw(&found, language(home), session.texts, &theme)?);
+    let interactive = should_prompt(&given, std::io::stdin().is_terminal());
+    let code = print(&said.join("\n"));
+    if !interactive || code != ExitCode::SUCCESS {
+        return Some(code);
+    }
+    let _ = print("");
+    let Some(changed) = setup_interactive::run_on_terminal(home, &found) else {
+        return Some(ExitCode::from(1));
+    };
+    if changed {
+        let _ = print("");
+        let Some(session) = Session::open(home) else { return Some(ExitCode::from(1)) };
+        let Some(refreshed) = inspect(&session, home, false) else { return Some(ExitCode::from(1)) };
+        let Some(rendered) = draw(&refreshed, language(home), session.texts, &theme) else { return Some(ExitCode::from(1)) };
+        return Some(print(&rendered));
+    }
+    Some(ExitCode::SUCCESS)
+}
+
+fn should_prompt(given: &Given, is_tty: bool) -> bool {
+    !given.has("check") && !given.has("json") && given.one("language").is_none() && given.one("add").is_none() && is_tty
 }
 
 /// Update one setting in `config.json` after preserving its previous bytes under `backups/`.
@@ -220,6 +241,15 @@ fn next_step(found: &Value, texts: &Texts) -> Option<String> {
     })
 }
 
+pub fn client_label(name: &str) -> &str {
+    match name {
+        "agy" => "Gemini",
+        "codex" => "Codex",
+        "claude" => "Claude",
+        other => other,
+    }
+}
+
 fn draw(found: &Value, language: &str, texts: &Texts, theme: &Theme) -> Option<String> {
     let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
     let badge = match found["ready"].as_array()?.len() {
@@ -260,11 +290,7 @@ fn draw(found: &Value, language: &str, texts: &Texts, theme: &Theme) -> Option<S
 
     out.extend([String::new(), theme.section(texts.get("cli_setup_step3"))]);
     for client in found["clients"].as_array()? {
-        let name = match client["name"].as_str()? {
-            "agy" => "Gemini",
-            "codex" => "Codex",
-            _ => "Claude",
-        };
+        let name = client_label(client["name"].as_str()?);
         let status = client["status"].as_str()?;
         let (icon, name_tone, tone, key) = match status {
             "ready" if client["enabled"] == true => (Icon::Paid, Tone::Brass, Tone::Cream, "cli_setup_paid_ready"),
@@ -345,5 +371,26 @@ mod tests {
         assert_eq!(save_local_from(&home, "gemma:2b", &url).as_deref(), Some(name.as_str()));
         assert_eq!(std::fs::read_dir(home.join("backups")).unwrap().count(), 1);
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn should_prompt_requires_tty_and_no_non_interactive_flags() {
+        let known = [
+            ("--check", "check", false),
+            ("--json", "json", false),
+            ("--non-interactive", "check", false),
+            ("--language", "language", true),
+            ("--idioma", "language", true),
+            ("--add-local", "add", true),
+        ];
+        let parse = |args: &[&'static str]| Given::parse(args, 0..=0, &known).unwrap();
+        assert!(should_prompt(&parse(&[]), true));
+        assert!(!should_prompt(&parse(&[]), false));
+        assert!(!should_prompt(&parse(&["--check"]), true));
+        assert!(!should_prompt(&parse(&["--non-interactive"]), true));
+        assert!(!should_prompt(&parse(&["--json"]), true));
+        assert!(!should_prompt(&parse(&["--language", "es"]), true));
+        assert!(!should_prompt(&parse(&["--idioma", "en"]), true));
+        assert!(!should_prompt(&parse(&["--add-local", "gemma:2b"]), true));
     }
 }
