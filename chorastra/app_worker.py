@@ -18,7 +18,6 @@ def _get_live(h, _st, _qs, _root):
     readings = getattr(h.server, "cuotas", None)
     return h._send(200, {
         "cuotas_auto": readings.estado() if readings else None,
-        "local_ready": h.server.local_readiness.get(registry.values()),
         "access": {x.account_key: access.reported(x.account_key) for x in registry.values() if x.commercial},
     })
 

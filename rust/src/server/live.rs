@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::readiness::LocalReadiness;
 use super::worker::Worker;
 use crate::db::Db;
 use crate::review::copy::Work;
@@ -29,11 +30,16 @@ pub struct Live {
     news: Mutex<News>,
     arrived: Condvar,
     changed: Mutex<HashMap<String, bool>>,
+    readiness: Arc<LocalReadiness>,
 }
 
 impl Live {
+    pub fn new(readiness: Arc<LocalReadiness>) -> Self {
+        Self { readiness, ..Self::default() }
+    }
+
     /// The latest news. Asking for them also tells the worker that somebody is watching.
-    pub fn news(self: &Arc<Self>, worker: &Arc<Worker>) -> Arc<Value> {
+    pub fn news(self: &Arc<Self>, home: &Path, worker: &Arc<Worker>) -> Arc<Value> {
         let ready = worker.status()["ready"] == true;
         let mut news = self.news.lock().unwrap_or_else(PoisonError::into_inner);
         if ready && !news.asking {
@@ -60,8 +66,12 @@ impl Live {
                 news = self.arrived.wait_timeout(news, left).unwrap_or_else(PoisonError::into_inner).0;
             }
         }
-        // Until the worker is ready the readings are pending, and the window asks again soon.
-        news.last.clone().unwrap_or_else(|| Arc::new(json!({"cuotas_auto": {"pendiente": true, "lecturas": {}}})))
+        let mut out = news.last.as_deref().cloned().unwrap_or_else(|| json!({"cuotas_auto": {"pendiente": true, "lecturas": {}}}));
+        drop(news);
+        if let Some(map) = out.as_object_mut() {
+            map.insert("local_ready".into(), Value::Object(self.readiness.snapshot(home)));
+        }
+        Arc::new(out)
     }
 
     /// Whether a finished agent left changes to review. Each result is compared only once per `(task, updated_at)`.

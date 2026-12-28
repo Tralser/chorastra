@@ -2,25 +2,22 @@
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::path::Path;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use crate::clock::now;
-use crate::config::owner_rules;
 use crate::db::{Db, Error};
 use crate::json::{is_set, line};
 use crate::plans::{self, Provider};
-use crate::send::client::local_model;
 use crate::send::history::{
     Budget, Draft, Sizes, Summary, Turn, active_draft, active_id, fingerprint, matches_draft, package_for, read_draft, sizes, told,
 };
-use crate::send::local::parts as loopback_parts;
 use crate::send::store::{change, tell};
+use crate::server::readiness::LocalReadiness;
 use crate::server::socket;
 use crate::session::Session;
-use crate::setup::served;
 use crate::text::length;
 
 pub const SUMMARY_RULE: &str = "Summarize the supplied conversation history in its primary language within {target} characters. \
@@ -36,72 +33,18 @@ const MIN_TARGET: i64 = 180;
 const TICKET_TTL: Duration = Duration::from_secs(300);
 const MAX_TICKETS: usize = 64;
 const MAX_SPENT: usize = 256;
-const READINESS_TTL: Duration = Duration::from_secs(20);
-const READINESS_PROBE: Duration = Duration::from_millis(750);
 
 /// In-memory server state for compaction previews, single-use tickets, local readiness, and exclusive generation.
 #[derive(Default)]
 pub struct CompactionState {
-    readiness: LocalReadiness,
+    readiness: Arc<LocalReadiness>,
     tickets: Mutex<TicketBook>,
     pub running: Mutex<()>,
 }
 
-type ReadinessCache = HashMap<(String, String), (Instant, Vec<String>)>;
-
-/// Cached token-free local model readiness matching `chorastra.ui_state.LocalReadiness`.
-#[derive(Default)]
-struct LocalReadiness {
-    entries: Mutex<ReadinessCache>,
-}
-
-impl LocalReadiness {
-    fn get(&self, session: &Session, home: &Path, providers: &[Provider]) -> Option<HashMap<String, bool>> {
-        let excluded_list = owner_rules(home, "excluded_local_models")?;
-        let excluded = |name: &str| excluded_list.contains(&name.to_lowercase());
-        let mut locals: Vec<(String, String, String, String)> = Vec::new();
-        let mut targets: HashMap<(String, String), (String, String)> = HashMap::new();
-        for provider in providers.iter().filter(|p| !p.commercial) {
-            let Some((url, style, model)) = local_model(session, &provider.name) else { continue };
-            let base = url.split("/api/").next().unwrap_or(&url).split("/v1/").next().unwrap_or(&url).to_owned();
-            let key = (base.clone(), style.clone());
-            targets.entry(key).or_insert((url, style.clone()));
-            locals.push((provider.name.clone(), base, style, model));
-        }
-        let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        let at = Instant::now();
-        let stale: Vec<((String, String), (String, String))> = targets
-            .iter()
-            .filter(|(key, _)| entries.get(*key).is_none_or(|(ts, _)| at.saturating_duration_since(*ts) >= READINESS_TTL))
-            .map(|(k, v)| (k.clone(), v.clone()))
-            .collect();
-        if !stale.is_empty() {
-            let probed: Vec<((String, String), Vec<String>)> = std::thread::scope(|scope| {
-                let handles: Vec<_> = stale
-                    .iter()
-                    .map(|(key, (url, style))| {
-                        let base = key.0.clone();
-                        let style = style.clone();
-                        let ok_url = loopback_parts(url).is_some();
-                        scope.spawn(
-                            move || if ok_url { served(&base, &style, READINESS_PROBE, &excluded).unwrap_or_default() } else { Vec::new() },
-                        )
-                    })
-                    .collect();
-                stale.into_iter().zip(handles).map(|((key, _), h)| (key, h.join().unwrap_or_default())).collect()
-            });
-            for (key, models) in probed {
-                entries.insert(key, (at, models));
-            }
-        }
-        entries.retain(|key, _| targets.contains_key(key));
-        let mut ready = HashMap::with_capacity(locals.len());
-        for (name, base, style, model) in locals {
-            let names = entries.get(&(base, style.clone())).map(|(_, v)| v.as_slice()).unwrap_or_default();
-            let is_ready = names.iter().any(|found| found == &model || (style == "ollama" && *found == format!("{model}:latest")));
-            ready.insert(name, is_ready);
-        }
-        Some(ready)
+impl CompactionState {
+    pub fn new(readiness: Arc<LocalReadiness>) -> Self {
+        Self { readiness, tickets: Mutex::default(), running: Mutex::default() }
     }
 }
 

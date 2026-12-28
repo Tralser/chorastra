@@ -8,6 +8,7 @@ pub mod commands;
 pub mod http;
 mod live;
 mod pages;
+pub mod readiness;
 pub mod socket;
 pub mod worker;
 
@@ -28,6 +29,7 @@ use crate::keeper;
 use crate::messages::Texts;
 use http::{Request, Response};
 use live::Live;
+use readiness::LocalReadiness;
 use worker::Worker;
 
 /// Kept free for another program of the user.
@@ -59,6 +61,7 @@ impl Server {
         starting.prepare();
         std::thread::spawn(move || starting.finish());
         keeper::keep(home.into());
+        let readiness = Arc::new(LocalReadiness::default());
         let server = Server {
             package: package_root.join("chorastra"),
             home: home.into(),
@@ -66,8 +69,8 @@ impl Server {
             token,
             codes: Mutex::default(),
             worker,
-            live: Arc::default(),
-            compaction: Arc::default(),
+            live: Arc::new(Live::new(Arc::clone(&readiness))),
+            compaction: Arc::new(CompactionState::new(readiness)),
         };
         Ok((listener, Arc::new(server)))
     }
@@ -259,7 +262,7 @@ impl api::Surroundings for Server {
     }
 
     fn news(&self) -> Arc<Value> {
-        self.live.news(&self.worker)
+        self.live.news(&self.home, &self.worker)
     }
 
     fn changed(&self, db: &Db, task: &str, updated_at: f64) -> Option<bool> {
