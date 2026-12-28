@@ -199,6 +199,7 @@ impl Server {
             "/api/ficha" => api::write_brief(home, body),
             "/api/project-init" => api::init::apply(home, body),
             "/api/provider-setup" => api::setup::act(home, body, &self.worker),
+            "/api/compaction" => api::compaction::act(home, body),
             "/api/project-bundle/import" => api::downloads::import(home, body, request.field("project").as_deref()),
             _ => None,
         };

@@ -4,6 +4,7 @@
 mod chats;
 pub mod checks;
 pub mod commands;
+pub mod compaction;
 pub mod context;
 pub mod copies;
 pub mod downloads;

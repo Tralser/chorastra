@@ -40,22 +40,27 @@ impl Budget {
         }
     }
 
+    /// Only the exact keys of Python's `layers.PRESUPUESTOS` (used by `/api/compaction`).
+    pub fn exact(name: &str) -> Option<Self> {
+        matches!(name, "economico" | "normal" | "profundo").then(|| Self::named(name)).flatten()
+    }
+
     /// The one that was asked for, or the usual one of the settings.
     pub fn chosen(asked: Option<Self>, session: &Session) -> Option<Self> {
         asked.or_else(|| Budget::named(session.settings.get("session_budget").map_or(Some("normal"), Value::as_str)?))
     }
 }
 
-struct Turn {
-    id: String,
-    question: String,
-    answer: String,
-    provider: String,
-    data: String,
+pub struct Turn {
+    pub id: String,
+    pub question: String,
+    pub answer: String,
+    pub provider: String,
+    pub data: String,
 }
 
 /// The turns that were answered and that the user did not reject.
-fn told(session: &Session, project: &str, chat: &str) -> Option<Vec<Turn>> {
+pub fn told(session: &Session, project: &str, chat: &str) -> Option<Vec<Turn>> {
     let mut out = Vec::new();
     for turn in chats::turns(&session.db, project, chat)? {
         let [id, _, status, question, meta, _] = &turn.row[..] else { return None };
@@ -85,13 +90,58 @@ fn told(session: &Session, project: &str, chat: &str) -> Option<Vec<Turn>> {
 
 /// What stands for the oldest turns.
 #[derive(Clone, Debug, PartialEq)]
-struct Summary {
+pub struct Summary {
     /// The last turn it covers, and how many.
-    upto: String,
-    covered: i64,
-    text: String,
-    source: String,
-    is_new: bool,
+    pub upto: String,
+    pub covered: i64,
+    pub text: String,
+    pub source: String,
+    pub is_new: bool,
+}
+
+/// A validated compaction task stored in the database, matching `chat_compaction._read`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Draft {
+    pub task: String,
+    pub project: String,
+    pub session: String,
+    pub base: Option<String>,
+    pub upto: String,
+    pub covered: i64,
+    pub fingerprint: String,
+    pub budget: String,
+    pub target: i64,
+    pub text: String,
+    pub source: String,
+}
+
+impl Draft {
+    pub fn as_summary(&self) -> Summary {
+        Summary { upto: self.upto.clone(), covered: self.covered, text: self.text.clone(), source: self.source.clone(), is_new: false }
+    }
+}
+
+/// History token counts before and after compaction, excluding project memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sizes {
+    pub before: i64,
+    pub after: i64,
+    pub saved: i64,
+}
+
+pub fn sizes(before: &History, after: &History) -> Sizes {
+    let b = (before.history_chars() / 4) as i64;
+    let a = (after.history_chars() / 4) as i64;
+    Sizes { before: b, after: a, saved: b - a }
+}
+
+/// Build the dry-run history package used by compaction previews and savings calculations.
+pub fn package_for(db: &Db, project: &str, chat: &str, turns: &[Turn], budget: Budget, compaction: Option<&Summary>) -> Option<History> {
+    let saved = match compaction {
+        Some(summary) => Some(summary.clone()),
+        None => saved_summary(db, project, chat)?,
+    };
+    Some(package(turns, "", budget, "", saved, compaction.is_some()))
 }
 
 pub struct History {
@@ -138,33 +188,69 @@ fn saved_summary(db: &Db, project: &str, chat: &str) -> Option<Option<Summary>> 
     Some(rows.first().map(summary))
 }
 
-/// The summary that the user approved for this chat, while the turns it covers are still the same.
-fn compacted(db: &Db, project: &str, chat: &str, turns: &[Turn]) -> Option<Option<Summary>> {
-    static THOUGHT: LazyLock<Regex> = LazyLock::new(|| Regex::new("(?s)<think>.*?</think>").expect("a fixed pattern"));
-    let sql = "SELECT t.id, t.meta FROM chat_compaction c JOIN tasks t ON t.id=c.task_id \
-               WHERE c.project=? AND c.session=? AND t.kind='compaction' AND t.status='completed'";
-    let tasks = db.query(sql, &[project.into(), chat.into()]).ok()?;
-    let Some(task) = tasks.first() else { return Some(None) };
-    let sql = "SELECT provider, output FROM attempts WHERE task_id=? ORDER BY rowid LIMIT 1";
-    let attempts = db.query(sql, &[task[0].text().into()]).ok()?;
-    let Some(attempt) = attempts.first() else { return Some(None) };
-    let about = object(&task[1])?.remove("compaction")?;
-    let text = THOUGHT.replace_all(attempt[1].text(), "").trim_matches(is_space).to_owned();
-    if text.is_empty() || length(&text) as i64 > about["target"].as_i64()? {
-        return Some(None);
-    }
-    let (upto, covered) = (about["upto"].as_str()?, about["covered"].as_i64()?);
-    let Some(read) = usize::try_from(covered).ok().filter(|&count| count > 0).and_then(|count| turns.get(..count)) else {
-        return Some(None);
-    };
-    if read[read.len() - 1].id != upto || fingerprint(read) != about["fingerprint"].as_str()? {
-        return Some(None);
-    }
-    let source = format!("manual:{}", attempt[0].text());
-    Some(Some(Summary { upto: upto.into(), covered, text, source, is_new: false }))
+/// The active compaction task id for `(project, session)`, if one is set.
+pub fn active_id(db: &Db, project: &str, chat: &str) -> Option<Option<String>> {
+    let rows = db.query("SELECT task_id FROM chat_compaction WHERE project=? AND session=?", &[project.into(), chat.into()]).ok()?;
+    Some(rows.first().map(|row| row[0].text().to_owned()))
 }
 
-fn fingerprint(turns: &[Turn]) -> String {
+/// Read and validate a completed compaction task, stripping `<think>` blocks and checking its target length.
+pub fn read_draft(db: &Db, task_id: &str) -> Option<Option<Draft>> {
+    static THOUGHT: LazyLock<Regex> = LazyLock::new(|| Regex::new("(?s)<think>.*?</think>").expect("a fixed pattern"));
+    let tasks = db.query("SELECT kind, status, meta FROM tasks WHERE id=?", &[task_id.into()]).ok()?;
+    let Some(task) = tasks.first() else { return Some(None) };
+    if task[0].text() != "compaction" || task[1].text() != "completed" {
+        return Some(None);
+    }
+    let attempts = db.query("SELECT provider, output FROM attempts WHERE task_id=? ORDER BY rowid LIMIT 1", &[task_id.into()]).ok()?;
+    let Some(attempt) = attempts.first() else { return Some(None) };
+    let about = object(&task[2])?.remove("compaction")?;
+    let target = about.get("target")?.as_i64()?;
+    let text = THOUGHT.replace_all(attempt[1].text(), "").trim_matches(is_space).to_owned();
+    if text.is_empty() || length(&text) as i64 > target {
+        return Some(None);
+    }
+    let base = match about.get("base") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(id)) => Some(id.clone()),
+        Some(_) => return None,
+    };
+    Some(Some(Draft {
+        task: task_id.to_owned(),
+        project: about.get("project")?.as_str()?.to_owned(),
+        session: about.get("session")?.as_str()?.to_owned(),
+        base,
+        upto: about.get("upto")?.as_str()?.to_owned(),
+        covered: about.get("covered")?.as_i64()?,
+        fingerprint: about.get("fingerprint")?.as_str()?.to_owned(),
+        budget: about.get("budget")?.as_str()?.to_owned(),
+        target,
+        text,
+        source: format!("manual:{}", attempt[0].text()),
+    }))
+}
+
+/// Whether `draft` still matches the first `draft.covered` turns of the chat.
+pub fn matches_draft(draft: &Draft, turns: &[Turn]) -> bool {
+    let Some(read) = usize::try_from(draft.covered).ok().filter(|&count| count > 0).and_then(|count| turns.get(..count)) else {
+        return false;
+    };
+    read[read.len() - 1].id == draft.upto && fingerprint(read) == draft.fingerprint
+}
+
+/// The currently active compaction draft for `(project, session)` when it still matches the chat history.
+pub fn active_draft(db: &Db, project: &str, chat: &str, turns: &[Turn]) -> Option<Option<Draft>> {
+    let Some(task_id) = active_id(db, project, chat)? else { return Some(None) };
+    let Some(draft) = read_draft(db, &task_id)? else { return Some(None) };
+    Some(matches_draft(&draft, turns).then_some(draft))
+}
+
+/// The summary that the user approved for this chat, while the turns it covers are still the same.
+fn compacted(db: &Db, project: &str, chat: &str, turns: &[Turn]) -> Option<Option<Summary>> {
+    Some(active_draft(db, project, chat, turns)?.map(|draft| draft.as_summary()))
+}
+
+pub fn fingerprint(turns: &[Turn]) -> String {
     let fields = |turn: &Turn| json!({"a": turn.answer, "data": turn.data, "id": turn.id, "prov": turn.provider, "q": turn.question});
     hash::short(ascii_line(&turns.iter().map(fields).collect()))
 }

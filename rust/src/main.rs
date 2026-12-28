@@ -14,6 +14,7 @@ mod chats;
 mod clean;
 mod clock;
 mod commands;
+mod compaction;
 mod compare;
 mod config;
 mod context;
