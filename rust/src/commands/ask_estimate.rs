@@ -1,9 +1,8 @@
 //! Deterministic cost estimate and context breakdown rendering for `chorastra ask --estimate`.
 
-use super::ask::Chosen;
 use crate::json::is_set;
 use crate::messages::Texts;
-use crate::plans;
+use crate::plans::{self, Provider};
 use crate::session::Session;
 use crate::term::{Icon, Row, Theme, Tone};
 use crate::text::thousands;
@@ -57,13 +56,12 @@ pub fn render_breakdown(rows: &[BreakdownRow], texts: &'static Texts, theme: &Th
 }
 
 /// What the question will cost, as far as earlier calls tell. Nothing inside when only simulated providers get it.
-pub fn expected_cost(session: &Session, chosen: &[Chosen], length: usize) -> Option<Option<String>> {
+pub fn expected_cost(session: &Session, providers: &[Provider], length: usize) -> Option<Option<String>> {
     let texts = session.texts;
     let tokens = (length / 4) as i64;
     let prompt = ("prompt:,", texts.number(tokens));
     let (mut parts, mut paid) = (Vec::new(), Vec::new());
-    for one in chosen.iter().filter(|one| !one.client.is_simulated()) {
-        let provider = &one.client.provider;
+    for provider in providers.iter().filter(|provider| !provider.name.starts_with("fake")) {
         let name = ("provider", provider.name.clone());
         let mut say = |key: &str, more: &[(&str, String)]| {
             let fields: Vec<(&str, &str)> =

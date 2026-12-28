@@ -11,8 +11,10 @@ use serde_json::Value;
 use super::client::LEAN;
 use super::process::{ancestors, attempt_around};
 use crate::clock::now;
+use crate::config;
 use crate::db::{Cell, Db};
 use crate::json::{float, is_set};
+use crate::messages::Texts;
 use crate::outcome::{Answer, Defer, Stop};
 use crate::plans::Provider;
 use crate::session::Session;
@@ -210,17 +212,38 @@ pub fn check_spend(session: &Session, home: &Path, provider: &Provider, planned:
     let cell = &row.first().defer()?[0];
     let used_num = cell.number().defer()?;
     if used_num + tokens as f64 > budget_num {
+        let install_texts = Texts::of(config::language(home));
+        let fmt_sep = |val: f64| -> Option<String> {
+            let text = float(val);
+            let (int_part, frac_part) = text.split_once('.')?;
+            let whole: i64 = int_part.parse().ok()?;
+            let mut out = format!("{}.{frac_part}", crate::text::thousands(whole));
+            if config::language(home) == "es" {
+                out = out
+                    .chars()
+                    .map(|c| match c {
+                        ',' => '.',
+                        '.' => ',',
+                        other => other,
+                    })
+                    .collect();
+            }
+            Some(out)
+        };
         let used_text = match cell {
-            Cell::Int(i) => i.to_string(),
-            Cell::Real(r) => float(*r),
+            Cell::Int(i) => install_texts.number(*i),
+            Cell::Real(r) => fmt_sep(*r).defer()?,
             _ => return Err(Stop::Defer),
         };
-        let estimate = tokens.to_string();
-        let budget_text = fmt_num(budget).defer()?;
+        let estimate = install_texts.number(i64::try_from(tokens).ok().defer()?);
+        let budget_text = match budget.as_i64() {
+            Some(i) => install_texts.number(i),
+            None => fmt_sep(budget.as_f64().defer()?).defer()?,
+        };
         return Err(Stop::install(
             home,
             "err_daily_budget",
-            &[("name", &provider.name), ("used", &used_text), ("estimate", &estimate), ("budget", &budget_text)],
+            &[("name", &provider.name), ("used:,", &used_text), ("estimate:,", &estimate), ("budget:,", &budget_text)],
         ));
     }
     Ok(())

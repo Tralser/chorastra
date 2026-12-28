@@ -511,12 +511,6 @@ fn ask_checked(
         if !args.tools.is_empty() || providers.iter().any(|p| p.client == Some("codex")) {
             return Err(Stop::Defer);
         }
-        let chosen: Vec<Chosen> = providers
-            .into_iter()
-            .zip(picked_models)
-            .map(|(p, (model, source))| Some(Chosen { client: to_client(p)?, model, source }))
-            .collect::<Option<Vec<_>>>()
-            .defer()?;
         if auditor_provider.is_some() && !quiet {
             notes.add(texts.get("cli_audit_estimate_note"), Tone::Muted);
         }
@@ -530,12 +524,17 @@ fn ask_checked(
             BreakdownRow { key: "prompt", chars: asked, excluded: false },
         ];
         notes.lines.extend(ask_estimate::render_breakdown(&breakdown, texts, notes.theme));
-        if let Some(cost) = ask_estimate::expected_cost(&session, &chosen, length(&message.text)).defer()? {
+        if let Some(cost) = ask_estimate::expected_cost(&session, &providers, length(&message.text)).defer()? {
             notes.lines.push(String::new());
             notes.lines.extend(notes.theme.summary(&texts.with("consumo_preview_prefix", &[("detail", &cost)]), Tone::Cream));
         }
         notes.say();
         return Ok(ExitCode::SUCCESS);
+    }
+    if !(quiet && !providers.iter().any(|p| p.commercial))
+        && let Some(cost) = ask_estimate::expected_cost(&session, &providers, length(&message.text)).defer()?
+    {
+        notes.add(&texts.with("consumo_preview_prefix", &[("detail", &cost)]), Tone::Muted);
     }
     checks::start_local_checked(&session, home, &providers)?;
     if !args.tools.is_empty() {
@@ -602,11 +601,6 @@ fn commit_and_run(
         .map(|one| one.client.call_with_resume(session, &content, one.model.as_deref(), effort, resume.as_deref()))
         .collect::<Option<Vec<_>>>()
         .defer()?;
-    if let Some(cost) = ask_estimate::expected_cost(session, &chosen, length(&message.text)).defer()?
-        && !quiet
-    {
-        notes.add(&texts.with("consumo_preview_prefix", &[("detail", &cost)]), Tone::Muted);
-    }
     let accounts = chosen.iter().filter(|one| one.client.provider.commercial).map(|one| {
         let account = plans::account(&session.db, &one.client.provider.account)?;
         Some((one.client.provider.name.clone(), account.map_or(Value::Null, |(label, ..)| label)))

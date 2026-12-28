@@ -161,7 +161,8 @@ pub fn tools_checked(home: &Path, rules: &Rules, provider: &str, requested: &[&s
     let mut notices = Vec::new();
     for key in keys {
         if provider == "codex" && key == "web" {
-            notices.push(install_texts.with("tools_cost", &[("tool", "web"), ("provider", "codex"), ("tokens", "1348")]));
+            let tokens = install_texts.number(1348);
+            notices.push(install_texts.with("tools_cost", &[("tool", "web"), ("provider", "codex"), ("tokens:,", &tokens)]));
         } else {
             notices.push(install_texts.with("tools_cost_unknown", &[("tool", key), ("provider", provider)]));
         }

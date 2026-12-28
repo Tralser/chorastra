@@ -340,7 +340,8 @@ pub fn attach_mentions_checked(
         }
     }
     if total_chars > budget {
-        return Err(Stop::refuse(texts, "mention_err_budget", &[("budget", &budget.to_string())]));
+        let shown = texts.number(i64::try_from(budget).ok().defer()?);
+        return Err(Stop::refuse(texts, "mention_err_budget", &[("budget:,", &shown)]));
     }
     out.text = blocks.join("\n\n");
     out.said = Some(said.join(", "));
