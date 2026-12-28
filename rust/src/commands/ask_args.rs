@@ -36,6 +36,9 @@ pub struct AskArgs<'a> {
     pub history: Option<Budget>,
     pub files: Vec<&'a str>,
     pub images: Vec<&'a str>,
+    pub map: bool,
+    pub find: Option<&'a str>,
+    pub budget: Option<usize>,
     /// The folder of what is mentioned, unless it is the current one.
     pub repo: Option<&'a str>,
     /// The parts of the context that stay out.
@@ -65,6 +68,7 @@ impl<'a> AskArgs<'a> {
             match name {
                 "--" if joined.is_none() => only_text = true,
                 "--json" if joined.is_none() => args.json = true,
+                "--map" if joined.is_none() => args.map = true,
                 "--use-reserve" if joined.is_none() => args.use_reserve = true,
                 "--no-history" | "--sin-historial" if joined.is_none() => args.left_out.push("history"),
                 "-p" | "--provider" => args.providers.push(value()?),
@@ -78,6 +82,8 @@ impl<'a> AskArgs<'a> {
                 "--effort" => args.effort = Some(value().filter(|v| EFFORTS.contains(v))?),
                 "--prefer" => args.prefer = Some(value().filter(|v| matches!(*v, "auto" | "local" | "commercial"))?),
                 "--timeout" => args.timeout = Some(seconds(value()?)?),
+                "--find" => args.find = Some(value()?),
+                "--budget" => args.budget = Some(value()?.parse::<usize>().ok()?),
                 "--session" => args.session = Some(value().filter(|name| is_name(name))?),
                 "--project" => args.project = Some(value()?),
                 "--history-budget" | "--presupuesto" => args.history = Some(Budget::named(value()?)?),
@@ -108,7 +114,8 @@ impl<'a> AskArgs<'a> {
             && (args.auditor_model.is_none() || args.auditor.is_some())
             && (args.session.is_none() || is_name(args.project()));
         let plain = |text: &&str| !text.contains('\0');
-        let all_plain = plain(&args.prompt) && args.template.iter().chain(&args.vars).chain(&args.more).chain(&args.handoff).all(plain);
+        let all_plain = plain(&args.prompt)
+            && args.template.iter().chain(&args.vars).chain(&args.find).chain(&args.more).chain(&args.handoff).all(plain);
         (sound && all_plain).then_some(args)
     }
 
@@ -190,6 +197,8 @@ mod tests {
         assert_eq!(AskArgs::parse(&["x", "--memory", "a b", "-p", "claude"]).unwrap().memory, Some("a b"));
         let args = AskArgs::parse(&["--template", "Explain", "--var", "error=a=b", "--var=x=1", "-p", "claude"]).unwrap();
         assert_eq!((args.prompt, args.template, &args.vars[..]), ("", Some("Explain"), &["error=a=b", "x=1"][..]));
+        let args = AskArgs::parse(&["x", "-p", "claude", "--map", "--find", "auto", "--budget", "1200"]).unwrap();
+        assert_eq!((args.map, args.find, args.budget), (true, Some("auto"), Some(1200)));
     }
 
     #[test]
@@ -213,7 +222,9 @@ mod tests {
             &["x", "-p", "claude", "--session", "s", "--project", "a/b"],
             &["x", "-p", "claude", "--exclude", "all"],
             &["x", "-p", "claude", "--memory="],
-            &["x", "-p", "claude", "--find", "auto"],
+            &["x", "-p", "claude", "--find="],
+            &["x", "-p", "claude", "--budget", "-5"],
+            &["x", "-p", "claude", "--budget", "abc"],
             &["x", "-p", "claude", "--timeout", "nan"],
             &["x", "-p", "claude", "--effort", "huge"],
             &["x", "-p", "-m", "y"],

@@ -67,7 +67,7 @@ impl Rules {
     }
 
     /// The whole file, if it is a text that may be sent.
-    fn read_text(&self, path: &Path) -> Option<(String, String)> {
+    pub fn read_text(&self, path: &Path) -> Option<(String, String)> {
         let about = path.metadata().ok()?;
         if !self.allows(path) || self.is_private(path) || !about.is_file() || about.len() > FILE_MAX {
             return None;
@@ -149,49 +149,73 @@ impl Attached {
     pub fn length(&self) -> usize {
         self.files.saturating_sub(2) + self.mentions
     }
+}
 
-    /// Whether it all goes in so many characters.
-    pub fn fits(&self, room: f64) -> bool {
-        self.files as f64 <= (room - self.mentions as f64).max(0.0) && self.mentions as f64 <= room
+/// Resolved `@diff`, `@staged`, `@map` and `@file:...` mentions from a question.
+#[derive(Default)]
+pub struct Mentions {
+    pub text: String,
+    pub records: Vec<Value>,
+    pub said: Option<String>,
+    pub names_files: bool,
+}
+
+/// Attach a single file or `path:start-end` range after checking protection, credentials, size, and secrets.
+pub fn attach_file(rules: &Rules, spec: &str) -> Option<(String, Value)> {
+    let (named, range) = split_range(spec)?;
+    let path = real(Path::new(named)).filter(|_| rules.allows(Path::new(named)))?;
+    let (print, text) = rules.read_text(&path)?;
+    let (body, from, to) = part(&text, range, |count| count)?;
+    let block = format!("--- {} (lines {from}-{to}, sha256:{print}) ---\n{body}", path.file_name()?.to_str()?);
+    let record = json!({"path": path.to_str()?, "sha256_16": print, "lines": [from, to], "chars": length(&body)});
+    Some((block, record))
+}
+
+/// Resolve all `@diff`, `@staged`, `@map`, and `@file:...` mentions in `question`.
+pub fn attach_mentions(rules: &Rules, question: &str, repo: &Path) -> Option<Mentions> {
+    let found_mentions = mentions(question);
+    if found_mentions.is_empty() {
+        return Some(Mentions::default());
     }
+    let repo = real(repo).filter(|repo| repo.is_dir() && rules.allows(repo))?;
+    let mut out = Mentions::default();
+    let (mut said, mut blocks) = (Vec::new(), Vec::new());
+    for (raw, kind, name) in found_mentions {
+        let (block, path) = match kind {
+            "file" => rules.file_of(&repo, name?).map(|(block, path)| (block, Some(path)))?,
+            "diff" => (changes(&repo, raw, &["diff", "--no-color"])?, None),
+            "staged" => (changes(&repo, raw, &["diff", "--staged", "--no-color"])?, None),
+            _ => (rules.map_of(&repo, name).map(|map| format!("--- {raw} ---\n{map}"))?, None),
+        };
+        let chars = length(&block);
+        said.push(format!("{raw} (~{} tok)", chars / 4));
+        out.names_files |= path.is_some();
+        if chars > 0 {
+            out.records.push(json!({"mention": raw, "path": path, "chars": chars}));
+            blocks.push(block);
+        }
+    }
+    out.text = blocks.join("\n\n");
+    out.said = Some(said.join(", "));
+    Some(out)
 }
 
 pub fn attach(rules: &Rules, specs: &[&str], question: &str, repo: &Path) -> Option<Attached> {
     let mut out = Attached { names_files: !specs.is_empty(), ..Attached::default() };
     let mut blocks = Vec::new();
     for spec in specs {
-        let (named, range) = split_range(spec)?;
-        let path = real(Path::new(named)).filter(|_| rules.allows(Path::new(named)))?;
-        let (print, text) = rules.read_text(&path)?;
-        let (body, from, to) = part(&text, range, |count| count)?;
-        let block = format!("--- {} (lines {from}-{to}, sha256:{print}) ---\n{body}", path.file_name()?.to_str()?);
+        let (block, record) = attach_file(rules, spec)?;
         out.files += length(&block) + 2;
-        out.records.push(json!({"path": path.to_str()?, "sha256_16": print, "lines": [from, to], "chars": length(&body)}));
+        out.records.push(record);
         blocks.push(block);
     }
-    let mentions = mentions(question);
-    if !mentions.is_empty() {
-        let repo = real(repo).filter(|repo| repo.is_dir() && rules.allows(repo))?;
-        let (mut said, mut found) = (Vec::new(), Vec::new());
-        for (raw, kind, name) in mentions {
-            let (block, path) = match kind {
-                "file" => rules.file_of(&repo, name?).map(|(block, path)| (block, Some(path)))?,
-                "diff" => (changes(&repo, raw, &["diff", "--no-color"])?, None),
-                "staged" => (changes(&repo, raw, &["diff", "--staged", "--no-color"])?, None),
-                _ => (rules.map_of(&repo, name).map(|map| format!("--- {raw} ---\n{map}"))?, None),
-            };
-            let chars = length(&block);
-            said.push(format!("{raw} (~{} tok)", chars / 4));
-            out.names_files |= path.is_some();
-            if chars > 0 {
-                out.records.push(json!({"mention": raw, "path": path, "chars": chars}));
-                found.push(block);
-            }
-        }
-        let text = found.join("\n\n");
-        out.mentions = length(&text);
-        out.mentioned = Some(said.join(", "));
-        blocks.extend(Some(text).filter(|text| !text.is_empty()));
+    let mentions = attach_mentions(rules, question, repo)?;
+    out.mentions = length(&mentions.text);
+    out.mentioned = mentions.said;
+    out.names_files |= mentions.names_files;
+    out.records.extend(mentions.records);
+    if !mentions.text.is_empty() {
+        blocks.push(mentions.text);
     }
     out.text = blocks.join("\n\n");
     Some(out)

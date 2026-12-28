@@ -10,12 +10,13 @@ use serde_json::{Map, Value, json};
 
 use super::ask_args::{AskArgs, EFFORTS};
 use super::ask_audit::Audit;
+use super::ask_context;
 use super::{model_name, print, show};
 use crate::json::is_set;
 use crate::memory;
 use crate::plans;
 use crate::send::client::{Client, Content, LONGEST_COMMAND};
-use crate::send::files::{Attached, Rules, attach};
+use crate::send::files::{Rules, attach};
 use crate::send::guard::{Around, has_room};
 use crate::send::history::{Budget, History, history};
 use crate::send::images::{self, Image};
@@ -66,8 +67,6 @@ impl Notes<'_> {
 /// The question with what goes around it.
 struct Message {
     text: String,
-    /// The characters around the question, with the most that the attached notes may take.
-    around: usize,
     history: Option<History>,
     excerpts: Vec<Value>,
     /// The notes of the memory that were attached.
@@ -80,7 +79,7 @@ impl Message {
     /// `beside` is what goes right after the question, and `names_files` whether it is about some files.
     fn new(args: &AskArgs, session: &Session, home: &Path, question: &str, beside: &str, names_files: bool) -> Option<Self> {
         let texts = session.texts;
-        let mut out = Message { text: String::new(), around: 0, history: None, excerpts: Vec::new(), notes: Value::Null, said: Vec::new() };
+        let mut out = Message { text: String::new(), history: None, excerpts: Vec::new(), notes: Value::Null, said: Vec::new() };
         let mut before = Vec::new();
         if let Some(chat) = args.session {
             let project = args.project();
@@ -109,11 +108,9 @@ impl Message {
                 }
             }
         }
-        out.around = before.iter().map(|part| length(part)).sum();
         if !before.is_empty() {
             out.text = format!("{}\n\n## Current question\n", before.join("\n\n"));
         }
-        out.around += args.handoff.map_or(0, length);
         if let Some(handoff) = args.handoff() {
             out.text += &format!("Previous step summary:\n{handoff}\n\nTask:\n");
         }
@@ -129,13 +126,36 @@ impl Message {
                 out.said.push(texts.with("cli_memory_attached", &fields.each_ref().map(|(name, value)| (*name, value.as_str()))));
                 out.text += &format!("\n\n{}{MEMORY_RULE}", notes.text);
                 out.notes = json!({"project": project, "notes": notes.included.iter().map(|note| note.id).collect::<Vec<_>>()});
-                out.around += usize::try_from(budget).ok()?;
             }
             None if args.session.is_some() => out.text += MEMORY_RULE,
             _ => {}
         }
         Some(out)
     }
+}
+
+/// Characters that memory, history and project knowledge add around the question (read-only, 0 tokens).
+fn around_chars(args: &AskArgs, session: &Session, home: &Path, question: &str) -> Option<usize> {
+    let mut total = args.handoff.map_or(0, length);
+    if args.memory.is_some() && args.has("memory") {
+        let budget = session.settings.get("memory_char_budget").map_or(Some(3000), Value::as_i64)?;
+        total += usize::try_from(budget).ok()?;
+    }
+    if let Some(chat) = args.session {
+        let project = args.project();
+        let memory = project::memory(session, home, project, question, &args.left_out)?;
+        if args.has("history") {
+            let hist = history(session, project, chat, question, Budget::chosen(args.history, session)?, &memory)?;
+            total += length(&hist.text);
+        } else {
+            total += length(&memory);
+        }
+        if args.has("knowledge") {
+            let found = project::knowledge(session, home, project, question, false)?;
+            total += length(&found.text);
+        }
+    }
+    Some(total)
 }
 
 /// A client with everything decided about its call.
@@ -171,23 +191,37 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
         let all: Vec<String> = images.iter().map(Image::about).collect();
         notes.lines.push(texts.with("cli_images_attached", &[("items", &all.join(", "))]));
     }
-    let attached =
-        if args.has("files") { attach(&rules, &args.files, &question, Path::new(args.repo.unwrap_or(".")))? } else { Attached::default() };
-    let mut beside = String::new();
-    if !attached.text.is_empty() {
-        beside += FILES_RULE;
-        beside += &attached.text;
-    }
-    if !images.is_empty() {
-        beside += &images::note(&images);
-    }
     let data = args.data.unwrap_or("personal");
     let work = if args.providers.len() > 1 { "council" } else { "ask" };
     if args.model.is_some() && args.providers.len() > 1 {
         return None;
     }
-    let message = Message::new(args, &session, home, &question, &beside, attached.names_files || !args.files.is_empty())?;
     let known = plans::providers(&session, home)?;
+    let client_of = |name: &str| {
+        if name.starts_with("fake") {
+            return Some(Client::fake(name));
+        }
+        Client::new(known.iter().find(|provider| provider.name == name)?.clone(), &session)
+    };
+    let auditor_client = match args.auditor {
+        Some(name) => Some(client_of(name)?),
+        None => None,
+    };
+    if !images.is_empty() && auditor_client.as_ref().is_some_and(|client| !client.provider.vision) {
+        return None;
+    }
+    let conditions = Conditions {
+        session: &session,
+        home,
+        around,
+        data,
+        use_reserve: args.use_reserve,
+        is_alone: args.providers.len() == 1 && auditor_client.is_none(),
+    };
+    let needs_around =
+        args.is_automatic() || args.providers.len() > 1 || args.providers.first().is_some_and(|name| matches!(*name, "agy" | "agy-claude"));
+    let around_len = if needs_around { around_chars(args, &session, home, &question)? } else { 0 };
+    let asked = length(&question);
     let mut route = Value::Null;
     let mut names: Vec<String> = args.providers.iter().map(|&name| name.to_owned()).collect();
     if args.is_automatic() {
@@ -197,40 +231,86 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
                 notes.lines.extend(quota::refresh(&session, provider)?);
             }
         }
-        let length = length(&question) + message.around + attached.length();
-        let wish = Wish { work: "ask", data, prefer: args.prefer.unwrap_or("auto"), length, has_images: !images.is_empty() };
+        let file_chars =
+            if args.has("files") { attach(&rules, &args.files, &question, Path::new(args.repo.unwrap_or(".")))?.length() } else { 0 };
+        let wish = Wish {
+            work: "ask",
+            data,
+            prefer: args.prefer.unwrap_or("auto"),
+            length: asked + around_len + file_chars,
+            has_images: !images.is_empty(),
+        };
         let Route { name, reasons } = choose(&session, home, &known, &wish)?;
         notes.add(&texts.with("cli_routed", &[("reasons", &reasons.join("; "))]), Tone::Muted);
         (names, route) = (vec![name], reasons.into());
     }
-    let client = |name: &str| {
-        if name.starts_with("fake") {
-            return Some(Client::fake(name));
-        }
-        Client::new(known.iter().find(|provider| provider.name == name)?.clone(), &session)
-    };
-    let clients = names.iter().map(|name| client(name)).collect::<Option<Vec<_>>>()?;
-    let auditor = match args.auditor {
-        Some(name) => Some(client(name)?),
-        None => None,
-    };
-    if !images.is_empty() && !clients.iter().chain(&auditor).all(|client| client.provider.vision) {
+    let clients = names.iter().map(|name| client_of(name)).collect::<Option<Vec<_>>>()?;
+    if !images.is_empty() && !clients.iter().all(|client| client.provider.vision) {
         return None;
     }
+    // Reject unauthorized providers cheaply before scanning the repo or running checks.
+    let admitted = |client: &Client| client.is_simulated() || plans::allowed_data(&session, &client.provider).contains(&data);
+    if !clients.iter().chain(&auditor_client).all(admitted) {
+        return None;
+    }
+    let base_room = settings.get("context_char_budget").map_or(Some(ROOM), |v| v.as_u64().and_then(|n| usize::try_from(n).ok()))?;
+    if base_room == 0 {
+        return None;
+    }
+    let mut ctx_notes = Notes { theme: &theme, lines: Vec::new() };
+    let takes_any_length = |client: &Client| client.provider.client != Some("agy");
+    let room = if clients.iter().chain(&auditor_client).all(takes_any_length) {
+        base_room
+    } else {
+        let left = LONGEST_COMMAND.saturating_sub(COMMAND_MARGIN + asked + around_len).max(2000);
+        let capped = base_room.min(left).max(2000);
+        if capped < base_room {
+            ctx_notes.add(&texts.with("cli_context_capped_agy", &[("budget", &capped.to_string())]), Tone::Warn);
+        }
+        capped
+    };
+    let gathered = ask_context::gather(args, home, &rules, texts, &question, room, &mut ctx_notes)?;
+    let mut beside = String::new();
+    if !gathered.text.is_empty() {
+        beside += FILES_RULE;
+        beside += &gathered.text;
+    }
+    if !images.is_empty() {
+        beside += &images::note(&images);
+    }
+    let message = Message::new(args, &session, home, &question, &beside, gathered.names_files)?;
+    let classes = message.history.iter().flat_map(|history| &history.classes);
+    let may_have = |client: &Client, class: &String| {
+        client.is_simulated() || plans::allowed_data(&session, &client.provider).contains(&class.as_str())
+    };
+    if !classes.into_iter().all(|class| clients.iter().chain(&auditor_client).all(|client| may_have(client, class))) {
+        return None;
+    }
+    for text in &message.said {
+        ctx_notes.add(text, Tone::Muted);
+    }
     // With the files at hand, a paid model has less to think about.
-    let is_eased = args.effort.is_none() && !attached.text.is_empty() && clients.iter().any(|client| client.provider.commercial);
+    let is_eased = args.effort.is_none() && !gathered.text.is_empty() && clients.iter().any(|client| client.provider.commercial);
     let effort = if is_eased {
         let usual = settings.get("context_effort").map_or(Some("low"), Value::as_str);
         Some(usual.filter(|effort| EFFORTS.contains(effort))?)
     } else {
         args.effort
     };
+    if let Some(effort) = effort.filter(|_| is_eased) {
+        ctx_notes.add(&texts.with("cli_effort_context_rule", &[("effort", effort)]), Tone::Muted);
+    }
     let mut chosen = Vec::new();
     for client in clients {
         let (model, source) = client.choose_model(&session, work, args.model, effort)?;
         chosen.push(Chosen { client, model, source });
     }
-    let auditor = match auditor {
+    for one in chosen.iter().filter(|one| one.client.provider.commercial) {
+        let model = one.model.as_deref().unwrap_or(texts.get("cli_model_client_choice"));
+        let fields = [("provider", one.client.provider.name.as_str()), ("model", model), ("source", one.source)];
+        ctx_notes.add(&texts.with("cli_model_chosen", &fields), Tone::Muted);
+    }
+    let auditor = match auditor_client {
         Some(client) => {
             let (model, source) = client.choose_model(&session, "critique", args.auditor_model, effort)?;
             let is_other_provider = client.provider.name != chosen[0].client.provider.name;
@@ -245,58 +325,15 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
     let content = Content { text: &message.text, images: &images };
     let calls = chosen.iter().map(|one| one.client.call(&session, &content, one.model.as_deref(), effort));
     let calls = calls.collect::<Option<Vec<_>>>()?;
-    let asked = length(&question);
     let planned = chosen.iter().filter(|one| one.client.provider.commercial).count();
-    let conditions = Conditions {
-        session: &session,
-        home,
-        around,
-        data,
-        use_reserve: args.use_reserve,
-        is_alone: chosen.len() == 1 && auditor.is_none(),
-    };
     let tokens = (asked + ROOM) / 4 + IMAGE_TOKENS * images.len();
-    let classes = message.history.iter().flat_map(|history| &history.classes);
-    let may_have = |one: &Chosen, class: &String| {
-        one.client.is_simulated() || plans::allowed_data(&session, &one.client.provider).contains(&class.as_str())
-    };
-    if !classes.into_iter().all(|class| chosen.iter().chain(&auditor).all(|one| may_have(one, class))) {
-        return None;
-    }
     if let Some(auditor) = &auditor {
         notes.lines.extend(conditions.check(&auditor.client, 1, 0)?);
     }
     for one in &chosen {
         notes.lines.extend(conditions.check(&one.client, planned, tokens)?);
     }
-    let mut room = settings.get("context_char_budget").map_or(Some(ROOM as f64), Value::as_f64)?;
-    let takes_any_length = |one: &Chosen| one.client.provider.client != Some("agy");
-    if !chosen.iter().chain(&auditor).all(takes_any_length) {
-        // An auditor receives what goes around the question too, but the engine only counts it for who answers.
-        let around = if chosen.iter().all(takes_any_length) { 0 } else { message.around };
-        let left = LONGEST_COMMAND.saturating_sub(COMMAND_MARGIN + asked + around).max(2000);
-        if (left as f64) < room {
-            notes.add(&texts.with("cli_context_capped_agy", &[("budget", &left.to_string())]), Tone::Warn);
-        }
-        room = room.min(left as f64).max(2000.0);
-    }
-    if !attached.fits(room) {
-        return None;
-    }
-    if let Some(items) = &attached.mentioned {
-        notes.add(&texts.with("cli_mentions_attached", &[("items", items)]), Tone::Muted);
-    }
-    for text in &message.said {
-        notes.add(text, Tone::Muted);
-    }
-    if let Some(effort) = effort.filter(|_| is_eased) {
-        notes.add(&texts.with("cli_effort_context_rule", &[("effort", effort)]), Tone::Muted);
-    }
-    for one in chosen.iter().filter(|one| one.client.provider.commercial) {
-        let model = one.model.as_deref().unwrap_or(texts.get("cli_model_client_choice"));
-        let fields = [("provider", one.client.provider.name.as_str()), ("model", model), ("source", one.source)];
-        notes.add(&texts.with("cli_model_chosen", &fields), Tone::Muted);
-    }
+    notes.lines.extend(ctx_notes.lines);
     if let Some(cost) = expected_cost(&session, &chosen, length(&message.text))? {
         notes.add(&texts.with("consumo_preview_prefix", &[("detail", &cost)]), Tone::Muted);
     }
@@ -307,10 +344,10 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
     let models = chosen.iter().map(|one| (one.client.provider.name.clone(), json!({"model": one.model, "source": one.source})));
     let seen: Vec<Value> = images.iter().map(Image::record).collect();
     let mut meta = json!({
-        "data": data, "context_refs": attached.records, "images": Some(seen).filter(|seen| !seen.is_empty()), "prompt": message.text,
+        "data": data, "context_refs": gathered.records, "images": Some(seen).filter(|seen| !seen.is_empty()), "prompt": message.text,
         "resumed_native": null, "effort": effort, "route": route,
         "accounts": accounts.collect::<Option<Map<_, _>>>()?, "models": models.collect::<Map<_, _>>(), "continue_from": null,
-        "selection": null, "memory": message.notes, "project": args.session.map(|_| args.project()), "session": args.session,
+        "selection": gathered.selection, "memory": message.notes, "project": args.session.map(|_| args.project()), "session": args.session,
         "session_history": message.history.as_ref().map(|history| history.record(message.excerpts)), "herramientas": null,
     });
     if let Some(handoff) = args.handoff() {
@@ -329,6 +366,7 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
             simulated: one.client.is_simulated(),
         })
         .collect();
+    gathered.write_map().ok()?;
     if let (Some(chat), Some(history)) = (args.session, &message.history) {
         history.keep_summary(&session.db, args.project(), chat).ok()?;
     }

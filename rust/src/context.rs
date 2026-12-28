@@ -156,6 +156,16 @@ pub struct Terms {
     pub told: String,
 }
 
+/// Whether the request directly names any quoted phrase, identifier, or source file.
+pub fn has_direct_names(request: &str) -> bool {
+    !names_in(request).is_empty()
+}
+
+/// Functions and classes matching the request by words and glossary, with their scores.
+pub fn matching_symbols(repo: &Path, request: &str) -> Option<Vec<(String, usize)>> {
+    symbols(repo, request)
+}
+
 /// What to look for: names of the code in the request, or the rarest of its words.
 pub fn chosen_terms(repo: &Path, request: &str) -> Option<Terms> {
     let strong = names_in(request);

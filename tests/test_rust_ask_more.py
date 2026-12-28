@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -15,7 +17,7 @@ from pathlib import Path
 from chorastra import templates
 from chorastra.store import Store
 from tests.test_rust_ask import Sending
-from tests.test_rust_parity import RUST
+from tests.test_rust_parity import PYTHON, RUST
 
 
 def _init_sample_repo(folder: Path) -> Path:
@@ -52,8 +54,29 @@ def _init_sample_repo(folder: Path) -> Path:
     return repo
 
 
+class AskMoreBase(Sending):
+    """`Sending` with `git` (and `rg` if installed) kept on PATH for `--map`, `--find`, and `@mentions`."""
+
+    def environment(self, home, **env):
+        found = super().environment(home, **env)
+        extras = [str(Path(shutil.which("git")).parent)]
+        rg = shutil.which("rg")
+        if rg:
+            rg_dir = str(Path(rg).parent)
+            if rg_dir not in extras:
+                extras.append(rg_dir)
+        return found | {"PATH": os.pathsep.join([found["PATH"], *extras])}
+
+    def trace(self, home, code, out, err):
+        """Also normalize quadruple-escaped home paths inside nested JSON strings (e.g. `meta` in `--json`)."""
+        quad = str(home).replace("\\", "\\\\\\\\")
+        out_clean = out.replace(quad.encode(), b"<home>")
+        err_clean = err.replace(quad.encode(), b"<home>")
+        return super().trace(home, code, out_clean, err_clean)
+
+
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
-class TestAskTemplates(Sending):
+class TestAskTemplates(AskMoreBase):
     """Piece A: `--template NAME` and `--var FIELD=VALUE` in `chorastra ask`."""
 
     @classmethod
@@ -186,6 +209,145 @@ class TestAskTemplates(Sending):
         self.assertEqual(trace_ok["code"], 0)
         ask_calls_ok = [c for c in trace_ok["calls"] if json.loads(c).get("kind") == "ask"]
         self.assertEqual(len(ask_calls_ok), 1, "valid template call must invoke the client exactly once")
+
+
+@unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
+class TestAskContext(AskMoreBase):
+    """Piece B: `--map`, `--find TERMS`, `--find auto`, and `--budget` in `chorastra ask`."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls.repo = _init_sample_repo(cls.tmp / "ctx_repo")
+        cls.non_git = cls.tmp / "plain_dir"
+        cls.non_git.mkdir()
+        (cls.non_git / "x.py").write_text("x = 1\n", encoding="utf-8")
+        cls.extra_file = cls.tmp / "manual.txt"
+        cls.extra_file.write_text("manual file line 1\nmanual file line 2 ñ\n", encoding="utf-8")
+
+    def test_map_find_auto_and_budget_match_python_in_exact_order(self) -> None:
+        repo = str(self.repo)
+        manual = str(self.extra_file)
+        self.compare([
+            # --map alone (EN & ES)
+            {"args": ["Summarize this repo", "--map", "--repo", repo, "-p", "claude"]},
+            {"args": ["Resume el repo", "--map", "--repo", repo, "-p", "claude", "--json"], "config": {"language": "es"}},
+            # Full exact order: --map -> -f -> --find -> @mention -> Omitted due to budget
+            {
+                "args": [
+                    "Explain @file:notes.md and billing",
+                    "--map",
+                    "-f", manual,
+                    "--find", "compute_quota_margin,format_banner,parse_invoice_line",
+                    "--budget", "280",
+                    "--repo", repo,
+                    "-p", "claude",
+                ],
+            },
+            # Same in Spanish with --session, --project, --and, and --auditor
+            {
+                "args": [
+                    "Revisa @file:notes.md",
+                    "--and", "Comprueba márgenes",
+                    "--map",
+                    "-f", manual,
+                    "--find", "compute_quota_margin,parse_invoice_line",
+                    "--budget", "260",
+                    "--repo", repo,
+                    "--project", "demo",
+                    "--session", "s1",
+                    "-p", "claude",
+                    "--auditor", "claude",
+                    "--auditor-model", "opus",
+                ],
+                "config": {"language": "es"},
+            },
+            # --find auto path 1: direct code identifier -> derive_terms + cli_terms_derived
+            {
+                "args": ["How does compute_quota_margin work?", "--find", "auto", "--repo", repo, "-p", "claude"],
+            },
+            # --find auto path 2: Spanish natural language matching symbol -> _choose_symbols + cli_symbols_chosen
+            {
+                "args": ["¿Cómo se calcula la cuota y la reserva?", "--find", "auto", "--repo", repo, "-p", "claude"],
+                "config": {"language": "es"},
+            },
+            # --find auto path 3: natural language with NO clear symbols -> cli_no_clear_symbols + fallback to --map
+            {
+                "args": ["Tell me about sunny weather today", "--find", "auto", "--repo", repo, "-p", "claude"],
+            },
+            # --find with zero matches still sends cleanly with empty chosen/omitted selection
+            {
+                "args": ["Any match?", "--find", "zzzz_not_in_repo", "--repo", repo, "-p", "claude"],
+            },
+            # --budget 0 behaves as default budget (min(0 or budget, budget) == budget)
+            {
+                "args": ["Check quota", "--find", "compute_quota_margin", "--budget", "0", "--repo", repo, "-p", "claude"],
+            },
+            # --exclude files skips --map, --find, --budget, -f, and @mentions
+            {
+                "args": [
+                    "Explain @file:alpha.py",
+                    "--map",
+                    "--find", "auto",
+                    "--budget", "200",
+                    "-f", manual,
+                    "--exclude", "files",
+                    "--repo", repo,
+                    "-p", "auto",
+                ],
+                "local": True,
+            },
+            # Council (multiple providers) with --find and --map
+            {
+                "args": ["Compare", "--map", "--find", "parse_invoice_line", "--repo", repo, "-p", "claude", "-p", "mine"],
+                "local": True,
+            },
+        ])
+
+    def test_map_file_written_only_when_rust_commits_and_rejections_hand_over(self) -> None:
+        repo = str(self.repo)
+        # 1. Verify exact bytes of maps/mapa.md match Python on a successful Rust run.
+        py_home, rs_home = self.home(), self.home()
+        self.ask(PYTHON, py_home, ["ask", "Map check", "--map", "--repo", repo, "-p", "claude"])
+        _, rs_trace = self.ask([str(RUST)], rs_home, ["ask", "Map check", "--map", "--repo", repo, "-p", "claude"])
+        self.assertEqual(rs_trace["code"], 0)
+        self.assertEqual((rs_home / "maps" / "mapa.md").read_bytes(), (py_home / "maps" / "mapa.md").read_bytes())
+
+        # 2. Verify maps/mapa.md is NOT written when Rust hands over on refusal (before committing).
+        refused_home = self.home(allow_commercial=False)
+        _, refused_trace = self.ask(
+            [str(RUST)],
+            refused_home,
+            ["ask", "Should not write map", "--map", "--repo", repo, "-p", "claude"],
+            CHORASTRA_PYTHON="no-such-python",
+        )
+        self.assertNotEqual(refused_trace["code"], 0)
+        self.assertFalse((refused_home / "maps" / "mapa.md").exists(), "Rust wrote maps/mapa.md before being sure it would answer")
+
+        # 3. Also verify --exclude files never creates maps/mapa.md.
+        excl_home = self.home()
+        _, excl_trace = self.ask(
+            [str(RUST)],
+            excl_home,
+            ["ask", "No files", "--map", "--exclude", "files", "--repo", repo, "-p", "claude"],
+        )
+        self.assertEqual(excl_trace["code"], 0)
+        self.assertFalse((excl_home / "maps" / "mapa.md").exists())
+
+        # 4. Rejections and engine-only cases handed over to Python with matching exit codes.
+        refused = {"engine": True, "code": 2}
+        self.compare([
+            # --find auto with direct identifier not present in repo -> cli_err_no_terms_found
+            {"args": ["Explain missing_symbol_xyz", "--find", "auto", "--repo", repo, "-p", "claude"], **refused},
+            # --find / --map on non-git folder (RuntimeError -> exit 1)
+            {"args": ["Check", "--find", "x", "--repo", str(self.non_git), "-p", "claude"], "engine": True, "code": 1},
+            {"args": ["Check", "--map", "--repo", str(self.non_git), "-p", "claude"], "engine": True, "code": 1},
+            # Negative budget hands over to Python (exit 0 with all omitted); non-int budget fails argparse (exit 2)
+            {"args": ["Check", "--find", "quota", "--budget", "-5", "--repo", repo, "-p", "claude"], "engine": True, "code": 0},
+            {"args": ["Check", "--find", "quota", "--budget", "abc", "--repo", repo, "-p", "claude"], **refused},
+            # Tight context_char_budget exceeded by mapa.md
+            {"args": ["Check", "--map", "--repo", repo, "-p", "claude"], "config": {"context_char_budget": 50}, **refused},
+        ])
 
 
 if __name__ == "__main__":

@@ -7,6 +7,7 @@ mod app;
 mod ask;
 mod ask_args;
 mod ask_audit;
+mod ask_context;
 mod backup;
 mod brief;
 mod bundle;
