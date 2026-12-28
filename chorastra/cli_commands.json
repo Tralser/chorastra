@@ -1,0 +1,4639 @@
+{
+  "help_groups": [
+    {
+      "key": "cli_help_group_start",
+      "commands": [
+        "console",
+        "setup",
+        "app",
+        "ui",
+        "today",
+        "check",
+        "models",
+        "settings",
+        "init"
+      ]
+    },
+    {
+      "key": "cli_help_group_ask",
+      "commands": [
+        "ask",
+        "show",
+        "list",
+        "follow",
+        "context",
+        "verdict",
+        "reassign",
+        "cancel",
+        "dismiss"
+      ]
+    },
+    {
+      "key": "cli_help_group_agents",
+      "commands": [
+        "agent",
+        "duel",
+        "changes",
+        "apply",
+        "undo",
+        "discard",
+        "commit-task",
+        "delegate",
+        "plan",
+        "orchestrator",
+        "approve-plan",
+        "permissions",
+        "approvals"
+      ]
+    },
+    {
+      "key": "cli_help_group_projects",
+      "commands": [
+        "project",
+        "template",
+        "brief",
+        "sessions",
+        "chat",
+        "search",
+        "memory",
+        "note",
+        "map",
+        "gh"
+      ]
+    },
+    {
+      "key": "cli_help_group_quotas",
+      "commands": [
+        "quota",
+        "usage",
+        "report",
+        "account",
+        "statusline",
+        "tools"
+      ]
+    },
+    {
+      "key": "cli_help_group_maintenance",
+      "commands": [
+        "backup",
+        "reconcile",
+        "local",
+        "local-models",
+        "eval",
+        "handoff"
+      ]
+    }
+  ],
+  "essential_commands": [
+    "agent",
+    "app",
+    "apply",
+    "ask",
+    "brief",
+    "changes",
+    "check",
+    "console",
+    "duel",
+    "init",
+    "list",
+    "memory",
+    "models",
+    "plan",
+    "quota",
+    "settings",
+    "setup",
+    "show",
+    "template",
+    "today",
+    "ui",
+    "undo",
+    "usage"
+  ],
+  "spanish_aliases": {
+    "consola": "console",
+    "asistente": "setup",
+    "ajustes": "settings",
+    "agente": "agent",
+    "cambios": "changes",
+    "aplicar": "apply",
+    "deshacer": "undo",
+    "descartar": "discard",
+    "commit-tarea": "commit-task",
+    "orquestador": "orchestrator",
+    "aprobar-plan": "approve-plan",
+    "permisos": "permissions",
+    "aprobaciones": "approvals",
+    "proyecto": "project",
+    "plantilla": "template",
+    "ficha": "brief",
+    "buscar": "search",
+    "consumo": "usage",
+    "herramientas": "tools",
+    "nuevo": "init"
+  },
+  "examples": {
+    "console": [
+      {
+        "command": "chorastra console",
+        "help_key": "cli_subex_console_open"
+      },
+      {
+        "command": "chorastra console --project demo --folder .",
+        "help_key": "cli_subex_console_project"
+      }
+    ],
+    "ask": [
+      {
+        "command": "chorastra ask \"Explain @diff\" -p auto --estimate",
+        "help_key": "cli_subex_ask_estimate"
+      },
+      {
+        "command": "chorastra ask \"Compare cache designs\" -p claude -p codex",
+        "help_key": "cli_subex_ask_council"
+      }
+    ],
+    "plan": [
+      {
+        "command": "chorastra plan \"Add input validation\" --folder .",
+        "help_key": "cli_subex_plan_create"
+      },
+      {
+        "command": "chorastra plan run T-20261222-010000 --yes",
+        "help_key": "cli_subex_plan_run"
+      }
+    ],
+    "agent": [
+      {
+        "command": "chorastra agent . \"Fix timezone bug in app.py\" -p ollama --mode edit",
+        "help_key": "cli_subex_agent_run"
+      }
+    ],
+    "backup": [
+      {
+        "command": "chorastra backup now",
+        "help_key": "cli_subex_backup_now"
+      },
+      {
+        "command": "chorastra backup restore chorastra-20261223-101500.zip --yes",
+        "help_key": "cli_subex_backup_restore"
+      }
+    ],
+    "duel": [
+      {
+        "command": "chorastra duel . \"Fix timezone bug in app.py\" -p claude -p agy",
+        "help_key": "cli_subex_duel"
+      }
+    ],
+    "apply": [
+      {
+        "command": "chorastra apply T-20261222-010000 --yes",
+        "help_key": "cli_subex_apply_yes"
+      },
+      {
+        "command": "chorastra apply T-20261222-010000 --hunk app.py:0 --yes",
+        "help_key": "cli_subex_apply_hunk"
+      }
+    ],
+    "undo": [
+      {
+        "command": "chorastra undo",
+        "help_key": "cli_subex_undo_preview"
+      },
+      {
+        "command": "chorastra undo --yes",
+        "help_key": "cli_subex_undo_yes"
+      }
+    ],
+    "brief": [
+      {
+        "command": "chorastra brief general",
+        "help_key": "cli_subex_brief_view"
+      },
+      {
+        "command": "chorastra brief general update",
+        "help_key": "cli_subex_brief_update"
+      }
+    ],
+    "memory": [
+      {
+        "command": "chorastra memory brief \"auth token refresh\"",
+        "help_key": "cli_subex_memory_brief"
+      }
+    ],
+    "local-models": [
+      {
+        "command": "chorastra local-models --discover",
+        "help_key": "cli_subex_local_discover"
+      },
+      {
+        "command": "chorastra local-models add qwen3.5:9b",
+        "help_key": "cli_subex_local_add"
+      }
+    ],
+    "settings": [
+      {
+        "command": "chorastra settings language es",
+        "help_key": "cli_subex_settings_lang"
+      }
+    ]
+  },
+  "argparse_es": {
+    " (default: %(default)s)": " (por defecto: %(default)s)",
+    "%(heading)s:": "%(heading)s:",
+    "%(prog)s: error: %(message)s\n": "%(prog)s: error: %(message)s\n",
+    "%(prog)s: warning: %(message)s\n": "%(prog)s: aviso: %(message)s\n",
+    "ambiguous option: %(option)s could match %(matches)s": "opción ambigua: %(option)s podría coincidir con %(matches)s",
+    "argument \"-\" with mode %r": "argumento \"-\" con modo %r",
+    "argument %(argument_name)s: %(message)s": "argumento %(argument_name)s: %(message)s",
+    "argument '%(argument_name)s' is deprecated": "el argumento '%(argument_name)s' está obsoleto",
+    "can't open '%(filename)s': %(error)s": "no se puede abrir '%(filename)s': %(error)s",
+    "command '%(parser_name)s' is deprecated": "el comando '%(parser_name)s' está obsoleto",
+    "expected at least one argument": "se esperaba al menos un argumento",
+    "expected at most one argument": "se esperaba como máximo un argumento",
+    "expected one argument": "se esperaba un argumento",
+    "ignored explicit argument %r": "argumento explícito ignorado %r",
+    "invalid %(type)s value: %(value)r": "valor %(type)s inválido: %(value)r",
+    "invalid choice: %(value)r (choose from %(choices)s)": "opción inválida: %(value)r (elige entre %(choices)s)",
+    "not allowed with argument %s": "no permitido con el argumento %s",
+    "one of the arguments %s is required": "uno de los argumentos %s es obligatorio",
+    "option '%(option)s' is deprecated": "la opción '%(option)s' está obsoleta",
+    "options": "opciones",
+    "positional arguments": "argumentos posicionales",
+    "show program's version number and exit": "muestra la versión del programa y sale",
+    "show this help message and exit": "muestra este mensaje de ayuda y sale",
+    "subcommands": "subcomandos",
+    "the following arguments are required: %s": "los siguientes argumentos son obligatorios: %s",
+    "unexpected option string: %s": "opción inesperada: %s",
+    "unknown parser %(parser_name)r (choices: %(choices)s)": "subcomando desconocido %(parser_name)r (opciones: %(choices)s)",
+    "unrecognized arguments: %s": "argumentos no reconocidos: %s",
+    "usage: ": "uso: "
+  },
+  "root": {
+    "prog": "chorastra",
+    "actions": [
+      {
+        "kind": "help",
+        "dest": "help",
+        "nargs": "0",
+        "flags": [
+          "-h",
+          "--help"
+        ],
+        "help_literal": "show this help message and exit"
+      },
+      {
+        "kind": "flag",
+        "dest": "plain",
+        "nargs": "0",
+        "flags": [
+          "--plain"
+        ],
+        "help_key": "cli_help_plain",
+        "default": false
+      },
+      {
+        "kind": "version",
+        "dest": "version",
+        "nargs": "0",
+        "flags": [
+          "--version"
+        ],
+        "help_key": "cli_help_version"
+      },
+      {
+        "kind": "subparsers",
+        "dest": "cmd",
+        "nargs": "A...",
+        "required": true,
+        "subcommands": [
+          {
+            "name": "ask",
+            "help_key": "cli_help_ask",
+            "parser": {
+              "prog": "chorastra ask",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "prompt",
+                  "nargs": "?",
+                  "help_key": "cli_help_ask_prompt",
+                  "metavar": "PROMPT"
+                },
+                {
+                  "kind": "store",
+                  "dest": "template",
+                  "nargs": "1",
+                  "flags": [
+                    "--template"
+                  ],
+                  "help_key": "template_ask_help",
+                  "metavar": "NAME"
+                },
+                {
+                  "kind": "append",
+                  "dest": "var",
+                  "nargs": "1",
+                  "flags": [
+                    "--var"
+                  ],
+                  "repeatable": true,
+                  "help_key": "template_var_help",
+                  "metavar": "FIELD=VALUE"
+                },
+                {
+                  "kind": "append",
+                  "dest": "provider",
+                  "nargs": "1",
+                  "flags": [
+                    "-p",
+                    "--provider"
+                  ],
+                  "repeatable": true,
+                  "help_key": "cli_help_ask_provider",
+                  "metavar": "PROVIDER"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "map",
+                  "nargs": "0",
+                  "flags": [
+                    "--map"
+                  ],
+                  "help_key": "cli_help_ask_map",
+                  "default": false
+                },
+                {
+                  "kind": "store",
+                  "dest": "memory",
+                  "nargs": "?",
+                  "flags": [
+                    "--memory"
+                  ],
+                  "help_key": "cli_help_ask_memory",
+                  "metavar": "PROJECT"
+                },
+                {
+                  "kind": "store",
+                  "dest": "prefer",
+                  "nargs": "1",
+                  "flags": [
+                    "--prefer"
+                  ],
+                  "help_key": "cli_help_ask_preference",
+                  "default": "auto",
+                  "choices": [
+                    "auto",
+                    "local",
+                    "commercial"
+                  ]
+                },
+                {
+                  "kind": "store",
+                  "dest": "model",
+                  "nargs": "1",
+                  "flags": [
+                    "-m",
+                    "--model"
+                  ],
+                  "help_key": "cli_help_ask_model",
+                  "metavar": "MODEL"
+                },
+                {
+                  "kind": "store",
+                  "dest": "auditor",
+                  "nargs": "1",
+                  "flags": [
+                    "--auditor"
+                  ],
+                  "help_key": "cli_help_ask_auditor",
+                  "metavar": "PROVIDER"
+                },
+                {
+                  "kind": "store",
+                  "dest": "auditor_model",
+                  "nargs": "1",
+                  "flags": [
+                    "--auditor-model"
+                  ],
+                  "help_key": "cli_help_ask_auditor_model",
+                  "metavar": "MODEL"
+                },
+                {
+                  "kind": "append",
+                  "dest": "file",
+                  "nargs": "1",
+                  "flags": [
+                    "-f",
+                    "--file"
+                  ],
+                  "repeatable": true,
+                  "help_key": "cli_help_ask_file",
+                  "metavar": "PATH"
+                },
+                {
+                  "kind": "append",
+                  "dest": "herramienta",
+                  "nargs": "1",
+                  "flags": [
+                    "--tool"
+                  ],
+                  "repeatable": true,
+                  "help_key": "cli_help_ask_tool",
+                  "metavar": "NAME"
+                },
+                {
+                  "kind": "append",
+                  "dest": "herramienta",
+                  "nargs": "1",
+                  "flags": [
+                    "--herramienta"
+                  ],
+                  "repeatable": true,
+                  "suppressed": true
+                },
+                {
+                  "kind": "append",
+                  "dest": "image",
+                  "nargs": "1",
+                  "flags": [
+                    "--image"
+                  ],
+                  "repeatable": true,
+                  "help_key": "cli_help_ask_image",
+                  "metavar": "PATH"
+                },
+                {
+                  "kind": "append",
+                  "dest": "image",
+                  "nargs": "1",
+                  "flags": [
+                    "--imagen"
+                  ],
+                  "repeatable": true,
+                  "suppressed": true
+                },
+                {
+                  "kind": "store",
+                  "dest": "data",
+                  "nargs": "1",
+                  "flags": [
+                    "--data"
+                  ],
+                  "help_key": "cli_help_ask_data",
+                  "metavar": "LEVEL",
+                  "default": "personal"
+                },
+                {
+                  "kind": "store",
+                  "dest": "timeout",
+                  "nargs": "1",
+                  "flags": [
+                    "--timeout"
+                  ],
+                  "help_key": "cli_help_ask_timeout",
+                  "metavar": "SECONDS",
+                  "value_type": "float"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "json",
+                  "nargs": "0",
+                  "flags": [
+                    "--json"
+                  ],
+                  "help_key": "cli_help_common_json",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "use_reserve",
+                  "nargs": "0",
+                  "flags": [
+                    "--use-reserve"
+                  ],
+                  "help_key": "cli_help_ask_reserve",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "allow_self",
+                  "nargs": "0",
+                  "flags": [
+                    "--allow-self"
+                  ],
+                  "help_key": "cli_help_ask_self",
+                  "default": false
+                },
+                {
+                  "kind": "store",
+                  "dest": "find",
+                  "nargs": "1",
+                  "flags": [
+                    "--find"
+                  ],
+                  "help_key": "cli_help_ask_find"
+                },
+                {
+                  "kind": "store",
+                  "dest": "effort",
+                  "nargs": "1",
+                  "flags": [
+                    "--effort"
+                  ],
+                  "help_key": "cli_help_ask_effort",
+                  "choices": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ]
+                },
+                {
+                  "kind": "store",
+                  "dest": "repo",
+                  "nargs": "1",
+                  "flags": [
+                    "--repo"
+                  ],
+                  "help_key": "cli_help_ask_repo"
+                },
+                {
+                  "kind": "store",
+                  "dest": "budget",
+                  "nargs": "1",
+                  "flags": [
+                    "--budget"
+                  ],
+                  "help_key": "cli_help_ask_character_budget",
+                  "value_type": "int"
+                },
+                {
+                  "kind": "store",
+                  "dest": "project",
+                  "nargs": "1",
+                  "flags": [
+                    "--project"
+                  ],
+                  "help_key": "cli_help_ask_project",
+                  "default": "general"
+                },
+                {
+                  "kind": "store",
+                  "dest": "session",
+                  "nargs": "1",
+                  "flags": [
+                    "--session"
+                  ],
+                  "help_key": "cli_help_ask_session"
+                },
+                {
+                  "kind": "store",
+                  "dest": "presupuesto",
+                  "nargs": "1",
+                  "flags": [
+                    "--history-budget"
+                  ],
+                  "help_key": "cli_help_ask_history_budget",
+                  "metavar": "{economic,normal,deep}",
+                  "value_type": "choice_map",
+                  "choice_map": {
+                    "allowed": [
+                      "economic",
+                      "normal",
+                      "deep",
+                      "economico",
+                      "profundo"
+                    ],
+                    "shown": "economic, normal, deep"
+                  }
+                },
+                {
+                  "kind": "store",
+                  "dest": "presupuesto",
+                  "nargs": "1",
+                  "flags": [
+                    "--presupuesto"
+                  ],
+                  "suppressed": true,
+                  "value_type": "choice_map",
+                  "choice_map": {
+                    "allowed": [
+                      "economic",
+                      "normal",
+                      "deep",
+                      "economico",
+                      "profundo"
+                    ],
+                    "shown": "economic, normal, deep"
+                  }
+                },
+                {
+                  "kind": "flag",
+                  "dest": "no_history",
+                  "nargs": "0",
+                  "flags": [
+                    "--no-history"
+                  ],
+                  "help_key": "cli_help_ask_no_history",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "no_history",
+                  "nargs": "0",
+                  "flags": [
+                    "--sin-historial"
+                  ],
+                  "suppressed": true,
+                  "default": false
+                },
+                {
+                  "kind": "store",
+                  "dest": "handoff",
+                  "nargs": "1",
+                  "flags": [
+                    "--handoff"
+                  ],
+                  "suppressed": true
+                },
+                {
+                  "kind": "append",
+                  "dest": "exclude",
+                  "nargs": "1",
+                  "flags": [
+                    "--exclude"
+                  ],
+                  "repeatable": true,
+                  "help_key": "cli_help_ask_exclude",
+                  "metavar": "{instructions,memory,knowledge,history,files}",
+                  "value_type": "choice_map",
+                  "choice_map": {
+                    "allowed": [
+                      "instructions",
+                      "memory",
+                      "knowledge",
+                      "history",
+                      "files",
+                      "instrucciones",
+                      "memoria",
+                      "conocimiento",
+                      "historial",
+                      "archivos"
+                    ],
+                    "shown": "instructions, memory, knowledge, history, files"
+                  }
+                },
+                {
+                  "kind": "flag",
+                  "dest": "with_checks",
+                  "nargs": "0",
+                  "flags": [
+                    "--with-checks"
+                  ],
+                  "help_key": "cli_help_ask_with_checks",
+                  "default": false
+                },
+                {
+                  "kind": "store",
+                  "dest": "continue_from",
+                  "nargs": "1",
+                  "flags": [
+                    "--continue"
+                  ],
+                  "help_key": "cli_help_ask_resume",
+                  "metavar": "ATTEMPT"
+                },
+                {
+                  "kind": "append",
+                  "dest": "more",
+                  "nargs": "1",
+                  "flags": [
+                    "--and"
+                  ],
+                  "repeatable": true,
+                  "help_key": "cli_help_ask_additional_question",
+                  "metavar": "QUESTION"
+                },
+                {
+                  "kind": "append",
+                  "dest": "more",
+                  "nargs": "1",
+                  "flags": [
+                    "--y"
+                  ],
+                  "repeatable": true,
+                  "suppressed": true
+                },
+                {
+                  "kind": "flag",
+                  "dest": "estimate_only",
+                  "nargs": "0",
+                  "flags": [
+                    "--estimate"
+                  ],
+                  "help_key": "cli_help_ask_estimate",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "estimate_only",
+                  "nargs": "0",
+                  "flags": [
+                    "--estimar"
+                  ],
+                  "suppressed": true,
+                  "default": false
+                }
+              ],
+              "missing_prompt_key": "cli_ask_missing_prompt"
+            }
+          },
+          {
+            "name": "template",
+            "help_key": "template_cli_help",
+            "parser": {
+              "prog": "chorastra template",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "subparsers",
+                  "dest": "template_action",
+                  "nargs": "A...",
+                  "required": true,
+                  "subcommands": [
+                    {
+                      "name": "list",
+                      "help_key": "template_cli_list",
+                      "parser": {
+                        "prog": "chorastra template list",
+                        "actions": [
+                          {
+                            "kind": "help",
+                            "dest": "help",
+                            "nargs": "0",
+                            "flags": [
+                              "-h",
+                              "--help"
+                            ],
+                            "help_literal": "show this help message and exit"
+                          },
+                          {
+                            "kind": "store",
+                            "dest": "project",
+                            "nargs": "1",
+                            "flags": [
+                              "--project"
+                            ],
+                            "help_key": "cli_help_ask_project",
+                            "default": "general"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "name": "add",
+                      "help_key": "template_cli_add",
+                      "parser": {
+                        "prog": "chorastra template add",
+                        "actions": [
+                          {
+                            "kind": "help",
+                            "dest": "help",
+                            "nargs": "0",
+                            "flags": [
+                              "-h",
+                              "--help"
+                            ],
+                            "help_literal": "show this help message and exit"
+                          },
+                          {
+                            "kind": "store",
+                            "dest": "project",
+                            "nargs": "1",
+                            "flags": [
+                              "--project"
+                            ],
+                            "help_key": "cli_help_ask_project",
+                            "default": "general"
+                          },
+                          {
+                            "kind": "store",
+                            "dest": "name",
+                            "nargs": "1",
+                            "required": true,
+                            "help_key": "template_name"
+                          },
+                          {
+                            "kind": "store",
+                            "dest": "body",
+                            "nargs": "1",
+                            "required": true,
+                            "help_key": "template_cli_body"
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "name": "remove",
+                      "help_key": "template_cli_remove",
+                      "parser": {
+                        "prog": "chorastra template remove",
+                        "actions": [
+                          {
+                            "kind": "help",
+                            "dest": "help",
+                            "nargs": "0",
+                            "flags": [
+                              "-h",
+                              "--help"
+                            ],
+                            "help_literal": "show this help message and exit"
+                          },
+                          {
+                            "kind": "store",
+                            "dest": "project",
+                            "nargs": "1",
+                            "flags": [
+                              "--project"
+                            ],
+                            "help_key": "cli_help_ask_project",
+                            "default": "general"
+                          },
+                          {
+                            "kind": "store",
+                            "dest": "name",
+                            "nargs": "1",
+                            "required": true,
+                            "help_key": "template_name"
+                          }
+                        ]
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "name": "context",
+            "help_key": "cli_help_context",
+            "parser": {
+              "prog": "chorastra context",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "find",
+                  "nargs": "?",
+                  "help_key": "cli_help_context_terms",
+                  "metavar": "TERMS"
+                },
+                {
+                  "kind": "store",
+                  "dest": "find_opt",
+                  "nargs": "1",
+                  "flags": [
+                    "--find"
+                  ],
+                  "help_key": "cli_help_context_terms",
+                  "metavar": "TERMS"
+                },
+                {
+                  "kind": "store",
+                  "dest": "question",
+                  "nargs": "1",
+                  "flags": [
+                    "--question"
+                  ],
+                  "help_key": "cli_help_context_question",
+                  "metavar": "TEXT"
+                },
+                {
+                  "kind": "store",
+                  "dest": "repo",
+                  "nargs": "1",
+                  "flags": [
+                    "--repo"
+                  ],
+                  "help_key": "cli_help_ask_repo",
+                  "metavar": "FOLDER"
+                },
+                {
+                  "kind": "store",
+                  "dest": "budget",
+                  "nargs": "1",
+                  "flags": [
+                    "--budget"
+                  ],
+                  "help_key": "cli_help_ask_character_budget",
+                  "metavar": "CHARS",
+                  "value_type": "int"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "json",
+                  "nargs": "0",
+                  "flags": [
+                    "--json"
+                  ],
+                  "help_key": "cli_help_common_json",
+                  "default": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "show",
+            "help_key": "cli_help_show",
+            "parser": {
+              "prog": "chorastra show",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "task",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_common_task",
+                  "metavar": "TASK"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "json",
+                  "nargs": "0",
+                  "flags": [
+                    "--json"
+                  ],
+                  "help_key": "cli_help_common_json",
+                  "default": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "sessions",
+            "help_key": "cli_help_session_list",
+            "parser": {
+              "prog": "chorastra sessions",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                }
+              ]
+            }
+          },
+          {
+            "name": "list",
+            "help_key": "cli_help_list",
+            "parser": {
+              "prog": "chorastra list",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "n",
+                  "nargs": "1",
+                  "flags": [
+                    "-n"
+                  ],
+                  "help_key": "cli_help_list_limit",
+                  "metavar": "COUNT",
+                  "default": 15,
+                  "value_type": "int"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "pending",
+                  "nargs": "0",
+                  "flags": [
+                    "--pending"
+                  ],
+                  "help_key": "cli_help_session_pending",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "pending",
+                  "nargs": "0",
+                  "flags": [
+                    "--pendientes"
+                  ],
+                  "suppressed": true,
+                  "default": false
+                },
+                {
+                  "kind": "store",
+                  "dest": "since",
+                  "nargs": "1",
+                  "flags": [
+                    "--since"
+                  ],
+                  "help_key": "cli_help_session_since",
+                  "metavar": "YYYY-MM-DD"
+                },
+                {
+                  "kind": "store",
+                  "dest": "since",
+                  "nargs": "1",
+                  "flags": [
+                    "--desde"
+                  ],
+                  "suppressed": true
+                }
+              ]
+            }
+          },
+          {
+            "name": "cancel",
+            "help_key": "cli_help_cancel",
+            "parser": {
+              "prog": "chorastra cancel",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "task",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_common_task",
+                  "metavar": "TASK"
+                }
+              ]
+            }
+          },
+          {
+            "name": "reconcile",
+            "help_key": "cli_help_reconcile",
+            "parser": {
+              "prog": "chorastra reconcile",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                }
+              ]
+            }
+          },
+          {
+            "name": "quota",
+            "help_key": "cli_help_quota",
+            "parser": {
+              "prog": "chorastra quota",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "action",
+                  "nargs": "?",
+                  "help_key": "cli_help_quota_action",
+                  "default": "show",
+                  "choices": [
+                    "show",
+                    "set"
+                  ]
+                },
+                {
+                  "kind": "store",
+                  "dest": "provider",
+                  "nargs": "?",
+                  "help_key": "cli_help_quota_provider",
+                  "metavar": "PROVIDER"
+                },
+                {
+                  "kind": "store",
+                  "dest": "remaining",
+                  "nargs": "1",
+                  "flags": [
+                    "--remaining"
+                  ],
+                  "help_key": "cli_help_quota_remaining",
+                  "metavar": "PCT",
+                  "value_type": "float"
+                },
+                {
+                  "kind": "store",
+                  "dest": "window",
+                  "nargs": "1",
+                  "flags": [
+                    "--window"
+                  ],
+                  "help_key": "cli_help_quota_window",
+                  "metavar": "WINDOW"
+                },
+                {
+                  "kind": "store",
+                  "dest": "resets",
+                  "nargs": "1",
+                  "flags": [
+                    "--resets"
+                  ],
+                  "help_key": "cli_help_quota_resets",
+                  "metavar": "TIME"
+                },
+                {
+                  "kind": "store",
+                  "dest": "source",
+                  "nargs": "1",
+                  "flags": [
+                    "--source"
+                  ],
+                  "help_key": "cli_help_quota_source",
+                  "metavar": "TEXT",
+                  "default": "observación manual del usuario"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "refresh",
+                  "nargs": "0",
+                  "flags": [
+                    "--refresh"
+                  ],
+                  "help_key": "cli_help_model_refresh",
+                  "default": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "models",
+            "help_key": "cli_help_model_list",
+            "parser": {
+              "prog": "chorastra models",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "refresh",
+                  "nargs": "0",
+                  "flags": [
+                    "--refresh"
+                  ],
+                  "help_key": "cli_help_model_refresh",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "list",
+                  "nargs": "0",
+                  "flags": [
+                    "--list"
+                  ],
+                  "help_key": "cli_help_model_families",
+                  "default": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "note",
+            "help_key": "cli_help_note",
+            "parser": {
+              "prog": "chorastra note",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "action",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_note_action",
+                  "choices": [
+                    "add",
+                    "close",
+                    "list",
+                    "show"
+                  ]
+                },
+                {
+                  "kind": "store",
+                  "dest": "kind",
+                  "nargs": "?",
+                  "help_key": "cli_help_note_kind",
+                  "metavar": "KIND|ID"
+                },
+                {
+                  "kind": "store",
+                  "dest": "text",
+                  "nargs": "?",
+                  "help_key": "cli_help_note_text",
+                  "metavar": "TEXT"
+                },
+                {
+                  "kind": "store",
+                  "dest": "ref",
+                  "nargs": "1",
+                  "flags": [
+                    "--ref"
+                  ],
+                  "help_key": "cli_help_note_ref",
+                  "metavar": "REF"
+                },
+                {
+                  "kind": "store",
+                  "dest": "project",
+                  "nargs": "1",
+                  "flags": [
+                    "--project"
+                  ],
+                  "help_key": "cli_help_note_project",
+                  "metavar": "PROJECT",
+                  "default": "chorastra"
+                }
+              ]
+            }
+          },
+          {
+            "name": "dismiss",
+            "help_key": "cli_help_dismiss",
+            "parser": {
+              "prog": "chorastra dismiss",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "task",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_common_task",
+                  "metavar": "TASK"
+                },
+                {
+                  "kind": "store",
+                  "dest": "reason",
+                  "nargs": "1",
+                  "flags": [
+                    "--reason"
+                  ],
+                  "required": true,
+                  "help_key": "cli_help_dismiss_reason",
+                  "metavar": "TEXT"
+                }
+              ]
+            }
+          },
+          {
+            "name": "local",
+            "help_key": "cli_help_local",
+            "parser": {
+              "prog": "chorastra local",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "name",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_local_name",
+                  "choices": [
+                    "qwen-iq4"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "name": "check",
+            "help_key": "cli_help_check",
+            "parser": {
+              "prog": "chorastra check",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                }
+              ]
+            }
+          },
+          {
+            "name": "settings",
+            "help_key": "cli_help_settings",
+            "parser": {
+              "prog": "chorastra settings",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "key",
+                  "nargs": "?",
+                  "help_key": "cli_help_settings_key",
+                  "metavar": "SETTING"
+                },
+                {
+                  "kind": "store",
+                  "dest": "value",
+                  "nargs": "?",
+                  "help_key": "cli_help_settings_value",
+                  "metavar": "VALUE"
+                }
+              ]
+            }
+          },
+          {
+            "name": "memory",
+            "help_key": "cli_help_memory",
+            "parser": {
+              "prog": "chorastra memory",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "action",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_memory_action",
+                  "choices": [
+                    "brief",
+                    "pending",
+                    "accept",
+                    "reject"
+                  ]
+                },
+                {
+                  "kind": "store",
+                  "dest": "task",
+                  "nargs": "?",
+                  "help_key": "cli_help_memory_task",
+                  "metavar": "TASK|ID"
+                },
+                {
+                  "kind": "store",
+                  "dest": "project",
+                  "nargs": "1",
+                  "flags": [
+                    "--project"
+                  ],
+                  "help_key": "cli_help_ask_project",
+                  "metavar": "PROJECT",
+                  "default": "chorastra"
+                },
+                {
+                  "kind": "store",
+                  "dest": "budget",
+                  "nargs": "1",
+                  "flags": [
+                    "--budget"
+                  ],
+                  "help_key": "cli_help_memory_budget",
+                  "metavar": "CHARS",
+                  "default": 3000,
+                  "value_type": "int"
+                }
+              ]
+            }
+          },
+          {
+            "name": "reassign",
+            "help_key": "cli_help_reassign",
+            "parser": {
+              "prog": "chorastra reassign",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "task",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_common_task",
+                  "metavar": "TASK"
+                },
+                {
+                  "kind": "store",
+                  "dest": "to",
+                  "nargs": "1",
+                  "flags": [
+                    "--to"
+                  ],
+                  "required": true,
+                  "help_key": "cli_help_reassign_to",
+                  "metavar": "PROVIDER"
+                },
+                {
+                  "kind": "store",
+                  "dest": "attempt",
+                  "nargs": "1",
+                  "flags": [
+                    "--attempt"
+                  ],
+                  "help_key": "cli_help_reassign_attempt",
+                  "metavar": "ATTEMPT"
+                },
+                {
+                  "kind": "store",
+                  "dest": "model",
+                  "nargs": "1",
+                  "flags": [
+                    "-m",
+                    "--model"
+                  ],
+                  "help_key": "cli_help_ask_model",
+                  "metavar": "MODEL"
+                },
+                {
+                  "kind": "store",
+                  "dest": "timeout",
+                  "nargs": "1",
+                  "flags": [
+                    "--timeout"
+                  ],
+                  "help_key": "cli_help_ask_timeout",
+                  "metavar": "SECONDS",
+                  "value_type": "float"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "json",
+                  "nargs": "0",
+                  "flags": [
+                    "--json"
+                  ],
+                  "help_key": "cli_help_common_json",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "use_reserve",
+                  "nargs": "0",
+                  "flags": [
+                    "--use-reserve"
+                  ],
+                  "help_key": "cli_help_ask_reserve",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "allow_self",
+                  "nargs": "0",
+                  "flags": [
+                    "--allow-self"
+                  ],
+                  "help_key": "cli_help_ask_self",
+                  "default": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "delegate",
+            "help_key": "cli_help_delegate",
+            "parser": {
+              "prog": "chorastra delegate",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "repo",
+                  "nargs": "1",
+                  "flags": [
+                    "--repo"
+                  ],
+                  "required": true,
+                  "help_key": "cli_help_delegate_repo",
+                  "metavar": "FOLDER"
+                },
+                {
+                  "kind": "store",
+                  "dest": "file",
+                  "nargs": "1",
+                  "flags": [
+                    "--file"
+                  ],
+                  "required": true,
+                  "help_key": "cli_help_delegate_file",
+                  "metavar": "PATH"
+                },
+                {
+                  "kind": "store",
+                  "dest": "function",
+                  "nargs": "1",
+                  "flags": [
+                    "--function"
+                  ],
+                  "required": true,
+                  "help_key": "cli_help_delegate_function",
+                  "metavar": "NAME"
+                },
+                {
+                  "kind": "store",
+                  "dest": "instruction",
+                  "nargs": "1",
+                  "flags": [
+                    "--instruction"
+                  ],
+                  "required": true,
+                  "help_key": "cli_help_delegate_instruction",
+                  "metavar": "TEXT"
+                },
+                {
+                  "kind": "store",
+                  "dest": "tests",
+                  "nargs": "1",
+                  "flags": [
+                    "--tests"
+                  ],
+                  "required": true,
+                  "help_key": "cli_help_delegate_tests",
+                  "metavar": "COMMAND"
+                },
+                {
+                  "kind": "store",
+                  "dest": "test_hint",
+                  "nargs": "1",
+                  "flags": [
+                    "--test-hint"
+                  ],
+                  "help_key": "cli_help_delegate_test_file",
+                  "metavar": "PATH"
+                },
+                {
+                  "kind": "store",
+                  "dest": "provider",
+                  "nargs": "1",
+                  "flags": [
+                    "-p",
+                    "--provider"
+                  ],
+                  "help_key": "cli_help_delegate_provider",
+                  "metavar": "PROVIDER",
+                  "default": "auto"
+                },
+                {
+                  "kind": "store",
+                  "dest": "model",
+                  "nargs": "1",
+                  "flags": [
+                    "-m",
+                    "--model"
+                  ],
+                  "help_key": "cli_help_ask_model",
+                  "metavar": "MODEL"
+                },
+                {
+                  "kind": "store",
+                  "dest": "base",
+                  "nargs": "1",
+                  "flags": [
+                    "--base"
+                  ],
+                  "help_key": "cli_help_delegate_base",
+                  "metavar": "REV"
+                },
+                {
+                  "kind": "store",
+                  "dest": "max_attempts",
+                  "nargs": "1",
+                  "flags": [
+                    "--max-attempts"
+                  ],
+                  "help_key": "cli_help_delegate_max_attempts",
+                  "metavar": "COUNT",
+                  "default": 2,
+                  "value_type": "int"
+                },
+                {
+                  "kind": "store",
+                  "dest": "data",
+                  "nargs": "1",
+                  "flags": [
+                    "--data"
+                  ],
+                  "help_key": "cli_help_ask_data",
+                  "metavar": "LEVEL",
+                  "default": "personal"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "use_reserve",
+                  "nargs": "0",
+                  "flags": [
+                    "--use-reserve"
+                  ],
+                  "help_key": "cli_help_ask_reserve",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "allow_self",
+                  "nargs": "0",
+                  "flags": [
+                    "--allow-self"
+                  ],
+                  "help_key": "cli_help_ask_self",
+                  "default": false
+                },
+                {
+                  "kind": "store",
+                  "dest": "effort",
+                  "nargs": "1",
+                  "flags": [
+                    "--effort"
+                  ],
+                  "help_key": "cli_help_delegate_effort"
+                }
+              ]
+            }
+          },
+          {
+            "name": "account",
+            "help_key": "cli_help_account",
+            "parser": {
+              "prog": "chorastra account",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "action",
+                  "nargs": "?",
+                  "help_key": "cli_help_account_action",
+                  "default": "show",
+                  "choices": [
+                    "show",
+                    "set"
+                  ]
+                },
+                {
+                  "kind": "store",
+                  "dest": "provider",
+                  "nargs": "?",
+                  "help_key": "cli_help_account_provider",
+                  "metavar": "PROVIDER"
+                },
+                {
+                  "kind": "store",
+                  "dest": "label",
+                  "nargs": "?",
+                  "help_key": "cli_help_account_label",
+                  "metavar": "LABEL"
+                }
+              ]
+            }
+          },
+          {
+            "name": "follow",
+            "help_key": "cli_help_follow",
+            "parser": {
+              "prog": "chorastra follow",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "task",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_common_task",
+                  "metavar": "TASK"
+                },
+                {
+                  "kind": "store",
+                  "dest": "op",
+                  "nargs": "1",
+                  "flags": [
+                    "--op"
+                  ],
+                  "required": true,
+                  "help_key": "cli_help_follow_op",
+                  "choices": [
+                    "compare",
+                    "critique",
+                    "synthesize"
+                  ]
+                },
+                {
+                  "kind": "store",
+                  "dest": "by",
+                  "nargs": "1",
+                  "flags": [
+                    "--by"
+                  ],
+                  "help_key": "cli_help_follow_by",
+                  "metavar": "PROVIDER"
+                },
+                {
+                  "kind": "store",
+                  "dest": "model",
+                  "nargs": "1",
+                  "flags": [
+                    "-m",
+                    "--model"
+                  ],
+                  "help_key": "cli_help_ask_model",
+                  "metavar": "MODEL"
+                },
+                {
+                  "kind": "store",
+                  "dest": "effort",
+                  "nargs": "1",
+                  "flags": [
+                    "--effort"
+                  ],
+                  "help_key": "cli_help_ask_effort"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "no_context",
+                  "nargs": "0",
+                  "flags": [
+                    "--no-context"
+                  ],
+                  "help_key": "cli_help_follow_no_context",
+                  "default": false
+                },
+                {
+                  "kind": "store",
+                  "dest": "timeout",
+                  "nargs": "1",
+                  "flags": [
+                    "--timeout"
+                  ],
+                  "help_key": "cli_help_ask_timeout",
+                  "metavar": "SECONDS",
+                  "value_type": "float"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "json",
+                  "nargs": "0",
+                  "flags": [
+                    "--json"
+                  ],
+                  "help_key": "cli_help_common_json",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "use_reserve",
+                  "nargs": "0",
+                  "flags": [
+                    "--use-reserve"
+                  ],
+                  "help_key": "cli_help_ask_reserve",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "allow_self",
+                  "nargs": "0",
+                  "flags": [
+                    "--allow-self"
+                  ],
+                  "help_key": "cli_help_ask_self",
+                  "default": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "map",
+            "help_key": "cli_help_map",
+            "parser": {
+              "prog": "chorastra map",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "repo",
+                  "nargs": "1",
+                  "flags": [
+                    "--repo"
+                  ],
+                  "help_key": "cli_help_ask_repo",
+                  "metavar": "FOLDER"
+                },
+                {
+                  "kind": "store",
+                  "dest": "write",
+                  "nargs": "1",
+                  "flags": [
+                    "--write"
+                  ],
+                  "help_key": "cli_help_map_write",
+                  "metavar": "FILE"
+                }
+              ]
+            }
+          },
+          {
+            "name": "usage",
+            "help_key": "cli_help_usage",
+            "parser": {
+              "prog": "chorastra usage",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "days",
+                  "nargs": "1",
+                  "flags": [
+                    "--days"
+                  ],
+                  "help_key": "cli_help_common_days",
+                  "metavar": "DAYS",
+                  "value_type": "float"
+                },
+                {
+                  "kind": "store",
+                  "dest": "days",
+                  "nargs": "1",
+                  "flags": [
+                    "--dias"
+                  ],
+                  "suppressed": true,
+                  "value_type": "float"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "json",
+                  "nargs": "0",
+                  "flags": [
+                    "--json"
+                  ],
+                  "help_key": "cli_help_common_json",
+                  "default": false
+                },
+                {
+                  "kind": "store",
+                  "dest": "by",
+                  "nargs": "1",
+                  "flags": [
+                    "--by"
+                  ],
+                  "help_key": "cli_help_usage_view",
+                  "metavar": "{mode,model}",
+                  "value_type": "choice_map",
+                  "choice_map": {
+                    "allowed": [
+                      "mode",
+                      "model",
+                      "modo",
+                      "modelo"
+                    ],
+                    "shown": "mode, model"
+                  }
+                },
+                {
+                  "kind": "store",
+                  "dest": "by",
+                  "nargs": "1",
+                  "flags": [
+                    "--por"
+                  ],
+                  "suppressed": true,
+                  "value_type": "choice_map",
+                  "choice_map": {
+                    "allowed": [
+                      "mode",
+                      "model",
+                      "modo",
+                      "modelo"
+                    ],
+                    "shown": "mode, model"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "report",
+            "help_key": "cli_help_report",
+            "parser": {
+              "prog": "chorastra report",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "days",
+                  "nargs": "1",
+                  "flags": [
+                    "--days"
+                  ],
+                  "help_key": "cli_help_common_days",
+                  "metavar": "DAYS",
+                  "default": 7,
+                  "value_type": "float"
+                },
+                {
+                  "kind": "store",
+                  "dest": "days",
+                  "nargs": "1",
+                  "flags": [
+                    "--dias"
+                  ],
+                  "suppressed": true,
+                  "value_type": "float"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "json",
+                  "nargs": "0",
+                  "flags": [
+                    "--json"
+                  ],
+                  "help_key": "cli_help_common_json",
+                  "default": false
+                },
+                {
+                  "kind": "store",
+                  "dest": "since",
+                  "nargs": "1",
+                  "flags": [
+                    "--since"
+                  ],
+                  "help_key": "cli_help_report_since",
+                  "metavar": "YYYY-MM-DD"
+                },
+                {
+                  "kind": "store",
+                  "dest": "since",
+                  "nargs": "1",
+                  "flags": [
+                    "--desde"
+                  ],
+                  "suppressed": true
+                }
+              ]
+            }
+          },
+          {
+            "name": "verdict",
+            "help_key": "cli_help_verdict",
+            "parser": {
+              "prog": "chorastra verdict",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "task",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_common_task",
+                  "metavar": "TASK"
+                },
+                {
+                  "kind": "store",
+                  "dest": "value",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_verdict_value",
+                  "metavar": "{accepted,rejected}",
+                  "value_type": "choice_map",
+                  "choice_map": {
+                    "allowed": [
+                      "accepted",
+                      "rejected",
+                      "aceptada",
+                      "rechazada"
+                    ],
+                    "shown": "accepted, rejected"
+                  }
+                },
+                {
+                  "kind": "store",
+                  "dest": "note",
+                  "nargs": "1",
+                  "flags": [
+                    "--note"
+                  ],
+                  "help_key": "cli_help_verdict_note",
+                  "metavar": "TEXT"
+                },
+                {
+                  "kind": "store",
+                  "dest": "attempt",
+                  "nargs": "1",
+                  "flags": [
+                    "--attempt"
+                  ],
+                  "help_key": "cli_help_verdict_attempt",
+                  "metavar": "ATTEMPT"
+                },
+                {
+                  "kind": "store",
+                  "dest": "attempt",
+                  "nargs": "1",
+                  "flags": [
+                    "--intento"
+                  ],
+                  "suppressed": true
+                },
+                {
+                  "kind": "store",
+                  "dest": "by",
+                  "nargs": "1",
+                  "flags": [
+                    "--by"
+                  ],
+                  "help_key": "cli_help_verdict_reviewer",
+                  "metavar": "{human,claude}",
+                  "default": "humano",
+                  "value_type": "choice_map",
+                  "choice_map": {
+                    "allowed": [
+                      "human",
+                      "claude",
+                      "humano"
+                    ],
+                    "shown": "human, claude"
+                  }
+                },
+                {
+                  "kind": "store",
+                  "dest": "by",
+                  "nargs": "1",
+                  "flags": [
+                    "--por"
+                  ],
+                  "suppressed": true,
+                  "value_type": "choice_map",
+                  "choice_map": {
+                    "allowed": [
+                      "human",
+                      "claude",
+                      "humano"
+                    ],
+                    "shown": "human, claude"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "name": "console",
+            "help_key": "cli_help_console",
+            "parser": {
+              "prog": "chorastra console",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "project",
+                  "nargs": "1",
+                  "flags": [
+                    "--project"
+                  ],
+                  "help_key": "cli_help_console_project",
+                  "metavar": "PROJECT"
+                },
+                {
+                  "kind": "store",
+                  "dest": "session",
+                  "nargs": "1",
+                  "flags": [
+                    "--session"
+                  ],
+                  "help_key": "cli_help_console_session",
+                  "metavar": "SESSION"
+                },
+                {
+                  "kind": "store",
+                  "dest": "mode",
+                  "nargs": "1",
+                  "flags": [
+                    "--mode"
+                  ],
+                  "help_key": "cli_help_console_mode",
+                  "choices": [
+                    "chat",
+                    "council",
+                    "audit",
+                    "plan",
+                    "agent"
+                  ]
+                },
+                {
+                  "kind": "append",
+                  "dest": "provider",
+                  "nargs": "1",
+                  "flags": [
+                    "-p",
+                    "--provider"
+                  ],
+                  "repeatable": true,
+                  "help_key": "cli_help_console_provider",
+                  "metavar": "PROVIDER"
+                },
+                {
+                  "kind": "store",
+                  "dest": "folder",
+                  "nargs": "1",
+                  "flags": [
+                    "--folder"
+                  ],
+                  "help_key": "cli_help_console_folder",
+                  "metavar": "FOLDER"
+                }
+              ]
+            }
+          },
+          {
+            "name": "ui",
+            "help_key": "cli_help_web_ui",
+            "parser": {
+              "prog": "chorastra ui",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "port",
+                  "nargs": "1",
+                  "flags": [
+                    "--port"
+                  ],
+                  "help_key": "cli_help_common_port",
+                  "metavar": "PORT",
+                  "default": 18800,
+                  "value_type": "int"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "open",
+                  "nargs": "0",
+                  "flags": [
+                    "--open"
+                  ],
+                  "help_key": "cli_help_ui_open",
+                  "default": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "app",
+            "help_key": "cli_help_desktop_app",
+            "parser": {
+              "prog": "chorastra app",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "port",
+                  "nargs": "1",
+                  "flags": [
+                    "--port"
+                  ],
+                  "help_key": "cli_help_common_port",
+                  "metavar": "PORT",
+                  "default": 18800,
+                  "value_type": "int"
+                },
+                {
+                  "kind": "store",
+                  "dest": "shortcut",
+                  "nargs": "?",
+                  "flags": [
+                    "--shortcut"
+                  ],
+                  "help_key": "cli_help_app_shortcut",
+                  "metavar": "FOLDER"
+                },
+                {
+                  "kind": "store",
+                  "dest": "shortcut",
+                  "nargs": "?",
+                  "flags": [
+                    "--acceso-directo"
+                  ],
+                  "suppressed": true
+                }
+              ]
+            }
+          },
+          {
+            "name": "local-models",
+            "help_key": "cli_help_local_models",
+            "parser": {
+              "prog": "chorastra local-models",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "action",
+                  "nargs": "?",
+                  "help_key": "cli_help_local_models_action"
+                },
+                {
+                  "kind": "store",
+                  "dest": "target",
+                  "nargs": "?",
+                  "help_key": "cli_help_local_models_target"
+                },
+                {
+                  "kind": "store",
+                  "dest": "name",
+                  "nargs": "1",
+                  "flags": [
+                    "--name"
+                  ],
+                  "help_key": "cli_help_local_models_name"
+                },
+                {
+                  "kind": "store",
+                  "dest": "url",
+                  "nargs": "1",
+                  "flags": [
+                    "--url"
+                  ],
+                  "help_key": "cli_help_local_models_url"
+                },
+                {
+                  "kind": "store",
+                  "dest": "style",
+                  "nargs": "1",
+                  "flags": [
+                    "--style"
+                  ],
+                  "help_key": "cli_help_local_models_style",
+                  "choices": [
+                    "ollama",
+                    "openai"
+                  ]
+                },
+                {
+                  "kind": "flag",
+                  "dest": "vision",
+                  "nargs": "0",
+                  "flags": [
+                    "--vision"
+                  ],
+                  "help_key": "cli_help_local_models_vision",
+                  "default": false
+                },
+                {
+                  "kind": "store",
+                  "dest": "discover",
+                  "nargs": "?",
+                  "flags": [
+                    "--discover"
+                  ],
+                  "help_key": "cli_help_local_models_discover",
+                  "metavar": "URL"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "json",
+                  "nargs": "0",
+                  "flags": [
+                    "--json"
+                  ],
+                  "help_key": "cli_help_local_models_json",
+                  "default": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "agent",
+            "help_key": "cli_help_agent",
+            "parser": {
+              "prog": "chorastra agent",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "carpeta",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_agent_folder",
+                  "metavar": "FOLDER"
+                },
+                {
+                  "kind": "store",
+                  "dest": "tarea",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_agent_task",
+                  "metavar": "TASK"
+                },
+                {
+                  "kind": "store",
+                  "dest": "provider",
+                  "nargs": "1",
+                  "flags": [
+                    "-p",
+                    "--provider"
+                  ],
+                  "help_key": "cli_help_agent_provider",
+                  "metavar": "PROVIDER",
+                  "default": "claude"
+                },
+                {
+                  "kind": "store",
+                  "dest": "model",
+                  "nargs": "1",
+                  "flags": [
+                    "-m",
+                    "--model"
+                  ],
+                  "help_key": "cli_help_ask_model",
+                  "metavar": "MODEL"
+                },
+                {
+                  "kind": "store",
+                  "dest": "effort",
+                  "nargs": "1",
+                  "flags": [
+                    "--effort"
+                  ],
+                  "help_key": "cli_help_ask_effort",
+                  "choices": [
+                    "none",
+                    "low",
+                    "medium",
+                    "high",
+                    "xhigh",
+                    "max"
+                  ]
+                },
+                {
+                  "kind": "store",
+                  "dest": "data",
+                  "nargs": "1",
+                  "flags": [
+                    "--data"
+                  ],
+                  "help_key": "cli_help_ask_data",
+                  "metavar": "LEVEL",
+                  "default": "personal"
+                },
+                {
+                  "kind": "store",
+                  "dest": "timeout",
+                  "nargs": "1",
+                  "flags": [
+                    "--timeout"
+                  ],
+                  "help_key": "cli_help_ask_timeout",
+                  "metavar": "SECONDS",
+                  "default": 1800,
+                  "value_type": "float"
+                },
+                {
+                  "kind": "store",
+                  "dest": "proyecto",
+                  "nargs": "1",
+                  "flags": [
+                    "--project"
+                  ],
+                  "help_key": "cli_help_ask_project",
+                  "metavar": "PROJECT",
+                  "default": "general"
+                },
+                {
+                  "kind": "store",
+                  "dest": "proyecto",
+                  "nargs": "1",
+                  "flags": [
+                    "--proyecto"
+                  ],
+                  "suppressed": true
+                },
+                {
+                  "kind": "store",
+                  "dest": "session",
+                  "nargs": "1",
+                  "flags": [
+                    "--session"
+                  ],
+                  "help_key": "cli_help_agent_session",
+                  "metavar": "SESSION"
+                },
+                {
+                  "kind": "store",
+                  "dest": "modo",
+                  "nargs": "1",
+                  "flags": [
+                    "--mode"
+                  ],
+                  "help_key": "cli_help_agent_mode",
+                  "metavar": "{ask,read,edit,plan}",
+                  "value_type": "choice_map",
+                  "choice_map": {
+                    "allowed": [
+                      "ask",
+                      "read",
+                      "edit",
+                      "plan",
+                      "preguntar",
+                      "lectura",
+                      "edicion"
+                    ],
+                    "shown": "ask, read, edit, plan"
+                  }
+                },
+                {
+                  "kind": "store",
+                  "dest": "modo",
+                  "nargs": "1",
+                  "flags": [
+                    "--modo"
+                  ],
+                  "suppressed": true,
+                  "value_type": "choice_map",
+                  "choice_map": {
+                    "allowed": [
+                      "ask",
+                      "read",
+                      "edit",
+                      "plan",
+                      "preguntar",
+                      "lectura",
+                      "edicion"
+                    ],
+                    "shown": "ask, read, edit, plan"
+                  }
+                },
+                {
+                  "kind": "flag",
+                  "dest": "confirmo_gasto",
+                  "nargs": "0",
+                  "flags": [
+                    "--confirm-spend"
+                  ],
+                  "help_key": "cli_help_agent_confirm_spend",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "confirmo_gasto",
+                  "nargs": "0",
+                  "flags": [
+                    "--confirmo-gasto"
+                  ],
+                  "suppressed": true,
+                  "default": false
+                },
+                {
+                  "kind": "append",
+                  "dest": "allow_path",
+                  "nargs": "1",
+                  "flags": [
+                    "--allow-path"
+                  ],
+                  "repeatable": true,
+                  "help_key": "cli_help_allow_path",
+                  "metavar": "GLOB",
+                  "default": []
+                },
+                {
+                  "kind": "append",
+                  "dest": "deny_path",
+                  "nargs": "1",
+                  "flags": [
+                    "--deny-path"
+                  ],
+                  "repeatable": true,
+                  "help_key": "cli_help_deny_path",
+                  "metavar": "GLOB",
+                  "default": []
+                },
+                {
+                  "kind": "store",
+                  "dest": "continue_copy",
+                  "nargs": "1",
+                  "flags": [
+                    "--continue-copy"
+                  ],
+                  "help_key": "cli_help_continue_copy",
+                  "metavar": "TASK"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "full_agent",
+                  "nargs": "0",
+                  "flags": [
+                    "--full-agent"
+                  ],
+                  "help_key": "cli_help_agent_full",
+                  "default": false
+                },
+                {
+                  "kind": "store",
+                  "dest": "handoff",
+                  "nargs": "1",
+                  "flags": [
+                    "--handoff"
+                  ],
+                  "suppressed": true
+                }
+              ]
+            }
+          },
+          {
+            "name": "changes",
+            "help_key": "cli_help_changes",
+            "parser": {
+              "prog": "chorastra changes",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "tarea",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_common_task",
+                  "metavar": "TASK"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "json",
+                  "nargs": "0",
+                  "flags": [
+                    "--json"
+                  ],
+                  "help_key": "cli_help_common_json",
+                  "default": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "apply",
+            "help_key": "cli_help_apply",
+            "parser": {
+              "prog": "chorastra apply",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "tarea",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_common_task",
+                  "metavar": "TASK"
+                },
+                {
+                  "kind": "append",
+                  "dest": "archivo",
+                  "nargs": "1",
+                  "flags": [
+                    "--file"
+                  ],
+                  "repeatable": true,
+                  "help_key": "cli_help_apply_file",
+                  "metavar": "PATH",
+                  "default": []
+                },
+                {
+                  "kind": "append",
+                  "dest": "archivo",
+                  "nargs": "1",
+                  "flags": [
+                    "--archivo"
+                  ],
+                  "repeatable": true,
+                  "suppressed": true
+                },
+                {
+                  "kind": "append",
+                  "dest": "bloque",
+                  "nargs": "1",
+                  "flags": [
+                    "--hunk"
+                  ],
+                  "repeatable": true,
+                  "help_key": "cli_help_apply_hunk",
+                  "metavar": "PATH:ID",
+                  "default": []
+                },
+                {
+                  "kind": "append",
+                  "dest": "bloque",
+                  "nargs": "1",
+                  "flags": [
+                    "--bloque"
+                  ],
+                  "repeatable": true,
+                  "suppressed": true
+                },
+                {
+                  "kind": "flag",
+                  "dest": "si",
+                  "nargs": "0",
+                  "flags": [
+                    "--yes"
+                  ],
+                  "help_key": "cli_help_apply_yes",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "si",
+                  "nargs": "0",
+                  "flags": [
+                    "--si"
+                  ],
+                  "suppressed": true,
+                  "default": false
+                },
+                {
+                  "kind": "append",
+                  "dest": "allow_path",
+                  "nargs": "1",
+                  "flags": [
+                    "--allow-path"
+                  ],
+                  "repeatable": true,
+                  "help_key": "cli_help_allow_path",
+                  "metavar": "GLOB",
+                  "default": []
+                },
+                {
+                  "kind": "append",
+                  "dest": "deny_path",
+                  "nargs": "1",
+                  "flags": [
+                    "--deny-path"
+                  ],
+                  "repeatable": true,
+                  "help_key": "cli_help_deny_path",
+                  "metavar": "GLOB",
+                  "default": []
+                }
+              ]
+            }
+          },
+          {
+            "name": "undo",
+            "help_key": "cli_help_undo",
+            "parser": {
+              "prog": "chorastra undo",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "tarea",
+                  "nargs": "?",
+                  "help_key": "cli_help_undo_task",
+                  "metavar": "TASK"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "si",
+                  "nargs": "0",
+                  "flags": [
+                    "--yes"
+                  ],
+                  "help_key": "cli_help_undo_yes",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "si",
+                  "nargs": "0",
+                  "flags": [
+                    "--si"
+                  ],
+                  "suppressed": true,
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "json",
+                  "nargs": "0",
+                  "flags": [
+                    "--json"
+                  ],
+                  "help_key": "cli_help_common_json",
+                  "default": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "discard",
+            "help_key": "cli_help_discard",
+            "parser": {
+              "prog": "chorastra discard",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "tarea",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_common_task",
+                  "metavar": "TASK"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "si",
+                  "nargs": "0",
+                  "flags": [
+                    "--yes"
+                  ],
+                  "help_key": "cli_help_discard_yes",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "si",
+                  "nargs": "0",
+                  "flags": [
+                    "--si"
+                  ],
+                  "suppressed": true,
+                  "default": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "approve-plan",
+            "help_key": "cli_help_approve_plan",
+            "parser": {
+              "prog": "chorastra approve-plan",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "tarea",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_common_task",
+                  "metavar": "TASK"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "confirmo_gasto",
+                  "nargs": "0",
+                  "flags": [
+                    "--confirm-spend"
+                  ],
+                  "help_key": "cli_help_agent_confirm_spend",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "confirmo_gasto",
+                  "nargs": "0",
+                  "flags": [
+                    "--confirmo-gasto"
+                  ],
+                  "suppressed": true,
+                  "default": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "permissions",
+            "help_key": "cli_help_permissions",
+            "parser": {
+              "prog": "chorastra permissions",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "proyecto",
+                  "nargs": "?",
+                  "help_key": "cli_help_project_name",
+                  "metavar": "PROJECT",
+                  "default": "general"
+                },
+                {
+                  "kind": "store",
+                  "dest": "modo",
+                  "nargs": "1",
+                  "flags": [
+                    "--mode"
+                  ],
+                  "help_key": "cli_help_agent_mode",
+                  "metavar": "{ask,read,edit,plan}",
+                  "value_type": "choice_map",
+                  "choice_map": {
+                    "allowed": [
+                      "ask",
+                      "read",
+                      "edit",
+                      "plan",
+                      "preguntar",
+                      "lectura",
+                      "edicion"
+                    ],
+                    "shown": "ask, read, edit, plan"
+                  }
+                },
+                {
+                  "kind": "store",
+                  "dest": "modo",
+                  "nargs": "1",
+                  "flags": [
+                    "--modo"
+                  ],
+                  "suppressed": true,
+                  "value_type": "choice_map",
+                  "choice_map": {
+                    "allowed": [
+                      "ask",
+                      "read",
+                      "edit",
+                      "plan",
+                      "preguntar",
+                      "lectura",
+                      "edicion"
+                    ],
+                    "shown": "ask, read, edit, plan"
+                  }
+                },
+                {
+                  "kind": "store",
+                  "dest": "herramientas",
+                  "nargs": "1",
+                  "flags": [
+                    "--tools"
+                  ],
+                  "help_key": "cli_help_permissions_tools",
+                  "metavar": "TOOLS"
+                },
+                {
+                  "kind": "store",
+                  "dest": "herramientas",
+                  "nargs": "1",
+                  "flags": [
+                    "--herramientas"
+                  ],
+                  "suppressed": true
+                },
+                {
+                  "kind": "store",
+                  "dest": "umbral",
+                  "nargs": "1",
+                  "flags": [
+                    "--threshold"
+                  ],
+                  "help_key": "cli_help_permissions_threshold",
+                  "metavar": "TOKENS"
+                },
+                {
+                  "kind": "store",
+                  "dest": "umbral",
+                  "nargs": "1",
+                  "flags": [
+                    "--umbral"
+                  ],
+                  "suppressed": true
+                }
+              ]
+            }
+          },
+          {
+            "name": "approvals",
+            "help_key": "cli_help_approvals",
+            "parser": {
+              "prog": "chorastra approvals",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "dias",
+                  "nargs": "1",
+                  "flags": [
+                    "--days"
+                  ],
+                  "help_key": "cli_help_common_days",
+                  "metavar": "DAYS",
+                  "default": 7,
+                  "value_type": "float"
+                },
+                {
+                  "kind": "store",
+                  "dest": "dias",
+                  "nargs": "1",
+                  "flags": [
+                    "--dias"
+                  ],
+                  "suppressed": true,
+                  "value_type": "float"
+                }
+              ]
+            }
+          },
+          {
+            "name": "duel",
+            "help_key": "cli_help_duel",
+            "parser": {
+              "prog": "chorastra duel",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "folder",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_agent_folder",
+                  "metavar": "FOLDER"
+                },
+                {
+                  "kind": "store",
+                  "dest": "task",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_agent_task",
+                  "metavar": "TASK"
+                },
+                {
+                  "kind": "append",
+                  "dest": "provider",
+                  "nargs": "1",
+                  "flags": [
+                    "-p",
+                    "--provider"
+                  ],
+                  "required": true,
+                  "repeatable": true,
+                  "help_key": "cli_help_duel_provider",
+                  "metavar": "PROVIDER"
+                },
+                {
+                  "kind": "store",
+                  "dest": "data",
+                  "nargs": "1",
+                  "flags": [
+                    "--data"
+                  ],
+                  "help_key": "cli_help_ask_data",
+                  "metavar": "LEVEL",
+                  "default": "personal"
+                },
+                {
+                  "kind": "store",
+                  "dest": "timeout",
+                  "nargs": "1",
+                  "flags": [
+                    "--timeout"
+                  ],
+                  "help_key": "cli_help_ask_timeout",
+                  "metavar": "SECONDS",
+                  "default": 1800,
+                  "value_type": "float"
+                },
+                {
+                  "kind": "store",
+                  "dest": "project",
+                  "nargs": "1",
+                  "flags": [
+                    "--project"
+                  ],
+                  "help_key": "cli_help_ask_project",
+                  "metavar": "PROJECT",
+                  "default": "general"
+                },
+                {
+                  "kind": "store",
+                  "dest": "session",
+                  "nargs": "1",
+                  "flags": [
+                    "--session"
+                  ],
+                  "help_key": "cli_help_agent_session",
+                  "metavar": "SESSION"
+                },
+                {
+                  "kind": "append",
+                  "dest": "allow_path",
+                  "nargs": "1",
+                  "flags": [
+                    "--allow-path"
+                  ],
+                  "repeatable": true,
+                  "help_key": "cli_help_allow_path",
+                  "metavar": "GLOB",
+                  "default": []
+                },
+                {
+                  "kind": "append",
+                  "dest": "deny_path",
+                  "nargs": "1",
+                  "flags": [
+                    "--deny-path"
+                  ],
+                  "repeatable": true,
+                  "help_key": "cli_help_deny_path",
+                  "metavar": "GLOB",
+                  "default": []
+                },
+                {
+                  "kind": "flag",
+                  "dest": "confirm_spend",
+                  "nargs": "0",
+                  "flags": [
+                    "--confirm-spend"
+                  ],
+                  "help_key": "cli_help_agent_confirm_spend",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "json",
+                  "nargs": "0",
+                  "flags": [
+                    "--json"
+                  ],
+                  "help_key": "cli_help_common_json",
+                  "default": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "today",
+            "help_key": "cli_help_today",
+            "parser": {
+              "prog": "chorastra today",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "json",
+                  "nargs": "0",
+                  "flags": [
+                    "--json"
+                  ],
+                  "help_key": "cli_help_common_json",
+                  "default": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "backup",
+            "help_key": "cli_help_backup",
+            "parser": {
+              "prog": "chorastra backup",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "action",
+                  "nargs": "?",
+                  "help_key": "cli_help_backup_action",
+                  "default": "list",
+                  "choices": [
+                    "list",
+                    "now",
+                    "restore"
+                  ]
+                },
+                {
+                  "kind": "store",
+                  "dest": "name",
+                  "nargs": "?",
+                  "help_key": "cli_help_backup_name",
+                  "metavar": "NAME"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "yes",
+                  "nargs": "0",
+                  "flags": [
+                    "--yes"
+                  ],
+                  "help_key": "cli_help_backup_yes",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "json",
+                  "nargs": "0",
+                  "flags": [
+                    "--json"
+                  ],
+                  "help_key": "cli_help_common_json",
+                  "default": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "commit-task",
+            "help_key": "cli_help_commit_task",
+            "parser": {
+              "prog": "chorastra commit-task",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "task",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_common_task",
+                  "metavar": "TASK"
+                },
+                {
+                  "kind": "store",
+                  "dest": "mensaje",
+                  "nargs": "1",
+                  "flags": [
+                    "--message"
+                  ],
+                  "help_key": "cli_help_commit_message",
+                  "metavar": "MESSAGE"
+                },
+                {
+                  "kind": "store",
+                  "dest": "mensaje",
+                  "nargs": "1",
+                  "flags": [
+                    "--mensaje"
+                  ],
+                  "suppressed": true
+                },
+                {
+                  "kind": "flag",
+                  "dest": "si",
+                  "nargs": "0",
+                  "flags": [
+                    "--yes"
+                  ],
+                  "help_key": "cli_help_commit_yes",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "si",
+                  "nargs": "0",
+                  "flags": [
+                    "--si"
+                  ],
+                  "suppressed": true,
+                  "default": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "orchestrator",
+            "help_key": "cli_help_orchestrator",
+            "parser": {
+              "prog": "chorastra orchestrator",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "proyecto",
+                  "nargs": "?",
+                  "help_key": "cli_help_project_name",
+                  "metavar": "PROJECT",
+                  "default": "general"
+                },
+                {
+                  "kind": "store",
+                  "dest": "cadena",
+                  "nargs": "1",
+                  "flags": [
+                    "--chain"
+                  ],
+                  "help_key": "cli_help_orchestrator_chain",
+                  "metavar": "CHAIN"
+                },
+                {
+                  "kind": "store",
+                  "dest": "cadena",
+                  "nargs": "1",
+                  "flags": [
+                    "--cadena"
+                  ],
+                  "suppressed": true
+                },
+                {
+                  "kind": "store",
+                  "dest": "ejecutores",
+                  "nargs": "1",
+                  "flags": [
+                    "--executors"
+                  ],
+                  "help_key": "cli_help_orchestrator_executors",
+                  "metavar": "PROVIDERS"
+                },
+                {
+                  "kind": "store",
+                  "dest": "ejecutores",
+                  "nargs": "1",
+                  "flags": [
+                    "--ejecutores"
+                  ],
+                  "suppressed": true
+                }
+              ]
+            }
+          },
+          {
+            "name": "plan",
+            "help_key": "cli_help_plan",
+            "parser": {
+              "prog": "chorastra plan",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "args",
+                  "nargs": "+",
+                  "required": true,
+                  "help_key": "cli_help_plan_args",
+                  "metavar": "OBJECTIVE | run TASK"
+                },
+                {
+                  "kind": "store",
+                  "dest": "project",
+                  "nargs": "1",
+                  "flags": [
+                    "--project"
+                  ],
+                  "help_key": "cli_help_ask_project",
+                  "metavar": "PROJECT",
+                  "default": "general"
+                },
+                {
+                  "kind": "store",
+                  "dest": "session",
+                  "nargs": "1",
+                  "flags": [
+                    "--session"
+                  ],
+                  "help_key": "cli_help_ask_session",
+                  "metavar": "SESSION"
+                },
+                {
+                  "kind": "store",
+                  "dest": "data",
+                  "nargs": "1",
+                  "flags": [
+                    "--data"
+                  ],
+                  "help_key": "cli_help_ask_data",
+                  "metavar": "LEVEL",
+                  "default": "personal"
+                },
+                {
+                  "kind": "store",
+                  "dest": "presupuesto",
+                  "nargs": "1",
+                  "flags": [
+                    "--budget"
+                  ],
+                  "help_key": "cli_help_ask_history_budget",
+                  "metavar": "{economic,normal,deep}",
+                  "value_type": "choice_map",
+                  "choice_map": {
+                    "allowed": [
+                      "economic",
+                      "normal",
+                      "deep",
+                      "economico",
+                      "profundo"
+                    ],
+                    "shown": "economic, normal, deep"
+                  }
+                },
+                {
+                  "kind": "store",
+                  "dest": "presupuesto",
+                  "nargs": "1",
+                  "flags": [
+                    "--presupuesto"
+                  ],
+                  "suppressed": true,
+                  "value_type": "choice_map",
+                  "choice_map": {
+                    "allowed": [
+                      "economic",
+                      "normal",
+                      "deep",
+                      "economico",
+                      "profundo"
+                    ],
+                    "shown": "economic, normal, deep"
+                  }
+                },
+                {
+                  "kind": "store",
+                  "dest": "cadena",
+                  "nargs": "1",
+                  "flags": [
+                    "--chain"
+                  ],
+                  "help_key": "cli_help_plan_chain",
+                  "metavar": "CHAIN"
+                },
+                {
+                  "kind": "store",
+                  "dest": "cadena",
+                  "nargs": "1",
+                  "flags": [
+                    "--cadena"
+                  ],
+                  "suppressed": true
+                },
+                {
+                  "kind": "store",
+                  "dest": "ejecutores",
+                  "nargs": "1",
+                  "flags": [
+                    "--executors"
+                  ],
+                  "help_key": "cli_help_plan_executors",
+                  "metavar": "PROVIDERS"
+                },
+                {
+                  "kind": "store",
+                  "dest": "ejecutores",
+                  "nargs": "1",
+                  "flags": [
+                    "--ejecutores"
+                  ],
+                  "suppressed": true
+                },
+                {
+                  "kind": "store",
+                  "dest": "timeout",
+                  "nargs": "1",
+                  "flags": [
+                    "--timeout"
+                  ],
+                  "help_key": "cli_help_ask_timeout",
+                  "metavar": "SECONDS",
+                  "value_type": "float"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "use_reserve",
+                  "nargs": "0",
+                  "flags": [
+                    "--use-reserve"
+                  ],
+                  "help_key": "cli_help_ask_reserve",
+                  "default": false
+                },
+                {
+                  "kind": "append",
+                  "dest": "paso",
+                  "nargs": "1",
+                  "flags": [
+                    "--step"
+                  ],
+                  "repeatable": true,
+                  "help_key": "cli_help_plan_step",
+                  "metavar": "STEP",
+                  "value_type": "int"
+                },
+                {
+                  "kind": "append",
+                  "dest": "paso",
+                  "nargs": "1",
+                  "flags": [
+                    "--paso"
+                  ],
+                  "repeatable": true,
+                  "suppressed": true,
+                  "value_type": "int"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "si",
+                  "nargs": "0",
+                  "flags": [
+                    "--yes"
+                  ],
+                  "help_key": "cli_help_plan_yes",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "si",
+                  "nargs": "0",
+                  "flags": [
+                    "--si"
+                  ],
+                  "suppressed": true,
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "confirmo_gasto",
+                  "nargs": "0",
+                  "flags": [
+                    "--confirm-spend"
+                  ],
+                  "help_key": "cli_help_agent_confirm_spend",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "skip_invalid",
+                  "nargs": "0",
+                  "flags": [
+                    "--skip-invalid"
+                  ],
+                  "help_key": "cli_help_plan_skip_invalid",
+                  "default": false
+                },
+                {
+                  "kind": "store",
+                  "dest": "folder",
+                  "nargs": "1",
+                  "flags": [
+                    "--folder"
+                  ],
+                  "help_key": "cli_help_plan_folder",
+                  "metavar": "FOLDER"
+                },
+                {
+                  "kind": "store",
+                  "dest": "folder",
+                  "nargs": "1",
+                  "flags": [
+                    "--repo"
+                  ],
+                  "suppressed": true
+                }
+              ]
+            }
+          },
+          {
+            "name": "project",
+            "help_key": "cli_help_project",
+            "parser": {
+              "prog": "chorastra project",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "proyecto",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_project_name",
+                  "metavar": "PROJECT"
+                },
+                {
+                  "kind": "store",
+                  "dest": "instrucciones",
+                  "nargs": "1",
+                  "flags": [
+                    "--instructions"
+                  ],
+                  "help_key": "cli_help_project_instructions",
+                  "metavar": "FILE"
+                },
+                {
+                  "kind": "store",
+                  "dest": "instrucciones",
+                  "nargs": "1",
+                  "flags": [
+                    "--instrucciones"
+                  ],
+                  "suppressed": true
+                },
+                {
+                  "kind": "append",
+                  "dest": "agregar",
+                  "nargs": "1",
+                  "flags": [
+                    "--add"
+                  ],
+                  "repeatable": true,
+                  "help_key": "cli_help_project_add",
+                  "metavar": "PATH"
+                },
+                {
+                  "kind": "append",
+                  "dest": "agregar",
+                  "nargs": "1",
+                  "flags": [
+                    "--agregar"
+                  ],
+                  "repeatable": true,
+                  "suppressed": true
+                },
+                {
+                  "kind": "append",
+                  "dest": "quitar",
+                  "nargs": "1",
+                  "flags": [
+                    "--remove"
+                  ],
+                  "repeatable": true,
+                  "help_key": "cli_help_project_remove",
+                  "metavar": "NAME"
+                },
+                {
+                  "kind": "append",
+                  "dest": "quitar",
+                  "nargs": "1",
+                  "flags": [
+                    "--quitar"
+                  ],
+                  "repeatable": true,
+                  "suppressed": true
+                },
+                {
+                  "kind": "store",
+                  "dest": "export_bundle",
+                  "nargs": "1",
+                  "flags": [
+                    "--export-bundle"
+                  ],
+                  "help_key": "cli_help_project_export_bundle",
+                  "metavar": "FILE.zip"
+                },
+                {
+                  "kind": "store",
+                  "dest": "export_bundle",
+                  "nargs": "1",
+                  "flags": [
+                    "--exportar-paquete"
+                  ],
+                  "suppressed": true
+                },
+                {
+                  "kind": "store",
+                  "dest": "import_bundle",
+                  "nargs": "1",
+                  "flags": [
+                    "--import-bundle"
+                  ],
+                  "help_key": "cli_help_project_import_bundle",
+                  "metavar": "FILE.zip"
+                },
+                {
+                  "kind": "store",
+                  "dest": "import_bundle",
+                  "nargs": "1",
+                  "flags": [
+                    "--importar-paquete"
+                  ],
+                  "suppressed": true
+                },
+                {
+                  "kind": "flag",
+                  "dest": "si",
+                  "nargs": "0",
+                  "flags": [
+                    "--yes"
+                  ],
+                  "help_key": "cli_help_project_yes",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "si",
+                  "nargs": "0",
+                  "flags": [
+                    "--si"
+                  ],
+                  "suppressed": true,
+                  "default": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "chat",
+            "help_key": "cli_help_chat",
+            "parser": {
+              "prog": "chorastra chat",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "proyecto",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_project_name",
+                  "metavar": "PROJECT"
+                },
+                {
+                  "kind": "store",
+                  "dest": "sesion",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_chat_session",
+                  "metavar": "SESSION"
+                },
+                {
+                  "kind": "store",
+                  "dest": "titulo",
+                  "nargs": "1",
+                  "flags": [
+                    "--title"
+                  ],
+                  "help_key": "cli_help_chat_title",
+                  "metavar": "TITLE"
+                },
+                {
+                  "kind": "store",
+                  "dest": "titulo",
+                  "nargs": "1",
+                  "flags": [
+                    "--titulo"
+                  ],
+                  "suppressed": true
+                },
+                {
+                  "kind": "flag",
+                  "dest": "fijar",
+                  "nargs": "0",
+                  "flags": [
+                    "--pin"
+                  ],
+                  "help_key": "cli_help_chat_pin"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "fijar",
+                  "nargs": "0",
+                  "flags": [
+                    "--unpin"
+                  ],
+                  "help_key": "cli_help_chat_unpin",
+                  "default": true
+                },
+                {
+                  "kind": "flag",
+                  "dest": "fijar",
+                  "nargs": "0",
+                  "flags": [
+                    "--fijar"
+                  ],
+                  "suppressed": true,
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "fijar",
+                  "nargs": "0",
+                  "flags": [
+                    "--desfijar"
+                  ],
+                  "suppressed": true,
+                  "default": true
+                },
+                {
+                  "kind": "store",
+                  "dest": "exportar",
+                  "nargs": "1",
+                  "flags": [
+                    "--export"
+                  ],
+                  "help_key": "cli_help_chat_export",
+                  "metavar": "FILE.md"
+                },
+                {
+                  "kind": "store",
+                  "dest": "exportar",
+                  "nargs": "1",
+                  "flags": [
+                    "--exportar"
+                  ],
+                  "suppressed": true
+                },
+                {
+                  "kind": "store",
+                  "dest": "rama",
+                  "nargs": "1",
+                  "flags": [
+                    "--branch"
+                  ],
+                  "help_key": "cli_help_chat_branch",
+                  "metavar": "TASK"
+                },
+                {
+                  "kind": "store",
+                  "dest": "rama",
+                  "nargs": "1",
+                  "flags": [
+                    "--rama"
+                  ],
+                  "suppressed": true
+                },
+                {
+                  "kind": "flag",
+                  "dest": "incluir",
+                  "nargs": "0",
+                  "flags": [
+                    "--include"
+                  ],
+                  "help_key": "cli_help_chat_include",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "incluir",
+                  "nargs": "0",
+                  "flags": [
+                    "--incluir"
+                  ],
+                  "suppressed": true,
+                  "default": false
+                }
+              ],
+              "mutex_groups": [
+                {
+                  "required": false,
+                  "action_indices": [
+                    5,
+                    6,
+                    7,
+                    8
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "name": "search",
+            "help_key": "cli_help_search",
+            "parser": {
+              "prog": "chorastra search",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "texto",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_search_query",
+                  "metavar": "TEXT"
+                },
+                {
+                  "kind": "store",
+                  "dest": "project",
+                  "nargs": "1",
+                  "flags": [
+                    "--project"
+                  ],
+                  "help_key": "cli_help_ask_project",
+                  "metavar": "PROJECT"
+                },
+                {
+                  "kind": "store",
+                  "dest": "n",
+                  "nargs": "1",
+                  "flags": [
+                    "-n"
+                  ],
+                  "help_key": "cli_help_search_limit",
+                  "metavar": "COUNT",
+                  "default": 30,
+                  "value_type": "int"
+                }
+              ]
+            }
+          },
+          {
+            "name": "brief",
+            "help_key": "cli_help_ficha",
+            "parser": {
+              "prog": "chorastra brief",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "proyecto",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_project_name",
+                  "metavar": "PROJECT"
+                },
+                {
+                  "kind": "store",
+                  "dest": "accion",
+                  "nargs": "?",
+                  "help_key": "cli_help_ficha_action",
+                  "metavar": "{view,update,history,accept,discard}",
+                  "default": "ver",
+                  "value_type": "choice_map",
+                  "choice_map": {
+                    "allowed": [
+                      "view",
+                      "update",
+                      "history",
+                      "accept",
+                      "discard",
+                      "ver",
+                      "actualizar",
+                      "historial",
+                      "aceptar",
+                      "descartar"
+                    ],
+                    "shown": "view, update, history, accept, discard"
+                  }
+                },
+                {
+                  "kind": "store",
+                  "dest": "version",
+                  "nargs": "1",
+                  "flags": [
+                    "--version"
+                  ],
+                  "help_key": "cli_help_ficha_version",
+                  "metavar": "VERSION"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "json",
+                  "nargs": "0",
+                  "flags": [
+                    "--json"
+                  ],
+                  "help_key": "cli_help_ficha_json",
+                  "default": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "eval",
+            "help_key": "cli_help_eval",
+            "parser": {
+              "prog": "chorastra eval",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "medicion",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_eval_metric",
+                  "metavar": "{recall}",
+                  "value_type": "choice_map",
+                  "choice_map": {
+                    "allowed": [
+                      "recall",
+                      "recuerda"
+                    ],
+                    "shown": "recall"
+                  }
+                },
+                {
+                  "kind": "flag",
+                  "dest": "json",
+                  "nargs": "0",
+                  "flags": [
+                    "--json"
+                  ],
+                  "help_key": "cli_help_common_json",
+                  "default": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "init",
+            "help_key": "cli_help_new",
+            "parser": {
+              "prog": "chorastra init",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "carpeta",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_new_folder",
+                  "metavar": "FOLDER"
+                },
+                {
+                  "kind": "store",
+                  "dest": "aprobar",
+                  "nargs": "1",
+                  "flags": [
+                    "--approve"
+                  ],
+                  "help_key": "cli_help_new_approve"
+                },
+                {
+                  "kind": "store",
+                  "dest": "aprobar",
+                  "nargs": "1",
+                  "flags": [
+                    "--aprobar"
+                  ],
+                  "suppressed": true
+                },
+                {
+                  "kind": "flag",
+                  "dest": "si",
+                  "nargs": "0",
+                  "flags": [
+                    "--yes"
+                  ],
+                  "help_key": "cli_help_new_yes",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "si",
+                  "nargs": "0",
+                  "flags": [
+                    "--si"
+                  ],
+                  "suppressed": true,
+                  "default": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "setup",
+            "help_key": "cli_help_setup",
+            "parser": {
+              "prog": "chorastra setup",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "check",
+                  "nargs": "0",
+                  "flags": [
+                    "--check"
+                  ],
+                  "help_key": "cli_help_setup_check",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "json",
+                  "nargs": "0",
+                  "flags": [
+                    "--json"
+                  ],
+                  "help_key": "cli_help_setup_json",
+                  "default": false
+                },
+                {
+                  "kind": "store",
+                  "dest": "language",
+                  "nargs": "1",
+                  "flags": [
+                    "--language"
+                  ],
+                  "help_key": "cli_help_setup_lang",
+                  "choices": [
+                    "en",
+                    "es"
+                  ]
+                },
+                {
+                  "kind": "store",
+                  "dest": "language",
+                  "nargs": "1",
+                  "flags": [
+                    "--idioma"
+                  ],
+                  "suppressed": true,
+                  "choices": [
+                    "en",
+                    "es"
+                  ]
+                },
+                {
+                  "kind": "store",
+                  "dest": "add_local",
+                  "nargs": "1",
+                  "flags": [
+                    "--add-local"
+                  ],
+                  "help_key": "cli_help_setup_add_local",
+                  "metavar": "MODEL"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "non_interactive",
+                  "nargs": "0",
+                  "flags": [
+                    "--non-interactive"
+                  ],
+                  "help_key": "cli_help_setup_non_interactive",
+                  "default": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "statusline",
+            "help_key": "cli_help_statusline",
+            "parser": {
+              "prog": "chorastra statusline",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "client",
+                  "nargs": "1",
+                  "required": true,
+                  "help_key": "cli_help_statusline_client",
+                  "choices": [
+                    "claude"
+                  ]
+                }
+              ]
+            }
+          },
+          {
+            "name": "tools",
+            "help_key": "cli_help_tools",
+            "parser": {
+              "prog": "chorastra tools",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "auditar",
+                  "nargs": "0",
+                  "flags": [
+                    "--audit"
+                  ],
+                  "help_key": "cli_help_tools_audit",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "auditar",
+                  "nargs": "0",
+                  "flags": [
+                    "--auditar"
+                  ],
+                  "suppressed": true,
+                  "default": false
+                },
+                {
+                  "kind": "store",
+                  "dest": "dias",
+                  "nargs": "1",
+                  "flags": [
+                    "--days"
+                  ],
+                  "help_key": "cli_help_common_days",
+                  "metavar": "DAYS",
+                  "default": 7,
+                  "value_type": "float"
+                },
+                {
+                  "kind": "store",
+                  "dest": "dias",
+                  "nargs": "1",
+                  "flags": [
+                    "--dias"
+                  ],
+                  "suppressed": true,
+                  "value_type": "float"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "json",
+                  "nargs": "0",
+                  "flags": [
+                    "--json"
+                  ],
+                  "help_key": "cli_help_tools_json",
+                  "default": false
+                }
+              ]
+            }
+          },
+          {
+            "name": "gh",
+            "help_key": "cli_help_gh",
+            "parser": {
+              "prog": "chorastra gh",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "si",
+                  "nargs": "0",
+                  "flags": [
+                    "--yes"
+                  ],
+                  "help_key": "cli_help_gh_yes",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "si",
+                  "nargs": "0",
+                  "flags": [
+                    "--si"
+                  ],
+                  "suppressed": true,
+                  "default": false
+                },
+                {
+                  "kind": "store",
+                  "dest": "timeout",
+                  "nargs": "1",
+                  "flags": [
+                    "--timeout"
+                  ],
+                  "help_key": "cli_help_gh_timeout",
+                  "metavar": "SECONDS",
+                  "default": 60,
+                  "value_type": "float"
+                },
+                {
+                  "kind": "store",
+                  "dest": "args",
+                  "nargs": "+",
+                  "required": true,
+                  "help_key": "cli_help_gh_args",
+                  "metavar": "ARGS"
+                }
+              ]
+            }
+          },
+          {
+            "name": "handoff",
+            "help_key": "cli_help_handoff",
+            "parser": {
+              "prog": "chorastra handoff",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "write",
+                  "nargs": "0",
+                  "flags": [
+                    "--write"
+                  ],
+                  "help_key": "cli_help_handoff_write",
+                  "default": false
+                }
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "description_key": "cli_description"
+  }
+}
