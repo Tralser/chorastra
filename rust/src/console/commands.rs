@@ -877,8 +877,8 @@ impl<K: KeySource, W: Write> Console<K, W> {
             return;
         }
         if save_language(&self.home, &lang).is_none() {
-            let msg = self.tw("cli_settings_err_language", &[("value", &lang)]);
-            self.refuse(&msg);
+            // The engine says why the settings cannot be saved.
+            self.cli(&["setup".into(), "--language".into(), lang]);
             return;
         }
         if let Some(reloaded) = Session::open(&self.home) {

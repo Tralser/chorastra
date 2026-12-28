@@ -7,6 +7,7 @@ use serde_json::Value;
 
 use super::setup::{client_label, save_language, save_local, save_paid};
 use crate::config::language;
+use crate::engine;
 use crate::json::is_set;
 use crate::messages::Texts;
 use crate::setup::OLLAMA;
@@ -111,7 +112,14 @@ pub fn run_on_terminal(home: &Path, data: &Value) -> Option<bool> {
         let mut out = stdout().lock();
         let _ = out.write_all(format!("{}{end}", line.replace('\n', end)).as_bytes()).and_then(|()| out.flush());
     };
-    interactive_steps(home, data, &mut read_line, &mut say, &save_local)
+    // The engine says why a model cannot be added.
+    let add_local = |home: &Path, model: &str| {
+        save_local(home, model).or_else(|| {
+            engine::run_code("chorastra", &["setup".into(), "--add-local".into(), model.into()]);
+            None
+        })
+    };
+    interactive_steps(home, data, &mut read_line, &mut say, &add_local)
 }
 
 fn unconfigured_ollama(data: &Value) -> Vec<&str> {
