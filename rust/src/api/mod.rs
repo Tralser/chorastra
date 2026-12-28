@@ -37,7 +37,7 @@ use crate::chats::is_name;
 use crate::clock::now;
 use crate::commands::{duel, search, today};
 use crate::compare::compare;
-use crate::db::Cell;
+use crate::db::{Cell, Db};
 use crate::json::record;
 use crate::server::http::Response;
 use crate::session::Session;
@@ -49,7 +49,7 @@ pub trait Surroundings {
     /// The latest news of the worker about readings, local models and clients.
     fn news(&self) -> Arc<Value>;
     /// Whether a finished agent left changes to review.
-    fn changed(&self, task: &str, updated_at: f64) -> Option<bool>;
+    fn changed(&self, db: &Db, task: &str, updated_at: f64) -> Option<bool>;
 }
 
 pub fn answer(around: &impl Surroundings, path: &str, field: &dyn Fn(&str) -> Option<String>) -> Option<Value> {
@@ -62,7 +62,10 @@ pub fn answer(around: &impl Surroundings, path: &str, field: &dyn Fn(&str) -> Op
         "/api/session" => chats::turns(&open()?, &text("project"), &text("session")),
         "/api/backup" => Some(copies::list(around.home())),
         "/api/project-bundle/preview" => downloads::preview(around.home(), field),
-        "/api/today" => today::value(&open()?, now(), &|task, at| around.changed(task, at)),
+        "/api/today" => {
+            let session = open()?;
+            today::value(&session, now(), &|task, at| around.changed(&session.db, task, at))
+        }
         "/api/search" => search::value(&open()?, &text("q"), field("project").as_deref()),
         "/api/changes" => review::changes(around.home(), &text("task")),
         "/api/undo" => review::undo_preview(around.home(), &text("task")),

@@ -50,28 +50,14 @@ impl Work {
         project_of(&self.meta)
     }
 
-    fn git(&self, args: &[&str]) -> Option<Vec<u8>> {
-        for pause in [50, 100, 250, 500, 1000, 2000, 0] {
-            let answer = git_command(&self.copy)?.args(args).stdin(Stdio::null()).output().ok()?;
-            if answer.status.success() {
-                return Some(answer.stdout);
-            }
-            // Another Git command is using the same copy: wait for its turn.
-            if !String::from_utf8_lossy(&answer.stderr).contains("index.lock") {
-                return None;
-            }
-            std::thread::sleep(Duration::from_millis(pause));
-        }
-        None
+    pub fn changes(&self) -> Option<Vec<File>> {
+        parse(&raw_diff(&self.copy, &self.base)?)
     }
 
-    pub fn changes(&self) -> Option<Vec<File>> {
-        self.git(&["add", "-A"])?;
-        // The settings of the user must not change the form of what is read here.
-        let settings =
-            ["-c", "core.quotepath=false", "-c", "diff.suppressBlankEmpty=false", "diff", "--cached", "--no-renames", "--no-color"];
-        let form = ["--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "-U3", &self.base];
-        parse(&self.git(&[&settings[..], &form].concat())?)
+    /// Whether an agent's working copy has unreviewed differences from its base commit.
+    /// Missing metadata or Git failures count as no changes, matching `chorastra.today.has_changes`.
+    pub fn has_changes(db: &Db, home: &Path, task: &str) -> bool {
+        has_changes_inner(db, home, task).unwrap_or(false)
     }
 
     /// What Git keeps of some files, from the start or as the agent left them. Nothing for one it does not have.
@@ -130,6 +116,47 @@ impl Work {
         }
         Ok(())
     }
+}
+
+fn git_in(copy: &Path, args: &[&str]) -> Option<Vec<u8>> {
+    for pause in [50, 100, 250, 500, 1000, 2000, 0] {
+        let answer = git_command(copy)?.args(args).stdin(Stdio::null()).output().ok()?;
+        if answer.status.success() {
+            return Some(answer.stdout);
+        }
+        // Another Git command is using the same copy: wait for its turn.
+        if !String::from_utf8_lossy(&answer.stderr).contains("index.lock") {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(pause));
+    }
+    None
+}
+
+fn raw_diff(copy: &Path, base: &str) -> Option<Vec<u8>> {
+    git_in(copy, &["add", "-A"])?;
+    // The settings of the user must not change the form of what is read here.
+    let settings = ["-c", "core.quotepath=false", "-c", "diff.suppressBlankEmpty=false", "diff", "--cached", "--no-renames", "--no-color"];
+    let form = ["--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", "-U3", base];
+    git_in(copy, &[&settings[..], &form].concat())
+}
+
+fn has_changes_inner(db: &Db, home: &Path, task: &str) -> Option<bool> {
+    let rows = db.query("SELECT meta FROM tasks WHERE id=?", &[task.into()]).ok()?;
+    let meta = object(&rows.first()?[0])?;
+    let workcopy = meta.get("workcopy")?.as_object()?;
+    let shown = workcopy.get("work")?.as_str()?;
+    let base = workcopy.get("base")?.as_str()?;
+    if base.len() < 7 || !base.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Some(false);
+    }
+    let root = real(home)?.join("work");
+    let copy = real(Path::new(shown)).filter(|copy| copy.is_dir() && copy.starts_with(&root) && *copy != root)?;
+    let raw = raw_diff(&copy, base)?;
+    Some(
+        parse(&raw)
+            .map_or_else(|| raw.split(|&byte| byte == b'\n').any(|line| line.starts_with(b"diff --git ")), |files| !files.is_empty()),
+    )
 }
 
 /// A file of the real folder that may be written: inside it, through no link, and out of what is protected.

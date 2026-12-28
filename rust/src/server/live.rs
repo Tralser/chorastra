@@ -2,12 +2,15 @@
 //! are signed in, and which agents left changes. The window never waits long for it.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
 use super::worker::Worker;
+use crate::db::Db;
+use crate::review::copy::Work;
 
 /// How long an answer may wait for fresh news when there are older ones, and when there are none.
 const SHORT_WAIT: Duration = Duration::from_millis(150);
@@ -61,16 +64,13 @@ impl Live {
         news.last.clone().unwrap_or_else(|| Arc::new(json!({"cuotas_auto": {"pendiente": true, "lecturas": {}}})))
     }
 
-    /// Whether a finished agent left changes to review. Each result is compared only once.
-    pub fn changed(&self, worker: &Worker, task: &str, updated_at: f64) -> Option<bool> {
+    /// Whether a finished agent left changes to review. Each result is compared only once per `(task, updated_at)`.
+    pub fn changed(&self, db: &Db, home: &Path, task: &str, updated_at: f64) -> Option<bool> {
         let key = format!("{task} {updated_at}");
         if let Some(&known) = self.changed.lock().unwrap_or_else(PoisonError::into_inner).get(&key) {
             return Some(known);
         }
-        if !task.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
-            return None;
-        }
-        let changed = worker.question(&format!("/api/changed?task={task}"), PATIENCE)?.get("changed")?.as_bool()?;
+        let changed = Work::has_changes(db, home, task);
         let mut known = self.changed.lock().unwrap_or_else(PoisonError::into_inner);
         if known.len() > 500 {
             known.clear();

@@ -7,7 +7,7 @@ import sys
 import threading
 from pathlib import Path
 
-from . import access, adapters as ad, today, ui_routes
+from . import access, adapters as ad, ui_routes
 from .policy import load_config
 from .ui import make_server, start_quota_reader
 
@@ -21,13 +21,6 @@ def _get_live(h, _st, _qs, _root):
         "local_ready": h.server.local_readiness.get(registry.values()),
         "access": {x.account_key: access.reported(x.account_key) for x in registry.values() if x.commercial},
     })
-
-
-def _get_changed(h, st, qs, _root):
-    """Whether a finished agent left changes to review."""
-    task, _ = st.task(qs.get("task", [""])[0])
-    info = json.loads(task["meta"] or "{}").get("workcopy") if task else None
-    return h._send(200, {"changed": isinstance(info, dict) and today.has_changes(task["id"], task["updated_at"], info)})
 
 
 def _get_retry_quotas(h, _st, _qs, _root):
@@ -46,7 +39,6 @@ def _get_children(h, _st, _qs, _root):
 # Questions of the Rust server in front of this one; the window never asks them.
 OWNER_ROUTES = {
     "/api/live": _get_live,
-    "/api/changed": _get_changed,
     "/api/retry-quotas": _get_retry_quotas,
     "/api/children": _get_children,
 }

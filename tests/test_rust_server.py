@@ -145,13 +145,12 @@ class TestSameAnswers(RustServerCase):
             sessions = ["/api/session?" + urlencode({"project": p, "session": s}) for p, s in chats]
             tasks = [f"/api/task/{tid}" for tid in (*ids[:25], "U-0", "U-1", "U-2")]
             searches = ["/api/search?" + urlencode(q) for q in ({"q": "garden"}, {"q": '"two spaces" X'}, {"q": "ANO luz"}, {"q": "arbol", "project": "web"}, {"q": "none of this"})]
-            native = ["/api/sessions", "/api/events", "/api/events?since=20", "/api/events?since=", *sessions, *tasks, *searches,
+            native = ["/api/sessions", "/api/events", "/api/events?since=20", "/api/events?since=", "/api/state", "/api/today", *sessions, *tasks, *searches,
                       *(f"/api/compare?task={tid}" for tid in ids[:6])]
             guessed = {tid for tid in (r.rsplit("/", 1)[-1] for r in tasks) if self.untyped(self.meta(home, tid))}
             by_engine = {f"/api/task/{tid}" for tid in guessed} | {r for r in sessions if self.has_untyped_step(home, r)}
             self.assertTrue(by_engine < set(native))
-            handed = ["/api/search?q=a", "/api/search?q=garden&project=a%2Fb", "/api/events?since=x", "/api/task/nothing", "/api/compare?task=nothing", "/api/nothing", "/nothing",
-                      "/api/state", "/api/today"]
+            handed = ["/api/search?q=a", "/api/search?q=garden&project=a%2Fb", "/api/events?since=x", "/api/task/nothing", "/api/compare?task=nothing", "/api/nothing", "/nothing"]
             self.compare(home, native + handed, set(native) - by_engine)
 
     @staticmethod
@@ -170,14 +169,18 @@ class TestSameAnswers(RustServerCase):
         found = turns(Store(home / "chorastra.db"), chat.get("project", ""), chat.get("session", ""))
         return any(self.untyped(turn["meta"]) for turn in found)
 
-    def test_the_state_needs_the_engine_only_to_compare_the_work_of_an_agent(self):
+    def test_state_and_today_work_without_the_engine_even_with_agent_copies(self):
         home = self.home(quota_auto_s=0)
         fill_details(home, 5)
         _, url, token = self.start(home, engine=NO_ENGINE)
         for route in ("/api/state", "/api/today"):
             self.assertEqual(http_request(url, route, token=token)[0], 200)
         add_unusual_chats(home)
-        self.assertEqual(http_request(url, "/api/state", token=token)[0], 503)
+        for route in ("/api/state", "/api/today"):
+            self.assertEqual(http_request(url, route, token=token)[0], 200)
+        today = json.loads(http_request(url, "/api/today", token=token)[1])
+        self.assertIn("U-3", [item["task"] for item in today["waiting"] if item["kind"] == "changes"])
+        self.assertNotIn("U-4", [item["task"] for item in today["waiting"] if item["kind"] == "changes"])
 
     def test_pages_and_scripts_are_the_same_and_need_no_engine(self):
         from chorastra.ui import STATIC_ASSETS

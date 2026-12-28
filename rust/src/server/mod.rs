@@ -23,6 +23,7 @@ use serde_json::{Map, Value, json};
 use crate::api::{self, requests};
 use crate::compaction::CompactionState;
 use crate::config;
+use crate::db::Db;
 use crate::keeper;
 use crate::messages::Texts;
 use http::{Request, Response};
@@ -261,8 +262,8 @@ impl api::Surroundings for Server {
         self.live.news(&self.worker)
     }
 
-    fn changed(&self, task: &str, updated_at: f64) -> Option<bool> {
-        self.live.changed(&self.worker, task, updated_at)
+    fn changed(&self, db: &Db, task: &str, updated_at: f64) -> Option<bool> {
+        self.live.changed(db, &self.home, task, updated_at)
     }
 }
 

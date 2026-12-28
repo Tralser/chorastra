@@ -38,7 +38,7 @@ pub fn state(session: &Session, around: &impl Surroundings) -> Option<Value> {
     let last = db.query("SELECT max(seq) FROM events", &[]).ok()?;
     let templates = db.query("SELECT DISTINCT project FROM project_templates ORDER BY project", &[]).ok()?;
     let later = today::later(session)?;
-    let waiting = today::waiting(session, &later, now, &|task, at| around.changed(task, at))?.len();
+    let waiting = today::waiting(session, &later, now, &|task, at| around.changed(&session.db, task, at))?.len();
     let setting = |name: &str| session.settings.get(name).cloned().unwrap_or(false.into());
     let mut out = json!({
         "tasks": tasks,
