@@ -227,7 +227,6 @@ class TestPureParity(unittest.TestCase):
         got = rust_tui({"op": "batch", "items": cases})["results"]
         for req, item in zip(cases, got, strict=True):
             th = make_theme(req["theme"])
-            self.assertEqual(item["boxed"], th.box(req["body"], title=req["title"], right=req["right"], indent=req["indent"], max_width=req["max_width"]))
             self.assertEqual(item["rule"], th.rule(req["rule_label"], indent=req["rule_indent"]))
             self.assertEqual(item["prop_bar"], th.prop_bar(req["prop_value"], req["prop_total"], cells=req["prop_cells"], tone=req["prop_tone"]))
             self.assertEqual(item["cursor_up"], term.cursor_up(req["up"]))

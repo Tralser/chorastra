@@ -7,7 +7,7 @@ use regex::Regex;
 
 use super::region::Region;
 use crate::markdown::MarkdownView;
-use crate::term::{self, Theme, strip_ansi};
+use crate::term::{Theme, strip_ansi};
 use crate::text::{first, is_blank};
 
 /// Whether `line` is a standalone uppercase `MEMORIA(...)` proposal line, matching `chorastra.memory.is_memory_line`.
@@ -37,11 +37,6 @@ pub struct LiveAnswer<'a, W: Write> {
 }
 
 impl<'a, W: Write> LiveAnswer<'a, W> {
-    #[expect(dead_code, reason = "used by the interactive console in the next port step")]
-    pub fn new(stream: W, theme: &'a Theme, live: bool, indent: usize) -> Self {
-        Self::with_lines(stream, theme, live, indent, term::terminal_lines)
-    }
-
     pub fn with_lines(stream: W, theme: &'a Theme, live: bool, indent: usize, lines_fn: impl Fn() -> usize + 'a) -> Self {
         Self {
             live,
@@ -78,7 +73,7 @@ impl<'a, W: Write> LiveAnswer<'a, W> {
         self.region.close(&[])
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by tests and the interactive console in the next port step"))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "used by tests"))]
     pub fn into_inner(self) -> W {
         self.region.into_inner()
     }

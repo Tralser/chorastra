@@ -5,7 +5,7 @@ use std::io::{self, Write};
 
 use super::keys::{Key, KeySource};
 use super::region::Region;
-use crate::term::{self, Icon, Theme, Tone, visible_len};
+use crate::term::{Icon, Theme, Tone, visible_len};
 use crate::text::{is_digit, is_printable};
 
 /// One selectable row in an inline completion menu or picker.
@@ -19,11 +19,6 @@ pub struct Choice {
 }
 
 impl Choice {
-    #[expect(dead_code, reason = "used by the interactive console in the next port step")]
-    pub fn new(value: impl Into<String>) -> Self {
-        Self { value: value.into(), label: String::new(), detail: String::new(), more: false }
-    }
-
     pub fn shown_label(&self) -> &str {
         if self.label.is_empty() { &self.value } else { &self.label }
     }
@@ -102,17 +97,6 @@ pub struct Picker<'a> {
 
 /// Let the user choose with arrows, digits (for <10 single-select choices), or live filtering (>5 choices).
 /// Returns `Ok(None)` on Esc, Ctrl+C, or Ctrl+D, matching `chorastra.tui.pick`.
-#[expect(dead_code, reason = "used by the interactive console in the next port step")]
-pub fn pick<K: KeySource, W: Write>(
-    keys: &mut K,
-    stream: W,
-    theme: &Theme,
-    choices: &[Choice],
-    options: &Picker<'_>,
-) -> io::Result<Option<Picked>> {
-    pick_with_lines(keys, stream, theme, choices, options, term::terminal_lines)
-}
-
 pub fn pick_with_lines<K: KeySource, W: Write>(
     keys: &mut K,
     stream: W,

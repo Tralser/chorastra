@@ -323,20 +323,6 @@ impl Keys {
     pub fn new() -> Self {
         Self { inner: keys_os::Reader::new() }
     }
-
-    /// Enter raw mode with Ctrl+C delivered as `Key::CtrlC`; restored automatically on drop or panic.
-    #[expect(dead_code, reason = "RAII helper for standalone raw-mode callers")]
-    pub fn enter(&mut self) -> io::Result<RawGuard<'_>> {
-        self.start(false)?;
-        Ok(RawGuard { keys: self })
-    }
-
-    /// Listen for Esc while output is streaming; Ctrl+C remains a normal interrupt that still restores the terminal.
-    #[expect(dead_code, reason = "RAII helper for standalone stream-watching callers")]
-    pub fn watch(&mut self) -> io::Result<Watch<'_>> {
-        self.start(true)?;
-        Ok(Watch { keys: self })
-    }
 }
 
 impl KeySource for Keys {
@@ -372,49 +358,6 @@ impl KeySource for Keys {
         }
         self.inner.queue.clear();
         true
-    }
-}
-
-/// RAII guard for raw keyboard mode; complements the panic hook on normal returns and errors.
-#[expect(dead_code, reason = "used by the interactive console in the next port step")]
-pub struct RawGuard<'a> {
-    keys: &'a mut Keys,
-}
-
-#[expect(dead_code, reason = "used by the interactive console in the next port step")]
-impl RawGuard<'_> {
-    pub fn keys(&mut self) -> &mut Keys {
-        self.keys
-    }
-}
-
-impl Drop for RawGuard<'_> {
-    fn drop(&mut self) {
-        self.keys.stop();
-    }
-}
-
-/// Non-blocking watcher for Esc while streaming answers; preserves non-Esc typed keys for the next prompt.
-#[expect(dead_code, reason = "used by the interactive console in the next port step")]
-pub struct Watch<'a> {
-    keys: &'a mut Keys,
-}
-
-#[expect(dead_code, reason = "used by the interactive console in the next port step")]
-impl Watch<'_> {
-    pub fn escaped(&mut self) -> bool {
-        self.keys.inner.fill(Duration::ZERO);
-        if !self.keys.inner.queue.contains(&Key::Esc) {
-            return false;
-        }
-        self.keys.inner.queue.clear();
-        true
-    }
-}
-
-impl Drop for Watch<'_> {
-    fn drop(&mut self) {
-        self.keys.stop();
     }
 }
 

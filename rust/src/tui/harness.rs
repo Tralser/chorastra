@@ -15,7 +15,7 @@ use super::keys::{Key, KeySource, WinRecord, decode_posix, decode_windows_batch}
 use super::live::{LiveAnswer, is_memory_line, may_be_memory};
 use super::menu::{Choice, Menu, Picked, Picker, filter_choices, menu_rows, pick_with_lines};
 use crate::markdown::{MarkdownView, render};
-use crate::term::{BoxStyle, Color, Theme, Tone, cursor_right, cursor_up, strip_ansi};
+use crate::term::{Color, Theme, Tone, cursor_right, cursor_up, strip_ansi};
 
 pub fn run() -> ExitCode {
     let mut raw = String::new();
@@ -423,18 +423,6 @@ fn run_markdown_view(req: &Value) -> Value {
 
 fn run_term_extras(req: &Value) -> Value {
     let theme = parse_theme(&req["theme"]);
-    let body: Vec<String> =
-        req["body"].as_array().map(Vec::as_slice).unwrap_or_default().iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
-    let style = BoxStyle {
-        title: req["title"].as_str().unwrap_or_default(),
-        right: req["right"].as_str().unwrap_or_default(),
-        indent: req["indent"].as_u64().unwrap_or(2) as usize,
-        max_width: req["max_width"].as_u64().unwrap_or(86) as usize,
-        border: parse_tone(req["border"].as_str().unwrap_or("brass")),
-        title_tone: parse_tone(req["title_tone"].as_str().unwrap_or("brass_bright")),
-        right_tone: parse_tone(req["right_tone"].as_str().unwrap_or("muted")),
-    };
-    let boxed = theme.boxed(&body, &style);
     let rule_labeled = theme.rule_with(
         req["rule_label"].as_str().unwrap_or_default(),
         req["rule_indent"].as_u64().unwrap_or(2) as usize,
@@ -448,7 +436,6 @@ fn run_term_extras(req: &Value) -> Value {
         parse_tone(req["prop_tone"].as_str().unwrap_or("cyan")),
     );
     json!({
-        "boxed": boxed,
         "rule": rule_labeled,
         "prop_bar": prop_bar,
         "cursor_up": cursor_up(req["up"].as_u64().unwrap_or(0) as usize),

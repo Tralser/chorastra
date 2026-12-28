@@ -56,7 +56,7 @@ impl<W: Write> Region<W> {
         &mut self.stream
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by tests and the interactive console in the next port step"))]
+    #[cfg_attr(not(test), expect(dead_code, reason = "used by tests"))]
     pub fn into_inner(self) -> W {
         self.stream
     }

@@ -9,7 +9,7 @@ use std::time::Duration;
 use super::keys::{Key, KeySource};
 use super::menu::{Choice, Menu, menu_rows};
 use super::region::Region;
-use crate::term::{self, Theme, Tone, cut_at_spaces, visible_len};
+use crate::term::{Theme, Tone, cut_at_spaces, visible_len};
 use crate::text::{is_blank, is_space};
 
 /// How often status rows are re-checked while idle.
@@ -186,22 +186,7 @@ impl LineEditor {
     }
 
     /// Read one prompt from the terminal, returning `Ok(None)` when cancelled with Esc/Ctrl+C/Ctrl+D.
-    #[expect(dead_code, reason = "used by the interactive console in the next port step")]
-    #[expect(clippy::too_many_arguments, reason = "callbacks separate pure prompt state from console rendering and input")]
-    pub fn read<K: KeySource, W: Write>(
-        &mut self,
-        keys: &mut K,
-        stream: W,
-        theme_fn: &mut impl FnMut() -> Theme,
-        complete: &mut impl FnMut(&str, usize) -> Option<Menu>,
-        status_fn: &mut impl FnMut() -> Vec<String>,
-        on_backtab: &mut impl FnMut(),
-        options: &ReadOptions<'_>,
-    ) -> io::Result<Option<String>> {
-        self.read_with_lines(keys, stream, theme_fn, complete, status_fn, on_backtab, options, term::terminal_lines)
-    }
-
-    #[expect(clippy::too_many_arguments, reason = "injectable terminal height enables deterministic testing without a console")]
+    #[expect(clippy::too_many_arguments, reason = "callbacks separate the prompt from the console, and the height from the terminal")]
     pub fn read_with_lines<K: KeySource, W: Write>(
         &mut self,
         keys: &mut K,

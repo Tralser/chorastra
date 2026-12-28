@@ -13,8 +13,6 @@ pub const NAME_WIDTH: usize = 12;
 pub const DETAIL_COLUMN: usize = NAME_WIDTH + 5;
 
 /// Cursor and paste control sequences for interactive views. Only this module writes escape sequences.
-#[expect(dead_code, reason = "public escape constant matching chorastra.term.ESCAPE")]
-pub const ESCAPE: &str = "\x1b";
 pub const HIDE_CURSOR: &str = "\x1b[?25l";
 pub const SHOW_CURSOR: &str = "\x1b[?25h";
 pub const CLEAR_DOWN: &str = "\x1b[J";
@@ -107,24 +105,6 @@ pub enum Color {
     None,
     Basic,
     Full,
-}
-
-/// Styling options for `Theme::boxed`, matching `chorastra.term.Theme.box`.
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
-pub struct BoxStyle<'a> {
-    pub title: &'a str,
-    pub right: &'a str,
-    pub indent: usize,
-    pub max_width: usize,
-    pub border: Tone,
-    pub title_tone: Tone,
-    pub right_tone: Tone,
-}
-
-impl Default for BoxStyle<'_> {
-    fn default() -> Self {
-        Self { title: "", right: "", indent: 2, max_width: 86, border: Tone::Brass, title_tone: Tone::BrassBright, right_tone: Tone::Muted }
-    }
 }
 
 pub struct Theme {
@@ -265,7 +245,7 @@ pub struct Row {
 }
 
 impl Theme {
-    #[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
+    #[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by tests"))]
     pub fn new(color: Color, unicode: bool, width: usize) -> Self {
         Theme { color, unicode, width: width.max(20) }
     }
@@ -443,11 +423,6 @@ impl Theme {
         self.truncate(&format!("  {}", self.bold(title, Tone::Brass)), self.width)
     }
 
-    #[expect(dead_code, reason = "used by the interactive console in the next port step")]
-    pub fn rule(&self) -> String {
-        format!("  {}", self.style(&"─".repeat(self.width.min(84) - 2), Tone::Faint))
-    }
-
     /// Horizontal rule with optional brass label, matching `chorastra.term.Theme.rule`.
     pub fn rule_with(&self, label: &str, indent: usize, width: Option<usize>, tone: Tone) -> String {
         let ch = self.safe("─");
@@ -463,53 +438,6 @@ impl Theme {
         let rem = span.saturating_sub(2 + visible_len(&tag)).max(2);
         let full = format!("{prefix}{}{tag}{}", self.style(&ch.repeat(2), tone), self.style(&ch.repeat(rem), tone));
         self.truncate(&full, self.width)
-    }
-
-    /// Rounded frame bounded cleanly to terminal width, matching `chorastra.term.Theme.box`.
-    #[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
-    pub fn boxed(&self, body_lines: &[String], style: &BoxStyle<'_>) -> Vec<String> {
-        let pad = spaces(style.indent);
-        let outer = self.width.min(style.max_width).saturating_sub(style.indent).max(24);
-        let inner = outer.saturating_sub(4).max(18);
-        let (tl, tr, bl, br) = (self.safe("╭"), self.safe("╮"), self.safe("╰"), self.safe("╯"));
-        let (h, v) = (self.safe("─"), self.safe("│"));
-        let top_inner = outer - 2;
-        let left_tag = if style.title.is_empty() { String::new() } else { format!(" {} ", style.title) };
-        let right_tag = if style.right.is_empty() { String::new() } else { format!(" {} ", style.right) };
-        let (left_w, right_w) = (visible_len(&left_tag), visible_len(&right_tag));
-        let styled_left = if left_tag.contains("\x1b[") { left_tag.clone() } else { self.bold(&left_tag, style.title_tone) };
-        let styled_right = if right_tag.contains("\x1b[") { right_tag.clone() } else { self.style(&right_tag, style.right_tone) };
-        let top = if !left_tag.is_empty() && !right_tag.is_empty() && left_w + right_w + 4 <= top_inner {
-            let fill = top_inner - 1 - left_w - right_w - 1;
-            format!(
-                "{}{styled_left}{}{styled_right}{}",
-                self.style(&format!("{tl}{h}"), style.border),
-                self.style(&h.repeat(fill), style.border),
-                self.style(&format!("{h}{tr}"), style.border),
-            )
-        } else if !left_tag.is_empty() && left_w + 3 <= top_inner {
-            let fill = top_inner - 1 - left_w;
-            format!(
-                "{}{styled_left}{}",
-                self.style(&format!("{tl}{h}"), style.border),
-                self.style(&format!("{}{tr}", h.repeat(fill)), style.border),
-            )
-        } else {
-            self.style(&format!("{tl}{}{tr}", h.repeat(top_inner)), style.border)
-        };
-        let mut out = vec![format!("{pad}{top}")];
-        let v_styled = self.style(&v, style.border);
-        for raw in body_lines {
-            let mut line = self.safe(raw);
-            let mut vis = visible_len(&line);
-            if vis > inner {
-                line = self.truncate(&line, inner);
-                vis = visible_len(&line);
-            }
-            out.push(format!("{pad}{v_styled} {line}{} {v_styled}", spaces(inner.saturating_sub(vis))));
-        }
-        out.push(format!("{pad}{}", self.style(&format!("{bl}{}{br}", h.repeat(top_inner)), style.border)));
-        out
     }
 
     /// Sequence to clear the screen, or empty string when color is off.
@@ -880,10 +808,5 @@ mod tests {
         assert_eq!(strip_ansi(&COLOR.style("hola", Tone::Cyan)), "hola");
         let labeled = Theme::new(Color::None, true, 40).rule_with("Section", 2, None, Tone::Faint);
         assert!(labeled.starts_with("  ── Section ─"));
-        let framed = Theme::new(Color::None, true, 40).boxed(&["hello".into()], &BoxStyle { title: "T", right: "R", ..Default::default() });
-        assert_eq!(framed.len(), 3);
-        assert!(framed[0].starts_with("  ╭─ T ") && framed[0].ends_with(" R ─╮"));
-        assert!(framed[1].starts_with("  │ hello") && framed[1].ends_with(" │"));
-        assert!(framed[2].starts_with("  ╰") && framed[2].ends_with("╯"));
     }
 }
