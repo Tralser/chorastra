@@ -21,28 +21,27 @@ struct ProviderRow {
 }
 
 /// Only the two periods that the window offers.
-pub fn metrics(session: &Session, home: &Path, days: &str) -> Option<Value> {
-    let days: i64 = match days {
-        "" | "7" => 7,
-        "30" => 30,
-        _ => return None,
-    };
+pub fn metrics(session: &Session, home: &Path, raw_days: &str) -> super::ApiAnswer<Value> {
+    let days: i64 = if raw_days.is_empty() { 7 } else { super::py_int(raw_days)? };
+    if !matches!(days, 7 | 30) {
+        return Err(super::ApiErr::bad(session.texts, "err_days_choice", &[]));
+    }
     let since = clock::now() - days as f64 * 86_400.0;
-    let Value::Object(mut report) = commands::report::build(session, json!(days as f64))? else {
-        return None;
+    let Value::Object(mut report) = commands::report::build(session, json!(days as f64)).ok_or(super::ApiErr::Defer)? else {
+        return Err(super::ApiErr::Defer);
     };
-    let providers = plans::providers(session, home)?;
+    let providers = plans::providers_checked(session, home).map_err(super::ApiErr::from_stop)?;
     let commercial: BTreeSet<&str> =
         providers.iter().filter(|provider| provider.commercial).map(|provider| provider.name.as_str()).collect();
-    let (provider_rows, balance) = provider_summary(&mut report, &commercial)?;
-    let modes = mode_rows(session, since)?;
-    let fixed_costs = fixed_cost_rows(session, &commercial)?;
-    let real_tasks = integer(report.get("tareas_reales"))?;
-    let accepted = integer(report.get("aceptadas"))?;
-    let rejected = integer(report.get("rechazadas"))?;
-    let unreviewed = integer(report.get("completadas_sin_revisar"))?;
+    let (provider_rows, balance) = provider_summary(&mut report, &commercial).ok_or(super::ApiErr::Defer)?;
+    let modes = mode_rows(session, since).ok_or(super::ApiErr::Defer)?;
+    let fixed_costs = fixed_cost_rows(session, &commercial).ok_or(super::ApiErr::Defer)?;
+    let real_tasks = integer(report.get("tareas_reales")).ok_or(super::ApiErr::Defer)?;
+    let accepted = integer(report.get("aceptadas")).ok_or(super::ApiErr::Defer)?;
+    let rejected = integer(report.get("rechazadas")).ok_or(super::ApiErr::Defer)?;
+    let unreviewed = integer(report.get("completadas_sin_revisar")).ok_or(super::ApiErr::Defer)?;
     let judged = accepted + rejected;
-    let commercial_input_total = integer(report.get("entrada_comercial_total"))?;
+    let commercial_input_total = integer(report.get("entrada_comercial_total")).ok_or(super::ApiErr::Defer)?;
     let commercial_input_per_accepted = report.remove("entrada_comercial_por_aceptada").unwrap_or(Value::Null);
     let accepted_per_hundred_thousand = report.remove("aceptadas_por_100k").unwrap_or(Value::Null);
     let context_savings = match report.remove("ahorro_contexto") {
@@ -55,7 +54,7 @@ pub fn metrics(session: &Session, home: &Path, days: &str) -> Option<Value> {
             "saved_tokens_est": 0,
         }),
     };
-    Some(json!({
+    Ok(json!({
         "days": days,
         "quality": {
             "real_tasks": real_tasks,

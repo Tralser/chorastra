@@ -22,16 +22,6 @@ struct SearchArgs {
     limit: usize,
 }
 
-impl SearchArgs {
-    /// Nothing for a search that is too short, which the engine explains.
-    fn new(text: &str, project: Option<String>, limit: usize) -> Option<Self> {
-        let text = text.trim_matches(is_space);
-        let needles = needles(&fold(text));
-        let long = |text: &str| text.chars().nth(1).is_some();
-        (long(text) && needles.iter().any(|needle| long(needle))).then_some(SearchArgs { needles, project, limit })
-    }
-}
-
 pub fn run(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
     let given = Given::parse_raw(words, 1..=1, &[("--project", "project", true), ("-n", "limit", true)]).defer()?;
     let limit = match given.one("limit") {
@@ -92,17 +82,33 @@ struct Hit {
     at: Cell,
 }
 
-/// The same search for the window.
-pub fn value(session: &Session, text: &str, project: Option<&str>) -> Option<Value> {
-    let project = project.map_or(Some(None), |name| is_name(name).then(|| Some(name.to_owned())))?;
-    let hits = find(&SearchArgs::new(text, project, 30)?, session)?;
+/// The same search for the window, returning typed refusal errors matching `projects.buscar`.
+pub fn value_checked(session: &Session, home: &Path, text: &str, project: Option<&str>) -> Answer<Value> {
+    let query = text.trim_matches(is_space);
+    if query.chars().nth(1).is_none() {
+        return Err(Stop::install(home, "err_search_short", &[]));
+    }
+    let project = match project {
+        Some(name) if is_invalid_name(name) => {
+            let shown = py_repr_str(name).defer()?;
+            return Err(Stop::install(home, "err_project", &[("name", &shown)]));
+        }
+        Some(name) if !is_name(name) => return Err(Stop::Defer),
+        Some(name) => Some(name.to_owned()),
+        None => None,
+    };
+    let needles = needles(&fold(query));
+    if !needles.iter().any(|needle| needle.chars().nth(1).is_some()) {
+        return Err(Stop::install(home, "err_search_short", &[]));
+    }
+    let hits = find(&SearchArgs { needles, project, limit: 30 }, session).defer()?;
     let show = |hit: Hit| {
         Some(json!({
             "project": from_cell(&hit.chat[0])?, "session": from_cell(&hit.chat[1])?, "task_id": hit.task, "campo": hit.place,
             "fragmento": hit.fragment, "created_at": from_cell(&hit.at)?,
         }))
     };
-    hits.into_iter().map(show).collect()
+    hits.into_iter().map(show).collect::<Option<Value>>().defer()
 }
 
 fn find(args: &SearchArgs, session: &Session) -> Option<Vec<Hit>> {
@@ -208,7 +214,7 @@ mod tests {
     fn quoted_words_stay_together() {
         assert_eq!(needles("one \"two  three\" fo\"ur"), ["one", "two three", "fo", "ur"]);
         assert_eq!(needles("\"\"abc\""), ["abc"]);
-        assert!(SearchArgs::new("a b", None, 30).is_none());
+        assert!(!needles(&fold("a b")).iter().any(|n| n.chars().nth(1).is_some()));
     }
 
     #[test]

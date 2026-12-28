@@ -13,12 +13,12 @@ use crate::server::http::Response;
 use crate::text::is_space;
 
 /// GET `/api/project-init?path=...`: diagnose an existing, non-protected folder.
-pub fn diagnose(home: &Path, folder: &str) -> Option<Value> {
-    config::sound(home)?;
+pub fn diagnose(home: &Path, folder: &str) -> super::ApiAnswer<Value> {
+    config::checked(home).map_err(super::ApiErr::from_stop)?;
     let texts = Texts::of(config::language(home));
-    let (root, _rules) = allowed_folder(home, folder)?;
-    let diag = assistant::diagnose(&root, texts)?;
-    Some(payload(&diag, texts))
+    let (root, _rules) = allowed_folder_checked(home, folder, texts)?;
+    let diag = assistant::diagnose(&root, texts).ok_or(super::ApiErr::Defer)?;
+    Ok(payload(&diag, texts))
 }
 
 /// POST `/api/project-init`: re-diagnose, apply explicitly confirmed proposals, and return a fresh diagnosis.
@@ -51,6 +51,22 @@ pub fn apply(home: &Path, body: &[u8]) -> Option<Response> {
         return Some(Response::error(500, &texts.with("err_unexpected", &[("detail", "diagnosis failed")])));
     };
     Some(Response::json(200, &json!({"results": results, "diagnosis": payload(&fresh, texts)})))
+}
+
+fn allowed_folder_checked(home: &Path, folder: &str, texts: &Texts) -> super::ApiAnswer<(PathBuf, Rules)> {
+    let bad = || super::ApiErr::bad(texts, "init_err_path", &[]);
+    if folder.trim_matches(is_space).is_empty() || folder.contains('\0') {
+        return Err(bad());
+    }
+    let candidate = assistant::expand_user(folder).ok_or(super::ApiErr::Defer)?;
+    let Some(root) = real(&candidate).filter(|p| p.is_dir()) else {
+        return Err(bad());
+    };
+    let rules = Rules::read_checked(home).map_err(super::ApiErr::from_stop)?;
+    if !rules.allows(&root) {
+        return Err(bad());
+    }
+    Ok((root, rules))
 }
 
 fn allowed_folder(home: &Path, folder: &str) -> Option<(PathBuf, Rules)> {

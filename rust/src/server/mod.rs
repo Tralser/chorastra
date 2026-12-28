@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::api::{self, requests};
 use crate::compaction::CompactionState;
@@ -42,8 +42,22 @@ pub const FORBIDDEN_PORT: u16 = 8080;
 const CODE_LIFE: Duration = Duration::from_secs(30);
 const IDLE: Duration = Duration::from_secs(30);
 const BODY_LIMIT: usize = 100_000;
-/// Files are checked again, each with its own limit, where they are stored.
-const UPLOAD_LIMIT: usize = 20 * 1024 * 1024;
+const IMAGE_LIMIT: usize = 5_000_000;
+const ATTACH_LIMIT: usize = 200_000;
+const BUNDLE_LIMIT: usize = 5 * 1024 * 1024;
+
+fn body_limit(path: &str) -> usize {
+    match path {
+        "/api/image" => IMAGE_LIMIT,
+        "/api/attach" => ATTACH_LIMIT,
+        "/api/project-bundle/import" => BUNDLE_LIMIT,
+        _ => BODY_LIMIT,
+    }
+}
+
+fn is_raw_upload(path: &str) -> bool {
+    matches!(path, "/api/image" | "/api/attach" | "/api/project-bundle/import")
+}
 
 pub struct Server {
     package: PathBuf,
@@ -152,10 +166,16 @@ impl Server {
                 }
                 self.live.heartbeat();
                 let field = |name: &str| request.field(name);
-                Ok(api::answer(self, path, &field)
-                    .map(|value| Response::json(200, &value))
-                    .or_else(|| api::downloads::answer(&self.home, path, &field))
-                    .unwrap_or_else(|| self.worker.forward(request, &[])))
+                if let Some(response) = api::answer_get(self, path, &field) {
+                    return Ok(response);
+                }
+                if let Some(response) = api::downloads::answer(&self.home, path, &field) {
+                    return Ok(response);
+                }
+                if !api::is_known_get(path) {
+                    return refuse(404, "err_route");
+                }
+                Ok(self.worker.forward(request, &[]))
             }
             "POST" => {
                 let own = self.is_own_origin(request);
@@ -169,8 +189,7 @@ impl Server {
                     }
                     return refuse(403, if own { "err_token" } else { "sec_origin_rejected" });
                 }
-                let upload = matches!(path, "/api/image" | "/api/attach" | "/api/project-bundle/import");
-                let limit = if upload { UPLOAD_LIMIT } else { BODY_LIMIT };
+                let limit = body_limit(path);
                 match request.length() {
                     Some(length) if length <= limit => Ok(self.act(request, &read_body(input, length)?)),
                     Some(length) => {
@@ -194,43 +213,58 @@ impl Server {
             return Response::json(200, &self.worker.status());
         }
         let home = self.home.as_path();
-        let asked = || serde_json::from_slice::<Map<String, Value>>(body).ok();
-        let done = match path {
-            "/api/ask" => asked().and_then(|asked| commands::launch(home, &requests::ask(home, &asked)?)),
-            "/api/agent" => asked().and_then(|asked| commands::launch(home, &requests::agent(home, &asked)?)),
-            "/api/approve-plan" => asked().and_then(|asked| commands::launch(home, &requests::approve_plan(&asked)?)),
-            "/api/verdict" => asked().and_then(|asked| commands::run(home, &requests::verdict(&asked)?)),
-            "/api/cancel" => asked().and_then(|asked| commands::run(home, &requests::cancel(&asked)?)),
-            "/api/memory" => asked().and_then(|asked| match asked.get("action")? {
-                Value::String(action) if action == "budget" => api::settings::change_notes_budget(home, &asked),
-                _ => commands::run(home, &requests::memory(&asked)?),
-            }),
-            "/api/later" => api::later::act(home, body, &self.later),
-            "/api/run" => api::commands::run(home, body),
-            "/api/context" => api::context::context(home, body),
-            "/api/settings" => api::settings::write(home, body),
-            "/api/model-preference" => api::settings::prefer(home, body),
-            "/api/pruebas" => api::tests::run(home, body).map(|answer| Response::json(200, &answer)),
-            "/api/checks" => api::checks::run(home, body),
-            "/api/app-restart" => api::restart::act(home, body, &self.worker),
-            "/api/backup" => api::copies::act(home, body),
-            "/api/apply" => api::review::apply(home, body),
-            "/api/undo" => api::review::undo(home, body),
-            "/api/discard" => api::review::discard(home, body),
-            "/api/templates" => api::templates::act(home, body),
-            "/api/plan/edit" => api::plans::edit(home, body),
-            "/api/project" => api::projects::instruct(home, body),
-            "/api/chat" => api::projects::change_chat(home, body),
-            "/api/fork" => api::projects::fork(home, body),
-            "/api/today" => api::projects::dismiss(home, body),
-            "/api/image" => api::uploads::image(home, body),
-            "/api/attach" => api::uploads::attach(home, request.header("x-nombre"), request.field("project").as_deref(), body),
-            "/api/ficha" => api::write_brief(home, body),
-            "/api/project-init" => api::init::apply(home, body),
-            "/api/provider-setup" => api::setup::act(home, body, || self.live.retry_quotas()),
-            "/api/compaction" => api::compaction::act(home, body, &self.compaction),
-            "/api/project-bundle/import" => api::downloads::import(home, body, request.field("project").as_deref()),
-            _ => None,
+        let texts = Texts::of(config::language(home));
+        let done = if is_raw_upload(path) {
+            match path {
+                "/api/image" => api::uploads::image(home, body),
+                "/api/attach" => api::uploads::attach(home, request.header("x-nombre"), request.field("project").as_deref(), body),
+                "/api/project-bundle/import" => api::downloads::import(home, body, request.field("project").as_deref()),
+                _ => None,
+            }
+        } else {
+            if !request.header("content-type").is_some_and(|kind| kind.starts_with("application/json")) {
+                return Response::error(415, texts.get("err_expect_json"));
+            }
+            let effective: &[u8] = if body.is_empty() { b"{}" } else { body };
+            let asked = match std::str::from_utf8(effective).ok().and_then(|s| serde_json::from_str::<Value>(s).ok()) {
+                Some(Value::Object(map)) => map,
+                Some(_) => return Response::error(400, texts.get("err_expect_object")),
+                None => return Response::error(400, texts.get("err_json")),
+            };
+            match path {
+                "/api/ask" => requests::ask(home, &asked).and_then(|cmd| commands::launch(home, &cmd)),
+                "/api/agent" => requests::agent(home, &asked).and_then(|cmd| commands::launch(home, &cmd)),
+                "/api/approve-plan" => requests::approve_plan(&asked).and_then(|cmd| commands::launch(home, &cmd)),
+                "/api/verdict" => requests::verdict(&asked).and_then(|cmd| commands::run(home, &cmd)),
+                "/api/cancel" => requests::cancel(&asked).and_then(|cmd| commands::run(home, &cmd)),
+                "/api/memory" => asked.get("action").and_then(|action| match action {
+                    Value::String(action) if action == "budget" => api::settings::change_notes_budget(home, &asked),
+                    _ => requests::memory(&asked).and_then(|cmd| commands::run(home, &cmd)),
+                }),
+                "/api/later" => api::later::act(home, effective, &self.later),
+                "/api/run" => api::commands::run(home, effective),
+                "/api/context" => api::context::context(home, effective),
+                "/api/settings" => api::settings::write(home, effective),
+                "/api/model-preference" => api::settings::prefer(home, effective),
+                "/api/pruebas" => api::tests::run(home, effective).map(|answer| Response::json(200, &answer)),
+                "/api/checks" => api::checks::run(home, effective),
+                "/api/app-restart" => api::restart::act(home, effective, &self.worker),
+                "/api/backup" => api::copies::act(home, effective),
+                "/api/apply" => api::review::apply(home, effective),
+                "/api/undo" => api::review::undo(home, effective),
+                "/api/discard" => api::review::discard(home, effective),
+                "/api/templates" => api::templates::act(home, effective),
+                "/api/plan/edit" => api::plans::edit(home, effective),
+                "/api/project" => api::projects::instruct(home, effective),
+                "/api/chat" => api::projects::change_chat(home, effective),
+                "/api/fork" => api::projects::fork(home, effective),
+                "/api/today" => api::projects::dismiss(home, effective),
+                "/api/ficha" => api::write_brief(home, effective),
+                "/api/project-init" => api::init::apply(home, effective),
+                "/api/provider-setup" => api::setup::act(home, effective, || self.live.retry_quotas()),
+                "/api/compaction" => api::compaction::act(home, effective, &self.compaction),
+                _ => return Response::error(404, texts.get("err_route")),
+            }
         };
         if let Some(done) = done {
             return done;

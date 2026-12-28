@@ -183,35 +183,39 @@ fn plan(mut plan: Value) -> Option<Value> {
     Some(plan)
 }
 
-pub fn task(session: &Session, id: &str) -> Option<Value> {
+pub fn task(session: &Session, id: &str) -> super::ApiAnswer<Value> {
     let db = &session.db;
-    let read = |table: &str, filter: &str| -> Option<(Vec<String>, Vec<Row>)> {
+    let read = |table: &str, filter: &str| -> Result<(Vec<String>, Vec<Row>), super::ApiErr> {
         let columns = db.columns(table);
-        let rows = db.query(&format!("SELECT {} FROM {table} WHERE {filter}", columns.join(", ")), &[id.into()]).ok()?;
-        Some((columns, rows))
+        let rows = db
+            .query(&format!("SELECT {} FROM {table} WHERE {filter}", columns.join(", ")), &[id.into()])
+            .map_err(|e| super::ApiErr::unexpected(session.texts, e))?;
+        Ok((columns, rows))
     };
     let fields = |columns: &[String], row: &Row| record(&columns.iter().map(String::as_str).collect::<Vec<_>>(), row);
     let (columns, rows) = read("tasks", "id=?")?;
-    let row = rows.first()?;
-    let mut task = fields(&columns, row)?;
-    let meta = object(&row[columns.iter().position(|name| name == "meta")?])?;
+    let Some(row) = rows.first() else {
+        return Err(super::ApiErr::not_found(session.texts, "err_not_found", &[]));
+    };
+    let mut task = fields(&columns, row).ok_or(super::ApiErr::Defer)?;
+    let meta = object(&row[columns.iter().position(|name| name == "meta").ok_or(super::ApiErr::Defer)?]).ok_or(super::ApiErr::Defer)?;
     let mut about = Map::new();
     for name in TASK {
         let value = meta.get(name).cloned().unwrap_or_default();
-        about.insert(name.into(), if name == "plan" { plan(value)? } else { value });
+        about.insert(name.into(), if name == "plan" { plan(value).ok_or(super::ApiErr::Defer)? } else { value });
     }
     task.insert("meta".into(), about.into());
     let (columns, rows) = read("attempts", "task_id=? ORDER BY rowid")?;
-    let at = columns.iter().position(|name| name == "usage")?;
+    let at = columns.iter().position(|name| name == "usage").ok_or(super::ApiErr::Defer)?;
     let mut attempts = Vec::new();
     for row in &rows {
-        let mut usage = object(&row[at])?;
+        let mut usage = object(&row[at]).ok_or(super::ApiErr::Defer)?;
         for name in ["raw", "raw_cumulative"] {
             usage.shift_remove(name);
         }
-        let mut attempt = fields(&columns, row)?;
+        let mut attempt = fields(&columns, row).ok_or(super::ApiErr::Defer)?;
         attempt.insert("usage".into(), usage.into());
         attempts.push(Value::from(attempt));
     }
-    Some(json!({"task": task, "attempts": attempts}))
+    Ok(json!({"task": task, "attempts": attempts}))
 }

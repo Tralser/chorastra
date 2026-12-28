@@ -116,7 +116,12 @@ impl Agent {
         let (usage, meta) = (if row[3].text().is_empty() { Map::new() } else { object(&row[3])? }, object(&row[4])?);
         let is = |name: &str| is_set(meta.get(name));
         let has_changes = row[1].text() == "succeeded" && !is("discarded");
-        let files = if has_changes { Work::of(&session.db, home, rules, task)?.changes()? } else { Vec::new() };
+        let work_exists = meta
+            .get("workcopy")
+            .and_then(|wc| wc.get("work"))
+            .and_then(Value::as_str)
+            .is_some_and(|w| !w.is_empty() && Path::new(w).exists());
+        let files = if has_changes && work_exists { Work::of(&session.db, home, rules, task)?.changes()? } else { Vec::new() };
         let tokens = |name: &str| usage.get(name).and_then(Value::as_i64).unwrap_or(0);
         let tests = meta.get("pruebas").and_then(|tests| tests.get("copia")).filter(|tests| !tests.is_null());
         let lines = |sign| files.iter().map(|file| file.count(sign)).sum();
@@ -147,24 +152,26 @@ impl Agent {
     }
 }
 
-/// How the agents of a duel are doing, and how many each provider has won. Nothing without agents.
-pub fn standing(session: &Session, home: &Path, duel: &str, project: Option<&str>) -> Option<Value> {
-    let (rules, sql) =
-        (Rules::read(home)?, "SELECT id FROM tasks WHERE kind='agent' AND json_extract(meta,'$.duel')=? ORDER BY created_at, id");
-    let tasks = session.db.query(sql, &[duel.into()]).ok()?;
-    let agents: Vec<Agent> = tasks.iter().map(|row| Agent::of(session, home, &rules, row[0].text())).collect::<Option<_>>()?;
+/// How the agents of a duel are doing, and how many each provider has won.
+/// Returns `Ok(None)` when no duel tasks exist (HTTP 404).
+pub fn standing_checked(session: &Session, home: &Path, duel: &str, project: Option<&str>) -> Answer<Option<Value>> {
+    let rules = Rules::read_checked(home)?;
+    let sql = "SELECT id FROM tasks WHERE kind='agent' AND json_extract(meta,'$.duel')=? ORDER BY created_at, id";
+    let tasks = session.db.query(sql, &[duel.into()]).defer()?;
+    if tasks.is_empty() {
+        return Ok(None);
+    }
+    let agents: Vec<Agent> = tasks.iter().map(|row| Agent::of(session, home, &rules, row[0].text())).collect::<Option<_>>().defer()?;
     let is_live = agents.iter().any(|agent| matches!(agent.status.as_str(), "queued" | "starting" | "running"));
     let project = project.map_or(Cell::Null, Cell::from);
     let sql = "SELECT a.provider, count(DISTINCT t.id) n FROM tasks t JOIN attempts a ON a.task_id=t.id WHERE t.kind='agent' \
                AND json_extract(t.meta,'$.duel') IS NOT NULL AND json_extract(t.meta,'$.verdict')='aceptada' \
                AND (?1 IS NULL OR json_extract(t.meta,'$.project')=?1) GROUP BY a.provider ORDER BY n DESC, a.provider";
-    let won = session.db.query(sql, &[project]).ok()?;
+    let won = session.db.query(sql, &[project]).defer()?;
     let won: Map<String, Value> = won.iter().map(|row| (row[0].text().to_owned(), row[1].int().into())).collect();
-    (!agents.is_empty()).then(|| {
-        json!({"duel": duel, "live": is_live, "rows": agents.iter().map(Agent::json).collect::<Vec<_>>(),
-               "tested": agents.iter().any(|agent| agent.passed.is_some()),
-               "suggested": best(&agents).filter(|_| !is_live).map(|agent| &agent.task), "record": won})
-    })
+    Ok(Some(json!({"duel": duel, "live": is_live, "rows": agents.iter().map(Agent::json).collect::<Vec<_>>(),
+           "tested": agents.iter().any(|agent| agent.passed.is_some()),
+           "suggested": best(&agents).filter(|_| !is_live).map(|agent| &agent.task), "record": won})))
 }
 
 /// The one that passes the tests with the smallest change.

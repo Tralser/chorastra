@@ -97,34 +97,59 @@ pub fn partial_output(session: &Session, home: &Path, provider: &str, attempt: &
 }
 
 /// The text of every attempt of a question: what is written until now, or the answer when it has ended.
-pub fn question(session: &Session, home: &Path, task: &str) -> Option<Value> {
-    let status = session.db.query("SELECT status FROM tasks WHERE id=?", &[task.into()]).ok()?;
-    let status = status.first().filter(|_| task.starts_with("T-") && task.len() <= 40)?[0].text();
+pub fn question(session: &Session, home: &Path, task: &str) -> super::ApiAnswer<Value> {
+    if !task.starts_with("T-") || crate::text::length(task) > 40 {
+        return Err(super::ApiErr::bad(session.texts, "err_task", &[]));
+    }
+    let rows =
+        session.db.query("SELECT status FROM tasks WHERE id=?", &[task.into()]).map_err(|e| super::ApiErr::unexpected(session.texts, e))?;
+    let Some(first) = rows.first() else {
+        return Err(super::ApiErr::not_found(session.texts, "err_task_missing", &[]));
+    };
+    let status = first[0].text();
     let sql = "SELECT id, provider, status, started_at, output FROM attempts WHERE task_id=? ORDER BY rowid";
     let mut attempts = Vec::new();
-    for row in session.db.query(sql, &[task.into()]).ok()? {
+    for row in session.db.query(sql, &[task.into()]).map_err(|e| super::ApiErr::unexpected(session.texts, e))? {
         let (id, provider, status) = (row[0].text(), row[1].text(), row[2].text());
         let (is_live, mut said, mut comes_in_pieces) = (is_live(status), row[4].text().to_owned(), true);
         if is_live {
-            let writing = writing(session, home, provider)?;
+            let writing = writing(session, home, provider).unwrap_or(Writing::AtOnce);
             comes_in_pieces = !matches!(writing, Writing::AtOnce);
             // Without a file there is nothing written yet.
             said = last_part(&home.join("runs").join(id).join("stream.jsonl")).map_or_else(|_| String::new(), |part| text(&writing, &part));
         }
-        attempts.push(
-            json!({"id": id, "provider": provider, "status": status, "live": is_live, "started_at": from_cell(&row[3])?, "text": said,
-                             "streaming": comes_in_pieces}),
-        );
+        attempts.push(json!({
+            "id": id, "provider": provider, "status": status, "live": is_live,
+            "started_at": from_cell(&row[3]).ok_or(super::ApiErr::Defer)?, "text": said,
+            "streaming": comes_in_pieces,
+        }));
     }
-    Some(json!({"task": task, "status": status, "attempts": attempts}))
+    Ok(json!({"task": task, "status": status, "attempts": attempts}))
 }
 
 /// What an agent has done since a place in its file.
-pub fn agent(session: &Session, home: &Path, task: &str, offset: &str) -> Option<Value> {
-    let offset: u64 = if is_blank(offset) { 0 } else { offset.bytes().all(|b| b.is_ascii_digit()).then(|| offset.parse().ok())?? };
-    session.db.query("SELECT 1 FROM tasks WHERE id=? AND kind='agent'", &[task.into()]).ok()?.first()?;
-    let attempts = session.db.query("SELECT id, status FROM attempts WHERE task_id=? ORDER BY rowid", &[task.into()]).ok()?;
-    let Some(last) = attempts.last() else { return Some(json!({"lines": [], "offset": offset, "live": false})) };
+pub fn agent(session: &Session, home: &Path, task: &str, raw_offset: &str) -> super::ApiAnswer<Value> {
+    let offset_i64 = if raw_offset.is_empty() { 0 } else { super::py_int(raw_offset)? };
+    let Ok(offset) = u64::try_from(offset_i64) else {
+        return Err(super::ApiErr::bad(session.texts, "err_offset", &[]));
+    };
+    if is_blank(task) {
+        return Err(super::ApiErr::not_found(session.texts, "err_task_missing", &[]));
+    }
+    let found = session
+        .db
+        .query("SELECT 1 FROM tasks WHERE id=? AND kind='agent'", &[task.into()])
+        .map_err(|e| super::ApiErr::unexpected(session.texts, e))?;
+    if found.is_empty() {
+        return Err(super::ApiErr::not_found(session.texts, "err_not_agent_task", &[("task", task)]));
+    }
+    let attempts = session
+        .db
+        .query("SELECT id, status FROM attempts WHERE task_id=? ORDER BY rowid", &[task.into()])
+        .map_err(|e| super::ApiErr::unexpected(session.texts, e))?;
+    let Some(last) = attempts.last() else {
+        return Ok(json!({"lines": [], "offset": offset, "live": false}));
+    };
     let (steps, end) = events::since(&home.join("runs").join(last[0].text()).join("stream.jsonl"), offset);
-    Some(json!({"lines": steps, "offset": end, "live": is_live(last[1].text())}))
+    Ok(json!({"lines": steps, "offset": end, "live": is_live(last[1].text())}))
 }

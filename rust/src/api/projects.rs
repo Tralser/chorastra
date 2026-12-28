@@ -14,19 +14,28 @@ use crate::{brief, chats, disk, json, knowledge, text};
 
 const INSTRUCTIONS_MAX: usize = 20_000;
 
-pub fn about(home: &Path, project: &str) -> Option<Value> {
-    if !chats::is_name(project) {
-        return None;
+pub fn about(home: &Path, project: &str) -> super::ApiAnswer<Value> {
+    let texts = crate::messages::Texts::of(crate::config::language(home));
+    if chats::is_invalid_name(project) {
+        let shown = crate::outcome::py_repr_str(project).ok_or(super::ApiErr::Defer)?;
+        return Err(super::ApiErr::bad(texts, "err_project", &[("name", &shown)]));
     }
-    let instructions = project::read(&project::folder(home, project).join("instrucciones.md"))?.unwrap_or_default();
-    let folder = project::knowledge_folder(home, project)?;
-    let files = if folder.is_dir() { knowledge::list(&folder).ok()? } else { Vec::new() };
+    if !chats::is_name(project) {
+        return Err(super::ApiErr::Defer);
+    }
+    let instructions =
+        project::read(&project::folder(home, project).join("instrucciones.md")).ok_or(super::ApiErr::Defer)?.unwrap_or_default();
+    let folder = project::knowledge_folder_checked(home, project).map_err(super::ApiErr::from_stop)?;
+    let files = if folder.is_dir() { knowledge::list(&folder).map_err(|e| super::ApiErr::unexpected(texts, e))? } else { Vec::new() };
     let knowledge: Vec<Value> =
         files.into_iter().map(|(name, bytes)| json!({"nombre": name, "bytes": bytes.len(), "sha256_16": hash::short(&bytes)})).collect();
-    let brief_text = brief::text(home, project)?;
-    let history: Vec<Value> =
-        brief::versions(home, project)?.into_iter().map(|(version, length)| json!({"version": version, "chars": length})).collect();
-    Some(json!({
+    let brief_text = brief::text(home, project).ok_or(super::ApiErr::Defer)?;
+    let history: Vec<Value> = brief::versions(home, project)
+        .ok_or(super::ApiErr::Defer)?
+        .into_iter()
+        .map(|(version, length)| json!({"version": version, "chars": length}))
+        .collect();
+    Ok(json!({
         "project": project,
         "instrucciones": instructions,
         "conocimiento": knowledge,

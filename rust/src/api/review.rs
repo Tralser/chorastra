@@ -4,9 +4,10 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
-use crate::commands::review::{carry_out, scope, take_back, throw_away};
+use crate::commands::review::{carry_out, scope, scope_checked, take_back, throw_away};
 use crate::engine;
 use crate::json::{is_set, object};
+use crate::outcome::Stop;
 use crate::review::apply::{Selection, is_safe, plan};
 use crate::review::copy::{Work, project_of};
 use crate::review::diff::File;
@@ -15,6 +16,7 @@ use crate::review::undo::Undo;
 use crate::send::files::{Rules, real};
 use crate::server::http::Response;
 use crate::session::Session;
+use crate::text::is_blank;
 
 const PLACE: &str = "ui";
 
@@ -36,30 +38,55 @@ fn asked(body: &[u8]) -> Option<Map<String, Value>> {
     serde_json::from_slice(body).ok()
 }
 
-pub fn changes(home: &Path, task: &str) -> Option<Value> {
-    let (session, rules) = (Session::open(home)?, Rules::read(home)?);
-    let rows = session.db.query("SELECT objective, meta FROM tasks WHERE id=? AND kind='agent'", &[task.into()]).ok()?;
-    let (objective, meta) = (rows.first()?[0].text(), object(&rows.first()?[1])?);
-    let copy = meta.get("workcopy")?;
-    let folder = copy.get("folder")?.as_str()?;
-    // Only the engine knows whether it has to start again after a change to its own code.
-    if engine::package_root().is_none_or(|root| real(&root) == real(Path::new(folder))) {
-        return None;
+pub fn changes(home: &Path, task: &str) -> super::ApiAnswer<Value> {
+    let session = super::open_session(home)?;
+    let texts = session.texts;
+    if is_blank(task) {
+        return Err(super::ApiErr::not_found(texts, "err_task_missing", &[]));
     }
-    let is_discarded = is_set(meta.get("discarded"));
-    let files = if is_discarded {
-        Path::new(copy.get("work")?.as_str()?).starts_with(real(home)?.join("work")).then(Vec::new)?
-    } else {
-        Work::of(&session.db, home, &rules, task)?.changes()?
+    let rules = Rules::read_checked(home).map_err(super::ApiErr::from_stop)?;
+    let rows = session
+        .db
+        .query("SELECT kind, objective, meta FROM tasks WHERE id=?", &[task.into()])
+        .map_err(|e| super::ApiErr::unexpected(texts, e))?;
+    let Some(row) = rows.first() else {
+        return Err(super::ApiErr::not_found(texts, "cli_err_task_not_found", &[("task", task)]));
     };
-    let (allowed, denied) = scope(home, project_of(&meta)?, meta.get("scope"), (&[], &[]))?;
+    let (objective, meta) = (row[1].text(), object(&row[2]).ok_or(super::ApiErr::Defer)?);
+    let copy = meta.get("workcopy").and_then(Value::as_object);
+    let shown = copy.and_then(|w| w.get("work")).and_then(Value::as_str).filter(|s| !s.is_empty());
+    let Some(shown) = shown.filter(|_| row[0].text() == "agent") else {
+        return Err(super::ApiErr::not_found(texts, "agent_err_not_workcopy", &[("task", task)]));
+    };
+    let root = real(home).ok_or(super::ApiErr::Defer)?.join("work");
+    let work_path = Path::new(shown);
+    let work_res = real(work_path).or_else(|| std::path::absolute(work_path).ok()).ok_or(super::ApiErr::Defer)?;
+    if !work_res.starts_with(&root) || work_res == root {
+        return Err(super::ApiErr::not_found(texts, "sec_workcopy_outside_home", &[("path", shown)]));
+    }
+    let copy = copy.ok_or(super::ApiErr::Defer)?;
+    let folder = copy.get("folder").and_then(Value::as_str).unwrap_or("");
+    let is_discarded = is_set(meta.get("discarded"));
+    let files = if is_discarded || !work_path.exists() {
+        Vec::new()
+    } else {
+        Work::of(&session.db, home, &rules, task).and_then(|w| w.changes()).ok_or(super::ApiErr::Defer)?
+    };
+    let (allowed, denied) = scope_checked(home, project_of(&meta).ok_or(super::ApiErr::Defer)?, meta.get("scope"), (&[], &[]))
+        .map_err(super::ApiErr::from_stop)?;
     let out_of_reach = blocked(files.iter().map(|file| file.path.as_str()), &allowed, &denied);
     let of = |name: &str| meta.get(name).cloned().unwrap_or_default();
     let (applied, undone) = (of("applied"), Some(of("undone")).filter(Value::is_object));
     let can_undo = is_set(applied.get("checkpoint")) && !undone.as_ref().is_some_and(|undone| is_set(undone.get("undone")));
-    Some(json!({
+    let own_python = !folder.is_empty()
+        && engine::package_root().is_some_and(|pkg| real(&pkg).is_some() && real(&pkg) == real(Path::new(folder)))
+        && applied
+            .get("applied")
+            .and_then(Value::as_array)
+            .is_some_and(|list| list.iter().filter_map(Value::as_str).any(|name| name.starts_with("chorastra/") && name.ends_with(".py")));
+    Ok(json!({
         "task": task,
-        "mode": copy.get("mode")?,
+        "mode": copy.get("mode").cloned().unwrap_or_else(|| Value::String(String::new())),
         "folder": folder,
         "dirty": copy.get("dirty").filter(|dirty| is_set(Some(dirty))).unwrap_or(&json!([])),
         "applied": applied,
@@ -72,7 +99,7 @@ pub fn changes(home: &Path, task: &str) -> Option<Value> {
         "objective": objective,
         "commit": of("commit"),
         "files": files.iter().map(File::json).collect::<Vec<_>>(),
-        "reiniciar": false,
+        "reiniciar": own_python,
     }))
 }
 
@@ -103,11 +130,23 @@ pub fn apply(home: &Path, body: &[u8]) -> Option<Response> {
     Some(finished(&session, applied.map(|applied| applied.json())))
 }
 
-pub fn undo_preview(home: &Path, task: &str) -> Option<Value> {
-    let (_, rules, work) = work(home, task)?;
-    let mut preview = Undo::read(&work, home, &rules)?.json(&work);
+pub fn undo_preview(home: &Path, task: &str) -> super::ApiAnswer<Value> {
+    let session = super::open_session(home)?;
+    let texts = session.texts;
+    if is_blank(task) {
+        return Err(super::ApiErr::not_found(texts, "err_task_missing", &[]));
+    }
+    let rules = Rules::read_checked(home).map_err(super::ApiErr::from_stop)?;
+    let work = Work::of_checked(&session.db, home, &rules, texts, task, true).map_err(super::ApiErr::from_stop_404)?;
+    let has_cp = work.meta.get("applied").and_then(Value::as_object).and_then(|a| a.get("checkpoint")).is_some_and(|v| is_set(Some(v)));
+    let undo = match Undo::read_checked(&work, home, &rules, texts) {
+        Ok(undo) => undo,
+        Err(Stop::Refuse(why)) => return Err(super::ApiErr::Http(if !has_cp { 404 } else { 400 }, why)),
+        Err(Stop::Defer) => return Err(super::ApiErr::Defer),
+    };
+    let mut preview = undo.json(&work);
     preview["task"] = work.task.into();
-    Some(preview)
+    Ok(preview)
 }
 
 pub fn undo(home: &Path, body: &[u8]) -> Option<Response> {

@@ -23,13 +23,22 @@ const DELETE_PREFERENCE_SQL: &str = "DELETE FROM project_model_preferences WHERE
 const SAVE_PREFERENCE_SQL: &str = "INSERT INTO project_model_preferences VALUES (?, ?, ?) \
     ON CONFLICT(project, mode) DO UPDATE SET selection = excluded.selection";
 
-pub fn read(session: &Session, home: &Path, project: &str) -> Option<Value> {
-    permissions::name(project)?;
-    let test_results = latest_tests(session, project)?;
-    let rules = permissions::of(&permissions::read(home)?, project);
+pub fn read(session: &Session, home: &Path, project: &str) -> super::ApiAnswer<Value> {
+    if project.is_empty() {
+        return Err(super::ApiErr::bad(session.texts, "err_project_needed", &[]));
+    }
+    if permissions::is_invalid_name(project) {
+        let shown = crate::outcome::py_repr_str(project).ok_or(super::ApiErr::Defer)?;
+        return Err(super::ApiErr::bad(session.texts, "err_project", &[("name", &shown)]));
+    }
+    if permissions::name(project).is_none() {
+        return Err(super::ApiErr::Defer);
+    }
+    let test_results = latest_tests(session, project).ok_or(super::ApiErr::Defer)?;
+    let rules = permissions::of(&permissions::read_checked(home).map_err(super::ApiErr::from_stop)?, project);
     let modes: Vec<&str> = permissions::MODES.iter().map(|(_, stored)| *stored).collect();
-    let roles = Roles::of(home, project)?;
-    let providers = plans::providers(session, home)?;
+    let roles = Roles::of_checked(home, project).map_err(super::ApiErr::from_stop)?;
+    let providers = plans::providers_checked(session, home).map_err(super::ApiErr::from_stop)?;
     let mut provider_names: Vec<&str> = providers.iter().map(|provider| provider.name.as_str()).collect();
     provider_names.sort_unstable();
     let mut local_providers: Vec<&str> =
@@ -41,9 +50,9 @@ pub fn read(session: &Session, home: &Path, project: &str) -> Option<Value> {
         .cloned()
         .unwrap_or_else(|| Value::String(String::new()));
     let budget = session.settings.get("session_budget").cloned().unwrap_or_else(|| Value::String("normal".to_owned()));
-    let version = engine::version()?;
-    let preferences = model_preferences(session, project)?;
-    Some(json!({
+    let version = engine::version().ok_or(super::ApiErr::Defer)?;
+    let preferences = model_preferences(session, project).ok_or(super::ApiErr::Defer)?;
+    Ok(json!({
         "project": project,
         "test_results": test_results,
         "permisos": rules,
@@ -90,9 +99,9 @@ pub fn write(home: &Path, body: &[u8]) -> Option<Response> {
     if let Some(stored) = auxiliary_update {
         crate::commands::settings::save(&home.join("config.json"), stored)?;
         let refreshed = Session::open(home)?;
-        return Some(Response::json(200, &read(&refreshed, home, project)?));
+        return Some(Response::json(200, &read(&refreshed, home, project).ok()?));
     }
-    Some(Response::json(200, &read(&session, home, project)?))
+    Some(Response::json(200, &read(&session, home, project).ok()?))
 }
 
 /// How many characters the notes of a project may take in a question. None is the usual amount.

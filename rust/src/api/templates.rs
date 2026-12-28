@@ -12,18 +12,21 @@ use crate::session::Session;
 use crate::templates::{self, BODY_MAX, fields, key};
 use crate::text::{is_blank, is_space, length};
 
-pub fn list(session: &Session, project: &str) -> Option<Value> {
+pub fn list(session: &Session, project: &str) -> super::ApiAnswer<Value> {
+    if crate::chats::is_invalid_name(project) {
+        return Err(super::ApiErr::bad(session.texts, "template_invalid_project", &[]));
+    }
     if !is_name(project) {
-        return None;
+        return Err(super::ApiErr::Defer);
     }
     let sql = "SELECT name, body FROM project_templates WHERE project = ? ORDER BY name_key";
-    let rows = session.db.query(sql, &[project.into()]).ok()?;
+    let rows = session.db.query(sql, &[project.into()]).map_err(|e| super::ApiErr::unexpected(session.texts, e))?;
     let mut entries = Vec::with_capacity(rows.len());
     for row in &rows {
-        let (name, body) = (row.first()?.text(), row.get(1)?.text());
+        let (name, body) = (row.first().ok_or(super::ApiErr::Defer)?.text(), row.get(1).ok_or(super::ApiErr::Defer)?.text());
         entries.push(json!({"fields": fields(body), "name": name, "body": body}));
     }
-    Some(Value::Array(entries))
+    Ok(Value::Array(entries))
 }
 
 /// Save, remove or expand one template of a project.

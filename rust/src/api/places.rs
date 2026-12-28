@@ -1,5 +1,7 @@
 //! The folders and the files that the window offers to choose from.
 
+use crate::assistant;
+use crate::config;
 use crate::messages::Texts;
 use crate::send::files;
 use crate::text;
@@ -16,39 +18,41 @@ const EXCLUDED_PARTS: [&str; 4] = [".git", ".state", "node_modules", "__pycache_
 const BASE_MENTIONS: [(&str, &str, &str); 3] =
     [("@diff", "diff", "mention_desc_diff"), ("@staged", "staged", "mention_desc_staged"), ("@map", "map", "mention_desc_map")];
 
-pub fn folders(home: &Path, path: &str) -> Option<Value> {
-    if path.starts_with('~') {
-        return None;
-    }
-    let user = user_home()?;
-    let target = if path.is_empty() { user.clone() } else { PathBuf::from(path) };
-    if !target.is_dir() {
-        return None;
-    }
-    let base = files::real(&target)?;
-    let rules = files::Rules::read(home)?;
+pub fn folders(home: &Path, path: &str) -> super::ApiAnswer<Value> {
+    config::checked(home).map_err(super::ApiErr::from_stop)?;
+    let texts = Texts::of(config::language(home));
+    let user = user_home().ok_or(super::ApiErr::Defer)?;
+    let target = if path.is_empty() { user.clone() } else { assistant::expand_user(path).ok_or(super::ApiErr::Defer)? };
+    let base = if target.is_dir() { files::real(&target) } else { None };
+    let Some(base) = base.filter(|p| p.is_dir()) else {
+        return Err(super::ApiErr::bad(texts, "cmd_dir_missing", &[]));
+    };
+    let rules = files::Rules::read_checked(home).map_err(super::ApiErr::from_stop)?;
     if !rules.allows(&base) || rules.is_private(&base) {
-        return None;
+        return Err(super::ApiErr::bad(texts, "sec_dir_protected", &[]));
     }
-    let mut names = subfolders(&base)?;
+    let mut names = match subfolders(&base) {
+        Ok(names) => names,
+        Err(error) => return Err(super::ApiErr::bad(texts, "cmd_dir_unreadable", &[("reason", &error.to_string())])),
+    };
     names.sort_by_cached_key(|name| name.to_lowercase());
     let more = names.len() > FOLDER_LIMIT;
     names.truncate(FOLDER_LIMIT);
     let parent = match base.parent().filter(|parent| *parent != base.as_path()) {
-        Some(parent) => Some(parent.to_str()?),
+        Some(parent) => Some(parent.to_str().ok_or(super::ApiErr::Defer)?),
         None => None,
     };
-    Some(json!({
-        "path": base.to_str()?,
+    Ok(json!({
+        "path": base.to_str().ok_or(super::ApiErr::Defer)?,
         "parent": parent,
         "dirs": names,
         "more": more,
-        "home": user.to_str()?,
+        "home": user.to_str().ok_or(super::ApiErr::Defer)?,
         "roots": roots(),
     }))
 }
 
-pub fn mentions(home: &Path, session_texts: &Texts, folder: &str, query: &str) -> Option<Value> {
+pub fn mentions(home: &Path, session_texts: &Texts, folder: &str, query: &str) -> super::ApiAnswer<Value> {
     let resolved = resolve_folder(home, folder)?;
     let filter = query.trim_matches(text::is_space).trim_start_matches('@').to_lowercase();
     let mut items = Vec::with_capacity(MENTION_LIMIT);
@@ -74,7 +78,7 @@ pub fn mentions(home: &Path, session_texts: &Texts, folder: &str, query: &str) -
         append_tracked_files(&repository, &rules, file_filter, session_texts.get("mention_desc_file"), &mut items);
     }
     items.truncate(MENTION_LIMIT);
-    Some(json!({
+    Ok(json!({
         "items": items,
         "has_repo": has_repository,
     }))
@@ -86,20 +90,21 @@ fn user_home() -> Option<PathBuf> {
     (!value.is_empty()).then(|| PathBuf::from(value))
 }
 
-fn subfolders(base: &Path) -> Option<Vec<String>> {
+fn subfolders(base: &Path) -> std::io::Result<Vec<String>> {
     let mut names = Vec::new();
-    for entry in fs::read_dir(base).ok()? {
-        let entry = entry.ok()?;
+    for entry in fs::read_dir(base)? {
+        let entry = entry?;
         // The links to a folder are folders too.
-        if !entry.file_type().ok()?.is_dir() && !entry.path().is_dir() {
+        if !entry.file_type()?.is_dir() && !entry.path().is_dir() {
             continue;
         }
-        let name = entry.file_name().into_string().ok()?;
-        if !name.starts_with('.') {
+        if let Ok(name) = entry.file_name().into_string()
+            && !name.starts_with('.')
+        {
             names.push(name);
         }
     }
-    Some(names)
+    Ok(names)
 }
 
 fn roots() -> Vec<String> {
@@ -109,21 +114,18 @@ fn roots() -> Vec<String> {
     ('A'..='Z').map(|letter| format!("{letter}:\\")).filter(|drive| Path::new(drive).is_dir()).collect()
 }
 
-fn resolve_folder(home: &Path, folder: &str) -> Option<Option<(PathBuf, files::Rules)>> {
+fn resolve_folder(home: &Path, folder: &str) -> super::ApiAnswer<Option<(PathBuf, files::Rules)>> {
     let trimmed = folder.trim_matches(text::is_space);
     if trimmed.is_empty() {
-        return Some(None);
+        return Ok(None);
     }
-    if trimmed.starts_with('~') {
-        return None;
-    }
-    let candidate = Path::new(trimmed);
+    let candidate = assistant::expand_user(trimmed).ok_or(super::ApiErr::Defer)?;
     if !candidate.is_dir() {
-        return Some(None);
+        return Ok(None);
     }
-    let rules = files::Rules::read(home)?;
-    let resolved = files::real(candidate)?;
-    Some(rules.allows(&resolved).then_some((resolved, rules)))
+    let rules = files::Rules::read_checked(home).map_err(super::ApiErr::from_stop)?;
+    let Some(resolved) = files::real(&candidate) else { return Ok(None) };
+    Ok(rules.allows(&resolved).then_some((resolved, rules)))
 }
 
 fn append_tracked_files(repository: &Path, rules: &files::Rules, file_filter: &str, description: &str, items: &mut Vec<Value>) {

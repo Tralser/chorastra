@@ -33,16 +33,87 @@ use serde_json::{Value, json};
 
 use crate::asked;
 use crate::brief;
-use crate::chats::is_name;
+use crate::chats::{is_invalid_name, is_name};
 use crate::clock::now;
 use crate::commands::{duel, search, today};
 use crate::compare::compare;
+use crate::config;
 use crate::db::{Cell, Db};
 use crate::json::record;
+use crate::messages::Texts;
+use crate::outcome::{Stop, py_repr_str};
 use crate::server::access::AccessCache;
 use crate::server::http::Response;
 use crate::session::Session;
-use crate::text::length;
+use crate::text::{is_space, length};
+
+/// Failure inside an HTTP route handler: either a native HTTP error response or deferral to Python.
+pub enum ApiErr {
+    Http(u16, String),
+    Defer,
+}
+
+pub type ApiAnswer<T = Value> = Result<T, ApiErr>;
+
+impl ApiErr {
+    pub fn bad(texts: &Texts, key: &str, fields: &[(&str, &str)]) -> Self {
+        Self::Http(400, texts.with(key, fields))
+    }
+
+    pub fn not_found(texts: &Texts, key: &str, fields: &[(&str, &str)]) -> Self {
+        Self::Http(404, texts.with(key, fields))
+    }
+
+    pub fn unexpected(texts: &Texts, detail: impl std::fmt::Display) -> Self {
+        Self::Http(500, texts.with("err_unexpected", &[("detail", &detail.to_string())]))
+    }
+
+    pub fn from_stop(stop: Stop) -> Self {
+        match stop {
+            Stop::Refuse(why) => Self::Http(400, why),
+            Stop::Defer => Self::Defer,
+        }
+    }
+
+    pub fn from_stop_404(stop: Stop) -> Self {
+        match stop {
+            Stop::Refuse(why) => Self::Http(404, why),
+            Stop::Defer => Self::Defer,
+        }
+    }
+
+    pub fn into_response(self) -> Option<Response> {
+        match self {
+            Self::Http(status, text) => Some(Response::error(status, &text)),
+            Self::Defer => None,
+        }
+    }
+}
+
+pub fn to_response(res: ApiAnswer<Value>) -> Option<Response> {
+    match res {
+        Ok(value) => Some(Response::json(200, &value)),
+        Err(err) => err.into_response(),
+    }
+}
+
+pub fn open_session(home: &Path) -> ApiAnswer<Session> {
+    Session::open_checked(home).map_err(ApiErr::from_stop)
+}
+
+/// Parse a base-10 integer like Python `int(raw)`, returning `400 invalid literal for int() with base 10: ...` on failure.
+pub fn py_int(raw: &str) -> ApiAnswer<i64> {
+    let trimmed = raw.trim_matches(is_space);
+    let digits = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
+    if !digits.is_empty()
+        && digits.bytes().all(|b| b.is_ascii_digit())
+        && let Ok(n) = trimmed.parse::<i64>()
+    {
+        return Ok(n);
+    }
+    let shown = py_repr_str(raw).ok_or(ApiErr::Defer)?;
+    Err(ApiErr::Http(400, format!("invalid literal for int() with base 10: {shown}")))
+}
 
 /// What an answer can ask to the server that needs it.
 pub trait Surroundings {
@@ -55,41 +126,116 @@ pub trait Surroundings {
     fn access(&self) -> &AccessCache;
 }
 
-pub fn answer(around: &impl Surroundings, path: &str, field: &dyn Fn(&str) -> Option<String>) -> Option<Value> {
-    let open = || Session::open(around.home());
+/// Whether `path` is a known GET API route (anything else returns 404 `err_route` natively).
+pub fn is_known_get(path: &str) -> bool {
+    matches!(
+        path,
+        "/api/state"
+            | "/api/events"
+            | "/api/sessions"
+            | "/api/session"
+            | "/api/backup"
+            | "/api/project-bundle/preview"
+            | "/api/project-bundle"
+            | "/api/export"
+            | "/api/today"
+            | "/api/search"
+            | "/api/changes"
+            | "/api/undo"
+            | "/api/templates"
+            | "/api/project"
+            | "/api/duel"
+            | "/api/ask/stream"
+            | "/api/agent/stream"
+            | "/api/dirs"
+            | "/api/mentions"
+            | "/api/settings"
+            | "/api/provider-setup"
+            | "/api/commands"
+            | "/api/health"
+            | "/api/metrics"
+            | "/api/similar"
+            | "/api/ficha"
+            | "/api/compare"
+            | "/api/project-init"
+    ) || path.starts_with("/api/task/")
+}
+
+pub fn answer_get(around: &impl Surroundings, path: &str, field: &dyn Fn(&str) -> Option<String>) -> Option<Response> {
+    to_response(dispatch_get(around, path, field))
+}
+
+fn dispatch_get(around: &impl Surroundings, path: &str, field: &dyn Fn(&str) -> Option<String>) -> ApiAnswer<Value> {
+    let home = around.home();
     let text = |name: &str| field(name).unwrap_or_default();
+    let opt = |value: Option<Value>| value.ok_or(ApiErr::Defer);
     match path {
-        "/api/state" => state::state(&open()?, around),
-        "/api/events" => events(&open()?, &field("since").unwrap_or_else(|| "0".into())),
-        "/api/sessions" => chats::list(&open()?),
-        "/api/session" => chats::turns(&open()?, &text("project"), &text("session")),
-        "/api/backup" => Some(copies::list(around.home())),
-        "/api/project-bundle/preview" => downloads::preview(around.home(), field),
+        "/api/state" => opt(state::state(&open_session(home)?, around)),
+        "/api/events" => events(&open_session(home)?, &field("since").unwrap_or_else(|| "0".into())),
+        "/api/sessions" => opt(chats::list(&open_session(home)?)),
+        "/api/session" => opt(chats::turns(&open_session(home)?, &text("project"), &text("session"))),
+        "/api/backup" => Ok(copies::list(home)),
+        "/api/project-bundle/preview" => downloads::preview(home, field),
         "/api/today" => {
-            let session = open()?;
-            today::value(&session, now(), &|task, at| around.changed(&session.db, task, at))
+            let session = open_session(home)?;
+            opt(today::value(&session, now(), &|task, at| around.changed(&session.db, task, at)))
         }
-        "/api/search" => search::value(&open()?, &text("q"), field("project").as_deref()),
-        "/api/changes" => review::changes(around.home(), &text("task")),
-        "/api/undo" => review::undo_preview(around.home(), &text("task")),
-        "/api/templates" => templates::list(&open()?, &text("project")),
-        "/api/project" => projects::about(around.home(), &text("project")),
-        "/api/duel" => duel::standing(&open()?, around.home(), &text("id"), field("project").as_deref()),
-        "/api/ask/stream" => streams::question(&open()?, around.home(), &text("task")),
-        "/api/agent/stream" => streams::agent(&open()?, around.home(), &text("task"), &text("offset")),
-        "/api/dirs" => places::folders(around.home(), &text("path")),
-        "/api/mentions" => places::mentions(around.home(), open()?.texts, &text("repo"), &text("q")),
-        "/api/settings" => settings::read(&open()?, around.home(), &text("project")),
-        "/api/provider-setup" => setup::read(&open()?, around.home(), around.access()),
-        "/api/commands" => commands::list(&open()?, around.home()),
-        "/api/health" => health::health(&open()?, around.home()),
-        "/api/metrics" => metrics::metrics(&open()?, around.home(), &text("days")),
-        "/api/similar" => asked::similar(&open()?.db, &text("q"), field("project").as_deref(), 2),
-        "/api/ficha" => brief::version(around.home(), &Some(text("project")).filter(|name| is_name(name))?, &text("version"))
-            .map(|text| json!({"texto": text})),
-        "/api/compare" => compared(&open()?, &text("task")),
-        "/api/project-init" => init::diagnose(around.home(), &text("path")),
-        _ => chats::task(&open()?, path.strip_prefix("/api/task/")?),
+        "/api/search" => {
+            search::value_checked(&open_session(home)?, home, &text("q"), field("project").as_deref()).map_err(ApiErr::from_stop)
+        }
+        "/api/changes" => review::changes(home, &text("task")),
+        "/api/undo" => review::undo_preview(home, &text("task")),
+        "/api/templates" => templates::list(&open_session(home)?, &text("project")),
+        "/api/project" => projects::about(home, &text("project")),
+        "/api/duel" => {
+            let session = open_session(home)?;
+            let Some(data) = duel::standing_checked(&session, home, &text("id"), field("project").as_deref()).map_err(ApiErr::from_stop)?
+            else {
+                return Err(ApiErr::not_found(session.texts, "err_not_found", &[]));
+            };
+            Ok(data)
+        }
+        "/api/ask/stream" => streams::question(&open_session(home)?, home, &text("task")),
+        "/api/agent/stream" => streams::agent(&open_session(home)?, home, &text("task"), &text("offset")),
+        "/api/dirs" => places::folders(home, &text("path")),
+        "/api/mentions" => {
+            let session = open_session(home)?;
+            places::mentions(home, session.texts, &text("repo"), &text("q"))
+        }
+        "/api/settings" => settings::read(&open_session(home)?, home, &text("project")),
+        "/api/provider-setup" => opt(setup::read(&open_session(home)?, home, around.access())),
+        "/api/commands" => opt(commands::list(&open_session(home)?, home)),
+        "/api/health" => opt(health::health(&open_session(home)?, home)),
+        "/api/metrics" => metrics::metrics(&open_session(home)?, home, &text("days")),
+        "/api/similar" => opt(asked::similar(&open_session(home)?.db, &text("q"), field("project").as_deref(), 2)),
+        "/api/ficha" => read_brief(home, &text("project"), &text("version")),
+        "/api/compare" => compared(&open_session(home)?, &text("task")),
+        "/api/project-init" => init::diagnose(home, &text("path")),
+        _ if path.starts_with("/api/task/") => {
+            let id = path.rsplit('/').next().unwrap_or("");
+            chats::task(&open_session(home)?, id)
+        }
+        _ => Err(ApiErr::Defer),
+    }
+}
+
+fn read_brief(home: &Path, project: &str, version: &str) -> ApiAnswer<Value> {
+    let texts = Texts::of(config::language(home));
+    if !brief::is_version(version) {
+        return Err(ApiErr::bad(texts, "err_brief_version", &[]));
+    }
+    if is_invalid_name(project) {
+        let shown = py_repr_str(project).ok_or(ApiErr::Defer)?;
+        return Err(ApiErr::bad(texts, "err_project", &[("name", &shown)]));
+    }
+    if !is_name(project) {
+        return Err(ApiErr::Defer);
+    }
+    let path = home.join("proyectos").join(project).join("ficha_hist").join(format!("{version}.md"));
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(json!({"texto": text})),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(ApiErr::not_found(texts, "err_brief_version_missing", &[])),
+        Err(error) => Err(ApiErr::unexpected(texts, error)),
     }
 }
 
@@ -106,16 +252,25 @@ pub fn write_brief(home: &Path, body: &[u8]) -> Option<Response> {
     })
 }
 
-/// Nothing for a task that does not exist.
-fn compared(session: &Session, task: &str) -> Option<Value> {
-    session.db.query("SELECT 1 FROM tasks WHERE id=?", &[task.into()]).ok()?.first()?;
-    compare(&session.db, task, session.texts)
+/// 404 for a task that does not exist.
+fn compared(session: &Session, task: &str) -> ApiAnswer<Value> {
+    let rows = session.db.query("SELECT 1 FROM tasks WHERE id=?", &[task.into()]).map_err(|e| ApiErr::unexpected(session.texts, e))?;
+    if rows.is_empty() {
+        return Err(ApiErr::not_found(session.texts, "err_not_found", &[]));
+    }
+    compare(&session.db, task, session.texts).ok_or(ApiErr::Defer)
 }
 
-fn events(session: &Session, since: &str) -> Option<Value> {
-    let since: i64 = since.bytes().all(|b| b.is_ascii_digit()).then(|| since.parse().ok())??;
+fn events(session: &Session, since: &str) -> ApiAnswer<Value> {
+    let trimmed = since.trim_matches(is_space);
+    let digits = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
+    let since: i64 = if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
+        trimmed.parse::<i64>().map_err(|_| ApiErr::bad(session.texts, "err_offset", &[]))?
+    } else {
+        return Err(ApiErr::bad(session.texts, "err_offset", &[]));
+    };
     let names = ["seq", "ts", "task_id", "attempt_id", "type"];
     let sql = "SELECT seq, ts, task_id, attempt_id, type FROM events WHERE seq>? ORDER BY seq LIMIT 300";
-    let rows = session.db.query(sql, &[Cell::Int(since)]).ok()?;
-    rows.iter().map(|row| Some(json!(record(&names, row)?))).collect()
+    let rows = session.db.query(sql, &[Cell::Int(since)]).map_err(|e| ApiErr::unexpected(session.texts, e))?;
+    rows.iter().map(|row| Some(json!(record(&names, row)?))).collect::<Option<Value>>().ok_or(ApiErr::Defer)
 }
