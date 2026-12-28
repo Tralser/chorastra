@@ -1,6 +1,7 @@
 //! What the official clients say about the account and its plan. They answer by themselves, without a model or tokens.
 
 use std::io::Read;
+use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
@@ -11,12 +12,14 @@ use serde_json::Value;
 
 use super::client::{CLAUDE_WINDOWS, executable};
 use super::guard::client_environment;
+use super::route::short;
 use super::store::{Reading, change, observe};
 use super::{antigravity, codex};
 use crate::clock::{date, days, now, utc};
 use crate::db::{Cell, Db};
 use crate::json::is_set;
 use crate::messages::Texts;
+use crate::outcome::{Answer as Outcome, Defer, Stop};
 use crate::plans::{self, Provider};
 use crate::server::worker::without_window;
 use crate::session::Session;
@@ -120,6 +123,26 @@ fn is_without_plan(answer: &str) -> bool {
     let answer: Value = serde_json::from_str(answer).unwrap_or_default();
     let plan = answer.get("subscriptionType");
     answer["authMethod"] == "claude.ai" && plan.is_some_and(|plan| plan.is_null() || plan == "" || plan == "free")
+}
+
+/// Checked quota refresh matching `cli_common.pre_send_checks` refresh step for claude, codex and agy.
+pub fn refresh_checked(session: &Session, home: &Path, provider: &Provider) -> Outcome<Option<String>> {
+    match provider.client {
+        Some("claude") => {
+            let sql =
+                "SELECT 1 FROM quota_obs WHERE provider='claude' AND unit='%' AND source NOT LIKE '%manual%' AND observed_at>? LIMIT 1";
+            if !session.db.query(sql, &[Cell::Real(now() - 60.0)]).defer()?.is_empty() {
+                return Ok(None);
+            }
+            Ok(read_official(session, "claude"))
+        }
+        Some("codex") => Ok(read_official(session, "codex")),
+        Some("agy") => {
+            antigravity::check_checked(session, home)?;
+            Ok(None)
+        }
+        _ => Ok(None),
+    }
 }
 
 /// Read the plan again unless it was read a moment ago. Nothing when the engine has to decide, or the warning to show.
@@ -282,6 +305,37 @@ pub fn is_in_reserve(session: &Session, provider: &Provider) -> Option<bool> {
     let least = plans::plan(&session.db, provider, since, now())?.remaining;
     let reserve = session.reserve()?;
     Some(least.is_some_and(|least| least <= reserve))
+}
+
+/// Checked account guard matching `router.account_guard` (`router_err_account_unconfirmed`).
+pub fn account_guard_checked(session: &Session, provider: &Provider) -> Outcome<()> {
+    if let Some((_, confirmed, _, source)) = plans::account_with_source(&session.db, &provider.account).defer()?
+        && !confirmed
+    {
+        return Err(Stop::refuse(session.texts, "router_err_account_unconfirmed", &[("provider", &provider.name), ("source", &source)]));
+    }
+    Ok(())
+}
+
+/// Checked reserve guard matching `cli_common.reserve_guard` (`cli_err_reserve_guard`).
+pub fn reserve_guard_checked(session: &Session, provider: &Provider, use_reserve: bool) -> Outcome<()> {
+    if !provider.commercial || use_reserve {
+        return Ok(());
+    }
+    let since = plans::account(&session.db, &provider.account).defer()?.map_or(0.0, |(.., since)| since);
+    let plan = plans::plan(&session.db, provider, since, now()).defer()?;
+    let reserve = session.reserve().defer()?;
+    if let Some(rem) = plan.remaining
+        && rem <= reserve
+    {
+        let window = plan.window.as_str().unwrap_or_else(|| session.texts.get("cli_quota_word"));
+        return Err(Stop::refuse(
+            session.texts,
+            "cli_err_reserve_guard",
+            &[("provider", &provider.name), ("remaining", &short(rem)), ("window", window)],
+        ));
+    }
+    Ok(())
 }
 
 /// Whether the account is a known one and has more left than the reserve of the settings.

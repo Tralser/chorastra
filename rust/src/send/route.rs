@@ -11,7 +11,8 @@ use super::local::is_up;
 use super::quota;
 use crate::clock::now;
 use crate::json::float;
-use crate::plans::{self, DATA_CLASSES, Provider};
+use crate::outcome::{Answer, Defer, Stop};
+use crate::plans::{self, Provider};
 use crate::quality::{Quality, quality};
 use crate::session::Session;
 
@@ -33,6 +34,7 @@ struct Candidate {
     /// For a plan: how its week goes, its fixed cost and what is left. For a local model, its seconds.
     then: [f64; 3],
     detail: String,
+    launchable: bool,
 }
 
 impl Candidate {
@@ -58,11 +60,20 @@ pub struct Wish<'a> {
 
 /// Choose one provider. Nothing when the engine has to decide or to explain that there is none.
 pub fn route(session: &Session, home: &Path, known: &[Provider], wish: &Wish) -> Option<Route> {
-    if !DATA_CLASSES.contains(&wish.data) {
-        return None;
-    }
+    route_checked(session, home, known, wish).ok()
+}
+
+/// Checked version of `route` matching `router.route(..., n=1)`.
+pub fn route_checked(session: &Session, home: &Path, known: &[Provider], wish: &Wish) -> Answer<Route> {
+    let (mut names, reasons) = route_n_checked(session, home, known, wish, 1)?;
+    let name = names.drain(..).next().defer()?;
+    Ok(Route { name, reasons })
+}
+
+/// Checked version of `router.route` selecting up to `n` providers (at most one launchable local model).
+pub fn route_n_checked(session: &Session, home: &Path, known: &[Provider], wish: &Wish, n: usize) -> Answer<(Vec<String>, Vec<String>)> {
     let texts = session.texts;
-    let quality = quality(&session.db, wish.work, 60.0)?;
+    let quality = quality(&session.db, wish.work, 60.0).defer()?;
     let judge = Judge { session, home, quality: &quality, wish };
     let (mut reasons, mut candidates) = (Vec::new(), Vec::new());
     // Asking a server that is not running takes a moment, so all of them are asked at the same time.
@@ -84,12 +95,28 @@ pub fn route(session: &Session, home: &Path, known: &[Provider], wish: &Wish) ->
         candidates.retain(|one| known.iter().any(|provider| provider.name == one.name && provider.commercial));
     }
     candidates.sort_by(Candidate::order);
-    let mut candidates = candidates.into_iter();
-    let chosen = candidates.next()?;
-    let detail = format!("{}: {}", chosen.name, chosen.detail);
-    reasons.push(texts.with("router_reason_chosen", &[("detail", &detail)]));
-    reasons.extend(candidates.map(|one| texts.with("router_reason_not_chosen", &[("name", &one.name)])));
-    Some(Route { name: chosen.name, reasons })
+    let mut chosen = Vec::new();
+    let mut rest = Vec::new();
+    let mut strata = false;
+    for one in candidates {
+        if chosen.len() < n && (!one.launchable || !strata) {
+            if one.launchable {
+                strata = true;
+            }
+            chosen.push(one);
+        } else {
+            rest.push(one);
+        }
+    }
+    for one in &chosen {
+        let detail = format!("{}: {}", one.name, one.detail);
+        reasons.push(texts.with("router_reason_chosen", &[("detail", &detail)]));
+    }
+    reasons.extend(rest.into_iter().map(|one| texts.with("router_reason_not_chosen", &[("name", &one.name)])));
+    if chosen.is_empty() {
+        return Err(Stop::refuse(texts, "router_err_no_provider", &[("reasons", &reasons.join("; "))]));
+    }
+    Ok((chosen.into_iter().map(|one| one.name).collect(), reasons))
 }
 
 struct Judge<'a> {
@@ -100,19 +127,18 @@ struct Judge<'a> {
 }
 
 impl Judge<'_> {
-    /// A candidate, or why it is not one. Nothing when the engine has to look.
-    fn look(&self, provider: &Provider, running: Option<bool>) -> Option<Result<Candidate, String>> {
+    /// A candidate, or why it is not one. Propagates launcher schema refusals like Python `router.route`.
+    fn look(&self, provider: &Provider, running: Option<bool>) -> Answer<Result<Candidate, String>> {
         let (session, texts) = (self.session, self.session.texts);
         let name = ("name", provider.name.as_str());
-        let no = |key: &str, fields: &[(&str, &str)]| Some(Err(texts.with(key, fields)));
+        let no = |key: &str, fields: &[(&str, &str)]| Ok(Err(texts.with(key, fields)));
         if provider.client.is_some_and(|client| !plans::installed(client)) {
             return no("router_reason_not_installed", &[]);
         }
-        if self.wish.has_images && !provider.vision {
-            return no("policy_err_no_vision", &[("provider", &provider.name)]);
-        }
-        if let Some(reason) = plans::refusal(session, provider, self.wish.data) {
-            return Some(Err(reason));
+        match plans::admit_checked(session, provider, self.wish.data, usize::from(self.wish.has_images), false) {
+            Ok(()) => {}
+            Err(Stop::Refuse(reason)) => return Ok(Err(reason)),
+            Err(Stop::Defer) => return Err(Stop::Defer),
         }
         if !plans::in_auto(session, provider) {
             return no("router_reason_out_of_auto", &[name]);
@@ -137,24 +163,25 @@ impl Judge<'_> {
         }
         let score = quality.map_or(-0.5, |quality| -quality.score());
         let last = self.wish.prefer == "local";
-        let candidate = |group, then, detail: String| {
-            Some(Ok(Candidate { name: provider.name.clone(), group, score, then, detail: format!("{detail}; {known}") }))
+        let candidate = |group, then, detail: String, launchable| {
+            Ok(Ok(Candidate { name: provider.name.clone(), group, score, then, detail: format!("{detail}; {known}"), launchable }))
         };
         if let Some(client) = provider.client {
-            return match self.look_at_plan(provider, client)? {
-                Ok((then, detail)) => candidate(if last { 2 } else { 0 }, then, detail),
-                Err(reason) => Some(Err(reason)),
+            return match self.look_at_plan(provider, client).defer()? {
+                Ok((then, detail)) => candidate(if last { 2 } else { 0 }, then, detail, false),
+                Err(reason) => Ok(Err(reason)),
             };
         }
-        let launcher = plans::launcher(session, self.home, &provider.name)?;
+        let launcher = plans::launcher_checked(session, self.home, &provider.name)?;
+        let is_launchable = launcher.is_some();
         let mut speed = seconds.filter(|&seconds| seconds != 0.0).unwrap_or(1e6);
-        if !running? {
+        if !running.defer()? {
             if !launcher.is_some_and(|launcher| launcher.is_file()) {
                 return no("router_reason_local_down", &[]);
             }
             speed += START;
         }
-        candidate(u8::from(!last), [speed, 0.0, 0.0], texts.get("router_reason_local_free").to_owned())
+        candidate(u8::from(!last), [speed, 0.0, 0.0], texts.get("router_reason_local_free").to_owned(), is_launchable)
     }
 
     /// How the plan of a provider is going, or why it is not used by itself.

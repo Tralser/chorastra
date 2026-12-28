@@ -2,16 +2,20 @@
 //! weeks renew at different moments.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
 use super::client::executable;
-use super::quota::{Answer, answer};
+use super::quota::{Answer as CmdAnswer, answer};
 use super::store::{Reading, change, observe, tell};
 use crate::clock::{moment, now};
+use crate::config;
 use crate::db::{Cell, Db, Error};
 use crate::json::is_set;
+use crate::messages::Texts;
+use crate::outcome::{Answer, Defer, Stop};
 use crate::session::Session;
 use crate::text::is_space;
 
@@ -63,6 +67,38 @@ pub fn check(session: &Session) -> Option<()> {
     read(session).ok()
 }
 
+/// Checked version of `check` matching `cli_common.refresh_agy_safe(..., required=True)`.
+pub fn check_checked(session: &Session, home: &Path) -> Answer<()> {
+    let setting = |key: &str| session.settings.get(key);
+    if setting("account_check").is_some_and(|check| !is_set(Some(check))) {
+        return Ok(());
+    }
+    let recent = setting("account_check_ttl_s").map_or(Some(60.0), Value::as_f64).defer()?;
+    if recent != 0.0 {
+        let since = account(&session.db).defer()?.map_or(0.0, |account| account.seen_at).max(now() - recent);
+        let sql = "SELECT 1 FROM quota_obs WHERE provider='agy' AND source=? AND observed_at>?";
+        if !session.db.query(sql, &[SOURCE.into(), Cell::Real(since)]).defer()?.is_empty() {
+            return Ok(());
+        }
+    }
+    let install_texts = Texts::of(config::language(home));
+    let Some(ans) = answer("agy", &["usage"], Duration::from_secs(60), true) else {
+        return Err(Stop::Defer);
+    };
+    let readings = windows(&ans.output);
+    if ans.code != Some(0) || readings.is_empty() {
+        let raw = if ans.errors.is_empty() { &ans.output } else { &ans.errors };
+        let skipped = raw.chars().count().saturating_sub(200);
+        let detail: String = raw.chars().skip(skipped).collect();
+        let obs = install_texts.with(
+            "err_agy_usage",
+            &[("code", &ans.code.unwrap_or(-1).to_string()), ("rows", &readings.len().to_string()), ("detail", &detail)],
+        );
+        return Err(Stop::install(home, "cli_err_agy_check_failed", &[("error", &obs)]));
+    }
+    keep(&session.db, &readings).defer()
+}
+
 /// Read what is left and keep it, or say in a warning what went wrong.
 pub fn read(session: &Session) -> Result<(), String> {
     let failed = |kind: &str| session.texts.with("cli_warn_agy_usage", &[("kind", kind)]);
@@ -70,7 +106,7 @@ pub fn read(session: &Session) -> Result<(), String> {
         return Err(failed(if executable("agy").is_none() { "FileNotFoundError" } else { "TimeoutExpired" }));
     };
     let readings = match answer {
-        Answer { code: Some(0), output, .. } => windows(&output),
+        CmdAnswer { code: Some(0), output, .. } => windows(&output),
         _ => Vec::new(),
     };
     if readings.is_empty() {

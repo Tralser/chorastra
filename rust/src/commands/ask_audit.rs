@@ -11,6 +11,7 @@ use super::ask::{Chosen, Conditions, Notes};
 use super::{follow, print, show};
 use crate::engine;
 use crate::json::pretty;
+use crate::outcome::Stop;
 use crate::send::client::Content;
 use crate::send::images::Image;
 use crate::send::store;
@@ -32,6 +33,7 @@ pub struct Audit<'a> {
     pub patience: Duration,
     pub json: bool,
     pub plain: bool,
+    pub quiet: bool,
 }
 
 /// What became of the review.
@@ -40,6 +42,8 @@ struct Review {
     /// The task it was, if there was something to review.
     task: Option<String>,
     verdict: Option<&'static str>,
+    /// Explicit refusal or skip message stored in `audit.error`.
+    error: Option<String>,
 }
 
 impl Audit<'_> {
@@ -60,12 +64,27 @@ impl Audit<'_> {
         let sql = "SELECT a.output FROM tasks t JOIN attempts a ON a.task_id=t.id WHERE t.id=? AND t.status='completed' \
                    AND a.status='succeeded' AND a.superseded_by IS NULL AND a.output<>''";
         let Some(answer) = session.db.query(sql, &[id.into()]).ok()?.pop() else {
-            return Some(Review { status: "skipped".into(), task: None, verdict: None });
+            return Some(Review {
+                status: "skipped".into(),
+                task: None,
+                verdict: None,
+                error: Some(session.texts.get("cli_err_audit_no_answer").to_owned()),
+            });
         };
+        let mut warnings = Vec::new();
+        if let Err(stop) = self.conditions.check_checked(&client.provider, 1, 0, &mut warnings) {
+            return match stop {
+                Stop::Refuse(why) => {
+                    notes.lines.extend(warnings);
+                    notes.say();
+                    Some(Review { status: "failed".into(), task: None, verdict: None, error: Some(why) })
+                }
+                Stop::Defer => None,
+            };
+        }
         let prompt = follow::message(REQUEST, message, &[answer[0].text()]);
         let model = self.auditor.model.as_deref();
         let call = client.call(session, &Content { text: &prompt, images: self.images }, model, self.effort)?;
-        let warning = self.conditions.check(client, 1, 0)?;
         let mut meta = json!({"data": data, "prompt": prompt, "source_task": id, "effort": self.effort, "automatic_audit": true});
         if let Some((project, chat)) = self.chat {
             (meta["project"], meta["session"]) = (project.into(), chat.into());
@@ -75,7 +94,7 @@ impl Audit<'_> {
         let review = follow::Review { conditions: self.conditions, client, model, kind, title, source: id, prompt: &prompt, patience };
         // A call that is not made may leave the warning for a second try.
         let before = notes.lines.len();
-        notes.lines.extend(warning);
+        notes.lines.extend(warnings);
         let Some(task) = review.send(&meta, call, notes, !self.plain) else {
             notes.lines.truncate(before);
             return None;
@@ -83,16 +102,15 @@ impl Audit<'_> {
         let sql = "SELECT t.status, a.output FROM tasks t JOIN attempts a ON a.task_id=t.id WHERE t.id=?";
         let ended = session.db.query(sql, &[task.as_str().into()]).ok().and_then(|mut rows| rows.pop());
         let (status, output) = ended.map_or(("failed".into(), String::new()), |row| (row[0].text().into(), row[1].text().to_owned()));
-        Some(Review { status, task: Some(task), verdict: verdict(&output) })
+        Some(Review { status, task: Some(task), verdict: verdict(&output), error: None })
     }
 
     /// Record the result with the question and show it. Nothing when it could not be recorded and nobody reviewed.
     fn tell(&self, id: &str, review: &Review) -> Option<ExitCode> {
         let Conditions { session, .. } = *self.conditions;
-        let error = review.task.is_none().then(|| session.texts.get("cli_err_audit_no_answer"));
         let mut audit = json!({
             "provider": self.auditor.client.provider.name, "model": self.auditor.model, "status": review.status, "task": review.task,
-            "error": error,
+            "error": review.error,
         });
         if let Some(verdict) = review.verdict {
             audit["verdict"] = verdict.into();
@@ -106,10 +124,13 @@ impl Audit<'_> {
             let (_, reviews) = review.task.as_ref().and_then(|task| show::records(task, session)).unwrap_or((Value::Null, json!([])));
             print(&pretty(&json!({"task": task, "attempts": attempts, "audit": audit, "audit_attempts": reviews})))
         } else {
+            let theme = Theme::for_stdout(self.plain);
             let tasks = [Some(id), review.task.as_deref()].into_iter().flatten();
-            tasks.fold(ExitCode::SUCCESS, |_, task| show::print_task(task, session, &Theme::for_stdout(self.plain)))
+            tasks.fold(ExitCode::SUCCESS, |_, task| {
+                if self.quiet { show::print_task_compact(task, session, &theme) } else { show::print_task(task, session, &theme) }
+            })
         };
-        if let Some(error) = error.filter(|_| !self.json) {
+        if let Some(error) = review.error.as_deref().filter(|_| !self.json) {
             eprint!("{}{}", session.texts.with("cli_audit_error_line", &[("error", error)]), if cfg!(windows) { "\r\n" } else { "\n" });
         }
         Some(if review.status == "completed" { printed } else { ExitCode::from(3) })

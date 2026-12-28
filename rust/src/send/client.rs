@@ -12,6 +12,7 @@ use super::store::{Outcome, Reading};
 use crate::clock::utc;
 use crate::engine;
 use crate::json::{is_set, line};
+use crate::outcome::{Answer, Defer, Stop};
 use crate::permissions;
 use crate::plans::{self, Provider, program};
 use crate::session::Session;
@@ -149,6 +150,63 @@ fn with_effort(base: &str, effort: Option<&str>) -> String {
         level => level,
     };
     format!("{base}-{level}")
+}
+
+/// Checked model resolution for any `Provider` (including `codex`), matching `cli_common.pick_model`.
+pub fn choose_model_for_provider(
+    home: &Path,
+    session: &Session,
+    provider: &Provider,
+    work: &str,
+    asked: Option<&str>,
+    effort: Option<&str>,
+) -> Answer<(Option<String>, &'static str)> {
+    let rules = plans::model_rules(session);
+    let rule = rules.get(&provider.name).filter(|rule| is_set(Some(rule)));
+    let rule = rule.and_then(|rule| [work, "*"].iter().filter_map(|key| rule.get(key)).find(|model| is_set(Some(model))));
+    let (wanted, source) = match (asked, rule) {
+        (Some(asked), _) => (Some(asked), "pedido"),
+        (None, Some(rule)) => (Some(rule.as_str().defer()?), "regla"),
+        (None, None) => (None, ""),
+    };
+    let model = complete_for_provider(home, session, provider, wanted, effort)?;
+    let source = match (wanted, &model) {
+        (Some(_), _) => source,
+        (None, Some(_)) => "predeterminado",
+        (None, None) => "cliente",
+    };
+    Ok((model, source))
+}
+
+/// Checked model validation matching `adapters.*.resolve_model` (`err_invalid_field`, `err_agy_claude_model`).
+pub fn complete_for_provider(
+    home: &Path,
+    session: &Session,
+    provider: &Provider,
+    wanted: Option<&str>,
+    effort: Option<&str>,
+) -> Answer<Option<String>> {
+    if provider.name.starts_with("fake") {
+        return Ok(wanted.map(str::to_owned));
+    }
+    let own = match provider.client {
+        Some("agy") => usual_family(&provider.name).map(str::to_owned),
+        None => Some(local_model(session, &provider.name).defer()?.2),
+        _ => None,
+    };
+    let mut model = wanted.map(str::to_owned).or(own);
+    if provider.client == Some("agy")
+        && let Some(base) = model.as_deref()
+    {
+        model = Some(with_effort(base, effort));
+    }
+    if provider.name == "agy-claude"
+        && let Some(m) = model.as_deref()
+        && !m.starts_with("claude-")
+    {
+        return Err(Stop::install(home, "err_agy_claude_model", &[("model", m)]));
+    }
+    Ok(model)
 }
 
 /// What a provider receives.
@@ -289,6 +347,9 @@ impl Client {
         effort: Option<&str>,
         resume: Option<&str>,
     ) -> Option<Call> {
+        if self.provider.commercial && !model.is_none_or(is_plain_name) {
+            return None;
+        }
         let Content { text: prompt, images } = *content;
         let setting = |key: &str| session.settings.get(key);
         let mut args = Vec::new();

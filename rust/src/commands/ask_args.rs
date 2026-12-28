@@ -1,8 +1,7 @@
 //! What was asked for on the command line. Nothing when some part of it still belongs to the engine.
 
-use crate::chats::is_name;
 use crate::send::history::Budget;
-use crate::text::{is_blank, is_space};
+use crate::text::is_space;
 
 pub const EFFORTS: [&str; 6] = ["none", "low", "medium", "high", "xhigh", "max"];
 
@@ -13,7 +12,7 @@ pub fn seconds(text: &str) -> Option<f64> {
 
 #[derive(Default, Debug, PartialEq)]
 pub struct AskArgs<'a> {
-    pub prompt: &'a str,
+    pub prompt: Option<&'a str>,
     pub template: Option<&'a str>,
     pub vars: Vec<&'a str>,
     pub providers: Vec<&'a str>,
@@ -29,12 +28,14 @@ pub struct AskArgs<'a> {
     pub auditor_model: Option<&'a str>,
     pub json: bool,
     pub use_reserve: bool,
+    pub allow_self: bool,
     pub session: Option<&'a str>,
     pub project: Option<&'a str>,
     /// The project whose notes are attached.
     pub memory: Option<&'a str>,
     pub history: Option<Budget>,
     pub files: Vec<&'a str>,
+    pub tools: Vec<&'a str>,
     pub images: Vec<&'a str>,
     pub map: bool,
     pub find: Option<&'a str>,
@@ -60,14 +61,15 @@ impl<'a> AskArgs<'a> {
                 Some((name, value)) if name.starts_with("--") && !only_text => (name, Some(value)),
                 _ => (word, None),
             };
-            if only_text || !word.starts_with('-') {
-                if !args.prompt.is_empty() || word.is_empty() {
+            if only_text || !word.starts_with('-') || word == "-" {
+                if args.prompt.is_some() {
                     return None;
                 }
-                args.prompt = word;
+                args.prompt = Some(word);
                 continue;
             }
-            let mut value = || joined.or_else(|| words.next().filter(|value| !value.starts_with('-'))).filter(|value| !value.is_empty());
+            let mut raw_value = || joined.or_else(|| words.next().filter(|value| !value.starts_with('-')));
+            let mut value = || raw_value().filter(|value| !value.is_empty());
             match name {
                 "--" if joined.is_none() => only_text = true,
                 "--json" if joined.is_none() => args.json = true,
@@ -75,29 +77,31 @@ impl<'a> AskArgs<'a> {
                 "--with-checks" if joined.is_none() => args.with_checks = true,
                 "--estimate" | "--estimar" if joined.is_none() => args.estimate = true,
                 "--use-reserve" if joined.is_none() => args.use_reserve = true,
+                "--allow-self" if joined.is_none() => args.allow_self = true,
                 "--no-history" | "--sin-historial" if joined.is_none() => args.left_out.push("history"),
-                "-p" | "--provider" => args.providers.push(value()?),
-                "--template" => args.template = Some(value()?),
-                "--var" => args.vars.push(value()?),
-                "--and" | "--y" => args.more.push(value()?),
-                "-m" | "--model" => args.model = Some(value()?),
-                "--auditor" => args.auditor = Some(value()?),
-                "--auditor-model" => args.auditor_model = Some(value()?),
-                "--data" => args.data = Some(value()?),
+                "-p" | "--provider" => args.providers.push(raw_value()?),
+                "--template" => args.template = Some(raw_value()?),
+                "--var" => args.vars.push(raw_value()?),
+                "--and" | "--y" => args.more.push(raw_value()?),
+                "-m" | "--model" => args.model = Some(raw_value()?),
+                "--auditor" => args.auditor = Some(raw_value()?),
+                "--auditor-model" => args.auditor_model = Some(raw_value()?),
+                "--data" => args.data = Some(raw_value()?),
                 "--effort" => args.effort = Some(value().filter(|v| EFFORTS.contains(v))?),
                 "--prefer" => args.prefer = Some(value().filter(|v| matches!(*v, "auto" | "local" | "commercial"))?),
                 "--timeout" => args.timeout = Some(seconds(value()?)?),
-                "--find" => args.find = Some(value()?),
+                "--find" => args.find = Some(raw_value()?),
                 "--budget" => args.budget = Some(value()?.parse::<usize>().ok()?),
-                "--continue" => args.continue_from = Some(value()?),
-                "--session" => args.session = Some(value().filter(|name| is_name(name))?),
-                "--project" => args.project = Some(value()?),
+                "--continue" => args.continue_from = Some(raw_value()?),
+                "--session" => args.session = Some(raw_value()?),
+                "--project" => args.project = Some(raw_value()?),
                 "--history-budget" | "--presupuesto" => args.history = Some(Budget::named(value()?)?),
                 "--exclude" => args.left_out.push(part(value()?)?),
-                "-f" | "--file" => args.files.push(value()?),
-                "--image" | "--imagen" => args.images.push(value()?),
-                "--repo" => args.repo = Some(value()?),
-                "--handoff" => args.handoff = Some(value()?),
+                "-f" | "--file" => args.files.push(raw_value()?),
+                "--tool" | "--herramienta" => args.tools.push(raw_value()?),
+                "--image" | "--imagen" => args.images.push(raw_value()?),
+                "--repo" => args.repo = Some(raw_value()?),
+                "--handoff" => args.handoff = Some(raw_value()?),
                 "--memory" => {
                     let alone = joined.is_none() && words.peek().is_none_or(|next| next.starts_with('-'));
                     args.memory = Some(if alone { "chorastra" } else { joined.or_else(|| words.next())? }).filter(|name| !name.is_empty());
@@ -106,40 +110,56 @@ impl<'a> AskArgs<'a> {
                 _ => return None,
             }
         }
-        let once = |name: &&str| args.providers.iter().filter(|other| *other == name).count() == 1;
-        let automatic = args.is_automatic();
-        let has_prompt = match args.template {
-            Some(_) => args.prompt.is_empty(),
-            None => args.vars.is_empty() && !is_blank(args.prompt) && args.prompt != "-",
-        };
-        let sound = has_prompt
-            && (!args.providers.is_empty() || args.continue_from.is_some())
-            && args.providers.iter().all(once)
-            && (automatic || !args.providers.contains(&"auto"))
-            && (args.continue_from.is_none() || args.providers.len() <= 1 && !automatic)
-            && (args.auditor.is_none() || args.providers.len() == 1 && !automatic && args.continue_from.is_none())
-            && (args.auditor_model.is_none() || args.auditor.is_some())
-            && (args.session.is_none() || is_name(args.project()));
+        // When both positional prompt and --template are absent, argparse reports the missing-prompt error.
+        if args.prompt.is_none() && args.template.is_none() {
+            return None;
+        }
         let plain = |text: &&str| !text.contains('\0');
-        let all_plain = plain(&args.prompt)
-            && args
-                .template
-                .iter()
-                .chain(&args.vars)
-                .chain(&args.find)
-                .chain(&args.continue_from)
-                .chain(&args.more)
-                .chain(&args.handoff)
-                .all(plain);
-        (sound && all_plain).then_some(args)
+        let all_plain = args
+            .prompt
+            .iter()
+            .chain(&args.template)
+            .chain(&args.vars)
+            .chain(&args.providers)
+            .chain(&args.find)
+            .chain(&args.continue_from)
+            .chain(&args.more)
+            .chain(&args.handoff)
+            .all(plain);
+        all_plain.then_some(args)
     }
 
+    #[cfg(test)]
     pub fn is_automatic(&self) -> bool {
-        self.providers == ["auto"]
+        self.providers.first().copied() == Some("auto")
     }
 
     pub fn project(&self) -> &'a str {
         self.project.unwrap_or("general")
+    }
+
+    pub fn session_name(&self) -> Option<&'a str> {
+        self.session.filter(|s| !s.is_empty())
+    }
+
+    pub fn continue_id(&self) -> Option<&'a str> {
+        self.continue_from.filter(|s| !s.is_empty())
+    }
+
+    pub fn auditor_name(&self) -> Option<&'a str> {
+        self.auditor.filter(|s| !s.is_empty())
+    }
+
+    pub fn auditor_model_name(&self) -> Option<&'a str> {
+        self.auditor_model.filter(|s| !s.is_empty())
+    }
+
+    pub fn model_name(&self) -> Option<&'a str> {
+        self.model.filter(|s| !s.is_empty())
+    }
+
+    pub fn find_spec(&self) -> Option<&'a str> {
+        self.find.filter(|s| !s.is_empty())
     }
 
     pub fn handoff(&self) -> Option<&'a str> {
@@ -172,7 +192,7 @@ impl<'a> AskArgs<'a> {
 
     #[cfg(test)]
     pub fn question(&self) -> String {
-        Self::group_questions(self.prompt, &self.more)
+        Self::group_questions(self.prompt.unwrap_or(""), &self.more)
     }
 }
 
@@ -195,12 +215,15 @@ mod tests {
     fn a_question_can_have_a_chat() {
         let args =
             AskArgs::parse(&["What = this?", "-p", "claude", "--provider=agy", "--json", "--timeout", "2.5", "--and=- more"]).unwrap();
-        assert_eq!((args.prompt, &args.providers[..], args.timeout, args.json), ("What = this?", &["claude", "agy"][..], Some(2.5), true));
+        assert_eq!(
+            (args.prompt, &args.providers[..], args.timeout, args.json),
+            (Some("What = this?"), &["claude", "agy"][..], Some(2.5), true)
+        );
         assert_eq!((args.more, args.left_out), (vec!["- more"], vec![]));
         let words =
             "-p auto --prefer local --session s --project p --memory --history-budget deep --exclude memoria --sin-historial --repo x --";
         let args = AskArgs::parse(&words.split(' ').chain(["--json = 1"]).collect::<Vec<_>>()).unwrap();
-        assert_eq!((args.prompt, args.is_automatic(), args.prefer, args.json), ("--json = 1", true, Some("local"), false));
+        assert_eq!((args.prompt, args.is_automatic(), args.prefer, args.json), (Some("--json = 1"), true, Some("local"), false));
         assert_eq!((args.session, args.project(), args.memory), (Some("s"), "p", Some("chorastra")));
         assert_eq!((args.history, args.left_out), (Budget::named("deep"), vec!["memory", "history"]));
         assert_eq!(args.repo, Some("x"));
@@ -211,7 +234,7 @@ mod tests {
         assert_eq!((args.auditor, args.auditor_model), (Some("claude"), Some("opus")));
         assert_eq!(AskArgs::parse(&["x", "--memory", "a b", "-p", "claude"]).unwrap().memory, Some("a b"));
         let args = AskArgs::parse(&["--template", "Explain", "--var", "error=a=b", "--var=x=1", "-p", "claude"]).unwrap();
-        assert_eq!((args.prompt, args.template, &args.vars[..]), ("", Some("Explain"), &["error=a=b", "x=1"][..]));
+        assert_eq!((args.prompt, args.template, &args.vars[..]), (None, Some("Explain"), &["error=a=b", "x=1"][..]));
         let args = AskArgs::parse(&["x", "-p", "claude", "--map", "--find", "auto", "--budget", "1200", "--with-checks"]).unwrap();
         assert_eq!((args.map, args.find, args.budget, args.with_checks, args.estimate), (true, Some("auto"), Some(1200), true, false));
         assert!(AskArgs::parse(&["x", "-p", "claude", "--estimate"]).unwrap().estimate);
@@ -220,43 +243,33 @@ mod tests {
         assert_eq!((cont.continue_from, cont.providers.is_empty()), (Some("A-prev"), true));
         let cont_p = AskArgs::parse(&["follow up", "--continue=A-prev", "-p", "claude"]).unwrap();
         assert_eq!((cont_p.continue_from, &cont_p.providers[..]), (Some("A-prev"), &["claude"][..]));
+        // Runtime-refusable combinations now parse so Rust explains their PolicyError directly.
+        assert!(AskArgs::parse(&["x"]).is_some());
+        assert!(AskArgs::parse(&["x", "--template", "Explain", "-p", "claude"]).is_some());
+        assert!(AskArgs::parse(&["x", "--var", "a=1", "-p", "claude"]).is_some());
+        assert!(AskArgs::parse(&["  ", "-p", "claude"]).is_some());
+        assert!(AskArgs::parse(&["x", "-p", "claude", "-p", "claude"]).is_some());
+        assert!(AskArgs::parse(&["x", "-p", "claude", "--tool", "web", "--allow-self"]).is_some());
+        assert!(AskArgs::parse(&["x", "-p", "claude", "--session", ".s"]).is_some());
+        assert!(AskArgs::parse(&["x", "-p", "auto", "--auditor", "agy"]).is_some());
+        assert!(AskArgs::parse(&["x", "-p", "claude", "--auditor-model", "opus"]).is_some());
     }
 
     #[test]
     fn the_rest_is_for_the_engine() {
         for words in [
-            &["x"][..],
-            &["-p", "claude"],
-            &["x", "--template", "Explain", "-p", "claude"],
-            &["--template", "Explain", "x", "-p", "claude"],
-            &["x", "--var", "a=1", "-p", "claude"],
+            &["-p", "claude"][..],
             &["--var", "a=1", "-p", "claude"],
-            &["--template", "", "-p", "claude"],
-            &["-", "-p", "claude"],
-            &["-p", "claude", "--", "-"],
             &["-p", "claude", "--", "x", "y"],
-            &["  ", "-p", "claude"],
             &["x", "y", "-p", "claude"],
-            &["x", "-p", "auto", "-p", "2"],
-            &["x", "-p", "claude", "-p", "claude"],
-            &["x", "-p", "claude", "--session", ".s"],
-            &["x", "-p", "claude", "--session", "s", "--project", "a/b"],
             &["x", "-p", "claude", "--exclude", "all"],
             &["x", "-p", "claude", "--memory="],
-            &["x", "-p", "claude", "--find="],
             &["x", "-p", "claude", "--budget", "-5"],
             &["x", "-p", "claude", "--budget", "abc"],
             &["x", "-p", "claude", "--timeout", "nan"],
             &["x", "-p", "claude", "--effort", "huge"],
             &["x", "-p", "-m", "y"],
             &["x", "-p", "claude", "-f", "-m"],
-            &["x", "-p", "auto", "--auditor", "agy"],
-            &["x", "-p", "claude", "-p", "mine", "--auditor", "agy"],
-            &["x", "-p", "claude", "--auditor-model", "opus"],
-            &["x", "--continue", "A-1", "--auditor", "claude"],
-            &["x", "--continue", "A-1", "-p", "auto"],
-            &["x", "--continue", "A-1", "-p", "claude", "-p", "mine"],
-            &["x", "--continue="],
         ] {
             assert_eq!(AskArgs::parse(words), None, "{words:?}");
         }

@@ -13,8 +13,10 @@ use serde_json::{Value, json};
 use super::hash;
 use super::quota::{Answer, wait_for};
 use crate::map::map;
-use crate::outcome::{self, Defer};
+use crate::messages::Texts;
+use crate::outcome::{self, Defer, Stop};
 use crate::plans;
+use crate::review::copy::{resolve_best, target_checked};
 use crate::server::worker::without_window;
 use crate::text::{is_space, length, lines};
 
@@ -61,6 +63,29 @@ impl Rules {
         let ends = [".pem", ".key", "auth.json", ".netrc", ".npmrc", ".pypirc"].iter().any(|end| name.ends_with(end));
         if starts || contains || ends {
             return true;
+        }
+        let copied = resolved.strip_prefix(&self.copies).ok().filter(|rest| rest.iter().count() > 0);
+        let own: PathBuf = copied.map_or_else(|| resolved.into(), |rest| rest.iter().skip(1).collect());
+        own.iter().any(|part| PRIVATE_FOLDERS.contains(&fold(&part.to_string_lossy()).as_str()))
+    }
+
+    /// Exact match for `policy.build_context` credential check: attachment files check filename only,
+    /// regular files check full `policy.is_credential_path`.
+    pub fn is_credential_for_context(&self, resolved: &Path) -> bool {
+        let name = fold(&resolved.file_name().unwrap_or_default().to_string_lossy());
+        let starts = [".env", "id_rsa", "id_ed25519", "id_ecdsa"].iter().any(|start| name.starts_with(start));
+        let contains = ["credential", "secret", "token", "password", "passwd"].iter().any(|part| name.contains(part));
+        let ends = [".pem", ".key", "auth.json", ".netrc", ".npmrc", ".pypirc"].iter().any(|end| name.ends_with(end));
+        if starts || contains || ends {
+            return true;
+        }
+        let folder = resolved.parent().unwrap_or(resolved);
+        let digits = folder.file_name().unwrap_or_default().to_string_lossy();
+        let attached = folder.parent() == Some(&self.attachments)
+            && digits.len() == 16
+            && digits.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        if attached {
+            return false;
         }
         let copied = resolved.strip_prefix(&self.copies).ok().filter(|rest| rest.iter().count() > 0);
         let own: PathBuf = copied.map_or_else(|| resolved.into(), |rest| rest.iter().skip(1).collect());
@@ -149,27 +174,6 @@ fn part(text: &str, range: Option<(usize, usize)>, last: impl Fn(usize) -> usize
     (!has_secret(&body)).then_some((body, from, to))
 }
 
-/// What goes with the question.
-#[derive(Default)]
-pub struct Attached {
-    pub text: String,
-    pub records: Vec<Value>,
-    /// What to say about what was mentioned.
-    pub mentioned: Option<String>,
-    /// Whether something names files of the project.
-    pub names_files: bool,
-    /// The characters of the files and the ones of what was mentioned, as they count for the limit.
-    files: usize,
-    mentions: usize,
-}
-
-impl Attached {
-    /// The characters of everything, as the automatic choice counts them.
-    pub fn length(&self) -> usize {
-        self.files.saturating_sub(2) + self.mentions
-    }
-}
-
 /// Resolved `@diff`, `@staged`, `@map` and `@file:...` mentions from a question.
 #[derive(Default)]
 pub struct Mentions {
@@ -179,65 +183,212 @@ pub struct Mentions {
     pub names_files: bool,
 }
 
-/// Attach a single file or `path:start-end` range after checking protection, credentials, size, and secrets.
-pub fn attach_file(rules: &Rules, spec: &str) -> Option<(String, Value)> {
-    let (named, range) = split_range(spec)?;
-    let path = real(Path::new(named)).filter(|_| rules.allows(Path::new(named)))?;
-    let (print, text) = rules.read_text(&path)?;
-    let (body, from, to) = part(&text, range, |count| count)?;
-    let block = format!("--- {} (lines {from}-{to}, sha256:{print}) ---\n{body}", path.file_name()?.to_str()?);
-    let record = json!({"path": path.to_str()?, "sha256_16": print, "lines": [from, to], "chars": length(&body)});
-    Some((block, record))
+/// Checked version of `attach_file` matching `policy.build_context` exact 8-step order and installation language.
+pub fn attach_file_checked(
+    home: &Path,
+    rules: &Rules,
+    spec: &str,
+    budget: usize,
+    running_total: &mut usize,
+) -> outcome::Answer<(String, Value)> {
+    let (named, range) = split_range(spec).defer()?;
+    let raw_p = Path::new(named);
+    let path = resolve_best(raw_p).defer()?;
+    let shown = path.to_str().defer()?;
+    if !rules.allows(raw_p) || !rules.allows(&path) {
+        return Err(Stop::install(home, "err_path_protected", &[("path", shown)]));
+    }
+    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    if rules.is_credential_for_context(&path) {
+        return Err(Stop::install(home, "sec_credential_file_rejected", &[("name", name)]));
+    }
+    let Ok(about) = path.metadata() else {
+        return Err(Stop::install(home, "err_not_file", &[("path", shown)]));
+    };
+    if !about.is_file() {
+        return Err(Stop::install(home, "err_not_file", &[("path", shown)]));
+    }
+    if about.len() > FILE_MAX {
+        return Err(Stop::install(home, "err_file_big", &[("name", name), ("limit", &FILE_MAX.to_string())]));
+    }
+    let raw = std::fs::read(&path).defer()?;
+    let print = hash::short(&raw);
+    let Ok(text) = String::from_utf8(raw) else {
+        return Err(Stop::install(home, "err_not_utf8", &[("name", name)]));
+    };
+    let all_lines = lines(&text);
+    let (from, to) = range.unwrap_or((1, all_lines.len()));
+    if !(1 <= from && from <= to && to <= all_lines.len().max(1)) {
+        return Err(Stop::install(
+            home,
+            "err_range",
+            &[("start", &from.to_string()), ("end", &to.to_string()), ("name", name), ("lines", &all_lines.len().to_string())],
+        ));
+    }
+    let body = all_lines.get(from - 1..to).unwrap_or_default().join("\n");
+    if has_secret(&body) {
+        return Err(Stop::install(home, "sec_secret_content_rejected", &[("name", name)]));
+    }
+    let block = format!("--- {name} (lines {from}-{to}, sha256:{print}) ---\n{body}");
+    *running_total += length(&block) + 2;
+    if *running_total > budget {
+        return Err(Stop::install(home, "err_context_budget", &[("limit", &budget.to_string()), ("name", name)]));
+    }
+    let record = json!({"path": shown, "sha256_16": print, "lines": [from, to], "chars": length(&body)});
+    Ok((block, record))
 }
 
-/// Resolve all `@diff`, `@staged`, `@map`, and `@file:...` mentions in `question`.
-pub fn attach_mentions(rules: &Rules, question: &str, repo: &Path) -> Option<Mentions> {
+/// Checked version of `attach_mentions` matching `mentions.resolve_mentions(..., strict=True)`.
+pub fn attach_mentions_checked(
+    home: &Path,
+    rules: &Rules,
+    texts: &'static Texts,
+    question: &str,
+    repo: &Path,
+    budget: usize,
+) -> outcome::Answer<Mentions> {
     let found_mentions = mentions(question);
     if found_mentions.is_empty() {
-        return Some(Mentions::default());
+        return Ok(Mentions::default());
     }
-    let repo = real(repo).filter(|repo| repo.is_dir() && rules.allows(repo))?;
+    let repo_ok = real(repo).filter(|r| r.is_dir() && rules.allows(r));
     let mut out = Mentions::default();
-    let (mut said, mut blocks) = (Vec::new(), Vec::new());
+    let (mut said, mut blocks, mut total_chars) = (Vec::new(), Vec::new(), 0usize);
     for (raw, kind, name) in found_mentions {
-        let (block, path) = match kind {
-            "file" => rules.file_of(&repo, name?).map(|(block, path)| (block, Some(path)))?,
-            "diff" => (changes(&repo, raw, &["diff", "--no-color"])?, None),
-            "staged" => (changes(&repo, raw, &["diff", "--staged", "--no-color"])?, None),
-            _ => (rules.map_of(&repo, name).map(|map| format!("--- {raw} ---\n{map}"))?, None),
+        let Some(repo_p) = &repo_ok else {
+            return Err(Stop::refuse(texts, "mention_err_no_repo", &[("raw", raw)]));
+        };
+        let (block, rel_path) = match kind {
+            "diff" | "staged" => {
+                let args: &[&str] = if kind == "staged" { &["diff", "--staged", "--no-color"] } else { &["diff", "--no-color"] };
+                let Some(ans) = git(repo_p, args, Duration::from_secs(15)).filter(|a| a.code == Some(0)) else {
+                    return Err(Stop::refuse(texts, "mention_err_git", &[("raw", raw)]));
+                };
+                let body = ans.output.replace('\r', "\n");
+                let body = body.trim_matches(is_space);
+                if body.is_empty() {
+                    (String::new(), None)
+                } else {
+                    if has_secret(body) {
+                        return Err(Stop::refuse(texts, "mention_err_secret", &[("raw", raw)]));
+                    }
+                    (format!("--- {raw} ---\n{body}"), None)
+                }
+            }
+            "map" => {
+                let target = match name {
+                    Some(arg) => {
+                        let (path, _) = target_checked(home, rules, repo_p, arg)?;
+                        if !path.is_dir() {
+                            let base = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                            return Err(Stop::Refuse(format!("{raw}: {base}")));
+                        }
+                        path
+                    }
+                    None => repo_p.clone(),
+                };
+                if !rules.allows(&target) {
+                    return Err(Stop::Refuse(format!("{raw}: protected")));
+                }
+                let Some(mapped) = map(rules, &target) else {
+                    return Err(Stop::refuse(texts, "mention_err_git", &[("raw", raw)]));
+                };
+                let trimmed = mapped.trim_matches(is_space);
+                (if trimmed.is_empty() { String::new() } else { format!("--- {raw} ---\n{trimmed}") }, None)
+            }
+            _ => {
+                let arg = name.defer()?;
+                let (path_part, rng) = split_range(arg).defer()?;
+                let (target, norm_rel) = target_checked(home, rules, repo_p, path_part)?;
+                let base = target.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if rules.is_credential(&target) {
+                    return Err(Stop::refuse(texts, "sec_credential_file_rejected", &[("name", base)]));
+                }
+                let Ok(about) = target.metadata() else {
+                    return Err(Stop::Refuse(format!("{raw}: missing")));
+                };
+                if !about.is_file() {
+                    return Err(Stop::Refuse(format!("{raw}: missing")));
+                }
+                if about.len() > FILE_MAX {
+                    return Err(Stop::Refuse(format!("{raw}: exceeds {FILE_MAX} bytes")));
+                }
+                let raw_bytes = std::fs::read(&target).defer()?;
+                let print = hash::short(&raw_bytes);
+                let Ok(decoded) = String::from_utf8(raw_bytes) else {
+                    return Err(Stop::Refuse(format!("{raw}: not UTF-8")));
+                };
+                let all_lines = lines(&decoded);
+                let (from, to) = rng.unwrap_or((1, all_lines.len().max(1)));
+                if rng.is_some() && !(1 <= from && from <= to && to <= all_lines.len().max(1)) {
+                    return Err(Stop::refuse(texts, "mention_err_range", &[("raw", raw)]));
+                }
+                let body = if all_lines.is_empty() { String::new() } else { all_lines[from - 1..to].join("\n") };
+                if has_secret(&body) {
+                    return Err(Stop::refuse(texts, "mention_err_secret", &[("raw", raw)]));
+                }
+                (format!("--- {norm_rel} (lines {from}-{to}, sha256:{print}) ---\n{body}"), Some(norm_rel))
+            }
         };
         let chars = length(&block);
+        total_chars += chars;
         said.push(format!("{raw} (~{} tok)", chars / 4));
-        out.names_files |= path.is_some();
+        out.names_files |= rel_path.is_some();
         if chars > 0 {
-            out.records.push(json!({"mention": raw, "path": path, "chars": chars}));
+            out.records.push(json!({"mention": raw, "path": rel_path, "chars": chars}));
             blocks.push(block);
         }
     }
+    if total_chars > budget {
+        return Err(Stop::refuse(texts, "mention_err_budget", &[("budget", &budget.to_string())]));
+    }
     out.text = blocks.join("\n\n");
     out.said = Some(said.join(", "));
-    Some(out)
+    Ok(out)
 }
 
-pub fn attach(rules: &Rules, specs: &[&str], question: &str, repo: &Path) -> Option<Attached> {
-    let mut out = Attached { names_files: !specs.is_empty(), ..Attached::default() };
+/// Character length of explicit `-f` files (strict) plus valid `@mentions` (lenient), matching `cli_ask._file_chars`.
+pub fn file_chars_checked(
+    home: &Path,
+    rules: &Rules,
+    specs: &[&str],
+    question: &str,
+    repo: &Path,
+    budget: usize,
+) -> outcome::Answer<usize> {
     let mut blocks = Vec::new();
-    for spec in specs {
-        let (block, record) = attach_file(rules, spec)?;
-        out.files += length(&block) + 2;
-        out.records.push(record);
+    let mut running = 0usize;
+    for &spec in specs {
+        let (block, _) = attach_file_checked(home, rules, spec, budget, &mut running)?;
         blocks.push(block);
     }
-    let mentions = attach_mentions(rules, question, repo)?;
-    out.mentions = length(&mentions.text);
-    out.mentioned = mentions.said;
-    out.names_files |= mentions.names_files;
-    out.records.extend(mentions.records);
-    if !mentions.text.is_empty() {
-        blocks.push(mentions.text);
+    let files_len = length(&blocks.join("\n\n"));
+    let mention_len = mentions_len_lenient(rules, question, repo);
+    Ok(files_len + mention_len)
+}
+
+/// Non-strict total character count of resolvable mentions, matching `mentions.resolve_mentions(..., strict=False)`.
+fn mentions_len_lenient(rules: &Rules, question: &str, repo: &Path) -> usize {
+    let found = mentions(question);
+    if found.is_empty() {
+        return 0;
     }
-    out.text = blocks.join("\n\n");
-    Some(out)
+    let Some(repo) = real(repo).filter(|repo| repo.is_dir() && rules.allows(repo)) else {
+        return 0;
+    };
+    let mut blocks = Vec::new();
+    for (raw, kind, name) in found {
+        let block = match kind {
+            "file" => name.and_then(|n| rules.file_of(&repo, n)).map(|(b, _)| b),
+            "diff" => changes(&repo, raw, &["diff", "--no-color"]),
+            "staged" => changes(&repo, raw, &["diff", "--staged", "--no-color"]),
+            _ => rules.map_of(&repo, name).map(|m| format!("--- {raw} ---\n{m}")),
+        };
+        if let Some(b) = block.filter(|b| !b.is_empty()) {
+            blocks.push(b);
+        }
+    }
+    length(&blocks.join("\n\n"))
 }
 
 /// Each different `@diff`, `@staged`, `@map` or `@file:path` that starts a word, with its kind and what it names.

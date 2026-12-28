@@ -8,11 +8,13 @@ use serde_json::{Value, json};
 use super::ask::Notes;
 use super::ask_args::AskArgs;
 use crate::context::{self, Span};
-use crate::failures::{CheckRun, run_project_checks};
+use crate::failures::{CheckRun, run_project_checks_checked};
 use crate::json::float;
 use crate::map;
 use crate::messages::Texts;
-use crate::send::files::{FILE_MAX, Rules, attach_file, attach_mentions, has_secret, real};
+use crate::outcome::{Answer, Defer, Stop};
+use crate::review::copy::resolve_best;
+use crate::send::files::{FILE_MAX, Rules, attach_file_checked, attach_mentions_checked, has_secret, real};
 use crate::send::hash;
 use crate::term::Tone;
 use crate::text::{is_space, length, lines};
@@ -24,7 +26,7 @@ pub struct Gathered {
     pub selection: Value,
     /// Whether any file, map, find match, or `@file:` mention is attached (for scoped project knowledge).
     pub names_files: bool,
-    /// Deferred `maps/mapa.md` write, flushed only after every pre-send check succeeds.
+    /// Deferred `maps/mapa.md` write, flushed only when Rust commits or refuses after `--map`.
     pending_map: Option<(PathBuf, Vec<u8>)>,
 }
 
@@ -38,28 +40,35 @@ impl Gathered {
     /// Persist `maps/mapa.md` when `--map` (or `--find auto` fallback) generated a map.
     pub fn write_map(&self) -> io::Result<()> {
         if let Some((path, bytes)) = &self.pending_map {
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            std::fs::write(path, bytes)?;
+            write_pending_map(path, bytes)?;
         }
         Ok(())
     }
 }
 
+pub fn write_pending_map(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, bytes)
+}
+
 /// Gather map, `-f` files, `--find` matches, and `@mentions` in Python's exact order and budget rules.
-/// Writes nothing to disk: `maps/mapa.md` is deferred to `Gathered::write_map`.
-pub fn gather(
+/// Writes nothing to disk: `maps/mapa.md` is stored in `pending_map` so callers flush it only on commit or refusal.
+#[allow(clippy::too_many_arguments)]
+pub fn gather_checked(
     args: &AskArgs,
     home: &Path,
     rules: &Rules,
     texts: &'static Texts,
     question: &str,
     room: usize,
+    quiet: bool,
     notes: &mut Notes,
-) -> Option<Gathered> {
+    pending_map_out: &mut Option<(PathBuf, Vec<u8>)>,
+) -> Answer<Gathered> {
     if !args.has("files") {
-        return Some(Gathered { names_files: !args.files.is_empty(), ..Gathered::default() });
+        return Ok(Gathered { names_files: !args.files.is_empty(), ..Gathered::default() });
     }
     let repo_arg = Path::new(args.repo.unwrap_or("."));
     let mut want_map = args.map;
@@ -67,15 +76,15 @@ pub fn gather(
     let mut found_specs: Vec<String> = Vec::new();
     let mut omitted_specs: Vec<String> = Vec::new();
 
-    if let Some(raw_find) = args.find {
-        let repo = real(repo_arg)?;
-        let terms = resolve_find_terms(raw_find, question, &repo, texts, &mut want_map, notes)?;
+    if let Some(raw_find) = args.find_spec() {
+        let repo = resolve_best(repo_arg).defer()?;
+        let terms = resolve_find_terms_checked(home, raw_find, question, &repo, texts, &mut want_map, notes)?;
         if let Some(terms) = terms {
             let select_budget = match args.budget {
                 Some(b) if b > 0 => b.min(room),
                 _ => room,
             };
-            let choice = context::choose(rules, &repo, &terms, select_budget)?;
+            let choice = context::choose(rules, &repo, &terms, select_budget).defer()?;
             let desc = |span: &Span| {
                 let mut own: Vec<&str> = span.terms.iter().map(|&n| terms[n].as_str()).collect();
                 own.sort_unstable();
@@ -83,7 +92,7 @@ pub fn gather(
                 json!({"spec": span.place(), "label": span.label(), "terms": own, "hits": span.hits})
             };
             selection = json!({
-                "repo": repo.to_str()?,
+                "repo": repo.to_str().defer()?,
                 "terms": terms,
                 "chars": choice.chars,
                 "budget": select_budget,
@@ -91,7 +100,7 @@ pub fn gather(
                 "omitted": choice.omitted.iter().map(desc).collect::<Vec<_>>(),
             });
             for span in &choice.chosen {
-                found_specs.push(repo.join(span.place()).to_str()?.to_owned());
+                found_specs.push(repo.join(span.place()).to_str().defer()?.to_owned());
             }
             omitted_specs = choice.omitted.iter().map(Span::place).collect();
             if !omitted_specs.is_empty() {
@@ -102,44 +111,30 @@ pub fn gather(
         }
     }
 
-    let mut map_entry: Option<(String, Value, PathBuf, Vec<u8>)> = None;
+    let mut map_payload: Option<(PathBuf, String, Vec<u8>)> = None;
     if want_map {
-        let map_text = map::map(rules, repo_arg)?;
-        let maps_dir = real(home)?.join("maps");
+        let map_text = map::map(rules, repo_arg).defer()?;
+        let maps_dir = real(home).defer()?.join("maps");
         let mp = maps_dir.join("mapa.md");
-        if maps_dir.is_symlink() || mp.is_symlink() || !rules.allows(&mp) || rules.is_private(&mp) {
-            return None;
+        if maps_dir.is_symlink() || mp.is_symlink() {
+            return Err(Stop::Defer);
         }
         let map_bytes = if cfg!(windows) { map_text.replace('\n', "\r\n") } else { map_text.clone() };
-        if map_bytes.len() as u64 > FILE_MAX {
-            return None;
-        }
-        let map_lines = lines(&map_text);
-        if map_lines.is_empty() {
-            return None;
-        }
-        let body = map_lines.join("\n");
-        if has_secret(&body) {
-            return None;
-        }
-        let print = hash::short(map_bytes.as_bytes());
-        let block = format!("--- mapa.md (lines 1-{}, sha256:{print}) ---\n{body}", map_lines.len());
-        let record = json!({"path": mp.to_str()?, "sha256_16": print, "lines": [1, map_lines.len()], "chars": length(&body)});
-        map_entry = Some((block, record, mp, map_bytes.into_bytes()));
+        *pending_map_out = Some((mp.clone(), map_bytes.as_bytes().to_vec()));
+        map_payload = Some((mp, map_text, map_bytes.into_bytes()));
     }
 
-    let mentions = attach_mentions(rules, question, repo_arg)?;
+    let mentions = attach_mentions_checked(home, rules, texts, question, repo_arg, room)?;
     let mention_chars = length(&mentions.text);
-    if mention_chars > room {
-        return None;
-    }
-    if let Some(said) = &mentions.said {
+    if let Some(said) = &mentions.said
+        && !quiet
+    {
         notes.add(&texts.with("cli_mentions_attached", &[("items", said)]), Tone::Muted);
     }
 
     let mut checks_block = String::new();
     if args.with_checks {
-        match run_project_checks(home, args.project(), repo_arg, texts, rules)? {
+        match run_project_checks_checked(home, args.project(), repo_arg, texts, rules)? {
             CheckRun::Unconfigured => notes.lines.push(texts.get("checks_not_configured").to_owned()),
             CheckRun::Passed { duration_s, .. } => {
                 notes.lines.push(texts.with("checks_all_passed", &[("duration", &float(duration_s))]));
@@ -159,28 +154,47 @@ pub fn gather(
     let mut file_blocks = Vec::new();
     let mut records = Vec::new();
     let mut files_total = 0usize;
-    let mut push_file = |block: String, record: Value| -> Option<()> {
-        files_total += length(&block) + 2;
-        if files_total > files_budget {
-            return None;
-        }
-        file_blocks.push(block);
-        records.push(record);
-        Some(())
-    };
 
     let mut pending_map = None;
-    if let Some((block, record, mp, bytes)) = map_entry {
-        push_file(block, record)?;
-        pending_map = Some((mp, bytes));
+    if let Some((mp, map_text, map_bytes)) = map_payload {
+        let shown = mp.to_str().defer()?;
+        if !rules.allows(&mp) {
+            return Err(Stop::install(home, "err_path_protected", &[("path", shown)]));
+        }
+        if rules.is_credential_for_context(&mp) {
+            return Err(Stop::install(home, "sec_credential_file_rejected", &[("name", "mapa.md")]));
+        }
+        if map_bytes.len() as u64 > FILE_MAX {
+            return Err(Stop::install(home, "err_file_big", &[("name", "mapa.md"), ("limit", &FILE_MAX.to_string())]));
+        }
+        let map_lines = lines(&map_text);
+        if map_lines.is_empty() {
+            return Err(Stop::install(home, "err_range", &[("start", "1"), ("end", "0"), ("name", "mapa.md"), ("lines", "0")]));
+        }
+        let body = map_lines.join("\n");
+        if has_secret(&body) {
+            return Err(Stop::install(home, "sec_secret_content_rejected", &[("name", "mapa.md")]));
+        }
+        let print = hash::short(&map_bytes);
+        let block = format!("--- mapa.md (lines 1-{}, sha256:{print}) ---\n{body}", map_lines.len());
+        files_total += length(&block) + 2;
+        if files_total > files_budget {
+            return Err(Stop::install(home, "err_context_budget", &[("limit", &files_budget.to_string()), ("name", "mapa.md")]));
+        }
+        let record = json!({"path": shown, "sha256_16": print, "lines": [1, map_lines.len()], "chars": length(&body)});
+        file_blocks.push(block);
+        records.push(record);
+        pending_map = Some((mp, map_bytes));
     }
     for &spec in &args.files {
-        let (block, record) = attach_file(rules, spec)?;
-        push_file(block, record)?;
+        let (block, record) = attach_file_checked(home, rules, spec, files_budget, &mut files_total)?;
+        file_blocks.push(block);
+        records.push(record);
     }
     for spec in &found_specs {
-        let (block, record) = attach_file(rules, spec)?;
-        push_file(block, record)?;
+        let (block, record) = attach_file_checked(home, rules, spec, files_budget, &mut files_total)?;
+        file_blocks.push(block);
+        records.push(record);
     }
 
     let mut text = file_blocks.join("\n\n");
@@ -208,39 +222,40 @@ pub fn gather(
     }
 
     let names_files = pending_map.is_some() || !args.files.is_empty() || !found_specs.is_empty() || mentions.names_files;
-    Some(Gathered { text, records, selection, names_files, pending_map })
+    Ok(Gathered { text, records, selection, names_files, pending_map })
 }
 
 /// Resolve `--find` into terms, or switch to `--map` when `--find auto` finds no clear symbols.
-fn resolve_find_terms(
+fn resolve_find_terms_checked(
+    home: &Path,
     raw_find: &str,
     question: &str,
     repo: &Path,
     texts: &'static Texts,
     want_map: &mut bool,
     notes: &mut Notes,
-) -> Option<Option<Vec<String>>> {
+) -> Answer<Option<Vec<String>>> {
     if raw_find.trim_matches(is_space).to_lowercase() != "auto" {
         let terms =
             raw_find.split(',').map(|term| term.trim_matches(is_space)).filter(|term| !term.is_empty()).map(str::to_owned).collect();
-        return Some(Some(terms));
+        return Ok(Some(terms));
     }
     if !context::has_direct_names(question) {
-        let symbols = context::matching_symbols(repo, question)?;
+        let symbols = context::matching_symbols(repo, question).defer()?;
         if !symbols.is_empty() {
             let scored: Vec<String> = symbols.iter().map(|(name, score)| format!("{name}={score}")).collect();
             notes.lines.push(texts.with("cli_symbols_chosen", &[("scored", &scored.join(", "))]));
-            return Some(Some(symbols.into_iter().map(|(name, _)| name).collect()));
+            return Ok(Some(symbols.into_iter().map(|(name, _)| name).collect()));
         }
         notes.lines.push(texts.get("cli_no_clear_symbols").to_owned());
         *want_map = true;
-        return Some(None);
+        return Ok(None);
     }
-    let found = context::chosen_terms(repo, question)?;
+    let found = context::chosen_terms(repo, question).defer()?;
     let shown = if found.terms.is_empty() { texts.get("cli_none_paren") } else { &found.told };
     notes.lines.push(texts.with("cli_terms_derived", &[("terms", shown)]));
     if found.terms.is_empty() {
-        return None;
+        return Err(Stop::install(home, "cli_err_no_terms_found", &[]));
     }
-    Some(Some(found.terms))
+    Ok(Some(found.terms))
 }

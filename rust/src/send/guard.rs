@@ -3,6 +3,8 @@
 
 use std::env;
 use std::ffi::OsString;
+use std::io::IsTerminal;
+use std::path::Path;
 
 use serde_json::Value;
 
@@ -10,7 +12,8 @@ use super::client::LEAN;
 use super::process::{ancestors, attempt_around};
 use crate::clock::now;
 use crate::db::{Cell, Db};
-use crate::json::is_set;
+use crate::json::{float, is_set};
+use crate::outcome::{Answer, Defer, Stop};
 use crate::plans::Provider;
 use crate::session::Session;
 
@@ -105,14 +108,44 @@ pub struct Around {
 impl Around {
     /// Nothing when this program is part of an attempt, or when that cannot be told.
     pub fn look(db: &Db) -> Option<Self> {
-        let marked = DEPTH.iter().any(|name| env::var_os(name).is_some_and(|depth| !depth.is_empty() && depth != "0"));
-        if marked || attempt_around().ok()?.is_some() {
-            return None;
+        Self::look_checked(db, Path::new(".")).ok()
+    }
+
+    /// Checked version of `look` matching `guard.check_nesting` exact refusal order and installation language.
+    pub fn look_checked(db: &Db, home: &Path) -> Answer<Self> {
+        let nested = DEPTH
+            .iter()
+            .any(|name| env::var(name).ok().filter(|raw| !raw.is_empty()).is_some_and(|raw| raw.trim().parse::<i64>() != Ok(0)));
+        if nested {
+            let attempt = env::var("CHORASTRA_ATTEMPT").unwrap_or_else(|_| "?".into());
+            return Err(Stop::install(home, "err_nested_attempt", &[("attempt", &attempt)]));
         }
-        let above = ancestors().ok()?;
-        let running = db.query("SELECT pid FROM attempts WHERE status IN ('running','starting') AND pid IS NOT NULL", &[]).ok()?;
-        let inside = running.iter().any(|row| above.iter().any(|process| i64::from(process.id) == row[0].int()));
-        (!inside).then(|| Around { names: above.into_iter().map(|process| process.name).collect() })
+        match attempt_around() {
+            Ok(Some(pid)) => return Err(Stop::install(home, "err_nested_job", &[("pid", &pid.to_string())])),
+            Ok(None) => {}
+            Err(_) => return Err(Stop::install(home, "err_job_read", &[])),
+        }
+        let above = ancestors().defer()?;
+        let running = db.query("SELECT id, pid FROM attempts WHERE status IN ('running','starting') AND pid IS NOT NULL", &[]).defer()?;
+        if let Some(hit) = running.iter().find(|row| above.iter().any(|process| i64::from(process.id) == row[1].int())) {
+            return Err(Stop::install(home, "err_nested_inside", &[("attempt", hit[0].text())]));
+        }
+        Ok(Around { names: above.into_iter().map(|process| process.name).collect() })
+    }
+
+    /// Checked self-call guard matching `guard.check_self_call`. Never weakens the Claude-from-Claude-Code check.
+    /// Interactive `--allow-self` on a TTY defers to Python for typed confirmation; non-TTY refuses immediately.
+    pub fn check_self(&self, home: &Path, provider: &Provider, allow_self: bool) -> Answer<()> {
+        if !(provider.commercial && self.is_inside(&provider.account)) {
+            return Ok(());
+        }
+        if allow_self {
+            if std::io::stdin().is_terminal() {
+                return Err(Stop::Defer);
+            }
+            return Err(Stop::install(home, "err_allow_self", &[]));
+        }
+        Err(Stop::install(home, "err_self_call", &[("name", &provider.name)]))
     }
 
     /// Whether this program runs inside a client. The desktop app of Claude has the name of the client, so only the
@@ -126,6 +159,71 @@ impl Around {
         };
         variables.iter().any(|name| env::var_os(name).is_some()) || self.names.iter().any(|name| programs.contains(&name.as_str()))
     }
+}
+
+/// Checked spend brake matching `guard.check_spend` (`err_burst`, `err_daily_budget`).
+pub fn check_spend(session: &Session, home: &Path, provider: &Provider, planned: usize, tokens: usize) -> Answer<()> {
+    if !provider.commercial {
+        return Ok(());
+    }
+    let fmt_num =
+        |val: &Value| -> Option<String> { if let Some(i) = val.as_i64() { Some(i.to_string()) } else { val.as_f64().map(float) } };
+    let window_val = session.settings.get("burst_window_s");
+    let window = window_val.map_or(Some(600.0), Value::as_f64).defer()?;
+    let limit_val = session.settings.get("burst_max_commercial");
+    let raw_limit = limit_val.map_or(Some(15.0), Value::as_f64).defer()?;
+    let limit = raw_limit.min(MOST_CALLS);
+    let at = now();
+    let sql = "SELECT count(*) FROM attempts a JOIN tasks t ON t.id=a.task_id WHERE a.simulated=0 AND \
+               a.provider IN ('codex','agy','agy-claude','claude') AND COALESCE(a.started_at, t.created_at)>?";
+    let sent = session.db.query(sql, &[Cell::Real(at - window)]).defer()?.first().defer()?[0].int();
+    if sent as f64 + planned as f64 > limit {
+        let minutes = match window_val.and_then(Value::as_i64) {
+            Some(w) => w.div_euclid(60).to_string(),
+            None if window_val.is_none() => "10".to_owned(),
+            None => float((window / 60.0).floor()),
+        };
+        let limit_text = if raw_limit >= MOST_CALLS {
+            (MOST_CALLS as i64).to_string()
+        } else {
+            limit_val.and_then(fmt_num).unwrap_or_else(|| "15".to_owned())
+        };
+        let used = sent.to_string();
+        let planned_text = planned.to_string();
+        return Err(Stop::install(
+            home,
+            "err_burst",
+            &[("used", &used), ("minutes", &minutes), ("planned", &planned_text), ("limit", &limit_text)],
+        ));
+    }
+    let budgets = session.settings.get("daily_input_budget").filter(|budgets| is_set(Some(budgets)));
+    let budget = match budgets {
+        Some(budgets) => budgets.as_object().defer()?.get(&provider.name).filter(|budget| is_set(Some(budget))),
+        None => None,
+    };
+    let Some(budget) = budget else { return Ok(()) };
+    let budget_num = budget.as_f64().defer()?;
+    let sql = "SELECT COALESCE(sum(COALESCE(json_extract(usage,'$.input_total'), prompt_chars/4)),0) FROM attempts \
+               WHERE provider=? AND simulated=0 AND COALESCE(started_at, ?)>?";
+    let cells = [provider.name.as_str().into(), Cell::Real(at), Cell::Real(at - 86_400.0)];
+    let row = session.db.query(sql, &cells).defer()?;
+    let cell = &row.first().defer()?[0];
+    let used_num = cell.number().defer()?;
+    if used_num + tokens as f64 > budget_num {
+        let used_text = match cell {
+            Cell::Int(i) => i.to_string(),
+            Cell::Real(r) => float(*r),
+            _ => return Err(Stop::Defer),
+        };
+        let estimate = tokens.to_string();
+        let budget_text = fmt_num(budget).defer()?;
+        return Err(Stop::install(
+            home,
+            "err_daily_budget",
+            &[("name", &provider.name), ("used", &used_text), ("estimate", &estimate), ("budget", &budget_text)],
+        ));
+    }
+    Ok(())
 }
 
 /// Whether the calls of the last minutes and the tokens of the last day leave room for these. Nothing when a setting is

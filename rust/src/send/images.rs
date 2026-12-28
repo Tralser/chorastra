@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 
 use super::files::{Rules, real};
 use super::hash;
+use crate::outcome::{Answer, Defer, Stop};
 use crate::session::Session;
 
 pub struct Image {
@@ -26,23 +27,49 @@ fn kind(raw: &[u8]) -> Option<&'static str> {
 }
 
 pub fn load(session: &Session, rules: &Rules, paths: &[&str]) -> Option<Vec<Image>> {
+    load_checked(session, Path::new("."), rules, paths).ok()
+}
+
+/// Checked image loader matching `images.load_images` exact 6-step order and installation language.
+pub fn load_checked(session: &Session, home: &Path, rules: &Rules, paths: &[&str]) -> Answer<Vec<Image>> {
     let limit = |key: &str, usual: u64| session.settings.get(key).map_or(Some(usual), Value::as_u64);
-    let (count, size) = (limit("image_max_count", 4)?, limit("image_max_bytes", 5_000_000)?);
-    let mut out: Vec<Image> = Vec::new();
-    for path in paths {
-        let path = real(Path::new(path)).filter(|path| rules.allows(path))?;
-        let about = path.metadata().ok()?;
-        if !about.is_file() || about.len() > size || out.len() as u64 >= count {
-            return None;
-        }
-        let raw = std::fs::read(&path).ok()?;
-        let (kind, print) = (kind(&raw)?, hash::short(&raw));
-        if out.iter().any(|image| image.print == print) {
-            return None;
-        }
-        out.push(Image { kind, raw, path: path.to_str()?.to_owned(), name: path.file_name()?.to_str()?.to_owned(), print });
+    let (count, size) = (limit("image_max_count", 4).defer()?, limit("image_max_bytes", 5_000_000).defer()?);
+    if paths.len() as u64 > count {
+        return Err(Stop::install(home, "err_image_count", &[("limit", &count.to_string()), ("count", &paths.len().to_string())]));
     }
-    Some(out)
+    let mut out: Vec<Image> = Vec::new();
+    for raw_spec in paths {
+        let raw_path = Path::new(raw_spec);
+        let path = real(raw_path).or_else(|| std::path::absolute(raw_path).ok()).defer()?;
+        let shown = path.to_str().defer()?;
+        if !rules.allows(&path) {
+            return Err(Stop::install(home, "err_path_protected", &[("path", shown)]));
+        }
+        let Ok(about) = path.metadata() else {
+            return Err(Stop::install(home, "err_not_file", &[("path", shown)]));
+        };
+        if !about.is_file() {
+            return Err(Stop::install(home, "err_not_file", &[("path", shown)]));
+        }
+        let name = path.file_name().and_then(|n| n.to_str()).defer()?;
+        if about.len() > size {
+            return Err(Stop::install(
+                home,
+                "err_image_size",
+                &[("name", name), ("size", &about.len().to_string()), ("limit", &size.to_string())],
+            ));
+        }
+        let raw = std::fs::read(&path).defer()?;
+        let Some(mime) = kind(&raw) else {
+            return Err(Stop::install(home, "err_image_format", &[("name", name)]));
+        };
+        let print = hash::short(&raw);
+        if out.iter().any(|image| image.print == print) {
+            return Err(Stop::install(home, "err_image_repeated", &[("name", name)]));
+        }
+        out.push(Image { kind: mime, raw, path: shown.to_owned(), name: name.to_owned(), print });
+    }
+    Ok(out)
 }
 
 impl Image {

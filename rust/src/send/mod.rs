@@ -2,6 +2,7 @@
 //! is kept of it.
 
 pub mod antigravity;
+pub mod checks;
 pub mod client;
 mod codex;
 mod failure;

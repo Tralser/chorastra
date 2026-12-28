@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use crate::clock::moment;
 use crate::db::{Cell, Db};
 use crate::json::{from_cell, is_set};
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, Defer, Stop, py_repr_str};
 use crate::send::files::{Rules, real};
 use crate::session::Session;
 use crate::text::{is_space, median};
@@ -48,20 +48,25 @@ impl Provider {
 
 /// Every provider in the order of the engine. Nothing when the rules of the owner cannot be read.
 pub fn providers(session: &Session, home: &Path) -> Option<Vec<Provider>> {
+    providers_checked(session, home).ok()
+}
+
+/// Checked version of `providers` that refuses invalid `protected_paths.json` schemas.
+pub fn providers_checked(session: &Session, home: &Path) -> Answer<Vec<Provider>> {
     let mut out = vec![
         Provider::paid("codex", "codex", true, None, &[]),
         Provider::paid("agy", "agy", false, Some("Gemini Models"), &["gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"]),
         Provider::paid("agy-claude", "agy", false, Some("Claude and GPT models"), &["claude-opus-5-5", "claude-sonnet-5-5"]),
         Provider::paid("claude", "claude", true, None, &["sonnet", "opus", "haiku"]),
     ];
-    let excluded = crate::config::owner_rules(home, "excluded_local_models")?;
+    let excluded = crate::config::owner_rules_checked(home, "excluded_local_models")?;
     for model in session.settings.get("local_models").and_then(Value::as_array).into_iter().flatten() {
-        let name = model["name"].as_str()?;
-        if !excluded.contains(&model["model"].as_str()?.trim_matches(is_space).to_lowercase()) {
-            out.push(Provider::unpaid(name, model["vision"].as_bool()?));
+        let name = model["name"].as_str().defer()?;
+        if !excluded.contains(&model["model"].as_str().defer()?.trim_matches(is_space).to_lowercase()) {
+            out.push(Provider::unpaid(name, model["vision"].as_bool().defer()?));
         }
     }
-    Some(out)
+    Ok(out)
 }
 
 /// The rule of a provider in the settings; a local model without one is open to every kind of data.
@@ -99,25 +104,34 @@ pub fn allowed_data(session: &Session, provider: &Provider) -> Vec<&'static str>
     DATA_CLASSES.into_iter().filter(|class| data.iter().any(|allowed| allowed == class)).collect()
 }
 
-/// The kinds of data that a provider's own rule allows, even when paid usage is off (for `--estimate`).
-pub fn allowed_data_for_estimate(session: &Session, provider: &Provider) -> Vec<&'static str> {
-    let Some(rule) = rule(session, provider).filter(|rule| rule["enabled"] == true) else { return Vec::new() };
-    let data = rule["data"].as_array().cloned().unwrap_or_default();
-    DATA_CLASSES.into_iter().filter(|class| data.iter().any(|allowed| allowed == class)).collect()
+/// Vision contract rule matching `policy.check_vision`.
+pub fn check_vision(session: &Session, provider: &Provider, images: usize) -> Answer<()> {
+    if images > 0 && !provider.vision {
+        return Err(Stop::refuse(session.texts, "policy_err_no_vision", &[("provider", &provider.name)]));
+    }
+    Ok(())
 }
 
-/// Why the settings keep a kind of data from a provider.
-pub fn refusal(session: &Session, provider: &Provider, data: &str) -> Option<String> {
+/// Authorization gate matching `policy.admit` exact 5-step order.
+pub fn admit_checked(session: &Session, provider: &Provider, data: &str, images: usize, allow_disabled_commercial: bool) -> Answer<()> {
     let texts = session.texts;
+    if !DATA_CLASSES.contains(&data) {
+        let shown = py_repr_str(data).defer()?;
+        return Err(Stop::refuse(texts, "policy_err_unknown_data", &[("data", &shown)]));
+    }
+    check_vision(session, provider, images)?;
     let name = ("provider", provider.name.as_str());
     let Some(rule) = rule(session, provider).filter(|rule| rule["enabled"] == true) else {
-        return Some(texts.with("policy_err_provider_disabled", &[name]));
+        return Err(Stop::refuse(texts, "policy_err_provider_disabled", &[name]));
     };
-    if provider.commercial && session.settings.get("allow_commercial") != Some(&Value::Bool(true)) {
-        return Some(texts.with("policy_err_commercial_disabled", &[name]));
+    if provider.commercial && session.settings.get("allow_commercial") != Some(&Value::Bool(true)) && !allow_disabled_commercial {
+        return Err(Stop::refuse(texts, "policy_err_commercial_disabled", &[name]));
     }
     let allowed = rule["data"].as_array().is_some_and(|all| all.iter().any(|class| class == data));
-    (!allowed).then(|| texts.with("policy_err_data_not_allowed", &[name, ("data", data)]))
+    if !allowed {
+        return Err(Stop::refuse(texts, "policy_err_data_not_allowed", &[name, ("data", data)]));
+    }
+    Ok(())
 }
 
 /// Whether the automatic mode may choose it.
@@ -219,10 +233,19 @@ pub fn program(name: &str) -> Option<PathBuf> {
 
 /// The label of the account that uses a client, whether the user confirmed it, and since when.
 pub fn account(db: &Db, name: &str) -> Option<Option<(Value, bool, f64)>> {
-    let sql = "SELECT label, confirmed, observed_at FROM accounts WHERE provider=? ORDER BY id DESC LIMIT 1";
+    let (label, confirmed, at, _) = match account_with_source(db, name)? {
+        Some(row) => row,
+        None => return Some(None),
+    };
+    Some(Some((label, confirmed, at)))
+}
+
+/// Same as `account`, also returning the recorded `source` string for `router_err_account_unconfirmed`.
+pub fn account_with_source(db: &Db, name: &str) -> Option<Option<(Value, bool, f64, String)>> {
+    let sql = "SELECT label, confirmed, observed_at, source FROM accounts WHERE provider=? ORDER BY id DESC LIMIT 1";
     let rows = db.query(sql, &[name.into()]).ok()?;
     let Some(row) = rows.first() else { return Some(None) };
-    Some(Some((from_cell(&row[0])?, row[1].int() != 0, row[2].number()?)))
+    Some(Some((from_cell(&row[0])?, row[1].int() != 0, row[2].number()?, row[3].text().to_owned())))
 }
 
 /// A plan window as it was last seen.

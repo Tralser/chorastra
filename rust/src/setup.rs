@@ -35,7 +35,7 @@ pub struct Engine {
 }
 
 pub const OLLAMA: Engine = Engine { name: "ollama", label: "Ollama", url: "http://127.0.0.1:11434", style: "ollama" };
-const ENGINES: [Engine; 3] = [
+pub const ENGINES: [Engine; 3] = [
     OLLAMA,
     Engine { name: "lmstudio", label: "LM Studio", url: "http://127.0.0.1:1234", style: "openai" },
     Engine { name: "llamacpp", label: "llama.cpp", url: "http://127.0.0.1:8081", style: "openai" },

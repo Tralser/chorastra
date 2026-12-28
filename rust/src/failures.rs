@@ -4,10 +4,13 @@
 use std::path::Path;
 
 use crate::agent::tests::Tests;
+use crate::assistant::expand_user;
 use crate::clean::Cleaner;
 use crate::disk::unique;
 use crate::messages::Texts;
+use crate::outcome::{Answer, Defer, Stop};
 use crate::permissions;
+use crate::review::copy::resolve_best;
 use crate::send::files::{Rules, real};
 use crate::text::{is_space, lines};
 
@@ -19,6 +22,32 @@ pub enum CheckRun {
     Unconfigured,
     Passed { command: String, duration_s: f64 },
     Failed { command: String, rc: Option<i64>, duration_s: f64, summary: String },
+}
+
+/// Checked version of `run_project_checks` matching `project_tests.project_failures` (`err_tests_folder`,
+/// `err_project`, `err_permissions_*`).
+pub fn run_project_checks_checked(home: &Path, project: &str, folder: &Path, texts: &'static Texts, rules: &Rules) -> Answer<CheckRun> {
+    let expanded = folder.to_str().and_then(expand_user).unwrap_or_else(|| folder.to_path_buf());
+    let cwd = resolve_best(&expanded).defer()?;
+    if !cwd.is_dir() || !rules.allows(&cwd) {
+        return Err(Stop::install(home, "err_tests_folder", &[]));
+    }
+    let project = permissions::check_project(home, project)?;
+    let settings = permissions::of(&permissions::read_checked(home)?, project);
+    let Some(tests) = Tests::of(&settings).defer()? else {
+        return Ok(CheckRun::Unconfigured);
+    };
+    let kept = std::env::temp_dir().join(format!("chorastra-checks-{}.txt", unique().defer()?));
+    let result = tests.run(&cwd, &kept, texts);
+    let command = tests.command();
+    let duration_s = result["duracion"].as_f64().unwrap_or(0.0);
+    let rc = result.get("rc").and_then(serde_json::Value::as_i64);
+    if rc == Some(0) {
+        return Ok(CheckRun::Passed { command, duration_s });
+    }
+    let raw = extract(result["salida"].as_str().unwrap_or_default(), MAX_CHARS);
+    let summary = Cleaner::new(home).defer()?.clean(&raw);
+    Ok(CheckRun::Failed { command, rc, duration_s, summary })
 }
 
 /// Run only the approved `pruebas` command configured for `project` in `permisos.json`,

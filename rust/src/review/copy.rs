@@ -307,14 +307,15 @@ pub fn crosses_link(root: &Path, segments: &[&str]) -> bool {
 }
 
 /// Canonicalize the longest existing prefix and append remaining segments, matching Python `Path.resolve()`.
-fn resolve_best(path: &Path) -> Option<PathBuf> {
+pub fn resolve_best(path: &Path) -> Option<PathBuf> {
     if let Some(existing) = real(path) {
         return Some(existing);
     }
+    let normalized = lexical_abs(path)?;
     let mut tail = Vec::new();
-    let mut cur = path;
+    let mut cur = normalized.as_path();
     while !cur.exists() {
-        tail.push(cur.file_name()?);
+        tail.push(cur.file_name()?.to_os_string());
         cur = cur.parent()?;
     }
     let mut base = real(cur)?;
