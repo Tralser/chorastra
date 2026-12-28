@@ -53,6 +53,20 @@ impl Rules {
         !parts.iter().any(|part| self.protected.contains(part)) && !parts.windows(2).any(system)
     }
 
+    /// Exact match for Python's `policy.is_credential_path` (anchored suffixes, no attachment exemption).
+    pub fn is_credential(&self, resolved: &Path) -> bool {
+        let name = fold(&resolved.file_name().unwrap_or_default().to_string_lossy());
+        let starts = [".env", "id_rsa", "id_ed25519", "id_ecdsa"].iter().any(|start| name.starts_with(start));
+        let contains = ["credential", "secret", "token", "password", "passwd"].iter().any(|part| name.contains(part));
+        let ends = [".pem", ".key", "auth.json", ".netrc", ".npmrc", ".pypirc"].iter().any(|end| name.ends_with(end));
+        if starts || contains || ends {
+            return true;
+        }
+        let copied = resolved.strip_prefix(&self.copies).ok().filter(|rest| rest.iter().count() > 0);
+        let own: PathBuf = copied.map_or_else(|| resolved.into(), |rest| rest.iter().skip(1).collect());
+        own.iter().any(|part| PRIVATE_FOLDERS.contains(&fold(&part.to_string_lossy()).as_str()))
+    }
+
     /// Whether a file may hold credentials, by its name and its folders. The places for what the user attaches in the app
     /// and for the copies of the agents say nothing, because they are inside the data folder.
     pub fn is_private(&self, path: &Path) -> bool {

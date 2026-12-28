@@ -7,51 +7,75 @@ use serde_json::Value;
 
 use super::settings::usual;
 use super::{print, said};
+use crate::assistant::is_link;
 use crate::bundle::export::Bundle;
-use crate::bundle::import::{FILE_MAX, import};
+use crate::bundle::import::{FILE_MAX, import_checked};
+use crate::chats::{is_invalid_name, is_name};
 use crate::disk;
 use crate::messages::Texts;
+use crate::outcome::{Answer, Defer, Stop};
 use crate::send::files::{Rules, real};
 use crate::session::Session;
 use crate::term::{Icon, Row, Theme, Tone};
 
 /// Show what the bundle of a project would have, and write it when the user has said yes.
-pub fn write(project: &str, to: &str, is_sure: bool, session: &Session, home: &Path, theme: &Theme) -> Option<ExitCode> {
-    let bundle = Bundle::of(session, home, project, &[])?;
+pub fn write(project: &str, to: &str, is_sure: bool, session: &Session, home: &Path, theme: &Theme) -> Answer<ExitCode> {
     let path = usual(Path::new(to));
+    // With `--yes`, Python checks destination existence before project name validation.
+    if is_sure && path.exists() {
+        return Err(Stop::refuse(session.texts, "cli_bundle_err_exists", &[("path", &path.to_string_lossy())]));
+    }
+    if is_invalid_name(project) {
+        return Err(Stop::install(home, "err_project", &[("name", project)]));
+    }
+    if !is_name(project) {
+        return Err(Stop::Defer);
+    }
+    let bundle = Bundle::of(session, home, project, &[]).defer()?;
     if !is_sure {
-        return Some(print(&preview(&bundle.preview, Some(&path.to_string_lossy()), session.texts, theme)));
+        return Ok(print(&preview(&bundle.preview, Some(&path.to_string_lossy()), session.texts, theme)));
     }
-    if path.exists() || bundle.is_empty() {
-        return None;
+    if bundle.is_empty() {
+        return Err(Stop::refuse(session.texts, "cli_bundle_err_empty_project", &[("project", project)]));
     }
-    let content = bundle.pack().ok()?;
-    disk::replace(&path, &content).ok()?;
+    let content = bundle.pack().defer()?;
+    disk::replace(&path, &content).defer()?;
     let fields = [("path", &*path.to_string_lossy()), ("bytes", &content.len().to_string())];
     let mut out = vec![preview(&bundle.preview, None, session.texts, theme), String::new()];
     out.extend(theme.summary(&session.texts.with("cli_bundle_written", &fields), Tone::Cyan));
-    Some(print(&out.join("\n")))
+    Ok(print(&out.join("\n")))
 }
 
 /// Add the bundle in a file to a project.
-pub fn read(project: &str, from: &str, session: &Session, home: &Path, theme: &Theme) -> Option<ExitCode> {
-    let (path, rules) = (Path::new(from), Rules::read(home)?);
-    let about = path.symlink_metadata().ok()?;
-    if !about.is_file() || about.len() > FILE_MAX as u64 || !rules.allows(path) || !rules.allows(&real(path)?) {
-        return None;
-    }
-    let added = import(session, home, &std::fs::read(path).ok()?, Some(project))?;
+pub fn read(project: &str, from: &str, session: &Session, home: &Path, theme: &Theme) -> Answer<ExitCode> {
     let texts = session.texts;
+    let rules = Rules::read_checked(home)?;
+    let path = usual(Path::new(from));
+    let resolved = real(&path).or_else(|| std::path::absolute(&path).ok()).unwrap_or_else(|| path.clone());
+    if is_link(&path) || !rules.allows(&path) || !rules.allows(&resolved) {
+        return Err(Stop::refuse(texts, "cli_bundle_unsafe_source", &[]));
+    }
+    if !path.is_file() {
+        let reason = format!("file not found: {}", path.to_string_lossy());
+        return Err(Stop::refuse(texts, "cli_bundle_err_zip", &[("reason", &reason)]));
+    }
+    if path.metadata().defer()?.len() > FILE_MAX as u64 {
+        let reason = format!("exceeds {FILE_MAX} bytes");
+        return Err(Stop::refuse(texts, "cli_bundle_err_zip", &[("reason", &reason)]));
+    }
+    let raw = std::fs::read(&path).defer()?;
+    let added = import_checked(session, home, &raw, Some(project))?;
+    let shown_project = added["project"].as_str().unwrap_or(project);
     let count = |name: &str| added[name].to_string();
     let fields = ["knowledge_added", "notes_added", "turns_added", "sessions_imported"].map(count);
     let names = ["knowledge", "notes", "turns", "sessions"];
     let mut fields: Vec<(&str, &str)> = names.into_iter().zip(fields.iter().map(String::as_str)).collect();
-    fields.push(("project", project));
+    fields.push(("project", shown_project));
     let templates = [("added", &*count("templates_added")), ("skipped", &count("templates_skipped"))];
     let summary = texts.with("cli_bundle_imported_summary", &fields);
-    let mut out = vec![said(theme, texts.get("cli_bundle_imported_title"), project, &summary, Tone::Cyan)];
+    let mut out = vec![said(theme, texts.get("cli_bundle_imported_title"), shown_project, &summary, Tone::Cyan)];
     out.extend(theme.summary(&texts.with("template_bundle_imported", &templates), Tone::Cyan));
-    Some(print(&out.join("\n")))
+    Ok(print(&out.join("\n")))
 }
 
 fn preview(bundle: &Value, to: Option<&str>, texts: &Texts, theme: &Theme) -> String {

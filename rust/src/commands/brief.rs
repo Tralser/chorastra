@@ -8,61 +8,83 @@ use serde_json::{Value, json};
 use super::given::Given;
 use super::print;
 use crate::brief;
-use crate::chats::is_name;
+use crate::chats::{is_invalid_name, is_name};
 use crate::json::line;
 use crate::messages::Texts;
+use crate::outcome::{Answer, Defer, Stop};
 use crate::session::Session;
 use crate::term::{Icon, Row, Theme, Tone};
 use crate::text::{decimals, is_space, lines};
 
 const LOOK: Row = Row { name_width: 0, name_tone: Tone::Cream, detail_tone: Tone::Cream };
 
-pub fn brief(words: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
-    let given = Given::parse(words, 1..=2, &[("--version", "version", true), ("--json", "json", false)])?;
-    let project = Some(given.places[0]).filter(|name| is_name(name))?;
-    let action = match given.places.get(1).copied() {
+pub fn brief(words: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
+    let given = Given::parse_raw(words, 1..=2, &[("--version", "version", true), ("--json", "json", false)]).defer()?;
+    let action = match given.places.get(1).map(|a| a.trim_matches(is_space)) {
         None | Some("view" | "ver") => "view",
         Some("update" | "actualizar") => "update",
         Some("history" | "historial") => "history",
         Some("accept" | "aceptar") => "accept",
         Some("discard" | "descartar") => "discard",
-        _ => return None,
+        _ => return Err(Stop::Defer),
     };
-    let session = Session::open(home)?;
+    let project = given.places[0];
+    // Pre-ctx() checks match `brief_cli.cmd_ficha`: no config.json or database is touched on refusal.
+    if is_invalid_name(project) {
+        return Err(Stop::install(home, "cli_ficha_err_project", &[]));
+    }
+    if !is_name(project) {
+        return Err(Stop::Defer);
+    }
+    if given.one("version").is_some() && action != "view" {
+        return Err(Stop::install(home, "cli_ficha_err_version_action", &[]));
+    }
+    let session = Session::open_checked(home)?;
     let (texts, theme) = (session.texts, Theme::for_stdout(is_plain));
     if let Some(version) = given.one("version") {
-        let text = brief::version(home, project, version).filter(|_| action == "view")?;
+        if !brief::is_version(version) {
+            return Err(Stop::install(home, "err_brief_version", &[]));
+        }
+        let path = crate::send::project::folder(home, project).join("ficha_hist").join(format!("{version}.md"));
+        if !path.exists() {
+            return Err(Stop::refuse(texts, "cli_ficha_err_version_missing", &[("version", version), ("project", project)]));
+        }
+        let text = brief::version(home, project, version).defer()?;
         let told = json!({"proyecto": project, "version": version, "texto": text});
-        return Some(print(&if given.has("json") { line(&told) } else { text }));
+        return Ok(print(&if given.has("json") { line(&told) } else { text }));
     }
     let (told, body) = match action {
-        "update" => match brief::update(&session, home, project)? {
+        "update" => match brief::update(&session, home, project).defer()? {
             Ok(told) => updated(told, project, texts, &theme),
-            Err(error) => return Some(super::refuse(&error.to_string(), texts, is_plain)),
+            Err(_) => return Err(Stop::Defer),
         },
-        "history" => history(home, project, texts, &theme)?,
+        "history" => history(home, project, texts, &theme).defer()?,
         "accept" => {
-            let waiting = brief::proposal(home, project)??;
-            let saved = brief::save(home, project, &waiting).ok()?;
+            let Some(waiting) = brief::proposal(home, project).defer()? else {
+                return Err(Stop::refuse(texts, "cli_ficha_err_no_proposal", &[("project", project)]));
+            };
+            let saved = brief::save(home, project, &waiting).defer()?;
             let _ = brief::drop_proposal(home, project);
             let told = json!({"estado": "aceptada", "chars": saved.chars, "version": saved.version, "fuente": "propuesta"});
             let fields = [("project", project), ("chars", &saved.chars.to_string())];
             (told, theme.summary(&texts.with("cli_ficha_proposal_accepted", &fields), Tone::Cyan))
         }
         "discard" => {
-            brief::proposal(home, project)??;
-            brief::drop_proposal(home, project).ok()?;
+            if brief::proposal(home, project).defer()?.is_none() {
+                return Err(Stop::refuse(texts, "cli_ficha_err_no_proposal", &[("project", project)]));
+            }
+            brief::drop_proposal(home, project).defer()?;
             let text = texts.with("cli_ficha_proposal_discarded", &[("project", project)]);
             (json!({"estado": "descartada"}), theme.summary(&text, Tone::Cyan))
         }
-        _ => view(home, project, texts, &theme)?,
+        _ => view(home, project, texts, &theme).defer()?,
     };
     if given.has("json") {
-        return Some(print(&line(&told)));
+        return Ok(print(&line(&told)));
     }
     let about = format!("{project} {} {}", theme.separator(), texts.get(&format!("cli_ficha_act_{action}")));
     let out = [vec![theme.header(texts.get("cli_ficha_title"), &about), String::new()], body].concat();
-    Some(print(&out.join("\n")))
+    Ok(print(&out.join("\n")))
 }
 
 fn view(home: &Path, project: &str, texts: &Texts, theme: &Theme) -> Option<(Value, Vec<String>)> {

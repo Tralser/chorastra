@@ -7,19 +7,21 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use super::{FORMAT, USED, VERSION};
-use crate::chats::{self, PROJECT, SESSION, is_name};
+use crate::chats::{self, PROJECT, SESSION, is_invalid_name, is_name};
 use crate::clean::Cleaner;
 use crate::clock::now;
 use crate::db::{Cell, Db, Error};
 use crate::json::{is_set, line};
 use crate::knowledge;
 use crate::memory::KINDS;
+use crate::messages::Texts;
+use crate::outcome::{Answer, Defer, Stop, py_repr_str};
 use crate::send::files::{Rules, has_secret};
 use crate::send::project::{folder, knowledge_folder};
 use crate::send::store::{change, new_id, tell};
 use crate::session::Session;
-use crate::templates::key;
-use crate::text::{first, is_blank, is_space, length, one_decimal};
+use crate::templates::{NAME_MAX, key};
+use crate::text::{first, is_blank, is_printable, is_space, length, one_decimal};
 use crate::zip::Reader;
 use crate::{brief, disk};
 
@@ -77,33 +79,82 @@ struct Attempt {
 /// Add what a bundle has to a project, and tell what was added. Nothing when the engine has to decide, or to say what is
 /// wrong with it: no chat, note or template was added then.
 pub fn import(session: &Session, home: &Path, raw: &[u8], project: Option<&str>) -> Option<Value> {
-    let found = Found::read(home, raw, project)?;
-    change(&session.db, || found.add(&session.db, home)).ok()
+    import_checked(session, home, raw, project).ok()
 }
 
-/// The files of a bundle by their names. Nothing for one that is too big or has a path that is not usual.
-fn unpack(raw: &[u8]) -> Option<BTreeMap<String, Vec<u8>>> {
-    let mut zip = (raw.len() <= FILE_MAX).then(|| Reader::new(Cursor::new(raw)).ok())??;
-    let is_sound = |name: &str| !name.contains(['\\', ':']) && name.split('/').all(|part| !matches!(part, "" | "." | ".."));
-    let whole: usize = zip.entries.iter().map(|entry| entry.size).sum();
-    if zip.entries.len() > FILES_MAX || whole > CONTENT_MAX {
-        return None;
+/// Checked bundle import matching `bundle.import_bundle` refusal order and messages.
+pub fn import_checked(session: &Session, home: &Path, raw: &[u8], project: Option<&str>) -> Answer<Value> {
+    let found = Found::read(session.texts, home, raw, project)?;
+    change(&session.db, || found.add(&session.db, home)).defer()
+}
+
+/// The files of a bundle by their names, refusing unsafe or oversized archives with Python's exact reasons.
+fn unpack(texts: &Texts, raw: &[u8]) -> Answer<BTreeMap<String, Vec<u8>>> {
+    let zip_err = |reason: &str| Stop::refuse(texts, "cli_bundle_err_zip", &[("reason", reason)]);
+    if raw.is_empty() {
+        return Err(zip_err("empty archive"));
     }
+    if raw.len() > FILE_MAX {
+        return Err(zip_err(&format!("exceeds {FILE_MAX} bytes")));
+    }
+    let mut zip = Reader::new(Cursor::new(raw)).defer()?;
+    if zip.entries.len() > FILES_MAX {
+        return Err(zip_err("too many archive entries"));
+    }
+    let is_sound = |name: &str| {
+        !name.is_empty()
+            && !name.contains(['\0', '\\', ':'])
+            && !name.starts_with('/')
+            && name.split('/').all(|part| !matches!(part, "" | "." | ".."))
+    };
     let mut files = BTreeMap::new();
+    let mut total = 0usize;
     for at in 0..zip.entries.len() {
         let entry = &zip.entries[at];
         if entry.name.ends_with('/') {
             continue;
         }
-        if entry.is_link || !is_sound(&entry.name) {
-            return None;
+        if !is_sound(&entry.name) {
+            let shown = py_repr_str(&entry.name).defer()?;
+            return Err(zip_err(&format!("unsafe path {shown}")));
+        }
+        if entry.is_link {
+            return Err(zip_err("symlinks are not allowed"));
+        }
+        if entry.size > CONTENT_MAX {
+            return Err(zip_err("uncompressed size limit exceeded"));
         }
         let name = entry.name.clone();
-        if files.insert(name, zip.read(at).ok()?).is_some() {
-            return None;
+        let data = zip.read(at).defer()?;
+        total = total.saturating_add(data.len());
+        if total > CONTENT_MAX {
+            return Err(zip_err("uncompressed size limit exceeded"));
+        }
+        if files.insert(name, data).is_some() {
+            return Err(Stop::Defer);
         }
     }
-    Some(files)
+    Ok(files)
+}
+
+fn check_template_entry(texts: &Texts, name: Option<&str>, body: Option<&str>) -> Answer<(String, String)> {
+    let Some(name) = name else {
+        return Err(Stop::refuse(texts, "template_invalid_name", &[("limit", &NAME_MAX.to_string())]));
+    };
+    let trimmed = name.trim_matches(is_space);
+    if !(1..=NAME_MAX).contains(&length(trimmed)) || !name.chars().all(is_printable) {
+        return Err(Stop::refuse(texts, "template_invalid_name", &[("limit", &NAME_MAX.to_string())]));
+    }
+    let Some(body) = body else {
+        return Err(Stop::refuse(texts, "template_invalid_body", &[("limit", &TEMPLATE_MAX.to_string())]));
+    };
+    if is_blank(body) || length(body) > TEMPLATE_MAX || body.contains('\0') {
+        return Err(Stop::refuse(texts, "template_invalid_body", &[("limit", &TEMPLATE_MAX.to_string())]));
+    }
+    if key(name).is_none() {
+        return Err(Stop::Defer);
+    }
+    Ok((trimmed.to_owned(), body.to_owned()))
 }
 
 /// One of the usual words, or nothing.
@@ -122,34 +173,67 @@ fn moment(value: Option<&Value>, other: f64) -> Option<f64> {
 }
 
 impl Found {
-    fn read(home: &Path, raw: &[u8], project: Option<&str>) -> Option<Self> {
-        let files = unpack(raw)?;
-        let about: Value = serde_json::from_slice(files.get("manifest.json")?).ok()?;
-        // Whether a model can be chosen here is for the engine to say.
-        if about["format"] != FORMAT || about["schema_version"] != VERSION || files.contains_key("model_preferences.json") {
-            return None;
+    fn read(texts: &Texts, home: &Path, raw: &[u8], project: Option<&str>) -> Answer<Self> {
+        let zip_err = |reason: &str| Stop::refuse(texts, "cli_bundle_err_zip", &[("reason", reason)]);
+        let files = unpack(texts, raw)?;
+        let Some(manifest_bytes) = files.get("manifest.json") else {
+            return Err(zip_err("missing manifest.json"));
+        };
+        let manifest_text = std::str::from_utf8(manifest_bytes).defer()?;
+        let about: Value = serde_json::from_str(manifest_text).defer()?;
+        if !about.is_object() || about["format"] != FORMAT || about["schema_version"] != VERSION {
+            return Err(zip_err("unsupported bundle format"));
         }
-        let mut cleaner = Cleaner::new(home)?;
+        let eff_project = project.filter(|p| !p.is_empty()).or_else(|| about["project"].as_str());
+        let Some(eff_project) = eff_project else {
+            return Err(Stop::Defer);
+        };
+        if is_invalid_name(eff_project) {
+            return Err(Stop::install(home, "err_project", &[("name", eff_project)]));
+        }
+        if !is_name(eff_project) {
+            return Err(Stop::Defer);
+        }
+        let mut cleaner = Cleaner::new(home).defer()?;
+        let mut templates = Vec::new();
+        if let Some(content) = files.get("templates.json") {
+            let parsed: Value = std::str::from_utf8(content)
+                .ok()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .ok_or_else(|| Stop::refuse(texts, "template_invalid_bundle", &[]))?;
+            let Some(items) = parsed.as_array() else {
+                return Err(Stop::refuse(texts, "template_invalid_bundle", &[]));
+            };
+            if items.iter().any(|item| !item.is_object()) {
+                return Err(Stop::refuse(texts, "template_invalid_bundle", &[]));
+            }
+            for item in items {
+                let (name, body) =
+                    check_template_entry(texts, item.get("name").and_then(Value::as_str), item.get("body").and_then(Value::as_str))?;
+                let (clean_name, clean_body) = (cleaner.clean(&name), cleaner.clean(&body));
+                templates.push(check_template_entry(texts, Some(&clean_name), Some(&clean_body))?);
+            }
+        }
+        // Whether a model can be chosen here is for the engine to say.
+        if files.contains_key("model_preferences.json") {
+            return Err(Stop::Defer);
+        }
         let mut document = |name: &str, max: usize| match files.get(name) {
             Some(content) => Some(cleaner.clean(first(std::str::from_utf8(content).ok()?, max))),
             None => Some(String::new()),
         };
         let mut found = Found {
-            project: project.or_else(|| about["project"].as_str()).filter(|name| is_name(name))?.to_owned(),
-            brief: Some(document("brief.md", brief::MAX)?).filter(|text| !is_blank(text)).unwrap_or_default(),
-            instructions: document("instructions.md", INSTRUCTIONS_MAX).filter(|text| length(text) <= INSTRUCTIONS_MAX)?,
+            project: eff_project.to_owned(),
+            brief: Some(document("brief.md", brief::MAX).defer()?).filter(|text| !is_blank(text)).unwrap_or_default(),
+            instructions: document("instructions.md", INSTRUCTIONS_MAX).filter(|text| length(text) <= INSTRUCTIONS_MAX).defer()?,
             knowledge: Vec::new(),
             notes: Vec::new(),
             chats: Vec::new(),
-            templates: Vec::new(),
+            templates,
             knowledge_left: 0,
             notes_left: 0,
         };
-        let list = |name: &str| match files.get(name) {
-            Some(content) => serde_json::from_slice::<Vec<Value>>(content).ok(),
-            None => Some(Vec::new()),
-        };
-        let rules = Rules::read(home)?;
+        let rules = Rules::read_checked(home)?;
         for (path, content) in &files {
             let Some(name) = path.strip_prefix("knowledge/") else { continue };
             let is_wanted = !name.contains('/') && !knowledge::is_private_name(name) && knowledge::is_known_kind(name);
@@ -160,40 +244,44 @@ impl Found {
             let text = cleaner.clean(text);
             let place = Path::new(name);
             if !rules.allows(place) || rules.is_private(place) || has_secret(&text) || text.len() > knowledge::FILE_MAX {
-                return None;
+                return Err(Stop::Defer);
             }
             found.knowledge.push((name.to_owned(), text));
         }
-        for note in list("notes.json")? {
-            let Value::Object(note) = note else { continue };
-            let text = note.get("text").and_then(Value::as_str).filter(|text| !is_blank(text));
-            match one_of(note.get("kind"), &KINDS).zip(text) {
-                Some((kind, text)) => found.notes.push((kind, cleaner.clean(text.trim_matches(is_space)))),
-                None => found.notes_left += 1,
-            }
-        }
-        for template in list("templates.json")? {
-            let mut part = |name: &str| template.get(name).and_then(Value::as_str).map(|text| [text.to_owned(), cleaner.clean(text)]);
-            let (names, bodies) = (part("name")?, part("body")?);
-            let is_sound = |body: &String| !is_blank(body) && length(body) <= TEMPLATE_MAX && !body.contains('\0');
-            if !names.iter().all(|name| key(name).is_some()) || !bodies.iter().all(is_sound) {
-                return None;
-            }
-            let ([_, name], [_, body]) = (names, bodies);
-            found.templates.push((name.trim_matches(is_space).to_owned(), body));
-        }
-        for chat in list("chats.json")? {
-            let Value::Object(chat) = chat else { continue };
-            let Some(name) = chat.get("session").and_then(Value::as_str) else { continue };
-            if !is_name(name) {
-                if name.is_ascii() {
-                    continue;
+        let has_prior_docs = !found.brief.is_empty() || !found.instructions.is_empty() || !found.knowledge.is_empty();
+        if let Some(content) = files.get("notes.json") {
+            let parsed: Value = serde_json::from_str(std::str::from_utf8(content).defer()?).defer()?;
+            let Some(items) = parsed.as_array() else {
+                return if has_prior_docs { Err(Stop::Defer) } else { Err(zip_err("notes.json must be a list")) };
+            };
+            for note in items {
+                let Value::Object(note) = note else { continue };
+                let text = note.get("text").and_then(Value::as_str).filter(|text| !is_blank(text));
+                match one_of(note.get("kind"), &KINDS).zip(text) {
+                    Some((kind, text)) => found.notes.push((kind, cleaner.clean(text.trim_matches(is_space)))),
+                    None => found.notes_left += 1,
                 }
-                return None;
             }
-            found.chats.push(Chat::read(name, &chat, &mut cleaner)?);
         }
-        Some(found)
+        let has_prior_notes = has_prior_docs || !found.notes.is_empty();
+        if let Some(content) = files.get("chats.json") {
+            let parsed: Value = serde_json::from_str(std::str::from_utf8(content).defer()?).defer()?;
+            let Some(items) = parsed.as_array() else {
+                return if has_prior_notes { Err(Stop::Defer) } else { Err(zip_err("chats.json must be a list")) };
+            };
+            for chat in items {
+                let Value::Object(chat) = chat else { continue };
+                let Some(name) = chat.get("session").and_then(Value::as_str) else { continue };
+                if !is_name(name) {
+                    if name.is_ascii() {
+                        continue;
+                    }
+                    return Err(Stop::Defer);
+                }
+                found.chats.push(Chat::read(name, chat, &mut cleaner).defer()?);
+            }
+        }
+        Ok(found)
     }
 
     fn add(&self, db: &Db, home: &Path) -> Result<Value, Error> {

@@ -8,9 +8,11 @@ use regex::Regex;
 use serde_json::{Value, json};
 
 use super::hash;
+use crate::assistant::is_link;
 use crate::chats::is_letter;
 use crate::json::is_set;
 use crate::memory::{bundle, terms};
+use crate::outcome::{Answer, Stop};
 use crate::session::Session;
 use crate::text::{is_blank, is_space, length, lines};
 
@@ -32,8 +34,16 @@ pub fn folder(home: &Path, project: &str) -> PathBuf {
 
 /// The folder of the files that a project knows. Nothing when a link in it may lead out of the data.
 pub fn knowledge_folder(home: &Path, project: &str) -> Option<PathBuf> {
-    let folder = folder(home, project).join("conocimiento");
-    (!folder.ancestors().take(3).any(Path::is_symlink)).then_some(folder)
+    knowledge_folder_checked(home, project).ok()
+}
+
+/// Checked knowledge folder matching `projects._carpeta_conocimiento` (checks symlinks and Windows junctions).
+pub fn knowledge_folder_checked(home: &Path, project: &str) -> Answer<PathBuf> {
+    let dir = folder(home, project).join("conocimiento");
+    if dir.ancestors().take(3).any(is_link) {
+        return Err(Stop::install(home, "sec_symlink_rejected", &[("path", &dir.to_string_lossy())]));
+    }
+    Ok(dir)
 }
 
 /// A text file with its ends of line made the same. Nothing inside when it does not exist.

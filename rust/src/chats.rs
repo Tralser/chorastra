@@ -17,6 +17,15 @@ pub fn is_name(name: &str) -> bool {
     name.starts_with(is_letter) && name.chars().count() <= 60 && name.chars().all(|ch| is_letter(ch) || matches!(ch, ' ' | '.' | ':' | '-'))
 }
 
+/// Whether `name` is definitely rejected by Python's `NAME_RE = r"^[\w][\w .:-]{0,59}$"`.
+/// Non-Latin word characters outside `is_name` still defer to Python rather than being misclassified.
+pub fn is_invalid_name(name: &str) -> bool {
+    let is_word = |ch: char| ch == '_' || ch.is_alphanumeric();
+    let mut chars = name.chars();
+    let Some(first) = chars.next() else { return true };
+    !is_word(first) || name.chars().count() > 60 || !chars.all(|ch| is_word(ch) || matches!(ch, ' ' | '.' | ':' | '-'))
+}
+
 pub fn is_letter(ch: char) -> bool {
     ch == '_' || ch.is_ascii_alphanumeric() || ('\u{c0}'..='\u{24f}').contains(&ch) && ch.is_alphabetic()
 }

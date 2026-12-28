@@ -78,9 +78,11 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
         ["duel", ref args @ ..] => return duel::duel(&duel::DuelArgs::parse(args)?, &home(), plain),
         ["delegate", ref args @ ..] => return delegate::delegate(&delegate::DelegateArgs::parse(args)?, &home(), plain),
         ["plan", ref args @ ..] => return plan::plan(&plan::PlanArgs::parse(args)?, &home(), plain),
-        ["project", ref args @ ..] => return projects::project(args, &home(), plain),
+        ["project", ref args @ ..] => return finish(projects::project(args, &home(), plain), &home(), plain),
+        ["chat", ref args @ ..] => return finish_text(projects::chat(args, &home(), plain), &home(), plain),
+        ["template", ref args @ ..] => return finish_text(templates::template(args, &home(), plain), &home(), plain),
         ["backup", ref args @ ..] => return backup::backup(args, &home(), plain),
-        ["brief", ref args @ ..] => return brief::brief(args, &home(), plain),
+        ["brief", ref args @ ..] => return finish(brief::brief(args, &home(), plain), &home(), plain),
         ["check", ref args @ ..] => return check::check(args, &home(), plain),
         ["context", ref args @ ..] => return finish(context::context(args, &home(), plain), &home(), plain),
         ["follow", ref args @ ..] => return follow::follow(args, &home(), plain),
@@ -147,8 +149,6 @@ fn decided(words: &[&str], home: &Path, is_plain: bool) -> Option<String> {
         ["account", "set", ref args @ ..] => account::set(args, &session()?, &theme),
         ["quota", "set", ref args @ ..] => quota::set(args, &session()?, &theme),
         ["settings", ref args @ ..] => settings::settings(args, &session()?, home, &theme),
-        ["template", ref args @ ..] => templates::template(args, &session()?, &theme),
-        ["chat", ref args @ ..] => projects::chat(args, &session()?, home, &theme),
         _ => None,
     }
 }
