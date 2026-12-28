@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from chorastra import workcopy
+from chorastra import later, messages, workcopy
 from chorastra.store import Store
 from tests.blackbox._harness import http_json, http_request
 from tests.test_rust_ask import LocalServer, install_program
@@ -793,6 +793,54 @@ class TestLaterBackground(RustServerCase):
         self.assertTrue(done, "scheduled local ask did not complete under NO_ENGINE")
         self.assertEqual(store.query("SELECT state FROM scheduled WHERE id=?", (res["id"],))[0]["state"], "sent")
         self.assertEqual(len(LocalServer.asked), 1)
+
+    def _scheduled(self, home: Path, kind: str, body: dict, age: float = 0) -> tuple[Store, int]:
+        store, now = Store(home / "chorastra.db"), time.time()
+        with store.tx() as c:
+            c.execute("INSERT INTO scheduled(project,session,kind,body,objective,due_at,first_due_at,created_at) VALUES('web','s',?,?,'x',?,?,?)",
+                      (kind, json.dumps(body), now - 1, now - 1 - age, now - 1 - age))
+        return store, store.query("SELECT max(id) AS id FROM scheduled")[0]["id"]
+
+    @staticmethod
+    def _row(store: Store, number: int) -> dict:
+        return dict(store.query("SELECT state, error, due_at FROM scheduled WHERE id=?", (number,))[0])
+
+    def test_a_message_that_cannot_go_out_says_the_same_reason_as_python(self):
+        gone = {"prompt": "hello", "providers": ["fake"], "repo": "no/such/folder"}
+        cases = [("ask", gone), ("ask", {"prompt": "hello", "providers": ["fake"], "model": "-bad"}), ("song", {"provider": "fake"}),
+                 ("agent", {"provider": "fake"})]
+        for language in ("en", "es"):
+            for kind, body in cases:
+                reasons = []
+                for is_rust in (False, True):
+                    home = self.home(quota_auto_s=0, language=language)
+                    store, number = self._scheduled(home, kind, body)
+                    with patch.dict(os.environ, {"CHORASTRA_TEST_LATER_POLL_MS": "60"}):
+                        if is_rust:
+                            self.start(home)
+                            _wait_until(lambda: self._row(store, number)["state"] == "failed", timeout=20)
+                        else:
+                            with patch.dict(os.environ, {"CHORASTRA_HOME": str(home)}):
+                                later.tick(store, home, lambda _argv: self.fail("it was sent"))
+                    row = self._row(store, number)
+                    reasons.append((row["state"], row["error"]))
+                with self.subTest(language=language, kind=kind, body=body):
+                    self.assertEqual(reasons[0][0], "failed")
+                    self.assertTrue(reasons[0][1])
+                    self.assertEqual(reasons[1], reasons[0])
+
+    def test_a_message_waits_while_the_engine_cannot_answer_and_not_forever(self):
+        body = {"prompt": "hello", "providers": ["fake"], "repo": "no/such/folder"}
+        home = self.home(quota_auto_s=0)
+        store, recent = self._scheduled(home, "ask", body)
+        _, old = self._scheduled(home, "ask", body, age=90_000)
+        with patch.dict(os.environ, {"CHORASTRA_TEST_LATER_POLL_MS": "60"}):
+            self.start(home, engine=NO_ENGINE)
+        self.assertTrue(_wait_until(lambda: self._row(store, old)["state"] == "failed"))
+        self.assertEqual(self._row(store, old)["error"], messages.catalog("en")["err_server_down"])
+        row = self._row(store, recent)
+        self.assertEqual((row["state"], row["error"]), ("waiting", None))
+        self.assertGreater(row["due_at"], time.time() + 200)
 
     def _make_tmp(self) -> str:
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
