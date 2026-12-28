@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 
 use crate::api::{self, requests};
+use crate::compaction::CompactionState;
 use crate::config;
 use crate::keeper;
 use crate::messages::Texts;
@@ -44,6 +45,7 @@ pub struct Server {
     codes: Mutex<HashMap<String, Instant>>,
     worker: Arc<Worker>,
     live: Arc<Live>,
+    compaction: Arc<CompactionState>,
 }
 
 impl Server {
@@ -64,6 +66,7 @@ impl Server {
             codes: Mutex::default(),
             worker,
             live: Arc::default(),
+            compaction: Arc::default(),
         };
         Ok((listener, Arc::new(server)))
     }
@@ -199,7 +202,7 @@ impl Server {
             "/api/ficha" => api::write_brief(home, body),
             "/api/project-init" => api::init::apply(home, body),
             "/api/provider-setup" => api::setup::act(home, body, &self.worker),
-            "/api/compaction" => api::compaction::act(home, body),
+            "/api/compaction" => api::compaction::act(home, body, &self.compaction),
             "/api/project-bundle/import" => api::downloads::import(home, body, request.field("project").as_deref()),
             _ => None,
         };
