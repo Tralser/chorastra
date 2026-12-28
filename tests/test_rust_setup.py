@@ -121,6 +121,7 @@ class TestProviderSetupRoutes(RustServerCase):
             for path, body in (*steps, *engine_steps):
                 status, raw, headers = http_request(url, path, body=body, token=token, timeout=30)
                 hdrs = {k: v for k, v in headers.items() if k not in IGNORED}
+                raw = re.sub(rb'"age_min": [1-9]\b', b'"age_min": 1', raw)      # one program answers later than the other
                 seq.append((status, raw, hdrs))
             traces.append(seq)
             files.append(_normalize_files(home))
