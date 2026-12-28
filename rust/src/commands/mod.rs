@@ -110,8 +110,8 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
         ["usage", ref args @ ..] => return finish_text(usage::cmd_usage(args, &home(), plain), &home(), plain),
         ["report", ref args @ ..] => return finish_text(report::cmd_report(args, &home(), plain), &home(), plain),
         ["reassign", ref args @ ..] => return reassign::reassign(args, &home(), plain),
-        ["setup", ref args @ ..] => return setup::setup(args, &home(), plain),
-        ["init" | "nuevo", ref args @ ..] => return init::init(args, &home(), plain),
+        ["setup", ref args @ ..] => return finish(setup::setup(args, &home(), plain), &home(), plain),
+        ["init" | "nuevo", ref args @ ..] => return finish(init::init(args, &home(), plain), &home(), plain),
         ["console" | "consola", ref args @ ..] => return crate::console::loop_run::cmd_console(args, &home(), plain),
         _ => {}
     }

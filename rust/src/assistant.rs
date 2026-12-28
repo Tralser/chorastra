@@ -504,18 +504,16 @@ fn move_file(src: &Path, dest: &Path, touched: &mut bool) -> io::Result<()> {
 /// Rejects protected folders before touching disk; once anything is written, errors stay in Rust.
 pub fn apply(root: &Path, diag: &Diagnosis, approved: &BTreeSet<usize>, rules: &Rules, texts: &Texts) -> Result<Vec<Outcome>, ApplyError> {
     if !rules.allows(root) {
-        return Err(ApplyError::HandOver);
+        return Err(ApplyError::Policy(texts.with("err_folder_protected", &[("path", &root.to_string_lossy())])));
     }
     let mut outcomes = Vec::new();
     let mut touched = false;
-    let outside = |rel: &str, touched: bool| {
-        if touched { ApplyError::Policy(texts.with("err_path_outside", &[("path", rel)])) } else { ApplyError::HandOver }
-    };
+    let outside = |rel: &str| ApplyError::Policy(texts.with("err_path_outside", &[("path", rel)]));
 
     for prop in diag.proposals.iter().filter(|p| approved.contains(&p.n)) {
         match &prop.kind {
             ProposalKind::Create { content } => {
-                let dest = inside(root, &prop.path).ok_or_else(|| outside(&prop.path, touched))?;
+                let dest = inside(root, &prop.path).ok_or_else(|| outside(&prop.path))?;
                 if dest.exists() {
                     outcomes.push(Outcome { n: prop.n, done: false, detail: texts.with("init_res_exists", &[("path", &prop.path)]) });
                     continue;
@@ -534,8 +532,8 @@ pub fn apply(root: &Path, diag: &Diagnosis, approved: &BTreeSet<usize>, rules: &
                 outcomes.push(Outcome { n: prop.n, done: true, detail: texts.with("init_res_created", &[("path", &prop.path)]) });
             }
             ProposalKind::Move { origin, dest: dest_rel } => {
-                let src = inside(root, origin).ok_or_else(|| outside(origin, touched))?;
-                let dest = inside(root, dest_rel).ok_or_else(|| outside(dest_rel, touched))?;
+                let src = inside(root, origin).ok_or_else(|| outside(origin))?;
+                let dest = inside(root, dest_rel).ok_or_else(|| outside(dest_rel))?;
                 if !src.exists() {
                     outcomes.push(Outcome { n: prop.n, done: false, detail: texts.with("init_res_missing_src", &[("path", origin)]) });
                     continue;

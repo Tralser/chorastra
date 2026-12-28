@@ -5,47 +5,44 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use super::given::{Given, Known};
-use super::{print, refuse};
+use super::print;
 use crate::assistant::{ApplyError, Diagnosis, Outcome, apply, diagnose, resolve_folder};
 use crate::config;
 use crate::messages::Texts;
+use crate::outcome::{Answer, Defer, Stop, py_repr_str};
 use crate::send::files::Rules;
 use crate::term::{Icon, Row, Theme, Tone};
 use crate::text::is_space;
 
 const KNOWN: [Known; 4] = [("--approve", "approve", true), ("--aprobar", "approve", true), ("--yes", "yes", false), ("--si", "yes", false)];
 
-pub fn init(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
-    let given = Given::parse(words, 1..=1, &KNOWN)?;
-    config::sound(home)?;
+pub fn init(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
+    let given = Given::parse_raw(words, 1..=1, &KNOWN).defer()?;
+    config::checked(home)?;
     let texts = Texts::of(config::language(home));
-    let root = resolve_folder(Path::new(given.places[0]))?;
-    let diag = diagnose(&root, texts)?;
+    let root = resolve_folder(Path::new(given.places[0])).defer()?;
+    let diag = diagnose(&root, texts).defer()?;
 
-    let raw_approve = given.one("approve");
+    let raw_approve = given.one("approve").filter(|s| !s.is_empty());
     let approved = match raw_approve {
-        Some(raw) => parse_approve(raw)?,
+        Some(raw) => parse_approve(raw, texts)?,
         None => BTreeSet::new(),
     };
-    if approved.iter().any(|n| !diag.proposals.iter().any(|prop| prop.n == *n)) {
-        return None;
-    }
+    check_known(&approved, &diag, texts)?;
 
     let confirmed = given.has("yes");
     let outcomes = if confirmed && !approved.is_empty() {
         // Re-diagnose immediately before writing so proposals reflect the folder's current state.
-        let fresh = diagnose(&root, texts)?;
-        if approved.iter().any(|n| !fresh.proposals.iter().any(|prop| prop.n == *n)) {
-            return None;
-        }
-        let rules = Rules::read(home)?;
+        let fresh = diagnose(&root, texts).defer()?;
+        check_known(&approved, &fresh, texts)?;
+        let rules = Rules::read_checked(home)?;
         match apply(&root, &fresh, &approved, &rules, texts) {
             Ok(outcomes) => Some(outcomes),
-            Err(ApplyError::HandOver) => return None,
-            Err(ApplyError::Policy(why)) => return Some(refuse(&why, texts, plain)),
+            Err(ApplyError::HandOver) => return Err(Stop::Defer),
+            Err(ApplyError::Policy(why)) => return Err(Stop::Refuse(why)),
             Err(ApplyError::Io(why)) => {
                 eprintln!("{why}");
-                return Some(ExitCode::from(1));
+                return Ok(ExitCode::from(1));
             }
         }
     } else {
@@ -63,19 +60,29 @@ pub fn init(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
     } else if let Some(outcomes) = outcomes {
         append_results(&mut out, &outcomes, texts, &theme);
     }
-    Some(print(&out.join("\n")))
+    Ok(print(&out.join("\n")))
 }
 
-fn parse_approve(raw: &str) -> Option<BTreeSet<usize>> {
+fn check_known(approved: &BTreeSet<usize>, diag: &Diagnosis, texts: &Texts) -> Answer<()> {
+    let unknown: Vec<usize> = approved.iter().copied().filter(|n| !diag.proposals.iter().any(|prop| prop.n == *n)).collect();
+    if !unknown.is_empty() {
+        let shown = format!("{unknown:?}");
+        return Err(Stop::refuse(texts, "cli_new_err_unknown_proposals", &[("items", &shown)]));
+    }
+    Ok(())
+}
+
+fn parse_approve(raw: &str, texts: &Texts) -> Answer<BTreeSet<usize>> {
     let mut out = BTreeSet::new();
     for part in raw.split(',') {
         let part = part.trim_matches(is_space);
         if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
+            let shown = py_repr_str(raw).defer()?;
+            return Err(Stop::refuse(texts, "cli_new_err_approve_fmt", &[("raw", &shown)]));
         }
-        out.insert(part.parse().ok()?);
+        out.insert(part.parse().defer()?);
     }
-    Some(out)
+    Ok(out)
 }
 
 fn render(diag: &Diagnosis, texts: &Texts, theme: &Theme) -> Vec<String> {
@@ -121,10 +128,11 @@ mod tests {
 
     #[test]
     fn approve_list_accepts_digits_and_rejects_noise() {
-        assert_eq!(parse_approve("1"), Some(BTreeSet::from([1])));
-        assert_eq!(parse_approve(" 1 , 3 , 1 "), Some(BTreeSet::from([1, 3])));
+        let texts = Texts::of("en");
+        assert_eq!(parse_approve("1", texts), Ok(BTreeSet::from([1])));
+        assert_eq!(parse_approve(" 1 , 3 , 1 ", texts), Ok(BTreeSet::from([1, 3])));
         for bad in ["", " ", "1,x", ",1", "1,", "-1", "1.0", "١"] {
-            assert_eq!(parse_approve(bad), None, "{bad:?}");
+            assert!(matches!(parse_approve(bad, texts), Err(Stop::Refuse(_))), "{bad:?}");
         }
     }
 }

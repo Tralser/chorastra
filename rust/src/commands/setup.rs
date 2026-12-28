@@ -12,9 +12,10 @@ use super::print;
 use super::settings::{keep_previous, save};
 use super::setup_interactive;
 use crate::clock::now;
-use crate::config::{self, language, owner_rules};
+use crate::config::{self, language, owner_rules_checked};
 use crate::json::pretty;
 use crate::messages::Texts;
+use crate::outcome::{Answer, Defer, Stop};
 use crate::plans;
 use crate::send::hash::whole;
 use crate::send::quota::Access;
@@ -24,7 +25,7 @@ use crate::term::{Icon, Row, Theme, Tone};
 
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
 
-pub fn setup(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
+pub fn setup(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     let known = [
         ("--check", "check", false),
         ("--json", "json", false),
@@ -33,70 +34,99 @@ pub fn setup(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
         ("--idioma", "language", true),
         ("--add-local", "add", true),
     ];
-    let given = Given::parse(words, 0..=0, &known)?;
+    let given = Given::parse_raw(words, 0..=0, &known).defer()?;
     let as_json = given.has("json");
     let wanted = given.one("language");
     if !wanted.is_none_or(|language| matches!(language, "en" | "es")) {
-        return None;
+        return Err(Stop::Defer);
     }
-    let session = Session::open(home)?;
-    // All that can be refused is looked at before anything is written.
-    let added = match given.one("add") {
-        Some(model) => Some((model, profile(&session, home, model)?)),
+    let session = Session::open_checked(home)?;
+    let add_model = given.one("add").filter(|m| !m.is_empty());
+    // Probe Ollama before saving `--language` so an unreachable Ollama defers cleanly without partial writes.
+    // Once Ollama responds, `--language` persists and prints first (matching Python `setup_cli.cmd_setup`),
+    // and then an unknown or excluded `--add-local` model is refused in the updated installation language.
+    let add_check = match add_model {
+        Some(model) => {
+            let excluded = owner_rules_checked(home, "excluded_local_models")?;
+            let models = served(OLLAMA.url, OLLAMA.style, PATIENCE, &|name| excluded.contains(&name.to_lowercase())).defer()?;
+            Some((model, models))
+        }
         None => None,
     };
     let path = home.join("config.json");
     let mut said = Vec::new();
     let mut settings = session.settings.clone();
     if let Some(wanted) = wanted {
-        keep_previous(&path)?;
+        keep_previous(&path).defer()?;
         settings.insert("language".into(), wanted.into());
-        save(&path, settings.clone())?;
+        save(&path, settings.clone()).defer()?;
         let texts = Texts::of(wanted);
-        said.push(texts.with("cli_setup_saved_lang", &[("lang", language_name(wanted, texts))]));
-    }
-    let texts = Texts::of(language(home));
-    if let Some((model, (name, models))) = added {
-        if let Some(models) = models {
-            keep_previous(&path)?;
-            settings.insert("local_models".into(), models);
-            save(&path, settings)?;
+        if !as_json {
+            let line = texts.with("cli_setup_saved_lang", &[("lang", language_name(wanted, texts))]);
+            if add_check.as_ref().is_some_and(|(m, models)| !models.iter().any(|one| one == m)) {
+                let _ = print(&line);
+            } else {
+                said.push(line);
+            }
         }
+    }
+    if let Some((model, models)) = add_check {
+        if !models.iter().any(|name| name == model) {
+            return Err(Stop::install(home, "err_setup_model", &[]));
+        }
+        let mut known = local_models(&session).defer()?;
+        let address = format!("{}/api/chat", OLLAMA.url);
+        let name =
+            if let Some(same) = known.iter().find(|one| one["style"] == OLLAMA.style && one["model"] == model && one["url"] == address) {
+                same["name"].as_str().defer()?.to_owned()
+            } else {
+                let name = format!("ollama-{}", &whole(model)[..10]);
+                if known.iter().any(|one| one["name"] == name) {
+                    return Err(Stop::install(home, "err_local_name", &[]));
+                }
+                known.push(json!({"name": name, "url": OLLAMA.url, "model": model, "style": OLLAMA.style, "vision": false}));
+                keep_previous(&path).defer()?;
+                settings.insert("local_models".into(), known.into());
+                save(&path, settings).defer()?;
+                name
+            };
+        let texts = Texts::of(language(home));
         said.push(texts.with("cli_setup_saved_local", &[("provider", &name), ("model", model)]));
     }
 
-    let session = Session::open(home)?;
-    let found = inspect(&session, home, false)?;
+    let session = Session::open_checked(home)?;
+    let _ = owner_rules_checked(home, "excluded_local_models")?;
+    let found = inspect(&session, home, false).defer()?;
     if as_json {
         let mut all = json!({"language": language(home)});
-        let next = next_step(&found, session.texts)?;
-        all.as_object_mut()?.extend(found.as_object()?.clone());
+        let next = next_step(&found, session.texts).defer()?;
+        all.as_object_mut().defer()?.extend(found.as_object().defer()?.clone());
         all["next_step"] = next.into();
-        return Some(print(&pretty(&all)));
+        return Ok(print(&pretty(&all)));
     }
     let theme = Theme::for_stdout(plain);
-    said.push(draw(&found, language(home), session.texts, &theme)?);
+    said.push(draw(&found, language(home), session.texts, &theme).defer()?);
     let interactive = should_prompt(&given, std::io::stdin().is_terminal());
     let code = print(&said.join("\n"));
     if !interactive || code != ExitCode::SUCCESS {
-        return Some(code);
+        return Ok(code);
     }
     let _ = print("");
     let Some(changed) = setup_interactive::run_on_terminal(home, &found) else {
-        return Some(ExitCode::from(1));
+        return Ok(ExitCode::from(1));
     };
     if changed {
         let _ = print("");
-        let Some(session) = Session::open(home) else { return Some(ExitCode::from(1)) };
-        let Some(refreshed) = inspect(&session, home, false) else { return Some(ExitCode::from(1)) };
-        let Some(rendered) = draw(&refreshed, language(home), session.texts, &theme) else { return Some(ExitCode::from(1)) };
-        return Some(print(&rendered));
+        let Some(session) = Session::open(home) else { return Ok(ExitCode::from(1)) };
+        let Some(refreshed) = inspect(&session, home, false) else { return Ok(ExitCode::from(1)) };
+        let Some(rendered) = draw(&refreshed, language(home), session.texts, &theme) else { return Ok(ExitCode::from(1)) };
+        return Ok(print(&rendered));
     }
-    Some(ExitCode::SUCCESS)
+    Ok(ExitCode::SUCCESS)
 }
 
 fn should_prompt(given: &Given, is_tty: bool) -> bool {
-    !given.has("check") && !given.has("json") && given.one("language").is_none() && given.one("add").is_none() && is_tty
+    !given.has("check") && !given.has("json") && given.one("language").is_none() && given.one("add").is_none_or(str::is_empty) && is_tty
 }
 
 /// Update one setting in `config.json` after preserving its previous bytes under `backups/`.
@@ -142,14 +172,8 @@ fn save_local_from(home: &Path, model: &str, url: &str) -> Option<String> {
     Some(name)
 }
 
-/// The provider for a model of Ollama, and the local models with it when it is a new one. Nothing when Ollama does not
-/// have the model.
-pub fn profile(session: &Session, home: &Path, model: &str) -> Option<(String, Option<Value>)> {
-    profile_from(session, home, model, OLLAMA.url)
-}
-
 fn profile_from(session: &Session, home: &Path, model: &str, url: &str) -> Option<(String, Option<Value>)> {
-    let excluded = owner_rules(home, "excluded_local_models")?;
+    let excluded = owner_rules_checked(home, "excluded_local_models").ok()?;
     let models = served(url, OLLAMA.style, PATIENCE, &|name| excluded.contains(&name.to_lowercase()))?;
     models.iter().find(|name| *name == model)?;
     let mut known = local_models(session)?;
