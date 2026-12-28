@@ -13,6 +13,7 @@ use crate::clock::{now, plain_minute};
 use crate::db::Cell;
 use crate::engine;
 use crate::json::object;
+use crate::outcome::{Answer, Defer, Stop};
 use crate::send::files::git;
 use crate::session::Session;
 use crate::term::{Theme, Tone};
@@ -23,30 +24,30 @@ const KINDS: [&str; 6] = ["objective", "rule", "next", "blocker", "decision", "e
 const USED: [&str; 5] = ["input_total", "input_cached", "input_uncached", "output", "reasoning"];
 const PATIENCE: Duration = Duration::from_secs(60);
 
-pub fn handoff(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
+pub fn handoff(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     let writes = match words {
         [] => false,
         ["--write"] => true,
-        _ => return None,
+        _ => return Err(Stop::Defer),
     };
-    let session = Session::open(home)?;
+    let session = Session::open_checked(home)?;
     let checkout = engine::package_root().filter(|root| root.join(".git").exists() && root.join("pyproject.toml").is_file());
     let checkout = checkout.and_then(|root| std::path::absolute(root).ok());
-    let folder = checkout.clone().or_else(|| std::env::current_dir().ok())?;
-    let text = Cleaner::new(home)?.clean(&written(&session, &folder)?);
+    let folder = checkout.clone().or_else(|| std::env::current_dir().ok()).defer()?;
+    let text = Cleaner::new(home).defer()?.clean(&written(&session, &folder).defer()?);
     if !writes {
-        return Some(print(&text));
+        return Ok(print(&text));
     }
     let folder: PathBuf = match checkout {
         Some(root) => Some(root.join("privado")).filter(|private| private.is_dir()).unwrap_or(root),
         None => home.to_path_buf(),
     };
     let path = folder.join(FILE);
-    std::fs::write(&path, if cfg!(windows) { text.replace('\n', "\r\n") } else { text }).ok()?;
+    std::fs::write(&path, if cfg!(windows) { text.replace('\n', "\r\n") } else { text }).defer()?;
     let (texts, theme) = (session.texts, Theme::for_stdout(plain));
     let mut out = vec![theme.header(texts.get("cli_handoff_title"), texts.get("cli_zero_tokens")), String::new()];
-    out.extend(theme.summary(&texts.with("cli_handoff_written", &[("path", path.to_str()?)]), Tone::Cyan));
-    Some(print(&out.join("\n")))
+    out.extend(theme.summary(&texts.with("cli_handoff_written", &[("path", path.to_str().defer()?)]), Tone::Cyan));
+    Ok(print(&out.join("\n")))
 }
 
 fn written(session: &Session, folder: &Path) -> Option<String> {

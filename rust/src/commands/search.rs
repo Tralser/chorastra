@@ -1,39 +1,28 @@
 //! Chats that contain every word, in any order. "Quoted words" stay together.
 
 use std::collections::HashMap;
+use std::path::Path;
 
 use serde_json::{Value, json};
 
-use super::{Session, count, shown, value as word};
+use super::given::Given;
+use super::{Session, shown};
 use crate::chats::is_name;
 use crate::db::Cell;
 use crate::json::from_cell;
+use crate::outcome::{Answer, Defer, Stop};
 use crate::term::{Icon, Row, Theme, Tone};
 use crate::text::{fold, is_space, squeeze};
 
 const AROUND: usize = 60;
 
-pub struct SearchArgs {
+struct SearchArgs {
     needles: Vec<String>,
     project: Option<String>,
     limit: usize,
 }
 
 impl SearchArgs {
-    pub fn parse(args: &[&str]) -> Option<Self> {
-        let (mut text, mut project, mut limit) = (None, None, 30);
-        let mut args = args.iter();
-        while let Some(arg) = args.next() {
-            match *arg {
-                "--project" => project = Some(word(args.next()?).filter(|name| is_name(name))?.to_owned()),
-                "-n" => limit = count(args.next()?).filter(|&n| n > 0)?,
-                _ if text.is_none() => text = Some(word(arg)?),
-                _ => return None,
-            }
-        }
-        Self::new(text?, project, limit as usize)
-    }
-
     /// Nothing for a search that is too short, which the engine explains.
     fn new(text: &str, project: Option<String>, limit: usize) -> Option<Self> {
         let text = text.trim_matches(is_space);
@@ -41,6 +30,35 @@ impl SearchArgs {
         let long = |text: &str| text.chars().nth(1).is_some();
         (long(text) && needles.iter().any(|needle| long(needle))).then_some(SearchArgs { needles, project, limit })
     }
+}
+
+pub fn run(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
+    let given = Given::parse_raw(words, 1..=1, &[("--project", "project", true), ("-n", "limit", true)]).defer()?;
+    let limit = match given.one("limit") {
+        Some(raw) => raw.parse::<i64>().defer()?,
+        None => 30,
+    };
+    let session = Session::open_checked(home)?;
+    let query = given.places[0].trim_matches(is_space);
+    if query.chars().nth(1).is_none() {
+        return Err(Stop::install(home, "err_search_short", &[]));
+    }
+    let project = match given.one("project") {
+        Some(name) if !is_name(name) => return Err(Stop::install(home, "err_project", &[("name", name)])),
+        Some(name) => Some(name.to_owned()),
+        None => None,
+    };
+    let theme = Theme::for_stdout(plain);
+    if limit <= 0 {
+        return Ok(render(&[], &session, &theme));
+    }
+    let needles = needles(&fold(query));
+    if !needles.iter().any(|needle| needle.chars().nth(1).is_some()) {
+        return Err(Stop::install(home, "err_search_short", &[]));
+    }
+    let args = SearchArgs { needles, project, limit: usize::try_from(limit).defer()? };
+    let hits = find(&args, &session).defer()?;
+    Ok(render(&hits, &session, &theme))
 }
 
 fn needles(text: &str) -> Vec<String> {
@@ -130,17 +148,15 @@ fn find(args: &SearchArgs, session: &Session) -> Option<Vec<Hit>> {
     Some(hits)
 }
 
-pub fn search(args: &SearchArgs, session: &Session, theme: &Theme) -> Option<String> {
-    let hits = find(args, session)?;
-
+fn render(hits: &[Hit], session: &Session, theme: &Theme) -> String {
     let texts = &session.texts;
     let count = texts.count("cli_search_count", hits.len() as i64);
     let mut out = vec![theme.header(texts.get("cli_search_title"), &count), String::new()];
     if hits.is_empty() {
         out.push(theme.nothing(texts.get("cli_search_empty")));
-        return Some(out.join("\n"));
+        return out.join("\n");
     }
-    for hit in &hits {
+    for hit in hits {
         let look = Row { name_width: 20, name_tone: Tone::Brass, detail_tone: Tone::Muted };
         let chat = format!("{}/{}", shown(&hit.chat[0]), shown(&hit.chat[1]));
         let about = format!("[{}]{}", hit.place, hit.task.as_ref().map(|task| format!(" {task}")).unwrap_or_default());
@@ -149,7 +165,7 @@ pub fn search(args: &SearchArgs, session: &Session, theme: &Theme) -> Option<Str
     }
     out.push(String::new());
     out.extend(theme.summary(&count, Tone::Cream));
-    Some(out.join("\n"))
+    out.join("\n")
 }
 
 /// The text around the first place where `needle` appears.
@@ -188,7 +204,7 @@ mod tests {
     fn quoted_words_stay_together() {
         assert_eq!(needles("one \"two  three\" fo\"ur"), ["one", "two three", "fo", "ur"]);
         assert_eq!(needles("\"\"abc\""), ["abc"]);
-        assert!(SearchArgs::parse(&["a b"]).is_none() && SearchArgs::parse(&["ab", "--project", "-x"]).is_none());
+        assert!(SearchArgs::new("a b", None, 30).is_none());
     }
 
     #[test]

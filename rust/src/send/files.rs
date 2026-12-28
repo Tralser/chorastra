@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use super::hash;
 use super::quota::{Answer, wait_for};
 use crate::map::map;
+use crate::outcome::{self, Defer};
 use crate::plans;
 use crate::server::worker::without_window;
 use crate::text::{is_space, length, lines};
@@ -37,9 +38,13 @@ pub struct Rules {
 
 impl Rules {
     pub fn read(home: &Path) -> Option<Self> {
-        let protected = crate::config::owner_rules(home, "components")?.iter().map(|name| fold(name)).collect();
-        let home = real(home)?;
-        Some(Rules { protected, attachments: home.join("adjuntos"), copies: home.join("work") })
+        Self::read_checked(home).ok()
+    }
+
+    pub fn read_checked(home: &Path) -> outcome::Answer<Self> {
+        let protected = crate::config::owner_rules_checked(home, "components")?.iter().map(|name| fold(name)).collect();
+        let home = real(home).defer()?;
+        Ok(Rules { protected, attachments: home.join("adjuntos"), copies: home.join("work") })
     }
 
     pub fn allows(&self, path: &Path) -> bool {

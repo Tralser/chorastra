@@ -54,6 +54,7 @@ use crate::config::home;
 use crate::db::{Cell, Db, Error};
 use crate::json::float;
 use crate::messages::Texts;
+use crate::outcome::{finish, finish_text};
 use crate::send::quota::read_all;
 use crate::send::store::change;
 use crate::session::Session;
@@ -81,9 +82,18 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
         ["backup", ref args @ ..] => return backup::backup(args, &home(), plain),
         ["brief", ref args @ ..] => return brief::brief(args, &home(), plain),
         ["check", ref args @ ..] => return check::check(args, &home(), plain),
-        ["context", ref args @ ..] => return context::context(args, &home(), plain),
+        ["context", ref args @ ..] => return finish(context::context(args, &home(), plain), &home(), plain),
         ["follow", ref args @ ..] => return follow::follow(args, &home(), plain),
-        ["handoff", ref args @ ..] => return handoff::handoff(args, &home(), plain),
+        ["handoff", ref args @ ..] => return finish(handoff::handoff(args, &home(), plain), &home(), plain),
+        ["list", ref args @ ..] => return finish_text(lists::list_cmd(args, &home(), plain), &home(), plain),
+        ["sessions", ref args @ ..] => return finish_text(lists::sessions_cmd(args, &home(), plain), &home(), plain),
+        ["show", ref args @ ..] => return finish_text(show::run(args, &home(), plain), &home(), plain),
+        ["search", ref args @ ..] => return finish_text(search::run(args, &home(), plain), &home(), plain),
+        ["note", ref args @ ..] => return finish_text(notes::cmd_note(args, &home(), plain), &home(), plain),
+        ["memory", ref args @ ..] => return finish_text(notes::cmd_memory(args, &home(), plain), &home(), plain),
+        ["today", ref args @ ..] => return finish_text(today::cmd_today(args, &home(), plain), &home(), plain),
+        ["reconcile", ref args @ ..] => return finish_text(tasks::reconcile_cmd(args, &home(), plain), &home(), plain),
+        ["map", ref args @ ..] => return finish(map::map(args, &home(), plain), &home(), plain),
         ["local-models", ref args @ ..] => return local_models::models(args, &home(), plain),
         ["reassign", ref args @ ..] => return reassign::reassign(args, &home(), plain),
         ["setup", ref args @ ..] => return setup::setup(args, &home(), plain),
@@ -102,13 +112,6 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
     }
     let theme = || Theme::for_stdout(plain);
     let text = match rest[..] {
-        ["list", ref args @ ..] => lists::list(&lists::ListArgs::parse(args)?, &Session::open(&home())?, &theme())?,
-        ["sessions"] => lists::sessions(&Session::open(&home())?, &theme())?,
-        ["show", "--json", task] | ["show", task, "--json"] => show::json(value(task)?, &Session::open(&home())?)?,
-        ["show", task] => show::show(value(task)?, &Session::open(&home())?, &theme())?,
-        ["search", ref args @ ..] => search::search(&search::SearchArgs::parse(args)?, &Session::open(&home())?, &theme())?,
-        ["today"] => today::today(&Session::open(&home())?, &theme())?,
-        ["today", "--json"] => today::json(&Session::open(&home())?)?,
         ["quota"] | ["quota", "show"] => quota::quota(&Session::open(&home())?, &theme())?,
         ["quota", "--refresh"] | ["quota", "show", "--refresh"] | ["quota", "--refresh", "show"] => {
             let session = Session::open(&home())?;
@@ -119,11 +122,6 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
         ["models", ref args @ ..] => models::models(args, &Session::open(&home())?, &home(), &theme())?,
         ["usage", ref args @ ..] => usage::usage(&usage::UsageArgs::parse(args)?, &Session::open(&home())?, &home(), &theme())?,
         ["report", ref args @ ..] => report::report(&report::ReportArgs::parse(args)?, &Session::open(&home())?, &theme())?,
-        ["note", "list"] => notes::list("chorastra", &Session::open(&home())?, &theme())?,
-        ["note", "list", "--project", project] => notes::list(value(project)?, &Session::open(&home())?, &theme())?,
-        ["note", "show", id] => notes::show(id, &Session::open(&home())?, &theme())?,
-        ["memory", "pending"] => notes::pending(&Session::open(&home())?, &theme())?,
-        ["memory", "brief", ref args @ ..] => notes::brief(&notes::BriefArgs::parse(args)?, &Session::open(&home())?, &theme())?,
         ["approvals", ref args @ ..] => permissions::approvals(args, &Session::open(&home())?, &theme())?,
         ["permissions", ref args @ ..] => return permissions::permissions(args, &home(), plain),
         ["changes", ref args @ ..] => return review::changes(args, &home(), plain),
@@ -133,7 +131,6 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
         ["orchestrator", ref args @ ..] => plan::orchestrator(args, &Session::open(&home())?, &home(), &theme())?,
         ["commit-task", ref args @ ..] => return commit::commit(args, &home(), plain),
         ["approve-plan", ref args @ ..] => return agent::approve_plan(args, &home(), plain),
-        ["map", ref args @ ..] => return map::map(args, &home(), plain),
         _ => return None,
     };
     Some(print(&text))
@@ -147,10 +144,6 @@ fn decided(words: &[&str], home: &Path, is_plain: bool) -> Option<String> {
         ["cancel", ref args @ ..] => tasks::cancel(args, &session()?, &theme),
         ["dismiss", ref args @ ..] => tasks::dismiss(args, &session()?, &theme),
         ["verdict", ref args @ ..] => tasks::verdict(args, &session()?, home, &theme),
-        ["reconcile"] => tasks::reconcile(&session()?, &theme),
-        ["note", "add", ref args @ ..] => notes::add(args, &session()?, &theme),
-        ["note", "close", id] => notes::close(id, &session()?, &theme),
-        ["memory", action @ ("accept" | "reject"), id] => notes::decide(action, id, &session()?, &theme),
         ["account", "set", ref args @ ..] => account::set(args, &session()?, &theme),
         ["quota", "set", ref args @ ..] => quota::set(args, &session()?, &theme),
         ["settings", ref args @ ..] => settings::settings(args, &session()?, home, &theme),
@@ -194,7 +187,7 @@ fn count(word: &str) -> Option<i64> {
     word.bytes().all(|b| b.is_ascii_digit()).then(|| word.parse().ok())?
 }
 
-fn print(text: &str) -> ExitCode {
+pub(crate) fn print(text: &str) -> ExitCode {
     let text = if cfg!(windows) { text.replace('\n', "\r\n") + "\r\n" } else { format!("{text}\n") };
     let mut out = stdout().lock();
     match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
@@ -204,7 +197,7 @@ fn print(text: &str) -> ExitCode {
 }
 
 /// Say why something that is already recorded could not go on.
-fn refuse(why: &str, texts: &Texts, is_plain: bool) -> ExitCode {
+pub(crate) fn refuse(why: &str, texts: &Texts, is_plain: bool) -> ExitCode {
     let theme = Theme::for_stderr(is_plain);
     let look = Row { name_width: 9, name_tone: Tone::Error, detail_tone: Tone::Cream };
     let lines = theme.row(&theme.icon(Icon::Error), texts.get("cli_rejected_word"), why, &look);

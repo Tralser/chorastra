@@ -7,6 +7,9 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use crate::engine;
+use crate::messages::Texts;
+use crate::outcome::{Answer, Defer, Stop, py_repr_value};
+use crate::send::files::real;
 
 fn absolute(name: &str) -> Option<PathBuf> {
     env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute())
@@ -73,75 +76,220 @@ fn system_language() -> String {
 
 /// The settings when this program knows every one of them to be right. Otherwise the engine explains what is wrong.
 pub fn sound(home: &Path) -> Option<Map<String, Value>> {
-    let settings = read(home)?;
-    let is_bool = |key: &str| settings.get(key).is_none_or(Value::is_boolean);
-    let number = |key: &str, valid: fn(f64) -> bool| settings.get(key).is_none_or(|v| v.as_f64().is_some_and(valid));
-    let sound = is_bool("allow_commercial")
-        && is_bool("auto_commercial")
-        && number("quota_reserve_pct", |n| (0.0..=100.0).contains(&n))
-        && number("context_char_budget", |n| n > 0.0)
-        && number("timeout_s", |n| n > 0.0)
-        && settings.get("providers").is_none_or(|p| p.as_object().is_some_and(|all| all.values().all(sound_provider)))
-        && settings.get("local_models").is_none_or(sound_models);
-    sound.then_some(settings)
+    checked(home).ok()
+}
+
+/// Validate `config.json` with the exact rules and order of `policy.load_config` and `local_models.profiles`.
+/// Missing files and JSON syntax errors defer to Python (which creates defaults or formats `JSONDecodeError`).
+pub fn checked(home: &Path) -> Answer<Map<String, Value>> {
+    let bytes = std::fs::read(home.join("config.json")).defer()?;
+    let parsed: Value = serde_json::from_slice(&bytes).defer()?;
+    let Value::Object(settings) = parsed else {
+        return Err(Stop::install(home, "policy_err_config_providers", &[]));
+    };
+    let texts = Texts::of(language_of(&settings));
+    if let Some(providers) = settings.get("providers")
+        && !providers.is_object()
+    {
+        return Err(Stop::refuse(texts, "policy_err_config_providers", &[]));
+    }
+    for key in ["allow_commercial", "auto_commercial"] {
+        if let Some(value) = settings.get(key)
+            && !value.is_boolean()
+        {
+            let shown = py_repr_value(value).defer()?;
+            return Err(Stop::refuse(texts, "policy_err_config_bool", &[("setting", key), ("value", &shown)]));
+        }
+    }
+    if let Some(reserve) = settings.get("quota_reserve_pct")
+        && reserve.as_f64().is_none_or(|n| !(0.0..=100.0).contains(&n))
+    {
+        return Err(Stop::refuse(texts, "policy_err_config_reserve", &[]));
+    }
+    for key in ["context_char_budget", "timeout_s"] {
+        if let Some(value) = settings.get(key)
+            && value.as_f64().is_none_or(|n| n <= 0.0)
+        {
+            return Err(Stop::refuse(texts, "policy_err_config_positive", &[("setting", key)]));
+        }
+    }
+    if let Some(providers) = settings.get("providers").and_then(Value::as_object) {
+        let mut bad = Vec::new();
+        for (name, provider) in providers {
+            if let Err(err) = check_provider(texts, name, provider) {
+                bad.push(err);
+            }
+        }
+        // `serde_json::Map` sorts keys alphabetically while Python keeps insertion order: defer if two providers fail.
+        match bad.len() {
+            0 => {}
+            1 => return Err(bad.remove(0)),
+            _ => return Err(Stop::Defer),
+        }
+    }
+    if let Some(models) = settings.get("local_models") {
+        check_local_models(home, models)?;
+    } else if settings.get("ollama_model").is_some_and(|v| !v.is_null() && v.as_str() != Some("")) {
+        return Err(Stop::Defer);
+    }
+    Ok(settings)
+}
+
+fn language_of(settings: &Map<String, Value>) -> &'static str {
+    match settings.get("language").and_then(Value::as_str) {
+        Some("es") => "es",
+        Some("en") => "en",
+        _ if system_language().to_lowercase().starts_with("es") => "es",
+        _ => "en",
+    }
+}
+
+fn check_provider(texts: &Texts, name: &str, provider: &Value) -> Answer<()> {
+    let known = |class: &Value| matches!(class.as_str(), Some("public" | "synthetic" | "personal" | "work"));
+    if !provider.is_object() || !provider.get("enabled").is_some_and(Value::is_boolean) {
+        return Err(Stop::refuse(texts, "policy_err_provider_bool", &[("name", name), ("field", "enabled")]));
+    }
+    if provider.get("auto").is_some_and(|v| !v.is_boolean()) {
+        return Err(Stop::refuse(texts, "policy_err_provider_bool", &[("name", name), ("field", "auto")]));
+    }
+    let data = provider.get("data").and_then(Value::as_array);
+    if data.is_none_or(|classes| !classes.iter().all(known)) {
+        let classes = "('public', 'synthetic', 'personal', 'work')";
+        return Err(Stop::refuse(texts, "policy_err_provider_data", &[("name", name), ("classes", classes)]));
+    }
+    Ok(())
+}
+
+/// Validate `local_models` matching `local_models.profiles` in exact order.
+pub fn check_local_models(home: &Path, models: &Value) -> Answer<()> {
+    let Some(list) = models.as_array() else {
+        return Err(Stop::install(home, "err_local_list", &[]));
+    };
+    let mut used = HashSet::new();
+    for entry in list {
+        if !entry.is_object() {
+            return Err(Stop::install(home, "err_local_object", &[]));
+        }
+        let name = entry.get("name").and_then(Value::as_str);
+        let valid_name = name.is_some_and(|n| {
+            (1..=20).contains(&n.len())
+                && n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                && !n.starts_with("fake")
+                && !matches!(n, "auto" | "codex" | "claude" | "agy" | "agy-claude")
+                && !used.contains(n)
+        });
+        let Some(name) = name.filter(|_| valid_name) else {
+            return Err(Stop::install(home, "err_local_name", &[]));
+        };
+        let model = entry.get("model").and_then(Value::as_str);
+        if model.is_none_or(|m| m.trim_matches(crate::text::is_space).is_empty() || m.contains('\0')) {
+            return Err(Stop::install(home, "err_local_model_id", &[("name", name)]));
+        }
+        let style = entry.get("style").and_then(Value::as_str);
+        let vision = entry.get("vision").is_some_and(Value::is_boolean);
+        if !matches!(style, Some("ollama" | "openai")) || !vision {
+            return Err(Stop::install(home, "err_local_style", &[("name", name)]));
+        }
+        match entry.get("url").and_then(Value::as_str) {
+            Some(url) => check_loopback_url(home, url)?,
+            None => return Err(Stop::install(home, "err_local_url", &[])),
+        }
+        used.insert(name);
+    }
+    Ok(())
+}
+
+/// Validate a local loopback HTTP URL matching `local_models._loopback`.
+pub fn check_loopback_url(home: &Path, url: &str) -> Answer<()> {
+    if url.contains(crate::text::is_space) {
+        return Err(Stop::install(home, "err_local_url", &[]));
+    }
+    if !sound_address(url) {
+        return Err(Stop::install(home, "err_local_url_parts", &[]));
+    }
+    Ok(())
 }
 
 /// The names in a list of `protected_paths.json`, in lower case, from this installation and from another data folder.
 /// Nothing when a file cannot be read or has another form.
 pub fn owner_rules(home: &Path, list: &str) -> Option<HashSet<String>> {
-    let mut names = HashSet::new();
+    owner_rules_checked(home, list).ok()
+}
+
+/// Checked version of `owner_rules` that refuses deterministic schema errors in `protected_paths.json`.
+pub fn owner_rules_checked(home: &Path, list: &str) -> Answer<HashSet<String>> {
+    let mut paths = Vec::new();
     for folder in [default_state(), home.to_path_buf()] {
-        let rules: Value = match std::fs::read(folder.join("protected_paths.json")) {
-            Ok(text) => serde_json::from_slice(&text).ok()?,
+        let resolved = real(&folder).unwrap_or(folder).join("protected_paths.json");
+        if !paths.contains(&resolved) {
+            paths.push(resolved);
+        }
+    }
+    let mut names = HashSet::new();
+    let mut failures = Vec::new();
+    for path in paths {
+        let raw = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
             Err(error) if error.kind() == ErrorKind::NotFound => continue,
-            Err(_) => return None,
+            Err(_) => return Err(Stop::Defer),
         };
+        let rules: Value = serde_json::from_slice(&raw).defer()?;
+        let Some(shown) = path.to_str() else {
+            return Err(Stop::Defer);
+        };
+        let Some(obj) = rules.as_object() else {
+            failures.push(Stop::install(home, "err_protection_file", &[("path", shown), ("detail", "expected a JSON object")]));
+            continue;
+        };
+        let mut failed = false;
         for key in ["components", "excluded_local_models"] {
-            for name in rules.as_object()?.get(key).map_or(Some([].as_slice()), |list| list.as_array().map(Vec::as_slice))? {
-                let name = name.as_str().filter(|name| !name.is_empty())?;
-                if key == list {
-                    names.insert(name.to_lowercase());
+            let entries = match obj.get(key) {
+                None => &[][..],
+                Some(Value::Array(items)) => items.as_slice(),
+                Some(_) => {
+                    let detail = format!("{key} must be a list of nonempty strings");
+                    failures.push(Stop::install(home, "err_protection_file", &[("path", shown), ("detail", &detail)]));
+                    failed = true;
+                    break;
+                }
+            };
+            if entries.iter().any(|item| item.as_str().is_none_or(str::is_empty)) {
+                let detail = format!("{key} must be a list of nonempty strings");
+                failures.push(Stop::install(home, "err_protection_file", &[("path", shown), ("detail", &detail)]));
+                failed = true;
+                break;
+            }
+            if key == list {
+                for item in entries {
+                    if let Some(name) = item.as_str() {
+                        names.insert(name.to_lowercase());
+                    }
                 }
             }
         }
+        let _ = failed;
     }
-    Some(names)
+    match failures.len() {
+        0 => Ok(names),
+        1 => Err(failures.remove(0)),
+        _ => Err(Stop::Defer),
+    }
 }
 
-fn sound_provider(provider: &Value) -> bool {
-    let known = |class: &Value| matches!(class.as_str(), Some("public" | "synthetic" | "personal" | "work"));
-    provider.get("enabled").is_some_and(Value::is_boolean)
-        && provider.get("auto").is_none_or(Value::is_boolean)
-        && provider.get("data").and_then(Value::as_array).is_some_and(|classes| classes.iter().all(known))
-}
-
-fn sound_models(models: &Value) -> bool {
-    let Some(models) = models.as_array() else { return false };
-    let mut names = Vec::new();
-    models.iter().all(|model| {
-        let field = |key: &str| model.get(key).and_then(Value::as_str).unwrap_or_default();
-        let (name, url) = (field("name"), field("url"));
-        let unused = !names.contains(&name);
-        names.push(name);
-        unused
-            && (1..=20).contains(&name.len())
-            && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            && !name.starts_with("fake")
-            && !matches!(name, "auto" | "codex" | "claude" | "agy" | "agy-claude")
-            && !field("model").trim().is_empty()
-            && !field("model").contains('\0')
-            && matches!(field("style"), "ollama" | "openai")
-            && model.get("vision").is_some_and(Value::is_boolean)
-            && sound_address(url)
-    })
-}
-
-/// A server on this computer: `http://127.0.0.1:PORT/path`. Port 8080 is never used.
+/// A server on this computer: `http://127.0.0.1:PORT/path` or `http://localhost:PORT/path`. Port 8080 is never used.
 fn sound_address(url: &str) -> bool {
-    let Some(rest) = ["http://127.0.0.1:", "http://localhost:"].iter().find_map(|host| url.strip_prefix(host)) else { return false };
-    let (port, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-    port.parse::<u16>().is_ok_and(|port| port != 8080)
-        && port.bytes().all(|b| b.is_ascii_digit())
-        && !path.contains(['?', '#', '@'])
-        && !url.contains(crate::text::is_space)
+    let Some(rest) = ["http://127.0.0.1", "http://localhost", "http://[::1]"].iter().find_map(|host| url.strip_prefix(host)) else {
+        return false;
+    };
+    let (port_str, path) = match rest.strip_prefix(':') {
+        Some(after) => {
+            let end = after.find('/').unwrap_or(after.len());
+            (&after[..end], &after[end..])
+        }
+        None if rest.is_empty() || rest.starts_with('/') => ("", rest),
+        None => return false,
+    };
+    let port_ok =
+        port_str.is_empty() || (port_str.bytes().all(|b| b.is_ascii_digit()) && port_str.parse::<u16>().is_ok_and(|port| port != 8080));
+    port_ok && !path.contains(['?', '#', '@']) && !url.contains(crate::text::is_space)
 }

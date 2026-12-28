@@ -10,6 +10,7 @@ use crate::brief;
 use crate::db::Db;
 use crate::json::{is_set, object};
 use crate::keeper::close_abandoned;
+use crate::outcome::{Answer, Defer, Stop};
 use crate::send::store::{self, add_all_to_meta};
 use crate::session::Session;
 use crate::term::{Theme, Tone};
@@ -110,10 +111,15 @@ pub fn verdict(words: &[&str], session: &Session, home: &Path, theme: &Theme) ->
 }
 
 /// Close the attempts whose programs are gone. None is sent again by itself.
-pub fn reconcile(session: &Session, theme: &Theme) -> Option<String> {
+pub fn reconcile_cmd(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
+    if !words.is_empty() {
+        return Err(Stop::Defer);
+    }
+    let session = Session::open_checked(home)?;
     let texts = session.texts;
-    let closed = close_abandoned(&session.db, texts).ok()?;
+    let theme = Theme::for_stdout(plain);
+    let closed = close_abandoned(&session.db, texts).defer()?;
     let (items, tone) = if closed.is_empty() { ("-".to_owned(), Tone::Cyan) } else { (closed.join(", "), Tone::Warn) };
     let text = texts.count_with("cli_reconciled", closed.len() as i64, &[("items", &items)]);
-    Some(said(theme, texts.get("cli_reconcile_title"), texts.get("cli_zero_tokens"), &text, tone))
+    Ok(said(&theme, texts.get("cli_reconcile_title"), texts.get("cli_zero_tokens"), &text, tone))
 }

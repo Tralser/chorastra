@@ -33,6 +33,7 @@ mod map;
 mod markdown;
 mod memory;
 mod messages;
+mod outcome;
 mod permissions;
 mod plan;
 mod plans;

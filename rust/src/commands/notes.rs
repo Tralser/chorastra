@@ -1,12 +1,79 @@
 //! The shared memory: notes, proposals and the brief that fits a budget.
 
+use std::path::Path;
+
 use super::given::Given;
-use super::{Session, count, said, shown, value};
+use super::{Session, count, said, shown};
 use crate::clock::now;
 use crate::db::Cell;
 use crate::memory::{self, ACTIVE, Bundle, KINDS, body, note};
+use crate::outcome::{Answer, Defer, Stop};
 use crate::term::{Icon, Row, Theme, Tone};
 use crate::text::length;
+
+pub fn cmd_note(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
+    let given = Given::parse_raw(words, 1..=3, &[("--ref", "ref", true), ("--project", "project", true)]).defer()?;
+    let action = given.places[0];
+    if !matches!(action, "add" | "close" | "list" | "show") {
+        return Err(Stop::Defer);
+    }
+    let session = Session::open_checked(home)?;
+    let theme = Theme::for_stdout(plain);
+    match action {
+        "add" => {
+            let kind = given.places.get(1).copied();
+            let text = given.places.get(2).copied();
+            if !kind.is_some_and(|k| KINDS.contains(&k)) || text.is_none_or(str::is_empty) {
+                return Err(Stop::refuse(session.texts, "cli_err_note_usage", &[("kinds", &KINDS.join("|"))]));
+            }
+            let (kind, text) = (kind.defer()?, text.defer()?);
+            let project = given.one("project").unwrap_or("chorastra");
+            let sql = "INSERT INTO notes(kind,text,ref,created_at,project,state,source) VALUES(?,?,?,?,?,'active',NULL)";
+            let reference = given.one("ref").map_or(Cell::Null, Cell::from);
+            session.db.query(sql, &[kind.into(), text.into(), reference, Cell::Real(now()), project.into()]).defer()?;
+            let id = session.db.query("SELECT last_insert_rowid()", &[]).defer()?.first().defer()?[0].int().to_string();
+            let texts = session.texts;
+            Ok(said(&theme, texts.get("cli_note_title"), project, &texts.with("cli_note_added", &[("id", &id)]), Tone::Cyan))
+        }
+        "list" => list(given.one("project").unwrap_or("chorastra"), &session, &theme).defer(),
+        "close" => close(given.places.get(1).copied().defer()?, &session, &theme).defer(),
+        "show" => show(given.places.get(1).copied().defer()?, &session, &theme).defer(),
+        _ => Err(Stop::Defer),
+    }
+}
+
+pub fn cmd_memory(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
+    let given = Given::parse_raw(words, 1..=2, &[("--project", "project", true), ("--budget", "budget", true)]).defer()?;
+    let action = given.places[0];
+    if !matches!(action, "brief" | "pending" | "accept" | "reject") {
+        return Err(Stop::Defer);
+    }
+    let budget = match given.one("budget") {
+        Some(raw) => raw.parse::<i64>().defer()?,
+        None => 3000,
+    };
+    let session = Session::open_checked(home)?;
+    let theme = Theme::for_stdout(plain);
+    match action {
+        "pending" => pending(&session, &theme).defer(),
+        "accept" | "reject" => {
+            let task = given.places.get(1).copied().unwrap_or("");
+            if task.is_empty() {
+                return Err(Stop::refuse(session.texts, "cli_err_memory_usage", &[("action", action)]));
+            }
+            decide(action, task, &session, &theme).defer()
+        }
+        "brief" => {
+            if budget < 0 {
+                return Err(Stop::Defer);
+            }
+            let project = given.one("project").unwrap_or("chorastra").to_owned();
+            let task = given.places.get(1).copied().map(str::to_owned);
+            brief(&BriefArgs { project, task, budget }, &session, &theme).defer()
+        }
+        _ => Err(Stop::Defer),
+    }
+}
 
 impl Session {
     fn kind(&self, kind: &str) -> String {
@@ -14,7 +81,7 @@ impl Session {
     }
 }
 
-pub fn list(project: &str, session: &Session, theme: &Theme) -> Option<String> {
+fn list(project: &str, session: &Session, theme: &Theme) -> Option<String> {
     let rows = session.db.query(&format!("SELECT id, kind, text, ref {ACTIVE} ORDER BY kind, id"), &[project.into()]).ok()?;
     let mut out = vec![theme.header(session.texts.get("cli_note_title"), project), String::new()];
     if rows.is_empty() {
@@ -28,19 +95,7 @@ pub fn list(project: &str, session: &Session, theme: &Theme) -> Option<String> {
     Some(out.join("\n"))
 }
 
-pub fn add(words: &[&str], session: &Session, theme: &Theme) -> Option<String> {
-    let given = Given::parse(words, 2..=2, &[("--ref", "ref", true), ("--project", "project", true)])?;
-    let (kind, text) = (Some(given.places[0]).filter(|kind| KINDS.contains(kind))?, given.places[1]);
-    let project = given.one("project").unwrap_or("chorastra");
-    let sql = "INSERT INTO notes(kind,text,ref,created_at,project,state,source) VALUES(?,?,?,?,?,'active',NULL)";
-    let reference = given.one("ref").map_or(Cell::Null, Cell::from);
-    session.db.query(sql, &[kind.into(), text.into(), reference, Cell::Real(now()), project.into()]).ok()?;
-    let id = session.db.query("SELECT last_insert_rowid()", &[]).ok()?.first()?[0].int().to_string();
-    let texts = session.texts;
-    Some(said(theme, texts.get("cli_note_title"), project, &texts.with("cli_note_added", &[("id", &id)]), Tone::Cyan))
-}
-
-pub fn close(id: &str, session: &Session, theme: &Theme) -> Option<String> {
+fn close(id: &str, session: &Session, theme: &Theme) -> Option<String> {
     let cells = [Cell::Real(now()), Cell::Int(count(id)?)];
     session.db.query("UPDATE notes SET closed_at=? WHERE id=? AND closed_at IS NULL", &cells).ok()?;
     let texts = session.texts;
@@ -52,7 +107,7 @@ pub fn close(id: &str, session: &Session, theme: &Theme) -> Option<String> {
 }
 
 /// Accept or reject a note that a model proposed.
-pub fn decide(action: &str, id: &str, session: &Session, theme: &Theme) -> Option<String> {
+fn decide(action: &str, id: &str, session: &Session, theme: &Theme) -> Option<String> {
     let state = if action == "accept" { "active" } else { "rejected" };
     session.db.query("UPDATE notes SET state=? WHERE id=? AND state='proposed'", &[state.into(), Cell::Int(count(id)?)]).ok()?;
     let (texts, changed) = (session.texts, session.db.changed().ok()?);
@@ -66,7 +121,7 @@ pub fn decide(action: &str, id: &str, session: &Session, theme: &Theme) -> Optio
     ))
 }
 
-pub fn show(id: &str, session: &Session, theme: &Theme) -> Option<String> {
+fn show(id: &str, session: &Session, theme: &Theme) -> Option<String> {
     let texts = &session.texts;
     let row =
         session.db.query("SELECT id, kind, text, ref, project, state, closed_at FROM notes WHERE id=?", &[Cell::Int(count(id)?)]).ok()?;
@@ -92,7 +147,7 @@ pub fn show(id: &str, session: &Session, theme: &Theme) -> Option<String> {
     Some(out.join("\n"))
 }
 
-pub fn pending(session: &Session, theme: &Theme) -> Option<String> {
+fn pending(session: &Session, theme: &Theme) -> Option<String> {
     let rows = session.db.query("SELECT id, kind, text, project, source FROM notes WHERE state='proposed' ORDER BY id", &[]).ok()?;
     let mut out = vec![theme.header(session.texts.get("cli_memory_pending_title"), &rows.len().to_string()), String::new()];
     for row in &rows {
@@ -107,29 +162,13 @@ pub fn pending(session: &Session, theme: &Theme) -> Option<String> {
     Some(out.join("\n"))
 }
 
-pub struct BriefArgs {
+struct BriefArgs {
     project: String,
     task: Option<String>,
     budget: i64,
 }
 
-impl BriefArgs {
-    pub fn parse(args: &[&str]) -> Option<Self> {
-        let mut out = BriefArgs { project: "chorastra".into(), task: None, budget: 3000 };
-        let mut args = args.iter();
-        while let Some(arg) = args.next() {
-            match *arg {
-                "--project" => out.project = value(args.next()?)?.into(),
-                "--budget" => out.budget = count(args.next()?)?,
-                _ if out.task.is_none() => out.task = Some(value(arg)?.into()),
-                _ => return None,
-            }
-        }
-        Some(out)
-    }
-}
-
-pub fn brief(args: &BriefArgs, session: &Session, theme: &Theme) -> Option<String> {
+fn brief(args: &BriefArgs, session: &Session, theme: &Theme) -> Option<String> {
     let (texts, project) = (session.texts, args.project.as_str());
     let Bundle { text, included, left_out, groups, waiting } = memory::bundle(session, project, args.task.as_deref(), args.budget)?;
     let chars = length(&text);

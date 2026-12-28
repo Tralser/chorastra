@@ -1,8 +1,12 @@
 //! Recent tasks and chats.
 
+use std::path::Path;
+
+use super::given::Given;
 use super::{Session, title};
-use crate::clock::start_of_day;
+use crate::clock::{date, days, midnight};
 use crate::db::{Cell, Db};
+use crate::outcome::{Answer, Defer, Stop};
 use crate::term::{Row, Theme, Tone, visible_len};
 use crate::text::squeeze;
 
@@ -10,29 +14,67 @@ const SESSION: &str = "json_extract(meta,'$.session')";
 const PROJECT: &str = "json_extract(meta,'$.project')";
 
 #[derive(Debug, PartialEq)]
-pub struct ListArgs {
+struct ListArgs {
     count: i64,
     pending: bool,
     since: Option<f64>,
 }
 
-impl ListArgs {
-    pub fn parse(args: &[&str]) -> Option<Self> {
-        let mut out = ListArgs { count: 15, pending: false, since: None };
-        let mut args = args.iter();
-        while let Some(arg) = args.next() {
-            match *arg {
-                "--pending" | "--pendientes" => out.pending = true,
-                "-n" => out.count = args.next().filter(|n| n.bytes().all(|b| b.is_ascii_digit()))?.parse().ok()?,
-                "--since" | "--desde" => out.since = Some(start_of_day(args.next()?)?),
-                _ => return None,
-            }
-        }
-        Some(out)
+/// Parse `YYYY-MM-DD` (also accepting single-digit month/day like Python's `strptime`), refusing invalid dates and
+/// deferring calendar years outside the local-time range.
+pub fn parse_since(home: &Path, text: &str) -> Answer<f64> {
+    let mut parts = text.split('-');
+    let (Some(y), Some(m), Some(d), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+        return Err(Stop::install(home, "cli_err_invalid_date", &[]));
+    };
+    let digits = |s: &str, min: usize, max: usize| (min..=max).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit());
+    if !(digits(y, 4, 4) && digits(m, 1, 2) && digits(d, 1, 2)) {
+        return Err(Stop::install(home, "cli_err_invalid_date", &[]));
     }
+    let (Ok(year), Ok(month), Ok(day)) = (y.parse::<i64>(), m.parse::<i64>(), d.parse::<i64>()) else {
+        return Err(Stop::install(home, "cli_err_invalid_date", &[]));
+    };
+    let count = days(year, month, day);
+    if !(1..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) || date(count) != (year, month, day) {
+        return Err(Stop::install(home, "cli_err_invalid_date", &[]));
+    }
+    if !(1971..3000).contains(&year) {
+        return Err(Stop::Defer);
+    }
+    midnight(count).defer()
 }
 
-pub fn list(args: &ListArgs, session: &Session, theme: &Theme) -> Option<String> {
+pub fn list_cmd(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
+    let known = [
+        ("--pending", "pending", false),
+        ("--pendientes", "pending", false),
+        ("-n", "count", true),
+        ("--since", "since", true),
+        ("--desde", "since", true),
+    ];
+    let given = Given::parse_raw(words, 0..=0, &known).defer()?;
+    let count = match given.one("count") {
+        Some(raw) => raw.parse::<i64>().defer()?,
+        None => 15,
+    };
+    let session = Session::open_checked(home)?;
+    let since = match given.one("since").filter(|s| !s.is_empty()) {
+        Some(raw) => Some(parse_since(home, raw)?),
+        None => None,
+    };
+    let args = ListArgs { count, pending: given.has("pending"), since };
+    list(&args, &session, &Theme::for_stdout(plain)).defer()
+}
+
+pub fn sessions_cmd(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
+    if !words.is_empty() {
+        return Err(Stop::Defer);
+    }
+    let session = Session::open_checked(home)?;
+    sessions(&session, &Theme::for_stdout(plain)).defer()
+}
+
+fn list(args: &ListArgs, session: &Session, theme: &Theme) -> Option<String> {
     let (mut conditions, mut values) = (Vec::new(), Vec::new());
     if args.pending {
         // The answers of a council are judged one by one.
@@ -158,10 +200,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unknown_arguments_are_left_to_the_engine() {
-        assert_eq!(ListArgs::parse(&["-n", "3", "--pending"]), Some(ListArgs { count: 3, pending: true, since: None }));
-        for args in [&["-n"][..], &["-n", "-3"], &["--pend"], &["--help"], &["--since", "today"], &["-n", ""]] {
-            assert_eq!(ListArgs::parse(args), None, "{args:?}");
+    fn since_accepts_valid_dates_and_refuses_bad_ones() {
+        let home = std::env::temp_dir();
+        assert!(parse_since(&home, "2026-12-23").is_ok());
+        assert!(parse_since(&home, "2026-2-5").is_ok());
+        for bad in ["today", "2026-13-01", "2026-02-30", "2026/01/01", "2026-01-01x"] {
+            assert!(matches!(parse_since(&home, bad), Err(Stop::Refuse(_))), "{bad:?}");
         }
+        assert_eq!(parse_since(&home, "1969-12-31"), Err(Stop::Defer));
     }
 }

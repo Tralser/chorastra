@@ -4,13 +4,25 @@ use std::process::ExitCode;
 
 use serde_json::{Map, Value, json};
 
+use super::given::Given;
 use super::{Session, model_name, print};
 use crate::db::Cell;
 use crate::engine;
 use crate::json::{from_cell, is_set, pretty};
 use crate::markdown;
+use crate::outcome::{Answer, Defer, Stop};
 use crate::term::{Icon, NAME_WIDTH, Row, Theme, Tone};
 use crate::text::{is_space, lines, thousands};
+
+pub fn run(words: &[&str], home: &std::path::Path, plain: bool) -> Answer<String> {
+    let given = Given::parse_raw(words, 1..=1, &[("--json", "json", false)]).defer()?;
+    let session = Session::open_checked(home)?;
+    let id = given.places[0];
+    if session.db.query("SELECT 1 FROM tasks WHERE id=?", &[id.into()]).defer()?.is_empty() {
+        return Err(Stop::refuse(session.texts, "cli_err_task_not_found", &[("task", id)]));
+    }
+    if given.has("json") { json(id, &session).defer() } else { show(id, &session, &Theme::for_stdout(plain)).defer() }
+}
 
 pub fn show(id: &str, session: &Session, theme: &Theme) -> Option<String> {
     render_task(id, session, theme, false)

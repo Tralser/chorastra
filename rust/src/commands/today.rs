@@ -9,6 +9,7 @@ use super::{Session, model_name, title};
 use crate::clock::{iso_day, midnight, now, on_calendar};
 use crate::db::Cell;
 use crate::json::{from_cell, is_set, pretty};
+use crate::outcome::{Answer, Defer, Stop};
 use crate::term::{Icon, NAME_WIDTH, Row, Theme, Tone};
 
 const DAY: f64 = 86_400.0;
@@ -252,6 +253,16 @@ fn build(session: &Session, now: f64, changed: Changed) -> Option<Today> {
 
 /// The commands leave the comparison of folders to the engine.
 const UNKNOWN: Changed = &|_, _| None;
+
+pub fn cmd_today(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
+    let as_json = match words {
+        [] => false,
+        ["--json"] => true,
+        _ => return Err(Stop::Defer),
+    };
+    let session = Session::open_checked(home)?;
+    if as_json { json(&session).defer() } else { today(&session, &Theme::for_stdout(plain)).defer() }
+}
 
 pub fn json(session: &Session) -> Option<String> {
     value(session, now(), UNKNOWN).map(|today| pretty(&today))

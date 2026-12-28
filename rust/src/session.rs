@@ -7,6 +7,7 @@ use serde_json::{Map, Value};
 use crate::config;
 use crate::db::Db;
 use crate::messages::Texts;
+use crate::outcome::{Answer, Defer, Stop};
 use crate::text::is_space;
 
 const WAIT_MS: i32 = 30_000;
@@ -21,13 +22,19 @@ pub struct Session {
 impl Session {
     /// Only with sound settings and an up-to-date database: the engine creates, migrates and explains the rest.
     pub fn open(home: &Path) -> Option<Self> {
-        let settings = config::sound(home)?;
-        let db = Db::open(&config::database(home), WAIT_MS).ok()?;
+        Self::open_checked(home).ok()
+    }
+
+    /// Open an initialized database and validate `config.json`, refusing known schema errors directly.
+    /// Defers when the database is missing/unmigrated (matching Python `ctx()`, which opens `Store` before `load_config`).
+    pub fn open_checked(home: &Path) -> Answer<Self> {
+        let db = Db::open(&config::database(home), WAIT_MS).defer()?;
         let has = |table: &str, column: &str| db.columns(table).iter().any(|name| name == column);
         if !(has("tasks", "meta") && has("attempts", "superseded_by") && has("session_fork", "parent") && has("notes", "state")) {
-            return None;
+            return Err(Stop::Defer);
         }
-        Some(Session { db, texts: Texts::of(config::language(home)), settings })
+        let settings = config::checked(home)?;
+        Ok(Session { db, texts: Texts::of(config::language(home)), settings })
     }
 
     /// Below this percentage a plan is kept for the user.
