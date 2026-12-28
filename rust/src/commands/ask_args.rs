@@ -39,6 +39,7 @@ pub struct AskArgs<'a> {
     pub map: bool,
     pub find: Option<&'a str>,
     pub budget: Option<usize>,
+    pub with_checks: bool,
     /// The folder of what is mentioned, unless it is the current one.
     pub repo: Option<&'a str>,
     /// The parts of the context that stay out.
@@ -69,6 +70,7 @@ impl<'a> AskArgs<'a> {
                 "--" if joined.is_none() => only_text = true,
                 "--json" if joined.is_none() => args.json = true,
                 "--map" if joined.is_none() => args.map = true,
+                "--with-checks" if joined.is_none() => args.with_checks = true,
                 "--use-reserve" if joined.is_none() => args.use_reserve = true,
                 "--no-history" | "--sin-historial" if joined.is_none() => args.left_out.push("history"),
                 "-p" | "--provider" => args.providers.push(value()?),
@@ -197,8 +199,8 @@ mod tests {
         assert_eq!(AskArgs::parse(&["x", "--memory", "a b", "-p", "claude"]).unwrap().memory, Some("a b"));
         let args = AskArgs::parse(&["--template", "Explain", "--var", "error=a=b", "--var=x=1", "-p", "claude"]).unwrap();
         assert_eq!((args.prompt, args.template, &args.vars[..]), ("", Some("Explain"), &["error=a=b", "x=1"][..]));
-        let args = AskArgs::parse(&["x", "-p", "claude", "--map", "--find", "auto", "--budget", "1200"]).unwrap();
-        assert_eq!((args.map, args.find, args.budget), (true, Some("auto"), Some(1200)));
+        let args = AskArgs::parse(&["x", "-p", "claude", "--map", "--find", "auto", "--budget", "1200", "--with-checks"]).unwrap();
+        assert_eq!((args.map, args.find, args.budget, args.with_checks), (true, Some("auto"), Some(1200), true));
     }
 
     #[test]

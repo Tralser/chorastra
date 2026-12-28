@@ -1,9 +1,50 @@
-//! Deterministic extraction of failing lines and tracebacks from test output (0 tokens).
+//! Deterministic extraction of failing lines and tracebacks from test output (0 tokens),
+//! and execution of a project's user-approved test command.
 
+use std::path::Path;
+
+use crate::agent::tests::Tests;
+use crate::clean::Cleaner;
+use crate::disk::unique;
+use crate::messages::Texts;
+use crate::permissions;
+use crate::send::files::{Rules, real};
 use crate::text::{is_space, lines};
 
 /// Default character limit for extracted failure summaries.
 pub const MAX_CHARS: usize = 3500;
+
+/// Result of running a project's approved `pruebas` command.
+pub enum CheckRun {
+    Unconfigured,
+    Passed { command: String, duration_s: f64 },
+    Failed { command: String, rc: Option<i64>, duration_s: f64, summary: String },
+}
+
+/// Run only the approved `pruebas` command configured for `project` in `permisos.json`,
+/// returning a sanitized failure summary when it exits non-zero.
+pub fn run_project_checks(home: &Path, project: &str, folder: &Path, texts: &'static Texts, rules: &Rules) -> Option<CheckRun> {
+    let cwd = real(folder)?;
+    if !cwd.is_dir() || !rules.allows(&cwd) {
+        return None;
+    }
+    let project = permissions::name(project)?;
+    let settings = permissions::of(&permissions::read(home)?, project);
+    let Some(tests) = Tests::of(&settings)? else {
+        return Some(CheckRun::Unconfigured);
+    };
+    let kept = std::env::temp_dir().join(format!("chorastra-checks-{}.txt", unique().ok()?));
+    let result = tests.run(&cwd, &kept, texts);
+    let command = tests.command();
+    let duration_s = result["duracion"].as_f64().unwrap_or(0.0);
+    let rc = result.get("rc").and_then(serde_json::Value::as_i64);
+    if rc == Some(0) {
+        return Some(CheckRun::Passed { command, duration_s });
+    }
+    let raw = extract(result["salida"].as_str().unwrap_or_default(), MAX_CHARS);
+    let summary = Cleaner::new(home)?.clean(&raw);
+    Some(CheckRun::Failed { command, rc, duration_s, summary })
+}
 
 const FAILURE_MARKERS: [&str; 20] = [
     "FAIL:",

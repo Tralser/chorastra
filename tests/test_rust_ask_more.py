@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from chorastra import templates
+from chorastra import permissions, templates
 from chorastra.store import Store
 from tests.test_rust_ask import Sending
 from tests.test_rust_parity import PYTHON, RUST
@@ -59,7 +59,7 @@ class AskMoreBase(Sending):
 
     def environment(self, home, **env):
         found = super().environment(home, **env)
-        extras = [str(Path(shutil.which("git")).parent)]
+        extras = [str(Path(shutil.which("git")).parent), str(Path(sys.executable).parent)]
         rg = shutil.which("rg")
         if rg:
             rg_dir = str(Path(rg).parent)
@@ -347,6 +347,136 @@ class TestAskContext(AskMoreBase):
             {"args": ["Check", "--find", "quota", "--budget", "abc", "--repo", repo, "-p", "claude"], **refused},
             # Tight context_char_budget exceeded by mapa.md
             {"args": ["Check", "--map", "--repo", repo, "-p", "claude"], "config": {"context_char_budget": 50}, **refused},
+        ])
+
+
+@unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
+class TestAskWithChecks(AskMoreBase):
+    """Piece C: `--with-checks` in `chorastra ask`."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls.repo = _init_sample_repo(cls.tmp / "chk_repo")
+        cls.protected_repo = cls.tmp / "secret_chk_repo"
+        cls.protected_repo.mkdir()
+        cls.extra_file = cls.tmp / "extra_chk.txt"
+        cls.extra_file.write_text("extra check note\n", encoding="utf-8")
+        cls.fake_secret = "ghp_" + "Z" * 34
+        (cls.repo / "run_fail.py").write_text(
+            "import os, sys\n"
+            "home = os.environ.get('CHORASTRA_HOME', '')\n"
+            "print('FAIL: test_acento (tests.T)')\n"
+            "print('Traceback (most recent call last):')\n"
+            "print('  File \"módulo.py\", line 4')\n"
+            f"print('AssertionError: secret={cls.fake_secret} at ' + home + '/x')\n"
+            "sys.exit(2)\n",
+            encoding="utf-8",
+        )
+
+    @staticmethod
+    def _seed_checks(home: Path) -> None:
+        (home / "protected_paths.json").write_text(json.dumps({"components": ["secret_chk_repo"]}), encoding="utf-8")
+        permissions.set_(home, "pok", pruebas=["python", "-c", "print('all green')"], pruebas_timeout_s=30)
+        permissions.set_(home, "pfail", pruebas=["python", "run_fail.py"], pruebas_timeout_s=30)
+        raw = json.loads((home / "permisos.json").read_text(encoding="utf-8"))
+        raw["pempty"] = {"modo": "preguntar", "pruebas": [], "pruebas_timeout_s": 30}
+        raw["pbadto"] = {"modo": "preguntar", "pruebas": None, "pruebas_timeout_s": 0}
+        (home / "permisos.json").write_text(json.dumps(raw, indent=2), encoding="utf-8")
+
+    def test_with_checks_unconfigured_pass_fail_redacted_and_combined(self) -> None:
+        repo = str(self.repo)
+        extra = str(self.extra_file)
+        self.compare([
+            # Unconfigured project (EN & ES)
+            {"args": ["Fix bug", "--with-checks", "--project", "pnone", "--repo", repo, "-p", "claude"], "before": self._seed_checks},
+            {"args": ["Arregla", "--with-checks", "--project", "pnone", "--repo", repo, "-p", "claude"], "before": self._seed_checks, "config": {"language": "es"}},
+            # Passing approved command (EN & ES)
+            {"args": ["Check status", "--with-checks", "--project", "pok", "--repo", repo, "-p", "claude"], "before": self._seed_checks},
+            {"args": ["Estado", "--with-checks", "--project", "pok", "--repo", repo, "-p", "claude", "--json"], "before": self._seed_checks, "config": {"language": "es"}},
+            # Failing approved command with secret + home path redaction
+            {"args": ["Fix failure", "--with-checks", "--project", "pfail", "--repo", repo, "-p", "claude"], "before": self._seed_checks},
+            # Combined order: --map -> -f -> --find -> @mention -> --with-checks -> Omitted due to budget
+            {
+                "args": [
+                    "Fix @file:notes.md",
+                    "--and", "Explain root cause",
+                    "--map",
+                    "-f", extra,
+                    "--find", "compute_quota_margin,parse_invoice_line",
+                    "--budget", "250",
+                    "--with-checks",
+                    "--project", "pfail",
+                    "--session", "s1",
+                    "--repo", repo,
+                    "-p", "claude",
+                    "--auditor", "claude",
+                    "--auditor-model", "opus",
+                ],
+                "before": self._seed_checks,
+                "config": {"language": "es"},
+            },
+            # --with-checks with -p auto
+            {
+                "args": ["Fix failure", "--with-checks", "--project", "pfail", "--repo", repo, "-p", "auto"],
+                "before": self._seed_checks,
+                "local": True,
+            },
+        ])
+
+        # Verify secret & home path were actually scrubbed from what reached the simulated client.
+        home = self.home()
+        _, trace = self.ask(
+            [str(RUST)],
+            home,
+            ["ask", "Fix failure", "--with-checks", "--project", "pfail", "--repo", repo, "-p", "claude"],
+            before=self._seed_checks,
+        )
+        self.assertEqual(trace["code"], 0)
+        ask_calls = [json.loads(c) for c in trace["calls"] if json.loads(c).get("kind") == "ask"]
+        self.assertEqual(len(ask_calls), 1)
+        sent = ask_calls[0]["input"]
+        self.assertIn("## Current check failures (python run_fail.py, exit 2)", sent)
+        self.assertIn("[REDACTED]", sent)
+        self.assertNotIn(self.fake_secret, sent)
+        self.assertIn("<CHORASTRA_HOME>", sent)
+
+    def test_with_checks_skipped_on_exclude_files_and_rejections_hand_over(self) -> None:
+        repo = str(self.repo)
+        sentinel = self.tmp / "should_not_run.flag"
+
+        def seed_sentinel(home: Path) -> None:
+            self._seed_checks(home)
+            permissions.set_(
+                home,
+                "psent",
+                pruebas=["python", "-c", f"from pathlib import Path; Path({str(sentinel)!r}).write_text('ran')"],
+                pruebas_timeout_s=30,
+            )
+
+        home = self.home()
+        _, trace = self.ask(
+            [str(RUST)],
+            home,
+            ["ask", "Skip checks", "--with-checks", "--exclude", "files", "--project", "psent", "--repo", repo, "-p", "claude"],
+            before=seed_sentinel,
+        )
+        self.assertEqual(trace["code"], 0)
+        self.assertFalse(sentinel.exists(), "--with-checks must not run when --exclude files is active")
+
+        refused = {"before": self._seed_checks, "engine": True, "code": 2}
+        self.compare([
+            # Protected repo
+            {"args": ["Fix", "--with-checks", "--project", "pok", "--repo", str(self.protected_repo), "-p", "claude"], **refused},
+            # Missing repo
+            {"args": ["Fix", "--with-checks", "--project", "pok", "--repo", str(self.tmp / "missing_repo"), "-p", "claude"], **refused},
+            # Invalid project name for permissions
+            {"args": ["Fix", "--with-checks", "--project", "bad project", "--repo", repo, "-p", "claude"], **refused},
+            # Invalid raw permisos entries (`pruebas: []` and `pruebas_timeout_s: 0` with `pruebas: null`)
+            {"args": ["Fix", "--with-checks", "--project", "pempty", "--repo", repo, "-p", "claude"], "before": self._seed_checks, "engine": True, "code": 1},
+            {"args": ["Fix", "--with-checks", "--project", "pbadto", "--repo", repo, "-p", "claude"], "before": self._seed_checks, "engine": True, "code": 1},
+            # Tight context_char_budget where checks_block leaves no room for `-f`
+            {"args": ["Fix", "--with-checks", "-f", str(self.extra_file), "--project", "pfail", "--repo", repo, "-p", "claude"], "config": {"context_char_budget": 100}, **refused},
         ])
 
 

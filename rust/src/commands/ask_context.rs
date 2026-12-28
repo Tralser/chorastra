@@ -8,6 +8,8 @@ use serde_json::{Value, json};
 use super::ask::Notes;
 use super::ask_args::AskArgs;
 use crate::context::{self, Span};
+use crate::failures::{CheckRun, run_project_checks};
+use crate::json::float;
 use crate::map;
 use crate::messages::Texts;
 use crate::send::files::{FILE_MAX, Rules, attach_file, attach_mentions, has_secret, real};
@@ -135,8 +137,25 @@ pub fn gather(
         notes.add(&texts.with("cli_mentions_attached", &[("items", said)]), Tone::Muted);
     }
 
+    let mut checks_block = String::new();
+    if args.with_checks {
+        match run_project_checks(home, args.project(), repo_arg, texts, rules)? {
+            CheckRun::Unconfigured => notes.lines.push(texts.get("checks_not_configured").to_owned()),
+            CheckRun::Passed { duration_s, .. } => {
+                notes.lines.push(texts.with("checks_all_passed", &[("duration", &float(duration_s))]));
+            }
+            CheckRun::Failed { command, rc, summary, .. } => {
+                let rc_text = rc.map_or_else(|| "None".to_owned(), |code| code.to_string());
+                checks_block = format!("## Current check failures ({command}, exit {rc_text})\n{summary}");
+                let tokens = (length(&checks_block) / 4).to_string();
+                notes.lines.push(texts.with("cli_checks_attached", &[("rc", &rc_text), ("tokens", &tokens)]));
+            }
+        }
+    }
+    let checks_chars = length(&checks_block);
+
     // Order of file blocks: map (first) -> explicit `-f` files -> `--find` matches.
-    let files_budget = room.saturating_sub(mention_chars);
+    let files_budget = room.saturating_sub(mention_chars + checks_chars);
     let mut file_blocks = Vec::new();
     let mut records = Vec::new();
     let mut files_total = 0usize;
@@ -173,6 +192,15 @@ pub fn gather(
             text.push_str(&mentions.text);
         }
         records.extend(mentions.records);
+    }
+    if !checks_block.is_empty() {
+        if text.is_empty() {
+            text = checks_block;
+        } else {
+            text.push_str("\n\n");
+            text.push_str(&checks_block);
+        }
+        records.push(json!({"checks": true, "chars": checks_chars}));
     }
     if !omitted_specs.is_empty() {
         text.push_str("\n\nOmitted due to budget (ask if needed): ");
