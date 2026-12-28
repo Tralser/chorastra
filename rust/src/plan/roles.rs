@@ -132,17 +132,6 @@ impl Roles {
         Ok(Roles { chain, executors })
     }
 
-    /// Change them for a project, only to providers that exist. Nothing when they are not right.
-    pub fn change(
-        home: &Path,
-        project: &str,
-        chain: Option<&[&str]>,
-        executors: Option<&[&str]>,
-        known: &[&str],
-    ) -> Option<io::Result<()>> {
-        Self::change_checked(home, project, chain, executors, known).ok()
-    }
-
     /// Checked version of `Roles::change` matching `orchestration.set_`.
     pub fn change_checked(
         home: &Path,

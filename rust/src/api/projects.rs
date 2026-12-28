@@ -9,7 +9,6 @@ use crate::commands::projects::split;
 use crate::db::Cell;
 use crate::send::{hash, project, store};
 use crate::server::http::Response;
-use crate::session::Session;
 use crate::{brief, chats, disk, json, knowledge, text};
 
 const INSTRUCTIONS_MAX: usize = 20_000;
@@ -45,126 +44,183 @@ pub fn about(home: &Path, project: &str) -> super::ApiAnswer<Value> {
 }
 
 pub fn instruct(home: &Path, body: &[u8]) -> Option<Response> {
-    let asked: Value = serde_json::from_slice(body).ok()?;
-    let project = asked.get("project")?.as_str()?;
-    let instructions = asked.get("instrucciones")?.as_str()?;
-    if !chats::is_name(project) {
-        return None;
-    }
+    super::to_response(instruct_inner(home, body))
+}
+
+fn instruct_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
+    let texts = crate::messages::Texts::of(crate::config::language(home));
+    let asked: Value = serde_json::from_slice(body).ok().ok_or(super::ApiErr::Defer)?;
+    let (Some(project), Some(instructions)) =
+        (asked.get("project").and_then(Value::as_str), asked.get("instrucciones").and_then(Value::as_str))
+    else {
+        return Err(super::ApiErr::bad(texts, "err_instructions_request", &[]));
+    };
     let length = text::length(instructions);
     if length > INSTRUCTIONS_MAX {
-        return None;
+        return Err(super::ApiErr::bad(texts, "err_instructions_size", &[("limit", &INSTRUCTIONS_MAX.to_string())]));
+    }
+    if chats::is_invalid_name(project) {
+        let shown = crate::outcome::py_repr_str(project).ok_or(super::ApiErr::Defer)?;
+        return Err(super::ApiErr::bad(texts, "err_project", &[("name", &shown)]));
+    }
+    if !chats::is_name(project) {
+        return Err(super::ApiErr::Defer);
     }
     let path = project::folder(home, project).join("instrucciones.md");
     if instructions.is_empty() {
         if path.is_file() {
-            disk::patiently(|| fs::remove_file(&path)).ok()?;
+            disk::patiently(|| fs::remove_file(&path)).map_err(|e| super::ApiErr::unexpected(texts, e))?;
         }
     } else {
-        disk::replace(&path, instructions.as_bytes()).ok()?;
+        disk::replace(&path, instructions.as_bytes()).map_err(|e| super::ApiErr::unexpected(texts, e))?;
     }
-    Some(Response::json(200, &json!({"ok": true, "chars": length})))
+    Ok(json!({"ok": true, "chars": length}))
 }
 
 pub fn change_chat(home: &Path, body: &[u8]) -> Option<Response> {
-    let asked: Value = serde_json::from_slice(body).ok()?;
-    let fields = asked.as_object()?;
-    let project = fields.get("project")?.as_str()?;
-    let chat = fields.get("session")?.as_str()?;
-    if !chats::is_name(project) || !chats::is_name(chat) {
-        return None;
-    }
+    super::to_response(change_chat_inner(home, body))
+}
+
+fn change_chat_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
+    let texts = crate::messages::Texts::of(crate::config::language(home));
+    let asked: Value = serde_json::from_slice(body).ok().ok_or(super::ApiErr::Defer)?;
+    let fields = asked.as_object().ok_or(super::ApiErr::Defer)?;
+    let (Some(project), Some(chat)) = (fields.get("project").and_then(Value::as_str), fields.get("session").and_then(Value::as_str)) else {
+        return Err(super::ApiErr::bad(texts, "err_chat_request", &[]));
+    };
     if !fields.contains_key("title") && !fields.contains_key("pinned") && !fields.contains_key("estado") {
-        return None;
+        return Err(super::ApiErr::bad(texts, "err_chat_fields", &[]));
     }
-    let title = match fields.get("title") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(value)) => {
-            let clean = value.trim_matches(text::is_space);
-            if !(1..=80).contains(&text::length(clean)) {
-                return None;
-            }
-            Some(clean)
+    if chats::is_invalid_name(project) {
+        let shown = crate::outcome::py_repr_str(project).ok_or(super::ApiErr::Defer)?;
+        return Err(super::ApiErr::bad(texts, "err_project", &[("name", &shown)]));
+    }
+    if chats::is_invalid_name(chat) {
+        let shown = crate::outcome::py_repr_str(chat).ok_or(super::ApiErr::Defer)?;
+        return Err(super::ApiErr::bad(texts, "err_chat", &[("name", &shown)]));
+    }
+    if !chats::is_name(project) || !chats::is_name(chat) {
+        return Err(super::ApiErr::Defer);
+    }
+    let session = super::open_session(home)?;
+    // Apply fields sequentially to match Python side effects if a later field is invalid.
+    if let Some(value) = fields.get("title").filter(|v| !v.is_null()) {
+        let Some(raw) = value.as_str() else {
+            return Err(super::ApiErr::bad(texts, "err_title_text", &[]));
+        };
+        let clean = raw.trim_matches(text::is_space);
+        if !(1..=80).contains(&text::length(clean)) {
+            return Err(super::ApiErr::bad(texts, "err_title_size", &[]));
         }
-        Some(_) => return None,
-    };
-    let pinned = match fields.get("pinned") {
-        None | Some(Value::Null) => None,
-        Some(Value::Bool(value)) => Some(*value),
-        Some(_) => return None,
-    };
-    let state = match fields.get("estado") {
-        None => None,
-        Some(Value::Null) => Some(None),
-        Some(Value::String(value)) if value == "archivado" || value == "eliminado" => Some(Some(value.as_str())),
-        Some(_) => return None,
-    };
-    let session = Session::open(home)?;
-    if let Some(clean) = title {
-        chats::rename(&session.db, project, chat, clean).ok()?;
+        chats::rename(&session.db, project, chat, clean).map_err(|e| super::ApiErr::unexpected(texts, e))?;
     }
-    if let Some(is_pinned) = pinned {
-        chats::pin(&session.db, project, chat, is_pinned).ok()?;
+    if let Some(value) = fields.get("pinned").filter(|v| !v.is_null()) {
+        let Some(is_pinned) = value.as_bool() else {
+            return Err(super::ApiErr::bad(texts, "err_pinned", &[]));
+        };
+        chats::pin(&session.db, project, chat, is_pinned).map_err(|e| super::ApiErr::unexpected(texts, e))?;
     }
-    if let Some(state) = state {
-        chats::put_away(&session.db, project, chat, state).ok()?;
+    if let Some(value) = fields.get("estado") {
+        let state = match value {
+            Value::Null => None,
+            Value::String(s) if s == "archivado" || s == "eliminado" => Some(s.as_str()),
+            other => {
+                let shown = crate::outcome::py_repr_value(other).ok_or(super::ApiErr::Defer)?;
+                return Err(super::ApiErr::bad(texts, "err_chat_state", &[("state", &shown)]));
+            }
+        };
+        chats::put_away(&session.db, project, chat, state).map_err(|e| super::ApiErr::unexpected(texts, e))?;
     }
     let rows = session
         .db
         .query("SELECT title, pinned, estado FROM session_meta WHERE project = ? AND session = ?", &[Cell::from(project), Cell::from(chat)])
-        .ok()?;
+        .map_err(|e| super::ApiErr::unexpected(texts, e))?;
     let (current_title, current_pinned, current_state) = match rows.first() {
-        Some(row) => (json::from_cell(row.first()?)?, row.get(1)?.int() != 0, json::from_cell(row.get(2)?)?),
+        Some(row) => (
+            json::from_cell(row.first().ok_or(super::ApiErr::Defer)?).ok_or(super::ApiErr::Defer)?,
+            row.get(1).ok_or(super::ApiErr::Defer)?.int() != 0,
+            json::from_cell(row.get(2).ok_or(super::ApiErr::Defer)?).ok_or(super::ApiErr::Defer)?,
+        ),
         None => (Value::Null, false, Value::Null),
     };
-    Some(Response::json(
-        200,
-        &json!({
-            "project": project,
-            "session": chat,
-            "title": current_title,
-            "pinned": current_pinned,
-            "estado": current_state,
-        }),
-    ))
+    Ok(json!({
+        "project": project,
+        "session": chat,
+        "title": current_title,
+        "pinned": current_pinned,
+        "estado": current_state,
+    }))
 }
 
 /// Go on from a turn in another chat.
 pub fn fork(home: &Path, body: &[u8]) -> Option<Response> {
-    let asked: Value = serde_json::from_slice(body).ok()?;
-    let text = |name: &str| asked.get(name)?.as_str();
-    let (project, chat, task) = (text("project")?, text("session")?, text("task")?);
-    if !chats::is_name(project) || !chats::is_name(chat) {
-        return None;
+    super::to_response(fork_inner(home, body))
+}
+
+fn fork_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
+    let texts = crate::messages::Texts::of(crate::config::language(home));
+    let asked: Value = serde_json::from_slice(body).ok().ok_or(super::ApiErr::Defer)?;
+    let (Some(project), Some(chat), Some(task), Some(with_it)) = (
+        asked.get("project").and_then(Value::as_str),
+        asked.get("session").and_then(Value::as_str),
+        asked.get("task").and_then(Value::as_str),
+        asked.get("include").and_then(Value::as_bool),
+    ) else {
+        return Err(super::ApiErr::bad(texts, "err_fork_request", &[]));
+    };
+    if chats::is_invalid_name(project) || chats::is_invalid_name(chat) {
+        return Err(super::ApiErr::bad(texts, "err_project_session", &[]));
     }
-    let (session, with_it) = (Session::open(home)?, asked.get("include")?.as_bool()?);
-    let made = store::change(&session.db, || split(&session.db, project, chat, task, with_it)).ok()?;
-    let made = json!({"project": project, "session": made.name, "parent": chat, "title": made.title, "heredados": made.turns});
-    Some(Response::json(200, &made))
+    if !chats::is_name(project) || !chats::is_name(chat) {
+        return Err(super::ApiErr::Defer);
+    }
+    if !task.starts_with("T-") || text::length(task) > 40 {
+        return Err(super::ApiErr::bad(texts, "err_task", &[]));
+    }
+    let session = super::open_session(home)?;
+    let turns = chats::turns(&session.db, project, chat).ok_or(super::ApiErr::Defer)?;
+    if !turns.iter().any(|turn| turn.row[0].text() == task) {
+        return Err(super::ApiErr::bad(texts, "err_not_a_turn", &[("task", task), ("project", project), ("session", chat)]));
+    }
+    let made =
+        store::change(&session.db, || split(&session.db, project, chat, task, with_it)).map_err(|e| super::ApiErr::unexpected(texts, e))?;
+    Ok(json!({"project": project, "session": made.name, "parent": chat, "title": made.title, "heredados": made.turns}))
 }
 
 /// Take finished work off the list of today. The chats, copies and changes stay as they are.
 pub fn dismiss(home: &Path, body: &[u8]) -> Option<Response> {
-    let asked: Value = serde_json::from_slice(body).ok()?;
-    let items = asked.get("dismiss")?.as_array()?;
-    if items.is_empty() {
-        return None;
-    }
-    let tasks: Vec<&str> = items.iter().map(Value::as_str).collect::<Option<_>>()?;
-    let session = Session::open(home)?;
+    super::to_response(dismiss_inner(home, body))
+}
+
+fn dismiss_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
+    let texts = crate::messages::Texts::of(crate::config::language(home));
+    let asked: Value = serde_json::from_slice(body).ok().ok_or(super::ApiErr::Defer)?;
+    let Some(items) = asked.get("dismiss").and_then(Value::as_array).filter(|items| !items.is_empty()) else {
+        return Err(super::ApiErr::bad(texts, "err_task", &[]));
+    };
+    let Some(tasks) = items.iter().map(Value::as_str).collect::<Option<Vec<&str>>>() else {
+        return Err(super::ApiErr::bad(texts, "err_task", &[]));
+    };
+    let session = super::open_session(home)?;
     let mut targets = Vec::new();
     let mut done = 0usize;
     for task in tasks {
-        let rows = session.db.query("SELECT meta FROM tasks WHERE id = ?", &[Cell::from(task)]).ok()?;
+        let rows = session
+            .db
+            .query("SELECT meta FROM tasks WHERE id = ?", &[Cell::from(task)])
+            .map_err(|e| super::ApiErr::unexpected(texts, e))?;
         let Some(row) = rows.first() else {
             continue;
         };
-        let meta = json::object(row.first()?)?;
+        let meta = json::object(row.first().ok_or(super::ApiErr::Defer)?).ok_or(super::ApiErr::Defer)?;
         if json::is_set(meta.get("duel")) {
-            let duel = duel_cell(meta.get("duel")?)?;
-            let matches = session.db.query("SELECT id FROM tasks WHERE json_extract(meta,'$.duel')=?", &[duel]).ok()?;
+            let duel = duel_cell(meta.get("duel").ok_or(super::ApiErr::Defer)?).ok_or(super::ApiErr::Defer)?;
+            let matches = session
+                .db
+                .query("SELECT id FROM tasks WHERE json_extract(meta,'$.duel')=?", &[duel])
+                .map_err(|e| super::ApiErr::unexpected(texts, e))?;
             for matched in matches {
-                targets.push(matched.first()?.text().to_owned());
+                targets.push(matched.first().ok_or(super::ApiErr::Defer)?.text().to_owned());
             }
         } else {
             targets.push(task.to_owned());
@@ -173,9 +229,9 @@ pub fn dismiss(home: &Path, body: &[u8]) -> Option<Response> {
     }
     let mark = Value::String("today".into());
     for target in &targets {
-        store::add_to_meta(&session.db, target, "task.dismissed", "dismissed", &mark).ok()?;
+        store::add_to_meta(&session.db, target, "task.dismissed", "dismissed", &mark).map_err(|e| super::ApiErr::unexpected(texts, e))?;
     }
-    Some(Response::json(200, &json!({"dismissed": done})))
+    Ok(json!({"dismissed": done}))
 }
 
 fn duel_cell(value: &Value) -> Option<Cell> {

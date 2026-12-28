@@ -115,6 +115,17 @@ pub fn py_int(raw: &str) -> ApiAnswer<i64> {
     Err(ApiErr::Http(400, format!("invalid literal for int() with base 10: {shown}")))
 }
 
+/// Python `repr()` for simple JSON values (`None`, `True`, `False`, integers, strings).
+pub fn py_repr_value(value: &Value) -> Option<String> {
+    match value {
+        Value::Null => Some("None".to_owned()),
+        Value::Bool(b) => Some(if *b { "True" } else { "False" }.to_owned()),
+        Value::Number(n) => n.as_i64().map(|v| v.to_string()).or_else(|| n.as_u64().map(|v| v.to_string())),
+        Value::String(s) => py_repr_str(s),
+        _ => None,
+    }
+}
+
 /// What an answer can ask to the server that needs it.
 pub trait Surroundings {
     fn home(&self) -> &Path;
@@ -241,15 +252,36 @@ fn read_brief(home: &Path, project: &str, version: &str) -> ApiAnswer<Value> {
 
 /// Keep the brief that the user has written.
 pub fn write_brief(home: &Path, body: &[u8]) -> Option<Response> {
-    let asked: Value = serde_json::from_slice(body).ok()?;
-    let text = |name: &str| asked.get(name)?.as_str();
-    let project = text("project").filter(|name| is_name(name))?;
-    let written = text("texto").filter(|text| length(text) <= brief::MAX)?;
-    let session = Session::open(home)?;
-    Some(match brief::save_by_hand(&session, home, project, written, text("anterior")?)? {
-        Some(saved) => Response::json(200, &json!({"chars": saved.chars, "version": saved.version, "fuente": "humano"})),
-        None => Response::error(409, session.texts.get("err_brief_changed")),
-    })
+    to_response(write_brief_inner(home, body))
+}
+
+fn write_brief_inner(home: &Path, body: &[u8]) -> ApiAnswer<Value> {
+    let texts = Texts::of(config::language(home));
+    let asked: Value = serde_json::from_slice(body).ok().ok_or(ApiErr::Defer)?;
+    let Some(project) = asked.get("project").and_then(Value::as_str) else {
+        return Err(ApiErr::bad(texts, "err_brief_size", &[("limit", &brief::MAX.to_string())]));
+    };
+    let Some(written) = asked.get("texto").and_then(Value::as_str).filter(|t| length(t) <= brief::MAX) else {
+        return Err(ApiErr::bad(texts, "err_brief_size", &[("limit", &brief::MAX.to_string())]));
+    };
+    let Some(anterior) = asked.get("anterior").and_then(Value::as_str) else {
+        return Err(ApiErr::bad(texts, "err_brief_previous", &[]));
+    };
+    if brief::loses_lines(written) {
+        return Err(ApiErr::bad(texts, "cli_ficha_err_loss", &[]));
+    }
+    if is_invalid_name(project) {
+        let shown = py_repr_str(project).ok_or(ApiErr::Defer)?;
+        return Err(ApiErr::bad(texts, "err_project", &[("name", &shown)]));
+    }
+    if !is_name(project) {
+        return Err(ApiErr::Defer);
+    }
+    let session = open_session(home)?;
+    match brief::save_by_hand(&session, home, project, written, anterior).ok_or(ApiErr::Defer)? {
+        Some(saved) => Ok(json!({"chars": saved.chars, "version": saved.version, "fuente": "humano"})),
+        None => Err(ApiErr::Http(409, session.texts.get("err_brief_changed").to_owned())),
+    }
 }
 
 /// 404 for a task that does not exist.

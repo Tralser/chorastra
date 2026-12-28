@@ -1,4 +1,4 @@
-//! The arguments of the command that each request of the window runs. Nothing for a request that is not right.
+//! The arguments of the command that each request of the window runs, with native refusals matching Python.
 
 use std::fs;
 use std::path::Path;
@@ -6,8 +6,11 @@ use std::path::Path;
 use serde_json::{Map, Value};
 
 use super::context::PARTS;
+use super::{ApiAnswer, ApiErr};
 use crate::chats;
+use crate::config;
 use crate::json;
+use crate::messages::Texts;
 use crate::plans;
 use crate::send::files;
 use crate::session::Session;
@@ -29,29 +32,46 @@ const NOTE_LIMIT: usize = 2_000;
 const TASK_LIMIT: usize = 40;
 const PLAN_TASK_LIMIT: usize = 64;
 
-pub fn ask(home: &Path, asked: &Map<String, Value>) -> Option<Vec<String>> {
-    let prompt = plain_text(asked.get("prompt"))?.trim_matches(text::is_space);
-    if prompt.is_empty() || text::length(prompt) > PROMPT_LIMIT {
-        return None;
+pub fn ask(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Vec<String>> {
+    let texts = Texts::of(config::language(home));
+    let prompt = match asked.get("prompt") {
+        Some(Value::String(s)) => {
+            if s.contains('\0') {
+                return Err(ApiErr::Defer);
+            }
+            s.trim_matches(text::is_space)
+        }
+        other if !json::is_set(other) => "",
+        _ => return Err(ApiErr::Defer),
+    };
+    if prompt.is_empty() {
+        return Err(ApiErr::bad(texts, "ui_err_prompt_empty", &[]));
     }
-    let providers: Vec<&str> = asked.get("providers")?.as_array()?.iter().map(Value::as_str).collect::<Option<_>>()?;
+    if text::length(prompt) > PROMPT_LIMIT {
+        return Err(ApiErr::bad(texts, "ui_err_prompt_too_long", &[("max", "20,000")]));
+    }
+    let Some(providers) =
+        asked.get("providers").and_then(Value::as_array).and_then(|arr| arr.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
+    else {
+        return Err(ApiErr::bad(texts, "err_providers", &[]));
+    };
     if providers.is_empty() || providers.len() > PROVIDER_LIMIT || !providers.iter().all(|name| is_provider(name)) {
-        return None;
+        return Err(ApiErr::bad(texts, "err_providers", &[]));
     }
     let mut arguments = vec!["ask".to_string(), "--json".to_string()];
     for provider in &providers {
         push_pair(&mut arguments, "-p", provider);
     }
-    let data = text_or(asked.get("data"), "personal")?;
-    if !plans::DATA_CLASSES.contains(&data) {
-        return None;
-    }
+    let data = match asked.get("data") {
+        other if !json::is_set(other) => "personal",
+        Some(Value::String(s)) if !s.contains('\0') && plans::DATA_CLASSES.contains(&s.as_str()) => s.as_str(),
+        _ => return Err(ApiErr::bad(texts, "err_data_class", &[])),
+    };
     push_pair(&mut arguments, "--data", data);
     if let Some(value) = asked.get("prefer").filter(|value| !value.is_null()) {
-        let prefer = value.as_str()?;
-        if !matches!(prefer, "auto" | "local" | "commercial") || providers != ["auto"] {
-            return None;
-        }
+        let Some(prefer) = value.as_str().filter(|p| matches!(*p, "auto" | "local" | "commercial") && providers == ["auto"]) else {
+            return Err(ApiErr::bad(texts, "err_prefer", &[]));
+        };
         push_pair(&mut arguments, "--prefer", prefer);
     }
     if json::is_set(asked.get("find")) {
@@ -61,80 +81,82 @@ pub fn ask(home: &Path, asked: &Map<String, Value>) -> Option<Vec<String>> {
         arguments.push("--map".to_string());
     }
     if json::is_set(asked.get("repo")) {
-        let repository = Path::new(plain_text(asked.get("repo"))?);
+        let Some(repo_s) = asked.get("repo").and_then(Value::as_str).filter(|s| !s.contains('\0')) else {
+            return Err(ApiErr::bad(texts, "err_repo", &[]));
+        };
+        let repository = Path::new(repo_s);
         if !repository.is_dir() {
-            return None;
+            return Err(ApiErr::bad(texts, "err_repo", &[]));
         }
-        let resolved = files::real(repository)?;
-        push_pair(&mut arguments, "--repo", resolved.to_str()?);
+        let resolved = files::real(repository).ok_or(ApiErr::Defer)?;
+        push_pair(&mut arguments, "--repo", resolved.to_str().ok_or(ApiErr::Defer)?);
     }
-    if let Some(effort) = asked.get("effort").and_then(Value::as_str) {
-        if effort.contains('\0') {
-            return None;
-        }
-        if ASK_EFFORTS.contains(&effort) {
-            push_pair(&mut arguments, "--effort", effort);
-        }
+    if let Some(effort) = asked.get("effort").and_then(Value::as_str)
+        && ASK_EFFORTS.contains(&effort)
+    {
+        push_pair(&mut arguments, "--effort", effort);
     }
     if json::is_set(asked.get("model")) {
-        let model = asked.get("model")?.as_str()?;
-        if !is_model(model) {
-            return None;
-        }
+        let Some(model) = asked.get("model").and_then(Value::as_str).filter(|m| is_model(m)) else {
+            return Err(ApiErr::bad(texts, "err_model", &[]));
+        };
         push_pair(&mut arguments, "--model", model);
     }
-    add_auditor(asked, &providers, &mut arguments)?;
-    add_grouped(asked, &mut arguments)?;
+    add_auditor(asked, &providers, &mut arguments, texts)?;
+    add_grouped(asked, &mut arguments, texts)?;
     if matches!(asked.get("use_reserve"), Some(Value::Bool(true))) {
         arguments.push("--use-reserve".to_string());
     }
-    add_session(asked, &mut arguments)?;
-    add_images(home, asked, &mut arguments)?;
-    let excluded_files = add_excluded(asked, &mut arguments)?;
+    add_session(asked, &mut arguments, texts)?;
+    add_images(home, asked, &mut arguments, texts)?;
+    let excluded_files = add_excluded(asked, &mut arguments, texts)?;
     if !excluded_files {
-        add_files(home, asked, &mut arguments)?;
+        add_files(home, asked, &mut arguments, texts)?;
     }
     push_pair(&mut arguments, "--", prompt);
-    Some(arguments)
+    Ok(arguments)
 }
 
-pub fn agent(home: &Path, asked: &Map<String, Value>) -> Option<Vec<String>> {
-    let folder = plain_text(asked.get("folder"))?.trim_matches(text::is_space);
-    if folder.is_empty() {
-        return None;
-    }
+pub fn agent(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Vec<String>> {
+    let texts = Texts::of(config::language(home));
+    let Some(folder) =
+        asked.get("folder").and_then(Value::as_str).map(|s| s.trim_matches(text::is_space)).filter(|s| !s.is_empty() && !s.contains('\0'))
+    else {
+        return Err(ApiErr::bad(texts, "err_folder_invalid", &[]));
+    };
     let folder_path = Path::new(folder);
     if !folder_path.is_dir() {
-        return None;
+        return Err(ApiErr::bad(texts, "err_folder_missing", &[]));
     }
-    let resolved = files::real(folder_path)?;
-    let resolved = resolved.to_str()?;
-    let task = plain_text(asked.get("task"))?.trim_matches(text::is_space);
-    if task.is_empty() || text::length(task) > PROMPT_LIMIT {
-        return None;
-    }
-    let provider = asked.get("provider")?.as_str()?;
-    let allowed = AGENT_PROVIDERS.contains(&provider)
-        || Session::open(home)
-            .and_then(|session| plans::providers(&session, home))
-            .is_some_and(|list| list.iter().any(|item| !item.commercial && item.name == provider));
+    let resolved = files::real(folder_path).ok_or(ApiErr::Defer)?;
+    let resolved = resolved.to_str().ok_or(ApiErr::Defer)?;
+    let Some(task) = asked
+        .get("task")
+        .and_then(Value::as_str)
+        .map(|s| s.trim_matches(text::is_space))
+        .filter(|s| !s.is_empty() && text::length(s) <= PROMPT_LIMIT && !s.contains('\0'))
+    else {
+        return Err(ApiErr::bad(texts, "err_task_text", &[]));
+    };
+    let provider = asked.get("provider").and_then(Value::as_str).unwrap_or("");
+    let allowed = !provider.is_empty()
+        && (AGENT_PROVIDERS.contains(&provider)
+            || Session::open(home)
+                .and_then(|session| plans::providers(&session, home))
+                .is_some_and(|list| list.iter().any(|item| !item.commercial && item.name == provider)));
     if !allowed {
-        return None;
+        return Err(ApiErr::bad(texts, "err_agent_provider", &[]));
     }
     let data = match asked.get("data") {
         None | Some(Value::Null) => "personal",
-        Some(value) => value.as_str()?,
+        Some(Value::String(s)) if plans::DATA_CLASSES.contains(&s.as_str()) => s.as_str(),
+        _ => return Err(ApiErr::bad(texts, "err_data_class", &[])),
     };
-    if !plans::DATA_CLASSES.contains(&data) {
-        return None;
-    }
     let effort = match asked.get("effort") {
         None | Some(Value::Null) => "",
-        Some(value) => value.as_str()?,
+        Some(Value::String(s)) if AGENT_EFFORTS.contains(&s.as_str()) => s.as_str(),
+        _ => return Err(ApiErr::bad(texts, "err_effort_choice", &[])),
     };
-    if !AGENT_EFFORTS.contains(&effort) {
-        return None;
-    }
     let mut arguments = vec!["agent".to_string()];
     push_pair(&mut arguments, "-p", provider);
     push_pair(&mut arguments, "--data", data);
@@ -144,70 +166,102 @@ pub fn agent(home: &Path, asked: &Map<String, Value>) -> Option<Vec<String>> {
     arguments.push("--".to_string());
     arguments.push(resolved.to_string());
     arguments.push(task.to_string());
-    Some(arguments)
+    Ok(arguments)
 }
 
-pub fn approve_plan(asked: &Map<String, Value>) -> Option<Vec<String>> {
-    let task = plain_text(asked.get("task"))?;
-    if !task.starts_with("T-") || text::length(task) > PLAN_TASK_LIMIT {
-        return None;
-    }
+pub fn approve_plan(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Vec<String>> {
+    let texts = Texts::of(config::language(home));
+    let Some(task) = asked
+        .get("task")
+        .and_then(Value::as_str)
+        .filter(|t| !t.contains('\0') && t.starts_with("T-") && text::length(t) <= PLAN_TASK_LIMIT)
+    else {
+        return Err(ApiErr::bad(texts, "err_task", &[]));
+    };
     let mut arguments = vec!["approve-plan".to_string(), task.to_string()];
     if matches!(asked.get("confirmo_gasto"), Some(Value::Bool(true))) {
         arguments.push("--confirm-spend".to_string());
     }
-    Some(arguments)
+    Ok(arguments)
 }
 
-pub fn verdict(asked: &Map<String, Value>) -> Option<Vec<String>> {
-    let task = plain_text(asked.get("task"))?;
-    if !task.starts_with("T-") || text::length(task) > TASK_LIMIT {
-        return None;
-    }
-    let value = asked.get("value")?.as_str()?;
-    if !VERDICTS.contains(&value) {
-        return None;
-    }
+pub fn verdict(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Vec<String>> {
+    let texts = Texts::of(config::language(home));
+    let Some(task) =
+        asked.get("task").and_then(Value::as_str).filter(|t| !t.contains('\0') && t.starts_with("T-") && text::length(t) <= TASK_LIMIT)
+    else {
+        return Err(ApiErr::bad(texts, "err_task", &[]));
+    };
+    let Some(value) = asked.get("value").and_then(Value::as_str).filter(|v| VERDICTS.contains(v)) else {
+        return Err(ApiErr::bad(texts, "err_verdict", &[]));
+    };
     let mut arguments = vec!["verdict".to_string(), task.to_string(), value.to_string()];
     if json::is_set(asked.get("attempt")) {
-        let attempt = plain_text(asked.get("attempt"))?;
-        if !attempt.starts_with("A-") || text::length(attempt) > TASK_LIMIT {
-            return None;
-        }
+        let Some(attempt) = asked
+            .get("attempt")
+            .and_then(Value::as_str)
+            .filter(|a| !a.contains('\0') && a.starts_with("A-") && text::length(a) <= TASK_LIMIT)
+        else {
+            return Err(ApiErr::bad(texts, "err_attempt", &[]));
+        };
         push_pair(&mut arguments, "--attempt", attempt);
     }
-    Some(arguments)
+    Ok(arguments)
 }
 
-pub fn cancel(asked: &Map<String, Value>) -> Option<Vec<String>> {
-    let task = plain_text(asked.get("task"))?;
-    if !task.starts_with("T-") || text::length(task) > TASK_LIMIT {
-        return None;
-    }
-    Some(vec!["cancel".to_string(), task.to_string()])
+pub fn cancel(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Vec<String>> {
+    let texts = Texts::of(config::language(home));
+    let Some(task) =
+        asked.get("task").and_then(Value::as_str).filter(|t| !t.contains('\0') && t.starts_with("T-") && text::length(t) <= TASK_LIMIT)
+    else {
+        return Err(ApiErr::bad(texts, "err_task", &[]));
+    };
+    Ok(vec!["cancel".to_string(), task.to_string()])
 }
 
-pub fn memory(asked: &Map<String, Value>) -> Option<Vec<String>> {
-    let action = asked.get("action")?.as_str()?;
-    match action {
-        "close" => {
-            let number = asked.get("id")?.as_i64()?;
-            if number < 1 {
-                return None;
-            }
-            Some(vec!["note".to_string(), "close".to_string(), number.to_string()])
+pub fn memory(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Vec<String>> {
+    let texts = Texts::of(config::language(home));
+    match asked.get("action").and_then(Value::as_str) {
+        Some("close") => {
+            let Some(number) = asked.get("id").and_then(Value::as_i64).filter(|&n| n >= 1) else {
+                return Err(ApiErr::bad(texts, "err_note_id", &[]));
+            };
+            Ok(vec!["note".to_string(), "close".to_string(), number.to_string()])
         }
-        "add" => {
-            let kind = text_or(asked.get("kind"), "decision")?.trim_matches(text::is_space);
-            let content = plain_text(asked.get("text"))?.trim_matches(text::is_space);
-            let project = text_or(asked.get("project"), "general")?.trim_matches(text::is_space);
-            if !crate::memory::KINDS.contains(&kind) || !chats::is_name(project) {
-                return None;
+        Some("add") => {
+            let kind = match asked.get("kind") {
+                other if !json::is_set(other) => "decision",
+                Some(Value::String(s)) => s.trim_matches(text::is_space),
+                _ => return Err(ApiErr::bad(texts, "err_note_kind", &[])),
+            };
+            if !crate::memory::KINDS.contains(&kind) {
+                return Err(ApiErr::bad(texts, "err_note_kind", &[]));
             }
+            let content = match asked.get("text") {
+                Some(Value::String(s)) => {
+                    if s.contains('\0') {
+                        return Err(ApiErr::Defer);
+                    }
+                    s.trim_matches(text::is_space)
+                }
+                other if !json::is_set(other) => "",
+                _ => return Err(ApiErr::Defer),
+            };
             if content.is_empty() || text::length(content) > NOTE_LIMIT {
-                return None;
+                return Err(ApiErr::bad(texts, "err_note_size", &[]));
             }
-            Some(vec![
+            let project = match asked.get("project") {
+                other if !json::is_set(other) => "general",
+                Some(Value::String(s)) => s.trim_matches(text::is_space),
+                _ => return Err(ApiErr::Defer),
+            };
+            if chats::is_invalid_name(project) {
+                return Err(ApiErr::bad(texts, "err_project_invalid", &[]));
+            }
+            if !chats::is_name(project) {
+                return Err(ApiErr::Defer);
+            }
+            Ok(vec![
                 "note".to_string(),
                 "add".to_string(),
                 "--project".to_string(),
@@ -217,175 +271,177 @@ pub fn memory(asked: &Map<String, Value>) -> Option<Vec<String>> {
                 content.to_string(),
             ])
         }
-        "accept" | "reject" => {
-            let number = asked.get("id")?.as_i64()?;
-            Some(vec!["memory".to_string(), action.to_string(), number.to_string()])
+        Some(action @ ("accept" | "reject")) => {
+            let Some(number) = asked.get("id").and_then(Value::as_i64) else {
+                return Err(ApiErr::bad(texts, "err_proposal", &[]));
+            };
+            Ok(vec!["memory".to_string(), action.to_string(), number.to_string()])
         }
-        _ => None,
+        _ => Err(ApiErr::bad(texts, "err_proposal", &[])),
     }
 }
 
-fn add_auditor(asked: &Map<String, Value>, providers: &[&str], arguments: &mut Vec<String>) -> Option<()> {
-    let auditor = optional_text(asked.get("auditor"))?;
-    let auditor_model = optional_text(asked.get("auditor_model"))?;
+fn add_auditor(asked: &Map<String, Value>, providers: &[&str], arguments: &mut Vec<String>, texts: &Texts) -> ApiAnswer<()> {
+    let auditor = match asked.get("auditor") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) if s.is_empty() => None,
+        Some(Value::String(s)) if is_provider(s) && s != "auto" && providers.len() == 1 && providers[0] != "auto" => Some(s.as_str()),
+        Some(_) => return Err(ApiErr::bad(texts, "err_audit_pair", &[])),
+    };
     if let Some(name) = auditor {
-        if !is_provider(name) || name == "auto" || providers.len() != 1 || providers[0] == "auto" {
-            return None;
-        }
         push_pair(arguments, "--auditor", name);
     }
+    let auditor_model = match asked.get("auditor_model") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(s)) if s.is_empty() => None,
+        Some(Value::String(s)) if auditor.is_some() && is_model(s) => Some(s.as_str()),
+        Some(_) => return Err(ApiErr::bad(texts, "err_audit_model", &[])),
+    };
     if let Some(model) = auditor_model {
-        if auditor.is_none() || !is_model(model) {
-            return None;
-        }
         push_pair(arguments, "--auditor-model", model);
     }
-    Some(())
+    Ok(())
 }
 
-fn add_grouped(asked: &Map<String, Value>, arguments: &mut Vec<String>) -> Option<()> {
-    let Some(value) = asked.get("y").filter(|value| !value.is_null()) else {
-        return Some(());
+fn add_grouped(asked: &Map<String, Value>, arguments: &mut Vec<String>, texts: &Texts) -> ApiAnswer<()> {
+    let raw = asked.get("y");
+    if !json::is_set(raw) {
+        return Ok(());
+    }
+    let Some(questions) = raw.and_then(Value::as_array) else {
+        return Err(ApiErr::bad(texts, "err_grouped", &[]));
     };
-    let questions = value.as_array()?;
     if questions.len() > GROUPED_LIMIT {
-        return None;
+        return Err(ApiErr::bad(texts, "err_grouped", &[]));
     }
     for item in questions {
-        let question = plain_text(Some(item))?.trim_matches(text::is_space);
+        let Some(question) = item.as_str().filter(|s| !s.contains('\0')).map(|s| s.trim_matches(text::is_space)) else {
+            return Err(ApiErr::bad(texts, "err_grouped", &[]));
+        };
         if question.is_empty() || text::length(question) > QUESTION_LIMIT {
-            return None;
+            return Err(ApiErr::bad(texts, "err_grouped", &[]));
         }
         arguments.push(format!("--and={question}"));
     }
-    Some(())
+    Ok(())
 }
 
-fn add_session(asked: &Map<String, Value>, arguments: &mut Vec<String>) -> Option<()> {
+fn add_session(asked: &Map<String, Value>, arguments: &mut Vec<String>, texts: &Texts) -> ApiAnswer<()> {
     if !json::is_set(asked.get("session")) {
-        return Some(());
+        return Ok(());
     }
-    let session = plain_text(asked.get("session"))?;
-    let project = text_or(asked.get("project"), "general")?;
+    let session = asked.get("session").and_then(Value::as_str);
+    let project = match asked.get("project") {
+        other if !json::is_set(other) => Some("general"),
+        Some(Value::String(s)) => Some(s.as_str()),
+        _ => None,
+    };
+    let (Some(session), Some(project)) = (session, project) else {
+        return Err(ApiErr::bad(texts, "err_project_session", &[]));
+    };
+    if chats::is_invalid_name(session) || chats::is_invalid_name(project) {
+        return Err(ApiErr::bad(texts, "err_project_session", &[]));
+    }
     if !chats::is_name(session) || !chats::is_name(project) {
-        return None;
+        return Err(ApiErr::Defer);
     }
     push_pair(arguments, "--project", project);
     push_pair(arguments, "--session", session);
     if json::is_set(asked.get("memory")) {
         push_pair(arguments, "--memory", project);
     }
-    if let Some(budget) = asked.get("presupuesto").and_then(Value::as_str) {
-        if budget.contains('\0') {
-            return None;
-        }
-        if HISTORY_BUDGETS.contains(&budget) {
-            push_pair(arguments, "--history-budget", budget);
-        }
+    if let Some(budget) = asked.get("presupuesto").and_then(Value::as_str)
+        && HISTORY_BUDGETS.contains(&budget)
+    {
+        push_pair(arguments, "--history-budget", budget);
     }
-    Some(())
+    Ok(())
 }
 
-fn add_images(home: &Path, asked: &Map<String, Value>, arguments: &mut Vec<String>) -> Option<()> {
+fn add_images(home: &Path, asked: &Map<String, Value>, arguments: &mut Vec<String>, texts: &Texts) -> ApiAnswer<()> {
     if !json::is_set(asked.get("images")) {
-        return Some(());
+        return Ok(());
     }
-    let images = asked.get("images")?.as_array()?;
-    if images.len() > IMAGE_LIMIT {
-        return None;
+    let Some(images) = asked.get("images").and_then(Value::as_array) else {
+        return Err(ApiErr::bad(texts, "err_images", &[("limit", &IMAGE_LIMIT.to_string())]));
+    };
+    if images.len() > IMAGE_LIMIT || !images.iter().all(|item| item.as_str().is_some_and(is_hash)) {
+        return Err(ApiErr::bad(texts, "err_images", &[("limit", &IMAGE_LIMIT.to_string())]));
     }
     let folder = home.join("adjuntos");
     for item in images {
-        let hash = item.as_str()?;
-        if !is_hash(hash) {
-            return None;
-        }
-        let path =
-            IMAGE_EXTENSIONS.iter().map(|extension| folder.join(format!("{hash}{extension}"))).find(|candidate| candidate.is_file())?;
-        push_pair(arguments, "--image", path.to_str()?);
+        let hash = item.as_str().unwrap_or_default();
+        let Some(path) =
+            IMAGE_EXTENSIONS.iter().map(|extension| folder.join(format!("{hash}{extension}"))).find(|candidate| candidate.is_file())
+        else {
+            return Err(ApiErr::bad(texts, "err_image_missing", &[("id", hash)]));
+        };
+        push_pair(arguments, "--image", path.to_str().ok_or(ApiErr::Defer)?);
     }
-    Some(())
+    Ok(())
 }
 
-fn add_excluded(asked: &Map<String, Value>, arguments: &mut Vec<String>) -> Option<bool> {
+fn add_excluded(asked: &Map<String, Value>, arguments: &mut Vec<String>, texts: &Texts) -> ApiAnswer<bool> {
     let Some(value) = asked.get("exclude").filter(|value| !value.is_null()) else {
-        return Some(false);
+        return Ok(false);
     };
-    let parts = value.as_array()?;
+    let Some(parts) = value.as_array() else {
+        return Err(ApiErr::bad(texts, "err_exclude", &[]));
+    };
     let mut seen = Vec::new();
     for item in parts {
-        let part = item.as_str()?;
-        if !PARTS.contains(&part) {
-            return None;
-        }
+        let Some(part) = item.as_str().filter(|p| PARTS.contains(p)) else {
+            return Err(ApiErr::bad(texts, "err_exclude", &[]));
+        };
         if !seen.contains(&part) {
             seen.push(part);
             push_pair(arguments, "--exclude", part);
         }
     }
-    Some(seen.contains(&"files"))
+    Ok(seen.contains(&"files"))
 }
 
-fn add_files(home: &Path, asked: &Map<String, Value>, arguments: &mut Vec<String>) -> Option<()> {
+fn add_files(home: &Path, asked: &Map<String, Value>, arguments: &mut Vec<String>, texts: &Texts) -> ApiAnswer<()> {
     if !json::is_set(asked.get("files")) {
-        return Some(());
+        return Ok(());
     }
-    let files = asked.get("files")?.as_array()?;
+    let Some(files) = asked.get("files").and_then(Value::as_array) else {
+        return Err(ApiErr::bad(texts, "err_attach_list", &[]));
+    };
     if files.len() > FILE_LIMIT {
-        return None;
+        return Err(ApiErr::bad(texts, "err_attach_count", &[("limit", &FILE_LIMIT.to_string())]));
     }
     let mut seen = Vec::new();
     for item in files {
-        let hash = item.as_str()?;
+        let Some(hash) = item.as_str() else {
+            return Err(ApiErr::bad(texts, "err_attach_id", &[]));
+        };
         if seen.contains(&hash) {
             continue;
         }
         seen.push(hash);
-        let path = attachment_path(home, hash)?;
+        let path = attachment_path_checked(home, hash, texts)?;
         push_pair(arguments, "-f", &path);
     }
-    Some(())
+    Ok(())
 }
 
-pub fn attachment_path(home: &Path, hash: &str) -> Option<String> {
+pub fn attachment_path_checked(home: &Path, hash: &str, texts: &Texts) -> ApiAnswer<String> {
     if !is_hash(hash) {
-        return None;
+        return Err(ApiErr::bad(texts, "err_attach_id", &[]));
     }
     let folder = home.join("adjuntos").join(hash);
     if !folder.is_dir() {
-        return None;
+        return Err(ApiErr::not_found(texts, "err_attach_missing", &[("id", hash)]));
     }
-    let mut entries = fs::read_dir(&folder).ok()?;
-    let first = entries.next()?.ok()?.path();
-    if entries.next().is_some() || !first.is_file() {
-        return None;
+    let mut entries = fs::read_dir(&folder).map_err(|e| ApiErr::unexpected(texts, e))?;
+    let Some(first) = entries.next().transpose().map_err(|e| ApiErr::unexpected(texts, e))? else {
+        return Err(ApiErr::not_found(texts, "err_attach_ambiguous", &[("id", hash)]));
+    };
+    if entries.next().is_some() || !first.path().is_file() {
+        return Err(ApiErr::not_found(texts, "err_attach_ambiguous", &[("id", hash)]));
     }
-    Some(first.to_str()?.to_string())
-}
-
-fn plain_text(value: Option<&Value>) -> Option<&str> {
-    let content = value?.as_str()?;
-    (!content.contains('\0')).then_some(content)
-}
-
-fn text_or<'a>(value: Option<&'a Value>, fallback: &'a str) -> Option<&'a str> {
-    match value {
-        None | Some(Value::Null) => Some(fallback),
-        Some(Value::String(content)) if content.contains('\0') => None,
-        Some(Value::String(content)) if content.is_empty() => Some(fallback),
-        Some(Value::String(content)) => Some(content.as_str()),
-        Some(_) => None,
-    }
-}
-
-fn optional_text(value: Option<&Value>) -> Option<Option<&str>> {
-    match value {
-        None | Some(Value::Null) => Some(None),
-        Some(Value::String(content)) if content.is_empty() => Some(None),
-        Some(Value::String(content)) if content.contains('\0') => None,
-        Some(Value::String(content)) => Some(Some(content.as_str())),
-        Some(_) => None,
-    }
+    Ok(first.path().to_str().ok_or(ApiErr::Defer)?.to_string())
 }
 
 fn push_pair(arguments: &mut Vec<String>, flag: &str, value: &str) {

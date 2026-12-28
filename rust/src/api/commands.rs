@@ -6,9 +6,11 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
-use crate::chats::is_name;
+use super::{ApiAnswer, ApiErr};
+use crate::chats::{is_invalid_name, is_name};
 use crate::commands::usage::{draw_estimates, estimate};
 use crate::json::is_set;
+use crate::messages::Texts;
 use crate::plan::roles::Roles;
 use crate::plans::{self, Provider};
 use crate::send::files::real;
@@ -59,109 +61,177 @@ fn named(id: &str) -> Option<&'static Value> {
     TABLE["commands"].as_array()?.iter().find(|command| command["id"] == id)
 }
 
-/// The words of a command, once each value is right. A value never becomes an option, whatever it starts with.
-pub fn build(id: &str, args: &Map<String, Value>, providers: &[&str], confirmed: bool, extra: Option<&str>) -> Option<Vec<String>> {
-    let command = named(id)?;
-    let fields = command["fields"].as_array()?;
-    if !args.keys().all(|key| fields.iter().any(|field| field["n"] == key.as_str())) {
-        return None;
+fn label<'a>(field: &'a Value, texts: &'a Texts) -> &'a str {
+    let key = field["label"].as_str().unwrap_or_default();
+    let translated = texts.get(key);
+    if translated.is_empty() { key } else { translated }
+}
+
+/// Checked version of `build` returning Python-identical `400` validation errors.
+pub fn build_checked(
+    id: &str,
+    args: &Map<String, Value>,
+    providers: &[&str],
+    confirmed: bool,
+    extra: Option<&str>,
+    texts: &Texts,
+) -> ApiAnswer<Vec<String>> {
+    let Some(command) = named(id) else {
+        return Err(ApiErr::bad(texts, "cmd_err_unknown_action", &[]));
+    };
+    let fields = command["fields"].as_array().ok_or(ApiErr::Defer)?;
+    let mut unknown: Vec<&str> = args.keys().map(String::as_str).filter(|key| !fields.iter().any(|field| field["n"] == *key)).collect();
+    if !unknown.is_empty() {
+        unknown.sort_unstable();
+        return Err(ApiErr::bad(texts, "cmd_err_unknown_fields", &[("fields", &unknown.join(", "))]));
     }
     let (mut options, mut places, mut gap) = (Vec::new(), Vec::new(), false);
     for field in fields {
-        let values = values(field, args.get(field["n"].as_str()?), providers)?;
-        if values.is_empty() && field["req"] == true {
-            return None;
+        let vals = values_checked(field, args.get(field["n"].as_str().ok_or(ApiErr::Defer)?), providers, texts)?;
+        if vals.is_empty() && field["req"] == true {
+            return Err(ApiErr::bad(texts, "cmd_err_missing", &[("label", label(field, texts))]));
         }
         let Some(flag) = field["flag"].as_str() else {
-            if gap && !values.is_empty() {
-                return None;
+            if gap && !vals.is_empty() {
+                return Err(ApiErr::bad(texts, "cmd_err_missing_prev", &[("label", label(field, texts))]));
             }
-            gap |= values.is_empty();
-            places.extend(values);
+            gap |= vals.is_empty();
+            places.extend(vals);
             continue;
         };
-        options.extend(values.into_iter().map(|value| match field["t"] == "bool" {
+        options.extend(vals.into_iter().map(|value| match field["t"] == "bool" {
             true => flag.to_owned(),
             false => format!("{flag}{}{value}", if flag.starts_with("--") { "=" } else { "" }),
         }));
     }
     let first_word = places.first().and_then(|place| place.split(is_space).find(|word| !word.is_empty()));
     if command["id"] == "plan" && matches!(first_word, Some("run" | "ejecutar")) {
-        return None;
+        return Err(ApiErr::bad(texts, "cmd_err_plan_objective", &[]));
     }
     let is_for_one = || args.get("provider").and_then(Value::as_array).is_some_and(|names| names.len() == 1);
     if command["id"] == "ask" && is_set(args.get("model")) && !is_for_one() {
-        return None;
+        return Err(ApiErr::bad(texts, "cmd_err_model_single_provider", &[]));
     }
     options.extend(command["confirm"].as_str().filter(|_| confirmed).map(str::to_owned));
     options.extend(extra.map(str::to_owned));
-    let mut words = command["argv"].as_array()?.iter().filter_map(Value::as_str).map(str::to_owned);
-    let mut out = vec![words.next()?];
+    let mut words = command["argv"].as_array().ok_or(ApiErr::Defer)?.iter().filter_map(Value::as_str).map(str::to_owned);
+    let mut out = vec![words.next().ok_or(ApiErr::Defer)?];
     out.extend(options);
     let places: Vec<String> = words.chain(places).collect();
     if !places.is_empty() {
         out.push("--".to_owned());
         out.extend(places);
     }
-    Some(out)
+    Ok(out)
 }
 
 /// The values of a field as they go in the command. Empty when it was left out.
-fn values(field: &Value, given: Option<&Value>, providers: &[&str]) -> Option<Vec<String>> {
+fn values_checked(field: &Value, given: Option<&Value>, providers: &[&str], texts: &Texts) -> ApiAnswer<Vec<String>> {
     let given = match given {
-        None | Some(Value::Null | Value::Bool(false)) => return Some(Vec::new()),
-        Some(Value::String(text)) if text.is_empty() => return Some(Vec::new()),
-        Some(Value::Array(items)) if items.is_empty() => return Some(Vec::new()),
+        None | Some(Value::Null | Value::Bool(false)) => return Ok(Vec::new()),
+        Some(Value::String(text)) if text.is_empty() => return Ok(Vec::new()),
+        Some(Value::Array(items)) if items.is_empty() => return Ok(Vec::new()),
         Some(given) => given,
     };
+    let lbl = label(field, texts);
     let is_choice = |value: &str| match &field["choices"] {
         Value::Array(choices) => choices.iter().any(|choice| choice == value),
         choices => choices == "providers" && providers.contains(&value),
     };
-    let kind = field["t"].as_str()?;
+    let kind = field["t"].as_str().ok_or(ApiErr::Defer)?;
     let value = match kind {
-        "bool" => return (given == true).then(|| vec![String::new()]),
-        "multi" => {
-            let items = match given {
-                Value::Array(items) => items.iter().map(Value::as_str).collect::<Option<Vec<_>>>()?,
-                given => lines(given.as_str()?),
+        "bool" => {
+            return if given == true {
+                Ok(vec![String::new()])
+            } else {
+                Err(ApiErr::bad(texts, "cmd_err_bool_expected", &[("label", lbl)]))
             };
-            let items = items.into_iter().filter(|item| !is_blank(item)).map(|item| clean(item, VALUE_MAX)).collect::<Option<Vec<_>>>()?;
-            let is_step = |item: &str| field["flag"] != "--step" || is_number(item);
-            if items.len() > VALUES_MAX || !items.iter().all(|item| (field.get("choices").is_none() || is_choice(item)) && is_step(item)) {
-                return None;
+        }
+        "multi" => {
+            let mut items = Vec::new();
+            match given {
+                Value::Array(raw) => {
+                    for item in raw {
+                        let Some(s) = item.as_str() else {
+                            return Err(ApiErr::bad(texts, "cmd_err_text_expected", &[("label", lbl)]));
+                        };
+                        if !is_blank(s) {
+                            items.push(clean_checked(s, VALUE_MAX, lbl, texts)?);
+                        }
+                    }
+                }
+                Value::String(s) => {
+                    for item in lines(s) {
+                        if !is_blank(item) {
+                            items.push(clean_checked(item, VALUE_MAX, lbl, texts)?);
+                        }
+                    }
+                }
+                _ => return Err(ApiErr::Defer),
             }
-            return Some(match field["join"].as_str().filter(|_| !items.is_empty()) {
+            if items.len() > VALUES_MAX {
+                return Err(ApiErr::bad(texts, "cmd_err_too_many", &[("label", lbl)]));
+            }
+            if field.get("choices").is_some_and(|c| !c.is_null()) && items.iter().any(|item| !is_choice(item)) {
+                return Err(ApiErr::bad(texts, "cmd_err_invalid_choice", &[("label", lbl)]));
+            }
+            if matches!(field["flag"].as_str(), Some("--step" | "--paso")) && items.iter().any(|item| !is_number(item)) {
+                return Err(ApiErr::bad(texts, "cmd_err_steps_numbers", &[]));
+            }
+            return Ok(match field["join"].as_str().filter(|_| !items.is_empty()) {
                 Some(between) => vec![items.join(between)],
                 None => items.into_iter().map(str::to_owned).collect(),
             });
         }
         "int" => {
-            let text =
-                given.as_u64().map(|number| number.to_string()).or_else(|| Some(given.as_str()?.trim_matches(is_space).to_owned()))?;
-            let is_right = is_number(&text) && text.parse::<u64>().is_ok_and(|number| number <= NUMBER_MAX);
-            return is_right.then(|| vec![text]);
+            let text = match given {
+                Value::Number(n) => n.as_u64().map(|v| v.to_string()).unwrap_or_default(),
+                Value::String(s) => s.trim_matches(is_space).to_owned(),
+                _ => String::new(),
+            };
+            if !is_number(&text) || text.parse::<u64>().is_err_and(|_| true) || text.parse::<u64>().is_ok_and(|n| n > NUMBER_MAX) {
+                return Err(ApiErr::bad(texts, "cmd_err_int_expected", &[("label", lbl)]));
+            }
+            return Ok(vec![text]);
         }
-        "area" => clean(given.as_str()?, AREA_MAX)?,
-        _ => clean(given.as_str()?, LINE_MAX)?,
+        "area" => {
+            let Some(s) = given.as_str() else {
+                return Err(ApiErr::bad(texts, "cmd_err_text_expected", &[("label", lbl)]));
+            };
+            clean_checked(s, AREA_MAX, lbl, texts)?
+        }
+        _ => {
+            let Some(s) = given.as_str() else {
+                return Err(ApiErr::bad(texts, "cmd_err_text_expected", &[("label", lbl)]));
+            };
+            clean_checked(s, LINE_MAX, lbl, texts)?
+        }
     };
-    let is_right = match kind {
-        "choice" => is_choice(value),
-        "name" => is_name(value),
-        "task" => is_id(value, "T-"),
-        "attempt" => is_id(value, "A-"),
-        "folder" => return Some(vec![real(Path::new(value)).filter(|folder| folder.is_dir())?.to_str()?.to_owned()]),
+    match kind {
+        "choice" if !is_choice(value) => Err(ApiErr::bad(texts, "cmd_err_invalid_choice", &[("label", lbl)])),
+        "name" if is_invalid_name(value) => Err(ApiErr::bad(texts, "cmd_err_invalid_name", &[("label", lbl)])),
+        "name" if !is_name(value) => Err(ApiErr::Defer),
+        "task" if !is_id(value, "T-") => Err(ApiErr::bad(texts, "cmd_err_invalid_task", &[])),
+        "attempt" if !is_id(value, "A-") => Err(ApiErr::bad(texts, "cmd_err_invalid_attempt", &[])),
+        "folder" => {
+            let Some(folder) = real(Path::new(value)).filter(|folder| folder.is_dir()) else {
+                return Err(ApiErr::bad(texts, "cmd_err_folder_missing", &[("label", lbl)]));
+            };
+            Ok(vec![folder.to_str().ok_or(ApiErr::Defer)?.to_owned()])
+        }
         // How the words of a command are told apart depends on the system, so the engine does it.
-        "words" => false,
-        _ => true,
-    };
-    is_right.then(|| vec![value.to_owned()])
+        "words" => Err(ApiErr::Defer),
+        _ => Ok(vec![value.to_owned()]),
+    }
 }
 
-fn clean(text: &str, longest: usize) -> Option<&str> {
+fn clean_checked<'a>(text: &'a str, longest: usize, lbl: &str, texts: &Texts) -> ApiAnswer<&'a str> {
     let text = text.trim_matches(is_space);
     let is_wrong = |ch: char| ch == '\x7f' || (ch < ' ' && (longest <= LINE_MAX || !matches!(ch, '\t' | '\n')));
-    (length(text) <= longest && !text.contains(is_wrong)).then_some(text)
+    if length(text) > longest || text.contains(is_wrong) {
+        return Err(ApiErr::bad(texts, "cmd_err_text_invalid", &[("label", lbl)]));
+    }
+    Ok(text)
 }
 
 fn is_number(text: &str) -> bool {
@@ -184,17 +254,33 @@ fn has_risk(command: &Value, args: &Map<String, Value>) -> bool {
 /// Run a command. One with a risk is only described until the user confirms it.
 pub fn run(home: &Path, body: &[u8]) -> Option<Response> {
     let asked: Map<String, Value> = serde_json::from_slice(body).ok()?;
+    let session = match super::open_session(home) {
+        Ok(session) => session,
+        Err(err) => return err.into_response(),
+    };
+    let texts = session.texts;
+    let Some(id) = asked.get("id").and_then(Value::as_str) else {
+        return Some(Response::error(400, texts.get("cmd_err_unknown_action")));
+    };
+    let Some(command) = named(id) else {
+        return Some(Response::error(400, texts.get("cmd_err_unknown_action")));
+    };
     let none = Map::new();
     let args = match asked.get("args") {
-        None | Some(Value::Null) => &none,
-        Some(args) => args.as_object()?,
+        other if !is_set(other) => &none,
+        Some(Value::Object(map)) => map,
+        _ => return Some(Response::error(400, texts.get("cmd_err_args_object"))),
     };
-    let id = asked.get("id")?.as_str()?;
-    let (command, confirmed) = (named(id)?, asked.get("confirm") == Some(&Value::Bool(true)));
-    let session = Session::open(home)?;
-    let providers = plans::providers(&session, home)?;
+    let confirmed = asked.get("confirm") == Some(&Value::Bool(true));
+    let providers = match plans::providers_checked(&session, home) {
+        Ok(providers) => providers,
+        Err(stop) => return ApiErr::from_stop(stop).into_response(),
+    };
     let names: Vec<&str> = providers.iter().map(|provider| provider.name.as_str()).collect();
-    let words = build(id, args, &names, confirmed, None)?;
+    let words = match build_checked(id, args, &names, confirmed, None, texts) {
+        Ok(words) => words,
+        Err(err) => return err.into_response(),
+    };
     if command["id"] == "delegate" && is_set(args.get("tests")) {
         return None;
     }
@@ -205,7 +291,10 @@ pub fn run(home: &Path, body: &[u8]) -> Option<Response> {
     }
     let words = match (described, command["preview"].as_str()) {
         (false, _) | (true, Some("dry")) => words,
-        (true, Some("estimar")) => build(id, args, &names, false, Some("--estimate"))?,
+        (true, Some("estimar")) => match build_checked(id, args, &names, false, Some("--estimate"), texts) {
+            Ok(words) => words,
+            Err(err) => return err.into_response(),
+        },
         (true, preview) => {
             let text = if preview.is_some() {
                 expected(&session, home, command, args, &providers)?

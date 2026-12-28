@@ -23,34 +23,43 @@ pub fn diagnose(home: &Path, folder: &str) -> super::ApiAnswer<Value> {
 
 /// POST `/api/project-init`: re-diagnose, apply explicitly confirmed proposals, and return a fresh diagnosis.
 pub fn apply(home: &Path, body: &[u8]) -> Option<Response> {
-    config::sound(home)?;
+    super::to_response(apply_inner(home, body))
+}
+
+fn apply_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
+    config::checked(home).map_err(super::ApiErr::from_stop)?;
     let texts = Texts::of(config::language(home));
-    let asked: Map<String, Value> = serde_json::from_slice(body).ok()?;
+    let asked: Map<String, Value> = serde_json::from_slice(body).ok().ok_or(super::ApiErr::Defer)?;
     if asked.get("confirm") != Some(&Value::Bool(true)) {
-        return None;
+        return Err(super::ApiErr::bad(texts, "init_err_confirm", &[]));
     }
-    let folder = asked.get("path")?.as_str()?;
-    let (root, rules) = allowed_folder(home, folder)?;
-    let approved = parse_approved(asked.get("approved")?)?;
+    let folder = match asked.get("path") {
+        Some(Value::String(s)) => s.as_str(),
+        _ => return Err(super::ApiErr::bad(texts, "init_err_path", &[])),
+    };
+    let (root, rules) = allowed_folder_checked(home, folder, texts)?;
+    let Some(approved) = asked.get("approved").and_then(parse_approved) else {
+        return Err(super::ApiErr::bad(texts, "init_err_approved", &[]));
+    };
 
     // Never trust proposals sent by the client: diagnose fresh right before writing.
-    let diag = assistant::diagnose(&root, texts)?;
+    let diag = assistant::diagnose(&root, texts).ok_or(super::ApiErr::Defer)?;
     if approved.iter().any(|n| !diag.proposals.iter().any(|prop| prop.n == *n)) {
-        return None;
+        return Err(super::ApiErr::bad(texts, "init_err_approved", &[]));
     }
 
     let outcomes = match assistant::apply(&root, &diag, &approved, &rules, texts) {
         Ok(outcomes) => outcomes,
-        Err(ApplyError::HandOver) => return None,
-        Err(ApplyError::Policy(why)) => return Some(Response::error(400, &why)),
-        Err(ApplyError::Io(why)) => return Some(Response::error(500, &texts.with("err_unexpected", &[("detail", &why)]))),
+        Err(ApplyError::HandOver) => return Err(super::ApiErr::Defer),
+        Err(ApplyError::Policy(why)) => return Err(super::ApiErr::Http(400, why)),
+        Err(ApplyError::Io(why)) => return Err(super::ApiErr::unexpected(texts, why)),
     };
 
     let results: Vec<Value> = outcomes.iter().map(|r| json!({"n": r.n, "done": r.done, "detail": r.detail})).collect();
     let Some(fresh) = assistant::diagnose(&root, texts) else {
-        return Some(Response::error(500, &texts.with("err_unexpected", &[("detail", "diagnosis failed")])));
+        return Err(super::ApiErr::unexpected(texts, "diagnosis failed"));
     };
-    Some(Response::json(200, &json!({"results": results, "diagnosis": payload(&fresh, texts)})))
+    Ok(json!({"results": results, "diagnosis": payload(&fresh, texts)}))
 }
 
 fn allowed_folder_checked(home: &Path, folder: &str, texts: &Texts) -> super::ApiAnswer<(PathBuf, Rules)> {
@@ -67,22 +76,6 @@ fn allowed_folder_checked(home: &Path, folder: &str, texts: &Texts) -> super::Ap
         return Err(bad());
     }
     Ok((root, rules))
-}
-
-fn allowed_folder(home: &Path, folder: &str) -> Option<(PathBuf, Rules)> {
-    if folder.trim_matches(is_space).is_empty() || folder.contains('\0') {
-        return None;
-    }
-    let candidate = assistant::expand_user(folder)?;
-    let root = real(&candidate)?;
-    if !root.is_dir() {
-        return None;
-    }
-    let rules = Rules::read(home)?;
-    if !rules.allows(&root) {
-        return None;
-    }
-    Some((root, rules))
 }
 
 fn parse_approved(value: &Value) -> Option<BTreeSet<usize>> {

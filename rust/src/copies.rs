@@ -286,12 +286,6 @@ fn is_current(old: &Db, present: &Db) -> Option<bool> {
     Some(old_version == version && old.is_superset(&present))
 }
 
-/// Bring back a copy, and tell the name of the one that has what there was. Files that only exist now stay where they
-/// are. Outside, nothing when the engine has to decide, and then nothing has changed.
-pub fn restore(db: &Db, home: &Path, name: &str) -> Option<io::Result<String>> {
-    restore_checked(db, home, name, Texts::of("en")).ok()
-}
-
 /// Checked version of `restore` matching `backup.restore` refusals (`backup_err_missing`, `backup_err_busy`,
 /// `backup_err_damaged`). Old-schema backups defer to Python for post-restore migration.
 pub fn restore_checked(db: &Db, home: &Path, name: &str, texts: &Texts) -> Answer<io::Result<String>> {

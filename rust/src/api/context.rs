@@ -7,10 +7,14 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde_json::{Map, Value, json};
 
-use super::requests::attachment_path;
-use crate::chats::is_name;
+use super::requests::attachment_path_checked;
+use super::{ApiAnswer, ApiErr};
+use crate::chats::{is_invalid_name, is_name};
 use crate::commands::usage::estimate;
+use crate::config;
 use crate::json::is_set;
+use crate::messages::Texts;
+use crate::outcome::py_repr_str;
 use crate::plan::roles::Roles;
 use crate::plans::{self, DATA_CLASSES, Provider};
 use crate::send::history::{Budget, history};
@@ -32,81 +36,149 @@ struct Asked<'a> {
     chat: Option<&'a str>,
     prompt: &'a str,
     mode: &'a str,
-    budget: Option<Budget>,
+    budget_raw: Option<&'a str>,
     providers: Vec<&'a str>,
     images: i64,
     left_out: BTreeSet<&'a str>,
-    files: BTreeSet<&'a str>,
-}
-
-/// Some texts, or none when the field is not set.
-fn texts(value: Option<&Value>, most: usize) -> Option<Vec<&str>> {
-    let Some(value) = value.filter(|value| is_set(Some(value))) else { return Some(Vec::new()) };
-    value.as_array().filter(|items| items.len() <= most)?.iter().map(Value::as_str).collect()
+    files: Vec<&'a str>,
 }
 
 impl<'a> Asked<'a> {
-    /// Nothing for a question that names files or changes with a mention: the engine reads those.
-    fn read(body: &'a Map<String, Value>) -> Option<Self> {
+    /// Validate request fields in Python `_post_context` order; defer when prompt contains a `@` mention.
+    fn read(body: &'a Map<String, Value>, texts: &Texts) -> ApiAnswer<Self> {
         static MENTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|\W)@(diff|staged|file|map)").expect("a fixed pattern"));
-        let given = |name: &str| body.get(name).filter(|value| !value.is_null());
-        let asked = Asked {
-            project: body.get("project")?.as_str()?,
-            chat: given("session").map_or(Some(None), |chat| chat.as_str().map(Some))?,
-            prompt: body.get("prompt").map_or(Some(""), Value::as_str)?,
-            mode: body.get("mode")?.as_str()?,
-            budget: match given("budget").map_or(Some(""), Value::as_str)? {
-                "" => None,
-                // The window only uses the older names.
-                name => Some(Budget::named(name).filter(|budget| budget.name == name)?),
-            },
-            providers: match given("providers") {
-                Some(names) if !names.is_array() => return None,
-                names => texts(names, PROVIDERS_MAX)?,
-            },
-            images: body.get("images").map_or(Some(0), Value::as_i64)?,
-            left_out: texts(body.get("exclude"), usize::MAX)?.into_iter().collect(),
-            files: texts(body.get("files"), FILES_MAX)?.into_iter().collect(),
+        let project = match body.get("project").and_then(Value::as_str) {
+            Some(p) if is_name(p) => p,
+            Some(p) if !is_invalid_name(p) => return Err(ApiErr::Defer),
+            _ => return Err(ApiErr::bad(texts, "err_context_request", &[])),
         };
-        let is_right = is_name(asked.project)
-            && asked.chat.is_none_or(is_name)
-            && matches!(asked.mode, "chat" | "council" | "audit" | "plan" | "agente")
-            && (0..=IMAGES_MAX).contains(&asked.images)
-            && asked.left_out.iter().all(|part| PARTS.contains(part))
-            && !given("repo").map_or(Some(""), Value::as_str)?.starts_with('~');
-        (is_right && !MENTION.is_match(asked.prompt)).then_some(asked)
+        let chat = match body.get("session") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) if is_name(s) => Some(s.as_str()),
+            Some(Value::String(s)) if !is_invalid_name(s) => return Err(ApiErr::Defer),
+            _ => return Err(ApiErr::bad(texts, "err_context_request", &[])),
+        };
+        let Some(prompt) = body.get("prompt").map_or(Some(""), Value::as_str) else {
+            return Err(ApiErr::bad(texts, "err_context_request", &[]));
+        };
+        let Some(mode) =
+            body.get("mode").and_then(Value::as_str).filter(|m| matches!(*m, "chat" | "council" | "audit" | "plan" | "agente"))
+        else {
+            return Err(ApiErr::bad(texts, "err_context_request", &[]));
+        };
+        let budget_raw = match body.get("budget") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) => Some(s.as_str()),
+            _ => return Err(ApiErr::bad(texts, "err_budget", &[])),
+        };
+        let providers = match body.get("providers") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(Value::Array(items)) if items.len() <= PROVIDERS_MAX => {
+                let Some(names) = items.iter().map(Value::as_str).collect::<Option<Vec<_>>>() else {
+                    return Err(ApiErr::bad(texts, "err_providers", &[]));
+                };
+                names
+            }
+            _ => return Err(ApiErr::bad(texts, "err_providers", &[])),
+        };
+        let images = match body.get("images") {
+            None => 0,
+            Some(v) => match v.as_i64().filter(|n| (0..=IMAGES_MAX).contains(n)) {
+                Some(n) => n,
+                None => return Err(ApiErr::bad(texts, "err_images_request", &[])),
+            },
+        };
+        let left_out = match body.get("exclude") {
+            other if !is_set(other) => BTreeSet::new(),
+            Some(Value::Array(items)) => {
+                let mut set = BTreeSet::new();
+                for item in items {
+                    let Some(part) = item.as_str().filter(|p| PARTS.contains(p)) else {
+                        return Err(ApiErr::bad(texts, "err_exclude", &[]));
+                    };
+                    set.insert(part);
+                }
+                set
+            }
+            _ => return Err(ApiErr::bad(texts, "err_exclude", &[])),
+        };
+        let files = match body.get("files") {
+            other if !is_set(other) => Vec::new(),
+            Some(Value::Array(items)) if items.len() <= FILES_MAX => {
+                let Some(hashes) = items.iter().map(Value::as_str).collect::<Option<Vec<_>>>() else {
+                    return Err(ApiErr::bad(texts, "err_files", &[]));
+                };
+                hashes
+            }
+            _ => return Err(ApiErr::bad(texts, "err_files", &[])),
+        };
+        match body.get("repo") {
+            None | Some(Value::Null) => {}
+            Some(Value::String(s)) if s.is_empty() => {}
+            Some(Value::String(_)) => {}
+            _ => return Err(ApiErr::bad(texts, "err_repo", &[])),
+        }
+        if MENTION.is_match(prompt) {
+            return Err(ApiErr::Defer);
+        }
+        Ok(Asked { project, chat, prompt, mode, budget_raw, providers, images, left_out, files })
     }
 }
 
 pub fn context(home: &Path, body: &[u8]) -> Option<Response> {
-    let body: Map<String, Value> = serde_json::from_slice(body).ok()?;
-    let asked = Asked::read(&body)?;
-    let session = Session::open(home)?;
+    super::to_response(context_inner(home, body))
+}
+
+fn context_inner(home: &Path, body: &[u8]) -> ApiAnswer<Value> {
+    let body: Map<String, Value> = serde_json::from_slice(body).ok().ok_or(ApiErr::Defer)?;
+    let texts = Texts::of(config::language(home));
+    let asked = Asked::read(&body, texts)?;
+    let session = super::open_session(home)?;
     let Asked { project, prompt, mode, .. } = asked;
     let is_out = |part: &str| asked.left_out.contains(part);
     let remembered = |left_out: &[&str]| memory(&session, home, project, prompt, left_out);
-    let instructions = length(&remembered(&["memory"])?);
-    let about = length(&remembered(&["instructions"])?);
+    let instructions = length(&remembered(&["memory"]).ok_or(ApiErr::Defer)?);
+    let about = length(&remembered(&["instructions"]).ok_or(ApiErr::Defer)?);
     let left_out: Vec<&str> = asked.left_out.iter().copied().collect();
-    let own = remembered(&left_out)?;
+    let own = remembered(&left_out).ok_or(ApiErr::Defer)?;
 
     let told = match asked.chat.filter(|_| mode != "agente" && !is_out("history")) {
-        Some(chat) => history(&session, project, chat, prompt, Budget::chosen(asked.budget, &session)?, &own)?.preview(),
+        Some(chat) => {
+            let budget = match asked.budget_raw.filter(|b| !b.is_empty()) {
+                Some(name) => match Budget::exact(name) {
+                    Some(budget) => budget,
+                    None => {
+                        let shown = py_repr_str(name).ok_or(ApiErr::Defer)?;
+                        return Err(ApiErr::bad(session.texts, "err_budget_unknown", &[("value", &shown)]));
+                    }
+                },
+                None => Budget::chosen(None, &session).ok_or(ApiErr::Defer)?,
+            };
+            history(&session, project, chat, prompt, budget, &own).ok_or(ApiErr::Defer)?.preview()
+        }
         None => {
             let layers = if own.is_empty() { json!({}) } else { json!({"memoria": length(&own)}) };
             json!({"layers": layers, "literal": [], "retrieved": [], "folded": 0, "is_new": false, "compaction": null})
         }
     };
-    let mut layers = told["layers"].as_object()?.clone();
+    let mut layers = told["layers"].as_object().ok_or(ApiErr::Defer)?.clone();
     let turns: usize = layers.iter().filter(|(name, _)| *name != "memoria").filter_map(|(_, size)| size.as_u64()).sum::<u64>() as usize;
     let mut attached = 0;
-    let files = if is_out("files") { BTreeSet::new() } else { asked.files.clone() };
-    for hash in &files {
-        attached += std::fs::metadata(attachment_path(home, hash)?).map_or(0, |file| file.len() as usize);
+    let mut active_files = false;
+    if !is_out("files") {
+        let mut seen = BTreeSet::new();
+        for &hash in &asked.files {
+            if !seen.insert(hash) {
+                continue;
+            }
+            active_files = true;
+            let path = attachment_path_checked(home, hash, session.texts)?;
+            attached += std::fs::metadata(path).map_or(0, |file| file.len() as usize);
+        }
     }
     let mut known = 0;
     if matches!(mode, "chat" | "council" | "audit") {
-        known = length(&knowledge(&session, home, project, prompt, !files.is_empty())?.text);
+        known = length(&knowledge(&session, home, project, prompt, active_files).ok_or(ApiErr::Defer)?.text);
         if known > 0 && !is_out("knowledge") {
             layers.insert("conocimiento".into(), known.into());
         }
@@ -127,24 +199,21 @@ pub fn context(home: &Path, body: &[u8]) -> Option<Response> {
         length: own + around,
         has_images: asked.images > 0,
     };
-    let providers = plans::providers(&session, home)?;
-    let route = route(&session, home, &providers, &wish)?;
+    let providers = plans::providers_checked(&session, home).map_err(ApiErr::from_stop)?;
+    let route = route(&session, home, &providers, &wish).ok_or(ApiErr::Defer)?;
     let mut estimates = Vec::new();
-    for provider in targets(home, &asked, &providers, &route.name)? {
-        estimates.push(cost(&session, provider, wish.length, asked.images * TOKENS_PER_IMAGE)?);
+    for provider in targets(home, &asked, &providers, &route.name).ok_or(ApiErr::Defer)? {
+        estimates.push(cost(&session, provider, wish.length, asked.images * TOKENS_PER_IMAGE).ok_or(ApiErr::Defer)?);
     }
     let hint = hint(prompt, mode, attached, estimates.iter().any(|row| row["commercial"] == true));
-    Some(Response::json(
-        200,
-        &json!({
-            "capas": layers, "chars": around, "prompt_chars": own, "estimates": estimates,
-            "routing": {"ok": true, "chosen": [route.name], "reasons": route.reasons},
-            "savings_hint": hint, "memory_budget": notes_budget(home, project)?,
-            "layer_turns": {"literal": told["literal"], "retrieved": told["retrieved"]},
-            "breakdown": breakdown, "mentions": [], "excluded": left_out, "turnos_plegados": told["folded"],
-            "plegado_estimado": told["is_new"], "compaction": told["compaction"],
-        }),
-    ))
+    Ok(json!({
+        "capas": layers, "chars": around, "prompt_chars": own, "estimates": estimates,
+        "routing": {"ok": true, "chosen": [route.name], "reasons": route.reasons},
+        "savings_hint": hint, "memory_budget": notes_budget(home, project).ok_or(ApiErr::Defer)?,
+        "layer_turns": {"literal": told["literal"], "retrieved": told["retrieved"]},
+        "breakdown": breakdown, "mentions": [], "excluded": left_out, "turnos_plegados": told["folded"],
+        "plegado_estimado": told["is_new"], "compaction": told["compaction"],
+    }))
 }
 
 /// The providers that would answer: the chosen ones, or the usual one of the mode.

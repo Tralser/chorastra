@@ -187,9 +187,8 @@ pub fn update(session: &Session, home: &Path, project: &str) -> Option<Result<Va
     Some(Ok(json!({"estado": state, "fuente": source, "error": error, "chars": length(&text), "eventos": events.len()})))
 }
 
-/// Save what the user wrote over the brief that was on the screen. Inside, nothing when it is no longer that one. Nothing
-/// when a line would be lost, which the engine explains.
-pub fn save_by_hand(session: &Session, home: &Path, project: &str, text: &str, before: &str) -> Option<Option<Saved>> {
+/// Whether normalizing `text` through `render(parse(text))` drops any non-blank line.
+pub fn loses_lines(text: &str) -> bool {
     let written = |text: &str| -> Vec<String> {
         lines(text)
             .into_iter()
@@ -201,7 +200,19 @@ pub fn save_by_hand(session: &Session, home: &Path, project: &str, text: &str, b
     };
     let mut kept = written(&render(&parse(text)));
     for line in written(text) {
-        kept.swap_remove(kept.iter().position(|kept| *kept == line)?);
+        let Some(pos) = kept.iter().position(|kept| *kept == line) else {
+            return true;
+        };
+        kept.swap_remove(pos);
+    }
+    false
+}
+
+/// Save what the user wrote over the brief that was on the screen. Inside, nothing when it is no longer that one. Nothing
+/// when a line would be lost, which the engine explains.
+pub fn save_by_hand(session: &Session, home: &Path, project: &str, text: &str, before: &str) -> Option<Option<Saved>> {
+    if loses_lines(text) {
+        return None;
     }
     let folder = folder(home, project);
     let Some(_lock) = Lock::take(&session.db, &folder).ok()? else { return Some(None) };

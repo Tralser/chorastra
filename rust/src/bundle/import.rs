@@ -76,12 +76,6 @@ struct Attempt {
     verdict: Map<String, Value>,
 }
 
-/// Add what a bundle has to a project, and tell what was added. Nothing when the engine has to decide, or to say what is
-/// wrong with it: no chat, note or template was added then.
-pub fn import(session: &Session, home: &Path, raw: &[u8], project: Option<&str>) -> Option<Value> {
-    import_checked(session, home, raw, project).ok()
-}
-
 /// Checked bundle import matching `bundle.import_bundle` refusal order and messages.
 pub fn import_checked(session: &Session, home: &Path, raw: &[u8], project: Option<&str>) -> Answer<Value> {
     let found = Found::read(session.texts, home, raw, project)?;

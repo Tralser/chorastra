@@ -108,46 +108,6 @@ pub fn expand_checked(db: &Db, project: &str, name: &str, values: &HashMap<&str,
     Ok(prompt)
 }
 
-/// Look up a template by project and case-insensitive name, validate values, and substitute every placeholder once.
-pub fn expand(db: &Db, project: &str, name: &str, values: &HashMap<&str, &str>) -> Option<String> {
-    if !is_name(project) {
-        return None;
-    }
-    let name_key = key(name)?;
-    let sql = "SELECT body FROM project_templates WHERE project = ? AND name_key = ?";
-    let rows = db.query(sql, &[project.into(), name_key.as_str().into()]).ok()?;
-    let body = rows.first()?.first()?.text();
-    let required = fields(body);
-    if values.len() != required.len() {
-        return None;
-    }
-    for &field_name in &required {
-        let value = *values.get(field_name)?;
-        if is_blank(value) || value.contains('\0') {
-            return None;
-        }
-    }
-    let mut size = length(body);
-    for found in field().captures_iter(body) {
-        let (whole, field_name) = (found.get(0)?.as_str(), found.get(1)?.as_str());
-        let replacement = *values.get(field_name)?;
-        size = size.checked_sub(length(whole))?.checked_add(length(replacement))?;
-    }
-    if size > PROMPT_MAX {
-        return None;
-    }
-    let mut prompt = String::with_capacity(body.len());
-    let mut cursor = 0;
-    for found in field().captures_iter(body) {
-        let (whole, field_name) = (found.get(0)?, found.get(1)?);
-        prompt.push_str(&body[cursor..whole.start()]);
-        prompt.push_str(values.get(field_name.as_str())?);
-        cursor = whole.end();
-    }
-    prompt.push_str(&body[cursor..]);
-    Some(prompt)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,12 +148,24 @@ mod tests {
         )
         .unwrap();
         let vals = cli_values_checked(&["diff=+a\n-{{literal}}"], texts).unwrap();
-        assert_eq!(expand(&db, "demo", "REVIEW", &vals).as_deref(), Some("Check +a\n-{{literal}} and +a\n-{{literal}}"));
-        assert_eq!(expand(&db, "demo", "Review", &HashMap::new()), None);
-        assert_eq!(expand(&db, "demo", "Review", &cli_values_checked(&["diff=   "], texts).unwrap()), None);
-        assert_eq!(expand(&db, "demo", "Review", &cli_values_checked(&["diff=ok", "extra=1"], texts).unwrap()), None);
-        assert_eq!(expand(&db, "other", "Review", &vals), None);
+        assert_eq!(
+            expand_checked(&db, "demo", "REVIEW", &vals, texts).ok().as_deref(),
+            Some("Check +a\n-{{literal}} and +a\n-{{literal}}")
+        );
+        assert!(matches!(expand_checked(&db, "demo", "Review", &HashMap::new(), texts), Err(Stop::Refuse(_))));
+        assert!(matches!(
+            expand_checked(&db, "demo", "Review", &cli_values_checked(&["diff=   "], texts).unwrap(), texts),
+            Err(Stop::Refuse(_))
+        ));
+        assert!(matches!(
+            expand_checked(&db, "demo", "Review", &cli_values_checked(&["diff=ok", "extra=1"], texts).unwrap(), texts),
+            Err(Stop::Refuse(_))
+        ));
+        assert!(matches!(expand_checked(&db, "other", "Review", &vals, texts), Err(Stop::Refuse(_))));
         let huge = format!("diff={}", "x".repeat(40_000));
-        assert_eq!(expand(&db, "demo", "Review", &cli_values_checked(&[&huge], texts).unwrap()), None);
+        assert!(matches!(
+            expand_checked(&db, "demo", "Review", &cli_values_checked(&[&huge], texts).unwrap(), texts),
+            Err(Stop::Refuse(_))
+        ));
     }
 }

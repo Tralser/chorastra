@@ -11,7 +11,7 @@ use crate::messages::Texts;
 use crate::outcome::{Answer, Defer, Stop};
 use crate::permissions;
 use crate::review::copy::resolve_best;
-use crate::send::files::{Rules, real};
+use crate::send::files::Rules;
 use crate::text::{is_space, lines};
 
 /// Default character limit for extracted failure summaries.
@@ -48,31 +48,6 @@ pub fn run_project_checks_checked(home: &Path, project: &str, folder: &Path, tex
     let raw = extract(result["salida"].as_str().unwrap_or_default(), MAX_CHARS);
     let summary = Cleaner::new(home).defer()?.clean(&raw);
     Ok(CheckRun::Failed { command, rc, duration_s, summary })
-}
-
-/// Run only the approved `pruebas` command configured for `project` in `permisos.json`,
-/// returning a sanitized failure summary when it exits non-zero.
-pub fn run_project_checks(home: &Path, project: &str, folder: &Path, texts: &'static Texts, rules: &Rules) -> Option<CheckRun> {
-    let cwd = real(folder)?;
-    if !cwd.is_dir() || !rules.allows(&cwd) {
-        return None;
-    }
-    let project = permissions::name(project)?;
-    let settings = permissions::of(&permissions::read(home)?, project);
-    let Some(tests) = Tests::of(&settings)? else {
-        return Some(CheckRun::Unconfigured);
-    };
-    let kept = std::env::temp_dir().join(format!("chorastra-checks-{}.txt", unique().ok()?));
-    let result = tests.run(&cwd, &kept, texts);
-    let command = tests.command();
-    let duration_s = result["duracion"].as_f64().unwrap_or(0.0);
-    let rc = result.get("rc").and_then(serde_json::Value::as_i64);
-    if rc == Some(0) {
-        return Some(CheckRun::Passed { command, duration_s });
-    }
-    let raw = extract(result["salida"].as_str().unwrap_or_default(), MAX_CHARS);
-    let summary = Cleaner::new(home)?.clean(&raw);
-    Some(CheckRun::Failed { command, rc, duration_s, summary })
 }
 
 const FAILURE_MARKERS: [&str; 20] = [

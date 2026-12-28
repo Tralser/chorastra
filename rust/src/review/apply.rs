@@ -78,11 +78,6 @@ fn build(base: &[u8], chosen: &[&Hunk]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Check every file. Nothing when one of them may not be written.
-pub fn plan<'a>(work: &Work, rules: &Rules, files: &'a [File], selection: &Selection) -> Option<Plan<'a>> {
-    plan_checked(Path::new("."), work, rules, files, selection).ok()
-}
-
 /// Checked version of `plan` matching `workcopy.apply` validation and refusal messages.
 pub fn plan_checked<'a>(home: &Path, work: &Work, rules: &Rules, files: &'a [File], selection: &Selection) -> Answer<Plan<'a>> {
     let mut chosen: Vec<(String, PathBuf, Option<Vec<i64>>)> = Vec::new();

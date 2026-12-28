@@ -11,7 +11,6 @@ use crate::config;
 use crate::messages::Texts;
 use crate::outcome::py_repr_str;
 use crate::server::http::Response;
-use crate::session::Session;
 
 pub fn answer(home: &Path, path: &str, field: &dyn Fn(&str) -> Option<String>) -> Option<Response> {
     if !matches!(path, "/api/export" | "/api/project-bundle") {
@@ -77,7 +76,12 @@ pub fn preview(home: &Path, field: &dyn Fn(&str) -> Option<String>) -> super::Ap
 
 /// Add the bundle that the window sends to a project.
 pub fn import(home: &Path, content: &[u8], project: Option<&str>) -> Option<Response> {
-    import::import(&Session::open(home)?, home, content, project).map(|added| Response::json(200, &added))
+    super::to_response(import_inner(home, content, project))
+}
+
+fn import_inner(home: &Path, content: &[u8], project: Option<&str>) -> super::ApiAnswer<Value> {
+    let session = super::open_session(home)?;
+    import::import_checked(&session, home, content, project).map_err(super::ApiErr::from_stop)
 }
 
 fn left_out(field: &dyn Fn(&str) -> Option<String>) -> Vec<&'static str> {

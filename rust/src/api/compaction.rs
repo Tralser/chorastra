@@ -14,19 +14,29 @@ use crate::session::Session;
 /// Handle `/api/compaction` requests natively where supported, returning `None` for the engine otherwise.
 pub fn act(home: &Path, body: &[u8], state: &CompactionState) -> Option<Response> {
     let asked: Map<String, Value> = serde_json::from_slice(body).ok()?;
-    let project = asked.get("project").and_then(Value::as_str).filter(|name| is_name(name))?;
-    let chat = asked.get("session").and_then(Value::as_str).filter(|name| is_name(name))?;
-    let session = Session::open(home)?;
-    let action = asked.get("action").and_then(Value::as_str)?;
+    let session = match super::open_session(home) {
+        Ok(session) => session,
+        Err(err) => return err.into_response(),
+    };
+    let texts = session.texts;
+    let project = asked.get("project").and_then(Value::as_str).unwrap_or("");
+    let chat = asked.get("session").and_then(Value::as_str).unwrap_or("");
+    if crate::chats::is_invalid_name(project) || crate::chats::is_invalid_name(chat) {
+        return Some(Response::error(400, texts.get("cli_err_invalid_project_or_session")));
+    }
+    if !is_name(project) || !is_name(chat) {
+        return None;
+    }
+    let action = asked.get("action").and_then(Value::as_str).unwrap_or("");
     if action == "preview" {
         let Some(budget) = resolve_budget(&asked, &session) else {
-            return Some(Response::error(400, session.texts.get("compact_stale")));
+            return Some(Response::error(400, texts.get("compact_stale")));
         };
         let result = compaction::preview(state, &session, home, project, chat, budget)?;
         return Some(Response::json(200, &result));
     }
     if asked.get("confirm") != Some(&Value::Bool(true)) {
-        return Some(Response::error(400, session.texts.get("compact_confirm")));
+        return Some(Response::error(400, texts.get("compact_confirm")));
     }
     match action {
         "generate" => compaction_run::generate(state, &session, home, project, chat, asked.get("ticket").and_then(Value::as_str)),
@@ -38,7 +48,7 @@ pub fn act(home: &Path, body: &[u8], state: &CompactionState) -> Option<Response
             compaction::restore(&session, project, chat)?;
             Some(Response::json(200, &json!({"restored": true})))
         }
-        _ => Some(Response::error(400, session.texts.get("compact_stale"))),
+        _ => Some(Response::error(400, texts.get("compact_stale"))),
     }
 }
 

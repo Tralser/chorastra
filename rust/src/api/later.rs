@@ -17,29 +17,40 @@ const MAX_AHEAD_SECONDS: f64 = 14.0 * 86_400.0;
 const MARGIN_SECONDS: f64 = 60.0;
 
 pub fn act(home: &Path, body: &[u8], sender: &LaterSender) -> Option<Response> {
-    let Value::Object(payload) = serde_json::from_slice(body).ok()? else {
-        return None;
+    super::to_response(act_inner(home, body, sender))
+}
+
+fn act_inner(home: &Path, body: &[u8], sender: &LaterSender) -> super::ApiAnswer<Value> {
+    let Value::Object(payload) = serde_json::from_slice(body).ok().ok_or(super::ApiErr::Defer)? else {
+        return Err(super::ApiErr::Defer);
     };
-    let action = payload.get("action")?.as_str()?;
-    match action {
-        "add" => add(&Session::open(home)?, home, &payload),
-        "cancel" => cancel(&Session::open(home)?, &payload),
-        "now" => send_now(&Session::open(home)?, home, &payload, sender),
-        _ => None,
+    let session = super::open_session(home)?;
+    match payload.get("action").and_then(Value::as_str) {
+        Some("add") => add(&session, home, &payload),
+        Some("cancel") => cancel(&session, &payload),
+        Some("now") => send_now(&session, home, &payload, sender),
+        _ => Err(super::ApiErr::bad(session.texts, "later_err_action", &[])),
     }
 }
 
-fn add(session: &Session, home: &Path, payload: &Map<String, Value>) -> Option<Response> {
+fn add(session: &Session, home: &Path, payload: &Map<String, Value>) -> super::ApiAnswer<Value> {
+    let texts = session.texts;
     let now = clock::now();
-    let project = payload.get("project")?.as_str()?;
-    let chat = payload.get("session")?.as_str()?;
-    if !chats::is_name(project) || !chats::is_name(chat) {
-        return None;
+    let project = payload.get("project").and_then(Value::as_str);
+    let chat = payload.get("session").and_then(Value::as_str);
+    match (project, chat) {
+        (Some(p), Some(c)) if chats::is_name(p) && chats::is_name(c) => {}
+        (Some(p), Some(c)) if !chats::is_invalid_name(p) && !chats::is_invalid_name(c) => return Err(super::ApiErr::Defer),
+        _ => return Err(super::ApiErr::bad(texts, "cli_err_invalid_project_or_session", &[])),
     }
-    let body_value = payload.get("body")?;
-    let message = body_value.as_object()?;
-    let when = payload.get("when")?.as_object()?;
-    let kind = payload.get("kind")?.as_str()?;
+    let (project, chat) = (project.unwrap_or_default(), chat.unwrap_or_default());
+    let Some(body_value) = payload.get("body") else {
+        return Err(super::ApiErr::bad(texts, "err_expect_object", &[]));
+    };
+    let (Some(message), Some(when)) = (body_value.as_object(), payload.get("when").and_then(Value::as_object)) else {
+        return Err(super::ApiErr::bad(texts, "err_expect_object", &[]));
+    };
+    let kind = payload.get("kind").and_then(Value::as_str).unwrap_or("");
     validate_command(session, home, kind, message)?;
     let (provider, due) = resolve_due(session, home, when, now)?;
     let field = match kind {
@@ -51,9 +62,9 @@ fn add(session: &Session, home: &Path, payload: &Map<String, Value>) -> Option<R
     let objective = match message.get(field) {
         Some(Value::String(text)) => text.as_str(),
         other if !is_set(other) => "",
-        _ => return None,
+        _ => return Err(super::ApiErr::Defer),
     };
-    let seconds = due.as_f64()?;
+    let seconds = due.as_f64().ok_or(super::ApiErr::Defer)?;
     let due_cell = || due.as_i64().map_or(Cell::Real(seconds), Cell::Int);
     let identifier = send::store::change(&session.db, || {
         let rows = session.db.query("SELECT count(*) FROM scheduled WHERE state='waiting'", &[])?;
@@ -78,60 +89,84 @@ fn add(session: &Session, home: &Path, payload: &Map<String, Value>) -> Option<R
         let rows = session.db.query("SELECT last_insert_rowid()", &[])?;
         Ok(rows.first().map(|row| row[0].int()))
     })
-    .ok()??;
-    Some(Response::json(200, &json!({"id": identifier, "due_at": due})))
+    .map_err(|e| super::ApiErr::unexpected(texts, e))?;
+    let Some(identifier) = identifier else {
+        return Err(super::ApiErr::bad(texts, "later_err_full", &[("limit", &MAX_WAITING.to_string())]));
+    };
+    Ok(json!({"id": identifier, "due_at": due}))
 }
 
-fn cancel(session: &Session, payload: &Map<String, Value>) -> Option<Response> {
-    let identifier = payload.get("id")?.as_i64()?;
+fn cancel(session: &Session, payload: &Map<String, Value>) -> super::ApiAnswer<Value> {
+    let texts = session.texts;
+    let Some(identifier) = payload.get("id").and_then(Value::as_i64) else {
+        return Err(super::ApiErr::bad(texts, "later_err_action", &[]));
+    };
     let sql = "UPDATE scheduled SET state='cancelled', error=NULL WHERE id=? AND state IN ('waiting','failed')";
     let updated = send::store::change(&session.db, || {
         session.db.query(sql, &[Cell::Int(identifier)])?;
         session.db.changed()
-    });
-    (updated.ok()? == 1).then(|| Response::json(200, &json!({"ok": true})))
+    })
+    .map_err(|e| super::ApiErr::unexpected(texts, e))?;
+    if updated != 1 {
+        return Err(super::ApiErr::not_found(texts, "later_err_gone", &[]));
+    }
+    Ok(json!({"ok": true}))
 }
 
-fn send_now(session: &Session, home: &Path, payload: &Map<String, Value>, sender: &LaterSender) -> Option<Response> {
-    let identifier = payload.get("id")?.as_i64()?;
+fn send_now(session: &Session, home: &Path, payload: &Map<String, Value>, sender: &LaterSender) -> super::ApiAnswer<Value> {
+    let texts = session.texts;
+    let Some(identifier) = payload.get("id").and_then(Value::as_i64) else {
+        return Err(super::ApiErr::bad(texts, "later_err_action", &[]));
+    };
     let now = clock::now();
     let sql = "UPDATE scheduled SET state='waiting', error=NULL, provider=NULL, due_at=?, first_due_at=? \
                WHERE id=? AND state IN ('waiting','failed')";
     let updated = send::store::change(&session.db, || {
         session.db.query(sql, &[Cell::Real(now), Cell::Real(now), Cell::Int(identifier)])?;
         session.db.changed()
-    });
-    if updated.ok()? != 1 {
-        return None;
+    })
+    .map_err(|e| super::ApiErr::unexpected(texts, e))?;
+    if updated != 1 {
+        return Err(super::ApiErr::not_found(texts, "later_err_gone", &[]));
     }
     sender.tick_now(home);
-    Some(Response::json(200, &json!({"ok": true})))
+    Ok(json!({"ok": true}))
 }
 
-fn validate_command(session: &Session, home: &Path, kind: &str, message: &Map<String, Value>) -> Option<()> {
+fn validate_command(session: &Session, home: &Path, kind: &str, message: &Map<String, Value>) -> super::ApiAnswer<()> {
     if kind == "ask" {
         requests::ask(home, message)?;
-        return Some(());
+        return Ok(());
     }
     if !matches!(kind, "plan" | "agent" | "duel") {
-        return None;
+        return Err(super::ApiErr::bad(session.texts, "later_err_kind", &[]));
     }
-    let providers = plans::providers(session, home)?;
+    let providers = plans::providers_checked(session, home).map_err(super::ApiErr::from_stop)?;
     let names: Vec<&str> = providers.iter().map(|provider| provider.name.as_str()).collect();
-    commands::build(kind, message, &names, true, None)?;
-    Some(())
+    commands::build_checked(kind, message, &names, true, None, session.texts)?;
+    Ok(())
 }
 
 /// When it goes out: at a time, or a little after the plan of a provider renews.
-fn resolve_due<'a>(session: &Session, home: &Path, when: &'a Map<String, Value>, now: f64) -> Option<(Option<&'a str>, Value)> {
+fn resolve_due<'a>(session: &Session, home: &Path, when: &'a Map<String, Value>, now: f64) -> super::ApiAnswer<(Option<&'a str>, Value)> {
+    let texts = session.texts;
     if let Some(provider) = when.get("provider").filter(|value| !value.is_null()) {
-        let provider = provider.as_str()?;
-        let moment = renewal(session, home, provider, now)?;
-        return Some((Some(provider), json!(moment + MARGIN_SECONDS)));
+        let Some(provider) = provider.as_str() else {
+            return Err(super::ApiErr::bad(texts, "later_err_no_renewal", &[]));
+        };
+        let Some(moment) = renewal(session, home, provider, now) else {
+            return Err(super::ApiErr::bad(texts, "later_err_no_renewal", &[]));
+        };
+        return Ok((Some(provider), json!(moment + MARGIN_SECONDS)));
     }
-    let at = when.get("at").filter(|at| at.is_number())?;
-    let seconds = at.as_f64()?;
-    (now - 60.0 <= seconds && seconds <= now + MAX_AHEAD_SECONDS).then(|| (None, at.clone()))
+    let Some(at) = when.get("at").filter(|at| at.is_number()) else {
+        return Err(super::ApiErr::bad(texts, "later_err_time", &[]));
+    };
+    let Some(seconds) = at.as_f64().filter(|&s| now - 60.0 <= s && s <= now + MAX_AHEAD_SECONDS) else {
+        return Err(super::ApiErr::bad(texts, "later_err_time", &[]));
+    };
+    let _ = seconds;
+    Ok((None, at.clone()))
 }
 
 /// When a paid provider can answer again, or its nearest renewal when it already can.

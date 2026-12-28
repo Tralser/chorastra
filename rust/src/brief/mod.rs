@@ -18,7 +18,7 @@ use crate::server::worker::without_window;
 use crate::text::{first, fold, is_blank, is_space, length, lines};
 
 pub use news::{Forgetting, tell};
-pub use update::{save_by_hand, update};
+pub use update::{loses_lines, save_by_hand, update};
 
 const SECTIONS: [(&str, &[&str]); 6] = [
     ("Objetivo", &["goal", "objective"]),

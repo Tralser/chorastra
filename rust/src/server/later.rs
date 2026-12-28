@@ -117,14 +117,17 @@ fn postponed(session: &Session, home: &Path, access: &AccessCache, kind: &str, b
     None
 }
 
-/// The command that sends a message, when nothing in it is for the engine to decide.
-fn argv_of(session: &Session, home: &Path, kind: &str, body: &Map<String, Value>) -> Option<Vec<String>> {
+/// The command that sends a message, with native refusal errors matching `chorastra.later.argv_of`.
+fn argv_of(session: &Session, home: &Path, kind: &str, body: &Map<String, Value>) -> crate::api::ApiAnswer<Vec<String>> {
     if kind == "ask" {
         return requests::ask(home, body);
     }
-    let providers = plans::providers(session, home).filter(|_| matches!(kind, "plan" | "agent" | "duel"))?;
+    if !matches!(kind, "plan" | "agent" | "duel") {
+        return Err(crate::api::ApiErr::bad(session.texts, "later_err_kind", &[]));
+    }
+    let providers = plans::providers_checked(session, home).map_err(crate::api::ApiErr::from_stop)?;
     let names: Vec<&str> = providers.iter().map(|provider| provider.name.as_str()).collect();
-    api_commands::build(kind, body, &names, true, None)
+    api_commands::build_checked(kind, body, &names, true, None, session.texts)
 }
 
 /// The command according to the engine, or why the message cannot go out: a file that is gone, a provider that was
@@ -192,7 +195,12 @@ where
             postpone_due(&session.db, id, next_due);
             continue;
         }
-        let argv = match argv_of(&session, home, kind, &body).map(Ok).or_else(|| ask_engine(home, id)) {
+        let built = match argv_of(&session, home, kind, &body) {
+            Ok(argv) => Some(Ok(argv)),
+            Err(crate::api::ApiErr::Http(_, error)) => Some(Err(error)),
+            Err(crate::api::ApiErr::Defer) => ask_engine(home, id),
+        };
+        let argv = match built {
             Some(Ok(argv)) => argv,
             Some(Err(error)) => {
                 mark_failed(&session.db, id, "waiting", &error);

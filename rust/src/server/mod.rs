@@ -231,22 +231,26 @@ impl Server {
                 Some(_) => return Response::error(400, texts.get("err_expect_object")),
                 None => return Response::error(400, texts.get("err_json")),
             };
+            let with_cmd = |built: api::ApiAnswer<Vec<String>>, run: fn(&Path, &[String]) -> Option<Response>| match built {
+                Ok(cmd) => run(home, &cmd),
+                Err(err) => err.into_response(),
+            };
             match path {
-                "/api/ask" => requests::ask(home, &asked).and_then(|cmd| commands::launch(home, &cmd)),
-                "/api/agent" => requests::agent(home, &asked).and_then(|cmd| commands::launch(home, &cmd)),
-                "/api/approve-plan" => requests::approve_plan(&asked).and_then(|cmd| commands::launch(home, &cmd)),
-                "/api/verdict" => requests::verdict(&asked).and_then(|cmd| commands::run(home, &cmd)),
-                "/api/cancel" => requests::cancel(&asked).and_then(|cmd| commands::run(home, &cmd)),
-                "/api/memory" => asked.get("action").and_then(|action| match action {
-                    Value::String(action) if action == "budget" => api::settings::change_notes_budget(home, &asked),
-                    _ => requests::memory(&asked).and_then(|cmd| commands::run(home, &cmd)),
-                }),
+                "/api/ask" => with_cmd(requests::ask(home, &asked), commands::launch),
+                "/api/agent" => with_cmd(requests::agent(home, &asked), commands::launch),
+                "/api/approve-plan" => with_cmd(requests::approve_plan(home, &asked), commands::launch),
+                "/api/verdict" => with_cmd(requests::verdict(home, &asked), commands::run),
+                "/api/cancel" => with_cmd(requests::cancel(home, &asked), commands::run),
+                "/api/memory" => match asked.get("action").and_then(Value::as_str) {
+                    Some("budget") => api::settings::change_notes_budget(home, &asked),
+                    _ => with_cmd(requests::memory(home, &asked), commands::run),
+                },
                 "/api/later" => api::later::act(home, effective, &self.later),
                 "/api/run" => api::commands::run(home, effective),
                 "/api/context" => api::context::context(home, effective),
                 "/api/settings" => api::settings::write(home, effective),
                 "/api/model-preference" => api::settings::prefer(home, effective),
-                "/api/pruebas" => api::tests::run(home, effective).map(|answer| Response::json(200, &answer)),
+                "/api/pruebas" => api::tests::run(home, effective),
                 "/api/checks" => api::checks::run(home, effective),
                 "/api/app-restart" => api::restart::act(home, effective, &self.worker),
                 "/api/backup" => api::copies::act(home, effective),

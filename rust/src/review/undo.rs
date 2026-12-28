@@ -102,10 +102,6 @@ fn decide(before: Option<&str>, after: Option<&str>, present: Option<&str>, has_
 }
 
 impl Undo {
-    pub fn read(work: &Work, home: &Path, rules: &Rules) -> Option<Self> {
-        Self::read_checked(work, home, rules, Texts::of("en")).ok()
-    }
-
     /// Checked checkpoint loader matching `agent._undo_target`, `workcopy._resolve_checkpoint`, `_load_manifest`,
     /// and `preview_undo` refusal order and messages.
     pub fn read_checked(work: &Work, home: &Path, rules: &Rules, texts: &Texts) -> Answer<Self> {
