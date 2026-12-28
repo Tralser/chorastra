@@ -277,31 +277,30 @@ impl Client {
 
     /// The program and arguments that send the message. Nothing when the engine has to explain why it cannot be sent.
     pub fn call(&self, session: &Session, content: &Content, model: Option<&str>, effort: Option<&str>) -> Option<Call> {
+        self.call_with_resume(session, content, model, effort, None)
+    }
+
+    /// Build the client invocation, optionally resuming a provider-native session (`--resume` / `--conversation`).
+    pub fn call_with_resume(
+        &self,
+        session: &Session,
+        content: &Content,
+        model: Option<&str>,
+        effort: Option<&str>,
+        resume: Option<&str>,
+    ) -> Option<Call> {
         let Content { text: prompt, images } = *content;
         let setting = |key: &str| session.settings.get(key);
         let mut args = Vec::new();
         let mut add = |new: &[&str]| args.extend(new.iter().map(|arg| (*arg).to_owned()));
         match &self.kind {
             Kind::Claude => {
-                add(&["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk"]);
-                add(&["--tools", "", "--strict-mcp-config", "--include-partial-messages"]);
-                if !images.is_empty() {
-                    add(&["--input-format", "stream-json"]);
-                }
-                if let Some(model) = model {
-                    add(&["--model", model]);
-                }
-                if let Some(effort) = effort {
-                    add(&["--effort", if effort == "none" { "low" } else { effort }]);
-                }
                 let lean = setting("claude_lean") != Some(&Value::Bool(false));
-                if lean {
-                    add(&["--disable-slash-commands"]);
-                    match setting("claude_system_prompt").filter(|own| is_set(Some(own))) {
-                        Some(own) => add(&["--system-prompt", own.as_str()?]),
-                        None => add(&["--exclude-dynamic-system-prompt-sections"]),
-                    }
-                }
+                let system_prompt = match setting("claude_system_prompt").filter(|own| is_set(Some(own))) {
+                    Some(own) => Some(own.as_str()?),
+                    None => None,
+                };
+                let args = claude_args(!images.is_empty(), model, effort, resume, lean, system_prompt)?;
                 let env = if lean { &LEAN[..] } else { &[] }.iter().map(|&(name, value)| (name.into(), value.into())).collect();
                 let input = if images.is_empty() { prompt.to_owned() } else { with_images(prompt, images) };
                 Some(Call { program: executable("claude")?, args, input: Some(input), env, folder: None })
@@ -310,11 +309,7 @@ impl Client {
                 if !images.is_empty() {
                     return None;
                 }
-                add(&["-p", &(as_message(prompt)? + TEXT_ONLY), "--output-format", "json", "--mode", "plan", "--sandbox"]);
-                add(&["--settings", WITHOUT_CREDITS, "--model", model?]);
-                if let Some(effort) = effort {
-                    add(&["--effort", effort]);
-                }
+                let args = agy_args(prompt, model?, effort, resume)?;
                 let program = executable("agy")?;
                 let fits = command_length(&program, &args) <= LONGEST_COMMAND;
                 fits.then_some(Call { program, args, input: None, env: Vec::new(), folder: None })
@@ -348,6 +343,62 @@ impl Client {
             Kind::Fake { .. } => (read_local(output, errors, code, nothing), Vec::new()),
         }
     }
+}
+
+/// Build the Claude CLI argument list, including `--resume` right after `--effort` and before lean flags.
+fn claude_args(
+    has_images: bool,
+    model: Option<&str>,
+    effort: Option<&str>,
+    resume: Option<&str>,
+    lean: bool,
+    system_prompt: Option<&str>,
+) -> Option<Vec<String>> {
+    let mut args = Vec::new();
+    let mut add = |new: &[&str]| args.extend(new.iter().map(|arg| (*arg).to_owned()));
+    add(&["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk"]);
+    add(&["--tools", "", "--strict-mcp-config", "--include-partial-messages"]);
+    if has_images {
+        add(&["--input-format", "stream-json"]);
+    }
+    if let Some(model) = model {
+        add(&["--model", model]);
+    }
+    if let Some(effort) = effort {
+        add(&["--effort", if effort == "none" { "low" } else { effort }]);
+    }
+    if let Some(resume) = resume {
+        if !is_plain_name(resume) {
+            return None;
+        }
+        add(&["--resume", resume]);
+    }
+    if lean {
+        add(&["--disable-slash-commands"]);
+        match system_prompt {
+            Some(own) => add(&["--system-prompt", own]),
+            None => add(&["--exclude-dynamic-system-prompt-sections"]),
+        }
+    }
+    Some(args)
+}
+
+/// Build the Antigravity CLI argument list, including `--conversation` right after `--model` and before `--effort`.
+fn agy_args(prompt: &str, model: &str, effort: Option<&str>, resume: Option<&str>) -> Option<Vec<String>> {
+    let mut args = Vec::new();
+    let mut add = |new: &[&str]| args.extend(new.iter().map(|arg| (*arg).to_owned()));
+    add(&["-p", &(as_message(prompt)? + TEXT_ONLY), "--output-format", "json", "--mode", "plan", "--sandbox"]);
+    add(&["--settings", WITHOUT_CREDITS, "--model", model]);
+    if let Some(resume) = resume {
+        if !is_plain_name(resume) {
+            return None;
+        }
+        add(&["--conversation", resume]);
+    }
+    if let Some(effort) = effort {
+        add(&["--effort", effort]);
+    }
+    Some(args)
 }
 
 /// The message as an argument of Antigravity. One that starts like a command or an option would be taken for one.
@@ -628,5 +679,24 @@ mod tests {
         assert_eq!(class("", "HTTP 429", 1), "rate_limited");
         let denied = read_antigravity("{\"status\":\"SUCCESS\",\"response\":\"\",\"denied_actions\":[1]}", "", 0, "");
         assert_eq!(denied.class.unwrap(), "denied_tool");
+    }
+
+    #[test]
+    fn resume_tokens_are_validated_for_claude_and_antigravity() {
+        let claude = claude_args(false, Some("sonnet"), Some("high"), Some("sess-123"), true, None).unwrap();
+        let pos_effort = claude.iter().position(|arg| arg == "--effort").unwrap();
+        let pos_resume = claude.iter().position(|arg| arg == "--resume").unwrap();
+        let pos_lean = claude.iter().position(|arg| arg == "--disable-slash-commands").unwrap();
+        assert!(pos_effort < pos_resume && pos_resume < pos_lean);
+        assert_eq!(claude[pos_resume + 1], "sess-123");
+        assert!(claude_args(false, Some("sonnet"), None, Some("-bad"), true, None).is_none());
+
+        let agy = agy_args("hello", "gemini-4-hydrogen-low", Some("high"), Some("conv-456")).unwrap();
+        let pos_model = agy.iter().position(|arg| arg == "--model").unwrap();
+        let pos_conv = agy.iter().position(|arg| arg == "--conversation").unwrap();
+        let pos_agy_effort = agy.iter().position(|arg| arg == "--effort").unwrap();
+        assert!(pos_model < pos_conv && pos_conv < pos_agy_effort);
+        assert_eq!(agy[pos_conv + 1], "conv-456");
+        assert!(agy_args("hello", "gemini-4-hydrogen-low", None, Some("bad space")).is_none());
     }
 }

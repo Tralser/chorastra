@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import shutil
 import sqlite3
 import subprocess
@@ -16,7 +17,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from chorastra import permissions, projects, templates
+from chorastra import guard, permissions, projects, templates
 from chorastra.store import Store
 from tests.test_rust_ask import Sending
 from tests.test_rust_parity import PYTHON, RUST
@@ -698,6 +699,370 @@ class TestAskEstimate(AskMoreBase):
             # Unknown provider
             {"args": ["Unknown", "--estimate", "-p", "nonexistent"], **refused},
         ])
+
+
+def _insert_old_attempt(
+    home: Path,
+    aid: str,
+    provider: str,
+    *,
+    status: str = "succeeded",
+    native_id: str | None = "sess-ok",
+    usage: dict | None = None,
+) -> None:
+    """Insert a seeded historical attempt (`A-old-...` so `Sending.owner` ignores it)."""
+    tid = aid.replace("A-", "T-", 1)
+    with Store(home / "chorastra.db").tx() as c:
+        c.execute(
+            "INSERT INTO tasks(id,kind,objective,status,created_at,updated_at,meta) VALUES(?,?,?,?,?,?,?)",
+            (tid, "ask", f"prior {aid}", "completed" if status == "succeeded" else "failed", 1_760_000_000.0, 1_760_000_005.0, '{"data":"personal"}'),
+        )
+        c.execute(
+            "INSERT INTO attempts(id,task_id,provider,model,simulated,status,prompt_sha,prompt_chars,native_id,"
+            "started_at,ended_at,duration_s,output,usage,pid,owner_pid) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                aid,
+                tid,
+                provider,
+                "sonnet" if provider == "claude" else None,
+                int(provider.startswith("fake")),
+                status,
+                "sha000",
+                20,
+                native_id,
+                1_760_000_000.0,
+                1_760_000_005.0,
+                5.0,
+                "prior answer" if status == "succeeded" else "",
+                json.dumps(usage or {"input_total": 100, "output": 10}, ensure_ascii=False),
+                1234,
+                1234,
+            ),
+        )
+
+
+@unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
+class TestAskContinue(AskMoreBase):
+    """Piece E: `--continue ATTEMPT` native session resume and cumulative usage delta."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls.repo = _init_sample_repo(cls.tmp / "cont_repo")
+
+    @staticmethod
+    def _seed_attempts(home: Path) -> None:
+        _insert_old_attempt(home, "A-old-claude-ok", "claude", native_id="sess-claude-01")
+        _insert_old_attempt(home, "A-old-fake-ok", "fake", native_id="fake-native")
+        _insert_old_attempt(
+            home,
+            "A-old-agy-ok",
+            "agy",
+            native_id="conv-agy-01",
+            usage={
+                "input_total": 1000,
+                "input_cached": 200,
+                "input_uncached": 800,
+                "output": 30,
+                "reasoning": 2,
+                "coverage": "native",
+                "raw": {"input_tokens": 800, "cache_read_tokens": 200, "output_tokens": 30, "thinking_tokens": 2},
+            },
+        )
+        _insert_old_attempt(
+            home,
+            "A-old-agy-delta",
+            "agy",
+            native_id="conv-agy-02",
+            usage={
+                "input_total": 250,
+                "input_cached": 50,
+                "input_uncached": 200,
+                "output": 10,
+                "reasoning": 1,
+                "coverage": "native-delta",
+                "raw": {"input_tokens": 200, "cache_read_tokens": 50, "output_tokens": 10, "thinking_tokens": 1},
+                "raw_cumulative": {"input_tokens": 1000, "cache_read_tokens": 250, "output_tokens": 40, "thinking_tokens": 3},
+            },
+        )
+        _insert_old_attempt(home, "A-old-agy-claude-ok", "agy-claude", native_id="conv-ac-01")
+        _insert_old_attempt(home, "A-old-no-native", "claude", native_id=None)
+        _insert_old_attempt(home, "A-old-failed-none", "claude", status="failed", native_id=None)
+        _insert_old_attempt(home, "A-old-failed-id", "claude", status="failed", native_id="sess-failed-01")
+        _insert_old_attempt(home, "A-old-bad-token", "claude", native_id="-evil-flag")
+        _insert_old_attempt(home, "A-old-codex-ok", "codex", native_id="thread-codex-1")
+        store = Store(home / "chorastra.db")
+        templates.save(store, "contproj", "Follow", "Continue checking {{item}}.")
+        permissions.set_(home, "contproj", pruebas=["python", "-c", "print('ok')"], pruebas_timeout_s=30)
+
+    def test_continue_claude_fake_and_agy_estimate_parity(self) -> None:
+        repo = str(self.repo)
+        self.compare([
+            # Resume claude without -p (EN & ES)
+            {"args": ["Follow up question", "--continue", "A-old-claude-ok"], "before": self._seed_attempts},
+            {"args": ["Siguiente pregunta", "--continue", "A-old-claude-ok", "--json"], "before": self._seed_attempts, "config": {"language": "es"}},
+            # Resume claude with explicit matching -p, --effort, --and, --session, --map, --find, --with-checks
+            {
+                "args": [
+                    "Check @file:notes.md",
+                    "--and", "Confirm margin",
+                    "--continue", "A-old-claude-ok",
+                    "-p", "claude",
+                    "--effort", "high",
+                    "--project", "contproj",
+                    "--session", "s1",
+                    "--map",
+                    "--find", "compute_quota_margin",
+                    "--with-checks",
+                    "--repo", repo,
+                ],
+                "before": self._seed_attempts,
+            },
+            # Resume with --template and --var
+            {
+                "args": ["--template", "Follow", "--var", "item=billing", "--project", "contproj", "--continue", "A-old-claude-ok"],
+                "before": self._seed_attempts,
+                "config": {"language": "es"},
+            },
+            # Resume simulated fake provider
+            {"args": ["Continue fake", "--continue", "A-old-fake-ok"], "before": self._seed_attempts},
+            # Resume agy and agy-claude with --estimate (emits cli_warn_agy_resume, works everywhere including inside agy)
+            {"args": ["Continue agy estimate", "--continue", "A-old-agy-ok", "--estimate"], "before": self._seed_attempts, "owned": False},
+            {
+                "args": ["Seguir agy-claude", "--continue", "A-old-agy-claude-ok", "--estimar"],
+                "before": self._seed_attempts,
+                "config": {"language": "es", "allow_commercial": False},
+                "owned": False,
+            },
+        ])
+
+        # Verify exact --resume flag placement, recorded metadata, and single client call (zero double-send).
+        home = self.home()
+        _, trace = self.ask(
+            [str(RUST)],
+            home,
+            ["ask", "Single call verify", "--continue", "A-old-claude-ok", "--effort", "high"],
+            before=self._seed_attempts,
+        )
+        self.assertEqual(trace["code"], 0, trace["err"])
+        ask_calls = [json.loads(c) for c in trace["calls"] if json.loads(c).get("kind") == "ask"]
+        self.assertEqual(len(ask_calls), 1, f"Expected exactly 1 ask call, got {len(ask_calls)}")
+        argv = ask_calls[0]["args"]
+        self.assertIn("--resume", argv)
+        idx_effort = argv.index("--effort")
+        idx_resume = argv.index("--resume")
+        idx_lean = argv.index("--disable-slash-commands")
+        self.assertTrue(idx_effort < idx_resume < idx_lean, argv)
+        self.assertEqual(argv[idx_resume + 1], "sess-claude-01")
+        with closing(sqlite3.connect(home / "chorastra.db")) as conn:
+            meta = json.loads(conn.execute("SELECT meta FROM tasks WHERE id NOT LIKE 'T-old%'").fetchone()[0])
+        self.assertEqual(meta["resumed_native"], "sess-claude-01")
+        self.assertEqual(meta["continue_from"], "A-old-claude-ok")
+
+    def test_continue_agy_end_to_end_when_outside_agy(self) -> None:
+        if "agy" in guard.running_inside():
+            self.skipTest("Running inside Antigravity; self-call guard intentionally blocks live -p agy sends")
+        self.compare([
+            {"args": ["Follow up on agy", "--continue", "A-old-agy-ok"], "before": self._seed_attempts},
+            {"args": ["Chained agy delta", "--continue", "A-old-agy-delta", "--json"], "before": self._seed_attempts, "config": {"language": "es"}},
+        ])
+
+    def test_continue_invalid_failed_and_mismatched_hand_over_to_python(self) -> None:
+        self.compare([
+            # Missing attempt
+            {"args": ["Hi", "--continue", "A-missing"], "before": self._seed_attempts, "engine": True, "code": 2},
+            # Attempt without native_id
+            {"args": ["Hi", "--continue", "A-old-no-native"], "before": self._seed_attempts, "engine": True, "code": 2},
+            # Failed attempt without native_id
+            {"args": ["Hi", "--continue", "A-old-failed-none"], "before": self._seed_attempts, "engine": True, "code": 2},
+            # Failed attempt WITH native_id: Rust still hands over to Python as required
+            {"args": ["Hi", "--continue", "A-old-failed-id"], "before": self._seed_attempts, "engine": True, "code": 0},
+            # Wrong provider
+            {"args": ["Hi", "--continue", "A-old-claude-ok", "-p", "mine"], "before": self._seed_attempts, "engine": True, "code": 2},
+            # Multiple providers with --continue
+            {"args": ["Hi", "--continue", "A-old-claude-ok", "-p", "claude", "-p", "mine"], "before": self._seed_attempts, "engine": True, "code": 2},
+            # Auditor with --continue (both without -p and with explicit -p)
+            {"args": ["Hi", "--continue", "A-old-claude-ok", "--auditor", "claude", "--auditor-model", "opus"], "before": self._seed_attempts, "engine": True, "code": 2},
+            {"args": ["Hi", "--continue", "A-old-claude-ok", "-p", "claude", "--auditor", "claude", "--auditor-model", "opus"], "before": self._seed_attempts, "engine": True, "code": 2},
+            # Unsafe native_id starting with '-' (runner marks attempt failed -> exit 3, Rust hands over before task creation)
+            {"args": ["Hi", "--continue", "A-old-bad-token"], "before": self._seed_attempts, "engine": True, "code": 3},
+            # Codex remains in Python on purpose even when enabled
+            {
+                "args": ["Hi", "--continue", "A-old-codex-ok", "--estimate"],
+                "before": self._seed_attempts,
+                "config": {"providers": {"codex": {"enabled": True, "data": ["personal"]}}},
+                "engine": True,
+                "code": 0,
+            },
+        ])
+
+        # Explicitly verify Rust refuses to handle failed attempts or Codex itself (hands over to Python before creating tasks).
+        for argv, cfg in (
+            (["ask", "Hi", "--continue", "A-old-failed-id"], {}),
+            (["ask", "Hi", "--continue", "A-old-codex-ok", "--estimate"], {"providers": {"codex": {"enabled": True, "data": ["personal"]}}}),
+        ):
+            home = self.home(**cfg)
+            _, trace = self.ask([str(RUST)], home, argv, before=self._seed_attempts, CHORASTRA_PYTHON="no-such-python")
+            self.assertNotEqual(trace["code"], 0, f"Rust should have handed over {argv} to Python")
+            self.assertEqual(trace["calls"], [], f"Rust called a client before handing over {argv}")
+
+
+@unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
+class TestAskRandomCombinations(AskMoreBase):
+    """64 fixed-seed random combinations across all 5 ask pieces + explicit no-double-send call counts."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls.repo = _init_sample_repo(cls.tmp / "rand_repo")
+        cls.extra_file = cls.tmp / "rand_extra.txt"
+        cls.extra_file.write_text("random extra file line for parity\n" * 4, encoding="utf-8")
+
+    @staticmethod
+    def _seed_world(home: Path) -> None:
+        store = Store(home / "chorastra.db")
+        for proj in ("pok", "pfail", "pnone"):
+            templates.save(store, proj, "Brief", "Summarize {{topic}} with focus on {{detail}}.")
+            pdir = projects.carpeta(home, proj)
+            (pdir / "conocimiento").mkdir(parents=True, exist_ok=True)
+            (pdir / "instrucciones.md").write_text(f"Rules for {proj}: keep answers concise.\n", encoding="utf-8")
+            (pdir / "ficha.md").write_text(f"State of {proj}: billing and quota active.\n", encoding="utf-8")
+        permissions.set_(home, "pok", pruebas=["python", "-c", "print('ok')"], pruebas_timeout_s=30)
+        permissions.set_(home, "pfail", pruebas=["python", "-c", "import sys; print('FAILED check_rand'); sys.exit(1)"], pruebas_timeout_s=30)
+        _insert_old_attempt(home, "A-old-claude-ok", "claude", native_id="sess-rand-01")
+        _insert_old_attempt(home, "A-old-agy-ok", "agy", native_id="conv-rand-01")
+
+    def test_64_seeded_random_combinations_match_python(self) -> None:
+        rng = random.Random(20261228)
+        repo = str(self.repo)
+        extra = str(self.extra_file)
+        prompts = [
+            "Explain compute_quota_margin briefly",
+            "Explain @file:notes.md and billing",
+            "Tell me about sunny weather today",
+            "¿Cómo se calcula la cuota y la reserva?",
+            "Review parse_invoice_line formatting",
+        ]
+        cases = []
+        for idx in range(64):
+            lang = rng.choice(("en", "es"))
+            proj = rng.choice(("pok", "pfail", "pnone"))
+            use_template = rng.random() < 0.35
+            use_estimate = rng.random() < 0.30
+            use_session = rng.random() < 0.45
+            use_and = rng.random() < 0.30
+            use_json = rng.random() < 0.25
+            exclude_files = rng.random() < 0.20
+            use_map = rng.random() < 0.35
+            find_mode = rng.choice((None, None, "terms", "auto"))
+            use_file = rng.random() < 0.30
+            use_checks = rng.random() < 0.35
+
+            mode = rng.choice(("claude", "mine", "council", "auto", "auditor", "continue_claude", "continue_agy_est"))
+            if mode == "continue_agy_est":
+                use_estimate = True
+
+            args: list[str] = []
+            if use_template:
+                args += [
+                    "--template", "Brief",
+                    "--var", f"topic={rng.choice(('billing', 'compute_quota_margin', 'quota'))}",
+                    "--var", f"detail=margin={idx % 5}",
+                ]
+            else:
+                args.append(rng.choice(prompts))
+            if use_and:
+                args += [rng.choice(("--and", "--y")), f"Extra question {idx}"]
+
+            local = False
+            if mode == "claude":
+                args += ["-p", "claude"]
+            elif mode == "mine":
+                args += ["-p", "mine"]
+                local = True
+            elif mode == "council":
+                args += ["-p", "claude", "-p", "mine"]
+                local = True
+            elif mode == "auto":
+                args += ["-p", "auto"]
+                local = True
+            elif mode == "auditor":
+                args += ["-p", "claude", "--auditor", "claude", "--auditor-model", "opus"]
+            elif mode == "continue_claude":
+                args += ["--continue", "A-old-claude-ok"]
+                if rng.random() < 0.5:
+                    args += ["-p", "claude"]
+            elif mode == "continue_agy_est":
+                args += ["--continue", "A-old-agy-ok"]
+
+            args += ["--project", proj, "--repo", repo]
+            if use_session:
+                args += ["--session", "s1"]
+                if rng.random() < 0.3:
+                    args += ["--exclude", rng.choice(("history", "memory", "instructions"))]
+            if exclude_files:
+                args += ["--exclude", "files"]
+            if use_map:
+                args.append("--map")
+            if find_mode == "terms":
+                args += ["--find", "compute_quota_margin,parse_invoice_line"]
+                if rng.random() < 0.5:
+                    args += ["--budget", str(rng.choice((240, 320, 900)))]
+            elif find_mode == "auto":
+                # Keep --find auto on prompts guaranteed to succeed (skip non-matching identifiers)
+                args += ["--find", "auto"]
+                if use_template:
+                    # Template expansion has no direct code identifiers -> deterministic map fallback
+                    pass
+                elif rng.random() < 0.5:
+                    args += ["--budget", "400"]
+            if use_file:
+                args += ["-f", extra]
+            if use_checks:
+                args.append("--with-checks")
+            if use_json:
+                args.append("--json")
+            if use_estimate:
+                args.append("--estimar" if lang == "es" and rng.random() < 0.5 else "--estimate")
+
+            cfg: dict = {"language": lang}
+            if use_estimate and rng.random() < 0.5:
+                cfg["allow_commercial"] = False
+            case: dict = {"args": args, "before": self._seed_world, "config": cfg}
+            if local:
+                case["local"] = True
+            if use_estimate:
+                case["owned"] = False
+            cases.append(case)
+
+        self.assertGreaterEqual(len(cases), 60)
+        self.compare(cases)
+
+    def test_simulated_client_call_counts_never_double_send(self) -> None:
+        repo = str(self.repo)
+        extra = str(self.extra_file)
+        scenarios = [
+            # Single send across all new options -> exactly 1 ask call
+            (["ask", "--template", "Brief", "--var", "topic=a", "--var", "detail=b", "--project", "pok", "-p", "claude"], {}, 1, 0),
+            (["ask", "Check billing", "--map", "--find", "compute_quota_margin", "--with-checks", "--project", "pfail", "--repo", repo, "-p", "claude"], {}, 1, 0),
+            (["ask", "Follow up", "--continue", "A-old-claude-ok", "-f", extra, "--repo", repo], {}, 1, 0),
+            # Audited send -> 1 primary ask + 1 audit critique = 2 ask calls
+            (["ask", "Audit this", "--map", "--repo", repo, "-p", "claude", "--auditor", "claude", "--auditor-model", "opus"], {}, 2, 0),
+            # Dry-run estimate -> 0 ask calls
+            (["ask", "Dry run", "--estimate", "--map", "--find", "compute_quota_margin", "--with-checks", "--project", "pfail", "--repo", repo, "-p", "claude"], {"allow_commercial": False}, 0, 0),
+            # Rejections handed over to Python -> 0 ask calls (never sent once in Rust then again in Python!)
+            (["ask", "Conflict", "--template", "Brief", "--project", "pok", "-p", "claude"], {}, 0, 2),
+            (["ask", "Wrong prov", "--continue", "A-old-claude-ok", "-p", "mine"], {}, 0, 2),
+            (["ask", "Paid off", "--map", "--repo", repo, "-p", "claude"], {"allow_commercial": False}, 0, 2),
+            (["ask", "Bad budget", "--map", "--repo", repo, "-p", "claude"], {"context_char_budget": 40}, 0, 2),
+        ]
+        for argv, cfg, expected_asks, expected_code in scenarios:
+            with self.subTest(argv=argv, cfg=cfg):
+                home = self.home(**cfg)
+                _, trace = self.ask([str(RUST)], home, argv, before=self._seed_world)
+                self.assertEqual(trace["code"], expected_code, trace["err"])
+                ask_calls = [json.loads(c) for c in trace["calls"] if json.loads(c).get("kind") == "ask"]
+                self.assertEqual(len(ask_calls), expected_asks, f"Unexpected ask call count for {argv}: {ask_calls}")
 
 
 if __name__ == "__main__":

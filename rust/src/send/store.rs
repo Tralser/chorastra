@@ -308,6 +308,73 @@ pub fn finish(db: &Db, task: &str, attempt: &str, outcome: &Outcome) -> Result<(
     })
 }
 
+/// Correct the recorded usage of an attempt and log `attempt.usage_corrected`.
+pub fn update_usage(db: &Db, attempt: &str, usage: &Value, reason: &str) -> Result<(), Error> {
+    change(db, || {
+        let Some(row) = db.query("SELECT task_id FROM attempts WHERE id=?", &[attempt.into()])?.pop() else {
+            return Ok(());
+        };
+        let task = row[0].text().to_owned();
+        db.query("UPDATE attempts SET usage=? WHERE id=?", &[line(usage).as_str().into(), attempt.into()])?;
+        event(db, "attempt.usage_corrected", &task, Some(attempt), json!({ "reason": reason }))
+    })
+}
+
+/// Subtract cumulative usage reported by `agy -p --conversation` from the previous attempt so only this turn's delta is stored.
+pub fn turn_usage_from_cumulative(db: &Db, attempt: &str, prev_id: &str) -> Result<(), Error> {
+    let Some(cur_row) = db.query("SELECT usage FROM attempts WHERE id=?", &[attempt.into()])?.pop() else {
+        return Ok(());
+    };
+    let Some(prev_row) = db.query("SELECT usage FROM attempts WHERE id=?", &[prev_id.into()])?.pop() else {
+        return Ok(());
+    };
+    let Some(cur_obj) = object(&cur_row[0]) else { return Ok(()) };
+    let Some(cur_raw) = cur_obj.get("raw").and_then(Value::as_object).filter(|raw| !raw.is_empty()) else {
+        return Ok(());
+    };
+    let Some(prev_obj) = object(&prev_row[0]) else { return Ok(()) };
+    let before_raw = prev_obj
+        .get("raw_cumulative")
+        .and_then(Value::as_object)
+        .filter(|raw| !raw.is_empty())
+        .or_else(|| prev_obj.get("raw").and_then(Value::as_object).filter(|raw| !raw.is_empty()));
+    let Some(before_raw) = before_raw else { return Ok(()) };
+
+    let mut delta = Map::new();
+    for (key, value) in cur_raw {
+        if !value.is_number() {
+            continue;
+        }
+        let prev_val = before_raw.get(key);
+        if let (Some(cur_i), Some(prev_i)) = (value.as_i64(), prev_val.map_or(Some(0), Value::as_i64)) {
+            delta.insert(key.clone(), Value::from(cur_i - prev_i));
+        } else if let Some(cur_f) = value.as_f64() {
+            let prev_f = prev_val.and_then(Value::as_f64).unwrap_or(0.0);
+            delta.insert(key.clone(), json!(cur_f - prev_f));
+        }
+    }
+    let unc = delta.get("input_tokens").cloned().unwrap_or(Value::Null);
+    let cached = delta.get("cache_read_tokens").cloned().unwrap_or(Value::Null);
+    let input_total = match (unc.as_i64(), cached.as_i64(), unc.is_null(), cached.is_null()) {
+        (Some(u), Some(c), _, _) => Value::from(u + c),
+        (Some(u), None, _, true) => Value::from(u),
+        (None, Some(c), true, _) => Value::from(c),
+        (None, None, true, true) => Value::from(0),
+        _ => json!(unc.as_f64().unwrap_or(0.0) + cached.as_f64().unwrap_or(0.0)),
+    };
+    let updated = json!({
+        "input_total": input_total,
+        "input_cached": cached,
+        "input_uncached": unc,
+        "output": delta.get("output_tokens").cloned().unwrap_or(Value::Null),
+        "reasoning": delta.get("thinking_tokens").cloned().unwrap_or(Value::Null),
+        "coverage": "native-delta",
+        "raw": Value::Object(delta),
+        "raw_cumulative": Value::Object(cur_raw.clone()),
+    });
+    update_usage(db, attempt, &updated, "agy informa acumulado al reanudar")
+}
+
 /// Turn an answer that did not do the task into a failure.
 pub fn reject(db: &Db, task: &str, attempt: &str, why: &str) -> Result<(), Error> {
     change(db, || {
@@ -439,5 +506,60 @@ mod tests {
         });
         assert!(result.is_err() && db.query("SELECT * FROM tasks", &[]).unwrap().is_empty());
         change(&db, || Ok(())).unwrap();
+    }
+
+    #[test]
+    fn cumulative_agy_usage_becomes_per_turn_delta_across_resumes() {
+        let db = database();
+        let new = || NewAttempt { provider: "agy", model: Some("gemini-4-hydrogen-low"), simulated: false };
+        let (t1, ids1) =
+            create(&db, &NewTask { kind: "ask", objective: "first", parent: None, attempts: &[new()], prompt: "a", meta: &json!({}) })
+                .unwrap();
+        let u1 = json!({
+            "input_total": 1500, "input_cached": 300, "input_uncached": 1200, "output": 45, "reasoning": 5, "coverage": "native",
+            "raw": {"input_tokens": 1200, "cache_read_tokens": 300, "output_tokens": 45, "thinking_tokens": 5}
+        });
+        finish(&db, &t1, &ids1[0], &Outcome { status: "succeeded", usage: u1.as_object().unwrap().clone(), ..Outcome::default() }).unwrap();
+
+        // Turn 2 reports cumulative totals (turn 1 + turn 2)
+        let (t2, ids2) =
+            create(&db, &NewTask { kind: "ask", objective: "second", parent: None, attempts: &[new()], prompt: "b", meta: &json!({}) })
+                .unwrap();
+        let u2 = json!({
+            "input_total": 3100, "input_cached": 1800, "input_uncached": 1300, "output": 100, "reasoning": 12, "coverage": "native",
+            "raw": {"input_tokens": 1300, "cache_read_tokens": 1800, "output_tokens": 100, "thinking_tokens": 12}
+        });
+        finish(&db, &t2, &ids2[0], &Outcome { status: "succeeded", usage: u2.as_object().unwrap().clone(), ..Outcome::default() }).unwrap();
+        turn_usage_from_cumulative(&db, &ids2[0], &ids1[0]).unwrap();
+        let stored2 = object(&db.query("SELECT usage FROM attempts WHERE id=?", &[ids2[0].as_str().into()]).unwrap()[0][0]).unwrap();
+        assert_eq!(stored2["coverage"], "native-delta");
+        assert_eq!(stored2["input_total"], 1600);
+        assert_eq!(stored2["input_uncached"], 100);
+        assert_eq!(stored2["input_cached"], 1500);
+        assert_eq!(stored2["output"], 55);
+        assert_eq!(stored2["reasoning"], 7);
+        assert_eq!(stored2["raw_cumulative"]["input_tokens"], 1300);
+
+        // Turn 3 chains off turn 2's `raw_cumulative`, NOT its delta `raw`!
+        let (t3, ids3) =
+            create(&db, &NewTask { kind: "ask", objective: "third", parent: None, attempts: &[new()], prompt: "c", meta: &json!({}) })
+                .unwrap();
+        let u3 = json!({
+            "input_total": 5000, "input_cached": 3500, "input_uncached": 1500, "output": 160, "reasoning": 20, "coverage": "native",
+            "raw": {"input_tokens": 1500, "cache_read_tokens": 3500, "output_tokens": 160, "thinking_tokens": 20}
+        });
+        finish(&db, &t3, &ids3[0], &Outcome { status: "succeeded", usage: u3.as_object().unwrap().clone(), ..Outcome::default() }).unwrap();
+        turn_usage_from_cumulative(&db, &ids3[0], &ids2[0]).unwrap();
+        let stored3 = object(&db.query("SELECT usage FROM attempts WHERE id=?", &[ids3[0].as_str().into()]).unwrap()[0][0]).unwrap();
+        assert_eq!(stored3["input_total"], 1900);
+        assert_eq!(stored3["input_uncached"], 200);
+        assert_eq!(stored3["input_cached"], 1700);
+        assert_eq!(stored3["output"], 60);
+        assert_eq!(stored3["reasoning"], 8);
+        let events = db
+            .query("SELECT type, data FROM events WHERE attempt_id=? AND type='attempt.usage_corrected'", &[ids3[0].as_str().into()])
+            .unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(object(&events[0][1]).unwrap()["reason"], "agy informa acumulado al reanudar");
     }
 }

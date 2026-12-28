@@ -179,6 +179,25 @@ fn around_chars(args: &AskArgs, session: &Session, home: &Path, question: &str) 
     Some(total)
 }
 
+/// Resolve `--continue ATTEMPT` into `(provider_name, native_id)` before any send.
+/// Missing attempts, attempts without a native session, failed attempts, or provider mismatches return `None` for Python.
+fn resolve_continue(args: &AskArgs, session: &Session, notes: &mut Notes) -> Option<Option<(String, String)>> {
+    let Some(attempt_id) = args.continue_from else { return Some(None) };
+    let rows = session.db.query("SELECT provider, native_id, status FROM attempts WHERE id=?", &[attempt_id.into()]).ok()?;
+    let row = rows.first()?;
+    let (provider, native_id, status) = (row[0].text(), row[1].text(), row[2].text());
+    if native_id.is_empty() || status != "succeeded" {
+        return None;
+    }
+    if !args.providers.is_empty() && args.providers != [provider] {
+        return None;
+    }
+    if matches!(provider, "agy" | "agy-claude") {
+        notes.add(session.texts.get("cli_warn_agy_resume"), Tone::Warn);
+    }
+    Some(Some((provider.to_owned(), native_id.to_owned())))
+}
+
 /// A client with everything decided about its call.
 pub struct Chosen {
     pub client: Client,
@@ -206,6 +225,11 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
     if !args.more.is_empty() {
         notes.add(&texts.with("cli_grouped_questions", &[("count", &(args.more.len() + 1).to_string())]), Tone::Muted);
     }
+    let continued = resolve_continue(args, &session, &mut notes)?;
+    let (mut names, resume): (Vec<String>, Option<String>) = match continued {
+        Some((provider, native_id)) => (vec![provider], Some(native_id)),
+        None => (args.providers.iter().map(|&name| name.to_owned()).collect(), None),
+    };
     let rules = Rules::read(home)?;
     let images = images::load(&session, &rules, &args.images)?;
     if !images.is_empty() {
@@ -213,8 +237,8 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
         notes.lines.push(texts.with("cli_images_attached", &[("items", &all.join(", "))]));
     }
     let data = args.data.unwrap_or("personal");
-    let work = if args.providers.len() > 1 { "council" } else { "ask" };
-    if args.model.is_some() && args.providers.len() > 1 {
+    let work = if names.len() > 1 { "council" } else { "ask" };
+    if args.model.is_some() && names.len() > 1 {
         return None;
     }
     let known = plans::providers(&session, home)?;
@@ -237,14 +261,13 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
         around,
         data,
         use_reserve: args.use_reserve,
-        is_alone: args.providers.len() == 1 && auditor_client.is_none(),
+        is_alone: names.len() == 1 && auditor_client.is_none(),
     };
     let needs_around =
-        args.is_automatic() || args.providers.len() > 1 || args.providers.first().is_some_and(|name| matches!(*name, "agy" | "agy-claude"));
+        args.is_automatic() || names.len() > 1 || names.first().is_some_and(|name| matches!(name.as_str(), "agy" | "agy-claude"));
     let around_len = if needs_around { around_chars(args, &session, home, &question)? } else { 0 };
     let asked = length(&question);
     let mut route = Value::Null;
-    let mut names: Vec<String> = args.providers.iter().map(|&name| name.to_owned()).collect();
     if args.is_automatic() {
         for name in ["agy", "claude"].iter().filter(|_| settings.get("auto_commercial") == Some(&Value::Bool(true))) {
             let provider = known.iter().find(|provider| provider.name == *name)?;
@@ -380,7 +403,7 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
         return Some(ExitCode::SUCCESS);
     }
     let content = Content { text: &message.text, images: &images };
-    let calls = chosen.iter().map(|one| one.client.call(&session, &content, one.model.as_deref(), effort));
+    let calls = chosen.iter().map(|one| one.client.call_with_resume(&session, &content, one.model.as_deref(), effort, resume.as_deref()));
     let calls = calls.collect::<Option<Vec<_>>>()?;
     let planned = chosen.iter().filter(|one| one.client.provider.commercial).count();
     let tokens = (asked + ROOM) / 4 + IMAGE_TOKENS * images.len();
@@ -402,8 +425,8 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
     let seen: Vec<Value> = images.iter().map(Image::record).collect();
     let mut meta = json!({
         "data": data, "context_refs": gathered.records, "images": Some(seen).filter(|seen| !seen.is_empty()), "prompt": message.text,
-        "resumed_native": null, "effort": effort, "route": route,
-        "accounts": accounts.collect::<Option<Map<_, _>>>()?, "models": models.collect::<Map<_, _>>(), "continue_from": null,
+        "resumed_native": resume, "effort": effort, "route": route,
+        "accounts": accounts.collect::<Option<Map<_, _>>>()?, "models": models.collect::<Map<_, _>>(), "continue_from": args.continue_from,
         "selection": gathered.selection, "memory": message.notes, "project": args.session.map(|_| args.project()), "session": args.session,
         "session_history": message.history.as_ref().map(|history| history.record(message.excerpts)), "herramientas": null,
     });
@@ -440,6 +463,12 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
     let running: Vec<Attempt> =
         ids.iter().zip(&chosen).zip(calls).map(|((id, one), call)| Attempt { id, client: &one.client, call }).collect();
     progress.during(!args.json && !plain, || run::all(&Task { id: &id, home, prompt: &message.text, patience, texts }, &running));
+    if resume.is_some()
+        && chosen[0].client.provider.name == "agy"
+        && let Some(prev) = args.continue_from
+    {
+        let _ = store::turn_usage_from_cumulative(&session.db, &ids[0], prev);
+    }
     let project = args.memory.or(args.session.map(|_| args.project())).unwrap_or("chorastra");
     let proposed = send::keep_proposals(&session.db, &id, project).unwrap_or(0);
     let ended = if let Some(auditor) = &auditor {

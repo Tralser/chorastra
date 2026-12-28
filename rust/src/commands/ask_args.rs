@@ -41,6 +41,7 @@ pub struct AskArgs<'a> {
     pub budget: Option<usize>,
     pub with_checks: bool,
     pub estimate: bool,
+    pub continue_from: Option<&'a str>,
     /// The folder of what is mentioned, unless it is the current one.
     pub repo: Option<&'a str>,
     /// The parts of the context that stay out.
@@ -88,6 +89,7 @@ impl<'a> AskArgs<'a> {
                 "--timeout" => args.timeout = Some(seconds(value()?)?),
                 "--find" => args.find = Some(value()?),
                 "--budget" => args.budget = Some(value()?.parse::<usize>().ok()?),
+                "--continue" => args.continue_from = Some(value()?),
                 "--session" => args.session = Some(value().filter(|name| is_name(name))?),
                 "--project" => args.project = Some(value()?),
                 "--history-budget" | "--presupuesto" => args.history = Some(Budget::named(value()?)?),
@@ -111,15 +113,24 @@ impl<'a> AskArgs<'a> {
             None => args.vars.is_empty() && !is_blank(args.prompt) && args.prompt != "-",
         };
         let sound = has_prompt
-            && !args.providers.is_empty()
+            && (!args.providers.is_empty() || args.continue_from.is_some())
             && args.providers.iter().all(once)
             && (automatic || !args.providers.contains(&"auto"))
-            && (args.auditor.is_none() || args.providers.len() == 1 && !automatic)
+            && (args.continue_from.is_none() || args.providers.len() <= 1 && !automatic)
+            && (args.auditor.is_none() || args.providers.len() == 1 && !automatic && args.continue_from.is_none())
             && (args.auditor_model.is_none() || args.auditor.is_some())
             && (args.session.is_none() || is_name(args.project()));
         let plain = |text: &&str| !text.contains('\0');
         let all_plain = plain(&args.prompt)
-            && args.template.iter().chain(&args.vars).chain(&args.find).chain(&args.more).chain(&args.handoff).all(plain);
+            && args
+                .template
+                .iter()
+                .chain(&args.vars)
+                .chain(&args.find)
+                .chain(&args.continue_from)
+                .chain(&args.more)
+                .chain(&args.handoff)
+                .all(plain);
         (sound && all_plain).then_some(args)
     }
 
@@ -205,6 +216,10 @@ mod tests {
         assert_eq!((args.map, args.find, args.budget, args.with_checks, args.estimate), (true, Some("auto"), Some(1200), true, false));
         assert!(AskArgs::parse(&["x", "-p", "claude", "--estimate"]).unwrap().estimate);
         assert!(AskArgs::parse(&["x", "-p", "claude", "--estimar"]).unwrap().estimate);
+        let cont = AskArgs::parse(&["follow up", "--continue", "A-prev"]).unwrap();
+        assert_eq!((cont.continue_from, cont.providers.is_empty()), (Some("A-prev"), true));
+        let cont_p = AskArgs::parse(&["follow up", "--continue=A-prev", "-p", "claude"]).unwrap();
+        assert_eq!((cont_p.continue_from, &cont_p.providers[..]), (Some("A-prev"), &["claude"][..]));
     }
 
     #[test]
@@ -238,6 +253,10 @@ mod tests {
             &["x", "-p", "auto", "--auditor", "agy"],
             &["x", "-p", "claude", "-p", "mine", "--auditor", "agy"],
             &["x", "-p", "claude", "--auditor-model", "opus"],
+            &["x", "--continue", "A-1", "--auditor", "claude"],
+            &["x", "--continue", "A-1", "-p", "auto"],
+            &["x", "--continue", "A-1", "-p", "claude", "-p", "mine"],
+            &["x", "--continue="],
         ] {
             assert_eq!(AskArgs::parse(words), None, "{words:?}");
         }
