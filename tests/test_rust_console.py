@@ -21,7 +21,7 @@ from pathlib import Path
 
 from chorastra import term
 from chorastra.store import Store
-from tests.test_rust_ask import install_program
+from tests.test_rust_ask import install_program, press_ctrl_c, wait_for_attempt
 from tests.test_rust_parity import PYTHON, ROOT, RUST
 from tests.test_rust_tui import DEBUG_RUST, render_screen, rust_tui
 
@@ -461,6 +461,72 @@ class TestInteractiveLoopAndCancel(unittest.TestCase):
             if a_row[1]:
                 time.sleep(0.15)
                 self.assertFalse(pid_alive(int(a_row[1])), f"orphan process {a_row[1]} still alive after cancel")
+
+
+@unittest.skipUnless(RUST.is_file(), "Release Rust binary is not built")
+class TestCtrlC(unittest.TestCase):
+    """Ctrl+C stops what is running and the console stays; when nothing runs, it leaves."""
+
+    def start(self, home: Path, provider: str, **extra) -> subprocess.Popen:
+        env = {**os.environ, "CHORASTRA_HOME": str(home), "PYTHONPATH": str(ROOT), "CHORASTRA_PYTHON": sys.executable,
+               "NO_COLOR": "1", **extra}
+        own = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+        process = subprocess.Popen([str(RUST), "console", "-p", provider], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT, env=env, cwd=str(ROOT), **own)
+        self.addCleanup(process.communicate)
+        self.addCleanup(process.kill)
+        return process
+
+    @staticmethod
+    def write(process: subprocess.Popen, text: str) -> None:
+        process.stdin.write(text.encode("utf-8"))
+        process.stdin.flush()
+
+    def test_it_leaves_when_nothing_runs_even_after_an_answer(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            home = Path(td).resolve()
+            init_home(home, language="en")
+            process = self.start(home, "fake")
+            self.write(process, "hello\n")
+            while "eco:hello" not in (line := process.stdout.readline().decode("utf-8", "replace")):
+                self.assertTrue(line, "the console ended before its answer")
+            time.sleep(1)                       # what follows the answer is written, and the console waits for a line
+            press_ctrl_c(process)
+            self.assertEqual(process.wait(timeout=10), 0)
+
+    def test_it_stops_only_the_answer_that_is_running(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            home = Path(td).resolve()
+            init_home(home, language="en")
+            process = self.start(home, "fake:slow")
+            self.write(process, "wait\n")
+            wait_for_attempt(home)
+            press_ctrl_c(process)
+            self.write(process, "/provider fake\nagain\n/exit\n")
+            out, _ = process.communicate(timeout=30)
+            self.assertEqual(process.returncode, 0)
+            self.assertIn("eco:again", out.decode("utf-8", "replace"))
+            with closing(sqlite3.connect(home / "chorastra.db")) as conn:
+                self.assertEqual([row[0] for row in conn.execute("SELECT status FROM tasks ORDER BY rowid")], ["cancelled", "completed"])
+
+    def test_it_stops_only_the_command_that_the_engine_is_running(self):
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td, tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as other:
+            home, engine = Path(td).resolve(), Path(other)
+            init_home(home, language="en")
+            started = engine / "started"
+            (engine / "sitecustomize.py").write_text(
+                "import os, pathlib, time\npathlib.Path(os.environ['STARTED']).touch()\ntime.sleep(60)\n", encoding="utf-8")
+            process = self.start(home, "fake", STARTED=str(started), PYTHONPATH=f"{engine}{os.pathsep}{ROOT}")
+            self.write(process, "/undo\n")
+            deadline = time.monotonic() + 20
+            while not started.exists():
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.05)
+            press_ctrl_c(process)
+            self.write(process, "hello\n/exit\n")
+            out, _ = process.communicate(timeout=30)
+            self.assertEqual(process.returncode, 0)
+            self.assertIn("eco:hello", out.decode("utf-8", "replace"))
 
 
 @unittest.skipIf(os.name == "nt", "needs a POSIX pseudo-terminal")

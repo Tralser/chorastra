@@ -10,7 +10,7 @@ use super::banner::{format_prompt, quota_row, render_banner};
 use super::commands::{Console, cycle_mode_state, resolve_folder_path, status_for, suggest_for};
 use super::state::{ConsoleState, default_providers, remember, remembered};
 use crate::chats::is_name;
-use crate::send::run;
+use crate::send::{process, run};
 use crate::session::Session;
 use crate::term::{Icon, Theme, Tone};
 use crate::tui::editor::ReadOptions;
@@ -136,7 +136,10 @@ impl<K: KeySource, W: Write> Console<K, W> {
         let mut lines = Vec::new();
         let mut prompt = if tty { format_prompt(&self.state, &self.session, &th) } else { String::new() };
         loop {
-            match (self.input_fn)(&prompt) {
+            process::IS_WAITING.store(true, Ordering::Relaxed);
+            let entered = (self.input_fn)(&prompt);
+            process::IS_WAITING.store(false, Ordering::Relaxed);
+            match entered {
                 Ok(Some(mut line)) => {
                     if line.ends_with('\n') {
                         line.pop();
@@ -243,6 +246,8 @@ pub fn cmd_console(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode>
     let mut console = Console::new(home.to_path_buf(), session, state, plain, keys, stdout(), input_fn);
     console.is_tty = tty_both;
 
+    // Ctrl+C stops what is running and the console stays, even when the engine is the one running it.
+    process::prepare();
     if interactive {
         console.start_quota();
     }

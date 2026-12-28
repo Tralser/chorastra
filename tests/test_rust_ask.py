@@ -387,12 +387,7 @@ class TestAsk(Sending):
                 c.execute("UPDATE tasks SET cancel_requested=1 WHERE status='running'")
 
         def interrupt(_home, process):
-            if os.name != "nt":
-                return process.send_signal(signal.SIGINT)
-            press = ("import ctypes, sys, time; k = ctypes.windll.kernel32; k.FreeConsole(); ok = k.AttachConsole(int(sys.argv[1])); "
-                     "keep = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_uint)(lambda _: 1); "
-                     "k.SetConsoleCtrlHandler(keep, 1); ok = ok and k.GenerateConsoleCtrlEvent(1, 0); time.sleep(.5); sys.exit(not ok)")
-            subprocess.run([sys.executable, "-c", press, str(process.pid)], check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+            press_ctrl_c(process)
         for stop in (cancel, interrupt):
             with self.subTest(stop=stop.__name__):
                 home = self.home()
@@ -412,6 +407,16 @@ class TestAsk(Sending):
         recorded = next((home / "runs").rglob("argv.json")).read_text(encoding="utf-8")
         self.assertNotIn("secret", recorded)
         self.assertIn("--sandbox", recorded)
+
+
+def press_ctrl_c(process) -> None:
+    """Interrupt a program; on Windows it needs a console of its own."""
+    if os.name != "nt":
+        return process.send_signal(signal.SIGINT)
+    press = ("import ctypes, sys, time; k = ctypes.windll.kernel32; k.FreeConsole(); ok = k.AttachConsole(int(sys.argv[1])); "
+             "keep = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_uint)(lambda _: 1); "
+             "k.SetConsoleCtrlHandler(keep, 1); ok = ok and k.GenerateConsoleCtrlEvent(1, 0); time.sleep(.5); sys.exit(not ok)")
+    subprocess.run([sys.executable, "-c", press, str(process.pid)], check=True, creationflags=subprocess.CREATE_NO_WINDOW)
 
 
 def wait_for_attempt(home) -> int:

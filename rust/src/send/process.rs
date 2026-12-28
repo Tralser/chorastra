@@ -3,6 +3,10 @@
 
 use std::io;
 use std::process::{Child, Command};
+use std::sync::atomic::AtomicBool;
+
+/// Set while the console waits for a line and nothing runs: Ctrl+C leaves then.
+pub static IS_WAITING: AtomicBool = AtomicBool::new(false);
 
 /// A program that has started, with a hold on everything it starts.
 pub struct Started {
@@ -213,6 +217,9 @@ mod system {
     /// behind. And they do not get the output of this program, which would stay open while anything they started lives.
     pub fn prepare() {
         unsafe extern "system" fn interrupted(event: u32) -> i32 {
+            if event <= 1 && super::IS_WAITING.load(std::sync::atomic::Ordering::Relaxed) {
+                std::process::exit(0);
+            }
             INTERRUPTED.store(true, std::sync::atomic::Ordering::Relaxed);
             i32::from(event <= 1)
         }
@@ -238,6 +245,7 @@ mod system {
 
     unsafe extern "C" {
         fn setsid() -> c_int;
+        fn _exit(code: c_int) -> !;
         fn killpg(group: c_int, signal: c_int) -> c_int;
         fn signal(signal: c_int, handler: extern "C" fn(c_int)) -> usize;
         fn kill(process: c_int, signal: c_int) -> c_int;
@@ -303,6 +311,10 @@ mod system {
 
     pub fn prepare() {
         extern "C" fn interrupted(_signal: c_int) {
+            if super::IS_WAITING.load(std::sync::atomic::Ordering::Relaxed) {
+                // SAFETY: `_exit` may be called inside a signal.
+                unsafe { _exit(0) };
+            }
             INTERRUPTED.store(true, std::sync::atomic::Ordering::Relaxed);
         }
         const INTERRUPT: c_int = 2;
