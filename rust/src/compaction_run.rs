@@ -15,7 +15,7 @@ use crate::json::is_set;
 use crate::plans::{self, Provider};
 use crate::send::antigravity;
 use crate::send::client::{Client, Content};
-use crate::send::guard::Around;
+use crate::send::guard::{Around, has_room};
 use crate::send::history::{Budget, active_draft, read_draft, told};
 use crate::send::process::{ancestors, attempt_around};
 use crate::send::quota::{self, Access};
@@ -209,7 +209,10 @@ fn pre_send_checks(session: &Session, client: &Client, around: &Around, est_toke
     }
     account_guard(session, provider)?;
     reserve_guard(session, provider)?;
-    Ok(())
+    // The checks above find the words for a refusal. What could not be read is a refusal too, as for any other call.
+    let is_sure =
+        has_room(session, provider, 1, est_tokens) == Some(true) && quota::is_above_reserve(session, provider, false) == Some(true);
+    if is_sure { Ok(()) } else { Err(texts.with("err_unexpected", &[("detail", texts.get("cli_quota_word"))])) }
 }
 
 fn check_spend(session: &Session, provider: &Provider, est_tokens: usize) -> Result<(), String> {

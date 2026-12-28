@@ -166,7 +166,11 @@ class CompactionServerBase(RustServerCase):
             "STUB_REVIEW": "**VERDICT: PASS**",
             **extra_env,
         }
+        # The clients are simulated: what tells that these tests run inside a real one stays out.
+        markers = [name for name in os.environ if name.upper().startswith(("CLAUDE", "ANTIGRAVITY", "AGY", "CODEX")) and name not in extra_env]
         with patch.dict(os.environ, env):
+            for name in markers:
+                del os.environ[name]
             proc, url, _, token = start_ui_server(home)
         self.addCleanup(self.stop, proc)
         return proc, url, token
@@ -791,6 +795,21 @@ class TestCompactionGenerate(CompactionServerBase):
         with CompactionLocalServer.lock:
             self.assertEqual(len(CompactionLocalServer.calls), 1)
 
+    def test_a_summary_is_never_asked_from_inside_the_same_client(self) -> None:
+        for language in ("en", "es"):
+            with self.subTest(language=language):
+                home = self.isolated_home(language=language, allow_commercial=True)
+                _seed_turns(home, "demo", "Inside", n=3, data="synthetic")
+                _fresh_claude_quota(home)
+                _, url, token = self.start_isolated(home, rust=True, engine=NO_ENGINE, CLAUDECODE="1")
+                chat = {"project": "demo", "session": "Inside"}
+                _, raw, _ = http_request(url, "/api/compaction", body={**chat, "action": "preview"}, token=token, timeout=30)
+                ticket = next(o["ticket"] for o in json.loads(raw)["options"] if o["provider"] == "claude")
+                status, raw, _ = http_request(
+                    url, "/api/compaction", body={**chat, "action": "generate", "ticket": ticket, "confirm": True}, token=token, timeout=30)
+                self.assertEqual((status, json.loads(raw)["error"]), (400, messages.catalog(language)["err_self_call"].format(name="claude")))
+                self.assertEqual(_ask_notes(home), [])
+
     def test_all_rejections_make_zero_model_calls(self) -> None:
         home = self.isolated_home(language="en", allow_commercial=True)
         _seed_turns(home, "demo", "Rej", n=3, data="synthetic")
@@ -866,6 +885,18 @@ class TestCompactionGenerate(CompactionServerBase):
             token=token, timeout=30,
         )
         self.assertEqual((st, json.loads(raw)["error"]), (400, messages.catalog("en")["compact_stale"]))
+
+        # 5b. A spending limit that cannot be read never lets a paid call out
+        cfg = json.loads((home / "config.json").read_text(encoding="utf-8"))
+        (home / "config.json").write_text(json.dumps({**cfg, "burst_window_s": "soon"}), encoding="utf-8")
+        st, raw, _ = http_request(
+            url, "/api/compaction",
+            body={"project": "demo", "session": "Rej", "action": "generate", "ticket": get_ticket("claude"), "confirm": True},
+            token=token, timeout=30,
+        )
+        self.assertEqual(st, 400, raw)
+        self.assertIn(messages.catalog("en")["cli_quota_word"], json.loads(raw)["error"])
+        (home / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
 
         # 6. Provider disabled between preview & generate (allow_commercial flipped to False) -> 400 compact_stale, 0 calls
         t_policy = get_ticket("claude")
