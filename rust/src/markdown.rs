@@ -20,49 +20,95 @@ pub fn render(theme: &Theme, text: &str) -> String {
     if is_blank(text) {
         return String::new();
     }
-    let mut view =
-        View { theme, width: theme.width.saturating_sub(1).min(100).saturating_sub(PAD.len()).max(16), fence: None, table: Vec::new() };
+    let mut view = MarkdownView::new(theme, 2);
     let mut out = Vec::new();
     for line in lines(text) {
-        view.feed(line, &mut out);
+        out.extend(view.feed(line));
     }
-    view.close(&mut out);
+    out.extend(view.close());
     out.join("\n")
 }
 
-const PAD: &str = "  ";
-
-struct View<'a> {
+/// Stateful Markdown renderer that accepts one source line at a time and previews unfinished lines without changing state.
+pub struct MarkdownView<'a> {
     theme: &'a Theme,
+    indent: usize,
+    pad: String,
     width: usize,
     fence: Option<String>,
     table: Vec<String>,
 }
 
-impl View<'_> {
-    fn feed(&mut self, line: &str, out: &mut Vec<String>) {
-        let cells = line.trim_matches(is_space);
-        if self.fence.is_none() && self.theme.has_color() && cells.chars().count() > 2 && cells.starts_with('|') && cells.ends_with('|') {
-            self.table.push(cells[1..cells.len() - 1].to_owned());
-            return;
-        }
-        self.finish_table(out);
-        self.line(&self.theme.safe(&expand_tabs(line, 4)), out);
+impl<'a> MarkdownView<'a> {
+    pub fn new(theme: &'a Theme, indent: usize) -> Self {
+        let width = theme.width.saturating_sub(1).min(100).saturating_sub(indent).max(16);
+        Self { theme, indent, pad: " ".repeat(indent), width, fence: None, table: Vec::new() }
     }
 
-    fn close(&mut self, out: &mut Vec<String>) {
-        self.finish_table(out);
+    #[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
+    pub fn in_fence(&self) -> bool {
+        self.fence.is_some()
+    }
+
+    /// Return the finished rows for one complete source line.
+    pub fn feed(&mut self, line: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        if self.fence.is_none() && self.is_table(line) {
+            let cells = line.trim_matches(is_space);
+            self.table.push(cells[1..cells.len() - 1].to_owned());
+            return out;
+        }
+        self.finish_table(&mut out);
+        self.line(&self.theme.safe(&expand_tabs(line, 4)), &mut out);
+        out
+    }
+
+    /// Return rows for an unfinished line still arriving, without mutating parser state.
+    #[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
+    pub fn preview(&self, partial: &str) -> Vec<String> {
+        let mut scratch = Self {
+            theme: self.theme,
+            indent: self.indent,
+            pad: self.pad.clone(),
+            width: self.width,
+            fence: self.fence.clone(),
+            table: self.table.clone(),
+        };
+        let mut out = Vec::new();
+        if scratch.fence.is_none() && (!scratch.table.is_empty() || scratch.is_table(partial)) {
+            if scratch.is_table(partial) {
+                let cells = partial.trim_matches(is_space);
+                scratch.table.push(cells[1..cells.len() - 1].to_owned());
+            }
+            scratch.finish_table(&mut out);
+            return out;
+        }
+        scratch.line(&self.theme.safe(&expand_tabs(partial, 4)), &mut out);
+        out
+    }
+
+    /// Return rows still pending at the end of the text.
+    pub fn close(&mut self) -> Vec<String> {
+        let mut out = Vec::new();
+        self.finish_table(&mut out);
         if self.fence.take().is_some() {
             out.push(self.edge("└"));
         }
+        out
+    }
+
+    fn is_table(&self, line: &str) -> bool {
+        let cells = line.trim_matches(is_space);
+        self.theme.has_color() && cells.chars().count() > 2 && cells.starts_with('|') && cells.ends_with('|')
     }
 
     fn edge(&self, corner: &str) -> String {
-        format!("{PAD}{}", self.theme.style(&format!("{corner}──"), Tone::Faint))
+        format!("{}{}", self.pad, self.theme.style(&format!("{corner}──"), Tone::Faint))
     }
 
     fn line(&mut self, line: &str, out: &mut Vec<String>) {
         let theme = self.theme;
+        let pad = &self.pad;
         let mark = fence(line);
         if let Some(open) = &self.fence {
             if mark.is_some_and(|(marks, language)| marks.starts_with(open.as_str()) && language.is_empty()) {
@@ -74,7 +120,7 @@ impl View<'_> {
                 let comment = ["#", "//", "/*"].iter().any(|start| code.starts_with(start))
                     || code.strip_prefix("--").is_some_and(|rest| rest.starts_with(is_space));
                 let tone = if comment { Tone::Muted } else { Tone::Cyan };
-                out.push(format!("{PAD}{} {}", theme.style("│", Tone::Faint), theme.style(line, tone)));
+                out.push(format!("{pad}{} {}", theme.style("│", Tone::Faint), theme.style(line, tone)));
             }
             return;
         }
@@ -88,26 +134,26 @@ impl View<'_> {
         if clean.is_empty() {
             out.push(String::new());
         } else if is_rule(clean) {
-            out.push(theme.rule());
+            out.push(theme.rule_with("", self.indent, None, Tone::Faint));
         } else if let Some((level, title)) = heading(clean) {
             let tone = match level {
                 1 => Tone::BrassBright,
                 2 => Tone::Brass,
                 _ => Tone::Cyan,
             };
-            out.extend(self.wrap(title, self.width, tone, true).into_iter().map(|row| format!("{PAD}{row}")));
+            out.extend(self.wrap(title, self.width, tone, true).into_iter().map(|row| format!("{pad}{row}")));
         } else if let Some(quote) = clean.strip_prefix('>') {
             let bar = theme.style("│", Tone::Brass);
             let quote = quote.strip_prefix(is_space).unwrap_or(quote);
-            out.extend(self.wrap(quote, self.width - 2, Tone::Muted, false).into_iter().map(|row| format!("{PAD}{bar} {row}")));
+            out.extend(self.wrap(quote, self.width - 2, Tone::Muted, false).into_iter().map(|row| format!("{pad}{bar} {row}")));
         } else if let Some((nest, mark, text)) = item(line) {
             let mark = if theme.has_color() && matches!(mark, "-" | "*" | "+") { "•" } else { mark };
-            let lead = format!("{PAD}{}{} ", " ".repeat(nest.min(8)), theme.style(mark, Tone::Brass));
+            let lead = format!("{pad}{}{} ", " ".repeat(nest.min(8)), theme.style(mark, Tone::Brass));
             let hang = visible_len(&lead);
-            let rows = self.wrap(text, (self.width + PAD.len()).saturating_sub(hang), Tone::Cream, false);
+            let rows = self.wrap(text, (self.width + self.indent).saturating_sub(hang), Tone::Cream, false);
             out.extend(rows.into_iter().enumerate().map(|(n, row)| if n == 0 { format!("{lead}{row}") } else { " ".repeat(hang) + &row }));
         } else {
-            out.extend(self.wrap(clean, self.width, Tone::Cream, false).into_iter().map(|row| format!("{PAD}{row}")));
+            out.extend(self.wrap(clean, self.width, Tone::Cream, false).into_iter().map(|row| format!("{pad}{row}")));
         }
     }
 
@@ -166,11 +212,11 @@ impl View<'_> {
                         format!("{part}{}", " ".repeat(width.saturating_sub(visible_len(part))))
                     })
                     .collect();
-                out.push(format!("{PAD}{}", parts.join(&gap)).trim_end_matches(is_space).to_owned());
+                out.push(format!("{}{}", self.pad, parts.join(&gap)).trim_end_matches(is_space).to_owned());
             }
             if is_head {
                 let rule: Vec<String> = widths.iter().map(|&width| "─".repeat(width)).collect();
-                out.push(format!("{PAD}{}", self.theme.style(&rule.join("───"), Tone::Faint)));
+                out.push(format!("{}{}", self.pad, self.theme.style(&rule.join("───"), Tone::Faint)));
             }
         }
     }
@@ -296,5 +342,19 @@ mod tests {
         assert_eq!(item("-no"), None);
         let texts = |text| spans(text, Tone::Cream).into_iter().map(|span| span.text).collect::<Vec<_>>();
         assert_eq!(texts("a `b` **c** [d](https://e.f) **g*"), ["a ", "b", " ", "c", " ", "d", " (https://e.f)", " **g*"]);
+    }
+
+    #[test]
+    fn preview_does_not_mutate_fence_or_table_state() {
+        let theme = Theme::new(crate::term::Color::Full, true, 80);
+        let mut view = MarkdownView::new(&theme, 2);
+        assert!(!view.in_fence());
+        let open_preview = view.preview("```py");
+        assert!(!open_preview.is_empty());
+        assert!(!view.in_fence(), "preview must not leave fence open");
+        assert!(view.feed("| A | B |").is_empty());
+        let tbl_preview = view.preview("| 1 | 2 |");
+        assert_eq!(tbl_preview.len(), 2);
+        assert_eq!(view.close().len(), 1, "original buffered table row must remain intact");
     }
 }

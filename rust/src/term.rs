@@ -12,6 +12,48 @@ const RESET: &str = "\x1b[0m";
 pub const NAME_WIDTH: usize = 12;
 pub const DETAIL_COLUMN: usize = NAME_WIDTH + 5;
 
+/// Cursor and paste control sequences for interactive views. Only this module writes escape sequences.
+#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
+pub const ESCAPE: &str = "\x1b";
+#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
+pub const HIDE_CURSOR: &str = "\x1b[?25l";
+#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
+pub const SHOW_CURSOR: &str = "\x1b[?25h";
+#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
+pub const CLEAR_DOWN: &str = "\x1b[J";
+#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
+pub const PASTE_ON: &str = "\x1b[?2004h";
+#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
+pub const PASTE_OFF: &str = "\x1b[?2004l";
+
+/// Move the cursor up by `rows`, or return an empty string for zero rows.
+#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
+pub fn cursor_up(rows: usize) -> String {
+    if rows > 0 { format!("\x1b[{rows}A") } else { String::new() }
+}
+
+/// Move the cursor right by `cells`, or return an empty string for zero cells.
+#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
+pub fn cursor_right(cells: usize) -> String {
+    if cells > 0 { format!("\x1b[{cells}C") } else { String::new() }
+}
+
+/// Remove ANSI SGR escape sequences (`\x1b[...m`) from `text`.
+#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
+pub fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(ch) = rest.chars().next() {
+        if let Some(length) = escape_len(rest) {
+            rest = &rest[length..];
+            continue;
+        }
+        out.push(ch);
+        rest = &rest[ch.len_utf8()..];
+    }
+    out
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Tone {
     BrassBright,
@@ -67,10 +109,28 @@ impl Icon {
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Color {
+pub enum Color {
     None,
     Basic,
     Full,
+}
+
+/// Styling options for `Theme::boxed`, matching `chorastra.term.Theme.box`.
+#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
+pub struct BoxStyle<'a> {
+    pub title: &'a str,
+    pub right: &'a str,
+    pub indent: usize,
+    pub max_width: usize,
+    pub border: Tone,
+    pub title_tone: Tone,
+    pub right_tone: Tone,
+}
+
+impl Default for BoxStyle<'_> {
+    fn default() -> Self {
+        Self { title: "", right: "", indent: 2, max_width: 86, border: Tone::Brass, title_tone: Tone::BrassBright, right_tone: Tone::Muted }
+    }
 }
 
 pub struct Theme {
@@ -110,6 +170,13 @@ fn color_support(stream: Stream, forced: bool) -> Color {
 fn columns() -> usize {
     let asked = given("COLUMNS").trim().parse().ok().filter(|&n: &usize| n > 0);
     asked.or_else(console::columns).filter(|&n| n > 0).unwrap_or(80).max(40)
+}
+
+/// Resolve terminal height in rows, matching `shutil.get_terminal_size((80, 24)).lines`.
+#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
+pub fn terminal_lines() -> usize {
+    let asked = given("LINES").trim().parse().ok().filter(|&n: &usize| n > 0);
+    asked.or_else(console::rows).filter(|&n| n > 0).unwrap_or(24)
 }
 
 pub fn char_cells(ch: char) -> usize {
@@ -200,6 +267,11 @@ pub struct Row {
 }
 
 impl Theme {
+    #[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
+    pub fn new(color: Color, unicode: bool, width: usize) -> Self {
+        Theme { color, unicode, width: width.max(20) }
+    }
+
     pub fn for_stdout(plain: bool) -> Self {
         Self::of(Stream::Out, plain)
     }
@@ -372,6 +444,76 @@ impl Theme {
         format!("  {}", self.style(&"─".repeat(self.width.min(84) - 2), Tone::Faint))
     }
 
+    /// Horizontal rule with optional brass label, matching `chorastra.term.Theme.rule`.
+    pub fn rule_with(&self, label: &str, indent: usize, width: Option<usize>, tone: Tone) -> String {
+        let ch = self.safe("─");
+        let cap = self.width.min(width.unwrap_or(84));
+        let span = cap.saturating_sub(indent).max(8);
+        let prefix = spaces(indent);
+        let clean = self.safe(label);
+        let clean = clean.trim_matches(is_space);
+        if clean.is_empty() {
+            return format!("{prefix}{}", self.style(&ch.repeat(span), tone));
+        }
+        let tag = format!(" {} ", self.bold(clean, Tone::Brass));
+        let rem = span.saturating_sub(2 + visible_len(&tag)).max(2);
+        let full = format!("{prefix}{}{tag}{}", self.style(&ch.repeat(2), tone), self.style(&ch.repeat(rem), tone));
+        self.truncate(&full, self.width)
+    }
+
+    /// Rounded frame bounded cleanly to terminal width, matching `chorastra.term.Theme.box`.
+    #[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
+    pub fn boxed(&self, body_lines: &[String], style: &BoxStyle<'_>) -> Vec<String> {
+        let pad = spaces(style.indent);
+        let outer = self.width.min(style.max_width).saturating_sub(style.indent).max(24);
+        let inner = outer.saturating_sub(4).max(18);
+        let (tl, tr, bl, br) = (self.safe("╭"), self.safe("╮"), self.safe("╰"), self.safe("╯"));
+        let (h, v) = (self.safe("─"), self.safe("│"));
+        let top_inner = outer - 2;
+        let left_tag = if style.title.is_empty() { String::new() } else { format!(" {} ", style.title) };
+        let right_tag = if style.right.is_empty() { String::new() } else { format!(" {} ", style.right) };
+        let (left_w, right_w) = (visible_len(&left_tag), visible_len(&right_tag));
+        let styled_left = if left_tag.contains("\x1b[") { left_tag.clone() } else { self.bold(&left_tag, style.title_tone) };
+        let styled_right = if right_tag.contains("\x1b[") { right_tag.clone() } else { self.style(&right_tag, style.right_tone) };
+        let top = if !left_tag.is_empty() && !right_tag.is_empty() && left_w + right_w + 4 <= top_inner {
+            let fill = top_inner - 1 - left_w - right_w - 1;
+            format!(
+                "{}{styled_left}{}{styled_right}{}",
+                self.style(&format!("{tl}{h}"), style.border),
+                self.style(&h.repeat(fill), style.border),
+                self.style(&format!("{h}{tr}"), style.border),
+            )
+        } else if !left_tag.is_empty() && left_w + 3 <= top_inner {
+            let fill = top_inner - 1 - left_w;
+            format!(
+                "{}{styled_left}{}",
+                self.style(&format!("{tl}{h}"), style.border),
+                self.style(&format!("{}{tr}", h.repeat(fill)), style.border),
+            )
+        } else {
+            self.style(&format!("{tl}{}{tr}", h.repeat(top_inner)), style.border)
+        };
+        let mut out = vec![format!("{pad}{top}")];
+        let v_styled = self.style(&v, style.border);
+        for raw in body_lines {
+            let mut line = self.safe(raw);
+            let mut vis = visible_len(&line);
+            if vis > inner {
+                line = self.truncate(&line, inner);
+                vis = visible_len(&line);
+            }
+            out.push(format!("{pad}{v_styled} {line}{} {v_styled}", spaces(inner.saturating_sub(vis))));
+        }
+        out.push(format!("{pad}{}", self.style(&format!("{bl}{}{br}", h.repeat(top_inner)), style.border)));
+        out
+    }
+
+    /// Sequence to clear the screen, or empty string when color is off.
+    #[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
+    pub fn clear_screen(&self) -> &'static str {
+        if self.has_color() { "\x1b[2J\x1b[H" } else { "" }
+    }
+
     /// A bar of ten cells and its percentage.
     pub fn quota_meter(&self, left: f64, reserve: f64) -> String {
         let left = left.clamp(0.0, 100.0);
@@ -389,7 +531,12 @@ impl Theme {
 
     /// A proportional weight bar without quota-depletion alarm tones.
     pub fn prop_bar(&self, value: usize, total: usize, cells: usize, tone: Tone) -> String {
-        let ratio = if total == 0 || value == 0 { 0.0 } else { (value as f64 / total as f64).min(1.0) };
+        self.prop_bar_f64(value as f64, total as f64, cells, tone)
+    }
+
+    /// Floating-point proportional weight bar, matching `chorastra.term.Theme.prop_bar`.
+    pub fn prop_bar_f64(&self, value: f64, total: f64, cells: usize, tone: Tone) -> String {
+        let ratio = if total <= 0.0 || value <= 0.0 { 0.0 } else { (value / total).min(1.0) };
         let filled = if ratio <= 0.0 { 0 } else { ((ratio * cells as f64).round_ties_even() as usize).clamp(1, cells) };
         let empty = cells.saturating_sub(filled);
         if !self.unicode {
@@ -623,6 +770,14 @@ mod console {
         let found = unsafe { GetConsoleScreenBufferInfo(GetStdHandle(OUTPUT), &mut info) } != 0;
         found.then(|| usize::try_from(info.window[2] - info.window[0] + 1).unwrap_or(0))
     }
+
+    #[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
+    pub fn rows() -> Option<usize> {
+        let mut info = ScreenBuffer::default();
+        // SAFETY: `info` has the layout of CONSOLE_SCREEN_BUFFER_INFO and lives during the call.
+        let found = unsafe { GetConsoleScreenBufferInfo(GetStdHandle(OUTPUT), &mut info) } != 0;
+        found.then(|| usize::try_from(info.window[3] - info.window[1] + 1).unwrap_or(0))
+    }
 }
 
 #[cfg(not(windows))]
@@ -646,6 +801,13 @@ mod console {
         let mut size = [0u16; 4];
         // SAFETY: `size` has the layout of `winsize` and lives during the call.
         (unsafe { ioctl(1, WINDOW_SIZE, size.as_mut_ptr()) } == 0).then_some(size[1] as usize)
+    }
+
+    #[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
+    pub fn rows() -> Option<usize> {
+        let mut size = [0u16; 4];
+        // SAFETY: `size` has the layout of `winsize` and lives during the call.
+        (unsafe { ioctl(1, WINDOW_SIZE, size.as_mut_ptr()) } == 0).then_some(size[0] as usize)
     }
 }
 
@@ -685,5 +847,23 @@ mod tests {
         let asc = Theme { color: Color::None, unicode: false, width: 80 };
         assert_eq!(asc.prop_bar(0, 1, 8, Tone::Cyan), "[--------]");
         assert_eq!(asc.prop_bar(50, 100, 8, Tone::Cyan), "[####----]");
+    }
+
+    #[test]
+    fn cursor_helpers_rule_with_and_box_match_layout() {
+        assert_eq!(
+            (cursor_up(0), cursor_up(3), cursor_right(0), cursor_right(5)),
+            ("".into(), "\x1b[3A".into(), "".into(), "\x1b[5C".into())
+        );
+        assert_eq!(COLOR.clear_screen(), "\x1b[2J\x1b[H");
+        assert_eq!(Theme::new(Color::None, false, 40).clear_screen(), "");
+        assert_eq!(strip_ansi(&COLOR.style("hola", Tone::Cyan)), "hola");
+        let labeled = Theme::new(Color::None, true, 40).rule_with("Section", 2, None, Tone::Faint);
+        assert!(labeled.starts_with("  ── Section ─"));
+        let framed = Theme::new(Color::None, true, 40).boxed(&["hello".into()], &BoxStyle { title: "T", right: "R", ..Default::default() });
+        assert_eq!(framed.len(), 3);
+        assert!(framed[0].starts_with("  ╭─ T ") && framed[0].ends_with(" R ─╮"));
+        assert!(framed[1].starts_with("  │ hello") && framed[1].ends_with(" │"));
+        assert!(framed[2].starts_with("  ╰") && framed[2].ends_with("╯"));
     }
 }
