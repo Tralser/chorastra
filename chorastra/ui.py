@@ -147,7 +147,7 @@ def _create_own_log(home: Path) -> tuple[Path, int]:
             return path, os.open(path, flags, 0o600)
         except FileExistsError:
             continue
-    raise FileExistsError("could not create unique command log")
+    raise FileExistsError(home / "ui-ask.log")
 
 
 def _read_reason(own: Path, rc: int, home: Path) -> str:
