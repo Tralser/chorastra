@@ -55,23 +55,65 @@ pub fn notes_budget(home: &Path, project: &str) -> Option<i64> {
     }
 }
 
+/// Stable project context split into instructions, brief, and open notes, matching `sessions.memoria_partes`.
+pub struct MemoryParts {
+    pub instructions: String,
+    pub brief: String,
+    pub notes: String,
+}
+
+impl MemoryParts {
+    pub fn joined(&self, left_out: &[&str]) -> String {
+        let mut parts = Vec::new();
+        if !self.instructions.is_empty() && !left_out.contains(&"instructions") {
+            parts.push(self.instructions.as_str());
+        }
+        if !left_out.contains(&"memory") {
+            if !self.brief.is_empty() {
+                parts.push(self.brief.as_str());
+            }
+            if !self.notes.is_empty() {
+                parts.push(self.notes.as_str());
+            }
+        }
+        parts.join("\n\n")
+    }
+
+    pub fn inst_chars(&self) -> usize {
+        length(&self.instructions)
+    }
+
+    pub fn mem_chars(&self) -> usize {
+        let joined =
+            [self.brief.as_str(), self.notes.as_str()].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n");
+        length(&joined)
+    }
+}
+
+/// Read instructions, brief, and open notes as separate parts.
+pub fn memory_parts(session: &Session, home: &Path, project: &str, question: &str) -> Option<MemoryParts> {
+    let folder = folder(home, project);
+    let inst_raw = read(&folder.join("instrucciones.md"))?.unwrap_or_default();
+    let brief_raw = read(&folder.join("ficha.md"))?.unwrap_or_default();
+    let instructions =
+        if is_blank(&inst_raw) { String::new() } else { format!("### Project instructions\n{}", inst_raw.trim_matches(is_space)) };
+    let brief = if is_blank(&brief_raw) {
+        String::new()
+    } else {
+        format!("### Project brief (current state)\n{}", brief_raw.trim_matches(is_space))
+    };
+    let bundle_res = bundle(session, project, Some(question), notes_budget(home, project)?)?;
+    let notes = if bundle_res.included.is_empty() || is_blank(&bundle_res.text) {
+        String::new()
+    } else {
+        format!("### Project notes\n{}", bundle_res.text.trim_matches(is_space))
+    };
+    Some(MemoryParts { instructions, brief, notes })
+}
+
 /// Instructions, brief and notes. They hardly change, so they go first and a client can reuse what it read.
 pub fn memory(session: &Session, home: &Path, project: &str, question: &str, left_out: &[&str]) -> Option<String> {
-    let folder = folder(home, project);
-    let mut parts = Vec::new();
-    for (file, title, part) in
-        [("instrucciones.md", "### Project instructions", "instructions"), ("ficha.md", "### Project brief (current state)", "memory")]
-    {
-        let text = read(&folder.join(file))?.unwrap_or_default();
-        if !is_blank(&text) && !left_out.contains(&part) {
-            parts.push(format!("{title}\n{}", text.trim_matches(is_space)));
-        }
-    }
-    let notes = bundle(session, project, Some(question), notes_budget(home, project)?)?;
-    if !notes.included.is_empty() && !left_out.contains(&"memory") {
-        parts.push(format!("### Project notes\n{}", notes.text.trim_matches(is_space)));
-    }
-    Some(parts.join("\n\n"))
+    Some(memory_parts(session, home, project, question)?.joined(left_out))
 }
 
 #[derive(Default)]

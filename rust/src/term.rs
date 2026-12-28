@@ -387,6 +387,26 @@ impl Theme {
         format!("{}{} {}", self.style(&bar, tone), self.style(&"░".repeat(10 - filled), Tone::Faint), self.style(&number, number_tone))
     }
 
+    /// A proportional weight bar without quota-depletion alarm tones.
+    pub fn prop_bar(&self, value: usize, total: usize, cells: usize, tone: Tone) -> String {
+        let ratio = if total == 0 || value == 0 { 0.0 } else { (value as f64 / total as f64).min(1.0) };
+        let filled = if ratio <= 0.0 { 0 } else { ((ratio * cells as f64).round_ties_even() as usize).clamp(1, cells) };
+        let empty = cells.saturating_sub(filled);
+        if !self.unicode {
+            let left = self.style("[", Tone::Muted);
+            let body = format!("{}{}", self.style(&"#".repeat(filled), tone), self.style(&"-".repeat(empty), Tone::Faint));
+            let right = self.style("]", Tone::Muted);
+            return format!("{left}{body}{right}");
+        }
+        let fill = match filled {
+            0 => String::new(),
+            1 => "▌".into(),
+            2 => "▐▌".into(),
+            _ => format!("▐{}▌", "█".repeat(filled - 2)),
+        };
+        format!("{}{}", self.style(&fill, tone), self.style(&"░".repeat(empty), Tone::Faint))
+    }
+
     /// An aligned row cut to one line, for a detail that already has its colors.
     pub fn item(&self, symbol: &str, name: &str, tone: Tone, detail: &str) -> String {
         let pad = spaces(NAME_WIDTH.saturating_sub(visible_len(name)).max(1));
@@ -653,5 +673,17 @@ mod tests {
     fn plain_symbols_replace_the_ones_a_terminal_cannot_show() {
         let theme = Theme { color: Color::None, unicode: false, width: 40 };
         assert_eq!(theme.safe("◉ a · b…"), "* a | b...");
+    }
+
+    #[test]
+    fn prop_bar_scales_for_unicode_and_ascii() {
+        let uni = Theme { color: Color::None, unicode: true, width: 80 };
+        assert_eq!(uni.prop_bar(0, 100, 8, Tone::Cyan), "░░░░░░░░");
+        assert_eq!(uni.prop_bar(1, 100, 8, Tone::Cyan), "▌░░░░░░░");
+        assert_eq!(uni.prop_bar(25, 100, 8, Tone::Cyan), "▐▌░░░░░░");
+        assert_eq!(uni.prop_bar(100, 100, 8, Tone::Cyan), "▐██████▌");
+        let asc = Theme { color: Color::None, unicode: false, width: 80 };
+        assert_eq!(asc.prop_bar(0, 1, 8, Tone::Cyan), "[--------]");
+        assert_eq!(asc.prop_bar(50, 100, 8, Tone::Cyan), "[####----]");
     }
 }

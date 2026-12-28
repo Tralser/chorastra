@@ -273,6 +273,11 @@ fn render(turn: &Turn, number: usize, room: usize) -> String {
 }
 
 impl History {
+    /// Characters in the history layers excluding project memory (summary + verbatim + retrieved).
+    pub fn history_chars(&self) -> usize {
+        self.parts[1..].iter().sum()
+    }
+
     /// How much of the whole conversation goes along, when there is one.
     pub fn share(&self) -> Option<String> {
         (self.whole > 0).then(|| format!("{:.0}%", length(&self.text) as f64 / self.whole as f64 * 100.0))

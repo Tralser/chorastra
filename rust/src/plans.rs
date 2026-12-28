@@ -97,6 +97,13 @@ pub fn allowed_data(session: &Session, provider: &Provider) -> Vec<&'static str>
     DATA_CLASSES.into_iter().filter(|class| data.iter().any(|allowed| allowed == class)).collect()
 }
 
+/// The kinds of data that a provider's own rule allows, even when paid usage is off (for `--estimate`).
+pub fn allowed_data_for_estimate(session: &Session, provider: &Provider) -> Vec<&'static str> {
+    let Some(rule) = rule(session, provider).filter(|rule| rule["enabled"] == true) else { return Vec::new() };
+    let data = rule["data"].as_array().cloned().unwrap_or_default();
+    DATA_CLASSES.into_iter().filter(|class| data.iter().any(|allowed| allowed == class)).collect()
+}
+
 /// Why the settings keep a kind of data from a provider.
 pub fn refusal(session: &Session, provider: &Provider, data: &str) -> Option<String> {
     let texts = session.texts;

@@ -11,8 +11,8 @@ use serde_json::{Map, Value, json};
 use super::ask_args::{AskArgs, EFFORTS};
 use super::ask_audit::Audit;
 use super::ask_context;
+use super::ask_estimate::{self, BreakdownRow};
 use super::{model_name, print, show};
-use crate::json::is_set;
 use crate::memory;
 use crate::plans;
 use crate::send::client::{Client, Content, LONGEST_COMMAND};
@@ -73,19 +73,38 @@ struct Message {
     notes: Value,
     /// What to say about each part.
     said: Vec<String>,
+    /// Character counts per context part, for `--estimate`.
+    inst_chars: usize,
+    mem_chars: usize,
+    kn_chars: usize,
+    hist_chars: usize,
 }
 
 impl Message {
     /// `beside` is what goes right after the question, and `names_files` whether it is about some files.
     fn new(args: &AskArgs, session: &Session, home: &Path, question: &str, beside: &str, names_files: bool) -> Option<Self> {
         let texts = session.texts;
-        let mut out = Message { text: String::new(), history: None, excerpts: Vec::new(), notes: Value::Null, said: Vec::new() };
+        let mut out = Message {
+            text: String::new(),
+            history: None,
+            excerpts: Vec::new(),
+            notes: Value::Null,
+            said: Vec::new(),
+            inst_chars: 0,
+            mem_chars: 0,
+            kn_chars: 0,
+            hist_chars: 0,
+        };
         let mut before = Vec::new();
         if let Some(chat) = args.session {
             let project = args.project();
-            let memory = project::memory(session, home, project, question, &args.left_out)?;
+            let parts = project::memory_parts(session, home, project, question)?;
+            out.inst_chars = parts.inst_chars();
+            out.mem_chars = parts.mem_chars();
+            let memory = parts.joined(&args.left_out);
             if args.has("history") {
                 let history = history(session, project, chat, question, Budget::chosen(args.history, session)?, &memory)?;
+                out.hist_chars = history.history_chars();
                 if !history.text.is_empty() {
                     let share = history.share().map(|share| texts.with("cli_session_ratio", &[("pct", &share)])).unwrap_or_default();
                     let chars = length(&history.text);
@@ -100,6 +119,7 @@ impl Message {
             }
             if args.has("knowledge") {
                 let found = project::knowledge(session, home, project, question, names_files)?;
+                out.kn_chars = length(&found.text);
                 if !found.text.is_empty() {
                     let (count, chars) = (found.excerpts.len() as i64, length(&found.text).to_string());
                     out.said.push(texts.count_with("cli_project_knowledge_attached", count, &[("chars", &chars)]));
@@ -120,6 +140,7 @@ impl Message {
         match args.memory {
             Some(project) if args.has("memory") => {
                 let notes = memory::bundle(session, project, Some(question), budget)?;
+                out.mem_chars += length(&notes.text);
                 let (inside, total) = (notes.included.len(), notes.included.len() as i64 + notes.left_out);
                 let tokens = (length(&notes.text) / 4).to_string();
                 let fields = [("included", inside.to_string()), ("total", total.to_string()), ("tokens", tokens)];
@@ -249,9 +270,23 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
         return None;
     }
     // Reject unauthorized providers cheaply before scanning the repo or running checks.
-    let admitted = |client: &Client| client.is_simulated() || plans::allowed_data(&session, &client.provider).contains(&data);
+    let admitted = |client: &Client| {
+        client.is_simulated()
+            || if args.estimate {
+                plans::allowed_data_for_estimate(&session, &client.provider).contains(&data)
+            } else {
+                plans::allowed_data(&session, &client.provider).contains(&data)
+            }
+    };
     if !clients.iter().chain(&auditor_client).all(admitted) {
         return None;
+    }
+    if args.estimate && settings.get("allow_commercial") != Some(&Value::Bool(true)) {
+        for client in auditor_client.iter().chain(&clients) {
+            if !client.is_simulated() && client.provider.commercial {
+                notes.add(&texts.with("cli_estimate_paid_disabled_note", &[("provider", &client.provider.name)]), Tone::Warn);
+            }
+        }
     }
     let base_room = settings.get("context_char_budget").map_or(Some(ROOM), |v| v.as_u64().and_then(|n| usize::try_from(n).ok()))?;
     if base_room == 0 {
@@ -322,6 +357,28 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
         }
         None => None,
     };
+    if args.estimate {
+        if auditor.is_some() {
+            ctx_notes.add(texts.get("cli_audit_estimate_note"), Tone::Muted);
+        }
+        notes.lines.extend(ctx_notes.lines);
+        let row = |key, chars, excluded| BreakdownRow { key, chars: if excluded { 0 } else { chars }, excluded };
+        let breakdown = [
+            row("instructions", message.inst_chars, !args.has("instructions")),
+            row("memory", message.mem_chars, !args.has("memory")),
+            row("knowledge", message.kn_chars, !args.has("knowledge")),
+            row("history", message.hist_chars, !args.has("history")),
+            BreakdownRow { key: "files", chars: length(&gathered.text), excluded: !args.has("files") },
+            BreakdownRow { key: "prompt", chars: asked, excluded: false },
+        ];
+        notes.lines.extend(ask_estimate::render_breakdown(&breakdown, texts, &theme));
+        if let Some(cost) = ask_estimate::expected_cost(&session, &chosen, length(&message.text))? {
+            notes.lines.push(String::new());
+            notes.lines.extend(theme.summary(&texts.with("consumo_preview_prefix", &[("detail", &cost)]), Tone::Cream));
+        }
+        notes.say();
+        return Some(ExitCode::SUCCESS);
+    }
     let content = Content { text: &message.text, images: &images };
     let calls = chosen.iter().map(|one| one.client.call(&session, &content, one.model.as_deref(), effort));
     let calls = calls.collect::<Option<Vec<_>>>()?;
@@ -334,7 +391,7 @@ pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
         notes.lines.extend(conditions.check(&one.client, planned, tokens)?);
     }
     notes.lines.extend(ctx_notes.lines);
-    if let Some(cost) = expected_cost(&session, &chosen, length(&message.text))? {
+    if let Some(cost) = ask_estimate::expected_cost(&session, &chosen, length(&message.text))? {
         notes.add(&texts.with("consumo_preview_prefix", &[("detail", &cost)]), Tone::Muted);
     }
     let accounts = chosen.iter().filter(|one| one.client.provider.commercial).map(|one| {
@@ -450,41 +507,4 @@ impl<'a> Conditions<'a> {
         must(quota::is_above_reserve(session, provider, self.use_reserve)?)?;
         Some(warning)
     }
-}
-
-/// What the question will cost, as far as earlier calls tell. Nothing inside when only simulated providers get it.
-fn expected_cost(session: &Session, chosen: &[Chosen], length: usize) -> Option<Option<String>> {
-    let texts = session.texts;
-    let tokens = (length / 4) as i64;
-    let prompt = ("prompt:,", texts.number(tokens));
-    let (mut parts, mut paid) = (Vec::new(), Vec::new());
-    for one in chosen.iter().filter(|one| !one.client.is_simulated()) {
-        let provider = &one.client.provider;
-        let name = ("provider", provider.name.clone());
-        let mut say = |key: &str, more: &[(&str, String)]| {
-            let fields: Vec<(&str, &str)> =
-                [&name, &prompt].into_iter().chain(more).map(|(field, value)| (*field, value.as_str())).collect();
-            parts.push(texts.with(key, &fields));
-        };
-        if !provider.commercial {
-            say("consumo_est_local", &[]);
-            continue;
-        }
-        let fixed = plans::fixed_cost(&session.db, &provider.name)?;
-        if !is_set(Some(&fixed)) {
-            say("consumo_est_unmeasured", &[]);
-            continue;
-        }
-        let around = fixed["tokens"].as_i64()?;
-        let old = if fixed["regime"] == "anterior" { texts.get("consumo_est_old_regime") } else { "" };
-        let total = around + tokens;
-        let more =
-            [("total:,", texts.number(total)), ("fixed:,", texts.number(around)), ("n", fixed["n"].to_string()), ("old", old.into())];
-        say("consumo_est_measured", &more);
-        paid.push(total);
-    }
-    if paid.len() > 1 {
-        parts.push(texts.with("consumo_est_paid_total", &[("total:,", &texts.number(paid.iter().sum()))]));
-    }
-    Some((!parts.is_empty()).then(|| parts.join("; ")))
 }

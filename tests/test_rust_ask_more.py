@@ -8,13 +8,15 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 
-from chorastra import permissions, templates
+from chorastra import permissions, projects, templates
 from chorastra.store import Store
 from tests.test_rust_ask import Sending
 from tests.test_rust_parity import PYTHON, RUST
@@ -477,6 +479,224 @@ class TestAskWithChecks(AskMoreBase):
             {"args": ["Fix", "--with-checks", "--project", "pbadto", "--repo", repo, "-p", "claude"], "before": self._seed_checks, "engine": True, "code": 1},
             # Tight context_char_budget where checks_block leaves no room for `-f`
             {"args": ["Fix", "--with-checks", "-f", str(self.extra_file), "--project", "pfail", "--repo", repo, "-p", "claude"], "config": {"context_char_budget": 100}, **refused},
+        ])
+
+
+def _snapshot_home(home: Path) -> tuple[dict[str, bytes], dict[str, list[tuple]]]:
+    """Capture every file byte and every SQLite table row under `home` to prove dry-run immutability."""
+    files = {
+        path.relative_to(home).as_posix(): path.read_bytes()
+        for path in sorted(home.rglob("*"))
+        if path.is_file() and path.name != "chorastra.db" and not path.name.startswith("chorastra.db-")
+    }
+    tables: dict[str, list[tuple]] = {}
+    with closing(sqlite3.connect(home / "chorastra.db")) as conn:
+        names = [row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")]
+        for name in names:
+            tables[name] = conn.execute(f'SELECT * FROM "{name}" ORDER BY rowid').fetchall()
+    return files, tables
+
+
+@unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
+class TestAskEstimate(AskMoreBase):
+    """Piece D: `--estimate` and `--estimar` dry-run cost & context breakdown in `chorastra ask`."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        super().setUpClass()
+        cls.repo = _init_sample_repo(cls.tmp / "est_repo")
+        cls.extra_file = cls.tmp / "est_extra.txt"
+        cls.extra_file.write_text("alpha billing context line\n" * 45, encoding="utf-8")
+        cls.big_prompt = "Explain billing margins and quota reserves in detail. " * 25
+        cls.tiny_png = cls.tmp / "tiny.png"
+        cls.tiny_png.write_bytes(
+            b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15\xc4\x89"
+            b"\x00\x00\x00\nIDATx\x9cc\x00\x01\x00\x00\x05\x00\x01\r\n-\xb4\x00\x00\x00\x00IEND\xaeB`\x82"
+        )
+
+    @staticmethod
+    def _seed_rich_project(home: Path) -> None:
+        store = Store(home / "chorastra.db")
+        pdir = projects.carpeta(home, "estproj")
+        (pdir / "conocimiento").mkdir(parents=True, exist_ok=True)
+        (pdir / "instrucciones.md").write_text("Follow strict billing audit rules and keep responses short.\n", encoding="utf-8")
+        (pdir / "ficha.md").write_text("Current objective: verify billing margins and invoice parsing.\n", encoding="utf-8")
+        (pdir / "conocimiento" / "billing.md").write_text(
+            "Billing margins use compute_quota_margin and quota reserves stay above five percent.\n" * 8,
+            encoding="utf-8",
+        )
+        store.add_note("estproj", "decision", "Always check quota reserves before billing exports.")
+        store.add_note("chorastra", "next", "Keep billing estimator strictly read-only.")
+        templates.save(store, "estproj", "Audit", "Review {{topic}} billing margins and quota reserves.")
+        permissions.set_(home, "estproj", pruebas=["python", "-c", "import sys; print('FAILED billing_check'); sys.exit(1)"], pruebas_timeout_s=30)
+        # Seed 5 completed turns in session `fold` so `--history-budget economic` (2+2=4) triggers folding in dry-run!
+        for n in range(1, 6):
+            tid, aids = store.create_task(
+                "ask",
+                f"Turn {n} about billing margins and quota reserves",
+                [{"provider": "claude", "model": "sonnet", "simulated": False, "prompt_sha": f"sha{n}", "prompt_chars": 50}],
+                meta={"project": "estproj", "session": "fold", "data": "personal"},
+            )
+            with store.tx() as c:
+                c.execute(
+                    "UPDATE attempts SET status='succeeded', output=?, started_at=?, ended_at=? WHERE id=?",
+                    (f"Verified billing margin rule {n}.", 1_760_000_000.0 + n * 10, 1_760_000_005.0 + n * 10, aids[0]),
+                )
+                c.execute("UPDATE tasks SET status='completed' WHERE id=?", (tid,))
+
+    def test_estimate_parity_en_es_disabled_paid_and_full_breakdown(self) -> None:
+        repo = str(self.repo)
+        extra = str(self.extra_file)
+        dry = {"owned": False}
+        self.compare([
+            # Basic --estimate & --estimar (EN & ES) with allow_commercial=True
+            {"args": ["Short billing question", "--estimate", "-p", "claude"], **dry},
+            {"args": ["Pregunta corta de facturación", "--estimar", "-p", "claude", "--json"], "config": {"language": "es"}, **dry},
+            # Paid provider with allow_commercial=False emits warning and still estimates (no send)
+            {"args": ["Check paid disabled", "--estimate", "-p", "claude"], "config": {"allow_commercial": False}, **dry},
+            {
+                "args": ["Revisar pago desactivado", "--estimar", "-p", "agy", "--auditor", "claude"],
+                "config": {"allow_commercial": False, "language": "es"},
+                **dry,
+            },
+            # Paid + auditor with allow_commercial=True (same provider different model + cross-provider)
+            {"args": ["Audit estimate", "--estimate", "-p", "claude", "--auditor", "claude", "--auditor-model", "opus"], **dry},
+            {"args": ["Audit agy", "--estimate", "-p", "claude", "--auditor", "agy"], **dry},
+            # Council (multiple paid + local), simulated-only, and -p auto (local)
+            {"args": ["Council estimate", "--estimate", "-p", "claude", "-p", "agy", "-p", "mine"], "local": True, **dry},
+            {"args": ["Simulated only", "--estimate", "-p", "fake"], **dry},
+            {"args": ["Auto estimate", "--estimate", "-p", "auto"], "local": True, **dry},
+            # Full 6-part breakdown (>1000 chars) in EN and ES, with folding history + template + --and + --map + -f + --find + @mention + --with-checks
+            {
+                "args": [
+                    self.big_prompt + " @file:notes.md",
+                    "--and", "Check parse_invoice_line too",
+                    "--estimate",
+                    "--project", "estproj",
+                    "--session", "fold",
+                    "--history-budget", "economic",
+                    "--memory", "chorastra",
+                    "--map",
+                    "-f", extra,
+                    "--find", "compute_quota_margin,parse_invoice_line",
+                    "--budget", "280",
+                    "--with-checks",
+                    "--repo", repo,
+                    "-p", "claude",
+                ],
+                "before": self._seed_rich_project,
+                **dry,
+            },
+            {
+                "args": [
+                    "--template", "Audit",
+                    "--var", "topic=" + ("márgenes de facturación " * 50),
+                    "--estimar",
+                    "--project", "estproj",
+                    "--session", "fold",
+                    "--history-budget", "economic",
+                    "--memory", "chorastra",
+                    "--map",
+                    "-f", extra,
+                    "--find", "compute_quota_margin",
+                    "--with-checks",
+                    "--repo", repo,
+                    "-p", "claude",
+                ],
+                "before": self._seed_rich_project,
+                "config": {"language": "es"},
+                **dry,
+            },
+            # All optional parts excluded -> excluded rows rendered cleanly in EN & ES
+            {
+                "args": [
+                    "Only prompt remains",
+                    "--estimate",
+                    "--project", "estproj",
+                    "--session", "fold",
+                    "--memory", "chorastra",
+                    "--exclude", "instructions",
+                    "--exclude", "memory",
+                    "--exclude", "knowledge",
+                    "--exclude", "history",
+                    "--exclude", "files",
+                    "-p", "claude",
+                ],
+                "before": self._seed_rich_project,
+                **dry,
+            },
+            {
+                "args": [
+                    "Solo queda el mensaje",
+                    "--estimar",
+                    "--project", "estproj",
+                    "--session", "fold",
+                    "--exclude", "instrucciones",
+                    "--exclude", "memoria",
+                    "--exclude", "conocimiento",
+                    "--exclude", "historial",
+                    "--exclude", "archivos",
+                    "-p", "claude",
+                ],
+                "before": self._seed_rich_project,
+                "config": {"language": "es", "allow_commercial": False},
+                **dry,
+            },
+        ])
+
+    def test_estimate_writes_nothing_to_db_or_home_and_hands_over_rejections(self) -> None:
+        repo = str(self.repo)
+        # Prove Rust writes ZERO DB rows (not even session_summary), ZERO files (not even maps/mapa.md), and ZERO client calls!
+        home = self.home(allow_commercial=False)
+        self._seed_rich_project(home)
+        files_before, tables_before = _snapshot_home(home)
+
+        _, trace = self.ask(
+            [str(RUST)],
+            home,
+            [
+                "ask",
+                "Check billing margins @file:notes.md",
+                "--estimate",
+                "--project", "estproj",
+                "--session", "fold",
+                "--history-budget", "economic",
+                "--memory", "chorastra",
+                "--map",
+                "--find", "compute_quota_margin",
+                "--with-checks",
+                "--repo", repo,
+                "-p", "claude",
+                "--auditor", "agy",
+            ],
+            CHORASTRA_PYTHON="no-such-python",
+        )
+        files_after, tables_after = _snapshot_home(home)
+
+        self.assertEqual(trace["code"], 0, trace["err"])
+        self.assertEqual(trace["out"], "")
+        self.assertEqual(trace["calls"], [], "--estimate must never invoke any client")
+        self.assertEqual(tables_before, tables_after, "--estimate mutated chorastra.db (e.g. tasks or session_summary)")
+        self.assertEqual(files_before, files_after, "--estimate wrote files into CHORASTRA_HOME")
+        self.assertFalse((home / "maps" / "mapa.md").exists(), "--estimate must not write maps/mapa.md")
+
+        # Rejections with --estimate still hand over to Python with matching exit code and zero client sends.
+        refused = {"engine": True, "code": 2}
+        self.compare([
+            # Disallowed data class (work is not allowed on claude even with --estimate)
+            {"args": ["Work secret", "--estimate", "--data", "work", "-p", "claude"], "config": {"allow_commercial": False}, **refused},
+            # Provider explicitly disabled in providers map
+            {
+                "args": ["Disabled provider", "--estimate", "-p", "claude"],
+                "config": {"providers": {"claude": {"enabled": False, "data": ["personal"]}}},
+                **refused,
+            },
+            # Non-vision provider with --image
+            {"args": ["See image", "--estimate", "--image", str(self.tiny_png), "-p", "agy"], **refused},
+            # Same provider + same model auditor
+            {"args": ["Bad audit", "--estimate", "-p", "claude", "--auditor", "claude"], **refused},
+            # Unknown provider
+            {"args": ["Unknown", "--estimate", "-p", "nonexistent"], **refused},
         ])
 
 
