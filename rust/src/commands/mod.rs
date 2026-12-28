@@ -55,7 +55,6 @@ use crate::db::{Cell, Db, Error};
 use crate::json::float;
 use crate::messages::Texts;
 use crate::outcome::{finish, finish_text};
-use crate::send::quota::read_all;
 use crate::send::store::change;
 use crate::session::Session;
 use crate::term::{Icon, Row, Theme, Tone};
@@ -81,9 +80,9 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
         ["project", ref args @ ..] => return finish(projects::project(args, &home(), plain), &home(), plain),
         ["chat", ref args @ ..] => return finish_text(projects::chat(args, &home(), plain), &home(), plain),
         ["template", ref args @ ..] => return finish_text(templates::template(args, &home(), plain), &home(), plain),
-        ["backup", ref args @ ..] => return backup::backup(args, &home(), plain),
+        ["backup", ref args @ ..] => return finish(backup::backup(args, &home(), plain), &home(), plain),
         ["brief", ref args @ ..] => return finish(brief::brief(args, &home(), plain), &home(), plain),
-        ["check", ref args @ ..] => return check::check(args, &home(), plain),
+        ["check", ref args @ ..] => return finish(check::check(args, &home(), plain), &home(), plain),
         ["context", ref args @ ..] => return finish(context::context(args, &home(), plain), &home(), plain),
         ["follow", ref args @ ..] => return follow::follow(args, &home(), plain),
         ["handoff", ref args @ ..] => return finish(handoff::handoff(args, &home(), plain), &home(), plain),
@@ -103,7 +102,13 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
         ["undo", ref args @ ..] => return finish(review::undo(args, &home(), plain), &home(), plain),
         ["discard", ref args @ ..] => return finish(review::discard(args, &home(), plain), &home(), plain),
         ["commit-task", ref args @ ..] => return finish(commit::commit(args, &home(), plain), &home(), plain),
-        ["local-models", ref args @ ..] => return local_models::models(args, &home(), plain),
+        ["quota", ref args @ ..] => return finish_text(quota::cmd_quota(args, &home(), plain), &home(), plain),
+        ["account", ref args @ ..] => return finish_text(account::cmd_account(args, &home(), plain), &home(), plain),
+        ["models", ref args @ ..] => return finish_text(models::cmd_models(args, &home(), plain), &home(), plain),
+        ["local-models", ref args @ ..] => return finish(local_models::models(args, &home(), plain), &home(), plain),
+        ["settings", ref args @ ..] => return finish_text(settings::settings(args, &home(), plain), &home(), plain),
+        ["usage", ref args @ ..] => return finish_text(usage::cmd_usage(args, &home(), plain), &home(), plain),
+        ["report", ref args @ ..] => return finish_text(report::cmd_report(args, &home(), plain), &home(), plain),
         ["reassign", ref args @ ..] => return reassign::reassign(args, &home(), plain),
         ["setup", ref args @ ..] => return setup::setup(args, &home(), plain),
         ["init" | "nuevo", ref args @ ..] => return init::init(args, &home(), plain),
@@ -121,16 +126,6 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
     }
     let theme = || Theme::for_stdout(plain);
     let text = match rest[..] {
-        ["quota"] | ["quota", "show"] => quota::quota(&Session::open(&home())?, &theme())?,
-        ["quota", "--refresh"] | ["quota", "show", "--refresh"] | ["quota", "--refresh", "show"] => {
-            let session = Session::open(&home())?;
-            read_all(&session);
-            quota::quota(&session, &theme())?
-        }
-        ["account"] | ["account", "show"] => account::accounts(&Session::open(&home())?, &theme(), Vec::new())?,
-        ["models", ref args @ ..] => models::models(args, &Session::open(&home())?, &home(), &theme())?,
-        ["usage", ref args @ ..] => usage::usage(&usage::UsageArgs::parse(args)?, &Session::open(&home())?, &home(), &theme())?,
-        ["report", ref args @ ..] => report::report(&report::ReportArgs::parse(args)?, &Session::open(&home())?, &theme())?,
         ["orchestrator", ref args @ ..] => plan::orchestrator(args, &Session::open(&home())?, &home(), &theme())?,
         ["approve-plan", ref args @ ..] => return agent::approve_plan(args, &home(), plain),
         _ => return None,
@@ -146,9 +141,6 @@ fn decided(words: &[&str], home: &Path, is_plain: bool) -> Option<String> {
         ["cancel", ref args @ ..] => tasks::cancel(args, &session()?, &theme),
         ["dismiss", ref args @ ..] => tasks::dismiss(args, &session()?, &theme),
         ["verdict", ref args @ ..] => tasks::verdict(args, &session()?, home, &theme),
-        ["account", "set", ref args @ ..] => account::set(args, &session()?, &theme),
-        ["quota", "set", ref args @ ..] => quota::set(args, &session()?, &theme),
-        ["settings", ref args @ ..] => settings::settings(args, &session()?, home, &theme),
         _ => None,
     }
 }

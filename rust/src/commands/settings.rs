@@ -4,11 +4,13 @@ use std::path::{Component, Path, PathBuf};
 
 use serde_json::{Map, Value};
 
+use super::given::Given;
 use super::said;
 use crate::config::language;
 use crate::disk;
 use crate::json::{is_set, pretty};
 use crate::messages::Texts;
+use crate::outcome::{Answer, Defer, Stop};
 use crate::plans;
 use crate::session::Session;
 use crate::term::{Theme, Tone};
@@ -16,46 +18,56 @@ use crate::text::is_space;
 
 const COLUMN: usize = 16;
 
-pub fn settings(words: &[&str], session: &Session, home: &Path, theme: &Theme) -> Option<String> {
-    let (key, value) = match *words {
-        [] => return overview(session, home, theme),
-        [key] => (key, None),
-        [key, value] => (key, Some(value)),
-        _ => return None,
-    };
+pub fn settings(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
+    let given = Given::parse_raw(words, 0..=2, &[]).defer()?;
+    let session = Session::open_checked(home)?;
+    let theme = Theme::for_stdout(plain);
+    let raw_key = given.places.first().copied();
+    let raw_value = given.places.get(1).copied();
+    let key = raw_key.unwrap_or("").trim_matches(is_space).to_lowercase();
+    if key.is_empty() {
+        return overview(&session, home, &theme).defer();
+    }
     let texts = session.texts;
     let path = home.join("config.json");
-    match (key.to_lowercase().as_str(), value) {
-        ("language" | "idioma", None) => Some(one(theme, texts, ("language", 14, language(home)))),
-        ("auxiliary" | "auxiliar", None) => Some(one(theme, texts, ("auxiliary", COLUMN, &auxiliary(session)?.0))),
-        ("language" | "idioma", Some(value)) => {
-            let value = value.trim_matches(is_space).to_lowercase();
+    match (key.as_str(), raw_value) {
+        ("language" | "idioma", None) => Ok(one(&theme, texts, ("language", 14, language(home)))),
+        ("auxiliary" | "auxiliar", None) => Ok(one(&theme, texts, ("auxiliary", COLUMN, &auxiliary(&session).defer()?.0))),
+        ("language" | "idioma", Some(raw)) => {
+            let value = raw.trim_matches(is_space).to_lowercase();
             if !matches!(value.as_str(), "en" | "es") {
-                return None;
+                return Err(Stop::refuse(texts, "cli_settings_err_language", &[("value", raw)]));
             }
-            keep_previous(&path)?;
+            keep_previous(&path).defer()?;
             let mut settings = session.settings.clone();
             settings.insert("language".into(), value.as_str().into());
-            save(&path, settings)?;
+            save(&path, settings).defer()?;
             let texts = Texts::of(&value);
-            Some(saved(theme, texts, &texts.with("cli_settings_language_saved", &[("language", &value)])))
+            Ok(saved(&theme, texts, &texts.with("cli_settings_language_saved", &[("language", &value)])))
         }
-        ("auxiliary" | "auxiliar", Some(value)) => {
-            let name = Some(value.trim_matches(is_space)).filter(|name| !matches!(name.to_lowercase().as_str(), "" | "none"));
+        ("auxiliary" | "auxiliar", Some(raw)) => {
+            let trimmed = raw.trim_matches(is_space);
+            let name = (!trimmed.is_empty() && trimmed.to_lowercase() != "none").then_some(trimmed);
             let mut settings = session.settings.clone();
             settings.shift_remove("ficha_resumidor");
             match name {
                 Some(name) => {
-                    plans::providers(session, home)?.iter().find(|known| known.name == name && !known.commercial)?;
+                    let providers = plans::providers(&session, home).defer()?;
+                    let Some(found) = providers.iter().find(|known| known.name == name) else {
+                        return Err(Stop::refuse(texts, "aux_err_unknown", &[("name", name)]));
+                    };
+                    if found.commercial {
+                        return Err(Stop::refuse(texts, "aux_err_commercial", &[("name", name)]));
+                    }
                     settings.insert("session_summarizer".into(), name.into());
                 }
                 None => drop(settings.shift_remove("session_summarizer")),
             }
-            save(&path, settings)?;
+            save(&path, settings).defer()?;
             let shown = name.unwrap_or(texts.get("cli_settings_disabled"));
-            Some(saved(theme, texts, &texts.with("cli_settings_auxiliary_saved", &[("model", shown)])))
+            Ok(saved(&theme, texts, &texts.with("cli_settings_auxiliary_saved", &[("model", shown)])))
         }
-        _ => None,
+        _ => Err(Stop::refuse(texts, "cli_settings_err_unknown", &[("setting", raw_key.unwrap_or(""))])),
     }
 }
 

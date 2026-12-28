@@ -137,11 +137,6 @@ pub fn moment(text: &str) -> Option<f64> {
     Some((whole * 1_000_000 + micros) as f64 / 1e6)
 }
 
-/// When a local day written as `YYYY-MM-DD` starts, or nothing when it is not a day.
-pub fn start_of_day(text: &str) -> Option<f64> {
-    midnight(day_count(text).filter(|_| text.len() == 10)?)
-}
-
 /// The moment of a local reading, as Python resolves it: when the clock skips it, the later of both answers;
 /// when the clock repeats it, the first time.
 fn from_local(reading: i64, local: impl Fn(i64) -> Option<i64>) -> Option<i64> {
@@ -222,7 +217,7 @@ mod tests {
             days(year, month, day) == count
         }));
         for text in ["2025-02-30", "2025-13-01", "2025-1-01", "today", "2025-00-10"] {
-            assert_eq!(start_of_day(text), None, "{text}");
+            assert_eq!(day_count(text), None, "{text}");
         }
     }
 

@@ -16,6 +16,8 @@ use crate::config::database;
 use crate::db::{Db, Error};
 use crate::disk::{self, Draft};
 use crate::json::ascii_line;
+use crate::messages::Texts;
+use crate::outcome::{Answer, Defer, Stop};
 use crate::send::hash;
 use crate::zip::{Reader, Writer};
 
@@ -287,28 +289,38 @@ fn is_current(old: &Db, present: &Db) -> Option<bool> {
 /// Bring back a copy, and tell the name of the one that has what there was. Files that only exist now stay where they
 /// are. Outside, nothing when the engine has to decide, and then nothing has changed.
 pub fn restore(db: &Db, home: &Path, name: &str) -> Option<io::Result<String>> {
+    restore_checked(db, home, name, Texts::of("en")).ok()
+}
+
+/// Checked version of `restore` matching `backup.restore` refusals (`backup_err_missing`, `backup_err_busy`,
+/// `backup_err_damaged`). Old-schema backups defer to Python for post-restore migration.
+pub fn restore_checked(db: &Db, home: &Path, name: &str, texts: &Texts) -> Answer<io::Result<String>> {
     let path = folder(home).join(name);
-    Copy::of(&path).filter(|copy| copy.name == name && path.is_file())?;
-    if !db.query("SELECT 1 FROM attempts WHERE status IN ('queued','starting','running') LIMIT 1", &[]).ok()?.is_empty() {
-        return None;
+    if Copy::of(&path).filter(|copy| copy.name == name && path.is_file()).is_none() {
+        return Err(Stop::refuse(texts, "backup_err_missing", &[]));
     }
-    let mut zip = Reader::new(File::open(&path).ok()?).ok()?;
-    let (draft, mut file) = Draft::new(&folder(home), "copy").ok()?;
-    file.write_all(&zip.named(DATABASE).ok()??).ok()?;
+    if !db.query("SELECT 1 FROM attempts WHERE status IN ('queued','starting','running') LIMIT 1", &[]).defer()?.is_empty() {
+        return Err(Stop::refuse(texts, "backup_err_busy", &[]));
+    }
+    let damaged = || Stop::refuse(texts, "backup_err_damaged", &[]);
+    let mut zip = Reader::new(File::open(&path).map_err(|_| damaged())?).map_err(|_| damaged())?;
+    let (draft, mut file) = Draft::new(&folder(home), "copy").defer()?;
+    let db_bytes = zip.named(DATABASE).map_err(|_| damaged())?.ok_or_else(damaged)?;
+    file.write_all(&db_bytes).defer()?;
     drop(file);
     let mut files = Vec::new();
     for at in 0..zip.entries.len() {
         if may_return(&zip.entries[at].name) {
-            files.push((home.join(&zip.entries[at].name), zip.read(at).ok()?));
+            files.push((home.join(&zip.entries[at].name), zip.read(at).map_err(|_| damaged())?));
         }
     }
-    let attached = listed(&mut zip).ok()?;
-    let snapshot = Db::open(draft.path(), WAIT_MS).ok()?;
-    check(&snapshot).ok()?;
-    if !is_current(&snapshot, db)? {
-        return None;
+    let attached = listed(&mut zip).map_err(|_| damaged())?;
+    let snapshot = Db::open(draft.path(), WAIT_MS).map_err(|_| damaged())?;
+    check(&snapshot).map_err(|_| damaged())?;
+    if !is_current(&snapshot, db).defer()? {
+        return Err(Stop::Defer);
     }
-    let undo = make(home, true).ok()?;
+    let undo = make(home, true).defer()?;
     let bring = || -> io::Result<()> {
         snapshot.copy_to(db)?;
         for (path, content) in &files {
@@ -326,7 +338,7 @@ pub fn restore(db: &Db, home: &Path, name: &str) -> Option<io::Result<String>> {
     };
     let done = bring().map(|()| undo.name);
     drop(snapshot);
-    Some(done)
+    Ok(done)
 }
 
 #[cfg(test)]

@@ -10,6 +10,7 @@ use crate::clock::now;
 use crate::db::{Cell, Db};
 use crate::json::{is_set, object, pretty};
 use crate::messages::Texts;
+use crate::outcome::{Answer, Defer};
 use crate::plans::{self, round};
 use crate::term::{Icon, NAME_WIDTH, Row, Theme, Tone};
 use crate::text::{median, thousands};
@@ -177,7 +178,13 @@ fn by_model(session: &Session, home: &Path, calls: &[Call]) -> Option<Vec<Value>
     Some(out)
 }
 
-pub fn usage(args: &UsageArgs, session: &Session, home: &Path, theme: &Theme) -> Option<String> {
+pub fn cmd_usage(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
+    let args = UsageArgs::parse(words).defer()?;
+    let session = Session::open_checked(home)?;
+    usage(&args, &session, home, &Theme::for_stdout(plain)).defer()
+}
+
+fn usage(args: &UsageArgs, session: &Session, home: &Path, theme: &Theme) -> Option<String> {
     let texts = session.texts;
     let since = args.days.filter(|&days| days != 0.0).map(|days| now() - days * DAY);
     let calls = calls(&session.db, since)?;

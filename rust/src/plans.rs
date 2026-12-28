@@ -9,6 +9,8 @@ use serde_json::{Map, Value, json};
 use crate::clock::moment;
 use crate::db::{Cell, Db};
 use crate::json::{from_cell, is_set};
+use crate::outcome::{Answer, Defer, Stop};
+use crate::send::files::{Rules, real};
 use crate::session::Session;
 use crate::text::{is_space, median};
 
@@ -144,30 +146,38 @@ pub fn default_model(session: &Session, name: &str) -> Option<Value> {
 
 /// The program that starts the server of a local model, if the settings have one. Nothing when the engine has to check them.
 pub fn launcher(session: &Session, home: &Path, name: &str) -> Option<Option<PathBuf>> {
+    launcher_checked(session, home, name).ok()
+}
+
+/// Checked version of `launcher` matching `localserve.configured_launcher` (`err_launchers_map`,
+/// `err_launcher_config`, `err_launcher_fields`, `err_launcher_path`).
+pub fn launcher_checked(session: &Session, home: &Path, name: &str) -> Answer<Option<PathBuf>> {
     let settings = &session.settings;
-    let launchers = settings.get("local_launchers").map_or(Some(None), |all| all.as_object().map(Some))?;
+    let launchers = match settings.get("local_launchers") {
+        None => None,
+        Some(Value::Object(map)) => Some(map),
+        Some(_) => return Err(Stop::install(home, "err_launchers_map", &[])),
+    };
     let entry = launchers.and_then(|all| all.get(name)).filter(|entry| !entry.is_null());
     let script = match entry {
-        Some(entry) => {
-            let field = |key: &str| entry.get(key)?.as_str().filter(|text| !text.is_empty());
-            field("profile")?;
-            field("script")?
+        Some(Value::Object(map)) => {
+            let field = |key: &str| map.get(key).and_then(Value::as_str).filter(|text| !text.is_empty());
+            let (Some(script), Some(_profile)) = (field("script"), field("profile")) else {
+                return Err(Stop::install(home, "err_launcher_fields", &[("name", name)]));
+            };
+            script
         }
-        None if name == "qwen-iq4" && is_set(settings.get("strata_launcher")) => settings["strata_launcher"].as_str()?,
-        None => return Some(None),
+        Some(_) => return Err(Stop::install(home, "err_launcher_config", &[("name", name)])),
+        None if name == "qwen-iq4" && is_set(settings.get("strata_launcher")) => settings["strata_launcher"].as_str().defer()?,
+        None => return Ok(None),
     };
-    let path = Path::new(script);
-    if !path.is_absolute() {
-        return None;
+    let expanded = crate::assistant::expand_user(script).defer()?;
+    let resolved = real(&expanded).or_else(|| std::path::absolute(&expanded).ok()).unwrap_or(expanded);
+    let rules = Rules::read_checked(home)?;
+    if !rules.allows(&resolved) {
+        return Err(Stop::install(home, "err_launcher_path", &[("name", name)]));
     }
-    let protected = crate::config::owner_rules(home, "components")?;
-    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.into());
-    let parts = |path: &Path| -> Vec<String> { path.iter().map(|part| part.to_string_lossy().to_lowercase()).collect() };
-    let own = [parts(path), parts(&real)].iter().all(|parts| {
-        !parts.iter().any(|part| protected.contains(part) || part == "..")
-            && !parts.windows(2).any(|two| two[0] == "windows" && matches!(two[1].as_str(), "system32" | "syswow64"))
-    });
-    own.then_some(Some(real))
+    Ok(Some(resolved))
 }
 
 /// Whether a client is installed, looked up again every half a minute.

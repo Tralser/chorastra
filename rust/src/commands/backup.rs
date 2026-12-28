@@ -6,36 +6,46 @@ use std::process::ExitCode;
 use serde_json::Value;
 
 use super::given::Given;
-use super::{print, refuse, said};
+use super::{print, said};
 use crate::copies::{self, Copy};
 use crate::json::pretty;
+use crate::outcome::{Answer, Defer, Stop};
 use crate::session::Session;
 use crate::term::{Icon, Row, Theme, Tone};
 
-pub fn backup(words: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
-    let given = Given::parse(words, 0..=2, &[("--yes", "yes", false), ("--json", "json", false)])?;
-    let session = Session::open(home)?;
+pub fn backup(words: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
+    let given = Given::parse_raw(words, 0..=2, &[("--yes", "yes", false), ("--json", "json", false)]).defer()?;
+    let action = given.places.first().copied().unwrap_or("list");
+    if !matches!(action, "list" | "now" | "restore") {
+        return Err(Stop::Defer);
+    }
+    let session = Session::open_checked(home)?;
     let (texts, theme) = (session.texts, Theme::for_stdout(is_plain));
     let title = texts.get("backup_title");
-    match *given.places {
-        ["restore", name] if given.has("yes") => {
-            return Some(match copies::restore(&session.db, home, name)? {
-                Ok(undo) => print(&said(&theme, title, name, &texts.with("backup_restored_cli", &[("undo", &undo)]), Tone::Cyan)),
-                Err(error) => refuse(&texts.with("backup_err_failed", &[("error", &error.to_string())]), texts, is_plain),
-            });
+    match action {
+        "restore" => {
+            let Some(name) = given.places.get(1).copied().filter(|s| !s.is_empty()) else {
+                return Err(Stop::refuse(texts, "backup_err_missing", &[]));
+            };
+            if !given.has("yes") {
+                return Ok(print(&said(&theme, title, name, texts.get("backup_restore_preview"), Tone::Warn)));
+            }
+            return match copies::restore_checked(&session.db, home, name, texts)? {
+                Ok(undo) => Ok(print(&said(&theme, title, name, &texts.with("backup_restored_cli", &[("undo", &undo)]), Tone::Cyan))),
+                Err(error) => Err(Stop::refuse(texts, "backup_err_failed", &[("error", &error.to_string())])),
+            };
         }
-        ["restore", name] => return Some(print(&said(&theme, title, name, texts.get("backup_restore_preview"), Tone::Warn))),
-        ["now"] => {
-            copies::make(home, false).ok()?;
+        "now" => {
+            copies::make(home, false).defer()?;
             // The new copy is made. The old ones can go the next time.
             let _ = copies::prune(home);
         }
-        [] | ["list"] => {}
-        _ => return None,
+        "list" => {}
+        _ => return Err(Stop::Defer),
     }
     let copies = copies::all(home);
     if given.has("json") {
-        return Some(print(&pretty(&copies.iter().map(Copy::value).collect::<Value>())));
+        return Ok(print(&pretty(&copies.iter().map(Copy::value).collect::<Value>())));
     }
     let look = Row { name_width: 12, name_tone: Tone::Cream, detail_tone: Tone::Cream };
     let mut out = vec![theme.header(title, texts.get("cli_zero_tokens")), String::new()];
@@ -45,7 +55,7 @@ pub fn backup(words: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
     }
     out.push(String::new());
     out.extend(theme.summary(texts.get(if copies.is_empty() { "backup_none" } else { "backup_cli_next" }), Tone::Cream));
-    Some(print(&out.join("\n")))
+    Ok(print(&out.join("\n")))
 }
 
 fn size(bytes: u64) -> String {

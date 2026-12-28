@@ -9,10 +9,11 @@ use serde_json::{Value, json};
 use super::given::Given;
 use super::print;
 use super::settings::save;
-use crate::config::owner_rules;
+use crate::config::{check_loopback_url, owner_rules_checked};
 use crate::disk;
 use crate::json::{float, pretty};
 use crate::messages::Texts;
+use crate::outcome::{Answer, Defer, Stop};
 use crate::send::local::{self, get, post};
 use crate::session::Session;
 use crate::setup::{Engine, detected, local_models, served, shown};
@@ -24,7 +25,7 @@ const LOOK: Row = Row { name_width: 12, name_tone: Tone::Cyan, detail_tone: Tone
 const TAKEN: [&str; 5] = ["codex", "claude", "agy", "agy-claude", "auto"];
 const LONGEST_NAME: usize = 20;
 
-pub fn models(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
+pub fn models(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     let known = [
         ("--name", "name", true),
         ("--url", "url", true),
@@ -32,54 +33,113 @@ pub fn models(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
         ("--vision", "vision", false),
         ("--json", "json", false),
     ];
-    // `--discover` may come without an address, and only then is it read here.
-    let discovers = words.contains(&"--discover");
-    let words: Vec<&str> = words.iter().copied().filter(|word| *word != "--discover").collect();
-    let given = Given::parse(&words, 0..=2, &known)?;
-    let session = Session::open(home)?;
-    let all = local_models(&session)?;
-    let action = given.places.first().map(|word| word.trim_matches(is_space).to_lowercase());
-    if discovers && action.is_some() {
-        return None;
+    // Extract optional `--discover [URL]` matching argparse `nargs="?", const="__ALL__"`.
+    let mut discover_opt: Option<&str> = None;
+    let mut rest = Vec::with_capacity(words.len());
+    let mut idx = 0;
+    while idx < words.len() {
+        let word = words[idx];
+        if word == "--" {
+            rest.extend_from_slice(&words[idx..]);
+            break;
+        }
+        if word == "--discover" {
+            if let Some(&next) = words.get(idx + 1)
+                && !next.starts_with('-')
+            {
+                discover_opt = Some(next);
+                idx += 2;
+            } else {
+                discover_opt = Some("__ALL__");
+                idx += 1;
+            }
+            continue;
+        }
+        if let Some(val) = word.strip_prefix("--discover=") {
+            discover_opt = Some(val);
+            idx += 1;
+            continue;
+        }
+        rest.push(word);
+        idx += 1;
     }
+    let given = Given::parse_raw(&rest, 0..=2, &known).defer()?;
+    if let Some(style) = given.one("style")
+        && !matches!(style, "ollama" | "openai")
+    {
+        return Err(Stop::Defer);
+    }
+    let session = Session::open_checked(home)?;
+    let all = local_models(&session).defer()?;
+    let raw_action = given.places.first().copied();
+    let norm_action = raw_action.unwrap_or("").trim_matches(is_space).to_lowercase();
     let target = given.places.get(1).copied();
     let (texts, theme) = (session.texts, Theme::for_stdout(plain));
     let show = Show { texts, theme: &theme, as_json: given.has("json") };
-    match action.as_deref() {
-        None if discovers => show.discovered(&detected(home)?),
-        None | Some("list" | "listar") => show.list(&all),
-        Some("discover" | "descubrir") => match target {
-            Some(url) => show.discovered(&at_address(home, url)?),
-            None => show.discovered(&detected(home)?),
-        },
-        Some("add" | "agregar" | "anadir" | "añadir") => {
-            let (all, name) = with_one_more(&session, home, all, target?, &given)?;
-            keep(&session, home, all)?;
-            let kept = local_models(&Session::open(home)?)?;
-            show.added(kept.iter().find(|model| model["name"] == name.as_str())?)
+    match norm_action.as_str() {
+        "" if discover_opt.is_some() => {
+            let custom = discover_opt.filter(|u| *u != "__ALL__" && !u.is_empty()).or(target.filter(|s| !s.is_empty()));
+            match custom {
+                Some(url) => show.discovered(&at_address(home, url)?).defer(),
+                None => {
+                    let _ = owner_rules_checked(home, "excluded_local_models")?;
+                    show.discovered(&detected(home).defer()?).defer()
+                }
+            }
         }
-        Some("remove" | "rm" | "quitar") => {
-            let name = target?.trim_matches(is_space);
+        "" | "list" | "listar" => show.list(&all).defer(),
+        "discover" | "descubrir" => {
+            let custom = discover_opt.filter(|u| *u != "__ALL__" && !u.is_empty()).or(target.filter(|s| !s.is_empty()));
+            match custom {
+                Some(url) => show.discovered(&at_address(home, url)?).defer(),
+                None => {
+                    let _ = owner_rules_checked(home, "excluded_local_models")?;
+                    show.discovered(&detected(home).defer()?).defer()
+                }
+            }
+        }
+        "add" | "agregar" | "anadir" | "añadir" => {
+            let Some(target) = target.filter(|s| !s.is_empty()) else {
+                return Err(Stop::refuse(texts, "cli_local_models_err_need_model", &[]));
+            };
+            let (all, name) = with_one_more(&session, home, all, target, &given)?;
+            keep(&session, home, all).defer()?;
+            let kept = local_models(&Session::open_checked(home)?).defer()?;
+            show.added(kept.iter().find(|model| model["name"] == name.as_str()).defer()?).defer()
+        }
+        "remove" | "rm" | "quitar" => {
+            let Some(target) = target.filter(|s| !s.is_empty()) else {
+                return Err(Stop::refuse(texts, "cli_local_models_err_need_name", &[("action", "remove")]));
+            };
+            let name = target.trim_matches(is_space);
             let (removed, rest): (Vec<Value>, Vec<Value>) = all.into_iter().partition(|model| model["name"] == name);
-            let removed = removed.into_iter().next()?;
-            keep(&session, home, rest)?;
-            show.removed(&removed)
+            let Some(removed) = removed.into_iter().next() else {
+                return Err(Stop::refuse(texts, "cli_local_models_err_not_found", &[("name", name)]));
+            };
+            keep(&session, home, rest).defer()?;
+            show.removed(&removed).defer()
         }
-        Some("test" | "probar") => {
-            let name = target?;
-            show.tried(&tried(all.iter().find(|model| model["name"] == name)?, texts)?)
+        "test" | "probar" => {
+            let Some(target) = target.filter(|s| !s.is_empty()) else {
+                return Err(Stop::refuse(texts, "cli_local_models_err_need_name", &[("action", "test")]));
+            };
+            let Some(profile) = all.iter().find(|model| model["name"] == target) else {
+                return Err(Stop::refuse(texts, "cli_local_models_err_not_found", &[("name", target)]));
+            };
+            show.tried(&tried(profile, texts).defer()?).defer()
         }
-        Some(_) => None,
+        _ => Err(Stop::refuse(texts, "cli_local_models_err_action", &[("action", raw_action.unwrap_or(""))])),
     }
 }
 
 /// The models of one server, whichever of the two ways of asking it understands.
-fn at_address(home: &Path, url: &str) -> Option<Vec<Value>> {
-    let (server, port, path) = local::parts(url)?;
-    let excluded = owner_rules(home, "excluded_local_models")?;
+fn at_address(home: &Path, url: &str) -> Answer<Vec<Value>> {
+    check_loopback_url(home, url)?;
+    let (server, port, path) = local::parts(url).defer()?;
+    let excluded = owner_rules_checked(home, "excluded_local_models")?;
     let ask = |style| served(server, style, Duration::from_millis(2500), &|name| excluded.contains(&name.to_lowercase()));
     let styles = if port == 11434 || path.starts_with("/api") { ["ollama", "openai"] } else { ["openai", "ollama"] };
-    let (style, models) = styles.into_iter().find_map(|style| Some((style, ask(style)?)))?;
+    let (style, models) = styles.into_iter().find_map(|style| Some((style, ask(style)?))).defer()?;
     let (name, label) = engine_of(port, style);
     let url = server.to_owned();
     let show = |model: &String| {
@@ -87,7 +147,7 @@ fn at_address(home: &Path, url: &str) -> Option<Vec<Value>> {
         one["url"] = url.clone().into();
         one
     };
-    Some(models.iter().map(show).collect())
+    Ok(models.iter().map(show).collect())
 }
 
 fn engine_of(port: u16, style: &str) -> (&'static str, &'static str) {
@@ -99,38 +159,54 @@ fn engine_of(port: u16, style: &str) -> (&'static str, &'static str) {
     }
 }
 
-/// The local models with a new one, and its name. Nothing for one that cannot be added.
-fn with_one_more(session: &Session, home: &Path, mut all: Vec<Value>, model: &str, given: &Given) -> Option<(Vec<Value>, String)> {
+/// The local models with a new one, and its name, matching `local_models.add_profile` check order.
+fn with_one_more(session: &Session, home: &Path, mut all: Vec<Value>, model: &str, given: &Given) -> Answer<(Vec<Value>, String)> {
+    let texts = session.texts;
     let model = model.trim_matches(is_space);
-    if model.is_empty() || owner_rules(home, "excluded_local_models")?.contains(&model.to_lowercase()) {
-        return None;
+    if model.is_empty() || model.contains('\0') {
+        return Err(Stop::refuse(texts, "cli_local_models_err_need_model", &[]));
+    }
+    if owner_rules_checked(home, "excluded_local_models")?.contains(&model.to_lowercase()) {
+        return Err(Stop::refuse(texts, "cli_local_models_err_excluded", &[("model", model)]));
     }
     let wanted = given.one("style");
-    if wanted.is_some_and(|style| !matches!(style, "ollama" | "openai")) {
-        return None;
-    }
-    let (engine, url, style) = match given.one("url") {
+    let (engine, url, style) = match given.one("url").filter(|u| !u.is_empty()) {
         Some(url) => {
-            let (server, port, path) = local::parts(url)?;
+            check_loopback_url(home, url)?;
+            let (server, port, path) = local::parts(url).defer()?;
             let usual = if port == 11434 || path.starts_with("/api") { "ollama" } else { "openai" };
             let style = wanted.unwrap_or(usual);
             let url = if path.trim_end_matches('/').is_empty() { server } else { url };
             (engine_of(port, style).0.to_owned(), url.to_owned(), style.to_owned())
         }
         None => {
-            let found = detected(home)?;
-            let one = found.iter().find(|one| one["model"] == model && wanted.is_none_or(|style| one["style"] == style))?;
+            let found = detected(home).defer()?;
+            let Some(one) = found.iter().find(|one| one["model"] == model && wanted.is_none_or(|style| one["style"] == style)) else {
+                return Err(Stop::refuse(texts, "cli_local_models_err_not_detected", &[("model", model)]));
+            };
             let field = |name: &str| one[name].as_str().map(str::to_owned);
-            (field("engine")?, field("url")?, field("style")?)
+            (field("engine").defer()?, field("url").defer()?, field("style").defer()?)
         }
     };
     let is_used = |name: &str| all.iter().any(|one| one["name"] == name);
-    let name = match given.one("name") {
-        Some(name) => Some(name.trim_matches(is_space).to_owned()).filter(|name| is_name(name) && !is_used(name))?,
-        None => new_name(model, &engine, is_used)?,
+    let name = match given.one("name").filter(|n| !n.is_empty()) {
+        Some(raw) => {
+            let name = raw.trim_matches(is_space);
+            if is_used(name) {
+                return Err(Stop::refuse(texts, "cli_local_models_err_exists", &[("name", name)]));
+            }
+            if !is_name(name) {
+                return Err(Stop::install(home, "err_local_name", &[]));
+            }
+            name.to_owned()
+        }
+        None => new_name(model, &engine, is_used).ok_or_else(|| Stop::install(home, "err_local_unique", &[]))?,
     };
     all.push(json!({"name": name, "url": url, "model": model, "style": style, "vision": given.has("vision")}));
-    session.settings.get("local_models").is_none_or(Value::is_array).then_some((all, name))
+    if !session.settings.get("local_models").is_none_or(Value::is_array) {
+        return Err(Stop::Defer);
+    }
+    Ok((all, name))
 }
 
 fn is_name(name: &str) -> bool {

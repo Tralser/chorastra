@@ -1,47 +1,58 @@
 //! The accepted work, the use and the failures of the last days. Plain counts, no model takes part.
 
 use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
-use super::{Session, days, reported};
-use crate::clock::{now, start_of_day};
+use super::given::Given;
+use super::lists::parse_since;
+use super::{Session, reported};
+use crate::clock::now;
 use crate::db::{Cell, Db};
 use crate::json::{float, from_cell, is_set, object, pretty};
+use crate::outcome::{Answer, Defer, Stop};
 use crate::plans::round;
 use crate::quality::suggestions;
 use crate::term::{Icon, NAME_WIDTH, Row, Theme, Tone};
-use crate::text::{decimals, short_number, thousands};
+use crate::text::{decimals, is_space, short_number, thousands};
 
 const DAY: f64 = 86_400.0;
 const PAID: [&str; 4] = ["codex", "agy", "agy-claude", "claude"];
 const FIELDS: [&str; 5] = ["input_total", "input_cached", "input_uncached", "output", "reasoning"];
 
-pub struct ReportArgs {
-    /// Nothing when the user did not say how many.
-    days: Option<f64>,
-    json: bool,
-}
-
-impl ReportArgs {
-    pub fn parse(args: &[&str]) -> Option<Self> {
-        let mut out = ReportArgs { days: None, json: false };
-        let mut since = None;
-        let mut args = args.iter();
-        while let Some(arg) = args.next() {
-            match *arg {
-                "--json" => out.json = true,
-                "--days" | "--dias" => out.days = Some(days(args.next()?)?),
-                "--since" | "--desde" => since = Some(start_of_day(args.next()?)?),
-                _ => return None,
+pub fn cmd_report(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
+    let known = [
+        ("--json", "json", false),
+        ("--days", "days", true),
+        ("--dias", "days", true),
+        ("--since", "since", true),
+        ("--desde", "since", true),
+    ];
+    let given = Given::parse_raw(words, 0..=0, &known).defer()?;
+    let mut days = match given.one("days") {
+        Some(raw) => {
+            let val: f64 = raw.trim_matches(is_space).parse().defer()?;
+            if !val.is_finite() || val < 0.0 {
+                return Err(Stop::Defer);
             }
+            Some(val)
         }
-        if let Some(since) = since {
-            out.days = Some((now() - since) / DAY).filter(|&days| days > 0.0);
-            out.days?;
+        None => None,
+    };
+    let session = Session::open_checked(home)?;
+    if let Some(raw) = given.one("since").filter(|s| !s.is_empty()) {
+        let ts = parse_since(home, raw)?;
+        let span = (now() - ts) / DAY;
+        if span <= 0.0 {
+            return Err(Stop::Defer);
         }
-        Some(out)
+        days = Some(span);
     }
+    let days_val = days.map_or(json!(7), Value::from);
+    let title = short_number(days_val.as_f64().defer()?).defer()?;
+    let rep = build(&session, days_val).defer()?;
+    if given.has("json") { Ok(pretty(&rep)) } else { draw(&rep, &title, &session, &Theme::for_stdout(plain)).defer() }
 }
 
 /// The verdict of a task and who gave it. Without one, a task whose answers were judged is as good as the best of them.
@@ -233,13 +244,6 @@ pub fn build(session: &Session, days: Value) -> Option<Value> {
         "cuota_local_pct": (answered > 0).then(|| decimals(local_ok as f64 * 100.0 / answered as f64, 1)),
         "ahorro_contexto": {"tasks": layered, "full_chars": full, "sent_chars": sent, "saved_chars": saved, "saved_tokens_est": saved / 4},
     }))
-}
-
-pub fn report(args: &ReportArgs, session: &Session, theme: &Theme) -> Option<String> {
-    let days = args.days.map_or(json!(7), Value::from);
-    let title = short_number(days.as_f64()?)?;
-    let report = build(session, days)?;
-    if args.json { Some(pretty(&report)) } else { draw(&report, &title, session, theme) }
 }
 
 fn draw(report: &Value, days: &str, session: &Session, theme: &Theme) -> Option<String> {

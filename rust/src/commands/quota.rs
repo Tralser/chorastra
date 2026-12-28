@@ -1,28 +1,60 @@
 //! The plan windows of each provider, as they were last seen.
 
+use std::path::Path;
+
 use super::given::Given;
-use super::{Session, days, model_name, recorded, shown};
+use super::{Session, model_name, recorded, shown};
 use crate::clock::{moment, now, on_calendar};
 use crate::db::Cell;
+use crate::outcome::{Answer, Defer, Stop};
+use crate::send::quota::read_all;
 use crate::term::{DETAIL_COLUMN, Icon, NAME_WIDTH, Row, Theme, Tone};
 use crate::text::is_space;
 
 const DAY: f64 = 86_400.0;
 
-/// Keep what the user saw in the page of a provider.
-pub fn set(words: &[&str], session: &Session, theme: &Theme) -> Option<String> {
-    let known = [("--remaining", "left", true), ("--window", "window", true), ("--resets", "resets", true), ("--source", "source", true)];
-    let given = Given::parse(words, 1..=1, &known)?;
-    let left = given.one("left").and_then(days).filter(|left| *left <= 100.0)?;
-    let state = if left <= session.reserve()? { "limited" } else { "available" };
-    let text = |name| given.one(name).map_or(Cell::Null, Cell::from);
-    let source = given.one("source").unwrap_or("observación manual del usuario");
-    let sql = "INSERT INTO quota_obs(provider,window,unit,remaining,resets_at,state,source,observed_at) VALUES(?,?,'%',?,?,?,?,?)";
-    let cells = [given.places[0].into(), text("window"), Cell::Real(left), text("resets"), state.into(), source.into(), Cell::Real(now())];
-    recorded(&session.db, || {
-        session.db.query(sql, &cells).ok()?;
-        quota(session, theme)
-    })
+pub fn cmd_quota(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
+    let known = [
+        ("--remaining", "left", true),
+        ("--window", "window", true),
+        ("--resets", "resets", true),
+        ("--source", "source", true),
+        ("--refresh", "refresh", false),
+    ];
+    let given = Given::parse_raw(words, 0..=2, &known).defer()?;
+    let action = given.places.first().copied().unwrap_or("show");
+    if !matches!(action, "show" | "set") {
+        return Err(Stop::Defer);
+    }
+    // Validate `--remaining` float syntax before Session/usage checks, matching argparse `type=float`.
+    let remaining = match given.one("left") {
+        Some(raw) => Some(raw.trim_matches(is_space).parse::<f64>().defer()?),
+        None => None,
+    };
+    let session = Session::open_checked(home)?;
+    let theme = Theme::for_stdout(plain);
+    if action == "set" {
+        let (Some(provider), Some(left)) = (given.places.get(1).copied(), remaining) else {
+            return Err(Stop::refuse(session.texts, "cli_err_quota_usage", &[]));
+        };
+        if !(0.0..=100.0).contains(&left) {
+            return Err(Stop::refuse(session.texts, "cli_err_quota_range", &[]));
+        }
+        let state = if left <= session.reserve().defer()? { "limited" } else { "available" };
+        let text = |name| given.one(name).map_or(Cell::Null, Cell::from);
+        let source = given.one("source").unwrap_or("observación manual del usuario");
+        let sql = "INSERT INTO quota_obs(provider,window,unit,remaining,resets_at,state,source,observed_at) VALUES(?,?,'%',?,?,?,?,?)";
+        let cells = [provider.into(), text("window"), Cell::Real(left), text("resets"), state.into(), source.into(), Cell::Real(now())];
+        recorded(&session.db, || {
+            session.db.query(sql, &cells).ok()?;
+            Some(String::new())
+        })
+        .defer()?;
+    }
+    if given.has("refresh") {
+        read_all(&session);
+    }
+    quota(&session, &theme).defer()
 }
 
 pub fn quota(session: &Session, theme: &Theme) -> Option<String> {

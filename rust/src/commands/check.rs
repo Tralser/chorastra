@@ -9,8 +9,9 @@ use super::models::by_time;
 use super::quota::window_line;
 use super::{model_name, print, report};
 use crate::clock::now;
-use crate::config::owner_rules;
+use crate::config::owner_rules_checked;
 use crate::db::Cell;
+use crate::outcome::{Answer, Defer, Stop};
 use crate::plans;
 use crate::send::guard::Around;
 use crate::send::process;
@@ -27,28 +28,28 @@ const PARTS: [&str; 5] = ["db", "burst", "handoff", "memory", "quality"];
 const WARNED: Row = Row { name_width: 12, name_tone: Tone::Cream, detail_tone: Tone::Warn };
 const ABSENT: Row = Row { name_width: 12, name_tone: Tone::Muted, detail_tone: Tone::Muted };
 
-pub fn check(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
+pub fn check(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     if !words.is_empty() {
-        return None;
+        return Err(Stop::Defer);
     }
-    let session = Session::open(home)?;
+    let session = Session::open_checked(home)?;
     let theme = Theme::for_stdout(plain);
-    let around = Around::look(&session.db)?;
+    let around = Around::look(&session.db).defer()?;
     let texts = session.texts;
-    let models = local_models(&session)?;
-    let excluded = owner_rules(home, "excluded_local_models")?;
+    let models = local_models(&session).defer()?;
+    let excluded = owner_rules_checked(home, "excluded_local_models")?;
     let ollama = || served(OLLAMA.url, OLLAMA.style, PATIENCE, &|name| excluded.contains(&name.to_lowercase()));
     let (found, detected) = std::thread::scope(|scope| {
         let detected = scope.spawn(ollama);
         (look(&models), detected.join().ok().flatten().unwrap_or_default())
     });
 
-    let providers = plans::providers(&session, home)?;
+    let providers = plans::providers(&session, home).defer()?;
     let mut warnings = 0;
     let (mut paid, mut ready_paid) = (Vec::new(), 0);
     for provider in providers.iter().filter(|provider| provider.commercial) {
         let name = model_name(&provider.name);
-        let at = CLIENTS.iter().position(|(client, ..)| *client == provider.account)?;
+        let at = CLIENTS.iter().position(|(client, ..)| *client == provider.account).defer()?;
         let (client, access, (_, login, install)) = (CLIENTS[at].0, found.clients[at], CLIENTS[at]);
         let is_missing = !plans::installed(client);
         let problem = if is_missing {
@@ -68,9 +69,9 @@ pub fn check(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
             paid.extend(theme.row(&theme.icon(icon), name, detail, &look));
             continue;
         }
-        let (now, reserve) = (now(), session.reserve()?);
-        let since = plans::account(&session.db, &provider.account)?.map_or(0.0, |account| account.2);
-        let plan = plans::plan(&session.db, provider, since, now)?;
+        let (now, reserve) = (now(), session.reserve().defer()?);
+        let since = plans::account(&session.db, &provider.account).defer()?.map_or(0.0, |account| account.2);
+        let plan = plans::plan(&session.db, provider, since, now).defer()?;
         let is_low = plan.remaining.is_some_and(|left| left < reserve);
         // The switch of the client counts for all of its providers.
         let is_closed = access == Access::Open && !is_client_on(&session, &providers, client);
@@ -88,8 +89,8 @@ pub fn check(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
         }
         for (n, window) in windows.iter().enumerate() {
             let resets = window["resets_at"].as_str().filter(|at| !at.is_empty());
-            let (label, left) = (window["window"].as_str()?, window["remaining"].as_f64()?);
-            let mut line = window_line(label, left, resets, reserve, now, &session, &theme)?;
+            let (label, left) = (window["window"].as_str().defer()?, window["remaining"].as_f64().defer()?);
+            let mut line = window_line(label, left, resets, reserve, now, &session, &theme).defer()?;
             if n > 0 {
                 paid.push(theme.subitem(&line));
                 continue;
@@ -104,7 +105,7 @@ pub fn check(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
 
     let (mut local, mut ready_local, mut launched) = (Vec::new(), 0, 0_usize);
     for provider in providers.iter().filter(|provider| !provider.commercial) {
-        let launcher = plans::launcher(&session, home, &provider.name)?;
+        let launcher = plans::launcher_checked(&session, home, &provider.name)?;
         let is_up = found.up.contains(&provider.name);
         let can_start = launcher.as_ref().is_some_and(|script| script.is_file());
         if is_up || can_start {
@@ -127,7 +128,7 @@ pub fn check(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
         local.extend(theme.wrap(&line, 4, Tone::Muted));
     }
 
-    let mut facts = system(&session, &providers)?;
+    let mut facts = system(&session, &providers).defer()?;
     let is_handed = |fact: &Fact| fact.part == "handoff" && fact.state == State::Good;
     if let Some(at) = facts.iter().position(is_handed) {
         if facts.iter().any(|fact| fact.part == "handoff" && fact.state != State::Good) {
@@ -176,7 +177,7 @@ pub fn check(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
     }
     out.push(theme.last_line(&closing.join(&format!("  {}  ", theme.style("·", Tone::Faint)))));
     let printed = print(&out.join("\n"));
-    Some(if errors > 0 { ExitCode::from(1) } else { printed })
+    Ok(if errors > 0 { ExitCode::from(1) } else { printed })
 }
 
 fn is_client_on(session: &Session, providers: &[plans::Provider], client: &str) -> bool {

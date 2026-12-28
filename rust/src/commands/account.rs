@@ -1,21 +1,41 @@
 //! The label that the user gave to the account of each client.
 
+use std::path::Path;
+
 use serde_json::json;
 
 use super::given::Given;
 use super::{Session, model_name, recorded};
 use crate::clock::now;
 use crate::db::Cell;
+use crate::outcome::{Answer, Defer, Stop};
 use crate::send::quota::warn;
 use crate::send::{antigravity, store};
 use crate::term::{Icon, Row, Theme, Tone};
 
 const DECLARED: &str = "declarada por el usuario";
 
+pub fn cmd_account(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
+    let given = Given::parse_raw(words, 0..=3, &[]).defer()?;
+    let action = given.places.first().copied().unwrap_or("show");
+    if !matches!(action, "show" | "set") {
+        return Err(Stop::Defer);
+    }
+    let session = Session::open_checked(home)?;
+    let theme = Theme::for_stdout(plain);
+    if action == "show" {
+        return accounts(&session, &theme, Vec::new()).defer();
+    }
+    let client = given.places.get(1).copied().unwrap_or("");
+    let label = given.places.get(2).copied().unwrap_or("");
+    if client.is_empty() || label.is_empty() {
+        return Err(Stop::refuse(session.texts, "cli_err_account_usage", &[]));
+    }
+    set_inner(client, label, &session, &theme).defer()
+}
+
 /// Keep the label that the user gives to an account.
-pub fn set(words: &[&str], session: &Session, theme: &Theme) -> Option<String> {
-    let given = Given::parse(words, 2..=2, &[])?;
-    let (client, label) = (given.places[0], given.places[1]);
+fn set_inner(client: &str, label: &str, session: &Session, theme: &Theme) -> Option<String> {
     if client == "agy" {
         return set_antigravity(label, session, theme);
     }

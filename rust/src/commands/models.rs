@@ -9,6 +9,7 @@ use super::given::Given;
 use super::quota::{reset_at, window_label, window_line};
 use super::{Session, model_name};
 use crate::clock::now;
+use crate::outcome::{Answer, Defer};
 use crate::plans;
 use crate::send::{client, quota};
 use crate::term::{DETAIL_COLUMN, Icon, Theme, Tone};
@@ -44,8 +45,13 @@ fn families() -> Vec<(&'static str, String)> {
     found.into_iter().map(|(family, names)| (family, names.join(", "))).collect()
 }
 
-pub fn models(words: &[&str], session: &Session, home: &Path, theme: &Theme) -> Option<String> {
-    let given = Given::parse(words, 0..=0, &[("--refresh", "refresh", false), ("--list", "list", false)])?;
+pub fn cmd_models(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
+    let given = Given::parse(words, 0..=0, &[("--refresh", "refresh", false), ("--list", "list", false)]).defer()?;
+    let session = Session::open_checked(home)?;
+    models(&given, &session, home, &Theme::for_stdout(plain)).defer()
+}
+
+fn models(given: &Given, session: &Session, home: &Path, theme: &Theme) -> Option<String> {
     if given.has("refresh") {
         quota::read_all(session);
     }
