@@ -62,11 +62,21 @@ pub fn hand_over(args: &[OsString]) -> ExitCode {
     launch(command)
 }
 
+/// Run a module of the engine for one part of the work, and return its numeric exit status.
+pub fn run_code(module: &str, args: &[String]) -> u8 {
+    let mut command = command();
+    match command.args(["-B", "-m", module]).args(args).status() {
+        Ok(status) => status.code().and_then(|code| u8::try_from(code).ok()).unwrap_or(1),
+        Err(error) => {
+            let _ = failed(error);
+            1
+        }
+    }
+}
+
 /// Run a module of the engine for one part of the work, and come back.
 pub fn run(module: &str, args: &[String]) -> ExitCode {
-    let mut command = command();
-    let ended = command.args(["-B", "-m", module]).args(args).status();
-    ended.map_or_else(failed, |status| ExitCode::from(status.code().and_then(|code| u8::try_from(code).ok()).unwrap_or(1)))
+    ExitCode::from(run_code(module, args))
 }
 
 #[cfg(unix)]

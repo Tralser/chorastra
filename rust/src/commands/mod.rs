@@ -21,7 +21,7 @@ mod follow;
 mod given;
 mod handoff;
 mod init;
-mod lists;
+pub mod lists;
 mod local_models;
 mod map;
 mod models;

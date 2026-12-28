@@ -173,7 +173,7 @@ fn columns() -> usize {
 }
 
 /// Resolve terminal height in rows, matching `shutil.get_terminal_size((80, 24)).lines`.
-#[expect(dead_code, reason = "used by the interactive console in the next port step")]
+#[cfg_attr(not(test), expect(dead_code, reason = "used by the interactive console once wired"))]
 pub fn terminal_lines() -> usize {
     let asked = given("LINES").trim().parse().ok().filter(|&n: &usize| n > 0);
     asked.or_else(console::rows).filter(|&n| n > 0).unwrap_or(24)
@@ -344,7 +344,7 @@ impl Theme {
     }
 
     /// Plain Unicode or ASCII fallback glyph for `icon`, without ANSI color codes.
-    #[expect(dead_code, reason = "used by the interactive console commands in the next step")]
+    #[cfg_attr(not(test), expect(dead_code, reason = "used by the interactive console once wired"))]
     pub fn sym(&self, icon: Icon) -> String {
         self.safe(icon.look().0)
     }
@@ -798,7 +798,7 @@ mod console {
         found.then(|| usize::try_from(info.window[2] - info.window[0] + 1).unwrap_or(0))
     }
 
-    #[expect(dead_code, reason = "used by the interactive console in the next port step")]
+    #[cfg_attr(not(test), expect(dead_code, reason = "used by the interactive console once wired"))]
     pub fn rows() -> Option<usize> {
         let mut info = ScreenBuffer::default();
         // SAFETY: `info` has the layout of CONSOLE_SCREEN_BUFFER_INFO and lives during the call.
@@ -830,7 +830,7 @@ mod console {
         (unsafe { ioctl(1, WINDOW_SIZE, size.as_mut_ptr()) } == 0).then_some(size[1] as usize)
     }
 
-    #[expect(dead_code, reason = "used by the interactive console in the next port step")]
+    #[cfg_attr(not(test), expect(dead_code, reason = "used by the interactive console once wired"))]
     pub fn rows() -> Option<usize> {
         let mut size = [0u16; 4];
         // SAFETY: `size` has the layout of `winsize` and lives during the call.

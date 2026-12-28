@@ -128,6 +128,12 @@ fn chats(db: &Db) -> Option<Vec<Chat>> {
     Some(branches)
 }
 
+/// Known `(project, session, title)` chats for pickers, newest first.
+#[cfg_attr(not(test), expect(dead_code, reason = "used by the interactive console once wired"))]
+pub fn list_chats(db: &Db) -> Vec<(String, String, String)> {
+    chats(db).unwrap_or_default().into_iter().map(|chat| (chat.project, chat.session, chat.title)).collect()
+}
+
 pub fn sessions(session: &Session, theme: &Theme) -> Option<String> {
     let (chats, texts) = (chats(&session.db)?, &session.texts);
     let name = texts.get("cli_sessions_title");

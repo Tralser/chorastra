@@ -93,7 +93,7 @@ pub fn providers_label(providers: &[String]) -> String {
     providers.iter().map(|name| provider_label(name)).collect::<Vec<_>>().join(", ")
 }
 
-#[expect(dead_code, reason = "used by console status bar and /p command in the next step")]
+#[cfg_attr(not(test), expect(dead_code, reason = "used by console status bar and /p command once wired"))]
 pub fn provider_display(state: &ConsoleState, session: &Session, home: &Path) -> String {
     let base = providers_label(&state.providers);
     let model = state.model.clone().or_else(|| {

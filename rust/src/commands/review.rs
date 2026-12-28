@@ -73,15 +73,23 @@ pub fn plain(tone: Tone) -> Row {
     Row { name_width: 0, name_tone: Tone::Cream, detail_tone: tone }
 }
 
+fn end_code(text: &str, code: u8) -> u8 {
+    if print(text) == ExitCode::SUCCESS { code } else { 1 }
+}
+
 fn end(text: &str, code: u8) -> ExitCode {
-    let printed = print(text);
-    if printed == ExitCode::SUCCESS { ExitCode::from(code) } else { printed }
+    ExitCode::from(end_code(text, code))
 }
 
 /// Something was written and the rest could not be finished: there is no way back to the engine.
 pub fn broken(error: impl std::fmt::Display) -> ExitCode {
     eprintln!("Chorastra: {error}");
     ExitCode::from(1)
+}
+
+fn broken_code(error: impl std::fmt::Display) -> u8 {
+    eprintln!("Chorastra: {error}");
+    1
 }
 
 fn status_name(texts: &'static Texts, status: Status) -> &'static str {
@@ -225,6 +233,10 @@ fn selection(args: &Args, files: &[File]) -> Option<Selection> {
 }
 
 pub fn apply(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
+    apply_code(args, home, is_plain).map(ExitCode::from)
+}
+
+pub fn apply_code(args: &[&str], home: &Path, is_plain: bool) -> Option<u8> {
     let args = Args::parse(args, &["--yes", "--file", "--hunk", "--allow-path", "--deny-path"])?;
     let (session, rules) = (Session::open(home)?, Rules::read(home)?);
     let work = Work::of(&session.db, home, &rules, args.task?)?;
@@ -247,7 +259,7 @@ pub fn apply(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
         out.push(String::new());
         if selection.is_empty() {
             out.push(theme.nothing(texts.get("cli_apply_no_changes")));
-            return Some(end(&out.join("\n"), PREVIEW));
+            return Some(end_code(&out.join("\n"), PREVIEW));
         }
         out.push(theme.section(texts.get("cli_apply_preview_header")));
         for (path, blocks) in &selection {
@@ -262,7 +274,7 @@ pub fn apply(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
             out.push(String::new());
             out.extend(theme.summary(&texts.with("cli_apply_confirm_hint", &[("task", &work.task)]), Tone::Cream));
         }
-        return Some(end(&out.join("\n"), PREVIEW));
+        return Some(end_code(&out.join("\n"), PREVIEW));
     }
     if !is_safe(&work.task) {
         return None;
@@ -273,7 +285,7 @@ pub fn apply(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
     // From here on things are written, so the engine cannot start again.
     let applied = match carry_out(&session.db, &own, &work, plan, &out_of_reach, (texts, "cli")) {
         Ok(applied) => applied,
-        Err(error) => return Some(broken(error)),
+        Err(error) => return Some(broken_code(error)),
     };
     let fields = [("plus", applied.plus.to_string()), ("minus", applied.minus.to_string())];
     let fields = [("plus", fields[0].1.as_str()), ("minus", &fields[1].1)];
@@ -282,7 +294,7 @@ pub fn apply(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
         out.extend(theme.wrap(&texts.with("cli_apply_checkpoint_saved", &[("task", &work.task)]), 2, Tone::Muted));
     }
     let said = applied.conflicts.iter().map(|(path, reason)| texts.with("cli_apply_conflict", &[("path", path), ("reason", reason)]));
-    Some(with_conflicts(&out.join("\n"), &said.collect::<Vec<_>>(), is_plain))
+    Some(with_conflicts_code(&out.join("\n"), &said.collect::<Vec<_>>(), is_plain))
 }
 
 /// Write what was chosen in the folder of the user, and record it with the place where it was decided.
@@ -305,13 +317,13 @@ pub fn carry_out(
 }
 
 /// The answer, and below, in the errors, what could not be done.
-fn with_conflicts(text: &str, conflicts: &[String], plain: bool) -> ExitCode {
-    let printed = end(text, u8::from(!conflicts.is_empty()));
+fn with_conflicts_code(text: &str, conflicts: &[String], plain: bool) -> u8 {
+    let code = end_code(text, u8::from(!conflicts.is_empty()));
     let theme = Theme::for_stderr(plain);
     let mut notes = Notes { theme: &theme, lines: Vec::new() };
     conflicts.iter().for_each(|conflict| notes.add(conflict, Tone::Error));
     notes.say();
-    printed
+    code
 }
 
 /// Record what the user decided, with some details.
@@ -343,6 +355,10 @@ fn reason(reason: &'static str, texts: &'static Texts) -> &'static str {
 }
 
 pub fn undo(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
+    undo_code(args, home, is_plain).map(ExitCode::from)
+}
+
+pub fn undo_code(args: &[&str], home: &Path, is_plain: bool) -> Option<u8> {
     let args = Args::parse(args, &["--yes", "--json"])?;
     let (session, rules) = (Session::open(home)?, Rules::read(home)?);
     let task = args.task.map_or_else(|| last(&session.db), |task| Some(task.to_owned()))?;
@@ -353,11 +369,11 @@ pub fn undo(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
     let left = |path: &str, why| texts.with("undo_conflict_item", &[("path", path), ("reason", reason(why, texts))]);
     if !args.yes {
         if args.json {
-            return Some(end(&pretty(&undo.json(&work)), PREVIEW));
+            return Some(end_code(&pretty(&undo.json(&work)), PREVIEW));
         }
         if undo.items.is_empty() {
             out.push(theme.nothing(texts.get("undo_nothing")));
-            return Some(end(&out.join("\n"), PREVIEW));
+            return Some(end_code(&out.join("\n"), PREVIEW));
         }
         out.push(theme.section(texts.get("cli_undo_preview_header")));
         for item in &undo.items {
@@ -380,18 +396,18 @@ pub fn undo(args: &[&str], home: &Path, is_plain: bool) -> Option<ExitCode> {
             let (key, tone) = if undo.has_conflicts() { ("undo_only_conflicts", Tone::Warn) } else { ("undo_nothing", Tone::Muted) };
             out.extend(theme.wrap(texts.get(key), 2, tone));
         }
-        return Some(end(&out.join("\n"), PREVIEW));
+        return Some(end_code(&out.join("\n"), PREVIEW));
     }
     let undone = match take_back(&session.db, home, &work, undo, "cli")? {
         Ok(undone) => undone,
-        Err(error) => return Some(broken(error)),
+        Err(error) => return Some(broken_code(error)),
     };
     if args.json {
-        return Some(end(&pretty(&undone.json()), u8::from(!undone.conflicts.is_empty())));
+        return Some(end_code(&pretty(&undone.json()), u8::from(!undone.conflicts.is_empty())));
     }
     out.extend(theme.summary(&texts.count("cli_undo_done", undone.reverted.len() as i64), Tone::Cyan));
     let said: Vec<String> = undone.conflicts.iter().map(|(path, why)| left(path, why)).collect();
-    Some(with_conflicts(&out.join("\n"), &said, is_plain))
+    Some(with_conflicts_code(&out.join("\n"), &said, is_plain))
 }
 
 /// Return the files of the user to what they were, and record it with the place where it was decided.
