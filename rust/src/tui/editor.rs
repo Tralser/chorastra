@@ -13,12 +13,10 @@ use crate::term::{self, Theme, Tone, cut_at_spaces, visible_len};
 use crate::text::{is_blank, is_space};
 
 /// How often status rows are re-checked while idle.
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub const IDLE_REFRESH: Duration = Duration::from_secs(3);
 
 /// Return the visual wrapped rows of a multi-line text as `(start, end)` character offsets.
 /// Matches `chorastra.tui._rows_of`.
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub fn rows_of(text: &str, width: usize) -> Vec<(usize, usize)> {
     let mut rows = Vec::new();
     let mut base = 0;
@@ -35,7 +33,6 @@ pub fn rows_of(text: &str, width: usize) -> Vec<(usize, usize)> {
 
 /// Move `cursor` up (`step = -1`) or down (`step = 1`) one visual row, keeping the column offset.
 /// Returns `None` when moving past the first or last row. Matches `chorastra.tui._move_row`.
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub fn move_row(spans: &[(usize, usize)], cursor: usize, step: isize) -> Option<usize> {
     let row = spans.iter().position(|&(_, end)| cursor <= end)?;
     let target = usize::try_from(row as isize + step).ok()?;
@@ -45,7 +42,6 @@ pub fn move_row(spans: &[(usize, usize)], cursor: usize, step: isize) -> Option<
 
 /// Apply one pure editing key to `(text, cursor)` and return the updated `(text, cursor)`.
 /// Matches `chorastra.tui.edit` across Unicode, newlines, word navigation, and line clearing.
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub fn edit(text: &str, cursor: usize, key: &Key) -> (String, usize) {
     let chars: Vec<char> = text.chars().collect();
     let cursor = cursor.min(chars.len());
@@ -104,7 +100,6 @@ pub fn edit(text: &str, cursor: usize, key: &Key) -> (String, usize) {
 }
 
 /// Inputs to the pure prompt-box layout helper.
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub struct LayoutInput<'a> {
     pub text: &'a str,
     pub cursor: usize,
@@ -116,7 +111,6 @@ pub struct LayoutInput<'a> {
 }
 
 /// Output of the pure prompt-box layout helper: rendered rows, visual character spans, and `(row, col)` cursor position.
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub struct Layout {
     pub rows: Vec<String>,
     pub spans: Vec<(usize, usize)>,
@@ -124,7 +118,6 @@ pub struct Layout {
 }
 
 /// Pure layout computation for the rounded prompt box, matching `LineEditor._layout`.
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub fn layout(theme: &Theme, input: &LayoutInput<'_>) -> Layout {
     let width = theme.width.saturating_sub(1).min(100);
     let inner = width.saturating_sub(8).max(10);
@@ -169,7 +162,6 @@ pub fn layout(theme: &Theme, input: &LayoutInput<'_>) -> Layout {
 }
 
 /// Options for one `LineEditor::read` prompt session.
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub struct ReadOptions<'a> {
     pub placeholder: &'a str,
     pub remember: bool,
@@ -184,12 +176,10 @@ impl Default for ReadOptions<'_> {
 
 /// Multi-line prompt editor with persistent history across reads.
 #[derive(Default)]
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub struct LineEditor {
     pub history: Vec<String>,
 }
 
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 impl LineEditor {
     pub fn new() -> Self {
         Self::default()

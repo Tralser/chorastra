@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use serde_json::Value;
 
-use super::banner::{quota_row, render_banner, render_help_box};
+use super::banner::{render_banner, render_help_box};
 use super::mentions::list_mention_candidates;
 use super::state::{ConsoleState, local_profiles, mode_label, provider_display, provider_label};
 use super::{COMMANDS, DATA_LEVELS, MODES, close_match, mode_alias};
@@ -31,14 +31,12 @@ use crate::tui::editor::{LineEditor, ReadOptions};
 use crate::tui::keys::KeySource;
 use crate::tui::menu::{Choice, Menu, Picked, Picker, pick_with_lines};
 
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the interactive console once wired"))]
 const YES_TOKENS: [&str; 5] = ["y", "yes", "s", "si", "sí"];
 
 type InputFn = Box<dyn FnMut(&str) -> io::Result<Option<String>>>;
 type CliRunner = Box<dyn FnMut(&[String]) -> u8>;
 
 /// Tokenize slash-command arguments identically to Python `[a.strip('"') for a in shlex.split(tail, posix=False)]`.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the interactive console once wired"))]
 pub fn split_command_args(tail: &str) -> Result<Vec<String>, String> {
     let mut out = Vec::new();
     let mut token = String::new();
@@ -85,7 +83,6 @@ pub fn split_command_args(tail: &str) -> Result<Vec<String>, String> {
 }
 
 /// Latest task id in SQLite, optionally filtered by `kind`.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the interactive console once wired"))]
 pub fn latest_task_id(db: &Db, kind: Option<&str>) -> Option<String> {
     let cell = kind.map_or(crate::db::Cell::Null, crate::db::Cell::from);
     let rows = db
@@ -95,7 +92,6 @@ pub fn latest_task_id(db: &Db, kind: Option<&str>) -> Option<String> {
 }
 
 /// Expand leading `~` and resolve a user-supplied folder path.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the interactive console once wired"))]
 pub fn resolve_folder_path(raw: &str) -> PathBuf {
     let trimmed = raw.trim().trim_matches('"');
     let expanded = if trimmed == "~" {
@@ -106,12 +102,23 @@ pub fn resolve_folder_path(raw: &str) -> PathBuf {
         PathBuf::from(trimmed)
     };
     real(&expanded).unwrap_or_else(|| {
-        if expanded.is_absolute() { expanded } else { std::env::current_dir().map_or(expanded.clone(), |cwd| cwd.join(&expanded)) }
+        let joined =
+            if expanded.is_absolute() { expanded } else { std::env::current_dir().map_or(expanded.clone(), |cwd| cwd.join(&expanded)) };
+        let mut normalized = PathBuf::new();
+        for comp in joined.components() {
+            match comp {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    normalized.pop();
+                }
+                other => normalized.push(other.as_os_str()),
+            }
+        }
+        normalized
     })
 }
 
 /// Interactive or plain-input console session.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the interactive console once wired"))]
 pub struct Console<K: KeySource, W: Write> {
     pub home: PathBuf,
     pub session: Session,
@@ -124,14 +131,13 @@ pub struct Console<K: KeySource, W: Write> {
     pub access: Arc<AccessCache>,
     pub quota: Option<Arc<QuotaReader>>,
     pub quota_names: Vec<&'static str>,
-    quota_cache: Option<(Instant, String)>,
+    pub(super) quota_cache: Option<(Instant, String)>,
     pub(super) theme_override: Option<Box<dyn FnMut() -> Theme>>,
     pub(super) lines_fn: Box<dyn Fn() -> usize>,
     pub(super) input_fn: InputFn,
     cli_override: Option<CliRunner>,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the interactive console once wired"))]
 impl<K: KeySource, W: Write> Console<K, W> {
     pub fn new(
         home: PathBuf,
@@ -181,7 +187,7 @@ impl<K: KeySource, W: Write> Console<K, W> {
         self.lines_fn = Box::new(f);
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by unit tests"))]
+    #[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by tests and the debug TUI harness"))]
     pub fn set_cli_override(&mut self, f: impl FnMut(&[String]) -> u8 + 'static) {
         self.cli_override = Some(Box::new(f));
     }
@@ -254,20 +260,6 @@ impl<K: KeySource, W: Write> Console<K, W> {
             return if code == std::process::ExitCode::SUCCESS { 0 } else { 1 };
         }
         crate::engine::run_code("chorastra", &full)
-    }
-
-    #[expect(dead_code, reason = "used by console status bar in the next commit")]
-    pub fn quota_text(&mut self) -> String {
-        if self.quota.is_none() {
-            return String::new();
-        }
-        let refresh = self.quota_cache.as_ref().is_none_or(|(at, _)| at.elapsed().as_secs_f64() > 2.0);
-        if refresh {
-            let th = self.theme();
-            let text = quota_row(&self.session, &self.home, &self.quota_names, Some(&self.access), &th);
-            self.quota_cache = Some((Instant::now(), text));
-        }
-        self.quota_cache.as_ref().map(|(_, s)| s.clone()).unwrap_or_default()
     }
 
     /// Interactive picker; returns `None` when not interactive, cancelled, or empty choices.
@@ -438,81 +430,14 @@ impl<K: KeySource, W: Write> Console<K, W> {
         true
     }
 
+    #[cfg_attr(not(test), expect(dead_code, reason = "used by unit tests"))]
     pub fn suggest(&self, text: &str, cursor: usize) -> Option<Menu> {
-        let before: String = text.chars().take(cursor).collect();
-        if before.starts_with('/') && !before.contains('\n') {
-            if let Some((cmd, arg)) = before.split_once(' ') {
-                let q = arg.to_lowercase();
-                let items: Vec<Choice> = match cmd {
-                    "/mode" => MODES
-                        .into_iter()
-                        .filter(|m| m.starts_with(&q))
-                        .map(|m| Choice { value: m.into(), label: m.into(), detail: mode_label(m, &self.session), more: false })
-                        .collect(),
-                    "/data" => DATA_LEVELS
-                        .into_iter()
-                        .filter(|d| d.starts_with(&q))
-                        .map(|d| Choice { value: d.into(), label: d.into(), detail: String::new(), more: false })
-                        .collect(),
-                    "/lang" => [("en", "English"), ("es", "Español")]
-                        .into_iter()
-                        .filter(|(v, _)| v.starts_with(&q))
-                        .map(|(v, d)| Choice { value: v.into(), label: v.into(), detail: d.into(), more: false })
-                        .collect(),
-                    _ => Vec::new(),
-                };
-                return Some(Menu { start: cmd.chars().count() + 1, items });
-            }
-            let q = before[1..].to_lowercase();
-            let all: Vec<(&str, &str, bool)> = COMMANDS.iter().flat_map(|(_, group)| group.iter().map(|&(c, _, d, m)| (c, d, m))).collect();
-            let mut seen = HashSet::new();
-            let mut items = Vec::new();
-            for &(c, d, more) in all
-                .iter()
-                .filter(|&&(c, ..)| c[1..].starts_with(&q))
-                .chain(all.iter().filter(|&&(c, ..)| !q.is_empty() && c.len() > 2 && c[2..].contains(&q)))
-            {
-                if seen.insert(c) {
-                    items.push(Choice { value: c.into(), label: c.into(), detail: self.t(d).into(), more });
-                }
-            }
-            return Some(Menu { start: 0, items });
-        }
-        let word = before.rsplit([' ', '\n']).next().unwrap_or_default();
-        if word.starts_with('@') {
-            let folder = self.state.folder.as_deref().map(Path::new);
-            let rules = Rules::read(&self.home);
-            let items = list_mention_candidates(folder, word, self.session.texts, rules.as_ref());
-            return Some(Menu { start: cursor.saturating_sub(word.chars().count()), items });
-        }
-        None
+        suggest_for(&self.session, &self.home, &self.state, text, cursor)
     }
 
+    #[cfg_attr(not(test), expect(dead_code, reason = "used by unit tests"))]
     pub fn cycle_mode(&mut self) {
-        let idx = MODES.iter().position(|&m| m == self.state.mode).unwrap_or(0);
-        self.state.mode = MODES[(idx + 1) % MODES.len()].to_owned();
-    }
-
-    #[expect(dead_code, reason = "used by console editor status bar in the next commit")]
-    pub fn status(&mut self) -> Vec<String> {
-        let th = self.theme();
-        let mut parts = vec![
-            th.bold(&mode_label(&self.state.mode, &self.session), Tone::BrassBright),
-            th.style(&provider_display(&self.state, &self.session, &self.home), Tone::Cyan),
-            th.style(&format!("{}/{}", self.state.project, self.state.session), Tone::Muted),
-        ];
-        if let Some(folder) = &self.state.folder {
-            let name = Path::new(folder).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| folder.clone());
-            parts.push(th.style(&name, Tone::Muted));
-        }
-        let left = parts.join(&th.dot());
-        let right = th.style(self.t("console_status_hint"), Tone::Faint);
-        let quota = self.quota_text();
-        let mut rows = vec![left, right];
-        if !quota.is_empty() {
-            rows.push(quota);
-        }
-        rows
+        cycle_mode_state(&mut self.state);
     }
 
     /// Build `ask` CLI arguments for the current state.
@@ -624,6 +549,9 @@ impl<K: KeySource, W: Write> Console<K, W> {
                 self.cli(&["brief".into(), self.state.project.clone(), if update { "update" } else { "view" }.into()]);
             }
             "memory" => {
+                if self.keys.is_some() {
+                    self.review_notes();
+                }
                 let query = if tail.is_empty() { self.state.project.clone() } else { tail.to_owned() };
                 self.cli(&["memory".into(), "brief".into(), query, "--project".into(), self.state.project.clone()]);
             }
@@ -972,9 +900,14 @@ impl<K: KeySource, W: Write> Console<K, W> {
             self.warn("console_need_task", &[]);
             return;
         };
-        let mut argv = vec!["plan".into(), "run".into(), tid];
-        argv.extend(args.iter().skip(1).cloned());
-        self.cli(&argv);
+        if self.keys.is_none() {
+            let mut argv = vec!["plan".into(), "run".into(), tid];
+            argv.extend(args.iter().skip(1).cloned());
+            self.cli(&argv);
+        } else {
+            self.cli(&["show".into(), tid.clone()]);
+            self.offer_plan(&tid);
+        }
     }
 
     fn cmd_apply(&mut self, args: &[String]) {
@@ -1000,6 +933,81 @@ impl<K: KeySource, W: Write> Console<K, W> {
             }
         }
     }
+}
+
+/// Pure autocomplete helper decoupled from `Console.out` so `Console::read` can borrow disjoint fields cleanly.
+pub(super) fn suggest_for(session: &Session, home: &Path, state: &ConsoleState, text: &str, cursor: usize) -> Option<Menu> {
+    let before: String = text.chars().take(cursor).collect();
+    if before.starts_with('/') && !before.contains('\n') {
+        if let Some((cmd, arg)) = before.split_once(' ') {
+            let q = arg.to_lowercase();
+            let items: Vec<Choice> = match cmd {
+                "/mode" => MODES
+                    .into_iter()
+                    .filter(|m| m.starts_with(&q))
+                    .map(|m| Choice { value: m.into(), label: m.into(), detail: mode_label(m, session), more: false })
+                    .collect(),
+                "/data" => DATA_LEVELS
+                    .into_iter()
+                    .filter(|d| d.starts_with(&q))
+                    .map(|d| Choice { value: d.into(), label: d.into(), detail: String::new(), more: false })
+                    .collect(),
+                "/lang" => [("en", "English"), ("es", "Español")]
+                    .into_iter()
+                    .filter(|(v, _)| v.starts_with(&q))
+                    .map(|(v, d)| Choice { value: v.into(), label: v.into(), detail: d.into(), more: false })
+                    .collect(),
+                _ => Vec::new(),
+            };
+            return Some(Menu { start: cmd.chars().count() + 1, items });
+        }
+        let q = before[1..].to_lowercase();
+        let all: Vec<(&str, &str, bool)> = COMMANDS.iter().flat_map(|(_, group)| group.iter().map(|&(c, _, d, m)| (c, d, m))).collect();
+        let mut seen = HashSet::new();
+        let mut items = Vec::new();
+        for &(c, d, more) in all
+            .iter()
+            .filter(|&&(c, ..)| c[1..].starts_with(&q))
+            .chain(all.iter().filter(|&&(c, ..)| !q.is_empty() && c.len() > 2 && c[2..].contains(&q)))
+        {
+            if seen.insert(c) {
+                items.push(Choice { value: c.into(), label: c.into(), detail: session.texts.get(d).into(), more });
+            }
+        }
+        return Some(Menu { start: 0, items });
+    }
+    let word = before.rsplit([' ', '\n']).next().unwrap_or_default();
+    if word.starts_with('@') {
+        let folder = state.folder.as_deref().map(Path::new);
+        let rules = Rules::read(home);
+        let items = list_mention_candidates(folder, word, session.texts, rules.as_ref());
+        return Some(Menu { start: cursor.saturating_sub(word.chars().count()), items });
+    }
+    None
+}
+
+pub(super) fn cycle_mode_state(state: &mut ConsoleState) {
+    let idx = MODES.iter().position(|&m| m == state.mode).unwrap_or(0);
+    state.mode = MODES[(idx + 1) % MODES.len()].to_owned();
+}
+
+pub(super) fn status_for(state: &ConsoleState, session: &Session, home: &Path, th: &Theme, quota: &str) -> Vec<String> {
+    let mut parts = vec![
+        th.bold(&mode_label(&state.mode, session), Tone::BrassBright),
+        th.style(&provider_display(state, session, home), Tone::Cyan),
+        th.style(&format!("{}/{}", state.project, state.session), Tone::Muted),
+    ];
+    if let Some(folder) = &state.folder {
+        let name = Path::new(folder).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| folder.clone());
+        parts.push(th.style(&name, Tone::Muted));
+    }
+    let left = parts.join(&th.dot());
+    let right = th.style(session.texts.get("console_status_hint"), Tone::Faint);
+    let mut rows = vec![left, right];
+    if !quota.is_empty() {
+        rows.push(quota.to_owned());
+    }
+    rows
 }
 
 /// Ensure a string has no leading/trailing whitespace artifacts in tests.

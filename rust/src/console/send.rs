@@ -17,13 +17,10 @@ use crate::tui::keys::KeySource;
 use crate::tui::menu::Choice;
 
 /// Stop reading quotas in the background after 15 minutes of inactivity, matching `chorastra.console.QUOTA_IDLE_S`.
-#[expect(dead_code, reason = "used by console startup in the next commit")]
 pub const QUOTA_IDLE_S: f64 = 900.0;
 
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the interactive console loop once wired"))]
 impl<K: KeySource, W: Write> Console<K, W> {
     /// Start background official quota polling (0 tokens, non-blocking startup).
-    #[expect(dead_code, reason = "used by console startup in the next commit")]
     pub fn start_quota(&mut self) {
         let every = self.session.settings.get("quota_auto_s").and_then(Value::as_f64).unwrap_or(300.0);
         if every <= 0.0 || self.session.settings.get("allow_commercial") != Some(&Value::Bool(true)) {
@@ -43,7 +40,6 @@ impl<K: KeySource, W: Write> Console<K, W> {
     }
 
     /// Stop the background quota reader promptly when leaving the console.
-    #[expect(dead_code, reason = "used on console exit in the next commit")]
     pub fn stop_quota(&mut self) {
         if let Some(reader) = self.quota.take() {
             reader.stop();
@@ -150,9 +146,15 @@ impl<K: KeySource, W: Write> Console<K, W> {
         }
         self.state.last_task = Some(after.clone());
         match mode.as_str() {
-            "plan" => self.state.last_plan_task = Some(after.clone()),
-            "agent" => self.state.last_agent_task = Some(after.clone()),
-            _ => {}
+            "plan" => {
+                self.state.last_plan_task = Some(after.clone());
+                self.offer_plan(&after);
+            }
+            "agent" => {
+                self.state.last_agent_task = Some(after.clone());
+                self.offer_changes(&after);
+            }
+            _ => self.mention_notes(),
         }
         Some((mode, after))
     }

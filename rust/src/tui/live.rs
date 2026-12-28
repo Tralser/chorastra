@@ -11,7 +11,6 @@ use crate::term::{self, Theme, strip_ansi};
 use crate::text::{first, is_blank};
 
 /// Whether `line` is a standalone uppercase `MEMORIA(...)` proposal line, matching `chorastra.memory.is_memory_line`.
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub fn is_memory_line(line: &str) -> bool {
     static RE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^\s*(?:[-*•]\s+)?(?:\*{1,2}|_{1,2})?MEMORIA\s*\([^\r\n]*$").expect("fixed memory line pattern"));
@@ -20,7 +19,6 @@ pub fn is_memory_line(line: &str) -> bool {
 
 /// Whether an unfinished line still arriving could turn into a `MEMORIA(...)` proposal line.
 /// Matches `chorastra.tui._may_be_memory`.
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub fn may_be_memory(partial: &str) -> bool {
     let probe = partial.trim_start_matches([' ', '\t', '-', '*', '•', '_', '`', '>']);
     let head = first(probe, 8);
@@ -28,7 +26,6 @@ pub fn may_be_memory(partial: &str) -> bool {
 }
 
 /// Write a streaming answer as formatted Markdown while hiding internal memory lines.
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub struct LiveAnswer<'a, W: Write> {
     live: bool,
     view: MarkdownView<'a>,
@@ -45,7 +42,6 @@ impl<'a, W: Write> LiveAnswer<'a, W> {
         Self::with_lines(stream, theme, live, indent, term::terminal_lines)
     }
 
-    #[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
     pub fn with_lines(stream: W, theme: &'a Theme, live: bool, indent: usize, lines_fn: impl Fn() -> usize + 'a) -> Self {
         Self {
             live,
@@ -59,7 +55,6 @@ impl<'a, W: Write> LiveAnswer<'a, W> {
     }
 
     /// Add received text; `status` is shown under the live preview while streaming.
-    #[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
     pub fn write(&mut self, chunk: &str, status: &str) -> io::Result<()> {
         let combined = format!("{}{}", self.partial, chunk.replace('\r', ""));
         let mut parts: Vec<&str> = combined.split('\n').collect();
@@ -74,7 +69,6 @@ impl<'a, W: Write> LiveAnswer<'a, W> {
     }
 
     /// Flush any remaining partial line, close pending blocks/tables, and clear the live region.
-    #[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
     pub fn finish(&mut self) -> io::Result<()> {
         let rest = std::mem::take(&mut self.partial);
         let mut rows =
@@ -89,7 +83,6 @@ impl<'a, W: Write> LiveAnswer<'a, W> {
         self.region.into_inner()
     }
 
-    #[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
     fn emit(&mut self, rows: &[String], status: &str) -> io::Result<()> {
         // Hold blank rows until more visible text arrives so hidden memory lines never leave a gap.
         let mut ready = Vec::new();

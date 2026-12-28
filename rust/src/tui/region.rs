@@ -4,14 +4,12 @@ use std::io::{self, Write};
 
 use crate::term;
 
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub struct Region<W: Write> {
     stream: W,
     row: usize,
     open: bool,
 }
 
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 impl<W: Write> Region<W> {
     pub fn new(stream: W) -> Self {
         Self { stream, row: 0, open: false }

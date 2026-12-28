@@ -83,13 +83,11 @@ fn text(writing: &Writing, written: &str) -> String {
 }
 
 /// Whether a provider streams partial output incrementally to `stream.jsonl`.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by console live streaming once wired"))]
 pub fn supports_streaming(session: &Session, home: &Path, provider: &str) -> bool {
     writing(session, home, provider).is_some_and(|kind| !matches!(kind, Writing::AtOnce))
 }
 
 /// Partial text streamed so far for one attempt, read from the tail of `home/runs/<attempt>/stream.jsonl`.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by console live streaming once wired"))]
 pub fn partial_output(session: &Session, home: &Path, provider: &str, attempt: &str) -> String {
     let Some(kind) = writing(session, home, provider).filter(|kind| !matches!(kind, Writing::AtOnce)) else {
         return String::new();

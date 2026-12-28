@@ -13,33 +13,27 @@ pub const NAME_WIDTH: usize = 12;
 pub const DETAIL_COLUMN: usize = NAME_WIDTH + 5;
 
 /// Cursor and paste control sequences for interactive views. Only this module writes escape sequences.
-#[expect(dead_code, reason = "used by the interactive console in the next port step")]
+#[expect(dead_code, reason = "public escape constant matching chorastra.term.ESCAPE")]
 pub const ESCAPE: &str = "\x1b";
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub const HIDE_CURSOR: &str = "\x1b[?25l";
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub const SHOW_CURSOR: &str = "\x1b[?25h";
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub const CLEAR_DOWN: &str = "\x1b[J";
-#[expect(dead_code, reason = "used by the interactive console in the next port step")]
+#[cfg_attr(windows, expect(dead_code, reason = "used by POSIX terminal raw mode"))]
 pub const PASTE_ON: &str = "\x1b[?2004h";
-#[expect(dead_code, reason = "used by the interactive console in the next port step")]
+#[cfg_attr(windows, expect(dead_code, reason = "used by POSIX terminal raw mode"))]
 pub const PASTE_OFF: &str = "\x1b[?2004l";
 
 /// Move the cursor up by `rows`, or return an empty string for zero rows.
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub fn cursor_up(rows: usize) -> String {
     if rows > 0 { format!("\x1b[{rows}A") } else { String::new() }
 }
 
 /// Move the cursor right by `cells`, or return an empty string for zero cells.
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub fn cursor_right(cells: usize) -> String {
     if cells > 0 { format!("\x1b[{cells}C") } else { String::new() }
 }
 
 /// Remove ANSI SGR escape sequences (`\x1b[...m`) from `text`.
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub fn strip_ansi(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -173,7 +167,6 @@ fn columns() -> usize {
 }
 
 /// Resolve terminal height in rows, matching `shutil.get_terminal_size((80, 24)).lines`.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the interactive console once wired"))]
 pub fn terminal_lines() -> usize {
     let asked = given("LINES").trim().parse().ok().filter(|&n: &usize| n > 0);
     asked.or_else(console::rows).filter(|&n| n > 0).unwrap_or(24)
@@ -344,7 +337,6 @@ impl Theme {
     }
 
     /// Plain Unicode or ASCII fallback glyph for `icon`, without ANSI color codes.
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by the interactive console once wired"))]
     pub fn sym(&self, icon: Icon) -> String {
         self.safe(icon.look().0)
     }
@@ -516,7 +508,6 @@ impl Theme {
     }
 
     /// Sequence to clear the screen, or empty string when color is off.
-    #[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
     pub fn clear_screen(&self) -> &'static str {
         if self.has_color() { "\x1b[2J\x1b[H" } else { "" }
     }
@@ -596,7 +587,6 @@ impl Theme {
     }
 
     /// Word-wrap literal text to `width` cells without parsing Markdown, matching `Theme.wrap_plain`.
-    #[expect(dead_code, reason = "used by the interactive console prompt echo")]
     pub fn wrap_plain(&self, text: &str, width: usize, tone: Tone, bold: bool) -> Vec<String> {
         let clean = self.safe(text);
         let chars: Vec<char> = clean.chars().collect();
@@ -798,7 +788,6 @@ mod console {
         found.then(|| usize::try_from(info.window[2] - info.window[0] + 1).unwrap_or(0))
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by the interactive console once wired"))]
     pub fn rows() -> Option<usize> {
         let mut info = ScreenBuffer::default();
         // SAFETY: `info` has the layout of CONSOLE_SCREEN_BUFFER_INFO and lives during the call.
@@ -830,7 +819,6 @@ mod console {
         (unsafe { ioctl(1, WINDOW_SIZE, size.as_mut_ptr()) } == 0).then_some(size[1] as usize)
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "used by the interactive console once wired"))]
     pub fn rows() -> Option<usize> {
         let mut size = [0u16; 4];
         // SAFETY: `size` has the layout of `winsize` and lives during the call.

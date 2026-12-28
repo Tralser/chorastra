@@ -297,7 +297,6 @@ pub fn decode_windows_batch(records: &[WinRecord], high_surrogate: &mut Option<u
 }
 
 /// Abstract keyboard input source so `LineEditor` and `pick` can be tested deterministically without a console.
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub trait KeySource {
     fn start(&mut self, signals: bool) -> io::Result<()>;
     fn stop(&mut self);
@@ -310,7 +309,6 @@ pub trait KeySource {
 }
 
 /// Keyboard reader shared by the editor, pickers, and live answer watcher.
-#[expect(dead_code, reason = "used by the interactive console in the next port step")]
 pub struct Keys {
     inner: keys_os::Reader,
 }
@@ -321,19 +319,20 @@ impl Default for Keys {
     }
 }
 
-#[expect(dead_code, reason = "used by the interactive console in the next port step")]
 impl Keys {
     pub fn new() -> Self {
         Self { inner: keys_os::Reader::new() }
     }
 
     /// Enter raw mode with Ctrl+C delivered as `Key::CtrlC`; restored automatically on drop or panic.
+    #[expect(dead_code, reason = "RAII helper for standalone raw-mode callers")]
     pub fn enter(&mut self) -> io::Result<RawGuard<'_>> {
         self.start(false)?;
         Ok(RawGuard { keys: self })
     }
 
     /// Listen for Esc while output is streaming; Ctrl+C remains a normal interrupt that still restores the terminal.
+    #[expect(dead_code, reason = "RAII helper for standalone stream-watching callers")]
     pub fn watch(&mut self) -> io::Result<Watch<'_>> {
         self.start(true)?;
         Ok(Watch { keys: self })
@@ -421,14 +420,12 @@ impl Drop for Watch<'_> {
 
 /// Restore the terminal input mode, bracketed paste state, and cursor visibility unconditionally.
 /// Safe to call from a panic hook (under `panic = "abort"`) or signal / console control handler.
-#[expect(dead_code, reason = "used by panic hook and interactive console")]
 pub fn restore_terminal() {
     keys_os::restore_terminal();
 }
 
 static PANIC_HOOK: Once = Once::new();
 
-#[expect(dead_code, reason = "used when entering raw terminal mode")]
 fn install_panic_hook() {
     PANIC_HOOK.call_once(|| {
         let previous = std::panic::take_hook();

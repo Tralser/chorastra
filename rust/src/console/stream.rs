@@ -42,7 +42,6 @@ pub fn attempt_footer(status: &str, duration_s: Option<f64>, usage_json: &str, s
 
 /// Run one attempt in a worker thread while rendering partial Markdown output live.
 /// Esc or Ctrl+C cancels the attempt cleanly without terminating the console.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by console send once wired"))]
 #[expect(clippy::too_many_arguments, reason = "carries session, attempt, terminal stream, and optional key watcher")]
 pub fn stream_single_attempt<K: KeySource, W: Write>(
     session: &Session,

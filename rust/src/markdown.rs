@@ -45,7 +45,6 @@ impl<'a> MarkdownView<'a> {
         Self { theme, indent, pad: " ".repeat(indent), width, fence: None, table: Vec::new() }
     }
 
-    #[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
     pub fn in_fence(&self) -> bool {
         self.fence.is_some()
     }
@@ -64,7 +63,6 @@ impl<'a> MarkdownView<'a> {
     }
 
     /// Return rows for an unfinished line still arriving, without mutating parser state.
-    #[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
     pub fn preview(&self, partial: &str) -> Vec<String> {
         let mut scratch = Self {
             theme: self.theme,

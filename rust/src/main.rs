@@ -50,12 +50,20 @@ mod tui;
 mod unicode_tables;
 mod zip;
 
+use std::io::IsTerminal;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let words: Option<Vec<&str>> = args.iter().map(|a| a.to_str()).collect();
     if let Some(words) = words {
+        if words.is_empty()
+            && std::io::stdin().is_terminal()
+            && std::io::stdout().is_terminal()
+            && let Some(code) = console::loop_run::cmd_console(&[], &config::home(), false)
+        {
+            return code;
+        }
         if words == [send::local::ARGUMENT] {
             return send::local::run();
         }

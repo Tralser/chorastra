@@ -10,7 +10,6 @@ use crate::text::{is_digit, is_printable};
 
 /// One selectable row in an inline completion menu or picker.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub struct Choice {
     pub value: String,
     pub label: String,
@@ -25,7 +24,6 @@ impl Choice {
         Self { value: value.into(), label: String::new(), detail: String::new(), more: false }
     }
 
-    #[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
     pub fn shown_label(&self) -> &str {
         if self.label.is_empty() { &self.value } else { &self.label }
     }
@@ -33,7 +31,6 @@ impl Choice {
 
 /// Suggestions for the text between character offset `start` and the cursor.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub struct Menu {
     pub start: usize,
     pub items: Vec<Choice>,
@@ -41,14 +38,12 @@ pub struct Menu {
 
 /// Result returned by `pick`.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub enum Picked {
     One(String),
     Many(Vec<String>),
 }
 
 /// Pure case-insensitive filter matching `query` against `"{label} {value} {detail}"`.
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub fn filter_choices<'a>(choices: &'a [Choice], query: &str) -> Vec<&'a Choice> {
     let needle = casefold(query);
     choices
@@ -65,7 +60,6 @@ fn casefold(text: &str) -> String {
 }
 
 /// Pure rendering of menu rows, matching `chorastra.tui._menu_rows`.
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub fn menu_rows(
     theme: &Theme,
     items: &[Choice],
@@ -99,7 +93,6 @@ pub fn menu_rows(
 }
 
 /// Interactive picker options matching `chorastra.tui.pick`.
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by the interactive console in the next port step"))]
 pub struct Picker<'a> {
     pub title: &'a str,
     pub hint: &'a str,
@@ -120,7 +113,6 @@ pub fn pick<K: KeySource, W: Write>(
     pick_with_lines(keys, stream, theme, choices, options, term::terminal_lines)
 }
 
-#[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by tests and pick"))]
 pub fn pick_with_lines<K: KeySource, W: Write>(
     keys: &mut K,
     stream: W,

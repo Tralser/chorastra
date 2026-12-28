@@ -12,13 +12,10 @@ use crate::send::files::{Rules, git_command, real};
 use crate::send::quota::wait_for;
 use crate::tui::menu::Choice;
 
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the interactive console once wired"))]
 const EXCLUDED_DIRS: [&str; 4] = [".git", ".state", "node_modules", "__pycache__"];
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the interactive console once wired"))]
 const DEFAULT_LIMIT: usize = 15;
 
 /// Return up to 15 `@` mention autocomplete candidates matching `query`.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the interactive console once wired"))]
 pub fn list_mention_candidates(repo: Option<&Path>, query: &str, texts: &Texts, rules: Option<&Rules>) -> Vec<Choice> {
     let q = query.trim().trim_start_matches('@').to_lowercase();
     let base = [

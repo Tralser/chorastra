@@ -28,7 +28,7 @@ mod models;
 mod notes;
 mod permissions;
 mod plan;
-mod plan_run;
+pub mod plan_run;
 pub mod projects;
 pub mod quota;
 mod reassign;
@@ -88,6 +88,7 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
         ["reassign", ref args @ ..] => return reassign::reassign(args, &home(), plain),
         ["setup", ref args @ ..] => return setup::setup(args, &home(), plain),
         ["init" | "nuevo", ref args @ ..] => return init::init(args, &home(), plain),
+        ["console" | "consola", ref args @ ..] => return crate::console::loop_run::cmd_console(args, &home(), plain),
         _ => {}
     }
     if let Some(text) = decided(&rest, &home(), plain) {

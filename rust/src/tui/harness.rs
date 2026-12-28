@@ -82,6 +82,7 @@ fn dispatch(req: &Value) -> Value {
             let line = req["line"].as_str().unwrap_or_default();
             json!({"is_memory": is_memory_line(line), "may_be_memory": may_be_memory(line)})
         }
+        "console_run" => run_console_harness(req),
         other => json!({"error": format!("unknown op: {other}")}),
     }
 }
@@ -178,6 +179,7 @@ enum ScriptStep {
     Key(Key),
     Resize(usize, usize),
     Snapshot,
+    CancelAfterMs(u64),
 }
 
 struct SharedBuf(Rc<RefCell<Vec<u8>>>);
@@ -199,14 +201,18 @@ struct ScriptedKeys {
     lines: Rc<Cell<usize>>,
     buf: Rc<RefCell<Vec<u8>>>,
     snapshots: Rc<RefCell<Vec<String>>>,
+    watch_started: Option<std::time::Instant>,
 }
 
 impl KeySource for ScriptedKeys {
     fn start(&mut self, _signals: bool) -> io::Result<()> {
+        self.watch_started = Some(std::time::Instant::now());
         Ok(())
     }
 
-    fn stop(&mut self) {}
+    fn stop(&mut self) {
+        self.watch_started = None;
+    }
 
     fn get(&mut self, _timeout: Option<Duration>) -> Option<Key> {
         while let Some(step) = self.steps.pop_front() {
@@ -221,9 +227,23 @@ impl KeySource for ScriptedKeys {
                     let bytes = self.buf.borrow().clone();
                     self.snapshots.borrow_mut().push(String::from_utf8_lossy(&bytes).into_owned());
                 }
+                ScriptStep::CancelAfterMs(_) => {}
             }
         }
         Some(Key::CtrlC)
+    }
+
+    fn poll_cancel(&mut self) -> bool {
+        match self.steps.front() {
+            Some(ScriptStep::CancelAfterMs(ms)) => {
+                if self.watch_started.is_some_and(|at| at.elapsed() >= Duration::from_millis(*ms)) {
+                    self.steps.pop_front();
+                    return true;
+                }
+                false
+            }
+            _ => false,
+        }
     }
 }
 
@@ -241,6 +261,8 @@ fn parse_script(val: &Value) -> VecDeque<ScriptStep> {
                 steps.push_back(ScriptStep::Resize(arr[0].as_u64().unwrap_or(80) as usize, arr[1].as_u64().unwrap_or(24) as usize));
             } else if obj.get("snapshot").and_then(Value::as_bool) == Some(true) {
                 steps.push_back(ScriptStep::Snapshot);
+            } else if let Some(ms) = obj.get("cancel_after_ms").and_then(Value::as_u64) {
+                steps.push_back(ScriptStep::CancelAfterMs(ms));
             }
         }
     }
@@ -268,6 +290,7 @@ fn run_editor(req: &Value) -> Value {
         lines: Rc::clone(&lines),
         buf: Rc::clone(&buf),
         snapshots: Rc::clone(&snapshots),
+        watch_started: None,
     };
     let mut editor = LineEditor::new();
     editor.history =
@@ -330,7 +353,14 @@ fn run_pick(req: &Value) -> Value {
     let lines = Rc::new(Cell::new(req["lines"].as_u64().unwrap_or(24) as usize));
     let buf = Rc::new(RefCell::new(Vec::<u8>::new()));
     let snapshots = Rc::new(RefCell::new(Vec::<String>::new()));
-    let mut keys = ScriptedKeys { steps: parse_script(&req["keys"]), width, lines: Rc::clone(&lines), buf: Rc::clone(&buf), snapshots };
+    let mut keys = ScriptedKeys {
+        steps: parse_script(&req["keys"]),
+        width,
+        lines: Rc::clone(&lines),
+        buf: Rc::clone(&buf),
+        snapshots,
+        watch_started: None,
+    };
     let choices = parse_choices(&req["choices"]);
     let many_vec: Option<Vec<String>> =
         req.get("many").and_then(Value::as_array).map(|arr| arr.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect());
@@ -425,5 +455,92 @@ fn run_term_extras(req: &Value) -> Value {
         "cursor_right": cursor_right(req["right_n"].as_u64().unwrap_or(0) as usize),
         "clear_screen": theme.clear_screen(),
         "stripped": strip_ansi(req["ansi"].as_str().unwrap_or_default()),
+    })
+}
+
+fn run_console_harness(req: &Value) -> Value {
+    use crate::console::commands::Console;
+    use crate::console::state::{ConsoleState, remember};
+    use crate::session::Session;
+
+    let home = std::path::PathBuf::from(req["home"].as_str().unwrap_or_default());
+    let Some(session) = Session::open(&home) else {
+        return json!({"error": "could not open session"});
+    };
+    let base_theme = parse_theme(&req["theme"]);
+    let color = if !base_theme.has_color() {
+        Color::None
+    } else if req["theme"]["color_mode"].as_str() == Some("16") {
+        Color::Basic
+    } else {
+        Color::Full
+    };
+    let unicode = base_theme.has_unicode();
+    let width = Rc::new(Cell::new(base_theme.width));
+    let lines = Rc::new(Cell::new(req["lines"].as_u64().unwrap_or(24) as usize));
+    let buf = Rc::new(RefCell::new(Vec::<u8>::new()));
+    let snapshots = Rc::new(RefCell::new(Vec::<String>::new()));
+
+    let keys = ScriptedKeys {
+        steps: parse_script(&req["keys"]),
+        width: Rc::clone(&width),
+        lines: Rc::clone(&lines),
+        buf: Rc::clone(&buf),
+        snapshots: Rc::clone(&snapshots),
+        watch_started: None,
+    };
+    let providers: Vec<String> = req["providers"]
+        .as_array()
+        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+        .filter(|v: &Vec<String>| !v.is_empty())
+        .unwrap_or_else(|| vec!["auto".into()]);
+    let state = ConsoleState {
+        project: req["project"].as_str().unwrap_or("general").into(),
+        session: req["session"].as_str().unwrap_or("main").into(),
+        mode: req["mode"].as_str().unwrap_or("chat").into(),
+        providers,
+        model: req["model"].as_str().map(str::to_owned),
+        auditor: req["auditor"].as_str().map(str::to_owned),
+        folder: req["folder"].as_str().map(str::to_owned),
+        data: req["data"].as_str().unwrap_or("personal").into(),
+        ..ConsoleState::default()
+    };
+    let plain = color == Color::None;
+    let mut console = Console::new(home.clone(), session, state, plain, Some(keys), SharedBuf(Rc::clone(&buf)), |_| Ok(None));
+    console.is_tty = true;
+    let cli_calls = Rc::new(RefCell::new(Vec::<Vec<String>>::new()));
+    let cli_calls_c = Rc::clone(&cli_calls);
+    let preview_code = req["cli_code"].as_u64().unwrap_or(0) as u8;
+    console.set_cli_override(move |argv| {
+        cli_calls_c.borrow_mut().push(argv.to_vec());
+        preview_code
+    });
+    let width_c = Rc::clone(&width);
+    console.set_theme_fn(move || Theme::new(color, unicode, width_c.get()));
+    let lines_c = Rc::clone(&lines);
+    console.set_lines_fn(move || lines_c.get());
+    let code = console.loop_run();
+    if req["remember"].as_bool().unwrap_or(true) {
+        remember(&home, &console.state);
+    }
+    let stream = String::from_utf8_lossy(&buf.borrow()).into_owned();
+    let recorded_calls = cli_calls.borrow().clone();
+    json!({
+        "exit_code": code,
+        "stream": stream,
+        "cli_calls": recorded_calls,
+        "state": {
+            "project": console.state.project,
+            "session": console.state.session,
+            "mode": console.state.mode,
+            "providers": console.state.providers,
+            "model": console.state.model,
+            "auditor": console.state.auditor,
+            "folder": console.state.folder,
+            "data": console.state.data,
+            "last_task": console.state.last_task,
+            "last_agent_task": console.state.last_agent_task,
+            "last_plan_task": console.state.last_plan_task,
+        }
     })
 }

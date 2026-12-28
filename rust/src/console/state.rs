@@ -18,7 +18,6 @@ use crate::text::is_space;
 
 /// Current conversation state held by the interactive console.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the interactive console commands and loop in the next step"))]
 pub struct ConsoleState {
     pub project: String,
     pub session: String,
@@ -70,7 +69,6 @@ pub fn local_profiles(session: &Session, home: &Path) -> Vec<(String, String)> {
 }
 
 /// First configured local model profile, or `["auto"]` when none is configured.
-#[expect(dead_code, reason = "used by console startup in the next step")]
 pub fn default_providers(session: &Session, home: &Path) -> Vec<String> {
     match local_profiles(session, home).into_iter().next() {
         Some((name, _)) => vec![name],
@@ -93,7 +91,6 @@ pub fn providers_label(providers: &[String]) -> String {
     providers.iter().map(|name| provider_label(name)).collect::<Vec<_>>().join(", ")
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "used by console status bar and /p command once wired"))]
 pub fn provider_display(state: &ConsoleState, session: &Session, home: &Path) -> String {
     let base = providers_label(&state.providers);
     let model = state.model.clone().or_else(|| {
@@ -111,7 +108,6 @@ pub fn provider_display(state: &ConsoleState, session: &Session, home: &Path) ->
 
 /// Last choices remembered in `home/console.json`, filtered to values that are still valid.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-#[cfg_attr(not(test), expect(dead_code, reason = "used by console startup in the next step"))]
 pub struct Remembered {
     pub project: Option<String>,
     pub mode: Option<String>,
@@ -121,7 +117,6 @@ pub struct Remembered {
 
 /// Read `home/console.json` and return only the remembered project, mode, providers, and folder that are still usable.
 /// Matches `chorastra.console._remembered`.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by console startup in the next step"))]
 pub fn remembered(home: &Path, session: &Session) -> Remembered {
     let Ok(raw) = std::fs::read_to_string(home.join("console.json")) else {
         return Remembered::default();
@@ -162,7 +157,6 @@ pub fn remembered(home: &Path, session: &Session) -> Remembered {
 }
 
 /// Persist `project`, `mode`, `providers`, and `folder` to `home/console.json` in the exact Python format.
-#[cfg_attr(not(test), expect(dead_code, reason = "used on console exit in the next step"))]
 pub fn remember(home: &Path, state: &ConsoleState) {
     let keep = json!({
         "project": state.project,

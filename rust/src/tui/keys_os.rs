@@ -5,7 +5,6 @@
 //! (under `panic = "abort"`) or console control handler on both platforms.
 
 #[cfg(windows)]
-#[expect(dead_code, reason = "used by the interactive console in the next port step")]
 mod imp {
     use std::collections::VecDeque;
     use std::ffi::c_void;
@@ -162,7 +161,6 @@ mod imp {
 }
 
 #[cfg(not(windows))]
-#[expect(dead_code, reason = "used by the interactive console in the next port step")]
 mod imp {
     use std::cell::UnsafeCell;
     use std::collections::VecDeque;

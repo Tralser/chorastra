@@ -3,8 +3,10 @@
 //! Separated into pure state/banner/help modules, slash commands, sending & live streaming, post-run menus, and the
 //! main loop. Reuses `crate::tui`, `crate::commands::run`, `crate::engine::run`, and `crate::send::*`.
 
+pub mod after;
 pub mod banner;
 pub mod commands;
+pub mod loop_run;
 pub mod mentions;
 pub mod send;
 pub mod state;
@@ -13,7 +15,6 @@ pub mod stream;
 use crate::compare::likeness;
 
 pub const MODES: [&str; 5] = ["chat", "council", "audit", "plan", "agent"];
-#[cfg_attr(not(test), expect(dead_code, reason = "used by console commands and suggestions once wired"))]
 pub const DATA_LEVELS: [&str; 4] = ["public", "synthetic", "personal", "work"];
 
 /// One slash command entry shown in `/help` and completion menus: `(command, arg_hint, desc_key, needs_free_text)`.
@@ -80,7 +81,6 @@ pub const KEYS_HELP: &[(&str, &str)] = &[
     ("Ctrl+C", "console_key_exit"),
 ];
 
-#[cfg_attr(not(test), expect(dead_code, reason = "used by console /mode command once wired"))]
 pub fn mode_alias(raw: &str) -> &str {
     match raw {
         "agente" => "agent",
@@ -91,7 +91,6 @@ pub fn mode_alias(raw: &str) -> &str {
 }
 
 /// Closest match using Python `difflib.get_close_matches(word, possibilities, n=1, cutoff)` semantics.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by console unknown command and provider hints once wired"))]
 pub fn close_match<'a, I>(word: &str, candidates: I, cutoff: f64) -> Option<&'a str>
 where
     I: IntoIterator<Item = &'a str>,

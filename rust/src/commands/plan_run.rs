@@ -156,6 +156,42 @@ pub fn run(task: &str, args: &PlanArgs, home: &Path, is_plain: bool) -> Option<E
     })
 }
 
+/// Spend-limit warnings for all valid steps of a saved plan (matches `orchestrator.plan_spend_warnings`).
+pub fn spend_warnings(session: &Session, home: &Path, task: &str) -> Vec<String> {
+    let Some(rows) = session.db.query("SELECT kind, meta FROM tasks WHERE id=?", &[task.into()]).ok() else {
+        return Vec::new();
+    };
+    let Some(meta) = rows.first().filter(|row| row[0].text() == "plan").and_then(|row| object(&row[1])) else {
+        return Vec::new();
+    };
+    let Some(all) = meta.get("plan").and_then(|p| p.get("pasos")).and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let project = meta.get("project").and_then(Value::as_str).unwrap_or("general");
+    let Some(perm_all) = permissions::read(home) else { return Vec::new() };
+    let own = permissions::of(&perm_all, permissions::name(project).unwrap_or("general"));
+    let limit = own.get("umbral_tokens").and_then(Value::as_i64);
+    let Some(known) = plans::providers(session, home) else { return Vec::new() };
+    let texts = session.texts;
+    let mut out = Vec::new();
+    for one in all.iter().filter(|one| steps::is_valid(one)) {
+        let Some((n, executor, task_text)) = steps::parts(one) else { continue };
+        let Some(limit) = limit.filter(|_| !executor.starts_with("fake")) else { continue };
+        if !known.iter().any(|p| p.name == executor && p.commercial) {
+            continue;
+        }
+        let Some(fixed) = plans::fixed_cost(&session.db, executor) else { continue };
+        let total = if fixed.is_null() { None } else { fixed["tokens"].as_i64().map(|t| t + (length(task_text) / 4) as i64) };
+        if total.is_some_and(|t| t <= limit) {
+            continue;
+        }
+        let estimated = total.map_or_else(|| texts.get("perm_err_spend_unmeasured").to_owned(), |t| t.to_string());
+        let why = texts.with("perm_err_spend", &[("estimated", &estimated), ("threshold", &limit.to_string())]);
+        out.push(texts.with("cli_orq_spend_warn", &[("n", &n.to_string()), ("reason", &why)]));
+    }
+    out
+}
+
 /// The results of the steps that were done before, by their number.
 fn known_results(meta: &Map<String, Value>) -> Option<BTreeMap<i64, Value>> {
     let Some(all) = meta.get("step_results").filter(|all| is_set(Some(all))) else { return Some(BTreeMap::new()) };

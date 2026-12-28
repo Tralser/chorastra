@@ -134,7 +134,6 @@ fn paid_summary(session: &Session, home: &Path, access: Option<&AccessCache>, th
 
 /// What is left of each plan, window by window: `Claude 74% 5 h, 96% week`. Empty without readings.
 /// Matches `chorastra.console.quota_row`.
-#[expect(dead_code, reason = "used by the console live status row in the next step")]
 pub fn quota_row(session: &Session, home: &Path, names: &[&str], access: Option<&AccessCache>, theme: &Theme) -> String {
     let Some(providers) = plans::providers(session, home) else { return String::new() };
     let reserve = session.reserve().unwrap_or(5.0);
@@ -169,7 +168,6 @@ pub fn quota_row(session: &Session, home: &Path, names: &[&str], access: Option<
 
 /// Render the opening view: orbit emblem, ready models, and where the conversation is (0 tokens, instant).
 /// Matches `chorastra.console.render_banner`.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the console loop and /clear command in the next step"))]
 pub fn render_banner(state: &ConsoleState, session: &Session, home: &Path, access: Option<&AccessCache>, theme: &Theme) -> String {
     let texts = session.texts;
     let (paid, paid_ready) = paid_summary(session, home, access, theme);
@@ -214,7 +212,6 @@ pub fn render_banner(state: &ConsoleState, session: &Session, home: &Path, acces
 }
 
 /// Render the keys and grouped slash commands, matching `chorastra.console.render_help_box`.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the console /help command in the next step"))]
 pub fn render_help_box(session: &Session, theme: &Theme) -> String {
     let texts = session.texts;
     let look = Row { name_width: 12, name_tone: Tone::Cyan, detail_tone: Tone::Cream };
@@ -234,7 +231,6 @@ pub fn render_help_box(session: &Session, theme: &Theme) -> String {
 }
 
 /// Build the one-line prompt used when the interactive editor is unavailable.
-#[cfg_attr(not(test), expect(dead_code, reason = "used by the console plain-input fallback in the next step"))]
 pub fn format_prompt(state: &ConsoleState, session: &Session, theme: &Theme) -> String {
     let parts = [
         theme.style(&format!("{}/{}", state.project, state.session), Tone::Muted),
