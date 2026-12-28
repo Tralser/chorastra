@@ -1,0 +1,130 @@
+//! `chorastra init` (and its Spanish alias `nuevo`): diagnose a folder and apply approved setup proposals.
+
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::process::ExitCode;
+
+use super::given::{Given, Known};
+use super::{print, refuse};
+use crate::assistant::{ApplyError, Diagnosis, Outcome, apply, diagnose, resolve_folder};
+use crate::config;
+use crate::messages::Texts;
+use crate::send::files::Rules;
+use crate::term::{Icon, Row, Theme, Tone};
+use crate::text::is_space;
+
+const KNOWN: [Known; 4] = [("--approve", "approve", true), ("--aprobar", "approve", true), ("--yes", "yes", false), ("--si", "yes", false)];
+
+pub fn init(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
+    let given = Given::parse(words, 1..=1, &KNOWN)?;
+    config::sound(home)?;
+    let texts = Texts::of(config::language(home));
+    let root = resolve_folder(Path::new(given.places[0]))?;
+    let diag = diagnose(&root, texts)?;
+
+    let raw_approve = given.one("approve");
+    let approved = match raw_approve {
+        Some(raw) => parse_approve(raw)?,
+        None => BTreeSet::new(),
+    };
+    if approved.iter().any(|n| !diag.proposals.iter().any(|prop| prop.n == *n)) {
+        return None;
+    }
+
+    let confirmed = given.has("yes");
+    let outcomes = if confirmed && !approved.is_empty() {
+        // Re-diagnose immediately before writing so proposals reflect the folder's current state.
+        let fresh = diagnose(&root, texts)?;
+        if approved.iter().any(|n| !fresh.proposals.iter().any(|prop| prop.n == *n)) {
+            return None;
+        }
+        let rules = Rules::read(home)?;
+        match apply(&root, &fresh, &approved, &rules, texts) {
+            Ok(outcomes) => Some(outcomes),
+            Err(ApplyError::HandOver) => return None,
+            Err(ApplyError::Policy(why)) => return Some(refuse(&why, texts, plain)),
+            Err(ApplyError::Io(why)) => {
+                eprintln!("{why}");
+                return Some(ExitCode::from(1));
+            }
+        }
+    } else {
+        None
+    };
+
+    let theme = Theme::for_stdout(plain);
+    let mut out = render(&diag, texts, &theme);
+    if confirmed && approved.is_empty() {
+        out.push(String::new());
+        out.extend(theme.wrap(texts.get("cli_new_warn_yes_no_approve"), 2, Tone::Warn));
+    } else if raw_approve.is_some() && !confirmed {
+        out.push(String::new());
+        out.extend(theme.wrap(texts.get("cli_new_warn_approve_no_yes"), 2, Tone::Warn));
+    } else if let Some(outcomes) = outcomes {
+        append_results(&mut out, &outcomes, texts, &theme);
+    }
+    Some(print(&out.join("\n")))
+}
+
+fn parse_approve(raw: &str) -> Option<BTreeSet<usize>> {
+    let mut out = BTreeSet::new();
+    for part in raw.split(',') {
+        let part = part.trim_matches(is_space);
+        if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        out.insert(part.parse().ok()?);
+    }
+    Some(out)
+}
+
+fn render(diag: &Diagnosis, texts: &Texts, theme: &Theme) -> Vec<String> {
+    let status_label = texts.get(diag.status_key());
+    let status_tone = if diag.status == "ordenada" { Tone::Cyan } else { Tone::Warn };
+    let mut out = vec![theme.header(texts.get("cli_new_title"), status_label), String::new()];
+    out.extend(theme.wrap(&texts.with("cli_new_folder", &[("folder", &diag.folder)]), 2, Tone::Muted));
+    out.extend(theme.wrap(&texts.with("cli_new_status", &[("status", status_label)]), 2, status_tone));
+    out.push(String::new());
+    out.push(theme.section(texts.get("cli_new_findings")));
+    for finding in &diag.findings {
+        let icon = theme.icon(if finding.ok { Icon::Local } else { Icon::Error });
+        let look = Row { name_width: 0, name_tone: Tone::Cream, detail_tone: if finding.ok { Tone::Cream } else { Tone::Warn } };
+        out.extend(theme.row(&icon, "", &finding.text, &look));
+    }
+    out.push(String::new());
+    out.push(theme.section(texts.get("cli_new_proposals")));
+    if diag.proposals.is_empty() {
+        out.push(theme.nothing(texts.get("cli_new_none").trim_matches(is_space)));
+    }
+    let prop_look = Row { name_width: 4, name_tone: Tone::Brass, detail_tone: Tone::Cream };
+    for prop in &diag.proposals {
+        let type_label = texts.get(prop.kind.type_key());
+        let detail = format!("{type_label} {} {} {}", prop.path, theme.separator(), prop.reason);
+        out.extend(theme.row(&theme.icon(Icon::Warn), &format!("[{}]", prop.n), &detail, &prop_look));
+    }
+    out
+}
+
+fn append_results(out: &mut Vec<String>, outcomes: &[Outcome], texts: &Texts, theme: &Theme) {
+    out.push(String::new());
+    out.push(theme.section(texts.get("cli_new_result")));
+    for item in outcomes {
+        let icon = theme.icon(if item.done { Icon::Local } else { Icon::Error });
+        let look = Row { name_width: 4, name_tone: Tone::Brass, detail_tone: if item.done { Tone::Cyan } else { Tone::Error } };
+        out.extend(theme.row(&icon, &format!("[{}]", item.n), &item.detail, &look));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn approve_list_accepts_digits_and_rejects_noise() {
+        assert_eq!(parse_approve("1"), Some(BTreeSet::from([1])));
+        assert_eq!(parse_approve(" 1 , 3 , 1 "), Some(BTreeSet::from([1, 3])));
+        for bad in ["", " ", "1,x", ",1", "1,", "-1", "1.0", "١"] {
+            assert_eq!(parse_approve(bad), None, "{bad:?}");
+        }
+    }
+}

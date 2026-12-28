@@ -195,6 +195,7 @@ impl Server {
             "/api/image" => api::uploads::image(home, body),
             "/api/attach" => api::uploads::attach(home, request.header("x-nombre"), request.field("project").as_deref(), body),
             "/api/ficha" => api::write_brief(home, body),
+            "/api/project-init" => api::init::apply(home, body),
             "/api/project-bundle/import" => api::downloads::import(home, body, request.field("project").as_deref()),
             _ => None,
         };

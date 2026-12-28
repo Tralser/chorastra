@@ -18,6 +18,7 @@ pub mod duel;
 mod follow;
 mod given;
 mod handoff;
+mod init;
 mod lists;
 mod local_models;
 mod map;
@@ -83,6 +84,7 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
         ["local-models", ref args @ ..] => return local_models::models(args, &home(), plain),
         ["reassign", ref args @ ..] => return reassign::reassign(args, &home(), plain),
         ["setup", ref args @ ..] => return setup::setup(args, &home(), plain),
+        ["init" | "nuevo", ref args @ ..] => return init::init(args, &home(), plain),
         _ => {}
     }
     if let Some(text) = decided(&rest, &home(), plain) {

@@ -7,6 +7,7 @@ pub mod context;
 pub mod copies;
 pub mod downloads;
 mod health;
+pub mod init;
 pub mod later;
 mod metrics;
 mod places;
@@ -76,6 +77,7 @@ pub fn answer(around: &impl Surroundings, path: &str, field: &dyn Fn(&str) -> Op
         "/api/ficha" => brief::version(around.home(), &Some(text("project")).filter(|name| is_name(name))?, &text("version"))
             .map(|text| json!({"texto": text})),
         "/api/compare" => compared(&open()?, &text("task")),
+        "/api/project-init" => init::diagnose(around.home(), &text("path")),
         _ => chats::task(&open()?, path.strip_prefix("/api/task/")?),
     }
 }

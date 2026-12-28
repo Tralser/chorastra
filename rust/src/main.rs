@@ -7,6 +7,7 @@
 mod agent;
 mod api;
 mod asked;
+mod assistant;
 mod brief;
 mod bundle;
 mod chats;
