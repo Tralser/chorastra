@@ -474,28 +474,27 @@ class TestAccessAndQuotasBackground(RustServerCase):
             "codex": {"status": "ready", "usage": "ok"},
             "agy": {"status": "ready", "usage": "fail"},
         })
-        home = self.home(quota_auto_s=0.35, language="en")
+        # Interval 15s (first pass waits min(15, 2) = 2s): long enough to verify interval throttling on retry.
+        home = self.home(quota_auto_s=15.0, language="en")
         Store(home / "chorastra.db")
-        with patch.dict(os.environ, stubs.env({"CHORASTRA_TEST_QUOTA_HEARTBEAT_S": "0.7", "CHORASTRA_TEST_ACCESS_TTL_MS": "30000"})):
+        with patch.dict(os.environ, stubs.env({"CHORASTRA_TEST_QUOTA_HEARTBEAT_S": "1.2", "CHORASTRA_TEST_ACCESS_TTL_MS": "30000"})):
             srv = self.start(home)
         self.wait_until_ready(srv)
 
-        # Unauthenticated request must NOT count as a heartbeat; waiting > interval yields ZERO usage calls.
+        # Unauthenticated request must NOT count as a heartbeat; waiting > initial 2s yields ZERO usage calls.
         code_unauth, _, _ = http_request(srv[1], "/api/events?since=0")
         self.assertEqual(code_unauth, 403)
-        time.sleep(0.55)
+        time.sleep(2.3)
         self.assertEqual(stubs.calls(kind="usage"), [], "reader must not poll before a valid heartbeat")
         self.assertEqual(stubs.calls(kind="status"), [], "access must not poll before a valid heartbeat")
 
-        # Authenticated GET wakes the reader.
-        self.assertEqual(http_request(srv[1], "/api/events?since=0", token=srv[2])[0], 200)
-
+        # Authenticated GET wakes the reader (keep heartbeating until the first pass finishes).
         def done():
             _, st = http_json(srv[1], "/api/state", token=srv[2])
             auto = st.get("cuotas_auto") or {}
             return st if auto.get("pendiente") is False else None
 
-        state = _wait_until(done, timeout=10.0)
+        state = _wait_until(done, timeout=10.0, step=0.2)
         self.assertIsNotNone(state)
         lecturas = state["cuotas_auto"]["lecturas"]
         self.assertTrue(lecturas["claude"]["ok"])
@@ -511,7 +510,7 @@ class TestAccessAndQuotasBackground(RustServerCase):
         rows = Store(home / "chorastra.db").query("SELECT DISTINCT provider FROM quota_obs ORDER BY provider")
         self.assertEqual([r["provider"] for r in rows], ["claude", "codex"])
 
-        # Switching language drops failed readings (agy) and refreshes the error message in Spanish.
+        # Switching language drops failed readings (agy) and wakes reader immediately without re-reading claude/codex.
         code_lang, body_lang = http_json(srv[1], "/api/provider-setup", method="POST", token=srv[2], body={"action": "language", "language": "es"})
         self.assertEqual((code_lang, body_lang), (200, {"ok": True}))
 
@@ -520,13 +519,17 @@ class TestAccessAndQuotasBackground(RustServerCase):
             err = ((st.get("cuotas_auto") or {}).get("lecturas") or {}).get("agy", {}).get("error") or ""
             return err if err and err != en_err else None
 
-        es_err = _wait_until(agy_spanish, timeout=5.0)
+        es_err = _wait_until(agy_spanish, timeout=2.5)
         self.assertIsNotNone(es_err, "failed quota error was not refreshed in Spanish after language change")
+        self.assertEqual(len(stubs.calls("claude", "usage")), 1, "succeeded claude must not re-read before interval")
+        self.assertEqual(len(stubs.calls("codex", "usage")), 1, "succeeded codex must not re-read before interval")
+        self.assertEqual(len(stubs.calls("agy", "usage")), 2)
 
-        # Stop polling so heartbeat expires (>0.7s); verify reads stop completely.
-        time.sleep(0.85)
+        # Stop polling so heartbeat expires (>1.2s); trigger retry_failures via language switch -> ZERO new calls while closed.
+        time.sleep(1.35)
         before_closed = len(stubs.calls(kind="usage"))
-        time.sleep(0.65)
+        http_json(srv[1], "/api/provider-setup", method="POST", token=srv[2], body={"action": "language", "language": "en"})
+        time.sleep(0.4)
         self.assertEqual(len(stubs.calls(kind="usage")), before_closed, "reader kept polling after heartbeat expired")
 
     def test_claude_turn_guard_and_no_engine_and_zero_interval_and_standalone(self):
@@ -686,13 +689,30 @@ class TestLaterBackground(RustServerCase):
     @unittest.skipUnless(os.name == "nt", "Uses Windows rename-to-recorder pattern from TestCommands")
     def test_no_duplication_with_attached_worker_and_two_servers_on_same_db(self):
         stubs = StubClients(Path(self._make_tmp()), {"claude": {"status": "ready"}, "codex": {"status": "ready"}, "agy": {"status": "ready"}})
-        # 1) Rust server WITH attached Python worker: each message goes out ONCE (Python Sender is off when attached).
+        # 1) Rust server WITH attached Python worker: each message goes out ONCE and Python never starts later.Sender.
         home_att = self.home(quota_auto_s=0, allow_commercial=True)
         store_att = Store(home_att / "chorastra.db")
         out_att = home_att / "said_att.jsonl"
         out_att.touch()
-        srv = self._start_recorded(home_att, out_att, engine=sys.executable, extra_env=stubs.env())
+        spy_dir = Path(self._make_tmp())
+        py_later_log = spy_dir / "py_later.log"
+        (spy_dir / "sitecustomize.py").write_text(
+            "import os\n"
+            "try:\n"
+            "    from chorastra import later as _l\n"
+            "    _orig = _l.Sender.start\n"
+            "    def _spy(self):\n"
+            "        with open(os.environ['PY_LATER_LOG'], 'a', encoding='utf-8') as f: f.write('started\\n')\n"
+            "        return _orig(self)\n"
+            "    _l.Sender.start = _spy\n"
+            "except Exception:\n"
+            "    pass\n",
+            encoding="utf-8",
+        )
+        att_env = stubs.env({"PYTHONPATH": f"{spy_dir}{os.pathsep}{ROOT}", "PY_LATER_LOG": str(py_later_log)})
+        srv = self._start_recorded(home_att, out_att, engine=sys.executable, extra_env=att_env)
         self.wait_until_ready(srv)
+        self.assertFalse(py_later_log.exists(), "attached Python worker must not start later.Sender")
         for n in range(3):
             code, _ = http_json(
                 srv[1], "/api/later", method="POST", token=srv[2],

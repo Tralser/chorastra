@@ -37,6 +37,7 @@ struct State {
     visto: f64,
     ultima: HashMap<&'static str, Reading>,
     stopped: bool,
+    retry_now: bool,
 }
 
 pub struct QuotaReader {
@@ -74,10 +75,12 @@ impl QuotaReader {
         st.visto = clock::now();
     }
 
-    /// Drop failed readings so the next pass retries them (e.g. after a language change).
+    /// Drop failed readings so the next pass retries them immediately (e.g. after a language change).
     pub fn retry_failures(&self) {
         let mut st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         st.ultima.retain(|_, reading| reading.ok);
+        st.retry_now = true;
+        self.wake.notify_all();
     }
 
     /// Signal the background thread to exit promptly.
@@ -176,7 +179,9 @@ impl QuotaReader {
                 Duration::from_secs_f64(self.intervalo.min(limit).max(0.01))
             };
             let st = self.state.lock().unwrap_or_else(PoisonError::into_inner);
-            let (guard, _) = self.wake.wait_timeout_while(st, wait, |st| !st.stopped).unwrap_or_else(PoisonError::into_inner);
+            let (mut guard, _) =
+                self.wake.wait_timeout_while(st, wait, |st| !st.stopped && !st.retry_now).unwrap_or_else(PoisonError::into_inner);
+            guard.retry_now = false;
             if guard.stopped || !self.home.is_dir() {
                 break;
             }
