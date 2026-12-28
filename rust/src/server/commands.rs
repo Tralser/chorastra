@@ -79,24 +79,35 @@ pub fn run_for(home: &Path, args: &[String], patience: Duration) -> Option<Optio
     Some(Some((answer.code.unwrap_or(1), end.to_owned())))
 }
 
+/// Start a command that outlives the request, returning an error text when it is refused right away.
+pub fn start(home: &Path, args: &[String], recorded_failure: bool) -> Result<(), String> {
+    let texts = Texts::of(config::language(home));
+    let mut command = command(home, args).ok_or_else(|| texts.with("err_command_code", &[("code", "1")]))?;
+    let (log, start_at) = log(home).map_err(|error| error.to_string())?;
+    let since = now() - 1.0;
+    let stderr = log.try_clone().map_err(|error| error.to_string())?;
+    let child = command.stdout(Stdio::null()).stderr(stderr).spawn().map_err(|error| error.to_string())?;
+    let active = ActiveLaunch::enter();
+    let is_question = args.first().is_some_and(|name| name == "ask");
+    match ended(child, active, is_question.then(|| Db::open(&config::database(home), 1000).ok()).flatten(), since) {
+        None | Some(0) => Ok(()),
+        Some(AUDIT_FAILED) if recorded_failure => Ok(()),
+        Some(code) => {
+            let said = written(log, start_at);
+            let last = lines(&said).into_iter().rfind(|line| !is_blank(line) && !line.starts_with("warning"));
+            let coded = || texts.with("err_command_code", &[("code", &code.to_string())]);
+            Err(first(&last.map_or_else(coded, str::to_owned), 500).to_owned())
+        }
+    }
+}
+
 /// Start a command that goes on after the answer. One that is refused ends at once, and its reason goes to the window.
 pub fn launch(home: &Path, args: &[String]) -> Option<Response> {
-    let mut command = command(home, args)?;
-    let (log, start) = log(home).ok()?;
-    let since = now() - 1.0;
-    let child = command.stdout(Stdio::null()).stderr(log.try_clone().ok()?).spawn().ok()?;
-    let active = ActiveLaunch::enter();
+    command(home, args)?;
     let is_audited = args.iter().take_while(|arg| *arg != "--").any(|arg| arg == "--auditor");
-    let is_question = args.first().is_some_and(|name| name == "ask");
-    Some(match ended(child, active, is_question.then(|| Db::open(&config::database(home), 1000).ok()).flatten(), since) {
-        None | Some(0) => Response::json(202, &json!({"started": true})),
-        Some(AUDIT_FAILED) if is_audited => Response::json(202, &json!({"started": true})),
-        Some(code) => {
-            let said = written(log, start);
-            let last = lines(&said).into_iter().rfind(|line| !is_blank(line) && !line.starts_with("warning"));
-            let coded = || Texts::of(config::language(home)).with("err_command_code", &[("code", &code.to_string())]);
-            Response::error(400, first(&last.map_or_else(coded, str::to_owned), 500))
-        }
+    Some(match start(home, args, is_audited) {
+        Ok(()) => Response::json(202, &json!({"started": true})),
+        Err(error) => Response::error(400, &error),
     })
 }
 

@@ -1,4 +1,4 @@
-//! Messages that are sent at a later time. The engine sends them; here they are kept and withdrawn.
+//! Messages scheduled for later: add, cancel, and send immediately.
 
 use std::path::Path;
 
@@ -8,6 +8,7 @@ use super::{commands, requests};
 use crate::db::Cell;
 use crate::json::{is_set, line};
 use crate::server::http::Response;
+use crate::server::later::LaterSender;
 use crate::session::Session;
 use crate::{chats, clock, plans, send};
 
@@ -15,7 +16,7 @@ const MAX_WAITING: i64 = 20;
 const MAX_AHEAD_SECONDS: f64 = 14.0 * 86_400.0;
 const MARGIN_SECONDS: f64 = 60.0;
 
-pub fn act(home: &Path, body: &[u8]) -> Option<Response> {
+pub fn act(home: &Path, body: &[u8], sender: &LaterSender) -> Option<Response> {
     let Value::Object(payload) = serde_json::from_slice(body).ok()? else {
         return None;
     };
@@ -23,6 +24,7 @@ pub fn act(home: &Path, body: &[u8]) -> Option<Response> {
     match action {
         "add" => add(&Session::open(home)?, home, &payload),
         "cancel" => cancel(&Session::open(home)?, &payload),
+        "now" => send_now(&Session::open(home)?, home, &payload, sender),
         _ => None,
     }
 }
@@ -90,6 +92,22 @@ fn cancel(session: &Session, payload: &Map<String, Value>) -> Option<Response> {
     (updated.ok()? == 1).then(|| Response::json(200, &json!({"ok": true})))
 }
 
+fn send_now(session: &Session, home: &Path, payload: &Map<String, Value>, sender: &LaterSender) -> Option<Response> {
+    let identifier = payload.get("id")?.as_i64()?;
+    let now = clock::now();
+    let sql = "UPDATE scheduled SET state='waiting', error=NULL, provider=NULL, due_at=?, first_due_at=? \
+               WHERE id=? AND state IN ('waiting','failed')";
+    let updated = send::store::change(&session.db, || {
+        session.db.query(sql, &[Cell::Real(now), Cell::Real(now), Cell::Int(identifier)])?;
+        session.db.changed()
+    });
+    if updated.ok()? != 1 {
+        return None;
+    }
+    sender.tick_now(home);
+    Some(Response::json(200, &json!({"ok": true})))
+}
+
 fn validate_command(session: &Session, home: &Path, kind: &str, message: &Map<String, Value>) -> Option<()> {
     if kind == "ask" {
         requests::ask(home, message)?;
@@ -117,7 +135,7 @@ fn resolve_due<'a>(session: &Session, home: &Path, when: &'a Map<String, Value>,
 }
 
 /// When a paid provider can answer again, or its nearest renewal when it already can.
-fn renewal(session: &Session, home: &Path, name: &str, now: f64) -> Option<f64> {
+pub(crate) fn renewal(session: &Session, home: &Path, name: &str, now: f64) -> Option<f64> {
     let providers = plans::providers(session, home)?;
     let provider = providers.iter().find(|provider| provider.name == name)?;
     if !provider.commercial {

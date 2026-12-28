@@ -7,6 +7,7 @@
 pub mod access;
 pub mod commands;
 pub mod http;
+pub mod later;
 mod live;
 mod pages;
 pub mod quotas;
@@ -31,6 +32,7 @@ use crate::keeper;
 use crate::messages::Texts;
 use access::AccessCache;
 use http::{Request, Response};
+use later::LaterSender;
 use live::Live;
 use readiness::LocalReadiness;
 use worker::Worker;
@@ -52,6 +54,7 @@ pub struct Server {
     worker: Arc<Worker>,
     live: Arc<Live>,
     access: Arc<AccessCache>,
+    later: Arc<LaterSender>,
     compaction: Arc<CompactionState>,
     keeper: keeper::Stop,
 }
@@ -68,6 +71,7 @@ impl Server {
         let keeper = keeper::keep(home.into());
         let readiness = Arc::new(LocalReadiness::default());
         let access = Arc::new(AccessCache::default());
+        let later = LaterSender::start(home.into(), Arc::clone(&access));
         let server = Server {
             package: package_root.join("chorastra"),
             home: home.into(),
@@ -77,6 +81,7 @@ impl Server {
             worker,
             live: Arc::new(Live::new(home, Arc::clone(&readiness), Arc::clone(&access))),
             access,
+            later,
             compaction: Arc::new(CompactionState::new(readiness)),
             keeper,
         };
@@ -86,6 +91,7 @@ impl Server {
     /// Stop background threads cleanly when the server closes.
     pub fn stop(&self) {
         self.live.stop();
+        self.later.stop();
         self.keeper.stop();
     }
 
@@ -198,7 +204,7 @@ impl Server {
                 Value::String(action) if action == "budget" => api::settings::change_notes_budget(home, &asked),
                 _ => commands::run(home, &requests::memory(&asked)?),
             }),
-            "/api/later" => api::later::act(home, body),
+            "/api/later" => api::later::act(home, body, &self.later),
             "/api/run" => api::commands::run(home, body),
             "/api/context" => api::context::context(home, body),
             "/api/settings" => api::settings::write(home, body),

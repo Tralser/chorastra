@@ -149,12 +149,24 @@ impl LocalReadiness {
                 let this = Arc::clone(self);
                 let kept: HashSet<(String, String)> = targets.keys().cloned().collect();
                 std::thread::spawn(move || {
-                    let probed = probe_stale(stale, &excluded);
+                    let excluded_fn = |name: &str| excluded.contains(&name.to_lowercase());
+                    std::thread::scope(|scope| {
+                        for (key, (url, style)) in stale {
+                            let this = Arc::clone(&this);
+                            let excluded_ref = &excluded_fn;
+                            scope.spawn(move || {
+                                let ok_url = loopback_parts(&url).is_some();
+                                let models = if ok_url {
+                                    served(&key.0, &style, READINESS_PROBE, excluded_ref).unwrap_or_default()
+                                } else {
+                                    Vec::new()
+                                };
+                                let mut inner = this.inner.lock().unwrap_or_else(PoisonError::into_inner);
+                                inner.entries.insert(key, (Instant::now(), models));
+                            });
+                        }
+                    });
                     let mut inner = this.inner.lock().unwrap_or_else(PoisonError::into_inner);
-                    let done_at = Instant::now();
-                    for (key, models) in probed {
-                        inner.entries.insert(key, (done_at, models));
-                    }
                     inner.entries.retain(|key, _| kept.contains(key));
                     inner.refreshing = false;
                     inner.rounds += 1;

@@ -9,12 +9,16 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value};
 
+use crate::db::Db;
+use crate::plans::{self, Provider};
+use crate::send::client::executable;
 use crate::send::quota::{Access, check_access};
 
 pub const CLIENTS: [&str; 3] = ["claude", "codex", "agy"];
 
 const TTL: Duration = Duration::from_secs(60);
 const NO_PLAN_TTL: Duration = Duration::from_secs(3600);
+const RETRY_CLOSED: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 struct Inner {
@@ -130,6 +134,28 @@ impl AccessCache {
     /// Snapshot map of `account_key -> "signed_out" | "no_plan" | null` for `/api/state`.
     pub fn snapshot(&self) -> Map<String, Value> {
         CLIENTS.into_iter().map(|client| (client.to_owned(), self.reported(client).map_or(Value::Null, Value::from))).collect()
+    }
+
+    /// `signed_out`, `no_plan`, or `None` from cached state and recent DB refusals.
+    pub fn known(&self, db: &Db, provider: &Provider, now: f64) -> Option<&'static str> {
+        if !provider.commercial {
+            return None;
+        }
+        self.reported(&provider.account)
+            .or_else(|| plans::plan_was_refused(db, &provider.name, now).filter(|&refused| refused).map(|_| "no_plan"))
+    }
+
+    /// Like `known`, asking the client first when its cached state is stale (with a short retry when closed).
+    pub fn blocked(&self, db: &Db, provider: &Provider, now: f64) -> Option<&'static str> {
+        if provider.commercial
+            && let Some(client) = provider.client
+            && executable(client).is_some()
+        {
+            let max_age =
+                if matches!(self.known_state(client), Some(Access::SignedOut | Access::NoPlan)) { ttl().min(RETRY_CLOSED) } else { ttl() };
+            self.check(&[client], max_age);
+        }
+        self.known(db, provider, now)
     }
 }
 

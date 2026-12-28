@@ -16,8 +16,8 @@ use crate::session::Session;
 /// GET `/api/provider-setup`: live readiness of clients and local servers, plus active language.
 pub fn read(session: &Session, home: &Path, access: &AccessCache) -> Option<Value> {
     let mut data = inspect(session, home, true)?;
-    if let Some(paid) = data.get("paid").and_then(Value::as_array) {
-        for entry in paid {
+    if let Some(clients) = data.get("clients").and_then(Value::as_array) {
+        for entry in clients {
             if let (Some(name), Some(status)) = (entry.get("name").and_then(Value::as_str), entry.get("status").and_then(Value::as_str)) {
                 access.remember_status(name, status);
             }
