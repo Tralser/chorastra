@@ -13,7 +13,7 @@ use crate::bundle::import::{FILE_MAX, import_checked};
 use crate::chats::{is_invalid_name, is_name};
 use crate::disk;
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, Defer, Stop, py_repr_str};
 use crate::send::files::{Rules, real};
 use crate::session::Session;
 use crate::term::{Icon, Row, Theme, Tone};
@@ -26,7 +26,8 @@ pub fn write(project: &str, to: &str, is_sure: bool, session: &Session, home: &P
         return Err(Stop::refuse(session.texts, "cli_bundle_err_exists", &[("path", &path.to_string_lossy())]));
     }
     if is_invalid_name(project) {
-        return Err(Stop::install(home, "err_project", &[("name", project)]));
+        let shown = py_repr_str(project).defer()?;
+        return Err(Stop::install(home, "err_project", &[("name", &shown)]));
     }
     if !is_name(project) {
         return Err(Stop::Defer);

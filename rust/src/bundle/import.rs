@@ -189,7 +189,8 @@ impl Found {
             return Err(Stop::Defer);
         };
         if is_invalid_name(eff_project) {
-            return Err(Stop::install(home, "err_project", &[("name", eff_project)]));
+            let shown = py_repr_str(eff_project).defer()?;
+            return Err(Stop::install(home, "err_project", &[("name", &shown)]));
         }
         if !is_name(eff_project) {
             return Err(Stop::Defer);

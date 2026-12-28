@@ -15,7 +15,7 @@ use crate::config;
 use crate::db::{Db, Error};
 use crate::json::{is_set, pretty};
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, Defer, Stop, py_repr_str};
 use crate::permissions;
 use crate::review::apply::{Applied, Plan, Selection, is_safe, plan_checked, write_all};
 use crate::review::copy::Work;
@@ -219,10 +219,12 @@ fn selection_checked(home: &Path, args: &Args, files: &[File]) -> Answer<Selecti
     }
     for hunk in &args.hunks {
         let Some((file, id_str)) = hunk.rsplit_once(':') else {
-            return Err(Stop::install(home, "err_hunk_format", &[("value", hunk)]));
+            let shown = py_repr_str(hunk).defer()?;
+            return Err(Stop::install(home, "err_hunk_format", &[("value", &shown)]));
         };
         let Ok(id) = id_str.trim_matches(is_space).parse::<i64>() else {
-            return Err(Stop::install(home, "err_hunk_id", &[("value", hunk)]));
+            let shown = py_repr_str(hunk).defer()?;
+            return Err(Stop::install(home, "err_hunk_id", &[("value", &shown)]));
         };
         match out.iter_mut().find(|(path, _)| path == file) {
             Some((_, Some(ids))) => ids.push(id),

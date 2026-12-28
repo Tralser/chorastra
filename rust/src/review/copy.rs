@@ -13,7 +13,7 @@ use crate::db::Db;
 use crate::disk::patiently;
 use crate::json::{is_set, object};
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, Defer, Stop, py_repr_str};
 use crate::send::files::{Rules, git_command, inner_path, real};
 
 /// An agent's task that has a copy of its own.
@@ -148,12 +148,49 @@ impl Work {
             git(&["worktree", "remove", "--force", copy]);
         }
         if self.copy.exists() {
-            patiently(|| std::fs::remove_dir_all(&self.copy))?;
+            patiently(|| {
+                make_writable(&self.copy);
+                std::fs::remove_dir_all(&self.copy)
+            })?;
             if is_tree {
                 git(&["worktree", "prune"]);
             }
         }
         Ok(())
+    }
+}
+
+/// Clear read-only attributes inside a copy directory (e.g. Git objects on Windows) without following links.
+fn make_writable(root: &Path) {
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(path) = stack.pop() {
+        let Ok(meta) = std::fs::symlink_metadata(&path) else { continue };
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = meta.permissions().mode();
+            if mode & 0o200 == 0 {
+                let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode | 0o200));
+            }
+        }
+        #[cfg(windows)]
+        {
+            let mut perms = meta.permissions();
+            if perms.readonly() {
+                #[expect(
+                    clippy::permissions_set_readonly_false,
+                    reason = "Windows read-only attribute clearing before deleting a work copy"
+                )]
+                perms.set_readonly(false);
+                let _ = std::fs::set_permissions(&path, perms);
+            }
+        }
+        if meta.file_type().is_dir()
+            && !is_link(&path)
+            && let Ok(entries) = std::fs::read_dir(&path)
+        {
+            stack.extend(entries.flatten().map(|e| e.path()));
+        }
     }
 }
 
@@ -211,20 +248,24 @@ pub fn target(rules: &Rules, root: &Path, named: &str) -> Option<(PathBuf, Strin
 
 /// Checked version of `target` matching `workcopy._validate_target` in exact 8-step order.
 pub fn target_checked(home: &Path, rules: &Rules, root: &Path, rel: &str) -> Answer<(PathBuf, String)> {
+    let repr = |key| -> Answer<_> {
+        let shown = py_repr_str(rel).defer()?;
+        Err(Stop::install(home, key, &[("path", &shown)]))
+    };
     if rel.is_empty() || rel.starts_with(['/', '\\']) {
-        return Err(Stop::install(home, "err_selection_path", &[("path", rel)]));
+        return repr("err_selection_path");
     }
     let bytes = rel.as_bytes();
     let has_drive = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
     if has_drive && matches!(bytes.get(2), Some(b'/' | b'\\')) {
-        return Err(Stop::install(home, "err_selection_absolute", &[("path", rel)]));
+        return repr("err_selection_absolute");
     }
     if has_drive {
-        return Err(Stop::install(home, "err_selection_drive", &[("path", rel)]));
+        return repr("err_selection_drive");
     }
     let segments: Vec<&str> = rel.split(['/', '\\']).filter(|p| !p.is_empty()).collect();
     if segments.contains(&"..") {
-        return Err(Stop::install(home, "err_selection_parent", &[("path", rel)]));
+        return repr("err_selection_parent");
     }
     if segments.iter().any(|p| matches!(p.trim_end_matches([' ', '.']).to_lowercase().as_str(), ".git" | ".state")) {
         return Err(Stop::install(home, "sec_reserved_path_rejected", &[("path", rel)]));
@@ -235,14 +276,14 @@ pub fn target_checked(home: &Path, rules: &Rules, root: &Path, rel: &str) -> Ans
     let joined: PathBuf = segments.iter().filter(|&&p| p != ".").fold(root.to_path_buf(), |acc, p| acc.join(p));
     let resolved = resolve_best(&joined).defer()?;
     if !resolved.starts_with(root) || resolved == root {
-        return Err(Stop::install(home, "err_target_outside", &[("path", rel)]));
+        return repr("err_target_outside");
     }
     if !rules.allows(&resolved) || !rules.allows(&joined) {
-        return Err(Stop::install(home, "err_target_protected", &[("path", rel)]));
+        return repr("err_target_protected");
     }
     let posix: Vec<&str> = segments.into_iter().filter(|&p| p != ".").collect();
     if posix.is_empty() {
-        return Err(Stop::install(home, "err_target_outside", &[("path", rel)]));
+        return repr("err_target_outside");
     }
     if cfg!(windows) && posix.iter().any(|p| p.ends_with([' ', '.'])) {
         return Err(Stop::Defer);

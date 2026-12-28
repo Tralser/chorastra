@@ -7,10 +7,10 @@ use serde_json::{Value, json};
 
 use super::given::Given;
 use super::{Session, shown};
-use crate::chats::is_name;
+use crate::chats::{is_invalid_name, is_name};
 use crate::db::Cell;
 use crate::json::from_cell;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, Defer, Stop, py_repr_str};
 use crate::term::{Icon, Row, Theme, Tone};
 use crate::text::{fold, is_space, squeeze};
 
@@ -44,7 +44,11 @@ pub fn run(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
         return Err(Stop::install(home, "err_search_short", &[]));
     }
     let project = match given.one("project") {
-        Some(name) if !is_name(name) => return Err(Stop::install(home, "err_project", &[("name", name)])),
+        Some(name) if is_invalid_name(name) => {
+            let shown = py_repr_str(name).defer()?;
+            return Err(Stop::install(home, "err_project", &[("name", &shown)]));
+        }
+        Some(name) if !is_name(name) => return Err(Stop::Defer),
         Some(name) => Some(name.to_owned()),
         None => None,
     };

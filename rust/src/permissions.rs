@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use crate::chats::is_letter;
 use crate::disk;
 use crate::json::pretty;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, Defer, Stop, py_repr_str};
 
 pub const TOOLS: [&str; 5] = ["Read", "Glob", "Grep", "Edit", "Write"];
 /// What an agent may do, as the user writes it and as it is stored.
@@ -45,7 +45,8 @@ pub fn name(project: &str) -> Option<&str> {
 pub fn check_project<'a>(home: &Path, project: &'a str) -> Answer<&'a str> {
     let is_word = |ch: char| ch == '_' || ch.is_alphanumeric() || matches!(ch, '.' | '-');
     if project.is_empty() || project.chars().count() > 40 || !project.chars().all(is_word) {
-        return Err(Stop::install(home, "err_project", &[("name", project)]));
+        let shown = py_repr_str(project).defer()?;
+        return Err(Stop::install(home, "err_project", &[("name", &shown)]));
     }
     name(project).defer()
 }
@@ -111,7 +112,8 @@ pub fn options(client: &str, mode: &str, tools: Option<&[&str]>) -> Option<Vec<S
 /// Checked version of `options` matching `permissions.flags` refusals (`err_mode`, `err_tools_list`, `err_tools_empty`).
 pub fn options_checked(home: &Path, client: &str, mode: &str, tools: Option<&Value>) -> Answer<Vec<String>> {
     if !matches!(mode, "preguntar" | "lectura" | "edicion" | "plan") {
-        return Err(Stop::install(home, "err_mode", &[("mode", mode)]));
+        let shown = py_repr_str(mode).defer()?;
+        return Err(Stop::install(home, "err_mode", &[("mode", &shown)]));
     }
     let list: Option<Vec<&str>> = match tools {
         None | Some(Value::Null) => None,
@@ -128,7 +130,8 @@ pub fn options_checked(home: &Path, client: &str, mode: &str, tools: Option<&Val
     {
         let usual: &[&str] = if mode == "edicion" { &["Read", "Edit", "Write", "Glob", "Grep"] } else { &["Read", "Glob", "Grep"] };
         if !usual.iter().any(|t| chosen.contains(t)) {
-            return Err(Stop::install(home, "err_tools_empty", &[("mode", mode)]));
+            let shown = py_repr_str(mode).defer()?;
+            return Err(Stop::install(home, "err_tools_empty", &[("mode", &shown)]));
         }
     }
     options(client, mode, list.as_deref()).defer()

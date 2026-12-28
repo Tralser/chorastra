@@ -66,7 +66,8 @@ fn fill(template: &str, fields: &[(&str, &str)]) -> String {
         }
         let end = mark.find('}').map_or(mark.len(), |end| end + 1);
         let name = mark[..end].trim_matches(['{', '}']);
-        match fields.iter().find(|(field, _)| *field == name) {
+        let key = name.strip_suffix("!r").unwrap_or(name);
+        match fields.iter().find(|(field, _)| *field == key) {
             Some((_, value)) => out.push_str(value),
             None => out.push_str(&mark[..end]),
         }
@@ -89,5 +90,6 @@ mod tests {
     #[test]
     fn fields_are_filled_once_and_braces_can_be_written() {
         assert_eq!(fill("{a} and {b}: {{x}}", &[("a", "{b}"), ("b", "2")]), "{b} and 2: {x}");
+        assert_eq!(fill("Invalid: {name!r}", &[("name", "'bad/p'")]), "Invalid: 'bad/p'");
     }
 }

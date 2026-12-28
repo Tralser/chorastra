@@ -151,7 +151,8 @@ struct NoHooks(PathBuf);
 
 impl NoHooks {
     fn new() -> Option<Self> {
-        let folder = std::env::temp_dir().join(format!("chorastra-hooks-{}", unique().ok()?));
+        let suffix = format!("{}{}", unique().ok()?, &unique().ok()?[..2]);
+        let folder = std::env::temp_dir().join(format!("chorastra-hooks-{suffix}"));
         std::fs::create_dir(&folder).ok()?;
         Some(NoHooks(folder))
     }

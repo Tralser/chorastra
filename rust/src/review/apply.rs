@@ -170,16 +170,18 @@ impl Checkpoint {
             }
             folder = path.parent();
         }
-        let blobs = self.folder.join("blobs");
         if self.entries.is_empty() {
-            std::fs::create_dir_all(&blobs)?;
-            blobs.ancestors().take(4).for_each(disk::keep_private);
+            std::fs::create_dir_all(&self.folder)?;
+            self.folder.ancestors().take(3).for_each(disk::keep_private);
         }
         let name = step.before.as_ref().map(hash::whole);
-        if let (Some(name), Some(before)) = (&name, &step.before)
-            && !blobs.join(name).exists()
-        {
-            disk::replace(&blobs.join(name), before)?;
+        if let (Some(name), Some(before)) = (&name, &step.before) {
+            let blobs = self.folder.join("blobs");
+            std::fs::create_dir_all(&blobs)?;
+            disk::keep_private(&blobs);
+            if !blobs.join(name).exists() {
+                disk::replace(&blobs.join(name), before)?;
+            }
         }
         self.entries.push(json!({
             "path": step.file.path, "existed_before": step.before.is_some(), "before_sha256": name,

@@ -45,6 +45,17 @@ pub fn cmd_quota(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
         let source = given.one("source").unwrap_or("observación manual del usuario");
         let sql = "INSERT INTO quota_obs(provider,window,unit,remaining,resets_at,state,source,observed_at) VALUES(?,?,'%',?,?,?,?,?)";
         let cells = [provider.into(), text("window"), Cell::Real(left), text("resets"), state.into(), source.into(), Cell::Real(now())];
+        if !given.has("refresh") {
+            // Render inside the transaction so an unrenderable `resets_at` rolls back cleanly before deferring to Python.
+            return recorded(&session.db, || {
+                session.db.query(sql, &cells).ok()?;
+                quota(&session, &theme)
+            })
+            .defer();
+        }
+        if given.one("resets").is_some_and(|at| !at.is_empty() && moment(at).is_none()) {
+            return Err(Stop::Defer);
+        }
         recorded(&session.db, || {
             session.db.query(sql, &cells).ok()?;
             Some(String::new())
