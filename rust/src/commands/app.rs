@@ -59,6 +59,7 @@ pub fn run(with_window: bool, port: u16) -> Option<ExitCode> {
     while cfg!(windows) && profile.join("lockfile").exists() {
         std::thread::sleep(Duration::from_secs(1));
     }
+    server.stop();
     Some(ExitCode::SUCCESS)
 }
 

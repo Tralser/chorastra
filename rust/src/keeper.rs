@@ -1,7 +1,7 @@
 //! What the app does by itself while it is open: close the work whose program is gone, and make the daily safety copy.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::clock::now;
@@ -17,11 +17,29 @@ const COPY_EVERY: Duration = Duration::from_secs(3600);
 /// In seconds. An attempt that waits longer than this has nobody left to start it.
 const LOST_IN_QUEUE: f64 = 1800.0;
 
-/// Do it now and every minute, until the data folder is gone. A busy database or a full disk only means a later try.
-pub fn keep(home: Arc<Path>) {
+/// Handle that wakes and stops the keeper thread on server shutdown.
+pub struct Stop {
+    signal: Arc<(Mutex<bool>, Condvar)>,
+}
+
+impl Stop {
+    pub fn stop(&self) {
+        let mut stopped = self.signal.0.lock().unwrap_or_else(PoisonError::into_inner);
+        *stopped = true;
+        self.signal.1.notify_all();
+    }
+}
+
+/// Do it now and every minute, until stopped or the data folder is gone. A busy database or a full disk only means a later try.
+pub fn keep(home: Arc<Path>) -> Stop {
+    let signal = Arc::new((Mutex::new(false), Condvar::new()));
+    let bg = Arc::clone(&signal);
     std::thread::spawn(move || {
         let mut copied: Option<Instant> = None;
-        while home.is_dir() {
+        loop {
+            if *bg.0.lock().unwrap_or_else(PoisonError::into_inner) || !home.is_dir() {
+                break;
+            }
             // An old database waits until the engine brings it up to date.
             if let Some(session) = Session::open(&home) {
                 let _ = close_lost(&session.db, session.texts, now());
@@ -30,9 +48,14 @@ pub fn keep(home: Arc<Path>) {
                     let _ = copies::daily(&home);
                 }
             }
-            std::thread::sleep(EVERY);
+            let guard = bg.0.lock().unwrap_or_else(PoisonError::into_inner);
+            let (guard, _) = bg.1.wait_timeout_while(guard, EVERY, |stopped| !*stopped).unwrap_or_else(PoisonError::into_inner);
+            if *guard {
+                break;
+            }
         }
     });
+    Stop { signal }
 }
 
 /// Without this, a chat would seem to be working forever after the computer turns off in the middle of an answer.

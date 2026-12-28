@@ -11,21 +11,6 @@ from . import ui_routes
 from .ui import make_server, start_quota_reader
 
 
-def _get_live(h, _st, _qs, _root):
-    """What is known only in the memory of this process."""
-    readings = getattr(h.server, "cuotas", None)
-    return h._send(200, {
-        "cuotas_auto": readings.estado() if readings else None,
-    })
-
-
-def _get_retry_quotas(h, _st, _qs, _root):
-    """Drop failed automatic quota readings after a language change so their messages refresh."""
-    if getattr(h.server, "cuotas", None):
-        h.server.cuotas.reintentar_fallos()
-    return h._send(200, {"ok": True})
-
-
 def _get_children(h, _st, _qs, _root):
     """Whether the worker currently has any launched child commands still running."""
     h._reap()
@@ -34,8 +19,6 @@ def _get_children(h, _st, _qs, _root):
 
 # Questions of the Rust server in front of this one; the window never asks them.
 OWNER_ROUTES = {
-    "/api/live": _get_live,
-    "/api/retry-quotas": _get_retry_quotas,
     "/api/children": _get_children,
 }
 
@@ -66,7 +49,7 @@ def main():
     server, _ = make_server(0, Path(setup["home"]), token=setup["token"])
     server.supervised = True
     server.program = setup.get("program")           # the one in front of this one, which starts commands faster
-    reader = start_quota_reader(server, keeps_house=not attached, check_access=not attached)
+    reader = start_quota_reader(server, keeps_house=not attached, read_quotas=not attached)
     if attached:
         ui_routes.GET_ROUTES.update(OWNER_ROUTES)
         threading.Thread(target=leave_with_owner, args=(server, pipe), daemon=True).start()

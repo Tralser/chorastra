@@ -9,6 +9,7 @@ pub mod commands;
 pub mod http;
 mod live;
 mod pages;
+pub mod quotas;
 pub mod readiness;
 pub mod socket;
 pub mod worker;
@@ -52,6 +53,7 @@ pub struct Server {
     live: Arc<Live>,
     access: Arc<AccessCache>,
     compaction: Arc<CompactionState>,
+    keeper: keeper::Stop,
 }
 
 impl Server {
@@ -63,7 +65,7 @@ impl Server {
         let starting = Arc::clone(&worker);
         starting.prepare();
         std::thread::spawn(move || starting.finish());
-        keeper::keep(home.into());
+        let keeper = keeper::keep(home.into());
         let readiness = Arc::new(LocalReadiness::default());
         let access = Arc::new(AccessCache::default());
         let server = Server {
@@ -73,11 +75,18 @@ impl Server {
             token,
             codes: Mutex::default(),
             worker,
-            live: Arc::new(Live::new(Arc::clone(&readiness), Arc::clone(&access))),
+            live: Arc::new(Live::new(home, Arc::clone(&readiness), Arc::clone(&access))),
             access,
             compaction: Arc::new(CompactionState::new(readiness)),
+            keeper,
         };
         Ok((listener, Arc::new(server)))
+    }
+
+    /// Stop background threads cleanly when the server closes.
+    pub fn stop(&self) {
+        self.live.stop();
+        self.keeper.stop();
     }
 
     /// The address of the window, with a new code.
@@ -134,6 +143,7 @@ impl Server {
                 if path == "/api/app-status" {
                     return Ok(Response::json(200, &self.worker.status()));
                 }
+                self.live.heartbeat();
                 let field = |name: &str| request.field(name);
                 Ok(api::answer(self, path, &field)
                     .map(|value| Response::json(200, &value))
@@ -210,7 +220,7 @@ impl Server {
             "/api/attach" => api::uploads::attach(home, request.header("x-nombre"), request.field("project").as_deref(), body),
             "/api/ficha" => api::write_brief(home, body),
             "/api/project-init" => api::init::apply(home, body),
-            "/api/provider-setup" => api::setup::act(home, body, &self.worker),
+            "/api/provider-setup" => api::setup::act(home, body, || self.live.retry_quotas()),
             "/api/compaction" => api::compaction::act(home, body, &self.compaction),
             "/api/project-bundle/import" => api::downloads::import(home, body, request.field("project").as_deref()),
             _ => None,
@@ -261,13 +271,19 @@ impl Server {
     }
 }
 
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 impl api::Surroundings for Server {
     fn home(&self) -> &Path {
         &self.home
     }
 
     fn news(&self) -> Arc<Value> {
-        self.live.news(&self.home, &self.worker)
+        self.live.news(&self.home)
     }
 
     fn changed(&self, db: &Db, task: &str, updated_at: f64) -> Option<bool> {

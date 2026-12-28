@@ -188,13 +188,6 @@ impl Worker {
         false
     }
 
-    /// A question of this program to the worker. Nothing while it is not ready.
-    pub fn question(&self, target: &str, patience: Duration) -> Option<Value> {
-        let port = self.state().port?;
-        let answer = self.ask(port, "GET", target, &[], &[], patience).ok().filter(|answer| answer.status == 200)?;
-        serde_json::from_slice(&answer.body).ok()
-    }
-
     /// Whether the Python worker has any launched commands still running.
     /// Returns `Some(false)` when no worker is running, and `None` when a running worker cannot confirm safely.
     pub fn has_children(&self) -> Option<bool> {

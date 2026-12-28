@@ -28,10 +28,25 @@ impl Drop for Server {
     }
 }
 
+/// Codex rate limit windows plus whether the signed-in account showed any plan or credit access.
+pub struct Snapshot {
+    pub readings: Vec<Reading>,
+    pub has_plan: bool,
+}
+
+/// Nothing is asked but who it is and what is left: the methods that spend something are never called.
+pub fn read(texts: &Texts) -> Result<Snapshot, String> {
+    let answer = limits(texts)?;
+    let rows = readings(&answer);
+    let credits = &answer["rateLimits"]["credits"];
+    let has_plan = !rows.is_empty() || is_set(credits.get("hasCredits")) || is_set(credits.get("unlimited"));
+    Ok(Snapshot { readings: rows, has_plan })
+}
+
 /// Nothing is asked but who it is and what is left: the methods that spend something are never called.
 pub fn windows(texts: &Texts) -> Result<Vec<Reading>, String> {
-    let readings = readings(&limits(texts)?);
-    if readings.is_empty() { Err(texts.get("err_codex_no_windows").to_owned()) } else { Ok(readings) }
+    let snapshot = read(texts)?;
+    if snapshot.readings.is_empty() { Err(texts.get("err_codex_no_windows").to_owned()) } else { Ok(snapshot.readings) }
 }
 
 fn limits(texts: &Texts) -> Result<Value, String> {

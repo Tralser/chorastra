@@ -2,6 +2,7 @@
 
 use std::io::Read;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -22,6 +23,8 @@ use crate::session::Session;
 use crate::text::{is_space, one_decimal};
 
 const DAY: i64 = 86_400;
+/// Set if Claude `/usage` ever spends a model turn, so the process never calls it again.
+static CLAUDE_USAGE_OFF: AtomicBool = AtomicBool::new(false);
 
 pub struct Answer {
     /// Nothing when a signal ended it.
@@ -164,8 +167,27 @@ fn save(db: &Db, account: &str, source: &str, readings: &[Reading]) -> Result<()
     change(db, all).map_err(|error| error.to_string())
 }
 
+/// Read Claude quota windows into the database for the background reader. Zero tokens.
+pub fn refresh_claude(session: &Session) -> Result<(), String> {
+    let readings = claude(session.texts)?;
+    save(&session.db, "claude", "claude /usage", &readings)
+}
+
+/// Read Codex quota windows into the database and report whether the account has a plan. Zero tokens.
+pub fn refresh_codex(session: &Session, note_plan: impl FnOnce(bool)) -> Result<(), String> {
+    let snapshot = codex::read(session.texts)?;
+    note_plan(snapshot.has_plan);
+    if snapshot.readings.is_empty() {
+        return Err(session.texts.get("err_codex_no_windows").to_owned());
+    }
+    save(&session.db, "codex", "codex app-server account/rateLimits/read", &snapshot.readings)
+}
+
 /// `--safe-mode` keeps hooks and plugins out. A client that does not know it refuses before sending anything.
 fn claude(texts: &Texts) -> Result<Vec<Reading>, String> {
+    if CLAUDE_USAGE_OFF.load(Ordering::Acquire) {
+        return Err(texts.get("err_claude_usage_turn").to_owned());
+    }
     let args = ["-p", "/usage", "--safe-mode", "--tools", "", "--model", "haiku", "--output-format", "json", "--no-session-persistence"];
     let failed = |detail: &str| texts.with("err_claude_usage", &[("detail", detail)]);
     let answer = answer("claude", &args, Duration::from_secs(30), true).ok_or_else(|| failed(""))?;
@@ -176,6 +198,7 @@ fn claude(texts: &Texts) -> Result<Vec<Reading>, String> {
         return Err(failed(&why.chars().skip(skipped).collect::<String>()));
     };
     if is_set(result.get("num_turns")) || is_set(result["usage"].get("output_tokens")) {
+        CLAUDE_USAGE_OFF.store(true, Ordering::Release);
         return Err(texts.get("err_claude_usage_turn").to_owned());
     }
     let readings = claude_windows(result["result"].as_str().unwrap_or_default(), now() as i64);

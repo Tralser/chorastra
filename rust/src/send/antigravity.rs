@@ -79,6 +79,24 @@ pub fn read(session: &Session) -> Result<(), String> {
     keep(&session.db, &readings).map_err(|error| failed(&error.to_string()))
 }
 
+/// Read Antigravity quota for the background reader, formatting errors identically to `router.refresh_agy`.
+pub fn refresh(session: &Session) -> Result<(), String> {
+    let Some(answer) = answer("agy", &["usage"], Duration::from_secs(60), true) else {
+        return Err(session.texts.with("err_agy_usage", &[("code", "-1"), ("rows", "0"), ("detail", "")]));
+    };
+    let readings = windows(&answer.output);
+    if answer.code != Some(0) || readings.is_empty() {
+        let raw = if answer.errors.is_empty() { &answer.output } else { &answer.errors };
+        let skipped = raw.chars().count().saturating_sub(200);
+        let detail: String = raw.chars().skip(skipped).collect();
+        return Err(session.texts.with(
+            "err_agy_usage",
+            &[("code", &answer.code.unwrap_or(-1).to_string()), ("rows", &readings.len().to_string()), ("detail", &detail)],
+        ));
+    }
+    keep(&session.db, &readings).map_err(|error| error.to_string())
+}
+
 fn keep(db: &Db, readings: &[Reading]) -> Result<(), Error> {
     change(db, || readings.iter().try_for_each(|reading| observe(db, "agy", SOURCE, reading)))?;
     let Some(mark) = mark(readings) else { return Ok(()) };
