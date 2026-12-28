@@ -59,7 +59,7 @@ pub fn gather(
     notes: &mut Notes,
 ) -> Option<Gathered> {
     if !args.has("files") {
-        return Some(Gathered::default());
+        return Some(Gathered { names_files: !args.files.is_empty(), ..Gathered::default() });
     }
     let repo_arg = Path::new(args.repo.unwrap_or("."));
     let mut want_map = args.map;
