@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use super::given::Given;
 use super::print;
 use crate::brief;
-use crate::chats::{is_invalid_name, is_name};
+use crate::chats::is_name;
 use crate::json::line;
 use crate::messages::Texts;
 use crate::outcome::{Answer, Defer, Stop};
@@ -30,11 +30,8 @@ pub fn brief(words: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
     };
     let project = given.places[0];
     // Pre-ctx() checks match `brief_cli.cmd_ficha`: no config.json or database is touched on refusal.
-    if is_invalid_name(project) {
-        return Err(Stop::install(home, "cli_ficha_err_project", &[]));
-    }
     if !is_name(project) {
-        return Err(Stop::Defer);
+        return Err(Stop::install(home, "cli_ficha_err_project", &[]));
     }
     if given.one("version").is_some() && action != "view" {
         return Err(Stop::install(home, "cli_ficha_err_version_action", &[]));

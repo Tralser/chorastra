@@ -10,10 +10,10 @@ use super::{print, said};
 use crate::assistant::is_link;
 use crate::bundle::export::Bundle;
 use crate::bundle::import::{FILE_MAX, import_checked};
-use crate::chats::{is_invalid_name, is_name};
+use crate::chats::check_name;
 use crate::disk;
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop, py_repr_str};
+use crate::outcome::{Answer, Defer, Stop};
 use crate::send::files::{Rules, real};
 use crate::session::Session;
 use crate::term::{Icon, Row, Theme, Tone};
@@ -25,13 +25,7 @@ pub fn write(project: &str, to: &str, is_sure: bool, session: &Session, home: &P
     if is_sure && path.exists() {
         return Err(Stop::refuse(session.texts, "cli_bundle_err_exists", &[("path", &path.to_string_lossy())]));
     }
-    if is_invalid_name(project) {
-        let shown = py_repr_str(project).defer()?;
-        return Err(Stop::install(home, "err_project", &[("name", &shown)]));
-    }
-    if !is_name(project) {
-        return Err(Stop::Defer);
-    }
+    check_name(home, project, "err_project")?;
     let bundle = Bundle::of(session, home, project, &[]).defer()?;
     if !is_sure {
         return Ok(print(&preview(&bundle.preview, Some(&path.to_string_lossy()), session.texts, theme)));

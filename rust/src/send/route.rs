@@ -58,12 +58,7 @@ pub struct Wish<'a> {
     pub has_images: bool,
 }
 
-/// Choose one provider. Nothing when the engine has to decide or to explain that there is none.
-pub fn route(session: &Session, home: &Path, known: &[Provider], wish: &Wish) -> Option<Route> {
-    route_checked(session, home, known, wish).ok()
-}
-
-/// Checked version of `route` matching `router.route(..., n=1)`.
+/// Choose one provider, matching `router.route(..., n=1)`.
 pub fn route_checked(session: &Session, home: &Path, known: &[Provider], wish: &Wish) -> Answer<Route> {
     let (mut names, reasons) = route_n_checked(session, home, known, wish, 1)?;
     let name = names.drain(..).next().defer()?;

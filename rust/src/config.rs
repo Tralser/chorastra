@@ -10,6 +10,7 @@ use crate::engine;
 use crate::messages::Texts;
 use crate::outcome::{Answer, Defer, Stop, py_repr_value};
 use crate::send::files::real;
+use crate::send::local::Address;
 
 fn absolute(name: &str) -> Option<PathBuf> {
     env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute())
@@ -117,17 +118,8 @@ pub fn checked(home: &Path) -> Answer<Map<String, Value>> {
         }
     }
     if let Some(providers) = settings.get("providers").and_then(Value::as_object) {
-        let mut bad = Vec::new();
         for (name, provider) in providers {
-            if let Err(err) = check_provider(texts, name, provider) {
-                bad.push(err);
-            }
-        }
-        // `serde_json::Map` sorts keys alphabetically while Python keeps insertion order: defer if two providers fail.
-        match bad.len() {
-            0 => {}
-            1 => return Err(bad.remove(0)),
-            _ => return Err(Stop::Defer),
+            check_provider(texts, name, provider)?;
         }
     }
     if let Some(models) = settings.get("local_models") {
@@ -207,7 +199,7 @@ pub fn check_loopback_url(home: &Path, url: &str) -> Answer<()> {
     if url.contains(crate::text::is_space) {
         return Err(Stop::install(home, "err_local_url", &[]));
     }
-    if !sound_address(url) {
+    if Address::of(url).is_none() {
         return Err(Stop::install(home, "err_local_url_parts", &[]));
     }
     Ok(())
@@ -244,7 +236,6 @@ pub fn owner_rules_checked(home: &Path, list: &str) -> Answer<HashSet<String>> {
             failures.push(Stop::install(home, "err_protection_file", &[("path", shown), ("detail", "expected a JSON object")]));
             continue;
         };
-        let mut failed = false;
         for key in ["components", "excluded_local_models"] {
             let entries = match obj.get(key) {
                 None => &[][..],
@@ -252,14 +243,12 @@ pub fn owner_rules_checked(home: &Path, list: &str) -> Answer<HashSet<String>> {
                 Some(_) => {
                     let detail = format!("{key} must be a list of nonempty strings");
                     failures.push(Stop::install(home, "err_protection_file", &[("path", shown), ("detail", &detail)]));
-                    failed = true;
                     break;
                 }
             };
             if entries.iter().any(|item| item.as_str().is_none_or(str::is_empty)) {
                 let detail = format!("{key} must be a list of nonempty strings");
                 failures.push(Stop::install(home, "err_protection_file", &[("path", shown), ("detail", &detail)]));
-                failed = true;
                 break;
             }
             if key == list {
@@ -270,31 +259,12 @@ pub fn owner_rules_checked(home: &Path, list: &str) -> Answer<HashSet<String>> {
                 }
             }
         }
-        let _ = failed;
     }
     match failures.len() {
         0 => Ok(names),
         1 => Err(failures.remove(0)),
         _ => Err(Stop::Defer),
     }
-}
-
-/// A server on this computer: `http://127.0.0.1:PORT/path` or `http://localhost:PORT/path`. Port 8080 is never used.
-fn sound_address(url: &str) -> bool {
-    let Some(rest) = ["http://127.0.0.1", "http://localhost", "http://[::1]"].iter().find_map(|host| url.strip_prefix(host)) else {
-        return false;
-    };
-    let (port_str, path) = match rest.strip_prefix(':') {
-        Some(after) => {
-            let end = after.find('/').unwrap_or(after.len());
-            (&after[..end], &after[end..])
-        }
-        None if rest.is_empty() || rest.starts_with('/') => ("", rest),
-        None => return false,
-    };
-    let port_ok =
-        port_str.is_empty() || (port_str.bytes().all(|b| b.is_ascii_digit()) && port_str.parse::<u16>().is_ok_and(|port| port != 8080));
-    port_ok && !path.contains(['?', '#', '@']) && !url.contains(crate::text::is_space)
 }
 
 #[cfg(test)]

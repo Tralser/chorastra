@@ -5,18 +5,14 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
-use crate::chats::is_name;
 use crate::server::http::Response;
 use crate::session::Session;
 use crate::templates::{self, BODY_MAX, fields, key};
 use crate::text::{is_blank, is_space, length};
 
 pub fn list(session: &Session, project: &str) -> super::ApiAnswer<Value> {
-    if crate::chats::is_invalid_name(project) {
+    if !crate::chats::is_name(project) {
         return Err(super::ApiErr::bad(session.texts, "template_invalid_project", &[]));
-    }
-    if !is_name(project) {
-        return Err(super::ApiErr::Defer);
     }
     let sql = "SELECT name, body FROM project_templates WHERE project = ? ORDER BY name_key";
     let rows = session.db.query(sql, &[project.into()]).map_err(|e| super::ApiErr::unexpected(session.texts, e))?;
@@ -42,11 +38,8 @@ fn act_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
         return Err(super::ApiErr::bad(texts, "template_invalid_action", &[]));
     }
     let project = asked.get("project").and_then(Value::as_str).unwrap_or("");
-    if crate::chats::is_invalid_name(project) {
+    if !crate::chats::is_name(project) {
         return Err(super::ApiErr::bad(texts, "template_invalid_project", &[]));
-    }
-    if !is_name(project) {
-        return Err(super::ApiErr::Defer);
     }
     let raw_name = asked.get("name").and_then(Value::as_str).unwrap_or("");
     let Some(name_key) = key_checked(raw_name, texts)? else {

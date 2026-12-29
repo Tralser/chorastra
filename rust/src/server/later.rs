@@ -15,6 +15,7 @@ use crate::api::{commands as api_commands, later as api_later, requests};
 use crate::clock;
 use crate::db::{Cell, Db};
 use crate::engine;
+use crate::messages::Texts;
 use crate::plans;
 use crate::send;
 use crate::send::quota::wait_for;
@@ -132,8 +133,10 @@ fn argv_of(session: &Session, home: &Path, kind: &str, body: &Map<String, Value>
 
 /// The command according to the engine, or why the message cannot go out: a file that is gone, a provider that was
 /// removed. Nothing when the engine does not answer.
-fn ask_engine(home: &Path, id: i64) -> Option<Result<Vec<String>, String>> {
-    let root = engine::package_root()?;
+fn ask_engine(home: &Path, id: i64, texts: &Texts) -> Option<Result<Vec<String>, String>> {
+    let Some(root) = engine::package_root() else {
+        return Some(Err(texts.get("err_python_engine_missing").to_owned()));
+    };
     let mut command = engine::python_command(&root);
     command.args(["-B", "-m", "chorastra.scheduled_command", &id.to_string()]).env("CHORASTRA_HOME", home);
     let answer = wait_for(command, ENGINE, true).filter(|answer| answer.code == Some(0))?;
@@ -199,7 +202,7 @@ where
         let built = match argv_of(&session, home, kind, &body) {
             Ok(argv) => Some(Ok(argv)),
             Err(crate::api::ApiErr::Http(_, error)) => Some(Err(error)),
-            Err(crate::api::ApiErr::Defer) => ask_engine(home, id),
+            Err(crate::api::ApiErr::Defer) => ask_engine(home, id, session.texts),
         };
         let argv = match built {
             Some(Ok(argv)) => argv,

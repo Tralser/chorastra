@@ -4,7 +4,7 @@ use std::path::Path;
 
 use super::given::Given;
 use super::said;
-use crate::chats::{is_invalid_name, is_name};
+use crate::chats::is_name;
 use crate::messages::Texts;
 use crate::outcome::{Answer, Defer, Stop};
 use crate::session::Session;
@@ -29,11 +29,8 @@ pub fn template(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
     let (db, texts) = (&session.db, session.texts);
     let theme = Theme::for_stdout(plain);
     let project = given.one("project").unwrap_or("general");
-    if is_invalid_name(project) {
-        return Err(Stop::refuse(texts, "template_invalid_project", &[]));
-    }
     if !is_name(project) {
-        return Err(Stop::Defer);
+        return Err(Stop::refuse(texts, "template_invalid_project", &[]));
     }
     let done = |key, name| Ok(said(&theme, texts.get("cli_template_title"), project, &texts.with(key, &[("name", name)]), Tone::Cyan));
     match (*action, given.places.as_slice()) {

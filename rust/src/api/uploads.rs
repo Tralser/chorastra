@@ -12,7 +12,6 @@ use crate::config;
 use crate::disk;
 use crate::knowledge;
 use crate::messages::Texts;
-use crate::outcome::py_repr_str;
 use crate::send::{files, hash, project};
 use crate::server::http::{Response, unquote};
 use crate::text;
@@ -133,13 +132,7 @@ fn validate_content(body: &[u8], texts: &Texts) -> Result<(), String> {
 }
 
 fn add_to_knowledge(home: &Path, proj: &str, src: &Path, body: &[u8], texts: &Texts) -> super::ApiAnswer<serde_json::Value> {
-    if chats::is_invalid_name(proj) {
-        let shown = py_repr_str(proj).ok_or(super::ApiErr::Defer)?;
-        return Err(super::ApiErr::bad(texts, "err_project", &[("name", &shown)]));
-    }
-    if !chats::is_name(proj) {
-        return Err(super::ApiErr::Defer);
-    }
+    chats::check_name(home, proj, "err_project").map_err(super::ApiErr::from_stop)?;
     let rules = files::Rules::read_checked(home).map_err(super::ApiErr::from_stop)?;
     let name = src.file_name().and_then(|n| n.to_str()).ok_or(super::ApiErr::Defer)?;
     let resolved = files::real(src).ok_or(super::ApiErr::Defer)?;

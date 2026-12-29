@@ -33,7 +33,7 @@ use serde_json::{Value, json};
 
 use crate::asked;
 use crate::brief;
-use crate::chats::{is_invalid_name, is_name};
+use crate::chats::check_name;
 use crate::clock::now;
 use crate::commands::{duel, search, today};
 use crate::compare::compare;
@@ -101,33 +101,21 @@ pub fn open_session(home: &Path) -> ApiAnswer<Session> {
     Session::open_checked(home).map_err(ApiErr::from_stop)
 }
 
-/// Parse a base-10 integer like Python `int(raw)`, returning `400 invalid literal for int() with base 10: ...` on failure.
-pub fn py_int(raw: &str) -> ApiAnswer<i64> {
+/// A whole number as `int()` of Python reads it: with spaces around it, a sign, and single `_` between digits.
+fn whole(raw: &str) -> Option<i64> {
     let trimmed = raw.trim_matches(is_space);
     let digits = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
-    if !digits.is_empty()
-        && digits.bytes().all(|b| b.is_ascii_digit())
-        && let Ok(n) = trimmed.parse::<i64>()
-    {
+    let is_sound = digits.split('_').all(|group| !group.is_empty() && group.bytes().all(|b| b.is_ascii_digit()));
+    trimmed.replace('_', "").parse().ok().filter(|_| is_sound)
+}
+
+/// Parse a base-10 integer like Python `int(raw)`, returning `400 invalid literal for int() with base 10: ...` on failure.
+pub fn py_int(raw: &str) -> ApiAnswer<i64> {
+    if let Some(n) = whole(raw) {
         return Ok(n);
     }
     let shown = py_repr_str(raw).ok_or(ApiErr::Defer)?;
     Err(ApiErr::Http(400, format!("invalid literal for int() with base 10: {shown}")))
-}
-
-/// Python `repr()` for simple JSON values (`None`, `True`, `False`, numbers, strings).
-pub fn py_repr_value(value: &Value) -> Option<String> {
-    match value {
-        Value::Null => Some("None".to_owned()),
-        Value::Bool(b) => Some(if *b { "True" } else { "False" }.to_owned()),
-        Value::Number(n) => n
-            .as_i64()
-            .map(|v| v.to_string())
-            .or_else(|| n.as_u64().map(|v| v.to_string()))
-            .or_else(|| n.as_f64().filter(|f| f.is_finite()).map(crate::json::float)),
-        Value::String(s) => py_repr_str(s),
-        _ => None,
-    }
 }
 
 /// What an answer can ask to the server that needs it.
@@ -239,13 +227,7 @@ fn read_brief(home: &Path, project: &str, version: &str) -> ApiAnswer<Value> {
     if !brief::is_version(version) {
         return Err(ApiErr::bad(texts, "err_brief_version", &[]));
     }
-    if is_invalid_name(project) {
-        let shown = py_repr_str(project).ok_or(ApiErr::Defer)?;
-        return Err(ApiErr::bad(texts, "err_project", &[("name", &shown)]));
-    }
-    if !is_name(project) {
-        return Err(ApiErr::Defer);
-    }
+    check_name(home, project, "err_project").map_err(ApiErr::from_stop)?;
     let path = home.join("proyectos").join(project).join("ficha_hist").join(format!("{version}.md"));
     match std::fs::read_to_string(&path) {
         Ok(text) => Ok(json!({"texto": text})),
@@ -274,13 +256,7 @@ fn write_brief_inner(home: &Path, body: &[u8]) -> ApiAnswer<Value> {
     if brief::loses_lines(written) {
         return Err(ApiErr::bad(texts, "cli_ficha_err_loss", &[]));
     }
-    if is_invalid_name(project) {
-        let shown = py_repr_str(project).ok_or(ApiErr::Defer)?;
-        return Err(ApiErr::bad(texts, "err_project", &[("name", &shown)]));
-    }
-    if !is_name(project) {
-        return Err(ApiErr::Defer);
-    }
+    check_name(home, project, "err_project").map_err(ApiErr::from_stop)?;
     let session = open_session(home)?;
     match brief::save_by_hand(&session, home, project, written, anterior).ok_or(ApiErr::Defer)? {
         Some(saved) => Ok(json!({"chars": saved.chars, "version": saved.version, "fuente": "humano"})),
@@ -298,13 +274,7 @@ fn compared(session: &Session, task: &str) -> ApiAnswer<Value> {
 }
 
 fn events(session: &Session, since: &str) -> ApiAnswer<Value> {
-    let trimmed = since.trim_matches(is_space);
-    let digits = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
-    let since: i64 = if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) {
-        trimmed.parse::<i64>().map_err(|_| ApiErr::bad(session.texts, "err_offset", &[]))?
-    } else {
-        return Err(ApiErr::bad(session.texts, "err_offset", &[]));
-    };
+    let since = whole(since).ok_or_else(|| ApiErr::bad(session.texts, "err_offset", &[]))?;
     let names = ["seq", "ts", "task_id", "attempt_id", "type"];
     let sql = "SELECT seq, ts, task_id, attempt_id, type FROM events WHERE seq>? ORDER BY seq LIMIT 300";
     let rows = session.db.query(sql, &[Cell::Int(since)]).map_err(|e| ApiErr::unexpected(session.texts, e))?;

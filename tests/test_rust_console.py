@@ -517,7 +517,7 @@ class TestCtrlC(unittest.TestCase):
             (engine / "sitecustomize.py").write_text(
                 "import os, pathlib, time\npathlib.Path(os.environ['STARTED']).touch()\ntime.sleep(60)\n", encoding="utf-8")
             process = self.start(home, "fake", STARTED=str(started), PYTHONPATH=f"{engine}{os.pathsep}{ROOT}")
-            self.write(process, "/undo\n")
+            self.write(process, "/list x\n")      # the engine explains what is wrong with it
             deadline = time.monotonic() + 20
             while not started.exists():
                 self.assertLess(time.monotonic(), deadline)

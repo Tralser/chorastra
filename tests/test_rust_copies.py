@@ -325,7 +325,7 @@ class TestWindow(RustServerCase):
                 with self.subTest(path=path, body=body):
                     said = [answer(n, path, body) for n in range(3)]
                     self.assertEqual(said[1], said[0])
-                    self.assertEqual(said[2] == said[0], (path, body) in asks, said[2])
+                    self.assertEqual(said[2], said[0])
                     self.assertEqual(said[0].startswith("[200,"), (path, body) in asks, said[0])
             left = []
             for n, home in enumerate(homes):

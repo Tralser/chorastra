@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use super::{ApiAnswer, ApiErr};
-use crate::chats::{is_invalid_name, is_name};
+use crate::chats::is_name;
 use crate::commands::usage::{draw_estimates, estimate};
 use crate::json::is_set;
 use crate::messages::Texts;
@@ -189,7 +189,7 @@ fn values_checked(field: &Value, given: Option<&Value>, providers: &[&str], text
                 Value::String(s) => s.trim_matches(is_space).to_owned(),
                 _ => String::new(),
             };
-            if !is_number(&text) || text.parse::<u64>().is_err_and(|_| true) || text.parse::<u64>().is_ok_and(|n| n > NUMBER_MAX) {
+            if !is_number(&text) || text.parse::<u64>().map_or(true, |n| n > NUMBER_MAX) {
                 return Err(ApiErr::bad(texts, "cmd_err_int_expected", &[("label", lbl)]));
             }
             return Ok(vec![text]);
@@ -209,8 +209,7 @@ fn values_checked(field: &Value, given: Option<&Value>, providers: &[&str], text
     };
     match kind {
         "choice" if !is_choice(value) => Err(ApiErr::bad(texts, "cmd_err_invalid_choice", &[("label", lbl)])),
-        "name" if is_invalid_name(value) => Err(ApiErr::bad(texts, "cmd_err_invalid_name", &[("label", lbl)])),
-        "name" if !is_name(value) => Err(ApiErr::Defer),
+        "name" if !is_name(value) => Err(ApiErr::bad(texts, "cmd_err_invalid_name", &[("label", lbl)])),
         "task" if !is_id(value, "T-") => Err(ApiErr::bad(texts, "cmd_err_invalid_task", &[])),
         "attempt" if !is_id(value, "A-") => Err(ApiErr::bad(texts, "cmd_err_invalid_attempt", &[])),
         "folder" => {

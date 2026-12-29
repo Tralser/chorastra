@@ -60,13 +60,7 @@ fn act_inner(home: &Path, body: &[u8], on_language: impl FnOnce()) -> super::Api
             if !ready.iter().any(|item| item.as_str() == Some(name)) {
                 return Err(super::ApiErr::bad(texts, "err_setup_orchestrator", &[]));
             }
-            if chats::is_invalid_name(project) {
-                let shown = crate::outcome::py_repr_str(project).ok_or(super::ApiErr::Defer)?;
-                return Err(super::ApiErr::bad(texts, "err_project", &[("name", &shown)]));
-            }
-            if !chats::is_name(project) {
-                return Err(super::ApiErr::Defer);
-            }
+            chats::check_name(home, project, "err_project").map_err(super::ApiErr::from_stop)?;
             let providers = plans::providers_checked(&session, home).map_err(super::ApiErr::from_stop)?;
             let known: Vec<&str> = providers.iter().map(|provider| provider.name.as_str()).collect();
             Roles::change_checked(home, project, Some(&[name]), None, &known)

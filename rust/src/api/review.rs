@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use crate::commands::review::{carry_out, scope_checked, take_back, throw_away};
 use crate::engine;
 use crate::json::{is_set, object};
-use crate::outcome::{Stop, py_repr_str};
+use crate::outcome::{Stop, py_repr_str, py_text};
 use crate::review::apply::{Selection, is_safe, plan_checked};
 use crate::review::copy::{Work, project_of};
 use crate::review::diff::File;
@@ -133,7 +133,7 @@ pub fn apply(home: &Path, body: &[u8]) -> Option<Response> {
         Err(err) => return err.into_response(),
     };
     let texts = session.texts;
-    let task = asked.get("task").and_then(Value::as_str).unwrap_or("");
+    let task = &py_text(asked.get("task"))?;
     if is_blank(task) {
         return Some(Response::error(404, texts.get("err_task_missing")));
     }
@@ -210,7 +210,7 @@ pub fn undo(home: &Path, body: &[u8]) -> Option<Response> {
         Ok(session) => session,
         Err(err) => return err.into_response(),
     };
-    let task = asked.get("task").and_then(Value::as_str).unwrap_or("");
+    let task = &py_text(asked.get("task"))?;
     if is_blank(task) {
         return Some(Response::error(404, texts.get("err_task_missing")));
     }
@@ -246,7 +246,7 @@ pub fn discard(home: &Path, body: &[u8]) -> Option<Response> {
         Err(err) => return err.into_response(),
     };
     let texts = session.texts;
-    let task = asked.get("task").and_then(Value::as_str).unwrap_or("");
+    let task = &py_text(asked.get("task"))?;
     if is_blank(task) {
         return Some(Response::error(404, texts.get("err_task_missing")));
     }

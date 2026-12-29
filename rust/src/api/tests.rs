@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use crate::agent::tests::Tests;
 use crate::disk::unique;
 use crate::json::is_set;
-use crate::outcome::py_repr_str;
+use crate::outcome::py_repr_value;
 use crate::permissions;
 use crate::review::copy::Work;
 use crate::send::files::{Rules, real};
@@ -27,7 +27,11 @@ fn run_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
     if !matches!(scope, "copia" | "real") {
         return Err(super::ApiErr::bad(texts, "err_tests_scope", &[]));
     }
-    let task = asked.get("task").and_then(Value::as_str).unwrap_or("");
+    let task = match asked.get("task").unwrap_or(&Value::Null) {
+        Value::String(task) => task.clone(),
+        other => py_repr_value(other).ok_or(super::ApiErr::Defer)?,
+    };
+    let task = task.as_str();
     let rules = Rules::read_checked(home).map_err(super::ApiErr::from_stop)?;
     let work = Work::of_checked(&session.db, home, &rules, texts, task, true).map_err(super::ApiErr::from_stop)?;
     let status =
@@ -55,11 +59,7 @@ fn run_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
         return Err(super::ApiErr::bad(texts, "err_tests_folder", &[]));
     };
     let project = work.project().ok_or(super::ApiErr::Defer)?;
-    if permissions::is_invalid_name(project) {
-        let shown = py_repr_str(project).ok_or(super::ApiErr::Defer)?;
-        return Err(super::ApiErr::bad(texts, "err_project", &[("name", &shown)]));
-    }
-    let project = permissions::name(project).ok_or(super::ApiErr::Defer)?;
+    let project = permissions::check_project(home, project).map_err(super::ApiErr::from_stop)?;
     let all_perms = permissions::read_checked(home).map_err(super::ApiErr::from_stop)?;
     let Some(tests) = Tests::of_checked(&permissions::of(&all_perms, project), texts).map_err(super::ApiErr::from_stop)? else {
         let usual = json!(["python", "-B", "-m", "unittest", "discover", "-s", "tests", "-q"]);

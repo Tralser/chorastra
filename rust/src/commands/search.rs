@@ -7,10 +7,10 @@ use serde_json::{Value, json};
 
 use super::given::Given;
 use super::{Session, shown};
-use crate::chats::{is_invalid_name, is_name};
+use crate::chats::check_name;
 use crate::db::Cell;
 use crate::json::from_cell;
-use crate::outcome::{Answer, Defer, Stop, py_repr_str};
+use crate::outcome::{Answer, Defer, Stop};
 use crate::term::{Icon, Row, Theme, Tone};
 use crate::text::{fold, is_space, squeeze};
 
@@ -33,15 +33,10 @@ pub fn run(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
     if query.chars().nth(1).is_none() {
         return Err(Stop::install(home, "err_search_short", &[]));
     }
-    let project = match given.one("project") {
-        Some(name) if is_invalid_name(name) => {
-            let shown = py_repr_str(name).defer()?;
-            return Err(Stop::install(home, "err_project", &[("name", &shown)]));
-        }
-        Some(name) if !is_name(name) => return Err(Stop::Defer),
-        Some(name) => Some(name.to_owned()),
-        None => None,
-    };
+    let project = given.one("project");
+    if let Some(name) = project {
+        check_name(home, name, "err_project")?;
+    }
     let theme = Theme::for_stdout(plain);
     if limit <= 0 {
         return Ok(render(&[], &session, &theme));
@@ -50,7 +45,7 @@ pub fn run(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
     if !needles.iter().any(|needle| needle.chars().nth(1).is_some()) {
         return Err(Stop::install(home, "err_search_short", &[]));
     }
-    let args = SearchArgs { needles, project, limit: usize::try_from(limit).defer()? };
+    let args = SearchArgs { needles, project: project.map(str::to_owned), limit: usize::try_from(limit).defer()? };
     let hits = find(&args, &session).defer()?;
     Ok(render(&hits, &session, &theme))
 }
@@ -88,20 +83,14 @@ pub fn value_checked(session: &Session, home: &Path, text: &str, project: Option
     if query.chars().nth(1).is_none() {
         return Err(Stop::install(home, "err_search_short", &[]));
     }
-    let project = match project {
-        Some(name) if is_invalid_name(name) => {
-            let shown = py_repr_str(name).defer()?;
-            return Err(Stop::install(home, "err_project", &[("name", &shown)]));
-        }
-        Some(name) if !is_name(name) => return Err(Stop::Defer),
-        Some(name) => Some(name.to_owned()),
-        None => None,
-    };
+    if let Some(name) = project {
+        check_name(home, name, "err_project")?;
+    }
     let needles = needles(&fold(query));
     if !needles.iter().any(|needle| needle.chars().nth(1).is_some()) {
         return Err(Stop::install(home, "err_search_short", &[]));
     }
-    let hits = find(&SearchArgs { needles, project, limit: 30 }, session).defer()?;
+    let hits = find(&SearchArgs { needles, project: project.map(str::to_owned), limit: 30 }, session).defer()?;
     let show = |hit: Hit| {
         Some(json!({
             "project": from_cell(&hit.chat[0])?, "session": from_cell(&hit.chat[1])?, "task_id": hit.task, "campo": hit.place,

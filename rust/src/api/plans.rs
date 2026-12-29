@@ -5,6 +5,7 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use crate::json;
+use crate::outcome::py_text;
 use crate::send;
 use crate::server::http::Response;
 use crate::text::{is_blank, is_space, length, lines};
@@ -21,12 +22,8 @@ fn edit_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
     let Value::Object(asked) = serde_json::from_slice::<Value>(body).ok().ok_or(super::ApiErr::Defer)? else {
         return Err(super::ApiErr::Defer);
     };
-    let task_owned = match asked.get("task") {
-        None | Some(Value::Null) => String::new(),
-        Some(Value::String(s)) => s.trim_matches(is_space).to_owned(),
-        _ => return Err(super::ApiErr::Defer),
-    };
-    let task = task_owned.as_str();
+    let task = py_text(asked.get("task")).ok_or(super::ApiErr::Defer)?;
+    let task = task.trim_matches(is_space);
     if !task.starts_with("T-") || length(task) > TASK_MAX {
         return Err(super::ApiErr::bad(texts, "err_task", &[]));
     }

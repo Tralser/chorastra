@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 use crate::config::owner_rules;
 use crate::plans::{self, Provider};
 use crate::send::client::local_model;
-use crate::send::local::parts as loopback_parts;
+use crate::send::local::Address;
 use crate::session::Session;
 use crate::setup::served;
 
@@ -82,7 +82,7 @@ fn probe_stale(stale: Vec<(TargetKey, TargetSpec)>, excluded_list: &HashSet<Stri
             .map(|(key, (url, style))| {
                 let base = key.0.clone();
                 let style = style.clone();
-                let ok_url = loopback_parts(url).is_some();
+                let ok_url = Address::of(url).is_some();
                 scope.spawn(move || if ok_url { served(&base, &style, READINESS_PROBE, &excluded).unwrap_or_default() } else { Vec::new() })
             })
             .collect();
@@ -155,7 +155,7 @@ impl LocalReadiness {
                             let this = Arc::clone(&this);
                             let excluded_ref = &excluded_fn;
                             scope.spawn(move || {
-                                let ok_url = loopback_parts(&url).is_some();
+                                let ok_url = Address::of(&url).is_some();
                                 let models = if ok_url {
                                     served(&key.0, &style, READINESS_PROBE, excluded_ref).unwrap_or_default()
                                 } else {

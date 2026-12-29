@@ -194,6 +194,21 @@ class TestDecisions(StepsCase):
                    do("save", "x", body="x", project="a/b"), do("remove", "none"), do("expand", "none", values={}), do("expand"), do("expand", values={"what": "a", "where": " "}), do("expand", values={**fill, "more": "x"}), do("expand", values={"what": "x" * 45_000, "where": "b"}),
                    do("expand", values={"what": "a\0", "where": "b"}), do("expand", values=[1]), do("other"), ("/api/templates?project=a%2Fb", None), ("/api/templates", None)])
 
+    def test_a_plan_kept_without_the_kinds_of_its_steps(self):
+        def old(home):
+            steps = [{"n": 1, "tarea": "Fix the gate", "valido": True}, {"n": 2, "tarea": "Think", "valido": True}, {"n": 3, "tipo": "[Edit]"}, {"n": 4, "valido": False}]
+            plan = {"pasos": steps, "steps": [{"number": 1}, {"number": 2}, {"number": 4, "task": "crea x"}, {"number": 9, "type": "odd"}]}
+            self.prepare(home)
+            with Store(home / "chorastra.db").tx() as c:
+                c.execute("INSERT INTO tasks(id,kind,objective,status,created_at,updated_at,meta) VALUES('T-old','plan','x','completed',1,1,?)", (json.dumps({"project": "web", "session": "old", "plan": plan}),))
+        self.same(old, [("/api/task/T-old", None), ("/api/session?project=web&session=old", None), ("/api/task/T-plan", None)])
+
+    def test_odd_values_are_read_like_the_engine_reads_them(self):
+        ask = lambda path, **body: (f"/api/{path}", body)
+        self.same(self.prepare, [("/api/events?since=1_0", None), ("/api/events?since=+-1", None), ask("chat", project="a/b", session="", title=None), ask("checks", project={}, repo=[]), ask("checks", project=True)],
+                  [("/api/events?since=1__0", None), ("/api/events?since=_1", None), ask("chat", project="a/b", session="", pinned=5), ask("checks", project=-1), ask("plan/edit", task=5, step=1, text="x"), ask("agent", folder=str(Path(__file__).parent), task="x", provider="nobody"),
+                   *(ask("pruebas", scope="copia", **task) for task in ({}, {"task": 5}, {"task": True}, {"task": ""})), *(ask(path, task=1.5, confirm=True) for path in ("apply", "undo", "discard")), ask("ask", prompt="a\0b", providers=["claude"]), ask("ask", prompt=5, providers=[])])
+
     def test_steps_of_a_plan(self):
         edit = lambda step=1, task="T-plan", **more: ("/api/plan/edit", {"task": task, "step": step, **more})
         self.same(self.prepare, [edit(text=" new\ntext\u2028ñ "), edit(type=" TEXT "), edit(2, text="both", type="edit"), edit(2, tipo="text"), edit(1, "  T-plan ", text="x" * 1000, type=None)],
@@ -403,7 +418,7 @@ class TestContext(StepsCase):
             with Store(home / "chorastra.db").tx() as c:
                 c.execute("UPDATE attempts SET usage='{\"input_total\": 5000}' WHERE provider='claude'")
                 c.execute("UPDATE tasks SET kind='council' WHERE id IN ('T-old-claude-1','T-old-mine-1')")
-        steps = [ask(), ask("hola", providers=["claude"], project="other", files=files[2:]), *(ask(mode=mode) for mode in ("council", "audit", "plan", "agente")), *(ask(exclude=[part]) for part in ("instructions", "memory", "knowledge", "history", "files")), ask(exclude=["memory", "history", "memory"], mode="plan"),
+        steps = [ask(), ask(images=3, data="work", prefer="local"), ask("hola", providers=["claude"], project="other", files=files[2:]), *(ask(mode=mode) for mode in ("council", "audit", "plan", "agente")), *(ask(exclude=[part]) for part in ("instructions", "memory", "knowledge", "history", "files")), ask(exclude=["memory", "history", "memory"], mode="plan"),
                  *(ask(budget=budget) for budget in ("economico", "profundo", "", None)), ask(session=None), ask(session="other"), ask(project="other"), ask(files=files), ask(files=files, exclude=["files"]), ask(files=["gone"], exclude=["files"]), ask(files=[], exclude=None),
                  ask(providers=["claude", "agy", "claude", "nobody"]), ask(providers=["claude"], images=3), ask(providers=["mine"], images=1), ask("x" * 25_000, providers=["agy", "mine"]), ask(providers=["nobody"]), ask(providers=[]),
                  ask("hola", providers=["claude"], project="other"), ask("```a``` ```b```"), ask(" ñ " + "x" * 4000), ask(""), ask("write to a@b.com, @anne"), ask(data="public", prefer="local"), ask(data="other", prefer=5), ask(repo=""), ask(repo="none")]
@@ -555,7 +570,7 @@ os._exit({"FAIL": 1, "THREE": 3}.get(said[-1], 0))
         # Refused before there is any command.
         left = [ask(" "), ask("x" * 20_001), ask(providers=[]), ask(providers=["A"]), ask(providers=["claude"] * 7), ask(data="other"), ask(prefer="local"), ask(providers=["auto"], prefer="x"), ask(repo="<work>/none"), ask(model="-x"), ask(model="x" * 61), ask(auditor="auto"), ask(auditor="A"), ask(providers=("claude", "agy"), auditor="agy"), ask(auditor_model="m"), ask(auditor="agy", auditor_model="-"),
                 ask(y=[" "]), ask(y=["x"] * 9), ask(y=["x" * 4001]), ask(session="a/b"), ask(session="s", project="a/b"), ask(images=["x"]), ask(images=["00000000000000bb"]), ask(images=[image] * 5), ask(files=["00000000000000dd"]), ask(files=["x"]), ask(files=[text] * 6), ask(exclude=["x"]),
-                agent(folder=""), agent(folder="<work>/none"), agent(task=" "), agent(task="x" * 20_001), agent(provider="nobody"), agent(data=""), agent(effort="xhigh"), act("approve-plan", task="x"), act("approve-plan", task="T-" + "x" * 63), act("approve-plan"), act("verdict", task="x", value="accepted"), act("verdict", task="T-1", value="x"),
+                agent(folder=""), agent(folder="<work>/none"), agent(task=" "), agent(task="x" * 20_001), agent(data=""), agent(effort="xhigh"), act("approve-plan", task="x"), act("approve-plan", task="T-" + "x" * 63), act("approve-plan"), act("verdict", task="x", value="accepted"), act("verdict", task="T-1", value="x"),
                 act("verdict", task="T-1", value="accepted", attempt="x"), act("cancel", task="T-" + "x" * 39), act("cancel"), act("memory", action="close", id=0), act("memory", action="close", id="1"), act("memory", action="accept"), act("memory", action="x", id=1), act("memory", action="add", text=" "), act("memory", action="add", text="x" * 2001), act("memory", action="add", text="x", kind="x"), act("memory", action="add", text="x", project="a/b")]
         for step, python, rust in zip((*good, *bad, *left), *self.said([*good, *bad, *left]), strict=True):
             with self.subTest(step=str(step)[:300]):

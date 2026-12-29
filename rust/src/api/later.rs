@@ -40,7 +40,6 @@ fn add(session: &Session, home: &Path, payload: &Map<String, Value>) -> super::A
     let chat = payload.get("session").and_then(Value::as_str);
     match (project, chat) {
         (Some(p), Some(c)) if chats::is_name(p) && chats::is_name(c) => {}
-        (Some(p), Some(c)) if !chats::is_invalid_name(p) && !chats::is_invalid_name(c) => return Err(super::ApiErr::Defer),
         _ => return Err(super::ApiErr::bad(texts, "cli_err_invalid_project_or_session", &[])),
     }
     let (project, chat) = (project.unwrap_or_default(), chat.unwrap_or_default());
@@ -162,10 +161,9 @@ fn resolve_due<'a>(session: &Session, home: &Path, when: &'a Map<String, Value>,
     let Some(at) = when.get("at").filter(|at| at.is_number()) else {
         return Err(super::ApiErr::bad(texts, "later_err_time", &[]));
     };
-    let Some(seconds) = at.as_f64().filter(|&s| now - 60.0 <= s && s <= now + MAX_AHEAD_SECONDS) else {
+    if !at.as_f64().is_some_and(|at| (now - 60.0..=now + MAX_AHEAD_SECONDS).contains(&at)) {
         return Err(super::ApiErr::bad(texts, "later_err_time", &[]));
-    };
-    let _ = seconds;
+    }
     Ok((None, at.clone()))
 }
 

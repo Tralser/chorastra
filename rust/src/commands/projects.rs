@@ -12,7 +12,7 @@ use serde_json::json;
 use super::given::Given;
 use super::review::{broken, plain};
 use super::{bundle, print, settings::usual};
-use crate::chats::{PROJECT, SESSION, about, is_invalid_name, is_name, pin, rename, text, turns};
+use crate::chats::{PROJECT, SESSION, about, check_name, is_name, pin, rename, text, turns};
 use crate::clean::Cleaner;
 use crate::clock::now;
 use crate::db::{Cell, Db, Error};
@@ -28,17 +28,6 @@ use crate::text::{first, is_space, length};
 
 const INSTRUCTIONS_MAX: usize = 20_000;
 const TITLE_MAX: usize = 80;
-
-fn check_name(home: &Path, value: &str, key: &str) -> Answer<()> {
-    if is_invalid_name(value) {
-        let shown = py_repr_str(value).defer()?;
-        return Err(Stop::install(home, key, &[("name", &shown)]));
-    }
-    if !is_name(value) {
-        return Err(Stop::Defer);
-    }
-    Ok(())
-}
 
 /// Match Python's `pathlib.Path.suffix` lowercased (ignores leading/trailing dots).
 fn py_suffix(path: &Path) -> String {
@@ -127,8 +116,7 @@ pub fn project(words: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> 
     if let Some(from) = given.one("import").filter(|s| !s.is_empty()) {
         return bundle::read(project, from, &session, home, &theme);
     }
-    // Defer before any write if an option uses stdin (`-`) or a non-Latin project name outside `is_name`.
-    if given.one("instructions") == Some("-") || (!is_invalid_name(project) && !is_name(project)) {
+    if given.one("instructions") == Some("-") {
         return Err(Stop::Defer);
     }
     let adds: Vec<&str> = given.all("add").collect();
@@ -266,11 +254,6 @@ pub fn chat(words: &[&str], home: &Path, is_plain: bool) -> Answer<String> {
     let want_unpin = given.has("unpin") || given.has("desfijar");
     let export = given.one("export").filter(|p| !p.is_empty()).map(|p| usual(Path::new(p)));
     let branch = given.one("branch").filter(|t| !t.is_empty());
-    // Defer before any write if names use non-Latin scripts outside `is_name` or export needs unavailable cleaner.
-    let mutates = title.is_some() || want_pin || want_unpin || export.is_some() || branch.is_some();
-    if mutates && ((!is_invalid_name(project) && !is_name(project)) || (!is_invalid_name(chat) && !is_name(chat))) {
-        return Err(Stop::Defer);
-    }
     if export.is_some() && Cleaner::new(home).is_none() {
         return Err(Stop::Defer);
     }
@@ -304,7 +287,7 @@ pub fn chat(words: &[&str], home: &Path, is_plain: bool) -> Answer<String> {
         head.extend(theme.row(&theme.icon(Icon::Local), "", &detail, &plain(Tone::Cyan)));
     }
     let made = if let Some(task) = branch {
-        if is_invalid_name(project) || is_invalid_name(chat) {
+        if !is_name(project) || !is_name(chat) {
             return Err(Stop::install(home, "err_project_session", &[]));
         }
         if !task.starts_with("T-") || length(task) > 40 {

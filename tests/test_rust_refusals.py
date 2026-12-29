@@ -34,6 +34,7 @@ STRIP_PREFIXES = ("CHORASTRA", "ORQ", "CLAUDE", "CODEX", "AGY", "ANTIGRAVITY")
 STRIP_KEYS = ("NO_COLOR", "FORCE_COLOR", "COLUMNS", "COLORTERM", "WT_SESSION", "TERM", "TERM_PROGRAM")
 FAKE_SECRET = "ghp_" + "a1B2" * 10
 LANGS = ("en", "es")
+USAGE = r"(?m)^\s*(usage|uso): "
 
 
 def _clean_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
@@ -172,6 +173,8 @@ class TestReadRefusals(Comparing):
         python, rust = self.run_both(home, args, **kw)
         if python.returncode != expected_code:
             return f"expected exit {expected_code}, got python={python.returncode} for {args}: {python.stderr!r}"
+        if re.search(USAGE, python.stderr.decode("utf-8", "replace")):
+            return f"how the command is written, not a refusal: {args}: {python.stderr!r}"
         if (python.returncode, python.stdout, python.stderr) != (rust.returncode, rust.stdout, rust.stderr):
             return (
                 f"{home.name} {args} {kw}\n"
@@ -268,6 +271,16 @@ class TestReadRefusals(Comparing):
                 cases.append((lh, ["check"], {"rust_only": True}))
         self.assert_refusals(cases)
 
+    def test_addresses_of_local_models(self):
+        """What is an address of this computer, however it is written, and what is not."""
+        good = ("http://127.0.0.1:9", "HTTP://LOCALHOST:9/", "http://[::1]:9/v1/", "http://127.0.0.1", "http://localhost:/a@b", "http://127.0.0.1:9?", "http://127.0.0.1:9/#")
+        bad = ("", "https://127.0.0.1:9", "http://127.0.0.2:9", "http://127.0.0.1:8080", "http://a@127.0.0.1:9", "http://127.0.0.1:9/?a", "http://127.0.0.1:9/#a", "http://127.0.0.1:x", "http://127.0.0.1:99999", "http://localhost.example:9", "//127.0.0.1:9")
+        cases = []
+        for n, (url, code) in enumerate([(url, 0) for url in good] + [(url, 2) for url in bad]):
+            model = {"name": "mine", "model": "m", "style": "openai", "vision": False, "url": url}
+            cases.append((self._bad_home(f"url{n}", "en", {"language": "en", "local_models": [model]}), ["list"], {"expected_code": code}))
+        self.assert_refusals(cases)
+
     def test_query_note_memory_context_and_admin_refusals(self):
         cases = []
         long_id = "T-" + "x" * 120
@@ -313,7 +326,7 @@ class TestReadRefusals(Comparing):
                 (h, ["quota", "set", "claude", "--remaining", "100.1"], {"rust_only": True}),
                 (h, ["quota", "set", "claude", "--remaining", "nan"], {"rust_only": True}),
                 (h, ["quota", "set", "claude", "--remaining", "inf"], {"rust_only": True}),
-                (h, ["quota", "set", "claude", "--remaining", "-inf"], {"rust_only": True}),
+                (h, ["quota", "set", "claude", "--remaining=-inf"], {"rust_only": True}),
                 # account set
                 (h, ["account", "set"], {"rust_only": True}),
                 (h, ["account", "set", "codex"], {"rust_only": True}),
@@ -342,8 +355,8 @@ class TestReadRefusals(Comparing):
                 (h, ["approvals", "--days", "-1"], {"rust_only": True}),
                 (h, ["approvals", "--days", "-2.5"], {"rust_only": True}),
                 # template list
-                (h, ["template", "list", "bad/proj"], {"rust_only": True}),
-                (h, ["template", "list", "café 🚀"], {"rust_only": True}),
+                (h, ["template", "list", "--project", "bad/proj"], {"rust_only": True}),
+                (h, ["template", "list", "--project", "café 🚀"], {"rust_only": True}),
                 # brief (including ordering: project checked before version action)
                 (h, ["brief", "bad/proj"], {"rust_only": True}),
                 (h, ["brief", "café 🚀", "update", "--version", "x"], {"rust_only": True}),
@@ -398,6 +411,9 @@ class TestStateRefusals(SameSteps):
                 want = expected_codes if expected_codes is not None else [2] * len(case["steps"])
                 with self.subTest(steps=case["steps"], part="codes"):
                     self.assertEqual(codes, want)
+                for step, _, _, errors in rust["said"]:
+                    with self.subTest(step=step, part="a reason, not how the command is written"):
+                        self.assertNotRegex(errors, USAGE)
 
     def test_template_refusals(self):
         cases = []
@@ -407,17 +423,17 @@ class TestStateRefusals(SameSteps):
                     "config": {"language": lang},
                     "sql": ["INSERT INTO project_templates VALUES('web','plan','Plan','Hello')"],
                     "steps": [
-                        ["template", "add", "bad/proj", "name", "body"],
-                        ["template", "add", "web", "", "body"],
-                        ["template", "add", "web", "a" * 81, "body"],
-                        ["template", "add", "web", "bad\x07name", "body"],
-                        ["template", "add", "web", "ok", "   "],
-                        ["template", "add", "web", "ok", "x" * 20_001],
-                        ["template", "add", "web", "plan", "body"],
-                        ["template", "add", "web", "PLAN", "body"],
-                        ["template", "remove", "bad/proj", "plan"],
-                        ["template", "remove", "web", "missing"],
-                        ["template", "remove", "web", "café 🚀", "--plain", {"COLUMNS": "40"}],
+                        ["template", "add", "name", "body", "--project", "bad/proj"],
+                        ["template", "add", "", "body", "--project", "web"],
+                        ["template", "add", "a" * 81, "body", "--project", "web"],
+                        ["template", "add", "bad\x07name", "body", "--project", "web"],
+                        ["template", "add", "ok", "   ", "--project", "web"],
+                        ["template", "add", "ok", "x" * 20_001, "--project", "web"],
+                        ["template", "add", "plan", "body", "--project", "web"],
+                        ["template", "add", "PLAN", "body", "--project", "web"],
+                        ["template", "remove", "plan", "--project", "bad/proj"],
+                        ["template", "remove", "missing", "--project", "web"],
+                        ["template", "remove", "café 🚀", "--project", "web", "--plain", {"COLUMNS": "40"}],
                     ],
                 }
             ]
@@ -441,7 +457,7 @@ class TestStateRefusals(SameSteps):
                         ["chat", "bad/p", "bad/s", "--export", "@/exists.md"],
                         ["chat", "web", "one", "--export", "@/exists.md"],
                         # Branch refusals
-                        ["chat", "web", "one", "--branch", "T-done", "--as", "bad/s"],
+                        ["chat", "web", "bad/s", "--branch", "T-done"],
                         ["chat", "bad/p", "one", "--branch", "T-done"],
                         ["chat", "web", "one", "--branch", "not-a-task"],
                         ["chat", "web", "one", "--branch", "T-agent"],
@@ -452,6 +468,24 @@ class TestStateRefusals(SameSteps):
                 }
             ]
         self.assert_refusal_steps(*cases)
+
+    def test_names_of_any_script(self):
+        names = ("проект", "日本語", "شعر", "Ⅷ½²", "a٣", "ñandú_1")
+        steps = [step for name in names for step in (
+            ["template", "add", "Plan", "body", "--project", name], ["template", "list", "--project", name], ["chat", name, name, "--title", "Hi"],
+            ["note", "add", "rule", "keep", "--project", name], ["permissions", name], ["brief", name], ["project", name])]
+        self.assert_refusal_steps(*({"config": {"language": lang}, "steps": steps} for lang in LANGS), expected_codes=[0] * len(steps))
+
+    def test_what_is_not_a_name(self):
+        steps = [["template", "list", "--project", name] for name in ("/", "a/b", "·a", "€", "é" * 61)]
+        self.assert_refusal_steps(*({"config": {"language": lang}, "steps": steps} for lang in LANGS))
+
+    def test_decisions_about_a_task(self):
+        steps = [
+            ["cancel", "T-missing"], ["dismiss", "T-missing", "--reason", "x"], ["dismiss", "T-done", "--reason", "x"], ["verdict", "T-missing", "accepted"],
+            ["verdict", "T-missing", "accepted", "--by", "claude"], ["verdict", "T-done", "accepted", "--by", "claude"], ["verdict", "T-done", "accepted", "--by", "claude", "--note", " "],
+            ["verdict", "T-done", "rejected", "--attempt", "A-missing"]]
+        self.assert_refusal_steps(*({"config": {"language": lang}, "steps": steps} for lang in LANGS))
 
     def test_project_instructions_add_remove_and_partial_effects(self):
         cases = []
@@ -541,23 +575,23 @@ class TestStateRefusals(SameSteps):
                         ["project", "bad/p", "--export-bundle", "@/out.zip", "--yes"],
                         ["project", "empty-proj", "--export-bundle", "@/out.zip", "--yes"],
                         # Import bundle checks
-                        ["project", "--import-bundle", "@/vault/b.zip", "--yes"],
-                        ["project", "--import-bundle", "@/missing.zip", "--yes"],
-                        ["project", "--import-bundle", "@/huge.zip", "--yes"],
-                        ["project", "--import-bundle", "@/empty.zip", "--yes"],
-                        ["project", "--import-bundle", "@/many.zip", "--yes"],
-                        ["project", "--import-bundle", "@/unsafe_rel.zip", "--yes"],
-                        ["project", "--import-bundle", "@/unsafe_abs.zip", "--yes"],
-                        ["project", "--import-bundle", "@/symlink.zip", "--yes"],
-                        ["project", "--import-bundle", "@/bomb.zip", "--yes"],
-                        ["project", "--import-bundle", "@/no_manifest.zip", "--yes"],
-                        ["project", "--import-bundle", "@/bad_fmt.zip", "--yes"],
-                        ["project", "--import-bundle", "@/bad_proj.zip", "--yes"],
-                        ["project", "--import-bundle", "@/bad_tpl_list.zip", "--yes"],
-                        ["project", "--import-bundle", "@/bad_tpl_name.zip", "--yes"],
-                        ["project", "--import-bundle", "@/bad_tpl_body.zip", "--yes"],
-                        ["project", "--import-bundle", "@/bad_notes.zip", "--yes"],
-                        ["project", "--import-bundle", "@/bad_chats.zip", "--yes"],
+                        ["project", "b", "--import-bundle", "@/vault/b.zip", "--yes"],
+                        ["project", "b", "--import-bundle", "@/missing.zip", "--yes"],
+                        ["project", "b", "--import-bundle", "@/huge.zip", "--yes"],
+                        ["project", "b", "--import-bundle", "@/empty.zip", "--yes"],
+                        ["project", "b", "--import-bundle", "@/many.zip", "--yes"],
+                        ["project", "b", "--import-bundle", "@/unsafe_rel.zip", "--yes"],
+                        ["project", "b", "--import-bundle", "@/unsafe_abs.zip", "--yes"],
+                        ["project", "b", "--import-bundle", "@/symlink.zip", "--yes"],
+                        ["project", "b", "--import-bundle", "@/bomb.zip", "--yes"],
+                        ["project", "b", "--import-bundle", "@/no_manifest.zip", "--yes"],
+                        ["project", "b", "--import-bundle", "@/bad_fmt.zip", "--yes"],
+                        ["project", "b", "--import-bundle", "@/bad_proj.zip", "--yes"],
+                        ["project", "b", "--import-bundle", "@/bad_tpl_list.zip", "--yes"],
+                        ["project", "b", "--import-bundle", "@/bad_tpl_name.zip", "--yes"],
+                        ["project", "b", "--import-bundle", "@/bad_tpl_body.zip", "--yes"],
+                        ["project", "b", "--import-bundle", "@/bad_notes.zip", "--yes"],
+                        ["project", "b", "--import-bundle", "@/bad_chats.zip", "--yes"],
                     ],
                 }
             ]
@@ -1028,7 +1062,6 @@ class TestDeferredCases(SameSteps):
                         ["permissions", "web", "--threshold", "abc", ENGINE],
                         ["project", "web", "--instructions", "@/no-such-file.md", ENGINE],
                         ["context", "--repo", "@/plain_dir", "auto", ENGINE],
-                        ["template", "list", "проект", ENGINE],
                     ],
                 },
                 {
@@ -1039,7 +1072,7 @@ class TestDeferredCases(SameSteps):
             ]
         self.compare(*cases)
 
-    def test_invalid_json_and_non_latin_really_invoke_engine(self):
+    def test_invalid_json_really_invokes_engine(self):
         """With CHORASTRA_PYTHON=no-such-python, deferred cases must fail trying to spawn Python (not answer locally)."""
         tmp = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(clean, tmp)

@@ -5,7 +5,7 @@
 
 use std::io::{Write, stderr, stdout};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::{Command, ExitCode, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -71,6 +71,8 @@ pub fn run(with_window: bool, port: u16) -> Option<ExitCode> {
     if !profile.exists() {
         window.arg(WINDOW_SIZE); // later the browser remembers the size the user chose
     }
+    // The browser may leave a process behind: with the outputs of this one, whoever reads them would wait for it.
+    window.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     without_window(&mut window);
     let mut window = match window.spawn() {
         Ok(child) => child,

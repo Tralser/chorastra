@@ -45,7 +45,6 @@ pub mod today;
 pub mod usage;
 
 use std::io::{Write, stdout};
-use std::path::Path;
 use std::process::ExitCode;
 
 use serde_json::{Map, Value};
@@ -89,6 +88,9 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
         ["note", ref args @ ..] => return finish_text(notes::cmd_note(args, &home(), plain), &home(), plain),
         ["memory", ref args @ ..] => return finish_text(notes::cmd_memory(args, &home(), plain), &home(), plain),
         ["today", ref args @ ..] => return finish_text(today::cmd_today(args, &home(), plain), &home(), plain),
+        ["cancel", ref args @ ..] => return finish(tasks::cancel(args, &home(), plain), &home(), plain),
+        ["dismiss", ref args @ ..] => return finish_text(tasks::dismiss(args, &home(), plain), &home(), plain),
+        ["verdict", ref args @ ..] => return finish_text(tasks::verdict(args, &home(), plain), &home(), plain),
         ["reconcile", ref args @ ..] => return finish_text(tasks::reconcile_cmd(args, &home(), plain), &home(), plain),
         ["map", ref args @ ..] => return finish(map::map(args, &home(), plain), &home(), plain),
         ["permissions", ref args @ ..] => return finish(permissions::permissions(args, &home(), plain), &home(), plain),
@@ -111,9 +113,6 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
         ["console" | "consola", ref args @ ..] => return crate::console::loop_run::cmd_console(args, &home(), plain),
         _ => {}
     }
-    if let Some(text) = decided(&rest, &home(), plain) {
-        return Some(print(&text));
-    }
     if end < words.len() {
         return None;
     }
@@ -124,18 +123,6 @@ pub fn run(words: &[&str]) -> Option<ExitCode> {
     match rest[..] {
         ["orchestrator", ref args @ ..] => finish_text(plan::orchestrator(args, &home(), &theme()), &home(), plain),
         ["approve-plan", ref args @ ..] => finish(agent::approve_plan(args, &home(), plain), &home(), plain),
-        _ => None,
-    }
-}
-
-/// The commands that only keep something the user decides.
-fn decided(words: &[&str], home: &Path, is_plain: bool) -> Option<String> {
-    let theme = Theme::for_stdout(is_plain);
-    let session = || Session::open(home);
-    match *words {
-        ["cancel", ref args @ ..] => tasks::cancel(args, &session()?, &theme),
-        ["dismiss", ref args @ ..] => tasks::dismiss(args, &session()?, &theme),
-        ["verdict", ref args @ ..] => tasks::verdict(args, &session()?, home, &theme),
         _ => None,
     }
 }

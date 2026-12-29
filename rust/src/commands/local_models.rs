@@ -14,7 +14,7 @@ use crate::disk;
 use crate::json::{float, pretty};
 use crate::messages::Texts;
 use crate::outcome::{Answer, Defer, Stop};
-use crate::send::local::{self, get, post};
+use crate::send::local::{Address, get, post};
 use crate::session::Session;
 use crate::setup::{Engine, detected, local_models, served, shown};
 use crate::term::{Icon, Row, Theme, Tone};
@@ -135,16 +135,15 @@ pub fn models(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
 /// The models of one server, whichever of the two ways of asking it understands.
 fn at_address(home: &Path, url: &str) -> Answer<Vec<Value>> {
     check_loopback_url(home, url)?;
-    let (server, port, path) = local::parts(url).defer()?;
+    let Address { server, port, path, .. } = Address::of(url).defer()?;
     let excluded = owner_rules_checked(home, "excluded_local_models")?;
-    let ask = |style| served(server, style, Duration::from_millis(2500), &|name| excluded.contains(&name.to_lowercase()));
+    let ask = |style| served(&server, style, Duration::from_millis(2500), &|name| excluded.contains(&name.to_lowercase()));
     let styles = if port == 11434 || path.starts_with("/api") { ["ollama", "openai"] } else { ["openai", "ollama"] };
     let (style, models) = styles.into_iter().find_map(|style| Some((style, ask(style)?))).defer()?;
     let (name, label) = engine_of(port, style);
-    let url = server.to_owned();
     let show = |model: &String| {
         let mut one = shown(&Engine { name, label, url: "", style }, model);
-        one["url"] = url.clone().into();
+        one["url"] = server.clone().into();
         one
     };
     Ok(models.iter().map(show).collect())
@@ -173,11 +172,11 @@ fn with_one_more(session: &Session, home: &Path, mut all: Vec<Value>, model: &st
     let (engine, url, style) = match given.one("url").filter(|u| !u.is_empty()) {
         Some(url) => {
             check_loopback_url(home, url)?;
-            let (server, port, path) = local::parts(url).defer()?;
+            let Address { server, port, path, .. } = Address::of(url).defer()?;
             let usual = if port == 11434 || path.starts_with("/api") { "ollama" } else { "openai" };
             let style = wanted.unwrap_or(usual);
-            let url = if path.trim_end_matches('/').is_empty() { server } else { url };
-            (engine_of(port, style).0.to_owned(), url.to_owned(), style.to_owned())
+            let url = if path.trim_end_matches('/').is_empty() { server } else { url.to_owned() };
+            (engine_of(port, style).0.to_owned(), url, style.to_owned())
         }
         None => {
             let found = detected(home).defer()?;
@@ -251,7 +250,7 @@ fn keep(session: &Session, home: &Path, models: Vec<Value>) -> Option<()> {
 fn tried(model: &Value, texts: &Texts) -> Option<Value> {
     let field = |name: &str| model[name].as_str();
     let (url, style) = (field("url")?, field("style")?);
-    let (server, port, _) = local::parts(url)?;
+    let Address { server, port, .. } = Address::of(url)?;
     let started = Instant::now();
     let told = |reachable: bool, ok: bool, reply: &str, error: Option<String>| {
         json!({
@@ -260,9 +259,9 @@ fn tried(model: &Value, texts: &Texts) -> Option<Value> {
         })
     };
     let is_ollama = style == "ollama";
-    let answer = get(server, if is_ollama { "/api/tags" } else { "/v1/models" }, Duration::from_millis(2500));
+    let answer = get(&server, if is_ollama { "/api/tags" } else { "/v1/models" }, Duration::from_millis(2500));
     if !answer.is_ok_and(|(status, _)| status == 200) {
-        let fields = [("url", server), ("engine", engine_of(port, style).1)];
+        let fields = [("url", server.as_str()), ("engine", engine_of(port, style).1)];
         return Some(told(false, false, "", Some(texts.with("cli_local_models_test_unreachable", &fields))));
     }
     let mut request = json!({"model": model["model"], "messages": [{"role": "user", "content": "Reply with OK."}], "stream": false});

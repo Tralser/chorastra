@@ -235,10 +235,13 @@ pub fn running(db: &Db, task: &str, attempt: &str, process: u32) -> Result<(), E
 }
 
 /// Ask whoever runs a task to stop.
-pub fn request_cancel(db: &Db, task: &str) -> Result<(), Error> {
+/// Ask a task to stop. Whether there is one with that name.
+pub fn request_cancel(db: &Db, task: &str) -> Result<bool, Error> {
     change(db, || {
         db.query("UPDATE tasks SET cancel_requested=1, updated_at=? WHERE id=?", &[Cell::Real(now()), task.into()])?;
-        event(db, "task.cancel_requested", task, None, json!({}))
+        let is_known = db.changed()? > 0;
+        event(db, "task.cancel_requested", task, None, json!({}))?;
+        Ok(is_known)
     })
 }
 

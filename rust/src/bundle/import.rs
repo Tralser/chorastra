@@ -7,7 +7,7 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use super::{FORMAT, USED, VERSION};
-use crate::chats::{self, PROJECT, SESSION, is_invalid_name, is_name};
+use crate::chats::{self, PROJECT, SESSION, check_name, is_name};
 use crate::clean::Cleaner;
 use crate::clock::now;
 use crate::db::{Cell, Db, Error};
@@ -182,13 +182,7 @@ impl Found {
         let Some(eff_project) = eff_project else {
             return Err(Stop::Defer);
         };
-        if is_invalid_name(eff_project) {
-            let shown = py_repr_str(eff_project).defer()?;
-            return Err(Stop::install(home, "err_project", &[("name", &shown)]));
-        }
-        if !is_name(eff_project) {
-            return Err(Stop::Defer);
-        }
+        check_name(home, eff_project, "err_project")?;
         let mut cleaner = Cleaner::new(home).defer()?;
         let mut templates = Vec::new();
         if let Some(content) = files.get("templates.json") {
@@ -268,10 +262,7 @@ impl Found {
                 let Value::Object(chat) = chat else { continue };
                 let Some(name) = chat.get("session").and_then(Value::as_str) else { continue };
                 if !is_name(name) {
-                    if name.is_ascii() {
-                        continue;
-                    }
-                    return Err(Stop::Defer);
+                    continue;
                 }
                 found.chats.push(Chat::read(name, chat, &mut cleaner).defer()?);
             }

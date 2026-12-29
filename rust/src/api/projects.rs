@@ -15,13 +15,7 @@ const INSTRUCTIONS_MAX: usize = 20_000;
 
 pub fn about(home: &Path, project: &str) -> super::ApiAnswer<Value> {
     let texts = crate::messages::Texts::of(crate::config::language(home));
-    if chats::is_invalid_name(project) {
-        let shown = crate::outcome::py_repr_str(project).ok_or(super::ApiErr::Defer)?;
-        return Err(super::ApiErr::bad(texts, "err_project", &[("name", &shown)]));
-    }
-    if !chats::is_name(project) {
-        return Err(super::ApiErr::Defer);
-    }
+    chats::check_name(home, project, "err_project").map_err(super::ApiErr::from_stop)?;
     let instructions =
         project::read(&project::folder(home, project).join("instrucciones.md")).ok_or(super::ApiErr::Defer)?.unwrap_or_default();
     let folder = project::knowledge_folder_checked(home, project).map_err(super::ApiErr::from_stop)?;
@@ -59,13 +53,7 @@ fn instruct_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
     if length > INSTRUCTIONS_MAX {
         return Err(super::ApiErr::bad(texts, "err_instructions_size", &[("limit", &INSTRUCTIONS_MAX.to_string())]));
     }
-    if chats::is_invalid_name(project) {
-        let shown = crate::outcome::py_repr_str(project).ok_or(super::ApiErr::Defer)?;
-        return Err(super::ApiErr::bad(texts, "err_project", &[("name", &shown)]));
-    }
-    if !chats::is_name(project) {
-        return Err(super::ApiErr::Defer);
-    }
+    chats::check_name(home, project, "err_project").map_err(super::ApiErr::from_stop)?;
     let path = project::folder(home, project).join("instrucciones.md");
     if instructions.is_empty() {
         if path.is_file() {
@@ -91,20 +79,15 @@ fn change_chat_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
     if !fields.contains_key("title") && !fields.contains_key("pinned") && !fields.contains_key("estado") {
         return Err(super::ApiErr::bad(texts, "err_chat_fields", &[]));
     }
-    if chats::is_invalid_name(project) {
-        let shown = crate::outcome::py_repr_str(project).ok_or(super::ApiErr::Defer)?;
-        return Err(super::ApiErr::bad(texts, "err_project", &[("name", &shown)]));
-    }
-    if chats::is_invalid_name(chat) {
-        let shown = crate::outcome::py_repr_str(chat).ok_or(super::ApiErr::Defer)?;
-        return Err(super::ApiErr::bad(texts, "err_chat", &[("name", &shown)]));
-    }
-    if !chats::is_name(project) || !chats::is_name(chat) {
-        return Err(super::ApiErr::Defer);
-    }
+    let check_names = || {
+        chats::check_name(home, project, "err_project")
+            .and_then(|()| chats::check_name(home, chat, "err_chat"))
+            .map_err(super::ApiErr::from_stop)
+    };
     let session = super::open_session(home)?;
     // Apply fields sequentially to match Python side effects if a later field is invalid.
     if let Some(value) = fields.get("title").filter(|v| !v.is_null()) {
+        check_names()?;
         let Some(raw) = value.as_str() else {
             return Err(super::ApiErr::bad(texts, "err_title_text", &[]));
         };
@@ -118,9 +101,11 @@ fn change_chat_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
         let Some(is_pinned) = value.as_bool() else {
             return Err(super::ApiErr::bad(texts, "err_pinned", &[]));
         };
+        check_names()?;
         chats::pin(&session.db, project, chat, is_pinned).map_err(|e| super::ApiErr::unexpected(texts, e))?;
     }
     if let Some(value) = fields.get("estado") {
+        check_names()?;
         let state = match value {
             Value::Null => None,
             Value::String(s) if s == "archivado" || s == "eliminado" => Some(s.as_str()),
@@ -168,11 +153,8 @@ fn fork_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
     ) else {
         return Err(super::ApiErr::bad(texts, "err_fork_request", &[]));
     };
-    if chats::is_invalid_name(project) || chats::is_invalid_name(chat) {
-        return Err(super::ApiErr::bad(texts, "err_project_session", &[]));
-    }
     if !chats::is_name(project) || !chats::is_name(chat) {
-        return Err(super::ApiErr::Defer);
+        return Err(super::ApiErr::bad(texts, "err_project_session", &[]));
     }
     if !task.starts_with("T-") || text::length(task) > 40 {
         return Err(super::ApiErr::bad(texts, "err_task", &[]));

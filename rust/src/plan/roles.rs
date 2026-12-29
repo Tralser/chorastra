@@ -5,6 +5,7 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
+use crate::chats::check_name;
 use crate::disk;
 use crate::json::pretty;
 use crate::outcome::{Answer, Defer, Stop, py_repr_str};
@@ -19,18 +20,6 @@ pub struct Roles {
 
 fn is_valid_name(name: &str) -> bool {
     (1..=20).contains(&name.len()) && name.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-'))
-}
-
-fn check_project(home: &Path, project: &str) -> Answer<()> {
-    let mut chars = project.chars();
-    let is_word = |ch: char| ch == '_' || ch.is_alphanumeric();
-    let first_ok = chars.next().is_some_and(is_word);
-    let rest_ok = chars.all(|ch| is_word(ch) || matches!(ch, ' ' | '.' | ':' | '-'));
-    if !first_ok || !rest_ok || project.chars().count() > 60 {
-        let shown = py_repr_str(project).defer()?;
-        return Err(Stop::install(home, "err_project", &[("name", &shown)]));
-    }
-    Ok(())
 }
 
 fn check_list(home: &Path, names: &[&str], field: &str, known: Option<&[&str]>) -> Answer<Vec<String>> {
@@ -112,7 +101,7 @@ impl Roles {
 
     /// Checked version of `Roles::of` matching `orchestration.get`.
     pub fn of_checked(home: &Path, project: &str) -> Answer<Self> {
-        check_project(home, project)?;
+        check_name(home, project, "err_project")?;
         let all = read_checked(home)?;
         let mut chain: Vec<String> = ["claude", "codex", "agy", "ollama"].into_iter().map(str::to_owned).collect();
         let mut executors: Vec<String> = ["agy", "ollama"].into_iter().map(str::to_owned).collect();
@@ -140,7 +129,7 @@ impl Roles {
         executors: Option<&[&str]>,
         known: &[&str],
     ) -> Answer<io::Result<()>> {
-        check_project(home, project)?;
+        check_name(home, project, "err_project")?;
         let now = Self::of_checked(home, project)?;
         let new_chain = match chain {
             Some(list) => check_list(home, list, "cadena", Some(known))?,

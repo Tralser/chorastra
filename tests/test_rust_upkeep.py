@@ -271,14 +271,14 @@ class TestWindow(RustServerCase):
                 write(home / "proyectos" / "web", {name: content.encode()})
         servers = self.servers(*homes)
         save = lambda text, before, project="web": {"project": project, "texto": text, "anterior": before}
-        steps = [(save(text, old), True), (save(text, old), True), (save(text, "", "año"), True), (save("## Rules\n" + "- x\n" * 1200, ""), False), (save("lost\n" + text, ""), False), (save(text + "\n" * 2500, ""), False), (save("## Goal\n" + "- line of the brief\n" * 124 + "- end of the brief\n", ""), False),
-                 (save(text, old, "a/b"), False), ({"project": "web", "texto": text}, False), ({"project": "web", "anterior": ""}, False), ("?project=web&version=20250101-000000-000000", True), ("?project=web&version=x", False), ("?project=web", False), ("?project=a/b&version=20250101-000000-000000", False), ("?project=web&version=20250102-000000-000000", False)]
+        steps = [save(text, old), save(text, old), save(text, "", "año"), save("## Rules\n" + "- x\n" * 1200, ""), save("lost\n" + text, ""), save(text + "\n" * 2500, ""), save("## Goal\n" + "- line of the brief\n" * 124 + "- end of the brief\n", ""),
+                 save(text, old, "a/b"), {"project": "web", "texto": text}, {"project": "web", "anterior": ""}, "?project=web&version=20250101-000000-000000", "?project=web&version=x", "?project=web", "?project=a/b&version=20250101-000000-000000", "?project=web&version=20250102-000000-000000"]
         clear = lambda answer: re.sub(r"\b20\d{6}-\d{6}-\d{6}", "<version>", json.dumps(answer))
-        for step, is_native in steps:
+        for step in steps:
             with self.subTest(step=str(step)[:80]):
                 said = [clear(http_json(server[1], f"/api/ficha{step}", token=server[2], timeout=60) if isinstance(step, str) else self.ask(server, "/api/ficha", step)) for server in servers]
                 self.assertEqual(said[1], said[0])
-                self.assertEqual(said[2] == said[0], is_native, said[2])
+                self.assertEqual(said[2], said[0])
         kept = [sorted((clear(path.relative_to(home).as_posix()), path.read_bytes()) for path in (home / "proyectos").rglob("*") if path.is_file()) for home in homes]
         self.assertEqual(kept[1], kept[0])
         self.assertEqual(kept[2], kept[0])
@@ -290,28 +290,28 @@ class TestWindow(RustServerCase):
         copy, real = {"task": "T-1", "scope": "copia"}, {"task": "T-1", "scope": "real"}
         code_files = {"tests/test_a.py": b"", "deep/a.py": b""}
         cases = [
-            ({"meta": applied, "rules": {"web": fast}}, [copy, real], True),
-            ({"meta": applied, "rules": {"web": fast}, "sub": "src", "before": {"src/b.txt": b"b", "a.txt": b"a"}, "after": {"src/b.txt": b"c"}}, [copy, real], True),
-            ({"meta": {"proyecto": "web"}, "rules": {"web": {"pruebas": ["python", "-c", "import time; time.sleep(30)"], "pruebas_timeout_s": 1}}}, [copy], True),
-            ({"meta": {}, "rules": {"general": {"pruebas": ["no-such-program"]}}}, [copy], True),
-            ({"meta": {}, "after": code_files}, [copy], True), ({"meta": {}, "after": {"tests/test_a.py": b"", "b.txt": b""}}, [copy], True), ({"meta": {}, "after": {"a.py": b""}}, [copy], True),
-            ({"meta": {}, "after": {"a.py": b"", "tests/x": b""}}, [copy], True),
-            ({"meta": {"project": "web"}, "rules": {"web": fast}}, [real, {"task": "T-1", "scope": "x"}, {"task": "T-2", "scope": "copia"}, {"scope": "copia"}], False),
-            ({"meta": {"discarded": True}, "rules": {"general": fast}}, [copy], False), ({"status": "running", "rules": {"general": fast}}, [copy], False), ({"rules": {"general": {"pruebas": [""]}}}, [copy], False)]
+            ({"meta": applied, "rules": {"web": fast}}, [copy, real]),
+            ({"meta": applied, "rules": {"web": fast}, "sub": "src", "before": {"src/b.txt": b"b", "a.txt": b"a"}, "after": {"src/b.txt": b"c"}}, [copy, real]),
+            ({"meta": {"proyecto": "web"}, "rules": {"web": {"pruebas": ["python", "-c", "import time; time.sleep(30)"], "pruebas_timeout_s": 1}}}, [copy]),
+            ({"meta": {}, "rules": {"general": {"pruebas": ["no-such-program"]}}}, [copy]),
+            ({"meta": {}, "after": code_files}, [copy]), ({"meta": {}, "after": {"tests/test_a.py": b"", "b.txt": b""}}, [copy]), ({"meta": {}, "after": {"a.py": b""}}, [copy]),
+            ({"meta": {}, "after": {"a.py": b"", "tests/x": b""}}, [copy]),
+            ({"meta": {"project": "web"}, "rules": {"web": fast}}, [real, {"task": "T-1", "scope": "x"}, {"task": "T-2", "scope": "copia"}, {"scope": "copia"}]),
+            ({"meta": {"discarded": True}, "rules": {"general": fast}}, [copy]), ({"status": "running", "rules": {"general": fast}}, [copy]), ({"rules": {"general": {"pruebas": [""]}}}, [copy])]
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             def both(numbered):
-                n, (options, bodies, is_native) = numbered
+                n, (options, bodies) = numbered
                 before = {"b.txt": b"b\n", "src/x.txt": b"x"}
                 worlds = [World(Path(folder).resolve() / f"world{n}x{k}", **({"before": before, "after": {"b.txt": b"c\n"}} | options)) for k in range(3)]
                 servers = self.servers(*(world.home for world in worlds))
                 clear = lambda answer: re.sub(r'"duracion": [\d.]+', '"duracion": 0', json.dumps(answer))
                 return [[clear(self.ask(server, "/api/pruebas", body)) for body in bodies] for server in servers], [self.stored(world.home) for world in worlds]
             with ThreadPoolExecutor(3) as pool:
-                for (options, bodies, is_native), (said, kept) in zip(cases, pool.map(both, enumerate(cases))):
+                for (options, _), (said, kept) in zip(cases, pool.map(both, enumerate(cases))):
                     with self.subTest(options=options):
                         self.assertEqual(said[1], said[0])
                         self.assertEqual(steady(kept[1]), steady(kept[0]))
-                        self.assertEqual(said[2] == said[0], is_native, said[2])
+                        self.assertEqual(said[2], said[0])
 
 
 if __name__ == "__main__":

@@ -6,14 +6,14 @@ use std::path::Path;
 use serde_json::{Map, Value};
 
 use super::context::PARTS;
-use super::{ApiAnswer, ApiErr};
+use super::{ApiAnswer, ApiErr, open_session};
 use crate::chats;
 use crate::config;
 use crate::json;
 use crate::messages::Texts;
+use crate::outcome::py_text;
 use crate::plans;
 use crate::send::files;
-use crate::session::Session;
 use crate::text;
 
 const AGENT_PROVIDERS: [&str; 3] = ["agy", "claude", "codex"];
@@ -34,16 +34,8 @@ const PLAN_TASK_LIMIT: usize = 64;
 
 pub fn ask(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Vec<String>> {
     let texts = Texts::of(config::language(home));
-    let prompt = match asked.get("prompt") {
-        Some(Value::String(s)) => {
-            if s.contains('\0') {
-                return Err(ApiErr::Defer);
-            }
-            s.trim_matches(text::is_space)
-        }
-        other if !json::is_set(other) => "",
-        _ => return Err(ApiErr::Defer),
-    };
+    let prompt = py_text(asked.get("prompt")).ok_or(ApiErr::Defer)?;
+    let prompt = prompt.trim_matches(text::is_space);
     if prompt.is_empty() {
         return Err(ApiErr::bad(texts, "ui_err_prompt_empty", &[]));
     }
@@ -113,6 +105,9 @@ pub fn ask(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Vec<String>> {
     if !excluded_files {
         add_files(home, asked, &mut arguments, texts)?;
     }
+    if prompt.contains('\0') {
+        return Err(ApiErr::Http(400, "embedded null character".to_owned())); // No program can be given one.
+    }
     push_pair(&mut arguments, "--", prompt);
     Ok(arguments)
 }
@@ -139,12 +134,11 @@ pub fn agent(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Vec<String>> 
         return Err(ApiErr::bad(texts, "err_task_text", &[]));
     };
     let provider = asked.get("provider").and_then(Value::as_str).unwrap_or("");
-    let allowed = !provider.is_empty()
-        && (AGENT_PROVIDERS.contains(&provider)
-            || Session::open(home)
-                .and_then(|session| plans::providers(&session, home))
-                .is_some_and(|list| list.iter().any(|item| !item.commercial && item.name == provider)));
-    if !allowed {
+    let is_local = || -> ApiAnswer<bool> {
+        let known = plans::providers_checked(&open_session(home)?, home).map_err(ApiErr::from_stop)?;
+        Ok(known.iter().any(|item| !item.commercial && item.name == provider))
+    };
+    if provider.is_empty() || !AGENT_PROVIDERS.contains(&provider) && !is_local()? {
         return Err(ApiErr::bad(texts, "err_agent_provider", &[]));
     }
     let data = match asked.get("data") {
@@ -255,11 +249,8 @@ pub fn memory(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Vec<String>>
                 Some(Value::String(s)) => s.trim_matches(text::is_space),
                 _ => return Err(ApiErr::Defer),
             };
-            if chats::is_invalid_name(project) {
-                return Err(ApiErr::bad(texts, "err_project_invalid", &[]));
-            }
             if !chats::is_name(project) {
-                return Err(ApiErr::Defer);
+                return Err(ApiErr::bad(texts, "err_project_invalid", &[]));
             }
             Ok(vec![
                 "note".to_string(),
@@ -339,11 +330,8 @@ fn add_session(asked: &Map<String, Value>, arguments: &mut Vec<String>, texts: &
     let (Some(session), Some(project)) = (session, project) else {
         return Err(ApiErr::bad(texts, "err_project_session", &[]));
     };
-    if chats::is_invalid_name(session) || chats::is_invalid_name(project) {
-        return Err(ApiErr::bad(texts, "err_project_session", &[]));
-    }
     if !chats::is_name(session) || !chats::is_name(project) {
-        return Err(ApiErr::Defer);
+        return Err(ApiErr::bad(texts, "err_project_session", &[]));
     }
     push_pair(arguments, "--project", project);
     push_pair(arguments, "--session", session);

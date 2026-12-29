@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::chats::{is_invalid_name, is_name};
+use crate::chats::is_name;
 use crate::db::Db;
 use crate::messages::Texts;
 use crate::outcome::{Answer, Defer, Stop};
@@ -60,11 +60,8 @@ pub fn cli_values_checked<'a>(vars: &[&'a str], texts: &'static Texts) -> Answer
 
 /// Checked template expansion matching `templates.expand` exact refusal order and `cfg` language.
 pub fn expand_checked(db: &Db, project: &str, name: &str, values: &HashMap<&str, &str>, texts: &'static Texts) -> Answer<String> {
-    if is_invalid_name(project) {
-        return Err(Stop::refuse(texts, "template_invalid_project", &[]));
-    }
     if !is_name(project) {
-        return Err(Stop::Defer);
+        return Err(Stop::refuse(texts, "template_invalid_project", &[]));
     }
     let trimmed = name.trim_matches(is_space);
     if trimmed.is_empty() || length(trimmed) > NAME_MAX || !name.chars().all(is_printable) {

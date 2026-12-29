@@ -27,13 +27,7 @@ pub fn read(session: &Session, home: &Path, project: &str) -> super::ApiAnswer<V
     if project.is_empty() {
         return Err(super::ApiErr::bad(session.texts, "err_project_needed", &[]));
     }
-    if permissions::is_invalid_name(project) {
-        let shown = crate::outcome::py_repr_str(project).ok_or(super::ApiErr::Defer)?;
-        return Err(super::ApiErr::bad(session.texts, "err_project", &[("name", &shown)]));
-    }
-    if permissions::name(project).is_none() {
-        return Err(super::ApiErr::Defer);
-    }
+    permissions::check_project(home, project).map_err(super::ApiErr::from_stop)?;
     let test_results = latest_tests(session, project).ok_or(super::ApiErr::Defer)?;
     let rules = permissions::of(&permissions::read_checked(home).map_err(super::ApiErr::from_stop)?, project);
     let modes: Vec<&str> = permissions::MODES.iter().map(|(_, stored)| *stored).collect();
@@ -84,11 +78,7 @@ fn write_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
     let has_auxiliary = body.contains_key("auxiliary_model");
     let providers = plans::providers_checked(&session, home).map_err(super::ApiErr::from_stop)?;
     if has_permissions {
-        if permissions::is_invalid_name(project) {
-            let shown = crate::outcome::py_repr_str(project).ok_or(super::ApiErr::Defer)?;
-            return Err(super::ApiErr::bad(texts, "err_project", &[("name", &shown)]));
-        }
-        let valid = permissions::name(project).ok_or(super::ApiErr::Defer)?;
+        let valid = permissions::check_project(home, project).map_err(super::ApiErr::from_stop)?;
         let (all, rules) = prepare_permissions(home, valid, &body, texts)?;
         permissions::save(home, all, valid, &rules).map_err(|e| super::ApiErr::unexpected(texts, e))?;
     }
@@ -134,11 +124,7 @@ fn change_notes_budget_inner(home: &Path, asked: &Map<String, Value>) -> super::
             None => return Err(super::ApiErr::bad(texts, "err_memory_budget_range", &[])),
         },
     };
-    if permissions::is_invalid_name(raw_proj) {
-        let shown = crate::outcome::py_repr_str(raw_proj).ok_or(super::ApiErr::Defer)?;
-        return Err(super::ApiErr::bad(texts, "err_project", &[("name", &shown)]));
-    }
-    let project = permissions::name(raw_proj).ok_or(super::ApiErr::Defer)?;
+    let project = permissions::check_project(home, raw_proj).map_err(super::ApiErr::from_stop)?;
     let all = permissions::read_checked(home).map_err(super::ApiErr::from_stop)?;
     let mut rules = permissions::of(&all, project);
     match budget {
@@ -163,11 +149,8 @@ fn prefer_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
         return Err(invalid());
     };
     let project = body.get("project").and_then(Value::as_str).unwrap_or("");
-    if chats::is_invalid_name(project) {
-        return Err(invalid());
-    }
     if !chats::is_name(project) {
-        return Err(super::ApiErr::Defer);
+        return Err(invalid());
     }
     let Some(mode) = body.get("mode").and_then(Value::as_str).filter(|m| matches!(*m, "chat" | "council" | "audit" | "plan" | "agente"))
     else {
@@ -271,7 +254,7 @@ fn prepare_permissions(
     let mut rules = permissions::of(&all, project);
     if let Some(value) = body.get("modo") {
         let Some(mode) = value.as_str().filter(|m| permissions::MODES.iter().any(|(_, stored)| stored == m)) else {
-            let shown = super::py_repr_value(value).ok_or(super::ApiErr::Defer)?;
+            let shown = crate::outcome::py_repr_value(value).ok_or(super::ApiErr::Defer)?;
             return Err(super::ApiErr::bad(texts, "err_mode", &[("mode", &shown)]));
         };
         rules.insert("modo".to_owned(), Value::String(mode.to_owned()));
@@ -281,7 +264,7 @@ fn prepare_permissions(
             Value::Null => {}
             Value::Number(number) if number.as_u64().is_some() => {}
             _ => {
-                let shown = super::py_repr_value(value).ok_or(super::ApiErr::Defer)?;
+                let shown = crate::outcome::py_repr_value(value).ok_or(super::ApiErr::Defer)?;
                 return Err(super::ApiErr::bad(texts, "err_threshold", &[("value", &shown)]));
             }
         }
@@ -361,7 +344,7 @@ fn optional_names<'a>(value: Option<&'a Value>, field: &str, texts: &crate::mess
             let mut out = Vec::with_capacity(items.len());
             for item in items {
                 let Some(name) = item.as_str() else {
-                    let shown = super::py_repr_value(item).ok_or(super::ApiErr::Defer)?;
+                    let shown = crate::outcome::py_repr_value(item).ok_or(super::ApiErr::Defer)?;
                     return Err(super::ApiErr::bad(texts, "err_names_invalid", &[("field", field), ("name", &shown)]));
                 };
                 out.push(name);

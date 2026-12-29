@@ -9,17 +9,17 @@ use serde_json::{Map, Value, json};
 
 use super::requests::attachment_path_checked;
 use super::{ApiAnswer, ApiErr};
-use crate::chats::{is_invalid_name, is_name};
+use crate::chats::is_name;
 use crate::commands::usage::estimate;
 use crate::config;
 use crate::json::is_set;
 use crate::messages::Texts;
-use crate::outcome::py_repr_str;
+use crate::outcome::{Stop, py_repr_str};
 use crate::plan::roles::Roles;
 use crate::plans::{self, DATA_CLASSES, Provider};
 use crate::send::history::{Budget, history};
 use crate::send::project::{knowledge, memory, notes_budget};
-use crate::send::route::{Wish, route};
+use crate::send::route::{Wish, route_checked};
 use crate::server::http::Response;
 use crate::session::Session;
 use crate::text::{is_space, length};
@@ -49,13 +49,11 @@ impl<'a> Asked<'a> {
         static MENTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|\W)@(diff|staged|file|map)").expect("a fixed pattern"));
         let project = match body.get("project").and_then(Value::as_str) {
             Some(p) if is_name(p) => p,
-            Some(p) if !is_invalid_name(p) => return Err(ApiErr::Defer),
             _ => return Err(ApiErr::bad(texts, "err_context_request", &[])),
         };
         let chat = match body.get("session") {
             None | Some(Value::Null) => None,
             Some(Value::String(s)) if is_name(s) => Some(s.as_str()),
-            Some(Value::String(s)) if !is_invalid_name(s) => return Err(ApiErr::Defer),
             _ => return Err(ApiErr::bad(texts, "err_context_request", &[])),
         };
         let Some(prompt) = body.get("prompt").map_or(Some(""), Value::as_str) else {
@@ -200,15 +198,20 @@ fn context_inner(home: &Path, body: &[u8]) -> ApiAnswer<Value> {
         has_images: asked.images > 0,
     };
     let providers = plans::providers_checked(&session, home).map_err(ApiErr::from_stop)?;
-    let route = route(&session, home, &providers, &wish).ok_or(ApiErr::Defer)?;
+    // Nobody can answer: the window says why, and shows the sizes all the same.
+    let (chosen, reasons) = match route_checked(&session, home, &providers, &wish) {
+        Ok(route) => (Some(route.name), route.reasons),
+        Err(Stop::Refuse(why)) => (None, vec![why]),
+        Err(Stop::Defer) => return Err(ApiErr::Defer),
+    };
     let mut estimates = Vec::new();
-    for provider in targets(home, &asked, &providers, &route.name).ok_or(ApiErr::Defer)? {
+    for provider in targets(home, &asked, &providers, chosen.as_deref()).ok_or(ApiErr::Defer)? {
         estimates.push(cost(&session, provider, wish.length, asked.images * TOKENS_PER_IMAGE).ok_or(ApiErr::Defer)?);
     }
     let hint = hint(prompt, mode, attached, estimates.iter().any(|row| row["commercial"] == true));
     Ok(json!({
         "capas": layers, "chars": around, "prompt_chars": own, "estimates": estimates,
-        "routing": {"ok": true, "chosen": [route.name], "reasons": route.reasons},
+        "routing": {"ok": chosen.is_some(), "chosen": Vec::from_iter(chosen), "reasons": reasons},
         "savings_hint": hint, "memory_budget": notes_budget(home, project).ok_or(ApiErr::Defer)?,
         "layer_turns": {"literal": told["literal"], "retrieved": told["retrieved"]},
         "breakdown": breakdown, "mentions": [], "excluded": left_out, "turnos_plegados": told["folded"],
@@ -217,7 +220,7 @@ fn context_inner(home: &Path, body: &[u8]) -> ApiAnswer<Value> {
 }
 
 /// The providers that would answer: the chosen ones, or the usual one of the mode.
-fn targets<'a>(home: &Path, asked: &Asked, known: &'a [Provider], routed: &str) -> Option<Vec<&'a Provider>> {
+fn targets<'a>(home: &Path, asked: &Asked, known: &'a [Provider], routed: Option<&str>) -> Option<Vec<&'a Provider>> {
     let named = |name: &str| known.iter().find(|provider| provider.name == name);
     let mut out: Vec<&Provider> = Vec::new();
     for provider in asked.providers.iter().filter_map(|name| named(name)) {
@@ -228,7 +231,7 @@ fn targets<'a>(home: &Path, asked: &Asked, known: &'a [Provider], routed: &str) 
     if out.is_empty() && asked.mode == "plan" {
         out.extend(Roles::of(home, asked.project)?.chain.first().and_then(|name| named(name)));
     } else if out.is_empty() && asked.mode == "chat" {
-        out.extend(named(routed));
+        out.extend(routed.and_then(named));
     }
     Some(out)
 }

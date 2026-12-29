@@ -1,10 +1,14 @@
 //! The turns of a chat, with the ones a branch received from the chat it comes from.
 
 use std::path::Path;
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use crate::clean::Cleaner;
 use crate::clock::{local_minute, now};
 use crate::db::{Cell, Db, Error, Row};
+use crate::outcome::{Answer, Defer, Stop, py_repr_str};
 use crate::session::Session;
 
 pub const PROJECT: &str = "json_extract(meta,'$.project')";
@@ -12,22 +16,24 @@ pub const SESSION: &str = "json_extract(meta,'$.session')";
 /// Branches of branches are followed this far, in case a damaged database makes a circle.
 const MAX_DEPTH: usize = 20;
 
-/// Names in the usual letters. The engine decides about the others.
+/// A name that a project or a chat can have.
 pub fn is_name(name: &str) -> bool {
     name.starts_with(is_letter) && name.chars().count() <= 60 && name.chars().all(|ch| is_letter(ch) || matches!(ch, ' ' | '.' | ':' | '-'))
 }
 
-/// Whether `name` is definitely rejected by Python's `NAME_RE = r"^[\w][\w .:-]{0,59}$"`.
-/// Non-Latin word characters outside `is_name` still defer to Python rather than being misclassified.
-pub fn is_invalid_name(name: &str) -> bool {
-    let is_word = |ch: char| ch == '_' || ch.is_alphanumeric();
-    let mut chars = name.chars();
-    let Some(first) = chars.next() else { return true };
-    !is_word(first) || name.chars().count() > 60 || !chars.all(|ch| is_word(ch) || matches!(ch, ' ' | '.' | ':' | '-'))
+/// Refuse a name that a project or a chat cannot have. `key` is the reason to give.
+pub fn check_name(home: &Path, name: &str, key: &str) -> Answer<()> {
+    if is_name(name) {
+        return Ok(());
+    }
+    let shown = py_repr_str(name).defer()?;
+    Err(Stop::install(home, key, &[("name", &shown)]))
 }
 
+/// A letter or a digit of any script, or `_`. The marks that go with a letter are not one, as in the engine.
 pub fn is_letter(ch: char) -> bool {
-    ch == '_' || ch.is_ascii_alphanumeric() || ('\u{c0}'..='\u{24f}').contains(&ch) && ch.is_alphabetic()
+    static LETTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\p{L}\p{N}]$").expect("a fixed pattern"));
+    if ch.is_ascii() { ch == '_' || ch.is_ascii_alphanumeric() } else { LETTER.is_match(ch.encode_utf8(&mut [0; 4])) }
 }
 
 /// A turn as it is stored: id, kind, status, objective, meta and the moment it was created.

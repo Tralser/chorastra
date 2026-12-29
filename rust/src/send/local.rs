@@ -116,40 +116,76 @@ pub fn is_up(url: &str, style: &str) -> bool {
 
 /// Ask a server on this computer for something of its own.
 pub fn get(server: &str, path: &str, patience: Duration) -> io::Result<(u16, Box<dyn BufRead>)> {
-    let invalid = || io::Error::new(ErrorKind::InvalidData, "address");
-    let address = server.strip_prefix("http://").ok_or_else(invalid)?;
-    let place = address.to_socket_addrs()?.find_map(|place| TcpStream::connect_timeout(&place, REACH).ok());
-    let mut stream = place.ok_or(ErrorKind::ConnectionRefused)?;
+    let address = Address::of(server).ok_or_else(|| io::Error::new(ErrorKind::InvalidData, "address"))?;
+    let mut stream = address.connect(Some(REACH))?;
     stream.set_read_timeout(Some(patience))?;
-    stream.write_all(format!("GET {path} HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n").as_bytes())?;
+    let (start, name) = (address.path, address.name());
+    stream.write_all(format!("GET {start}{path} HTTP/1.1\r\nHost: {name}\r\nConnection: close\r\n\r\n").as_bytes())?;
     open_answer(BufReader::new(stream))
 }
 
-/// The server of an address on this computer with its port, and the path after them. Nothing for an address that the
-/// engine has to refuse.
-pub fn parts(url: &str) -> Option<(&str, u16, &str)> {
-    let address = url.strip_prefix("http://")?;
-    let (server, path) = address.split_at(address.find('/').unwrap_or(address.len()));
-    let (host, port) = server.rsplit_once(':')?;
-    let is_plain = !path.contains(['?', '#']) && !url.contains(is_space) && port.bytes().all(|b| b.is_ascii_digit());
-    let port = port.parse().ok().filter(|port| *port != 8080 && *port != 0)?;
-    (is_plain && matches!(host, "127.0.0.1" | "localhost")).then_some((&url[..7 + server.len()], port, path))
+/// An address on this computer, in its parts.
+#[derive(Debug, PartialEq)]
+pub struct Address<'a> {
+    /// `http://`, the name and the port, as they were written.
+    pub server: String,
+    /// The usual one when the address has none.
+    pub port: u16,
+    pub path: &'a str,
+    host: &'a str,
+}
+
+impl<'a> Address<'a> {
+    /// Nothing for another computer, for an address with an account, a query or a fragment, and for port 8080.
+    pub fn of(url: &'a str) -> Option<Self> {
+        let scheme = url.get(..7).filter(|scheme| scheme.eq_ignore_ascii_case("http://"))?;
+        if url.contains(is_space) {
+            return None;
+        }
+        // A query or a fragment with nothing inside is the same as none.
+        let rest = &url[scheme.len()..];
+        let rest = rest.strip_suffix('#').unwrap_or(rest);
+        let rest = rest.strip_suffix('?').unwrap_or(rest);
+        let (place, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
+        let (host, port) = match place.strip_prefix("[::1]") {
+            Some(port) => ("::1", port),
+            None => place.split_at(place.find(':').unwrap_or(place.len())),
+        };
+        let digits = if port.is_empty() { port } else { port.strip_prefix(':')? };
+        let port = if digits.is_empty() { 80 } else { digits.bytes().all(|b| b.is_ascii_digit()).then(|| digits.parse().ok())?? };
+        let is_here = ["127.0.0.1", "localhost", "::1"].iter().any(|name| host.eq_ignore_ascii_case(name));
+        let is_sound = is_here && port != 8080 && !path.contains(['?', '#']);
+        is_sound.then(|| Address { server: format!("http://{place}"), port, path, host })
+    }
+
+    fn connect(&self, patience: Option<Duration>) -> io::Result<TcpStream> {
+        let mut last = ErrorKind::ConnectionRefused.into();
+        for place in (self.host, self.port).to_socket_addrs()? {
+            let reached = patience.map_or_else(|| TcpStream::connect(place), |patience| TcpStream::connect_timeout(&place, patience));
+            match reached {
+                Ok(stream) => return Ok(stream),
+                Err(error) => last = error,
+            }
+        }
+        Err(last)
+    }
+
+    /// What the server is told about itself.
+    fn name(&self) -> &str {
+        &self.server["http://".len()..]
+    }
 }
 
 /// Send the question and read the answer up to its body.
 pub fn post(url: &str, body: &str, patience: Duration) -> io::Result<(u16, Box<dyn BufRead>)> {
-    let invalid = |why: &str| io::Error::new(ErrorKind::InvalidData, why);
-    let address = url.strip_prefix("http://").ok_or_else(|| invalid("address"))?;
-    let (server, path) = address.split_at(address.find('/').unwrap_or(address.len()));
-    let (host, port) = server.rsplit_once(':').ok_or_else(|| invalid("address"))?;
-    if !matches!(host, "127.0.0.1" | "localhost") {
-        return Err(invalid("address"));
-    }
-    let mut stream = TcpStream::connect((host, port.parse().map_err(|_| invalid("address"))?))?;
+    let address = Address::of(url).ok_or_else(|| io::Error::new(ErrorKind::InvalidData, "address"))?;
+    let mut stream = address.connect(None)?;
     stream.set_read_timeout(Some(patience))?;
     stream.set_write_timeout(Some(patience))?;
     let head = format!(
-        "POST {path} HTTP/1.1\r\nHost: {server}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        if address.path.is_empty() { "/" } else { address.path },
+        address.name(),
         body.len()
     );
     stream.write_all(head.as_bytes())?;
@@ -321,8 +357,46 @@ mod tests {
 
     #[test]
     fn only_this_computer_is_asked() {
-        for url in ["http://example.org:80/x", "https://127.0.0.1:1/x", "http://127.0.0.1/x"] {
+        for url in ["http://example.org:80/x", "https://127.0.0.1:1/x", "http://127.0.0.1:8080/x"] {
             assert_eq!(post(url, "{}", PATIENCE).err().unwrap().kind(), ErrorKind::InvalidData);
+        }
+    }
+
+    #[test]
+    fn addresses_are_read_like_the_engine_does() {
+        let seen = |url| Address::of(url).map(|address| (address.server, address.port, address.path));
+        for (url, server, port, path) in [
+            ("http://127.0.0.1:11434", "http://127.0.0.1:11434", 11434, ""),
+            ("HTTP://LocalHost:5/a@b", "http://LocalHost:5", 5, "/a@b"),
+            ("http://[::1]:5000/v1", "http://[::1]:5000", 5000, "/v1"),
+            ("http://[::1]", "http://[::1]", 80, ""),
+            ("http://localhost:/x?#", "http://localhost:", 80, "/x"),
+            ("http://localhost:00005//x", "http://localhost:00005", 5, "//x"),
+        ] {
+            assert_eq!(seen(url), Some((server.to_owned(), port, path)), "{url}");
+        }
+        for url in [
+            "",
+            "http://",
+            "http:///x",
+            "http:localhost:5",
+            "https://localhost:5",
+            "http://localhost:08080",
+            "http://localhost:65536",
+            "http://localhost:+5",
+            "http://localhost:1:2",
+            "http://localhost:1/x?y",
+            "http://localhost:1/#y",
+            "http://localhost:1/#?",
+            "http://a@localhost:1",
+            "http://localhost.org:1",
+            "http://[localhost]:5",
+            "http://[::1]x:5",
+            "http://[::1",
+            "http://localhost:1/a b",
+            "http://é",
+        ] {
+            assert_eq!(seen(url), None, "{url}");
         }
     }
 }

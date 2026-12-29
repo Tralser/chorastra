@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 
 use super::failure;
 use super::images::Image;
+use super::local::Address;
 use super::store::{Outcome, Reading};
 use crate::clock::utc;
 use crate::engine;
@@ -125,7 +126,7 @@ pub fn local_model(session: &Session, name: &str) -> Option<(String, String, Str
     let own = session.settings.get("local_models")?.as_array()?.iter().find(|model| model["name"] == name)?;
     let field = |key: &str| own[key].as_str().map(|text| text.trim_matches(is_space).to_owned());
     let style = field("style")?;
-    Some((endpoint(&field("url")?, &style), style, field("model")?))
+    Some((endpoint(own["url"].as_str()?, &style)?, style, field("model")?))
 }
 
 /// Whether a name can be an argument without being taken for an option.
@@ -532,15 +533,14 @@ fn with_images(prompt: &str, images: &[Image]) -> String {
 }
 
 /// The address that answers questions, when the settings only give the server.
-fn endpoint(url: &str, style: &str) -> String {
-    let start = url.find("://").map_or(0, |at| at + 3);
-    let (server, path) = url.split_at(url[start..].find('/').map_or(url.len(), |at| start + at));
+fn endpoint(url: &str, style: &str) -> Option<String> {
+    let Address { server, path, .. } = Address::of(url)?;
     let path = match (path.trim_end_matches('/'), style) {
         ("", "ollama") => "/api/chat",
         ("" | "/v1", "openai") => "/v1/chat/completions",
         (path, _) => path,
     };
-    format!("{server}{path}")
+    Some(format!("{server}{path}"))
 }
 
 fn last(text: &str, count: usize) -> String {
@@ -761,9 +761,9 @@ mod tests {
 
     #[test]
     fn a_server_gets_the_address_that_answers() {
-        assert_eq!(endpoint("http://127.0.0.1:11434", "ollama"), "http://127.0.0.1:11434/api/chat");
-        assert_eq!(endpoint("http://127.0.0.1:1234/v1/", "openai"), "http://127.0.0.1:1234/v1/chat/completions");
-        assert_eq!(endpoint("http://localhost:9/own", "openai"), "http://localhost:9/own");
+        assert_eq!(endpoint("http://127.0.0.1:11434", "ollama").as_deref(), Some("http://127.0.0.1:11434/api/chat"));
+        assert_eq!(endpoint("http://127.0.0.1:1234/v1/", "openai").as_deref(), Some("http://127.0.0.1:1234/v1/chat/completions"));
+        assert_eq!(endpoint("http://localhost:9/own", "openai").as_deref(), Some("http://localhost:9/own"));
     }
 
     #[test]

@@ -43,21 +43,13 @@ pub fn name(project: &str) -> Option<&str> {
     ((1..=40).contains(&project.chars().count()) && project.chars().all(fits)).then_some(project)
 }
 
-/// Whether `project` is definitely rejected by Python's `permissions._PROJECT_RE = r"^[\w.-]{1,40}$"`.
-pub fn is_invalid_name(project: &str) -> bool {
-    let is_word = |ch: char| ch == '_' || ch.is_alphanumeric();
-    let count = project.chars().count();
-    !(1..=40).contains(&count) || !project.chars().all(|ch| is_word(ch) || matches!(ch, '.' | '-'))
-}
-
-/// Validate a project name for `permisos.json` matching `permissions._validate_project` (`[\w.-]{1,40}`).
+/// Refuse a project that cannot have rules.
 pub fn check_project<'a>(home: &Path, project: &'a str) -> Answer<&'a str> {
-    let is_word = |ch: char| ch == '_' || ch.is_alphanumeric() || matches!(ch, '.' | '-');
-    if project.is_empty() || project.chars().count() > 40 || !project.chars().all(is_word) {
+    let Some(project) = name(project) else {
         let shown = py_repr_str(project).defer()?;
         return Err(Stop::install(home, "err_project", &[("name", &shown)]));
-    }
-    name(project).defer()
+    };
+    Ok(project)
 }
 
 /// The rules of one project, with the usual ones for what it does not say.

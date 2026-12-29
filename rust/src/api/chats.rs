@@ -8,6 +8,7 @@ use crate::chats::{self, PROJECT, SESSION, Turn};
 use crate::commands::title;
 use crate::db::{Cell, Row};
 use crate::json::{from_cell, is_set, object, record};
+use crate::plan::steps;
 use crate::session::Session;
 
 const TURN: [&str; 25] = [
@@ -129,7 +130,7 @@ pub fn turns(session: &Session, project: &str, chat: &str) -> Option<Value> {
         for name in TURN {
             let value = meta.get(name).cloned().unwrap_or_default();
             let value = match name {
-                "plan" => plan(value)?,
+                "plan" => plan(value),
                 "selection" if is_set(Some(&value)) => {
                     let count = |name: &str| value.get(name).map_or(Some(0), |list| list.as_array().map(Vec::len));
                     let terms = value.as_object()?.get("terms");
@@ -158,15 +159,15 @@ pub fn turns(session: &Session, project: &str, chat: &str) -> Option<Value> {
     Some(out.into())
 }
 
-/// A plan with the type of every step in its place. Nothing when a type has to be worked out from the text.
-fn plan(mut plan: Value) -> Option<Value> {
+/// A plan with the type of every step in its place. One that was kept without them gets the ones its tasks ask for.
+fn plan(mut plan: Value) -> Value {
     let known = |step: &Value, name: &str| step.get(name).filter(|kind| matches!(kind.as_str(), Some("edit" | "text"))).cloned();
     let mut kinds = Vec::new();
-    let Some(steps) = plan.get_mut("pasos").and_then(Value::as_array_mut) else { return Some(plan) };
+    let Some(steps) = plan.get_mut("pasos").and_then(Value::as_array_mut) else { return plan };
     for step in steps.iter_mut().filter(|step| step.is_object()) {
         let kind = match known(step, "tipo") {
             Some(kind) => kind,
-            None if is_set(Some(step.get("valido").unwrap_or(&Value::Bool(true)))) => return None,
+            None if is_set(Some(step.get("valido").unwrap_or(&Value::Bool(true)))) => steps::kind(step).into(),
             None => Value::Null,
         };
         if let Some(number) = step.get("n").filter(|_| !kind.is_null()) {
@@ -177,10 +178,11 @@ fn plan(mut plan: Value) -> Option<Value> {
     for step in plan.get_mut("steps").and_then(Value::as_array_mut).into_iter().flatten().filter(|step| step.is_object()) {
         if known(step, "type").is_none() {
             let number = step.get("number").cloned().unwrap_or_default();
-            step["type"] = kinds.iter().rfind(|(known, _)| *known == number)?.1.clone();
+            let kind = kinds.iter().rfind(|(known, _)| *known == number).map(|(_, kind)| kind.clone());
+            step["type"] = kind.unwrap_or_else(|| steps::kind(step).into());
         }
     }
-    Some(plan)
+    plan
 }
 
 pub fn task(session: &Session, id: &str) -> super::ApiAnswer<Value> {
@@ -202,7 +204,7 @@ pub fn task(session: &Session, id: &str) -> super::ApiAnswer<Value> {
     let mut about = Map::new();
     for name in TASK {
         let value = meta.get(name).cloned().unwrap_or_default();
-        about.insert(name.into(), if name == "plan" { plan(value).ok_or(super::ApiErr::Defer)? } else { value });
+        about.insert(name.into(), if name == "plan" { plan(value) } else { value });
     }
     task.insert("meta".into(), about.into());
     let (columns, rows) = read("attempts", "task_id=? ORDER BY rowid")?;

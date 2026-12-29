@@ -87,17 +87,30 @@ pub fn py_repr_str(text: &str) -> Option<String> {
     Some(out)
 }
 
-/// Format a JSON value as Python's `repr()` does, deferring on exotic floats or nested objects.
+/// A JSON value as the `repr()` of Python shows it.
 pub fn py_repr_value(value: &Value) -> Option<String> {
+    let all = |shown: Option<Vec<String>>| shown.map(|shown| shown.join(", "));
     match value {
         Value::Null => Some("None".into()),
         Value::Bool(true) => Some("True".into()),
         Value::Bool(false) => Some("False".into()),
-        Value::Number(num) => num.as_i64().map(|n| n.to_string()).or_else(|| num.as_u64().map(|n| n.to_string())),
+        Value::Number(number) if number.is_f64() => number.as_f64().map(crate::json::float),
+        Value::Number(number) => Some(number.to_string()),
         Value::String(text) => py_repr_str(text),
-        Value::Array(items) if items.is_empty() => Some("[]".into()),
-        Value::Object(map) if map.is_empty() => Some("{}".into()),
-        _ => None,
+        Value::Array(items) => all(items.iter().map(py_repr_value).collect()).map(|items| format!("[{items}]")),
+        Value::Object(map) => {
+            let pair = |(key, value): (&String, &Value)| Some(format!("{}: {}", py_repr_str(key)?, py_repr_value(value)?));
+            all(map.iter().map(pair).collect()).map(|pairs| format!("{{{pairs}}}"))
+        }
+    }
+}
+
+/// A JSON value as the `str()` of Python writes it. Nothing for an empty one, as in `str(value or "")`.
+pub fn py_text(value: Option<&Value>) -> Option<String> {
+    match value.filter(|value| crate::json::is_set(Some(value))) {
+        None => Some(String::new()),
+        Some(Value::String(text)) => Some(text.clone()),
+        Some(other) => py_repr_value(other),
     }
 }
 
@@ -120,5 +133,9 @@ mod tests {
         assert_eq!(py_repr_value(&json!("yes")).as_deref(), Some("'yes'"));
         assert_eq!(py_repr_value(&json!([])).as_deref(), Some("[]"));
         assert_eq!(py_repr_value(&json!({})).as_deref(), Some("{}"));
+        assert_eq!(py_repr_value(&json!({"a": [1.5, true]})).as_deref(), Some("{'a': [1.5, True]}"));
+
+        let said: Vec<_> = [json!(null), json!(0), json!("a'b"), json!(-1)].iter().map(|value| py_text(Some(value)).unwrap()).collect();
+        assert_eq!((py_text(None).as_deref(), said), (Some(""), vec![String::new(), String::new(), "a'b".into(), "-1".into()]));
     }
 }

@@ -55,40 +55,36 @@ impl Rules {
         !parts.iter().any(|part| self.protected.contains(part)) && !parts.windows(2).any(system)
     }
 
-    /// Exact match for Python's `policy.is_credential_path` (anchored suffixes, no attachment exemption).
+    /// Whether a file holds credentials by its name, or by a folder it is in.
     pub fn is_credential(&self, resolved: &Path) -> bool {
-        let name = fold(&resolved.file_name().unwrap_or_default().to_string_lossy());
-        let starts = [".env", "id_rsa", "id_ed25519", "id_ecdsa"].iter().any(|start| name.starts_with(start));
-        let contains = ["credential", "secret", "token", "password", "passwd"].iter().any(|part| name.contains(part));
-        let ends = [".pem", ".key", "auth.json", ".netrc", ".npmrc", ".pypirc"].iter().any(|end| name.ends_with(end));
-        if starts || contains || ends {
-            return true;
-        }
-        let copied = resolved.strip_prefix(&self.copies).ok().filter(|rest| rest.iter().count() > 0);
-        let own: PathBuf = copied.map_or_else(|| resolved.into(), |rest| rest.iter().skip(1).collect());
-        own.iter().any(|part| PRIVATE_FOLDERS.contains(&fold(&part.to_string_lossy()).as_str()))
+        Self::is_named_like_one(resolved) || self.is_in_private_folder(resolved)
     }
 
-    /// Exact match for `policy.build_context` credential check: attachment files check filename only,
-    /// regular files check full `policy.is_credential_path`.
+    /// The same for a file to send. What the user attaches is inside the data folder, so there only the name counts.
     pub fn is_credential_for_context(&self, resolved: &Path) -> bool {
-        let name = fold(&resolved.file_name().unwrap_or_default().to_string_lossy());
+        Self::is_named_like_one(resolved) || !self.is_attached(resolved) && self.is_in_private_folder(resolved)
+    }
+
+    fn is_named_like_one(path: &Path) -> bool {
+        let name = fold(&path.file_name().unwrap_or_default().to_string_lossy());
         let starts = [".env", "id_rsa", "id_ed25519", "id_ecdsa"].iter().any(|start| name.starts_with(start));
         let contains = ["credential", "secret", "token", "password", "passwd"].iter().any(|part| name.contains(part));
         let ends = [".pem", ".key", "auth.json", ".netrc", ".npmrc", ".pypirc"].iter().any(|end| name.ends_with(end));
-        if starts || contains || ends {
-            return true;
-        }
-        let folder = resolved.parent().unwrap_or(resolved);
+        starts || contains || ends
+    }
+
+    fn is_attached(&self, path: &Path) -> bool {
+        let folder = path.parent().unwrap_or(path);
         let digits = folder.file_name().unwrap_or_default().to_string_lossy();
-        let attached = folder.parent() == Some(&self.attachments)
+        folder.parent() == Some(&self.attachments)
             && digits.len() == 16
-            && digits.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-        if attached {
-            return false;
-        }
-        let copied = resolved.strip_prefix(&self.copies).ok().filter(|rest| rest.iter().count() > 0);
-        let own: PathBuf = copied.map_or_else(|| resolved.into(), |rest| rest.iter().skip(1).collect());
+            && digits.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    }
+
+    /// The copies of the agents are inside the data folder, so the way to them says nothing.
+    fn is_in_private_folder(&self, path: &Path) -> bool {
+        let copied = path.strip_prefix(&self.copies).ok().filter(|rest| rest.iter().count() > 0);
+        let own: PathBuf = copied.map_or_else(|| path.into(), |rest| rest.iter().skip(1).collect());
         own.iter().any(|part| PRIVATE_FOLDERS.contains(&fold(&part.to_string_lossy()).as_str()))
     }
 
@@ -100,14 +96,7 @@ impl Rules {
         if starts || PRIVATE_NAMES.iter().any(|part| name.contains(part)) {
             return true;
         }
-        let folder = path.parent().unwrap_or(path);
-        let digits = folder.file_name().unwrap_or_default().to_string_lossy();
-        let attached = folder.parent() == Some(&self.attachments)
-            && digits.len() == 16
-            && digits.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-        let copied = path.strip_prefix(&self.copies).ok().filter(|rest| rest.iter().count() > 0);
-        let own: PathBuf = copied.map_or_else(|| path.into(), |rest| rest.iter().skip(1).collect());
-        !attached && own.iter().any(|part| PRIVATE_FOLDERS.contains(&fold(&part.to_string_lossy()).as_str()))
+        !self.is_attached(path) && self.is_in_private_folder(path)
     }
 
     /// The whole file, if it is a text that may be sent.

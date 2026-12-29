@@ -21,11 +21,8 @@ pub fn act(home: &Path, body: &[u8], state: &CompactionState) -> Option<Response
     let texts = session.texts;
     let project = asked.get("project").and_then(Value::as_str).unwrap_or("");
     let chat = asked.get("session").and_then(Value::as_str).unwrap_or("");
-    if crate::chats::is_invalid_name(project) || crate::chats::is_invalid_name(chat) {
-        return Some(Response::error(400, texts.get("cli_err_invalid_project_or_session")));
-    }
     if !is_name(project) || !is_name(chat) {
-        return None;
+        return Some(Response::error(400, texts.get("cli_err_invalid_project_or_session")));
     }
     let action = asked.get("action").and_then(Value::as_str).unwrap_or("");
     if action == "preview" {
