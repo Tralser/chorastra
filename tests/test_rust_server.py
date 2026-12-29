@@ -16,11 +16,10 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import parse_qs, urlencode, urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from chorastra import workcopy
 from chorastra.keeper import close_lost
-from chorastra.sessions import turns
 from chorastra.store import Store
 
 from tests.blackbox._harness import base_env, free_port, http_json, http_request, start_ui_server
@@ -147,11 +146,9 @@ class TestSameAnswers(RustServerCase):
             searches = ["/api/search?" + urlencode(q) for q in ({"q": "garden"}, {"q": '"two spaces" X'}, {"q": "ANO luz"}, {"q": "arbol", "project": "web"}, {"q": "none of this"})]
             native = ["/api/sessions", "/api/events", "/api/events?since=20", "/api/events?since=", "/api/state", "/api/today", *sessions, *tasks, *searches,
                       *(f"/api/compare?task={tid}" for tid in ids[:6])]
-            guessed = {tid for tid in (r.rsplit("/", 1)[-1] for r in tasks) if self.untyped(self.meta(home, tid))}
-            by_engine = {f"/api/task/{tid}" for tid in guessed} | {r for r in sessions if self.has_untyped_step(home, r)}
-            self.assertTrue(by_engine < set(native))
+            self.assertTrue(any(self.untyped(self.meta(home, r.rsplit("/", 1)[-1])) for r in tasks), "no plan lacks the kinds of its steps")
             handed = ["/api/search?q=a", "/api/search?q=garden&project=a%2Fb", "/api/events?since=x", "/api/task/nothing", "/api/compare?task=nothing", "/api/nothing", "/nothing"]
-            self.compare(home, native + handed, set(native + handed) - by_engine)
+            self.compare(home, native + handed, set(native + handed))
 
     @staticmethod
     def meta(home, tid):
@@ -162,12 +159,6 @@ class TestSameAnswers(RustServerCase):
         plan = json.loads(meta).get("plan")
         steps = plan.get("pasos") if isinstance(plan, dict) else None
         return any(isinstance(step, dict) and step.get("valido", True) and "tipo" not in step for step in steps or [])
-
-    def has_untyped_step(self, home, route):
-        """Whether the engine has to work out the type of a step in this chat."""
-        chat = {name: values[0] for name, values in parse_qs(urlsplit(route).query).items()}
-        found = turns(Store(home / "chorastra.db"), chat.get("project", ""), chat.get("session", ""))
-        return any(self.untyped(turn["meta"]) for turn in found)
 
     def test_state_and_today_work_without_the_engine_even_with_agent_copies(self):
         home = self.home(quota_auto_s=0)

@@ -104,10 +104,10 @@ def _scan_personal_paths(folder: Path) -> list[str]:
     return hits
 
 
-def _windows_crates() -> set[str]:
+def _windows_crates(cargo: str) -> set[str]:
     """The crates that Cargo puts in the Windows programs."""
     tree = subprocess.run(
-        ["cargo", "tree", "--offline", "--locked", "--target", "x86_64-pc-windows-msvc", "--edges", "normal", "--prefix", "none",
+        [cargo, "tree", "--offline", "--locked", "--target", "x86_64-pc-windows-msvc", "--edges", "normal", "--prefix", "none",
          "--manifest-path", str(ROOT / "rust" / "Cargo.toml")],
         capture_output=True, text=True, encoding="utf-8", check=True).stdout
     return {line.split(" (")[0].replace(" v", " ") for line in tree.splitlines() if line.strip()} - {f"chorastra {_version()}"}
@@ -171,7 +171,7 @@ class TestWindowsInstallerMetadata(unittest.TestCase):
 
     def test_third_party_notices_cover_the_crates_of_windows_without_host_paths(self):
         notices = self.build.render_third_party_notices(ROOT)
-        crates = _windows_crates()
+        crates = _windows_crates(self.build.cargo_exe())
         self.assertTrue(any(crate.startswith("serde_json ") for crate in crates), crates)
         for crate in sorted(crates):
             with self.subTest(crate=crate):

@@ -545,6 +545,7 @@ class TestStateRefusals(SameSteps):
         for lang in LANGS:
             def _make_bundles(home: Path) -> None:
                 root = home.parent
+                (root / "nothing.zip").write_bytes(b"")
                 _make_zip(root / "empty.zip", [])
                 _make_zip(root / "many.zip", [(f"f{i}.txt", b"x") for i in range(201)])
                 _make_zip(root / "unsafe_rel.zip", [("../evil.txt", b"x")])
@@ -578,6 +579,7 @@ class TestStateRefusals(SameSteps):
                         ["project", "b", "--import-bundle", "@/vault/b.zip", "--yes"],
                         ["project", "b", "--import-bundle", "@/missing.zip", "--yes"],
                         ["project", "b", "--import-bundle", "@/huge.zip", "--yes"],
+                        ["project", "b", "--import-bundle", "@/nothing.zip", "--yes"],
                         ["project", "b", "--import-bundle", "@/empty.zip", "--yes"],
                         ["project", "b", "--import-bundle", "@/many.zip", "--yes"],
                         ["project", "b", "--import-bundle", "@/unsafe_rel.zip", "--yes"],

@@ -121,7 +121,10 @@ def project_failures(home: Path, project: str, folder: Path, *, max_chars: int =
         raise PolicyError(messages.text("err_tests_folder"))
     settings = permissions.get(home, project)
     argv, timeout = settings.get("pruebas"), settings.get("pruebas_timeout_s", TIMEOUT)
-    validate(argv, timeout)
+    try:
+        validate(argv, timeout)
+    except ValueError as exc:
+        raise PolicyError(str(exc)) from None
     if argv is None:
         return {"configured": False, "ok": None, "summary": "", "command": "", "rc": None, "duration_s": 0.0}
     result = run(argv, cwd, timeout)

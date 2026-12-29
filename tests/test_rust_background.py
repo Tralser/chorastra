@@ -725,6 +725,7 @@ class TestLaterBackground(RustServerCase):
             )
             self.assertEqual(code, 200)
         self.assertTrue(_wait_until(lambda: len(store_att.query("SELECT id FROM scheduled WHERE state='sent'")) == 3, timeout=6.0))
+        _wait_until(lambda: len(self._recorded(out_att)) >= 3)      # a program that starts takes a while to write
         time.sleep(0.3)
         recorded = self._recorded(out_att)
         self.assertEqual(len(recorded), 3, f"expected 3 launches, got {len(recorded)}: {recorded}")
@@ -746,6 +747,7 @@ class TestLaterBackground(RustServerCase):
             )
             self.assertEqual(code, 200)
         self.assertTrue(_wait_until(lambda: len(store_two.query("SELECT id FROM scheduled WHERE state='sent'")) == 6, timeout=8.0))
+        _wait_until(lambda: len(self._recorded(out_two)) >= 6)
         time.sleep(0.3)
         cmds = self._recorded(out_two)
         self.assertEqual(len(cmds), 6, f"duplicate send detected across two servers: {cmds}")
@@ -830,8 +832,8 @@ class TestLaterBackground(RustServerCase):
                     self.assertEqual(reasons[1], reasons[0])
 
     def test_a_message_waits_while_the_engine_cannot_answer_and_not_forever(self):
-        # An embedded NUL in prompt defers to `chorastra.scheduled_command`, exercising the unavailable-engine retry path.
-        body = {"prompt": "hello\x00", "providers": ["fake"]}
+        # Only the engine knows how to write this odd prompt, and it is not there.
+        body = {"prompt": {"a": "\x00"}, "providers": ["fake"]}
         home = self.home(quota_auto_s=0)
         store, recent = self._scheduled(home, "ask", body)
         _, old = self._scheduled(home, "ask", body, age=90_000)

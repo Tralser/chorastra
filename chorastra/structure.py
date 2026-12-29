@@ -49,7 +49,8 @@ def describe(path: Path) -> tuple[int, str, list[str]]:
         import json
         try:
             data = json.loads(text)
-            purpose = ("JSON {" + ", ".join(list(data)[:6]) + "}") if isinstance(data, dict) else f"JSON [{len(data)}]"
+            purpose = ("JSON {" + ", ".join(list(data)[:6]) + "}") if isinstance(data, dict) else \
+                f"JSON [{len(data)}]" if isinstance(data, (list, str)) else "JSON"
         except json.JSONDecodeError:
             purpose = "JSON (not parsed, or JSONL)"
     elif lines:

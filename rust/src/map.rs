@@ -1,6 +1,7 @@
 //! A map of a folder that Git follows: each file with its lines, what it is for, and where its parts are. No model
 //! takes part.
 
+use std::borrow::Cow;
 use std::path::Path;
 use std::time::Duration;
 
@@ -14,7 +15,12 @@ const TEXTS: [&str; 13] = [".py", ".md", ".json", ".toml", ".txt", ".yml", ".yam
 const FILE_MAX: u64 = 2_000_000;
 const SYMBOLS: usize = 14;
 
-/// The map of a folder. Nothing when the engine has to look.
+/// Whether Git follows a folder, so that it can have a map.
+pub fn is_followed(folder: &Path) -> bool {
+    git(folder, &["ls-files", "-z"], Duration::from_secs(60)).is_some_and(|answer| answer.code == Some(0))
+}
+
+/// The map of a folder. Nothing when Git does not follow it or the engine has to look.
 pub fn map(rules: &Rules, folder: &Path) -> Option<String> {
     let folder = &real(folder)?;
     let ask = |args: &[&str]| git(folder, args, Duration::from_secs(60));
@@ -101,20 +107,41 @@ fn describe(ending: &str, text: &str) -> Option<(String, Vec<String>)> {
     })
 }
 
-/// The first names of a JSON file, or how much it has. The engine reads some that are not strictly right.
+/// The first names of a JSON file, or how much it has. Nothing when only the engine knows whether it can be read.
 fn summary(text: &str) -> Option<String> {
-    match serde_json::from_str(text) {
+    match serde_json::from_str(&without_odd_numbers(text)) {
         Ok(Value::Object(fields)) => Some(format!("JSON {{{}}}", fields.keys().take(6).map(String::as_str).collect::<Vec<_>>().join(", "))),
         Ok(Value::Array(all)) => Some(format!("JSON [{}]", all.len())),
         Ok(Value::String(text)) => Some(format!("JSON [{}]", text.chars().count())),
-        Ok(_) => None,
+        Ok(_) => Some("JSON".into()),
         Err(error) => {
             let why = error.to_string();
             let may_be_read = ["out of range", "recursion", "surrogate", "hex escape"].iter().any(|kind| why.contains(kind));
-            let has_words = ["NaN", "Infinity"].iter().any(|word| text.contains(word));
-            (!may_be_read && !has_words).then(|| "JSON (not parsed, or JSONL)".into())
+            (!may_be_read).then(|| "JSON (not parsed, or JSONL)".into())
         }
     }
+}
+
+/// The same JSON with `null` for `NaN` and the infinities, which many programs write although they are not in the standard.
+fn without_odd_numbers(text: &str) -> Cow<'_, str> {
+    if !text.contains("NaN") && !text.contains("Infinity") {
+        return text.into();
+    }
+    let (mut out, mut rest, mut is_quoted) = (String::with_capacity(text.len()), text, false);
+    while let Some(ch) = rest.chars().next() {
+        let odd = ["-Infinity", "Infinity", "NaN"].into_iter().find(|word| !is_quoted && rest.starts_with(word));
+        if let Some(word) = odd {
+            out += "null";
+            rest = &rest[word.len()..];
+            continue;
+        }
+        is_quoted ^= ch == '"';
+        let escaped = if is_quoted && ch == '\\' { rest[1..].chars().next().map_or(0, char::len_utf8) } else { 0 };
+        let (taken, left) = rest.split_at(ch.len_utf8() + escaped);
+        out += taken;
+        rest = left;
+    }
+    out.into()
 }
 
 #[cfg(test)]
@@ -130,8 +157,16 @@ mod tests {
     fn data_is_summarized() {
         let of = |text| summary(text).unwrap_or_default();
         assert_eq!(
-            [r#"{"b": 1, "a": 2}"#, "[1, 2]", "{}\n{}", "[NaN]", "3"].map(of),
-            ["JSON {b, a}", "JSON [2]", "JSON (not parsed, or JSONL)", "", ""]
+            [r#"{"b": 1, "a": 2}"#, "[1, 2]", "{}\n{}", "3", "null"].map(of),
+            ["JSON {b, a}", "JSON [2]", "JSON (not parsed, or JSONL)", "JSON", "JSON"]
         );
+        assert_eq!(
+            ["[NaN, 1]", r#"{"NaN": -Infinity, "é\\\"Infinity": [Infinity]}"#, "NaN"].map(of),
+            ["JSON [2]", r#"JSON {NaN, é\"Infinity}"#, "JSON"]
+        );
+        for wrong in ["[-NaN]", "[NaN1]", "[1NaN]", "[1-Infinity]", "[Infinity.5]", r#"["NaN]"#] {
+            assert_eq!(of(wrong), "JSON (not parsed, or JSONL)", "{wrong}");
+        }
+        assert_eq!(summary(&"[".repeat(500)), None);
     }
 }

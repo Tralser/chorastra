@@ -51,10 +51,16 @@ class TestFiles(Sending):
             if text:
                 (repo / "f.txt").write_text(text, encoding="utf-8")
         cls.git("add", ".", repo=cls.staged)
-        cls.odd = cls.folder / "odd"                # with something that only the engine can read
+        cls.odd = cls.folder / "odd"                # with numbers that are not in the standard, and one value alone
         cls.odd.mkdir()
         cls.git("init", "-q", repo=cls.odd)
-        (cls.odd / "a.json").write_text("[NaN]", encoding="utf-8")
+        for name, text in (("a.json", "[NaN]"), ("b.json", '{"a": -Infinity, "NaN": "\\"Infinity"}'), ("c.json", "3"), ("d.json", "[-NaN]")):
+            (cls.odd / name).write_text(text, encoding="utf-8")
+        cls.deep = cls.folder / "deep"              # with something that only the engine can read
+        cls.deep.mkdir()
+        cls.git("init", "-q", repo=cls.deep)
+        (cls.deep / "a.json").write_text("[" * 500 + "]" * 500, encoding="utf-8")
+        cls.git("add", ".", repo=cls.deep)
         cls.git("add", ".", repo=cls.odd)
 
     @classmethod
@@ -149,7 +155,8 @@ class TestFiles(Sending):
             case("@map", repo=self.clean),
             case("mira @map:src y @map:./src @file:b.md", repo=repo, config={"language": "es"}),
             case("@map", repo=repo, provider="agy", config={"protected": ["taboo"]}),
-            case("@map", repo=self.odd, engine=True),
+            case("@map", repo=self.odd),
+            case("@map", repo=self.deep, engine=True),
             case("@diff", "--exclude", "files", repo=self.leaks),
             case("@file:taboo/c.md", repo=repo),
         ])

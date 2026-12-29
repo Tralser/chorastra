@@ -476,8 +476,8 @@ class TestAskWithChecks(AskMoreBase):
             # Invalid project name for permissions
             {"args": ["Fix", "--with-checks", "--project", "bad project", "--repo", repo, "-p", "claude"], **refused},
             # Invalid raw permisos entries (`pruebas: []` and `pruebas_timeout_s: 0` with `pruebas: null`)
-            {"args": ["Fix", "--with-checks", "--project", "pempty", "--repo", repo, "-p", "claude"], "before": self._seed_checks, "engine": True, "code": 1},
-            {"args": ["Fix", "--with-checks", "--project", "pbadto", "--repo", repo, "-p", "claude"], "before": self._seed_checks, "engine": True, "code": 1},
+            {"args": ["Fix", "--with-checks", "--project", "pempty", "--repo", repo, "-p", "claude"], **refused},
+            {"args": ["Fix", "--with-checks", "--project", "pbadto", "--repo", repo, "-p", "claude"], **refused},
             # Tight context_char_budget where checks_block leaves no room for `-f`
             {"args": ["Fix", "--with-checks", "-f", str(self.extra_file), "--project", "pfail", "--repo", repo, "-p", "claude"], "config": {"context_char_budget": 100}, **refused},
         ])

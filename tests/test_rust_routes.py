@@ -206,7 +206,7 @@ class TestDecisions(StepsCase):
     def test_odd_values_are_read_like_the_engine_reads_them(self):
         ask = lambda path, **body: (f"/api/{path}", body)
         self.same(self.prepare, [("/api/events?since=1_0", None), ("/api/events?since=+-1", None), ask("chat", project="a/b", session="", title=None), ask("checks", project={}, repo=[]), ask("checks", project=True)],
-                  [("/api/events?since=1__0", None), ("/api/events?since=_1", None), ask("chat", project="a/b", session="", pinned=5), ask("checks", project=-1), ask("plan/edit", task=5, step=1, text="x"), ask("agent", folder=str(Path(__file__).parent), task="x", provider="nobody"),
+                  [("/api/events?since=1__0", None), ("/api/events?since=_1", None), ask("chat", project="a/b", session="", pinned=5), ask("chat", project="a/b", session="s", pinned=True), ask("chat", project="web", session="a/b", pinned=True), ask("checks", project=-1), ask("plan/edit", task=5, step=1, text="x"), ask("agent", folder=str(Path(__file__).parent), task="x", provider="nobody"),
                    *(ask("pruebas", scope="copia", **task) for task in ({}, {"task": 5}, {"task": True}, {"task": ""})), *(ask(path, task=1.5, confirm=True) for path in ("apply", "undo", "discard")), ask("ask", prompt="a\0b", providers=["claude"]), ask("ask", prompt=5, providers=[])])
 
     def test_steps_of_a_plan(self):
@@ -428,6 +428,15 @@ class TestContext(StepsCase):
         self.assertEqual(self.alone(everything, left[:2]), [503, 503])
         # Knowledge for some files only depends on the ones that are attached.
         self.assertEqual(self.alone(together(notes(), project_files, self.attached), [ask(files=files), ask()]), [503, 200])
+
+    def test_nobody_can_answer(self):
+        steps = [self.ask(images=1), self.ask(images=1, data="work", prefer="local"), self.ask(images=1, providers=["claude"])]
+        for language in ("en", "es"):
+            self.same(talk(2), steps, local_models=[{**self.model(), "vision": False}], language=language)
+        home = self.home(quota_auto_s=0, local_models=[{**self.model(), "vision": False}])
+        _, url, token = self.start(home, engine=NO_ENGINE)
+        routing = json.loads(http_request(url, steps[0][0], body=steps[0][1], token=token)[1])["routing"]
+        self.assertEqual((routing["ok"], routing["chosen"], len(routing["reasons"])), (False, [], 1))
 
     def alone(self, prepare, steps) -> list:
         home = self.home(quota_auto_s=0, local_models=[self.model()])

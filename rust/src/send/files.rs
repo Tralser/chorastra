@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::hash;
 use super::quota::{Answer, wait_for};
-use crate::map::map;
+use crate::map::{is_followed, map};
 use crate::messages::Texts;
 use crate::outcome::{self, Defer, Stop};
 use crate::plans;
@@ -279,8 +279,9 @@ pub fn attach_mentions_checked(
                 if !rules.allows(&target) {
                     return Err(Stop::Refuse(format!("{raw}: protected")));
                 }
-                let Some(mapped) = map(rules, &target) else {
-                    return Err(Stop::refuse(texts, "mention_err_git", &[("raw", raw)]));
+                let mapped = match map(rules, &target) {
+                    None if !is_followed(&target) => return Err(Stop::refuse(texts, "mention_err_git", &[("raw", raw)])),
+                    found => found.defer()?,
                 };
                 let trimmed = mapped.trim_matches(is_space);
                 (if trimmed.is_empty() { String::new() } else { format!("--- {raw} ---\n{trimmed}") }, None)
@@ -353,18 +354,18 @@ pub fn file_chars_checked(
         blocks.push(block);
     }
     let files_len = length(&blocks.join("\n\n"));
-    let mention_len = mentions_len_lenient(rules, question, repo);
+    let mention_len = mentions_len_lenient(rules, question, repo)?;
     Ok(files_len + mention_len)
 }
 
 /// Non-strict total character count of resolvable mentions, matching `mentions.resolve_mentions(..., strict=False)`.
-fn mentions_len_lenient(rules: &Rules, question: &str, repo: &Path) -> usize {
+fn mentions_len_lenient(rules: &Rules, question: &str, repo: &Path) -> outcome::Answer<usize> {
     let found = mentions(question);
     if found.is_empty() {
-        return 0;
+        return Ok(0);
     }
     let Some(repo) = real(repo).filter(|repo| repo.is_dir() && rules.allows(repo)) else {
-        return 0;
+        return Ok(0);
     };
     let mut blocks = Vec::new();
     for (raw, kind, name) in found {
@@ -372,13 +373,13 @@ fn mentions_len_lenient(rules: &Rules, question: &str, repo: &Path) -> usize {
             "file" => name.and_then(|n| rules.file_of(&repo, n)).map(|(b, _)| b),
             "diff" => changes(&repo, raw, &["diff", "--no-color"]),
             "staged" => changes(&repo, raw, &["diff", "--staged", "--no-color"]),
-            _ => rules.map_of(&repo, name).map(|m| format!("--- {raw} ---\n{m}")),
+            _ => rules.map_of(&repo, name)?.map(|m| format!("--- {raw} ---\n{m}")),
         };
         if let Some(b) = block.filter(|b| !b.is_empty()) {
             blocks.push(b);
         }
     }
-    length(&blocks.join("\n\n"))
+    Ok(length(&blocks.join("\n\n")))
 }
 
 /// Each different `@diff`, `@staged`, `@map` or `@file:path` that starts a word, with its kind and what it names.
@@ -408,11 +409,13 @@ impl Rules {
         Some((format!("--- {name} (lines {from}-{to}, sha256:{print}) ---\n{body}"), name))
     }
 
-    /// The map of the project, or of one of its folders.
-    fn map_of(&self, repo: &Path, name: Option<&str>) -> Option<String> {
-        let folder = name.map_or(Some(repo.to_path_buf()), |name| Some(inside(repo, name)?.0))?;
-        let map = Some(folder).filter(|folder| folder.is_dir() && self.allows(folder)).and_then(|folder| map(self, &folder))?;
-        Some(map.trim_matches(is_space).to_owned())
+    /// The map of the project, or of one of its folders. Nothing when it cannot have one.
+    fn map_of(&self, repo: &Path, name: Option<&str>) -> outcome::Answer<Option<String>> {
+        let folder = name.map_or(Some(repo.to_path_buf()), |name| Some(inside(repo, name)?.0));
+        let Some(folder) = folder.filter(|folder| folder.is_dir() && self.allows(folder) && is_followed(folder)) else {
+            return Ok(None);
+        };
+        Ok(Some(map(self, &folder).defer()?.trim_matches(is_space).to_owned()))
     }
 }
 
