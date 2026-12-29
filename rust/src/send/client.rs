@@ -11,8 +11,10 @@ use super::images::Image;
 use super::local::Address;
 use super::store::{Outcome, Reading};
 use crate::clock::utc;
+use crate::config;
 use crate::engine;
 use crate::json::{is_set, line};
+use crate::messages::Texts;
 use crate::outcome::{Answer, Defer, Stop};
 use crate::permissions;
 use crate::plans::{self, Provider, program};
@@ -92,31 +94,29 @@ fn command_length(program: &Path, args: &[String]) -> usize {
 
 /// The program of a client. Nothing for a script, which would pass the message through a shell.
 pub fn executable(client: &str) -> Option<PathBuf> {
-    let usual = || {
-        let path = std::env::home_dir()?.join(".local").join("bin").join("claude.exe");
-        (client == "claude" && path.is_file()).then_some(path)
-    };
-    let path = program(client).or_else(usual)?;
-    let name = path.to_string_lossy().to_lowercase();
-    (!name.ends_with(".cmd") && !name.ends_with(".bat")).then_some(path)
+    native(client, Texts::of("en")).ok()
 }
 
-/// Checked version of `executable` matching `adapters.native_exe`.
+/// Checked version of `executable` in the language of the installation.
 pub fn executable_checked(client: &str, home: &Path) -> Answer<PathBuf> {
+    native(client, Texts::of(config::language(home))).map_err(Stop::Refuse)
+}
+
+/// The program that a name stands for, or why it cannot be used, matching `adapters.native_exe`.
+pub fn native(name: &str, texts: &Texts) -> Result<PathBuf, String> {
     let usual = || {
         let path = std::env::home_dir()?.join(".local").join("bin").join("claude.exe");
-        (client == "claude" && path.is_file()).then_some(path)
+        (name == "claude" && path.is_file()).then_some(path)
     };
-    let Some(path) = program(client).or_else(usual) else {
-        if let Some((_, _, url)) = crate::setup::CLIENTS.iter().find(|(k, ..)| *k == client) {
-            return Err(Stop::install(home, "cli_err_client_missing", &[("provider", client), ("url", url)]));
-        }
-        return Err(Stop::install(home, "cli_executable_missing", &[("name", client)]));
+    let Some(path) = program(name).or_else(usual) else {
+        return Err(match crate::setup::CLIENTS.iter().find(|(client, ..)| *client == name) {
+            Some((_, _, url)) => texts.with("cli_err_client_missing", &[("provider", name), ("url", url)]),
+            None => texts.with("cli_executable_missing", &[("name", name)]),
+        });
     };
-    let name = path.to_string_lossy().to_lowercase();
-    if name.ends_with(".cmd") || name.ends_with(".bat") {
-        let shown = path.to_string_lossy();
-        return Err(Stop::install(home, "cli_executable_shim", &[("name", client), ("path", &shown)]));
+    let shown = path.to_string_lossy();
+    if [".cmd", ".bat"].iter().any(|end| shown.to_lowercase().ends_with(end)) {
+        return Err(texts.with("cli_executable_shim", &[("name", name), ("path", &shown)]));
     }
     Ok(path)
 }

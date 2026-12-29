@@ -23,7 +23,7 @@ use crate::outcome::{Answer, Defer, Stop};
 use crate::plans;
 use crate::review::copy::{resolve_best, target, target_checked};
 use crate::send::checks;
-use crate::send::client::{Client, Content, choose_model_for_provider};
+use crate::send::client::{Client, Content, choose_model_for_provider, native};
 use crate::send::files::{Rules, git, has_secret, real};
 use crate::send::guard::{Around, client_environment};
 use crate::send::process;
@@ -32,7 +32,6 @@ use crate::send::run::{self, Attempt, Task};
 use crate::send::store::{self, Outcome};
 use crate::server::worker::without_window;
 use crate::session::Session;
-use crate::setup::CLIENTS;
 use crate::term::{NAME_WIDTH, Row, Theme, Tone};
 use crate::text::{is_blank, is_space, length, one_decimal};
 
@@ -160,35 +159,12 @@ fn parse_test_command_checked(home: &Path, command: &str) -> Answer<Vec<String>>
     if SHELLS.contains(&stem) {
         return invalid(&format!("shell executable rejected: {exe}"));
     }
-    if !exe.eq_ignore_ascii_case("python") {
-        let found = find_exe(exe);
-        let Some(path) = found else {
-            let reason = if let Some((_, _, url)) = CLIENTS.iter().find(|(k, ..)| *k == exe) {
-                install_texts.with("cli_err_client_missing", &[("provider", exe), ("url", url)])
-            } else {
-                install_texts.with("cli_executable_missing", &[("name", exe)])
-            };
-            return invalid(&reason);
-        };
-        let lower = path.to_string_lossy().to_lowercase();
-        if lower.ends_with(".cmd") || lower.ends_with(".bat") {
-            let shown = path.to_string_lossy();
-            let reason = install_texts.with("cli_executable_shim", &[("name", exe), ("path", &shown)]);
-            return invalid(&reason);
-        }
+    if !exe.eq_ignore_ascii_case("python")
+        && let Err(why) = native(exe, install_texts)
+    {
+        return invalid(&why);
     }
     Ok(out)
-}
-
-fn find_exe(name: &str) -> Option<PathBuf> {
-    if name.contains(['/', '\\']) {
-        let path = PathBuf::from(name);
-        return path.is_file().then_some(path);
-    }
-    plans::program(name).or_else(|| {
-        let path = std::env::home_dir()?.join(".local").join("bin").join("claude.exe");
-        (name == "claude" && path.is_file()).then_some(path)
-    })
 }
 
 /// What Python says about some code.
@@ -488,7 +464,7 @@ fn delegate_checked(args: &DelegateArgs, home: &Path, is_plain: bool, notes: &mu
     }
     let name = provider.name.clone();
     let client = if name.starts_with("fake") { Client::fake(&name) } else { Client::new(provider, &session).defer()? };
-    let tests = Tests::new(tests_argv, TESTS).filter(|tests| tests.can_start(texts)).defer()?;
+    let tests = Tests::new(tests_argv, TESTS).defer()?;
     let id = store::new_id('T').ok().defer()?;
     let mut tree = Tree { repo: repo.clone(), place: real(home).defer()?.join("worktrees").join(&id), is_kept: false };
     done(&repo, &["worktree", "add", "--detach", tree.place.to_str().defer()?, &head]).defer()?;

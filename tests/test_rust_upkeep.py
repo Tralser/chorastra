@@ -294,6 +294,7 @@ class TestWindow(RustServerCase):
             ({"meta": applied, "rules": {"web": fast}, "sub": "src", "before": {"src/b.txt": b"b", "a.txt": b"a"}, "after": {"src/b.txt": b"c"}}, [copy, real]),
             ({"meta": {"proyecto": "web"}, "rules": {"web": {"pruebas": ["python", "-c", "import time; time.sleep(30)"], "pruebas_timeout_s": 1}}}, [copy]),
             ({"meta": {}, "rules": {"general": {"pruebas": ["no-such-program"]}}}, [copy]),
+            *(({"meta": {}, "rules": {"general": {"pruebas": [name, "-c", "print(1)"]}}}, [copy]) for name in (sys.executable, sys.executable.removesuffix(".exe"), "no/such/program", "C:/no/such.exe", "claude-none/x.cmd")),
             ({"meta": {}, "after": code_files}, [copy]), ({"meta": {}, "after": {"tests/test_a.py": b"", "b.txt": b""}}, [copy]), ({"meta": {}, "after": {"a.py": b""}}, [copy]),
             ({"meta": {}, "after": {"a.py": b"", "tests/x": b""}}, [copy]),
             ({"meta": {"project": "web"}, "rules": {"web": fast}}, [real, {"task": "T-1", "scope": "x"}, {"task": "T-2", "scope": "copia"}, {"scope": "copia"}]),

@@ -210,10 +210,11 @@ pub fn installed(client: &str) -> bool {
 
 /// Find a program in the folders of the system, never in the current one.
 pub fn program(name: &str) -> Option<PathBuf> {
-    let folders = std::env::var_os("PATH")?;
     let endings: Vec<String> = if cfg!(windows) {
         let endings = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD;.VBS;.JS;.WS;.MSC".into());
-        endings.split(';').filter(|ending| !ending.is_empty()).map(str::to_owned).chain([String::new()]).collect()
+        let endings: Vec<&str> = endings.split(';').filter(|ending| !ending.is_empty()).collect();
+        let is_whole = endings.iter().any(|ending| name.to_uppercase().ends_with(&ending.to_uppercase()));
+        is_whole.then_some("").into_iter().chain(endings).map(str::to_owned).collect()
     } else {
         vec![String::new()]
     };
@@ -225,7 +226,11 @@ pub fn program(name: &str) -> Option<PathBuf> {
         let allowed = true;
         about.is_file() && allowed
     };
-    std::env::split_paths(&folders)
+    // One with its folder is only there.
+    if name.contains('/') || cfg!(windows) && name.contains(['\\', ':']) {
+        return endings.iter().map(|ending| PathBuf::from(format!("{name}{ending}"))).find(|path| runs(path));
+    }
+    std::env::split_paths(&std::env::var_os("PATH")?)
         .filter(|folder| folder.is_absolute())
         .flat_map(|folder| endings.iter().map(move |ending| folder.join(format!("{name}{ending}"))))
         .find(|path| runs(path))

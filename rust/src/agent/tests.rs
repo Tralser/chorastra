@@ -12,6 +12,7 @@ use crate::engine;
 use crate::messages::Texts;
 use crate::outcome::{Answer, Stop};
 use crate::plans::program;
+use crate::send::client::native;
 use crate::send::guard::client_environment;
 use crate::send::process;
 use crate::send::run::INTERRUPTED;
@@ -59,10 +60,6 @@ impl Tests {
         let Some(words) = words else {
             return Ok(None);
         };
-        let named = Path::new(&words[0]);
-        if named.components().count() >= 2 && !(named.is_absolute() && named.is_file()) {
-            return Err(Stop::Defer);
-        }
         Ok(Some(Tests { words, seconds }))
     }
 
@@ -77,15 +74,7 @@ impl Tests {
             return None;
         }
         let sound = words.iter().all(|word| !word.contains('\0') && length(word) <= 2000) && !is_blank(&words[0]);
-        // The engine knows more ways to name a program with its folder.
-        let named = Path::new(&words[0]);
-        let sound = sound && (named.components().count() < 2 || named.is_absolute() && named.is_file());
         (sound && (1..=3600).contains(&seconds)).then_some(Tests { words, seconds })
-    }
-
-    /// Whether the program that they name is here.
-    pub fn can_start(&self, texts: &'static Texts) -> bool {
-        self.program(texts).is_ok()
     }
 
     /// Run them in a folder. `kept` is a file for what they write, which is deleted at the end.
@@ -143,14 +132,7 @@ impl Tests {
         if name.eq_ignore_ascii_case("python") {
             return python().ok_or_else(|| texts.with("cli_executable_missing", &[("name", name)]));
         }
-        let named = Path::new(name);
-        let found = if named.is_absolute() { Some(named.to_owned()) } else { program(name) };
-        let path = found.ok_or_else(|| texts.with("cli_executable_missing", &[("name", name)]))?;
-        let shown = path.to_string_lossy();
-        if [".cmd", ".bat"].iter().any(|end| shown.to_lowercase().ends_with(end)) {
-            return Err(texts.with("cli_executable_shim", &[("name", name), ("path", &shown)]));
-        }
-        Ok(path)
+        native(name, texts)
     }
 }
 
