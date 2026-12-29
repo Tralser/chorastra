@@ -1,9 +1,10 @@
 //! Value validation, Python-compatible `repr`, and `difflib` choice suggestions for CLI parse errors.
 
 use crate::compare::likeness;
-use crate::text::{is_digit, is_printable, is_space};
+use crate::json::quoted;
+use crate::text::{decimal_digit, is_digit, is_space};
 
-use super::parse::{Flow, Outcome, ParseError};
+use super::parse::{Flow, ParseError};
 use super::spec::{ActionKind, ActionSpec, ParserSpec, Spec, ValueType};
 
 pub(crate) fn validate_values<'a>(
@@ -26,18 +27,18 @@ pub(crate) fn validate_values<'a>(
     for val in values {
         match act.value_type {
             Some(ValueType::Int) => {
-                if !is_valid_py_int(val)? {
-                    let quoted = py_repr(val).ok_or(Flow::Stop(Outcome::Defer))?;
+                if !is_valid_py_int(val) {
+                    let quoted_val = quoted(val);
                     let tpl = spec.tr("invalid %(type)s value: %(value)r", spanish);
-                    let inner = tpl.replace("%(type)s", "int").replace("%(value)r", &quoted);
+                    let inner = tpl.replace("%(type)s", "int").replace("%(value)r", &quoted_val);
                     return Err(Flow::Err(arg_error(spec, parser, act, &inner, spanish)));
                 }
             }
             Some(ValueType::Float) => {
-                if !is_valid_py_float(val)? {
-                    let quoted = py_repr(val).ok_or(Flow::Stop(Outcome::Defer))?;
+                if !is_valid_py_float(val) {
+                    let quoted_val = quoted(val);
                     let tpl = spec.tr("invalid %(type)s value: %(value)r", spanish);
-                    let inner = tpl.replace("%(type)s", "float").replace("%(value)r", &quoted);
+                    let inner = tpl.replace("%(type)s", "float").replace("%(value)r", &quoted_val);
                     return Err(Flow::Err(arg_error(spec, parser, act, &inner, spanish)));
                 }
             }
@@ -45,9 +46,9 @@ pub(crate) fn validate_values<'a>(
                 if let Some(cm) = &act.choice_map {
                     let key = val.trim_matches(is_space);
                     if !cm.allowed.iter().any(|allowed| allowed == key) {
-                        let quoted = py_repr(val).ok_or(Flow::Stop(Outcome::Defer))?;
+                        let quoted_val = quoted(val);
                         // `choice_map` raises ArgumentTypeError directly in English (never passed to argparse._).
-                        let inner = format!("invalid choice: {quoted} (choose from {})", cm.shown);
+                        let inner = format!("invalid choice: {quoted_val} (choose from {})", cm.shown);
                         return Err(Flow::Err(arg_error(spec, parser, act, &inner, spanish)));
                     }
                 }
@@ -72,14 +73,11 @@ pub(crate) fn check_choice<'a>(
     if choices.iter().any(|c| c == value) {
         return Ok(());
     }
-    let quoted_val = py_repr(value).ok_or(Flow::Stop(Outcome::Defer))?;
-    let mut quoted_choices = Vec::with_capacity(choices.len());
-    for c in choices {
-        quoted_choices.push(py_repr(c).ok_or(Flow::Stop(Outcome::Defer))?);
-    }
+    let quoted_val = quoted(value);
+    let quoted_choices: Vec<String> = choices.iter().map(|c| quoted(c)).collect();
     let choices_str = quoted_choices.join(", ");
     let inner = if let Some(closest) = close_match(value, choices) {
-        let quoted_closest = py_repr(closest).ok_or(Flow::Stop(Outcome::Defer))?;
+        let quoted_closest = quoted(closest);
         let tpl = spec.tr("invalid choice: %(value)r, maybe you meant %(closest)r? (choose from %(choices)s)", spanish);
         tpl.replace("%(value)r", &quoted_val).replace("%(closest)r", &quoted_closest).replace("%(choices)s", &choices_str)
     } else {
@@ -121,23 +119,24 @@ pub(crate) fn arg_error<'a>(spec: &'a Spec, parser: &'a ParserSpec, act: &Action
     ParseError { parser, message: msg }
 }
 
-pub(crate) fn is_negative_number<'a>(arg: &str) -> Result<bool, Flow<'a>> {
+pub(crate) fn is_negative_number(arg: &str) -> bool {
     let Some(rest) = arg.strip_prefix('-') else {
-        return Ok(false);
+        return false;
     };
     if rest.is_empty() {
-        return Ok(false);
+        return false;
     }
-    if rest.chars().any(|c| !c.is_ascii() && is_digit(c)) {
-        return Err(Flow::Stop(Outcome::Defer));
-    }
-    if rest.bytes().all(|b| b.is_ascii_digit()) {
-        return Ok(true);
+    if rest.chars().all(is_digit) {
+        return true;
     }
     if let Some((left, right)) = rest.split_once('.') {
-        return Ok(!right.is_empty() && left.bytes().all(|b| b.is_ascii_digit()) && right.bytes().all(|b| b.is_ascii_digit()));
+        return !right.is_empty() && left.chars().all(is_digit) && right.chars().all(is_digit);
     }
-    Ok(false)
+    false
+}
+
+fn normalize_digits(s: &str) -> String {
+    s.chars().map(|ch| decimal_digit(ch).map_or(ch, |d| (b'0' + d) as char)).collect()
 }
 
 fn valid_digits(s: &str) -> bool {
@@ -161,66 +160,43 @@ fn valid_digits(s: &str) -> bool {
     true
 }
 
-fn is_valid_py_int<'a>(s: &str) -> Result<bool, Flow<'a>> {
-    if s.chars().any(|c| !c.is_ascii() && (is_digit(c) || is_space(c))) {
-        return Err(Flow::Stop(Outcome::Defer));
-    }
-    let trimmed = s.trim_matches(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c'));
+fn is_valid_py_int(s: &str) -> bool {
+    let trimmed = s.trim_matches(is_space);
     let body = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
-    Ok(valid_digits(body))
+    let normalized = normalize_digits(body);
+    valid_digits(&normalized)
 }
 
-fn is_valid_py_float<'a>(s: &str) -> Result<bool, Flow<'a>> {
-    if s.chars().any(|c| !c.is_ascii() && (is_digit(c) || is_space(c))) {
-        return Err(Flow::Stop(Outcome::Defer));
-    }
-    let trimmed = s.trim_matches(|c: char| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0b' | '\x0c'));
+fn is_valid_py_float(s: &str) -> bool {
+    let trimmed = s.trim_matches(is_space);
     let body = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
     let lower = body.to_ascii_lowercase();
     if matches!(lower.as_str(), "inf" | "infinity" | "nan") {
-        return Ok(true);
+        return true;
     }
-    let (mantissa, exp) = match body.find(['e', 'E']) {
-        Some(pos) => (&body[..pos], Some(&body[pos + 1..])),
-        None => (body, None),
+    let normalized = normalize_digits(body);
+    let (mantissa, exp) = match normalized.find(['e', 'E']) {
+        Some(pos) => (&normalized[..pos], Some(&normalized[pos + 1..])),
+        None => (normalized.as_str(), None),
     };
     if let Some(e) = exp {
         let e_digits = e.strip_prefix(['+', '-']).unwrap_or(e);
         if !valid_digits(e_digits) {
-            return Ok(false);
+            return false;
         }
     }
     match mantissa.split_once('.') {
-        None => Ok(valid_digits(mantissa)),
-        Some(("", "")) => Ok(false),
-        Some((int_part, "")) => Ok(valid_digits(int_part)),
-        Some(("", frac_part)) => Ok(valid_digits(frac_part)),
-        Some((int_part, frac_part)) => Ok(valid_digits(int_part) && valid_digits(frac_part)),
+        None => valid_digits(mantissa),
+        Some(("", "")) => false,
+        Some((int_part, "")) => valid_digits(int_part),
+        Some(("", frac_part)) => valid_digits(frac_part),
+        Some((int_part, frac_part)) => valid_digits(int_part) && valid_digits(frac_part),
     }
 }
 
-/// Format a string identically to Python 3 `repr(str)` for printable text; return `None` for exotic control chars.
-pub(crate) fn py_repr(s: &str) -> Option<String> {
-    let use_double = s.contains('\'') && !s.contains('"');
-    let quote = if use_double { '"' } else { '\'' };
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push(quote);
-    for ch in s.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '\t' => out.push_str("\\t"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            c if c == quote => {
-                out.push('\\');
-                out.push(quote);
-            }
-            c if c.is_ascii_control() || (!c.is_ascii() && !is_printable(c)) => return None,
-            c => out.push(c),
-        }
-    }
-    out.push(quote);
-    Some(out)
+/// Format a string identically to Python 3 `repr(str)`.
+pub(crate) fn py_repr(s: &str) -> String {
+    quoted(s)
 }
 
 #[cfg(test)]
@@ -229,28 +205,28 @@ mod tests {
 
     #[test]
     fn python_int_and_float_rules_match_stdlib() {
-        for good in ["0", "-5", "+5", " 42 ", "1_000", "123456789012345678901234567890"] {
-            assert!(matches!(is_valid_py_int(good), Ok(true)), "{good}");
+        for good in ["0", "-5", "+5", " 42 ", "1_000", "٥", "\u{00a0}٥_٠\u{00a0}", "123456789012345678901234567890"] {
+            assert!(is_valid_py_int(good), "{good}");
         }
         for bad in ["", "abc", "1.5", "1_", "_1", "1__0", "+", "-"] {
-            assert!(matches!(is_valid_py_int(bad), Ok(false)), "{bad}");
+            assert!(!is_valid_py_int(bad), "{bad}");
         }
-        for good in ["0", "-1.5", "+.5", "1.", "1e999", "inf", "-Infinity", "NaN", "1_0.5_0", " 3.14 "] {
-            assert!(matches!(is_valid_py_float(good), Ok(true)), "{good}");
+        for good in ["0", "-1.5", "+.5", "1.", "1e999", "inf", "-Infinity", "NaN", "1_0.5_0", " 3.14 ", "٥.٥"] {
+            assert!(is_valid_py_float(good), "{good}");
         }
         for bad in ["", ".", "abc", "1_.5", "1._5", "1e", "1e+", "1e_2"] {
-            assert!(matches!(is_valid_py_float(bad), Ok(false)), "{bad}");
+            assert!(!is_valid_py_float(bad), "{bad}");
         }
     }
 
     #[test]
     fn py_repr_switches_quotes_like_python() {
-        assert_eq!(py_repr("abc").as_deref(), Some("'abc'"));
-        assert_eq!(py_repr("a'b").as_deref(), Some("\"a'b\""));
-        assert_eq!(py_repr("a'b\"c").as_deref(), Some("'a\\'b\"c'"));
-        assert_eq!(py_repr("a\\b\nc").as_deref(), Some("'a\\\\b\\nc'"));
-        assert_eq!(py_repr("año 星").as_deref(), Some("'año 星'"));
-        assert!(py_repr("x\x07y").is_none());
+        assert_eq!(py_repr("abc"), "'abc'");
+        assert_eq!(py_repr("a'b"), "\"a'b\"");
+        assert_eq!(py_repr("a'b\"c"), "'a\\'b\"c'");
+        assert_eq!(py_repr("a\\b\nc"), "'a\\\\b\\nc'");
+        assert_eq!(py_repr("año 星"), "'año 星'");
+        assert_eq!(py_repr("x\x07y"), r"'x\x07y'");
     }
 
     #[test]

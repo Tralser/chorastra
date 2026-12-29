@@ -53,7 +53,7 @@ pub fn handle_early(words: &[&str], tty: bool) -> Option<ExitCode> {
             Some(write_out(&render::render_subcommand(spec, parser, summary_key, texts, spanish, &theme)))
         }
         Outcome::ShowVersion => Some(write_out(&format!("chorastra {}\n", engine::version()))),
-        Outcome::Valid | Outcome::Error(_) | Outcome::Defer => None,
+        Outcome::Valid | Outcome::Error(_) => None,
     }
 }
 
@@ -81,7 +81,7 @@ pub fn check_error(words: &[&str]) -> Option<ExitCode> {
             Some(write_out(&render::render_subcommand(spec, parser, summary_key, texts, spanish, &theme)))
         }
         Outcome::ShowVersion => Some(write_out(&format!("chorastra {}\n", engine::version()))),
-        Outcome::Valid | Outcome::Defer => None,
+        Outcome::Valid => None,
     }
 }
 

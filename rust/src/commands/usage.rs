@@ -135,7 +135,8 @@ fn usual_model(session: &Session, name: &str) -> Option<Option<String>> {
     if is_set(Some(&rule)) {
         return Some(Some(rule.as_str()?.to_owned()));
     }
-    let own = session.settings.get("local_models").and_then(Value::as_array).into_iter().flatten().find(|model| model["name"] == name);
+    let locals = crate::config::local_models_of(&session.settings);
+    let own = locals.iter().find(|model| model["name"] == name);
     Some(own.and_then(|model| model["model"].as_str()).map(str::to_owned))
 }
 

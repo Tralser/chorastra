@@ -254,7 +254,7 @@ fn prepare_permissions(
     let mut rules = permissions::of(&all, project);
     if let Some(value) = body.get("modo") {
         let Some(mode) = value.as_str().filter(|m| permissions::MODES.iter().any(|(_, stored)| stored == m)) else {
-            let shown = crate::outcome::py_repr_value(value).ok_or(super::ApiErr::Defer)?;
+            let shown = crate::outcome::py_repr_value(value);
             return Err(super::ApiErr::bad(texts, "err_mode", &[("mode", &shown)]));
         };
         rules.insert("modo".to_owned(), Value::String(mode.to_owned()));
@@ -264,7 +264,7 @@ fn prepare_permissions(
             Value::Null => {}
             Value::Number(number) if number.as_u64().is_some() => {}
             _ => {
-                let shown = crate::outcome::py_repr_value(value).ok_or(super::ApiErr::Defer)?;
+                let shown = crate::outcome::py_repr_value(value);
                 return Err(super::ApiErr::bad(texts, "err_threshold", &[("value", &shown)]));
             }
         }
@@ -344,7 +344,7 @@ fn optional_names<'a>(value: Option<&'a Value>, field: &str, texts: &crate::mess
             let mut out = Vec::with_capacity(items.len());
             for item in items {
                 let Some(name) = item.as_str() else {
-                    let shown = crate::outcome::py_repr_value(item).ok_or(super::ApiErr::Defer)?;
+                    let shown = crate::outcome::py_repr_value(item);
                     return Err(super::ApiErr::bad(texts, "err_names_invalid", &[("field", field), ("name", &shown)]));
                 };
                 out.push(name);

@@ -72,18 +72,15 @@ pub fn shown(engine: &Engine, model: &str) -> Value {
     json!({"engine": engine.name, "label": engine.label, "style": engine.style, "url": engine.url, "model": model})
 }
 
-/// The local models of the settings, each one with the whole address of its server. Nothing for settings that the
-/// engine has to read.
+/// The local models of the settings, each one with the whole address of its server.
 pub fn local_models(session: &Session) -> Option<Vec<Value>> {
-    let Some(models) = session.settings.get("local_models") else {
-        return (!session.settings.contains_key("ollama_model")).then(Vec::new);
-    };
+    let models = crate::config::local_models_of(&session.settings);
     let show = |model: &Value| {
         let name = model["name"].as_str()?;
         let (url, style, id) = local_model(session, name)?;
         Some(json!({"name": name, "url": url, "model": id, "style": style, "vision": model["vision"].as_bool()?}))
     };
-    models.as_array()?.iter().map(show).collect()
+    models.iter().map(show).collect()
 }
 
 /// What each client answers about its account, and which local servers respond, all asked at once.

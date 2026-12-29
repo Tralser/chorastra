@@ -1,7 +1,7 @@
 //! Faithful mirror of Python 3.15 `argparse` parsing and error reporting from `cli_commands.json`.
 //!
 //! Used strictly to detect `--help`, `--version`, and CLI parse errors. Valid invocations return
-//! `Outcome::Valid` silently; any exotic edge case returns `Outcome::Defer` so Python answers it.
+//! `Outcome::Valid` silently.
 
 use std::collections::{HashMap, HashSet};
 
@@ -23,7 +23,6 @@ pub(crate) enum Outcome<'a> {
     ShowSubHelp { parser: &'a ParserSpec, summary_key: Option<&'a str> },
     ShowVersion,
     Error(ParseError<'a>),
-    Defer,
 }
 
 pub(crate) enum Flow<'a> {
@@ -156,11 +155,11 @@ fn parse_known_args<'a>(
             ActionKind::Version => return Err(Flow::Stop(Outcome::ShowVersion)),
             ActionKind::Subparsers => {
                 let Some((sub_name, rest)) = values.split_first() else {
-                    return Err(Flow::Stop(Outcome::Defer));
+                    return Ok(());
                 };
                 let subs = act.subcommands.as_deref().unwrap_or(&[]);
                 let Some(sub) = subs.iter().find(|s| s.name == *sub_name) else {
-                    return Err(Flow::Stop(Outcome::Defer));
+                    return Ok(());
                 };
                 let child_extras = parse_known_args(spec, &sub.parser, sub.help_key.as_deref(), false, rest, texts, spanish)?;
                 sub_extras.extend(child_extras);
@@ -291,14 +290,17 @@ fn consume_optional<'a>(
             let arg_count = match_argument(spec, parser, act, "A", spanish)?;
             if arg_count == 0 && !option_string.starts_with("--") && !exp.is_empty() {
                 if sep == Some('=') || exp.starts_with('-') {
-                    let quoted = py_repr(&exp).ok_or(Flow::Stop(Outcome::Defer))?;
+                    let quoted = py_repr(&exp);
                     let tpl = spec.tr("ignored explicit argument %r", spanish);
                     let inner = tpl.replacen("%r", &quoted, 1);
                     return Err(Flow::Err(arg_error(spec, parser, act, &inner, spanish)));
                 }
                 action_tuples.push((idx, Vec::new()));
                 let mut chars = exp.chars();
-                let next_ch = chars.next().ok_or(Flow::Stop(Outcome::Defer))?;
+                let Some(next_ch) = chars.next() else {
+                    stop = start_index + 1;
+                    break;
+                };
                 let next_opt = format!("-{next_ch}");
                 let tail = chars.as_str();
                 if let Some(&(_, next_idx)) = opt_map.iter().find(|&&(f, _)| f == next_opt) {
@@ -324,7 +326,7 @@ fn consume_optional<'a>(
                 stop = start_index + 1;
                 break;
             } else {
-                let quoted = py_repr(&exp).ok_or(Flow::Stop(Outcome::Defer))?;
+                let quoted = py_repr(&exp);
                 let tpl = spec.tr("ignored explicit argument %r", spanish);
                 let inner = tpl.replacen("%r", &quoted, 1);
                 return Err(Flow::Err(arg_error(spec, parser, act, &inner, spanish)));
@@ -403,7 +405,7 @@ fn parse_optional<'a>(opt_map: &[(&str, usize)], arg: &str) -> Result<Option<Vec
     if !tuples.is_empty() {
         return Ok(Some(tuples));
     }
-    if is_negative_number(arg)? || arg.contains(' ') {
+    if is_negative_number(arg) || arg.contains(' ') {
         return Ok(None);
     }
     Ok(Some(vec![OptTuple { action_idx: None, option_string: arg.to_owned(), sep: None, explicit_arg: None }]))
@@ -487,10 +489,9 @@ fn match_argument<'a>(spec: &'a Spec, parser: &'a ParserSpec, act: &ActionSpec, 
         return Ok(n);
     }
     let key = match act.nargs {
-        Nargs::One => "expected one argument",
         Nargs::Optional => "expected at most one argument",
         Nargs::OneOrMore => "expected at least one argument",
-        _ => return Err(Flow::Stop(Outcome::Defer)),
+        _ => "expected one argument",
     };
     Err(Flow::Err(arg_error(spec, parser, act, spec.tr(key, spanish), spanish)))
 }

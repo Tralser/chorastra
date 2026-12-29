@@ -231,9 +231,9 @@ pub fn hint(task: &str, provider: &str, class: &str, error: &str, session: &Sess
         "no_plan" => return Some(texts.with("cli_hint_no_plan", &[name])),
         "rate_limited" => return Some(texts.with("cli_hint_rate_limited", &[("task", task)])),
         "unavailable" if !paid => {
-            let models = session.settings.get("local_models").and_then(Value::as_array);
+            let models = crate::config::local_models_of(&session.settings);
             let is = |model: &Value, key: &str, text: &str| model.get(key).and_then(Value::as_str) == Some(text);
-            let ollama = models.is_some_and(|all| all.iter().any(|model| is(model, "name", provider) && is(model, "style", "ollama")));
+            let ollama = models.iter().any(|model| is(model, "name", provider) && is(model, "style", "ollama"));
             let key = if provider == "ollama" || ollama { "cli_hint_ollama" } else { "cli_hint_unavailable" };
             return Some(texts.get(key).to_owned());
         }

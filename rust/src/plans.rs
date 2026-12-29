@@ -60,9 +60,9 @@ pub fn providers_checked(session: &Session, home: &Path) -> Answer<Vec<Provider>
         Provider::paid("claude", "claude", true, None, &["sonnet", "opus", "haiku"]),
     ];
     let excluded = crate::config::owner_rules_checked(home, "excluded_local_models")?;
-    for model in session.settings.get("local_models").and_then(Value::as_array).into_iter().flatten() {
+    for model in crate::config::local_models_of(&session.settings) {
         let name = model["name"].as_str().defer()?;
-        if !excluded.contains(&model["model"].as_str().defer()?.trim_matches(is_space).to_lowercase()) {
+        if !excluded.contains(&crate::text::casefold(model["model"].as_str().defer()?.trim_matches(is_space))) {
             out.push(Provider::unpaid(name, model["vision"].as_bool().defer()?));
         }
     }
@@ -116,7 +116,7 @@ pub fn check_vision(session: &Session, provider: &Provider, images: usize) -> An
 pub fn admit_checked(session: &Session, provider: &Provider, data: &str, images: usize, allow_disabled_commercial: bool) -> Answer<()> {
     let texts = session.texts;
     if !DATA_CLASSES.contains(&data) {
-        let shown = py_repr_str(data).defer()?;
+        let shown = py_repr_str(data);
         return Err(Stop::refuse(texts, "policy_err_unknown_data", &[("data", &shown)]));
     }
     check_vision(session, provider, images)?;
@@ -283,7 +283,7 @@ fn windows(db: &Db, provider: &Provider, since: f64, now: f64) -> Option<Vec<Win
         if provider.family.is_some_and(|family| !label.starts_with(family)) {
             continue;
         }
-        let resets = if row[3].text().is_empty() { None } else { Some(moment(row[3].text())?) };
+        let resets = if row[3].text().is_empty() { None } else { moment(row[3].text()) };
         let window = Window {
             name,
             remaining: row[2].number()?,

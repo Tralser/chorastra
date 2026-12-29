@@ -24,15 +24,15 @@ pub struct Gathered {
     pub text: String,
     pub records: Vec<Value>,
     pub selection: Value,
-    /// Whether any file, map, find match, or `@file:` mention is attached (for scoped project knowledge).
-    pub names_files: bool,
+    /// Active file paths attached via map, `-f`, `--find`, or `@file:` mentions (for scoped project knowledge).
+    pub active_paths: Vec<String>,
     /// Deferred `maps/mapa.md` write, flushed only when Rust commits or refuses after `--map`.
     pending_map: Option<(PathBuf, Vec<u8>)>,
 }
 
 impl Default for Gathered {
     fn default() -> Self {
-        Self { text: String::new(), records: Vec::new(), selection: Value::Null, names_files: false, pending_map: None }
+        Self { text: String::new(), records: Vec::new(), selection: Value::Null, active_paths: Vec::new(), pending_map: None }
     }
 }
 
@@ -68,7 +68,8 @@ pub fn gather_checked(
     pending_map_out: &mut Option<(PathBuf, Vec<u8>)>,
 ) -> Answer<Gathered> {
     if !args.has("files") {
-        return Ok(Gathered { names_files: !args.files.is_empty(), ..Gathered::default() });
+        let active_paths = collect_active_paths(Path::new(args.repo.unwrap_or(".")), None, &args.files, &[], &[]);
+        return Ok(Gathered { active_paths, ..Gathered::default() });
     }
     let repo_arg = Path::new(args.repo.unwrap_or("."));
     let mut want_map = args.map;
@@ -221,8 +222,60 @@ pub fn gather_checked(
         text.push_str(&omitted_specs.join(", "));
     }
 
-    let names_files = pending_map.is_some() || !args.files.is_empty() || !found_specs.is_empty() || mentions.names_files;
-    Ok(Gathered { text, records, selection, names_files, pending_map })
+    let active_paths =
+        collect_active_paths(repo_arg, pending_map.as_ref().map(|(p, _)| p.as_path()), &args.files, &found_specs, &mentions.paths);
+    Ok(Gathered { text, records, selection, active_paths, pending_map })
+}
+
+fn collect_active_paths(
+    repo_arg: &Path,
+    map_path: Option<&Path>,
+    explicit_files: &[&str],
+    found_specs: &[String],
+    mention_paths: &[String],
+) -> Vec<String> {
+    let repo_root = real(repo_arg).or_else(|| resolve_best(repo_arg));
+    let mut out = Vec::new();
+    let mut push_spec = |spec: &str| {
+        let stripped = strip_line_suffix(spec);
+        let candidate = Path::new(stripped);
+        let resolved = real(candidate).or_else(|| resolve_best(candidate));
+        if let (Some(root), Some(res)) = (&repo_root, &resolved)
+            && let Ok(rel) = res.strip_prefix(root)
+        {
+            out.push(rel.to_string_lossy().replace('\\', "/"));
+            return;
+        }
+        let name = candidate.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| stripped.to_owned());
+        if !name.is_empty() {
+            out.push(name);
+        }
+    };
+    if let Some(mp) = map_path {
+        push_spec(&mp.to_string_lossy());
+    }
+    for &spec in explicit_files {
+        push_spec(spec);
+    }
+    for spec in found_specs {
+        push_spec(spec);
+    }
+    for mp in mention_paths {
+        if !mp.is_empty() {
+            out.push(mp.clone());
+        }
+    }
+    out
+}
+
+fn strip_line_suffix(spec: &str) -> &str {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let Some((path, suffix)) = spec.rsplit_once(':') else { return spec };
+    let is_range = match suffix.split_once('-') {
+        Some((a, b)) => digits(a) && digits(b),
+        None => digits(suffix),
+    };
+    if is_range && path.chars().nth(1).is_some() { path } else { spec }
 }
 
 /// Resolve `--find` into terms, or switch to `--map` when `--find auto` finds no clear symbols.

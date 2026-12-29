@@ -8,9 +8,9 @@ use serde_json::{Map, Value, json};
 use crate::chats::is_letter;
 use crate::config;
 use crate::disk;
-use crate::json::pretty;
+use crate::json::{parse_python_json, pretty};
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop, py_repr_str};
+use crate::outcome::{Answer, Stop, py_repr_str};
 
 pub const TOOLS: [&str; 5] = ["Read", "Glob", "Grep", "Edit", "Write"];
 /// What an agent may do, as the user writes it and as it is stored.
@@ -23,17 +23,18 @@ pub fn read(home: &Path) -> Option<Map<String, Value>> {
     read_checked(home).ok()
 }
 
-/// Checked `permisos.json` loader matching `permissions.load` (`err_json_object` for non-object JSON; IO/parse defers).
+/// Checked `permisos.json` loader matching `permissions.load` (`err_read`, `err_json_object`).
 pub fn read_checked(home: &Path) -> Answer<Map<String, Value>> {
     let path = home.join("permisos.json");
     if !path.exists() {
         return Ok(Map::new());
     }
-    let raw = std::fs::read(&path).defer()?;
-    let value: Value = serde_json::from_slice(&raw).defer()?;
+    let shown = path.to_string_lossy();
+    let raw = std::fs::read(&path).map_err(|e| Stop::install(home, "err_read", &[("path", &shown), ("detail", &e.to_string())]))?;
+    let value = parse_python_json(&raw).map_err(|e| Stop::install(home, "err_read", &[("path", &shown), ("detail", &e)]))?;
     match value {
         Value::Object(map) => Ok(map),
-        _ => Err(Stop::install(home, "err_json_object", &[("path", &path.to_string_lossy())])),
+        _ => Err(Stop::install(home, "err_json_object", &[("path", &shown)])),
     }
 }
 
@@ -46,7 +47,7 @@ pub fn name(project: &str) -> Option<&str> {
 /// Refuse a project that cannot have rules.
 pub fn check_project<'a>(home: &Path, project: &'a str) -> Answer<&'a str> {
     let Some(project) = name(project) else {
-        let shown = py_repr_str(project).defer()?;
+        let shown = py_repr_str(project);
         return Err(Stop::install(home, "err_project", &[("name", &shown)]));
     };
     Ok(project)
@@ -113,7 +114,7 @@ pub fn options(client: &str, mode: &str, tools: Option<&[&str]>) -> Option<Vec<S
 /// Checked version of `options` matching `permissions.flags` refusals (`err_mode`, `err_tools_list`, `err_tools_empty`).
 pub fn options_checked(home: &Path, client: &str, mode: &str, tools: Option<&Value>) -> Answer<Vec<String>> {
     if !matches!(mode, "preguntar" | "lectura" | "edicion" | "plan") {
-        let shown = py_repr_str(mode).defer()?;
+        let shown = py_repr_str(mode);
         return Err(Stop::install(home, "err_mode", &[("mode", &shown)]));
     }
     let list: Option<Vec<&str>> = match tools {
@@ -131,14 +132,17 @@ pub fn options_checked(home: &Path, client: &str, mode: &str, tools: Option<&Val
     {
         let usual: &[&str] = if mode == "edicion" { &["Read", "Edit", "Write", "Glob", "Grep"] } else { &["Read", "Glob", "Grep"] };
         if !usual.iter().any(|t| chosen.contains(t)) {
-            let shown = py_repr_str(mode).defer()?;
+            let shown = py_repr_str(mode);
             return Err(Stop::install(home, "err_tools_empty", &[("mode", &shown)]));
         }
     }
     if client == "codex" && mode == "edicion" && !matches!(tools, None | Some(Value::Null)) {
         return Err(Stop::install(home, "err_codex_tools", &[]));
     }
-    options(client, mode, list.as_deref()).defer()
+    match options(client, mode, list.as_deref()) {
+        Some(flags) => Ok(flags),
+        None => Err(Stop::install(home, "err_mode", &[("mode", &py_repr_str(mode))])),
+    }
 }
 
 /// Checked spend threshold guard matching `permissions.check_spend` (`perm_err_spend` / `perm_err_spend_unmeasured`).

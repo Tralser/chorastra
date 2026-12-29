@@ -1,6 +1,6 @@
 //! Text helpers that give exactly the same result as the Python engine.
 
-use crate::unicode_tables::{BASES, DIGITS, MARKS, PARTS, UNPRINTABLE, contains};
+use crate::unicode_tables::{BASES, CASEFOLD, DIGITS, MARKS, PARTS, UNPRINTABLE, contains};
 
 pub fn is_space(ch: char) -> bool {
     ch.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&ch)
@@ -21,6 +21,35 @@ pub fn is_printable(ch: char) -> bool {
 
 pub fn is_digit(ch: char) -> bool {
     ch.is_ascii_digit() || !ch.is_ascii() && contains(&DIGITS, ch)
+}
+
+/// Numeric value `0..=9` for any Unicode decimal digit (`Nd`), matching Python `int()` digit recognition.
+pub fn decimal_digit(ch: char) -> Option<u8> {
+    if ch.is_ascii_digit() {
+        return Some(ch as u8 - b'0');
+    }
+    let code = ch as u32;
+    let at = DIGITS.partition_point(|&(_, end)| end < code);
+    let &(start, end) = DIGITS.get(at)?;
+    (code >= start && code <= end).then(|| ((code - start) % 10) as u8)
+}
+
+/// Unicode full casefolding matching Python `str.casefold()`.
+pub fn casefold(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if ch.is_ascii() {
+            out.push(ch.to_ascii_lowercase());
+        } else if let Ok(at) = CASEFOLD.binary_search_by_key(&ch, |pair| pair.0) {
+            out.push_str(CASEFOLD[at].1);
+        } else {
+            out.extend(ch.to_lowercase());
+        }
+    }
+    out
 }
 
 /// Lowercase text without accents, to compare what people write.

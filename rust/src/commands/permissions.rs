@@ -54,8 +54,7 @@ pub fn permissions(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> 
             rules.insert("herramientas".into(), Value::Null);
         } else {
             let chosen: Vec<&str> = tools.split(',').collect();
-            let invalid: Vec<String> =
-                chosen.iter().filter(|t| !TOOLS.contains(t)).map(|t| py_repr_str(t)).collect::<Option<Vec<_>>>().defer()?;
+            let invalid: Vec<String> = chosen.iter().filter(|t| !TOOLS.contains(t)).map(|t| py_repr_str(t)).collect();
             if !invalid.is_empty() {
                 return Err(Stop::install(home, "err_tools_unknown", &[("names", &invalid.join(", "))]));
             }

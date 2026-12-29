@@ -77,7 +77,7 @@ fn parse_approve(raw: &str, texts: &Texts) -> Answer<BTreeSet<usize>> {
     for part in raw.split(',') {
         let part = part.trim_matches(is_space);
         if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
-            let shown = py_repr_str(raw).defer()?;
+            let shown = py_repr_str(raw);
             return Err(Stop::refuse(texts, "cli_new_err_approve_fmt", &[("raw", &shown)]));
         }
         out.insert(part.parse().defer()?);

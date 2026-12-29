@@ -53,9 +53,8 @@ impl Default for ConsoleState {
 /// Configured local model profiles visible in `session.settings["local_models"]`, respecting `excluded_local_models`.
 pub fn local_profiles(session: &Session, home: &Path) -> Vec<(String, String)> {
     let excluded = crate::config::owner_rules(home, "excluded_local_models").unwrap_or_default();
-    let Some(models) = session.settings.get("local_models").and_then(Value::as_array) else {
-        return Vec::new();
-    };
+    let models = crate::config::local_models_of(&session.settings);
+    let models = &models;
     let mut out = Vec::new();
     for entry in models {
         let Some(name) = entry.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()) else { continue };

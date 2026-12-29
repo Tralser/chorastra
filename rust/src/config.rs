@@ -7,8 +7,9 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use crate::engine;
+use crate::json::{is_set, parse_python_json};
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop, py_repr_value};
+use crate::outcome::{Answer, Stop, py_repr_value};
 use crate::send::files::real;
 use crate::send::local::Address;
 
@@ -83,11 +84,39 @@ pub fn sound(home: &Path) -> Option<Map<String, Value>> {
     checked(home).ok()
 }
 
+/// Resolve configured local models, including the legacy `ollama_model` / `ollama_url` keys.
+pub fn local_models_of(settings: &Map<String, Value>) -> Vec<Value> {
+    if let Some(models) = settings.get("local_models") {
+        return models.as_array().cloned().unwrap_or_default();
+    }
+    match settings.get("ollama_model").filter(|v| is_set(Some(v))) {
+        Some(model) => {
+            let url = settings.get("ollama_url").cloned().unwrap_or_else(|| Value::String("http://127.0.0.1:11434".into()));
+            vec![serde_json::json!({
+                "name": "ollama",
+                "url": url,
+                "model": model,
+                "style": "ollama",
+                "vision": true,
+            })]
+        }
+        None => Vec::new(),
+    }
+}
+
 /// Validate `config.json` with the exact rules and order of `policy.load_config` and `local_models.profiles`.
-/// Missing files and JSON syntax errors defer to Python (which creates defaults or formats `JSONDecodeError`).
+/// Creates the default `config.json` when missing and refuses invalid JSON/BOM/schema cleanly.
 pub fn checked(home: &Path) -> Answer<Map<String, Value>> {
-    let bytes = std::fs::read(home.join("config.json")).defer()?;
-    let parsed: Value = serde_json::from_slice(&bytes).defer()?;
+    let path = home.join("config.json");
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(err) if err.kind() == ErrorKind::NotFound => {
+            crate::db::ensure_config(home);
+            std::fs::read(&path).map_err(|e| Stop::install(home, "policy_err_config_json", &[("error", &e.to_string())]))?
+        }
+        Err(err) => return Err(Stop::install(home, "policy_err_config_json", &[("error", &err.to_string())])),
+    };
+    let parsed = parse_python_json(&bytes).map_err(|err| Stop::install(home, "policy_err_config_json", &[("error", &err)]))?;
     let Value::Object(settings) = parsed else {
         return Err(Stop::install(home, "policy_err_config_providers", &[]));
     };
@@ -101,7 +130,7 @@ pub fn checked(home: &Path) -> Answer<Map<String, Value>> {
         if let Some(value) = settings.get(key)
             && !value.is_boolean()
         {
-            let shown = py_repr_value(value).defer()?;
+            let shown = py_repr_value(value);
             return Err(Stop::refuse(texts, "policy_err_config_bool", &[("setting", key), ("value", &shown)]));
         }
     }
@@ -124,8 +153,9 @@ pub fn checked(home: &Path) -> Answer<Map<String, Value>> {
     }
     if let Some(models) = settings.get("local_models") {
         check_local_models(home, models)?;
-    } else if settings.get("ollama_model").is_some_and(|v| !v.is_null() && v.as_str() != Some("")) {
-        return Err(Stop::Defer);
+    } else if settings.get("ollama_model").is_some_and(|v| is_set(Some(v))) {
+        let synthetic = Value::Array(local_models_of(&settings));
+        check_local_models(home, &synthetic)?;
     }
     Ok(settings)
 }
@@ -223,17 +253,24 @@ pub fn owner_rules_checked(home: &Path, list: &str) -> Answer<HashSet<String>> {
     let mut names = HashSet::new();
     let mut failures = Vec::new();
     for path in paths {
+        let shown = path.to_string_lossy();
         let raw = match std::fs::read(&path) {
             Ok(bytes) => bytes,
             Err(error) if error.kind() == ErrorKind::NotFound => continue,
-            Err(_) => return Err(Stop::Defer),
+            Err(error) => {
+                failures.push(Stop::install(home, "err_protection_read", &[("path", &shown), ("detail", &error.to_string())]));
+                continue;
+            }
         };
-        let rules: Value = serde_json::from_slice(&raw).defer()?;
-        let Some(shown) = path.to_str() else {
-            return Err(Stop::Defer);
+        let rules = match parse_python_json(&raw) {
+            Ok(val) => val,
+            Err(detail) => {
+                failures.push(Stop::install(home, "err_protection_file", &[("path", &shown), ("detail", &detail)]));
+                continue;
+            }
         };
         let Some(obj) = rules.as_object() else {
-            failures.push(Stop::install(home, "err_protection_file", &[("path", shown), ("detail", "expected a JSON object")]));
+            failures.push(Stop::install(home, "err_protection_file", &[("path", &shown), ("detail", "expected a JSON object")]));
             continue;
         };
         for key in ["components", "excluded_local_models"] {
@@ -242,28 +279,27 @@ pub fn owner_rules_checked(home: &Path, list: &str) -> Answer<HashSet<String>> {
                 Some(Value::Array(items)) => items.as_slice(),
                 Some(_) => {
                     let detail = format!("{key} must be a list of nonempty strings");
-                    failures.push(Stop::install(home, "err_protection_file", &[("path", shown), ("detail", &detail)]));
+                    failures.push(Stop::install(home, "err_protection_file", &[("path", &shown), ("detail", &detail)]));
                     break;
                 }
             };
             if entries.iter().any(|item| item.as_str().is_none_or(str::is_empty)) {
                 let detail = format!("{key} must be a list of nonempty strings");
-                failures.push(Stop::install(home, "err_protection_file", &[("path", shown), ("detail", &detail)]));
+                failures.push(Stop::install(home, "err_protection_file", &[("path", &shown), ("detail", &detail)]));
                 break;
             }
             if key == list {
                 for item in entries {
                     if let Some(name) = item.as_str() {
-                        names.insert(name.to_lowercase());
+                        names.insert(crate::text::casefold(name));
                     }
                 }
             }
         }
     }
-    match failures.len() {
-        0 => Ok(names),
-        1 => Err(failures.remove(0)),
-        _ => Err(Stop::Defer),
+    match failures.into_iter().next() {
+        None => Ok(names),
+        Some(err) => Err(err),
     }
 }
 

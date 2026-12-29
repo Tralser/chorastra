@@ -86,7 +86,7 @@ struct Message {
 }
 
 impl Message {
-    /// `beside` is what goes right after the question, and `names_files` whether it is about some files.
+    /// `beside` is what goes right after the question, and `active_paths` are attached/mentioned file paths.
     #[allow(clippy::too_many_arguments)]
     fn new_checked(
         args: &AskArgs,
@@ -94,7 +94,7 @@ impl Message {
         home: &Path,
         question: &str,
         beside: &str,
-        names_files: bool,
+        active_paths: &[String],
         destinations: &[&Provider],
     ) -> Answer<Self> {
         let texts = session.texts;
@@ -148,7 +148,7 @@ impl Message {
                 before.push(memory);
             }
             if args.has("knowledge") {
-                let found = project::knowledge(session, home, project, question, names_files).defer()?;
+                let found = project::knowledge_checked(session, home, project, question, active_paths)?;
                 out.kn_chars = length(&found.text);
                 if !found.text.is_empty() {
                     let (count, chars) = (found.excerpts.len() as i64, length(&found.text).to_string());
@@ -205,7 +205,7 @@ fn around_chars(args: &AskArgs, session: &Session, home: &Path, question: &str) 
             total += length(&memory);
         }
         if args.has("knowledge") {
-            let found = project::knowledge(session, home, project, question, false)?;
+            let found = project::knowledge(session, home, project, question, &[])?;
             total += length(&found.text);
         }
     }
@@ -462,7 +462,7 @@ fn ask_checked(
         beside += &images::note(&images);
     }
     let destinations: Vec<&Provider> = providers.iter().chain(&auditor_provider).collect();
-    let message = Message::new_checked(args, &session, home, &question, &beside, gathered.names_files, &destinations)?;
+    let message = Message::new_checked(args, &session, home, &question, &beside, &gathered.active_paths, &destinations)?;
     if !quiet {
         for text in &message.said {
             notes.add(text, Tone::Muted);

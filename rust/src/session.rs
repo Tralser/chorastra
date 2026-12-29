@@ -25,8 +25,7 @@ impl Session {
         Self::open_checked(home).ok()
     }
 
-    /// Open the database and validate `config.json`, bootstrapping a fresh data folder natively and refusing known
-    /// schema errors directly. Existing unmigrated databases still defer to Python.
+    /// Open the database and validate `config.json`, bootstrapping or migrating older schemas natively.
     pub fn open_checked(home: &Path) -> Answer<Self> {
         let db_path = config::database(home);
         if !db_path.exists() {
@@ -38,8 +37,15 @@ impl Session {
             return Err(Stop::install(home, "cli_err_db_corrupt", &[("path", &shown), ("error", &err.to_string())]));
         }
         let has = |table: &str, column: &str| db.columns(table).iter().any(|name| name == column);
-        if !(has("tasks", "meta") && has("attempts", "superseded_by") && has("session_fork", "parent") && has("notes", "state")) {
-            return Err(Stop::Defer);
+        let ver = db.query("PRAGMA user_version", &[]).ok().and_then(|r| r.first().map(|row| row[0].int())).unwrap_or(0);
+        if ver < 1
+            || !(has("tasks", "meta")
+                && has("attempts", "superseded_by")
+                && has("session_fork", "parent")
+                && has("notes", "state")
+                && has("session_meta", "estado"))
+        {
+            crate::db::migrate_db(&db, &db_path, home)?;
         }
         if !home.join("config.json").exists() {
             crate::db::ensure_config(home);

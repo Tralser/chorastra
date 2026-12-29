@@ -8,7 +8,7 @@ use regex::Regex;
 use crate::clean::Cleaner;
 use crate::clock::{local_minute, now};
 use crate::db::{Cell, Db, Error, Row};
-use crate::outcome::{Answer, Defer, Stop, py_repr_str};
+use crate::outcome::{Answer, Stop, py_repr_str};
 use crate::session::Session;
 
 pub const PROJECT: &str = "json_extract(meta,'$.project')";
@@ -26,7 +26,7 @@ pub fn check_name(home: &Path, name: &str, key: &str) -> Answer<()> {
     if is_name(name) {
         return Ok(());
     }
-    let shown = py_repr_str(name).defer()?;
+    let shown = py_repr_str(name);
     Err(Stop::install(home, key, &[("name", &shown)]))
 }
 

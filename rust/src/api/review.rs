@@ -111,13 +111,13 @@ fn selection_checked(value: Option<&Value>, texts: &crate::messages::Texts) -> s
             Value::Null => None,
             Value::Array(ids) => {
                 let Some(nums) = ids.iter().map(|id| i64::try_from(id.as_u64()?).ok()).collect::<Option<Vec<_>>>() else {
-                    let shown = py_repr_str(path).ok_or(super::ApiErr::Defer)?;
+                    let shown = py_repr_str(path);
                     return Err(super::ApiErr::bad(texts, "err_selection_hunks", &[("path", &shown)]));
                 };
                 Some(nums)
             }
             _ => {
-                let shown = py_repr_str(path).ok_or(super::ApiErr::Defer)?;
+                let shown = py_repr_str(path);
                 return Err(super::ApiErr::bad(texts, "err_selection_hunks", &[("path", &shown)]));
             }
         };
@@ -133,7 +133,7 @@ pub fn apply(home: &Path, body: &[u8]) -> Option<Response> {
         Err(err) => return err.into_response(),
     };
     let texts = session.texts;
-    let task = &py_text(asked.get("task"))?;
+    let task = &py_text(asked.get("task"));
     if is_blank(task) {
         return Some(Response::error(404, texts.get("err_task_missing")));
     }
@@ -210,7 +210,7 @@ pub fn undo(home: &Path, body: &[u8]) -> Option<Response> {
         Ok(session) => session,
         Err(err) => return err.into_response(),
     };
-    let task = &py_text(asked.get("task"))?;
+    let task = &py_text(asked.get("task"));
     if is_blank(task) {
         return Some(Response::error(404, texts.get("err_task_missing")));
     }
@@ -246,7 +246,7 @@ pub fn discard(home: &Path, body: &[u8]) -> Option<Response> {
         Err(err) => return err.into_response(),
     };
     let texts = session.texts;
-    let task = &py_text(asked.get("task"))?;
+    let task = &py_text(asked.get("task"));
     if is_blank(task) {
         return Some(Response::error(404, texts.get("err_task_missing")));
     }

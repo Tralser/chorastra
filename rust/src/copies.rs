@@ -274,20 +274,8 @@ fn may_return(name: &str) -> bool {
     is_sound && (name == CHAINS || name.strip_prefix(PROJECTS).is_some_and(|rest| rest.starts_with('/')))
 }
 
-/// Whether a database has all that this one has, so that nothing has to be brought up to date.
-fn is_current(old: &Db, present: &Db) -> Option<bool> {
-    let read = |db: &Db| {
-        let version = db.query("PRAGMA user_version", &[]).ok()?.first()?[0].int();
-        let sql = "SELECT m.name, c.name FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type='table'";
-        let columns = db.query(sql, &[]).ok()?.into_iter().map(|row| (row[0].text().to_owned(), row[1].text().to_owned()));
-        Some((version, columns.collect::<HashSet<_>>()))
-    };
-    let ((old_version, old), (version, present)) = (read(old)?, read(present)?);
-    Some(old_version == version && old.is_superset(&present))
-}
-
 /// Checked version of `restore` matching `backup.restore` refusals (`backup_err_missing`, `backup_err_busy`,
-/// `backup_err_damaged`). Old-schema backups defer to Python for post-restore migration.
+/// `backup_err_damaged`, `backup_err_failed`) and migrating older restored schemas natively.
 pub fn restore_checked(db: &Db, home: &Path, name: &str, texts: &Texts) -> Answer<io::Result<String>> {
     let path = folder(home).join(name);
     if Copy::of(&path).filter(|copy| copy.name == name && path.is_file()).is_none() {
@@ -311,10 +299,7 @@ pub fn restore_checked(db: &Db, home: &Path, name: &str, texts: &Texts) -> Answe
     let attached = listed(&mut zip).map_err(|_| damaged())?;
     let snapshot = Db::open(draft.path(), WAIT_MS).map_err(|_| damaged())?;
     check(&snapshot).map_err(|_| damaged())?;
-    if !is_current(&snapshot, db).defer()? {
-        return Err(Stop::Defer);
-    }
-    let undo = make(home, true).defer()?;
+    let undo = make(home, true).map_err(|e| Stop::refuse(texts, "backup_err_failed", &[("detail", &e.to_string())]))?;
     let bring = || -> io::Result<()> {
         snapshot.copy_to(db)?;
         for (path, content) in &files {
@@ -330,9 +315,12 @@ pub fn restore_checked(db: &Db, home: &Path, name: &str, texts: &Texts) -> Answe
         }
         Ok(())
     };
-    let done = bring().map(|()| undo.name);
+    if let Err(err) = bring() {
+        return Err(Stop::refuse(texts, "backup_err_failed", &[("detail", &err.to_string())]));
+    }
     drop(snapshot);
-    Ok(done)
+    crate::db::migrate_db(db, &crate::config::database(home), home)?;
+    Ok(Ok(undo.name))
 }
 
 #[cfg(test)]

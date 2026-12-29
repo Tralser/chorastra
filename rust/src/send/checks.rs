@@ -6,8 +6,6 @@
 use std::path::Path;
 use std::time::Duration;
 
-use serde_json::Value;
-
 use super::client::local_model;
 use super::files::Rules;
 use super::guard::{Around, check_spend};
@@ -36,12 +34,9 @@ pub fn resolve_provider_checked(session: &Session, home: &Path, known: &[Provide
     }
     let texts = session.texts;
     if name == "ollama" {
-        let existing: Vec<&str> = session
-            .settings
-            .get("local_models")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
+        let local_entries = crate::config::local_models_of(&session.settings);
+        let existing: Vec<&str> = local_entries
+            .iter()
             .filter(|m| m["style"] == "ollama")
             .filter_map(|m| m["name"].as_str())
             .filter(|n| known.iter().any(|p| p.name == *n))
@@ -137,13 +132,13 @@ pub fn tools_checked(home: &Path, rules: &Rules, provider: &str, requested: &[&s
                 return Err(Stop::install(home, "err_tool_repeated_mcp", &[]));
             }
             if path.is_empty() || !path.ends_with(".json") {
-                let shown = py_repr_str(path).defer()?;
+                let shown = py_repr_str(path);
                 return Err(Stop::install(home, "err_mcp_path", &[("path", &shown)]));
             }
             mcp_path = Some(path);
             keys.push("mcp");
         } else {
-            let shown = py_repr_str(item).defer()?;
+            let shown = py_repr_str(item);
             return Err(Stop::install(home, "err_tool_unknown", &[("name", &shown)]));
         }
     }

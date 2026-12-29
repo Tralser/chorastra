@@ -9,7 +9,7 @@ use crate::chats::is_name;
 use crate::db::Db;
 use crate::messages::Texts;
 use crate::outcome::{Answer, Defer, Stop};
-use crate::text::{is_blank, is_printable, is_space, length};
+use crate::text::{casefold, is_blank, is_printable, is_space, length};
 
 pub const NAME_MAX: usize = 80;
 pub const BODY_MAX: usize = 20_000;
@@ -33,15 +33,10 @@ pub fn fields(body: &str) -> Vec<&str> {
     found
 }
 
-/// The name without its case, to tell it from the others. Nothing for a name that is not valid, or in an alphabet whose
-/// case only the engine knows.
+/// The name without its case (matching Python `str.casefold()`), or `None` if invalid.
 pub fn key(name: &str) -> Option<String> {
-    let known = |ch: char| {
-        let lower = ch.to_lowercase();
-        ch.to_uppercase().flat_map(char::to_lowercase).eq(lower.clone()) && (ch < '\u{250}' || lower.eq([ch]) && ch.to_uppercase().eq([ch]))
-    };
     let trimmed = name.trim_matches(is_space);
-    ((1..=NAME_MAX).contains(&length(trimmed)) && name.chars().all(|ch| is_printable(ch) && known(ch))).then(|| trimmed.to_lowercase())
+    ((1..=NAME_MAX).contains(&length(trimmed)) && name.chars().all(is_printable)).then(|| casefold(trimmed))
 }
 
 /// Parse `--var FIELD=VALUE` entries into a map, refusing missing `=` or duplicates with `template_invalid_fields`.
@@ -67,7 +62,9 @@ pub fn expand_checked(db: &Db, project: &str, name: &str, values: &HashMap<&str,
     if trimmed.is_empty() || length(trimmed) > NAME_MAX || !name.chars().all(is_printable) {
         return Err(Stop::refuse(texts, "template_invalid_name", &[("limit", &NAME_MAX.to_string())]));
     }
-    let name_key = key(name).defer()?;
+    let Some(name_key) = key(name) else {
+        return Err(Stop::refuse(texts, "template_invalid_name", &[("limit", &NAME_MAX.to_string())]));
+    };
     let sql = "SELECT body FROM project_templates WHERE project = ? AND name_key = ?";
     let rows = db.query(sql, &[project.into(), name_key.as_str().into()]).defer()?;
     let Some(row) = rows.first() else {
@@ -87,9 +84,11 @@ pub fn expand_checked(db: &Db, project: &str, name: &str, values: &HashMap<&str,
     let has_null = required.iter().any(|&f| values.get(f).is_some_and(|v| v.contains('\0')));
     let mut size = length(body);
     for found in field().captures_iter(body) {
-        let (whole, field_name) = (found.get(0).defer()?.as_str(), found.get(1).defer()?.as_str());
-        let replacement = *values.get(field_name).defer()?;
-        size = size.checked_sub(length(whole)).defer()?.checked_add(length(replacement)).defer()?;
+        if let (Some(whole), Some(field_name)) = (found.get(0), found.get(1))
+            && let Some(&replacement) = values.get(field_name.as_str())
+        {
+            size = size.saturating_sub(length(whole.as_str())).saturating_add(length(replacement));
+        }
     }
     if has_null || size > PROMPT_MAX {
         return Err(Stop::refuse(texts, "template_invalid_prompt", &[("limit", &PROMPT_MAX.to_string())]));
@@ -97,10 +96,13 @@ pub fn expand_checked(db: &Db, project: &str, name: &str, values: &HashMap<&str,
     let mut prompt = String::with_capacity(body.len());
     let mut cursor = 0;
     for found in field().captures_iter(body) {
-        let (whole, field_name) = (found.get(0).defer()?, found.get(1).defer()?);
-        prompt.push_str(&body[cursor..whole.start()]);
-        prompt.push_str(values.get(field_name.as_str()).defer()?);
-        cursor = whole.end();
+        if let (Some(whole), Some(field_name)) = (found.get(0), found.get(1))
+            && let Some(&replacement) = values.get(field_name.as_str())
+        {
+            prompt.push_str(&body[cursor..whole.start()]);
+            prompt.push_str(replacement);
+            cursor = whole.end();
+        }
     }
     prompt.push_str(&body[cursor..]);
     Ok(prompt)
@@ -121,8 +123,12 @@ mod tests {
     fn names_are_the_same_in_any_case() {
         assert_eq!(key(" Niño ÁRBOL "), Some("niño árbol".into()));
         assert_eq!(key("計画 ☂"), Some("計画 ☂".into()));
-        for unknown in ["", " ", "a\nb", "Straße", "ſ", "Σ", "Ꭰ", &"x".repeat(81)] {
-            assert_eq!(key(unknown), None, "{unknown}");
+        assert_eq!(key("Straße"), Some("strasse".into()));
+        assert_eq!(key("ſ"), Some("s".into()));
+        assert_eq!(key("Σ"), Some("σ".into()));
+        assert_eq!(key("Ꭰ"), Some("Ꭰ".into()));
+        for invalid in ["", " ", "a\nb", &"x".repeat(81)] {
+            assert_eq!(key(invalid), None, "{invalid}");
         }
     }
 

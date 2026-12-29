@@ -5,7 +5,7 @@ use std::fs;
 use std::path::Path;
 use std::ptr;
 
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::config;
 use crate::disk;
@@ -60,6 +60,7 @@ const BUSY: c_int = 5;
 const LOCKED: c_int = 6;
 const ROW: c_int = 100;
 const DONE: c_int = 101;
+const READ_ONLY: c_int = 0x1;
 const READ_WRITE: c_int = 0x2;
 const CREATE: c_int = 0x4;
 
@@ -130,6 +131,11 @@ impl From<Error> for std::io::Error {
 pub struct Db(*mut Connection);
 
 impl Db {
+    /// Open an existing database read-only.
+    pub fn open_readonly(path: &Path, wait_ms: i32) -> Result<Self, Error> {
+        Self::open_with(path, wait_ms, READ_ONLY)
+    }
+
     /// Open an existing database.
     pub fn open(path: &Path, wait_ms: i32) -> Result<Self, Error> {
         Self::open_with(path, wait_ms, READ_WRITE)
@@ -394,6 +400,164 @@ pub fn ensure_db(home: &Path) {
     {
         let _ = db.query("PRAGMA user_version = 1", &[]);
     }
+}
+
+/// Ensure all tables/columns exist and run idempotent task-metadata migration (matching `Store._prepare` and
+/// `task_metadata.migrate_task_metadata`).
+pub fn migrate_db(db: &Db, db_path: &Path, home: &Path) -> crate::outcome::Answer<()> {
+    let corrupt = |err: Error| {
+        let shown = db_path.to_string_lossy();
+        crate::outcome::Stop::install(home, "cli_err_db_corrupt", &[("path", &shown), ("error", &err.to_string())])
+    };
+    let _ = db.query("PRAGMA journal_mode=WAL", &[]);
+    for sql in SCHEMA_STATEMENTS {
+        db.query(sql, &[]).map_err(&corrupt)?;
+    }
+    let add_cols = |table: &str, additions: &[(&str, &str)]| -> crate::outcome::Answer<()> {
+        let existing = db.columns(table);
+        for (col, ddl) in additions {
+            if !existing.iter().any(|name| name == col) {
+                db.query(&format!("ALTER TABLE {table} ADD COLUMN {ddl}"), &[]).map_err(&corrupt)?;
+            }
+        }
+        Ok(())
+    };
+    add_cols("attempts", &[("owner_pid", "owner_pid INTEGER"), ("superseded_by", "superseded_by TEXT")])?;
+    add_cols(
+        "notes",
+        &[
+            ("project", "project TEXT NOT NULL DEFAULT 'chorastra'"),
+            ("state", "state TEXT NOT NULL DEFAULT 'active'"),
+            ("source", "source TEXT"),
+        ],
+    )?;
+    add_cols("session_meta", &[("estado", "estado TEXT")])?;
+    migrate_task_metadata(db, db_path, home)
+}
+
+fn canonical_plan(plan: &serde_json::Map<String, Value>) -> Option<Value> {
+    if plan.contains_key("steps") {
+        return None;
+    }
+    let old_steps = plan.get("pasos")?.as_array()?;
+    let mapping = [
+        ("n", "number"),
+        ("ejecutor", "executor"),
+        ("ejecutor_asignado", "executor_assigned"),
+        ("tipo", "type"),
+        ("tarea", "task"),
+        ("valido", "valid"),
+        ("motivo", "reason"),
+    ];
+    let mut steps = Vec::with_capacity(old_steps.len());
+    for step in old_steps {
+        let obj = step.as_object()?;
+        let mut out = serde_json::Map::new();
+        for (old_k, new_k) in mapping {
+            if let Some(v) = obj.get(old_k) {
+                out.insert(new_k.to_owned(), v.clone());
+            }
+        }
+        steps.push(Value::Object(out));
+    }
+    let mut updated = plan.clone();
+    updated.insert("steps".to_owned(), Value::Array(steps));
+    Some(Value::Object(updated))
+}
+
+fn migrate_task_metadata(db: &Db, db_path: &Path, home: &Path) -> crate::outcome::Answer<()> {
+    let corrupt = |err: Error| {
+        let shown = db_path.to_string_lossy();
+        crate::outcome::Stop::install(home, "cli_err_db_corrupt", &[("path", &shown), ("error", &err.to_string())])
+    };
+    let version = db.query("PRAGMA user_version", &[]).map_err(&corrupt)?.first().map_or(0, |row| row[0].int());
+    if version >= 1 {
+        return Ok(());
+    }
+    db.query("BEGIN IMMEDIATE", &[]).map_err(&corrupt)?;
+    let result = (|| -> crate::outcome::Answer<()> {
+        let ver = db.query("PRAGMA user_version", &[]).map_err(&corrupt)?.first().map_or(0, |row| row[0].int());
+        if ver >= 1 {
+            return Ok(());
+        }
+        let rows = db.query("SELECT id, kind, meta FROM tasks WHERE kind IN ('agent', 'plan')", &[]).map_err(&corrupt)?;
+        let mut changes: Vec<(String, String)> = Vec::new();
+        for row in rows {
+            let (id, kind, raw_meta) = (row[0].text(), row[1].text(), row[2].text());
+            let Ok(Value::Object(mut meta)) = serde_json::from_str::<Value>(raw_meta) else {
+                continue;
+            };
+            if kind == "plan" {
+                if let Some(old_plan) = meta.get("plan").and_then(Value::as_object)
+                    && let Some(new_plan) = canonical_plan(old_plan)
+                {
+                    meta.insert("plan".to_owned(), new_plan);
+                    changes.push((crate::json::line(&Value::Object(meta)), id.to_owned()));
+                }
+                continue;
+            }
+            let mut changed = false;
+            if !meta.contains_key("project")
+                && let Some(proj) = meta.get("proyecto").and_then(Value::as_str).filter(|s| !s.is_empty())
+            {
+                meta.insert("project".to_owned(), proj.into());
+                changed = true;
+            }
+            if !meta.contains_key("mode")
+                && let Some(mode) = meta.get("modo").and_then(Value::as_str)
+            {
+                let canonical = match mode {
+                    "preguntar" => Some("ask"),
+                    "lectura" => Some("read"),
+                    "edicion" => Some("edit"),
+                    "plan" => Some("plan"),
+                    _ => None,
+                };
+                if let Some(canonical) = canonical {
+                    meta.insert("mode".to_owned(), canonical.into());
+                    changed = true;
+                }
+            }
+            if changed {
+                changes.push((crate::json::line(&Value::Object(meta)), id.to_owned()));
+            }
+        }
+        if !changes.is_empty() {
+            backup_before_metadata_migration(db_path, home)?;
+            for (meta_json, id) in changes {
+                db.query("UPDATE tasks SET meta = ? WHERE id = ?", &[Cell::Text(meta_json), Cell::Text(id)]).map_err(&corrupt)?;
+            }
+        }
+        db.query("PRAGMA user_version = 1", &[]).map_err(&corrupt)?;
+        Ok(())
+    })();
+    match result {
+        Ok(()) => {
+            let _ = db.query("COMMIT", &[]);
+            Ok(())
+        }
+        Err(err) => {
+            let _ = db.query("ROLLBACK", &[]);
+            Err(err)
+        }
+    }
+}
+
+fn backup_before_metadata_migration(db_path: &Path, home: &Path) -> crate::outcome::Answer<()> {
+    let parent = db_path.parent().unwrap_or(home);
+    let mut backup_name = db_path.file_name().unwrap_or_default().to_os_string();
+    backup_name.push(".before-task-metadata");
+    let backup_path = parent.join(backup_name);
+    let fail = |e: String| crate::outcome::Stop::install(home, "task_metadata_backup_error", &[("error", &e)]);
+    let (draft, file) = disk::Draft::new(parent, "task-metadata").map_err(|e| fail(e.to_string()))?;
+    drop(file);
+    let source = Db::open_readonly(db_path, 30_000).map_err(|e| fail(e.to_string()))?;
+    let target = Db::open_or_create(draft.path(), 30_000).map_err(|e| fail(e.to_string()))?;
+    source.copy_to(&target).map_err(|e| fail(e.to_string()))?;
+    let _ = target.query("PRAGMA journal_mode=DELETE", &[]);
+    drop(target);
+    drop(source);
+    draft.place(&backup_path).map_err(|e| fail(e.to_string()))
 }
 
 /// Ensure a server data directory has `config.json` and an initialized SQLite schema so the app starts cleanly

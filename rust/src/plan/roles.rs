@@ -7,8 +7,8 @@ use serde_json::{Map, Value, json};
 
 use crate::chats::check_name;
 use crate::disk;
-use crate::json::pretty;
-use crate::outcome::{Answer, Defer, Stop, py_repr_str};
+use crate::json::{parse_python_json, pretty};
+use crate::outcome::{Answer, Stop, py_repr_str};
 
 const FILE: &str = "orquestacion.json";
 const MOST: usize = 8;
@@ -32,17 +32,17 @@ fn check_list(home: &Path, names: &[&str], field: &str, known: Option<&[&str]>) 
     let mut seen = Vec::with_capacity(names.len());
     for &name in names {
         if !is_valid_name(name) {
-            let shown = py_repr_str(name).defer()?;
+            let shown = py_repr_str(name);
             return Err(Stop::install(home, "err_names_invalid", &[("field", field), ("name", &shown)]));
         }
         if seen.contains(&name) {
-            let shown = py_repr_str(name).defer()?;
+            let shown = py_repr_str(name);
             return Err(Stop::install(home, "err_names_repeated", &[("field", field), ("name", &shown)]));
         }
         if let Some(known) = known
             && !known.contains(&name)
         {
-            let shown = py_repr_str(name).defer()?;
+            let shown = py_repr_str(name);
             return Err(Stop::install(home, "err_names_unknown", &[("field", field), ("name", &shown)]));
         }
         seen.push(name);
@@ -64,7 +64,7 @@ fn check_json_list(home: &Path, value: &Value, field: &str) -> Answer<Vec<String
     for item in items {
         let Some(name) = item.as_str().filter(|name| is_valid_name(name)) else {
             let shown = match item {
-                Value::String(s) => py_repr_str(s).defer()?,
+                Value::String(s) => py_repr_str(s),
                 Value::Null => "None".into(),
                 Value::Bool(b) => if *b { "True" } else { "False" }.into(),
                 other => other.to_string(),
@@ -72,7 +72,7 @@ fn check_json_list(home: &Path, value: &Value, field: &str) -> Answer<Vec<String
             return Err(Stop::install(home, "err_names_invalid", &[("field", field), ("name", &shown)]));
         };
         if seen.contains(&name) {
-            let shown = py_repr_str(name).defer()?;
+            let shown = py_repr_str(name);
             return Err(Stop::install(home, "err_names_repeated", &[("field", field), ("name", &shown)]));
         }
         seen.push(name);
@@ -85,8 +85,8 @@ fn read_checked(home: &Path) -> Answer<Map<String, Value>> {
     if !path.exists() {
         return Ok(Map::new());
     }
-    let raw = std::fs::read(&path).defer()?;
-    let value: Value = serde_json::from_slice(&raw).defer()?;
+    let raw = std::fs::read(&path).map_err(|e| Stop::install(home, "err_orq_file", &[("detail", &e.to_string())]))?;
+    let value = parse_python_json(&raw).map_err(|e| Stop::install(home, "err_orq_file", &[("detail", &e)]))?;
     match value {
         Value::Object(map) => Ok(map),
         _ => Err(Stop::install(home, "err_orq_object", &[])),
@@ -109,7 +109,7 @@ impl Roles {
             return Ok(Roles { chain, executors });
         };
         let Some(own) = entry.as_object() else {
-            let shown = py_repr_str(project).defer()?;
+            let shown = py_repr_str(project);
             return Err(Stop::install(home, "err_orq_entry", &[("name", &shown)]));
         };
         if let Some(val) = own.get("cadena") {

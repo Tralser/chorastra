@@ -123,7 +123,8 @@ pub fn native(name: &str, texts: &Texts) -> Result<PathBuf, String> {
 
 /// Where a local model of the settings answers, how, and the name its server knows it by.
 pub fn local_model(session: &Session, name: &str) -> Option<(String, String, String)> {
-    let own = session.settings.get("local_models")?.as_array()?.iter().find(|model| model["name"] == name)?;
+    let models = crate::config::local_models_of(&session.settings);
+    let own = models.iter().find(|model| model["name"] == name)?;
     let field = |key: &str| own[key].as_str().map(|text| text.trim_matches(is_space).to_owned());
     let style = field("style")?;
     Some((endpoint(own["url"].as_str()?, &style)?, style, field("model")?))

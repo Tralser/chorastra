@@ -18,7 +18,7 @@ use crate::outcome::{Stop, py_repr_str};
 use crate::plan::roles::Roles;
 use crate::plans::{self, DATA_CLASSES, Provider};
 use crate::send::history::{Budget, history};
-use crate::send::project::{knowledge, memory, notes_budget};
+use crate::send::project::{knowledge_checked, memory, notes_budget};
 use crate::send::route::{Wish, route_checked};
 use crate::server::http::Response;
 use crate::session::Session;
@@ -146,7 +146,7 @@ fn context_inner(home: &Path, body: &[u8]) -> ApiAnswer<Value> {
                 Some(name) => match Budget::exact(name) {
                     Some(budget) => budget,
                     None => {
-                        let shown = py_repr_str(name).ok_or(ApiErr::Defer)?;
+                        let shown = py_repr_str(name);
                         return Err(ApiErr::bad(session.texts, "err_budget_unknown", &[("value", &shown)]));
                     }
                 },
@@ -162,21 +162,23 @@ fn context_inner(home: &Path, body: &[u8]) -> ApiAnswer<Value> {
     let mut layers = told["layers"].as_object().ok_or(ApiErr::Defer)?.clone();
     let turns: usize = layers.iter().filter(|(name, _)| *name != "memoria").filter_map(|(_, size)| size.as_u64()).sum::<u64>() as usize;
     let mut attached = 0;
-    let mut active_files = false;
+    let mut active_files: Vec<String> = Vec::new();
     if !is_out("files") {
         let mut seen = BTreeSet::new();
         for &hash in &asked.files {
             if !seen.insert(hash) {
                 continue;
             }
-            active_files = true;
             let path = attachment_path_checked(home, hash, session.texts)?;
-            attached += std::fs::metadata(path).map_or(0, |file| file.len() as usize);
+            if let Some(name) = Path::new(&path).file_name().and_then(|n| n.to_str()) {
+                active_files.push(name.to_owned());
+            }
+            attached += std::fs::metadata(&path).map_or(0, |file| file.len() as usize);
         }
     }
     let mut known = 0;
     if matches!(mode, "chat" | "council" | "audit") {
-        known = length(&knowledge(&session, home, project, prompt, active_files).ok_or(ApiErr::Defer)?.text);
+        known = length(&knowledge_checked(&session, home, project, prompt, &active_files).map_err(ApiErr::from_stop)?.text);
         if known > 0 && !is_out("knowledge") {
             layers.insert("conocimiento".into(), known.into());
         }

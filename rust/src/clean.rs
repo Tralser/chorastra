@@ -107,8 +107,10 @@ fn swap(text: &mut String, wanted: &Regex, instead: &str, allowed: impl Fn(&str)
 /// How a folder can be written, the longest first.
 fn ways(folder: &Path) -> Option<Vec<String>> {
     let mut out = Vec::new();
-    for folder in [std::path::absolute(folder).ok()?, real(folder)?] {
-        let folder = folder.to_str()?;
+    let abs = std::path::absolute(folder).ok()?;
+    let resolved = real(folder).unwrap_or_else(|| abs.clone());
+    for folder in [abs, resolved] {
+        let Some(folder) = folder.to_str() else { continue };
         let slashed = folder.replace('\\', "/");
         if let Some((drive, rest)) = slashed.split_once(':').filter(|(drive, _)| drive.len() == 1) {
             out.push(format!("/{}{rest}", drive));

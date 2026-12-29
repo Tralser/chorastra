@@ -114,7 +114,7 @@ pub fn py_int(raw: &str) -> ApiAnswer<i64> {
     if let Some(n) = whole(raw) {
         return Ok(n);
     }
-    let shown = py_repr_str(raw).ok_or(ApiErr::Defer)?;
+    let shown = py_repr_str(raw);
     Err(ApiErr::Http(400, format!("invalid literal for int() with base 10: {shown}")))
 }
 

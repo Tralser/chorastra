@@ -34,7 +34,7 @@ const PLAN_TASK_LIMIT: usize = 64;
 
 pub fn ask(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Vec<String>> {
     let texts = Texts::of(config::language(home));
-    let prompt = py_text(asked.get("prompt")).ok_or(ApiErr::Defer)?;
+    let prompt = py_text(asked.get("prompt"));
     let prompt = prompt.trim_matches(text::is_space);
     if prompt.is_empty() {
         return Err(ApiErr::bad(texts, "ui_err_prompt_empty", &[]));

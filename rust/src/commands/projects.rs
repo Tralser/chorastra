@@ -55,7 +55,7 @@ fn read_knowledge_source(home: &Path, project: &str, named: &str, rules: &Rules)
     }
     let ext = py_suffix(&src);
     if !knowledge::is_known_kind(&src_name) {
-        let shown = py_repr_str(&ext).defer()?;
+        let shown = py_repr_str(&ext);
         return Err(Stop::install(home, "err_knowledge_extension", &[("extension", &shown)]));
     }
     let size = resolved.metadata().defer()?.len();
@@ -164,7 +164,7 @@ pub fn project(words: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> 
     }
     for name in removes {
         if !is_valid_knowledge_name(name) {
-            let shown = py_repr_str(name).defer()?;
+            let shown = py_repr_str(name);
             return Err(Stop::install(home, "err_file_name", &[("name", &shown)]));
         }
         check_name(home, project, "err_project")?;
@@ -174,7 +174,7 @@ pub fn project(words: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> 
             let dir_real = real(&dir).defer()?;
             let target_real = real(&target).or_else(|| std::path::absolute(&target).ok()).unwrap_or_else(|| target.clone());
             if !target_real.starts_with(&dir_real) {
-                let shown = py_repr_str(name).defer()?;
+                let shown = py_repr_str(name);
                 return Err(Stop::install(home, "err_knowledge_path", &[("name", &shown)]));
             }
             if target.is_file() {

@@ -249,7 +249,7 @@ pub fn target(rules: &Rules, root: &Path, named: &str) -> Option<(PathBuf, Strin
 /// Checked version of `target` matching `workcopy._validate_target` in exact 8-step order.
 pub fn target_checked(home: &Path, rules: &Rules, root: &Path, rel: &str) -> Answer<(PathBuf, String)> {
     let repr = |key| -> Answer<_> {
-        let shown = py_repr_str(rel).defer()?;
+        let shown = py_repr_str(rel);
         Err(Stop::install(home, key, &[("path", &shown)]))
     };
     if rel.is_empty() || rel.starts_with(['/', '\\']) {

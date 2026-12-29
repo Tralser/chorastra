@@ -45,7 +45,7 @@ impl Rules {
 
     pub fn read_checked(home: &Path) -> outcome::Answer<Self> {
         let protected = crate::config::owner_rules_checked(home, "components")?.iter().map(|name| fold(name)).collect();
-        let home = real(home).defer()?;
+        let home = real(home).or_else(|| resolve_best(home)).defer()?;
         Ok(Rules { protected, attachments: home.join("adjuntos"), copies: home.join("work") })
     }
 
@@ -142,12 +142,13 @@ pub fn has_secret(text: &str) -> bool {
     SECRET.is_match(text)
 }
 
-/// `path:3-9` names some lines of a file.
+/// `path:3-9` names some lines of a file. Huge integers saturate to `usize::MAX` so range checks refuse cleanly.
 fn split_range(text: &str) -> Option<(&str, Option<(usize, usize)>)> {
     let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    let parse_sat = |text: &str| text.parse::<usize>().unwrap_or(usize::MAX);
     let range = text.rsplit_once(':').and_then(|(path, range)| Some((path, range.split_once('-')?)));
     match range.filter(|(path, (from, to))| path.chars().nth(1).is_some() && digits(from) && digits(to)) {
-        Some((path, (from, to))) => Some((path, Some((from.parse().ok()?, to.parse().ok()?)))),
+        Some((path, (from, to))) => Some((path, Some((parse_sat(from), parse_sat(to))))),
         None => Some((text, None)),
     }
 }
@@ -169,7 +170,7 @@ pub struct Mentions {
     pub text: String,
     pub records: Vec<Value>,
     pub said: Option<String>,
-    pub names_files: bool,
+    pub paths: Vec<String>,
 }
 
 /// Checked version of `attach_file` matching `policy.build_context` exact 8-step order and installation language.
@@ -323,7 +324,9 @@ pub fn attach_mentions_checked(
         let chars = length(&block);
         total_chars += chars;
         said.push(format!("{raw} (~{} tok)", chars / 4));
-        out.names_files |= rel_path.is_some();
+        if let Some(path) = &rel_path {
+            out.paths.push(path.clone());
+        }
         if chars > 0 {
             out.records.push(json!({"mention": raw, "path": rel_path, "chars": chars}));
             blocks.push(block);

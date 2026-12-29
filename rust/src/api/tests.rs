@@ -29,7 +29,7 @@ fn run_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
     }
     let task = match asked.get("task").unwrap_or(&Value::Null) {
         Value::String(task) => task.clone(),
-        other => py_repr_value(other).ok_or(super::ApiErr::Defer)?,
+        other => py_repr_value(other),
     };
     let task = task.as_str();
     let rules = Rules::read_checked(home).map_err(super::ApiErr::from_stop)?;

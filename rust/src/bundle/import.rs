@@ -109,7 +109,7 @@ fn unpack(texts: &Texts, raw: &[u8]) -> Answer<BTreeMap<String, Vec<u8>>> {
             continue;
         }
         if !is_sound(&entry.name) {
-            let shown = py_repr_str(&entry.name).defer()?;
+            let shown = py_repr_str(&entry.name);
             return Err(zip_err(&format!("unsafe path {shown}")));
         }
         if entry.is_link {

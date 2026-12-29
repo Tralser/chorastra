@@ -213,7 +213,7 @@ impl<'a> Prepared<'a> {
         let own = permissions::of(&perm_all, project);
         let raw_mode = order.mode.or_else(|| own.get("modo").and_then(Value::as_str)).defer()?;
         let Some(mode) = permissions::MODES.into_iter().find(|(_, stored)| *stored == raw_mode) else {
-            let shown = py_repr_str(raw_mode).defer()?;
+            let shown = py_repr_str(raw_mode);
             return Err(Stop::install(home, "err_mode", &[("mode", &shown)]));
         };
         let edits = mode.0 == "edit";

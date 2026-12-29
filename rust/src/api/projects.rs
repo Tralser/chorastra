@@ -110,7 +110,7 @@ fn change_chat_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
             Value::Null => None,
             Value::String(s) if s == "archivado" || s == "eliminado" => Some(s.as_str()),
             other => {
-                let shown = crate::outcome::py_repr_value(other).ok_or(super::ApiErr::Defer)?;
+                let shown = crate::outcome::py_repr_value(other);
                 return Err(super::ApiErr::bad(texts, "err_chat_state", &[("state", &shown)]));
             }
         };

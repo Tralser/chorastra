@@ -55,14 +55,15 @@ pub fn read(path: &Path) -> Option<Option<String>> {
     }
 }
 
-/// How much the notes may take, as the project decides.
+/// How much the notes may take, as the project decides. Non-numeric values fall back to `NOTES_BUDGET`.
 pub fn notes_budget(home: &Path, project: &str) -> Option<i64> {
     let named = length(project) <= 40 && project.chars().all(|ch| is_letter(ch) || matches!(ch, '.' | '-'));
     let rules = std::fs::read(home.join("permisos.json")).ok().and_then(|raw| serde_json::from_slice::<Value>(&raw).ok());
-    match rules.as_ref().and_then(|rules| rules.get(project)?.get("memory_budget")).filter(|budget| named && is_set(Some(budget))) {
-        Some(budget) => budget.as_i64(),
-        None => Some(NOTES_BUDGET),
-    }
+    let val = rules.as_ref().and_then(|rules| rules.get(project)?.get("memory_budget")).filter(|budget| named && is_set(Some(budget)));
+    Some(match val {
+        Some(budget) => budget.as_i64().or_else(|| budget.as_f64().map(|f| f as i64)).unwrap_or(NOTES_BUDGET),
+        None => NOTES_BUDGET,
+    })
 }
 
 /// Stable project context split into instructions, brief, and open notes, matching `sessions.memoria_partes`.
@@ -147,32 +148,44 @@ impl Excerpt {
     }
 }
 
-/// The excerpts that share the most words with the question. Nothing when the folder may lead out of the data, or when
-/// a file is only for some files and the question names files.
-pub fn knowledge(session: &Session, home: &Path, project: &str, question: &str, names_files: bool) -> Option<Knowledge> {
-    let budget = session.settings.get("knowledge_char_budget").map_or(Some(4000), Value::as_i64)?;
+/// The excerpts that share the most words with the question, filtering scoped notes against `active_paths`.
+pub fn knowledge(session: &Session, home: &Path, project: &str, question: &str, active_paths: &[String]) -> Option<Knowledge> {
+    knowledge_checked(session, home, project, question, active_paths).ok()
+}
+
+/// Checked version of `knowledge` that propagates symlink refusals from `knowledge_folder_checked`.
+pub fn knowledge_checked(session: &Session, home: &Path, project: &str, question: &str, active_paths: &[String]) -> Answer<Knowledge> {
+    let budget = match session.settings.get("knowledge_char_budget") {
+        None => 4000.0,
+        Some(v) => v.as_f64().ok_or(Stop::Defer)?,
+    };
     let wanted = terms(question);
-    if budget <= 0 || wanted.len() < 2 {
-        return Some(Knowledge::default());
+    if budget <= 0.0 || wanted.len() < 2 {
+        return Ok(Knowledge::default());
     }
-    let folder = knowledge_folder(home, project)?;
+    let folder = knowledge_folder_checked(home, project)?;
+    if !folder.is_dir() {
+        return Ok(Knowledge::default());
+    }
     let mut files = Vec::new();
     for entry in std::fs::read_dir(&folder).into_iter().flatten() {
-        let entry = entry.ok()?;
-        let name = entry.file_name().into_string().ok()?;
-        if entry.file_type().ok()?.is_file() && !name.starts_with('.') {
-            files.push((name, entry.path()));
+        let Ok(entry) = entry else { continue };
+        let Ok(name) = entry.file_name().into_string() else { continue };
+        let path = entry.path();
+        if !is_link(&path) && entry.file_type().is_ok_and(|t| t.is_file()) && !name.starts_with('.') {
+            files.push((name, path));
         }
     }
     files.sort();
+    let active_clean: Vec<&str> = active_paths.iter().map(String::as_str).filter(|s| !s.is_empty()).collect();
     let mut found = Vec::new();
     for (name, path) in files {
         let Some(Some(text)) = read(&path) else { continue };
-        let own = without_scope(&text);
-        if names_files && own.is_some() {
-            return None;
+        let (scope_pats, body) = extract_scope(&text);
+        if !scope_pats.is_empty() && !active_clean.is_empty() && !scope_matches(&scope_pats, &active_clean) {
+            continue;
         }
-        for (first, last, text) in split(own.as_ref().unwrap_or(&text)) {
+        for (first, last, text) in split(&body) {
             let score = terms(&text).intersection(&wanted).count();
             if score >= 2 {
                 found.push(Excerpt { file: name.clone(), first, last, text, score });
@@ -180,32 +193,53 @@ pub fn knowledge(session: &Session, home: &Path, project: &str, question: &str, 
         }
     }
     found.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| (&a.file, a.first).cmp(&(&b.file, b.first))));
-    let mut used = length(EXCERPTS) as i64;
+    let mut used = length(EXCERPTS) as f64;
     found.retain(|excerpt| {
-        let size = 2 + length(&excerpt.show()) as i64;
+        let size = (2 + length(&excerpt.show())) as f64;
         let fits = used + size <= budget;
-        used += if fits { size } else { 0 };
+        if fits {
+            used += size;
+        }
         fits
     });
     if found.is_empty() {
-        return Some(Knowledge::default());
+        return Ok(Knowledge::default());
     }
     found.sort_by(|a, b| (&a.file, a.first).cmp(&(&b.file, b.first)));
     let shown: Vec<String> = found.iter().map(Excerpt::show).collect();
     let record = |excerpt: &Excerpt| json!({"nombre": excerpt.file, "ini": excerpt.first, "fin": excerpt.last, "puntos": excerpt.score});
-    Some(Knowledge { text: format!("{EXCERPTS}\n\n{}", shown.join("\n\n")), excerpts: found.iter().map(record).collect() })
+    Ok(Knowledge { text: format!("{EXCERPTS}\n\n{}", shown.join("\n\n")), excerpts: found.iter().map(record).collect() })
 }
 
-/// A file can say in its first lines which files it is about. That line is not for the model. Nothing when it does not.
-fn without_scope(text: &str) -> Option<String> {
+/// Extract an optional glob scope directive from the first five lines and return `(patterns, cleaned_text)`.
+fn extract_scope(text: &str) -> (Vec<String>, String) {
     static SCOPE: LazyLock<Regex> = LazyLock::new(|| {
         let line = r"(?i)^\s*(?:<!--\s*scope\s*:\s*(.+?)\s*-->|(?:#|//|--)\s*scope\s*:\s*(.+?))\s*$";
         Regex::new(line).expect("the pattern is checked by the tests")
     });
     let mut kept = lines(text);
-    let at = kept.iter().take(5).position(|line| SCOPE.is_match(line))?;
-    kept.remove(at);
-    Some(kept.join("\n"))
+    for idx in 0..kept.len().min(5) {
+        if let Some(caps) = SCOPE.captures(kept[idx]) {
+            let raw = caps.get(1).or_else(|| caps.get(2)).map_or("", |m| m.as_str());
+            let patterns: Vec<String> = raw.split(',').map(|p| p.trim_matches(is_space).to_owned()).filter(|p| !p.is_empty()).collect();
+            kept.remove(idx);
+            return (patterns, kept.join("\n"));
+        }
+    }
+    (Vec::new(), text.to_owned())
+}
+
+fn scope_matches(patterns: &[String], active_paths: &[&str]) -> bool {
+    for &raw_path in active_paths {
+        let norm = raw_path.replace('\\', "/");
+        let name = norm.rsplit('/').next().unwrap_or(&norm);
+        for pat in patterns {
+            if crate::review::scope::glob_matches(pat, &norm) || crate::review::scope::glob_matches(pat, name) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Paragraphs that follow each other, together while they are short: first line, last line and text.
@@ -251,9 +285,11 @@ mod tests {
 
     #[test]
     fn the_scope_is_not_for_the_model() {
-        assert_eq!(without_scope("# T\n<!-- Scope: src/*.py, b -->\ntext\n").as_deref(), Some("# T\ntext"));
-        assert_eq!(without_scope("# scope: x\r\ny").as_deref(), Some("y"));
-        assert_eq!(without_scope("1\n2\n3\n4\n5\n# scope: x\n"), None);
-        assert_eq!(without_scope("scope: x\n"), None);
+        assert_eq!(extract_scope("# T\n<!-- Scope: src/*.py, b -->\ntext\n"), (vec!["src/*.py".into(), "b".into()], "# T\ntext".into()));
+        assert_eq!(extract_scope("# scope: x\r\ny"), (vec!["x".into()], "y".into()));
+        assert_eq!(extract_scope("1\n2\n3\n4\n5\n# scope: x\n").0, Vec::<String>::new());
+        assert_eq!(extract_scope("scope: x\n").0, Vec::<String>::new());
+        assert!(scope_matches(&["src/*.py".into()], &["src/app.py"]));
+        assert!(!scope_matches(&["src/*.py".into()], &["docs/readme.md"]));
     }
 }

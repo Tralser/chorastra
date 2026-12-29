@@ -210,13 +210,19 @@ class TestParity(Comparing):
             path.mkdir()
             path.joinpath("config.json").write_text(config, encoding="utf-8")
             return path
-        cases = [home("broken", "{"), home("list", "[]"), home("types", '{"language": "en", "allow_commercial": "yes"}'),
+        cases = [home("list", "[]"), home("types", '{"language": "en", "allow_commercial": "yes"}'),
                  home("port", '{"language": "en", "local_models": [{"name": "a", "model": "m", "style": "ollama", "vision": false, "url": "http://127.0.0.1:8080/x"}]}')]
         old = home("old", '{"language": "en"}')
         with closing(sqlite3.connect(old / "chorastra.db")) as c:
             c.execute("CREATE TABLE tasks(id TEXT PRIMARY KEY)")
-        self.assert_same([(h, ["sessions"], {}) for h in (*cases, home("fresh", '{"language": "en"}'))])
-        rust = self.run_both(old, ["sessions"])[1]
+        self.assert_same([(h, ["sessions"], {"rust_only": True}) for h in (*cases, old, home("fresh", '{"language": "en"}'))])
+        py_broken, rust_broken = self.run_both(home("broken", "{"), ["sessions"], rust_only=True)
+        self.assertEqual((rust_broken.returncode, rust_broken.stdout), (2, b""))
+        self.assertEqual((py_broken.returncode, py_broken.stdout), (2, b""))
+        self.assertIn(b"config.json", rust_broken.stderr)
+        self.assertNotIn(b"panicked", rust_broken.stderr)
+        rust = self.run_both(old, ["sessions"], rust_only=True)[1]
+        self.assertEqual(rust.returncode, 2, rust.stderr)
         self.assertNotIn(b"panicked", rust.stderr)
 
     def test_days_start_when_python_says(self):

@@ -22,12 +22,12 @@ pub fn run(home: &Path, body: &[u8]) -> Option<Response> {
 fn run_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
     let asked: Map<String, Value> = serde_json::from_slice(body).ok().ok_or(super::ApiErr::Defer)?;
     let session = super::open_session(home)?;
-    let named = py_text(asked.get("project")).ok_or(super::ApiErr::Defer)?;
+    let named = py_text(asked.get("project"));
     let project = Some(named.trim_matches(is_space)).filter(|name| !name.is_empty()).unwrap_or("general");
     if !is_name(project) {
         return Err(super::ApiErr::bad(session.texts, "err_project_invalid", &[]));
     }
-    let place = py_text(asked.get("repo")).ok_or(super::ApiErr::Defer)?;
+    let place = py_text(asked.get("repo"));
     let folder = match place.trim_matches(is_space) {
         "" => engine::work_dir(home),
         place => expand_user(place).ok_or(super::ApiErr::Defer)?,

@@ -73,11 +73,7 @@ pub fn settings(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
 
 fn overview(session: &Session, home: &Path, theme: &Theme) -> Option<String> {
     let (texts, settings) = (session.texts, &session.settings);
-    let locals = match settings.get("local_models") {
-        Some(models) => models.as_array()?.len(),
-        None if settings.contains_key("ollama_model") => return None,
-        None => 0,
-    };
+    let locals = crate::config::local_models_of(settings).len();
     let (auxiliary, tone) = auxiliary(session)?;
     let switch = |key| match settings.get(key).and_then(Value::as_bool) {
         Some(true) => (texts.get("cli_settings_enabled").to_owned(), Tone::Cream),

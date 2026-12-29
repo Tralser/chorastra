@@ -1066,30 +1066,34 @@ class TestDeferredCases(SameSteps):
                         ["context", "--repo", "@/plain_dir", "auto", ENGINE],
                     ],
                 },
-                {
-                    "config": {"language": lang},
-                    "home_files": {"config.json": b"{broken"},
-                    "steps": [["list", ENGINE]],
-                },
             ]
         self.compare(*cases)
 
-    def test_invalid_json_really_invokes_engine(self):
-        """With CHORASTRA_PYTHON=no-such-python, deferred cases must fail trying to spawn Python (not answer locally)."""
-        tmp = Path(tempfile.mkdtemp()).resolve()
-        self.addCleanup(clean, tmp)
-        home = tmp / "data"
-        home.mkdir()
-        Store(home / "chorastra.db")
-        (home / "config.json").write_text("{broken", encoding="utf-8")
-        env = _clean_env() | {
-            "CHORASTRA_HOME": str(home),
-            "PYTHONPATH": str(ROOT),
-            "CHORASTRA_PYTHON": "no-such-python",
-        }
-        res = subprocess.run([str(RUST), "list"], capture_output=True, env=env, cwd=tmp, timeout=30)
-        self.assertNotEqual(res.returncode, 0)
-        self.assertIn(b"Python", res.stderr + res.stdout)
+    def test_invalid_json_refused_natively_without_python(self):
+        """With CHORASTRA_PYTHON=no-such-python, corrupt/BOM/NaN config.json is refused natively in Rust."""
+        for name, raw, expected in (
+            ("broken", b"{broken", b"config.json"),
+            ("bom", b"\xef\xbb\xbf{}", b"UTF-8 BOM"),
+            ("non_utf8", b"\xff\xfe", b"config.json"),
+            ("nan_reserve", b'{"language": "en", "quota_reserve_pct": NaN}', b"quota_reserve_pct"),
+        ):
+            with self.subTest(name=name):
+                tmp = Path(tempfile.mkdtemp()).resolve()
+                self.addCleanup(clean, tmp)
+                home = tmp / "data"
+                home.mkdir()
+                Store(home / "chorastra.db")
+                (home / "config.json").write_bytes(raw)
+                env = _clean_env() | {
+                    "CHORASTRA_HOME": str(home),
+                    "PYTHONPATH": str(ROOT),
+                    "CHORASTRA_PYTHON": "no-such-python",
+                }
+                res = subprocess.run([str(RUST), "list"], capture_output=True, env=env, cwd=tmp, timeout=30)
+                self.assertEqual(res.returncode, 2, res.stderr)
+                self.assertEqual(res.stdout, b"")
+                self.assertIn(expected, res.stderr)
+                self.assertNotIn(b"Python", res.stderr + res.stdout)
 
 
 if __name__ == "__main__":

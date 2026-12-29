@@ -219,11 +219,11 @@ fn selection_checked(home: &Path, args: &Args, files: &[File]) -> Answer<Selecti
     }
     for hunk in &args.hunks {
         let Some((file, id_str)) = hunk.rsplit_once(':') else {
-            let shown = py_repr_str(hunk).defer()?;
+            let shown = py_repr_str(hunk);
             return Err(Stop::install(home, "err_hunk_format", &[("value", &shown)]));
         };
         let Ok(id) = id_str.trim_matches(is_space).parse::<i64>() else {
-            let shown = py_repr_str(hunk).defer()?;
+            let shown = py_repr_str(hunk);
             return Err(Stop::install(home, "err_hunk_id", &[("value", &shown)]));
         };
         match out.iter_mut().find(|(path, _)| path == file) {
