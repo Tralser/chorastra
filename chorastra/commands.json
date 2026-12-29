@@ -236,10 +236,6 @@
   {"id": "handoff", "group": "cmd_group_reports", "title": "cmd_title_handoff", "argv": ["handoff"], "fields": [
     {"n": "write", "t": "bool", "flag": "--write", "label": "cmd_field_write_handoff", "req": false}
   ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
-  {"id": "tools", "group": "cmd_group_reports", "title": "cmd_title_herramientas", "argv": ["tools"], "fields": [
-    {"n": "auditar", "t": "bool", "flag": "--audit", "label": "cmd_field_audit_argv", "req": false},
-    {"n": "dias", "t": "int", "flag": "--days", "label": "cmd_field_days", "req": false}
-  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
   {"id": "reconcile", "group": "cmd_group_reports", "title": "cmd_title_reconcile", "argv": ["reconcile"], "fields": [], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
   {"id": "quota-set", "group": "cmd_group_models", "title": "cmd_title_quota_set", "argv": ["quota", "set"], "fields": [
     {"n": "provider", "t": "choice", "flag": null, "label": "cmd_field_provider", "req": true, "choices": "providers"},
@@ -253,7 +249,7 @@
     {"n": "label", "t": "text", "flag": null, "label": "cmd_field_label", "req": true}
   ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""}
  ],
- "older_names": {"agente": "agent", "cambios": "changes", "aplicar": "apply", "descartar": "discard", "commit-tarea": "commit-task", "orquestador": "orchestrator", "aprobar-plan": "approve-plan", "permisos": "permissions", "aprobaciones": "approvals", "proyecto": "project", "ficha": "brief", "buscar": "search", "consumo": "usage", "herramientas": "tools", "nuevo": "init", "plan-ejecutar": "plan-run"},
+ "older_names": {"agente": "agent", "cambios": "changes", "aplicar": "apply", "descartar": "discard", "commit-tarea": "commit-task", "orquestador": "orchestrator", "aprobar-plan": "approve-plan", "permisos": "permissions", "aprobaciones": "approvals", "proyecto": "project", "ficha": "brief", "buscar": "search", "consumo": "usage", "nuevo": "init", "plan-ejecutar": "plan-run"},
  "excluded": {
   "ui": "this very window",
   "app": "this very window",

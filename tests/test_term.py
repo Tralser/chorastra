@@ -323,7 +323,7 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
                 labels = messages.catalog(lang)
                 cmd_helps = {a.dest: a.help or "" for a in sub_action._choices_actions}
                 advanced = {
-                    "reconcile", "dismiss", "tools",
+                    "reconcile", "dismiss",
                     "handoff", "delegate", "context", "account", "map", "commit-task",
                 }
                 for width in (80, 120):
@@ -500,7 +500,6 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
                         ["--plain", "memory", "pending"],
                         ["--plain", "reconcile"],
                         ["--plain", "local-models"],
-                        ["--plain", "herramientas"],
                         ["--plain", "orquestador"],
                         ["--plain", "permisos"],
                         ["--plain", "aprobaciones"],
@@ -523,7 +522,6 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
                         ["report", "--json"],
                         ["local-models", "--json"],
                         ["ficha", "demo", "--json"],
-                        ["herramientas", "--auditar", "--json"],
                     ):
                         buf = io.StringIO()
                         with contextlib.redirect_stdout(buf):
@@ -615,7 +613,6 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
             (["search", "hello"], ["buscar", "hello"]),
             (["usage", "--days", "3", "--by", "model"], ["consumo", "--dias", "3", "--por", "modelo"]),
             (["usage", "--by", "mode"], ["consumo", "--por", "modo"]),
-            (["tools", "--audit", "--days", "5"], ["herramientas", "--auditar", "--dias", "5"]),
             (["init", ".", "--approve", "1,2", "--yes"], ["nuevo", ".", "--aprobar", "1,2", "--si"]),
             (["settings", "language", "en"], ["ajustes", "language", "en"]),
             (["setup", "--check", "--language", "en"], ["asistente", "--check", "--idioma", "en"]),
@@ -657,7 +654,7 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
             "--archivo", "--bloque", "--mensaje", "--cadena", "--ejecutores",
             "--paso", "--instrucciones", "--agregar", "--quitar", "--titulo",
             "--fijar", "--desfijar", "--exportar", "--rama", "--incluir",
-            "--aprobar", "--auditar", "--umbral",
+            "--aprobar", "--umbral",
         )
         import re as _re
         for name in {a.dest for a in sub_action._choices_actions}:

@@ -8,7 +8,6 @@ from chorastra import messages
 
 from chorastra.tools import (
     COSTO_FIJO,
-    auditar,
     aviso,
     es_irreversible,
     flags,
@@ -104,56 +103,6 @@ class TestHerramientas(unittest.TestCase):
             cfg2.write_text("{}", encoding="utf-8")
             with self.assertRaises(PolicyError):
                 flags("claude", [f"mcp:{cfg1}", f"mcp:{cfg2}"])
-
-    def test_auditar_claude_limpio(self) -> None:
-        self.assertEqual(auditar(flags("claude", None), "claude", None), [])
-        self.assertEqual(auditar(flags("claude", ["web"]), "claude", ["web"]), [])
-        with tempfile.TemporaryDirectory() as tmpdir:
-            cfg = Path(tmpdir) / "mcp.json"
-            cfg.write_text("{}", encoding="utf-8")
-            argv = flags("claude", [f"mcp:{cfg}"])
-            self.assertEqual(auditar(argv, "claude", [f"mcp:{cfg}"]), [])
-
-    def test_auditar_claude_infracciones(self) -> None:
-        self.assertTrue(auditar(["--strict-mcp-config"], "claude", None))
-        self.assertTrue(auditar(["--tools", "Bash", "--strict-mcp-config"], "claude", None))
-        self.assertTrue(auditar(["--tools", "", "--strict-mcp-config"], "claude", ["web"]))
-        self.assertTrue(
-            auditar(
-                ["--tools", "", "--strict-mcp-config", "--mcp-config", "x.json"],
-                "claude",
-                None,
-            )
-        )
-        self.assertTrue(auditar(["--tools", ""], "claude", None))
-        self.assertTrue(
-            auditar(
-                ["--tools", "", "--strict-mcp-config", "--dangerously-skip-permissions"],
-                "claude",
-                None,
-            )
-        )
-
-    def test_auditar_codex_limpio(self) -> None:
-        self.assertEqual(auditar(flags("codex", None), "codex", None), [])
-        self.assertEqual(auditar(flags("codex", ["web"]), "codex", ["web"]), [])
-        self.assertEqual(
-            auditar(["-s", "read-only", "-c", 'web_search="disabled"'], "codex", None),
-            [],
-        )
-
-    def test_auditar_codex_infracciones(self) -> None:
-        self.assertTrue(auditar([], "codex", None))
-        self.assertTrue(auditar(["-c", 'web_search="live"'], "codex", None))
-        self.assertTrue(
-            auditar(["-c", 'web_search="disabled"', "--search"], "codex", None)
-        )
-        self.assertTrue(
-            auditar(["-c", 'web_search="disabled"', "-s", "workspace-write"], "codex", None)
-        )
-        self.assertTrue(
-            auditar(["-c", 'web_search="disabled"', "-s"], "codex", None)
-        )
 
     def test_aviso_vacio_y_sin_medir(self) -> None:
         self.assertEqual(aviso("claude", None), "")

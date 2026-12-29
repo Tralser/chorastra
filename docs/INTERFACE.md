@@ -132,6 +132,6 @@ Legend: **yes** = directly in the interface · **palette** = in the `Ctrl+K` pal
 | `note add` / `close` / `list` / `show` | palette | Add / Close / View notes |
 | `today` | yes | Today page (`Alt+T`); also in the palette |
 | `backup` | yes | **Settings → Safety copies**; the palette lists copies and makes one now |
-| `report`, `usage`, `check`, `handoff`, `tools`, `reconcile` | palette | Reports group (`check` is also in health; 7d/30d usage & quality is also in Quotas) |
+| `report`, `usage`, `check`, `handoff`, `reconcile` | palette | Reports group (`check` is also in health; 7d/30d usage & quality is also in Quotas) |
 | `ui`, `app` | n/a | They are the window itself |
 | `statusline` | no (justified) | Runs inside Claude Code's status bar, not inside this window |

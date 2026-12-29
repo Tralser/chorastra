@@ -68,8 +68,7 @@
         "usage",
         "report",
         "account",
-        "statusline",
-        "tools"
+        "statusline"
       ]
     },
     {
@@ -126,7 +125,6 @@
     "ficha": "brief",
     "buscar": "search",
     "consumo": "usage",
-    "herramientas": "tools",
     "nuevo": "init"
   },
   "examples": {
@@ -4392,77 +4390,6 @@
                   "choices": [
                     "claude"
                   ]
-                }
-              ]
-            }
-          },
-          {
-            "name": "tools",
-            "help_key": "cli_help_tools",
-            "parser": {
-              "prog": "chorastra tools",
-              "actions": [
-                {
-                  "kind": "help",
-                  "dest": "help",
-                  "nargs": "0",
-                  "flags": [
-                    "-h",
-                    "--help"
-                  ],
-                  "help_literal": "show this help message and exit"
-                },
-                {
-                  "kind": "flag",
-                  "dest": "auditar",
-                  "nargs": "0",
-                  "flags": [
-                    "--audit"
-                  ],
-                  "help_key": "cli_help_tools_audit",
-                  "default": false
-                },
-                {
-                  "kind": "flag",
-                  "dest": "auditar",
-                  "nargs": "0",
-                  "flags": [
-                    "--auditar"
-                  ],
-                  "suppressed": true,
-                  "default": false
-                },
-                {
-                  "kind": "store",
-                  "dest": "dias",
-                  "nargs": "1",
-                  "flags": [
-                    "--days"
-                  ],
-                  "help_key": "cli_help_common_days",
-                  "metavar": "DAYS",
-                  "default": 7,
-                  "value_type": "float"
-                },
-                {
-                  "kind": "store",
-                  "dest": "dias",
-                  "nargs": "1",
-                  "flags": [
-                    "--dias"
-                  ],
-                  "suppressed": true,
-                  "value_type": "float"
-                },
-                {
-                  "kind": "flag",
-                  "dest": "json",
-                  "nargs": "0",
-                  "flags": [
-                    "--json"
-                  ],
-                  "help_key": "cli_help_tools_json",
-                  "default": false
                 }
               ]
             }
