@@ -199,7 +199,7 @@ fn run_usage_error(home: &Path) -> Answer<ExitCode> {
 struct Link {
     client: Client,
     model: Option<String>,
-    call: Call,
+    call: Result<Call, String>,
 }
 
 /// Why somebody of the chain is left out, matching `orchestrator.estado_de` + `orchestration.disponibles`.
@@ -330,7 +330,11 @@ fn request_checked(args: &PlanArgs, home: &Path, is_plain: bool, notes: &mut Not
             if idx == 0 { first_model.clone() } else { choose_model_for_provider(home, &session, &provider, "plan", None, None)?.0 };
         let client =
             if provider.name.starts_with("fake") { Client::fake(&provider.name) } else { Client::new(provider, &session).defer()? };
-        let call = client.call(&session, &Content { text: &prompt, images: &[] }, model.as_deref(), None).defer()?;
+        let call = match client.call_checked(&session, home, &Content { text: &prompt, images: &[] }, model.as_deref(), None, None) {
+            Ok(call) => Ok(call),
+            Err(Stop::Refuse(why)) => Err(why),
+            Err(Stop::Defer) => return Err(Stop::Defer),
+        };
         links.push(Link { client, model, call });
     }
     let patience = args.timeout.or_else(|| session.settings.get("timeout_s")?.as_f64()).unwrap_or(600.0);
@@ -398,17 +402,22 @@ impl Request<'_> {
             }
             notes.say();
             if !policy_failed {
-                let progress = Progress {
-                    theme: notes.theme,
-                    texts,
-                    names: model_name(name).into(),
-                    streams: client.streams(),
-                    home,
-                    attempts: std::slice::from_ref(&attempt),
-                    work: Work::Plan,
-                };
-                let task = Task { id: self.task, home, prompt: self.prompt, patience: self.patience, texts };
-                progress.during(true, || run::all(&task, &[Attempt { id: &attempt, client: &client, call }]));
+                match call {
+                    Ok(call) => {
+                        let progress = Progress {
+                            theme: notes.theme,
+                            texts,
+                            names: model_name(name).into(),
+                            streams: client.streams(),
+                            home,
+                            attempts: std::slice::from_ref(&attempt),
+                            work: Work::Plan,
+                        };
+                        let task = Task { id: self.task, home, prompt: self.prompt, patience: self.patience, texts };
+                        progress.during(true, || run::all(&task, &[Attempt { id: &attempt, client: &client, call }]));
+                    }
+                    Err(why) => run::fail_admission(db, self.task, &attempt, why),
+                }
             }
             let sql = "SELECT status, error_class, output FROM attempts WHERE id=?";
             let row = db.query(sql, &[attempt.as_str().into()])?.pop().ok_or_else(|| Error::new("no attempt"))?;

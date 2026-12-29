@@ -17,7 +17,6 @@ use crate::outcome::{Answer, Defer, Stop};
 use crate::plans;
 use crate::send::checks;
 use crate::send::client::{Client, Content, choose_model_for_provider};
-use crate::send::files::Rules;
 use crate::send::guard::Around;
 use crate::send::images;
 use crate::send::progress::{Progress, Work};
@@ -112,14 +111,6 @@ fn reassign_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes)
     }
 
     let client = if provider.name.starts_with("fake") { Client::fake(&provider.name) } else { Client::new(provider, &session).defer()? };
-    let rules = Rules::read_checked(home)?;
-    let paths = kept.iter().map(|image| image["path"].as_str()).collect::<Option<Vec<_>>>().defer()?;
-    let images = images::load(&session, &rules, &paths).defer()?;
-    let is_same = images.iter().zip(kept).all(|(image, kept)| image.record()["sha256_16"] == kept["sha256_16"]);
-    if !is_same {
-        return Err(Stop::Defer);
-    }
-    let call = client.call(&session, &Content { text: prompt, images: &images }, model.as_deref(), effort).defer()?;
     let patience = patience(given.one("timeout"), &session).defer()?;
 
     let name = client.provider.name.as_str();
@@ -137,18 +128,34 @@ fn reassign_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes)
     ];
     notes.lines.push(texts.with("cli_reassigned_line", &fields));
     notes.say();
-    let theme = Theme::for_stderr(plain);
-    let running = [Attempt { id: &new, client: &client, call }];
-    let progress = Progress {
-        theme: &theme,
-        texts,
-        names: model_name(name).into(),
-        streams: client.streams(),
-        home,
-        attempts: std::slice::from_ref(&new),
-        work: Work::Answer,
-    };
-    let work = Task { id: task, home, prompt, patience, texts };
-    progress.during(!given.has("json") && !plain, || run::all(&work, &running));
+    let call_res: Result<crate::send::client::Call, String> = (|| {
+        let mut loaded = Vec::with_capacity(kept.len());
+        for item in kept {
+            loaded.push(images::read_stored_ref(home, item)?);
+        }
+        match client.call_checked(&session, home, &Content { text: prompt, images: &loaded }, model.as_deref(), effort, None) {
+            Ok(call) => Ok(call),
+            Err(Stop::Refuse(why)) => Err(why),
+            Err(Stop::Defer) => Err(texts.get("err_unexpected").to_owned()),
+        }
+    })();
+    match call_res {
+        Ok(call) => {
+            let theme = Theme::for_stderr(plain);
+            let running = [Attempt { id: &new, client: &client, call }];
+            let progress = Progress {
+                theme: &theme,
+                texts,
+                names: model_name(name).into(),
+                streams: client.streams(),
+                home,
+                attempts: std::slice::from_ref(&new),
+                work: Work::Answer,
+            };
+            let work = Task { id: task, home, prompt, patience, texts };
+            progress.during(!given.has("json") && !plain, || run::all(&work, &running));
+        }
+        Err(why) => run::fail_admission(&session.db, task, &new, why),
+    }
     Ok(ended(task, &session, given.has("json"), plain))
 }

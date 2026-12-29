@@ -3,7 +3,7 @@
 
 use std::env;
 use std::ffi::OsString;
-use std::io::IsTerminal;
+use std::io::{BufRead, IsTerminal, Write, stdin, stdout};
 use std::path::Path;
 
 use serde_json::Value;
@@ -136,14 +136,40 @@ impl Around {
     }
 
     /// Checked self-call guard matching `guard.check_self_call`. Never weakens the Claude-from-Claude-Code check.
-    /// Interactive `--allow-self` on a TTY defers to Python for typed confirmation; non-TTY refuses immediately.
+    /// `--allow-self` works ONLY in an interactive TTY with typed confirmation (`YES` / `SI` / `SÍ`).
     pub fn check_self(&self, home: &Path, provider: &Provider, allow_self: bool) -> Answer<()> {
+        let mut ask_tty = |prompt: &str| -> Option<String> {
+            let mut out = stdout().lock();
+            out.write_all(prompt.as_bytes()).and_then(|()| out.flush()).ok()?;
+            let mut line = String::new();
+            match stdin().lock().read_line(&mut line) {
+                Ok(0) | Err(_) => None,
+                Ok(_) => Some(line),
+            }
+        };
+        self.check_self_with(home, provider, allow_self, stdin().is_terminal(), &mut ask_tty)
+    }
+
+    pub fn check_self_with(
+        &self,
+        home: &Path,
+        provider: &Provider,
+        allow_self: bool,
+        interactive: bool,
+        ask: &mut impl FnMut(&str) -> Option<String>,
+    ) -> Answer<()> {
         if !(provider.commercial && self.is_inside(&provider.account)) {
             return Ok(());
         }
         if allow_self {
-            if std::io::stdin().is_terminal() {
-                return Err(Stop::Defer);
+            if interactive {
+                let texts = Texts::of(config::language(home));
+                let question = texts.with("guard_self_confirm", &[("name", &provider.name), ("same", &provider.name)]);
+                if let Some(reply) = ask(&question)
+                    && matches!(reply.trim().to_uppercase().as_str(), "YES" | "SI" | "SÍ")
+                {
+                    return Ok(());
+                }
             }
             return Err(Stop::install(home, "err_allow_self", &[]));
         }
@@ -288,6 +314,33 @@ mod tests {
         {
             assert!(!reaches_an_attempt(name), "{name}");
         }
+    }
+
+    #[test]
+    fn allow_self_requires_interactive_typed_confirmation() {
+        let home = std::env::temp_dir().join(format!("chorastra_self_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("config.json"), "{\"language\":\"en\"}\n").unwrap();
+        let around = Around { names: vec!["codex.exe".into()] };
+        let codex = Provider {
+            name: "codex".into(),
+            account: "codex".into(),
+            client: Some("codex"),
+            family: None,
+            commercial: true,
+            vision: true,
+            max_chars: None,
+            models: &[],
+        };
+        assert!(matches!(around.check_self_with(&home, &codex, false, true, &mut |_| Some("YES".into())), Err(Stop::Refuse(_))));
+        assert!(matches!(around.check_self_with(&home, &codex, true, false, &mut |_| Some("YES".into())), Err(Stop::Refuse(_))));
+        assert!(matches!(around.check_self_with(&home, &codex, true, true, &mut |_| Some("no".into())), Err(Stop::Refuse(_))));
+        assert!(matches!(around.check_self_with(&home, &codex, true, true, &mut |_| None), Err(Stop::Refuse(_))));
+        for ok_reply in ["YES", " yes ", "si", "SÍ"] {
+            assert!(around.check_self_with(&home, &codex, true, true, &mut |_| Some(ok_reply.into())).is_ok(), "{ok_reply}");
+        }
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

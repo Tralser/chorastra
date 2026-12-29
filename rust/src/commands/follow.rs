@@ -121,10 +121,14 @@ fn follow_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes) -
     let question = if given.has("alone") { None } else { text("prompt").defer()? };
     let prompt = message(request.defer()?, question.unwrap_or(objective), &answers);
     let (model, _) = choose_model_for_provider(home, &session, &provider, op, given.one("model").filter(|s| !s.is_empty()), effort)?;
-    checks::start_local_checked(&session, home, std::slice::from_ref(&provider))?;
+    let _served = checks::start_local_checked(&session, home, std::slice::from_ref(&provider))?;
     let patience = patience(given.one("timeout"), &session).defer()?;
     let client = if provider.name.starts_with("fake") { Client::fake(&provider.name) } else { Client::new(provider, &session).defer()? };
-    let call = client.call(&session, &Content { text: &prompt, images: &[] }, model.as_deref(), effort).defer()?;
+    let call_res = match client.call_checked(&session, home, &Content { text: &prompt, images: &[] }, model.as_deref(), effort, None) {
+        Ok(call) => Ok(call),
+        Err(Stop::Refuse(why)) => Err(why),
+        Err(Stop::Defer) => return Err(Stop::Defer),
+    };
     let conditions = Conditions::of_one(&session, home, around, data, given.has("reserve"));
     let mut meta = json!({"data": data, "prompt": prompt, "source_task": source, "effort": effort, "automatic_audit": false});
     for name in ["project", "session"] {
@@ -133,17 +137,32 @@ fn follow_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes) -
         }
     }
     let title = texts.with(&format!("cli_review_title_{op}"), &[("task", source)]);
-    let review = Review {
-        conditions: &conditions,
-        client: &client,
-        model: model.as_deref(),
-        kind: op,
-        title: &title,
-        source,
-        prompt: &prompt,
-        patience,
+    let task = match call_res {
+        Ok(call) => {
+            let review = Review {
+                conditions: &conditions,
+                client: &client,
+                model: model.as_deref(),
+                kind: op,
+                title: &title,
+                source,
+                prompt: &prompt,
+                patience,
+            };
+            review.send(&meta, call, notes, !plain).defer()?
+        }
+        Err(why) => {
+            let attempt = store::NewAttempt { provider: &client.provider.name, model: model.as_deref(), simulated: client.is_simulated() };
+            let new =
+                store::NewTask { kind: op, objective: &title, parent: Some(source), attempts: &[attempt], prompt: &prompt, meta: &meta };
+            let (id, ids) = store::create(&session.db, &new).ok().defer()?;
+            let fields = [("task", id.as_str()), ("op", op), ("source", source), ("provider", client.provider.name.as_str())];
+            notes.add(&texts.with("cli_review_task_created", &fields), Tone::Muted);
+            notes.say();
+            run::fail_admission(&session.db, &id, &ids[0], why);
+            id
+        }
     };
-    let task = review.send(&meta, call, notes, !plain).defer()?;
     Ok(ended(&task, &session, given.has("json"), plain))
 }
 

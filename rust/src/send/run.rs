@@ -46,6 +46,14 @@ pub fn folder(home: &Path, attempt: &str) -> PathBuf {
     home.join("runs").join(attempt)
 }
 
+/// Record a post-create admission failure for an attempt (`status='failed', error_class='admission'`),
+/// matching `runner.run_attempt` when `adapter.spec(...)` raises `ValueError`.
+pub fn fail_admission(db: &Db, task_id: &str, attempt_id: &str, why: String) {
+    if matches!(store::claim(db, task_id, attempt_id), Ok(Claim::Mine)) {
+        let _ = store::finish(db, task_id, attempt_id, &Outcome::failed("admission", why));
+    }
+}
+
 /// Run every attempt and wait for all of them.
 pub fn all(task: &Task, attempts: &[Attempt]) {
     std::thread::scope(|scope| {

@@ -9,7 +9,7 @@ use std::time::Duration;
 use super::client::local_model;
 use super::files::Rules;
 use super::guard::{Around, check_spend};
-use super::local::is_up;
+use super::launcher::{self, Served};
 use super::quota::{self, Access};
 use crate::assistant::is_link;
 use crate::commands::model_name;
@@ -106,13 +106,13 @@ pub fn pre_send_checked(
     Ok(())
 }
 
-/// Validate `--tool` flags for one provider matching `tools.flags` and return the cost notice (`tools.aviso`).
-pub fn tools_checked(home: &Path, rules: &Rules, provider: &str, requested: &[&str]) -> Answer<String> {
-    if requested.is_empty() {
-        return Ok(String::new());
-    }
+/// Validate `--tool` flags for one provider matching `tools.flags` and return `(cli_flags, cost_notice)`.
+pub fn tools_flags_checked(home: &Path, rules: &Rules, provider: &str, requested: &[&str]) -> Answer<(Vec<String>, String)> {
     if !matches!(provider, "claude" | "codex") {
-        return Err(Stop::install(home, "err_tools_provider", &[("provider", provider)]));
+        if !requested.is_empty() {
+            return Err(Stop::install(home, "err_tools_provider", &[("provider", provider)]));
+        }
+        return Ok((Vec::new(), String::new()));
     }
     let mut seen_web = false;
     let mut mcp_path: Option<&str> = None;
@@ -142,15 +142,31 @@ pub fn tools_checked(home: &Path, rules: &Rules, provider: &str, requested: &[&s
             return Err(Stop::install(home, "err_tool_unknown", &[("name", &shown)]));
         }
     }
-    if let Some(raw_mcp) = mcp_path {
-        if raw_mcp.contains('\0') || raw_mcp.trim_start().starts_with('-') || has_link_component(Path::new(raw_mcp)) {
-            return Err(Stop::install(home, "sec_mcp_path_rejected", &[("path", raw_mcp)]));
+    let mut cli_flags: Vec<String> = Vec::new();
+    if provider == "claude" {
+        if seen_web {
+            cli_flags.extend(
+                ["--tools", "WebSearch,WebFetch", "--allowedTools", "WebSearch,WebFetch", "--strict-mcp-config"].map(str::to_owned),
+            );
+        } else {
+            cli_flags.extend(["--tools", "", "--strict-mcp-config"].map(str::to_owned));
         }
-        let resolved = resolve_best(Path::new(raw_mcp)).defer()?;
-        let ext_ok = resolved.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("json"));
-        if !rules.allows(&resolved) || !ext_ok || !resolved.is_file() {
-            return Err(Stop::install(home, "sec_mcp_path_rejected", &[("path", raw_mcp)]));
+        if let Some(raw_mcp) = mcp_path {
+            if raw_mcp.contains('\0') || raw_mcp.trim_start().starts_with('-') || has_link_component(Path::new(raw_mcp)) {
+                return Err(Stop::install(home, "sec_mcp_path_rejected", &[("path", raw_mcp)]));
+            }
+            let resolved = resolve_best(Path::new(raw_mcp)).defer()?;
+            let ext_ok = resolved.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("json"));
+            if !rules.allows(&resolved) || !ext_ok || !resolved.is_file() {
+                return Err(Stop::install(home, "sec_mcp_path_rejected", &[("path", raw_mcp)]));
+            }
+            cli_flags.push("--mcp-config".into());
+            cli_flags.push(resolved.to_string_lossy().into_owned());
         }
+    } else if seen_web {
+        cli_flags.extend(["-c", "web_search=\"live\""].map(str::to_owned));
+    } else {
+        cli_flags.extend(["-c", "web_search=\"disabled\""].map(str::to_owned));
     }
     let install_texts = Texts::of(crate::config::language(home));
     let mut notices = Vec::new();
@@ -162,7 +178,15 @@ pub fn tools_checked(home: &Path, rules: &Rules, provider: &str, requested: &[&s
             notices.push(install_texts.with("tools_cost_unknown", &[("tool", key), ("provider", provider)]));
         }
     }
-    Ok(notices.join("\n"))
+    Ok((cli_flags, notices.join("\n")))
+}
+
+/// Validate `--tool` flags for one provider matching `tools.flags` and return the cost notice (`tools.aviso`).
+pub fn tools_checked(home: &Path, rules: &Rules, provider: &str, requested: &[&str]) -> Answer<String> {
+    if requested.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(tools_flags_checked(home, rules, provider, requested)?.1)
 }
 
 fn has_link_component(path: &Path) -> bool {
@@ -176,35 +200,29 @@ fn has_link_component(path: &Path) -> bool {
     false
 }
 
-/// Validate local launchers matching `cli_common.start_local` and `localserve.ensure_up`.
-/// Defers to Python only when a local launcher actually needs to be spawned on Windows.
-pub fn start_local_checked(session: &Session, home: &Path, providers: &[Provider]) -> Answer<()> {
+/// Validate and start any needed on-demand local launchers (`cli_common.start_local` + `localserve.ensure_up`).
+/// Returned `Served` guards shut down launched servers automatically when dropped.
+pub fn start_local_checked(session: &Session, home: &Path, providers: &[Provider]) -> Answer<Vec<Served>> {
     let mut launchable = Vec::new();
     for provider in providers {
         if provider.commercial || provider.name.starts_with("fake") {
             continue;
         }
-        if let Some(script) = plans::launcher_checked(session, home, &provider.name)? {
-            launchable.push((provider.name.as_str(), script));
+        if let Some((script, profile)) = plans::launcher_entry_checked(session, home, &provider.name)? {
+            launchable.push((provider.name.as_str(), script, profile));
         }
     }
     if launchable.len() > 1 {
         let sep = session.texts.get("list_and");
-        let joined = launchable.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(sep);
+        let joined = launchable.iter().map(|(n, ..)| *n).collect::<Vec<_>>().join(sep);
         return Err(Stop::refuse(session.texts, "cli_err_strata_conflict", &[("providers", &joined)]));
     }
-    for (name, script) in launchable {
+    let mut started = Vec::new();
+    for (name, script, profile) in launchable {
         let (url, style, _) = local_model(session, name).defer()?;
-        if is_up(&url, &style) {
-            continue;
+        if let Some(served) = launcher::ensure_up(home, name, &url, &style, &script, &profile)? {
+            started.push(served);
         }
-        if cfg!(not(windows)) {
-            return Err(Stop::install(home, "err_launcher_windows", &[]));
-        }
-        if !script.is_file() {
-            return Err(Stop::install(home, "err_launcher_offline", &[("name", name)]));
-        }
-        return Err(Stop::Defer);
     }
-    Ok(())
+    Ok(started)
 }

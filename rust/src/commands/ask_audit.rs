@@ -76,11 +76,15 @@ impl Audit<'_> {
             };
             return Review { status: "failed".into(), task: None, verdict: None, error: Some(why) };
         }
-        if let Err(Stop::Refuse(why)) = checks::start_local_checked(session, home, std::slice::from_ref(&client.provider)) {
-            notes.lines.extend(warnings);
-            notes.say();
-            return Review { status: "failed".into(), task: None, verdict: None, error: Some(why) };
-        }
+        let _served = match checks::start_local_checked(session, home, std::slice::from_ref(&client.provider)) {
+            Ok(served) => served,
+            Err(Stop::Refuse(why)) => {
+                notes.lines.extend(warnings);
+                notes.say();
+                return Review { status: "failed".into(), task: None, verdict: None, error: Some(why) };
+            }
+            Err(Stop::Defer) => Vec::new(),
+        };
         let prompt = follow::message(REQUEST, message, &[answer[0].text()]);
         let model = self.auditor.model.as_deref();
         let mut meta = json!({"data": data, "prompt": prompt, "source_task": id, "effort": self.effort, "automatic_audit": true});

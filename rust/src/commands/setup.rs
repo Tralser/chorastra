@@ -362,17 +362,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("config.json"), "{\"language\": \"en\", \"allow_commercial\": false, \"local_models\": []}\n").unwrap();
-        let db_path = crate::config::database(&dir);
-        std::fs::File::create(&db_path).unwrap();
-        let db = crate::db::Db::open(&db_path, 5000).unwrap();
-        for sql in [
-            "CREATE TABLE tasks(id TEXT, meta TEXT)",
-            "CREATE TABLE attempts(id TEXT, superseded_by TEXT)",
-            "CREATE TABLE session_fork(parent TEXT)",
-            "CREATE TABLE notes(state TEXT)",
-        ] {
-            db.query(sql, &[]).unwrap();
-        }
+        crate::db::ensure_db(&dir);
         dir
     }
 

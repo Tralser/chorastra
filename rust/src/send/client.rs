@@ -6,16 +6,17 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
+use super::checks::tools_flags_checked;
 use super::failure;
+use super::files::Rules;
 use super::images::Image;
 use super::local::Address;
 use super::store::{Outcome, Reading};
 use crate::clock::utc;
 use crate::config;
-use crate::engine;
 use crate::json::{is_set, line};
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, Defer, Stop, py_repr_str};
 use crate::permissions;
 use crate::plans::{self, Provider, program};
 use crate::session::Session;
@@ -30,6 +31,23 @@ pub const LEAN: [(&str, &str); 6] = [
     ("CLAUDE_CODE_DISABLE_CLAUDE_API_SKILL", "1"),
     ("FORCE_PROMPT_CACHING_5M", "1"),
 ];
+/// What lightens a call of Codex without subagents, plugins, apps, tool suggestions, sleep, or system skills.
+pub const CODEX_LEAN_ARGS: [&str; 14] = [
+    "--disable",
+    "plugins",
+    "--disable",
+    "apps",
+    "--disable",
+    "tool_suggest",
+    "--disable",
+    "sleep_tool",
+    "-c",
+    "agents.enabled=false",
+    "-c",
+    "skills.bundled.enabled=false",
+    "-c",
+    "skills.include_instructions=false",
+];
 /// Without it, Antigravity may try a tool, be denied and return an empty answer that is billed whole.
 const TEXT_ONLY: &str = "\n\n[Chorastra] Respond with text only. Do not call tools, run commands, or open files. \
                          Use the information in this message and state what is missing.";
@@ -41,6 +59,7 @@ pub const LONGEST_COMMAND: usize = 30_000;
 pub enum Kind {
     Claude,
     Antigravity,
+    Codex,
     /// A server on this computer.
     Local {
         url: String,
@@ -245,11 +264,12 @@ impl Client {
         Client { provider: Provider::unpaid(name, true), kind: Kind::Fake { behavior } }
     }
 
-    /// Nothing for the ones that the engine still calls.
+    /// Construct a client for any supported provider (`claude`, `agy`, `agy-claude`, `codex`, or configured local model).
     pub fn new(provider: Provider, session: &Session) -> Option<Self> {
         let kind = match provider.client {
             Some("claude") => Kind::Claude,
             Some("agy") => Kind::Antigravity,
+            Some("codex") => Kind::Codex,
             Some(_) => return None,
             None => {
                 let (url, style, model) = local_model(session, &provider.name)?;
@@ -313,38 +333,84 @@ impl Client {
         Some(model)
     }
 
-    /// The program and arguments that let the client work on some files by itself, with its own tools. Nothing when the
-    /// engine has to explain why it cannot.
-    pub fn work(&self, prompt: &str, model: Option<&str>, effort: Option<&str>, work: &Work) -> Option<Call> {
+    /// Checked program and arguments that let `claude`, `agy`, or `codex` work on files with their own tools.
+    pub fn work_checked(
+        &self,
+        home: &Path,
+        codex_lean: bool,
+        prompt: &str,
+        model: Option<&str>,
+        effort: Option<&str>,
+        work: &Work,
+    ) -> Answer<Call> {
+        if let Some(bad) = model.filter(|m| !is_plain_name(m)) {
+            let shown = py_repr_str(bad);
+            return Err(Stop::install(home, "err_invalid_field", &[("field", "model"), ("value", &shown)]));
+        }
+        let client_name = self.provider.client.defer()?;
+        let limits = permissions::options(client_name, work.mode, work.tools).defer()?;
+        let limits: Vec<&str> = limits.iter().map(String::as_str).collect();
         let mut args = Vec::new();
         let mut add = |new: &[&str]| args.extend(new.iter().map(|arg| (*arg).to_owned()));
-        let limits = permissions::options(self.provider.client?, work.mode, work.tools)?;
-        let limits: Vec<&str> = limits.iter().map(String::as_str).collect();
-        let is_claude = matches!(self.kind, Kind::Claude);
-        if is_claude {
-            add(&["-p", "--output-format", "stream-json", "--verbose"]);
-            add(&limits);
-            add(&["--strict-mcp-config"]);
-        } else {
-            add(&["-p", &as_message(prompt)?, "--output-format", "stream-json"]);
-            add(&limits);
-            add(&["--sandbox", "--settings", WITHOUT_CREDITS]);
+        match &self.kind {
+            Kind::Claude => {
+                add(&["-p", "--output-format", "stream-json", "--verbose"]);
+                add(&limits);
+                add(&["--strict-mcp-config"]);
+                if let Some(model) = model {
+                    add(&["--model", model]);
+                }
+                if let Some(effort) = effort {
+                    add(&["--effort", if effort == "none" { "low" } else { effort }]);
+                }
+                let program = executable_checked("claude", home)?;
+                Ok(Call { program, args, input: Some(prompt.to_owned()), env: Vec::new(), folder: Some(work.folder.to_owned()) })
+            }
+            Kind::Antigravity => {
+                if prompt.contains('\0') {
+                    return Err(Stop::install(home, "cli_agent_null_prompt", &[]));
+                }
+                add(&["-p", &as_message(prompt).defer()?, "--output-format", "stream-json"]);
+                add(&limits);
+                add(&["--sandbox", "--settings", WITHOUT_CREDITS]);
+                if let Some(model) = model {
+                    add(&["--model", model]);
+                }
+                if let Some(effort) = effort {
+                    add(&["--effort", effort]);
+                }
+                let program = executable_checked("agy", home)?;
+                if command_length(&program, &args) > LONGEST_COMMAND {
+                    return Err(Stop::install(home, "cli_agy_command_too_long", &[]));
+                }
+                Ok(Call { program, args, input: None, env: Vec::new(), folder: Some(work.folder.to_owned()) })
+            }
+            Kind::Codex => {
+                let reasoning = format!("model_reasoning_effort={}", codex_effort(effort));
+                add(&["--ask-for-approval", "never", "exec", "--json"]);
+                add(&limits);
+                add(&[
+                    "--skip-git-repo-check",
+                    "--ignore-user-config",
+                    "-c",
+                    &reasoning,
+                    "-c",
+                    "project_doc_max_bytes=0",
+                    "-c",
+                    "web_search=\"disabled\"",
+                ]);
+                if codex_lean {
+                    add(&CODEX_LEAN_ARGS);
+                }
+                if let Some(model) = model {
+                    add(&["-m", model]);
+                }
+                add(&["-"]);
+                let program = executable_checked("codex", home)?;
+                Ok(Call { program, args, input: Some(prompt.to_owned()), env: Vec::new(), folder: Some(work.folder.to_owned()) })
+            }
+            _ => Err(Stop::Defer),
         }
-        if let Some(model) = model {
-            add(&["--model", model]);
-        }
-        if let Some(effort) = effort {
-            add(&["--effort", if is_claude && effort == "none" { "low" } else { effort }]);
-        }
-        let program = executable(self.provider.client?)?;
-        let input = is_claude.then(|| prompt.to_owned());
-        (is_claude || command_length(&program, &args) <= LONGEST_COMMAND).then_some(Call {
-            program,
-            args,
-            input,
-            env: Vec::new(),
-            folder: Some(work.folder.to_owned()),
-        })
     }
 
     /// The program and arguments that send the message. Nothing when the engine has to explain why it cannot be sent.
@@ -364,7 +430,7 @@ impl Client {
         self.call_checked(session, Path::new("."), content, model, effort, resume).ok()
     }
 
-    /// Checked version of `call_with_resume` matching `Adapter.spec` admission checks.
+    /// Checked version of `call_with_resume` matching `Adapter.spec` admission checks (no extra tools).
     pub fn call_checked(
         &self,
         session: &Session,
@@ -374,13 +440,31 @@ impl Client {
         effort: Option<&str>,
         resume: Option<&str>,
     ) -> Answer<Call> {
+        self.call_with_tools_checked(session, home, None, content, model, effort, resume, &[])
+    }
+
+    /// Checked version of `Adapter.spec` with optional per-call `--tool` flags (`web`, `mcp:PATH`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn call_with_tools_checked(
+        &self,
+        session: &Session,
+        home: &Path,
+        rules: Option<&Rules>,
+        content: &Content,
+        model: Option<&str>,
+        effort: Option<&str>,
+        resume: Option<&str>,
+        tools: &[&str],
+    ) -> Answer<Call> {
         if self.provider.commercial
             && let Some(bad) = model.filter(|m| !is_plain_name(m))
         {
-            return Err(Stop::install(home, "err_invalid_field", &[("field", "model"), ("value", bad)]));
+            let shown = py_repr_str(bad);
+            return Err(Stop::install(home, "err_invalid_field", &[("field", "model"), ("value", &shown)]));
         }
         if let Some(bad) = resume.filter(|r| !is_plain_name(r)) {
-            return Err(Stop::install(home, "err_invalid_field", &[("field", "resume"), ("value", bad)]));
+            let shown = py_repr_str(bad);
+            return Err(Stop::install(home, "err_invalid_field", &[("field", "resume"), ("value", &shown)]));
         }
         let Content { text: prompt, images } = *content;
         let setting = |key: &str| session.settings.get(key);
@@ -393,10 +477,54 @@ impl Client {
                     Some(own) => Some(own.as_str().defer()?),
                     None => None,
                 };
-                let args = claude_args(!images.is_empty(), model, effort, resume, lean, system_prompt).defer()?;
+                let tool_flags = if tools.is_empty() {
+                    vec!["--tools".into(), String::new(), "--strict-mcp-config".into()]
+                } else {
+                    let owned_rules;
+                    let r = match rules {
+                        Some(r) => r,
+                        None => {
+                            owned_rules = Rules::read_checked(home)?;
+                            &owned_rules
+                        }
+                    };
+                    tools_flags_checked(home, r, "claude", tools)?.0
+                };
+                let has_mcp = tools.iter().any(|t| t.starts_with("mcp:"));
+                let args = claude_args(!images.is_empty(), model, effort, resume, lean, system_prompt, &tool_flags, has_mcp).defer()?;
                 let env = if lean { &LEAN[..] } else { &[] }.iter().map(|&(name, value)| (name.into(), value.into())).collect();
                 let input = if images.is_empty() { prompt.to_owned() } else { with_images(prompt, images) };
                 Ok(Call { program: executable_checked("claude", home)?, args, input: Some(input), env, folder: None })
+            }
+            Kind::Codex => {
+                for image in images {
+                    image.verify_current(home).map_err(Stop::Refuse)?;
+                }
+                if resume.is_some() && !images.is_empty() {
+                    return Err(Stop::install(home, "err_codex_resume_images", &[]));
+                }
+                let lean = setting("codex_lean") != Some(&Value::Bool(false));
+                let tool_flags = if tools.is_empty() {
+                    vec!["-c".into(), "web_search=\"disabled\"".into()]
+                } else {
+                    let owned_rules;
+                    let r = match rules {
+                        Some(r) => r,
+                        None => {
+                            owned_rules = Rules::read_checked(home)?;
+                            &owned_rules
+                        }
+                    };
+                    tools_flags_checked(home, r, "codex", tools)?.0
+                };
+                let args = codex_args(model, effort, resume, lean, &tool_flags, images);
+                Ok(Call {
+                    program: executable_checked("codex", home)?,
+                    args,
+                    input: Some(prompt.to_owned()),
+                    env: Vec::new(),
+                    folder: None,
+                })
             }
             Kind::Antigravity => {
                 if !images.is_empty() {
@@ -429,23 +557,8 @@ impl Client {
             Kind::Fake { behavior } => {
                 let size: usize = images.iter().map(|image| image.raw.len()).sum();
                 let seen = if images.is_empty() { String::new() } else { format!("[{} img {size} B] ", images.len()) };
-                if let Some(package) = engine::package_root() {
-                    add(&["-B", "-m", "chorastra.fake", behavior]);
-                    let env = vec![("PYTHONPATH".into(), package.to_string_lossy().into_owned())];
-                    Ok(Call { program: engine::python().into(), args, input: Some(seen + prompt), env, folder: None })
-                } else {
-                    if !super::fake::is_supported(behavior) {
-                        return Err(Stop::Defer);
-                    }
-                    add(&[super::fake::ARGUMENT, behavior]);
-                    Ok(Call {
-                        program: std::env::current_exe().ok().defer()?,
-                        args,
-                        input: Some(seen + prompt),
-                        env: Vec::new(),
-                        folder: None,
-                    })
-                }
+                add(&[super::fake::ARGUMENT, behavior]);
+                Ok(Call { program: std::env::current_exe().ok().defer()?, args, input: Some(seen + prompt), env: Vec::new(), folder: None })
             }
         }
     }
@@ -455,6 +568,7 @@ impl Client {
         match &self.kind {
             Kind::Claude => read_claude(output, errors, code, nothing),
             Kind::Antigravity => (read_antigravity(output, errors, code, nothing), Vec::new()),
+            Kind::Codex => (read_codex(output, errors, code), Vec::new()),
             Kind::Local { .. } => (read_local(output, errors, code, nothing), Vec::new()),
             Kind::Fake { .. } if code != 0 => (failed(failure::class(errors), last(errors, 2000)), Vec::new()),
             Kind::Fake { .. } => (read_local(output, errors, code, nothing), Vec::new()),
@@ -462,7 +576,53 @@ impl Client {
     }
 }
 
-/// Build the Claude CLI argument list, including `--resume` right after `--effort` and before lean flags.
+/// Map Chorastra's common effort vocabulary to Codex's `model_reasoning_effort`.
+fn codex_effort(effort: Option<&str>) -> &str {
+    match effort {
+        None => "low",
+        Some("none") => "minimal",
+        Some("max") => "xhigh",
+        Some(other) => other,
+    }
+}
+
+/// Build the Codex CLI argument list matching `adapters.Codex.spec`.
+fn codex_args(
+    model: Option<&str>,
+    effort: Option<&str>,
+    resume: Option<&str>,
+    lean: bool,
+    tool_flags: &[String],
+    images: &[Image],
+) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut add = |new: &[&str]| args.extend(new.iter().map(|arg| (*arg).to_owned()));
+    let tool_refs: Vec<&str> = tool_flags.iter().map(String::as_str).collect();
+    if let Some(resume) = resume {
+        add(&["exec", "resume", "--json", "--skip-git-repo-check", "--ignore-user-config"]);
+        add(&tool_refs);
+        add(&[resume, "-"]);
+        return args;
+    }
+    let reasoning = format!("model_reasoning_effort={}", codex_effort(effort));
+    add(&["exec", "--json", "-s", "read-only", "--skip-git-repo-check", "--ignore-user-config", "-c", &reasoning]);
+    add(&["-c", "project_doc_max_bytes=0"]);
+    add(&tool_refs);
+    if lean {
+        add(&CODEX_LEAN_ARGS);
+    }
+    if let Some(model) = model {
+        add(&["-m", model]);
+    }
+    for image in images {
+        add(&["-i", image.path()]);
+    }
+    add(&["-"]);
+    args
+}
+
+/// Build the Claude CLI argument list, including per-call tool flags and `--resume` right after `--effort`.
+#[allow(clippy::too_many_arguments)]
 fn claude_args(
     has_images: bool,
     model: Option<&str>,
@@ -470,11 +630,16 @@ fn claude_args(
     resume: Option<&str>,
     lean: bool,
     system_prompt: Option<&str>,
+    tool_flags: &[String],
+    has_mcp: bool,
 ) -> Option<Vec<String>> {
     let mut args = Vec::new();
     let mut add = |new: &[&str]| args.extend(new.iter().map(|arg| (*arg).to_owned()));
-    add(&["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk"]);
-    add(&["--tools", "", "--strict-mcp-config", "--include-partial-messages"]);
+    let mode = if has_mcp { "plan" } else { "dontAsk" };
+    let tool_refs: Vec<&str> = tool_flags.iter().map(String::as_str).collect();
+    add(&["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", mode]);
+    add(&tool_refs);
+    add(&["--include-partial-messages"]);
     if has_images {
         add(&["--input-format", "stream-json"]);
     }
@@ -720,6 +885,61 @@ fn read_antigravity(output: &str, errors: &str, code: i32, nothing: &str) -> Out
     Outcome { output: Some(answer).filter(|answer| !answer.is_empty()), usage, native_id, ..failed(class, error) }
 }
 
+fn read_codex(output: &str, errors: &str, code: i32) -> Outcome {
+    let (mut texts, mut used, mut tid, mut errs, mut completed) = (Vec::new(), Map::new(), None, Vec::new(), false);
+    for event_line in output.split('\n') {
+        let Some(ev) = object(event_line) else { continue };
+        let ev_type = ev.get("type").and_then(Value::as_str);
+        let empty = Map::new();
+        let item = ev.get("item").and_then(Value::as_object).unwrap_or(&empty);
+        match ev_type {
+            Some("thread.started") => tid = ev.get("thread_id").and_then(Value::as_str).map(str::to_owned),
+            Some("item.completed") if item.get("type").and_then(Value::as_str) == Some("agent_message") => {
+                texts.push(text_of(item.get("text")));
+            }
+            Some("turn.completed") => {
+                completed = true;
+                let u = ev.get("usage").and_then(Value::as_object).unwrap_or(&empty);
+                let field = |key: &str| u.get(key).cloned().unwrap_or(Value::Null);
+                let inp = u.get("input_tokens").and_then(Value::as_i64);
+                let cached = u.get("cached_input_tokens").and_then(Value::as_i64);
+                let uncached = match (inp, cached) {
+                    (Some(i), Some(c)) => Value::from(i - c),
+                    _ => Value::Null,
+                };
+                used = usage(json!({
+                    "input_total": field("input_tokens"),
+                    "input_cached": field("cached_input_tokens"),
+                    "input_uncached": uncached,
+                    "cache_write": field("cache_write_input_tokens"),
+                    "output": field("output_tokens"),
+                    "reasoning": field("reasoning_output_tokens"),
+                    "coverage": "native",
+                    "raw": u,
+                }));
+            }
+            Some("turn.failed" | "error") => {
+                errs.push(first(&line(&Value::Object(ev)), 2000));
+            }
+            _ => {}
+        }
+    }
+    if code == 0 && completed && !texts.is_empty() && errs.is_empty() {
+        let answer = texts.pop().unwrap_or_default();
+        return Outcome { status: "succeeded", output: Some(answer), usage: used, native_id: tid, ..Outcome::default() };
+    }
+    let msg = if !errs.is_empty() {
+        errs.join("\n")
+    } else if !errors.is_empty() || !output.is_empty() {
+        last(errors, 2000) + &last(output, 1000)
+    } else {
+        "turn.completed ausente".to_owned()
+    };
+    let cls = if code != 0 || !errs.is_empty() { failure::class(&msg) } else { "parse_error" };
+    let joined = texts.join("\n");
+    Outcome { output: Some(joined).filter(|s| !s.is_empty()), usage: used, native_id: tid, ..failed(cls, msg) }
+}
+
 /// The result of a local call is its last line.
 fn read_local(output: &str, errors: &str, code: i32, nothing: &str) -> Outcome {
     let result = output.lines().rfind(|line| !line.trim_matches(is_space).is_empty()).and_then(object);
@@ -799,13 +1019,19 @@ mod tests {
 
     #[test]
     fn resume_tokens_are_validated_for_claude_and_antigravity() {
-        let claude = claude_args(false, Some("sonnet"), Some("high"), Some("sess-123"), true, None).unwrap();
+        let default_tools = vec!["--tools".into(), String::new(), "--strict-mcp-config".into()];
+        let claude = claude_args(false, Some("sonnet"), Some("high"), Some("sess-123"), true, None, &default_tools, false).unwrap();
         let pos_effort = claude.iter().position(|arg| arg == "--effort").unwrap();
         let pos_resume = claude.iter().position(|arg| arg == "--resume").unwrap();
         let pos_lean = claude.iter().position(|arg| arg == "--disable-slash-commands").unwrap();
         assert!(pos_effort < pos_resume && pos_resume < pos_lean);
         assert_eq!(claude[pos_resume + 1], "sess-123");
-        assert!(claude_args(false, Some("sonnet"), None, Some("-bad"), true, None).is_none());
+        assert!(claude_args(false, Some("sonnet"), None, Some("-bad"), true, None, &default_tools, false).is_none());
+
+        let mcp_tools = vec!["--tools".into(), String::new(), "--strict-mcp-config".into(), "--mcp-config".into(), "a.json".into()];
+        let claude_mcp = claude_args(false, None, None, None, true, None, &mcp_tools, true).unwrap();
+        let pos_mode = claude_mcp.iter().position(|arg| arg == "--permission-mode").unwrap();
+        assert_eq!(claude_mcp[pos_mode + 1], "plan");
 
         let agy = agy_args("hello", "gemini-4-hydrogen-low", Some("high"), Some("conv-456")).unwrap();
         let pos_model = agy.iter().position(|arg| arg == "--model").unwrap();
@@ -814,5 +1040,50 @@ mod tests {
         assert!(pos_model < pos_conv && pos_conv < pos_agy_effort);
         assert_eq!(agy[pos_conv + 1], "conv-456");
         assert!(agy_args("hello", "gemini-4-hydrogen-low", None, Some("bad space")).is_none());
+    }
+
+    #[test]
+    fn codex_builds_arguments_and_parses_jsonl_events() {
+        let off = vec!["-c".into(), "web_search=\"disabled\"".into()];
+        let args = codex_args(Some("gpt-5.4"), Some("max"), None, true, &off, &[]);
+        assert!(args.starts_with(&[
+            "exec".into(),
+            "--json".into(),
+            "-s".into(),
+            "read-only".into(),
+            "--skip-git-repo-check".into(),
+            "--ignore-user-config".into(),
+            "-c".into(),
+            "model_reasoning_effort=xhigh".into(),
+        ]));
+        assert!(args.contains(&"agents.enabled=false".into()));
+        assert_eq!(args.last().map(String::as_str), Some("-"));
+
+        let resumed = codex_args(None, None, Some("thr-1"), true, &off, &[]);
+        assert_eq!(
+            resumed,
+            ["exec", "resume", "--json", "--skip-git-repo-check", "--ignore-user-config", "-c", "web_search=\"disabled\"", "thr-1", "-"]
+        );
+
+        let stream = concat!(
+            "{\"type\":\"thread.started\",\"thread_id\":\"thr-42\"}\n",
+            "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"first\"}}\n",
+            "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"final answer\"}}\n",
+            "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":100,\"cached_input_tokens\":40,\"output_tokens\":12,\"reasoning_output_tokens\":5}}\n"
+        );
+        let ok = read_codex(stream, "", 0);
+        assert_eq!((ok.status, ok.output.as_deref(), ok.native_id.as_deref()), ("succeeded", Some("final answer"), Some("thr-42")));
+        assert_eq!(
+            (&ok.usage["input_total"], &ok.usage["input_cached"], &ok.usage["input_uncached"], &ok.usage["output"]),
+            (&json!(100), &json!(40), &json!(60), &json!(12))
+        );
+
+        let err = read_codex("{\"type\":\"turn.failed\",\"error\":{\"message\":\"HTTP 429 rate limit\"}}\n", "", 1);
+        assert_eq!((err.status, err.class.as_deref()), ("rate_limited", Some("rate_limited")));
+        let empty = read_codex("", "", 0);
+        assert_eq!(
+            (empty.status, empty.class.as_deref(), empty.error.as_deref()),
+            ("failed", Some("parse_error"), Some("turn.completed ausente"))
+        );
     }
 }

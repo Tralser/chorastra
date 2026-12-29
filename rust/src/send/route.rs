@@ -6,7 +6,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::client::{executable, local_model};
+use super::client::local_model;
 use super::local::is_up;
 use super::quota;
 use crate::clock::now;
@@ -161,8 +161,8 @@ impl Judge<'_> {
         let candidate = |group, then, detail: String, launchable| {
             Ok(Ok(Candidate { name: provider.name.clone(), group, score, then, detail: format!("{detail}; {known}"), launchable }))
         };
-        if let Some(client) = provider.client {
-            return match self.look_at_plan(provider, client).defer()? {
+        if let Some(_client) = provider.client {
+            return match self.look_at_plan(provider).defer()? {
                 Ok((then, detail)) => candidate(if last { 2 } else { 0 }, then, detail, false),
                 Err(reason) => Ok(Err(reason)),
             };
@@ -180,14 +180,13 @@ impl Judge<'_> {
     }
 
     /// How the plan of a provider is going, or why it is not used by itself.
-    fn look_at_plan(&self, provider: &Provider, client: &'static str) -> Option<Result<([f64; 3], String), String>> {
+    fn look_at_plan(&self, provider: &Provider) -> Option<Result<([f64; 3], String), String>> {
         let (db, texts, now) = (&self.session.db, self.session.texts, now());
         let name = ("name", provider.name.as_str());
         let no = |key: &str, fields: &[(&str, &str)]| Some(Err(texts.with(key, fields)));
         if self.session.settings.get("auto_commercial") != Some(&Value::Bool(true)) {
             return no("router_reason_auto_commercial_off", &[name]);
         }
-        executable(client)?;
         if let Some(why) = quota::closed(db, provider)? {
             return no(&format!("access_{why}"), &[]);
         }

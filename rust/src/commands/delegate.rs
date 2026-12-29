@@ -29,7 +29,7 @@ use crate::send::guard::{Around, client_environment};
 use crate::send::process;
 use crate::send::route::{Route, Wish, route_checked};
 use crate::send::run::{self, Attempt, Task};
-use crate::send::store::{self, Outcome};
+use crate::send::store::{self};
 use crate::server::worker::without_window;
 use crate::session::Session;
 use crate::term::{NAME_WIDTH, Row, Theme, Tone};
@@ -318,15 +318,20 @@ impl Job<'_> {
                 simulated: self.client.is_simulated(),
             };
             let attempt = store::add_attempt(db, task, &new, &prompt)?;
-            match self.client.call(self.session, &Content { text: &prompt, images: &[] }, self.model.as_deref(), self.effort) {
-                Some(call) => {
+            match self.client.call_checked(
+                self.session,
+                self.home,
+                &Content { text: &prompt, images: &[] },
+                self.model.as_deref(),
+                self.effort,
+                None,
+            ) {
+                Ok(call) => {
                     let one = Task { id: task, home: self.home, prompt: &prompt, patience: ATTEMPT, texts: self.session.texts };
                     run::all(&one, &[Attempt { id: &attempt, client: &self.client, call }]);
                 }
-                None => {
-                    let why = self.session.texts.get("cli_agy_command_too_long").to_owned();
-                    store::finish(db, task, &attempt, &Outcome::failed("admission", why))?;
-                }
+                Err(Stop::Refuse(why)) => run::fail_admission(db, task, &attempt, why),
+                Err(Stop::Defer) => run::fail_admission(db, task, &attempt, self.session.texts.get("err_unexpected").to_owned()),
             }
             let rows = db.query("SELECT status, output FROM attempts WHERE id=?", &[attempt.as_str().into()])?;
             let row = rows.first().ok_or_else(|| Error::new("no attempt"))?;
@@ -457,7 +462,10 @@ fn delegate_checked(args: &DelegateArgs, home: &Path, is_plain: bool, notes: &mu
     if !git_checked(&repo, &["status", "--porcelain"])?.is_empty() {
         return Err(Stop::install(home, "err_delegate_dirty", &[]));
     }
-    let python = python().defer()?;
+    let _served = checks::start_local_checked(&session, home, std::slice::from_ref(&provider))?;
+    let Some(python) = python() else {
+        return Err(Stop::install(home, "cli_executable_missing", &[("name", "python")]));
+    };
     let place = Place::of_checked(home, &python, &path, &inner, function)?;
     if is_paid && has_secret(&format!("{}\n{hint}", place.function.trim_end_matches('\n'))) {
         return Err(Stop::install(home, "sec_secret_content_rejected", &[("name", target_name)]));
@@ -486,8 +494,6 @@ fn delegate_checked(args: &DelegateArgs, home: &Path, is_plain: bool, notes: &mu
         tree: tree.place.clone(),
         file,
     };
-    let content = job.message("");
-    job.client.call(&session, &Content { text: &content, images: &[] }, job.model.as_deref(), effort).defer()?;
     let meta = json!({"repo": repo, "base": head, "file": inner, "function": function, "tests": command, "provider": name});
     let objective = format!("{inner}:{function} — {instruction}");
     let task = store::NewTask { kind: "delegate", objective: &objective, parent: None, attempts: &[], prompt: "", meta: &meta };

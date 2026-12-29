@@ -183,7 +183,7 @@ pub struct Prepared<'a> {
     prompt: String,
     /// The files that the message has whole.
     whole_files: Vec<String>,
-    call: Call,
+    call: Result<Call, String>,
     is_direct: bool,
     /// What the user has accepted to spend, over the limit.
     spent: Option<Value>,
@@ -295,10 +295,7 @@ impl<'a> Prepared<'a> {
         let client = Client::new(provider, session).defer()?;
         let tests = if edits { Tests::of(&own).defer()? } else { None };
         let ready = Ready { order, home, rules, client, edits, scope, tests };
-        if !is_local {
-            ready.client.complete(order.model, order.effort).defer()?;
-            client::executable(order.provider).defer()?;
-        }
+        let model = client::complete_for_provider(home, session, &ready.client.provider, order.model, order.effort)?;
         let request = Request { rules: &ready.rules, folder: &folder, task: &task, memory: &memory, edits };
         let may_be_direct = !is_local
             && !order.full
@@ -311,18 +308,43 @@ impl<'a> Prepared<'a> {
         } else if may_be_direct {
             message = request.direct(ready.client.provider.max_chars).defer()?;
         }
-        let model = ready.client.complete(order.model, order.effort).defer()?;
-        let call = message
-            .as_ref()
-            .and_then(|message| ready.client.call(session, &Content { text: &message.text, images: &[] }, model.as_deref(), order.effort));
-        let is_direct = !is_local && call.is_some();
-        let call = match call {
-            Some(call) => call,
-            None if is_local => return Err(Stop::Defer),
+        let codex_lean = settings.get("codex_lean") != Some(&Value::Bool(false));
+        let direct_call = if !is_local {
+            message.as_ref().and_then(|msg| {
+                ready
+                    .client
+                    .call_checked(session, home, &Content { text: &msg.text, images: &[] }, model.as_deref(), order.effort, None)
+                    .ok()
+            })
+        } else {
+            None
+        };
+        let is_direct = !is_local && direct_call.is_some();
+        let call = match direct_call {
+            Some(call) => Ok(call),
+            None if is_local => {
+                let msg = message.as_ref().defer()?;
+                match ready.client.call_checked(
+                    session,
+                    home,
+                    &Content { text: &msg.text, images: &[] },
+                    model.as_deref(),
+                    order.effort,
+                    None,
+                ) {
+                    Ok(call) => Ok(call),
+                    Err(Stop::Refuse(why)) => Err(why),
+                    Err(Stop::Defer) => return Err(Stop::Defer),
+                }
+            }
             None => {
                 message = None;
                 let place = client::Work { folder: &folder, mode: mode.1, tools: tools.as_deref() };
-                ready.client.work(&prompt, model.as_deref(), order.effort, &place).defer()?
+                match ready.client.work_checked(home, codex_lean, &prompt, model.as_deref(), order.effort, &place) {
+                    Ok(call) => Ok(call),
+                    Err(Stop::Refuse(why)) => Err(why),
+                    Err(Stop::Defer) => return Err(Stop::Defer),
+                }
             }
         };
         let (prompt, whole_files) = message.map_or((prompt, Vec::new()), |message| (message.text, message.whole_files));
@@ -361,9 +383,14 @@ impl<'a> Prepared<'a> {
         }
         let names = model_name(order.provider).to_owned();
         let progress = Progress { theme, texts: session.texts, names, streams: true, home, attempts, work: progress::Work::Files };
-        let running = [Attempt { id: &attempts[0], client: &ready.client, call }];
-        let task = Task { id: &id, home, prompt: &prompt, patience: order.patience, texts: session.texts };
-        progress.during(is_shown, || run::all(&task, &running));
+        match call {
+            Ok(call) => {
+                let running = [Attempt { id: &attempts[0], client: &ready.client, call }];
+                let task = Task { id: &id, home, prompt: &prompt, patience: order.patience, texts: session.texts };
+                progress.during(is_shown, || run::all(&task, &running));
+            }
+            Err(why) => run::fail_admission(&session.db, &id, &attempts[0], why),
+        }
         if !ready.client.provider.commercial || is_direct {
             ready.finish(session, &id, &attempts[0], &folder, &whole_files)?;
         }

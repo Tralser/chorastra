@@ -26,10 +26,6 @@ fn kind(raw: &[u8]) -> Option<&'static str> {
     }
 }
 
-pub fn load(session: &Session, rules: &Rules, paths: &[&str]) -> Option<Vec<Image>> {
-    load_checked(session, Path::new("."), rules, paths).ok()
-}
-
 /// Checked image loader matching `images.load_images` exact 6-step order and installation language.
 pub fn load_checked(session: &Session, home: &Path, rules: &Rules, paths: &[&str]) -> Answer<Vec<Image>> {
     let limit = |key: &str, usual: u64| session.settings.get(key).map_or(Some(usual), Value::as_u64);
@@ -73,6 +69,15 @@ pub fn load_checked(session: &Session, home: &Path, rules: &Rules, paths: &[&str
 }
 
 impl Image {
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+
+    /// Re-read the image from disk and verify its hash has not changed, matching `images.read_image`.
+    pub fn verify_current(&self, home: &Path) -> Result<Vec<u8>, String> {
+        verify_ref_fields(home, &self.path, &self.name, &self.print)
+    }
+
     /// To tell the user what goes along.
     pub fn about(&self) -> String {
         format!("{} {} {} B sha256:{}", self.name, self.kind, self.raw.len(), self.print)
@@ -94,6 +99,30 @@ impl Image {
         }
         out
     }
+}
+
+/// Re-read a stored image reference (from `tasks.meta.images`) and verify its SHA-256 prefix, matching `images.read_image`.
+pub fn read_stored_ref(home: &Path, kept: &Value) -> Result<Image, String> {
+    let path = kept.get("path").and_then(Value::as_str).unwrap_or("");
+    let name = kept.get("name").and_then(Value::as_str).unwrap_or("None");
+    let print = kept.get("sha256_16").and_then(Value::as_str).unwrap_or("");
+    let raw = verify_ref_fields(home, path, name, print)?;
+    let mime = match kept.get("mime").and_then(Value::as_str) {
+        Some("image/png") => "image/png",
+        Some("image/jpeg") => "image/jpeg",
+        Some("image/webp") => "image/webp",
+        _ => kind(&raw).unwrap_or("image/png"),
+    };
+    Ok(Image { kind: mime, raw, path: path.to_owned(), name: name.to_owned(), print: print.to_owned() })
+}
+
+fn verify_ref_fields(home: &Path, path: &str, name: &str, expected_print: &str) -> Result<Vec<u8>, String> {
+    let texts = crate::messages::Texts::of(crate::config::language(home));
+    let raw = std::fs::read(path).map_err(|e| texts.with("err_image_read", &[("name", name), ("detail", &e.to_string())]))?;
+    if hash::short(&raw) != expected_print {
+        return Err(texts.with("err_image_changed", &[("name", name)]));
+    }
+    Ok(raw)
 }
 
 /// The line that names the images to the model.

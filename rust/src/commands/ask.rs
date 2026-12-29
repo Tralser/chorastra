@@ -2,7 +2,7 @@
 //! Every pre-send safety barrier runs in Python's exact order before any task is created or client launched.
 
 use std::collections::HashSet;
-use std::io::{Write, stderr};
+use std::io::{Read, Write, stderr, stdin};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -167,7 +167,7 @@ impl Message {
         out.text += question;
         out.text += beside;
         let budget = session.settings.get("memory_char_budget").map_or(Some(3000), Value::as_i64).defer()?;
-        match args.memory {
+        match args.memory.filter(|m| !m.is_empty()) {
             Some(project) if args.has("memory") => {
                 let notes = memory::bundle(session, project, Some(question), budget).defer()?;
                 out.mem_chars += length(&notes.text);
@@ -188,7 +188,7 @@ impl Message {
 /// Characters that memory, history and project knowledge add around the question (read-only, 0 tokens).
 fn around_chars(args: &AskArgs, session: &Session, home: &Path, question: &str) -> Option<usize> {
     let mut total = args.handoff.map_or(0, length);
-    if args.memory.is_some() && args.has("memory") {
+    if args.memory.is_some_and(|m| !m.is_empty()) && args.has("memory") {
         let budget = session.settings.get("memory_char_budget").map_or(Some(3000), Value::as_i64)?;
         total += usize::try_from(budget).ok()?;
     }
@@ -224,7 +224,9 @@ fn resolve_prompt_checked(args: &AskArgs, session: &Session) -> Answer<String> {
     } else if !args.vars.is_empty() {
         return Err(Stop::refuse(texts, "template_var_requires_template", &[]));
     } else if args.prompt == Some("-") {
-        return Err(Stop::Defer);
+        let mut raw = Vec::new();
+        let _ = stdin().read_to_end(&mut raw);
+        String::from_utf8_lossy(&raw).replace("\r\n", "\n")
     } else {
         args.prompt.unwrap_or("").to_owned()
     };
@@ -243,15 +245,12 @@ fn resolve_continue_checked(args: &AskArgs, session: &Session, notes: &mut Notes
     let Some(row) = rows.first() else {
         return Err(Stop::refuse(session.texts, "cli_err_no_native_session", &[("attempt", attempt_id)]));
     };
-    let (provider, native_id, status) = (row[0].text(), row[1].text(), row[2].text());
+    let (provider, native_id) = (row[0].text(), row[1].text());
     if native_id.is_empty() {
         return Err(Stop::refuse(session.texts, "cli_err_no_native_session", &[("attempt", attempt_id)]));
     }
     if !args.providers.is_empty() && args.providers != [provider] {
         return Err(Stop::refuse(session.texts, "cli_err_resume_same_provider", &[]));
-    }
-    if status != "succeeded" {
-        return Err(Stop::Defer);
     }
     if matches!(provider, "agy" | "agy-claude") {
         notes.add(session.texts.get("cli_warn_agy_resume"), Tone::Warn);
@@ -285,13 +284,15 @@ fn resolve_providers_checked(
             if settings.get("account_check") != Some(&Value::Bool(false))
                 && plans::installed("agy")
                 && let Some(p) = known.iter().find(|p| p.name == "agy")
+                && let Some(warn) = quota::refresh_checked(session, home, p)?
             {
-                notes.lines.extend(quota::refresh(session, p).defer()?);
+                notes.lines.push(warn);
             }
             if plans::installed("claude")
                 && let Some(p) = known.iter().find(|p| p.name == "claude")
+                && let Some(warn) = quota::refresh_checked(session, home, p)?
             {
-                notes.lines.extend(quota::refresh(session, p).defer()?);
+                notes.lines.push(warn);
             }
         }
         let repo = Path::new(args.repo.unwrap_or("."));
@@ -315,7 +316,7 @@ fn resolve_providers_checked(
     if !args.tools.is_empty() {
         for provider in &providers {
             let notice = checks::tools_checked(home, rules, &provider.name, &args.tools)?;
-            notes.lines.push(notice);
+            notes.lines.extend(notice.lines().map(str::to_owned));
         }
     }
     let planned = providers.iter().filter(|p| p.commercial).count();
@@ -508,9 +509,6 @@ fn ask_checked(
         if provider.name.starts_with("fake") { Some(Client::fake(&provider.name)) } else { Client::new(provider, &session) }
     };
     if args.estimate {
-        if !args.tools.is_empty() || providers.iter().any(|p| p.client == Some("codex")) {
-            return Err(Stop::Defer);
-        }
         if auditor_provider.is_some() && !quiet {
             notes.add(texts.get("cli_audit_estimate_note"), Tone::Muted);
         }
@@ -536,10 +534,7 @@ fn ask_checked(
     {
         notes.add(&texts.with("consumo_preview_prefix", &[("detail", &cost)]), Tone::Muted);
     }
-    checks::start_local_checked(&session, home, &providers)?;
-    if !args.tools.is_empty() {
-        return Err(Stop::Defer);
-    }
+    let _served = checks::start_local_checked(&session, home, &providers)?;
     let chosen: Vec<Chosen> = providers
         .into_iter()
         .zip(picked_models)
@@ -555,6 +550,7 @@ fn ask_checked(
         args,
         &session,
         home,
+        &rules,
         &conditions,
         work,
         &question,
@@ -578,6 +574,7 @@ fn commit_and_run(
     args: &AskArgs,
     session: &Session,
     home: &Path,
+    rules: &Rules,
     conditions: &Conditions<'_>,
     work: &str,
     question: &str,
@@ -596,24 +593,37 @@ fn commit_and_run(
 ) -> Answer<ExitCode> {
     let (texts, settings) = (session.texts, &session.settings);
     let content = Content { text: &message.text, images };
-    let calls = chosen
-        .iter()
-        .map(|one| one.client.call_with_resume(session, &content, one.model.as_deref(), effort, resume.as_deref()))
-        .collect::<Option<Vec<_>>>()
-        .defer()?;
+    let mut prepared_calls: Vec<Result<crate::send::client::Call, String>> = Vec::with_capacity(chosen.len());
+    for one in &chosen {
+        match one.client.call_with_tools_checked(
+            session,
+            home,
+            Some(rules),
+            &content,
+            one.model.as_deref(),
+            effort,
+            resume.as_deref(),
+            &args.tools,
+        ) {
+            Ok(call) => prepared_calls.push(Ok(call)),
+            Err(Stop::Refuse(why)) => prepared_calls.push(Err(why)),
+            Err(Stop::Defer) => return Err(Stop::Defer),
+        }
+    }
     let accounts = chosen.iter().filter(|one| one.client.provider.commercial).map(|one| {
         let account = plans::account(&session.db, &one.client.provider.account)?;
         Some((one.client.provider.name.clone(), account.map_or(Value::Null, |(label, ..)| label)))
     });
     let models = chosen.iter().map(|one| (one.client.provider.name.clone(), json!({"model": one.model, "source": one.source})));
     let seen: Vec<Value> = images.iter().map(Image::record).collect();
+    let tools_meta = if args.tools.is_empty() { Value::Null } else { json!(args.tools) };
     let mut meta = json!({
         "data": conditions.data, "context_refs": gathered.records, "images": Some(seen).filter(|seen| !seen.is_empty()),
         "prompt": message.text, "resumed_native": resume, "effort": effort, "route": route,
         "accounts": accounts.collect::<Option<Map<_, _>>>().defer()?, "models": models.collect::<Map<_, _>>(),
         "continue_from": args.continue_id(), "selection": gathered.selection, "memory": message.notes,
         "project": args.session_name().map(|_| args.project()), "session": args.session_name(),
-        "session_history": message.history.as_ref().map(|history| history.record(message.excerpts.clone())), "herramientas": null,
+        "session_history": message.history.as_ref().map(|history| history.record(message.excerpts.clone())), "herramientas": tools_meta,
     });
     if let Some(handoff) = args.handoff() {
         meta["handoff"] = handoff.into();
@@ -647,16 +657,23 @@ fn commit_and_run(
     let names: Vec<&str> = chosen.iter().map(|one| model_name(&one.client.provider.name)).collect();
     let streams = chosen.iter().any(|one| one.client.streams());
     let progress = Progress { theme: notes.theme, texts, names: names.join(", "), streams, home, attempts: &ids, work: Work::Answer };
-    let running: Vec<Attempt> =
-        ids.iter().zip(&chosen).zip(calls).map(|((id, one), call)| Attempt { id, client: &one.client, call }).collect();
+    let mut running: Vec<Attempt> = Vec::new();
+    for ((attempt_id, one), call_res) in ids.iter().zip(&chosen).zip(prepared_calls) {
+        match call_res {
+            Ok(call) => running.push(Attempt { id: attempt_id, client: &one.client, call }),
+            Err(why) => run::fail_admission(&session.db, &id, attempt_id, why),
+        }
+    }
     let task_ctx = Task { id: &id, home, prompt: &message.text, patience, texts };
     let used_stream = match stream_runner {
-        Some(runner) if running.len() == 1 && auditor.is_none() && !args.json => {
+        Some(runner) if running.len() == 1 && chosen.len() == 1 && auditor.is_none() && !args.json => {
             runner(session, &task_ctx, &running[0]);
             true
         }
         _ => {
-            progress.during(!args.json && !plain, || run::all(&task_ctx, &running));
+            if !running.is_empty() {
+                progress.during(!args.json && !plain, || run::all(&task_ctx, &running));
+            }
             false
         }
     };
@@ -666,7 +683,7 @@ fn commit_and_run(
     {
         let _ = store::turn_usage_from_cumulative(&session.db, &ids[0], prev);
     }
-    let project = args.memory.or(args.session_name().map(|_| args.project())).unwrap_or("chorastra");
+    let project = args.memory.filter(|m| !m.is_empty()).or(args.session_name().map(|_| args.project())).unwrap_or("chorastra");
     let proposed = send::keep_proposals(&session.db, &id, project).unwrap_or(0);
     let ended = if let Some(auditor) = &auditor {
         let chat = args.session_name().map(|chat| (args.project(), chat));

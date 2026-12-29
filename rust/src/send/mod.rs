@@ -12,6 +12,7 @@ pub mod guard;
 pub mod hash;
 pub mod history;
 pub mod images;
+pub mod launcher;
 pub mod local;
 pub mod process;
 pub mod progress;

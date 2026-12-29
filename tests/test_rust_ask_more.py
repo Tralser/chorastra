@@ -886,25 +886,26 @@ class TestAskContinue(AskMoreBase):
             {"args": ["Hi", "--continue", "A-old-claude-ok", "-p", "claude", "--auditor", "claude", "--auditor-model", "opus"], "before": self._seed_attempts, "engine": True, "code": 2},
             # Unsafe native_id starting with '-' (runner marks attempt failed -> exit 3, Rust hands over before task creation)
             {"args": ["Hi", "--continue", "A-old-bad-token"], "before": self._seed_attempts, "engine": True, "code": 3},
-            # Codex remains in Python on purpose even when enabled
+            # Failed attempt with native_id and Codex --estimate now run natively without Python
             {
                 "args": ["Hi", "--continue", "A-old-codex-ok", "--estimate"],
                 "before": self._seed_attempts,
                 "config": {"providers": {"codex": {"enabled": True, "data": ["personal"]}}},
-                "engine": True,
+                "owned": False,
                 "code": 0,
             },
         ])
 
-        # Explicitly verify Rust refuses to handle failed attempts or Codex itself (hands over to Python before creating tasks).
-        for argv, cfg in (
-            (["ask", "Hi", "--continue", "A-old-failed-id"], {}),
-            (["ask", "Hi", "--continue", "A-old-codex-ok", "--estimate"], {"providers": {"codex": {"enabled": True, "data": ["personal"]}}}),
+        # Explicitly verify Rust handles failed-attempt --continue and Codex --estimate natively without Python.
+        for argv, cfg, expect_zero_calls in (
+            (["ask", "Hi", "--continue", "A-old-failed-id"], {}, False),
+            (["ask", "Hi", "--continue", "A-old-codex-ok", "--estimate"], {"providers": {"codex": {"enabled": True, "data": ["personal"]}}}, True),
         ):
             home = self.home(**cfg)
             _, trace = self.ask([str(RUST)], home, argv, before=self._seed_attempts, CHORASTRA_PYTHON="no-such-python")
-            self.assertNotEqual(trace["code"], 0, f"Rust should have handed over {argv} to Python")
-            self.assertEqual(trace["calls"], [], f"Rust called a client before handing over {argv}")
+            self.assertEqual(trace["code"], 0, f"Rust should have handled {argv} natively: {trace['err']}")
+            if expect_zero_calls:
+                self.assertEqual(trace["calls"], [], f"--estimate must never call a client for {argv}")
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")

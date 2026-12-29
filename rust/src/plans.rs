@@ -166,6 +166,11 @@ pub fn launcher(session: &Session, home: &Path, name: &str) -> Option<Option<Pat
 /// Checked version of `launcher` matching `localserve.configured_launcher` (`err_launchers_map`,
 /// `err_launcher_config`, `err_launcher_fields`, `err_launcher_path`).
 pub fn launcher_checked(session: &Session, home: &Path, name: &str) -> Answer<Option<PathBuf>> {
+    Ok(launcher_entry_checked(session, home, name)?.map(|(path, _)| path))
+}
+
+/// Checked launcher returning both resolved script path and profile name (`localserve.configured_launcher`).
+pub fn launcher_entry_checked(session: &Session, home: &Path, name: &str) -> Answer<Option<(PathBuf, String)>> {
     let settings = &session.settings;
     let launchers = match settings.get("local_launchers") {
         None => None,
@@ -173,16 +178,18 @@ pub fn launcher_checked(session: &Session, home: &Path, name: &str) -> Answer<Op
         Some(_) => return Err(Stop::install(home, "err_launchers_map", &[])),
     };
     let entry = launchers.and_then(|all| all.get(name)).filter(|entry| !entry.is_null());
-    let script = match entry {
+    let (script, profile) = match entry {
         Some(Value::Object(map)) => {
             let field = |key: &str| map.get(key).and_then(Value::as_str).filter(|text| !text.is_empty());
-            let (Some(script), Some(_profile)) = (field("script"), field("profile")) else {
+            let (Some(script), Some(profile)) = (field("script"), field("profile")) else {
                 return Err(Stop::install(home, "err_launcher_fields", &[("name", name)]));
             };
-            script
+            (script, profile.to_owned())
         }
         Some(_) => return Err(Stop::install(home, "err_launcher_config", &[("name", name)])),
-        None if name == "qwen-iq4" && is_set(settings.get("strata_launcher")) => settings["strata_launcher"].as_str().defer()?,
+        None if name == "qwen-iq4" && is_set(settings.get("strata_launcher")) => {
+            (settings["strata_launcher"].as_str().defer()?, "strata-iq4".to_owned())
+        }
         None => return Ok(None),
     };
     let expanded = crate::assistant::expand_user(script).defer()?;
@@ -191,7 +198,7 @@ pub fn launcher_checked(session: &Session, home: &Path, name: &str) -> Answer<Op
     if !rules.allows(&resolved) {
         return Err(Stop::install(home, "err_launcher_path", &[("name", name)]));
     }
-    Ok(Some(resolved))
+    Ok(Some((resolved, profile)))
 }
 
 /// Whether a client is installed, looked up again every half a minute.

@@ -104,8 +104,7 @@ impl<'a> AskArgs<'a> {
                 "--handoff" => args.handoff = Some(raw_value()?),
                 "--memory" => {
                     let alone = joined.is_none() && words.peek().is_none_or(|next| next.starts_with('-'));
-                    args.memory = Some(if alone { "chorastra" } else { joined.or_else(|| words.next())? }).filter(|name| !name.is_empty());
-                    args.memory?;
+                    args.memory = Some(if alone { "chorastra" } else { joined.or_else(|| words.next())? });
                 }
                 _ => return None,
             }
@@ -253,6 +252,7 @@ mod tests {
         assert!(AskArgs::parse(&["x", "-p", "claude", "--session", ".s"]).is_some());
         assert!(AskArgs::parse(&["x", "-p", "auto", "--auditor", "agy"]).is_some());
         assert!(AskArgs::parse(&["x", "-p", "claude", "--auditor-model", "opus"]).is_some());
+        assert_eq!(AskArgs::parse(&["x", "-p", "claude", "--memory="]).unwrap().memory, Some(""));
     }
 
     #[test]
@@ -263,7 +263,6 @@ mod tests {
             &["-p", "claude", "--", "x", "y"],
             &["x", "y", "-p", "claude"],
             &["x", "-p", "claude", "--exclude", "all"],
-            &["x", "-p", "claude", "--memory="],
             &["x", "-p", "claude", "--budget", "-5"],
             &["x", "-p", "claude", "--budget", "abc"],
             &["x", "-p", "claude", "--timeout", "nan"],

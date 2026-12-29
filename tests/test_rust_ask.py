@@ -59,7 +59,7 @@ if args == ["models"]:
 kind = "status" if "status" in args or "--status" in args else "usage" if "usage" in args or "/usage" in args else "ask"
 mode = os.environ.get("STUB_MODE", "ok")
 sys.stdout.reconfigure(encoding="utf-8", newline="\n"); sys.stderr.reconfigure(encoding="utf-8")
-text = sys.stdin.buffer.read().decode("utf-8") if kind == "ask" and name == "claude" else ""
+text = sys.stdin.buffer.read().decode("utf-8") if kind == "ask" and name in ("claude", "codex") else ""
 note = {"name": name, "kind": kind, "args": args, "input": text.replace("\r\n", "\n")}      # the engine writes the ends of line of Windows
 if kind == "ask":
     skip = ("CHORASTRA_TASK", "CHORASTRA_ATTEMPT")
@@ -92,6 +92,18 @@ if name == "agy":
     denied = mode == "denied"
     print(json.dumps({"status": "SUCCESS", "response": "" if denied else os.environ["STUB_REVIEW"] if is_review else "Hola\n\n- uno\n- **dos** ñ", "conversation_id": "conv", "denied_actions": ["x"] if denied else [],
                       "usage": {"input_tokens": 1200, "cache_read_tokens": 300, "output_tokens": 45, "thinking_tokens": 5}}))
+    sys.exit()
+if name == "codex":
+    if mode == "codex-fail":
+        print(json.dumps({"type": "turn.failed", "error": {"message": "HTTP 429: usage limit reached"}}))
+        sys.exit(1)
+    if mode == "codex-empty":
+        print(json.dumps({"type": "thread.started", "thread_id": "thr-empty"}))
+        sys.exit(0)
+    answer = os.environ["STUB_REVIEW"] if is_review else "Respuesta de Codex ñ\n\n- uno"
+    print(json.dumps({"type": "thread.started", "thread_id": "thr-stub"}))
+    print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": answer}}, ensure_ascii=False))
+    print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 900, "cached_input_tokens": 200, "output_tokens": 25, "reasoning_output_tokens": 4}}))
     sys.exit()
 print(json.dumps({"type": "system", "subtype": "init"}))
 print(json.dumps({"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {"five_hour": {"utilization": 0.139, "resetsAt": 1893456000}, "seven_day": {"utilization": 0.5}}}}))
@@ -224,11 +236,15 @@ class Sending(unittest.TestCase):
         return base | {"PATH": os.pathsep.join([str(self.clients), *system]), "CHORASTRA_HOME": str(home), "PYTHONPATH": str(ROOT), "CHORASTRA_PYTHON": sys.executable,
                        "STUB_NOTES": str(home / "notes"), "STUB_RESET": self.reset, "STUB_REVIEW": "**VERDICT: PASS**\n\nTodo bien.", "SOME_TOKEN": "x", "ANTHROPIC_API_KEY": "x", "COLUMNS": "100", **env}
 
-    def ask(self, command, home, args, before=None, **env):
+    def ask(self, command, home, args, before=None, stdin_text=None, **env):
         if before:
             before(home)
-        process = subprocess.Popen([*command, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=ROOT, env=self.environment(home, **env))
-        out, err = process.communicate(timeout=60)
+        if stdin_text is None:
+            process = subprocess.Popen([*command, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=ROOT, env=self.environment(home, **env))
+            out, err = process.communicate(timeout=60)
+        else:
+            process = subprocess.Popen([*command, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=ROOT, env=self.environment(home, **env))
+            out, err = process.communicate(stdin_text.encode("utf-8"), timeout=60)
         return process.pid, self.trace(home, process.returncode, out, err)
 
     def trace(self, home, code, out, err):
@@ -276,13 +292,17 @@ class Sending(unittest.TestCase):
                 home, env = self.home(**case.get("config", {})), case.get("env", {})
                 if not case.get("owned", True) and not case.get("engine"):       # nothing is recorded that tells who did it
                     env = {"CHORASTRA_PYTHON": sys.executable if command is PYTHON else "no-such-python", **env}
-                pid, trace = self.ask(command, home, [*case.get("command", ["ask"]), *case["args"]], case.get("before"), **env)
+                pid, trace = self.ask(command, home, [*case.get("command", ["ask"]), *case["args"]], case.get("before"), stdin_text=case.get("stdin"), **env)
                 sides.append((pid, trace, self.owner(home)))
             return sides
         with ThreadPoolExecutor(6) as pool:
             for case, ((_, python, _), (pid, rust, owners)) in zip(cases, pool.map(both, cases)):
                 with self.subTest(**case):
-                    if case.get("local"):          # the program that calls the server is another one
+                    is_internal = case.get("local") or any(
+                        name.endswith("argv.json") and ("chorastra.fake" in text or "--fake-call" in text)
+                        for trace in (python, rust) for name, text in trace["files"].items()
+                    )
+                    if is_internal:          # local/fake run inside each runtime's own helper binary
                         for trace in (python, rust):
                             trace["files"] = {name: text for name, text in trace["files"].items() if not name.endswith("argv.json")}
                     self.maxDiff = 6000

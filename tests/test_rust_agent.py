@@ -30,12 +30,12 @@ CLIENT = r'''
 import json, os, sys, time
 name, args = os.path.basename(sys.argv[0]).split(".")[0], sys.argv[1:]
 sys.stdout.reconfigure(encoding="utf-8", newline="\n"); sys.stderr.reconfigure(encoding="utf-8")
-text = sys.stdin.buffer.read().decode("utf-8") if name == "claude" else ""
+text = sys.stdin.buffer.read().decode("utf-8") if name == "claude" or (name == "codex" and "app-server" not in args and "status" not in args and "--status" not in args and "usage" not in args) else ""
 skip = ("CHORASTRA_TASK", "CHORASTRA_ATTEMPT")
 note = {"name": name, "args": args, "input": text.replace("\r\n", "\n"), "cwd": os.getcwd(), "env": sorted(k.upper() for k in os.environ if k not in skip)}
 with open(os.path.join(os.environ["STUB_NOTES"], f"{time.time_ns()}-{os.getpid()}.json"), "w", encoding="utf-8") as f:
     json.dump(note, f)
-mode, works = os.environ.get("STUB_MODE", "ok"), "stream-json" in args and "--include-partial-messages" not in args
+mode, works = os.environ.get("STUB_MODE", "ok"), ("stream-json" in args and "--include-partial-messages" not in args) or (name == "codex" and "--ask-for-approval" in args)
 if mode == "limit":
     print("HTTP 429: too many requests", file=sys.stderr); sys.exit(1)
 answer = os.environ.get("STUB_ANSWER", "Done.\n\n- **one** \u00f1\n\nMEMORIA(decision): use stubs")
@@ -57,6 +57,25 @@ if name == "agy":
     print(json.dumps(result))
     if works:
         print("bye")
+    sys.exit()
+if name == "codex":
+    if "app-server" in args:
+        for line in sys.stdin:
+            told = json.loads(line)
+            if "id" not in told:
+                continue
+            if told["id"] == 1:
+                print(json.dumps({"id": 1, "result": {"userAgent": "stub"}}), flush=True)
+            else:
+                week = {"usedPercent": 30, "windowDurationMins": 10080, "resetsAt": 1893456000}
+                short = {"usedPercent": 12.5, "windowDurationMins": 300}
+                print(json.dumps({"id": 2, "result": {"rateLimits": {"primary": short, "secondary": week}}}), flush=True)
+        sys.exit()
+    if works:
+        print(json.dumps({"type": "item.completed", "item": {"type": "file_change", "changes": [{"path": "main.py"}]}}))
+    print(json.dumps({"type": "thread.started", "thread_id": "thr-agent"}))
+    print(json.dumps({"type": "item.completed", "item": {"type": "agent_message", "text": answer}}, ensure_ascii=False))
+    print(json.dumps({"type": "turn.completed", "usage": {"input_tokens": 900, "cached_input_tokens": 200, "output_tokens": 25, "reasoning_output_tokens": 4}}))
     sys.exit()
 print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": answer, "session_id": "native", "total_cost_usd": 0.01,
                   "usage": {"input_tokens": 5, "cache_read_input_tokens": 9000, "cache_creation_input_tokens": 700, "output_tokens": 33}, "modelUsage": {"m": {}}}, ensure_ascii=False))
@@ -151,14 +170,14 @@ class Models(BaseHTTPRequestHandler):
 
 class Launching(unittest.TestCase):
     """What a test needs to launch the same agents with both programs."""
-    CLIENT, ANSWER, SERVER = CLIENT, CHANGE, Models
+    CLIENT, ANSWER, SERVER, CLIENTS = CLIENT, CHANGE, Models, ("claude", "agy")
 
     @classmethod
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp()).resolve()
         cls.addClassCleanup(clean, cls.tmp)
         with mock.patch.object(test_rust_ask, "CLIENT", cls.CLIENT):
-            if not test_rust_ask.install_clients(cls.tmp / "clients"):
+            if not test_rust_ask.install_clients(cls.tmp / "clients", cls.CLIENTS):
                 raise unittest.SkipTest("There is no launcher for the simulated clients")
         cls.server = ThreadingHTTPServer(("127.0.0.1", 0), cls.SERVER)
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
@@ -240,7 +259,7 @@ class Launching(unittest.TestCase):
         for name, folder in (("home", home), ("repo", repo)):
             files = {path.relative_to(folder).as_posix(): path.read_bytes() if path.is_file() else b"" for path in sorted(folder.rglob("*"))
                      if ".git" not in path.relative_to(folder).parts and path.relative_to(folder).parts[0] != "notes" and "chorastra.db" not in path.name}
-            found[name] = {settle(path): settle(content.replace(b"\r\n", b"\n") if path.startswith("runs/") else content) for path, content in files.items() if not (found["models"] and path.endswith("argv.json"))}
+            found[name] = {settle(path): settle(content.replace(b"\r\n", b"\n") if path.startswith("runs/") else content) for path, content in files.items() if not (path.endswith("argv.json") and (found["models"] or b"chorastra.fake" in content or b"--fake-call" in content))}
         found["trees"] = sorted(settle(subprocess.run(["git", "worktree", "list"], cwd=repo, capture_output=True).stdout).splitlines())
         return found
 

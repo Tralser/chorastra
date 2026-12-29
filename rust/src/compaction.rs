@@ -316,7 +316,6 @@ pub fn estimate_cost(db: &Db, provider: &Provider, prompt_chars: usize) -> Optio
 }
 
 /// Preview compaction options and issue single-use Rust tickets, matching `Compaction.preview`.
-/// Returns `None` if `codex` would appear as an eligible option so Python handles both preview and generate.
 pub fn preview(state: &CompactionState, session: &Session, home: &Path, project: &str, chat: &str, budget: Budget) -> Option<Value> {
     let db = &session.db;
     let turns = told(session, project, chat)?;
@@ -345,10 +344,6 @@ pub fn preview(state: &CompactionState, session: &Session, home: &Path, project:
         let Some(prepared) = prepare(session, project, chat, &turns, budget, provider, current.as_ref())? else {
             continue;
         };
-        // Codex generation remains in Python: hand preview over before issuing any Rust tickets.
-        if provider.name == "codex" {
-            return None;
-        }
         let (cost_json, cost_total, cost_prompt) = estimate_cost(db, provider, length(&prepared.prompt))?;
         pending.push(Pending {
             provider: provider.name.clone(),
