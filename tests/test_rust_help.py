@@ -567,8 +567,6 @@ class TestRustHelp(unittest.TestCase):
 
         # 2. Explicitly cover unported commands, passthroughs, abbreviations, negative numbers, and `--` separator.
         extras = [
-            ["eval", "recall"],
-            ["eval", "recuerda"],
             ["local", "qwen-iq4"],
             ["tools"],
             ["tools", "--days", "3.5"],

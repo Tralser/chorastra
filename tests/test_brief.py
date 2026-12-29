@@ -647,21 +647,7 @@ class TestFicha(unittest.TestCase):
 
 
 
-class TestEvalRecuerda(unittest.TestCase):
-    def test_two_independent_conditions_with_synthetic_project(self):
-        from types import SimpleNamespace
-        from chorastra.recall_eval import HECHOS, evaluar
-
-        def responder(adapter, prompt):
-            for tema, valor in HECHOS.items():
-                if f"«{tema}»" in prompt:
-                    return (valor if valor in prompt else "NO SÉ"), {}
-            self.fail("Pregunta sintética desconocida")
-
-        result = evaluar(SimpleNamespace(default_model="fake"), responder)
-        self.assertEqual(result["preguntas"], 10)
-        self.assertEqual(result["aciertos"], {"con_paquete": 10, "sin_paquete": 0})
-
+class TestBriefHeadings(unittest.TestCase):
     def test_every_heading_the_summarizer_is_asked_for_is_understood(self):
         headings = [line for line in brief.PROMPT_RESUMIDOR.splitlines() if line.startswith("## ")]
         self.assertEqual([brief.canonical_line(h) for h in headings], [f"## {name}" for name in brief.SECCIONES])

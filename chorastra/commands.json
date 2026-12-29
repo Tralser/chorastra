@@ -233,7 +233,6 @@
   {"id": "backup", "group": "cmd_group_reports", "title": "cmd_title_backup", "argv": ["backup"], "fields": [], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
   {"id": "backup-now", "group": "cmd_group_reports", "title": "cmd_title_backup_now", "argv": ["backup", "now"], "fields": [], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
   {"id": "check", "group": "cmd_group_reports", "title": "cmd_title_check", "argv": ["check"], "fields": [], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": "cmd_help_check"},
-  {"id": "eval-recall", "group": "cmd_group_reports", "title": "cmd_title_eval_recuerda", "argv": ["eval", "recall"], "fields": [], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": "cmd_help_eval_recuerda", "timeout": 2500},
   {"id": "handoff", "group": "cmd_group_reports", "title": "cmd_title_handoff", "argv": ["handoff"], "fields": [
     {"n": "write", "t": "bool", "flag": "--write", "label": "cmd_field_write_handoff", "req": false}
   ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
@@ -254,7 +253,7 @@
     {"n": "label", "t": "text", "flag": null, "label": "cmd_field_label", "req": true}
   ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""}
  ],
- "older_names": {"agente": "agent", "cambios": "changes", "aplicar": "apply", "descartar": "discard", "commit-tarea": "commit-task", "orquestador": "orchestrator", "aprobar-plan": "approve-plan", "permisos": "permissions", "aprobaciones": "approvals", "proyecto": "project", "ficha": "brief", "buscar": "search", "consumo": "usage", "herramientas": "tools", "nuevo": "init", "plan-ejecutar": "plan-run", "eval-recuerda": "eval-recall"},
+ "older_names": {"agente": "agent", "cambios": "changes", "aplicar": "apply", "descartar": "discard", "commit-tarea": "commit-task", "orquestador": "orchestrator", "aprobar-plan": "approve-plan", "permisos": "permissions", "aprobaciones": "approvals", "proyecto": "project", "ficha": "brief", "buscar": "search", "consumo": "usage", "herramientas": "tools", "nuevo": "init", "plan-ejecutar": "plan-run"},
  "excluded": {
   "ui": "this very window",
   "app": "this very window",

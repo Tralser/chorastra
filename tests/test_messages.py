@@ -25,7 +25,6 @@ from chorastra import (
     cli_tasks,
     task_commit,
     usage,
-    recall_eval,
     brief,
     brief_cli,
     health,
@@ -452,7 +451,6 @@ class TestMessages(unittest.TestCase):
             (orchestrator, "register"),
             (projects_cli, "register"),
             (brief_cli, "register"),
-            (recall_eval, "register"),
             (assistant, "register"),
             (tools_cli, "register"),
         ]
@@ -518,7 +516,6 @@ class TestMessages(unittest.TestCase):
             orchestrator,
             projects_cli,
             brief_cli,
-            recall_eval,
             assistant,
             tools_cli,
         )

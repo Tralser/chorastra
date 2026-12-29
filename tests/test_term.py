@@ -323,7 +323,7 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
                 labels = messages.catalog(lang)
                 cmd_helps = {a.dest: a.help or "" for a in sub_action._choices_actions}
                 advanced = {
-                    "reconcile", "dismiss", "tools", "eval", "local",
+                    "reconcile", "dismiss", "tools", "local",
                     "handoff", "delegate", "context", "account", "map", "commit-task",
                 }
                 for width in (80, 120):
@@ -633,7 +633,6 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
             (["chat", "p", "s", "--title", "t", "--pin", "--export", "o.md", "--branch", "T-1", "--include"],
              ["chat", "p", "s", "--titulo", "t", "--fijar", "--exportar", "o.md", "--rama", "T-1", "--incluir"]),
             (["chat", "p", "s", "--unpin"], ["chat", "p", "s", "--desfijar"]),
-            (["eval", "recall"], ["eval", "recuerda"]),
             (["gh", "--yes", "pr", "list"], ["gh", "--si", "pr", "list"]),
         ]
         covered_aliases = set()

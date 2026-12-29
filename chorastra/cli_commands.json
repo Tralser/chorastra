@@ -79,7 +79,6 @@
         "reconcile",
         "local",
         "local-models",
-        "eval",
         "handoff"
       ]
     }
@@ -4243,51 +4242,6 @@
                     "--json"
                   ],
                   "help_key": "cli_help_ficha_json",
-                  "default": false
-                }
-              ]
-            }
-          },
-          {
-            "name": "eval",
-            "help_key": "cli_help_eval",
-            "parser": {
-              "prog": "chorastra eval",
-              "actions": [
-                {
-                  "kind": "help",
-                  "dest": "help",
-                  "nargs": "0",
-                  "flags": [
-                    "-h",
-                    "--help"
-                  ],
-                  "help_literal": "show this help message and exit"
-                },
-                {
-                  "kind": "store",
-                  "dest": "medicion",
-                  "nargs": "1",
-                  "required": true,
-                  "help_key": "cli_help_eval_metric",
-                  "metavar": "{recall}",
-                  "value_type": "choice_map",
-                  "choice_map": {
-                    "allowed": [
-                      "recall",
-                      "recuerda"
-                    ],
-                    "shown": "recall"
-                  }
-                },
-                {
-                  "kind": "flag",
-                  "dest": "json",
-                  "nargs": "0",
-                  "flags": [
-                    "--json"
-                  ],
-                  "help_key": "cli_help_common_json",
                   "default": false
                 }
               ]

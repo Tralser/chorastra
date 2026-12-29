@@ -94,7 +94,7 @@ HELP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("cli_help_group_agents", ("agent", "duel", "changes", "apply", "undo", "discard", "commit-task", "delegate", "plan", "orchestrator", "approve-plan", "permissions", "approvals")),
     ("cli_help_group_projects", ("project", "template", "brief", "sessions", "chat", "search", "memory", "note", "map", "gh")),
     ("cli_help_group_quotas", ("quota", "usage", "report", "account", "statusline", "tools")),
-    ("cli_help_group_maintenance", ("backup", "reconcile", "local", "local-models", "eval", "handoff")),
+    ("cli_help_group_maintenance", ("backup", "reconcile", "local", "local-models", "handoff")),
 )
 
 ESSENTIAL_COMMANDS: frozenset[str] = frozenset({
@@ -822,8 +822,6 @@ def build_parser(labels: dict[str, str]) -> argparse.ArgumentParser:
     projects_cli.register(s, labels)
     from . import brief_cli
     brief_cli.register(s, labels)
-    from . import recall_eval
-    recall_eval.register(s, labels)
     from . import assistant; assistant.register(s, labels)
     from . import setup_cli; setup_cli.register(s, labels)
     from . import statusline; statusline.register(s, labels)
