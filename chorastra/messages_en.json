@@ -2887,6 +2887,7 @@
   "err_chat_request": "A project and a chat are required.",
   "err_chat_fields": "A title, pin or state is expected.",
   "err_setup_action": "Unknown setup action.",
+  "err_python_engine_missing": "This option requires the Python engine, which is not available in this installation.",
   "err_fork_request": "A project, a chat and a task are required.",
   "err_project_invalid": "Invalid project.",
   "err_memory_budget_range": "The memory budget must be between 300 and 12000.",

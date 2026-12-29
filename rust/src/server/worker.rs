@@ -48,8 +48,11 @@ impl Worker {
         self.started.wait_while(self.state(), |state| state.starting).unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Start it, or replace it with a new one.
+    /// Start it, or replace it with a new one. No-op when running standalone without a Python package.
     pub fn start(&self) {
+        if self.package_root.is_none() {
+            return;
+        }
         self.prepare();
         self.finish();
     }
@@ -81,8 +84,9 @@ impl Worker {
     }
 
     fn launch(&self) -> (Option<Child>, Result<u16, String>) {
+        let texts = Texts::of(config::language(&self.home));
         let Some(package_root) = &self.package_root else {
-            return (None, Err(Texts::of(config::language(&self.home)).get("err_server_down").to_owned()));
+            return (None, Err(texts.get("err_python_engine_missing").to_owned()));
         };
         let mut command = engine::python_command(package_root);
         command.args(["-B", "-m", "chorastra.app_worker"]).current_dir(package_root);
@@ -90,7 +94,7 @@ impl Worker {
         without_window(&mut command);
         let mut child = match command.spawn() {
             Ok(child) => child,
-            Err(error) => return (None, Err(error.to_string())),
+            Err(_) => return (None, Err(texts.get("err_python_engine_missing").to_owned())),
         };
         let complaints = Arc::new(Mutex::new(Vec::new()));
         if let Some(errors) = child.stderr.take() {
@@ -140,6 +144,9 @@ impl Worker {
 
     /// Start again only after a failure.
     pub fn retry(&self) {
+        if self.package_root.is_none() {
+            return;
+        }
         let failed = {
             let state = self.settled();
             state.port.is_none() && !state.error.is_empty()
@@ -150,7 +157,11 @@ impl Worker {
     }
 
     /// Ensure the Python worker is running, launching it at most once even under concurrent requests.
+    /// In standalone mode (no package root), returns a catalogued error without ever spawning Python.
     fn ensure_port(&self) -> Result<u16, String> {
+        if self.package_root.is_none() {
+            return Err(Texts::of(config::language(&self.home)).get("err_python_engine_missing").to_owned());
+        }
         let mut state = self.settled();
         if let Some(port) = state.port {
             return Ok(port);

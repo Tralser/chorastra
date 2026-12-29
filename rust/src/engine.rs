@@ -54,38 +54,44 @@ pub fn python_command(package_root: &Path) -> Command {
     command
 }
 
-/// Python, ready to run the engine.
-pub fn command() -> Command {
-    package_root().map_or_else(|| Command::new(python()), |root| python_command(&root))
-}
-
 /// Run the request in Python with the same input, output and exit code.
+/// Without a Python engine, prints a catalogued refusal in the configured language and exits with code 2.
 pub fn hand_over(args: &[OsString]) -> ExitCode {
-    let mut command = command();
+    let plain = args.iter().take_while(|arg| *arg != "--").any(|arg| *arg == "--plain");
+    let Some(root) = package_root() else {
+        return missing_engine(plain);
+    };
+    let mut command = python_command(&root);
     command.args(["-B", "-m", "chorastra"]).args(args);
-    launch(command)
+    launch(command, plain)
 }
 
 /// Run a module of the engine for one part of the work, and return its numeric exit status.
 pub fn run_code(module: &str, args: &[String]) -> u8 {
-    let mut command = command();
+    let plain = args.iter().take_while(|arg| arg.as_str() != "--").any(|arg| arg == "--plain");
+    let Some(root) = package_root() else {
+        let _ = missing_engine(plain);
+        return 2;
+    };
+    let mut command = python_command(&root);
     match command.args(["-B", "-m", module]).args(args).status() {
         Ok(status) => status.code().and_then(|code| u8::try_from(code).ok()).unwrap_or(1),
-        Err(error) => {
-            let _ = failed(error);
-            1
+        Err(_) => {
+            let _ = missing_engine(plain);
+            2
         }
     }
 }
 
 #[cfg(unix)]
-fn launch(mut command: Command) -> ExitCode {
+fn launch(mut command: Command, plain: bool) -> ExitCode {
     use std::os::unix::process::CommandExt;
-    failed(command.exec())
+    let _ = command.exec();
+    missing_engine(plain)
 }
 
 #[cfg(windows)]
-fn launch(mut command: Command) -> ExitCode {
+fn launch(mut command: Command, plain: bool) -> ExitCode {
     // Ctrl+C reaches both programs. The engine decides what it means; this one waits for its answer.
     unsafe extern "system" fn keep_waiting(_event: u32) -> i32 {
         1
@@ -99,11 +105,12 @@ fn launch(mut command: Command) -> ExitCode {
     match command.status() {
         // Exit codes above 255 are Windows errors of the engine; any of them means failure.
         Ok(status) => ExitCode::from(u8::try_from(status.code().unwrap_or(1)).unwrap_or(1)),
-        Err(error) => failed(error),
+        Err(_) => missing_engine(plain),
     }
 }
 
-fn failed(error: std::io::Error) -> ExitCode {
-    eprintln!("Chorastra: Python could not start ({error}).");
-    ExitCode::from(1)
+fn missing_engine(plain: bool) -> ExitCode {
+    let home = crate::config::home();
+    let texts = crate::messages::Texts::of(crate::config::language(&home));
+    crate::commands::refuse(texts.get("err_python_engine_missing"), texts, plain)
 }

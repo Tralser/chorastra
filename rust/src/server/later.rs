@@ -133,7 +133,8 @@ fn argv_of(session: &Session, home: &Path, kind: &str, body: &Map<String, Value>
 /// The command according to the engine, or why the message cannot go out: a file that is gone, a provider that was
 /// removed. Nothing when the engine does not answer.
 fn ask_engine(home: &Path, id: i64) -> Option<Result<Vec<String>, String>> {
-    let mut command = engine::command();
+    let root = engine::package_root()?;
+    let mut command = engine::python_command(&root);
     command.args(["-B", "-m", "chorastra.scheduled_command", &id.to_string()]).env("CHORASTRA_HOME", home);
     let answer = wait_for(command, ENGINE, true).filter(|answer| answer.code == Some(0))?;
     let answer: Value = serde_json::from_str(&answer.output).ok()?;

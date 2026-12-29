@@ -112,10 +112,12 @@ pub fn run_on_terminal(home: &Path, data: &Value) -> Option<bool> {
         let mut out = stdout().lock();
         let _ = out.write_all(format!("{}{end}", line.replace('\n', end)).as_bytes()).and_then(|()| out.flush());
     };
-    // The engine says why a model cannot be added.
+    // Run `setup --add-local` natively first, falling back to Python only if it defers.
     let add_local = |home: &Path, model: &str| {
         save_local(home, model).or_else(|| {
-            engine::run_code("chorastra", &["setup".into(), "--add-local".into(), model.into()]);
+            if crate::outcome::finish(super::setup::setup(&["--add-local", model], home, false), home, false).is_none() {
+                engine::run_code("chorastra", &["setup".into(), "--add-local".into(), model.into()]);
+            }
             None
         })
     };
