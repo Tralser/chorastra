@@ -50,7 +50,7 @@ pub fn read(session: &Session, home: &Path, project: &str) -> super::ApiAnswer<V
         .cloned()
         .unwrap_or_else(|| Value::String(String::new()));
     let budget = session.settings.get("session_budget").cloned().unwrap_or_else(|| Value::String("normal".to_owned()));
-    let version = engine::version().ok_or(super::ApiErr::Defer)?;
+    let version = engine::version();
     let preferences = model_preferences(session, project).ok_or(super::ApiErr::Defer)?;
     Ok(json!({
         "project": project,

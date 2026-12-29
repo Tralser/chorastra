@@ -184,9 +184,9 @@ pub fn render_banner(state: &ConsoleState, session: &Session, home: &Path, acces
         None => theme.style(texts.get("console_no_folder"), Tone::Faint),
     };
     let where_now = format!("{}{}{}", theme.bold(&state.project, Tone::Cream), theme.dot(), theme.style(&state.session, Tone::Muted));
-    let version = engine::version().unwrap_or_default();
+    let version = engine::version();
     let facts = [
-        format!("{}  {}", theme.bold("Chorastra", Tone::BrassBright), theme.style(&version, Tone::Faint)),
+        format!("{}  {}", theme.bold("Chorastra", Tone::BrassBright), theme.style(version, Tone::Faint)),
         theme.style(texts.get("console_banner_tagline"), Tone::Muted),
         String::new(),
         fact("local_label", &local),

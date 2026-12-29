@@ -20,14 +20,9 @@ pub fn package_root() -> Option<PathBuf> {
     }
 }
 
-/// The version that the source declares.
-pub fn version() -> Option<String> {
-    let project = std::fs::read_to_string(package_root()?.join("pyproject.toml")).ok()?;
-    let table = project.split_once("[project]")?.1.split("\n[").next()?.to_owned();
-    let field = |name: &str| {
-        table.lines().find_map(|line| Some(line.strip_prefix(name)?.trim().strip_prefix('=')?.trim().trim_matches('"').to_owned()))
-    };
-    field("version").filter(|_| field("name").as_deref() == Some("chorastra"))
+/// The version compiled from `rust/Cargo.toml` (tested to match `pyproject.toml`).
+pub fn version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
 }
 
 /// The interpreter that runs the engine.

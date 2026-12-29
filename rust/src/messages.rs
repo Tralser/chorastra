@@ -4,8 +4,7 @@ use std::sync::OnceLock;
 
 use serde_json::{Map, Value};
 
-const ENGLISH: &str = include_str!("../../chorastra/messages_en.json");
-const SPANISH: &str = include_str!("../../chorastra/messages_es.json");
+use crate::assets;
 
 pub struct Texts {
     entries: Map<String, Value>,
@@ -21,7 +20,9 @@ impl Texts {
 
     fn new(language: &str) -> Self {
         let spanish = language == "es";
-        let entries = serde_json::from_str(if spanish { SPANISH } else { ENGLISH });
+        let file = if spanish { "messages_es.json" } else { "messages_en.json" };
+        let raw = assets::text(file).expect("the message catalog is bundled at compile time");
+        let entries = serde_json::from_str(&raw);
         Texts { entries: entries.expect("the texts are checked when the program is built"), spanish }
     }
 

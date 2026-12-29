@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 use serde_json::{Map, Value};
 
-const RAW_SPEC: &str = include_str!("../../../chorastra/cli_commands.json");
+use crate::assets;
 
 pub(crate) struct Spec {
     pub help_groups: Vec<HelpGroup>,
@@ -96,7 +96,10 @@ pub(crate) struct ActionSpec {
 impl Spec {
     pub(crate) fn load() -> &'static Self {
         static SPEC: OnceLock<Spec> = OnceLock::new();
-        SPEC.get_or_init(|| parse_spec(RAW_SPEC))
+        SPEC.get_or_init(|| {
+            let raw = assets::text("cli_commands.json").expect("cli_commands.json is bundled at compile time");
+            parse_spec(&raw)
+        })
     }
 
     pub(crate) fn tr<'a>(&'a self, text: &'a str, spanish: bool) -> &'a str {

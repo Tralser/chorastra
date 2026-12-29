@@ -153,7 +153,7 @@ impl Server {
                 if !self.is_own_origin(request) {
                     return refuse(403, "sec_origin_rejected");
                 }
-                if let Some(page) = pages::serve(&self.package, config::language(&self.home), path) {
+                if let Some(page) = pages::serve(Some(&self.package), config::language(&self.home), path) {
                     return Ok(page);
                 }
                 if !self.has_token(request) {

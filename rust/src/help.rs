@@ -52,10 +52,7 @@ pub fn handle_early(words: &[&str], tty: bool) -> Option<ExitCode> {
             let theme = Theme::for_stdout(plain);
             Some(write_out(&render::render_subcommand(spec, parser, summary_key, texts, spanish, &theme)))
         }
-        Outcome::ShowVersion => {
-            let version = engine::version()?;
-            Some(write_out(&format!("chorastra {version}\n")))
-        }
+        Outcome::ShowVersion => Some(write_out(&format!("chorastra {}\n", engine::version()))),
         Outcome::Valid | Outcome::Error(_) | Outcome::Defer => None,
     }
 }
@@ -83,10 +80,7 @@ pub fn check_error(words: &[&str]) -> Option<ExitCode> {
             let theme = Theme::for_stdout(plain);
             Some(write_out(&render::render_subcommand(spec, parser, summary_key, texts, spanish, &theme)))
         }
-        Outcome::ShowVersion => {
-            let version = engine::version()?;
-            Some(write_out(&format!("chorastra {version}\n")))
-        }
+        Outcome::ShowVersion => Some(write_out(&format!("chorastra {}\n", engine::version()))),
         Outcome::Valid | Outcome::Defer => None,
     }
 }

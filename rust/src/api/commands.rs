@@ -20,7 +20,7 @@ use crate::session::Session;
 use crate::text::{is_blank, is_space, length, lines};
 
 static TABLE: LazyLock<Value> =
-    LazyLock::new(|| serde_json::from_str(include_str!("../../../chorastra/commands.json")).unwrap_or_default());
+    LazyLock::new(|| crate::assets::text("commands.json").and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default());
 
 const USUAL_PATIENCE: u64 = 60;
 const NUMBER_MAX: u64 = 10_000_000;

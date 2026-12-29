@@ -1,4 +1,4 @@
-//! The window itself: its pages, scripts and texts, always read from the engine's folder so that edits show on reload.
+//! The window itself: its pages, scripts and texts, read from disk inside a checkout or from the bundled copy.
 
 use std::path::Path;
 
@@ -6,6 +6,7 @@ use serde_json::{Map, Value, json};
 
 use super::http::Response;
 use super::socket::secret;
+use crate::assets;
 use crate::json::ascii_line;
 
 const SCRIPT: &str = "text/javascript; charset=utf-8";
@@ -37,13 +38,12 @@ fn asset(path: &str) -> Option<(&'static str, &'static str)> {
 }
 
 /// A page, script or image that needs no token. Nothing for any other address, or when a file is missing.
-pub fn serve(package: &Path, language: &str, path: &str) -> Option<Response> {
+pub fn serve(package: Option<&Path>, language: &str, path: &str) -> Option<Response> {
     if let Some((file, kind)) = asset(path) {
-        return Some(Response::new(200, kind, std::fs::read(package.join(file)).ok()?, None));
+        return Some(Response::new(200, kind, assets::bytes(package, file)?.into_owned(), None));
     }
-    let texts = || -> Option<Map<String, Value>> {
-        serde_json::from_slice(&std::fs::read(package.join(format!("messages_{language}.json"))).ok()?).ok()
-    };
+    let texts =
+        || -> Option<Map<String, Value>> { serde_json::from_slice(&assets::bytes(package, &format!("messages_{language}.json"))?).ok() };
     match path {
         "/messages.js" => Some(Response::new(200, SCRIPT, script(language, texts()?).into_bytes(), None)),
         "/" | "/clasica" => {
@@ -51,7 +51,9 @@ pub fn serve(package: &Path, language: &str, path: &str) -> Option<Response> {
             let file = if classic { "ui_page.html" } else { "ui_v2.html" };
             let mut texts = texts()?;
             texts.insert("document_language".into(), language.into());
-            let mut page = fill(&std::fs::read_to_string(package.join(file)).ok()?.replace("\r\n", "\n"), &texts)?;
+            let raw = assets::bytes(package, file)?;
+            let template = std::str::from_utf8(&raw).ok()?;
+            let mut page = fill(&template.replace("\r\n", "\n"), &texts)?;
             let nonce = if classic { Some(secret().ok()?) } else { None };
             if let Some(nonce) = &nonce {
                 page = page.replacen("<script>", &format!("<script nonce=\"{nonce}\">"), 1);
