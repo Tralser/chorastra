@@ -188,13 +188,116 @@ pub fn median(values: &[f64]) -> Option<f64> {
     Some((values[last / 2] + values[last.div_ceil(2)]) / 2.0)
 }
 
-/// Six digits at most, without zeros at the end. Only for numbers that need no exponent.
-pub fn short_number(value: f64) -> Option<String> {
-    let rounded: f64 = format!("{value:.5e}").parse().ok()?;
-    if rounded == 0.0 {
-        return Some("0".into());
+/// Format a number identically to Python's `{value:g}` (6 significant digits, trimming trailing zeros).
+pub fn short_number(value: f64) -> String {
+    if value.is_nan() {
+        return "nan".into();
     }
-    (1e-4..1e6).contains(&rounded).then(|| rounded.to_string())
+    if value.is_infinite() {
+        return if value.is_sign_negative() { "-inf" } else { "inf" }.into();
+    }
+    if value == 0.0 {
+        return if value.is_sign_negative() { "-0" } else { "0" }.into();
+    }
+    let sign = if value.is_sign_negative() { "-" } else { "" };
+    let sci = format!("{:.5e}", value.abs());
+    let Some((mant, exp_str)) = sci.split_once('e') else {
+        return format!("{sign}{}", value.abs());
+    };
+    let exp: i32 = exp_str.parse().unwrap_or(0);
+    if (-4..6).contains(&exp) {
+        let rounded: f64 = sci.parse().unwrap_or_else(|_| value.abs());
+        format!("{sign}{rounded}")
+    } else {
+        let trimmed = mant.trim_end_matches('0').trim_end_matches('.');
+        let esign = if exp < 0 { '-' } else { '+' };
+        format!("{sign}{trimmed}e{esign}{:02}", exp.unsigned_abs())
+    }
+}
+
+fn normalize_decimal_digits(s: &str) -> String {
+    s.chars().map(|ch| decimal_digit(ch).map_or(ch, |d| (b'0' + d) as char)).collect()
+}
+
+fn valid_underscore_digits(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.is_empty() || !bytes[0].is_ascii_digit() || !bytes[bytes.len() - 1].is_ascii_digit() {
+        return false;
+    }
+    let mut prev_under = false;
+    for &b in bytes {
+        if b == b'_' {
+            if prev_under {
+                return false;
+            }
+            prev_under = true;
+        } else if b.is_ascii_digit() {
+            prev_under = false;
+        } else {
+            return false;
+        }
+    }
+    true
+}
+
+/// Whether `s` is accepted by Python's `int(s)` (base 10, including Unicode whitespace/digits and `_` separators).
+pub fn is_py_int_str(s: &str) -> bool {
+    let trimmed = s.trim_matches(is_space);
+    let body = trimmed.strip_prefix(['+', '-']).unwrap_or(trimmed);
+    valid_underscore_digits(&normalize_decimal_digits(body))
+}
+
+/// Parse a Python base-10 integer string into `i64` (returns `None` on invalid syntax or `i64` overflow).
+pub fn parse_py_int(s: &str) -> Option<i64> {
+    let trimmed = s.trim_matches(is_space);
+    let (neg, body) = match trimmed.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, trimmed.strip_prefix('+').unwrap_or(trimmed)),
+    };
+    let norm = normalize_decimal_digits(body);
+    if !valid_underscore_digits(&norm) {
+        return None;
+    }
+    let digits: String = norm.chars().filter(|&c| c != '_').collect();
+    if neg { format!("-{digits}").parse().ok() } else { digits.parse().ok() }
+}
+
+/// Parse a Python `float(s)` string (including Unicode whitespace/digits, `_` separators, `inf`, `infinity`, `nan`).
+pub fn parse_py_float(s: &str) -> Option<f64> {
+    let trimmed = s.trim_matches(is_space);
+    let (neg, body) = match trimmed.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, trimmed.strip_prefix('+').unwrap_or(trimmed)),
+    };
+    match body.to_ascii_lowercase().as_str() {
+        "inf" | "infinity" => return Some(if neg { f64::NEG_INFINITY } else { f64::INFINITY }),
+        "nan" => return Some(f64::NAN),
+        _ => {}
+    }
+    let norm = normalize_decimal_digits(body);
+    let (mantissa, exp) = match norm.find(['e', 'E']) {
+        Some(pos) => (&norm[..pos], Some(&norm[pos + 1..])),
+        None => (norm.as_str(), None),
+    };
+    if let Some(e) = exp {
+        let e_digits = e.strip_prefix(['+', '-']).unwrap_or(e);
+        if !valid_underscore_digits(e_digits) {
+            return None;
+        }
+    }
+    let mant_ok = match mantissa.split_once('.') {
+        None => valid_underscore_digits(mantissa),
+        Some(("", "")) => false,
+        Some((int_part, "")) => valid_underscore_digits(int_part),
+        Some(("", frac_part)) => valid_underscore_digits(frac_part),
+        Some((int_part, frac_part)) => valid_underscore_digits(int_part) && valid_underscore_digits(frac_part),
+    };
+    if !mant_ok {
+        return None;
+    }
+    let clean: String = norm.chars().filter(|&c| c != '_').collect();
+    let parsed: f64 = if neg { format!("-{clean}").parse().ok()? } else { clean.parse().ok()? };
+    Some(parsed)
 }
 
 pub fn length(text: &str) -> usize {
@@ -231,10 +334,15 @@ mod tests {
     #[test]
     fn numbers_are_shortened() {
         assert_eq!(
-            [7.0, 3.456_789_1, 0.5, 0.0, 999_999.4].map(short_number),
-            ["7", "3.45679", "0.5", "0", "999999"].map(|n| Some(n.into()))
+            [7.0, 3.456_789_1, 0.5, 0.0, 999_999.4, 999_999.6, 1e-5, -5.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN].map(short_number),
+            ["7", "3.45679", "0.5", "0", "999999", "1e+06", "1e-05", "-5", "inf", "-inf", "nan"].map(str::to_owned)
         );
-        assert_eq!([999_999.6, 1e-5, -1.0].map(short_number), [None, None, None]);
+        assert_eq!(parse_py_int(" 1_0 "), Some(10));
+        assert_eq!(parse_py_int("+٥_٠"), Some(50));
+        assert_eq!(parse_py_int("abc"), None);
+        assert_eq!(parse_py_float(" -1_0.5 "), Some(-10.5));
+        assert_eq!(parse_py_float("-inf"), Some(f64::NEG_INFINITY));
+        assert!(parse_py_float("NaN").unwrap().is_nan());
         assert_eq!((median(&[3.0, 1.0, 2.0]), median(&[4.0, 1.0]), median(&[])), (Some(2.0), Some(2.5), None));
     }
 

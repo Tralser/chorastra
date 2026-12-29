@@ -6,9 +6,9 @@ use super::given::Given;
 use super::{Session, title};
 use crate::clock::{date, days, midnight};
 use crate::db::{Cell, Db};
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, Defer, Stop, py_repr_str};
 use crate::term::{Row, Theme, Tone, visible_len};
-use crate::text::squeeze;
+use crate::text::{is_py_int_str, parse_py_int, squeeze};
 
 const SESSION: &str = "json_extract(meta,'$.session')";
 const PROJECT: &str = "json_extract(meta,'$.project')";
@@ -21,7 +21,7 @@ struct ListArgs {
 }
 
 /// Parse `YYYY-MM-DD` (also accepting single-digit month/day like Python's `strptime`), refusing invalid dates and
-/// deferring calendar years outside the local-time range.
+/// dates outside the OS local-time range.
 pub fn parse_since(home: &Path, text: &str) -> Answer<f64> {
     let mut parts = text.split('-');
     let (Some(y), Some(m), Some(d), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
@@ -38,10 +38,7 @@ pub fn parse_since(home: &Path, text: &str) -> Answer<f64> {
     if !(1..=9999).contains(&year) || !(1..=12).contains(&month) || !(1..=31).contains(&day) || date(count) != (year, month, day) {
         return Err(Stop::install(home, "cli_err_invalid_date", &[]));
     }
-    if !(1971..3000).contains(&year) {
-        return Err(Stop::Defer);
-    }
-    midnight(count).defer()
+    midnight(count).ok_or_else(|| Stop::install(home, "cli_err_invalid_date", &[]))
 }
 
 pub fn list_cmd(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
@@ -54,7 +51,13 @@ pub fn list_cmd(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
     ];
     let given = Given::parse_raw(words, 0..=0, &known).defer()?;
     let count = match given.one("count") {
-        Some(raw) => raw.parse::<i64>().defer()?,
+        Some(raw) => match parse_py_int(raw) {
+            Some(n) => n,
+            None if is_py_int_str(raw) => {
+                return Err(Stop::install(home, "err_invalid_field", &[("field", "limit"), ("value", &py_repr_str(raw))]));
+            }
+            None => return Err(Stop::Defer),
+        },
         None => 15,
     };
     let session = Session::open_checked(home)?;
@@ -67,9 +70,7 @@ pub fn list_cmd(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
 }
 
 pub fn sessions_cmd(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
-    if !words.is_empty() {
-        return Err(Stop::Defer);
-    }
+    let _ = Given::parse_raw(words, 0..=0, &[]).defer()?;
     let session = Session::open_checked(home)?;
     sessions(&session, &Theme::for_stdout(plain)).defer()
 }
@@ -207,6 +208,8 @@ mod tests {
         for bad in ["today", "2026-13-01", "2026-02-30", "2026/01/01", "2026-01-01x"] {
             assert!(matches!(parse_since(&home, bad), Err(Stop::Refuse(_))), "{bad:?}");
         }
-        assert_eq!(parse_since(&home, "1969-12-31"), Err(Stop::Defer));
+        assert!(parse_since(&home, "1969-12-31").is_ok());
+        #[cfg(windows)]
+        assert!(matches!(parse_since(&home, "0999-01-01"), Err(Stop::Refuse(_))));
     }
 }

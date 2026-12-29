@@ -95,8 +95,7 @@ fn number(text: &str, range: std::ops::Range<usize>) -> Option<i64> {
 fn day_count(text: &str) -> Option<i64> {
     let (year, month, day) = (number(text, 0..4)?, number(text, 5..7)?, number(text, 8..10)?);
     let count = days(year, month, day);
-    // The C library of Windows knows no local time before 1970.
-    let exists = (1971..3000).contains(&year) && date(count) == (year, month, day);
+    let exists = (1..=9999).contains(&year) && date(count) == (year, month, day);
     (exists && text.as_bytes()[4] == b'-' && text.as_bytes()[7] == b'-').then_some(count)
 }
 
@@ -196,11 +195,64 @@ fn local(at: i64) -> Option<i64> {
         }
     };
     let field = i64::from;
-    filled.then(|| {
-        days(field(parts.year) + 1900, field(parts.month) + 1, field(parts.day)) * DAY
-            + field(parts.hour) * 3600
-            + field(parts.minute) * 60
-            + field(parts.second)
+    if filled {
+        return Some(
+            days(field(parts.year) + 1900, field(parts.month) + 1, field(parts.day)) * DAY
+                + field(parts.hour) * 3600
+                + field(parts.minute) * 60
+                + field(parts.second),
+        );
+    }
+    #[cfg(windows)]
+    {
+        win_local(at)
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// Fallback local-time conversion on Windows for dates before 1970 (`1601-01-01`..`9999-12-31`), matching CPython's
+/// `FILETIME`-backed `datetime.timestamp()` range.
+#[cfg(windows)]
+fn win_local(at: i64) -> Option<i64> {
+    const EPOCH_OFFSET: i64 = 11_644_473_600;
+    #[repr(C)]
+    #[derive(Default)]
+    struct SystemTime {
+        year: u16,
+        month: u16,
+        day_of_week: u16,
+        day: u16,
+        hour: u16,
+        minute: u16,
+        second: u16,
+        milliseconds: u16,
+    }
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileTime {
+        low: u32,
+        high: u32,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn FileTimeToSystemTime(ft: *const FileTime, st: *mut SystemTime) -> i32;
+        fn SystemTimeToTzSpecificLocalTime(tz: *const std::ffi::c_void, utc: *const SystemTime, local: *mut SystemTime) -> i32;
+    }
+    let ticks = u64::try_from(at.checked_add(EPOCH_OFFSET)?).ok()?.checked_mul(10_000_000)?;
+    let ft = FileTime { low: ticks as u32, high: (ticks >> 32) as u32 };
+    let (mut utc_st, mut local_st) = (SystemTime::default(), SystemTime::default());
+    // SAFETY: valid POD structs with null timezone pointer meaning the system's current timezone.
+    let ok = unsafe {
+        FileTimeToSystemTime(&ft, &mut utc_st) != 0 && SystemTimeToTzSpecificLocalTime(std::ptr::null(), &utc_st, &mut local_st) != 0
+    };
+    ok.then(|| {
+        days(i64::from(local_st.year), i64::from(local_st.month), i64::from(local_st.day)) * DAY
+            + i64::from(local_st.hour) * 3600
+            + i64::from(local_st.minute) * 60
+            + i64::from(local_st.second)
     })
 }
 

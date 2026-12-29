@@ -3,9 +3,46 @@
 use std::ops::RangeInclusive;
 
 use super::value;
+use crate::text::is_digit;
 
 /// An option as it is written, the name it goes by, and whether it takes a value.
 pub type Known = (&'static str, &'static str, bool);
+
+/// Resolve a flag token against `known`, supporting exact matches, unambiguous `--` long prefixes,
+/// `--opt=val`, and glued short options (`-n5`, `-pclaude`) matching Python's `argparse`.
+pub fn resolve_flag<'a>(word: &'a str, known: &[Known]) -> Option<(&'static str, bool, Option<&'a str>)> {
+    if word.starts_with("--") {
+        let (flag, joined) = word.split_once('=').map_or((word, None), |(f, v)| (f, Some(v)));
+        if let Some(&(_, name, takes)) = known.iter().find(|&&(w, ..)| w == flag) {
+            return Some((name, takes, joined));
+        }
+        let mut matches = known.iter().filter(|&&(w, ..)| w.starts_with("--") && w.starts_with(flag));
+        let first = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        return Some((first.1, first.2, joined));
+    }
+    if !word.starts_with('-') || word.len() < 2 {
+        return None;
+    }
+    if let Some(&(_, name, takes)) = known.iter().find(|&&(w, ..)| w == word) {
+        return Some((name, takes, None));
+    }
+    let short = &word[..2];
+    if let Some(&(_, name, takes)) = known.iter().find(|&&(w, ..)| w == short) {
+        let rest = &word[2..];
+        let joined = rest.strip_prefix('=').unwrap_or(rest);
+        return takes.then_some((name, true, Some(joined)));
+    }
+    None
+}
+
+/// Whether `word` is treated by Python's `argparse` as an ordinary value rather than a flag
+/// (anything not starting with `-`, bare `"-"`, or a negative number literal like `-5` / `-.5`).
+pub fn is_value_token(word: &str) -> bool {
+    !word.starts_with('-') || word == "-" || is_negative_number(word)
+}
 
 #[derive(Default, Debug, PartialEq)]
 pub struct Given<'a> {
@@ -19,8 +56,8 @@ impl<'a> Given<'a> {
         Self::parse_inner(words, places, known, false)
     }
 
-    /// Like `parse`, but accepts empty positional/option strings and negative number values so commands can explain
-    /// runtime policy refusals instead of deferring empty or negative inputs to Python.
+    /// Like `parse`, but accepts empty positional/option strings, bare `"-"`, negative number values,
+    /// glued short flags, and unambiguous long option abbreviations matching Python's `argparse`.
     pub fn parse_raw(words: &[&'a str], places: RangeInclusive<usize>, known: &[Known]) -> Option<Self> {
         Self::parse_inner(words, places, known, true)
     }
@@ -33,18 +70,17 @@ impl<'a> Given<'a> {
                 out.places.extend(words.by_ref());
                 break;
             }
-            if !word.starts_with('-') || (raw && is_negative_number(word)) {
+            if !word.starts_with('-') || (raw && (word == "-" || is_negative_number(word))) {
                 out.places.push(if raw { word } else { value(word)? });
                 continue;
             }
-            let (name, joined) = word.split_once('=').map_or((word, None), |(name, text)| (name, Some(text)));
-            let (_, name, takes) = known.iter().find(|(written, ..)| *written == name)?;
+            let (name, takes, joined) = resolve_flag(word, known)?;
             let text = match (takes, joined) {
                 (true, Some(text)) if raw => text,
                 (true, Some(text)) => Some(text).filter(|text| !text.is_empty())?,
                 (true, None) if raw => {
                     let next = words.next()?;
-                    if next.starts_with('-') && !is_negative_number(next) {
+                    if !is_value_token(next) {
                         return None;
                     }
                     next
@@ -73,13 +109,19 @@ impl<'a> Given<'a> {
     }
 }
 
-/// Negative number literals (`-1`, `-3.5`, `-.5`) that Python's `argparse` treats as values rather than flags.
+/// Negative number literals (`-1`, `-3.5`, `-.5`, Unicode digits) that Python's `argparse` treats as values rather than flags.
 pub fn is_negative_number(word: &str) -> bool {
     let Some(rest) = word.strip_prefix('-') else { return false };
-    !rest.is_empty()
-        && rest.bytes().all(|b| b.is_ascii_digit() || b == b'.')
-        && rest.bytes().filter(|&b| b == b'.').count() <= 1
-        && rest.bytes().any(|b| b.is_ascii_digit())
+    if rest.is_empty() {
+        return false;
+    }
+    if rest.chars().all(is_digit) {
+        return true;
+    }
+    if let Some((left, right)) = rest.split_once('.') {
+        return !right.is_empty() && left.chars().all(is_digit) && right.chars().all(is_digit);
+    }
+    false
 }
 
 #[cfg(test)]

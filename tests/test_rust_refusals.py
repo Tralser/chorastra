@@ -1059,9 +1059,6 @@ class TestDeferredCases(SameSteps):
                     "config": {"language": lang},
                     "files": {"plain_dir/a.txt": b"hi\n"},
                     "steps": [
-                        ["note", "close", "abc", ENGINE],
-                        ["memory", "accept", "abc", ENGINE],
-                        ["permissions", "web", "--threshold", "abc", ENGINE],
                         ["project", "web", "--instructions", "@/no-such-file.md", ENGINE],
                         ["context", "--repo", "@/plain_dir", "auto", ENGINE],
                     ],

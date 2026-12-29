@@ -7,7 +7,6 @@ use serde_json::Value;
 
 use super::setup::{client_label, save_language, save_local, save_paid};
 use crate::config::language;
-use crate::engine;
 use crate::json::is_set;
 use crate::messages::Texts;
 use crate::setup::OLLAMA;
@@ -112,15 +111,7 @@ pub fn run_on_terminal(home: &Path, data: &Value) -> Option<bool> {
         let mut out = stdout().lock();
         let _ = out.write_all(format!("{}{end}", line.replace('\n', end)).as_bytes()).and_then(|()| out.flush());
     };
-    // Run `setup --add-local` natively first, falling back to Python only if it defers.
-    let add_local = |home: &Path, model: &str| {
-        save_local(home, model).or_else(|| {
-            if crate::outcome::finish(super::setup::setup(&["--add-local", model], home, false), home, false).is_none() {
-                engine::run_code("chorastra", &["setup".into(), "--add-local".into(), model.into()]);
-            }
-            None
-        })
-    };
+    let add_local = |home: &Path, model: &str| save_local(home, model);
     interactive_steps(home, data, &mut read_line, &mut say, &add_local)
 }
 

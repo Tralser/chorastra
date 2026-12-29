@@ -11,11 +11,11 @@ use super::{Session, reported};
 use crate::clock::now;
 use crate::db::{Cell, Db};
 use crate::json::{float, from_cell, is_set, object, pretty};
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, Defer};
 use crate::plans::round;
 use crate::quality::suggestions;
 use crate::term::{Icon, NAME_WIDTH, Row, Theme, Tone};
-use crate::text::{decimals, is_space, short_number, thousands};
+use crate::text::{decimals, parse_py_float, short_number, thousands};
 
 const DAY: f64 = 86_400.0;
 const PAID: [&str; 4] = ["codex", "agy", "agy-claude", "claude"];
@@ -31,28 +31,38 @@ pub fn cmd_report(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
     ];
     let given = Given::parse_raw(words, 0..=0, &known).defer()?;
     let mut days = match given.one("days") {
-        Some(raw) => {
-            let val: f64 = raw.trim_matches(is_space).parse().defer()?;
-            if !val.is_finite() || val < 0.0 {
-                return Err(Stop::Defer);
-            }
-            Some(val)
-        }
+        Some(raw) => Some(parse_py_float(raw).defer()?),
         None => None,
     };
     let session = Session::open_checked(home)?;
     if let Some(raw) = given.one("since").filter(|s| !s.is_empty()) {
         let ts = parse_since(home, raw)?;
-        let span = (now() - ts) / DAY;
-        if span <= 0.0 {
-            return Err(Stop::Defer);
-        }
-        days = Some(span);
+        days = Some((now() - ts) / DAY);
     }
-    let days_val = days.map_or(json!(7), Value::from);
-    let title = short_number(days_val.as_f64().defer()?).defer()?;
-    let rep = build(&session, days_val).defer()?;
-    if given.has("json") { Ok(pretty(&rep)) } else { draw(&rep, &title, &session, &Theme::for_stdout(plain)).defer() }
+    let days_f64 = days.unwrap_or(7.0);
+    let title = short_number(days_f64);
+    let days_val = match days {
+        None => json!(7),
+        Some(v) if v.is_finite() => Value::from(v),
+        Some(_) => Value::Null,
+    };
+    let rep = build_for(&session, days_f64, days_val).defer()?;
+    if given.has("json") {
+        let mut rendered = pretty(&rep);
+        if !days_f64.is_finite() {
+            let token = if days_f64.is_nan() {
+                "NaN"
+            } else if days_f64.is_sign_negative() {
+                "-Infinity"
+            } else {
+                "Infinity"
+            };
+            rendered = rendered.replacen("\"dias\": null", &format!("\"dias\": {token}"), 1);
+        }
+        Ok(rendered)
+    } else {
+        draw(&rep, &title, &session, &Theme::for_stdout(plain)).defer()
+    }
 }
 
 /// The verdict of a task and who gave it. Without one, a task whose answers were judged is as good as the best of them.
@@ -140,7 +150,12 @@ struct Task {
 }
 
 pub fn build(session: &Session, days: Value) -> Option<Value> {
-    let (db, length) = (&session.db, days.as_f64()?);
+    let length = days.as_f64()?;
+    build_for(session, length, days)
+}
+
+fn build_for(session: &Session, length: f64, days: Value) -> Option<Value> {
+    let db = &session.db;
     let since = now() - length * DAY;
     let sql = "SELECT id, kind, status, meta, json_extract(meta, '$.automatic_audit') automatic_audit FROM tasks WHERE created_at>=? AND EXISTS \
                (SELECT 1 FROM attempts WHERE task_id=tasks.id AND simulated=0)";
@@ -228,10 +243,11 @@ pub fn build(session: &Session, days: Value) -> Option<Value> {
     }
     let answered = local_ok + paid_ok;
     let saved = (full - sent).max(0);
+    let suggest_days = if length.is_nan() { f64::NAN } else { length.max(30.0) };
     Some(json!({
         "dias": days, "tareas_reales": real.len(), "por_estado": by_status, "por_tipo": by_kind,
         "aceptadas": accepted, "rechazadas": rejected, "veredictos_por": by_source,
-        "sugerencias": suggestions(db, session.texts, length.max(30.0))?,
+        "sugerencias": suggestions(db, session.texts, suggest_days)?,
         "calibracion": {"ambos": both, "coinciden": agree}, "completadas_sin_revisar": unreviewed,
         "fallos": failures, "uso": usage,
         "auditorias_automaticas": {

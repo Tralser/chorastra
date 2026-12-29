@@ -16,7 +16,7 @@ use crate::messages::Texts;
 use crate::outcome::{Answer, Defer, Stop};
 use crate::send::local::{Address, get, post};
 use crate::session::Session;
-use crate::setup::{Engine, detected, local_models, served, shown};
+use crate::setup::{Engine, detected, local_models, served_result, shown};
 use crate::term::{Icon, Row, Theme, Tone};
 use crate::text::{decimals, is_space, squeeze};
 
@@ -137,16 +137,27 @@ fn at_address(home: &Path, url: &str) -> Answer<Vec<Value>> {
     check_loopback_url(home, url)?;
     let Address { server, port, path, .. } = Address::of(url).defer()?;
     let excluded = owner_rules_checked(home, "excluded_local_models")?;
-    let ask = |style| served(&server, style, Duration::from_millis(2500), &|name| excluded.contains(&name.to_lowercase()));
     let styles = if port == 11434 || path.starts_with("/api") { ["ollama", "openai"] } else { ["openai", "ollama"] };
-    let (style, models) = styles.into_iter().find_map(|style| Some((style, ask(style)?))).defer()?;
-    let (name, label) = engine_of(port, style);
-    let show = |model: &String| {
-        let mut one = shown(&Engine { name, label, url: "", style }, model);
-        one["url"] = server.clone().into();
-        one
-    };
-    Ok(models.iter().map(show).collect())
+    let texts = Texts::of(crate::config::language(home));
+    let mut last_err = String::new();
+    for style in styles {
+        match served_result(&server, style, Duration::from_millis(2500), &|name| excluded.contains(&name.to_lowercase())) {
+            Ok(models) => {
+                let (name, label) = engine_of(port, style);
+                let show = |model: &String| {
+                    let mut one = shown(&Engine { name, label, url: "", style }, model);
+                    one["url"] = server.clone().into();
+                    one
+                };
+                return Ok(models.iter().map(show).collect());
+            }
+            Err(detail) => {
+                let key = if style == "ollama" { "err_ollama_list" } else { "err_openai_list" };
+                last_err = texts.with(key, &[("detail", &detail)]);
+            }
+        }
+    }
+    Err(Stop::refuse(texts, "cli_local_models_err_unreachable_url", &[("url", &server), ("error", &last_err)]))
 }
 
 fn engine_of(port: u16, style: &str) -> (&'static str, &'static str) {
@@ -271,20 +282,51 @@ fn tried(model: &Value, texts: &Texts) -> Option<Value> {
     } else {
         request["max_tokens"] = 16.into();
     }
-    let (status, body) = post(url, &request.to_string(), Duration::from_secs(20)).ok()?;
+    let (status, body) = match post(url, &request.to_string(), Duration::from_secs(20)) {
+        Ok(res) => res,
+        Err(err) => return Some(told(true, false, "", Some(err.to_string()))),
+    };
     let read = |most: u64| {
         let mut text = Vec::new();
-        std::io::Read::read_to_end(&mut std::io::Read::take(body, most), &mut text).ok().map(|_| text)
+        std::io::Read::read_to_end(&mut std::io::Read::take(body, most), &mut text).map(|_| text)
     };
     if status >= 400 {
-        let text = String::from_utf8_lossy(&read(300)?).trim_matches(is_space).to_owned();
+        let raw = read(300).unwrap_or_default();
+        let text = String::from_utf8_lossy(&raw).trim_matches(is_space).to_owned();
         let error = if text.is_empty() { format!("HTTP {status}") } else { format!("HTTP {status}: {text}") };
         return Some(told(true, false, "", Some(error)));
     }
-    let answer: Value = serde_json::from_slice(&read(1_000_000)?).ok().filter(|_| status == 200)?;
-    let reply = if is_ollama { &answer["message"] } else { &answer["choices"][0]["message"] };
-    let reply = squeeze(reply["content"].as_str()?);
-    (!reply.is_empty()).then(|| told(true, true, &reply.chars().take(80).collect::<String>(), None))
+    if status != 200 {
+        return Some(told(true, false, "", Some(format!("HTTP {status}"))));
+    }
+    let raw = match read(1_000_000) {
+        Ok(raw) => raw,
+        Err(err) => return Some(told(true, false, "", Some(err.to_string()))),
+    };
+    let answer: Value = match serde_json::from_slice(&raw) {
+        Ok(val) => val,
+        Err(err) => return Some(told(true, false, "", Some(err.to_string()))),
+    };
+    let reply_raw = if is_ollama {
+        answer.get("message").and_then(|m| m.get("content"))
+    } else {
+        answer
+            .get("choices")
+            .and_then(Value::as_array)
+            .and_then(|c| c.first())
+            .and_then(|c| c.get("message"))
+            .and_then(|m| m.get("content"))
+    };
+    let reply_text = match reply_raw {
+        None | Some(Value::Null) => String::new(),
+        Some(Value::String(s)) => s.clone(),
+        Some(other) => other.to_string(),
+    };
+    let reply = squeeze(reply_text.trim_matches(is_space));
+    if reply.is_empty() {
+        return Some(told(true, false, "", Some("empty response".into())));
+    }
+    Some(told(true, true, &reply.chars().take(80).collect::<String>(), None))
 }
 
 struct Show<'a> {

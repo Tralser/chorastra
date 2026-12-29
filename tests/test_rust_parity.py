@@ -172,9 +172,15 @@ class TestParity(Comparing):
 
     def test_everything_else_is_answered_by_the_engine(self):
         home = self.homes["en", 1]
-        self.assert_same([(home, args, {}) for args in (["--version"], [], ["list", "--help"], ["list", "-n", "x"], ["list", "--since", "2025-02-30"],
-                                                        ["show", "missing"], ["nonsense"], ["buscar", "año"], ["list", "--pend"],
-                                                        ["search", "a"], ["search", "--", "año"], ["search", "año", "--project", "a/b"], ["note", "show", "x"], ["memory", "brief", "--budget", "-1"])])
+        self.assert_same([(home, args, {"rust_only": True}) for args in (
+            ["--version"], [], ["list", "--help"], ["list", "-n", "x"], ["list", "--since", "2025-02-30"],
+            ["show", "missing"], ["nonsense"], ["buscar", "año"], ["list", "--pend"],
+            ["search", "a"], ["search", "--", "año"], ["search", "año", "--project", "a/b"],
+            ["memory", "brief", "--budget", "-1"],
+        )])
+        _, rust_bad = self.run_both(home, ["note", "show", "x"], rust_only=True)
+        self.assertEqual((rust_bad.returncode, rust_bad.stdout), (2, b""))
+        self.assertIn(b"Invalid note", rust_bad.stderr)
 
     def test_consulting_gives_the_same_bytes_without_the_engine(self):
         looks = ({}, {"COLUMNS": "40", "FORCE_COLOR": "1"}, {"COLUMNS": "93", "FORCE_COLOR": "1", "COLORTERM": "truecolor"}, {"COLUMNS": "200"})

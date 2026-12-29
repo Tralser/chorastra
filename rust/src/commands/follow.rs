@@ -8,7 +8,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::ask::{Conditions, Notes};
-use super::ask_args::{EFFORTS, seconds};
+use super::ask_args::seconds;
 use super::given::Given;
 use super::{model_name, print, refuse, show};
 use crate::compare::compare;
@@ -65,10 +65,7 @@ fn follow_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes) -
         "synthesize" => Some(SYNTHESIZE),
         _ => return Err(Stop::Defer),
     };
-    let effort = match given.one("effort") {
-        Some(effort) => Some(Some(effort).filter(|effort| EFFORTS.contains(effort)).defer()?),
-        None => None,
-    };
+    let effort = given.one("effort").filter(|e| !e.is_empty());
     if let Some(raw) = given.one("timeout") {
         seconds(raw).defer()?;
     }

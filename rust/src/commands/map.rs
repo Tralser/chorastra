@@ -4,24 +4,19 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use super::ask::Notes;
-use super::{print, value};
+use super::given::Given;
+use super::print;
 use crate::config::language;
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, Defer};
 use crate::send::files::Rules;
 use crate::term::{Theme, Tone};
 use crate::text::length;
 
 pub fn map(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
-    let (mut folder, mut target) = (".", None);
-    let mut args = args.iter();
-    while let Some(arg) = args.next() {
-        match *arg {
-            "--repo" => folder = value(args.next().defer()?).defer()?,
-            "--write" => target = Some(value(args.next().defer()?).defer()?),
-            _ => return Err(Stop::Defer),
-        }
-    }
+    let given = Given::parse_raw(args, 0..=0, &[("--repo", "repo", true), ("--write", "write", true)]).defer()?;
+    let folder = given.one("repo").filter(|s| !s.is_empty()).unwrap_or(".");
+    let target = given.one("write").filter(|s| !s.is_empty());
     let rules = Rules::read_checked(home)?;
     let map = crate::map::map(&rules, Path::new(folder)).defer()?;
     let Some(target) = target else { return Ok(print(&map)) };

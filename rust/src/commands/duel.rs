@@ -45,41 +45,45 @@ pub struct DuelArgs<'a> {
 
 impl<'a> DuelArgs<'a> {
     pub fn parse(words: &[&'a str]) -> Option<Self> {
-        let mut args = DuelArgs::default();
-        let mut words = words.iter().copied();
-        let mut given = Vec::new();
-        let mut only_text = false;
-        while let Some(word) = words.next() {
-            if only_text || !word.starts_with('-') {
-                given.push(Some(word).filter(|word| !word.contains('\0'))?);
-                continue;
-            }
-            let (name, joined) = word.split_once('=').map_or((word, None), |(name, value)| (name, Some(value)));
-            let mut raw_value = || joined.or_else(|| words.next().filter(|value| !value.starts_with('-')));
-            let mut value = || raw_value().filter(|value| !value.is_empty());
-            match name {
-                "--" | "--confirm-spend" | "--json" if joined.is_some() => return None,
-                "--" => only_text = true,
-                "--confirm-spend" => args.confirms = true,
-                "--json" => args.json = true,
-                "-p" | "--provider" => {
-                    let provider = raw_value()?;
-                    if !args.providers.contains(&provider) {
-                        args.providers.push(provider);
-                    }
-                }
-                "--data" => args.data = Some(raw_value()?),
-                "--timeout" => args.timeout = Some(seconds(value()?)?),
-                "--project" => args.project = Some(raw_value()?),
-                "--session" => args.session = Some(raw_value()?),
-                "--allow-path" => args.allowed.push(raw_value()?),
-                "--deny-path" => args.denied.push(raw_value()?),
-                _ => return None,
+        let known = [
+            ("--confirm-spend", "confirm", false),
+            ("--json", "json", false),
+            ("-p", "provider", true),
+            ("--provider", "provider", true),
+            ("--data", "data", true),
+            ("--timeout", "timeout", true),
+            ("--project", "project", true),
+            ("--session", "session", true),
+            ("--allow-path", "allow", true),
+            ("--deny-path", "deny", true),
+        ];
+        let given = super::given::Given::parse_raw(words, 2..=2, &known)?;
+        let mut providers = Vec::new();
+        for p in given.all("provider") {
+            if !providers.contains(&p) {
+                providers.push(p);
             }
         }
-        let [folder, task] = given[..] else { return None };
-        (args.folder, args.task) = (folder, task);
-        (!args.providers.is_empty()).then_some(args)
+        if providers.is_empty() {
+            return None;
+        }
+        let timeout = match given.one("timeout") {
+            Some(v) => Some(seconds(v)?),
+            None => None,
+        };
+        Some(DuelArgs {
+            folder: given.places[0],
+            task: given.places[1],
+            providers,
+            data: given.one("data"),
+            timeout,
+            project: given.one("project"),
+            session: given.one("session"),
+            confirms: given.has("confirm"),
+            allowed: given.all("allow").collect(),
+            denied: given.all("deny").collect(),
+            json: given.has("json"),
+        })
     }
 
     fn project(&self) -> &'a str {

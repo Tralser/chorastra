@@ -162,7 +162,15 @@ class TestSetup(Readiness):
             case("setup", "--check"), case("setup", "--json", config={"language": "es"}), case("setup", "--check", config={**nothing, "language": "es"}), case("setup", "--json", config=nothing), case("setup", "--check", "--plain", config=nothing, env={"STUB_MODE": "signed-out"}),
             case("setup", "--non-interactive", config={**nothing, "allow_commercial": True}, env={"STUB_MODE": "no-plan", "FORCE_COLOR": "1", "COLUMNS": "50"}), case("setup", "--check", env={"PATH": "C:\\nowhere" if os.name == "nt" else "/nowhere"}, config=nothing),
             case("setup", "--json", before=readings(("claude", "Claude / Weekly Limit Remaining", 60, 3), ("agy", "Gemini Models / Weekly Limit Remaining", 4, 2))),
-            case("setup", "--language", "es"), case("setup", "--idioma=en", "--json"), case("setup", "--language", "fr", engine=True, code=2), case("setup", "--add-local", "no-such-model:1b", "--language", "es", engine=True, code=2)])
+            case("setup", "--language", "es"), case("setup", "--idioma=en", "--json"), case("setup", "--language", "fr", engine=True, code=2)])
+        # Unreachable Ollama on `--add-local --language es`: Rust saves language, prints saved line, and refuses with `err_ollama_list` without Python.
+        home = self.home(config={"local_models": [], "allow_commercial": False})
+        _, out = self.ask([str(RUST)], home, ["setup", "--add-local", "no-such-model:1b", "--language", "es"], CHORASTRA_PYTHON="no-such-python")
+        self.assertEqual(out["code"], 2, out["err"])
+        self.assertIn("Español", out["out"])
+        self.assertIn("Ollama no devolvió una lista de modelos:", out["err"])
+        self.assertNotIn("{detail}", out["err"])
+        self.assertEqual(json.loads((home / "config.json").read_text(encoding="utf-8"))["language"], "es")
 
     def test_the_models_that_other_programs_serve(self):
         """The usual addresses, unless the user has something there. What is there is the same for both."""
@@ -210,7 +218,14 @@ class TestLocalModels(Readiness):
         steady = lambda *more, **rest: case("local-models", *more, config={**config, **rest.pop("config", {})}, **rest)
         self.compare([
             steady("test", "good"), steady("probar", "better", config={"language": "es"}), steady("test", "broken", code=1), steady("test", "off", code=1), steady("test", "off", "--json", code=1, config={"language": "es"}), steady("test", "good", "--json"),
-            steady("test", "silent", engine=True, code=1), steady("discover", url), steady("discover", f"{url}/api", "--json"), steady("discover", other), steady("discover", "http://127.0.0.1:9", engine=True, code=2)])
+            steady("test", "silent", code=1), steady("discover", url), steady("discover", f"{url}/api", "--json"), steady("discover", other)])
+        # Unreachable loopback URL on `local-models discover`: Rust refuses natively with catalog message without Python.
+        home = self.home(config=config)
+        _, out = self.ask([str(RUST)], home, ["local-models", "discover", "http://127.0.0.1:9"], CHORASTRA_PYTHON="no-such-python")
+        self.assertEqual(out["code"], 2, out["err"])
+        self.assertEqual(out["out"], "")
+        self.assertIn("No local model server responded at http://127.0.0.1:9: Ollama did not return a model", out["err"])
+        self.assertNotIn("{detail}", out["err"])
         asked = [json.dumps(each) for each in server.RequestHandlerClass.asked if each[1]["model"] != "silent"]
         self.assertEqual({asked.count(each) for each in asked}, {2, 4})
 

@@ -7,6 +7,12 @@ use crate::text::is_printable;
 
 /// The shortest decimal that reads back as the same number.
 pub fn float(value: f64) -> String {
+    if value.is_nan() {
+        return "nan".into();
+    }
+    if value.is_infinite() {
+        return if value.is_sign_negative() { "-inf" } else { "inf" }.into();
+    }
     let text = format!("{value:?}");
     match text.split_once('e') {
         Some((digits, power)) => {

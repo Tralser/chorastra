@@ -9,7 +9,7 @@ use crate::db::Cell;
 use crate::outcome::{Answer, Defer, Stop};
 use crate::send::quota::read_all;
 use crate::term::{DETAIL_COLUMN, Icon, NAME_WIDTH, Row, Theme, Tone};
-use crate::text::is_space;
+use crate::text::{is_space, parse_py_float};
 
 const DAY: f64 = 86_400.0;
 
@@ -28,7 +28,7 @@ pub fn cmd_quota(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
     }
     // Validate `--remaining` float syntax before Session/usage checks, matching argparse `type=float`.
     let remaining = match given.one("left") {
-        Some(raw) => Some(raw.trim_matches(is_space).parse::<f64>().defer()?),
+        Some(raw) => Some(parse_py_float(raw).defer()?),
         None => None,
     };
     let session = Session::open_checked(home)?;
@@ -40,22 +40,16 @@ pub fn cmd_quota(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
         if !(0.0..=100.0).contains(&left) {
             return Err(Stop::refuse(session.texts, "cli_err_quota_range", &[]));
         }
+        if let Some(at) = given.one("resets").filter(|at| !at.is_empty()).and_then(moment)
+            && on_calendar(at).is_none()
+        {
+            return Err(Stop::install(home, "cli_err_invalid_date", &[]));
+        }
         let state = if left <= session.reserve().defer()? { "limited" } else { "available" };
         let text = |name| given.one(name).map_or(Cell::Null, Cell::from);
         let source = given.one("source").unwrap_or("observación manual del usuario");
         let sql = "INSERT INTO quota_obs(provider,window,unit,remaining,resets_at,state,source,observed_at) VALUES(?,?,'%',?,?,?,?,?)";
         let cells = [provider.into(), text("window"), Cell::Real(left), text("resets"), state.into(), source.into(), Cell::Real(now())];
-        if !given.has("refresh") {
-            // Render inside the transaction so an unrenderable `resets_at` rolls back cleanly before deferring to Python.
-            return recorded(&session.db, || {
-                session.db.query(sql, &cells).ok()?;
-                quota(&session, &theme)
-            })
-            .defer();
-        }
-        if given.one("resets").is_some_and(|at| !at.is_empty() && moment(at).is_none()) {
-            return Err(Stop::Defer);
-        }
         recorded(&session.db, || {
             session.db.query(sql, &cells).ok()?;
             Some(String::new())
@@ -101,7 +95,7 @@ pub fn quota(session: &Session, theme: &Theme) -> Option<String> {
                 out.push(if n == 0 { theme.item(&icon, name, Tone::Cream, &detail) } else { theme.subitem(&detail) });
                 continue;
             }
-            let resets = resets_at.map_or(Some(None), |at| reset_label(at, now, session).map(Some))?;
+            let resets = resets_at.map(|at| reset_label(at, now, session));
             let state = match state {
                 "available" | "limited" => texts.get(&format!("cli_quota_state_{state}")),
                 _ => state,
@@ -134,7 +128,7 @@ pub fn window_line(
 ) -> Option<String> {
     let mut line = format!("{}  {}", theme.quota_meter(left, reserve), theme.style(&window_label(window, session), Tone::Muted));
     if let Some(at) = resets_at {
-        let when = reset_label(at, now, session)?;
+        let when = reset_label(at, now, session);
         line += &(theme.dot() + &theme.style(&session.texts.with("cli_resets_short", &[("when", &when)]), Tone::Muted));
     }
     Some(line)
@@ -153,9 +147,9 @@ pub fn window_label(window: &str, session: &Session) -> String {
     if family.is_empty() { label.to_owned() } else { format!("{family} / {label}") }
 }
 
-/// Nothing for a moment only the engine can read.
-fn reset_label(when: &str, now: f64, session: &Session) -> Option<String> {
-    reset_at(moment(when)?, now, session)
+/// Format an ISO reset timestamp, or fall back to the raw text matching `models.format_reset`.
+fn reset_label(when: &str, now: f64, session: &Session) -> String {
+    moment(when).and_then(|at| reset_at(at, now, session)).unwrap_or_else(|| when.to_owned())
 }
 
 /// The hour within a day, or the date.

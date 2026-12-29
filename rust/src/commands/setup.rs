@@ -20,7 +20,7 @@ use crate::plans;
 use crate::send::hash::whole;
 use crate::send::quota::Access;
 use crate::session::Session;
-use crate::setup::{CLIENTS, OLLAMA, PATIENCE, detected, is_allowed, local_models, look, look_fresh, served};
+use crate::setup::{CLIENTS, OLLAMA, PATIENCE, detected, is_allowed, local_models, look, look_fresh, served, served_result};
 use crate::term::{Icon, Row, Theme, Tone};
 
 static SAVE_LOCK: Mutex<()> = Mutex::new(());
@@ -42,17 +42,6 @@ pub fn setup(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     }
     let session = Session::open_checked(home)?;
     let add_model = given.one("add").filter(|m| !m.is_empty());
-    // Probe Ollama before saving `--language` so an unreachable Ollama defers cleanly without partial writes.
-    // Once Ollama responds, `--language` persists and prints first (matching Python `setup_cli.cmd_setup`),
-    // and then an unknown or excluded `--add-local` model is refused in the updated installation language.
-    let add_check = match add_model {
-        Some(model) => {
-            let excluded = owner_rules_checked(home, "excluded_local_models")?;
-            let models = served(OLLAMA.url, OLLAMA.style, PATIENCE, &|name| excluded.contains(&name.to_lowercase())).defer()?;
-            Some((model, models))
-        }
-        None => None,
-    };
     let path = home.join("config.json");
     let mut said = Vec::new();
     let mut settings = session.settings.clone();
@@ -63,14 +52,19 @@ pub fn setup(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
         let texts = Texts::of(wanted);
         if !as_json {
             let line = texts.with("cli_setup_saved_lang", &[("lang", language_name(wanted, texts))]);
-            if add_check.as_ref().is_some_and(|(m, models)| !models.iter().any(|one| one == m)) {
+            if add_model.is_some() {
                 let _ = print(&line);
             } else {
                 said.push(line);
             }
         }
     }
-    if let Some((model, models)) = add_check {
+    if let Some(model) = add_model {
+        let excluded = owner_rules_checked(home, "excluded_local_models")?;
+        let models = match served_result(OLLAMA.url, OLLAMA.style, PATIENCE, &|name| excluded.contains(&name.to_lowercase())) {
+            Ok(models) => models,
+            Err(detail) => return Err(Stop::install(home, "err_ollama_list", &[("detail", &detail)])),
+        };
         if !models.iter().any(|name| name == model) {
             return Err(Stop::install(home, "err_setup_model", &[]));
         }

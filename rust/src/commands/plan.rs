@@ -9,8 +9,9 @@ use serde_json::{Value, json};
 
 use super::ask::{Conditions, Notes};
 use super::ask_args::seconds;
+use super::given::{Given, Known, is_value_token, resolve_flag};
 use super::review::broken;
-use super::{count, model_name, plan_run, print, refuse, shown};
+use super::{model_name, plan_run, print, refuse, shown};
 use crate::assistant::expand_user;
 use crate::chats::is_name;
 use crate::config;
@@ -30,7 +31,7 @@ use crate::send::run::{self, Attempt, Task};
 use crate::send::{process, project, quota, store};
 use crate::session::Session;
 use crate::term::{Icon, Row, Theme, Tone};
-use crate::text::is_space;
+use crate::text::{is_space, parse_py_int};
 
 #[derive(Default, Debug, PartialEq)]
 pub struct PlanArgs<'a> {
@@ -63,12 +64,42 @@ fn parse_list(raw: &str) -> Option<Vec<&str>> {
 
 impl<'a> PlanArgs<'a> {
     pub fn parse(words: &[&'a str]) -> Option<Self> {
+        const KNOWN: [Known; 21] = [
+            ("--use-reserve", "use_reserve", false),
+            ("--yes", "yes", false),
+            ("--si", "yes", false),
+            ("--confirm-spend", "confirm", false),
+            ("--confirmo-gasto", "confirm", false),
+            ("--skip-invalid", "skip_invalid", false),
+            ("--project", "project", true),
+            ("--session", "session", true),
+            ("--data", "data", true),
+            ("--budget", "budget", true),
+            ("--presupuesto", "budget", true),
+            ("--chain", "chain", true),
+            ("--cadena", "chain", true),
+            ("--executors", "executors", true),
+            ("--ejecutores", "executors", true),
+            ("--timeout", "timeout", true),
+            ("--step", "step", true),
+            ("--paso", "step", true),
+            ("--folder", "folder", true),
+            ("--repo", "folder", true),
+            ("--", "sep", false),
+        ];
         let mut args = PlanArgs::default();
         let mut words = words.iter().copied();
         let mut is_closed = false;
         while let Some(word) = words.next() {
-            if !word.starts_with('-') {
-                // Words after an option are not part of the objective, and only the engine can say so.
+            if word == "--" {
+                if is_closed || !args.words.is_empty() {
+                    return None;
+                }
+                args.words.extend(words.by_ref());
+                break;
+            }
+            if is_value_token(word) {
+                // Words after an option are not part of the objective, and argparse reports unrecognized args.
                 if is_closed {
                     return None;
                 }
@@ -76,38 +107,32 @@ impl<'a> PlanArgs<'a> {
                 continue;
             }
             is_closed = !args.words.is_empty();
-            let (name, joined) = word.split_once('=').map_or((word, None), |(name, value)| (name, Some(value)));
-            let flag = match name {
-                "--use-reserve" => Some(&mut args.use_reserve),
-                "--yes" | "--si" => Some(&mut args.yes),
-                "--confirm-spend" | "--confirmo-gasto" => Some(&mut args.confirms),
-                "--skip-invalid" => Some(&mut args.skips_invalid),
-                _ => None,
-            };
-            if let Some(flag) = flag {
-                *flag = joined.is_none();
-                joined.is_none().then_some(())?;
-                continue;
-            }
-            if word == "--" {
-                if is_closed {
+            let (name, takes, joined) = resolve_flag(word, &KNOWN[..20])?;
+            if !takes {
+                if joined.is_some() {
                     return None;
                 }
-                args.words.extend(words.by_ref());
-                break;
+                match name {
+                    "use_reserve" => args.use_reserve = true,
+                    "yes" => args.yes = true,
+                    "confirm" => args.confirms = true,
+                    "skip_invalid" => args.skips_invalid = true,
+                    _ => return None,
+                }
+                continue;
             }
-            let raw_given = if joined.is_some() { joined? } else { words.next().filter(|v| !v.starts_with('-'))? };
+            let raw_given = joined.or_else(|| words.next().filter(|v| is_value_token(v)))?;
             let given = || (!raw_given.is_empty()).then_some(raw_given);
             match name {
-                "--project" => args.project = Some(raw_given),
-                "--session" => args.session = Some(raw_given),
-                "--data" => args.data = Some(raw_given),
-                "--budget" | "--presupuesto" => args.history = Some(Budget::named(given()?)?),
-                "--chain" | "--cadena" => args.chain = parse_list(raw_given).filter(|v| !v.is_empty()),
-                "--executors" | "--ejecutores" => args.executors = parse_list(raw_given).filter(|v| !v.is_empty()),
-                "--timeout" => args.timeout = Some(seconds(given()?)?),
-                "--step" | "--paso" => args.steps.push(count(given()?)?),
-                "--folder" | "--repo" => args.folder = Some(raw_given),
+                "project" => args.project = Some(raw_given),
+                "session" => args.session = Some(raw_given),
+                "data" => args.data = Some(raw_given),
+                "budget" => args.history = Some(Budget::named(given()?.trim_matches(is_space))?),
+                "chain" => args.chain = parse_list(raw_given).filter(|v| !v.is_empty()),
+                "executors" => args.executors = parse_list(raw_given).filter(|v| !v.is_empty()),
+                "timeout" => args.timeout = Some(seconds(given()?)?),
+                "step" => args.steps.push(parse_py_int(given()?)?),
+                "folder" => args.folder = Some(raw_given),
                 _ => return None,
             }
         }
@@ -135,26 +160,13 @@ pub fn folder_checked(home: &Path, named: &str) -> Answer<PathBuf> {
 }
 
 pub fn orchestrator(args: &[&str], home: &Path, theme: &Theme) -> Answer<String> {
-    let (mut project, mut chain, mut executors) = (None, None, None);
-    let mut words = args.iter().copied();
-    while let Some(word) = words.next() {
-        if !word.starts_with('-') {
-            if project.replace(word).is_some() {
-                return Err(Stop::Defer);
-            }
-            continue;
-        }
-        let (name, joined) = word.split_once('=').map_or((word, None), |(name, value)| (name, Some(value)));
-        let list = match name {
-            "--chain" | "--cadena" => &mut chain,
-            "--executors" | "--ejecutores" => &mut executors,
-            _ => return Err(Stop::Defer),
-        };
-        let raw = if joined.is_some() { joined.defer()? } else { words.next().filter(|w| !w.starts_with('-')).defer()? };
-        *list = parse_list(raw);
-    }
+    let known =
+        [("--chain", "chain", true), ("--cadena", "chain", true), ("--executors", "executors", true), ("--ejecutores", "executors", true)];
+    let given = Given::parse_raw(args, 0..=1, &known).defer()?;
+    let project = given.places.first().copied().filter(|s| !s.is_empty()).unwrap_or("general");
+    let chain = given.one("chain").and_then(parse_list);
+    let executors = given.one("executors").and_then(parse_list);
     let session = Session::open_checked(home)?;
-    let project = project.unwrap_or("general");
     if chain.is_some() || executors.is_some() {
         let known = plans::providers_checked(&session, home)?;
         let known: Vec<&str> = known.iter().map(|provider| provider.name.as_str()).collect();
@@ -512,6 +524,7 @@ mod tests {
         assert!(PlanArgs::parse(&["a", "--session", ".s"]).is_some());
         assert!(PlanArgs::parse(&["a", "--data", "secret"]).is_some());
         assert!(PlanArgs::parse(&["a", "--chain", ","]).unwrap().chain.is_none());
+        assert_eq!(PlanArgs::parse(&["a", "--step=-1"]).unwrap().steps, vec![-1]);
     }
 
     #[test]
@@ -523,7 +536,6 @@ mod tests {
             &["a", "--", "b"],
             &["a", "--yes=1"],
             &["a", "--step", "two"],
-            &["a", "--step=-1"],
             &["a", "--budget", "huge"],
             &["a", "--timeout", "nan"],
             &["a", "--folder"],

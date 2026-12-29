@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::ask::Notes;
 use super::ask_args::EFFORTS;
 use super::review::broken;
-use super::{count, print, refuse, show};
+use super::{print, refuse, show};
 use crate::agent::tests::{Tests, python};
 use crate::config;
 use crate::db::Error;
@@ -80,76 +80,171 @@ pub struct DelegateArgs<'a> {
 
 impl<'a> DelegateArgs<'a> {
     pub fn parse(words: &[&'a str]) -> Option<Self> {
-        let mut args = DelegateArgs::default();
-        let mut words = words.iter().copied();
-        while let Some(word) = words.next() {
-            if word == "--use-reserve" {
-                args.use_reserve = true;
-                continue;
-            }
-            if word == "--allow-self" {
-                args.allow_self = true;
-                continue;
-            }
-            let (name, given) = match word.split_once('=') {
-                Some((name, value)) => (name, value),
-                None => (word, words.next().filter(|v| !v.starts_with('-'))?),
-            };
-            if given.contains('\0') {
-                return None;
-            }
-            match name {
-                "--repo" => args.repo = Some(given),
-                "--file" => args.file = Some(given),
-                "--function" => args.function = Some(given),
-                "--instruction" => args.instruction = Some(given),
-                "--tests" => args.command = Some(given),
-                "--test-hint" => args.hint = Some(given),
-                "-p" | "--provider" => args.provider = Some(given),
-                "-m" | "--model" => args.model = Some(given),
-                "--base" => args.base = Some(given),
-                "--max-attempts" => args.most = Some(count(given).filter(|&most| most > 0)?),
-                "--data" => args.data = Some(given),
-                "--effort" => args.effort = Some(given).filter(|effort| EFFORTS.contains(effort)),
-                _ => return None,
-            }
-            if name == "--effort" && args.effort.is_none() {
-                return None;
-            }
-        }
+        let known = [
+            ("--repo", "repo", true),
+            ("--file", "file", true),
+            ("--function", "function", true),
+            ("--instruction", "instruction", true),
+            ("--tests", "tests", true),
+            ("--test-hint", "hint", true),
+            ("-p", "provider", true),
+            ("--provider", "provider", true),
+            ("-m", "model", true),
+            ("--model", "model", true),
+            ("--base", "base", true),
+            ("--max-attempts", "most", true),
+            ("--data", "data", true),
+            ("--effort", "effort", true),
+            ("--use-reserve", "reserve", false),
+            ("--allow-self", "allow_self", false),
+        ];
+        let given = super::given::Given::parse_raw(words, 0..=0, &known)?;
+        let most = match given.one("most") {
+            Some(raw) => Some(crate::text::parse_py_int(raw)?),
+            None => None,
+        };
+        let args = DelegateArgs {
+            repo: given.one("repo"),
+            file: given.one("file"),
+            function: given.one("function"),
+            instruction: given.one("instruction"),
+            command: given.one("tests"),
+            hint: given.one("hint"),
+            provider: given.one("provider"),
+            model: given.one("model"),
+            base: given.one("base"),
+            most,
+            data: given.one("data"),
+            use_reserve: given.has("reserve"),
+            allow_self: given.has("allow_self"),
+            effort: given.one("effort"),
+        };
         (args.repo.is_some() && args.file.is_some() && args.function.is_some() && args.instruction.is_some() && args.command.is_some())
             .then_some(args)
     }
 }
 
-/// Split and validate `--tests` matching `delegate.parse_test_command` (`sec_delegate_test_cmd_invalid`).
-fn parse_test_command_checked(home: &Path, command: &str) -> Answer<Vec<String>> {
-    let invalid = |reason: &str| Err(Stop::install(home, "sec_delegate_test_cmd_invalid", &[("reason", reason)]));
-    let install_texts = Texts::of(config::language(home));
+/// Split a shell-like command string matching Python's `shlex.split(command, posix=posix)`.
+fn shlex_split(command: &str, posix: bool) -> Result<Vec<String>, &'static str> {
     const SPACES: [char; 4] = [' ', '\t', '\r', '\n'];
-    if cfg!(not(windows)) && command.contains('\\') {
-        return Err(Stop::Defer);
-    }
-    let (mut rest, mut out) = (command.trim_start_matches(SPACES), Vec::new());
-    while let Some(first) = rest.chars().next() {
-        let word;
-        if matches!(first, '"' | '\'') {
-            let Some((w, tail)) = rest[1..].split_once(first) else {
-                return invalid("No closing quotation");
-            };
-            if !tail.is_empty() && !tail.starts_with(SPACES) {
-                return Err(Stop::Defer);
+    let mut out = Vec::new();
+    let mut chars = command.chars().peekable();
+    if !posix {
+        while let Some(&ch) = chars.peek() {
+            if SPACES.contains(&ch) {
+                chars.next();
+                continue;
             }
-            (word, rest) = (w, tail);
-        } else {
-            (word, rest) = rest.split_at(rest.find(SPACES).unwrap_or(rest.len()));
-            if word.contains(['"', '\'']) {
-                return Err(Stop::Defer);
+            if matches!(ch, '\'' | '"') {
+                let quote = chars.next().unwrap();
+                let mut token = String::from(quote);
+                let mut closed = false;
+                for c in chars.by_ref() {
+                    token.push(c);
+                    if c == quote {
+                        closed = true;
+                        break;
+                    }
+                }
+                if !closed {
+                    return Err("No closing quotation");
+                }
+                out.push(token);
+            } else {
+                let mut token = String::new();
+                while let Some(&c) = chars.peek() {
+                    if SPACES.contains(&c) {
+                        break;
+                    }
+                    token.push(c);
+                    chars.next();
+                }
+                out.push(token);
             }
         }
-        out.push(word.to_owned());
-        rest = rest.trim_start_matches(SPACES);
+        return Ok(out);
     }
+    enum State {
+        Unquoted,
+        Single,
+        Double,
+    }
+    while let Some(&ch) = chars.peek() {
+        if SPACES.contains(&ch) {
+            chars.next();
+            continue;
+        }
+        let mut token = String::new();
+        let mut state = State::Unquoted;
+        loop {
+            match state {
+                State::Unquoted => match chars.peek().copied() {
+                    None => break,
+                    Some(c) if SPACES.contains(&c) => break,
+                    Some('\'') => {
+                        chars.next();
+                        state = State::Single;
+                    }
+                    Some('"') => {
+                        chars.next();
+                        state = State::Double;
+                    }
+                    Some('\\') => {
+                        chars.next();
+                        let Some(escaped) = chars.next() else {
+                            return Err("No escaped character");
+                        };
+                        token.push(escaped);
+                    }
+                    Some(c) => {
+                        chars.next();
+                        token.push(c);
+                    }
+                },
+                State::Single => match chars.next() {
+                    None => return Err("No closing quotation"),
+                    Some('\'') => state = State::Unquoted,
+                    Some(c) => token.push(c),
+                },
+                State::Double => match chars.next() {
+                    None => return Err("No closing quotation"),
+                    Some('"') => state = State::Unquoted,
+                    Some('\\') => match chars.next() {
+                        None => return Err("No escaped character"),
+                        Some(c @ ('"' | '\\')) => token.push(c),
+                        Some(c) => {
+                            token.push('\\');
+                            token.push(c);
+                        }
+                    },
+                    Some(c) => token.push(c),
+                },
+            }
+        }
+        out.push(token);
+    }
+    Ok(out)
+}
+
+/// Split and validate `--tests` matching `delegate.parse_test_command` (`sec_delegate_test_cmd_invalid`).
+pub(crate) fn parse_test_command_checked(home: &Path, command: &str) -> Answer<Vec<String>> {
+    let invalid = |reason: &str| Err(Stop::install(home, "sec_delegate_test_cmd_invalid", &[("reason", reason)]));
+    let install_texts = Texts::of(config::language(home));
+    let raw_tokens = match shlex_split(command, cfg!(not(windows))) {
+        Ok(tokens) => tokens,
+        Err(reason) => return invalid(reason),
+    };
+    let out: Vec<String> = raw_tokens
+        .into_iter()
+        .map(|tok| {
+            let bytes = tok.as_bytes();
+            if bytes.len() >= 2 && bytes[0] == bytes[bytes.len() - 1] && matches!(bytes[0], b'\'' | b'"') {
+                tok[1..tok.len() - 1].to_owned()
+            } else {
+                tok
+            }
+        })
+        .collect();
     if out.is_empty() || out.len() > 64 || out.iter().any(|w| w.contains('\0') || length(w) > 2000) || is_blank(&out[0]) {
         return invalid(install_texts.get("err_tests_argv"));
     }
@@ -470,6 +565,11 @@ fn delegate_checked(args: &DelegateArgs, home: &Path, is_plain: bool, notes: &mu
     if is_paid && has_secret(&format!("{}\n{hint}", place.function.trim_end_matches('\n'))) {
         return Err(Stop::install(home, "sec_secret_content_rejected", &[("name", target_name)]));
     }
+    if let Some(most) = args.most
+        && most <= 0
+    {
+        return Err(Stop::install(home, "err_invalid_field", &[("field", "max_attempts"), ("value", &most.to_string())]));
+    }
     let name = provider.name.clone();
     let client = if name.starts_with("fake") { Client::fake(&name) } else { Client::new(provider, &session).defer()? };
     let tests = Tests::new(tests_argv, TESTS).defer()?;
@@ -552,8 +652,15 @@ mod tests {
         for wrong in ["", " ", "python 'a", "bash -c x", "tools/CMD.exe /c x"] {
             assert!(matches!(parse_test_command_checked(&home, wrong), Err(Stop::Refuse(_))), "{wrong}");
         }
-        assert!(matches!(parse_test_command_checked(&home, "python a'b'"), Err(Stop::Defer)));
-        assert!(matches!(parse_test_command_checked(&home, "python 'a'b"), Err(Stop::Defer)));
+        assert_eq!(shlex_split("python a\"b c\"d", false).unwrap(), ["python", "a\"b", "c\"d"]);
+        assert_eq!(shlex_split("python 'a'b", false).unwrap(), ["python", "'a'", "b"]);
+        assert_eq!(shlex_split("python a\"b c\"d", true).unwrap(), ["python", "ab cd"]);
+        assert_eq!(shlex_split("python a\\ b", true).unwrap(), ["python", "a b"]);
+        assert_eq!(shlex_split("python \"a\\\"b\"", true).unwrap(), ["python", "a\"b"]);
+        assert_eq!(shlex_split("python \"a\\xb\"", true).unwrap(), ["python", "a\\xb"]);
+        assert_eq!(shlex_split("python \"a\\", true), Err("No escaped character"));
+        assert!(parse_test_command_checked(&home, "python a'b'").is_ok());
+        assert!(parse_test_command_checked(&home, "python 'a'b").is_ok());
     }
 
     #[test]

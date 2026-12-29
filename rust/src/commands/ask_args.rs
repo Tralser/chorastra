@@ -1,13 +1,14 @@
 //! What was asked for on the command line. Nothing when some part of it still belongs to the engine.
 
+use super::given::{Known, is_value_token, resolve_flag};
 use crate::send::history::Budget;
-use crate::text::is_space;
+use crate::text::{is_space, parse_py_float, parse_py_int};
 
 pub const EFFORTS: [&str; 6] = ["none", "low", "medium", "high", "xhigh", "max"];
 
 /// How long to wait, as it is written.
 pub fn seconds(text: &str) -> Option<f64> {
-    text.parse().ok().filter(|seconds| (0.001..1e7).contains(seconds))
+    parse_py_float(text).filter(|seconds| seconds.is_finite() && (0.0..1e12).contains(seconds))
 }
 
 #[derive(Default, Debug, PartialEq)]
@@ -39,7 +40,7 @@ pub struct AskArgs<'a> {
     pub images: Vec<&'a str>,
     pub map: bool,
     pub find: Option<&'a str>,
-    pub budget: Option<usize>,
+    pub budget: Option<i64>,
     pub with_checks: bool,
     pub estimate: bool,
     pub continue_from: Option<&'a str>,
@@ -51,61 +52,118 @@ pub struct AskArgs<'a> {
     pub handoff: Option<&'a str>,
 }
 
+const KNOWN: [Known; 36] = [
+    ("--json", "json", false),
+    ("--map", "map", false),
+    ("--with-checks", "with_checks", false),
+    ("--estimate", "estimate", false),
+    ("--estimar", "estimate", false),
+    ("--use-reserve", "use_reserve", false),
+    ("--allow-self", "allow_self", false),
+    ("--no-history", "no_history", false),
+    ("--sin-historial", "no_history", false),
+    ("-p", "provider", true),
+    ("--provider", "provider", true),
+    ("--template", "template", true),
+    ("--var", "var", true),
+    ("--and", "and", true),
+    ("--y", "and", true),
+    ("-m", "model", true),
+    ("--model", "model", true),
+    ("--auditor", "auditor", true),
+    ("--auditor-model", "auditor_model", true),
+    ("--data", "data", true),
+    ("--effort", "effort", true),
+    ("--prefer", "prefer", true),
+    ("--timeout", "timeout", true),
+    ("--find", "find", true),
+    ("--budget", "budget", true),
+    ("--continue", "continue", true),
+    ("--session", "session", true),
+    ("--project", "project", true),
+    ("--history-budget", "history", true),
+    ("--presupuesto", "history", true),
+    ("--exclude", "exclude", true),
+    ("-f", "file", true),
+    ("--file", "file", true),
+    ("--tool", "tool", true),
+    ("--herramienta", "tool", true),
+    ("--image", "image", true),
+];
+
+const EXTRA_KNOWN: [Known; 4] =
+    [("--imagen", "image", true), ("--repo", "repo", true), ("--handoff", "handoff", true), ("--memory", "memory", true)];
+
+fn resolve_ask_flag(word: &str) -> Option<(&'static str, bool, Option<&str>)> {
+    let all: Vec<Known> = KNOWN.into_iter().chain(EXTRA_KNOWN).collect();
+    resolve_flag(word, &all)
+}
+
 impl<'a> AskArgs<'a> {
     pub fn parse(words: &[&'a str]) -> Option<Self> {
         let mut args = AskArgs::default();
         let mut words = words.iter().copied().peekable();
         let mut only_text = false;
         while let Some(word) = words.next() {
-            let (name, joined) = match word.split_once('=') {
-                Some((name, value)) if name.starts_with("--") && !only_text => (name, Some(value)),
-                _ => (word, None),
-            };
-            if only_text || !word.starts_with('-') || word == "-" {
+            if !only_text && word == "--" {
+                only_text = true;
+                continue;
+            }
+            if only_text || is_value_token(word) {
                 if args.prompt.is_some() {
                     return None;
                 }
                 args.prompt = Some(word);
                 continue;
             }
-            let mut raw_value = || joined.or_else(|| words.next().filter(|value| !value.starts_with('-')));
-            let mut value = || raw_value().filter(|value| !value.is_empty());
-            match name {
-                "--" if joined.is_none() => only_text = true,
-                "--json" if joined.is_none() => args.json = true,
-                "--map" if joined.is_none() => args.map = true,
-                "--with-checks" if joined.is_none() => args.with_checks = true,
-                "--estimate" | "--estimar" if joined.is_none() => args.estimate = true,
-                "--use-reserve" if joined.is_none() => args.use_reserve = true,
-                "--allow-self" if joined.is_none() => args.allow_self = true,
-                "--no-history" | "--sin-historial" if joined.is_none() => args.left_out.push("history"),
-                "-p" | "--provider" => args.providers.push(raw_value()?),
-                "--template" => args.template = Some(raw_value()?),
-                "--var" => args.vars.push(raw_value()?),
-                "--and" | "--y" => args.more.push(raw_value()?),
-                "-m" | "--model" => args.model = Some(raw_value()?),
-                "--auditor" => args.auditor = Some(raw_value()?),
-                "--auditor-model" => args.auditor_model = Some(raw_value()?),
-                "--data" => args.data = Some(raw_value()?),
-                "--effort" => args.effort = Some(value().filter(|v| EFFORTS.contains(v))?),
-                "--prefer" => args.prefer = Some(value().filter(|v| matches!(*v, "auto" | "local" | "commercial"))?),
-                "--timeout" => args.timeout = Some(seconds(value()?)?),
-                "--find" => args.find = Some(raw_value()?),
-                "--budget" => args.budget = Some(value()?.parse::<usize>().ok()?),
-                "--continue" => args.continue_from = Some(raw_value()?),
-                "--session" => args.session = Some(raw_value()?),
-                "--project" => args.project = Some(raw_value()?),
-                "--history-budget" | "--presupuesto" => args.history = Some(Budget::named(value()?)?),
-                "--exclude" => args.left_out.push(part(value()?)?),
-                "-f" | "--file" => args.files.push(raw_value()?),
-                "--tool" | "--herramienta" => args.tools.push(raw_value()?),
-                "--image" | "--imagen" => args.images.push(raw_value()?),
-                "--repo" => args.repo = Some(raw_value()?),
-                "--handoff" => args.handoff = Some(raw_value()?),
-                "--memory" => {
-                    let alone = joined.is_none() && words.peek().is_none_or(|next| next.starts_with('-'));
-                    args.memory = Some(if alone { "chorastra" } else { joined.or_else(|| words.next())? });
+            let (name, takes, joined) = resolve_ask_flag(word)?;
+            if name == "memory" {
+                let alone = joined.is_none() && words.peek().is_none_or(|next| !is_value_token(next));
+                args.memory = Some(if alone { "chorastra" } else { joined.or_else(|| words.next())? });
+                continue;
+            }
+            if !takes {
+                if joined.is_some() {
+                    return None;
                 }
+                match name {
+                    "json" => args.json = true,
+                    "map" => args.map = true,
+                    "with_checks" => args.with_checks = true,
+                    "estimate" => args.estimate = true,
+                    "use_reserve" => args.use_reserve = true,
+                    "allow_self" => args.allow_self = true,
+                    "no_history" => args.left_out.push("history"),
+                    _ => return None,
+                }
+                continue;
+            }
+            let raw_val = joined.or_else(|| words.next().filter(|value| is_value_token(value)))?;
+            let value = || (!raw_val.is_empty()).then_some(raw_val);
+            match name {
+                "provider" => args.providers.push(raw_val),
+                "template" => args.template = Some(raw_val),
+                "var" => args.vars.push(raw_val),
+                "and" => args.more.push(raw_val),
+                "model" => args.model = Some(raw_val),
+                "auditor" => args.auditor = Some(raw_val),
+                "auditor_model" => args.auditor_model = Some(raw_val),
+                "data" => args.data = Some(raw_val),
+                "effort" => args.effort = Some(value().filter(|v| EFFORTS.contains(v))?),
+                "prefer" => args.prefer = Some(value().filter(|v| matches!(*v, "auto" | "local" | "commercial"))?),
+                "timeout" => args.timeout = Some(seconds(value()?)?),
+                "find" => args.find = Some(raw_val),
+                "budget" => args.budget = Some(parse_py_int(value()?)?),
+                "continue" => args.continue_from = Some(raw_val),
+                "session" => args.session = Some(raw_val),
+                "project" => args.project = Some(raw_val),
+                "history" => args.history = Some(Budget::named(value()?.trim_matches(is_space))?),
+                "exclude" => args.left_out.push(part(value()?)?),
+                "file" => args.files.push(raw_val),
+                "tool" => args.tools.push(raw_val),
+                "image" => args.images.push(raw_val),
+                "repo" => args.repo = Some(raw_val),
+                "handoff" => args.handoff = Some(raw_val),
                 _ => return None,
             }
         }
@@ -253,6 +311,8 @@ mod tests {
         assert!(AskArgs::parse(&["x", "-p", "auto", "--auditor", "agy"]).is_some());
         assert!(AskArgs::parse(&["x", "-p", "claude", "--auditor-model", "opus"]).is_some());
         assert_eq!(AskArgs::parse(&["x", "-p", "claude", "--memory="]).unwrap().memory, Some(""));
+        assert_eq!(AskArgs::parse(&["x", "-pclaude", "--budget", "-5", "--js"]).unwrap().budget, Some(-5));
+        assert!(AskArgs::parse(&["x", "-pclaude", "--budget", "-5", "--js"]).unwrap().json);
     }
 
     #[test]
@@ -263,7 +323,6 @@ mod tests {
             &["-p", "claude", "--", "x", "y"],
             &["x", "y", "-p", "claude"],
             &["x", "-p", "claude", "--exclude", "all"],
-            &["x", "-p", "claude", "--budget", "-5"],
             &["x", "-p", "claude", "--budget", "abc"],
             &["x", "-p", "claude", "--timeout", "nan"],
             &["x", "-p", "claude", "--effort", "huge"],

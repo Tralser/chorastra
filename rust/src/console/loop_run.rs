@@ -10,6 +10,8 @@ use super::banner::{format_prompt, quota_row, render_banner};
 use super::commands::{Console, cycle_mode_state, resolve_folder_path, status_for, suggest_for};
 use super::state::{ConsoleState, default_providers, remember, remembered};
 use crate::chats::is_name;
+use crate::commands::given::Given;
+use crate::outcome::{Answer, Defer, Stop};
 use crate::send::{process, run};
 use crate::session::Session;
 use crate::term::{Icon, Theme, Tone};
@@ -27,32 +29,29 @@ pub struct ConsoleArgs<'a> {
 }
 
 impl<'a> ConsoleArgs<'a> {
-    /// Parse `console` options. Unknown flags (including `-h`/`--help`) return `None` so Python explains them.
+    /// Parse `console` options. Unknown flags (including `-h`/`--help`) return `None` so `help` explains them.
     pub fn parse(words: &[&'a str]) -> Option<Self> {
-        let mut args = Self::default();
-        let mut iter = words.iter().copied();
-        while let Some(word) = iter.next() {
-            let (name, joined) = match word.split_once('=') {
-                Some((flag, value)) if flag.starts_with("--") => (flag, Some(value)),
-                _ => (word, None),
-            };
-            let mut next_val = || joined.or_else(|| iter.next()).filter(|v| !v.is_empty());
-            match name {
-                "--project" => args.project = Some(next_val()?),
-                "--session" => args.session = Some(next_val()?),
-                "--mode" => {
-                    let mode = next_val()?;
-                    if !MODES.contains(&mode) {
-                        return None;
-                    }
-                    args.mode = Some(mode);
-                }
-                "-p" | "--provider" => args.providers.push(next_val()?),
-                "--folder" => args.folder = Some(next_val()?),
-                _ => return None,
-            }
-        }
-        Some(args)
+        let known = [
+            ("--project", "project", true),
+            ("--session", "session", true),
+            ("--mode", "mode", true),
+            ("-p", "provider", true),
+            ("--provider", "provider", true),
+            ("--folder", "folder", true),
+        ];
+        let given = Given::parse_raw(words, 0..=0, &known)?;
+        let mode = match given.one("mode") {
+            Some(mode) if MODES.contains(&mode) => Some(mode),
+            Some(_) => return None,
+            None => None,
+        };
+        Some(ConsoleArgs {
+            project: given.one("project").filter(|s| !s.is_empty()),
+            session: given.one("session").filter(|s| !s.is_empty()),
+            mode,
+            providers: given.all("provider").collect(),
+            folder: given.one("folder").filter(|s| !s.is_empty()),
+        })
     }
 }
 
@@ -189,16 +188,15 @@ impl<K: KeySource, W: Write> Console<K, W> {
 }
 
 /// CLI handler for `chorastra console`, `chorastra consola`, and bare `chorastra` inside a terminal.
-/// Returns `None` BEFORE printing anything if arguments, settings, database, or folder must be handled by Python.
-pub fn cmd_console(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
-    let args = ConsoleArgs::parse(words)?;
-    let session = Session::open(home)?;
+pub fn cmd_console(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
+    let args = ConsoleArgs::parse(words).defer()?;
+    let session = Session::open_checked(home)?;
     let saved = remembered(home, &session);
 
     let project = args.project.map(str::to_owned).or_else(|| saved.project.clone()).unwrap_or_else(|| "general".into());
     let session_name = args.session.unwrap_or("main").to_owned();
     if !is_name(&project) || !is_name(&session_name) {
-        return None;
+        return Err(Stop::refuse(session.texts, "cli_err_invalid_project_or_session", &[]));
     }
 
     let folder = match args.folder {
@@ -210,7 +208,8 @@ pub fn cmd_console(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode>
         Some(raw) => {
             let resolved = resolve_folder_path(&raw);
             if !resolved.is_dir() {
-                return None;
+                let shown = resolved.to_string_lossy().into_owned();
+                return Err(Stop::refuse(session.texts, "console_folder_missing", &[("folder", &shown)]));
             }
             Some(resolved.to_string_lossy().into_owned())
         }
@@ -256,7 +255,7 @@ pub fn cmd_console(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode>
     if interactive {
         remember(home, &console.state);
     }
-    Some(ExitCode::from(code))
+    Ok(ExitCode::from(code))
 }
 
 #[cfg(test)]

@@ -18,7 +18,7 @@ mod context;
 mod delegate;
 pub mod duel;
 mod follow;
-mod given;
+pub mod given;
 mod handoff;
 mod init;
 pub mod lists;
@@ -59,70 +59,89 @@ use crate::session::Session;
 use crate::term::{Icon, Row, Theme, Tone};
 use crate::text::{is_blank, lines, squeeze};
 
+fn canonical_command(name: &str) -> &str {
+    match name {
+        "consola" => "console",
+        "asistente" => "setup",
+        "ajustes" => "settings",
+        "agente" => "agent",
+        "cambios" => "changes",
+        "aplicar" => "apply",
+        "deshacer" => "undo",
+        "descartar" => "discard",
+        "commit-tarea" => "commit-task",
+        "orquestador" => "orchestrator",
+        "aprobar-plan" => "approve-plan",
+        "permisos" => "permissions",
+        "aprobaciones" => "approvals",
+        "proyecto" => "project",
+        "plantilla" => "template",
+        "ficha" => "brief",
+        "buscar" => "search",
+        "consumo" => "usage",
+        "nuevo" => "init",
+        other => other,
+    }
+}
+
 pub fn run(words: &[&str]) -> Option<ExitCode> {
     // --plain is accepted anywhere before `--`.
     let end = words.iter().position(|word| *word == "--").unwrap_or(words.len());
     let plain = words[..end].contains(&"--plain");
     let rest: Vec<&str> = words.iter().enumerate().filter(|&(at, word)| at > end || *word != "--plain").map(|(_, word)| *word).collect();
-    if let ["ask", ref args @ ..] = rest[..] {
+    let (&first, args) = rest.split_first()?;
+    let cmd = canonical_command(first);
+    if cmd == "ask" {
         return ask::ask(&ask_args::AskArgs::parse(args)?, &home(), plain);
     }
-    match rest[..] {
-        ["agent", ref args @ ..] => return finish(agent::agent(&agent::AgentArgs::parse(args)?, &home(), plain), &home(), plain),
-        ["duel", ref args @ ..] => return finish(duel::duel(&duel::DuelArgs::parse(args)?, &home(), plain), &home(), plain),
-        ["delegate", ref args @ ..] => return delegate::delegate(&delegate::DelegateArgs::parse(args)?, &home(), plain),
-        ["plan", ref args @ ..] => return plan::plan(&plan::PlanArgs::parse(args)?, &home(), plain),
-        ["project", ref args @ ..] => return finish(projects::project(args, &home(), plain), &home(), plain),
-        ["chat", ref args @ ..] => return finish_text(projects::chat(args, &home(), plain), &home(), plain),
-        ["template", ref args @ ..] => return finish_text(templates::template(args, &home(), plain), &home(), plain),
-        ["backup", ref args @ ..] => return finish(backup::backup(args, &home(), plain), &home(), plain),
-        ["brief", ref args @ ..] => return finish(brief::brief(args, &home(), plain), &home(), plain),
-        ["check", ref args @ ..] => return finish(check::check(args, &home(), plain), &home(), plain),
-        ["context", ref args @ ..] => return finish(context::context(args, &home(), plain), &home(), plain),
-        ["follow", ref args @ ..] => return follow::follow(args, &home(), plain),
-        ["handoff", ref args @ ..] => return finish(handoff::handoff(args, &home(), plain), &home(), plain),
-        ["list", ref args @ ..] => return finish_text(lists::list_cmd(args, &home(), plain), &home(), plain),
-        ["sessions", ref args @ ..] => return finish_text(lists::sessions_cmd(args, &home(), plain), &home(), plain),
-        ["show", ref args @ ..] => return finish_text(show::run(args, &home(), plain), &home(), plain),
-        ["search", ref args @ ..] => return finish_text(search::run(args, &home(), plain), &home(), plain),
-        ["note", ref args @ ..] => return finish_text(notes::cmd_note(args, &home(), plain), &home(), plain),
-        ["memory", ref args @ ..] => return finish_text(notes::cmd_memory(args, &home(), plain), &home(), plain),
-        ["today", ref args @ ..] => return finish_text(today::cmd_today(args, &home(), plain), &home(), plain),
-        ["cancel", ref args @ ..] => return finish(tasks::cancel(args, &home(), plain), &home(), plain),
-        ["dismiss", ref args @ ..] => return finish_text(tasks::dismiss(args, &home(), plain), &home(), plain),
-        ["verdict", ref args @ ..] => return finish_text(tasks::verdict(args, &home(), plain), &home(), plain),
-        ["reconcile", ref args @ ..] => return finish_text(tasks::reconcile_cmd(args, &home(), plain), &home(), plain),
-        ["map", ref args @ ..] => return finish(map::map(args, &home(), plain), &home(), plain),
-        ["permissions", ref args @ ..] => return finish(permissions::permissions(args, &home(), plain), &home(), plain),
-        ["approvals", ref args @ ..] => return finish_text(permissions::approvals(args, &home(), plain), &home(), plain),
-        ["changes", ref args @ ..] => return finish(review::changes(args, &home(), plain), &home(), plain),
-        ["apply", ref args @ ..] => return finish(review::apply(args, &home(), plain), &home(), plain),
-        ["undo", ref args @ ..] => return finish(review::undo(args, &home(), plain), &home(), plain),
-        ["discard", ref args @ ..] => return finish(review::discard(args, &home(), plain), &home(), plain),
-        ["commit-task", ref args @ ..] => return finish(commit::commit(args, &home(), plain), &home(), plain),
-        ["quota", ref args @ ..] => return finish_text(quota::cmd_quota(args, &home(), plain), &home(), plain),
-        ["account", ref args @ ..] => return finish_text(account::cmd_account(args, &home(), plain), &home(), plain),
-        ["models", ref args @ ..] => return finish_text(models::cmd_models(args, &home(), plain), &home(), plain),
-        ["local-models", ref args @ ..] => return finish(local_models::models(args, &home(), plain), &home(), plain),
-        ["settings", ref args @ ..] => return finish_text(settings::settings(args, &home(), plain), &home(), plain),
-        ["usage", ref args @ ..] => return finish_text(usage::cmd_usage(args, &home(), plain), &home(), plain),
-        ["report", ref args @ ..] => return finish_text(report::cmd_report(args, &home(), plain), &home(), plain),
-        ["reassign", ref args @ ..] => return reassign::reassign(args, &home(), plain),
-        ["setup", ref args @ ..] => return finish(setup::setup(args, &home(), plain), &home(), plain),
-        ["init" | "nuevo", ref args @ ..] => return finish(init::init(args, &home(), plain), &home(), plain),
-        ["console" | "consola", ref args @ ..] => return crate::console::loop_run::cmd_console(args, &home(), plain),
-        _ => {}
-    }
-    if end < words.len() {
-        return None;
-    }
-    if let ["app" | "ui", ref args @ ..] = words[..] {
-        return app::run(words[0] == "app", app::port(args)?);
-    }
     let theme = || Theme::for_stdout(plain);
-    match rest[..] {
-        ["orchestrator", ref args @ ..] => finish_text(plan::orchestrator(args, &home(), &theme()), &home(), plain),
-        ["approve-plan", ref args @ ..] => finish(agent::approve_plan(args, &home(), plain), &home(), plain),
+    match cmd {
+        "agent" => finish(agent::agent(&agent::AgentArgs::parse(args)?, &home(), plain), &home(), plain),
+        "duel" => finish(duel::duel(&duel::DuelArgs::parse(args)?, &home(), plain), &home(), plain),
+        "delegate" => delegate::delegate(&delegate::DelegateArgs::parse(args)?, &home(), plain),
+        "plan" => plan::plan(&plan::PlanArgs::parse(args)?, &home(), plain),
+        "orchestrator" => finish_text(plan::orchestrator(args, &home(), &theme()), &home(), plain),
+        "approve-plan" => finish(agent::approve_plan(args, &home(), plain), &home(), plain),
+        "project" => finish(projects::project(args, &home(), plain), &home(), plain),
+        "chat" => finish_text(projects::chat(args, &home(), plain), &home(), plain),
+        "template" => finish_text(templates::template(args, &home(), plain), &home(), plain),
+        "backup" => finish(backup::backup(args, &home(), plain), &home(), plain),
+        "brief" => finish(brief::brief(args, &home(), plain), &home(), plain),
+        "check" => finish(check::check(args, &home(), plain), &home(), plain),
+        "context" => finish(context::context(args, &home(), plain), &home(), plain),
+        "follow" => follow::follow(args, &home(), plain),
+        "handoff" => finish(handoff::handoff(args, &home(), plain), &home(), plain),
+        "list" => finish_text(lists::list_cmd(args, &home(), plain), &home(), plain),
+        "sessions" => finish_text(lists::sessions_cmd(args, &home(), plain), &home(), plain),
+        "show" => finish_text(show::run(args, &home(), plain), &home(), plain),
+        "search" => finish_text(search::run(args, &home(), plain), &home(), plain),
+        "note" => finish_text(notes::cmd_note(args, &home(), plain), &home(), plain),
+        "memory" => finish_text(notes::cmd_memory(args, &home(), plain), &home(), plain),
+        "today" => finish_text(today::cmd_today(args, &home(), plain), &home(), plain),
+        "cancel" => finish(tasks::cancel(args, &home(), plain), &home(), plain),
+        "dismiss" => finish_text(tasks::dismiss(args, &home(), plain), &home(), plain),
+        "verdict" => finish_text(tasks::verdict(args, &home(), plain), &home(), plain),
+        "reconcile" => finish_text(tasks::reconcile_cmd(args, &home(), plain), &home(), plain),
+        "map" => finish(map::map(args, &home(), plain), &home(), plain),
+        "permissions" => finish(permissions::permissions(args, &home(), plain), &home(), plain),
+        "approvals" => finish_text(permissions::approvals(args, &home(), plain), &home(), plain),
+        "changes" => finish(review::changes(args, &home(), plain), &home(), plain),
+        "apply" => finish(review::apply(args, &home(), plain), &home(), plain),
+        "undo" => finish(review::undo(args, &home(), plain), &home(), plain),
+        "discard" => finish(review::discard(args, &home(), plain), &home(), plain),
+        "commit-task" => finish(commit::commit(args, &home(), plain), &home(), plain),
+        "quota" => finish_text(quota::cmd_quota(args, &home(), plain), &home(), plain),
+        "account" => finish_text(account::cmd_account(args, &home(), plain), &home(), plain),
+        "models" => finish_text(models::cmd_models(args, &home(), plain), &home(), plain),
+        "local-models" => finish(local_models::models(args, &home(), plain), &home(), plain),
+        "settings" => finish_text(settings::settings(args, &home(), plain), &home(), plain),
+        "usage" => finish_text(usage::cmd_usage(args, &home(), plain), &home(), plain),
+        "report" => finish_text(report::cmd_report(args, &home(), plain), &home(), plain),
+        "reassign" => reassign::reassign(args, &home(), plain),
+        "setup" => finish(setup::setup(args, &home(), plain), &home(), plain),
+        "init" => finish(init::init(args, &home(), plain), &home(), plain),
+        "console" => finish(crate::console::loop_run::cmd_console(args, &home(), plain), &home(), plain),
+        "app" | "ui" => app::run(cmd == "app", app::port(args)?),
         _ => None,
     }
 }
@@ -145,20 +164,9 @@ fn value(word: &str) -> Option<&str> {
     (!word.is_empty() && !word.starts_with('-')).then_some(word)
 }
 
-/// Days written with digits and at most one point.
-fn days(word: &str) -> Option<f64> {
-    let is_plain = word.bytes().all(|b| b.is_ascii_digit() || b == b'.') && word.bytes().any(|b| b.is_ascii_digit());
-    word.parse().ok().filter(|_| is_plain)
-}
-
 /// What a client reported about a call. Nothing for a number of another kind, which only the engine can add.
 fn reported(usage: &Map<String, Value>, field: &str) -> Option<Option<i64>> {
     usage.get(field).filter(|value| !value.is_null()).map_or(Some(None), |value| value.as_i64().map(Some))
-}
-
-/// A number written with digits only.
-fn count(word: &str) -> Option<i64> {
-    word.bytes().all(|b| b.is_ascii_digit()).then(|| word.parse().ok())?
 }
 
 pub(crate) fn print(text: &str) -> ExitCode {

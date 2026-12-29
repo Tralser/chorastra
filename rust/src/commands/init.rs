@@ -24,17 +24,17 @@ pub fn init(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     let diag = diagnose(&root, texts).defer()?;
 
     let raw_approve = given.one("approve").filter(|s| !s.is_empty());
-    let approved = match raw_approve {
-        Some(raw) => parse_approve(raw, texts)?,
-        None => BTreeSet::new(),
+    let approved_tokens = match raw_approve {
+        Some(raw) => parse_approve_tokens(raw, texts)?,
+        None => Vec::new(),
     };
-    check_known(&approved, &diag, texts)?;
+    let approved = check_known_tokens(&approved_tokens, &diag, texts)?;
 
     let confirmed = given.has("yes");
     let outcomes = if confirmed && !approved.is_empty() {
         // Re-diagnose immediately before writing so proposals reflect the folder's current state.
         let fresh = diagnose(&root, texts).defer()?;
-        check_known(&approved, &fresh, texts)?;
+        let approved = check_known_tokens(&approved_tokens, &fresh, texts)?;
         let rules = Rules::read_checked(home)?;
         match apply(&root, &fresh, &approved, &rules, texts) {
             Ok(outcomes) => Some(outcomes),
@@ -63,26 +63,43 @@ pub fn init(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     Ok(print(&out.join("\n")))
 }
 
-fn check_known(approved: &BTreeSet<usize>, diag: &Diagnosis, texts: &Texts) -> Answer<()> {
-    let unknown: Vec<usize> = approved.iter().copied().filter(|n| !diag.proposals.iter().any(|prop| prop.n == *n)).collect();
+fn check_known_tokens(tokens: &[String], diag: &Diagnosis, texts: &Texts) -> Answer<BTreeSet<usize>> {
+    let mut out = BTreeSet::new();
+    let mut unknown = Vec::new();
+    for tok in tokens {
+        match tok.parse::<usize>().ok().filter(|n| diag.proposals.iter().any(|prop| prop.n == *n)) {
+            Some(n) => {
+                out.insert(n);
+            }
+            None => unknown.push(tok.as_str()),
+        }
+    }
     if !unknown.is_empty() {
-        let shown = format!("{unknown:?}");
+        let shown = format!("[{}]", unknown.join(", "));
         return Err(Stop::refuse(texts, "cli_new_err_unknown_proposals", &[("items", &shown)]));
     }
-    Ok(())
+    Ok(out)
 }
 
-fn parse_approve(raw: &str, texts: &Texts) -> Answer<BTreeSet<usize>> {
-    let mut out = BTreeSet::new();
+fn parse_approve_tokens(raw: &str, texts: &Texts) -> Answer<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
     for part in raw.split(',') {
         let part = part.trim_matches(is_space);
         if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
             let shown = py_repr_str(raw);
             return Err(Stop::refuse(texts, "cli_new_err_approve_fmt", &[("raw", &shown)]));
         }
-        out.insert(part.parse().defer()?);
+        let norm = part.trim_start_matches('0');
+        out.push(if norm.is_empty() { "0" } else { norm }.to_owned());
     }
+    out.sort_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
+    out.dedup();
     Ok(out)
+}
+
+#[cfg(test)]
+fn parse_approve(raw: &str, texts: &Texts) -> Answer<BTreeSet<usize>> {
+    parse_approve_tokens(raw, texts)?.into_iter().map(|s| s.parse::<usize>().defer()).collect()
 }
 
 fn render(diag: &Diagnosis, texts: &Texts, theme: &Theme) -> Vec<String> {

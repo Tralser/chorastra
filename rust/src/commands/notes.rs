@@ -3,13 +3,13 @@
 use std::path::Path;
 
 use super::given::Given;
-use super::{Session, count, said, shown};
+use super::{Session, said, shown};
 use crate::clock::now;
 use crate::db::Cell;
 use crate::memory::{self, ACTIVE, Bundle, KINDS, body, note};
 use crate::outcome::{Answer, Defer, Stop};
 use crate::term::{Icon, Row, Theme, Tone};
-use crate::text::length;
+use crate::text::{length, parse_py_int};
 
 pub fn cmd_note(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
     let given = Given::parse_raw(words, 1..=3, &[("--ref", "ref", true), ("--project", "project", true)]).defer()?;
@@ -36,8 +36,16 @@ pub fn cmd_note(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
             Ok(said(&theme, texts.get("cli_note_title"), project, &texts.with("cli_note_added", &[("id", &id)]), Tone::Cyan))
         }
         "list" => list(given.one("project").unwrap_or("chorastra"), &session, &theme).defer(),
-        "close" => close(given.places.get(1).copied().defer()?, &session, &theme).defer(),
-        "show" => show(given.places.get(1).copied().defer()?, &session, &theme).defer(),
+        "close" => {
+            let raw = given.places.get(1).copied().ok_or_else(|| Stop::refuse(session.texts, "err_note_id", &[]))?;
+            let id = parse_py_int(raw).ok_or_else(|| Stop::refuse(session.texts, "err_note_id", &[]))?;
+            close(raw, id, &session, &theme).defer()
+        }
+        "show" => {
+            let raw = given.places.get(1).copied().ok_or_else(|| Stop::refuse(session.texts, "err_note_id", &[]))?;
+            let id = parse_py_int(raw).ok_or_else(|| Stop::refuse(session.texts, "err_note_id", &[]))?;
+            show(raw, id, &session, &theme).defer()
+        }
         _ => Err(Stop::Defer),
     }
 }
@@ -49,7 +57,7 @@ pub fn cmd_memory(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
         return Err(Stop::Defer);
     }
     let budget = match given.one("budget") {
-        Some(raw) => raw.parse::<i64>().defer()?,
+        Some(raw) => parse_py_int(raw).defer()?,
         None => 3000,
     };
     let session = Session::open_checked(home)?;
@@ -61,12 +69,10 @@ pub fn cmd_memory(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
             if task.is_empty() {
                 return Err(Stop::refuse(session.texts, "cli_err_memory_usage", &[("action", action)]));
             }
-            decide(action, task, &session, &theme).defer()
+            let id = parse_py_int(task).ok_or_else(|| Stop::refuse(session.texts, "err_note_id", &[]))?;
+            decide(action, id, &session, &theme).defer()
         }
         "brief" => {
-            if budget < 0 {
-                return Err(Stop::Defer);
-            }
             let project = given.one("project").unwrap_or("chorastra").to_owned();
             let task = given.places.get(1).copied().map(str::to_owned);
             brief(&BriefArgs { project, task, budget }, &session, &theme).defer()
@@ -95,21 +101,21 @@ fn list(project: &str, session: &Session, theme: &Theme) -> Option<String> {
     Some(out.join("\n"))
 }
 
-fn close(id: &str, session: &Session, theme: &Theme) -> Option<String> {
-    let cells = [Cell::Real(now()), Cell::Int(count(id)?)];
+fn close(raw: &str, id: i64, session: &Session, theme: &Theme) -> Option<String> {
+    let cells = [Cell::Real(now()), Cell::Int(id)];
     session.db.query("UPDATE notes SET closed_at=? WHERE id=? AND closed_at IS NULL", &cells).ok()?;
     let texts = session.texts;
     let (text, tone) = match session.db.changed().ok()? {
         0 => (texts.get("cli_none_paren").to_owned(), Tone::Muted),
-        _ => (texts.with("cli_note_closed", &[("id", id)]), Tone::Cyan),
+        _ => (texts.with("cli_note_closed", &[("id", raw)]), Tone::Cyan),
     };
-    Some(said(theme, texts.get("cli_note_title"), &format!("#{id}"), &text, tone))
+    Some(said(theme, texts.get("cli_note_title"), &format!("#{raw}"), &text, tone))
 }
 
 /// Accept or reject a note that a model proposed.
-fn decide(action: &str, id: &str, session: &Session, theme: &Theme) -> Option<String> {
+fn decide(action: &str, id: i64, session: &Session, theme: &Theme) -> Option<String> {
     let state = if action == "accept" { "active" } else { "rejected" };
-    session.db.query("UPDATE notes SET state=? WHERE id=? AND state='proposed'", &[state.into(), Cell::Int(count(id)?)]).ok()?;
+    session.db.query("UPDATE notes SET state=? WHERE id=? AND state='proposed'", &[state.into(), Cell::Int(id)]).ok()?;
     let (texts, changed) = (session.texts, session.db.changed().ok()?);
     let tone = if changed > 0 { Tone::Cyan } else { Tone::Muted };
     Some(said(
@@ -121,11 +127,10 @@ fn decide(action: &str, id: &str, session: &Session, theme: &Theme) -> Option<St
     ))
 }
 
-fn show(id: &str, session: &Session, theme: &Theme) -> Option<String> {
+fn show(raw: &str, id: i64, session: &Session, theme: &Theme) -> Option<String> {
     let texts = &session.texts;
-    let row =
-        session.db.query("SELECT id, kind, text, ref, project, state, closed_at FROM notes WHERE id=?", &[Cell::Int(count(id)?)]).ok()?;
-    let mut out = vec![theme.header(texts.get("cli_note_title"), &format!("#{id}")), String::new()];
+    let row = session.db.query("SELECT id, kind, text, ref, project, state, closed_at FROM notes WHERE id=?", &[Cell::Int(id)]).ok()?;
+    let mut out = vec![theme.header(texts.get("cli_note_title"), &format!("#{raw}")), String::new()];
     let Some(row) = row.first() else {
         out.push(theme.nothing(texts.get("cli_none_paren")));
         return Some(out.join("\n"));

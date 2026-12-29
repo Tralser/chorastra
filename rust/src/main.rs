@@ -76,7 +76,7 @@ fn main() -> ExitCode {
         }
         if words.is_empty()
             && tty
-            && let Some(code) = console::loop_run::cmd_console(&[], &config::home(), false)
+            && let Some(code) = outcome::finish(console::loop_run::cmd_console(&[], &config::home(), false), &config::home(), false)
         {
             return code;
         }

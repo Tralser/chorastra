@@ -5,7 +5,8 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
-use super::{Session, days, reported};
+use super::given::Given;
+use super::{Session, reported};
 use crate::clock::now;
 use crate::db::{Cell, Db};
 use crate::json::{is_set, object, pretty};
@@ -13,7 +14,7 @@ use crate::messages::Texts;
 use crate::outcome::{Answer, Defer};
 use crate::plans::{self, round};
 use crate::term::{Icon, NAME_WIDTH, Row, Theme, Tone};
-use crate::text::{median, thousands};
+use crate::text::{is_space, median, parse_py_float, thousands};
 
 const DAY: f64 = 86_400.0;
 
@@ -26,23 +27,20 @@ pub struct UsageArgs {
 
 impl UsageArgs {
     pub fn parse(args: &[&str]) -> Option<Self> {
-        let mut out = UsageArgs { days: None, json: false, by_model: true, by_mode: true };
-        let mut args = args.iter();
-        while let Some(arg) = args.next() {
-            match *arg {
-                "--json" => out.json = true,
-                "--days" | "--dias" => out.days = Some(days(args.next()?)?),
-                "--by" | "--por" => {
-                    (out.by_model, out.by_mode) = match *args.next()? {
-                        "model" | "modelo" => (true, false),
-                        "mode" | "modo" => (false, true),
-                        _ => return None,
-                    }
-                }
-                _ => return None,
-            }
-        }
-        Some(out)
+        let known =
+            [("--json", "json", false), ("--days", "days", true), ("--dias", "days", true), ("--by", "by", true), ("--por", "by", true)];
+        let given = Given::parse_raw(args, 0..=0, &known)?;
+        let days = match given.one("days") {
+            Some(raw) => Some(parse_py_float(raw)?),
+            None => None,
+        };
+        let (by_model, by_mode) = match given.one("by").map(|s| s.trim_matches(is_space)) {
+            None => (true, true),
+            Some("model" | "modelo") => (true, false),
+            Some("mode" | "modo") => (false, true),
+            Some(_) => return None,
+        };
+        Some(UsageArgs { days, json: given.has("json"), by_model, by_mode })
     }
 }
 

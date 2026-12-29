@@ -14,7 +14,7 @@ use crate::outcome::{Answer, Defer, Stop, py_repr_str};
 use crate::permissions::{TOOLS, check_project, of, options_checked, read_checked, save};
 use crate::session::Session;
 use crate::term::{Icon, Row, Theme, Tone};
-use crate::text::is_space;
+use crate::text::{is_space, parse_py_float, parse_py_int};
 
 pub fn permissions(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     let known = [
@@ -33,17 +33,19 @@ pub fn permissions(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> 
     };
     let tools_arg = given.one("tools").filter(|s| !s.is_empty());
     let limit_arg = given.one("limit").filter(|s| !s.is_empty());
-    // Parse `--threshold` int before writing: non-integer strings raise uncaught ValueError (exit 1) in Python.
-    let parsed_limit = match limit_arg {
-        None => None,
-        Some("none" | "sin") => Some(None),
-        Some(raw) => Some(Some(raw.trim_matches(is_space).parse::<i64>().defer()?)),
-    };
     let session = Session::open_checked(home)?;
     let texts = session.texts;
     let project = check_project(home, given.places.first().copied().unwrap_or("general"))?;
     let all = read_checked(home)?;
     let mut rules = of(&all, project);
+    let parsed_limit = match limit_arg {
+        None => None,
+        Some("none" | "sin") => Some(None),
+        Some(raw) => match parse_py_int(raw) {
+            Some(v) => Some(Some(v)),
+            None => return Err(Stop::install(home, "classic_threshold_int_err", &[])),
+        },
+    };
     let is_change = mode_arg.is_some() || tools_arg.is_some() || parsed_limit.is_some();
     if let Some(mode) = mode_arg {
         rules.insert("modo".into(), mode.into());
@@ -119,13 +121,7 @@ pub fn permissions(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> 
 pub fn approvals(args: &[&str], home: &Path, plain: bool) -> Answer<String> {
     let given = Given::parse_raw(args, 0..=0, &[("--days", "days", true), ("--dias", "days", true)]).defer()?;
     let days = match given.one("days") {
-        Some(raw) => {
-            let val: f64 = raw.trim_matches(is_space).parse().defer()?;
-            if !val.is_finite() {
-                return Err(Stop::Defer);
-            }
-            val
-        }
+        Some(raw) => parse_py_float(raw).defer()?,
         None => 7.0,
     };
     let session = Session::open_checked(home)?;

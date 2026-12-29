@@ -15,7 +15,7 @@ use crate::outcome::{Answer, Defer, Stop};
 use crate::send::files::{Rules, real};
 use crate::session::Session;
 use crate::term::{Icon, Row, Theme, Tone};
-use crate::text::is_space;
+use crate::text::{is_space, parse_py_int};
 
 pub fn context(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     let known = [
@@ -27,7 +27,7 @@ pub fn context(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     ];
     let given = Given::parse_raw(words, 0..=1, &known).defer()?;
     let budget_arg = match given.one("budget") {
-        Some(raw) => Some(raw.parse::<i64>().defer()?),
+        Some(raw) => Some(parse_py_int(raw).defer()?),
         None => None,
     };
     let session = Session::open_checked(home)?;
@@ -39,9 +39,8 @@ pub fn context(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     let repo_arg = given.one("repo").filter(|r| !r.is_empty()).unwrap_or(".");
     let repo = real(Path::new(repo_arg)).defer()?;
     let budget = match budget_arg {
-        Some(b) if b > 0 => b,
         Some(0) | None => session.settings.get("context_char_budget").map_or(Some(60_000), Value::as_i64).defer()?,
-        Some(_) => return Err(Stop::Defer),
+        Some(b) => b,
     };
     let theme = Theme::for_stderr(plain);
     let mut notes = Notes { theme: &theme, lines: Vec::new() };
@@ -60,7 +59,7 @@ pub fn context(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
         spec.split(',').map(|term| term.trim_matches(is_space)).filter(|term| !term.is_empty()).map(str::to_owned).collect()
     };
     let rules = Rules::read_checked(home)?;
-    let choice = choose(&rules, &repo, &terms, usize::try_from(budget).defer()?).defer()?;
+    let choice = choose(&rules, &repo, &terms, usize::try_from(budget).unwrap_or(0)).defer()?;
     let named = |span: &Span| {
         let mut own: Vec<&str> = span.terms.iter().map(|&n| terms[n].as_str()).collect();
         own.sort_unstable();

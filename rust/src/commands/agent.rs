@@ -10,8 +10,9 @@ use serde_json::{Map, Value, json};
 
 use super::ask::Notes;
 use super::ask_args::{EFFORTS, seconds};
+use super::given::{Given, Known};
 use super::review::{Scope, approve, broken, scope, scope_checked, show as show_files, tested, tests, warnings};
-use super::{model_name, print, show, value};
+use super::{model_name, print, show};
 use crate::agent::copy::Copy;
 use crate::agent::edits::{self, Done, Place};
 use crate::agent::events::short;
@@ -67,41 +68,59 @@ pub struct AgentArgs<'a> {
 
 impl<'a> AgentArgs<'a> {
     pub fn parse(words: &[&'a str]) -> Option<Self> {
-        let mut args = AgentArgs::default();
-        let mut words = words.iter().copied();
-        let mut given = Vec::new();
-        let mut only_text = false;
-        while let Some(word) = words.next() {
-            if only_text || !word.starts_with('-') {
-                given.push(Some(word).filter(|word| !word.contains('\0'))?);
-                continue;
-            }
-            let (name, joined) = word.split_once('=').map_or((word, None), |(name, value)| (name, Some(value)));
-            let mut raw_value = || joined.or_else(|| words.next().filter(|value| !value.starts_with('-')));
-            let mut value = || raw_value().filter(|value| !value.is_empty());
-            match name {
-                "--" | "--confirm-spend" | "--confirmo-gasto" | "--full-agent" if joined.is_some() => return None,
-                "--" => only_text = true,
-                "--confirm-spend" | "--confirmo-gasto" => args.confirms = true,
-                "--full-agent" => args.full = true,
-                "-p" | "--provider" => args.provider = Some(raw_value()?),
-                "-m" | "--model" => args.model = Some(raw_value()?),
-                "--effort" => args.effort = Some(value().filter(|effort| EFFORTS.contains(effort))?),
-                "--data" => args.data = Some(raw_value()?),
-                "--timeout" => args.timeout = Some(seconds(value()?)?),
-                "--project" | "--proyecto" => args.project = Some(raw_value()?),
-                "--session" => args.session = Some(raw_value()?),
-                "--mode" | "--modo" => args.mode = Some(permissions::mode(value()?)?),
-                "--allow-path" => args.allowed.push(raw_value()?),
-                "--deny-path" => args.denied.push(raw_value()?),
-                "--continue-copy" => args.copy_of = Some(raw_value()?),
-                "--handoff" => args.handoff = Some(raw_value()?),
-                _ => return None,
-            }
-        }
-        let [folder, task] = given[..] else { return None };
-        (args.folder, args.task) = (folder, task);
-        Some(args)
+        let known: [Known; 20] = [
+            ("--confirm-spend", "confirm", false),
+            ("--confirmo-gasto", "confirm", false),
+            ("--full-agent", "full", false),
+            ("-p", "provider", true),
+            ("--provider", "provider", true),
+            ("-m", "model", true),
+            ("--model", "model", true),
+            ("--effort", "effort", true),
+            ("--data", "data", true),
+            ("--timeout", "timeout", true),
+            ("--project", "project", true),
+            ("--proyecto", "project", true),
+            ("--session", "session", true),
+            ("--mode", "mode", true),
+            ("--modo", "mode", true),
+            ("--allow-path", "allow", true),
+            ("--deny-path", "deny", true),
+            ("--continue-copy", "copy", true),
+            ("--handoff", "handoff", true),
+            ("--", "sep", false),
+        ];
+        let given = Given::parse_raw(words, 2..=2, &known[..19])?;
+        let effort = match given.one("effort") {
+            Some(v) => Some(Some(v).filter(|e| EFFORTS.contains(e))?),
+            None => None,
+        };
+        let timeout = match given.one("timeout") {
+            Some(v) => Some(seconds(v)?),
+            None => None,
+        };
+        let mode = match given.one("mode") {
+            Some(v) => Some(permissions::mode(v.trim_matches(is_space))?),
+            None => None,
+        };
+        Some(AgentArgs {
+            folder: given.places[0],
+            task: given.places[1],
+            provider: given.one("provider"),
+            model: given.one("model"),
+            effort,
+            data: given.one("data"),
+            timeout,
+            project: given.one("project"),
+            session: given.one("session"),
+            mode,
+            confirms: given.has("confirm"),
+            allowed: given.all("allow").collect(),
+            denied: given.all("deny").collect(),
+            copy_of: given.one("copy"),
+            handoff: given.one("handoff"),
+            full: given.has("full"),
+        })
     }
 
     fn project(&self) -> &'a str {
@@ -627,15 +646,8 @@ fn report(work: &Work, order: &Order, session: &Session, home: &Path, is_plain: 
 
 /// Do what an agent proposed without writing, now with leave to write.
 pub fn approve_plan(args: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
-    let (mut task, mut confirms) = (None, false);
-    for arg in args {
-        if matches!(*arg, "--confirm-spend" | "--confirmo-gasto") {
-            confirms = true;
-        } else if task.replace(value(arg).defer()?).is_some() {
-            return Err(Stop::Defer);
-        }
-    }
-    let task_id = task.defer()?;
+    let given = Given::parse_raw(args, 1..=1, &[("--confirm-spend", "confirm", false), ("--confirmo-gasto", "confirm", false)]).defer()?;
+    let (task_id, confirms) = (given.places[0], given.has("confirm"));
     let (session, rules) = (Session::open_checked(home)?, Rules::read_checked(home)?);
     let rows = session.db.query("SELECT kind, objective, meta FROM tasks WHERE id=?", &[task_id.into()]).defer()?;
     let Some(row) = rows.first() else {

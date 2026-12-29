@@ -117,9 +117,11 @@ class TestFigures(Comparing):
         odd = self.home("odd", {"language": "en"}, 5, 20)
         with Store(odd / "chorastra.db").tx() as c:
             c.execute("UPDATE attempts SET usage='{\"input_total\": 1.5, \"output\": 2}' WHERE usage IS NOT NULL")
-        cases = [(self.figures[0], args) for args in (["usage", "--days", "-1"], ["usage", "--by", "x"], ["report", "--since", "2999-01-01"], ["report", "--since", "2001-1-5"],
-                                                      ["report", "--days", "1e3"], ["report", "--days", "12345678"], ["account", "set"], ["models", "--help"])]
-        self.assert_same([(home, args, {}) for home, args in cases] + [(odd, args, {}) for args in (["usage"], ["report", "--days", "90"], ["models"])])
+        cases = [(self.figures[0], args) for args in (
+            ["usage", "--days", "-1"], ["usage", "--by", "x"], ["report", "--since", "2999-01-01"], ["report", "--since", "2001-1-5"],
+            ["report", "--days", "1e3"], ["report", "--days", "12345678"], ["account", "set"], ["models", "--help"],
+        )]
+        self.assert_same([(home, args, {"rust_only": True}) for home, args in cases] + [(odd, args, {}) for args in (["usage"], ["report", "--days", "90"], ["models"])])
 
 
 if __name__ == "__main__":

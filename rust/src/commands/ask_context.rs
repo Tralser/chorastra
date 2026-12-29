@@ -82,10 +82,10 @@ pub fn gather_checked(
         let terms = resolve_find_terms_checked(home, raw_find, question, &repo, texts, &mut want_map, notes)?;
         if let Some(terms) = terms {
             let select_budget = match args.budget {
-                Some(b) if b > 0 => b.min(room),
-                _ => room,
+                Some(b) if b != 0 => b.min(room as i64),
+                _ => room as i64,
             };
-            let choice = context::choose(rules, &repo, &terms, select_budget).defer()?;
+            let choice = context::choose(rules, &repo, &terms, usize::try_from(select_budget).unwrap_or(0)).defer()?;
             let desc = |span: &Span| {
                 let mut own: Vec<&str> = span.terms.iter().map(|&n| terms[n].as_str()).collect();
                 own.sort_unstable();

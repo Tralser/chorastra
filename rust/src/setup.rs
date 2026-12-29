@@ -41,18 +41,28 @@ pub const ENGINES: [Engine; 3] = [
     Engine { name: "llamacpp", label: "llama.cpp", url: "http://127.0.0.1:8081", style: "openai" },
 ];
 
-/// The models that a server says it has, without the ones that the owner excludes. Nothing when it does not answer.
-pub fn served(url: &str, style: &str, patience: Duration, excluded: &impl Fn(&str) -> bool) -> Option<Vec<String>> {
+/// The models that a server says it has, without the ones that the owner excludes.
+/// Returns the error detail string when the server does not answer or returns unexpected data.
+pub fn served_result(url: &str, style: &str, patience: Duration, excluded: &impl Fn(&str) -> bool) -> Result<Vec<String>, String> {
     let is_ollama = style == "ollama";
-    let (status, body) = get(url, if is_ollama { "/api/tags" } else { "/v1/models" }, patience).ok()?;
+    let (status, body) = get(url, if is_ollama { "/api/tags" } else { "/v1/models" }, patience).map_err(|e| e.to_string())?;
     let mut text = Vec::new();
-    body.take(2_000_000).read_to_end(&mut text).ok()?;
-    let answer: Value = serde_json::from_slice(&text).ok().filter(|_| status == 200)?;
-    let models = if is_ollama { answer["models"].as_array() } else { answer["data"].as_array().or(answer["models"].as_array()) }?;
+    body.take(2_000_000).read_to_end(&mut text).map_err(|e| e.to_string())?;
+    if status != 200 {
+        return Err(format!("HTTP {status}"));
+    }
+    let answer: Value = serde_json::from_slice(&text).map_err(|e| e.to_string())?;
+    let models = if is_ollama { answer["models"].as_array() } else { answer["data"].as_array().or(answer["models"].as_array()) }
+        .ok_or_else(|| "unexpected response".to_owned())?;
     let names: &[&str] = if is_ollama { &["name", "model"] } else { &["id", "name", "model"] };
     let named = models.iter().filter_map(|model| names.iter().filter_map(|name| model[name].as_str()).find(|name| !name.is_empty()));
     let named = named.map(|name| if is_ollama { name } else { name.trim_matches(is_space) }).filter(|name| !name.is_empty());
-    Some(named.filter(|name| !excluded(name)).map(str::to_owned).collect::<BTreeSet<_>>().into_iter().collect())
+    Ok(named.filter(|name| !excluded(name)).map(str::to_owned).collect::<BTreeSet<_>>().into_iter().collect())
+}
+
+/// The models that a server says it has, without the ones that the owner excludes. Nothing when it does not answer.
+pub fn served(url: &str, style: &str, patience: Duration, excluded: &impl Fn(&str) -> bool) -> Option<Vec<String>> {
+    served_result(url, style, patience, excluded).ok()
 }
 
 /// Every model that a known program serves now, in the order of the programs.
