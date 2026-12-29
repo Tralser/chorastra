@@ -61,11 +61,7 @@ use crate::term::{Icon, Row, Theme, Tone};
 use crate::text::{is_blank, lines, squeeze};
 
 pub fn run(words: &[&str]) -> Option<ExitCode> {
-    // --plain is accepted anywhere before `--`, except for the words that `gh` receives.
-    let first = words.iter().find(|word| !word.starts_with('-'))?;
-    if *first == "gh" {
-        return None;
-    }
+    // --plain is accepted anywhere before `--`.
     let end = words.iter().position(|word| *word == "--").unwrap_or(words.len());
     let plain = words[..end].contains(&"--plain");
     let rest: Vec<&str> = words.iter().enumerate().filter(|&(at, word)| at > end || *word != "--plain").map(|(_, word)| *word).collect();

@@ -57,8 +57,7 @@
         "search",
         "memory",
         "note",
-        "map",
-        "gh"
+        "map"
       ]
     },
     {
@@ -4390,65 +4389,6 @@
                   "choices": [
                     "claude"
                   ]
-                }
-              ]
-            }
-          },
-          {
-            "name": "gh",
-            "help_key": "cli_help_gh",
-            "parser": {
-              "prog": "chorastra gh",
-              "actions": [
-                {
-                  "kind": "help",
-                  "dest": "help",
-                  "nargs": "0",
-                  "flags": [
-                    "-h",
-                    "--help"
-                  ],
-                  "help_literal": "show this help message and exit"
-                },
-                {
-                  "kind": "flag",
-                  "dest": "si",
-                  "nargs": "0",
-                  "flags": [
-                    "--yes"
-                  ],
-                  "help_key": "cli_help_gh_yes",
-                  "default": false
-                },
-                {
-                  "kind": "flag",
-                  "dest": "si",
-                  "nargs": "0",
-                  "flags": [
-                    "--si"
-                  ],
-                  "suppressed": true,
-                  "default": false
-                },
-                {
-                  "kind": "store",
-                  "dest": "timeout",
-                  "nargs": "1",
-                  "flags": [
-                    "--timeout"
-                  ],
-                  "help_key": "cli_help_gh_timeout",
-                  "metavar": "SECONDS",
-                  "default": 60,
-                  "value_type": "float"
-                },
-                {
-                  "kind": "store",
-                  "dest": "args",
-                  "nargs": "+",
-                  "required": true,
-                  "help_key": "cli_help_gh_args",
-                  "metavar": "ARGS"
                 }
               ]
             }

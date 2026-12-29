@@ -20,11 +20,8 @@ use parse::{Outcome, ParseError};
 use spec::Spec;
 
 /// Handle bare non-TTY help, `--help`/`-h` (general, complete, or subcommand), and `--version` before commands run.
-/// Never touches `chorastra gh ...` and returns `None` for normal commands or errors so ported commands run fast.
+/// Returns `None` for normal commands or errors so ported commands run fast.
 pub fn handle_early(words: &[&str], tty: bool) -> Option<ExitCode> {
-    if is_gh_passthrough(words) {
-        return None;
-    }
     let (plain, normalized, non_plain) = normalize_plain(words);
     if non_plain.is_empty() {
         if !plain && tty {
@@ -66,9 +63,6 @@ pub fn handle_early(words: &[&str], tty: bool) -> Option<ExitCode> {
 /// Check CLI syntax after `commands::run` returned `None`.
 /// Prints the exact Planetarium parse error and exits 2 on invalid syntax; returns `None` silently for valid lines.
 pub fn check_error(words: &[&str]) -> Option<ExitCode> {
-    if is_gh_passthrough(words) {
-        return None;
-    }
     let (plain, normalized, non_plain) = normalize_plain(words);
     if non_plain.is_empty() {
         return None;
@@ -95,11 +89,6 @@ pub fn check_error(words: &[&str]) -> Option<ExitCode> {
         }
         Outcome::Valid | Outcome::Defer => None,
     }
-}
-
-/// `chorastra gh ...` forwards every argument unchanged, including `--plain` and `--help`.
-pub fn is_gh_passthrough(words: &[&str]) -> bool {
-    words.iter().find(|word| !word.starts_with('-')).copied() == Some("gh")
 }
 
 /// Hoist `--plain` appearing anywhere before `--`, mirroring `chorastra.cli.main`.
@@ -176,15 +165,6 @@ mod tests {
         assert!(spec.essential.contains("ask"));
         assert_eq!(spec.spanish_aliases.get("nuevo").map(String::as_str), Some("init"));
         assert!(spec.root.actions.iter().any(|a| a.kind == ActionKind::Subparsers));
-    }
-
-    #[test]
-    fn gh_passthrough_leaves_all_gh_invocations_untouched() {
-        assert!(is_gh_passthrough(&["gh", "--help"]));
-        assert!(is_gh_passthrough(&["gh", "--plain"]));
-        assert!(is_gh_passthrough(&["--plain", "gh", "pr", "list"]));
-        assert!(!is_gh_passthrough(&["ask", "gh"]));
-        assert!(!is_gh_passthrough(&["--help"]));
     }
 
     #[test]

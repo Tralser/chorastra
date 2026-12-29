@@ -495,9 +495,6 @@ os._exit({"FAIL": 1, "THREE": 3}.get(said[-1], 0))
         left = []
         for command in CATALOG:
             fields = command["fields"]
-            if any(field["t"] == "words" for field in fields):
-                left.append(("/api/run", {"id": command["id"], "args": {"args": "pr list"}, "confirm": True}))
-                continue
             everything = {field["n"]: value(field) for field in fields if (command["id"], field["n"]) not in (("ask", "model"), ("delegate", "tests"))}
             run(command, everything, confirm=True)
             run(command, {field["n"]: value(field) for field in fields if field["req"]}, confirm=True)
@@ -514,8 +511,6 @@ os._exit({"FAIL": 1, "THREE": 3}.get(said[-1], 0))
                 if at < len(steps):
                     self.assertEqual(other, one)
                     self.assertEqual((one[0] in (200, 202), len(one[2])), (True, 1))
-                elif step[1]["args"] == {"args": "pr list"}:
-                    self.assertEqual([other[0], other[2]], [503, []])
                 else:
                     self.assertEqual(other, one)
                     self.assertEqual(other[2], [])

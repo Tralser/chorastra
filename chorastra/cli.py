@@ -92,10 +92,9 @@ def main(argv=None):
     labels = msg_catalog(lang)
     p = build_parser(labels)
     raw_args = list(sys.argv[1:] if argv is None else argv)
-    # Allow --plain anywhere on the command line (except inside `chorastra gh` passthrough args).
-    first_pos = next((tok for tok in raw_args if not tok.startswith("-")), None)
+    # Allow --plain anywhere on the command line before `--`.
     want_plain = False
-    if "--plain" in raw_args and first_pos != "gh":
+    if "--plain" in raw_args:
         sep_idx = raw_args.index("--") if "--" in raw_args else len(raw_args)
         if "--plain" in raw_args[:sep_idx]:
             want_plain = True

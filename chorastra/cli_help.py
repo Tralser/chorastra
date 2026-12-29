@@ -91,7 +91,7 @@ HELP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("cli_help_group_start", ("console", "setup", "app", "ui", "today", "check", "models", "settings", "init")),
     ("cli_help_group_ask", ("ask", "show", "list", "follow", "context", "verdict", "reassign", "cancel", "dismiss")),
     ("cli_help_group_agents", ("agent", "duel", "changes", "apply", "undo", "discard", "commit-task", "delegate", "plan", "orchestrator", "approve-plan", "permissions", "approvals")),
-    ("cli_help_group_projects", ("project", "template", "brief", "sessions", "chat", "search", "memory", "note", "map", "gh")),
+    ("cli_help_group_projects", ("project", "template", "brief", "sessions", "chat", "search", "memory", "note", "map")),
     ("cli_help_group_quotas", ("quota", "usage", "report", "account", "statusline")),
     ("cli_help_group_maintenance", ("backup", "reconcile", "local-models", "handoff")),
 )
@@ -820,7 +820,6 @@ def build_parser(labels: dict[str, str]) -> argparse.ArgumentParser:
     from . import assistant; assistant.register(s, labels)
     from . import setup_cli; setup_cli.register(s, labels)
     from . import statusline; statusline.register(s, labels)
-    from . import tools_cli; tools_cli.register(s, labels)     # gh
     x = s.add_parser("handoff", help=labels["cli_help_handoff"])
     x.add_argument("--write", action="store_true", help=labels["cli_help_handoff_write"])
     x.set_defaults(fn=cmd_handoff)

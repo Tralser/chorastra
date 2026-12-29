@@ -50,9 +50,8 @@ def _to_platform_newlines(text: str) -> bytes:
 def _python_parse_in_process(argv: list[str], lang: str, theme: term.Theme) -> tuple[int, str, str]:
     """Run Python's exact cli_help parser + renderer in-process with a controlled Theme."""
     raw_args = list(argv)
-    first_pos = next((tok for tok in raw_args if not tok.startswith("-")), None)
     want_plain = False
-    if "--plain" in raw_args and first_pos != "gh":
+    if "--plain" in raw_args:
         sep_idx = raw_args.index("--") if "--" in raw_args else len(raw_args)
         if "--plain" in raw_args[:sep_idx]:
             want_plain = True
@@ -117,15 +116,13 @@ def _minimal_valid_tokens(parser: dict, rng: random.Random) -> list[str]:
 
 
 def _all_command_paths(spec: dict) -> list[tuple[list[str], dict]]:
-    """Return `(argv_prefix, parser_dict)` for every command and nested subcommand except `gh`."""
+    """Return `(argv_prefix, parser_dict)` for every command and nested subcommand."""
     out: list[tuple[list[str], dict]] = []
 
     def walk(parser: dict, prefix: list[str]) -> None:
         for act in parser["actions"]:
             if act["kind"] == "subparsers":
                 for sub in act["subcommands"]:
-                    if not prefix and sub["name"] == "gh":
-                        continue
                     path = [*prefix, sub["name"]]
                     out.append((path, sub["parser"]))
                     walk(sub["parser"], path)
@@ -565,13 +562,8 @@ class TestRustHelp(unittest.TestCase):
                     if flag.startswith("--"):
                         valid_lines.append([*path, f"{flag}={val}", *base])
 
-        # 2. Explicitly cover unported commands, passthroughs, abbreviations, negative numbers, and `--` separator.
+        # 2. Explicitly cover unported commands, abbreviations, negative numbers, and `--` separator.
         extras = [
-            ["gh", "pr", "list"],
-            ["gh", "--help"],
-            ["gh", "--plain"],
-            ["gh", "pr", "list", "--plain"],
-            ["--plain", "gh", "pr", "list"],
             ["ask", "--tool", "web", "hello"],
             ["ask", "--prov", "fake", "hello"],
             ["ask", "--prov=fake", "hello"],
@@ -606,11 +598,9 @@ class TestRustHelp(unittest.TestCase):
         valid_lines.extend(extras)
         self.assertGreaterEqual(len(valid_lines), 200, f"Expected >= 200 valid lines, got {len(valid_lines)}")
 
-        # First confirm every line (except `gh --plain` / `gh --help`, tested separately) is accepted by Python's parser.
+        # First confirm every line is accepted by Python's parser.
         th = term.Theme(color_mode="none", unicode_ok=True, width=80)
         for argv in valid_lines:
-            if argv[0] == "gh" or (len(argv) > 1 and argv[1] == "gh"):
-                continue
             rc, _, err = _python_parse_in_process(argv, "en", th)
             self.assertEqual(rc, 0, f"Line expected valid failed in Python: {argv!r} -> {err!r}")
 
@@ -642,12 +632,6 @@ class TestRustHelp(unittest.TestCase):
 
         self.assertGreaterEqual(len(runnable), 200, f"Expected >= 200 runnable valid lines, got {len(runnable)}")
 
-        # Test `gh --help` and `gh --plain` against real Python to verify passthrough parity.
-        for gh_argv in (["gh", "--help"], ["gh", "--plain"]):
-            py = self._run_python("en", gh_argv)
-            rs = self._run_rust("en", gh_argv, no_engine=False)
-            self.assertEqual((rs.returncode, rs.stdout, rs.stderr), (py.returncode, py.stdout, py.stderr), gh_argv)
-
         def check_valid(argv: list[str]):
             env = _clean_env(self.homes["en"], {"CHORASTRA_ENGINE": str(self.stub_engine)}, no_engine=False)
             env.pop("PYTHONPATH", None)
@@ -677,6 +661,105 @@ class TestRustHelp(unittest.TestCase):
             py = self._run_python("en", argv)
             rs = self._run_rust("en", argv, no_engine=False)
             self.assertEqual((rs.returncode, rs.stdout, rs.stderr), (py.returncode, py.stdout, py.stderr), argv)
+
+
+@unittest.skipUnless(RUST.is_file(), "Release chorastra binary not built")
+class TestRetiredCommands(unittest.TestCase):
+    """Retired commands (eval, local, tools, gh) and their old names are gone from CLI, help and palette."""
+
+    RETIRED_ARGV = (
+        ["eval"],
+        ["eval", "recall"],
+        ["eval", "recuerda"],
+        ["eval-recall"],
+        ["eval-recuerda"],
+        ["local"],
+        ["local", "qwen-iq4"],
+        ["tools"],
+        ["tools", "--audit"],
+        ["herramientas"],
+        ["herramientas", "--auditar", "--json"],
+        ["gh"],
+        ["gh", "pr", "list"],
+        ["gh", "--help"],
+        ["gh", "--plain"],
+        ["--plain", "gh", "pr", "list"],
+    )
+
+    def test_retired_commands_rejected_identically_without_python(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            for lang in ("en", "es"):
+                home = base / lang
+                home.mkdir()
+                (home / "config.json").write_text(json.dumps({"language": lang}), encoding="utf-8")
+                env_py = _clean_env(home, {"COLUMNS": "80"}, no_engine=False)
+                env_rs = _clean_env(home, {"COLUMNS": "80"}, no_engine=True)
+                for argv in self.RETIRED_ARGV:
+                    with self.subTest(lang=lang, argv=argv):
+                        py = subprocess.run([*PYTHON, *argv], stdin=subprocess.DEVNULL, capture_output=True, env=env_py, timeout=20)
+                        rs = subprocess.run([str(RUST), *argv], stdin=subprocess.DEVNULL, capture_output=True, env=env_rs, timeout=20)
+                        self.assertEqual((rs.returncode, rs.stdout, rs.stderr), (py.returncode, py.stdout, py.stderr))
+                        # Only `gh --help` prints root help because `--help` is parsed globally once `gh` is not a subcommand.
+                        if "--help" not in argv:
+                            self.assertEqual(rs.returncode, 2)
+
+    def test_retired_commands_absent_from_help_and_palette(self) -> None:
+        from chorastra import ui_cmds
+
+        retired_ids = {"eval", "eval-recall", "eval-recuerda", "local", "tools", "herramientas", "gh"}
+        self.assertEqual(retired_ids & {c["id"] for c in ui_cmds.CATALOG}, set())
+        self.assertEqual(retired_ids & set(ui_cmds.EXCLUDED), set())
+        self.assertEqual(retired_ids & set(ui_cmds.BY_ID), set())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            for lang in ("en", "es"):
+                home = base / lang
+                home.mkdir()
+                (home / "config.json").write_text(json.dumps({"language": lang}), encoding="utf-8")
+                env_py = _clean_env(home, {"COLUMNS": "100"}, no_engine=False)
+                env_rs = _clean_env(home, {"COLUMNS": "100"}, no_engine=True)
+                for argv in (["--help"], ["--help", "all"]):
+                    py = subprocess.run([*PYTHON, *argv], stdin=subprocess.DEVNULL, capture_output=True, env=env_py, timeout=20)
+                    rs = subprocess.run([str(RUST), *argv], stdin=subprocess.DEVNULL, capture_output=True, env=env_rs, timeout=20)
+                    self.assertEqual((rs.returncode, rs.stdout, rs.stderr), (py.returncode, py.stdout, py.stderr))
+                    text = rs.stdout.decode("utf-8")
+                    for name in ("eval", "local", "tools", "herramientas", "gh"):
+                        self.assertNotIn(f"\n  {name} ", text, (lang, argv, name))
+
+    def test_historical_tasks_mentioning_retired_commands_still_open(self) -> None:
+        from chorastra.store import Store
+
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            (home / "config.json").write_text(json.dumps({"language": "en"}), encoding="utf-8")
+            store = Store(home / "chorastra.db")
+            task_ids = []
+            for kind, objective, meta in (
+                ("ask", "Check tools and gh output", {"project": "demo", "herramientas": ["web"]}),
+                ("eval", "chorastra eval recall", {"project": "demo"}),
+                ("tools", "chorastra tools --audit", {"project": "demo"}),
+                ("gh", "chorastra gh pr list", {"project": "demo"}),
+                ("local", "chorastra local qwen-iq4", {"project": "demo"}),
+            ):
+                tid, [aid] = store.create_task(kind, objective, [{"provider": "fake", "simulated": True}], meta=meta)
+                store.claim(aid)
+                store.attempt_finish(aid, "succeeded", output=f"Saved result for {kind}")
+                task_ids.append(tid)
+
+            before_db = (home / "chorastra.db").read_bytes()
+            for lang in ("en", "es"):
+                (home / "config.json").write_text(json.dumps({"language": lang}), encoding="utf-8")
+                env_py = _clean_env(home, {"COLUMNS": "100"}, no_engine=False)
+                env_rs = _clean_env(home, {"COLUMNS": "100"}, no_engine=True)
+                for tid in task_ids:
+                    with self.subTest(lang=lang, task=tid):
+                        py = subprocess.run([*PYTHON, "show", tid], stdin=subprocess.DEVNULL, capture_output=True, env=env_py, timeout=20)
+                        rs = subprocess.run([str(RUST), "show", tid], stdin=subprocess.DEVNULL, capture_output=True, env=env_rs, timeout=20)
+                        self.assertEqual((rs.returncode, rs.stdout, rs.stderr), (py.returncode, py.stdout, py.stderr))
+                        self.assertEqual(rs.returncode, 0)
+            self.assertEqual((home / "chorastra.db").read_bytes(), before_db)
 
 
 if __name__ == "__main__":

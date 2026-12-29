@@ -17,7 +17,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shlex
 import string
 import subprocess
 import sys
@@ -133,14 +132,6 @@ def _value(field: dict, v, providers: set[str], tr: dict[str, str]):
         if not Path(s).is_dir():
             raise ValueError(tr["cmd_err_folder_missing"].format(label=lbl))
         s = str(Path(s).resolve())
-    elif t == "words":
-        try:
-            words = shlex.split(s, posix=os.name != "nt")
-        except ValueError:
-            raise ValueError(tr["cmd_err_unclosed_quotes"].format(label=lbl))
-        if not words or len(words) > 24:
-            raise ValueError(tr["cmd_err_word_count"].format(label=lbl))
-        return [w.strip('"') for w in words]
     return [s]
 
 

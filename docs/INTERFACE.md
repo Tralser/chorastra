@@ -127,7 +127,6 @@ Legend: **yes** = directly in the interface · **palette** = in the `Ctrl+K` pal
 | Composer context | yes | The **Context** tab computes per-layer size in dry run; if turns must be folded, it estimates the summary extractively |
 | `chat` | yes | Tree and chat buttons; also in the palette |
 | `map` | palette | Repository map (without `--write`) |
-| `gh` | palette | GitHub (`gh`): irreversible actions ask to confirm |
 | `memory brief` / `pending` / `accept` / `reject` | yes | Palette and health panel |
 | `note add` / `close` / `list` / `show` | palette | Add / Close / View notes |
 | `today` | yes | Today page (`Alt+T`); also in the palette |

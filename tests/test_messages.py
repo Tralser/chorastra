@@ -28,7 +28,6 @@ from chorastra import (
     brief,
     brief_cli,
     health,
-    tools_cli,
     messages,
     models,
     orchestrator,
@@ -304,6 +303,27 @@ class TestMessages(unittest.TestCase):
         en = messages.catalog("en")
         es = messages.catalog("es")
         self.assertEqual(en.keys(), es.keys())
+        retired = {
+            "cli_eval_err_failed", "cli_eval_err_no_reply", "cli_eval_header", "cli_eval_title",
+            "cli_help_eval", "cli_help_eval_metric", "cmd_help_eval_recuerda", "cmd_title_eval_recuerda",
+            "cli_err_provider_missing", "cli_help_local", "cli_help_local_name",
+            "cli_local_already_up", "cli_local_running", "cli_local_title",
+            "cli_help_tools", "cli_help_tools_audit", "cli_help_tools_json",
+            "cli_tools_audit_section", "cli_tools_audit_summary", "cli_tools_col_client",
+            "cli_tools_col_cost", "cli_tools_col_enables", "cli_tools_col_tool",
+            "cli_tools_err_json_needs_audit", "cli_tools_footer", "cli_tools_header",
+            "cli_tools_note_claude_mcp", "cli_tools_note_claude_web", "cli_tools_note_codex_web",
+            "cli_tools_title", "cli_tools_unmeasured", "cmd_field_audit_argv", "cmd_title_herramientas",
+            "tools_audit_live", "tools_audit_mcp", "tools_audit_missing_tools", "tools_audit_no_value",
+            "tools_audit_sandbox", "tools_audit_search", "tools_audit_skip", "tools_audit_strict",
+            "tools_audit_value", "tools_audit_web", "tools_audit_web_off",
+            "cli_gh_approved", "cli_help_gh", "cli_help_gh_args", "cli_help_gh_timeout", "cli_help_gh_yes",
+            "cmd_err_unclosed_quotes", "cmd_err_word_count", "cmd_field_gh_args", "cmd_help_gh",
+            "cmd_title_gh", "sec_gh_web_forbidden", "err_gh_flag", "err_gh_args",
+            "err_gh_irreversible", "err_gh_command",
+        }
+        self.assertEqual(retired & set(en), set(), "Retired command messages remain in messages_en.json")
+        self.assertEqual(retired & set(es), set(), "Retired command messages remain in messages_es.json")
         placeholder = re.compile(r"\{([a-z_]+)(?::[^}]*)?\}")
         for key in en:
             self.assertEqual(
@@ -336,7 +356,7 @@ class TestMessages(unittest.TestCase):
             cli_chat_title cli_check_db_err cli_check_errors_one cli_consumo_auto_no cli_consumo_auto_yes
             cli_help_sym_brand cli_help_sym_error cli_perm_mode_plan cli_plan_title cli_progress_elapsed
             cli_progress_streaming cli_verdict_saved cli_win_five_short
-            cli_zero_tokens cmd_field_id cmd_help_check cmd_title_gh commit_label console_mode_chat
+            cli_zero_tokens cmd_field_id cmd_help_check commit_label console_mode_chat
             console_mode_plan console_usage_in_out consumo_col_prompt_med
             consumo_type_local cost_est_badge ctx_tokens_short data_personal_short diff_label duel_fact_tokens duel_tokens error_generic
             health_mark_ok health_what_local init_prop_type_git_init key_panel local_label local_title
@@ -452,7 +472,6 @@ class TestMessages(unittest.TestCase):
             (projects_cli, "register"),
             (brief_cli, "register"),
             (assistant, "register"),
-            (tools_cli, "register"),
         ]
         for module, fn_name in targets:
             tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
@@ -517,7 +536,6 @@ class TestMessages(unittest.TestCase):
             projects_cli,
             brief_cli,
             assistant,
-            tools_cli,
         )
         spanish_chars = re.compile(r"[áéíóúüñÁÉÍÓÚÜÑ¿¡«»]")
         prose = re.compile(r"[A-Za-zÀ-ÿ]{2,}\s+[A-Za-zÀ-ÿ]{2,}")

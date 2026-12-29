@@ -219,8 +219,6 @@ fn values_checked(field: &Value, given: Option<&Value>, providers: &[&str], text
             };
             Ok(vec![folder.to_str().ok_or(ApiErr::Defer)?.to_owned()])
         }
-        // How the words of a command are told apart depends on the system, so the engine does it.
-        "words" => Err(ApiErr::Defer),
         _ => Ok(vec![value.to_owned()]),
     }
 }

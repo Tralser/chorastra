@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from . import messages
@@ -14,36 +13,6 @@ COSTO_FIJO: dict[str, dict[str, int | None]] = {
 }
 
 _PROVEEDORES_CON_HERRAMIENTAS = frozenset(COSTO_FIJO)
-
-_GH_LECTURA: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("pr", "list"),
-        ("pr", "view"),
-        ("pr", "checks"),
-        ("pr", "diff"),
-        ("issue", "list"),
-        ("issue", "view"),
-        ("run", "list"),
-        ("run", "view"),
-        ("repo", "view"),
-    }
-)
-
-_GH_IRREVERSIBLE: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("pr", "create"),
-        ("pr", "merge"),
-        ("pr", "comment"),
-        ("pr", "close"),
-        ("pr", "edit"),
-        ("issue", "create"),
-        ("issue", "comment"),
-        ("issue", "close"),
-        ("issue", "edit"),
-        ("run", "rerun"),
-        ("run", "cancel"),
-    }
-)
 
 
 def _validar_lista_str(valor: object, nombre: str) -> list[str]:
@@ -155,39 +124,3 @@ def aviso(provider: str, pedidas: list[str] | None) -> str:
         else:
             lineas.append(messages.text("tools_cost", tool=clave, provider=provider, tokens=tokens))
     return "\n".join(lineas)
-
-
-def es_irreversible(args: list[str]) -> bool:
-    """Indicates whether the gh subcommand represented by (args[0], args[1]) is irreversible."""
-    if not isinstance(args, list) or len(args) < 2 or any(not isinstance(a, str) for a in args):
-        return False
-    return (args[0], args[1]) in _GH_IRREVERSIBLE
-
-
-def _is_gh_web_flag(arg: str) -> bool:
-    if arg in ("--web", "-w") or arg.startswith(("--web=", "-w=")):
-        return True
-    head = arg.split("=", 1)[0]
-    return re.fullmatch(r"-[A-Za-z]+", head) is not None and "w" in head[1:]
-
-
-def gh_argv(args: list[str], si: bool = False) -> list[str]:
-    """Builds ['gh', *args] applying the read-only/irreversibility policy."""
-    _validar_lista_str(args, "args")
-    if not isinstance(si, bool):
-        raise PolicyError(messages.text("err_gh_flag"))
-    if len(args) < 2:
-        raise PolicyError(messages.text("err_gh_args"))
-    pre_dd = args[:args.index("--")] if "--" in args else args
-    if any(_is_gh_web_flag(arg) for arg in pre_dd):
-        raise PolicyError(messages.text("sec_gh_web_forbidden"))
-
-    par = (args[0], args[1])
-    if par in _GH_LECTURA:
-        return ["gh", *args]
-    if par in _GH_IRREVERSIBLE:
-        if not si:
-            raise PolicyError(messages.text("err_gh_irreversible", group=par[0], command=par[1]))
-        return ["gh", *args]
-
-    raise PolicyError(messages.text("err_gh_command", command=' '.join(par)))

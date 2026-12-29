@@ -442,11 +442,7 @@ class TestAdapterAndToolValidation(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     ag_cls().spec("hello", None, cwd=".", effort="bogus")
 
-    def test_gh_rejects_short_web_flag_and_mcp_rejects_protected_or_dash_paths(self):
-        for bad in (["pr", "view", "1", "-w"], ["issue", "view", "2", "-aw"], ["repo", "view", "--web"]):
-            with self.subTest(args=bad):
-                with self.assertRaises(PolicyError):
-                    tools.gh_argv(bad)
+    def test_mcp_rejects_protected_or_dash_paths(self):
         with self.assertRaises(PolicyError):
             tools.flags("claude", ["mcp:-evil.json"])
         with tempfile.TemporaryDirectory() as tmp:
@@ -683,13 +679,8 @@ class TestLocalFileAndProcessBoundaries(unittest.TestCase):
                 bundle.import_bundle(home, store, source)
             read_bytes.assert_not_called()
 
-    def test_residual_hardening_gh_mcp_argv_shells_and_bundle_metadata(self):
-        # 1. gh_argv rejects inline -w= forms
-        for bad in (["pr", "view", "1", "-w=true"], ["pr", "view", "1", "-w=1"], ["issue", "view", "2", "-aw=true"]):
-            with self.subTest(args=bad), self.assertRaises(PolicyError):
-                tools.gh_argv(bad)
-
-        # 2. mcp: rejects symlinked parent directories, not only the leaf file
+    def test_residual_hardening_mcp_argv_shells_and_bundle_metadata(self):
+        # 1. mcp: rejects symlinked parent directories, not only the leaf file
         with tempfile.TemporaryDirectory() as tmp:
             parent = Path(tmp) / "linkdir"
             parent.mkdir()

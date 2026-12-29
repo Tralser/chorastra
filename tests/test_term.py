@@ -630,7 +630,6 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
             (["chat", "p", "s", "--title", "t", "--pin", "--export", "o.md", "--branch", "T-1", "--include"],
              ["chat", "p", "s", "--titulo", "t", "--fijar", "--exportar", "o.md", "--rama", "T-1", "--incluir"]),
             (["chat", "p", "s", "--unpin"], ["chat", "p", "s", "--desfijar"]),
-            (["gh", "--yes", "pr", "list"], ["gh", "--si", "pr", "list"]),
         ]
         covered_aliases = set()
         for en_argv, es_argv in sample_pairs:

@@ -191,9 +191,6 @@
   {"id": "map", "group": "cmd_group_projects", "title": "cmd_title_map", "argv": ["map"], "fields": [
     {"n": "repo", "t": "folder", "flag": "--repo", "label": "cmd_field_repo", "req": false}
   ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
-  {"id": "gh", "group": "cmd_group_projects", "title": "cmd_title_gh", "argv": ["gh"], "fields": [
-    {"n": "args", "t": "words", "flag": null, "label": "cmd_field_gh_args", "req": true}
-  ], "run": "sync", "risk": "irreversible", "confirm": "--yes", "preview": "dry", "help": "cmd_help_gh", "timeout": 90},
   {"id": "memory-brief", "group": "cmd_group_memory", "title": "cmd_title_memory_brief", "argv": ["memory", "brief"], "fields": [
     {"n": "consulta", "t": "text", "flag": null, "label": "cmd_field_for_task", "req": true},
     {"n": "project", "t": "name", "flag": "--project", "label": "cmd_field_project", "req": false},

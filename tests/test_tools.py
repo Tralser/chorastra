@@ -9,9 +9,7 @@ from chorastra import messages
 from chorastra.tools import (
     COSTO_FIJO,
     aviso,
-    es_irreversible,
     flags,
-    gh_argv,
 )
 from chorastra.policy import PolicyError
 
@@ -116,58 +114,6 @@ class TestHerramientas(unittest.TestCase):
                 aviso("claude", ["web"]),
                 messages.text("tools_cost", tool="web", provider="claude", tokens=1234),
             )
-
-    def test_gh_argv_lectura(self) -> None:
-        for args in (
-            ["pr", "list", "--state", "open"],
-            ["pr", "view", "42"],
-            ["pr", "checks", "42"],
-            ["pr", "diff", "42"],
-            ["issue", "list"],
-            ["issue", "view", "7"],
-            ["run", "list"],
-            ["run", "view", "99"],
-            ["repo", "view"],
-        ):
-            self.assertEqual(gh_argv(args, False), ["gh", *args])
-
-    def test_gh_argv_irreversible_sin_si_y_con_si(self) -> None:
-        for args in (
-            ["pr", "create", "--title", "x"],
-            ["pr", "merge", "1"],
-            ["pr", "comment", "1", "--body", "ok"],
-            ["pr", "close", "1"],
-            ["pr", "edit", "1"],
-            ["issue", "create"],
-            ["issue", "comment", "1"],
-            ["issue", "close", "1"],
-            ["issue", "edit", "1"],
-            ["run", "rerun", "10"],
-            ["run", "cancel", "10"],
-        ):
-            with self.assertRaises(PolicyError) as ctx:
-                gh_argv(args, False)
-            self.assertEqual(str(ctx.exception), messages.text("err_gh_irreversible", group=args[0], command=args[1]))
-            self.assertEqual(gh_argv(args, True), ["gh", *args])
-
-    def test_gh_argv_prohibidos_y_web(self) -> None:
-        for args in (
-            ["api", "repos/o/r"],
-            ["auth", "status"],
-            ["secret", "list"],
-            ["repo", "delete", "o/r"],
-            ["pr", "view", "--web"],
-            ["pr", "create", "--web"],
-        ):
-            with self.assertRaises(PolicyError):
-                gh_argv(args, True)
-
-    def test_es_irreversible(self) -> None:
-        self.assertTrue(es_irreversible(["pr", "merge", "1"]))
-        self.assertTrue(es_irreversible(["run", "cancel", "5"]))
-        self.assertFalse(es_irreversible(["pr", "view", "1"]))
-        self.assertFalse(es_irreversible(["api", "user"]))
-        self.assertFalse(es_irreversible(["solo"]))
 
 
 if __name__ == "__main__":
