@@ -914,7 +914,7 @@ class TestReviewAndCommitRefusals(unittest.TestCase):
             # Destination symlink/junction, workcopy symlink/junction (when OS/sandbox allows), protected target
             if _can_make_junction(self.tmp):
                 cases.append(([_make_dest_link, ["apply", "T-1", "--file", "new/dir/n.txt", "--yes"]], {"config": cfg}, [2]))
-                cases.append(([_make_work_link, ["apply", "T-1", "--file", "linked_dir/x.txt", "--yes"]], {"config": cfg}, [2]))
+                cases.append(([_make_work_link, ["apply", "T-1", "--file", "linked_dir/x.txt", "--yes"]], {"config": cfg}, [2 if os.name == "nt" else 1]))      # elsewhere Git does not look inside
             cases.append(([_add_protected_target, ["apply", "T-1", "--file", "vault/secret.txt", "--yes"]], {"config": cfg}, [2]))
         self.compare_refusals(*cases)
 

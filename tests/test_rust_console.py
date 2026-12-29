@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -470,12 +471,20 @@ class TestCtrlC(unittest.TestCase):
     def start(self, home: Path, provider: str, **extra) -> subprocess.Popen:
         env = {**os.environ, "CHORASTRA_HOME": str(home), "PYTHONPATH": str(ROOT), "CHORASTRA_PYTHON": sys.executable,
                "NO_COLOR": "1", **extra}
-        own = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+        own = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {"start_new_session": True}
         process = subprocess.Popen([str(RUST), "console", "-p", provider], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                    stderr=subprocess.STDOUT, env=env, cwd=str(ROOT), **own)
         self.addCleanup(process.communicate)
         self.addCleanup(process.kill)
         return process
+
+    @staticmethod
+    def press(process: subprocess.Popen) -> None:
+        """Like a terminal, which interrupts the console and what it runs."""
+        if os.name == "nt":
+            press_ctrl_c(process)
+        else:
+            os.killpg(process.pid, signal.SIGINT)
 
     @staticmethod
     def write(process: subprocess.Popen, text: str) -> None:
@@ -491,7 +500,7 @@ class TestCtrlC(unittest.TestCase):
             while "eco:hello" not in (line := process.stdout.readline().decode("utf-8", "replace")):
                 self.assertTrue(line, "the console ended before its answer")
             time.sleep(1)                       # what follows the answer is written, and the console waits for a line
-            press_ctrl_c(process)
+            self.press(process)
             self.assertEqual(process.wait(timeout=10), 0)
 
     def test_it_stops_only_the_answer_that_is_running(self):
@@ -501,7 +510,7 @@ class TestCtrlC(unittest.TestCase):
             process = self.start(home, "fake:slow")
             self.write(process, "wait\n")
             wait_for_attempt(home)
-            press_ctrl_c(process)
+            self.press(process)
             self.write(process, "/provider fake\nagain\n/exit\n")
             out, _ = process.communicate(timeout=30)
             self.assertEqual(process.returncode, 0)
@@ -522,7 +531,7 @@ class TestCtrlC(unittest.TestCase):
             while not started.exists():
                 self.assertLess(time.monotonic(), deadline)
                 time.sleep(0.05)
-            press_ctrl_c(process)
+            self.press(process)
             self.write(process, "hello\n/exit\n")
             out, _ = process.communicate(timeout=30)
             self.assertEqual(process.returncode, 0)

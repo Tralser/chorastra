@@ -106,7 +106,9 @@ pub fn ask(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Vec<String>> {
         add_files(home, asked, &mut arguments, texts)?;
     }
     if prompt.contains('\0') {
-        return Err(ApiErr::Http(400, "embedded null character".to_owned())); // No program can be given one.
+        // No program can be given one, and Python says it in the words of each system.
+        let why = if cfg!(windows) { "embedded null character" } else { "embedded null byte" };
+        return Err(ApiErr::Http(400, why.to_owned()));
     }
     push_pair(&mut arguments, "--", prompt);
     Ok(arguments)
