@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - chorastra/**
+      - rust/**
       - packaging/windows/**
       - pyproject.toml
       - .github/workflows/windows-installer.yml
@@ -17,13 +18,15 @@ jobs:
   build:
     name: Build and test
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     defaults:
       run:
         shell: pwsh
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - name: Set up Python 3.15
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -35,31 +38,130 @@ jobs:
 
       - name: Build the installer
         run: |
+          $ErrorActionPreference = 'Stop'
           $version = python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup --yes --no-progress }
           & $iscc /Qp "/DAppVersion=$version" packaging\windows\chorastra.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
-      - name: Install it and run the black-box tests against the installed program
+      - name: Install silently and run black-box tests without Python
         run: |
+          $ErrorActionPreference = 'Stop'
           $setup = (Get-Item dist\Chorastra-*-windows-x64.exe).FullName
-          Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/TASKS=path' -Wait
+          $install = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/TASKS=path' -Wait -PassThru
+          if ($install.ExitCode) { throw "Installer exited with $($install.ExitCode)" }
           $app = "$env:LOCALAPPDATA\Programs\Chorastra"
           if ([Environment]::GetEnvironmentVariable('Path', 'User') -notlike "*$app\bin*") { throw 'PATH entry missing' }
-          & "$app\bin\chorastra.cmd" --version
+          if (-not (Test-Path "$app\bin\chorastra.exe")) { throw 'chorastra.exe missing' }
+          if (-not (Test-Path "$app\chorastra-app.exe")) { throw 'chorastra-app.exe missing' }
+          if (Test-Path "$app\runtime") { throw 'Fresh install must not ship a Python runtime' }
+          if (Test-Path "$app\bin\chorastra.cmd") { throw 'Fresh install must not ship chorastra.cmd' }
+
+          $env:Path = "$app\bin;$env:Path"
+          $env:CHORASTRA_PYTHON = 'no-such-python'
+          Remove-Item Env:CHORASTRA_ENGINE -ErrorAction SilentlyContinue
+
+          & chorastra --version
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $env:CHORASTRA_BIN = "$app\runtime\python.exe -B -m chorastra"
-          New-Item -ItemType Directory outside | Out-Null
-          Copy-Item -Recurse tests\blackbox outside\blackbox
-          Push-Location outside
-          python -B -m unittest blackbox.test_http_routes blackbox.test_http_api blackbox.test_cli_and_modes
+          cmd.exe /c "chorastra --version"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          Pop-Location
-          Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait
+          $gitBash = "$env:ProgramFiles\Git\bin\bash.exe"
+          if (Test-Path $gitBash) {
+            & $gitBash -lc "chorastra --version"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+
+          $env:CHORASTRA_BIN = "$app\bin\chorastra.exe"
+          $outside = Join-Path $env:RUNNER_TEMP 'chorastra-blackbox'
+          if (Test-Path $outside) { Remove-Item -Recurse -Force $outside }
+          New-Item -ItemType Directory -Force $outside | Out-Null
+          Copy-Item -Recurse tests\blackbox (Join-Path $outside 'blackbox')
+          Push-Location $outside
+          try {
+            python -B -m unittest blackbox.test_http_routes blackbox.test_http_api blackbox.test_cli_and_modes
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          } finally {
+            Pop-Location
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $outside
+          }
+
+          $uninstall = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait -PassThru
+          if ($uninstall.ExitCode) { throw "Uninstaller exited with $($uninstall.ExitCode)" }
           Start-Sleep 3
-          if (Test-Path "$app\runtime\python.exe") { throw 'Uninstall left the runtime behind' }
+          if (Test-Path $app) { throw 'Uninstall left the application folder behind' }
           if ([Environment]::GetEnvironmentVariable('Path', 'User') -like "*$app\bin*") { throw 'Uninstall left the PATH entry' }
+
+      - name: Upgrade from the last Python-bundled installer and preserve user data
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $legacy = git log --format=%H -- packaging/windows/build.py | Where-Object {
+            (git show "${_}:packaging/windows/build.py" 2>$null) -match 'Private Python runtime for Chorastra'
+          } | Select-Object -First 1
+          if (-not $legacy) { throw 'Could not find the last commit that bundled Python' }
+          Write-Host "Building legacy Python installer from commit $legacy"
+
+          $legacyDir = Join-Path $env:RUNNER_TEMP 'chorastra-legacy'
+          if (Test-Path $legacyDir) { Remove-Item -Recurse -Force $legacyDir }
+          git worktree add --detach $legacyDir $legacy
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+
+          $app = "$env:LOCALAPPDATA\Programs\Chorastra"
+          $data = "$env:LOCALAPPDATA\Chorastra"
+          try {
+            python -B "$legacyDir\packaging\windows\build.py"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $legacyVersion = python -c "import sys, tomllib; print(tomllib.load(open(sys.argv[1], 'rb'))['project']['version'])" "$legacyDir\pyproject.toml"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            & $iscc /Qp "/DAppVersion=$legacyVersion" "$legacyDir\packaging\windows\chorastra.iss"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $legacySetup = (Get-Item "$legacyDir\dist\Chorastra-*-windows-x64.exe").FullName
+
+            $p1 = Start-Process $legacySetup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/TASKS=path' -Wait -PassThru
+            if ($p1.ExitCode) { throw "Legacy installer exited with $($p1.ExitCode)" }
+            if (-not (Test-Path "$app\runtime\python.exe")) { throw 'Legacy install did not create runtime\python.exe' }
+            if (-not (Test-Path "$app\bin\chorastra.cmd")) { throw 'Legacy install did not create bin\chorastra.cmd' }
+
+            if (Test-Path $data) { Remove-Item -Recurse -Force $data }
+            Remove-Item Env:CHORASTRA_HOME -ErrorAction SilentlyContinue
+            Remove-Item Env:CHORASTRA_PYTHON -ErrorAction SilentlyContinue
+            Remove-Item Env:CHORASTRA_ENGINE -ErrorAction SilentlyContinue
+            & "$app\bin\chorastra.cmd" settings language es
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            & "$app\bin\chorastra.cmd" note add decision "Preserved across Rust upgrade" --project upgrade-demo
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            if (-not (Test-Path "$data\chorastra.db")) { throw 'Legacy install did not write user database' }
+          } finally {
+            git worktree remove --force $legacyDir 2>$null
+            git worktree prune 2>$null
+            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $legacyDir
+          }
+
+          $setup = (Get-Item dist\Chorastra-*-windows-x64.exe).FullName
+          $p2 = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/TASKS=path' -Wait -PassThru
+          if ($p2.ExitCode) { throw "Upgrade installer exited with $($p2.ExitCode)" }
+          if (Test-Path "$app\runtime") { throw 'Upgrade left the legacy runtime folder behind' }
+          if (Test-Path "$app\bin\chorastra.cmd") { throw 'Upgrade left the legacy chorastra.cmd behind' }
+          if (-not (Test-Path "$app\bin\chorastra.exe")) { throw 'Upgrade did not install chorastra.exe' }
+          if (-not (Test-Path "$app\chorastra-app.exe")) { throw 'Upgrade did not install chorastra-app.exe' }
+
+          $env:CHORASTRA_PYTHON = 'no-such-python'
+          Remove-Item Env:CHORASTRA_ENGINE -ErrorAction SilentlyContinue
+          $notes = (& "$app\bin\chorastra.exe" note list --project upgrade-demo) -join "`n"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($notes -notlike '*Preserved across Rust upgrade*') { throw "Upgraded binary did not read existing user note: $notes" }
+          $lang = (Get-Content "$data\config.json" -Raw | ConvertFrom-Json).language
+          if ($lang -ne 'es') { throw "Upgrade altered user language setting: $lang" }
+
+          $u = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES' -Wait -PassThru
+          if ($u.ExitCode) { throw "Uninstaller exited with $($u.ExitCode)" }
+          Start-Sleep 3
+          if (Test-Path $app) { throw 'Uninstall after upgrade left the application folder behind' }
+          if ([Environment]::GetEnvironmentVariable('Path', 'User') -like "*$app\bin*") { throw 'Uninstall after upgrade left the PATH entry' }
+          if (-not (Test-Path "$data\chorastra.db")) { throw 'Uninstall removed user data' }
+          Remove-Item -Recurse -Force $data
 
       - name: Upload installer
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
