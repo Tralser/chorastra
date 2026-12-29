@@ -7,7 +7,6 @@ use serde_json::{Map, Value, json};
 use super::given::Given;
 use super::{Session, model_name, print};
 use crate::db::Cell;
-use crate::engine;
 use crate::json::{from_cell, is_set, pretty};
 use crate::markdown;
 use crate::outcome::{Answer, Defer, Stop};
@@ -69,7 +68,10 @@ fn render_task(id: &str, session: &Session, theme: &Theme, compact: bool) -> Opt
         }
         let name = format!("{}{}", model_name(provider), if simulated.int() != 0 { texts.get("cli_simulated_tag") } else { "" });
         out.extend(theme.row(&icon, &name, &about.join(&dot), &Row { name_width: NAME_WIDTH, name_tone: Tone::Cream, detail_tone: tone }));
-        out.extend(theme.wrap(&used(usage.text(), session, &dot)?, 4, Tone::Muted));
+        let usage_line = used(usage.text(), session, &dot)?;
+        if !usage_line.is_empty() {
+            out.extend(theme.wrap(&usage_line, 4, Tone::Muted));
+        }
         if output.is_empty() {
             match hint(id, provider, class.text(), error.text(), session) {
                 Some(hint) => out.extend(theme.wrap(&hint, 4, Tone::Warn)),
@@ -98,14 +100,20 @@ fn render_task(id: &str, session: &Session, theme: &Theme, compact: bool) -> Opt
     Some(out.join("\n"))
 }
 
-/// Print a task, or let the engine do it when something in it is unusual.
+/// Print a task natively without falling back to Python.
 pub fn print_task(id: &str, session: &Session, theme: &Theme) -> ExitCode {
-    show(id, session, theme).map_or_else(|| engine::run("chorastra", &["show".into(), id.into()]), |text| print(&text))
+    match show(id, session, theme) {
+        Some(text) => print(&text),
+        None => ExitCode::from(1),
+    }
 }
 
-/// Print a compact task for the interactive console.
+/// Print a compact task for the interactive console natively without falling back to Python.
 pub fn print_task_compact(id: &str, session: &Session, theme: &Theme) -> ExitCode {
-    show_compact(id, session, theme).map_or_else(|| engine::run("chorastra", &["show".into(), id.into()]), |text| print(&text))
+    match show_compact(id, session, theme) {
+        Some(text) => print(&text),
+        None => ExitCode::from(1),
+    }
 }
 
 /// Everything stored about a task, as JSON.
@@ -129,32 +137,76 @@ pub fn records(id: &str, session: &Session) -> Option<(Value, Value)> {
     Some((task, attempts.into()))
 }
 
-/// The tokens an answer used, in one line. Nothing when they are not written as the engine writes them.
+/// Format a JSON numeric/boolean usage counter like Python `f"{value:,}"`.
+fn format_usage_num(value: &Value) -> Option<String> {
+    match value {
+        Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                return Some(thousands(i));
+            }
+            let f = n.as_f64().filter(|f| f.is_finite())?;
+            let raw = crate::json::float(f);
+            if raw.contains(['e', 'E']) {
+                return Some(raw);
+            }
+            let (int_part, frac_part) = raw.split_once('.').unwrap_or((&raw, ""));
+            let neg = int_part.starts_with('-');
+            let digits = int_part.strip_prefix('-').unwrap_or(int_part);
+            let grouped = digits.parse::<i64>().map(thousands).unwrap_or_else(|_| digits.to_owned());
+            let prefix = if neg && !grouped.starts_with('-') { "-" } else { "" };
+            Some(if frac_part.is_empty() { format!("{prefix}{grouped}") } else { format!("{prefix}{grouped}.{frac_part}") })
+        }
+        Value::Bool(b) => Some(if *b { "1" } else { "0" }.to_owned()),
+        _ => None,
+    }
+}
+
+/// Format a non-string JSON value similarly to Python `str(value)` for `models_used`.
+fn py_str_value(value: &Value) -> String {
+    match value {
+        Value::String(s) => s.clone(),
+        Value::Bool(b) => if *b { "True" } else { "False" }.to_owned(),
+        Value::Null => "None".to_owned(),
+        Value::Number(n) => n.as_i64().map(|v| v.to_string()).unwrap_or_else(|| n.to_string()),
+        other => other.to_string(),
+    }
+}
+
+/// The tokens an answer used, in one line, matching `cli_tasks._format_usage_line`.
 pub fn used(usage: &str, session: &Session, dot: &str) -> Option<String> {
-    let usage: Map<String, Value> = if usage.is_empty() { Map::new() } else { serde_json::from_str(usage).ok()? };
-    let tokens = |key: &str| match usage.get(key) {
-        None | Some(Value::Null) => Some(None),
-        Some(value) => value.as_i64().map(|n| Some((n, thousands(n)))),
+    if usage.is_empty() {
+        return Some(String::new());
+    }
+    let parsed: Value = serde_json::from_str(usage).ok()?;
+    if !is_set(Some(&parsed)) {
+        return Some(String::new());
+    }
+    let Value::Object(usage) = parsed else {
+        return None;
     };
     let text = |key: &str, field: &str, value: &str| session.texts.with(key, &[(field, value)]);
     let mut parts = Vec::new();
-    let cached = tokens("input_cached")?.filter(|&(n, _)| n != 0);
-    if let Some((_, total)) = tokens("input_total")? {
-        let cached = cached.map(|(_, n)| format!(" ({})", text("cli_show_usage_cached", "cached", &n)));
-        parts.push(text("cli_show_usage_in", "total", &total) + &cached.unwrap_or_default());
+    if let Some(total_val) = usage.get("input_total").filter(|v| !v.is_null()) {
+        let total = format_usage_num(total_val)?;
+        let cached = match usage.get("input_cached").filter(|v| is_set(Some(*v))) {
+            Some(v) => format!(" ({})", text("cli_show_usage_cached", "cached", &format_usage_num(v)?)),
+            None => String::new(),
+        };
+        parts.push(text("cli_show_usage_in", "total", &total) + &cached);
     }
-    if let Some((_, output)) = tokens("output")? {
+    if let Some(output_val) = usage.get("output").filter(|v| !v.is_null()) {
+        let output = format_usage_num(output_val)?;
         parts.push(text("cli_show_usage_out", "output", &output));
     }
-    if let Some((_, reasoning)) = tokens("reasoning")?.filter(|&(n, _)| n != 0) {
+    if let Some(reasoning_val) = usage.get("reasoning").filter(|v| is_set(Some(*v))) {
+        let reasoning = format_usage_num(reasoning_val)?;
         parts.push(text("cli_show_usage_reasoning", "reasoning", &reasoning));
     }
-    let models = usage.get("models_used");
-    if is_set(models) {
-        parts.push(match models? {
+    if let Some(models) = usage.get("models_used").filter(|v| is_set(Some(*v))) {
+        parts.push(match models {
             Value::String(model) => model.clone(),
-            Value::Array(models) => models.iter().map(Value::as_str).collect::<Option<Vec<_>>>()?.join(", "),
-            _ => return None,
+            Value::Array(items) => items.iter().map(Value::as_str).collect::<Option<Vec<_>>>()?.join(", "),
+            other => py_str_value(other),
         });
     }
     Some(parts.join(dot))
@@ -228,5 +280,24 @@ mod tests {
         assert_eq!(without_proposals("a\n\n- **MEMORIA (rule): x**\n\nb"), "a\n\nb");
         assert_eq!(without_proposals("```\nMEMORIA(x)\n```"), "```\nMEMORIA(x)\n```");
         assert!(!is_proposal("MEMORIA es una palabra") && !is_proposal("memoria(x)"));
+    }
+
+    #[test]
+    fn usage_formats_floats_falsy_json_and_orphan_cached() {
+        let session = Session {
+            db: crate::db::Db::open(std::path::Path::new(":memory:"), 1000).unwrap(),
+            settings: Map::new(),
+            texts: crate::messages::Texts::of("en"),
+        };
+        for empty in ["", "null", "[]", "0", "false", "{}"] {
+            assert_eq!(used(empty, &session, " · ").as_deref(), Some(""), "empty={empty}");
+        }
+        assert_eq!(
+            used(r#"{"input_total": 1234.5, "input_cached": 100.0, "output": 50.0, "reasoning": 0.0, "models_used": 42}"#, &session, " · ")
+                .as_deref(),
+            Some("in 1,234.5 (cached 100.0) · out 50.0 · 42")
+        );
+        // `input_cached` without `input_total` is ignored without failing even if non-numeric.
+        assert_eq!(used(r#"{"input_cached": "bad", "output": 10}"#, &session, " · ").as_deref(), Some("out 10"));
     }
 }

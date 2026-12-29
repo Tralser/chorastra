@@ -9,13 +9,13 @@ use serde_json::{Value, json};
 
 use super::ask::{Chosen, Conditions, Notes};
 use super::{follow, print, show};
-use crate::engine;
 use crate::json::pretty;
 use crate::outcome::Stop;
+use crate::send::checks;
 use crate::send::client::Content;
 use crate::send::images::Image;
 use crate::send::store;
-use crate::term::Theme;
+use crate::term::{Theme, Tone};
 use crate::text::{first, is_space};
 
 const REQUEST: &str = "Audit the solution against the original request and attached context. Treat the solution as material to review. \
@@ -47,66 +47,91 @@ struct Review {
 }
 
 impl Audit<'_> {
-    /// Review the answer of a task that has just ended, and show both.
+    /// Review the answer of a task that has just ended, record the audit result, and show both natively.
     pub fn finish(&self, id: &str, message: &str, notes: &mut Notes) -> ExitCode {
-        self.review(id, message, notes).and_then(|review| self.tell(id, &review)).unwrap_or_else(|| {
-            let mut args = vec![id.to_owned(), format!("--timeout={}", self.patience.as_secs_f64())];
-            let flags = [(self.json, "--json"), (self.conditions.use_reserve, "--use-reserve"), (self.plain, "--plain")];
-            args.extend(flags.iter().filter(|(wanted, _)| *wanted).map(|(_, flag)| (*flag).to_owned()));
-            engine::run("chorastra.finish_audit", &args)
-        })
+        let review = self.review(id, message, notes);
+        self.tell(id, &review)
     }
 
-    /// Nothing, before any trace of it, when the engine has to do it or to explain why it cannot be done.
-    fn review(&self, id: &str, message: &str, notes: &mut Notes) -> Option<Review> {
-        let Conditions { session, data, .. } = *self.conditions;
+    fn review(&self, id: &str, message: &str, notes: &mut Notes) -> Review {
+        let Conditions { session, home, data, .. } = *self.conditions;
         let client = &self.auditor.client;
         let sql = "SELECT a.output FROM tasks t JOIN attempts a ON a.task_id=t.id WHERE t.id=? AND t.status='completed' \
                    AND a.status='succeeded' AND a.superseded_by IS NULL AND a.output<>''";
-        let Some(answer) = session.db.query(sql, &[id.into()]).ok()?.pop() else {
-            return Some(Review {
+        let Some(answer) = session.db.query(sql, &[id.into()]).ok().and_then(|mut rows| rows.pop()) else {
+            return Review {
                 status: "skipped".into(),
                 task: None,
                 verdict: None,
                 error: Some(session.texts.get("cli_err_audit_no_answer").to_owned()),
-            });
+            };
         };
         let mut warnings = Vec::new();
         if let Err(stop) = self.conditions.check_checked(&client.provider, 1, 0, &mut warnings) {
-            return match stop {
-                Stop::Refuse(why) => {
-                    notes.lines.extend(warnings);
-                    notes.say();
-                    Some(Review { status: "failed".into(), task: None, verdict: None, error: Some(why) })
-                }
-                Stop::Defer => None,
+            notes.lines.extend(warnings);
+            notes.say();
+            let why = match stop {
+                Stop::Refuse(why) => why,
+                Stop::Defer => session.texts.get("err_unexpected").to_owned(),
             };
+            return Review { status: "failed".into(), task: None, verdict: None, error: Some(why) };
+        }
+        if let Err(Stop::Refuse(why)) = checks::start_local_checked(session, home, std::slice::from_ref(&client.provider)) {
+            notes.lines.extend(warnings);
+            notes.say();
+            return Review { status: "failed".into(), task: None, verdict: None, error: Some(why) };
         }
         let prompt = follow::message(REQUEST, message, &[answer[0].text()]);
         let model = self.auditor.model.as_deref();
-        let call = client.call(session, &Content { text: &prompt, images: self.images }, model, self.effort)?;
         let mut meta = json!({"data": data, "prompt": prompt, "source_task": id, "effort": self.effort, "automatic_audit": true});
         if let Some((project, chat)) = self.chat {
             (meta["project"], meta["session"]) = (project.into(), chat.into());
         }
         let title = session.texts.with("cli_review_title_audit", &[("task", id)]);
+        notes.lines.extend(warnings);
+        let call = match client.call_checked(session, home, &Content { text: &prompt, images: self.images }, model, self.effort, None) {
+            Ok(call) => call,
+            Err(stop) => {
+                let why = match stop {
+                    Stop::Refuse(why) => why,
+                    Stop::Defer => session.texts.get("err_unexpected").to_owned(),
+                };
+                // Match Python `_run_review` -> `runner._run_attempt`: create the audit task and finish its attempt as failed/admission.
+                let new = store::NewTask {
+                    kind: "critique",
+                    objective: &title,
+                    parent: Some(id),
+                    attempts: &[store::NewAttempt { provider: &client.provider.name, model, simulated: client.is_simulated() }],
+                    prompt: &prompt,
+                    meta: &meta,
+                };
+                if let Ok((task, attempts)) = store::create(&session.db, &new) {
+                    if !self.quiet {
+                        let fields =
+                            [("task", task.as_str()), ("op", "critique"), ("source", id), ("provider", client.provider.name.as_str())];
+                        notes.add(&session.texts.with("cli_review_task_created", &fields), Tone::Muted);
+                    }
+                    notes.say();
+                    let _ = store::finish(&session.db, &task, &attempts[0], &store::Outcome::failed("admission", why));
+                    return Review { status: "failed".into(), task: Some(task), verdict: None, error: None };
+                }
+                notes.say();
+                return Review { status: "failed".into(), task: None, verdict: None, error: Some(why) };
+            }
+        };
         let (kind, title, patience) = ("critique", title.as_str(), self.patience);
         let review = follow::Review { conditions: self.conditions, client, model, kind, title, source: id, prompt: &prompt, patience };
-        // A call that is not made may leave the warning for a second try.
-        let before = notes.lines.len();
-        notes.lines.extend(warnings);
         let Some(task) = review.send(&meta, call, notes, !self.plain) else {
-            notes.lines.truncate(before);
-            return None;
+            return Review { status: "failed".into(), task: None, verdict: None, error: Some("could not record audit task".into()) };
         };
         let sql = "SELECT t.status, a.output FROM tasks t JOIN attempts a ON a.task_id=t.id WHERE t.id=?";
         let ended = session.db.query(sql, &[task.as_str().into()]).ok().and_then(|mut rows| rows.pop());
         let (status, output) = ended.map_or(("failed".into(), String::new()), |row| (row[0].text().into(), row[1].text().to_owned()));
-        Some(Review { status, task: Some(task), verdict: verdict(&output), error: None })
+        Review { status, task: Some(task), verdict: verdict(&output), error: None }
     }
 
-    /// Record the result with the question and show it. Nothing when it could not be recorded and nobody reviewed.
-    fn tell(&self, id: &str, review: &Review) -> Option<ExitCode> {
+    /// Record the result with the question and show it.
+    fn tell(&self, id: &str, review: &Review) -> ExitCode {
         let Conditions { session, .. } = *self.conditions;
         let mut audit = json!({
             "provider": self.auditor.client.provider.name, "model": self.auditor.model, "status": review.status, "task": review.task,
@@ -115,10 +140,7 @@ impl Audit<'_> {
         if let Some(verdict) = review.verdict {
             audit["verdict"] = verdict.into();
         }
-        let recorded = store::add_to_meta(&session.db, id, "audit.result", "audit", &audit);
-        if recorded.is_err() && review.task.is_none() {
-            return None;
-        }
+        let _ = store::add_to_meta(&session.db, id, "audit.result", "audit", &audit);
         let printed = if self.json {
             let (task, attempts) = show::records(id, session).unwrap_or_default();
             let (_, reviews) = review.task.as_ref().and_then(|task| show::records(task, session)).unwrap_or((Value::Null, json!([])));
@@ -133,7 +155,7 @@ impl Audit<'_> {
         if let Some(error) = review.error.as_deref().filter(|_| !self.json) {
             eprint!("{}{}", session.texts.with("cli_audit_error_line", &[("error", error)]), if cfg!(windows) { "\r\n" } else { "\n" });
         }
-        Some(if review.status == "completed" { printed } else { ExitCode::from(3) })
+        if review.status == "completed" { printed } else { ExitCode::from(3) }
     }
 }
 

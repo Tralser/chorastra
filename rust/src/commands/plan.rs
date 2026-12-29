@@ -15,7 +15,6 @@ use crate::assistant::expand_user;
 use crate::chats::is_name;
 use crate::config;
 use crate::db::{Error, Row as Cells};
-use crate::engine;
 use crate::messages::Texts;
 use crate::outcome::{Answer, Defer, Stop};
 use crate::plan::roles::Roles;
@@ -386,14 +385,14 @@ impl Request<'_> {
             if client.provider.commercial && !client.is_simulated() {
                 match self.conditions.check_checked(&client.provider, 1, 0, &mut notes.lines) {
                     Ok(()) => {}
-                    Err(Stop::Refuse(why)) => {
+                    Err(stop) => {
+                        let why = match stop {
+                            Stop::Refuse(why) => why,
+                            Stop::Defer => texts.get("err_unexpected").to_owned(),
+                        };
                         store::finish(db, self.task, &attempt, &store::Outcome::failed("policy", why.clone()))?;
                         notes.lines.push(texts.with("cli_orq_not_sent", &[("provider", name), ("error", &why)]));
                         policy_failed = true;
-                    }
-                    Err(Stop::Defer) => {
-                        notes.say();
-                        return Ok(self.leave_to_the_engine());
                     }
                 }
             }
@@ -447,14 +446,6 @@ impl Request<'_> {
             notes.lines.push(texts.with("cli_orq_handoff", &fields));
         }
         Err(Error::new("nobody was asked"))
-    }
-
-    /// The engine explains why the next one cannot be asked, and goes on with the rest of the chain.
-    fn leave_to_the_engine(&self) -> ExitCode {
-        let mut args = vec![self.task.to_owned(), format!("--timeout={}", self.patience.as_secs_f64())];
-        let flags = [(self.conditions.use_reserve, "--use-reserve"), (self.is_plain, "--plain")];
-        args.extend(flags.iter().filter(|(wanted, _)| *wanted).map(|(_, flag)| (*flag).to_owned()));
-        engine::run("chorastra.finish_plan", &args)
     }
 }
 

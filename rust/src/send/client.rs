@@ -100,6 +100,26 @@ pub fn executable(client: &str) -> Option<PathBuf> {
     (!name.ends_with(".cmd") && !name.ends_with(".bat")).then_some(path)
 }
 
+/// Checked version of `executable` matching `adapters.native_exe`.
+pub fn executable_checked(client: &str, home: &Path) -> Answer<PathBuf> {
+    let usual = || {
+        let path = std::env::home_dir()?.join(".local").join("bin").join("claude.exe");
+        (client == "claude" && path.is_file()).then_some(path)
+    };
+    let Some(path) = program(client).or_else(usual) else {
+        if let Some((_, _, url)) = crate::setup::CLIENTS.iter().find(|(k, ..)| *k == client) {
+            return Err(Stop::install(home, "cli_err_client_missing", &[("provider", client), ("url", url)]));
+        }
+        return Err(Stop::install(home, "cli_executable_missing", &[("name", client)]));
+    };
+    let name = path.to_string_lossy().to_lowercase();
+    if name.ends_with(".cmd") || name.ends_with(".bat") {
+        let shown = path.to_string_lossy();
+        return Err(Stop::install(home, "cli_executable_shim", &[("name", client), ("path", &shown)]));
+    }
+    Ok(path)
+}
+
 /// Where a local model of the settings answers, how, and the name its server knows it by.
 pub fn local_model(session: &Session, name: &str) -> Option<(String, String, String)> {
     let own = session.settings.get("local_models")?.as_array()?.iter().find(|model| model["name"] == name)?;
@@ -339,8 +359,26 @@ impl Client {
         effort: Option<&str>,
         resume: Option<&str>,
     ) -> Option<Call> {
-        if self.provider.commercial && !model.is_none_or(is_plain_name) {
-            return None;
+        self.call_checked(session, Path::new("."), content, model, effort, resume).ok()
+    }
+
+    /// Checked version of `call_with_resume` matching `Adapter.spec` admission checks.
+    pub fn call_checked(
+        &self,
+        session: &Session,
+        home: &Path,
+        content: &Content,
+        model: Option<&str>,
+        effort: Option<&str>,
+        resume: Option<&str>,
+    ) -> Answer<Call> {
+        if self.provider.commercial
+            && let Some(bad) = model.filter(|m| !is_plain_name(m))
+        {
+            return Err(Stop::install(home, "err_invalid_field", &[("field", "model"), ("value", bad)]));
+        }
+        if let Some(bad) = resume.filter(|r| !is_plain_name(r)) {
+            return Err(Stop::install(home, "err_invalid_field", &[("field", "resume"), ("value", bad)]));
         }
         let Content { text: prompt, images } = *content;
         let setting = |key: &str| session.settings.get(key);
@@ -350,38 +388,49 @@ impl Client {
             Kind::Claude => {
                 let lean = setting("claude_lean") != Some(&Value::Bool(false));
                 let system_prompt = match setting("claude_system_prompt").filter(|own| is_set(Some(own))) {
-                    Some(own) => Some(own.as_str()?),
+                    Some(own) => Some(own.as_str().defer()?),
                     None => None,
                 };
-                let args = claude_args(!images.is_empty(), model, effort, resume, lean, system_prompt)?;
+                let args = claude_args(!images.is_empty(), model, effort, resume, lean, system_prompt).defer()?;
                 let env = if lean { &LEAN[..] } else { &[] }.iter().map(|&(name, value)| (name.into(), value.into())).collect();
                 let input = if images.is_empty() { prompt.to_owned() } else { with_images(prompt, images) };
-                Some(Call { program: executable("claude")?, args, input: Some(input), env, folder: None })
+                Ok(Call { program: executable_checked("claude", home)?, args, input: Some(input), env, folder: None })
             }
             Kind::Antigravity => {
                 if !images.is_empty() {
-                    return None;
+                    return Err(Stop::install(home, "err_no_vision", &[("name", &self.provider.name)]));
                 }
-                let args = agy_args(prompt, model?, effort, resume)?;
-                let program = executable("agy")?;
-                let fits = command_length(&program, &args) <= LONGEST_COMMAND;
-                fits.then_some(Call { program, args, input: None, env: Vec::new(), folder: None })
+                if prompt.contains('\0') {
+                    return Err(Stop::install(home, "err_prompt_null", &[]));
+                }
+                let args = agy_args(prompt, model.defer()?, effort, resume).defer()?;
+                let program = executable_checked("agy", home)?;
+                if command_length(&program, &args) > LONGEST_COMMAND {
+                    return Err(Stop::install(home, "cli_agy_command_too_long", &[]));
+                }
+                Ok(Call { program, args, input: None, env: Vec::new(), folder: None })
             }
             Kind::Local { url, style, .. } => {
                 add(&[super::local::ARGUMENT]);
-                let mut request = json!({"url": url, "style": style, "model": model?, "prompt": prompt, "stream": true});
+                let mut request = json!({"url": url, "style": style, "model": model.defer()?, "prompt": prompt, "stream": true});
                 if !images.is_empty() {
                     request["images"] = images.iter().map(|image| json!({"mime": image.kind, "b64": image.base64()})).collect();
                 }
-                Some(Call { program: std::env::current_exe().ok()?, args, input: Some(line(&request)), env: Vec::new(), folder: None })
+                Ok(Call {
+                    program: std::env::current_exe().ok().defer()?,
+                    args,
+                    input: Some(line(&request)),
+                    env: Vec::new(),
+                    folder: None,
+                })
             }
             Kind::Fake { behavior } => {
                 add(&["-B", "-m", "chorastra.fake", behavior]);
-                let package = engine::package_root()?;
+                let package = engine::package_root().defer()?;
                 let env = vec![("PYTHONPATH".into(), package.to_string_lossy().into_owned())];
                 let size: usize = images.iter().map(|image| image.raw.len()).sum();
                 let seen = if images.is_empty() { String::new() } else { format!("[{} img {size} B] ", images.len()) };
-                Some(Call { program: engine::python().into(), args, input: Some(seen + prompt), env, folder: None })
+                Ok(Call { program: engine::python().into(), args, input: Some(seen + prompt), env, folder: None })
             }
         }
     }

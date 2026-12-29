@@ -74,11 +74,6 @@ pub fn run_code(module: &str, args: &[String]) -> u8 {
     }
 }
 
-/// Run a module of the engine for one part of the work, and come back.
-pub fn run(module: &str, args: &[String]) -> ExitCode {
-    ExitCode::from(run_code(module, args))
-}
-
 #[cfg(unix)]
 fn launch(mut command: Command) -> ExitCode {
     use std::os::unix::process::CommandExt;

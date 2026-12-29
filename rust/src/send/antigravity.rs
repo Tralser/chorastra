@@ -83,7 +83,8 @@ pub fn check_checked(session: &Session, home: &Path) -> Answer<()> {
     }
     let install_texts = Texts::of(config::language(home));
     let Some(ans) = answer("agy", &["usage"], Duration::from_secs(60), true) else {
-        return Err(Stop::Defer);
+        let detail = if executable("agy").is_none() { "agy not found" } else { "Command 'agy usage' timed out after 60 seconds" };
+        return Err(Stop::install(home, "cli_err_agy_check_failed", &[("error", detail)]));
     };
     let readings = windows(&ans.output);
     if ans.code != Some(0) || readings.is_empty() {
