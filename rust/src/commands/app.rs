@@ -3,7 +3,7 @@
 //! The window is a browser of the Chromium family without its bars and with its own profile, so it shares nothing with
 //! the browser of the user. The server ends when the window closes.
 
-use std::io::{Write, stdout};
+use std::io::{Write, stderr, stdout};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::Arc;
@@ -29,16 +29,34 @@ pub fn port(args: &[&str]) -> Option<u16> {
     (port != FORBIDDEN_PORT).then_some(port)
 }
 
-/// Nothing when it cannot start: the engine tries the same and explains why.
+/// Start the local server (and optional app window). Reports browser or port errors directly on stderr.
 pub fn run(with_window: bool, port: u16) -> Option<ExitCode> {
     let root = engine::package_root()
         .and_then(|root| std::path::absolute(root).ok())
         .filter(|root| root.join("chorastra").join("ui_v2.html").is_file());
     let home = std::path::absolute(config::home()).ok()?;
-    let browser = if with_window { Some(browser()?) } else { None };
-    let (listener, server) = Server::open(root.as_deref(), &home, port).ok()?;
-    let address = server.address().ok()?;
     let texts = Texts::of(config::language(&home));
+    let browser = if with_window {
+        match browser() {
+            Some(found) => Some(found),
+            None => {
+                complain(texts.get("app_err_no_edge"));
+                return Some(ExitCode::from(1));
+            }
+        }
+    } else {
+        None
+    };
+    let (listener, server) = match Server::open(root.as_deref(), &home, port) {
+        Ok(open) => open,
+        Err(error) => {
+            let port_str = port.to_string();
+            let err_str = error.to_string();
+            complain(&texts.with("app_err_port_busy", &[("port", &port_str), ("error", &err_str)]));
+            return Some(ExitCode::from(1));
+        }
+    };
+    let address = server.address().ok()?;
     let Some(browser) = browser else {
         say(&texts.with("ui_server_listening", &[("url", &address)]));
         server.serve(&listener);
@@ -54,7 +72,14 @@ pub fn run(with_window: bool, port: u16) -> Option<ExitCode> {
         window.arg(WINDOW_SIZE); // later the browser remembers the size the user chose
     }
     without_window(&mut window);
-    let mut window = window.spawn().ok()?;
+    let mut window = match window.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            complain(&error.to_string());
+            server.stop();
+            return Some(ExitCode::from(1));
+        }
+    };
     say(&texts.with("app_window_opened", &[("profile", &profile.display().to_string())]));
     let _ = window.wait();
     // Another process of the same profile may hold the window; this file exists while it does.
@@ -68,6 +93,11 @@ pub fn run(with_window: bool, port: u16) -> Option<ExitCode> {
 fn say(text: &str) {
     let mut out = stdout().lock();
     let _ = writeln!(out, "{text}").and_then(|()| out.flush());
+}
+
+fn complain(text: &str) {
+    let mut err = stderr().lock();
+    let _ = writeln!(err, "{text}").and_then(|()| err.flush());
 }
 
 fn browser() -> Option<PathBuf> {
