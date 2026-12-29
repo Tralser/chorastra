@@ -60,7 +60,7 @@ fn is_raw_upload(path: &str) -> bool {
 }
 
 pub struct Server {
-    package: PathBuf,
+    package: Option<PathBuf>,
     home: PathBuf,
     port: u16,
     token: String,
@@ -75,18 +75,18 @@ pub struct Server {
 
 impl Server {
     /// Listen on a port and prepare local storage. The Python worker stays stopped until a request needs it.
-    pub fn open(package_root: &Path, home: &Path, port: u16) -> io::Result<(TcpListener, Arc<Self>)> {
+    pub fn open(package_root: Option<&Path>, home: &Path, port: u16) -> io::Result<(TcpListener, Arc<Self>)> {
         let listener = socket::listen(port)?;
         let token = socket::secret()?;
         crate::db::prepare_home(home);
         commands::sweep_stale(home);
-        let worker = Arc::new(Worker::new(package_root.into(), home, &token));
+        let worker = Arc::new(Worker::new(package_root.map(Path::to_path_buf), home, &token));
         let keeper = keeper::keep(home.into());
         let readiness = Arc::new(LocalReadiness::default());
         let access = Arc::new(AccessCache::default());
         let later = LaterSender::start(home.into(), Arc::clone(&access));
         let server = Server {
-            package: package_root.join("chorastra"),
+            package: package_root.map(|root| root.join("chorastra")),
             home: home.into(),
             port: listener.local_addr()?.port(),
             token,
@@ -153,7 +153,7 @@ impl Server {
                 if !self.is_own_origin(request) {
                     return refuse(403, "sec_origin_rejected");
                 }
-                if let Some(page) = pages::serve(Some(&self.package), config::language(&self.home), path) {
+                if let Some(page) = pages::serve(self.package.as_deref(), config::language(&self.home), path) {
                     return Ok(page);
                 }
                 if !self.has_token(request) {

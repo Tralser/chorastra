@@ -57,7 +57,7 @@ pub fn has_running() -> bool {
 
 fn command(home: &Path, args: &[String]) -> Option<Command> {
     let mut command = Command::new(std::env::current_exe().ok()?);
-    command.args(args).env("CHORASTRA_HOME", home).current_dir(engine::package_root()?).stdin(Stdio::null());
+    command.args(args).env("CHORASTRA_HOME", home).current_dir(engine::work_dir(home)).stdin(Stdio::null());
     without_window(&mut command);
     Some(command)
 }

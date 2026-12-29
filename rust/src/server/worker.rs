@@ -27,7 +27,7 @@ struct State {
 }
 
 pub struct Worker {
-    package_root: PathBuf,
+    package_root: Option<PathBuf>,
     home: PathBuf,
     token: String,
     state: Mutex<State>,
@@ -35,7 +35,7 @@ pub struct Worker {
 }
 
 impl Worker {
-    pub fn new(package_root: PathBuf, home: &Path, token: &str) -> Self {
+    pub fn new(package_root: Option<PathBuf>, home: &Path, token: &str) -> Self {
         Worker { package_root, home: home.into(), token: token.into(), state: Mutex::default(), started: Condvar::new() }
     }
 
@@ -81,8 +81,11 @@ impl Worker {
     }
 
     fn launch(&self) -> (Option<Child>, Result<u16, String>) {
-        let mut command = engine::python_command(&self.package_root);
-        command.args(["-B", "-m", "chorastra.app_worker"]).current_dir(&self.package_root);
+        let Some(package_root) = &self.package_root else {
+            return (None, Err(Texts::of(config::language(&self.home)).get("err_server_down").to_owned()));
+        };
+        let mut command = engine::python_command(package_root);
+        command.args(["-B", "-m", "chorastra.app_worker"]).current_dir(package_root);
         command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         without_window(&mut command);
         let mut child = match command.spawn() {

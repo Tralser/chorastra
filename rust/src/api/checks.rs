@@ -37,14 +37,10 @@ fn run_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
         return Err(super::ApiErr::Defer);
     }
     let folder = match asked.get("repo") {
-        None | Some(Value::Null) => engine::package_root().ok_or(super::ApiErr::Defer)?,
+        None | Some(Value::Null) => engine::work_dir(home),
         Some(Value::String(raw)) => {
             let trimmed = raw.trim_matches(is_space);
-            if trimmed.is_empty() {
-                engine::package_root().ok_or(super::ApiErr::Defer)?
-            } else {
-                expand_user(trimmed).ok_or(super::ApiErr::Defer)?
-            }
+            if trimmed.is_empty() { engine::work_dir(home) } else { expand_user(trimmed).ok_or(super::ApiErr::Defer)? }
         }
         Some(_) => return Err(super::ApiErr::Defer),
     };

@@ -15,17 +15,20 @@ fn absolute(name: &str) -> Option<PathBuf> {
     env::var_os(name).map(PathBuf::from).filter(|p| p.is_absolute())
 }
 
+fn installed_state(local_app_data: Option<PathBuf>, xdg_data_home: Option<PathBuf>, user_home: PathBuf) -> PathBuf {
+    if cfg!(windows) {
+        local_app_data.filter(|p| p.is_absolute()).unwrap_or_else(|| user_home.join("AppData").join("Local")).join("Chorastra")
+    } else {
+        xdg_data_home.filter(|p| p.is_absolute()).unwrap_or_else(|| user_home.join(".local").join("share")).join("chorastra")
+    }
+}
+
 /// A source checkout keeps its data next to the code; an installed program, in the user's own storage.
 fn default_state() -> PathBuf {
     if let Some(root) = engine::checkout().filter(|root| root.join(".git").exists()) {
         return root.join(".state");
     }
-    let home = env::home_dir().unwrap_or_default();
-    if cfg!(windows) {
-        absolute("LOCALAPPDATA").unwrap_or_else(|| home.join("AppData").join("Local")).join("Chorastra")
-    } else {
-        absolute("XDG_DATA_HOME").unwrap_or_else(|| home.join(".local").join("share")).join("chorastra")
-    }
+    installed_state(absolute("LOCALAPPDATA"), absolute("XDG_DATA_HOME"), env::home_dir().unwrap_or_default())
 }
 
 /// The active data folder. It is not created here.
@@ -292,4 +295,30 @@ fn sound_address(url: &str) -> bool {
     let port_ok =
         port_str.is_empty() || (port_str.bytes().all(|b| b.is_ascii_digit()) && port_str.parse::<u16>().is_ok_and(|port| port != 8080));
     port_ok && !path.contains(['?', '#', '@']) && !url.contains(crate::text::is_space)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn installed_state_matches_platform_storage_rules() {
+        let user = PathBuf::from(if cfg!(windows) { r"C:\Users\demo" } else { "/home/demo" });
+        let custom = PathBuf::from(if cfg!(windows) { r"C:\Temp\Local" } else { "/tmp/xdg" });
+        if cfg!(windows) {
+            assert_eq!(installed_state(Some(custom.clone()), None, user.clone()), custom.join("Chorastra"));
+            assert_eq!(
+                installed_state(Some(PathBuf::from("relative")), None, user.clone()),
+                user.join("AppData").join("Local").join("Chorastra")
+            );
+            assert_eq!(installed_state(None, None, user.clone()), user.join("AppData").join("Local").join("Chorastra"));
+        } else {
+            assert_eq!(installed_state(None, Some(custom.clone()), user.clone()), custom.join("chorastra"));
+            assert_eq!(
+                installed_state(None, Some(PathBuf::from("relative")), user.clone()),
+                user.join(".local").join("share").join("chorastra")
+            );
+            assert_eq!(installed_state(None, None, user.clone()), user.join(".local").join("share").join("chorastra"));
+        }
+    }
 }

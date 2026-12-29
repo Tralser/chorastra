@@ -20,6 +20,15 @@ pub fn package_root() -> Option<PathBuf> {
     }
 }
 
+/// An existing working directory for server-launched commands and repo-optional checks.
+pub fn work_dir(home: &Path) -> PathBuf {
+    package_root()
+        .filter(|dir| dir.is_dir())
+        .or_else(|| env::current_exe().ok().and_then(|exe| exe.parent().map(Path::to_path_buf)).filter(|dir| dir.is_dir()))
+        .or_else(|| env::current_dir().ok().filter(|dir| dir.is_dir()))
+        .unwrap_or_else(|| home.to_path_buf())
+}
+
 /// The version compiled from `rust/Cargo.toml` (tested to match `pyproject.toml`).
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")

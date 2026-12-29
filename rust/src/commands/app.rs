@@ -31,10 +31,12 @@ pub fn port(args: &[&str]) -> Option<u16> {
 
 /// Nothing when it cannot start: the engine tries the same and explains why.
 pub fn run(with_window: bool, port: u16) -> Option<ExitCode> {
-    let root = std::path::absolute(engine::package_root()?).ok().filter(|root| root.join("chorastra").join("ui_v2.html").is_file())?;
+    let root = engine::package_root()
+        .and_then(|root| std::path::absolute(root).ok())
+        .filter(|root| root.join("chorastra").join("ui_v2.html").is_file());
     let home = std::path::absolute(config::home()).ok()?;
     let browser = if with_window { Some(browser()?) } else { None };
-    let (listener, server) = Server::open(&root, &home, port).ok()?;
+    let (listener, server) = Server::open(root.as_deref(), &home, port).ok()?;
     let address = server.address().ok()?;
     let texts = Texts::of(config::language(&home));
     let Some(browser) = browser else {

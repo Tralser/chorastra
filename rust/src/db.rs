@@ -318,15 +318,18 @@ const SCHEMA_STATEMENTS: &[&str] = &[
     )",
 ];
 
-/// Ensure a server data directory has `config.json` and an initialized SQLite schema so the app starts cleanly
-/// without launching the Python worker. Errors on corrupt existing files are ignored so routes report them normally.
-pub fn prepare_home(home: &Path) {
+fn ensure_home_dir(home: &Path) {
     let _ = fs::create_dir_all(home);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(home, fs::Permissions::from_mode(0o700));
     }
+}
+
+/// Write the default `config.json` if missing, matching `chorastra.policy.load_config`.
+pub fn ensure_config(home: &Path) {
+    ensure_home_dir(home);
     let cfg_path = home.join("config.json");
     if !cfg_path.exists() {
         let default_cfg = json!({
@@ -343,8 +346,15 @@ pub fn prepare_home(home: &Path) {
                 "claude": {"enabled": true, "data": ["public", "synthetic", "personal"]},
             }
         });
-        let _ = disk::replace(&cfg_path, crate::json::pretty(&default_cfg).as_bytes());
+        let raw = crate::json::pretty(&default_cfg);
+        let text = if cfg!(windows) { raw.replace('\n', "\r\n") } else { raw };
+        let _ = disk::replace(&cfg_path, text.as_bytes());
     }
+}
+
+/// Create and initialize `chorastra.db` with the current schema if missing.
+pub fn ensure_db(home: &Path) {
+    ensure_home_dir(home);
     let db_path = config::database(home);
     let Ok(db) = Db::open_or_create(&db_path, 30_000) else {
         return;
@@ -384,6 +394,13 @@ pub fn prepare_home(home: &Path) {
     {
         let _ = db.query("PRAGMA user_version = 1", &[]);
     }
+}
+
+/// Ensure a server data directory has `config.json` and an initialized SQLite schema so the app starts cleanly
+/// without launching the Python worker. Errors on corrupt existing files are ignored so routes report them normally.
+pub fn prepare_home(home: &Path) {
+    ensure_config(home);
+    ensure_db(home);
 }
 
 impl Drop for Db {

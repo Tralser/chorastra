@@ -25,10 +25,13 @@ impl Session {
         Self::open_checked(home).ok()
     }
 
-    /// Open an initialized database and validate `config.json`, refusing known schema errors directly.
-    /// Defers when the database is missing/unmigrated (matching Python `ctx()`, which opens `Store` before `load_config`).
+    /// Open the database and validate `config.json`, bootstrapping a fresh data folder natively and refusing known
+    /// schema errors directly. Existing unmigrated databases still defer to Python.
     pub fn open_checked(home: &Path) -> Answer<Self> {
         let db_path = config::database(home);
+        if !db_path.exists() {
+            crate::db::ensure_db(home);
+        }
         let db = Db::open(&db_path, WAIT_MS).defer()?;
         if let Err(err) = db.query("SELECT 1 FROM sqlite_master LIMIT 1", &[]) {
             let shown = db_path.to_string_lossy();
@@ -37,6 +40,9 @@ impl Session {
         let has = |table: &str, column: &str| db.columns(table).iter().any(|name| name == column);
         if !(has("tasks", "meta") && has("attempts", "superseded_by") && has("session_fork", "parent") && has("notes", "state")) {
             return Err(Stop::Defer);
+        }
+        if !home.join("config.json").exists() {
+            crate::db::ensure_config(home);
         }
         let settings = config::checked(home)?;
         Ok(Session { db, texts: Texts::of(config::language(home)), settings })
