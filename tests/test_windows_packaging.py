@@ -104,6 +104,18 @@ def _scan_personal_paths(folder: Path) -> list[str]:
     return hits
 
 
+def _need_crates(build) -> None:
+    """Skip without the crates that the programs use, which the tests never download."""
+    try:
+        cargo = build.cargo_exe()
+    except SystemExit as error:
+        raise unittest.SkipTest(str(error)) from None
+    known = subprocess.run([cargo, "metadata", "--offline", "--locked", "--format-version", "1", "--filter-platform", "x86_64-pc-windows-msvc",
+                            "--manifest-path", str(ROOT / "rust" / "Cargo.toml")], capture_output=True)
+    if known.returncode:
+        raise unittest.SkipTest("The crates of the Rust program are not on this computer")
+
+
 def _windows_crates(cargo: str) -> set[str]:
     """The crates that Cargo puts in the Windows programs."""
     tree = subprocess.run(
@@ -170,6 +182,7 @@ class TestWindowsInstallerMetadata(unittest.TestCase):
             self.assertIn("THIRD_PARTY_NOTICES.txt", str(ctx.exception))
 
     def test_third_party_notices_cover_the_crates_of_windows_without_host_paths(self):
+        _need_crates(self.build)
         notices = self.build.render_third_party_notices(ROOT)
         crates = _windows_crates(self.build.cargo_exe())
         self.assertTrue(any(crate.startswith("serde_json ") for crate in crates), crates)
@@ -226,6 +239,7 @@ class TestWindowsDistributionBuild(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.build = _load_build_module()
+        _need_crates(cls.build)
         cls.tmp = tempfile.TemporaryDirectory(prefix="chorastra-pkg ñ ")
         cls.addClassCleanup(cls.tmp.cleanup)
         cls.root_tmp = Path(cls.tmp.name)
