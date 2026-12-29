@@ -63,6 +63,9 @@ fn main() -> ExitCode {
         if words == [send::local::ARGUMENT] {
             return send::local::run();
         }
+        if words.len() == 2 && words[0] == send::fake::ARGUMENT {
+            return send::fake::run(words[1]);
+        }
         #[cfg(debug_assertions)]
         if words == ["--tui-test"] {
             return tui::harness::run();

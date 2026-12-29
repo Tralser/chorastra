@@ -425,12 +425,25 @@ impl Client {
                 })
             }
             Kind::Fake { behavior } => {
-                add(&["-B", "-m", "chorastra.fake", behavior]);
-                let package = engine::package_root().defer()?;
-                let env = vec![("PYTHONPATH".into(), package.to_string_lossy().into_owned())];
                 let size: usize = images.iter().map(|image| image.raw.len()).sum();
                 let seen = if images.is_empty() { String::new() } else { format!("[{} img {size} B] ", images.len()) };
-                Ok(Call { program: engine::python().into(), args, input: Some(seen + prompt), env, folder: None })
+                if let Some(package) = engine::package_root() {
+                    add(&["-B", "-m", "chorastra.fake", behavior]);
+                    let env = vec![("PYTHONPATH".into(), package.to_string_lossy().into_owned())];
+                    Ok(Call { program: engine::python().into(), args, input: Some(seen + prompt), env, folder: None })
+                } else {
+                    if !super::fake::is_supported(behavior) {
+                        return Err(Stop::Defer);
+                    }
+                    add(&[super::fake::ARGUMENT, behavior]);
+                    Ok(Call {
+                        program: std::env::current_exe().ok().defer()?,
+                        args,
+                        input: Some(seen + prompt),
+                        env: Vec::new(),
+                        folder: None,
+                    })
+                }
             }
         }
     }

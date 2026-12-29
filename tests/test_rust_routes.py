@@ -500,7 +500,7 @@ os._exit({"FAIL": 1, "THREE": 3}.get(said[-1], 0))
             run(command, {field["n"]: value(field) for field in fields if field["req"]}, confirm=True)
             left += [("/api/run", {"id": command["id"], "args": {**everything, field["n"]: words[field["t"]]}, "confirm": True}) for field in fields]
             left += [("/api/run", {"id": command["id"], "args": {name: given for name, given in everything.items() if name != field["n"]}, "confirm": True}) for field in fields if field["req"]][:1]
-            if command["preview"] in ("dry", "estimar") and command["id"] != "plan-run":
+            if command["preview"] in ("dry", "estimar"):
                 run(command, everything)
         act = lambda name, confirm=True, **args: ("/api/run", {"id": name, "args": args, "confirm": confirm})
         steps += [act("ask", prompt="x", model="m", provider=["agy"]), act("agente", carpeta="<work>", tarea_txt="x"), act("list", n="12"), act("list", n="", pendientes=False, desde=None), act("orchestrator", cadena="claude\nagy"), act("plan", objetivo="runs"), act("orchestrator", cadena=[" "]), act("init", False, carpeta="<work>"), act("init", False, carpeta="<work>", aprobar="a.txt"), act("agent", carpeta="<work>/../work ñ", tarea_txt="x"), act("follow", False, tarea="T-1", op="compare"), ("/api/run", {"id": "today"}), ("/api/run", {"id": "today", "args": None})]
@@ -525,8 +525,8 @@ os._exit({"FAIL": 1, "THREE": 3}.get(said[-1], 0))
         act = lambda name, **args: ("/api/run", {"id": name, "args": args})
         folder = str(Path(__file__).parent)
         steps = [("/api/commands", None), act("agent", carpeta=folder, tarea_txt="x" * 999, provider="claude"), act("agent", carpeta=folder, tarea_txt="x"), act("duel", folder=folder, task="ñ", provider=["claude", "agy", "mine"]), act("plan", objetivo="x"), act("plan", objetivo="x", project="own", cadena=["agy"]), act("plan", objetivo="x", project="own"),
-                 act("reassign", tarea="T-1", to="codex"), act("approve-plan", tarea="T-1"), act("delegate", repo=folder, file="a", function="f", instruction="x", provider=["mine"])]
-        left = [act("follow", tarea="T-1", op="critique", by="claude"), act("plan-run", tarea="T-1"), act("delegate", repo=folder, file="a", function="f", instruction="x", tests="python -m unittest")]
+                 act("reassign", tarea="T-1", to="codex"), act("approve-plan", tarea="T-1"), act("plan-run", tarea="T-1"), act("delegate", repo=folder, file="a", function="f", instruction="x", provider=["mine"])]
+        left = [act("follow", tarea="T-1", op="critique", by="claude"), act("delegate", repo=folder, file="a", function="f", instruction="x", tests="python -m unittest")]
         for language in ("en", "es"):
             home = self.home(quota_auto_s=0, language=language, local_models=TestSettings.LOCAL)
             measured(home)

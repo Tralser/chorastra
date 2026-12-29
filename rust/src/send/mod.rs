@@ -6,6 +6,7 @@ pub mod checks;
 pub mod client;
 mod codex;
 mod failure;
+pub mod fake;
 pub mod files;
 pub mod guard;
 pub mod hash;

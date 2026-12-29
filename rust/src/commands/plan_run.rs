@@ -170,7 +170,12 @@ pub fn run_checked(task: &str, args: &PlanArgs, home: &Path, is_plain: bool, std
 
 /// Spend-limit warnings for all valid steps of a saved plan (matches `orchestrator.plan_spend_warnings`).
 pub fn spend_warnings(session: &Session, home: &Path, task: &str) -> Vec<String> {
-    let Some(rows) = session.db.query("SELECT kind, meta FROM tasks WHERE id=?", &[task.into()]).ok() else {
+    spend_warnings_for(session, home, task, None)
+}
+
+/// Spend-limit warnings for the chosen valid steps of a saved plan (or all valid steps if `chosen` is `None`).
+pub fn spend_warnings_for(session: &Session, home: &Path, task: &str, chosen: Option<&[i64]>) -> Vec<String> {
+    let Ok(rows) = session.db.query("SELECT kind, meta FROM tasks WHERE id=?", &[task.into()]) else {
         return Vec::new();
     };
     let Some(meta) = rows.first().filter(|row| row[0].text() == "plan").and_then(|row| object(&row[1])) else {
@@ -188,6 +193,9 @@ pub fn spend_warnings(session: &Session, home: &Path, task: &str) -> Vec<String>
     let mut out = Vec::new();
     for one in all.iter().filter(|one| steps::is_valid(one)) {
         let Some((n, executor, task_text)) = steps::parts(one) else { continue };
+        if chosen.is_some_and(|picked| !picked.contains(&n)) {
+            continue;
+        }
         let Some(limit) = limit.filter(|_| !executor.starts_with("fake")) else { continue };
         if !known.iter().any(|p| p.name == executor && p.commercial) {
             continue;
@@ -202,6 +210,24 @@ pub fn spend_warnings(session: &Session, home: &Path, task: &str) -> Vec<String>
         out.push(texts.with("cli_orq_spend_warn", &[("n", &n.to_string()), ("reason", &why)]));
     }
     out
+}
+
+/// Whether any selected step (or any step if `chosen` is `None`) of plan `task` is invalid.
+pub fn has_invalid_steps(session: &Session, task: &str, chosen: Option<&[i64]>) -> bool {
+    let Ok(rows) = session.db.query("SELECT kind, meta FROM tasks WHERE id=?", &[task.into()]) else {
+        return false;
+    };
+    let Some(meta) = rows.first().filter(|row| row[0].text() == "plan").and_then(|row| object(&row[1])) else {
+        return false;
+    };
+    let Some(all) = meta.get("plan").and_then(|p| p.get("pasos")).and_then(Value::as_array) else {
+        return false;
+    };
+    all.iter().any(|one| {
+        one.is_object()
+            && !steps::is_valid(one)
+            && chosen.is_none_or(|picked| one.get("n").and_then(Value::as_i64).is_some_and(|n| picked.contains(&n)))
+    })
 }
 
 /// The results of the steps that were done before, by their number.

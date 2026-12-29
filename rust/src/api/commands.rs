@@ -302,13 +302,9 @@ pub fn run(home: &Path, body: &[u8]) -> Option<Response> {
             return Some(describe(&session, command, &text));
         }
     };
-    // Only the engine knows what else has to be confirmed before a plan runs.
-    if described && command["id"] == "plan-run" {
-        return None;
-    }
     Some(match run_for(home, &words, patience)? {
         None => slow(home),
-        Some((_, said)) if described => describe(&session, command, &said),
+        Some((_, said)) if described => describe_dry(&session, home, id, command, args, &said),
         Some((code, said)) => Response::json(200, &json!({"rc": code, "ok": code == 0, "out": said})),
     })
 }
@@ -316,6 +312,39 @@ pub fn run(home: &Path, body: &[u8]) -> Option<Response> {
 fn describe(session: &Session, command: &Value, preview: &str) -> Response {
     let title = session.texts.get(command["title"].as_str().unwrap_or_default());
     Response::json(200, &json!({"confirm": true, "risk": command["risk"], "title": title, "preview": preview}))
+}
+
+fn describe_dry(session: &Session, home: &Path, id: &str, command: &Value, args: &Map<String, Value>, preview: &str) -> Response {
+    let title = session.texts.get(command["title"].as_str().unwrap_or_default());
+    let mut payload = json!({"confirm": true, "risk": command["risk"], "title": title, "preview": preview});
+    if id == "plan-run"
+        && let Some(tid) = args.get("tarea").and_then(Value::as_str)
+    {
+        let steps: Vec<i64> = args
+            .get("paso")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| match item {
+                        Value::String(s) if !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()) => s.parse().ok(),
+                        Value::Number(n) => n.as_i64().filter(|&v| v >= 0),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let chosen = (!steps.is_empty()).then_some(steps.as_slice());
+        if let Some(map) = payload.as_object_mut() {
+            if !crate::commands::plan_run::spend_warnings_for(session, home, tid, chosen).is_empty() {
+                map.insert("confirm_spend_required".to_owned(), true.into());
+            }
+            if crate::commands::plan_run::has_invalid_steps(session, tid, chosen) {
+                map.insert("skip_invalid_required".to_owned(), true.into());
+            }
+        }
+    }
+    Response::json(200, &payload)
 }
 
 /// What a command would spend, without asking any model.
