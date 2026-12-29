@@ -9,7 +9,7 @@
 - Install directly from GitHub and create a Windows desktop shortcut from the installed Python environment.
 - Chorastra backs up saved agent and plan history before updating the metadata.
 - Run `chorastra` alone for an interactive console with menus, live formatted answers, file mentions, and change review.
-- Build a Windows installer with its own private Python. It needs no administrator rights.
+- Build a Windows installer that needs neither Python nor administrator rights.
 - See each chat as a musical score: every model is a voice with its own line and color, and every turn is a column of notes. Click a note to go to its turn, or listen to the whole chat.
 - Choose your sky: Cyanotype, Daylight, or Brass. Quotas appear as waning moons, and each project has its own constellation.
 - Start a chat by picking what you want to do. Chats take their title from the first message.
