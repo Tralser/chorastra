@@ -104,9 +104,17 @@ def _scan_personal_paths(folder: Path) -> list[str]:
     return hits
 
 
-def _locked_crate_names() -> set[str]:
-    lock = tomllib.loads((ROOT / "rust" / "Cargo.lock").read_text(encoding="utf-8"))
-    return {pkg["name"] for pkg in lock.get("package", []) if pkg.get("name") != "chorastra"}
+def _windows_crates() -> set[str]:
+    """The crates that Cargo puts in the Windows programs."""
+    tree = subprocess.run(
+        ["cargo", "tree", "--offline", "--locked", "--target", "x86_64-pc-windows-msvc", "--edges", "normal", "--prefix", "none",
+         "--manifest-path", str(ROOT / "rust" / "Cargo.toml")],
+        capture_output=True, text=True, encoding="utf-8", check=True).stdout
+    return {line.split(" (")[0].replace(" v", " ") for line in tree.splitlines() if line.strip()} - {f"chorastra {_version()}"}
+
+
+def _version() -> str:
+    return tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
 
 
 class TestWindowsInstallerMetadata(unittest.TestCase):
@@ -161,11 +169,14 @@ class TestWindowsInstallerMetadata(unittest.TestCase):
                 self.build.verify_folder(out)
             self.assertIn("THIRD_PARTY_NOTICES.txt", str(ctx.exception))
 
-    def test_third_party_notices_cover_all_locked_crates_without_host_paths(self):
+    def test_third_party_notices_cover_the_crates_of_windows_without_host_paths(self):
         notices = self.build.render_third_party_notices(ROOT)
-        for crate in sorted(_locked_crate_names()):
+        crates = _windows_crates()
+        self.assertTrue(any(crate.startswith("serde_json ") for crate in crates), crates)
+        for crate in sorted(crates):
             with self.subTest(crate=crate):
-                self.assertRegex(notices, rf"(?m)^{re.escape(crate)} \d+\.\d+")
+                self.assertIn(f"\n{crate}\nLicense: ", notices)
+        self.assertNotRegex(notices, r"(?m)^(syn|proc-macro2) \d", "crates that are not in the programs")
         self.assertNotIn(str(Path.home().resolve()), notices)
         self.assertNotIn(str(ROOT.resolve()), notices)
         self.assertNotIn(".cargo", notices.lower())

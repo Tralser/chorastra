@@ -111,7 +111,7 @@ def compile_release(root: Path = ROOT, *, offline: bool = False) -> Path:
 
 
 def render_third_party_notices(root: Path = ROOT) -> str:
-    """Collect SPDX licenses and license texts for all locked Rust dependencies (no host paths)."""
+    """Collect SPDX licenses and license texts of the Rust crates inside the Windows programs (no host paths)."""
     cmd = [
         cargo_exe(),
         "metadata",
@@ -119,6 +119,8 @@ def render_third_party_notices(root: Path = ROOT) -> str:
         "--locked",
         "--format-version",
         "1",
+        "--filter-platform",
+        "x86_64-pc-windows-msvc",
         "--manifest-path",
         str(root / "rust" / "Cargo.toml"),
     ]
