@@ -323,7 +323,7 @@ class TestFullCliPlanetariumRedesign(unittest.TestCase):
                 labels = messages.catalog(lang)
                 cmd_helps = {a.dest: a.help or "" for a in sub_action._choices_actions}
                 advanced = {
-                    "reconcile", "dismiss", "tools", "local",
+                    "reconcile", "dismiss", "tools",
                     "handoff", "delegate", "context", "account", "map", "commit-task",
                 }
                 for width in (80, 120):

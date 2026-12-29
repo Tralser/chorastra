@@ -8,8 +8,9 @@ Rules:
 - Anything that spends commercial quota or is irreversible (`risk`) returns a preview first: the CLI
   dry run (without --si), `ask --estimar`, or the estimate from usage.py; only the second POST with
   confirm=true adds the confirmation flag (`confirm`). The click is the approval, as in `aprobar-plan`.
-- Excluded from the catalog, with reason: `ui` and `app` (they are this window) and `local` (long-lived
-  server until Ctrl+C; queries already start Strata on demand).
+- Excluded from the catalog, with reason: `ui` and `app` (they are this window), `settings`, `setup`,
+  `template` (built into dedicated screens), `statusline` (Claude Code status bar), and `console`
+  (interactive terminal console).
 """
 from __future__ import annotations
 

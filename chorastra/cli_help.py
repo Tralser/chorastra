@@ -11,7 +11,6 @@ from .cli_admin import (
     cmd_app,
     cmd_check,
     cmd_handoff,
-    cmd_local,
     cmd_local_models,
     cmd_map,
     cmd_memory,
@@ -94,7 +93,7 @@ HELP_GROUPS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("cli_help_group_agents", ("agent", "duel", "changes", "apply", "undo", "discard", "commit-task", "delegate", "plan", "orchestrator", "approve-plan", "permissions", "approvals")),
     ("cli_help_group_projects", ("project", "template", "brief", "sessions", "chat", "search", "memory", "note", "map", "gh")),
     ("cli_help_group_quotas", ("quota", "usage", "report", "account", "statusline", "tools")),
-    ("cli_help_group_maintenance", ("backup", "reconcile", "local", "local-models", "handoff")),
+    ("cli_help_group_maintenance", ("backup", "reconcile", "local-models", "handoff")),
 )
 
 ESSENTIAL_COMMANDS: frozenset[str] = frozenset({
@@ -693,9 +692,6 @@ def build_parser(labels: dict[str, str]) -> argparse.ArgumentParser:
     x.add_argument("task", metavar="TASK", help=labels["cli_help_common_task"])
     x.add_argument("--reason", required=True, metavar="TEXT", help=labels["cli_help_dismiss_reason"])
     x.set_defaults(fn=cmd_dismiss)
-    x = s.add_parser("local", help=labels["cli_help_local"])
-    x.add_argument("name", choices=["qwen-iq4"], help=labels["cli_help_local_name"])
-    x.set_defaults(fn=cmd_local)
     x = s.add_parser("check", help=labels["cli_help_check"])
     x.set_defaults(fn=cmd_check)
     x = s.add_parser("settings", help=labels["cli_help_settings"])

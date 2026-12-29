@@ -69,6 +69,9 @@ fn follow_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes) -
         Some(effort) => Some(Some(effort).filter(|effort| EFFORTS.contains(effort)).defer()?),
         None => None,
     };
+    if let Some(raw) = given.one("timeout") {
+        seconds(raw).defer()?;
+    }
     let session = Session::open_checked(home)?;
     let texts = session.texts;
     let around = if op != "compare" { Some(Around::look_checked(&session.db, home)?) } else { None };

@@ -11,7 +11,6 @@ from .cli_admin import (
     cmd_app,
     cmd_check,
     cmd_handoff,
-    cmd_local,
     cmd_local_models,
     cmd_map,
     cmd_memory,

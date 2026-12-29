@@ -54,6 +54,9 @@ fn reassign_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes)
     ];
     let given = Given::parse_raw(words, 1..=1, &known).defer()?;
     let to = given.one("to").defer()?;
+    if let Some(raw) = given.one("timeout") {
+        super::ask_args::seconds(raw).defer()?;
+    }
     let session = Session::open_checked(home)?;
     let texts = session.texts;
     let around = Around::look_checked(&session.db, home)?;

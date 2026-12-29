@@ -135,4 +135,3 @@ Legend: **yes** = directly in the interface · **palette** = in the `Ctrl+K` pal
 | `report`, `usage`, `check`, `handoff`, `tools`, `reconcile` | palette | Reports group (`check` is also in health; 7d/30d usage & quality is also in Quotas) |
 | `ui`, `app` | n/a | They are the window itself |
 | `statusline` | no (justified) | Runs inside Claude Code's status bar, not inside this window |
-| `local` | no (justified) | Server that stays alive until `Ctrl+C`; queries already start local launchers on demand |

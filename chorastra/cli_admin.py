@@ -311,36 +311,6 @@ def cmd_note(a):
         print("\n".join(out))
 
 
-def cmd_local(a):
-    """Keep a local launcher model running until Ctrl+C (long sessions: avoids reloading on every command)."""
-    from .localserve import ensure_up
-    _, _, cfg = ctx()
-    th = term.current()
-    x = ad.registry(cfg).get(a.name)
-    if x is None:
-        raise PolicyError(msg_text("cli_err_provider_missing", cfg, name=a.name))
-    s = ensure_up(x, cfg)
-    if not s:
-        print("\n".join([
-            th.header(msg_text("cli_local_title", cfg), a.name),
-            "",
-            *th.summary_lines(msg_text("cli_local_already_up", cfg, name=a.name), color="cyan"),
-        ]))
-        return 0
-    print("\n".join([
-        th.header(msg_text("cli_local_title", cfg), a.name),
-        "",
-        *th.wrap_item(th.icon("local"), a.name, msg_text("cli_local_running", cfg, name=a.name, address=s.address), name_width=10, detail_color="cyan"),
-    ]))
-    try:
-        s.proc.wait()
-    except KeyboardInterrupt:
-        pass
-    finally:
-        s.close()
-    return 0
-
-
 def cmd_check(a):
     from .health import render_check
     from .provider_setup import inspect

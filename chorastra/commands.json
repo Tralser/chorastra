@@ -257,7 +257,6 @@
  "excluded": {
   "ui": "this very window",
   "app": "this very window",
-  "local": "server until Ctrl+C; questions already start the local launcher on demand",
   "settings": "managed in the Settings screen (Ctrl+,)",
   "setup": "built into the app guided setup screen",
   "template": "managed in project settings and picked directly from the composer or command palette",

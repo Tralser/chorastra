@@ -77,7 +77,6 @@
       "commands": [
         "backup",
         "reconcile",
-        "local",
         "local-models",
         "handoff"
       ]
@@ -1372,35 +1371,6 @@
                   "required": true,
                   "help_key": "cli_help_dismiss_reason",
                   "metavar": "TEXT"
-                }
-              ]
-            }
-          },
-          {
-            "name": "local",
-            "help_key": "cli_help_local",
-            "parser": {
-              "prog": "chorastra local",
-              "actions": [
-                {
-                  "kind": "help",
-                  "dest": "help",
-                  "nargs": "0",
-                  "flags": [
-                    "-h",
-                    "--help"
-                  ],
-                  "help_literal": "show this help message and exit"
-                },
-                {
-                  "kind": "store",
-                  "dest": "name",
-                  "nargs": "1",
-                  "required": true,
-                  "help_key": "cli_help_local_name",
-                  "choices": [
-                    "qwen-iq4"
-                  ]
                 }
               ]
             }
