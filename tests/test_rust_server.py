@@ -218,6 +218,13 @@ class TestDoor(RustServerCase):
                 self.assertGreaterEqual(rust[0], 400)
                 self.assertEqual(python, rust)
 
+    def test_an_answer_arrives_although_the_request_was_not_read_whole(self):
+        _, url, token = self.start(self.home(), engine=NO_ENGINE)
+        for headers in ({"Content-Length": "900000"}, {"Content-Length": "x"}, {"X-Chorastra-Token": "wrong", "Content-Length": "900000"}):
+            for _ in range(5):
+                with self.subTest(headers=headers):
+                    self.assertGreaterEqual(self.raw(url, "POST", "/api/project", {"X-Chorastra-Token": token, **headers}, b"a" * 900_000)[0], 400)
+
     def test_requests_with_the_token_have_the_same_limits(self):
         home = self.home()
         servers = [self.start(home, rust=False), self.start(home)]

@@ -17,7 +17,7 @@ pub mod worker;
 
 use std::collections::HashMap;
 use std::io::{self, BufReader, Read};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -41,6 +41,9 @@ use worker::Worker;
 pub const FORBIDDEN_PORT: u16 = 8080;
 const CODE_LIFE: Duration = Duration::from_secs(30);
 const IDLE: Duration = Duration::from_secs(30);
+/// How long the other side may take to close once it has its answer, and how much it may still send.
+const FAREWELL: Duration = Duration::from_secs(1);
+const LEFTOVER: u64 = 1024 * 1024;
 const BODY_LIMIT: usize = 100_000;
 const IMAGE_LIMIT: usize = 5_000_000;
 const ATTACH_LIMIT: usize = 200_000;
@@ -132,13 +135,18 @@ impl Server {
         stream.set_read_timeout(Some(IDLE))?;
         stream.set_write_timeout(Some(IDLE))?;
         let mut input = BufReader::new(stream.try_clone()?);
-        let request = match Request::read(&mut input) {
-            Ok(Some(request)) => request,
+        let response = match Request::read(&mut input) {
+            Ok(Some(request)) => self.answer(&request, &mut input)?,
             Ok(None) => return Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::InvalidData => return Response::error(400, "HTTP").write(&mut stream),
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => Response::error(400, "HTTP"),
             Err(error) => return Err(error),
         };
-        self.answer(&request, &mut input)?.write(&mut stream)
+        response.write(&mut stream)?;
+        // A connection closed at once can take with it what the other side has not read yet: say that nothing else
+        // follows, and let the other side close.
+        stream.shutdown(Shutdown::Write)?;
+        stream.set_read_timeout(Some(FAREWELL))?;
+        io::copy(&mut input.take(LEFTOVER), &mut io::sink()).map(drop)
     }
 
     fn answer(&self, request: &Request, input: &mut impl Read) -> io::Result<Response> {
