@@ -61,7 +61,7 @@ fn run_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
     }
     let project = permissions::name(project).ok_or(super::ApiErr::Defer)?;
     let all_perms = permissions::read_checked(home).map_err(super::ApiErr::from_stop)?;
-    let Some(tests) = Tests::of(&permissions::of(&all_perms, project)).ok_or(super::ApiErr::Defer)? else {
+    let Some(tests) = Tests::of_checked(&permissions::of(&all_perms, project), texts).map_err(super::ApiErr::from_stop)? else {
         let usual = json!(["python", "-B", "-m", "unittest", "discover", "-s", "tests", "-q"]);
         let suggested = if folder.join("tests").is_dir() && has_python(&folder).ok_or(super::ApiErr::Defer)? { usual } else { Value::Null };
         return Ok(json!({"project": project, "sugerencia": suggested}));

@@ -34,7 +34,7 @@ pub fn run_project_checks_checked(home: &Path, project: &str, folder: &Path, tex
     }
     let project = permissions::check_project(home, project)?;
     let settings = permissions::of(&permissions::read_checked(home)?, project);
-    let Some(tests) = Tests::of(&settings).defer()? else {
+    let Some(tests) = Tests::of_checked(&settings, texts)? else {
         return Ok(CheckRun::Unconfigured);
     };
     let kept = std::env::temp_dir().join(format!("chorastra-checks-{}.txt", unique().defer()?));

@@ -74,15 +74,13 @@ pub struct Server {
 }
 
 impl Server {
-    /// Listen on a port and start the worker, without waiting for it.
+    /// Listen on a port and prepare local storage. The Python worker stays stopped until a request needs it.
     pub fn open(package_root: &Path, home: &Path, port: u16) -> io::Result<(TcpListener, Arc<Self>)> {
         let listener = socket::listen(port)?;
         let token = socket::secret()?;
+        crate::db::prepare_home(home);
         commands::sweep_stale(home);
         let worker = Arc::new(Worker::new(package_root.into(), home, &token));
-        let starting = Arc::clone(&worker);
-        starting.prepare();
-        std::thread::spawn(move || starting.finish());
         let keeper = keeper::keep(home.into());
         let readiness = Arc::new(LocalReadiness::default());
         let access = Arc::new(AccessCache::default());

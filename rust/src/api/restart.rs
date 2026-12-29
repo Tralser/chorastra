@@ -100,7 +100,7 @@ fn act_inner(home: &Path, body: &[u8], worker: &Worker) -> super::ApiAnswer<Valu
         }
         let project = permissions::name(project).ok_or(super::ApiErr::Defer)?;
         let all_perms = permissions::read_checked(home).map_err(super::ApiErr::from_stop)?;
-        let Some(tests) = Tests::of(&permissions::of(&all_perms, project)).ok_or(super::ApiErr::Defer)? else {
+        let Some(tests) = Tests::of_checked(&permissions::of(&all_perms, project), texts).map_err(super::ApiErr::from_stop)? else {
             return Ok(json!({"restart": false, "error": session.texts.get("err_restart_command")}));
         };
         let kept = std::env::temp_dir().join(format!("chorastra-restart-tests-{}.txt", unique().ok().ok_or(super::ApiErr::Defer)?));

@@ -55,7 +55,7 @@ impl Worker {
     }
 
     /// The first half of a start. From here on, requests wait for the second.
-    pub fn prepare(&self) {
+    fn prepare(&self) {
         let mut state = self.settled();
         *state = State { child: state.child.take(), starting: true, ..State::default() };
         if let Some(mut child) = state.child.take() {
@@ -63,7 +63,7 @@ impl Worker {
         }
     }
 
-    pub fn finish(&self) {
+    fn finish(&self) {
         let (child, result) = self.launch();
         let mut state = self.state();
         state.starting = false;
@@ -128,10 +128,11 @@ impl Worker {
         (Some(child), result)
     }
 
-    /// Whether it is ready, and the reason when it is not.
+    /// Whether the app is ready, and any worker startup or crash error.
+    /// An idle worker that has never been needed reports ready without starting Python.
     pub fn status(&self) -> Value {
         let state = self.state();
-        json!({"ready": state.port.is_some(), "error": state.error})
+        json!({"ready": !state.starting && state.error.is_empty(), "error": state.error})
     }
 
     /// Start again only after a failure.
@@ -145,16 +146,28 @@ impl Worker {
         }
     }
 
-    /// Pass a request on, unchanged, and bring the answer back.
+    /// Ensure the Python worker is running, launching it at most once even under concurrent requests.
+    fn ensure_port(&self) -> Result<u16, String> {
+        let mut state = self.settled();
+        if let Some(port) = state.port {
+            return Ok(port);
+        }
+        if !state.error.is_empty() {
+            return Err(state.error.clone());
+        }
+        state.starting = true;
+        drop(state);
+        self.finish();
+        let state = self.settled();
+        state.port.ok_or_else(|| state.error.clone())
+    }
+
+    /// Pass a request on, unchanged, and bring the answer back. Starts the worker lazily on first need.
     pub fn forward(&self, request: &Request, body: &[u8]) -> Response {
         let texts = Texts::of(config::language(&self.home));
-        let port = {
-            let state = self.settled();
-            let why = || if state.error.is_empty() { texts.get("err_app_restarting") } else { &state.error };
-            match state.port {
-                Some(port) => port,
-                None => return Response::error(503, why()),
-            }
+        let port = match self.ensure_port() {
+            Ok(port) => port,
+            Err(error) => return Response::error(503, if error.is_empty() { texts.get("err_app_restarting") } else { &error }),
         };
         let headers: Vec<(&str, &str)> =
             ["content-type", "x-nombre"].iter().filter_map(|name| Some((*name, request.header(name)?))).collect();

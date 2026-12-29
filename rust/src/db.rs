@@ -1,8 +1,14 @@
 //! A small, safe layer over the SQLite library of the system. It is the only module that talks to it.
 
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::fs;
 use std::path::Path;
 use std::ptr;
+
+use serde_json::json;
+
+use crate::config;
+use crate::disk;
 
 #[repr(C)]
 struct Connection {
@@ -219,6 +225,167 @@ impl Db {
     }
 }
 
+const SCHEMA_STATEMENTS: &[&str] = &[
+    "CREATE TABLE IF NOT EXISTS tasks (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        objective TEXT NOT NULL,
+        status TEXT NOT NULL,
+        parent_id TEXT,
+        created_at REAL NOT NULL,
+        updated_at REAL NOT NULL,
+        cancel_requested INTEGER NOT NULL DEFAULT 0,
+        meta TEXT NOT NULL DEFAULT '{}'
+    )",
+    "CREATE TABLE IF NOT EXISTS attempts (
+        id TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id),
+        provider TEXT NOT NULL,
+        model TEXT,
+        simulated INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL,
+        prompt_sha TEXT, prompt_chars INTEGER,
+        native_id TEXT, pid INTEGER, owner_pid INTEGER, superseded_by TEXT,
+        started_at REAL, ended_at REAL, duration_s REAL,
+        output TEXT, error_class TEXT, error TEXT, exit_code INTEGER,
+        usage TEXT NOT NULL DEFAULT '{}'
+    )",
+    "CREATE TABLE IF NOT EXISTS events (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT,
+        ts REAL NOT NULL, task_id TEXT, attempt_id TEXT, type TEXT NOT NULL, data TEXT NOT NULL DEFAULT '{}'
+    )",
+    "CREATE TABLE IF NOT EXISTS quota_obs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        provider TEXT NOT NULL, scope TEXT, window TEXT, unit TEXT,
+        remaining REAL, resets_at TEXT, state TEXT NOT NULL,
+        source TEXT NOT NULL, observed_at REAL NOT NULL, raw TEXT
+    )",
+    "CREATE TABLE IF NOT EXISTS accounts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        provider TEXT NOT NULL, label TEXT, fingerprint TEXT, confirmed INTEGER NOT NULL,
+        source TEXT NOT NULL, observed_at REAL NOT NULL
+    )",
+    "CREATE TABLE IF NOT EXISTS chat_compaction (
+        project TEXT NOT NULL, session TEXT NOT NULL, task_id TEXT NOT NULL REFERENCES tasks(id),
+        PRIMARY KEY (project, session)
+    )",
+    "CREATE TABLE IF NOT EXISTS project_model_preferences (
+        project TEXT NOT NULL, mode TEXT NOT NULL, selection TEXT NOT NULL,
+        PRIMARY KEY (project, mode)
+    )",
+    "CREATE TABLE IF NOT EXISTS project_templates (
+        project TEXT NOT NULL, name_key TEXT NOT NULL, name TEXT NOT NULL, body TEXT NOT NULL,
+        PRIMARY KEY (project, name_key)
+    )",
+    "CREATE TABLE IF NOT EXISTS scheduled (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        project TEXT NOT NULL, session TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, objective TEXT NOT NULL,
+        provider TEXT, due_at REAL NOT NULL, first_due_at REAL NOT NULL, created_at REAL NOT NULL,
+        state TEXT NOT NULL DEFAULT 'waiting',
+        error TEXT
+    )",
+    "CREATE TABLE IF NOT EXISTS notes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL,
+        text TEXT NOT NULL, ref TEXT, created_at REAL NOT NULL, closed_at REAL,
+        project TEXT NOT NULL DEFAULT 'chorastra',
+        state TEXT NOT NULL DEFAULT 'active',
+        source TEXT
+    )",
+    "CREATE TABLE IF NOT EXISTS session_summary (
+        project TEXT NOT NULL,
+        session TEXT NOT NULL,
+        upto TEXT NOT NULL,
+        covered INTEGER NOT NULL,
+        text TEXT NOT NULL,
+        source TEXT NOT NULL,
+        updated_at REAL NOT NULL,
+        PRIMARY KEY (project, session)
+    )",
+    "CREATE TABLE IF NOT EXISTS session_meta (
+        project TEXT NOT NULL,
+        session TEXT NOT NULL,
+        title TEXT,
+        pinned INTEGER NOT NULL DEFAULT 0,
+        updated_at REAL NOT NULL,
+        estado TEXT,
+        PRIMARY KEY(project, session)
+    )",
+    "CREATE TABLE IF NOT EXISTS session_fork (
+        project TEXT NOT NULL, session TEXT NOT NULL, parent TEXT NOT NULL, upto REAL NOT NULL,
+        from_task TEXT, include INTEGER NOT NULL, created_at REAL NOT NULL,
+        PRIMARY KEY(project, session)
+    )",
+];
+
+/// Ensure a server data directory has `config.json` and an initialized SQLite schema so the app starts cleanly
+/// without launching the Python worker. Errors on corrupt existing files are ignored so routes report them normally.
+pub fn prepare_home(home: &Path) {
+    let _ = fs::create_dir_all(home);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(home, fs::Permissions::from_mode(0o700));
+    }
+    let cfg_path = home.join("config.json");
+    if !cfg_path.exists() {
+        let default_cfg = json!({
+            "allow_commercial": false,
+            "auto_commercial": false,
+            "context_char_budget": 60000,
+            "quota_reserve_pct": 5,
+            "timeout_s": 600,
+            "local_models": [],
+            "providers": {
+                "codex": {"enabled": true, "data": ["public", "synthetic", "personal"]},
+                "agy": {"enabled": true, "data": ["public", "synthetic", "personal"]},
+                "agy-claude": {"enabled": true, "data": ["public", "synthetic", "personal"], "auto": false},
+                "claude": {"enabled": true, "data": ["public", "synthetic", "personal"]},
+            }
+        });
+        let _ = disk::replace(&cfg_path, crate::json::pretty(&default_cfg).as_bytes());
+    }
+    let db_path = config::database(home);
+    let Ok(db) = Db::open_or_create(&db_path, 30_000) else {
+        return;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&db_path, fs::Permissions::from_mode(0o600));
+    }
+    let _ = db.query("PRAGMA journal_mode=WAL", &[]);
+    for sql in SCHEMA_STATEMENTS {
+        if db.query(sql, &[]).is_err() {
+            return;
+        }
+    }
+    let add_cols = |table: &str, additions: &[(&str, &str)]| {
+        let existing = db.columns(table);
+        for (col, ddl) in additions {
+            if !existing.iter().any(|name| name == col) {
+                let _ = db.query(&format!("ALTER TABLE {table} ADD COLUMN {ddl}"), &[]);
+            }
+        }
+    };
+    add_cols("attempts", &[("owner_pid", "owner_pid INTEGER"), ("superseded_by", "superseded_by TEXT")]);
+    add_cols(
+        "notes",
+        &[
+            ("project", "project TEXT NOT NULL DEFAULT 'chorastra'"),
+            ("state", "state TEXT NOT NULL DEFAULT 'active'"),
+            ("source", "source TEXT"),
+        ],
+    );
+    add_cols("session_meta", &[("estado", "estado TEXT")]);
+    if let Ok(ver) = db.query("PRAGMA user_version", &[])
+        && ver.first().is_some_and(|r| r[0].int() == 0)
+        && db.query("SELECT 1 FROM tasks LIMIT 1", &[]).is_ok_and(|r| r.is_empty())
+    {
+        let _ = db.query("PRAGMA user_version = 1", &[]);
+    }
+}
+
 impl Drop for Db {
     fn drop(&mut self) {
         // SAFETY: every statement was finalized before; closing a null connection does nothing.
@@ -288,5 +455,40 @@ mod tests {
         assert!(other.query("SELECT x FROM b", &[]).is_err());
         other.query("BEGIN IMMEDIATE", &[]).unwrap();
         assert!(one.copy_to(&other).is_err());
+    }
+
+    #[test]
+    fn prepare_home_bootstraps_config_and_all_tables() {
+        let dir = std::env::temp_dir().join(format!("chorastra-prepare-home-{}", disk::unique().unwrap()));
+        prepare_home(&dir);
+        assert!(dir.join("config.json").is_file());
+        let db = Db::open(&config::database(&dir), 1000).unwrap();
+        let tables: Vec<String> = db
+            .query("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name", &[])
+            .unwrap()
+            .into_iter()
+            .map(|r| r[0].text().to_owned())
+            .collect();
+        for expected in [
+            "accounts",
+            "attempts",
+            "chat_compaction",
+            "events",
+            "notes",
+            "project_model_preferences",
+            "project_templates",
+            "quota_obs",
+            "scheduled",
+            "session_fork",
+            "session_meta",
+            "session_summary",
+            "tasks",
+        ] {
+            assert!(tables.iter().any(|t| t == expected), "missing table {expected} in {tables:?}");
+        }
+        assert_eq!(db.query("PRAGMA user_version", &[]).unwrap()[0][0].int(), 1);
+        prepare_home(&dir);
+        drop(db);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

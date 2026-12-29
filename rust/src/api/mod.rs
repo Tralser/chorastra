@@ -115,12 +115,16 @@ pub fn py_int(raw: &str) -> ApiAnswer<i64> {
     Err(ApiErr::Http(400, format!("invalid literal for int() with base 10: {shown}")))
 }
 
-/// Python `repr()` for simple JSON values (`None`, `True`, `False`, integers, strings).
+/// Python `repr()` for simple JSON values (`None`, `True`, `False`, numbers, strings).
 pub fn py_repr_value(value: &Value) -> Option<String> {
     match value {
         Value::Null => Some("None".to_owned()),
         Value::Bool(b) => Some(if *b { "True" } else { "False" }.to_owned()),
-        Value::Number(n) => n.as_i64().map(|v| v.to_string()).or_else(|| n.as_u64().map(|v| v.to_string())),
+        Value::Number(n) => n
+            .as_i64()
+            .map(|v| v.to_string())
+            .or_else(|| n.as_u64().map(|v| v.to_string()))
+            .or_else(|| n.as_f64().filter(|f| f.is_finite()).map(crate::json::float)),
         Value::String(s) => py_repr_str(s),
         _ => None,
     }

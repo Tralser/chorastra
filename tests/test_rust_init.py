@@ -850,10 +850,10 @@ class TestInitApiRoutes(RustServerCase):
         for route, body in bad_requests:
             with self.subTest(route=route, body=body):
                 py_st, py_body, _ = http_request(py_srv[1], route, body=body, token=py_srv[2], timeout=30)
-                alone_st, _, _ = http_request(rs_alone[1], route, body=body, token=rs_alone[2], timeout=30)
+                alone_st, alone_body, _ = http_request(rs_alone[1], route, body=body, token=rs_alone[2], timeout=30)
                 full_st, full_body, _ = http_request(rs_full[1], route, body=body, token=rs_full[2], timeout=30)
                 self.assertEqual(py_st, 400)
-                self.assertEqual(alone_st, 503, "Rejection must hand over to Python before writing")
+                self.assertEqual((alone_st, alone_body), (py_st, py_body), "Rejection must match Python natively")
                 self.assertEqual((full_st, full_body), (py_st, py_body))
 
         self.assertEqual(_snapshot(proj), before_proj)

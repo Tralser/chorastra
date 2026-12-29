@@ -151,7 +151,7 @@ class TestSameAnswers(RustServerCase):
             by_engine = {f"/api/task/{tid}" for tid in guessed} | {r for r in sessions if self.has_untyped_step(home, r)}
             self.assertTrue(by_engine < set(native))
             handed = ["/api/search?q=a", "/api/search?q=garden&project=a%2Fb", "/api/events?since=x", "/api/task/nothing", "/api/compare?task=nothing", "/api/nothing", "/nothing"]
-            self.compare(home, native + handed, set(native) - by_engine)
+            self.compare(home, native + handed, set(native + handed) - by_engine)
 
     @staticmethod
     def meta(home, tid):
@@ -356,6 +356,8 @@ class TestWorker(RustServerCase):
             proc, url, token = self.start(home)
         self.assertTrue(self.ready(url, token)["ready"])
         self.assertEqual(http_request(url, "/api/state", token=token)[0], 200)
+        self.assertEqual(self.workers(home), set(), "the worker must stay stopped until a request needs it")
+        self.assertEqual(self.of_the_engine(url, token)[0], 200)
         (first,) = self.workers(home)
         os.kill(first, 9)
         self.gone(first)
@@ -370,10 +372,14 @@ class TestWorker(RustServerCase):
 
     def test_a_worker_that_cannot_start_says_why(self):
         _, url, token = self.start(self.home(), engine=NO_ENGINE)
-        status = self.ready(url, token)
-        self.assertFalse(status["ready"])
-        self.assertTrue(status["error"])
-        self.assertEqual(http_json(url, "/api/commands", token=token), (503, {"error": status["error"]}))
+        self.assertEqual(http_json(url, "/api/app-status", token=token), (200, {"ready": True, "error": ""}))
+        self.assertEqual(http_json(url, "/api/commands", token=token)[0], 200)
+        code, answer = self.of_the_engine(url, token)
+        self.assertEqual(code, 503)
+        self.assertTrue(answer["error"])
+        status = http_json(url, "/api/app-status", token=token)[1]
+        self.assertEqual(status, {"ready": False, "error": answer["error"]})
+        self.assertEqual(self.of_the_engine(url, token), (503, {"error": status["error"]}))
 
     def test_it_is_replaced_only_after_changes_to_the_app_itself(self):
         home = self.home(quota_auto_s=0)
@@ -384,6 +390,9 @@ class TestWorker(RustServerCase):
         with patch.dict(os.environ, {"PYTHONPATH": self.watched(home)}):
             _, url, token = self.start(home)
         self.ready(url, token)
+        self.assertEqual(len(self.workers(home)), 0)
+        self.assertEqual(self.of_the_engine(url, token)[0], 200)
+        self.assertEqual(len(self.workers(home)), 1)
 
         def restart(**extra):
             return http_json(url, "/api/app-restart", method="POST", token=token, body={"task": tid, "confirm": True, **extra}, timeout=30)

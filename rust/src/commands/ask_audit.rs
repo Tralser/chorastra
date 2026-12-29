@@ -112,6 +112,7 @@ impl Audit<'_> {
                         notes.add(&session.texts.with("cli_review_task_created", &fields), Tone::Muted);
                     }
                     notes.say();
+                    let _ = store::claim(&session.db, &task, &attempts[0]);
                     let _ = store::finish(&session.db, &task, &attempts[0], &store::Outcome::failed("admission", why));
                     return Review { status: "failed".into(), task: Some(task), verdict: None, error: None };
                 }

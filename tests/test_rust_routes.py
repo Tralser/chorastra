@@ -105,7 +105,7 @@ class TestSimilarQuestions(RustServerCase):
 class StepsCase(RustServerCase):
     """The same requests to each server, one after the other, from the same data."""
     def same(self, prepare, steps: list, engine: list = (), **config) -> None:
-        """`steps` are answered by the Rust server without an engine. `engine` are refused by Python, and left to it by Rust."""
+        """`steps` succeed and `engine` are refused, both answered natively by Rust without an engine."""
         said, left = [], []
         for is_rust in (False, True):
             home = self.home(quota_auto_s=0, **config)
@@ -115,11 +115,10 @@ class StepsCase(RustServerCase):
             left.append(self.left(home))
         for n, ((path, body), python, rust) in enumerate(zip((*steps, *engine), *said, strict=True)):
             with self.subTest(path=path, body=str(body)[:200], n=n):
+                self.assertEqual(rust, python)
                 if n < len(steps):
-                    self.assertEqual(rust, python)
                     self.assertLess(python[0], 300, "every one of these has to be a success")
                 else:
-                    self.assertEqual(rust[0], 503)
                     self.assertIn(python[0], (400, 404, 409))
         for name, content in left[0].items():
             with self.subTest(left=name):
@@ -275,11 +274,10 @@ class TestFiles(StepsCase):
         python, rust = (self.send(home, home is homes[1], kept + left) for home in homes)
         for sent, one, other in zip(kept + left, python, rust, strict=True):
             with self.subTest(sent=str(sent)[:100]):
+                self.assertEqual(other, one)
                 if sent in left:
-                    self.assertEqual(other[0], 503)
                     self.assertIn(one[0], (400, 413))
                 else:
-                    self.assertEqual(other, one)
                     self.assertEqual(one[0], 200)
         files = [{path.relative_to(home).as_posix(): path.read_bytes() for path in (home / "adjuntos").rglob("*") if path.is_file()} for home in homes]
         self.assertEqual(*files)
@@ -325,7 +323,8 @@ class TestSettings(StepsCase):
                     python, rust = (http_request(url, "/api/metrics" + day, token=token)[:2] for _, url, token in servers)
                     self.assertEqual(rust, python)
                     self.assertGreater(len(json.loads(python[1])["modes"]), 1, "the case has to say something")
-            self.assertEqual([http_request(url, "/api/metrics?days=8", token=token)[0] for _, url, token in servers], [400, 503])
+            self.assertEqual(*[http_request(url, "/api/metrics?days=8", token=token)[:2] for _, url, token in servers])
+            self.assertEqual(http_request(servers[1][1], "/api/metrics?days=8", token=servers[1][2])[0], 400)
 
 
 class TestLater(StepsCase):
@@ -453,8 +452,13 @@ os._exit({"FAIL": 1, "THREE": 3}.get(said[-1], 0))
         (Path(folder.name) / "work ñ").mkdir()
         both = []
         for rust in (False, True):
-            # A number where a name goes: the Rust commands leave everything to the engine.
-            home = self.home(quota_auto_s=0, language="en", **({"providers": 5} if rust and not named else {}))
+            home = self.home(quota_auto_s=0, language="en")
+            if rust and not named:
+                # Legacy ollama_model without local_models causes child CLI commands to defer to the Python recorder.
+                cfg = json.loads((home / "config.json").read_text(encoding="utf-8"))
+                cfg.pop("local_models", None)
+                cfg["ollama_model"] = "m"
+                (home / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
             write(home / "adjuntos", {"0123456789abcdef.png": b"x", "00000000000000aa.webp": b"x", "00000000000000ff/a ñ.txt": b"x", "00000000000000ee/b.txt": b"x", "00000000000000dd/c": b"x", "00000000000000dd/d": b"x"})
             Store(home / "chorastra.db")
             out = home / "said"
@@ -510,10 +514,12 @@ os._exit({"FAIL": 1, "THREE": 3}.get(said[-1], 0))
                 if at < len(steps):
                     self.assertEqual(other, one)
                     self.assertEqual((one[0] in (200, 202), len(one[2])), (True, 1))
-                else:
+                elif step[1]["args"] == {"args": "pr list"}:
                     self.assertEqual([other[0], other[2]], [503, []])
-                    if step[1]["args"] != {"args": "pr list"}:
-                        self.assertNotIn(one[0], (200, 202))
+                else:
+                    self.assertEqual(other, one)
+                    self.assertEqual(other[2], [])
+                    self.assertNotIn(one[0], (200, 202))
 
     def test_the_table_and_what_a_command_would_spend(self):
         def measured(home):
@@ -560,7 +566,8 @@ os._exit({"FAIL": 1, "THREE": 3}.get(said[-1], 0))
             with self.subTest(step=str(step)[:300]):
                 if step in left:
                     self.assertIn(python[0], (400, 404))
-                    self.assertEqual([rust[0], python[2], rust[2]], [503, [], []])
+                    self.assertEqual(rust, python)
+                    self.assertEqual([python[2], rust[2]], [[], []])
                 else:
                     self.assertEqual(rust, python)
                     self.assertEqual((python[0] < 300, len(python[2])), (step in good, 1))
@@ -682,12 +689,23 @@ class TestCommandLogs(RustServerCase):
         self.addCleanup(folder.cleanup)
         signals = Path(folder.name) / "signals"
         signals.mkdir()
+        bins = Path(folder.name) / "bins"
+        bins.mkdir()
+        install_program(bins / "codex", "import sys\nsys.exit(0)\n")
         (Path(folder.name) / "sitecustomize.py").write_text(self.HOOK, encoding="utf-8")
-        home = self.home(quota_auto_s=0, language=language)
-        Store(home / "chorastra.db")
+        home = self.home(quota_auto_s=0, language=language, allow_commercial=True)
+        store = Store(home / "chorastra.db")
+        now = time.time()
+        with store.tx() as c:
+            c.execute("INSERT INTO accounts(provider,label,confirmed,observed_at,source) VALUES('codex','test',1,?,'user')", (now,))
+            c.execute(
+                "INSERT INTO quota_obs(provider,window,unit,remaining,state,source,observed_at) VALUES('codex','Codex / Weekly','%',80,'available','codex',?)",
+                (now,),
+            )
         if setup is not None:
             setup(home, Path(folder.name))
-        with patch.dict(os.environ, {"PYTHONPATH": folder.name, "CMD_LOG_SIGNALS": str(signals)}):
+        path_env = f"{bins}{os.pathsep}{os.environ.get('PATH', '')}"
+        with patch.dict(os.environ, {"PYTHONPATH": folder.name, "CMD_LOG_SIGNALS": str(signals), "PATH": path_env}):
             proc, url, token = self.start(home, rust=is_rust)
         return proc, url, token, home, signals
 
@@ -808,7 +826,7 @@ class TestCommandLogs(RustServerCase):
                 self.assertEqual(self._ask(url, token, "OK_CMD")[0], 202)
                 st_f, body_f, _ = self._ask(url, token, "FAIL_CMD")
                 self.assertEqual((st_f, json.loads(body_f)["error"]), (400, "STDERR_FAIL_ONCE"))
-                self.assertEqual(self._ask(url, token, "AUDIT_FAIL", auditor="agy")[0], 202)
+                self.assertEqual(self._ask(url, token, "AUDIT_FAIL", auditor="fake")[0], 202)
                 self.assertEqual(self._own_logs(home), [])
 
                 # Long command that outlives the 2.5 s wait window.
@@ -1002,8 +1020,8 @@ class TestReview(RustServerCase):
             self.compare([see, apply(lf__txt=[2, 0], crlf__txt=[1], gone__txt=None, nothing=None, end__txt=[9]), back, mine, back, undo, see], config={"language": "es"}, is_git=False)
             self.compare([see, everything, see, undo], rules=rules, meta=web)
             self.compare([see, apply(data__bin=None), apply(), apply(lf__txt=["0"]), apply(lf__txt=[True]), apply(lf__txt=[-1]), ("/api/apply", {"task": "T-2", "selection": {"a": None}}), ("/api/undo", {"task": "T-1"}), ("/api/undo", {"task": "T-1", "confirm": True}),
-                          ("/api/changes?task=T-2", None), ("/api/changes", None), ("/api/discard", {"task": "T-2"}), ("/api/undo?task=T-1", None)], engine=range(1, 13), after=FEW, rules=rules, meta=web)
-            self.compare([everything, ("/api/undo", {"task": "T-1"}), see], engine=[1])
+                          ("/api/changes?task=T-2", None), ("/api/changes", None), ("/api/discard", {"task": "T-2"}), ("/api/undo?task=T-1", None)], after=FEW, rules=rules, meta=web)
+            self.compare([everything, ("/api/undo", {"task": "T-1"}), see])
 
 
 if __name__ == "__main__":

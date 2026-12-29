@@ -684,9 +684,9 @@ class TestLaterBackground(RustServerCase):
         self.assertEqual(store.query("SELECT state FROM scheduled WHERE id=?", (res_fail["id"],))[0]["state"], "sent")
         self.assertEqual(sum(1 for cmd in self._recorded(out) if "fixed-now" in cmd), 1)
 
-        # Calling `now` on an already-sent row returns 503 with NO_ENGINE (handed over to Python to return 404).
+        # Calling `now` on an already-sent row returns 404 natively with NO_ENGINE.
         code_gone, _ = http_json(url, "/api/later", method="POST", token=tok, body={"action": "now", "id": res_fail["id"]})
-        self.assertEqual(code_gone, 503)
+        self.assertEqual(code_gone, 404)
         self.assertEqual(sum(1 for cmd in self._recorded(out) if "never-send" in cmd), 0)
 
     @unittest.skipUnless(os.name == "nt", "Uses Windows rename-to-recorder pattern from TestCommands")
@@ -830,7 +830,8 @@ class TestLaterBackground(RustServerCase):
                     self.assertEqual(reasons[1], reasons[0])
 
     def test_a_message_waits_while_the_engine_cannot_answer_and_not_forever(self):
-        body = {"prompt": "hello", "providers": ["fake"], "repo": "no/such/folder"}
+        # An embedded NUL in prompt defers to `chorastra.scheduled_command`, exercising the unavailable-engine retry path.
+        body = {"prompt": "hello\x00", "providers": ["fake"]}
         home = self.home(quota_auto_s=0)
         store, recent = self._scheduled(home, "ask", body)
         _, old = self._scheduled(home, "ask", body, age=90_000)

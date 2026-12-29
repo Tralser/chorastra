@@ -10,6 +10,7 @@ use serde_json::{Map, Value, json};
 
 use crate::engine;
 use crate::messages::Texts;
+use crate::outcome::{Answer, Stop};
 use crate::plans::program;
 use crate::send::guard::client_environment;
 use crate::send::process;
@@ -29,17 +30,40 @@ pub struct Tests {
 impl Tests {
     /// The command of a project. Inside, nothing when it has none. Outside, when the engine has to say what is wrong.
     pub fn of(rules: &Map<String, Value>) -> Option<Option<Self>> {
+        Self::of_checked(rules, Texts::of("en")).ok()
+    }
+
+    /// Checked version of `Tests::of` matching `project_tests.validate(argv, timeout)` order and messages.
+    pub fn of_checked(rules: &Map<String, Value>, texts: &Texts) -> Answer<Option<Self>> {
+        let words = match rules.get("pruebas") {
+            None | Some(Value::Null) => None,
+            Some(Value::Array(items)) => {
+                let valid_len = (1..=64).contains(&items.len());
+                let parsed: Option<Vec<String>> =
+                    items.iter().map(|word| word.as_str().filter(|s| !s.contains('\0') && length(s) <= 2000).map(str::to_owned)).collect();
+                match parsed.filter(|list| valid_len && !is_blank(&list[0])) {
+                    Some(list) => Some(list),
+                    None => return Err(Stop::refuse(texts, "err_tests_argv", &[])),
+                }
+            }
+            Some(_) => return Err(Stop::refuse(texts, "err_tests_argv", &[])),
+        };
         let seconds = match rules.get("pruebas_timeout_s") {
             None => 600,
-            Some(Value::Number(n)) => n.as_u64().filter(|s| (1..=3600).contains(s))?,
-            Some(_) => return None,
+            Some(Value::Number(n)) => match n.as_u64().filter(|s| (1..=3600).contains(s)) {
+                Some(s) => s,
+                None => return Err(Stop::refuse(texts, "err_tests_timeout", &[])),
+            },
+            Some(_) => return Err(Stop::refuse(texts, "err_tests_timeout", &[])),
         };
-        let words = match rules.get("pruebas") {
-            None | Some(Value::Null) => return Some(None),
-            Some(Value::Array(items)) => items.iter().map(|word| word.as_str().map(str::to_owned)).collect::<Option<Vec<_>>>()?,
-            Some(_) => return None,
+        let Some(words) = words else {
+            return Ok(None);
         };
-        Self::new(words, seconds).map(Some)
+        let named = Path::new(&words[0]);
+        if named.components().count() >= 2 && !(named.is_absolute() && named.is_file()) {
+            return Err(Stop::Defer);
+        }
+        Ok(Some(Tests { words, seconds }))
     }
 
     /// The approved command joined with spaces for display.

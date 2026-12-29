@@ -83,17 +83,18 @@ pub fn expand_checked(db: &Db, project: &str, name: &str, values: &HashMap<&str,
         unknown.sort_unstable();
         return Err(Stop::refuse(texts, "template_unknown_fields", &[("fields", &unknown.join(", "))]));
     }
-    let missing: Vec<&str> = required.iter().copied().filter(|&f| values.get(f).is_none_or(|v| is_blank(v) || v.contains('\0'))).collect();
+    let missing: Vec<&str> = required.iter().copied().filter(|&f| values.get(f).is_none_or(|v| is_blank(v))).collect();
     if !missing.is_empty() {
         return Err(Stop::refuse(texts, "template_missing_fields", &[("fields", &missing.join(", "))]));
     }
+    let has_null = required.iter().any(|&f| values.get(f).is_some_and(|v| v.contains('\0')));
     let mut size = length(body);
     for found in field().captures_iter(body) {
         let (whole, field_name) = (found.get(0).defer()?.as_str(), found.get(1).defer()?.as_str());
         let replacement = *values.get(field_name).defer()?;
         size = size.checked_sub(length(whole)).defer()?.checked_add(length(replacement)).defer()?;
     }
-    if size > PROMPT_MAX {
+    if has_null || size > PROMPT_MAX {
         return Err(Stop::refuse(texts, "template_invalid_prompt", &[("limit", &PROMPT_MAX.to_string())]));
     }
     let mut prompt = String::with_capacity(body.len());

@@ -63,7 +63,7 @@ fn act_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
 
 fn key_checked(raw: &str, texts: &crate::messages::Texts) -> super::ApiAnswer<Option<String>> {
     let clean = raw.trim_matches(is_space);
-    if clean.is_empty() || length(clean) > 80 || raw.chars().any(|ch| ch.is_control() && !is_space(ch)) {
+    if clean.is_empty() || length(clean) > 80 || raw.chars().any(char::is_control) {
         return Err(super::ApiErr::bad(texts, "template_invalid_name", &[("limit", "80")]));
     }
     Ok(key(raw))
@@ -86,10 +86,10 @@ fn save(session: &Session, asked: &Value, project: &str, name: &str, name_key: &
         let orig_name = asked.get("original").and_then(Value::as_str).unwrap_or("").trim_matches(is_space);
         if old_key != name_key {
             let clash = db
-                .query("SELECT 1 FROM project_templates WHERE project = ? AND name_key = ?", &[project.into(), name_key.into()])
+                .query("SELECT name FROM project_templates WHERE project = ? AND name_key = ?", &[project.into(), name_key.into()])
                 .map_err(|e| super::ApiErr::unexpected(texts, e))?;
-            if !clash.is_empty() {
-                return Err(super::ApiErr::bad(texts, "template_duplicate", &[("name", name)]));
+            if let Some(existing) = clash.first() {
+                return Err(super::ApiErr::bad(texts, "template_duplicate", &[("name", existing[0].text())]));
             }
         }
         let sql = "UPDATE project_templates SET name_key = ?, name = ?, body = ? WHERE project = ? AND name_key = ?";
@@ -100,10 +100,10 @@ fn save(session: &Session, asked: &Value, project: &str, name: &str, name_key: &
         }
     } else {
         let clash = db
-            .query("SELECT 1 FROM project_templates WHERE project = ? AND name_key = ?", &[project.into(), name_key.into()])
+            .query("SELECT name FROM project_templates WHERE project = ? AND name_key = ?", &[project.into(), name_key.into()])
             .map_err(|e| super::ApiErr::unexpected(texts, e))?;
-        if !clash.is_empty() {
-            return Err(super::ApiErr::bad(texts, "template_duplicate", &[("name", name)]));
+        if let Some(existing) = clash.first() {
+            return Err(super::ApiErr::bad(texts, "template_duplicate", &[("name", existing[0].text())]));
         }
         let cells = [project.into(), name_key.into(), name.into(), body.into()];
         db.query("INSERT INTO project_templates VALUES (?, ?, ?, ?)", &cells).map_err(|e| super::ApiErr::unexpected(texts, e))?;

@@ -131,9 +131,13 @@ class TestProviderSetupRoutes(RustServerCase):
                 if n < len(steps):
                     self.assertLess(py_ans[0], 300, py_ans)
                     self.assertEqual(rs_ans, py_ans)
+                elif isinstance(body, dict) and body.get("action") == "local" and body.get("model") == "not-served:1b" and rs_ans[0] == 503:
+                    # When Ollama is unreachable, Rust defers so Python formats `err_ollama_list`.
+                    self.assertEqual(py_ans[0], 400, py_ans)
+                    self.assertIn(b"Ollama", py_ans[1])
                 else:
                     self.assertEqual(py_ans[0], 400, py_ans)
-                    self.assertEqual(rs_ans[0], 503, rs_ans)
+                    self.assertEqual(rs_ans, py_ans)
         self.assertEqual(files[1], files[0])
 
     def test_get_and_post_paid_language_orchestrator_and_rejections(self) -> None:
@@ -689,8 +693,8 @@ class TestChecksRoute(RustServerCase):
                 with self.subTest(rejection=label):
                     py_code, py_body, _ = http_request(py_srv[1], "/api/checks", body=body, token=py_srv[2], timeout=30)
                     rs_code, rs_body, _ = http_request(rs_srv[1], "/api/checks", body=body, token=rs_srv[2], timeout=30)
-                    al_code, _, _ = http_request(alone_srv[1], "/api/checks", body=body, token=alone_srv[2], timeout=30)
-                    self.assertEqual(al_code, 503, f"expected handover to Python for {label}")
+                    al_code, al_body, _ = http_request(alone_srv[1], "/api/checks", body=body, token=alone_srv[2], timeout=30)
+                    self.assertEqual((al_code, json.loads(al_body)), (py_code, json.loads(py_body)), f"expected native refusal for {label}")
                     self.assertEqual((rs_code, json.loads(rs_body)), (py_code, json.loads(py_body)))
                     self.assertEqual(py_code, 400)
 
@@ -829,22 +833,25 @@ class TestAppRestartRoute(RustServerCase):
         ]
         for label, body_al, body_rs, expected_code in rejections:
             with self.subTest(rejection=label):
-                code_al, _ = http_json(url_al, "/api/app-restart", method="POST", token=tok_al, body=body_al)
-                code_rs, _ = http_json(url_rs, "/api/app-restart", method="POST", token=tok_rs, body=body_rs)
-                self.assertEqual(code_al, 503, f"expected handover for {label}")
+                code_al, res_al = http_json(url_al, "/api/app-restart", method="POST", token=tok_al, body=body_al)
+                code_rs, res_rs = http_json(url_rs, "/api/app-restart", method="POST", token=tok_rs, body=body_rs)
+                self.assertEqual(code_al, expected_code, f"expected native refusal for {label}")
                 self.assertEqual(code_rs, expected_code)
+                norm = lambda err, home_p, tid_s: err.replace(str(home_p.parent), "<tmp>").replace(tid_s, "<tid>")
+                tid_al = str(body_al.get("task") or "")
+                tid_rs = str(body_rs.get("task") or "")
+                self.assertEqual(norm(res_al["error"], home_alone, tid_al), norm(res_rs["error"], home_rs, tid_rs))
 
-        # Active attempt in DB also rejects and hands over without restarting.
-        for home_x, url_x, tok_x, tids_x, expected in ((home_alone, url_al, tok_al, tids_al, 503), (home_rs, url_rs, tok_rs, tids_rs, 400)):
+        # Active attempt in DB also rejects natively without starting or restarting any worker.
+        for home_x, url_x, tok_x, tids_x in ((home_alone, url_al, tok_al, tids_al), (home_rs, url_rs, tok_rs, tids_rs)):
             st_x = Store(home_x / "chorastra.db")
             _, (aid,) = st_x.create_task("ask", "running", [{"provider": "codex", "model": "m", "simulated": 1, "prompt_sha": "a", "prompt_chars": 1}])
             with st_x.tx() as c:
                 c.execute("UPDATE attempts SET status='running' WHERE id=?", (aid,))
             code_x, body_x = http_json(url_x, "/api/app-restart", method="POST", token=tok_x, body={"task": tids_x["unconf"], "confirm": True})
-            self.assertEqual(code_x, expected)
-            if expected == 400:
-                self.assertEqual(body_x["error"], messages.text("err_restart_attempts", {"language": "en"}))
-        self.assertEqual(len(self.workers(home_rs)), 1)
+            self.assertEqual(code_x, 400)
+            self.assertEqual(body_x["error"], messages.text("err_restart_attempts", {"language": "en"}))
+        self.assertEqual(len(self.workers(home_rs)), 0)
 
     def test_restart_replaces_worker_and_blocks_on_running_rust_or_worker_commands(self) -> None:
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -889,27 +896,27 @@ class TestAppRestartRoute(RustServerCase):
                 time.sleep(0.4)
         self.addCleanup(_release_slow)
         self.ready(url, token)
-        self.assertEqual(len(self.workers(home)), 1)
+        self.assertEqual(len(self.workers(home)), 0)
 
-        # 1. Passing real tests restarts the worker natively (1 -> 2).
+        # 1. Passing real tests restarts/starts the worker natively (0 -> 1).
         code, body = http_json(url, "/api/app-restart", method="POST", token=token, body={"task": tid_pass, "confirm": True}, timeout=30)
         self.assertEqual((code, body), (200, {"ready": True, "error": ""}))
-        self.assertEqual(len(self.workers(home)), 2)
+        self.assertEqual(len(self.workers(home)), 1)
 
-        # 2. Failing real tests does not restart, then force=True restarts (2 -> 3).
+        # 2. Failing real tests does not restart, then force=True restarts (1 -> 2).
         code, body = http_json(url, "/api/app-restart", method="POST", token=token, body={"task": tid_fail, "confirm": True}, timeout=30)
         self.assertEqual(code, 200)
         self.assertFalse(body["restart"])
-        self.assertEqual(len(self.workers(home)), 2)
+        self.assertEqual(len(self.workers(home)), 1)
 
         code, body = http_json(url, "/api/app-restart", method="POST", token=token, body={"task": tid_fail, "confirm": True, "force": True}, timeout=30)
         self.assertEqual((code, body), (200, {"ready": True, "error": ""}))
-        self.assertEqual(len(self.workers(home)), 3)
+        self.assertEqual(len(self.workers(home)), 2)
 
-        # 3. Prior rc=None (timeout/error) also allows force=True restart (3 -> 4).
+        # 3. Prior rc=None (timeout/error) also allows force=True restart (2 -> 3).
         code, body = http_json(url, "/api/app-restart", method="POST", token=token, body={"task": tid_null_rc, "confirm": True, "force": True}, timeout=30)
         self.assertEqual((code, body), (200, {"ready": True, "error": ""}))
-        self.assertEqual(len(self.workers(home)), 4)
+        self.assertEqual(len(self.workers(home)), 3)
 
         # 4. Active Rust-launched command (/api/ask) MUST block restart with `err_restart_commands` (not restart!).
         code, body = http_json(
@@ -926,9 +933,9 @@ class TestAppRestartRoute(RustServerCase):
         code, body = http_json(url, "/api/app-restart", method="POST", token=token, body={"task": tid_fail, "confirm": True, "force": True}, timeout=30)
         self.assertEqual(code, 400)
         self.assertEqual(body["error"], messages.text("err_restart_commands", {"language": "en"}))
-        self.assertEqual(len(self.workers(home)), 4)
+        self.assertEqual(len(self.workers(home)), 3)
 
-        # Release the Rust-launched command and wait for it to finish, then restart succeeds (4 -> 5).
+        # Release the Rust-launched command and wait for it to finish, then restart succeeds (3 -> 4).
         release_rust.write_text("go", encoding="utf-8")
         deadline = time.monotonic() + 20
         restarted = False
@@ -939,7 +946,7 @@ class TestAppRestartRoute(RustServerCase):
                 break
             time.sleep(0.15)
         self.assertTrue(restarted, "restart did not succeed after Rust-launched command finished")
-        self.assertEqual(len(self.workers(home)), 5)
+        self.assertEqual(len(self.workers(home)), 4)
 
         # 5. Active Python-worker-launched command (`/api/later` action="now") MUST also block restart with `err_restart_commands`.
         ready_rust.unlink(missing_ok=True)
@@ -972,7 +979,7 @@ class TestAppRestartRoute(RustServerCase):
         code, body = http_json(url, "/api/app-restart", method="POST", token=token, body={"task": tid_fail, "confirm": True, "force": True}, timeout=30)
         self.assertEqual(code, 400)
         self.assertEqual(body["error"], messages.text("err_restart_commands", {"language": "en"}))
-        self.assertEqual(len(self.workers(home)), 5)
+        self.assertEqual(len(self.workers(home)), 4)
 
         release_rust.write_text("go", encoding="utf-8")
         deadline = time.monotonic() + 20
@@ -984,7 +991,7 @@ class TestAppRestartRoute(RustServerCase):
                 break
             time.sleep(0.15)
         self.assertTrue(restarted, "restart did not succeed after worker-launched command finished")
-        self.assertEqual(len(self.workers(home)), 6)
+        self.assertEqual(len(self.workers(home)), 5)
 
 
 if __name__ == "__main__":

@@ -42,9 +42,9 @@ fn act_inner(home: &Path, body: &[u8], on_language: impl FnOnce()) -> super::Api
                 return Err(super::ApiErr::bad(texts, "err_setup_model", &[]));
             }
             let Some(provider) = save_local(home, model) else {
-                // Distinguish unreachable Ollama from model-not-listed: defer when Ollama cannot be reached so Python formats the OS error.
-                let session = super::open_session(home)?;
-                if crate::setup::local_models(&session).is_none() {
+                // Distinguish unreachable Ollama from model-not-listed: defer when Ollama cannot be reached so Python formats `err_ollama_list`.
+                let ollama = &crate::setup::ENGINES[0];
+                if crate::setup::served(ollama.url, ollama.style, std::time::Duration::from_secs(1), &|_| false).is_none() {
                     return Err(super::ApiErr::Defer);
                 }
                 return Err(super::ApiErr::bad(texts, "err_setup_model", &[]));
