@@ -199,7 +199,12 @@ impl Server {
                     None => refuse(400, "err_length"),
                 }
             }
-            _ => Ok(Response::error(501, "HTTP")),
+            _ => {
+                if let Some(length) = request.length().filter(|&length| length <= 65_536) {
+                    let _ = read_body(input, length);
+                }
+                Ok(Response::error(501, "HTTP"))
+            }
         }
     }
 

@@ -28,7 +28,12 @@ impl Session {
     /// Open an initialized database and validate `config.json`, refusing known schema errors directly.
     /// Defers when the database is missing/unmigrated (matching Python `ctx()`, which opens `Store` before `load_config`).
     pub fn open_checked(home: &Path) -> Answer<Self> {
-        let db = Db::open(&config::database(home), WAIT_MS).defer()?;
+        let db_path = config::database(home);
+        let db = Db::open(&db_path, WAIT_MS).defer()?;
+        if let Err(err) = db.query("SELECT 1 FROM sqlite_master LIMIT 1", &[]) {
+            let shown = db_path.to_string_lossy();
+            return Err(Stop::install(home, "cli_err_db_corrupt", &[("path", &shown), ("error", &err.to_string())]));
+        }
         let has = |table: &str, column: &str| db.columns(table).iter().any(|name| name == column);
         if !(has("tasks", "meta") && has("attempts", "superseded_by") && has("session_fork", "parent") && has("notes", "state")) {
             return Err(Stop::Defer);

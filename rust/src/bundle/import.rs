@@ -91,7 +91,7 @@ fn unpack(texts: &Texts, raw: &[u8]) -> Answer<BTreeMap<String, Vec<u8>>> {
     if raw.len() > FILE_MAX {
         return Err(zip_err(&format!("exceeds {FILE_MAX} bytes")));
     }
-    let mut zip = Reader::new(Cursor::new(raw)).defer()?;
+    let mut zip = Reader::new(Cursor::new(raw)).map_err(|_| zip_err("File is not a zip file"))?;
     if zip.entries.len() > FILES_MAX {
         return Err(zip_err("too many archive entries"));
     }
