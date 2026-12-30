@@ -22,6 +22,10 @@ With Plan, whoever you choose proposes the steps and who does each one. Change t
 nothing runs. A step that failed can be tried again without repeating the others. Say whether an answer was helpful, and Auto
 will choose better.
 
+Press the name of a project to choose who makes its plans and who does the steps, what agents may do, and from how many tokens
+to ask first. Its notes are there too, with what the models propose to remember, and the chats that were archived or thrown
+away. The menu of a chat, also with the right button, renames it, pins it or puts it away.
+
 Press a note to go to its turn, and again to follow the end of the chat. Ctrl+K searches the chats, and Ctrl with the up and
 down arrows goes from one to another. The three circles at the bottom are the skies.
 

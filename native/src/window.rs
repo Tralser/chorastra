@@ -12,12 +12,16 @@ use eframe::egui::{
     Sense, SidePanel, Stroke, TextEdit, TopBottomPanel, Ui, Vec2, ViewportBuilder, WidgetInfo, WidgetType, pos2, vec2,
 };
 
+use eframe::egui::text::{CCursor, CCursorRange};
+use eframe::egui::text_edit::TextEditState;
+
 use crate::acts::{self, Question, Reply};
 use crate::composer::{self, Act, Composer, Draft};
-use crate::data::{Answer, Chat, Plan, Reader, Shown, State, Turn, Verdict};
+use crate::data::{Answer, Away, Chat, Plan, Reader, Shown, State, Turn, Verdict};
 use crate::look::{self, SKIES, Sky};
 use crate::messages::Texts;
 use crate::planning::{self, Planning};
+use crate::project::{self, Page};
 use crate::reviews::{Decision, Review};
 use crate::{prose, score, system};
 
@@ -38,7 +42,22 @@ enum About {
     Review(String),
     /// To run the steps of a plan, in a chat.
     Run((String, String), acts::Run),
+    /// How a project works.
+    Page(String),
     Other,
+}
+
+/// What the user can do with a chat from its menu.
+enum Filing {
+    Rename,
+    Pin(bool),
+    Away(Away),
+}
+
+/// What was pressed in the name of a project.
+enum Pressed {
+    Name,
+    New,
 }
 
 /// Something that waits until the user accepts what it costs, in the chat where it was asked.
@@ -119,6 +138,12 @@ struct Window {
     pasting: Pasting,
     /// The name of the project that is being created.
     naming: Option<String>,
+    /// The chat whose title is being written.
+    renaming: Option<((String, String), String)>,
+    /// The last chat that was put away, to bring it back at once.
+    put_away: Option<Chat>,
+    /// The page of a project, in place of the open chat.
+    page: Option<Page>,
 }
 
 pub fn open() -> eframe::Result {
@@ -154,7 +179,9 @@ impl eframe::App for Window {
             .width_range(220.0..=420.0)
             .show_separator_line(false)
             .show(ctx, |ui| self.side(ui, &shown));
-        CentralPanel::default().frame(Frame::none().fill(self.sky.ground)).show(ctx, |ui| self.chat(ui, &shown));
+        CentralPanel::default()
+            .frame(Frame::none().fill(self.sky.ground))
+            .show(ctx, |ui| if self.page.is_some() { self.page(ui, &shown) } else { self.chat(ui, &shown) });
     }
 }
 
@@ -177,6 +204,9 @@ impl Window {
             started: None,
             pasting: Pasting::default(),
             naming: None,
+            renaming: None,
+            put_away: None,
+            page: None,
         }
     }
 
@@ -224,6 +254,17 @@ impl Window {
                 self.reviews.entry(task).or_default().receive(now, said, is_bad);
             }
             (Err(why), About::Review(task)) => self.reviews.entry(task).or_default().fail(why),
+            (Ok(Reply::Rules(rules)), About::Page(project)) => {
+                self.texts = Texts::of(rules.language);
+                if let Some(page) = self.page.as_mut().filter(|page| page.project == project) {
+                    page.receive(*rules);
+                }
+            }
+            (Err(why), About::Page(project)) => {
+                if let Some(page) = self.page.as_mut().filter(|page| page.project == project) {
+                    page.fail(why);
+                }
+            }
             (Err(why), _) => self.notice = Some(why),
             (Ok(_), _) => {}
         }
@@ -235,7 +276,7 @@ impl Window {
 
     /// Files and images that are dropped or pasted go with the message of the open chat.
     fn gather(&mut self, ctx: &egui::Context, shown: &Shown) {
-        let Some(place) = shown.open.clone() else { return };
+        let Some(place) = shown.open.clone().filter(|_| self.page.is_none()) else { return };
         let dropped: Vec<PathBuf> = ctx.input(|input| input.raw.dropped_files.iter().filter_map(|file| file.path.clone()).collect());
         if !dropped.is_empty() {
             self.act(About::Draft(place.clone()), move |home| acts::attach(home, &dropped));
@@ -270,6 +311,7 @@ impl Window {
 
     fn go(&mut self, ctx: &egui::Context, project: &str, session: &str) {
         self.reader.open(project, session);
+        self.page = None;
         self.marked = None;
         self.notice = None;
         ctx.request_repaint();
@@ -277,9 +319,131 @@ impl Window {
 
     /// A chat exists once something is sent in it. Until then only the window knows it.
     fn start_chat(&mut self, ctx: &egui::Context, project: &str, shown: &Shown) {
-        let session = free_name(&new_name(), project, &shown.chats);
+        let session = free_name(&new_name(), project, shown.chats.iter().chain(&shown.away));
         self.go(ctx, project, &session);
         ctx.memory_mut(|memory| memory.request_focus(composer::field()));
+    }
+
+    fn open_page(&mut self, project: &str) {
+        self.page = Some(Page::new(project));
+        let name = project.to_owned();
+        self.act(About::Page(name.clone()), move |home| acts::rules(home, &name));
+    }
+
+    fn page(&mut self, ui: &mut Ui, shown: &Shown) {
+        let Some(page) = &mut self.page else { return };
+        let margin = ((ui.available_width() - COLUMN) / 2.0).max(26.0);
+        let is_left = ui.memory(|memory| memory.focused().is_none()) && ui.input(|input| input.key_pressed(Key::Escape));
+        let act = page.show(ui, &self.sky, self.texts, shown, &score::locals(shown), margin);
+        let project = page.project.clone();
+        match act {
+            Some(project::Act::Change(change)) => {
+                page.wait();
+                self.act(About::Page(project.clone()), move |home| acts::change(home, &project, change));
+            }
+            Some(project::Act::File(chat, away)) => self.put(&chat, away),
+            Some(project::Act::Close) => self.page = None,
+            None if is_left => self.page = None,
+            None => {}
+        }
+    }
+
+    /// Archive a chat, throw it away, or bring it back.
+    fn put(&mut self, chat: &Chat, away: Option<Away>) {
+        self.put_away = away.map(|_| Chat { away, ..chat.clone() });
+        let state = away.map(|away| if away == Away::Trash { "eliminado" } else { "archivado" });
+        self.file(chat, serde_json::json!({"estado": state}));
+    }
+
+    fn file(&mut self, chat: &Chat, change: serde_json::Value) {
+        let (project, session) = (chat.project.clone(), chat.session.clone());
+        self.act(About::Other, move |home| acts::file(home, &project, &session, change));
+    }
+
+    /// Do what was chosen in the menu of a chat.
+    fn arrange(&mut self, ctx: &egui::Context, chat: &Chat, filing: Filing, shown: &Shown) {
+        match filing {
+            Filing::Rename => {
+                self.wanted.clear(); // its title is written in the list, so it has to be there
+                self.renaming = Some(((chat.project.clone(), chat.session.clone()), chat.title.clone()));
+            }
+            Filing::Pin(is_pinned) => self.file(chat, serde_json::json!({"pinned": is_pinned})),
+            Filing::Away(away) => {
+                if is_open(shown, chat) {
+                    let others = || shown.chats.iter().filter(|other| *other != chat);
+                    match others().find(|other| other.project == chat.project).or_else(|| others().next()) {
+                        Some(next) => self.go(ctx, &next.project, &next.session),
+                        None => self.start_chat(ctx, &chat.project, shown),
+                    }
+                }
+                self.put(chat, Some(away));
+            }
+        }
+    }
+
+    fn menu(&self, ui: &mut Ui, chat: &Chat) -> Option<Filing> {
+        let mut chosen = None;
+        ui.set_min_width(230.0);
+        ui.spacing_mut().button_padding = vec2(10.0, 6.0);
+        ui.visuals_mut().widgets.hovered.weak_bg_fill = self.sky.line(0.12);
+        ui.visuals_mut().widgets.active.weak_bg_fill = self.sky.line(0.2);
+        let mut item = |key: &str, hint: &str, filing: Filing| {
+            let button = Button::new(self.texts.get(key));
+            let button = ui.add(if hint.is_empty() { button } else { button.shortcut_text(self.texts.get(hint)) });
+            if button.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                chosen = Some(filing);
+            }
+        };
+        item("rename", "", Filing::Rename);
+        item(if chat.pinned { "unpin" } else { "pin_top" }, "", Filing::Pin(!chat.pinned));
+        item("archive", "archive_hint", Filing::Away(Away::Archived));
+        item("delete", "delete_hint", Filing::Away(Away::Trash));
+        if chosen.is_some() {
+            ui.close_menu();
+        }
+        chosen
+    }
+
+    /// The field for the title of a chat. Enter or leaving it keeps the title, and Escape does not.
+    fn rename(&mut self, ui: &mut Ui, chat: &Chat) {
+        let Some((_, title)) = &mut self.renaming else { return };
+        let label = self.texts.get("chat_title_label");
+        let field = TextEdit::singleline(title).char_limit(80).margin(Margin::symmetric(8.0, 5.0));
+        let field = ui.add(field.desired_width(ui.available_width() - 6.0));
+        field.widget_info(|| WidgetInfo { label: Some(label.to_owned()), ..WidgetInfo::text_edit(true, "", &title) });
+        if !field.has_focus() && !field.lost_focus() {
+            field.request_focus();
+            field.scroll_to_me(None);
+            // The whole title is marked, so that writing replaces it.
+            let mut state = TextEditState::load(ui.ctx(), field.id).unwrap_or_default();
+            state.cursor.set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new(title.chars().count()))));
+            state.store(ui.ctx(), field.id);
+        }
+        if field.lost_focus() {
+            let title = title.trim().to_owned();
+            self.renaming = None;
+            if !title.is_empty() && title != chat.title && !ui.input(|input| input.key_pressed(Key::Escape)) {
+                self.file(chat, serde_json::json!({"title": title}));
+            }
+        }
+    }
+
+    /// What was just put away, and how to bring it back.
+    fn restore(&mut self, ui: &mut Ui) {
+        let Some(chat) = self.put_away.clone() else { return };
+        let label = if chat.away == Some(Away::Trash) { "chat_is_in_trash" } else { "chat_is_archived" };
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(6.0);
+                if ui.button(self.texts.get("restore")).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                    self.put(&chat, None);
+                }
+                ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {
+                    let said = RichText::new(self.texts.with(label, &[("name", &chat.title)])).font(look::text(13.5));
+                    ui.add(Label::new(said.color(self.sky.muted)).truncate());
+                });
+            });
+        });
     }
 
     fn compose(&mut self, ui: &mut Ui, shown: &Shown, project: &str, session: &str, locals: &[String]) {
@@ -399,7 +563,7 @@ impl Window {
         }
         self.new_project(ui, shown);
         ui.add_space(4.0);
-        let skies = 46.0;
+        let skies = if self.put_away.is_some() { 84.0 } else { 46.0 };
         ScrollArea::vertical().max_height(ui.available_height() - skies).auto_shrink(false).show(ui, |ui| {
             if chats.is_empty() && !shown.chats.is_empty() {
                 ui.label(RichText::new(self.texts.get("cli_search_empty")).color(self.sky.muted));
@@ -410,15 +574,33 @@ impl Window {
                     projects.push(&chat.project);
                 }
             }
+            // A project whose chats were all put away can still bring them back.
+            for chat in shown.away.iter().filter(|_| self.wanted.trim().is_empty()) {
+                if !projects.contains(&chat.project.as_str()) {
+                    projects.push(&chat.project);
+                }
+            }
             for project in projects {
-                if self.project(ui, project) {
-                    self.start_chat(ui.ctx(), project, shown);
+                match self.project(ui, project) {
+                    Some(Pressed::New) => self.start_chat(ui.ctx(), project, shown),
+                    Some(Pressed::Name) => self.open_page(project),
+                    None => {}
                 }
                 let mut own: Vec<&&Chat> = chats.iter().filter(|chat| chat.project == project).collect();
                 own.sort_by_key(|chat| !chat.pinned);
                 for chat in own {
-                    if self.entry(ui, chat, is_open(shown, chat)) {
+                    if self.renaming.as_ref().is_some_and(|((project, session), _)| *project == chat.project && *session == chat.session) {
+                        self.rename(ui, chat);
+                        continue;
+                    }
+                    let entry = self.entry(ui, chat, self.page.is_none() && is_open(shown, chat));
+                    if entry.clicked() {
                         self.go(ui.ctx(), &chat.project, &chat.session);
+                    }
+                    let mut filing = None;
+                    entry.context_menu(|ui| filing = self.menu(ui, chat));
+                    if let Some(filing) = filing {
+                        self.arrange(ui.ctx(), chat, filing, shown);
                     }
                 }
                 ui.add_space(8.0);
@@ -430,6 +612,7 @@ impl Window {
                     self.sky_button(ui, sky);
                 }
             });
+            self.restore(ui);
         });
     }
 
@@ -447,8 +630,8 @@ impl Window {
         }
     }
 
-    /// The name of a project, and whether a new chat was asked for in it.
-    fn project(&self, ui: &mut Ui, project: &str) -> bool {
+    /// The name of a project, that opens its page, and the button for a new chat in it.
+    fn project(&self, ui: &mut Ui, project: &str) -> Option<Pressed> {
         ui.horizontal(|ui| {
             let (place, _) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
             look::draw_constellation(ui.painter(), project, place, self.sky.star, 1.0);
@@ -458,17 +641,24 @@ impl Window {
                 let about = self.texts.get("new_chat");
                 let plus = ui.add(plus).on_hover_cursor(CursorIcon::PointingHand).on_hover_text(about);
                 plus.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{about}, {project}")));
-                ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {
-                    ui.add(Label::new(RichText::new(project).font(look::strong(15.0))).truncate());
-                });
-                plus.clicked()
+                let name = ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| self.project_name(ui, project, self.sky.ink));
+                if name.inner { Some(Pressed::Name) } else { plus.clicked().then_some(Pressed::New) }
             })
             .inner
         })
         .inner
     }
 
-    fn entry(&self, ui: &mut Ui, chat: &Chat, open: bool) -> bool {
+    /// The name of a project, and whether its page was asked for.
+    fn project_name(&self, ui: &mut Ui, project: &str, color: egui::Color32) -> bool {
+        let about = self.texts.get("project_settings_short");
+        let name = Button::new(RichText::new(project).font(look::strong(15.0)).color(color)).frame(false).truncate();
+        let name = ui.add(name).on_hover_cursor(CursorIcon::PointingHand).on_hover_text(about);
+        name.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{about}, {project}")));
+        name.clicked()
+    }
+
+    fn entry(&self, ui: &mut Ui, chat: &Chat, open: bool) -> egui::Response {
         let (place, response) = ui.allocate_exact_size(vec2(ui.available_width() - 6.0, 29.0), Sense::click());
         response.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, open, &chat.title));
         let near = ui.ctx().animate_bool(response.id, response.hovered());
@@ -499,7 +689,7 @@ impl Window {
             ui.painter().circle_filled(pos2(place.left() + 16.0, place.center().y), 3.0, self.sky.star);
         }
         let response = response.on_hover_cursor(CursorIcon::PointingHand);
-        if whole { response } else { response.on_hover_text(&chat.title) }.clicked()
+        if whole { response } else { response.on_hover_text(&chat.title) }
     }
 
     fn sky_button(&mut self, ui: &mut Ui, sky: Sky) {
@@ -529,7 +719,8 @@ impl Window {
             }
             return;
         };
-        let title = shown.chats.iter().find(|chat| is_open(shown, chat)).map_or(self.texts.get("new_chat"), |chat| &chat.title);
+        let known = shown.chats.iter().find(|chat| is_open(shown, chat));
+        let title = known.map_or(self.texts.get("new_chat"), |chat| &chat.title);
         let locals = score::locals(shown);
         let margin = ((ui.available_width() - COLUMN) / 2.0).max(26.0);
         let below = Frame::none().fill(self.sky.ground).inner_margin(Margin { left: margin, right: margin, top: 10.0, bottom: 16.0 });
@@ -538,7 +729,19 @@ impl Window {
         });
         Frame::none().inner_margin(Margin { left: 26.0, right: 20.0, top: 14.0, bottom: 0.0 }).show(ui, |ui| {
             ui.allocate_ui_with_layout(vec2(ui.available_width(), 40.0), egui::Layout::right_to_left(Align::Center), |ui| {
-                ui.label(RichText::new(project).font(look::strong(15.0)).color(self.sky.muted));
+                if self.project_name(ui, project, self.sky.muted) {
+                    self.open_page(project);
+                }
+                if let Some(chat) = known {
+                    let options = self.texts.get("chat_options");
+                    let dots = RichText::new("⋯").font(look::strong(18.0)).color(self.sky.muted);
+                    let menu = ui.menu_button(dots, |ui| self.menu(ui, chat));
+                    menu.response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, options));
+                    menu.response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(options);
+                    if let Some(filing) = menu.inner.flatten() {
+                        self.arrange(ui.ctx(), chat, filing, shown);
+                    }
+                }
                 ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {
                     ui.add(Label::new(RichText::new(title).font(look::display(31.0))).truncate());
                 });
@@ -607,8 +810,30 @@ impl Window {
         if turn.is_agent && !turn.is_working() {
             self.outcome(ui, turn, shown);
         }
+        self.proposals(ui, turn);
         ui.add_space(20.0);
         place
+    }
+
+    /// What the models want to be remembered from this turn.
+    fn proposals(&mut self, ui: &mut Ui, turn: &Turn) {
+        if turn.proposals.is_empty() {
+            return;
+        }
+        let (sky, texts) = (self.sky, self.texts);
+        Frame::none().inner_margin(Margin { left: 28.0, top: 8.0, ..Margin::ZERO }).show(ui, |ui| {
+            ui.label(RichText::new(texts.get("memo_proposes")).font(look::text(13.5)).color(sky.muted));
+            for note in &turn.proposals {
+                if let Some(is_kept) = note.is_kept {
+                    let fate = texts.get(if is_kept { "remembered" } else { "discarded_masc" });
+                    let said = RichText::new(format!("{} ({fate})", note.text)).font(look::text(14.0)).color(sky.muted);
+                    ui.add(Label::new(said).wrap().selectable(true));
+                } else if let Some(is_kept) = project::proposal(ui, &sky, texts, &note.kind, &note.text) {
+                    let id = note.id;
+                    self.act(About::Other, move |home| acts::remember(home, id, is_kept));
+                }
+            }
+        });
     }
 
     fn plan(&mut self, ui: &mut Ui, turn: &Turn, plan: &Plan, shown: &Shown, locals: &[String]) {
@@ -784,8 +1009,8 @@ fn new_name() -> String {
 }
 
 /// The name, with a number when the project already has a chat with it.
-fn free_name(name: &str, project: &str, chats: &[Chat]) -> String {
-    let is_taken = |name: &str| chats.iter().any(|chat| chat.project == project && chat.session == name);
+fn free_name<'a>(name: &str, project: &str, chats: impl Iterator<Item = &'a Chat> + Clone) -> String {
+    let is_taken = |name: &str| chats.clone().any(|chat| chat.project == project && chat.session == name);
     let numbered = (2..).map(|number| format!("{name} {number}"));
     std::iter::once(name.to_owned()).chain(numbered).find(|name| !is_taken(name)).unwrap_or_default()
 }
@@ -855,11 +1080,59 @@ mod tests {
         assert_eq!(frame(vec![escape]), "");
     }
 
+    /// The old title is marked, so what is written replaces it, up to the last letter before Enter.
+    #[test]
+    #[ignore = "CHORASTRA_TEST_COMMAND has to name the program that keeps the titles"]
+    fn a_title_is_written_over_the_old_one() {
+        let home = std::env::temp_dir().join(format!("chorastra-native-title-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let mut window = Window::new(Reader::start(home.clone(), || {}), Texts::of("en"), SKIES[0]);
+        let ctx = Context::default();
+        look::letters(&ctx);
+        let shown = Shown { chats: vec![chat("garden", "Watering plan")], ..Shown::default() };
+        window.arrange(&ctx, &shown.chats[0], Filing::Rename, &shown);
+        let mut frame = |events: Vec<Event>| {
+            let screen_rect = Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(300.0, 600.0)));
+            let _ = ctx.run(RawInput { events, screen_rect, focused: true, ..RawInput::default() }, |ctx| {
+                CentralPanel::default().show(ctx, |ui| window.side(ui, &shown));
+            });
+        };
+        let enter = Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        frame(vec![]);
+        frame(vec![]);
+        frame(vec![Event::Text("Seed".into())]);
+        frame(vec![Event::Text("s".into()), enter]);
+        let answer = window.pending.pop().unwrap().answer.recv().unwrap();
+        assert!(answer.is_ok() && window.renaming.is_none());
+        let db = crate::db::Db::open(&home.join("chorastra.db"), 1000).unwrap();
+        assert_eq!(db.query("SELECT title FROM session_meta", &[]).unwrap()[0][0].text(), "Seeds");
+        drop((db, window));
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    /// The chat that is open gives its place to another one of its project, and can come back.
+    #[test]
+    fn putting_away_the_open_chat_opens_another() {
+        let home = std::env::temp_dir().join(format!("chorastra-native-away-{}", std::process::id()));
+        let mut window = Window::new(Reader::start(home, || {}), Texts::of("en"), SKIES[0]);
+        let chats = vec![chat("choir", "Concerts"), chat("garden", "Watering"), chat("garden", "Seeds")];
+        let shown = Shown { open: Some(("garden".into(), "Watering".into())), chats, ..Shown::default() };
+        window.page = Some(Page::new("garden"));
+        window.arrange(&Context::default(), &shown.chats[1], Filing::Away(Away::Trash), &shown);
+        assert!(window.page.is_none() && window.put_away.as_ref().is_some_and(|chat| chat.away == Some(Away::Trash)));
+        let opened = || window.reader.shown().open.clone();
+        let wait = || std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!((0..100).any(|_| opened().is_some_and(|(_, session)| session == "Seeds") || (wait(), false).1));
+        window.wanted = "other".into();
+        window.arrange(&Context::default(), &shown.chats[0], Filing::Rename, &shown);
+        assert!(window.wanted.is_empty() && window.renaming.is_some_and(|(_, title)| title == "Concerts"));
+    }
+
     #[test]
     fn a_new_chat_does_not_take_the_name_of_another() {
         let chats = [chat("garden", "2026-12-30 10:15"), chat("garden", "2026-12-30 10:15 2"), chat("choir", "2026-12-30 10:16")];
-        assert_eq!(free_name("2026-12-30 10:15", "garden", &chats), "2026-12-30 10:15 3");
-        assert_eq!(free_name("2026-12-30 10:16", "garden", &chats), "2026-12-30 10:16");
+        assert_eq!(free_name("2026-12-30 10:15", "garden", chats.iter()), "2026-12-30 10:15 3");
+        assert_eq!(free_name("2026-12-30 10:16", "garden", chats.iter()), "2026-12-30 10:16");
     }
 
     #[test]

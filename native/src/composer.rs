@@ -4,8 +4,8 @@ use std::cmp::Ordering;
 use std::path::PathBuf;
 
 use eframe::egui::{
-    Align, Align2, Button, CursorIcon, Id, Key, KeyboardShortcut, Label, Layout, Margin, Modifiers, PointerButton, RichText, Rounding,
-    ScrollArea, Sense, Stroke, TextEdit, Ui, Vec2, WidgetInfo, WidgetType, vec2,
+    Align, Align2, Button, CursorIcon, Id, Key, KeyboardShortcut, Label, Layout, Margin, Modifiers, PointerButton, Response, RichText,
+    Rounding, ScrollArea, Sense, Stroke, TextEdit, Ui, Vec2, WidgetInfo, WidgetType, vec2,
 };
 
 use crate::acts::{Attachment, Question};
@@ -115,7 +115,7 @@ impl Draft {
     }
 }
 
-fn capital(text: &str) -> String {
+pub fn capital(text: &str) -> String {
     let mut letters = text.chars();
     letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect()
 }
@@ -318,7 +318,7 @@ impl Composer<'_> {
                 Some(place) => format!("{}. {}", place + 1, name_of(&voice.name)),
                 None => name_of(&voice.name),
             };
-            if self.chip(ui, Some(voice), &name, is_chosen, &self.about(voice)) && (voice.trouble.is_none() || is_chosen) {
+            if self.chip(ui, Some(voice), &name, is_chosen, &about(self.texts, voice)) && (voice.trouble.is_none() || is_chosen) {
                 draft.press(&voice.name);
             }
         }
@@ -333,58 +333,64 @@ impl Composer<'_> {
         }
     }
 
-    fn about(&self, voice: &Voice) -> String {
-        let quota = match (voice.is_paid, voice.left) {
-            (true, Some(left)) => self.texts.with("quota_percent_inline", &[("remaining", &format!("{left:.0}"))]),
-            (true, None) => String::new(),
-            (false, _) => self.texts.get("local_no_quota").to_owned(),
-        };
-        let trouble = voice.trouble.map(|key| self.texts.get(key)).unwrap_or_default();
-        let known = [voice.model.as_str(), &quota, trouble];
-        known.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(", ")
-    }
-
-    /// A name to press, with what is left of its quota as a moon.
+    /// The name of someone to ask. Pressing it leaves the keyboard in the message, because the next thing is to write.
     fn chip(&self, ui: &mut Ui, voice: Option<&Voice>, name: &str, is_chosen: bool, about: &str) -> bool {
-        let is_away = voice.is_some_and(|voice| voice.trouble.is_some());
-        let color = match voice {
-            Some(_) if is_away => self.sky.faint,
-            Some(voice) => self.sky.voice(&voice.name, self.locals),
-            None => self.sky.ink,
-        };
-        let name_size = ui.painter().layout_no_wrap(name.to_owned(), look::strong(14.5), color).size();
-        let sign = if voice.is_some() { 22.0 } else { 0.0 };
-        let (place, response) = ui.allocate_exact_size(vec2(name_size.x + sign + 24.0, 32.0), Sense::click());
-        response.widget_info(|| {
-            WidgetInfo::selected(WidgetType::Checkbox, !is_away, is_chosen, [name, about].join(if about.is_empty() { "" } else { ", " }))
-        });
-        let painter = ui.painter();
-        let near = ui.ctx().animate_bool(response.id, response.hovered() && !is_away);
-        let strength = if is_chosen { 0.16 } else { 0.08 * near };
-        let edge = if is_chosen { Stroke::new(1.5_f32, color) } else { Stroke::new(1.0_f32, self.sky.line(0.18)) };
-        painter.rect(place, Rounding::same(16.0), self.sky.line(strength), edge);
-        if response.has_focus() {
-            painter.rect_stroke(place.expand(2.0), Rounding::same(18.0), Stroke::new(1.5_f32, self.sky.star));
-        }
-        let mut at = place.left_center() + Vec2::new(12.0, 0.0);
-        if let Some(voice) = voice {
-            let sign = at + Vec2::new(7.0, 0.0);
-            if voice.is_paid {
-                look::draw_moon(painter, sign, 7.0, voice.left.filter(|_| !is_away), color);
-            } else {
-                painter.circle_filled(sign, 3.5, color);
-            }
-            at.x += 22.0;
-        }
-        painter.text(at, Align2::LEFT_CENTER, name, look::strong(14.5), color);
-        let cursor = if is_away && !is_chosen { CursorIcon::NotAllowed } else { CursorIcon::PointingHand };
-        let response = response.on_hover_cursor(cursor);
-        let response = if about.is_empty() { response } else { response.on_hover_text(about) };
+        let response = chip(ui, (self.sky, self.locals), voice, name, is_chosen, about);
         if response.clicked_by(PointerButton::Primary) {
-            ui.memory_mut(|memory| memory.request_focus(field())); // the next thing is to write; the keyboard stays where it is
+            ui.memory_mut(|memory| memory.request_focus(field()));
         }
         response.clicked()
     }
+}
+
+/// What is known of someone who can answer.
+pub fn about(texts: &Texts, voice: &Voice) -> String {
+    let quota = match (voice.is_paid, voice.left) {
+        (true, Some(left)) => texts.with("quota_percent_inline", &[("remaining", &format!("{left:.0}"))]),
+        (true, None) => String::new(),
+        (false, _) => texts.get("local_no_quota").to_owned(),
+    };
+    let trouble = voice.trouble.map(|key| texts.get(key)).unwrap_or_default();
+    let known = [voice.model.as_str(), &quota, trouble];
+    known.into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(", ")
+}
+
+/// A name to press, with what is left of its quota as a moon.
+pub fn chip(ui: &mut Ui, (sky, locals): (&Sky, &[String]), voice: Option<&Voice>, name: &str, is_chosen: bool, about: &str) -> Response {
+    let is_away = voice.is_some_and(|voice| voice.trouble.is_some());
+    let color = match voice {
+        Some(_) if is_away => sky.faint,
+        Some(voice) => sky.voice(&voice.name, locals),
+        None => sky.ink,
+    };
+    let name_size = ui.painter().layout_no_wrap(name.to_owned(), look::strong(14.5), color).size();
+    let sign = if voice.is_some() { 22.0 } else { 0.0 };
+    let (place, response) = ui.allocate_exact_size(vec2(name_size.x + sign + 24.0, 32.0), Sense::click());
+    response.widget_info(|| {
+        WidgetInfo::selected(WidgetType::Checkbox, !is_away, is_chosen, [name, about].join(if about.is_empty() { "" } else { ", " }))
+    });
+    let painter = ui.painter();
+    let near = ui.ctx().animate_bool(response.id, response.hovered() && !is_away);
+    let strength = if is_chosen { 0.16 } else { 0.08 * near };
+    let edge = if is_chosen { Stroke::new(1.5_f32, color) } else { Stroke::new(1.0_f32, sky.line(0.18)) };
+    painter.rect(place, Rounding::same(16.0), sky.line(strength), edge);
+    if response.has_focus() {
+        painter.rect_stroke(place.expand(2.0), Rounding::same(18.0), Stroke::new(1.5_f32, sky.star));
+    }
+    let mut at = place.left_center() + Vec2::new(12.0, 0.0);
+    if let Some(voice) = voice {
+        let sign = at + Vec2::new(7.0, 0.0);
+        if voice.is_paid {
+            look::draw_moon(painter, sign, 7.0, voice.left.filter(|_| !is_away), color);
+        } else {
+            painter.circle_filled(sign, 3.5, color);
+        }
+        at.x += 22.0;
+    }
+    painter.text(at, Align2::LEFT_CENTER, name, look::strong(14.5), color);
+    let cursor = if is_away && !is_chosen { CursorIcon::NotAllowed } else { CursorIcon::PointingHand };
+    let response = response.on_hover_cursor(cursor);
+    if about.is_empty() { response } else { response.on_hover_text(about) }
 }
 
 #[cfg(test)]

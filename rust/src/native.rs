@@ -12,6 +12,8 @@ mod data;
 mod look;
 #[path = "../../native/src/planning.rs"]
 mod planning;
+#[path = "../../native/src/project.rs"]
+mod project;
 #[path = "../../native/src/prose.rs"]
 mod prose;
 #[path = "../../native/src/reviews.rs"]

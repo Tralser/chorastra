@@ -34,6 +34,24 @@ pub struct Chat {
     pub title: String,
     pub turns: i64,
     pub pinned: bool,
+    /// Whether it was archived or thrown away. Neither loses anything.
+    pub away: Option<Away>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Away {
+    Archived,
+    Trash,
+}
+
+/// Something that a model wants to be remembered in the project.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Proposal {
+    pub id: i64,
+    pub kind: String,
+    pub text: String,
+    /// Nothing until the user decides.
+    pub is_kept: Option<bool>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -123,6 +141,7 @@ pub struct Turn {
     /// The step of a plan that it does, and how many there are.
     pub step: Option<(i64, usize)>,
     pub answers: Vec<Answer>,
+    pub proposals: Vec<Proposal>,
 }
 
 /// Someone who can answer.
@@ -147,6 +166,8 @@ pub struct Shown {
     pub is_read: bool,
     pub voices: Vec<Voice>,
     pub chats: Vec<Chat>,
+    /// The chats that were archived or thrown away.
+    pub away: Vec<Chat>,
     pub open: Option<(String, String)>,
     /// Whether the agents of the open project write without proposing first.
     pub edits: bool,
@@ -254,8 +275,8 @@ fn look(around: &Around, open: &mut Option<(String, String)>, steps: &mut Steps)
         };
         api::read(around, path, &field).map_err(|error| error.why(texts))
     };
-    let chats = match ask("/api/sessions", &Default::default()) {
-        Ok(list) => chats_of(&list),
+    let (chats, away): (Vec<Chat>, Vec<Chat>) = match ask("/api/sessions", &Default::default()) {
+        Ok(list) => chats_of(&list).into_iter().partition(|chat| chat.away.is_none()),
         Err(why) => return Shown { trouble: Some(why), ..Shown::default() },
     };
     if open.is_none() {
@@ -269,7 +290,7 @@ fn look(around: &Around, open: &mut Option<(String, String)>, steps: &mut Steps)
     let edits = open.as_ref().is_some_and(|(project, _)| {
         permissions::read(&around.home).is_some_and(|rules| permissions::of(&rules, project)["modo"] == "edicion")
     });
-    Shown { is_read: true, chats, open: open.clone(), edits, turns, trouble, voices: Vec::new() }
+    Shown { is_read: true, chats, away, open: open.clone(), edits, turns, trouble, voices: Vec::new() }
 }
 
 /// The turns, with what those who are still answering have written until now.
@@ -345,11 +366,9 @@ fn text(value: &Value) -> String {
     value.as_str().unwrap_or_default().trim().to_owned()
 }
 
-/// The chats that are neither archived nor in the trash.
 fn chats_of(list: &Value) -> Vec<Chat> {
     let list = list.as_array().or_else(|| list["sessions"].as_array()).map(Vec::as_slice).unwrap_or_default();
-    let here = list.iter().filter(|chat| text(&chat["estado"]).is_empty());
-    here.map(|chat| {
+    let chat = |chat: &Value| {
         let session = text(&chat["session"]);
         let first = text(&chat["recent"][0]["objective"]);
         let title = [text(&chat["title"]), first.lines().next().unwrap_or_default().to_owned(), session.clone()];
@@ -359,9 +378,14 @@ fn chats_of(list: &Value) -> Vec<Chat> {
             title: title.into_iter().find(|title| !title.is_empty()).unwrap_or_default(),
             turns: chat["n"].as_i64().unwrap_or_default(),
             pinned: chat["pinned"].as_bool().unwrap_or_else(|| chat["pinned"].as_i64().is_some_and(|pinned| pinned != 0)),
+            away: match chat["estado"].as_str() {
+                Some("archivado") => Some(Away::Archived),
+                Some("eliminado") => Some(Away::Trash),
+                _ => None,
+            },
         }
-    })
-    .collect()
+    };
+    list.iter().map(chat).collect()
 }
 
 fn turns_of(list: &Value) -> Vec<Turn> {
@@ -382,10 +406,20 @@ fn turns_at(list: &[Value], now: f64) -> Vec<Turn> {
         plan: (turn["kind"] == "plan").then(|| plan_of(&turn["orq"])),
         step: None,
         answers: answers_of(turn),
+        proposals: turn["memoria"].as_array().into_iter().flatten().map(proposal).collect(),
     };
     let mut turns: Vec<Turn> = list.iter().map(turn).collect();
     follow_plans(&mut turns, list, now);
     turns
+}
+
+fn proposal(note: &Value) -> Proposal {
+    Proposal {
+        id: note["id"].as_i64().unwrap_or_default(),
+        kind: text(&note["kind"]),
+        text: text(&note["text"]),
+        is_kept: (note["state"] != "proposed").then(|| note["state"] == "active"),
+    }
 }
 
 fn plan_of(about: &Value) -> Plan {
@@ -567,6 +601,17 @@ mod tests {
         assert_eq!(turns[1..].iter().map(|turn| turn.step).collect::<Vec<_>>(), [Some((1, 3)), Some((2, 3)), Some((2, 3))]);
         let plan = turns[0].plan.as_ref().unwrap();
         assert_eq!((turns[0].answers[0].said.as_str(), plan.approved_at), ("", Some(20.0)));
+    }
+
+    #[test]
+    fn what_was_put_away_and_what_is_proposed_are_known() {
+        let list = json!([{"project": "a", "session": "1", "estado": null}, {"project": "a", "session": "2", "estado": "archivado"}, {"project": "a", "session": "3", "estado": "eliminado"}]);
+        let away: Vec<_> = chats_of(&list).into_iter().map(|chat| chat.away).collect();
+        assert_eq!(away, [None, Some(Away::Archived), Some(Away::Trash)]);
+        let mut one = turn("T", "ask", "how", 1.0, "succeeded", json!({}));
+        one["memoria"] = json!([{"id": 1, "state": "proposed"}, {"id": 2, "state": "active"}, {"id": 3, "state": "rejected"}]);
+        let kept: Vec<_> = turns_at(&[one], 2.0)[0].proposals.iter().map(|note| (note.id, note.is_kept)).collect();
+        assert_eq!(kept, [(1, None), (2, Some(true)), (3, Some(false))]);
     }
 
     #[test]

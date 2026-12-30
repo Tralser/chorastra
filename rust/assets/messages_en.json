@@ -3049,5 +3049,10 @@
   "err_unexpected": "This could not be completed: {detail}",
   "router_reason_too_long": "it takes messages of up to {limit} characters and this one has about {chars}",
   "too_long_hint": "{provider} takes up to {limit} characters and this message, with what it carries, has about {chars}, so it may not go out.",
-  "too_long_auto": "Let Auto choose"
+  "too_long_auto": "Let Auto choose",
+  "orchestrator_order": "The first one reads what you ask, proposes the steps and chooses who does each one. If it runs out of quota, the next one takes over. It is best to end with a local model, which has no quota.",
+  "chat_is_archived": "Archived: {name}",
+  "chat_is_in_trash": "In the trash: {name}",
+  "nothing_put_away": "No chats are archived or in the trash.",
+  "notes_none": "Nothing is remembered in this project yet."
 }

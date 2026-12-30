@@ -6,6 +6,7 @@ use serde_json::{Map, Value, json};
 
 use crate::api::{self, ApiAnswer, commands as listed, requests, uploads};
 use crate::messages::Texts;
+use crate::project::{Note, Rules};
 use crate::server::commands;
 use crate::server::http::Response;
 
@@ -96,6 +97,18 @@ pub enum Reply {
         is_bad: bool,
         now: Changes,
     },
+    /// How a project works, as it is now.
+    Rules(Box<Rules>),
+}
+
+/// A change in how a project works.
+pub enum Change {
+    /// Who does what, what is allowed and what it may spend, with the names that the program gives them.
+    Rules(Value),
+    /// Something about its notes.
+    Notes(Value),
+    /// The language of the whole program.
+    Language(&'static str),
 }
 
 pub type Answer = Result<Reply, String>;
@@ -208,6 +221,76 @@ pub fn judge(home: &Path, task: &str, attempt: Option<&str>, is_good: bool) -> A
     let asked = asked_about(task, json!({"value": if is_good { "accepted" } else { "rejected" }, "attempt": attempt}));
     let answer = requests::verdict(home, &asked).and_then(|words| commands::run(home, &words));
     outcome(home, &told(home, answer)?)
+}
+
+/// Rename a chat, pin it, or put it away.
+pub fn file(home: &Path, project: &str, session: &str, mut change: Value) -> Answer {
+    (change["project"], change["session"]) = (project.into(), session.into());
+    told(home, api::projects::change_chat(home, &object(change)))?;
+    Ok(Reply::Done)
+}
+
+/// Decide about something that a model wants to be remembered.
+pub fn remember(home: &Path, note: i64, is_kept: bool) -> Answer {
+    notes(home, json!({"id": note, "action": if is_kept { "accept" } else { "reject" }}))
+}
+
+fn notes(home: &Path, change: Value) -> Answer {
+    let change = object(change);
+    if change["action"] == "budget" {
+        told(home, api::settings::change_notes_budget(home, &change))?;
+        return Ok(Reply::Done);
+    }
+    let answer = requests::memory(home, &change).and_then(|words| commands::run(home, &words));
+    outcome(home, &told(home, answer)?)
+}
+
+/// How a project works, and what it remembers.
+pub fn rules(home: &Path, project: &str) -> Answer {
+    let session = told(home, api::open_session(home))?;
+    let found = told(home, api::settings::read(&session, home, project))?;
+    let names = |value: &Value| value.as_array().into_iter().flatten().map(word).collect::<Vec<_>>();
+    let sql = "SELECT id, kind, text, state FROM notes WHERE closed_at IS NULL AND state IN ('active', 'proposed') \
+               AND project IN (?, 'global') ORDER BY kind, id";
+    let notes = session.db.query(sql, &[project.into()]).map_err(|error| error.to_string())?;
+    let note = |row: &Vec<crate::db::Cell>| Note {
+        id: row[0].int(),
+        kind: row[1].text().to_owned(),
+        text: row[2].text().to_owned(),
+        is_proposed: row[3].text() == "proposed",
+    };
+    let allowed = &found["permisos"];
+    Ok(Reply::Rules(Box::new(Rules {
+        chain: names(&found["orquestacion"]["cadena"]),
+        executors: names(&found["orquestacion"]["ejecutores"]),
+        mode: word(&allowed["modo"]),
+        limit: allowed["umbral_tokens"].as_u64(),
+        helper: word(&found["auxiliary_model"]),
+        helpers: names(&found["local_providers"]),
+        notes: notes.iter().map(note).collect(),
+        notes_size: allowed["memory_budget"].as_i64().unwrap_or(crate::send::project::NOTES_BUDGET),
+        language: crate::config::language(home),
+        version: word(&found["version"]),
+    })))
+}
+
+/// Change how a project works, and tell how it is left.
+pub fn change(home: &Path, project: &str, change: Change) -> Answer {
+    match change {
+        Change::Rules(mut change) => {
+            change["project"] = project.into();
+            told(home, api::settings::write(home, &object(change)))?;
+        }
+        Change::Notes(mut change) => {
+            change["project"] = project.into();
+            notes(home, change)?;
+        }
+        Change::Language(language) => {
+            let change = json!({"action": "language", "language": language});
+            told(home, api::setup::act(home, &object(change), || {}))?;
+        }
+    }
+    rules(home, project)
 }
 
 /// Keep some files for a question. A folder among them is where the agents will work.
@@ -331,7 +414,11 @@ fn why_kept(reason: &Value) -> &'static str {
 
 fn asked_about(task: &str, mut more: Value) -> Map<String, Value> {
     more["task"] = task.into();
-    more.as_object().cloned().unwrap_or_default()
+    object(more)
+}
+
+fn object(value: Value) -> Map<String, Value> {
+    if let Value::Object(fields) = value { fields } else { Map::new() }
 }
 
 fn decided(home: &Path, task: &str, first: String, conflicts: &Value, key: &str) -> Answer {
@@ -435,6 +522,38 @@ mod tests {
         let first = wait_for(&home, "SELECT id FROM tasks WHERE objective='Say two'");
         assert!(matches!(judge(&home, &first, None, false), Ok(Reply::Done)));
         assert_eq!(count("SELECT id FROM tasks WHERE json_extract(meta, '$.verdict')='rechazada'"), 1);
+        std::fs::remove_dir_all(place).unwrap();
+    }
+
+    /// What is changed in the page of a project is what the page shows next, and a chat that is put away comes back whole.
+    #[test]
+    #[ignore = "CHORASTRA_TEST_COMMAND has to name the program that keeps the notes"]
+    fn a_project_is_left_as_the_user_says() {
+        let (place, home, _) = start("rules");
+        let settled = |answer: Answer| match answer {
+            Ok(Reply::Rules(rules)) => *rules,
+            Err(why) => panic!("{why}"),
+            Ok(_) => panic!("no rules"),
+        };
+        let set = |given: Change| settled(change(&home, "garden", given));
+        assert_eq!(settled(rules(&home, "garden")).limit, Some(50_000));
+        let now = set(Change::Rules(json!({"cadena": ["mine", "claude"], "ejecutores": ["mine"]})));
+        assert_eq!((now.chain, now.executors), (vec!["mine".to_owned(), "claude".into()], vec!["mine".to_owned()]));
+        let now = set(Change::Rules(json!({"modo": "plan", "umbral_tokens": null, "auxiliary_model": "mine"})));
+        assert_eq!((now.mode.as_str(), now.limit, now.helper.as_str(), now.chain.len()), ("plan", None, "mine", 2));
+        assert_eq!(settled(rules(&home, "choir")).mode, "preguntar");
+        assert!(change(&home, "garden", Change::Rules(json!({"cadena": ["nobody"]}))).is_err());
+
+        let now = set(Change::Notes(json!({"action": "add", "kind": "objective", "text": "Water less"})));
+        assert_eq!((now.notes.len(), now.notes[0].text.as_str(), now.notes[0].is_proposed), (1, "Water less", false));
+        assert_eq!(set(Change::Notes(json!({"action": "budget", "memory_budget": 3000}))).notes_size, 3000);
+        assert!(set(Change::Notes(json!({"action": "close", "id": now.notes[0].id}))).notes.is_empty());
+        assert_eq!(set(Change::Language("es")).language, "es");
+
+        for state in [json!("archivado"), json!("eliminado"), Value::Null] {
+            assert!(file(&home, "garden", "one", json!({"estado": state})).is_ok());
+        }
+        assert!(file(&home, "garden", "one", json!({"title": ""})).is_err());
         std::fs::remove_dir_all(place).unwrap();
     }
 

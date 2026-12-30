@@ -3049,5 +3049,10 @@
   "err_unexpected": "No se pudo completar: {detail}",
   "router_reason_too_long": "acepta mensajes de hasta {limit} caracteres y este tiene unos {chars}",
   "too_long_hint": "{provider} acepta hasta {limit} caracteres y este mensaje, con lo que lleva adjunto, tiene unos {chars}. Es posible que no salga.",
-  "too_long_auto": "Que elija Auto"
+  "too_long_auto": "Que elija Auto",
+  "orchestrator_order": "El primero lee lo que pides, propone los pasos y elige quién hace cada uno. Si se queda sin cuota, le releva el siguiente. Conviene terminar con uno local, que no tiene cuota.",
+  "chat_is_archived": "Archivado: {name}",
+  "chat_is_in_trash": "En la papelera: {name}",
+  "nothing_put_away": "No hay chats archivados ni en la papelera.",
+  "notes_none": "Este proyecto aún no recuerda nada."
 }
