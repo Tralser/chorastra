@@ -452,7 +452,7 @@ Use `-p fake-a` to try the flow without a real provider. Repeat `--var FIELD=VAL
 | English and Spanish interface | Complete |
 | Guided first run and local models (Ollama, LM Studio, llama.cpp) | Working, early testing |
 | Windows installer | Builds and passes its tests on every change; not signed or published as a release yet |
-| Migration to Rust | Nearly complete: the commands and the app run in one native program, which is what the installer contains. A few unusual cases still need Python, and the program says so |
+| Migration to Rust | Complete for the commands, the console and the app: one native program, which is what the installer contains and needs no Python. The Python version is still what `pip` installs |
 | Linux | Unit tests pass in CI; web UI via `chorastra ui` and app window/launcher via `chorastra app` (Edge/Chrome/Chromium/Brave) |
 | macOS | Browser discovery and `.command` launcher supported; not manually tested on macOS hardware yet |
 

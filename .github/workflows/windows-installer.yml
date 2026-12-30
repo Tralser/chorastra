@@ -61,7 +61,6 @@ jobs:
 
           $env:Path = "$app\bin;$env:Path"
           $env:CHORASTRA_PYTHON = 'no-such-python'
-          Remove-Item Env:CHORASTRA_ENGINE -ErrorAction SilentlyContinue
 
           & chorastra --version
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -127,7 +126,6 @@ jobs:
             if (Test-Path $data) { Remove-Item -Recurse -Force $data }
             Remove-Item Env:CHORASTRA_HOME -ErrorAction SilentlyContinue
             Remove-Item Env:CHORASTRA_PYTHON -ErrorAction SilentlyContinue
-            Remove-Item Env:CHORASTRA_ENGINE -ErrorAction SilentlyContinue
             & "$app\bin\chorastra.cmd" settings language es
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             & "$app\bin\chorastra.cmd" note add decision "Preserved across Rust upgrade" --project upgrade-demo
@@ -148,7 +146,6 @@ jobs:
           if (-not (Test-Path "$app\chorastra-app.exe")) { throw 'Upgrade did not install chorastra-app.exe' }
 
           $env:CHORASTRA_PYTHON = 'no-such-python'
-          Remove-Item Env:CHORASTRA_ENGINE -ErrorAction SilentlyContinue
           $notes = (& "$app\bin\chorastra.exe" note list --project upgrade-demo) -join "`n"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           if ($notes -notlike '*Preserved across Rust upgrade*') { throw "Upgraded binary did not read existing user note: $notes" }
