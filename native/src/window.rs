@@ -28,18 +28,29 @@ use crate::kept::Kept;
 use crate::look::{self, SKIES, Sky};
 use crate::menus::Menus;
 use crate::messages::Texts;
+use crate::palette::{self, Palette};
 use crate::planning::{self, Planning};
 use crate::project::{self, Page, View};
 use crate::quotas::{self, Quotas};
 use crate::reviews::{Decision, Review};
+use crate::score::Score;
 use crate::settings::{self, Part, Settings};
-use crate::{prose, score, system};
+use crate::starters;
+use crate::threads::{self, Threads};
+use crate::{prose, score, song, system};
 
 /// Lines longer than this tire the eye.
 const COLUMN: f32 = 740.0;
 
 /// From so many turns on, a summary of the first ones is worth it.
 const LONG_CHAT: i64 = 8;
+
+/// How the window keeps that the side or the score are folded.
+const NO_SIDE: &str = "no_side";
+const FOLDED: &str = "folded";
+
+/// How long what is being written may wait to be kept.
+const KEEPING: Duration = Duration::from_millis(500);
 
 /// Something asked of the program that has not answered yet.
 struct Pending {
@@ -80,7 +91,29 @@ enum About {
     Settings(Part),
     /// The brief, the folder or the copy of a project, and what was being done with it.
     Home(String, &'static str),
+    /// The commands of the program, one that was run, and the folder that one needs.
+    Commands,
+    Command,
+    CommandFolder,
+    /// The folder where the agents of a chat begin, and how they work.
+    Begin((String, String), &'static str),
+    /// Whoever orchestrates a project now, and what to say of it.
+    Crew(String),
     Other,
+}
+
+/// Something over the window, until it is closed.
+enum Sheet {
+    Palette(Box<Palette>),
+    Keys,
+}
+
+/// What was last kept of a message: under which name, and what it was.
+#[derive(Default, PartialEq)]
+struct Kepts {
+    chat: String,
+    text: String,
+    attached: Vec<acts::Attachment>,
 }
 
 /// What the user can do again with a question of theirs.
@@ -243,6 +276,14 @@ struct Window {
     shrinking: ((String, String), Shrinking),
     summaries: Arc<CompactionState>,
     kept: Kept,
+    /// What was kept of each message that is not sent, and when.
+    written: HashMap<(String, String), Kepts>,
+    written_at: Instant,
+    sheet: Option<Sheet>,
+    /// What each model did in the open chat, beside it.
+    threads: Option<Threads>,
+    /// The chat that is heard, since when, and how many columns it has.
+    singing: Option<((String, String), Instant, usize)>,
     /// A new user was already shown where to begin.
     is_welcomed: bool,
 }
@@ -273,6 +314,12 @@ pub fn open() -> eframe::Result {
 impl eframe::App for Window {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         let shown = self.reader.shown();
+        self.draw(ctx, &shown);
+    }
+}
+
+impl Window {
+    fn draw(&mut self, ctx: &egui::Context, shown: &Shown) {
         self.reader.is_hidden.store(ctx.input(|input| input.viewport().minimized.unwrap_or_default()), Ordering::Relaxed);
         let is_here = ctx.input(|input| input.viewport().focused.unwrap_or(input.focused));
         self.reader.bell.is_here.store(is_here, Ordering::Relaxed);
@@ -285,35 +332,48 @@ impl eframe::App for Window {
         if shown.is_read && !std::mem::replace(&mut self.is_welcomed, true) && shown.chats.is_empty() && shown.away.is_empty() {
             self.open_settings(true);
         }
-        self.hear();
-        self.gather(ctx, &shown);
+        self.hear(shown);
+        self.gather(ctx, shown);
+        self.keep_drafts(ctx, shown);
+        self.sheet(ctx, shown);
+        self.shortcuts(ctx, shown);
+        let is_stop = self.is_stop(ctx);
         let side = Frame::none().fill(self.sky.side).inner_margin(Margin { left: 14.0, right: 8.0, top: 16.0, bottom: 12.0 });
         // A low window has no room for the three of them.
-        let has_room = !self.is_ahead_open || ctx.screen_rect().width() > 1080.0;
+        let is_beside = self.is_ahead_open || self.threads.is_some();
+        let has_room = !is_beside || ctx.screen_rect().width() > 1080.0;
         let left = SidePanel::left("chats");
-        let place = (self.page.is_none() && self.hall.is_none() && self.is_ahead_open).then(|| shown.open.clone()).flatten();
+        let place = (self.page.is_none() && self.hall.is_none() && is_beside).then(|| shown.open.clone()).flatten();
         if let Some(place) = &place {
             let frame = Frame::none().fill(self.sky.surface).inner_margin(Margin { left: 18.0, right: 12.0, top: 14.0, bottom: 12.0 });
             let panel = SidePanel::right("ahead").frame(frame).default_width(330.0).width_range(280.0..=480.0);
-            panel.show_separator_line(false).show(ctx, |ui| self.around(ui, place, &shown));
+            panel.show_separator_line(false).show(ctx, |ui| match self.threads.take() {
+                Some(threads) => self.threads(ui, threads, place, shown),
+                None => self.around(ui, place, shown),
+            });
         }
-        if has_room || place.is_none() {
+        if self.kept.is_on(NO_SIDE) {
+            let strip = Frame::none().fill(self.sky.side).inner_margin(Margin { left: 9.0, right: 4.0, top: 16.0, bottom: 12.0 });
+            let strip = SidePanel::left("strip").frame(strip).exact_width(50.0).resizable(false).show_separator_line(false);
+            strip.show(ctx, |ui| self.strip(ui));
+        } else if has_room || place.is_none() {
             left.frame(side)
                 .default_width(282.0)
                 .width_range(220.0..=420.0)
                 .show_separator_line(false)
-                .show(ctx, |ui| self.side(ui, &shown));
+                .show(ctx, |ui| self.side(ui, shown));
         }
         CentralPanel::default().frame(Frame::none().fill(self.sky.ground)).show(ctx, |ui| match (&self.page, &self.hall) {
-            (Some(_), _) => self.page(ui, &shown),
-            (None, Some(_)) => self.hall(ui, &shown),
-            (None, None) => self.chat(ui, &shown),
+            (Some(_), _) => self.page(ui, shown),
+            (None, Some(_)) => self.hall(ui, shown),
+            (None, None) => self.chat(ui, shown),
         });
+        if is_stop {
+            self.stop(shown);
+        }
         self.tell(ctx);
     }
-}
 
-impl Window {
     fn new(reader: Reader, texts: &'static Texts, sky: Sky, kept: Kept) -> Self {
         Self {
             reader,
@@ -344,6 +404,11 @@ impl Window {
             shrinking: Default::default(),
             summaries: Arc::default(),
             kept,
+            written: HashMap::new(),
+            written_at: Instant::now(),
+            sheet: None,
+            threads: None,
+            singing: None,
             is_welcomed: false,
         }
     }
@@ -413,11 +478,11 @@ impl Window {
     }
 
     /// Take the answers that have come. A question that was accepted leaves the field; a refused one stays there.
-    fn hear(&mut self) {
+    fn hear(&mut self, shown: &Shown) {
         let mut waiting = Vec::new();
         for Pending { answer, about } in std::mem::take(&mut self.pending) {
             match answer.try_recv() {
-                Ok(said) => self.take(said, about),
+                Ok(said) => self.take(said, about, shown),
                 Err(TryRecvError::Empty) => waiting.push(Pending { answer, about }),
                 Err(TryRecvError::Disconnected) => {}
             }
@@ -425,8 +490,33 @@ impl Window {
         self.pending.append(&mut waiting);
     }
 
-    fn take(&mut self, said: acts::Answer, about: About) {
+    fn take(&mut self, said: acts::Answer, about: About, shown: &Shown) {
         match (said, about) {
+            (said, About::Commands | About::Command | About::CommandFolder) if !matches!(self.sheet, Some(Sheet::Palette(_))) => {
+                drop(said); // it was closed before
+            }
+            (said, about @ (About::Commands | About::Command | About::CommandFolder)) => {
+                let Some(Sheet::Palette(palette)) = &mut self.sheet else { return };
+                match (said, about) {
+                    (Ok(Reply::Folder(folder)), _) => palette.choose_folder(Some(&folder)),
+                    (_, About::CommandFolder) => palette.choose_folder(None),
+                    (Ok(Reply::Told(found)), About::Commands) => palette.receive(Ok(found), self.texts, shown),
+                    (Err(why), About::Commands) => palette.receive(Err(why), self.texts, shown),
+                    (Ok(Reply::Told(said)), _) => palette.hear(Ok(said), self.texts),
+                    (Err(why), _) => palette.hear(Err(why), self.texts),
+                    (Ok(_), _) => {}
+                }
+            }
+            (Ok(Reply::Folder(folder)), About::Begin(place, mode)) => {
+                self.kept.keep_folder(&place.0, &folder);
+                let text = self.texts.get(&format!("starter_{mode}_text"));
+                let draft = self.drafts.entry(place).or_default();
+                if !starters::is_own(self.texts, &draft.text) {
+                    draft.text.clear();
+                }
+                draft.begin(mode, Some(folder), text, &shown.voices);
+            }
+            (Ok(Reply::Rules(..)), About::Crew(said)) => self.say(said),
             (Ok(Reply::Confirm { title, preview, .. }), About::Question(question)) => {
                 let place = (question.project.clone(), question.session.clone());
                 self.cost = Some(Cost { place, asked: Asked::Question(*question), title, preview });
@@ -756,6 +846,335 @@ impl Window {
         });
     }
 
+    /// Whoever answers the next message of the open chat.
+    fn answer_with(&mut self, ctx: &egui::Context, who: String, shown: &Shown) {
+        let Some(place) = shown.open.clone() else { return };
+        let draft = self.drafts.entry(place).or_default();
+        if draft.mode() != "chat" {
+            let text = std::mem::take(&mut draft.text);
+            draft.begin("chat", None, &text, &shown.voices);
+        }
+        (draft.to, draft.model) = (vec![who], String::new());
+        draft.own();
+        look::focus(ctx, composer::field());
+    }
+
+    /// Begin a way of working in an empty chat. Agents need a folder, which is chosen when it is not known.
+    fn begin(&mut self, ctx: &egui::Context, mode: &'static str, shown: &Shown) {
+        let Some(place) = shown.open.clone() else { return };
+        let is_agent = matches!(mode, "agente" | "duel");
+        let folder = self.kept.folder(&place.0).filter(|_| is_agent);
+        if is_agent && folder.is_none() && system::HAS_DIALOGS {
+            let owner = system::owner();
+            return self.act(About::Begin(place, mode), move |_| {
+                Ok(system::choose(system::Wanted::Folder, owner).into_iter().next().map_or(Reply::Done, Reply::Folder))
+            });
+        }
+        let draft = self.drafts.entry(place).or_default();
+        if !starters::is_own(self.texts, &draft.text) {
+            draft.text.clear();
+        }
+        draft.begin(mode, folder, self.texts.get(&format!("starter_{mode}_text")), &shown.voices);
+        composer::to_end(ctx, &draft.text);
+        look::focus(ctx, composer::field());
+    }
+
+    fn stop(&mut self, shown: &Shown) {
+        let working: Vec<String> = shown.turns.iter().filter(|turn| turn.is_working()).map(|turn| turn.id.clone()).collect();
+        if !working.is_empty() {
+            self.act(About::Other, move |home| acts::stop(home, &working));
+        }
+    }
+
+    /// Escape stops what works in the chat, once there is nothing else for it to close.
+    fn is_stop(&mut self, ctx: &egui::Context) -> bool {
+        let has_popup = ctx.memory(|memory| memory.any_popup_open());
+        let focused = ctx.memory(|memory| memory.focused());
+        let is_free = self.sheet.is_none() && self.page.is_none() && self.hall.is_none() && self.cost.is_none() && !has_popup;
+        let is_pressed = ctx.input(|input| input.key_pressed(Key::Escape));
+        if !is_free || !is_pressed || focused.is_some_and(|id| id != composer::field()) {
+            return false;
+        }
+        if focused.is_none() && (self.threads.is_some() || self.is_ahead_open) {
+            (self.threads, self.is_ahead_open) = (None, false);
+            return false;
+        }
+        let place = self.reader.shown().open.clone().unwrap_or_default();
+        !self.drafts.get(&place).is_some_and(|draft| draft.editing.is_some() || draft.naming.is_some() || draft.filling.is_some())
+    }
+
+    /// The keys that work wherever the user is.
+    fn shortcuts(&mut self, ctx: &egui::Context, shown: &Shown) {
+        if self.sheet.is_some() {
+            return;
+        }
+        let pressed = |modifiers, key| ctx.input_mut(|input| input.consume_key(modifiers, key));
+        // The one with more keys goes first, or the other would take it.
+        if pressed(Modifiers::COMMAND | Modifiers::SHIFT, Key::F) {
+            self.kept.keep(NO_SIDE, false);
+            look::focus(ctx, search());
+        } else if pressed(Modifiers::COMMAND, Key::K) {
+            self.open_palette(ctx, None);
+        } else if pressed(Modifiers::ALT, Key::N) || pressed(Modifiers::COMMAND, Key::N) {
+            let project = shown.open.as_ref().map_or("general", |(project, _)| project);
+            self.start_chat(ctx, project, shown);
+        } else if pressed(Modifiers::ALT, Key::T) {
+            self.open_hall(Hall::Today);
+        } else if pressed(Modifiers::COMMAND, Key::B) {
+            self.kept.keep(NO_SIDE, !self.kept.is_on(NO_SIDE));
+        } else if pressed(Modifiers::COMMAND, Key::Comma) {
+            self.open_settings(false);
+        } else if pressed(Modifiers::NONE, Key::F1) {
+            self.sheet = Some(Sheet::Keys);
+        }
+    }
+
+    /// Every command of the program, open at one when it is known which.
+    fn open_palette(&mut self, ctx: &egui::Context, first: Option<(&str, Value)>) {
+        self.sheet = Some(Sheet::Palette(Box::new(Palette::new(ctx, first))));
+        self.act(About::Commands, acts::commands);
+    }
+
+    /// What is over the window. It is drawn before the rest, so that the keys are for it.
+    fn sheet(&mut self, ctx: &egui::Context, shown: &Shown) {
+        let act = match &mut self.sheet {
+            Some(Sheet::Keys) if !palette::show_keys(ctx, &self.sky, self.texts) => return,
+            Some(Sheet::Keys) => Some(palette::Act::Close),
+            Some(Sheet::Palette(palette)) => palette.show(ctx, &self.sky, self.texts, shown, &score::locals(shown)),
+            None => return,
+        };
+        match act {
+            Some(palette::Act::Run(asked)) => self.act(About::Command, move |home| acts::command(home, &asked)),
+            Some(palette::Act::Choose) => {
+                let owner = system::owner();
+                self.act(About::CommandFolder, move |_| {
+                    Ok(system::choose(system::Wanted::Folder, owner).into_iter().next().map_or(Reply::Done, Reply::Folder))
+                });
+            }
+            Some(palette::Act::Template(name)) => {
+                self.sheet = None;
+                let (Some(place), Some(template)) = (shown.open.clone(), shown.templates.iter().find(|one| one.name == name)) else {
+                    return;
+                };
+                self.visit(&place.0, &place.1);
+                if self.drafts.entry(place.clone()).or_default().start_filling(ctx, template) {
+                    let project = place.0.clone();
+                    self.act(About::Draft(place), move |home| acts::fill(home, &project, &name, &[]));
+                    look::focus(ctx, composer::field());
+                }
+            }
+            Some(palette::Act::Review(task)) => {
+                self.sheet = None;
+                if let Some((project, session)) = shown.open.clone() {
+                    self.visit(&project, &session);
+                }
+                self.look_at(&task);
+                self.show_turn(task);
+            }
+            Some(palette::Act::Close) => {
+                self.sheet = None;
+                look::focus(ctx, composer::field());
+            }
+            None => {}
+        }
+    }
+
+    /// Keep what is being written, so that closing the window loses nothing. A chat is known once something was sent in it, and
+    /// until then what is written in it is the one of the next new chat of its project.
+    fn keep_drafts(&mut self, ctx: &egui::Context, shown: &Shown) {
+        if !shown.is_read {
+            return;
+        }
+        let known = |place: &(String, String)| {
+            let is_known = shown.chats.iter().chain(&shown.away).any(|chat| (&chat.project, &chat.session) == (&place.0, &place.1));
+            if is_known { place.1.clone() } else { String::new() }
+        };
+        if let Some(place) = shown.open.as_ref().filter(|place| !self.written.contains_key(*place)) {
+            let chat = known(place);
+            let (text, attached) = self.kept.draft(&place.0, &chat).unwrap_or_default();
+            let draft = self.drafts.entry(place.clone()).or_default();
+            if draft.text.is_empty() && draft.attached.is_empty() {
+                (draft.text, draft.attached) = (text.clone(), attached.clone());
+            }
+            self.written.insert(place.clone(), Kepts { chat, text, attached });
+        }
+        let is_last = ctx.input(|input| input.viewport().close_requested());
+        let left = KEEPING.saturating_sub(self.written_at.elapsed());
+        if self.kept.is_late {
+            ctx.request_repaint_after(left.max(KEEPING / 5));
+            if left.is_zero() || is_last {
+                self.kept.write();
+                self.written_at = Instant::now();
+            }
+        }
+        let mut is_kept = false;
+        for (place, draft) in &self.drafts {
+            let chat = known(place);
+            if chat.is_empty() && shown.open.as_ref() != Some(place) {
+                continue;
+            }
+            // While a message is written again, the one that was being written waits.
+            let own = draft.editing.as_ref().map_or(draft, |editing| &editing.before);
+            let Some(before) = self.written.get_mut(place) else { continue };
+            if (&before.chat, &before.text, &before.attached) == (&chat, &own.text, &own.attached) {
+                continue;
+            }
+            if !left.is_zero() && !is_last {
+                ctx.request_repaint_after(left);
+                return;
+            }
+            if before.chat != chat {
+                self.kept.keep_draft(&place.0, &before.chat, "", &[]);
+            }
+            self.kept.keep_draft(&place.0, &chat, &own.text, &own.attached);
+            *before = Kepts { chat, text: own.text.clone(), attached: own.attached.clone() };
+            is_kept = true;
+        }
+        if is_kept {
+            self.written_at = Instant::now();
+        }
+    }
+
+    /// The side without its chats, with the way to bring them back.
+    fn strip(&mut self, ui: &mut Ui) {
+        let (place, button) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
+        let name = self.texts.get("key_panel");
+        button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name));
+        let near = ui.ctx().animate_bool(button.id, button.hovered() || button.has_focus());
+        ui.painter().rect_filled(place, Rounding::same(8.0), self.sky.line(0.12 * near));
+        look::draw_mark(ui.painter(), place.center() + vec2(-2.0, 2.0), 11.0, self.sky.ink, self.sky.star, self.sky.side);
+        let button = button.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(format!("{} (Ctrl B)", composer::capital(name)));
+        if button.clicked() {
+            self.kept.keep(NO_SIDE, false);
+        }
+    }
+
+    /// What each model did, beside the chat.
+    fn threads(&mut self, ui: &mut Ui, mut threads: Threads, place: &(String, String), shown: &Shown) {
+        let (locals, parts) = (score::locals(shown), score::cast(self.texts, shown));
+        let act = threads.show(ui, (&self.sky, self.texts, &locals), shown, &parts);
+        self.threads = Some(threads);
+        match act {
+            Some(threads::Act::Close) => self.threads = None,
+            Some(threads::Act::GoTo(turn)) => self.show_turn(turn),
+            Some(threads::Act::Orchestrate(who)) => self.orchestrate(&who, shown),
+            Some(threads::Act::Answer(who)) => self.answer_with(ui.ctx(), who, shown),
+            Some(threads::Act::Project) => self.open_page(&place.0),
+            Some(threads::Act::Export) => {
+                let ((project, session), owner) = (place.clone(), system::owner());
+                self.act(About::Other, move |home| acts::export(home, &project, &session, owner));
+            }
+            None => {}
+        }
+    }
+
+    /// Put one of them first in the chain of the project. The others go on after it, in their order.
+    fn orchestrate(&mut self, who: &str, shown: &Shown) {
+        let Some((project, _)) = shown.open.clone() else { return };
+        let others: Vec<&String> = shown.crew.chain.iter().filter(|name| *name != who).collect();
+        let relay: Vec<String> = others.iter().map(|name| score::name_of(name)).collect();
+        let (name, relay) = (score::name_of(who), relay.join(self.texts.get("list_then")));
+        let key = if relay.is_empty() { "orchestrator_set" } else { "orchestrator_set_with_relay" };
+        let said = self.texts.with(key, &[("provider", &name), ("project", &project), ("relay", &relay)]);
+        let chain: Vec<&str> = std::iter::once(who).chain(others.into_iter().map(String::as_str)).collect();
+        let change = Change::Rules(serde_json::json!({"cadena": chain}));
+        self.act(About::Crew(said), move |home| acts::change(home, &project, change));
+    }
+
+    /// Who orchestrates, and the score itself: to hear it and to fold it.
+    fn conduct(&mut self, ui: &mut Ui, shown: &Shown, parts: &[score::Part]) {
+        let (sky, texts) = (self.sky, self.texts);
+        let is_folded = self.kept.is_on(FOLDED);
+        let icon = |ui: &mut Ui, name: &str, draw: &dyn Fn(&egui::Painter, egui::Pos2, egui::Color32)| {
+            let (place, button) = ui.allocate_exact_size(Vec2::splat(26.0), Sense::click());
+            button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name));
+            let near = ui.ctx().animate_bool(button.id, button.hovered() || button.has_focus());
+            ui.painter().rect_filled(place, Rounding::same(7.0), sky.line(0.12 * near));
+            draw(ui.painter(), place.center(), if near > 0.5 { sky.ink } else { sky.muted });
+            button.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(name).clicked()
+        };
+        let fold = |painter: &egui::Painter, at: egui::Pos2, color| {
+            let up = if is_folded { -2.5 } else { 2.5 };
+            let points = vec![at + vec2(-5.0, up), at + vec2(0.0, -up), at + vec2(5.0, up)];
+            painter.add(egui::Shape::line(points, Stroke::new(1.8_f32, color)));
+        };
+        if icon(ui, texts.get(if is_folded { "unfold_score" } else { "fold_score" }), &fold) {
+            self.kept.keep(FOLDED, !is_folded);
+        }
+        let place = shown.open.clone().unwrap_or_default();
+        // It goes on for a moment after its last column.
+        let is_over = |(own, since, count): &((String, String), Instant, usize)| {
+            *own != place || since.elapsed().as_secs_f32() > *count as f32 * score::BEAT
+        };
+        if self.singing.as_ref().is_some_and(is_over)
+            && let Some((own, ..)) = self.singing.take()
+            && own != place
+        {
+            system::play(Vec::new());
+        }
+        let melody = if is_folded { Vec::new() } else { score::melody(parts, &shown.turns) };
+        if self.singing.is_some() {
+            ui.ctx().request_repaint_after(Duration::from_millis(40));
+            let stop = |painter: &egui::Painter, at, color| {
+                painter.rect_filled(Rect::from_center_size(at, Vec2::splat(9.0)), Rounding::same(1.5), color);
+            };
+            if icon(ui, texts.get("listen_stop"), &stop) {
+                self.singing = None;
+                system::play(Vec::new());
+            }
+        } else if !melody.is_empty() {
+            let play = |painter: &egui::Painter, at: egui::Pos2, color| {
+                let points = vec![at + vec2(-4.0, -6.0), at + vec2(6.0, 0.0), at + vec2(-4.0, 6.0)];
+                painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
+            };
+            if icon(ui, texts.get("listen_details"), &play) {
+                self.singing = Some((place, Instant::now(), score::length(&melody)));
+                system::play(song::song(&melody));
+            }
+        }
+        let Some(first) = shown.crew.first() else { return };
+        let label = format!("{} {}", texts.get("orchestrator"), score::name_of(first));
+        let button = Button::new(RichText::new(label).font(look::text(14.5)).color(sky.muted)).frame(false);
+        let mut chosen = None;
+        let menu = egui::menu::menu_custom_button(ui, button, |ui| {
+            self.menus().wear(ui);
+            for voice in shown.voices.iter().filter(|voice| voice.trouble.is_none()) {
+                let left = voice.known_left().filter(|_| voice.is_paid).map_or(String::new(), |left| format!("{left:.0} %"));
+                if self.menus().choice(ui, &score::name_of(&voice.name), &left, voice.name == *first) {
+                    chosen = Some(Some(voice.name.clone()));
+                }
+            }
+            ui.separator();
+            if self.menus().item(ui, texts.get("relay_and_executors"), "") {
+                chosen = Some(None);
+            }
+            if chosen.is_some() {
+                ui.close_menu();
+            }
+        });
+        menu.response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(texts.get("orchestrator_desc"));
+        match chosen {
+            Some(Some(who)) if who != *first => self.orchestrate(&who, shown),
+            Some(None) => {
+                self.open_page(&shown.open.clone().unwrap_or_default().0);
+                if let Some(page) = &mut self.page {
+                    page.show_rules();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Who works, in a line, when the score is folded.
+    fn doing(&self, parts: &[score::Part]) -> String {
+        let working = parts.iter().filter(|part| part.state == Some(State::Working)).map(|part| score::name_of(&part.name));
+        let working: Vec<String> = working.collect();
+        if working.is_empty() {
+            return composer::capital(self.texts.get("idle"));
+        }
+        self.texts.with("working_summary", &[("providers", &working.join(", "))])
+    }
+
     /// The settings of the whole program. A new user comes here first.
     fn open_settings(&mut self, is_first: bool) {
         self.open_hall(Hall::Settings(Box::new(Settings::new(is_first))));
@@ -860,15 +1279,11 @@ impl Window {
                 Some(quotas::Act::Confirm(provider, label)) => {
                     self.act(About::Quotas, move |home| acts::confirm_account(home, &provider, label));
                 }
+                Some(quotas::Act::Command(id, known)) => self.open_palette(ui.ctx(), Some((id, known))),
                 Some(quotas::Act::Read(days)) => self.act(About::Spent, move |home| acts::spent(home, days)),
                 Some(quotas::Act::Use(name)) => {
-                    if let Some(place) = shown.open.clone() {
-                        let draft = self.drafts.entry(place).or_default();
-                        (draft.to, draft.model) = (vec![name], String::new());
-                        draft.own();
-                    }
+                    self.answer_with(ui.ctx(), name, shown);
                     self.hall = None;
-                    look::focus(ui.ctx(), composer::field());
                 }
                 Some(quotas::Act::Close) => self.hall = None,
                 None => {}
@@ -986,7 +1401,7 @@ impl Window {
             Filing::Compact => {
                 let place = (chat.project.clone(), chat.session.clone());
                 self.go(ctx, &chat.project, &chat.session);
-                self.is_ahead_open = true;
+                (self.is_ahead_open, self.threads) = (true, None);
                 self.compact(&place, serde_json::json!({"action": "preview"}));
             }
             Filing::Pin(is_pinned) => self.file(chat, serde_json::json!({"pinned": is_pinned})),
@@ -1166,18 +1581,14 @@ impl Window {
                 self.say(self.texts.get("checks_running"));
                 self.act(About::Draft(place), move |home| acts::failures(home, &project, folder.as_deref()));
             }
-            Some(Act::Context) => self.is_ahead_open = !self.is_ahead_open,
+            Some(Act::Context) => (self.is_ahead_open, self.threads) = (!self.is_ahead_open || self.threads.is_some(), None),
             Some(Act::Read(earlier)) => {
                 let word = |name: &str| earlier[name].as_str().unwrap_or_default().to_owned();
                 self.go(ui.ctx(), &word("project"), &word("session"));
                 self.show_turn(word("task"));
             }
             Some(Act::Hush) => self.ahead.hush(),
-            Some(Act::Stop) => {
-                let working = shown.turns.iter().filter(|turn| turn.is_working()).map(|turn| turn.id.clone());
-                let working: Vec<String> = working.collect();
-                self.act(About::Other, move |home| acts::stop(home, &working));
-            }
+            Some(Act::Stop) => self.stop(shown),
             None => {}
         }
         let place = (project.to_owned(), session.to_owned());
@@ -1234,6 +1645,7 @@ impl Window {
         ui.add_space(6.0);
         let hint = RichText::new(self.texts.get("classic_search")).color(self.sky.faint);
         let find = TextEdit::singleline(&mut self.wanted)
+            .id(search())
             .hint_text(hint)
             .margin(Margin::symmetric(10.0, 7.0))
             .desired_width(ui.available_width() - 6.0);
@@ -1242,19 +1654,13 @@ impl Window {
             label: Some(self.texts.get("classic_search").to_owned()),
             ..WidgetInfo::text_edit(true, "", &self.wanted)
         });
-        if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::K)) {
-            find.request_focus();
-        }
+        look::take_focus(&find);
         if (find.has_focus() || find.lost_focus()) && ui.input(|input| input.key_pressed(Key::Escape)) {
             self.wanted.clear();
         }
         ui.add_space(6.0);
         let chats: Vec<&Chat> = shown.chats.iter().filter(|chat| has(chat, &self.wanted)).collect();
         self.walk(ui, &chats, shown);
-        if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::N)) {
-            let project = shown.open.as_ref().map_or("general", |(project, _)| project);
-            self.start_chat(ui.ctx(), project, shown);
-        }
         self.new_project(ui, shown);
         ui.add_space(4.0);
         let skies = if self.put_away.is_some() { 122.0 } else { 84.0 };
@@ -1316,6 +1722,12 @@ impl Window {
                 if button.on_hover_text(self.texts.get("program_settings")).clicked() && !is_open {
                     self.open_settings(false);
                 }
+                let all = Button::new(RichText::new("Ctrl K").font(look::text(13.0)).color(self.sky.faint)).frame(false);
+                let (all, name) = (ui.add(all).on_hover_cursor(CursorIcon::PointingHand), self.texts.get("command_palette"));
+                all.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, name));
+                if all.on_hover_text(name).clicked() {
+                    self.open_palette(ui.ctx(), None);
+                }
             });
             self.moons(ui, shown, &score::locals(shown));
             self.restore(ui);
@@ -1375,8 +1787,13 @@ impl Window {
             ui.painter().rect_stroke(place, Rounding::same(7.0), Stroke::new(1.5_f32, self.sky.star));
         }
         let (mut end, color) = (place.right_center() - vec2(10.0, 0.0), if open { self.sky.muted } else { self.sky.faint });
-        let draft = self.drafts.get(&(chat.project.clone(), chat.session.clone()));
-        if !open && draft.is_some_and(|draft| !draft.text.trim().is_empty()) {
+        let own = (chat.project.clone(), chat.session.clone());
+        // One that was not opened yet has what was kept of it.
+        let is_begun = match self.drafts.get(&own).filter(|_| self.written.contains_key(&own)) {
+            Some(draft) => !draft.text.trim().is_empty(),
+            None => self.kept.has_draft(&own.0, &own.1),
+        };
+        if !open && is_begun {
             let draft = self.texts.get("draft");
             end.x = ui.painter().text(end, egui::Align2::RIGHT_CENTER, draft, look::text(13.0), self.sky.star).left();
         } else if chat.turns > 0 {
@@ -1439,6 +1856,8 @@ impl Window {
         let known = shown.chats.iter().find(|chat| is_open(shown, chat));
         let title = known.map_or(self.texts.get("new_chat"), |chat| &chat.title);
         let locals = score::locals(shown);
+        let parts = score::cast(self.texts, shown);
+        let is_folded = self.kept.is_on(FOLDED);
         let margin = ((ui.available_width() - COLUMN) / 2.0).max(26.0);
         let below = Frame::none().fill(self.sky.ground).inner_margin(Margin { left: margin, right: margin, top: 10.0, bottom: 16.0 });
         TopBottomPanel::bottom("composer").frame(below).show_separator_line(false).show_inside(ui, |ui| {
@@ -1449,41 +1868,59 @@ impl Window {
                 if self.project_name(ui, project, self.sky.muted) {
                     self.open_page(project);
                 }
-                if let Some(chat) = known.filter(|chat| chat.turns > 0) {
-                    let options = self.texts.get("chat_options");
-                    let dots = RichText::new("⋯").font(look::strong(18.0)).color(self.sky.muted);
-                    let menu = ui.menu_button(dots, |ui| self.menu(ui, chat));
-                    menu.response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, options));
-                    menu.response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(options);
-                    if let Some(filing) = menu.inner.flatten() {
-                        self.arrange(ui.ctx(), chat, filing, shown);
-                    }
+                if let Some(chat) = known.filter(|chat| chat.turns > 0)
+                    && let Some(filing) = self.menus().dots(ui, "chat_options", 18.0, |ui| self.menu(ui, chat)).flatten()
+                {
+                    self.arrange(ui.ctx(), chat, filing, shown);
                 }
+                self.conduct(ui, shown, &parts);
                 ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {
                     ui.add(Label::new(RichText::new(title).font(look::display(31.0))).truncate());
                 });
             });
+            if is_folded {
+                ui.label(RichText::new(self.doing(&parts)).font(look::text(14.0)).color(self.sky.muted));
+                ui.add_space(4.0);
+            }
         });
         // In a low window the conversation needs the room more than the score.
-        let has_room = ui.available_height() > 2.0 * score::HEIGHT;
-        if has_room && let Some(turn) = score::show(ui, &self.sky, self.texts, project, &shown.turns, &locals, self.marked.as_deref()) {
+        let has_room = !is_folded && ui.available_height() > 2.0 * score::HEIGHT;
+        let sung = self.singing.as_ref().map(|(_, since, _)| (since.elapsed().as_secs_f32() / score::BEAT) as usize);
+        let (turns, chosen) = (&shown.turns[..], self.marked.as_deref());
+        let score = Score { sky: &self.sky, texts: self.texts, project, parts: &parts, turns, locals: &locals, chosen, sung };
+        match has_room.then(|| score::show(ui, &score)).flatten() {
             // The same column again lets go of the turn, and the chat follows its end as before.
-            self.marked = if self.marked.as_deref() == Some(&turn) { None } else { Some(turn) };
-            self.go_to.clone_from(&self.marked);
+            Some(score::Act::Turn(turn)) => {
+                self.marked = if self.marked.as_deref() == Some(&turn) { None } else { Some(turn) };
+                self.go_to.clone_from(&self.marked);
+            }
+            Some(score::Act::Voice(who)) => self.threads = Some(Threads { who: Some(who) }),
+            Some(score::Act::All) => self.threads = Some(Threads::default()),
+            None => {}
         }
         let edge = ui.cursor().top();
         ui.painter().hline(ui.max_rect().x_range(), edge, Stroke::new(1.0_f32, self.sky.line(0.12)));
         let is_new = self.drawn.as_ref() != Some(&(project.clone(), session.clone()));
-        let mut area = ScrollArea::vertical().id_salt((project, session)).auto_shrink(false).stick_to_bottom(self.marked.is_none());
+        let mut area = ScrollArea::vertical().id_salt((project, session)).auto_shrink(false);
+        area = area.stick_to_bottom(self.marked.is_none() && !shown.turns.is_empty());
         if is_new {
             self.drawn = Some((project.clone(), session.clone()));
-            area = area.vertical_scroll_offset(f32::MAX / 4.0);
+            // An empty chat is read from the beginning.
+            area = area.vertical_scroll_offset(if shown.turns.is_empty() { 0.0 } else { f32::MAX / 4.0 });
         }
         area.show(ui, |ui| {
             Frame::none().inner_margin(Margin { left: margin, right: margin, top: 20.0, bottom: 40.0 }).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 if let Some(why) = &shown.trouble {
                     ui.colored_label(self.sky.bad, why);
+                }
+                let is_waiting = shown.later.iter().any(|one| one.project == *project && one.session == *session);
+                if shown.turns.is_empty() && !is_waiting && shown.trouble.is_none() && shown.is_read {
+                    match starters::show(ui, &self.sky, self.texts, &shown.voices) {
+                        Some(starters::Act::Begin(mode)) => self.begin(ui.ctx(), mode, shown),
+                        Some(starters::Act::Use(who)) => self.answer_with(ui.ctx(), who, shown),
+                        None => {}
+                    }
                 }
                 let mut seek = None;
                 for turn in &shown.turns {
@@ -2098,10 +2535,10 @@ impl Window {
     fn said(&self, ui: &mut Ui, id: &str, said: &str, is_one_of_many: bool) {
         const LONG: usize = 900;
         let end = said.char_indices().nth(LONG).filter(|_| is_one_of_many).map(|(at, _)| said[..at].rfind('\n').unwrap_or(at));
-        let Some(end) = end else { return prose::show(ui, &self.sky, id, said) };
+        let Some(end) = end else { return prose::show(ui, &self.sky, self.texts, id, said) };
         let place = egui::Id::new((id, "whole"));
         let is_whole = ui.data(|data| data.get_temp(place).unwrap_or(false));
-        prose::show(ui, &self.sky, id, if is_whole { said } else { &said[..end] });
+        prose::show(ui, &self.sky, self.texts, id, if is_whole { said } else { &said[..end] });
         let more = self.quiet(ui, if is_whole { "show_less" } else { "show_full" });
         if more.on_hover_text(self.texts.get("show_full_tooltip")).clicked() {
             ui.data_mut(|data| data.insert_temp(place, !is_whole));
@@ -2259,6 +2696,11 @@ fn has(chat: &Chat, wanted: &str) -> bool {
     wanted.to_lowercase().split_whitespace().all(|word| all.contains(word))
 }
 
+/// The field that looks for a chat.
+fn search() -> egui::Id {
+    egui::Id::new("find-chats")
+}
+
 fn is_open(shown: &Shown, chat: &Chat) -> bool {
     shown.open.as_ref().is_some_and(|(project, session)| *project == chat.project && *session == chat.session)
 }
@@ -2303,11 +2745,13 @@ mod tests {
         let mut frame = |events: Vec<Event>| {
             let screen_rect = Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(300.0, 600.0)));
             let _ = ctx.run(RawInput { events, screen_rect, focused: true, ..RawInput::default() }, |ctx| {
+                window.shortcuts(ctx, &shown);
                 CentralPanel::default().show(ctx, |ui| window.side(ui, &shown));
             });
             window.wanted.clone()
         };
-        let search = Event::Key { key: Key::K, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND };
+        let modifiers = Modifiers::COMMAND | Modifiers::SHIFT;
+        let search = Event::Key { key: Key::F, physical_key: None, pressed: true, repeat: false, modifiers };
         frame(vec![]);
         frame(vec![search]);
         let wanted = frame(vec![Event::Text("PLAN gard".into())]);
@@ -2415,10 +2859,139 @@ mod tests {
         draft.stop_editing();
         assert_eq!((draft.text.as_str(), draft.to.len()), ("half a thought", 0));
         draft.edit(&crate::data::one_turn("mine"), &voices);
-        window.take(Ok(Reply::Branch("one-r2".into())), About::Question(Box::new(question)));
+        window.take(Ok(Reply::Branch("one-r2".into())), About::Question(Box::new(question)), &Shown::default());
         let new = &window.drafts[&("garden".to_owned(), "one-r2".to_owned())];
         assert_eq!((new.text.as_str(), new.to.len(), new.editing.is_none()), ("", 1, true));
         assert_eq!(window.drafts[&place].text, "half a thought");
+    }
+
+    /// The cards of an empty chat change how the message works, and leave alone what the user wrote.
+    #[test]
+    fn a_card_sets_the_way_of_working() {
+        let home = std::env::temp_dir().join(format!("chorastra-native-cards-{}", std::process::id()));
+        let texts = Texts::of("en");
+        let mut window = Window::new(Reader::start(home, || {}), texts, SKIES[0], Kept::default());
+        let voice = |name: &str, is_paid| Voice { name: name.into(), is_paid, is_agent: true, ..Voice::default() };
+        let place = ("garden".to_owned(), "one".to_owned());
+        let voices = vec![voice("claude", true), voice("mine", false), voice("other", false)];
+        let shown = Shown { open: Some(place.clone()), voices, is_read: true, ..Shown::default() };
+        let ctx = Context::default();
+        window.begin(&ctx, "audit", &shown);
+        let draft = &window.drafts[&place];
+        assert_eq!((draft.mode(), draft.text.as_str()), ("audit", texts.get("starter_audit_text")));
+        assert_eq!(draft.terms.auditor.as_ref().unwrap().0, "other");
+        window.begin(&ctx, "council", &shown);
+        let draft = window.drafts.get_mut(&place).unwrap();
+        assert_eq!((draft.mode(), draft.to.len(), draft.text.as_str()), ("council", 2, texts.get("starter_council_text")));
+        draft.text = "mine".into();
+        window.begin(&ctx, "plan", &shown);
+        assert_eq!((window.drafts[&place].mode(), window.drafts[&place].text.as_str()), ("plan", "mine"));
+        window.take(Ok(Reply::Folder("field".into())), About::Begin(place.clone(), "duel"), &shown);
+        assert_eq!((window.drafts[&place].mode(), window.drafts[&place].to.len()), ("agente", 2));
+        window.answer_with(&ctx, "mine".into(), &shown);
+        assert_eq!((window.drafts[&place].mode(), window.drafts[&place].to.as_slice()), ("chat", ["mine".to_owned()].as_slice()));
+    }
+
+    /// What is written in a new chat waits for the next one of its project, until it is sent.
+    #[test]
+    fn what_was_not_sent_is_there_the_next_time() {
+        let home = std::env::temp_dir().join(format!("chorastra-native-kept-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let open = |session: &str| Shown { open: Some(("garden".into(), session.into())), is_read: true, ..Shown::default() };
+        let window = || Window::new(Reader::start(home.clone(), || {}), Texts::of("en"), SKIES[0], Kept::read(&home));
+        let write = |window: &mut Window, session: &str, text: &str| {
+            window.drafts.get_mut(&("garden".into(), session.into())).unwrap().text = text.into();
+            window.written_at = Instant::now().checked_sub(KEEPING).unwrap();
+        };
+        let ctx = Context::default();
+        // Another program can have the file for a moment, and then it is written a little later.
+        let keep = |window: &mut Window, shown: &Shown| {
+            window.keep_drafts(&ctx, shown);
+            while window.kept.is_late {
+                std::thread::sleep(KEEPING);
+                window.keep_drafts(&ctx, shown);
+            }
+        };
+        let mut first = window();
+        keep(&mut first, &open("new"));
+        write(&mut first, "new", "half a thought");
+        keep(&mut first, &open("new"));
+        let mut next = window();
+        keep(&mut next, &open("newer"));
+        assert_eq!(next.drafts[&("garden".into(), "newer".into())].text, "half a thought");
+        // Once the chat exists, what is written in it is only its own.
+        write(&mut next, "newer", "more");
+        keep(&mut next, &Shown { chats: vec![chat("garden", "newer")], ..open("newer") });
+        let last = window();
+        assert!(last.kept.draft("garden", "").is_none() && last.kept.has_draft("garden", "newer"));
+        drop((first, next, last));
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    /// The whole window, as it is drawn: a click in the message gives it the keyboard, and Escape stops nothing by itself.
+    #[test]
+    fn a_click_reaches_what_is_under_it() {
+        let home = std::env::temp_dir().join(format!("chorastra-native-click-{}", std::process::id()));
+        let mut window = Window::new(Reader::start(home, || {}), Texts::of("en"), SKIES[0], Kept::default());
+        window.is_welcomed = true;
+        let ctx = Context::default();
+        look::letters(&ctx);
+        let open = Some(("garden".into(), "one".into()));
+        let shown = Shown {
+            open,
+            chats: vec![chat("garden", "one")],
+            turns: vec![crate::data::one_turn("mine")],
+            is_read: true,
+            ..Shown::default()
+        };
+        let mut frame = |events: Vec<Event>| {
+            let screen_rect = Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1240.0, 820.0)));
+            let _ = ctx.run(RawInput { events, screen_rect, focused: true, ..RawInput::default() }, |ctx| window.draw(ctx, &shown));
+            (ctx.memory(|memory| memory.has_focus(composer::field())), window.sheet.is_some())
+        };
+        let click =
+            |at, pressed| Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        let at = pos2(700.0, 710.0);
+        frame(vec![]);
+        frame(vec![]);
+        frame(vec![Event::PointerMoved(at)]);
+        frame(vec![click(at, true)]);
+        frame(vec![click(at, false)]);
+        assert_eq!(frame(vec![]), (true, false));
+    }
+
+    #[test]
+    fn the_keys_of_the_window_do_what_they_say() {
+        let home = std::env::temp_dir().join(format!("chorastra-native-keys-{}", std::process::id()));
+        let mut window = Window::new(Reader::start(home, || {}), Texts::of("en"), SKIES[0], Kept::default());
+        let ctx = Context::default();
+        look::letters(&ctx);
+        let mut press = |modifiers, key| {
+            let event = Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+            let _ = ctx.run(RawInput { events: vec![event], modifiers, ..RawInput::default() }, |ctx| {
+                window.sheet(ctx, &Shown::default());
+                window.shortcuts(ctx, &Shown::default());
+            });
+            let sheet = match &window.sheet {
+                Some(Sheet::Palette(_)) => "palette",
+                Some(Sheet::Keys) => "keys",
+                None => "",
+            };
+            let hall = match &window.hall {
+                Some(Hall::Today) => "today",
+                Some(Hall::Settings(_)) => "settings",
+                _ => "",
+            };
+            (sheet, hall, window.kept.is_on(NO_SIDE))
+        };
+        assert_eq!(press(Modifiers::COMMAND, Key::K), ("palette", "", false));
+        assert_eq!(press(Modifiers::NONE, Key::Escape), ("", "", false));
+        assert_eq!(press(Modifiers::NONE, Key::F1), ("keys", "", false));
+        assert_eq!(press(Modifiers::NONE, Key::F1), ("", "", false));
+        assert_eq!(press(Modifiers::ALT, Key::T), ("", "today", false));
+        assert_eq!(press(Modifiers::COMMAND, Key::Comma), ("", "settings", false));
+        assert_eq!(press(Modifiers::COMMAND, Key::B), ("", "settings", true));
+        assert_eq!(press(Modifiers::ALT, Key::N), ("", "", true));
     }
 
     #[test]
@@ -2460,7 +3033,7 @@ mod tests {
         let mut frame = |events: Vec<Event>| {
             std::thread::sleep(std::time::Duration::from_millis(50));
             let shown = window.reader.shown();
-            window.hear();
+            window.hear(&shown);
             let place = shown.open.clone().unwrap_or_default();
             window.drafts.entry(place.clone()).or_default().to = vec!["fake".into()];
             let screen_rect = Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(900.0, 700.0)));

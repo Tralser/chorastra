@@ -1,5 +1,5 @@
 //! A native window for Chorastra: it draws its own pixels and reads the data folder with the program's own code, so there is no
-//! page, no browser and no server behind it. It is a first screen, to try how it feels: it reads the chats and sends questions.
+//! page, no browser and no server behind it.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 #[path = "../../native/src/acts.rs"]
@@ -22,6 +22,8 @@ mod kept;
 mod look;
 #[path = "../../native/src/menus.rs"]
 mod menus;
+#[path = "../../native/src/palette.rs"]
+mod palette;
 #[path = "../../native/src/planning.rs"]
 mod planning;
 #[path = "../../native/src/project.rs"]
@@ -38,8 +40,12 @@ mod score;
 mod settings;
 #[path = "../../native/src/song.rs"]
 mod song;
+#[path = "../../native/src/starters.rs"]
+mod starters;
 #[path = "../../native/src/system.rs"]
 mod system;
+#[path = "../../native/src/threads.rs"]
+mod threads;
 #[path = "../../native/src/window.rs"]
 mod window;
 

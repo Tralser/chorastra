@@ -16,7 +16,7 @@ use serde_json::{Map, Value, json};
 
 use crate::acts::{Attachment, Question, SCOPES, Terms, When};
 use crate::ahead::{self, Ahead};
-use crate::data::{Shown, Turn, Voice};
+use crate::data::{Shown, Template, Turn, Voice};
 use crate::look::{self, Sky};
 use crate::menus::Menus;
 use crate::messages::Texts;
@@ -331,6 +331,39 @@ impl Draft {
         self.own();
     }
 
+    /// Begin a way of working from the cards of an empty chat, with the ones that can do it. What is already written stays.
+    pub fn begin(&mut self, mode: &str, folder: Option<PathBuf>, text: &str, voices: &[Voice]) {
+        let is_same = self.mode() == mode && !self.is_council;
+        self.stop_editing();
+        if !is_same {
+            self.to.clear();
+        }
+        self.set_plan(mode == "plan");
+        self.set_council(matches!(mode, "council" | "duel"));
+        (self.terms.auditor, self.goes_on) = (None, None);
+        self.folder = folder.filter(|_| matches!(mode, "agente" | "duel"));
+        let ready = |voice: &&Voice| voice.trouble.is_none() && !(self.terms.is_work() && voice.is_paid);
+        match mode {
+            "duel" => {
+                let agents = voices.iter().filter(ready).filter(|voice| voice.is_agent);
+                self.to = agents.take(*DUEL.start()).map(|voice| voice.name.clone()).collect();
+            }
+            "council" => self.to = voices.iter().filter(ready).take(2).map(|voice| voice.name.clone()).collect(),
+            "audit" => {
+                // One that is free costs nothing more, and the last one is the least likely to be who answers.
+                let auditor = voices.iter().filter(ready).rev().min_by_key(|voice| voice.is_paid);
+                self.terms.auditor = auditor.map(|voice| (voice.name.clone(), String::new()));
+            }
+            _ => {}
+        }
+        if mode == "duel" {
+            self.own(); // the ones of the last time could be only one
+        }
+        if self.text.trim().is_empty() {
+            text.clone_into(&mut self.text);
+        }
+    }
+
     /// Start a message for one of them, without a plan or a folder. What was written before stays above it.
     pub fn prepare(&mut self, to: &str, text: &str, data: &str) {
         self.stop_editing();
@@ -347,6 +380,17 @@ impl Draft {
         if let Some(editing) = self.editing.take() {
             *self = *editing.before;
         }
+    }
+
+    /// Ask for the fields of a template, or say that it has none and can go at once.
+    pub fn start_filling(&mut self, ctx: &eframe::egui::Context, template: &Template) -> bool {
+        if template.fields.is_empty() {
+            return true;
+        }
+        look::focus(ctx, Id::new(("template-field", 0_usize)));
+        let fields = template.fields.iter().map(|field| (field.clone(), String::new())).collect();
+        self.filling = Some(Filling { name: template.name.clone(), fields });
+        false
     }
 
     /// Add the text of a template to what is written.
@@ -466,6 +510,13 @@ pub fn field() -> Id {
     Id::new("message")
 }
 
+/// Leave the cursor after the last letter.
+pub fn to_end(ctx: &eframe::egui::Context, text: &str) {
+    let mut state = TextEditState::load(ctx, field()).unwrap_or_default();
+    state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(text.chars().count()))));
+    state.store(ctx, field());
+}
+
 impl Composer<'_> {
     pub fn show(&self, ui: &mut Ui, draft: &mut Draft) -> Option<Act> {
         let mut act = None;
@@ -491,6 +542,12 @@ impl Composer<'_> {
             self.walk_names(ui, draft);
         }
         let is_enter = is_writing && ui.input_mut(|input| !input.modifiers.any() && input.consume_key(Modifiers::NONE, Key::Enter));
+        let is_back = is_writing && draft.text.is_empty();
+        if is_back && ui.input_mut(|input| !input.modifiers.any() && input.consume_key(Modifiers::NONE, Key::ArrowUp)) {
+            let last = self.shown.turns.iter().rev().find(|turn| turn.step.is_none() && turn.review.is_none());
+            draft.text = last.map(|turn| turn.asked.clone()).unwrap_or_default();
+            to_end(ui.ctx(), &draft.text);
+        }
         let mut is_escape = false;
         ScrollArea::vertical().id_salt("message-lines").max_height(168.0).show(ui, |ui| {
             let hint = match (draft.is_plan, &draft.folder) {
@@ -947,13 +1004,7 @@ impl Composer<'_> {
         let button = ui.add(button).on_hover_cursor(CursorIcon::PointingHand).on_hover_text(self.texts.get("template_choose"));
         let choices: Vec<(&str, &str)> = known.iter().map(|one| (one.name.as_str(), "")).collect();
         let one = &known[self.choose(ui, "templates", &button, &choices, None)?];
-        if one.fields.is_empty() {
-            return Some(Act::Fill(one.name.clone(), Vec::new()));
-        }
-        look::focus(ui.ctx(), Id::new(("template-field", 0_usize)));
-        let fields = one.fields.iter().map(|field| (field.clone(), String::new())).collect();
-        draft.filling = Some(Filling { name: one.name.clone(), fields });
-        None
+        draft.start_filling(ui.ctx(), one).then(|| Act::Fill(one.name.clone(), Vec::new()))
     }
 
     /// Which model answers, and how much it thinks.

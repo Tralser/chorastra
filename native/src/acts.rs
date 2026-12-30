@@ -536,6 +536,22 @@ pub fn stop(home: &Path, tasks: &[String]) -> Answer {
     Ok(Reply::Done)
 }
 
+/// Everything that the program can do, to choose it from a list.
+pub fn commands(home: &Path) -> Answer {
+    let read = api::open_session(home).map(|session| listed::list(&session, home));
+    told(home, read).map(|found| Reply::Told(found.unwrap_or_default()))
+}
+
+/// Run one of them. What it answers is told as it is.
+pub fn command(home: &Path, asked: &Value) -> Answer {
+    let response = told(home, listed::run(home, asked.as_object().unwrap_or(&Map::new())))?;
+    let said: Value = serde_json::from_slice(&response.body).unwrap_or_default();
+    if response.status >= 400 {
+        return Err(said["error"].as_str().unwrap_or_default().to_owned());
+    }
+    Ok(Reply::Told(said))
+}
+
 /// Let an agent do what it proposed, in a new copy.
 pub fn approve(home: &Path, task: &str) -> Answer {
     let words = requests::approve_plan(home, &asked_about(task, json!({})));

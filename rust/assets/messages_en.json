@@ -3021,6 +3021,7 @@
   "today_weeks": "The last two weeks",
   "draft": "draft",
   "key_last_message": "in an empty message, bring back the last one",
+  "key_other_chat": "the chat above or below",
   "asked_before": "You already asked this ({when}), and {providers} answered:",
   "asked_before_in": "You already asked this in {project} ({when}), and {providers} answered:",
   "asked_open": "Read that answer",

@@ -165,13 +165,13 @@ impl Home {
         if said.is_empty() {
             ui.label(RichText::new(texts.get("no_project_brief")).color(sky.muted));
         } else {
-            prose::show(ui, sky, "brief", &said);
+            prose::show(ui, sky, texts, "brief", &said);
         }
         if let Some(proposed) = &rules.proposed {
             ui.add_space(8.0);
             card(ui, view, |ui| {
                 ui.add(Label::new(RichText::new(texts.get("brief_waits")).font(look::strong(15.0))).wrap());
-                prose::show(ui, sky, "brief-proposed", &filled(&told(view, proposed)));
+                prose::show(ui, sky, texts, "brief-proposed", &filled(&told(view, proposed)));
                 ui.horizontal(|ui| {
                     for (key, is_kept) in [("accept", true), ("discard", false)] {
                         if ui.button(texts.get(key)).on_hover_cursor(CursorIcon::PointingHand).clicked() {
@@ -208,7 +208,7 @@ impl Home {
                 if let Some((_, Some(text))) = self.version.as_ref().filter(|_| is_open) {
                     Frame::none()
                         .inner_margin(Margin { left: 14.0, top: 4.0, bottom: 10.0, right: 0.0 })
-                        .show(ui, |ui| prose::show(ui, sky, "brief-before", &filled(&told(view, text))));
+                        .show(ui, |ui| prose::show(ui, sky, texts, "brief-before", &filled(&told(view, text))));
                 }
             }
         });

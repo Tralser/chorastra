@@ -4,7 +4,7 @@ use eframe::egui::{
     Align, Button, CursorIcon, Frame, Label, Layout, Margin, Rect, RichText, Rounding, ScrollArea, Sense, Stroke, Ui, Vec2, WidgetInfo,
     WidgetType, pos2, vec2,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::agenda::{heading, title};
 use crate::data::{Shown, Span, Voice};
@@ -24,6 +24,8 @@ pub enum Act {
     Check,
     /// Whose account this is, so that Chorastra may choose it.
     Confirm(String, &'static str),
+    /// Fill a command of the program, with what is already known.
+    Command(&'static str, Value),
     /// Answer the open chat with somebody else.
     Use(String),
     /// Read what was spent in the last days.
@@ -80,6 +82,10 @@ impl Quotas {
             if check.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(texts.get("refresh_note_codex_agy")).clicked() {
                 act = Some(Act::Check);
             }
+            let write = Button::new(RichText::new(texts.get("cmd_title_quota_set")).font(look::text(14.0)).color(sky.muted)).frame(false);
+            if ui.add(write).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                act = Some(Act::Command("quota-set", Value::Null));
+            }
             if let Some(said) = &self.said {
                 let (words, color) = match said {
                     Ok(words) => (words, sky.muted),
@@ -88,7 +94,7 @@ impl Quotas {
                 ui.add(Label::new(RichText::new(words).font(look::text(14.0)).color(color)).wrap());
             }
         });
-        for advice in advice(texts, &shown.voices, crate::clock::now()) {
+        for (advice, _) in advice(texts, &shown.voices, crate::clock::now()) {
             ui.add_space(6.0);
             ui.add(Label::new(RichText::new(advice).font(look::text(15.0)).color(sky.star)).wrap());
         }
@@ -320,6 +326,10 @@ fn plan(ui: &mut Ui, view: &View, voice: &Voice, asked: &mut Vec<String>) -> Opt
                             act = Some(Act::Confirm(account.clone(), label));
                         }
                     }
+                    let other = ui.button(texts.get("quota_label_other")).on_hover_text(texts.get("cmd_title_account"));
+                    if other.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                        act = Some(Act::Command("account", json!({"provider": account})));
+                    }
                 });
             }
             if voice.needs_reading {
@@ -407,8 +417,8 @@ fn back(texts: &Texts, at: f64, now: f64) -> String {
     texts.with("resets_on_day", &[("day", score::weekday(texts, moment.count))])
 }
 
-/// The plan that ends too soon, and the one that would be lost.
-pub fn advice(texts: &Texts, voices: &[Voice], now: f64) -> Vec<String> {
+/// The plan that ends too soon, and the one that would be lost, which is the one to use.
+pub fn advice(texts: &Texts, voices: &[Voice], now: f64) -> Vec<(String, Option<String>)> {
     let spans = || {
         let own = voices.iter().filter(|voice| voice.is_paid && voice.trouble.is_none() && voice.name != "agy-claude");
         own.flat_map(|voice| voice.spans.iter().map(move |span| (voice, span)))
@@ -426,9 +436,11 @@ pub fn advice(texts: &Texts, voices: &[Voice], now: f64) -> Vec<String> {
         let window = name_of_span(texts, span).to_lowercase();
         texts.with("advice_out", &[("provider", &name_of(&voice.name)), ("window", &window), ("when", &when(at)), ("reset", &when(renews))])
     });
+    let out = out.map(|said| (said, None));
     let spare = spare.map(|(voice, renews, left)| {
         let fields = [("provider", name_of(&voice.name)), ("pct", format!("{left:.0} %")), ("reset", when(renews))];
-        texts.with("advice_spare", &fields.each_ref().map(|(name, value)| (*name, value.as_str())))
+        let said = texts.with("advice_spare", &fields.each_ref().map(|(name, value)| (*name, value.as_str())));
+        (said, Some(voice.name.clone()))
     });
     out.into_iter().chain(spare).collect()
 }
@@ -448,7 +460,8 @@ mod tests {
         let slow = voice("claude", span(None, Some(60.0)));
         let said = advice(texts, &[fast.clone(), slow], 900_000.0);
         assert_eq!(said.len(), 2);
-        assert!(said[0].contains("Codex") && said[1].contains("Claude") && said[1].contains("60 %"), "{said:?}");
+        assert!(said[0].0.contains("Codex") && said[0].1.is_none(), "{said:?}");
+        assert!(said[1].0.contains("Claude") && said[1].0.contains("60 %") && said[1].1.as_deref() == Some("claude"), "{said:?}");
         let away = Voice { trouble: Some("access_no_plan_help"), ..fast };
         assert!(advice(texts, &[away], 900_000.0).is_empty());
     }

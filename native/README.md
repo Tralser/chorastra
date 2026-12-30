@@ -1,18 +1,23 @@
-# A native window, to try it
+# The native window
 
-A first screen of Chorastra without a page, a browser or a server: it draws its own pixels with
-[egui](https://github.com/emilk/egui) and works on the data folder with the program's own code. It shows the chats, the score
-and the conversation, sends questions, and writes each answer as it arrives.
+Chorastra without a page, a browser or a server: it draws its own pixels with [egui](https://github.com/emilk/egui) and works
+on the data folder with the program's own code. It shows the chats, the score and the conversation, sends questions, and
+writes each answer as it arrives.
 
 ```
 cd native
 cargo run --release
 ```
 
-Enter sends, and Shift+Enter starts a new line. Below the message is everyone who can answer, with a moon for what is left
+An empty chat offers six ways to begin: a question, several opinions, an answer that somebody else checks, a plan, an agent
+that changes files in a copy, or several agents that compete. Enter sends, and Shift+Enter starts a new line. Below the message is everyone who can answer, with a moon for what is left
 of each quota: choose one, leave it to Auto, or press Council to ask several at once. With one chosen, pick also its model,
 and with a paid one how much it thinks. A question goes on by itself, also when the window closes. `+` starts a chat in a
-project, and Ctrl+N in the open one.
+project, and Alt+N in the open one. What you were writing is still there the next time you open the window.
+
+Before a message goes, Context shows all that goes with it, what it takes and what it costs, and lets you leave parts out. A
+long chat can be summed up, and the summary goes in the place of its first turns. With `@` the message names files, changes
+or the map of a project.
 
 Attach files and images with the button, by dropping them on the window, or by pasting a screenshot. Choose a folder, and an
 agent works in a copy of it: it proposes what to do and waits for your approval, or edits the copy at once. Then review its
@@ -38,8 +43,16 @@ models propose to remember, and the chats that were archived or thrown away. So 
 whether the plans that you pay for may be used at all. The menu of a chat, also with the right button, renames it, pins
 it or puts it away.
 
-Press a note to go to its turn, and again to follow the end of the chat. Ctrl+K searches the chats, and Ctrl with the up and
-down arrows goes from one to another. The three circles at the bottom are the skies.
+In the score each voice is a line: whoever orchestrates is above, and beside each name is what it is doing. Press a note to go
+to its turn, a name to read all that one did, and the clef to see the whole chat. The score can be heard and folded, and the
+name of the orchestrator changes it. The files and changes that an answer proposes are apart from its text, closed until you
+want to read them.
+
+Today gathers what waits for you in every project. The moons at the bottom open what is left of each plan and what was spent.
+Settings has the language, the models, the notices, the copies of your data and the health of the program.
+
+Ctrl+K opens every command, F1 the keys, Ctrl+Shift+F searches the chats, and Ctrl with the up and down arrows goes from one to
+another. The three circles at the bottom are the skies.
 
 Some tests send something to a simulated model, and need a built program and Git:
 

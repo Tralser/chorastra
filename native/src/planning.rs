@@ -150,6 +150,10 @@ impl Planning {
         let kind = texts.get(if step.edits { "plan_step_type_edit" } else { "plan_step_type_text" });
         if !can_choose {
             ui.label(small(kind, sky.muted));
+            if step.passed > 0 {
+                let chars = step.passed.to_string();
+                ui.label(small(&texts.with("plan_handoff_badge", &[("chars", &chars)]), sky.muted));
+            }
             return None;
         }
         let quiet = |text: &str| Button::new(small(text, sky.muted));

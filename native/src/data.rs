@@ -222,6 +222,8 @@ pub struct Step {
     pub trouble: Option<String>,
     /// Nothing until it starts.
     pub state: Option<State>,
+    /// How many letters of what it did went to the steps after it.
+    pub passed: i64,
 }
 
 impl Turn {
@@ -352,7 +354,35 @@ pub struct Shown {
     pub templates: Vec<Template>,
     /// Whom the user chose last in the open project, for each way of working.
     pub remembered: Map<String, Value>,
+    /// Who works in the open project.
+    pub crew: Crew,
     pub trouble: Option<String>,
+}
+
+/// Who works in a project: the ones that can orchestrate, in their order, and the ones that execute.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Crew {
+    pub chain: Vec<String>,
+    pub executors: Vec<String>,
+}
+
+impl Crew {
+    /// Who would work now: one that cannot gives way to the next. What the project says stays as it is.
+    pub fn able(&self, voices: &[Voice]) -> Self {
+        // Until the voices are read, nobody is known to be away.
+        let can = |name: &String| voices.is_empty() || voices.iter().any(|voice| voice.name == *name && voice.trouble.is_none());
+        let (mut chain, away): (Vec<String>, Vec<String>) = self.chain.iter().cloned().partition(can);
+        chain.extend(away);
+        let mut executors: Vec<String> = self.executors.iter().filter(|name| can(name)).cloned().collect();
+        if executors.is_empty() {
+            executors.clone_from(&self.executors);
+        }
+        Self { chain, executors }
+    }
+
+    pub fn first(&self) -> Option<&String> {
+        self.chain.first()
+    }
 }
 
 /// How to tell that something ended, as the user wants it, and the chat that they asked for from there.
@@ -384,8 +414,8 @@ impl Bell {
             return;
         }
         if self.sings.load(Ordering::Relaxed) {
-            let lines = crate::score::voices(&shown.turns);
-            let line = |who: &str| lines.iter().position(|name| name == who).map_or(2, |at| crate::score::line_of(at, lines.len()));
+            let lines = crate::score::cast(texts, shown);
+            let line = |who: &str| lines.iter().position(|part| part.name == who).map_or(2, |at| crate::score::line_of(at, lines.len()));
             let notes: Vec<_> = ended.iter().enumerate().map(|(at, one)| (line(&one.who), at as f32 * 0.12)).collect();
             system::play(crate::song::song(&notes));
         }
@@ -496,7 +526,8 @@ fn keep_reading(
         } else if bell.is_on() && !today.working.is_empty() && today_at.elapsed() > EVERY {
             (today, today_at) = (today_of(around), Instant::now()); // so that the end is told at once
         }
-        let now = Shown { voices: voices.clone(), today: today.clone(), ..look(around, &mut open, &mut steps) };
+        let mut now = Shown { voices: voices.clone(), today: today.clone(), ..look(around, &mut open, &mut steps) };
+        now.crew = now.crew.able(&voices);
         if bell.is_on() && now.is_read {
             let before = last.as_ref().map(|last| last.today.working.as_slice()).unwrap_or_default();
             bell.ring(Texts::of(crate::config::language(&around.home)), before, &now, wake);
@@ -566,7 +597,9 @@ fn look(around: &Around, open: &mut Option<(String, String)>, steps: &mut Steps)
     let templates = session.zip(open.as_ref()).and_then(|(session, (project, _))| api::templates::list(&session, project).ok());
     let templates = templates.map(|list| templates_of(&list)).unwrap_or_default();
     let remembered = remembered.unwrap_or_default();
-    Shown { is_read: true, chats, away, open: open.clone(), edits, turns, later, templates, remembered, trouble, ..Shown::default() }
+    let roles = open.as_ref().and_then(|(project, _)| crate::plan::roles::Roles::of(&around.home, project));
+    let crew = roles.map(|roles| Crew { chain: roles.chain, executors: roles.executors }).unwrap_or_default();
+    Shown { is_read: true, chats, away, open: open.clone(), edits, turns, later, templates, remembered, crew, trouble, ..Shown::default() }
 }
 
 fn remembered(session: &Session, project: &str) -> Option<Map<String, Value>> {
@@ -866,6 +899,7 @@ fn plan_of(about: &Value) -> Plan {
         edits: step["tipo"] == "edit",
         trouble: (!is_set(Some(&step["valido"]))).then(|| text(&step["motivo"])),
         state: None,
+        passed: 0,
     };
     let steps: Vec<Step> = plan["pasos"].as_array().into_iter().flatten().map(step).collect();
     Plan { is_empty: plan.is_object() && steps.is_empty(), steps, risks: text(&plan["riesgos"]), ..Plan::default() }
@@ -881,10 +915,12 @@ fn follow_plans(turns: &mut [Turn], list: &[Value], now: f64) {
         let Some(mut plan) = turns[at].plan.take() else { continue };
         plan.is_last = Some(at) == last;
         let recorded = list[at]["orq"]["step_results"].as_array().map(Vec::as_slice).unwrap_or_default();
-        let task_of = |n: i64| recorded.iter().find(|result| result["step"] == n).and_then(|result| result["task_id"].as_str());
+        let result_of = |n: i64| recorded.iter().find(|result| result["step"] == n);
         let total = plan.steps.len();
         for step in plan.steps.iter_mut().filter(|step| step.trouble.is_none()) {
-            let known = task_of(step.n);
+            let result = result_of(step.n);
+            step.passed = result.and_then(|result| result["summary_chars"].as_i64()).unwrap_or_default();
+            let known = result.and_then(|result| result["task_id"].as_str());
             let asked = format!("\n\nTask:\n{}", step.task);
             let is_its = |turn: &usize| {
                 let objective = list[*turn]["objective"].as_str().unwrap_or_default();
