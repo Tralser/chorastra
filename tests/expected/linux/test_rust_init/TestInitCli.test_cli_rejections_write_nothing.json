@@ -1,0 +1,17 @@
+{"answers":{
+"#1":{"$":0},
+"#10":{"$e":[2,{"$b":""},{"$b":"  usage: chorastra init [options] FOLDER\n  ✗ error: the following arguments are required: FOLDER\n  ✦ chorastra init --help\n"}]},
+"#11":{"$e":[0,{"$b":"  ◉ Chorastra  ·  new project                                                new\n\n  Folder: <tmp>/bedb415f/chorastra_init_cli_415f0000/cli_rejectio\n  ns/forbidden_zone/proj\n  Status: new\n\n  Findings:\n  ✗ Missing AGENTS.md at project root.\n  ✗ Git is not initialized (.git).\n  ✗ Missing .gitignore.\n  ✗ Missing docs/DECISIONS.md.\n  ✗ Missing tasks/ with .json task files.\n  ✗ Missing tests/ folder.\n  ○ Project root is clean.\n\n  Proposals:\n  ◐ [1]  create AGENTS.md · Missing project instruction index.\n  ◐ [2]  create .gitignore · Missing .gitignore to exclude local state and\n         secrets.\n  ◐ [3]  create docs/DECISIONS.md · Missing design decision log.\n  ◐ [4]  create tasks/EXAMPLE.json · Missing example task file in tasks/.\n  ◐ [5]  git_init .git · Initialize Git repository.\n"},{"$b":""}]},
+"#12":{"$e":[2,{"$b":""},{"$b":"  ✗ rejected  Protected folder: <tmp>/bedb415f/chorastra_init_cli\n              _415f0000/cli_rejections/forbidden_zone/proj\n"}]},
+"#2":{"$e":[2,{"$b":""},{"$b":"  ✗ rejected  Nonexistent proposals: [0]\n"}]},
+"#3":{"$":0},
+"#4":{"$":1},
+"#5":{"$e":[2,{"$b":""},{"$b":"  ✗ rejected  --approve expects comma-separated numbers: ',1'\n"}]},
+"#6":{"$e":[2,{"$b":""},{"$b":"  ✗ rejected  --approve expects comma-separated numbers: '1,'\n"}]},
+"#7":{"$e":[2,{"$b":""},{"$b":"  ✗ rejected  --approve expects comma-separated numbers: 'abc'\n"}]},
+"#8":{"$":1},
+"#9":{"$e":[2,{"$b":""},{"$b":"  usage: chorastra <command> [options]\n  ✗ error: unrecognized arguments: --unknown-flag\n  ✦ chorastra --help\n"}]}
+},"shared":[
+{"$e":[2,{"$b":""},{"$b":"  ✗ rejected  Nonexistent proposals: [99]\n"}]},
+{"$e":[2,{"$b":""},{"$b":"  ✗ rejected  --approve expects comma-separated numbers: '1,x'\n"}]}
+]}

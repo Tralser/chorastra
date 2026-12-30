@@ -1,0 +1,11 @@
+{"answers":{
+"#1":{"$":0},
+"#2":{"$":1},
+"#3":{"$":0},
+"#4":{"$":1},
+"#5":{"$":0},
+"#6":{"$":1}
+},"shared":[
+{"$t":[2,{"$b":""},{"$b":"  ✗ rejected  Symbolic links are not allowed: <tmp>/46fba452/tmp4\n              9040000/run/home/proyectos/linked/conocimiento\n"}]},
+{"$t":[2,{"$b":""},{"$b":"  ✗ rechazado  No se permiten enlaces simbólicos: <tmp>/46fba452/\n               tmp49040000/run/home/proyectos/linked/conocimiento\n"}]}
+]}

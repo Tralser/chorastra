@@ -1,0 +1,5 @@
+{"answers":{
+"#1":{"$t":[["--user-data-dir=HOME/app-edge","--no-first-run","--no-default-browser-check","--disable-sync","--window-size=1440,900"],"chorastra app: window opened (profile HOME/app-edge); the server closes with the window.\n"]}
+},"shared":[
+
+]}

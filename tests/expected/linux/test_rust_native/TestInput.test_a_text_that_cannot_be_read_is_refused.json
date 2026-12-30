@@ -1,0 +1,9 @@
+{"answers":{
+"en () ['project', 'web', '--add', '<tmp>//<dir>/none.md'] {}":{"$t":[{"$t":[2,"","  ✗ rejected  The source file does not exist: <tmp>//<dir>/none.md\n"]},{},{"$":0}]},
+"en () ['template', 'add', 'mine', '-'] {'stdin': b''}":{"$t":[{"$t":[2,"","  ✗ rejected  Enter a template prompt between 1 and 20000 characters with no null characters.\n"]},{},{"$":0}]},
+"es () ['project', 'web', '--add', '<tmp>//<dir>/none.md'] {}":{"$t":[{"$t":[2,"","  ✗ rechazado  Archivo de origen inexistente: <tmp>//<dir>/none.md\n"]},{},{"$":1}]},
+"es () ['template', 'add', 'mine', '-'] {'stdin': b''}":{"$t":[{"$t":[2,"","  ✗ rechazado  Escribe un texto de entre 1 y 20000 caracteres sin caracteres nulos.\n"]},{},{"$":1}]}
+},"shared":[
+{"$t":[0,"  ◉ Chorastra  ·  templates                                    general · 0 templates\n\n  ◌ No templates yet. Create one in project settings or from a sent message.\n",""]},
+{"$t":[0,"  ◉ Chorastra  ·  plantillas                                  general · 0 plantillas\n\n  ◌ Aún no hay plantillas. Crea una en los ajustes del proyecto o desde un mensaje enviado.\n",""]}
+]}

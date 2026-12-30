@@ -1,0 +1,11 @@
+{"answers":{
+"#1":{"$t":[400,{"error":"Invalid Content-Length."}]},
+"#2":{"$":0},
+"#3":{"$t":[415,{"error":"JSON is expected."}]},
+"#4":{"$t":[400,{"error":"A JSON object is expected."}]},
+"#5":{"$t":[400,{"error":"Invalid JSON."}]},
+"#6":{"$t":[404,{"error":"Unknown route."}]},
+"#7":{"$":0}
+},"shared":[
+{"$t":[413,{"error":"Invalid Content-Length."}]}
+]}

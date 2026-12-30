@@ -1,0 +1,10 @@
+{"answers":{
+"broken ['sessions'] {} ":{"$e":[2,{"$b":""},{"$b":"  ✗ rejected  Invalid JSON in config.json: EOF while parsing an object at line 1\n              column 1\n"}]},
+"fresh ['sessions'] {} ":{"$e":[0,{"$b":"  ◉ Chorastra  ·  sessions                                                     0\n\n  ◌ No conversations recorded yet.\n"},{"$b":""}]},
+"list ['sessions'] {} ":{"$e":[2,{"$b":""},{"$b":"  ✗ rejected  config.json must be a JSON object with 'providers' as an object\n"}]},
+"old ['sessions'] {} ":{"$e":[2,{"$b":""},{"$b":"  ✗ rejected  Local database is unreadable\n              (<tmp>//<dir>/old/chorastra.db): no\n              such column: kind. Back it up and move or rename it so Chorastra\n              can create a fresh database.\n"}]},
+"port ['sessions'] {} ":{"$e":[2,{"$b":""},{"$b":"  ✗ rejected  Use an HTTP loopback URL without credentials, query parameters,\n              fragments, or port 8080.\n"}]},
+"types ['sessions'] {} ":{"$e":[2,{"$b":""},{"$b":"  ✗ rejected  config.allow_commercial must be true or false (JSON boolean), not\n              'yes'\n"}]}
+},"shared":[
+
+]}

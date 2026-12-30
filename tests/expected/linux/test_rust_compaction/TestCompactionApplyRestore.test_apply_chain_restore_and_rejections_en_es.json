@@ -1,0 +1,14 @@
+{"answers":{
+"#1":{"$t":[[{"$":0},{"$":0},{"$":0},{"$":0},{"$":1},{"$":1},{"$":1},{"$":1},{"$":1},{"$":2},{"$":1},{"$t":[200,{"applied":true}]},{"$":2},{"$t":[200,{"applied":true}]},{"$t":[200,{"restored":true}]},{"$t":[200,{"restored":true}]}],{"$":3}]},
+"#2":{"$t":[[{"$":6},{"$":6},{"$":6},{"$":6},{"$":7},{"$":7},{"$":7},{"$":7},{"$":7},{"$":8},{"$":7},{"$t":[200,{"applied":true}]},{"$":8},{"$t":[200,{"applied":true}]},{"$t":[200,{"restored":true}]},{"$t":[200,{"restored":true}]}],{"$":3}]}
+},"shared":[
+{"$t":[400,{"error":"Explicit confirmation is required for this compaction action."}]},
+{"$t":[400,{"error":"The history, provider or estimate changed. Refresh the compaction preview and confirm again."}]},
+{"$t":[400,{"error":"This summary would not reduce input tokens. Your history settings were preserved."}]},
+{"chat_compaction":[],"events":[{"$t":["<T0>",null,"session.compacted",{"$":4}]},{"$t":["<T1>",null,"session.compacted",{"$":4}]},{"$":5},{"$":5}]},
+"{\"project\": \"demo\", \"session\": \"Chat ñ\"}",
+{"$t":[null,null,"session.compaction_restored",{"$":4}]},
+{"$t":[400,{"error":"Esta acción de compactación requiere confirmación explícita."}]},
+{"$t":[400,{"error":"Cambió el historial, el proveedor o la estimación. Actualiza la vista previa y vuelve a confirmar."}]},
+{"$t":[400,{"error":"Este resumen no reduciría los tokens de entrada. Se conservaron tus ajustes de historial."}]}
+]}

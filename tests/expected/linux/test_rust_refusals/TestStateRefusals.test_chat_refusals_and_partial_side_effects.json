@@ -1,0 +1,33 @@
+{"answers":{
+"0":{"accounts":[],"attempts":{"$":0},"chat_compaction":[],"events":[],"files":[{"$t":["data/config.json","{\"language\": \"en\", \"local_models\": [{\"name\": \"mine\", \"model\": \"mine\", \"style\": \"ollama\", \"vision\": false, \"url\": \"http://127.0.0.1:11434/api/chat\"}, {\"name\": \"other-one\", \"model\": \"other-one\", \"style\": \"ollama\", \"vision\": false, \"url\": \"http://127.0.0.1:11434/api/chat\"}], \"providers\": {}, \"note\": \"a\\u00f1o\"}"]},{"$t":["exists.md","keep me\n"]}],"notes":{"$":1},"project_model_preferences":[],"project_templates":[],"quota_obs":{"$":2},"said":[[["chat","bad/p","one","--title","Hi"],2,"",{"$":3}],[["chat","web","bad/s","--title","Hi"],2,"","  ✗ rejected  Invalid chat: 'bad/s'\n"],[["chat","web","one","--title","   "],2,"",{"$":4}],[{"$":5},2,"",{"$":4}],[["chat","bad/p","one","--pin"],2,"",{"$":3}],[["chat","web","bad/s","--unpin"],2,"","  ✗ rejected  Invalid chat: 'bad/s'\n"],[{"$":6},2,"",{"$":7}],[{"$":8},2,"",{"$":7}],[{"$":9},2,"",{"$":10}],[{"$":11},2,"",{"$":10}],[{"$":12},2,"","  ✗ rejected  Invalid task.\n"],[{"$":13},2,"","  ✗ rejected  T-agent is not a turn of web/one.\n"],[{"$":14},2,"",{"$":15}],[{"$":16},2,"",{"$":15}]],"scheduled":{"$":17},"session_fork":{"$":18},"session_meta":{"$":19},"session_summary":[],"sqlite_sequence":{"$":20},"tasks":{"$":21}},
+"1":{"accounts":[],"attempts":{"$":0},"chat_compaction":[],"events":[],"files":[{"$t":["data/config.json","{\"language\": \"es\", \"local_models\": [{\"name\": \"mine\", \"model\": \"mine\", \"style\": \"ollama\", \"vision\": false, \"url\": \"http://127.0.0.1:11434/api/chat\"}, {\"name\": \"other-one\", \"model\": \"other-one\", \"style\": \"ollama\", \"vision\": false, \"url\": \"http://127.0.0.1:11434/api/chat\"}], \"providers\": {}, \"note\": \"a\\u00f1o\"}"]},{"$t":["exists.md","keep me\n"]}],"notes":{"$":1},"project_model_preferences":[],"project_templates":[],"quota_obs":{"$":2},"said":[[["chat","bad/p","one","--title","Hi"],2,"",{"$":22}],[["chat","web","bad/s","--title","Hi"],2,"",{"$":23}],[["chat","web","one","--title","   "],2,"",{"$":24}],[{"$":5},2,"",{"$":24}],[["chat","bad/p","one","--pin"],2,"",{"$":22}],[["chat","web","bad/s","--unpin"],2,"",{"$":23}],[{"$":6},2,"",{"$":25}],[{"$":8},2,"",{"$":25}],[{"$":9},2,"",{"$":26}],[{"$":11},2,"",{"$":26}],[{"$":12},2,"","  ✗ rechazado  Tarea inválida.\n"],[{"$":13},2,"","  ✗ rechazado  T-agent no es un turno de web/one.\n"],[{"$":14},2,"",{"$":27}],[{"$":16},2,"",{"$":27}]],"scheduled":{"$":17},"session_fork":{"$":18},"session_meta":{"$":19},"session_summary":[],"sqlite_sequence":{"$":20},"tasks":{"$":21}}
+},"shared":[
+[["A-0-0","T-000000","local:model",null,0,"failed",null,null,null,null,null,null,null,null,null,null,null,null,null,"{}"],"<69 rows, 11d13e4802c0>"],
+[[1,"next","Garden rule about water","D-007","<now>",null,"web","active",null],"<40 rows, 56e3e50a3aa3>"],
+[[1,"claude",null,"5 horas","%",4.4,"2026-12-16T22:01:00+00:00","available","test",1797440400.0,null],[2,"claude",null,"semanal","%",55.5,"2026-12-21T17:01:00Z","available","test","<now>",null],[3,"agy",null,"Gemini Models / Weekly Limit Remaining","%",0.45,"2026-12-21T17:01:00+00:00","available","test","<now>",null],[4,"agy",null,"Gemini Models / Five Hour Limit Remaining",null,100.0,null,"available","test","<now>",null],[5,"codex",null,null,"%",15.0,"2026-12-16 22:01","limited","test","<now>",null],[6,"codex",null,"semanal","%",0.0,"","available","test","<now>",null],[7,"mine",null,"month"," requests",12.5,"2026-12-21T17:01:00+00:00","available","test","<now>",null],[8,"mine",null,"",null,null,null,"limited","test","<now>",null],[9,"mine",null,"x / y","%",null,null,"odd","test","<now>",null]],
+"  ✗ rejected  Invalid project: 'bad/p'\n",
+"  ✗ rejected  The title must have between 1 and 80 characters.\n",
+["chat","web","one","--title","xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"],
+["chat","bad/p","bad/s","--export","@/exists.md"],
+"  ✗ rejected  <root>/exists.md already exists: refusing to overwrite.\n",
+["chat","web","one","--export","@/exists.md"],
+["chat","web","bad/s","--branch","T-done"],
+"  ✗ rejected  Invalid project or chat.\n",
+["chat","bad/p","one","--branch","T-done"],
+["chat","web","one","--branch","not-a-task"],
+["chat","web","one","--branch","T-agent"],
+["chat","web","one","--branch","T-missing"],
+"  ✗ rejected  T-missing is not a turn of web/one.\n",
+["chat","web","one","--title","Kept Title","--branch","T-missing"],
+[[1,"web","one","ask","{}","later 0 words words words words words words words words words words words words words words words words words words words words ","claude","<now>","<now>","<now>","waiting",null],[2,"web","one","ask","{}","later 1 words words words words words words words words words words words words words words words words words words words words ",null,1797530460.0,"<now>","<now>","failed",null],[3,"web","one","ask","{}","later 2 words words words words words words words words words words words words words words words words words words words words ","claude",1797620460.0,"<now>","<now>","sent",null],[4,"web","one","ask","{}","later 3 words words words words words words words words words words words words words words words words words words words words ",null,1797710460.0,"<now>","<now>","waiting",null]],
+[["web","branch","one",0.0,null,1,0.0],["web","one","one",0.0,null,1,1.0]],
+[["web","one","Kept Title",0,"<now>",null],["jardín","hidden",null,0,"<now>","archivado"],["web","trash","garden",0,"<now>","eliminado"]],
+[["notes",40],["scheduled",4],["quota_obs",9]],
+[["T-000000","ask","- item éclair 50%","strange",null,1760000000.0,1760000000.0,0,"{\"project\": \"garden notes\", \"session\": \"a long session name to wrap\"}"],"<82 rows, ba23f0999592>"],
+"  ✗ rechazado  Proyecto inválido: 'bad/p'\n",
+"  ✗ rechazado  Chat inválido: 'bad/s'\n",
+"  ✗ rechazado  El título debe tener entre 1 y 80 caracteres.\n",
+"  ✗ rechazado  <root>/exists.md ya existe: no se sobrescribe.\n",
+"  ✗ rechazado  Proyecto o chat inválido.\n",
+"  ✗ rechazado  T-missing no es un turno de web/one.\n"
+]}

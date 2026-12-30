@@ -1,0 +1,14 @@
+{"answers":{
+"#1":{"$t":[0,{"$b":"  ◉ Chorastra  ·  <T0>                                 completed\n\n  Check tools and gh output\n\n  ○ fake SIMULATED  succeeded · 0.0 s\n\n  Saved result for ask\n\n  ✦ 1 of 1 attempts succeeded\n"},{"$b":""}]},
+"#10":{"$t":[0,{"$b":"  ◉ Chorastra  ·  <T0>                                completada\n\n  chorastra local qwen-iq4\n\n  ○ fake SIMULADO  completado · 0.0 s\n\n  Saved result for local\n\n  ✦ 1 de 1 intentos exitosos\n"},{"$b":""}]},
+"#2":{"$t":[0,{"$b":"  ◉ Chorastra  ·  <T0>                                 completed\n\n  chorastra eval recall\n\n  ○ fake SIMULATED  succeeded · 0.0 s\n\n  Saved result for eval\n\n  ✦ 1 of 1 attempts succeeded\n"},{"$b":""}]},
+"#3":{"$t":[0,{"$b":"  ◉ Chorastra  ·  <T0>                                 completed\n\n  chorastra tools --audit\n\n  ○ fake SIMULATED  succeeded · 0.0 s\n\n  Saved result for tools\n\n  ✦ 1 of 1 attempts succeeded\n"},{"$b":""}]},
+"#4":{"$t":[0,{"$b":"  ◉ Chorastra  ·  <T0>                                 completed\n\n  chorastra gh pr list\n\n  ○ fake SIMULATED  succeeded · 0.0 s\n\n  Saved result for gh\n\n  ✦ 1 of 1 attempts succeeded\n"},{"$b":""}]},
+"#5":{"$t":[0,{"$b":"  ◉ Chorastra  ·  <T0>                                 completed\n\n  chorastra local qwen-iq4\n\n  ○ fake SIMULATED  succeeded · 0.0 s\n\n  Saved result for local\n\n  ✦ 1 of 1 attempts succeeded\n"},{"$b":""}]},
+"#6":{"$t":[0,{"$b":"  ◉ Chorastra  ·  <T0>                                completada\n\n  Check tools and gh output\n\n  ○ fake SIMULADO  completado · 0.0 s\n\n  Saved result for ask\n\n  ✦ 1 de 1 intentos exitosos\n"},{"$b":""}]},
+"#7":{"$t":[0,{"$b":"  ◉ Chorastra  ·  <T0>                                completada\n\n  chorastra eval recall\n\n  ○ fake SIMULADO  completado · 0.0 s\n\n  Saved result for eval\n\n  ✦ 1 de 1 intentos exitosos\n"},{"$b":""}]},
+"#8":{"$t":[0,{"$b":"  ◉ Chorastra  ·  <T0>                                completada\n\n  chorastra tools --audit\n\n  ○ fake SIMULADO  completado · 0.0 s\n\n  Saved result for tools\n\n  ✦ 1 de 1 intentos exitosos\n"},{"$b":""}]},
+"#9":{"$t":[0,{"$b":"  ◉ Chorastra  ·  <T0>                                completada\n\n  chorastra gh pr list\n\n  ○ fake SIMULADO  completado · 0.0 s\n\n  Saved result for gh\n\n  ✦ 1 de 1 intentos exitosos\n"},{"$b":""}]}
+},"shared":[
+
+]}

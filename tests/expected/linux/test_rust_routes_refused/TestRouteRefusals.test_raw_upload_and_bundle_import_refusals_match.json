@@ -1,0 +1,24 @@
+{"answers":{
+"#1":{"$t":[400,{"$b":"{\"error\": \"A PNG, JPEG or WebP of up to 5000000 bytes is expected.\"}"}]},
+"#10":{"$t":[400,{"$b":"{\"error\": \"Invalid or unsafe project bundle: missing manifest.json\"}"}]},
+"#11":{"$t":[400,{"$b":"{\"error\": \"Se espera PNG, JPEG o WebP de hasta 5000000 bytes.\"}"}]},
+"#12":{"$t":[400,{"$b":"{\"error\": \"El adjunto está vacío.\"}"}]},
+"#13":{"$t":[400,{"$b":"{\"error\": \"El adjunto contiene bytes nulos.\"}"}]},
+"#14":{"$t":[400,{"$b":"{\"error\": \"El adjunto no es UTF-8 válido.\"}"}]},
+"#15":{"$t":[400,{"$b":"{\"error\": \"Extensión de adjunto no permitida.\"}"}]},
+"#16":{"$t":[400,{"$b":"{\"error\": \"El nombre del adjunto corresponde a una credencial.\"}"}]},
+"#17":{"$t":[400,{"$b":"{\"error\": \"El adjunto parece contener un secreto (clave API).\"}"}]},
+"#18":{"$t":[400,{"$b":"{\"error\": \"Paquete de proyecto inválido o inseguro: empty archive\"}"}]},
+"#19":{"$t":[400,{"$b":"{\"error\": \"Paquete de proyecto inválido o inseguro: File is not a zip file\"}"}]},
+"#2":{"$t":[400,{"$b":"{\"error\": \"The attachment is empty.\"}"}]},
+"#20":{"$t":[400,{"$b":"{\"error\": \"Paquete de proyecto inválido o inseguro: missing manifest.json\"}"}]},
+"#3":{"$t":[400,{"$b":"{\"error\": \"The attachment contains null bytes.\"}"}]},
+"#4":{"$t":[400,{"$b":"{\"error\": \"The attachment is not valid UTF-8.\"}"}]},
+"#5":{"$t":[400,{"$b":"{\"error\": \"This attachment extension is not allowed.\"}"}]},
+"#6":{"$t":[400,{"$b":"{\"error\": \"The attachment name belongs to a credential.\"}"}]},
+"#7":{"$t":[400,{"$b":"{\"error\": \"The attachment seems to contain a secret (API key).\"}"}]},
+"#8":{"$t":[400,{"$b":"{\"error\": \"Invalid or unsafe project bundle: empty archive\"}"}]},
+"#9":{"$t":[400,{"$b":"{\"error\": \"Invalid or unsafe project bundle: File is not a zip file\"}"}]}
+},"shared":[
+
+]}

@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      record:
+        description: Record the answers again, to download them, instead of comparing them
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -40,17 +46,17 @@ jobs:
           cargo build --locked
           cargo build --release --locked
 
-      # Windows compares each answer with the one kept in tests/expected. Linux records its own, which can then be downloaded.
+      # Each answer has to be the one that tests/expected keeps for the system.
       - name: Run the tests
         env:
           PYTHONUTF8: "1"
-          CHORASTRA_EXPECTED: ${{ runner.os == 'Linux' && 'record' || '' }}
+          CHORASTRA_EXPECTED: ${{ inputs.record && 'record' || '' }}
         run: python -B -m unittest discover -s tests -t .
 
       - name: Keep the recorded answers
-        if: runner.os == 'Linux'
+        if: inputs.record
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: expected-linux
-          path: tests/expected/linux
+          name: expected-${{ runner.os }}
+          path: tests/expected
           retention-days: 3

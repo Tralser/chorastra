@@ -51,7 +51,7 @@ class ModelServer(BaseHTTPRequestHandler):
 
 
 class Alone(ThreadingHTTPServer):
-    allow_reuse_address = False
+    allow_reuse_address = os.name != "nt"               # Linux keeps a closed port for a while; Windows would share an open one
 
 
 def serve(models: dict, port: int = 0):

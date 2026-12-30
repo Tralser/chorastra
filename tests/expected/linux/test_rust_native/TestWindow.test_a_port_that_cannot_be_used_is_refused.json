@@ -1,0 +1,6 @@
+{"answers":{
+"en () ['ui', '--port', '8080'] {}":{"$t":[{"$t":[1,"","Port 8080 is not allowed.\n"]},{},{"$t":[0,"  ◉ Chorastra  ·  templates                                    general · 0 templates\n\n  ◌ No templates yet. Create one in project settings or from a sent message.\n",""]}]},
+"es () ['ui', '--port', '8080'] {}":{"$t":[{"$t":[1,"","El puerto 8080 no está permitido.\n"]},{},{"$t":[0,"  ◉ Chorastra  ·  plantillas                                  general · 0 plantillas\n\n  ◌ Aún no hay plantillas. Crea una en los ajustes del proyecto o desde un mensaje enviado.\n",""]}]}
+},"shared":[
+
+]}

@@ -1,0 +1,6 @@
+{"answers":{
+"en ['ask', '--budget', '٠', 'hi'] None":{"$t":[2,{"$b":""},{"$b":"  ✗ rejected  Choose a provider with -p (auto, codex, agy, claude, ollama,\n              qwen-4b, gpt-oss, qwen-iq4).\n"}]},
+"en ['ask', '--prefer', 'a\\x07b', 'hi'] None":{"$t":[2,{"$b":""},{"$b":"  usage: chorastra ask [options] [PROMPT]\n  ✗ error: argument --prefer: invalid choice: 'a\\x07b' (choose from 'auto', 'local', 'commercial')\n  ✦ chorastra ask --help\n"}]}
+},"shared":[
+
+]}

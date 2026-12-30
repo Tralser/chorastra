@@ -1,0 +1,6 @@
+{"answers":{
+"#1":{"$t":[400,{"$b":"{\"error\": \"Local database is unreadable (<tmp>//<dir>/home/chorastra.db): file is not a database. Back it up and move or rename it so Chorastra can create a fresh database.\"}"}]},
+"#2":{"$t":[400,{"$b":"{\"error\": \"La base de datos local está dañada (<tmp>//<dir>/home/chorastra.db): file is not a database. Haz una copia de seguridad y muévela o renómbrala para que Chorastra cree una nueva.\"}"}]}
+},"shared":[
+
+]}

@@ -1,0 +1,13 @@
+{"answers":{
+"#1":{"$":0},
+"#2":{"$":0},
+"#3":{"$":0},
+"#4":{"$":0},
+"#5":{"$":1},
+"#6":{"$":1},
+"#7":{"$":1},
+"#8":{"$":1}
+},"shared":[
+{"$t":[{"$t":[0,{"$b":"  ◉ Chorastra  ·  Setup                                              needs setup\n\n  Zero-token check of language, free local models, and official AI clients.\n\n  1 · Language\n  ○ Language   Current: English · change with: chorastra setup --language en|es\n\n  2 · Free local models (Ollama, LM Studio, llama.cpp)\n  ◌ Local      No local models detected. Start Ollama (ollama.com), LM Studio,\n               or llama.cpp, then run: chorastra local-models discover\n\n  3 · Paid plans (optional)\n  ◐ Codex      Signed in · paid plans are off (enable with: chorastra setup)\n  ◐ Claude     Signed in · paid plans are off (enable with: chorastra setup)\n  ◐ Gemini     Signed in · paid plans are off (enable with: chorastra setup)\n\n  Paid plans stay off by default and automatic paid usage is always disabled.\n\n  ✦ Next step: run chorastra setup to allow your signed-in plan, or install\n    Ollama for free local use.\n"},{"$b":""}]},{"backups":[],"config.json":{"$b":"{\"language\": \"en\", \"allow_commercial\": false, \"auto_commercial\": false, \"local_models\": []}"}}]},
+{"$t":[{"$t":[0,{"$b":"  ◉ Chorastra  ·  Configuración                                 falta configurar\n\n  Comprobación sin tokens del idioma, modelos locales gratuitos y clientes\n  oficiales de IA.\n\n  1 · Idioma\n  ○ Idioma     Actual: Español · cambiar con: chorastra setup --language en|es\n\n  2 · Modelos locales gratuitos (Ollama, LM Studio, llama.cpp)\n  ◌ Local      No se detectaron modelos locales. Inicia Ollama (ollama.com), LM\n               Studio o llama.cpp y ejecuta: chorastra local-models discover\n\n  3 · Planes de pago (opcional)\n  ◐ Codex      Sesión abierta · planes de pago apagados (actívalos con:\n               chorastra setup)\n  ◐ Claude     Sesión abierta · planes de pago apagados (actívalos con:\n               chorastra setup)\n  ◐ Gemini     Sesión abierta · planes de pago apagados (actívalos con:\n               chorastra setup)\n\n  Los planes de pago vienen apagados por defecto y el gasto automático siempre\n  está desactivado.\n\n  ✦ Siguiente paso: ejecuta chorastra setup para usar tu plan con sesión\n    abierta, o instala Ollama para uso local gratuito.\n"},{"$b":""}]},{"backups":[],"config.json":{"$b":"{\"language\": \"es\", \"allow_commercial\": false, \"auto_commercial\": false, \"local_models\": []}"}}]}
+]}
