@@ -1,7 +1,9 @@
 //! A native window for Chorastra: it draws its own pixels and reads the data folder with the program's own code, so there is no
-//! page, no browser and no server behind it. It is a first screen, to try how it feels: it reads chats and changes nothing.
+//! page, no browser and no server behind it. It is a first screen, to try how it feels: it reads the chats and sends questions.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[path = "../../native/src/composer.rs"]
+mod composer;
 #[path = "../../native/src/data.rs"]
 mod data;
 #[path = "../../native/src/look.rs"]
@@ -86,6 +88,8 @@ mod plans;
 #[allow(dead_code, unused_imports)]
 mod preferences;
 #[allow(dead_code, unused_imports)]
+mod program;
+#[allow(dead_code, unused_imports)]
 mod quality;
 #[allow(dead_code, unused_imports)]
 mod review;
@@ -114,6 +118,10 @@ mod unicode_tables;
 #[allow(dead_code, unused_imports)]
 mod zip;
 
-fn main() -> eframe::Result {
-    window::open()
+/// With arguments it is the program itself: a question that the window sends goes on in a process of its own.
+fn main() -> std::process::ExitCode {
+    if std::env::args_os().len() > 1 {
+        return program::run();
+    }
+    if window::open().is_ok() { std::process::ExitCode::SUCCESS } else { std::process::ExitCode::FAILURE }
 }

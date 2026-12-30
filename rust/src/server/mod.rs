@@ -7,7 +7,7 @@ pub mod access;
 pub mod commands;
 pub mod http;
 pub mod later;
-mod live;
+pub mod live;
 mod pages;
 pub mod quotas;
 pub mod readiness;

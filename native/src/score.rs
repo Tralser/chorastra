@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use eframe::egui::epaint::{EllipseShape, PathShape, PathStroke, QuadraticBezierShape};
 use eframe::egui::{Align2, Color32, Pos2, Rect, Rounding, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2};
 
-use crate::data::{Answer, State, Turn};
+use crate::data::{Answer, Shown, State, Turn};
 use crate::look::{self, Sky};
 use crate::messages::Texts;
 
@@ -53,8 +53,15 @@ fn is_client(name: &str) -> bool {
     ["claude", "codex", "agy", "agy-claude"].contains(&name)
 }
 
-pub fn locals(voices: &[String]) -> Vec<String> {
-    voices.iter().filter(|name| !is_client(name)).cloned().collect()
+/// The local models in the order that gives them their colors: the ones that can answer, and then the ones that are gone.
+pub fn locals(shown: &Shown) -> Vec<String> {
+    let mut found: Vec<String> = shown.voices.iter().filter(|voice| !voice.is_paid).map(|voice| voice.name.clone()).collect();
+    for name in voices(&shown.turns) {
+        if !is_client(&name) && !found.contains(&name) {
+            found.push(name);
+        }
+    }
+    found
 }
 
 fn columns<'a>(turns: &'a [Turn], voices: &[String]) -> Vec<Column<'a>> {
@@ -80,10 +87,17 @@ fn columns<'a>(turns: &'a [Turn], voices: &[String]) -> Vec<Column<'a>> {
 }
 
 /// Draws the score, and gives the turn whose column was pressed.
-pub fn show(ui: &mut Ui, sky: &Sky, texts: &Texts, project: &str, turns: &[Turn], chosen: Option<&str>) -> Option<String> {
+pub fn show(
+    ui: &mut Ui,
+    sky: &Sky,
+    texts: &Texts,
+    project: &str,
+    turns: &[Turn],
+    locals: &[String],
+    chosen: Option<&str>,
+) -> Option<String> {
     let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEIGHT), Sense::hover());
     let voices = voices(turns);
-    let locals = locals(&voices);
     let lines = voices.len().max(5);
     let gap = (BOTTOM - TOP - BOW) / (lines - 1) as f32;
     let left = area.left() + if area.width() < 640.0 { 104.0 } else { 150.0 };
@@ -106,7 +120,7 @@ pub fn show(ui: &mut Ui, sky: &Sky, texts: &Texts, project: &str, turns: &[Turn]
     }
     for (at, name) in voices.iter().enumerate() {
         let place = pos2(left - 14.0, height(line_of(at), left));
-        painter.text(place, Align2::RIGHT_CENTER, name_of(name), look::strong(14.5), sky.voice(name, &locals));
+        painter.text(place, Align2::RIGHT_CENTER, name_of(name), look::strong(14.5), sky.voice(name, locals));
     }
     let clef = pos2(left + 38.0, height((lines - 1) / 2, left + 38.0));
     painter.circle_filled(clef, 30.0, sky.ground);
@@ -144,7 +158,7 @@ pub fn show(ui: &mut Ui, sky: &Sky, texts: &Texts, project: &str, turns: &[Turn]
             painter.vline(x + 6.9, top - 25.0..=bottom - 2.0, Stroke::new(1.4_f32, sky.ink));
         }
         for (head, answer) in heads {
-            draw_note(&painter, sky, head, answer.state, sky.voice(&answer.provider, &locals), 1.0 + near * 0.18);
+            draw_note(&painter, sky, head, answer.state, sky.voice(&answer.provider, locals), 1.0 + near * 0.18);
         }
         if response.on_hover_cursor(eframe::egui::CursorIcon::PointingHand).on_hover_text(&told).clicked() {
             pressed = Some(column.turn.id.clone());
@@ -157,7 +171,7 @@ fn told(texts: &Texts, column: &Column) -> String {
     let who = |(_, answer): &(usize, &Answer)| match answer.state {
         State::Working => format!("{} ({})", name_of(&answer.provider), texts.get("working")),
         State::Done => name_of(&answer.provider),
-        State::Failed => format!("{} ({})", name_of(&answer.provider), texts.get("failed_short")),
+        State::Failed => format!("{} ({})", name_of(&answer.provider), texts.get(answer.ending)),
     };
     let who: Vec<String> = column.notes.iter().map(who).collect();
     format!("{}, {}\n{}", who.join(", "), when(column.turn.at), column.turn.asked.chars().take(120).collect::<String>())

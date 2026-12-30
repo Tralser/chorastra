@@ -210,6 +210,23 @@ pub fn draw_constellation(painter: &Painter, name: &str, place: Rect, color: Col
     }
 }
 
+/// What is left of a quota is a waning moon: full is all of it, and dark is none. A ring alone is a quota that is not known.
+pub fn draw_moon(painter: &Painter, center: Pos2, radius: f32, left: Option<f64>, color: Color32) {
+    if let Some(left) = left.map(|left| (left / 100.0).clamp(0.0, 1.0) as f32) {
+        // The lit part goes from the left edge to where the shadow starts, line by line.
+        let lines = (radius * 4.0) as usize;
+        for line in 0..lines {
+            let y = ((line as f32 + 0.5) / lines as f32 * 2.0 - 1.0) * radius;
+            let half = (radius * radius - y * y).max(0.0).sqrt();
+            let (from, to) = (center.x - half, center.x + (2.0 * left - 1.0) * half);
+            if to > from {
+                painter.hline(from..=to, center.y + y, Stroke::new(0.7_f32, color));
+            }
+        }
+    }
+    painter.circle_stroke(center, radius, Stroke::new(1.0_f32, color.gamma_multiply(0.8)));
+}
+
 /// The mark of the program: a ring, its heart, and the moon that interrupts it.
 pub fn draw_mark(painter: &Painter, center: Pos2, radius: f32, ink: Color32, moon: Color32, ground: Color32) {
     painter.circle_stroke(center, radius, Stroke::new(radius * 0.14, ink));

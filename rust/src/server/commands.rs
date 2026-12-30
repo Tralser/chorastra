@@ -34,7 +34,7 @@ const AUDIT_FAILED: i32 = 3;
 static COMMON_LOG_LOCK: Mutex<()> = Mutex::new(());
 
 fn command(home: &Path, args: &[String]) -> Option<Command> {
-    let program = std::env::var_os("CHORASTRA_TEST_COMMAND").map(PathBuf::from).or_else(|| std::env::current_exe().ok())?;
+    let program = std::env::var_os("CHORASTRA_TEST_COMMAND").map(PathBuf::from).or_else(place::program)?;
     let mut command = Command::new(program);
     command.args(args).env("CHORASTRA_HOME", home).current_dir(place::work_dir(home)).stdin(Stdio::null());
     without_window(&mut command);

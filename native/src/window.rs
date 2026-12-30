@@ -1,19 +1,26 @@
 //! The window: the chats at the left, and at the right the score of the open one with its conversation below.
 
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 use eframe::egui::{
     self, Align, Button, CentralPanel, CursorIcon, Frame, IconData, Key, Label, Margin, Modifiers, Rect, RichText, Rounding, ScrollArea,
-    Sense, SidePanel, Stroke, TextEdit, Ui, Vec2, ViewportBuilder, WidgetInfo, WidgetType, pos2, vec2,
+    Sense, SidePanel, Stroke, TextEdit, TopBottomPanel, Ui, Vec2, ViewportBuilder, WidgetInfo, WidgetType, pos2, vec2,
 };
 
-use crate::data::{Answer, Chat, Reader, Shown, State, Turn};
+use crate::composer::{self, Act, Composer, Draft};
+use crate::data::{Answer, Chat, Question, Reader, Shown, State, Turn};
 use crate::look::{self, SKIES, Sky};
 use crate::messages::Texts;
 use crate::{prose, score};
 
 /// Lines longer than this tire the eye.
 const COLUMN: f32 = 740.0;
+
+/// Something asked of the program that has not answered yet, with the question when it is one.
+type Pending = (Receiver<Result<(), String>>, Option<Question>);
 
 struct Window {
     reader: Reader,
@@ -25,6 +32,13 @@ struct Window {
     marked: Option<String>,
     /// The chat that was drawn last: a different one is read from its end.
     drawn: Option<(String, String)>,
+    /// What is written in each chat and not sent.
+    drafts: HashMap<(String, String), Draft>,
+    pending: Vec<Pending>,
+    /// Why the last thing asked was refused.
+    notice: Option<String>,
+    /// The name of the project that is being created.
+    naming: Option<String>,
 }
 
 pub fn open() -> eframe::Result {
@@ -32,7 +46,7 @@ pub fn open() -> eframe::Result {
     let viewport = ViewportBuilder::default()
         .with_title("Chorastra")
         .with_inner_size([1240.0, 820.0])
-        .with_min_inner_size([760.0, 480.0])
+        .with_min_inner_size([800.0, 560.0])
         .with_icon(icon());
     let options = eframe::NativeOptions { viewport, centered: true, ..Default::default() };
     let made = move |creation: &eframe::CreationContext| -> Result<Box<dyn eframe::App>, _> {
@@ -42,7 +56,7 @@ pub fn open() -> eframe::Result {
         sky.wear(&ctx);
         let texts = Texts::of(crate::config::language(&home));
         let reader = Reader::start(home, move || ctx.request_repaint());
-        Ok(Box::new(Window { reader, texts, sky, wanted: String::new(), go_to: None, marked: None, drawn: None }))
+        Ok(Box::new(Window::new(reader, texts, sky)))
     };
     eframe::run_native("chorastra-native", options, Box::new(made))
 }
@@ -50,6 +64,8 @@ pub fn open() -> eframe::Result {
 impl eframe::App for Window {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         let shown = self.reader.shown();
+        self.reader.is_hidden.store(ctx.input(|input| input.viewport().minimized.unwrap_or_default()), Ordering::Relaxed);
+        self.hear();
         let side = Frame::none().fill(self.sky.side).inner_margin(Margin { left: 14.0, right: 8.0, top: 16.0, bottom: 12.0 });
         SidePanel::left("chats")
             .frame(side)
@@ -62,6 +78,125 @@ impl eframe::App for Window {
 }
 
 impl Window {
+    fn new(reader: Reader, texts: &'static Texts, sky: Sky) -> Self {
+        Self {
+            reader,
+            texts,
+            sky,
+            wanted: String::new(),
+            go_to: None,
+            marked: None,
+            drawn: None,
+            drafts: HashMap::new(),
+            pending: Vec::new(),
+            notice: None,
+            naming: None,
+        }
+    }
+
+    /// Take the answers that have come. A question that was accepted leaves the field; a refused one stays there.
+    fn hear(&mut self) {
+        let (notice, drafts) = (&mut self.notice, &mut self.drafts);
+        self.pending.retain(|(answer, question)| {
+            let said = match answer.try_recv() {
+                Ok(said) => said,
+                Err(TryRecvError::Empty) => return true,
+                Err(TryRecvError::Disconnected) => return false,
+            };
+            match (said, question) {
+                (Err(why), _) => *notice = Some(why),
+                (Ok(()), Some(question)) => {
+                    let draft = drafts.get_mut(&(question.project.clone(), question.session.clone()));
+                    if let Some(draft) = draft.filter(|draft| draft.text.trim() == question.text) {
+                        draft.text.clear();
+                    }
+                }
+                (Ok(()), None) => {}
+            }
+            false
+        });
+    }
+
+    fn go(&mut self, ctx: &egui::Context, project: &str, session: &str) {
+        self.reader.open(project, session);
+        self.marked = None;
+        self.notice = None;
+        ctx.request_repaint();
+    }
+
+    /// A chat exists once something is sent in it. Until then only the window knows it.
+    fn start_chat(&mut self, ctx: &egui::Context, project: &str, shown: &Shown) {
+        let session = free_name(&new_name(), project, &shown.chats);
+        self.go(ctx, project, &session);
+        ctx.memory_mut(|memory| memory.request_focus(composer::field()));
+    }
+
+    fn compose(&mut self, ui: &mut Ui, shown: &Shown, project: &str, session: &str, locals: &[String]) {
+        let place = (project.to_owned(), session.to_owned());
+        let composer = Composer {
+            sky: &self.sky,
+            texts: self.texts,
+            shown,
+            locals,
+            is_sending: self.pending.iter().any(|(_, question)| question.is_some()),
+            notice: self.notice.as_deref(),
+        };
+        let draft = self.drafts.entry(place).or_default();
+        match composer.show(ui, draft) {
+            Some(Act::Send) => match draft.question(project, session) {
+                Ok(question) => {
+                    self.notice = None;
+                    self.marked = None;
+                    self.drawn = None; // go to the end, where the answer will be
+                    self.pending.push((self.reader.send(&question), Some(question)));
+                    ui.memory_mut(|memory| memory.request_focus(composer::field()));
+                }
+                Err(key) => self.notice = Some(self.texts.get(key).to_owned()),
+            },
+            Some(Act::Stop) => {
+                for turn in shown.turns.iter().filter(|turn| turn.is_working()) {
+                    self.pending.push((self.reader.stop(project, session, &turn.id), None));
+                }
+            }
+            None => {}
+        }
+    }
+
+    /// The field for the name of a new project, or the button that opens it.
+    fn new_project(&mut self, ui: &mut Ui, shown: &Shown) {
+        let Some(name) = &mut self.naming else {
+            let new = RichText::new(self.texts.get("new_project")).font(look::text(14.5)).color(self.sky.muted);
+            if ui.add(Button::new(new).frame(false)).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                self.naming = Some(String::new());
+            }
+            return;
+        };
+        let label = self.texts.get("new_project_name");
+        let field = TextEdit::singleline(name)
+            .hint_text(RichText::new(label).color(self.sky.faint))
+            .margin(Margin::symmetric(10.0, 7.0))
+            .desired_width(ui.available_width() - 6.0);
+        let field = ui.add(field);
+        field.widget_info(|| WidgetInfo { label: Some(label.to_owned()), ..WidgetInfo::text_edit(true, "", &name) });
+        if !field.has_focus() && !field.lost_focus() {
+            field.request_focus();
+        }
+        let project = name.trim().to_owned();
+        let is_name = crate::chats::is_name(&project);
+        if !project.is_empty() && !is_name {
+            ui.colored_label(self.sky.bad, self.texts.get("err_project_session"));
+        }
+        if field.lost_focus() {
+            let is_enter = ui.input(|input| input.key_pressed(Key::Enter));
+            if is_enter && is_name {
+                self.naming = None;
+                self.start_chat(ui.ctx(), &project, shown);
+            } else if !is_enter {
+                self.naming = None;
+            }
+        }
+    }
+
     fn side(&mut self, ui: &mut Ui, shown: &Shown) {
         ui.horizontal(|ui| {
             let (place, _) = ui.allocate_exact_size(vec2(34.0, 34.0), Sense::hover());
@@ -88,6 +223,12 @@ impl Window {
         ui.add_space(6.0);
         let chats: Vec<&Chat> = shown.chats.iter().filter(|chat| has(chat, &self.wanted)).collect();
         self.walk(ui, &chats, shown);
+        if ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::N)) {
+            let project = shown.open.as_ref().map_or("general", |(project, _)| project);
+            self.start_chat(ui.ctx(), project, shown);
+        }
+        self.new_project(ui, shown);
+        ui.add_space(4.0);
         let skies = 46.0;
         ScrollArea::vertical().max_height(ui.available_height() - skies).auto_shrink(false).show(ui, |ui| {
             if chats.is_empty() && !shown.chats.is_empty() {
@@ -100,12 +241,14 @@ impl Window {
                 }
             }
             for project in projects {
-                self.project(ui, project);
+                if self.project(ui, project) {
+                    self.start_chat(ui.ctx(), project, shown);
+                }
                 let mut own: Vec<&&Chat> = chats.iter().filter(|chat| chat.project == project).collect();
                 own.sort_by_key(|chat| !chat.pinned);
                 for chat in own {
                     if self.entry(ui, chat, is_open(shown, chat)) {
-                        self.choose(chat);
+                        self.go(ui.ctx(), &chat.project, &chat.session);
                     }
                 }
                 ui.add_space(8.0);
@@ -130,21 +273,29 @@ impl Window {
         let now = chats.iter().position(|chat| is_open(shown, chat));
         let next = now.map_or(Some(0), |now| now.checked_add_signed(way));
         if let Some(chat) = next.and_then(|next| chats.get(next)) {
-            self.choose(chat);
+            self.go(ui.ctx(), &chat.project, &chat.session);
         }
     }
 
-    fn choose(&mut self, chat: &Chat) {
-        self.reader.open(chat);
-        self.marked = None;
-    }
-
-    fn project(&self, ui: &mut Ui, project: &str) {
+    /// The name of a project, and whether a new chat was asked for in it.
+    fn project(&self, ui: &mut Ui, project: &str) -> bool {
         ui.horizontal(|ui| {
             let (place, _) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
             look::draw_constellation(ui.painter(), project, place, self.sky.star, 1.0);
-            ui.label(RichText::new(project).font(look::strong(15.0)));
-        });
+            ui.with_layout(egui::Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(8.0);
+                let plus = Button::new(RichText::new("+").font(look::strong(18.0)).color(self.sky.muted)).frame(false);
+                let about = self.texts.get("new_chat");
+                let plus = ui.add(plus).on_hover_cursor(CursorIcon::PointingHand).on_hover_text(about);
+                plus.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{about}, {project}")));
+                ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {
+                    ui.add(Label::new(RichText::new(project).font(look::strong(15.0))).truncate());
+                });
+                plus.clicked()
+            })
+            .inner
+        })
+        .inner
     }
 
     fn entry(&self, ui: &mut Ui, chat: &Chat, open: bool) -> bool {
@@ -200,15 +351,32 @@ impl Window {
 
     fn chat(&mut self, ui: &mut Ui, shown: &Shown) {
         let Some((project, session)) = &shown.open else {
-            let why = shown.trouble.as_deref().unwrap_or_else(|| self.texts.get("cli_sessions_empty"));
-            ui.centered_and_justified(|ui| ui.label(RichText::new(why).color(self.sky.muted)));
+            // Without any chat, the first one is ready to be written.
+            match &shown.trouble {
+                Some(why) => drop(ui.centered_and_justified(|ui| ui.label(RichText::new(why).color(self.sky.muted)))),
+                None if shown.is_read => self.start_chat(ui.ctx(), "general", shown),
+                None => {}
+            }
             return;
         };
-        let title = shown.chats.iter().find(|chat| is_open(shown, chat)).map_or(session.as_str(), |chat| &chat.title);
-        Frame::none().inner_margin(Margin { left: 26.0, right: 20.0, top: 14.0, bottom: 0.0 }).show(ui, |ui| {
-            ui.add(Label::new(RichText::new(title).font(look::display(31.0))).truncate());
+        let title = shown.chats.iter().find(|chat| is_open(shown, chat)).map_or(self.texts.get("new_chat"), |chat| &chat.title);
+        let locals = score::locals(shown);
+        let margin = ((ui.available_width() - COLUMN) / 2.0).max(26.0);
+        let below = Frame::none().fill(self.sky.ground).inner_margin(Margin { left: margin, right: margin, top: 10.0, bottom: 16.0 });
+        TopBottomPanel::bottom("composer").frame(below).show_separator_line(false).show_inside(ui, |ui| {
+            self.compose(ui, shown, project, session, &locals);
         });
-        if let Some(turn) = score::show(ui, &self.sky, self.texts, project, &shown.turns, self.marked.as_deref()) {
+        Frame::none().inner_margin(Margin { left: 26.0, right: 20.0, top: 14.0, bottom: 0.0 }).show(ui, |ui| {
+            ui.allocate_ui_with_layout(vec2(ui.available_width(), 40.0), egui::Layout::right_to_left(Align::Center), |ui| {
+                ui.label(RichText::new(project).font(look::strong(15.0)).color(self.sky.muted));
+                ui.with_layout(egui::Layout::left_to_right(Align::Center), |ui| {
+                    ui.add(Label::new(RichText::new(title).font(look::display(31.0))).truncate());
+                });
+            });
+        });
+        // In a low window the conversation needs the room more than the score.
+        let has_room = ui.available_height() > 2.0 * score::HEIGHT;
+        if has_room && let Some(turn) = score::show(ui, &self.sky, self.texts, project, &shown.turns, &locals, self.marked.as_deref()) {
             // The same column again lets go of the turn, and the chat follows its end as before.
             self.marked = if self.marked.as_deref() == Some(&turn) { None } else { Some(turn) };
             self.go_to.clone_from(&self.marked);
@@ -222,13 +390,11 @@ impl Window {
             area = area.vertical_scroll_offset(f32::MAX / 4.0);
         }
         area.show(ui, |ui| {
-            let margin = ((ui.available_width() - COLUMN) / 2.0).max(26.0);
             Frame::none().inner_margin(Margin { left: margin, right: margin, top: 20.0, bottom: 40.0 }).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 if let Some(why) = &shown.trouble {
                     ui.colored_label(self.sky.bad, why);
                 }
-                let locals = score::locals(&score::voices(&shown.turns));
                 let mut seek = None;
                 for turn in &shown.turns {
                     let place = self.turn(ui, turn, &locals);
@@ -275,7 +441,7 @@ impl Window {
             let mut about = vec![answer.model.clone()];
             match answer.state {
                 State::Working => about.push(self.texts.get("working").to_owned()),
-                State::Failed => about.push(self.texts.get("failed_short").to_owned()),
+                State::Failed => about.push(self.texts.get(answer.ending).to_owned()),
                 State::Done => about.extend(answer.seconds.map(|seconds| format!("{seconds:.0} s"))),
             }
             about.retain(|word| !word.is_empty());
@@ -289,13 +455,27 @@ impl Window {
             }
         });
         Frame::none().inner_margin(Margin { left: 28.0, bottom: 12.0, ..Margin::ZERO }).show(ui, |ui| {
-            if answer.state == State::Failed {
+            if answer.ending == "stopped" {
+                // The user knows why.
+            } else if answer.state == State::Failed {
                 ui.add(Label::new(RichText::new(&answer.said).color(self.sky.bad)).wrap().selectable(true));
             } else {
                 prose::show(ui, &self.sky, id, &answer.said);
             }
         });
     }
+}
+
+/// A chat is named after the moment it starts, until it has a title.
+fn new_name() -> String {
+    crate::clock::plain_minute(crate::clock::now()).unwrap_or_default()
+}
+
+/// The name, with a number when the project already has a chat with it.
+fn free_name(name: &str, project: &str, chats: &[Chat]) -> String {
+    let is_taken = |name: &str| chats.iter().any(|chat| chat.project == project && chat.session == name);
+    let numbered = (2..).map(|number| format!("{name} {number}"));
+    std::iter::once(name.to_owned()).chain(numbered).find(|name| !is_taken(name)).unwrap_or_default()
 }
 
 /// Whether the project and the title have every word, in any order.
@@ -340,15 +520,7 @@ mod tests {
     #[test]
     fn typing_after_the_shortcut_leaves_the_chats_with_every_word() {
         let home = std::env::temp_dir().join(format!("chorastra-native-{}", std::process::id()));
-        let mut window = Window {
-            reader: Reader::start(home, || {}),
-            texts: Texts::of("en"),
-            sky: SKIES[0],
-            wanted: String::new(),
-            go_to: None,
-            marked: None,
-            drawn: None,
-        };
+        let mut window = Window::new(Reader::start(home, || {}), Texts::of("en"), SKIES[0]);
         let ctx = Context::default();
         look::letters(&ctx);
         let shown = Shown { chats: vec![chat("garden", "Watering plan"), chat("choir", "Plan of concerts")], ..Shown::default() };
@@ -368,5 +540,46 @@ mod tests {
         assert_eq!(found, ["garden"]);
         let escape = Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
         assert_eq!(frame(vec![escape]), "");
+    }
+
+    #[test]
+    fn a_new_chat_does_not_take_the_name_of_another() {
+        let chats = [chat("garden", "2026-12-30 10:15"), chat("garden", "2026-12-30 10:15 2"), chat("choir", "2026-12-30 10:16")];
+        assert_eq!(free_name("2026-12-30 10:15", "garden", &chats), "2026-12-30 10:15 3");
+        assert_eq!(free_name("2026-12-30 10:16", "garden", &chats), "2026-12-30 10:16");
+    }
+
+    /// Write a question in a chat that does not exist yet, send it with Enter, and wait for the answer of the simulated model.
+    #[test]
+    #[ignore = "CHORASTRA_TEST_COMMAND has to name the program that sends"]
+    fn a_question_written_in_the_window_is_answered() {
+        let home = std::env::temp_dir().join(format!("chorastra-native-send-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let mut window = Window::new(Reader::start(home.clone(), || {}), Texts::of("en"), SKIES[0]);
+        let ctx = Context::default();
+        look::letters(&ctx);
+        let mut frame = |events: Vec<Event>| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            let shown = window.reader.shown();
+            window.hear();
+            let place = shown.open.clone().unwrap_or_default();
+            window.drafts.entry(place.clone()).or_default().to = vec!["fake".into()];
+            let screen_rect = Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(900.0, 700.0)));
+            let _ = ctx.run(RawInput { events, screen_rect, focused: true, ..RawInput::default() }, |ctx| {
+                CentralPanel::default().show(ctx, |ui| window.chat(ui, &shown));
+            });
+            (shown, window.drafts[&place].text.clone(), window.notice.clone())
+        };
+        // Without any chat, the window starts the first one.
+        assert!((0..100).any(|_| frame(vec![]).0.open.as_ref().is_some_and(|(project, _)| project == "general")));
+        ctx.memory_mut(|memory| memory.request_focus(composer::field()));
+        frame(vec![]);
+        assert_eq!(frame(vec![Event::Text("how?".into())]).1, "how?");
+        frame(vec![Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
+        let (shown, left, notice) =
+            (0..400).map(|_| frame(vec![])).find(|(shown, ..)| shown.turns.iter().any(|turn| !turn.is_working())).unwrap();
+        assert_eq!((shown.turns.len(), shown.chats.len(), left.as_str(), notice), (1, 1, "", None));
+        assert!(shown.turns[0].answers[0].state == State::Done && !shown.turns[0].answers[0].said.is_empty());
+        std::fs::remove_dir_all(home).unwrap();
     }
 }

@@ -16,6 +16,15 @@ pub fn work_dir(home: &Path) -> PathBuf {
     checkout().unwrap_or_else(|| home.to_path_buf())
 }
 
+/// The program that runs the commands of a window. The native window prefers the one next to it, which has a console to share
+/// with the clients that it starts: without one, Windows opens a new console for each.
+pub fn program() -> Option<PathBuf> {
+    let own = env::current_exe().ok()?;
+    let beside = own.with_file_name(format!("chorastra{}", env::consts::EXE_SUFFIX));
+    let is_native = own.file_stem().is_some_and(|name| name == "chorastra-native");
+    Some(if is_native && beside.is_file() { beside } else { own })
+}
+
 /// The version of `rust/Cargo.toml`.
 pub fn version() -> &'static str {
     env!("CARGO_PKG_VERSION")
