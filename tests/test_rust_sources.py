@@ -27,6 +27,9 @@ def fields_of(key: str) -> set[str]:
     return {f"{field}:{form}" if form else field for name in names for _, field, form, _ in Formatter().parse(TEXTS["en"][name]) if field}
 
 
+WINDOW = {f"native/{path.name}": path.read_text(encoding="utf-8") for path in sorted((ROOT / "native" / "src").glob("*.rs"))}
+
+
 class TestSources(unittest.TestCase):
     maxDiff = None
     sources = sources()
@@ -48,7 +51,7 @@ class TestSources(unittest.TestCase):
     def test_every_text_exists_and_receives_its_fields(self) -> None:
         missing, wrong, checked = [], [], 0
         call = re.compile(rf'(?:(?:texts?|language|session\.texts|self\.texts)\.get\(|\.(?:with|count|count_with)\(|Stop::\w+\((?:[\w.&]+, )?|refused\(|texts\.\w+\()\s*{KEY}((?:,\s*&\[(?:[^\[\]]|\[[^\[\]]*\])*\])?)')
-        for name, code in self.sources.items():
+        for name, code in (self.sources | WINDOW).items():
             for found in call.finditer(code):
                 key, given = found[1], found[2]
                 is_known = key in TEXTS["en"] or f"{key}_other" in TEXTS["en"]
@@ -69,7 +72,7 @@ class TestSources(unittest.TestCase):
     def test_every_text_is_used(self) -> None:
         """By its name, by the beginning of a name that is completed later, or by its singular and plural."""
         assets = ROOT / "rust" / "assets"
-        code = "\n".join([*self.sources.values(), *(path.read_text(encoding="utf-8") for path in sorted(assets.iterdir())
+        code = "\n".join([*self.sources.values(), *WINDOW.values(), *(path.read_text(encoding="utf-8") for path in sorted(assets.iterdir())
                                                     if path.suffix in (".html", ".js") or path.name in ("commands.json", "cli_commands.json"))])
         names, beginnings = set(re.findall(r"[a-z][a-z0-9_]*", code)), tuple(set(re.findall(r'["`]([a-z][a-z0-9_]*_)(?:\{|\$\{|["`])', code)))
         completed = {f"{kind}_{part}" for kind in ("cli_list", "cli_list_pending") for part in ("title", "empty")}

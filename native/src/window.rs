@@ -1,6 +1,7 @@
 //! The window: the chats at the left, and at the right the score of the open one with its conversation below.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -10,17 +11,76 @@ use eframe::egui::{
     Sense, SidePanel, Stroke, TextEdit, TopBottomPanel, Ui, Vec2, ViewportBuilder, WidgetInfo, WidgetType, pos2, vec2,
 };
 
+use crate::acts::{self, Question, Reply};
 use crate::composer::{self, Act, Composer, Draft};
-use crate::data::{Answer, Chat, Question, Reader, Shown, State, Turn};
+use crate::data::{Answer, Chat, Reader, Shown, State, Turn};
 use crate::look::{self, SKIES, Sky};
 use crate::messages::Texts;
-use crate::{prose, score};
+use crate::reviews::{Decision, Review};
+use crate::{prose, score, system};
 
 /// Lines longer than this tire the eye.
 const COLUMN: f32 = 740.0;
 
-/// Something asked of the program that has not answered yet, with the question when it is one.
-type Pending = (Receiver<Result<(), String>>, Option<Question>);
+/// Something asked of the program that has not answered yet.
+struct Pending {
+    answer: Receiver<acts::Answer>,
+    about: About,
+}
+
+enum About {
+    Question(Question),
+    /// What goes with the message of a chat.
+    Draft((String, String)),
+    /// The changes of an agent.
+    Review(String),
+    Other,
+}
+
+/// Something that waits until the user accepts what it costs, in the chat where it was asked.
+struct Cost {
+    place: (String, String),
+    asked: Asked,
+    title: String,
+    preview: String,
+}
+
+enum Asked {
+    Question(Question),
+    /// To do what an agent proposed.
+    Approval(String),
+}
+
+/// Whether any of them can spend a quota. One that is not known counts as if it could.
+fn costs(shown: &Shown, names: &[String]) -> bool {
+    let is_local = |name: &String| shown.voices.iter().any(|voice| !voice.is_paid && voice.name == *name);
+    !names.iter().all(is_local)
+}
+
+/// The window is not told of a paste without text, only that the key is up again: that is how an image is known.
+#[derive(Default)]
+struct Pasting {
+    has_text: bool,
+    is_letter: bool,
+}
+
+impl Pasting {
+    fn is_image(&mut self, events: &[egui::Event]) -> bool {
+        let mut is_image = false;
+        for event in events {
+            match event {
+                egui::Event::Paste(_) => self.has_text = true,
+                egui::Event::Key { key: Key::V, pressed: true, .. } => self.is_letter = true,
+                egui::Event::Key { key: Key::V, pressed: false, .. } => {
+                    is_image = !self.has_text && !self.is_letter;
+                    *self = Self::default();
+                }
+                _ => {}
+            }
+        }
+        is_image
+    }
+}
 
 struct Window {
     reader: Reader,
@@ -37,6 +97,10 @@ struct Window {
     pending: Vec<Pending>,
     /// Why the last thing asked was refused.
     notice: Option<String>,
+    cost: Option<Cost>,
+    /// The changes that are being reviewed, by the agent that made them.
+    reviews: HashMap<String, Review>,
+    pasting: Pasting,
     /// The name of the project that is being created.
     naming: Option<String>,
 }
@@ -66,6 +130,7 @@ impl eframe::App for Window {
         let shown = self.reader.shown();
         self.reader.is_hidden.store(ctx.input(|input| input.viewport().minimized.unwrap_or_default()), Ordering::Relaxed);
         self.hear();
+        self.gather(ctx, &shown);
         let side = Frame::none().fill(self.sky.side).inner_margin(Margin { left: 14.0, right: 8.0, top: 16.0, bottom: 12.0 });
         SidePanel::left("chats")
             .frame(side)
@@ -90,30 +155,94 @@ impl Window {
             drafts: HashMap::new(),
             pending: Vec::new(),
             notice: None,
+            cost: None,
+            reviews: HashMap::new(),
+            pasting: Pasting::default(),
             naming: None,
         }
     }
 
     /// Take the answers that have come. A question that was accepted leaves the field; a refused one stays there.
     fn hear(&mut self) {
-        let (notice, drafts) = (&mut self.notice, &mut self.drafts);
-        self.pending.retain(|(answer, question)| {
-            let said = match answer.try_recv() {
-                Ok(said) => said,
-                Err(TryRecvError::Empty) => return true,
-                Err(TryRecvError::Disconnected) => return false,
-            };
-            match (said, question) {
-                (Err(why), _) => *notice = Some(why),
-                (Ok(()), Some(question)) => {
-                    let draft = drafts.get_mut(&(question.project.clone(), question.session.clone()));
-                    if let Some(draft) = draft.filter(|draft| draft.text.trim() == question.text) {
-                        draft.text.clear();
-                    }
-                }
-                (Ok(()), None) => {}
+        let mut waiting = Vec::new();
+        for Pending { answer, about } in std::mem::take(&mut self.pending) {
+            match answer.try_recv() {
+                Ok(said) => self.take(said, about),
+                Err(TryRecvError::Empty) => waiting.push(Pending { answer, about }),
+                Err(TryRecvError::Disconnected) => {}
             }
-            false
+        }
+        self.pending.append(&mut waiting);
+    }
+
+    fn take(&mut self, said: acts::Answer, about: About) {
+        match (said, about) {
+            (Ok(Reply::Confirm { title, preview }), About::Question(question)) => {
+                let place = (question.project.clone(), question.session.clone());
+                self.cost = Some(Cost { place, asked: Asked::Question(question), title, preview });
+            }
+            (Ok(_), About::Question(question)) => {
+                let draft = self.drafts.get_mut(&(question.project.clone(), question.session.clone()));
+                if let Some(draft) = draft.filter(|draft| draft.is_same(&question)) {
+                    draft.text.clear();
+                    draft.attached.clear();
+                }
+            }
+            (Ok(Reply::Attached(kept, mut refused)), About::Draft(place)) => {
+                let trouble = self.drafts.entry(place).or_default().attach(kept);
+                refused.extend(trouble.map(|key| self.texts.get(key).to_owned()));
+                self.notice = Some(refused.join("\n")).filter(|refused| !refused.is_empty());
+            }
+            (Ok(Reply::Folder(folder)), About::Draft(place)) => {
+                self.drafts.entry(place).or_default().folder = Some(folder);
+                self.notice = None;
+            }
+            (Ok(Reply::Changes(changes)), About::Review(task)) => self.reviews.entry(task).or_default().receive(changes, Vec::new(), false),
+            (Ok(Reply::Decided { said, is_bad, now }), About::Review(task)) => {
+                self.reviews.entry(task).or_default().receive(now, said, is_bad);
+            }
+            (Err(why), About::Review(task)) => self.reviews.entry(task).or_default().fail(why),
+            (Err(why), _) => self.notice = Some(why),
+            (Ok(_), _) => {}
+        }
+    }
+
+    fn act(&mut self, about: About, run: impl FnOnce(&std::path::Path) -> acts::Answer + Send + 'static) {
+        self.pending.push(Pending { answer: self.reader.act(run), about });
+    }
+
+    /// Files and images that are dropped or pasted go with the message of the open chat.
+    fn gather(&mut self, ctx: &egui::Context, shown: &Shown) {
+        let Some(place) = shown.open.clone() else { return };
+        let dropped: Vec<PathBuf> = ctx.input(|input| input.raw.dropped_files.iter().filter_map(|file| file.path.clone()).collect());
+        if !dropped.is_empty() {
+            self.act(About::Draft(place.clone()), move |home| acts::attach(home, &dropped));
+        }
+        if self.pasting.is_image(&ctx.input(|input| input.events.clone())) {
+            self.act(About::Draft(place), acts::paste);
+        }
+    }
+
+    fn send(&mut self, question: Question, is_confirmed: bool) {
+        self.notice = None;
+        self.marked = None;
+        self.drawn = None; // go to the end, where the answer will be
+        let sent = question.clone();
+        self.act(About::Question(question), move |home| acts::send(home, &sent, is_confirmed));
+    }
+
+    fn review(&mut self, task: &str, decision: Decision) {
+        let id = task.to_owned();
+        if let Decision::Close = decision {
+            self.reviews.remove(task);
+            return;
+        }
+        self.reviews.entry(id.clone()).or_default().wait();
+        self.act(About::Review(id.clone()), move |home| match decision {
+            Decision::Apply(chosen) => acts::apply(home, &id, &chosen),
+            Decision::Discard => acts::discard(home, &id),
+            Decision::Undo => acts::undo(home, &id),
+            Decision::Close => Ok(Reply::Done),
         });
     }
 
@@ -138,25 +267,40 @@ impl Window {
             texts: self.texts,
             shown,
             locals,
-            is_sending: self.pending.iter().any(|(_, question)| question.is_some()),
+            is_sending: self.pending.iter().any(|pending| matches!(pending.about, About::Question(_))),
             notice: self.notice.as_deref(),
+            cost: self.cost.as_ref().filter(|cost| cost.place == place).map(|cost| (cost.title.as_str(), cost.preview.as_str())),
         };
-        let draft = self.drafts.entry(place).or_default();
+        let draft = self.drafts.entry(place.clone()).or_default();
         match composer.show(ui, draft) {
-            Some(Act::Send) => match draft.question(project, session) {
+            Some(Act::Send) => match draft.question(project, session, &shown.voices) {
                 Ok(question) => {
-                    self.notice = None;
-                    self.marked = None;
-                    self.drawn = None; // go to the end, where the answer will be
-                    self.pending.push((self.reader.send(&question), Some(question)));
+                    // A local agent spends no quota, so there is nothing to accept.
+                    let is_accepted = question.folder.is_some() && !costs(shown, &question.to);
+                    self.send(question, is_accepted);
                     ui.memory_mut(|memory| memory.request_focus(composer::field()));
                 }
                 Err(key) => self.notice = Some(self.texts.get(key).to_owned()),
             },
-            Some(Act::Stop) => {
-                for turn in shown.turns.iter().filter(|turn| turn.is_working()) {
-                    self.pending.push((self.reader.stop(project, session, &turn.id), None));
+            Some(Act::Spend(is_accepted)) => {
+                if let Some(cost) = self.cost.take().filter(|_| is_accepted) {
+                    match cost.asked {
+                        Asked::Question(question) => self.send(question, true),
+                        Asked::Approval(task) => self.act(About::Other, move |home| acts::approve(home, &task)),
+                    }
                 }
+            }
+            Some(Act::Choose(wanted)) => {
+                let owner = system::owner();
+                self.act(About::Draft(place), move |home| match system::choose(wanted, owner) {
+                    chosen if chosen.is_empty() => Ok(Reply::Done),
+                    chosen => acts::attach(home, &chosen),
+                });
+            }
+            Some(Act::Stop) => {
+                let working = shown.turns.iter().filter(|turn| turn.is_working()).map(|turn| turn.id.clone());
+                let working: Vec<String> = working.collect();
+                self.act(About::Other, move |home| acts::stop(home, &working));
             }
             None => {}
         }
@@ -397,7 +541,7 @@ impl Window {
                 }
                 let mut seek = None;
                 for turn in &shown.turns {
-                    let place = self.turn(ui, turn, &locals);
+                    let place = self.turn(ui, turn, shown, &locals);
                     if self.go_to.as_deref() == Some(&turn.id) {
                         seek = Some(place);
                     }
@@ -411,7 +555,7 @@ impl Window {
         });
     }
 
-    fn turn(&self, ui: &mut Ui, turn: &Turn, locals: &[String]) -> Rect {
+    fn turn(&mut self, ui: &mut Ui, turn: &Turn, shown: &Shown, locals: &[String]) -> Rect {
         let asked = Frame::none().fill(self.sky.surface).rounding(Rounding::same(16.0)).inner_margin(Margin::symmetric(18.0, 13.0)).show(
             ui,
             |ui| {
@@ -428,8 +572,63 @@ impl Window {
         for (at, answer) in turn.answers.iter().enumerate() {
             self.answer(ui, answer, &format!("{}-{at}", turn.id), locals);
         }
+        if turn.is_agent && !turn.is_working() {
+            self.outcome(ui, turn, shown);
+        }
         ui.add_space(20.0);
         place
+    }
+
+    fn approve(&mut self, task: String, agents: &[String], shown: &Shown) {
+        if costs(shown, agents) {
+            let [title, preview] = ["approve_agent_plan", "approve_agent_plan_preview"].map(|key| self.texts.get(key).to_owned());
+            self.cost = Some(Cost { place: shown.open.clone().unwrap_or_default(), asked: Asked::Approval(task), title, preview });
+        } else {
+            self.act(About::Other, move |home| acts::approve(home, &task));
+        }
+    }
+
+    /// What an agent left: its changes, and what became of them.
+    fn outcome(&mut self, ui: &mut Ui, turn: &Turn, shown: &Shown) {
+        let (sky, texts) = (self.sky, self.texts);
+        if turn.is_proposal {
+            if turn.fate.is_some() {
+                return;
+            }
+            ui.horizontal(|ui| {
+                ui.add_space(28.0);
+                let approve = Button::new(RichText::new(texts.get("approve_agent_plan")).font(look::strong(14.5)));
+                if ui.add(approve).on_hover_text(texts.get("approve_agent_plan_preview")).clicked() {
+                    let agents: Vec<String> = turn.answers.iter().map(|answer| answer.provider.clone()).collect();
+                    self.approve(turn.id.clone(), &agents, shown);
+                }
+            });
+            return;
+        }
+        let review = self.reviews.get_mut(&turn.id);
+        let decision = Frame::none().inner_margin(Margin { left: 28.0, ..Margin::ZERO }).show(ui, |ui| {
+            if let Some(review) = review {
+                return review.show(ui, &sky, texts, &turn.id).map(Some);
+            }
+            ui.horizontal(|ui| {
+                let look = Button::new(RichText::new(texts.get("review_changes")).font(look::strong(14.5)));
+                let is_wanted = turn.fate != Some("discarded") && ui.add(look).clicked();
+                if let Some(fate) = turn.fate {
+                    ui.label(RichText::new(texts.get(fate)).color(sky.muted));
+                }
+                is_wanted.then_some(None)
+            })
+            .inner
+        });
+        match decision.inner {
+            Some(Some(decision)) => self.review(&turn.id, decision),
+            Some(None) => {
+                let task = turn.id.clone();
+                self.reviews.entry(task.clone()).or_default().wait();
+                self.act(About::Review(task.clone()), move |home| acts::changes(home, &task));
+            }
+            None => {}
+        }
     }
 
     fn answer(&self, ui: &mut Ui, answer: &Answer, id: &str, locals: &[String]) {
@@ -512,6 +711,7 @@ mod tests {
     use eframe::egui::{Context, Event, Key, Modifiers, RawInput, Rect, pos2};
 
     use super::*;
+    use crate::data::Voice;
 
     fn chat(project: &str, title: &str) -> Chat {
         Chat { project: project.into(), session: title.into(), title: title.into(), ..Chat::default() }
@@ -547,6 +747,33 @@ mod tests {
         let chats = [chat("garden", "2026-12-30 10:15"), chat("garden", "2026-12-30 10:15 2"), chat("choir", "2026-12-30 10:16")];
         assert_eq!(free_name("2026-12-30 10:15", "garden", &chats), "2026-12-30 10:15 3");
         assert_eq!(free_name("2026-12-30 10:16", "garden", &chats), "2026-12-30 10:16");
+    }
+
+    #[test]
+    fn only_known_local_models_are_free() {
+        let voice = |name: &str, is_paid| Voice { name: name.into(), is_paid, ..Voice::default() };
+        let shown = Shown { voices: vec![voice("claude", true), voice("mine", false)], ..Shown::default() };
+        let costs = |names: &[&str]| costs(&shown, &names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>());
+        assert!(!costs(&["mine"]));
+        assert!(costs(&["claude"]) && costs(&["mine", "claude"]) && costs(&["unknown"]));
+    }
+
+    #[test]
+    fn approving_the_plan_of_a_paid_agent_asks_first() {
+        let home = std::env::temp_dir().join(format!("chorastra-native-plan-{}", std::process::id()));
+        let mut window = Window::new(Reader::start(home, || {}), Texts::of("en"), SKIES[0]);
+        let shown = Shown { open: Some(("garden".into(), "one".into())), ..Shown::default() };
+        window.approve("T-1".into(), &["claude".into()], &shown);
+        assert!(window.pending.is_empty() && window.cost.is_some_and(|cost| matches!(cost.asked, Asked::Approval(task) if task == "T-1")));
+    }
+
+    #[test]
+    fn only_a_paste_without_text_is_an_image() {
+        let key = |pressed| Event::Key { key: Key::V, physical_key: None, pressed, repeat: false, modifiers: Modifiers::COMMAND };
+        let mut pasting = Pasting::default();
+        assert!(!pasting.is_image(&[key(true)]) && !pasting.is_image(&[key(false)]));
+        assert!(!pasting.is_image(&[Event::Paste("text".into())]) && !pasting.is_image(&[key(false)]));
+        assert!(pasting.is_image(&[key(false)]));
     }
 
     /// Write a question in a chat that does not exist yet, send it with Enter, and wait for the answer of the simulated model.

@@ -2,6 +2,8 @@
 //! page, no browser and no server behind it. It is a first screen, to try how it feels: it reads the chats and sends questions.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[path = "../../native/src/acts.rs"]
+mod acts;
 #[path = "../../native/src/composer.rs"]
 mod composer;
 #[path = "../../native/src/data.rs"]
@@ -10,8 +12,12 @@ mod data;
 mod look;
 #[path = "../../native/src/prose.rs"]
 mod prose;
+#[path = "../../native/src/reviews.rs"]
+mod reviews;
 #[path = "../../native/src/score.rs"]
 mod score;
+#[path = "../../native/src/system.rs"]
+mod system;
 #[path = "../../native/src/window.rs"]
 mod window;
 

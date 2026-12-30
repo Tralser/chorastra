@@ -16,7 +16,7 @@ use crate::plans;
 use crate::send::files;
 use crate::text;
 
-const AGENT_PROVIDERS: [&str; 3] = ["agy", "claude", "codex"];
+pub const AGENT_PROVIDERS: [&str; 3] = ["agy", "claude", "codex"];
 const AGENT_EFFORTS: [&str; 4] = ["", "low", "medium", "high"];
 const ASK_EFFORTS: [&str; 6] = ["none", "low", "medium", "high", "xhigh", "max"];
 const HISTORY_BUDGETS: [&str; 5] = ["economico", "normal", "profundo", "economic", "deep"];

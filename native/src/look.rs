@@ -109,6 +109,7 @@ impl Sky {
         look.widgets.active.bg_stroke = Stroke::new(1.5_f32, self.star);
         let mut style = Style { visuals: look, ..Style::default() };
         style.spacing.item_spacing = Vec2::new(8.0, 6.0);
+        style.spacing.button_padding = Vec2::new(10.0, 4.0);
         style.spacing.scroll = egui::style::ScrollStyle::thin();
         style.text_styles.insert(egui::TextStyle::Body, text(15.5));
         style.text_styles.insert(egui::TextStyle::Button, text(14.5));

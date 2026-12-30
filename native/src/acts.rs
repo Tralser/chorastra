@@ -1,0 +1,373 @@
+//! What the window asks of the program. Each act runs in a thread of its own, and its answer comes back here.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::{Map, Value, json};
+
+use crate::api::{self, ApiAnswer, commands as listed, requests, uploads};
+use crate::messages::Texts;
+use crate::server::commands;
+use crate::server::http::Response;
+
+const IMAGE_MAX: u64 = 5_000_000;
+const TEXT_MAX: u64 = 200_000;
+
+/// What to ask, to whom and where.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Question {
+    pub project: String,
+    pub session: String,
+    pub text: String,
+    /// Nobody chosen is Chorastra's own choice.
+    pub to: Vec<String>,
+    pub attached: Vec<Attachment>,
+    /// With a folder, agents work in a copy of it.
+    pub folder: Option<PathBuf>,
+    /// Whether an agent writes at once or proposes first. Without a choice, as the project says.
+    pub edits: Option<bool>,
+}
+
+/// A file or an image that the program keeps, known by its content.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Attachment {
+    pub id: String,
+    pub name: String,
+    pub is_image: bool,
+}
+
+/// What an agent changed in its copy.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Changes {
+    pub folder: String,
+    pub files: Vec<ChangedFile>,
+    pub is_discarded: bool,
+    pub can_undo: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ChangedFile {
+    pub path: String,
+    pub status: String,
+    pub is_binary: bool,
+    pub plus: u64,
+    pub minus: u64,
+    pub blocks: Vec<Block>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Block {
+    pub id: i64,
+    pub header: String,
+    /// Each line after its sign.
+    pub lines: Vec<(char, String)>,
+}
+
+/// The blocks of each file to apply. A file without a list goes whole.
+pub type Selection = Vec<(String, Option<Vec<i64>>)>;
+
+pub enum Reply {
+    Done,
+    /// It spends quota: what it is, and what it will cost.
+    Confirm {
+        title: String,
+        preview: String,
+    },
+    /// What was kept, and why the rest was not.
+    Attached(Vec<Attachment>, Vec<String>),
+    Folder(PathBuf),
+    Changes(Changes),
+    /// What a decision about the changes left, and the changes as they are now.
+    Decided {
+        said: Vec<String>,
+        is_bad: bool,
+        now: Changes,
+    },
+}
+
+pub type Answer = Result<Reply, String>;
+
+fn texts(home: &Path) -> &'static Texts {
+    Texts::of(crate::config::language(home))
+}
+
+fn told<T>(home: &Path, answer: ApiAnswer<T>) -> Result<T, String> {
+    answer.map_err(|why| why.why(texts(home)))
+}
+
+/// Send a question. It goes on by itself, also when the window closes; the answer here is whether it was accepted.
+pub fn send(home: &Path, question: &Question, is_confirmed: bool) -> Answer {
+    let asked = asked(question, is_confirmed);
+    let answer = if question.folder.is_some() {
+        listed::run(home, &asked)
+    } else {
+        requests::ask(home, &asked).and_then(|words| commands::launch(home, &words))
+    };
+    outcome(home, &told(home, answer)?)
+}
+
+fn asked(question: &Question, is_confirmed: bool) -> Map<String, Value> {
+    let Question { project, session, text, to, attached, folder, edits } = question;
+    let mode = edits.map(|edits| if edits { "edit" } else { "ask" });
+    let of = |is_image: bool| attached.iter().filter(|one| one.is_image == is_image).map(|one| one.id.as_str()).collect::<Vec<_>>();
+    let asked = match folder {
+        None => {
+            let to = if to.is_empty() { &["auto".to_owned()][..] } else { to };
+            json!({"prompt": text, "providers": to, "project": project, "session": session, "images": of(true), "files": of(false)})
+        }
+        Some(folder) if to.len() > 1 => {
+            let args = json!({"folder": folder.to_string_lossy(), "task": text, "provider": to, "project": project, "session": session});
+            json!({"id": "duel", "args": args, "confirm": is_confirmed})
+        }
+        Some(folder) => {
+            let args = json!({"carpeta": folder.to_string_lossy(), "tarea_txt": text, "provider": to.first(), "proyecto": project, "session": session, "modo": mode});
+            json!({"id": "agent", "args": args, "confirm": is_confirmed})
+        }
+    };
+    asked.as_object().cloned().unwrap_or_default()
+}
+
+/// What a command answered: that it is on its way, what it will cost, or why it was refused.
+fn outcome(home: &Path, response: &Response) -> Answer {
+    let said: Value = serde_json::from_slice(&response.body).unwrap_or_default();
+    let word = |name: &str| said[name].as_str().unwrap_or_default().to_owned();
+    if response.status >= 400 || said["ok"] == false {
+        let why = [word("error"), last_lines(&word("out")), texts(home).get("error_generic").to_owned()];
+        return Err(why.into_iter().find(|why| !why.is_empty()).unwrap_or_default());
+    }
+    Ok(if said["confirm"] == true { Reply::Confirm { title: word("title"), preview: word("preview") } } else { Reply::Done })
+}
+
+fn last_lines(said: &str) -> String {
+    let lines: Vec<&str> = said.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
+    lines[lines.len().saturating_sub(3)..].join(" ")
+}
+
+pub fn stop(home: &Path, tasks: &[String]) -> Answer {
+    for task in tasks {
+        let asked = Map::from_iter([("task".to_owned(), Value::from(task.as_str()))]);
+        let answer = requests::cancel(home, &asked).and_then(|words| commands::run(home, &words));
+        outcome(home, &told(home, answer)?)?;
+    }
+    Ok(Reply::Done)
+}
+
+/// Let an agent do what it proposed, in a new copy.
+pub fn approve(home: &Path, task: &str) -> Answer {
+    let words = requests::approve_plan(home, &asked_about(task, json!({})));
+    outcome(home, &told(home, words.and_then(|words| commands::launch(home, &words)))?)
+}
+
+/// Keep some files for a question. A folder among them is where the agents will work.
+pub fn attach(home: &Path, paths: &[PathBuf]) -> Answer {
+    if let Some(folder) = paths.iter().find(|path| path.is_dir()) {
+        return Ok(Reply::Folder(folder.clone()));
+    }
+    let (mut kept, mut refused) = (Vec::new(), Vec::new());
+    for path in paths {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        match keep(home, path, &name) {
+            Ok(one) => kept.push(one),
+            Err(why) => refused.push(if why.starts_with(&name) { why } else { format!("{name}: {why}") }),
+        }
+    }
+    Ok(Reply::Attached(kept, refused))
+}
+
+fn keep(home: &Path, path: &Path, name: &str) -> Result<Attachment, String> {
+    let end = path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    let is_image = ["png", "jpg", "jpeg", "webp"].contains(&end.as_str());
+    let (limit, key) = if is_image { (IMAGE_MAX, "file_too_large_image") } else { (TEXT_MAX, "file_too_large_text") };
+    // Asked before reading it, because it can be of any size.
+    if path.metadata().map_err(|error| error.to_string())?.len() > limit {
+        return Err(texts(home).with(key, &[("name", name)]));
+    }
+    let content = std::fs::read(path).map_err(|error| error.to_string())?;
+    if is_image {
+        return keep_image(home, &content, name);
+    }
+    // The name travels with its marks escaped, as from the pages.
+    let kept = told(home, uploads::attach(home, Some(&name.replace('%', "%25")), None, &content))?;
+    Ok(Attachment { id: word(&kept["sha256_16"]), name: word(&kept["nombre"]), is_image })
+}
+
+fn keep_image(home: &Path, content: &[u8], name: &str) -> Result<Attachment, String> {
+    let kept = told(home, uploads::image(home, content))?;
+    Ok(Attachment { id: word(&kept["sha256_16"]), name: name.to_owned(), is_image: true })
+}
+
+/// Keep the image in the clipboard, if there is one.
+pub fn paste(home: &Path) -> Answer {
+    let Some(content) = crate::system::copied_image() else { return Ok(Reply::Done) };
+    let name = texts(home).get("screenshot_name");
+    if content.len() as u64 > IMAGE_MAX {
+        return Err(texts(home).with("file_too_large_image", &[("name", name)]));
+    }
+    Ok(Reply::Attached(vec![keep_image(home, &content, name)?], Vec::new()))
+}
+
+pub fn changes(home: &Path, task: &str) -> Answer {
+    read_changes(home, task).map(Reply::Changes)
+}
+
+fn read_changes(home: &Path, task: &str) -> Result<Changes, String> {
+    let found = told(home, api::review::changes(home, task))?;
+    let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let line = |line: &Value| (line[0].as_str().and_then(|sign| sign.chars().next()).unwrap_or(' '), word(&line[1]));
+    let block = |block: &Value| Block {
+        id: block["id"].as_i64().unwrap_or_default(),
+        header: word(&block["header"]),
+        lines: list(&block["lines"]).iter().map(line).collect(),
+    };
+    let file = |file: &Value| ChangedFile {
+        path: word(&file["path"]),
+        status: word(&file["status"]),
+        is_binary: file["binary"] == true,
+        plus: file["plus"].as_u64().unwrap_or_default(),
+        minus: file["minus"].as_u64().unwrap_or_default(),
+        blocks: list(&file["hunks"]).iter().map(block).collect(),
+    };
+    Ok(Changes {
+        folder: word(&found["folder"]),
+        files: list(&found["files"]).iter().map(file).collect(),
+        is_discarded: found["discarded"] == true,
+        can_undo: found["undo_available"] == true,
+    })
+}
+
+/// Write the chosen changes in the folder of the user. What cannot be written is told, and the rest can be undone.
+pub fn apply(home: &Path, task: &str, chosen: &Selection) -> Answer {
+    let chosen: Map<String, Value> = chosen.iter().map(|(path, blocks)| (path.clone(), json!(blocks))).collect();
+    let done = told(home, api::review::apply(home, &asked_about(task, json!({"selection": chosen}))))?;
+    let texts = texts(home);
+    let applied: Vec<String> = done["applied"].as_array().into_iter().flatten().map(word).collect();
+    let first = if applied.is_empty() {
+        texts.get("no_files_applied").to_owned()
+    } else {
+        let [count, plus, minus] = [applied.len().to_string(), done["plus"].to_string(), done["minus"].to_string()];
+        texts.with("applied_summary", &[("count", &count), ("files", &applied.join(", ")), ("plus", &plus), ("minus", &minus)])
+    };
+    decided(home, task, first, &done["conflicts"], "change_conflict")
+}
+
+pub fn discard(home: &Path, task: &str) -> Answer {
+    told(home, api::review::discard(home, &asked_about(task, json!({}))))?;
+    decided(home, task, texts(home).get("copy_discarded_unchanged").to_owned(), &Value::Null, "change_conflict")
+}
+
+/// Take back what was applied. What the user has changed since then stays.
+pub fn undo(home: &Path, task: &str) -> Answer {
+    let done = told(home, api::review::undo(home, &asked_about(task, json!({"confirm": true}))))?;
+    let first = texts(home).get("applied_changes_undone").to_owned();
+    let conflicts = done["conflicts"].as_array().into_iter().flatten();
+    let conflicts = conflicts.map(|one| json!({"path": one["path"], "reason": texts(home).get(why_kept(&one["reason"]))}));
+    decided(home, task, first, &conflicts.collect(), "undo_conflict_item")
+}
+
+/// The text for why a file was not taken back.
+fn why_kept(reason: &Value) -> &'static str {
+    match reason.as_str().unwrap_or_default() {
+        "modified_by_user" => "undo_reason_modified",
+        "deleted_by_user" => "undo_reason_deleted",
+        "recreated_by_user" => "undo_reason_recreated",
+        "replaced_with_dir" => "undo_reason_dir",
+        "missing_backup" => "undo_reason_missing_backup",
+        "write_failed" => "conflict_write",
+        _ => "undo_reason_already",
+    }
+}
+
+fn asked_about(task: &str, mut more: Value) -> Map<String, Value> {
+    more["task"] = task.into();
+    more.as_object().cloned().unwrap_or_default()
+}
+
+fn decided(home: &Path, task: &str, first: String, conflicts: &Value, key: &str) -> Answer {
+    let conflict = |one: &Value| texts(home).with(key, &[("path", &word(&one["path"])), ("reason", &word(&one["reason"]))]);
+    let conflicts: Vec<String> = conflicts.as_array().into_iter().flatten().map(conflict).collect();
+    let is_bad = !conflicts.is_empty();
+    Ok(Reply::Decided { said: std::iter::once(first).chain(conflicts).collect(), is_bad, now: read_changes(home, task)? })
+}
+
+fn word(value: &Value) -> String {
+    value.as_str().unwrap_or_default().to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::process::Command;
+
+    use super::*;
+
+    const CHANGE: &str = "a.txt\n<<<<<<< SEARCH\none\n=======\ntwo\n>>>>>>> REPLACE\n\nDone.";
+
+    /// A local model that always answers the same.
+    fn model() -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = BufReader::new(stream.unwrap());
+                let (mut line, mut length) = (String::new(), 0);
+                while stream.read_line(&mut line).unwrap_or_default() > 2 {
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                    line.clear();
+                }
+                let _ = stream.read_exact(&mut vec![0; length]);
+                let said =
+                    json!({"message": {"content": CHANGE}, "done": true, "prompt_eval_count": 2, "eval_count": 1}).to_string() + "\n";
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", said.len());
+                let _ = stream.get_mut().write_all((head + &said).as_bytes());
+            }
+        });
+        format!("http://{address}")
+    }
+
+    /// An agent changes a copy, and its change is applied, taken back and discarded.
+    #[test]
+    #[ignore = "CHORASTRA_TEST_COMMAND has to name the program that sends"]
+    fn the_folder_only_changes_when_the_user_says_so() {
+        let place = std::env::temp_dir().join(format!("chorastra-native-agent-{}", std::process::id()));
+        let (home, folder) = (place.join("home"), place.join("folder"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        let mine = json!({"name": "mine", "model": "mine", "style": "ollama", "vision": false, "url": model()});
+        std::fs::write(home.join("config.json"), json!({"language": "en", "local_models": [mine]}).to_string()).unwrap();
+        std::fs::write(folder.join("a.txt"), "one\n").unwrap();
+        let git = |words: &[&str]| assert!(Command::new("git").current_dir(&folder).args(words).output().unwrap().status.success());
+        git(&["init", "-q"]);
+        git(&["add", "a.txt"]);
+        git(&["-c", "user.name=a", "-c", "user.email=a@example.org", "commit", "-qm", "one"]);
+        let now = || std::fs::read_to_string(folder.join("a.txt")).unwrap().replace('\r', "");
+        let text = "change it".to_owned();
+        let (project, session, to) = ("garden".to_owned(), "one".to_owned(), vec!["mine".to_owned()]);
+        let question = Question { project, session, text, to, folder: Some(folder.clone()), edits: Some(true), ..Question::default() };
+        let first = send(&home, &question, false);
+        assert!(matches!(first, Ok(Reply::Confirm { .. })), "{:?}", first.err());
+        assert!(matches!(send(&home, &question, true), Ok(Reply::Done)));
+
+        let task = || {
+            let db = crate::db::Db::open(&home.join("chorastra.db"), 1000).ok()?;
+            let rows = db.query("SELECT id FROM tasks WHERE status='completed'", &[]).ok()?;
+            rows.first().map(|row| row[0].text().to_owned())
+        };
+        let wait = std::time::Duration::from_millis(100);
+        let task = (0..300).find_map(|_| task().or_else(|| (std::thread::sleep(wait), None).1)).unwrap();
+        let Ok(Reply::Changes(found)) = changes(&home, &task) else { panic!("no changes") };
+        assert_eq!((found.files.len(), found.files[0].path.as_str(), found.can_undo, now().as_str()), (1, "a.txt", false, "one\n"));
+        let decided = |answer: Answer| match answer {
+            Ok(Reply::Decided { said, is_bad, now }) => (is_bad, now.can_undo, now.is_discarded, said.len()),
+            _ => panic!("not decided"),
+        };
+        assert_eq!(decided(apply(&home, &task, &vec![("a.txt".into(), None)])), (false, true, false, 1));
+        assert_eq!(now(), "two\n");
+        assert_eq!(decided(undo(&home, &task)), (false, false, false, 1));
+        assert_eq!(now(), "one\n");
+        assert_eq!(decided(discard(&home, &task)), (false, false, true, 1));
+        assert_eq!(now(), "one\n");
+        std::fs::remove_dir_all(place).unwrap();
+    }
+}

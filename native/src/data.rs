@@ -1,20 +1,22 @@
 //! What the window shows, read again in the background whenever it may have changed, so that drawing never waits for the disk.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use serde_json::{Map, Value, json};
+use serde_json::Value;
 
-use crate::api::{self, ApiAnswer, Surroundings, requests, streams};
+use crate::acts;
+use crate::api::{self, Surroundings, requests, streams};
 use crate::commands::show::without_proposals;
 use crate::db::Db;
+use crate::json::is_set;
 use crate::messages::Texts;
+use crate::permissions;
 use crate::server::access::AccessCache;
-use crate::server::commands;
-use crate::server::http::Response;
 use crate::server::live::Live;
 use crate::server::readiness::LocalReadiness;
 
@@ -22,6 +24,8 @@ const EVERY: Duration = Duration::from_millis(1200);
 /// While somebody answers, what they write is read more often.
 const LIVELY: Duration = Duration::from_millis(250);
 const VOICES_EVERY: Duration = Duration::from_secs(4);
+/// The last things that an agent did, which is what the window shows while it works.
+const STEPS: usize = 6;
 
 #[derive(Clone, PartialEq, Eq, Default)]
 pub struct Chat {
@@ -62,6 +66,12 @@ pub struct Turn {
     pub id: String,
     pub at: f64,
     pub asked: String,
+    /// It worked in a copy of a folder, and left changes to review.
+    pub is_agent: bool,
+    /// It only proposed what to do, and waits for leave to do it.
+    pub is_proposal: bool,
+    /// The text for what became of its changes.
+    pub fate: Option<&'static str>,
     /// The turns of one duel are one column of the score.
     pub duel: Option<String>,
     pub answers: Vec<Answer>,
@@ -77,16 +87,10 @@ pub struct Voice {
     pub model: String,
     /// The text that says why it cannot answer now.
     pub trouble: Option<&'static str>,
-}
-
-/// What to ask, to whom and where.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Question {
-    pub project: String,
-    pub session: String,
-    pub text: String,
-    /// Nobody chosen is Chorastra's own choice.
-    pub to: Vec<String>,
+    /// It can work in a folder.
+    pub is_agent: bool,
+    /// Its place when Chorastra chooses the agent. Without one, it is not chosen.
+    pub turn: Option<f64>,
 }
 
 #[derive(Clone, PartialEq, Default)]
@@ -96,13 +100,16 @@ pub struct Shown {
     pub voices: Vec<Voice>,
     pub chats: Vec<Chat>,
     pub open: Option<(String, String)>,
+    /// Whether the agents of the open project write without proposing first.
+    pub edits: bool,
     pub turns: Vec<Turn>,
     pub trouble: Option<String>,
 }
 
 pub struct Reader {
     shown: Arc<Mutex<Arc<Shown>>>,
-    wanted: Sender<(String, String)>,
+    /// The chat to open, or nothing to read the same one again.
+    asked: Sender<Option<(String, String)>>,
     home: PathBuf,
     wake: Arc<dyn Fn() + Send + Sync>,
     pub is_hidden: Arc<AtomicBool>,
@@ -111,12 +118,12 @@ pub struct Reader {
 impl Reader {
     pub fn start(home: PathBuf, wake: impl Fn() + Send + Sync + 'static) -> Self {
         let shown = Arc::new(Mutex::new(Arc::new(Shown::default())));
-        let (wanted, asked) = channel();
+        let (sender, asked) = channel();
         let (place, wake, is_hidden) =
             (Arc::clone(&shown), Arc::new(wake) as Arc<dyn Fn() + Send + Sync>, Arc::new(AtomicBool::new(false)));
         let (own, wakes, hidden) = (home.clone(), Arc::clone(&wake), Arc::clone(&is_hidden));
         std::thread::spawn(move || keep_reading(&own, &asked, &place, &*wakes, &hidden));
-        Self { shown, wanted, home, wake, is_hidden }
+        Self { shown, asked: sender, home, wake, is_hidden }
     }
 
     pub fn shown(&self) -> Arc<Shown> {
@@ -124,39 +131,16 @@ impl Reader {
     }
 
     pub fn open(&self, project: &str, session: &str) {
-        let _ = self.wanted.send((project.to_owned(), session.to_owned()));
+        let _ = self.asked.send(Some((project.to_owned(), session.to_owned())));
     }
 
-    /// Send a question. It goes on by itself, also when the window closes; the answer here is whether it was accepted.
-    pub fn send(&self, question: &Question) -> Receiver<Result<(), String>> {
-        let to = if question.to.is_empty() { vec!["auto".to_owned()] } else { question.to.clone() };
-        let asked = json!({"prompt": question.text, "providers": to, "project": question.project, "session": question.session});
-        self.act(question.clone(), asked, |home, asked| commands::launch(home, &requests::ask(home, asked)?))
-    }
-
-    pub fn stop(&self, project: &str, session: &str, task: &str) -> Receiver<Result<(), String>> {
-        let place = Question { project: project.into(), session: session.into(), text: String::new(), to: Vec::new() };
-        self.act(place, json!({"task": task}), |home, asked| commands::run(home, &requests::cancel(home, asked)?))
-    }
-
-    fn act(
-        &self,
-        place: Question,
-        asked: Value,
-        run: fn(&Path, &Map<String, Value>) -> ApiAnswer<Response>,
-    ) -> Receiver<Result<(), String>> {
+    /// Do something in a thread of its own. Then the open chat is read again at once.
+    pub fn act(&self, run: impl FnOnce(&Path) -> acts::Answer + Send + 'static) -> Receiver<acts::Answer> {
         let (said, answer) = channel();
-        let (home, wake, wanted) = (self.home.clone(), Arc::clone(&self.wake), self.wanted.clone());
+        let (home, wake, asked) = (self.home.clone(), Arc::clone(&self.wake), self.asked.clone());
         std::thread::spawn(move || {
-            let done = asked.as_object().map(|asked| run(&home, asked));
-            let texts = Texts::of(crate::config::language(&home));
-            let done = match done {
-                Some(Ok(response)) if response.status < 400 => Ok(()),
-                Some(Ok(response)) => Err(reason(&response)),
-                Some(Err(why)) => Err(why.why(texts)),
-                None => Ok(()),
-            };
-            let _ = wanted.send((place.project, place.session)); // read it again at once
+            let done = run(&home);
+            let _ = asked.send(None);
             let _ = said.send(done);
             wake();
         });
@@ -164,18 +148,13 @@ impl Reader {
     }
 }
 
-/// What a command said when it did not go well.
-fn reason(response: &Response) -> String {
-    let said: Value = serde_json::from_slice(&response.body).unwrap_or_default();
-    said["out"].as_str().or_else(|| said["error"].as_str()).unwrap_or_default().to_owned()
-}
-
-fn keep_reading(home: &Path, asked: &Receiver<(String, String)>, place: &Mutex<Arc<Shown>>, wake: &dyn Fn(), hidden: &AtomicBool) {
+fn keep_reading(home: &Path, asked: &Receiver<Option<(String, String)>>, place: &Mutex<Arc<Shown>>, wake: &dyn Fn(), hidden: &AtomicBool) {
     crate::db::prepare_home(home);
     let access = Arc::new(AccessCache::default());
     let live = Live::new(home, Arc::new(LocalReadiness::default()), Arc::clone(&access));
     let around = Around { home: home.to_path_buf(), access, live };
     let (mut open, mut last, mut voices, mut voices_at) = (None, None::<Shown>, Vec::new(), None::<Instant>);
+    let mut steps = Steps::new();
     loop {
         if voices_at.is_none_or(|at| at.elapsed() > VOICES_EVERY) && !(hidden.load(Ordering::Relaxed) && voices_at.is_some()) {
             // The chats do not wait for the first reading, which asks the local models whether they are there.
@@ -185,7 +164,7 @@ fn keep_reading(home: &Path, asked: &Receiver<(String, String)>, place: &Mutex<A
                 voices_at = Some(Instant::now());
             }
         }
-        let now = Shown { voices: voices.clone(), ..look(&around, &mut open) };
+        let now = Shown { voices: voices.clone(), ..look(&around, &mut open, &mut steps) };
         let is_first = last.is_none();
         let is_lively = now.turns.iter().any(Turn::is_working);
         if last.as_ref() != Some(&now) {
@@ -203,14 +182,21 @@ fn keep_reading(home: &Path, asked: &Receiver<(String, String)>, place: &Mutex<A
             EVERY
         };
         match asked.recv_timeout(patience) {
-            Ok(chat) => open = Some(asked.try_iter().last().unwrap_or(chat)),
+            Ok(chat) => {
+                if let Some(chat) = std::iter::once(chat).chain(asked.try_iter()).flatten().last() {
+                    open = Some(chat);
+                }
+            }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
         }
     }
 }
 
-fn look(around: &Around, open: &mut Option<(String, String)>) -> Shown {
+/// How far the file of each agent was read, and the last things that it did.
+type Steps = HashMap<String, (String, Vec<String>)>;
+
+fn look(around: &Around, open: &mut Option<(String, String)>, steps: &mut Steps) -> Shown {
     let texts = Texts::of(crate::config::language(&around.home));
     let ask = |path: &str, chat: &(String, String)| {
         let field = |name: &str| match name {
@@ -228,25 +214,41 @@ fn look(around: &Around, open: &mut Option<(String, String)>) -> Shown {
         *open = chats.first().map(|chat| (chat.project.clone(), chat.session.clone()));
     }
     let (turns, trouble) = match open.as_ref().map(|chat| ask("/api/session", chat)) {
-        Some(Ok(list)) => (follow(around, turns_of(&list)), None),
+        Some(Ok(list)) => (follow(around, turns_of(&list), steps), None),
         Some(Err(why)) => (Vec::new(), Some(why)),
         None => (Vec::new(), None),
     };
-    Shown { is_read: true, chats, open: open.clone(), turns, trouble, voices: Vec::new() }
+    let edits = open.as_ref().is_some_and(|(project, _)| {
+        permissions::read(&around.home).is_some_and(|rules| permissions::of(&rules, project)["modo"] == "edicion")
+    });
+    Shown { is_read: true, chats, open: open.clone(), edits, turns, trouble, voices: Vec::new() }
 }
 
 /// The turns, with what those who are still answering have written until now.
-fn follow(around: &Around, mut turns: Vec<Turn>) -> Vec<Turn> {
+fn follow(around: &Around, mut turns: Vec<Turn>, steps: &mut Steps) -> Vec<Turn> {
     if !turns.iter().any(Turn::is_working) {
+        steps.clear();
         return turns;
     }
     let Ok(session) = api::open_session(&around.home) else { return turns };
     for turn in turns.iter_mut().filter(|turn| turn.is_working()) {
+        if turn.is_agent {
+            let (read, last) = steps.entry(turn.id.clone()).or_default();
+            if let Ok(new) = streams::agent(&session, &around.home, &turn.id, read) {
+                *read = new["offset"].to_string();
+                last.extend(new["lines"].as_array().into_iter().flatten().map(text));
+                last.drain(..last.len().saturating_sub(STEPS));
+            }
+            if let Some(answer) = turn.answers.iter_mut().rfind(|answer| answer.state == State::Working) {
+                answer.said = last.join("\n");
+            }
+            continue;
+        }
         let Ok(live) = streams::question(&session, &around.home, &turn.id) else { continue };
         for part in live["attempts"].as_array().map(Vec::as_slice).unwrap_or_default() {
             if let Some(answer) = turn.answers.iter_mut().find(|answer| part["id"] == answer.id.as_str() && answer.state == State::Working)
             {
-                answer.said = without_proposals(&text(&part["text"]));
+                answer.said = spoken(&text(&part["text"]));
             }
         }
     }
@@ -266,9 +268,15 @@ fn voices_of(around: &Around) -> Vec<Voice> {
                 None if voice["local_ready"] == false && voice["exclusive_local"] != true => Some("model_pref_offline"),
                 None => None,
             };
+            let (name, is_paid) = (text(&voice["name"]), voice["commercial"].as_bool().unwrap_or_default());
+            let is_agent = !is_paid || requests::AGENT_PROVIDERS.contains(&name.as_str());
+            let is_held = voice["in_auto"] == false || voice["reserve"] == true || voice["quota_needs_confirmation"] == true;
+            let is_free = is_agent && trouble.is_none() && !(is_paid && is_held);
             Voice {
-                name: text(&voice["name"]),
-                is_paid: voice["commercial"].as_bool().unwrap_or_default(),
+                is_agent,
+                turn: is_free.then(|| voice["turn"].as_f64().unwrap_or_default()),
+                name,
+                is_paid,
                 left: voice["remaining"].as_f64(),
                 model: text(&voice["default_model"]),
                 trouble,
@@ -277,6 +285,11 @@ fn voices_of(around: &Around) -> Vec<Voice> {
         .collect();
     voices.sort_by_key(|voice| !voice.is_paid);
     voices
+}
+
+/// An answer that is only something to remember is shown as it is.
+fn spoken(said: &str) -> String {
+    Some(without_proposals(said)).filter(|shown| !shown.trim().is_empty()).unwrap_or_else(|| said.to_owned())
 }
 
 fn text(value: &Value) -> String {
@@ -307,15 +320,29 @@ fn turns_of(list: &Value) -> Vec<Turn> {
     let turn = |turn: &Value| Turn {
         id: text(&turn["id"]),
         at: turn["created_at"].as_f64().unwrap_or_default(),
-        asked: text(&turn["objective"]),
+        // The plan that was approved is already in the turn before.
+        asked: text(&turn["objective"]).split("\n\nApproved plan:\n").next().unwrap_or_default().to_owned(),
+        is_agent: turn["kind"] == "agent",
+        is_proposal: turn["kind"] == "agent" && turn["status"] == "completed" && turn["orq"]["modo"] != "edicion",
+        fate: fate_of(&turn["orq"]),
         duel: turn["orq"]["duel"].as_str().map(str::to_owned),
         answers: turn["attempts"].as_array().map(Vec::as_slice).unwrap_or_default().iter().map(answer_of).collect(),
     };
     list.iter().map(turn).collect()
 }
 
+fn fate_of(about: &Value) -> Option<&'static str> {
+    if is_set(Some(&about["discarded"])) {
+        Some("discarded")
+    } else if is_set(Some(&about["undone"]["undone"])) {
+        Some("undone_badge")
+    } else {
+        is_set(Some(&about["applied"])).then_some("duel_applied")
+    }
+}
+
 fn answer_of(attempt: &Value) -> Answer {
-    let said = [without_proposals(&text(&attempt["output"])), text(&attempt["error"])];
+    let said = [spoken(&text(&attempt["output"])), text(&attempt["error"])];
     Answer {
         id: text(&attempt["id"]),
         provider: text(&attempt["provider"]),

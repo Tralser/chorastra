@@ -1,14 +1,24 @@
 //! Where a question is written, and who will answer it.
 
+use std::cmp::Ordering;
+use std::path::PathBuf;
+
 use eframe::egui::{
-    Align, Align2, Button, CursorIcon, Id, Key, KeyboardShortcut, Layout, Margin, Modifiers, PointerButton, RichText, Rounding, ScrollArea,
-    Sense, Stroke, TextEdit, Ui, Vec2, WidgetInfo, WidgetType, vec2,
+    Align, Align2, Button, CursorIcon, Id, Key, KeyboardShortcut, Label, Layout, Margin, Modifiers, PointerButton, RichText, Rounding,
+    ScrollArea, Sense, Stroke, TextEdit, Ui, Vec2, WidgetInfo, WidgetType, vec2,
 };
 
-use crate::data::{Question, Shown, Voice};
+use crate::acts::{Attachment, Question};
+use crate::data::{Shown, Voice};
 use crate::look::{self, Sky};
 use crate::messages::Texts;
 use crate::score::name_of;
+use crate::system;
+
+const IMAGES: usize = 4;
+const FILES: usize = 5;
+/// How many agents can do the same task, each in its copy.
+const DUEL: std::ops::RangeInclusive<usize> = 2..=3;
 
 /// What is being written in a chat. Each one keeps its own.
 #[derive(Default)]
@@ -18,19 +28,59 @@ pub struct Draft {
     pub is_council: bool,
     /// Nobody is Chorastra's own choice.
     pub to: Vec<String>,
+    pub attached: Vec<Attachment>,
+    /// With a folder, agents work in a copy of it.
+    pub folder: Option<PathBuf>,
+    /// Whether an agent writes at once or proposes first. Without a choice, as the project says.
+    pub edits: Option<bool>,
 }
 
 impl Draft {
     /// What would be sent, or the text that says what is missing.
-    pub fn question(&self, project: &str, session: &str) -> Result<Question, &'static str> {
+    pub fn question(&self, project: &str, session: &str, voices: &[Voice]) -> Result<Question, &'static str> {
         let text = self.text.trim();
         if text.is_empty() {
             return Err("ui_err_prompt_empty");
         }
-        if self.is_council && self.to.len() < 2 {
+        if self.is_council && self.folder.is_none() && self.to.len() < 2 {
             return Err("model_pref_council_hint");
         }
-        Ok(Question { project: project.into(), session: session.into(), text: text.into(), to: self.to.clone() })
+        let mut to = self.to.clone();
+        if self.folder.is_some() {
+            if !self.attached.is_empty() {
+                return Err("agent_takes_no_files");
+            }
+            if self.is_council && !DUEL.contains(&to.len()) {
+                return Err("duel_pick");
+            }
+            if to.is_empty() {
+                to.push(next_agent(voices).ok_or("no_agent_installed")?.name.clone());
+            }
+        }
+        let (attached, folder) = (self.attached.clone(), self.folder.clone());
+        Ok(Question { project: project.into(), session: session.into(), text: text.into(), to, attached, folder, edits: self.edits })
+    }
+
+    /// Whether the question that was sent is the one that is still written here.
+    pub fn is_same(&self, sent: &Question) -> bool {
+        self.text.trim() == sent.text && self.attached == sent.attached
+    }
+
+    /// Add what was kept. When there are too many, the text that says so.
+    pub fn attach(&mut self, kept: Vec<Attachment>) -> Option<&'static str> {
+        let mut trouble = None;
+        for one in kept {
+            let (limit, key) = if one.is_image { (IMAGES, "max_images") } else { (FILES, "max_text_files") };
+            if self.attached.iter().any(|known| known.id == one.id) {
+                continue;
+            }
+            if self.attached.iter().filter(|known| known.is_image == one.is_image).count() < limit {
+                self.attached.push(one);
+            } else {
+                trouble = Some(key);
+            }
+        }
+        trouble
     }
 
     /// One more, or one less, in a council. Otherwise there is only one, and pressing it again leaves the choice to Chorastra.
@@ -54,9 +104,28 @@ impl Draft {
     }
 }
 
+fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect()
+}
+
+/// The agent whose quota is worth spending now, and a local one when no other can work.
+fn next_agent(voices: &[Voice]) -> Option<&Voice> {
+    let is_before = |one: &&Voice, other: &&Voice| {
+        let left = |voice: &Voice| voice.left.unwrap_or(50.0);
+        let paid = other.is_paid.cmp(&one.is_paid);
+        let turn = one.turn.partial_cmp(&other.turn).unwrap_or(Ordering::Equal);
+        paid.then(turn).then(left(other).total_cmp(&left(one)))
+    };
+    voices.iter().filter(|voice| voice.turn.is_some() && voice.name != "codex").min_by(is_before)
+}
+
 pub enum Act {
     Send,
     Stop,
+    Choose(system::Wanted),
+    /// The answer to what the question will cost.
+    Spend(bool),
 }
 
 pub struct Composer<'a> {
@@ -66,6 +135,8 @@ pub struct Composer<'a> {
     pub locals: &'a [String],
     pub is_sending: bool,
     pub notice: Option<&'a str>,
+    /// What the question will cost, when it has to be accepted before.
+    pub cost: Option<(&'a str, &'a str)>,
 }
 
 /// The field of the message, to give it the keyboard.
@@ -76,11 +147,16 @@ pub fn field() -> Id {
 impl Composer<'_> {
     pub fn show(&self, ui: &mut Ui, draft: &mut Draft) -> Option<Act> {
         let mut act = None;
+        if draft.folder.is_some() && !self.shown.voices.is_empty() {
+            draft.to.retain(|name| self.shown.voices.iter().any(|voice| voice.is_agent && voice.name == *name));
+        }
+        let is_dropping = ui.input(|input| !input.raw.hovered_files.is_empty());
         // Enter sends, and with Shift it starts a new line.
         let is_writing = ui.memory(|memory| memory.has_focus(field()));
         let is_enter = is_writing && ui.input_mut(|input| !input.modifiers.any() && input.consume_key(Modifiers::NONE, Key::Enter));
         ScrollArea::vertical().id_salt("message-lines").max_height(168.0).show(ui, |ui| {
-            let hint = RichText::new(self.texts.get("prompt_chat")).color(self.sky.faint);
+            let hint =
+                RichText::new(self.texts.get(if draft.folder.is_some() { "prompt_agent" } else { "prompt_chat" })).color(self.sky.faint);
             let edit = TextEdit::multiline(&mut draft.text)
                 .id(field())
                 .hint_text(hint)
@@ -94,11 +170,17 @@ impl Composer<'_> {
                 label: Some(self.texts.get("message").to_owned()),
                 ..WidgetInfo::text_edit(true, "", &draft.text)
             });
+            if is_dropping {
+                ui.painter().rect_stroke(edit.rect, Rounding::same(7.0), Stroke::new(2.0_f32, self.sky.star));
+            }
         });
+        if let Some((title, preview)) = self.cost {
+            return self.ask_cost(ui, title, preview).map(Act::Spend);
+        }
         if let Some(notice) = self.notice {
             ui.colored_label(self.sky.bad, notice);
         }
-        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| act = self.around(ui, draft));
         ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
             ui.allocate_ui_with_layout(vec2(176.0, 32.0), Layout::right_to_left(Align::Center), |ui| {
                 ui.set_min_width(176.0); // the names stay where they are when the button to stop appears
@@ -121,23 +203,101 @@ impl Composer<'_> {
         act
     }
 
+    fn ask_cost(&self, ui: &mut Ui, title: &str, preview: &str) -> Option<bool> {
+        ui.add_space(4.0);
+        ui.label(RichText::new(title).font(look::strong(15.5)));
+        ScrollArea::vertical().id_salt("cost").max_height(150.0).show(ui, |ui| {
+            ui.add(Label::new(RichText::new(preview).font(look::text(14.5)).color(self.sky.muted)).wrap());
+        });
+        ui.add_space(4.0);
+        let answer = ui.horizontal(|ui| {
+            let spend = RichText::new(self.texts.get("confirm_and_spend")).font(look::strong(15.0)).color(self.sky.ground);
+            let spend = ui.add_enabled(!self.is_sending, Button::new(spend).fill(self.sky.ink).min_size(vec2(84.0, 32.0)));
+            let cancel = ui.add(Button::new(RichText::new(self.texts.get("cancel")).font(look::strong(15.0))).min_size(vec2(84.0, 32.0)));
+            let is_escape = ui.input(|input| input.key_pressed(Key::Escape));
+            if spend.clicked() { Some(true) } else { (cancel.clicked() || is_escape).then_some(false) }
+        });
+        answer.inner
+    }
+
+    /// What goes with the message: files, images, and the folder where the agents will work.
+    fn around(&self, ui: &mut Ui, draft: &mut Draft) -> Option<Act> {
+        let mut act = None;
+        let quiet = |text: &str| Button::new(RichText::new(text).font(look::text(14.0)).color(self.sky.muted)).frame(false);
+        if draft.folder.is_none() && system::HAS_DIALOGS {
+            let attach = ui.add(quiet(self.texts.get("attach_files"))).on_hover_cursor(CursorIcon::PointingHand);
+            if attach.on_hover_text(self.texts.get("attachment_formats")).clicked() {
+                act = Some(Act::Choose(system::Wanted::Files));
+            }
+        }
+        let folder = draft.folder.as_ref().map(|folder| (folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy(), folder));
+        if system::HAS_DIALOGS || folder.is_some() {
+            let label = folder.as_ref().map_or(self.texts.get("choose_folder_cap").into(), |(name, _)| {
+                format!("{}: {name}", capital(self.texts.get("cmd_field_folder")))
+            });
+            let choose = ui.add_enabled(system::HAS_DIALOGS, quiet(&label)).on_hover_cursor(CursorIcon::PointingHand);
+            let about = self.texts.get("agent_folder_tooltip");
+            let about = folder.as_ref().map_or(about.to_owned(), |(_, path)| format!("{about}\n{}", path.display()));
+            if choose.on_hover_text(about).clicked() {
+                act = Some(Act::Choose(system::Wanted::Folder));
+            }
+        }
+        if folder.is_some() && self.remove(ui, self.texts.get("agent_folder")) {
+            draft.folder = None;
+        }
+        if draft.folder.is_some() && !draft.is_council {
+            let mut edits = draft.edits.unwrap_or(self.shown.edits);
+            let label = RichText::new(self.texts.get("agent_edits_at_once")).font(look::text(14.0)).color(self.sky.muted);
+            if ui.checkbox(&mut edits, label).on_hover_text(self.texts.get("perm_help_edit")).changed() {
+                draft.edits = Some(edits);
+            }
+        }
+        let mut gone = None;
+        for (at, one) in draft.attached.iter().enumerate() {
+            ui.label(RichText::new(&one.name).font(look::strong(14.0)));
+            if self.remove(ui, &one.name) {
+                gone = Some(at);
+            }
+        }
+        if let Some(gone) = gone {
+            draft.attached.remove(gone);
+        }
+        act
+    }
+
+    fn remove(&self, ui: &mut Ui, name: &str) -> bool {
+        let label = self.texts.with("remove_item", &[("name", name)]);
+        let cross = ui.add(Button::new(RichText::new("×").font(look::strong(16.0)).color(self.sky.muted)).frame(false));
+        cross.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
+        cross.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(&label).clicked()
+    }
+
     fn who(&self, ui: &mut Ui, draft: &mut Draft) {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        let is_agent = draft.folder.is_some();
         let auto = self.texts.get("auto");
-        if self.chip(ui, None, auto, draft.to.is_empty() && !draft.is_council, self.texts.get("auto_chat_desc")) {
+        if self.chip(
+            ui,
+            None,
+            auto,
+            draft.to.is_empty() && !draft.is_council,
+            self.texts.get(if is_agent { "auto_agent_desc" } else { "auto_chat_desc" }),
+        ) {
             draft.set_council(false);
             draft.to.clear();
         }
-        for voice in &self.shown.voices {
+        for voice in self.shown.voices.iter().filter(|voice| voice.is_agent || !is_agent) {
             let is_chosen = draft.to.contains(&voice.name);
             if self.chip(ui, Some(voice), &name_of(&voice.name), is_chosen, &self.about(voice)) && (voice.trouble.is_none() || is_chosen) {
                 draft.press(&voice.name);
             }
         }
         if self.shown.voices.len() > 1 {
-            let label = self.texts.get("console_mode_council");
-            let label = label.chars().take(1).flat_map(char::to_uppercase).chain(label.chars().skip(1)).collect::<String>();
-            if self.chip(ui, None, &label, draft.is_council, self.texts.get("console_mode_council_detail")) {
+            let (label, about) =
+                if is_agent { ("duel_several", "duel_hint") } else { ("console_mode_council", "console_mode_council_detail") };
+            let label = self.texts.get(label);
+            let label = capital(label);
+            if self.chip(ui, None, &label, draft.is_council, self.texts.get(about)) {
                 draft.set_council(!draft.is_council);
             }
         }
@@ -201,7 +361,7 @@ impl Composer<'_> {
 mod tests {
     use eframe::egui::{CentralPanel, Context, Event, Key, Modifiers, RawInput};
 
-    use super::{Act, Composer, Draft, Shown, Texts, field, look};
+    use super::{Act, Attachment, Composer, Draft, Shown, Texts, Voice, field, look};
 
     #[test]
     fn enter_sends_and_with_shift_it_starts_a_line() {
@@ -212,8 +372,15 @@ mod tests {
         let mut frame = |events: Vec<Event>, modifiers: Modifiers| {
             let mut act = None;
             let _ = ctx.run(RawInput { events, modifiers, focused: true, ..RawInput::default() }, |ctx| {
-                let composer =
-                    Composer { sky: &look::SKIES[0], texts: Texts::of("en"), shown: &shown, locals: &[], is_sending: false, notice: None };
+                let composer = Composer {
+                    sky: &look::SKIES[0],
+                    texts: Texts::of("en"),
+                    shown: &shown,
+                    locals: &[],
+                    is_sending: false,
+                    notice: None,
+                    cost: None,
+                };
                 CentralPanel::default().show(ctx, |ui| act = composer.show(ui, &mut draft));
             });
             (matches!(act, Some(Act::Send)), draft.text.clone())
@@ -226,20 +393,55 @@ mod tests {
     }
 
     #[test]
+    fn each_file_goes_once_and_no_more_than_fit() {
+        let file = |id: usize, is_image| Attachment { id: id.to_string(), name: id.to_string(), is_image };
+        let mut draft = Draft::default();
+        assert_eq!(draft.attach((0..4).map(|id| file(id, true)).collect()), None);
+        assert_eq!(draft.attach(vec![file(0, true), file(9, false)]), None);
+        assert_eq!(draft.attach(vec![file(5, true)]), Some("max_images"));
+        assert_eq!(draft.attach((10..15).map(|id| file(id, false)).collect()), Some("max_text_files"));
+        assert_eq!(draft.attached.len(), 9);
+    }
+
+    #[test]
+    fn a_folder_goes_to_the_agent_whose_turn_it_is() {
+        let voice = |name: &str, is_paid, turn, left| Voice { name: name.into(), is_paid, turn, left, is_agent: true, ..Voice::default() };
+        let mut voices = vec![
+            voice("mine", false, Some(0.0), None),
+            voice("claude", true, Some(2.0), Some(90.0)),
+            voice("agy", true, Some(1.0), Some(10.0)),
+        ];
+        let mut draft = Draft { text: "fix".into(), folder: Some("folder".into()), ..Draft::default() };
+        let file = |id: usize| Attachment { id: id.to_string(), name: "a.txt".into(), is_image: false };
+        let to = |draft: &Draft, voices: &[Voice]| draft.question("p", "s", voices).map(|question| question.to.join(" "));
+        assert_eq!(to(&draft, &voices), Ok("agy".into()));
+        voices[2].turn = Some(2.0);
+        assert_eq!(to(&draft, &voices), Ok("claude".into()));
+        voices.truncate(1);
+        assert_eq!(to(&draft, &voices), Ok("mine".into()));
+        assert_eq!(to(&draft, &[]), Err("no_agent_installed"));
+        draft.attached = vec![file(0)];
+        assert_eq!(to(&draft, &voices), Err("agent_takes_no_files"));
+        draft.attached.clear();
+        draft.is_council = true;
+        assert_eq!(to(&draft, &voices), Err("duel_pick"));
+    }
+
+    #[test]
     fn one_answers_unless_it_is_a_council() {
         let mut draft = Draft { text: " how? \n".into(), ..Draft::default() };
-        assert_eq!(draft.question("p", "s").map(|question| (question.text, question.to)), Ok(("how?".into(), vec![])));
+        assert_eq!(draft.question("p", "s", &[]).map(|question| (question.text, question.to)), Ok(("how?".into(), vec![])));
         draft.press("claude");
         draft.press("agy");
         assert_eq!(draft.to, ["agy"]);
         draft.set_council(true);
-        assert_eq!(draft.question("p", "s"), Err("model_pref_council_hint"));
+        assert_eq!(draft.question("p", "s", &[]), Err("model_pref_council_hint"));
         draft.press("claude");
-        assert_eq!(draft.question("p", "s").map(|question| question.to), Ok(vec!["agy".into(), "claude".into()]));
+        assert_eq!(draft.question("p", "s", &[]).map(|question| question.to), Ok(vec!["agy".into(), "claude".into()]));
         draft.set_council(false);
         draft.press("agy");
         assert!(draft.to.is_empty());
         draft.text = " \n".into();
-        assert_eq!(draft.question("p", "s"), Err("ui_err_prompt_empty"));
+        assert_eq!(draft.question("p", "s", &[]), Err("ui_err_prompt_empty"));
     }
 }

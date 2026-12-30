@@ -35,6 +35,8 @@
   "agent_repair_ready_hint": "Prompt de reparación cargado en modo Agente. Revísalo y envíalo cuando quieras.",
   "agent_repair_same_copy_hint": "Prompt de reparación cargado sobre la misma copia de trabajo. Revísalo y envíalo cuando quieras.",
   "agent_start_error": "error al lanzar agente",
+  "agent_edits_at_once": "Editar sin proponer antes",
+  "agent_takes_no_files": "Los agentes trabajan con los archivos de la carpeta: quita los adjuntos o la carpeta.",
   "agent_task": "tarea del agente",
   "agent_task_placeholder": "tarea para el agente en esa carpeta…",
   "agent_working_copy": "{who} trabaja en la copia de la carpeta",

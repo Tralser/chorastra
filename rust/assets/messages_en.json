@@ -35,6 +35,8 @@
   "agent_repair_ready_hint": "Repair prompt loaded in Agent mode. Review and send when ready.",
   "agent_repair_same_copy_hint": "Repair prompt loaded for the same working copy. Review and send when ready.",
   "agent_start_error": "could not start the agent",
+  "agent_edits_at_once": "Edit without proposing first",
+  "agent_takes_no_files": "Agents work with the files in the folder: remove the attachments, or the folder.",
   "agent_task": "agent task",
   "agent_task_placeholder": "task for the agent in that folder…",
   "agent_working_copy": "{who} is working in a copy of the folder",

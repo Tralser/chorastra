@@ -13,10 +13,15 @@ Enter sends, and Shift+Enter starts a new line. Below the message is everyone wh
 each quota: choose one, leave it to Auto, or press Council to ask several at once. A question goes on by itself, also when
 the window closes. `+` starts a chat in a project, and Ctrl+N in the open one.
 
+Attach files and images with the button, by dropping them on the window, or by pasting a screenshot. Choose a folder, and an
+agent works in a copy of it: it proposes what to do and waits for your approval, or edits the copy at once. Then review its
+changes, block by block. Nothing reaches the folder until you apply it, and what was applied can be undone. The buttons that
+choose files and folders, and pasting images, are only on Windows; dropping them works everywhere.
+
 Press a note to go to its turn, and again to follow the end of the chat. Ctrl+K searches the chats, and Ctrl with the up and
 down arrows goes from one to another. The three circles at the bottom are the skies.
 
-One test sends a question to the simulated model, and needs a built program:
+Two tests send something to a simulated model, and need a built program (and the second one, Git):
 
 ```
 CHORASTRA_TEST_COMMAND=../rust/target/release/chorastra cargo test -- --ignored
