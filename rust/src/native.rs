@@ -10,6 +10,8 @@ mod agenda;
 mod composer;
 #[path = "../../native/src/data.rs"]
 mod data;
+#[path = "../../native/src/groups.rs"]
+mod groups;
 #[path = "../../native/src/look.rs"]
 mod look;
 #[path = "../../native/src/planning.rs"]

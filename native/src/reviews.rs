@@ -16,7 +16,17 @@ const LONG: usize = 200;
 pub enum Decision {
     Apply(Selection),
     Discard,
-    Undo,
+    /// Look at what would be taken back, or do it.
+    Undo {
+        is_confirmed: bool,
+    },
+    /// Ask the agent to correct what the tests found: how they ended and what they said.
+    Repair {
+        folder: String,
+        code: i64,
+        said: String,
+        is_applied: bool,
+    },
     /// Test the project where the changes are, with a command that the user has just accepted if there was none.
     Test {
         is_applied: bool,
@@ -64,7 +74,8 @@ impl Review {
         let is_same = said.is_empty()
             && self.changes.as_ref().is_some_and(|before| (&before.files, before.can_undo) == (&changes.files, changes.can_undo));
         if !is_same {
-            self.chosen = changes.files.iter().map(|file| vec![!changes.can_undo; file.blocks.len().max(1)]).collect();
+            let chosen = |file: &ChangedFile| vec![!changes.can_undo && !file.is_outside; file.blocks.len().max(1)];
+            self.chosen = changes.files.iter().map(chosen).collect();
         }
         self.changes = Some(changes);
         self.ask = None;
@@ -95,11 +106,27 @@ impl Review {
                     if changes.files.is_empty() && !changes.is_discarded {
                         ui.label(texts.get("workcopy_no_changes"));
                     }
+                    let warn = |ui: &mut Ui, said: String, color| {
+                        ui.add(Label::new(RichText::new(said).font(look::text(14.0)).color(color)).wrap());
+                    };
+                    if !changes.left_out.is_empty() {
+                        let files = first_ones(changes.left_out.iter().map(String::as_str));
+                        warn(ui, texts.with("dirty_copy_warning", &[("files", &files)]), sky.star);
+                    }
+                    let outside = || changes.files.iter().filter(|file| file.is_outside).map(|file| file.path.as_str());
+                    if outside().next().is_some() {
+                        let count = outside().count().to_string();
+                        let files = first_ones(outside());
+                        warn(ui, texts.with("scope_banner_warn", &[("count", &count), ("files", &files)]), sky.bad);
+                    }
                     for (at, (file, chosen)) in changes.files.iter().zip(&mut self.chosen).enumerate() {
                         show_file(ui, sky, texts, Id::new((task, "file", at)), file, chosen);
                     }
                     if let Some(tests) = &changes.tests {
                         show_tests(ui, sky, texts, Id::new((task, "tests")), tests, changes.is_applied);
+                    }
+                    if !changes.events.is_empty() {
+                        show_events(ui, sky, texts, Id::new((task, "events")), &changes.events);
                     }
                     if let Some(commit) = &changes.commit {
                         ui.label(texts.with("cli_commit_saved", &[("sha", commit)]));
@@ -141,8 +168,19 @@ impl Review {
                 ui.add(Label::new(RichText::new(about.as_str()).font(look::text(14.0)).color(sky.muted)).wrap());
                 "commit_in_git"
             }
+            Ask::Undo { files, .. } => {
+                ui.label(RichText::new(texts.get("undo_preview_title")).font(look::strong(14.5)));
+                for file in files {
+                    ui.add(Label::new(RichText::new(file.as_str()).font(look::text(14.0)).color(sky.muted)).wrap());
+                }
+                "undo_confirm_btn"
+            }
         };
-        let is_ready = !matches!(ask, Ask::Commit { message, .. } if message.trim().is_empty());
+        let is_ready = match ask {
+            Ask::Tests { .. } => true,
+            Ask::Commit { message, .. } => !message.trim().is_empty(),
+            Ask::Undo { is_possible, .. } => *is_possible,
+        };
         let (mut is_agreed, mut is_left) = (false, false);
         ui.horizontal(|ui| {
             let agree = RichText::new(texts.get(action)).font(look::strong(14.5)).color(sky.ground);
@@ -157,6 +195,7 @@ impl Review {
         self.ask.as_ref().filter(|_| is_agreed).map(|ask| match ask.clone() {
             Ask::Tests { project, words } => Decision::Test { is_applied, accepted: Some((project, words)) },
             Ask::Commit { message, .. } => Decision::Commit { message, is_confirmed: true },
+            Ask::Undo { .. } => Decision::Undo { is_confirmed: true },
         })
     }
 
@@ -188,13 +227,19 @@ impl Review {
             if has_work && ui.add(plain(texts.get(if is_applied { "test_live_folder" } else { "test_copy" }))).clicked() {
                 return Some(Decision::Test { is_applied, accepted: None });
             }
+            let failed = changes.tests.as_ref().and_then(|tests| Some((tests.code.filter(|code| *code != 0)?, &tests.said)));
+            if let Some((code, said)) = failed
+                && ui.add(plain(texts.get("agent_repair_failures"))).clicked()
+            {
+                return Some(Decision::Repair { folder: changes.folder.clone(), code, said: what_failed(said), is_applied });
+            }
             if can_commit && ui.add(plain(texts.get("commit_in_git"))).on_hover_text(texts.get("cmd_title_commit_tarea")).clicked() {
                 let first = asked.trim().lines().next().unwrap_or_default().chars().take(100).collect::<String>();
                 let message = if first.is_empty() { texts.get("default_commit_message").to_owned() } else { first };
                 return Some(Decision::Commit { message, is_confirmed: false });
             }
             if changes.can_undo && ui.add(plain(texts.get("undo_applied_btn"))).clicked() {
-                return Some(Decision::Undo);
+                return Some(Decision::Undo { is_confirmed: false });
             }
             if ui.add(danger(texts.get("discard_copy"))).clicked() {
                 self.is_discarding = true;
@@ -202,6 +247,46 @@ impl Review {
         }
         ui.add(plain(texts.get("close"))).clicked().then_some(Decision::Close)
     }
+}
+
+/// The first names, and how many more there are.
+fn first_ones<'a>(names: impl Iterator<Item = &'a str> + Clone) -> String {
+    const FEW: usize = 5;
+    let more = names.clone().count().saturating_sub(FEW);
+    let first = names.take(FEW).collect::<Vec<_>>().join(", ");
+    if more > 0 { format!("{first} (+{more})") } else { first }
+}
+
+/// The lines around each error, or the last ones when none is known.
+fn what_failed(said: &str) -> String {
+    const SIGNS: [&str; 8] = ["FAIL", "ERROR", "Traceback", "Error:", "Exception:", "error[", "error TS", "panicked at"];
+    const LENGTH: usize = 1200;
+    let lines: Vec<&str> = said.lines().collect();
+    let is_near = |at: usize| {
+        (at.saturating_sub(1)..=at + 1).any(|at| lines.get(at).is_some_and(|line| SIGNS.iter().any(|sign| line.contains(sign))))
+    };
+    let mut picked: Vec<&str> = (0..lines.len()).filter(|at| is_near(*at)).map(|at| lines[at]).collect();
+    if picked.is_empty() {
+        picked = lines[lines.len().saturating_sub(25)..].to_vec();
+    }
+    let picked = picked.join("\n");
+    let extra = picked.trim().chars().count().saturating_sub(LENGTH);
+    picked.trim().chars().skip(extra).collect()
+}
+
+/// What the agent did, one press away.
+fn show_events(ui: &mut Ui, sky: &Sky, texts: &Texts, id: Id, events: &[String]) {
+    let state = CollapsingState::load_with_default_open(ui.ctx(), id, false);
+    let name = format!("{} ({})", texts.get("agent_events"), events.len());
+    let header = state.show_header(ui, |ui| ui.label(RichText::new(name).font(look::text(13.5)).color(sky.muted)));
+    header.body(|ui| {
+        ScrollArea::vertical().id_salt(id.with("list")).max_height(260.0).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            for event in events {
+                ui.add(Label::new(RichText::new(event).font(look::text(13.5)).color(sky.muted)).wrap().selectable(true));
+            }
+        });
+    });
 }
 
 /// How the tests ended. What they said is one press away, or in sight when they failed.
@@ -236,7 +321,7 @@ fn show_file(ui: &mut Ui, sky: &Sky, texts: &Texts, id: Id, file: &ChangedFile, 
     let header = state.show_header(ui, |ui| {
         let (mut is_whole, is_any) = (!chosen.contains(&false), chosen.contains(&true));
         let is_part = is_any && !is_whole;
-        let check = ui.add(Checkbox::without_text(&mut is_whole).indeterminate(is_part));
+        let check = ui.add_enabled(!file.is_outside, Checkbox::without_text(&mut is_whole).indeterminate(is_part));
         check.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, is_whole, &file.path));
         if check.changed() {
             chosen.fill(is_whole);
@@ -249,6 +334,9 @@ fn show_file(ui: &mut Ui, sky: &Sky, texts: &Texts, id: Id, file: &ChangedFile, 
         };
         let about = format!("{}, +{} −{}", texts.get(status), file.plus, file.minus);
         ui.label(RichText::new(about).font(look::text(13.0)).color(sky.muted));
+        if file.is_outside {
+            ui.label(RichText::new(texts.get("scope_badge_blocked")).font(look::strong(13.0)).color(sky.bad));
+        }
     });
     header.body(|ui| {
         if file.is_binary {
@@ -259,7 +347,7 @@ fn show_file(ui: &mut Ui, sky: &Sky, texts: &Texts, id: Id, file: &ChangedFile, 
             if total > 1 {
                 let (part, total) = ((at + 1).to_string(), total.to_string());
                 let name = texts.with("block_of_total", &[("part", &part), ("total", &total)]);
-                ui.checkbox(chosen, RichText::new(name).font(look::text(13.5)));
+                ui.add_enabled(!file.is_outside, Checkbox::new(chosen, RichText::new(name).font(look::text(13.5))));
             }
             show_block(ui, sky, id.with(at), block);
         }
@@ -290,6 +378,15 @@ fn show_block(ui: &mut Ui, sky: &Sky, id: Id, block: &Block) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_what_failed_goes_back_to_the_agent() {
+        let said = format!("{}FAIL: test_water\nTraceback\n  line 3\n{}", "ok\n".repeat(40), "done\n".repeat(40));
+        let failed = what_failed(&said);
+        assert!(failed.contains("test_water") && failed.contains("line 3") && failed.lines().count() < 8, "{failed}");
+        assert_eq!(what_failed(&"quiet\n".repeat(60)).lines().count(), 25);
+        assert!(what_failed(&format!("ERROR: {}", "é".repeat(5000))).chars().count() <= 1200);
+    }
 
     #[test]
     fn only_the_marked_blocks_are_sent() {

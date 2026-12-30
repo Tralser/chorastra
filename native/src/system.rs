@@ -65,6 +65,50 @@ pub fn choose(wanted: Wanted, owner: Owner) -> Vec<PathBuf> {
     }
 }
 
+/// Where the user wants to keep a file. Nothing when they close the dialog. It waits, so it runs in a thread of its own.
+#[cfg(windows)]
+pub fn save(name: &str, owner: Owner) -> Option<PathBuf> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{
+        CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+    };
+    use windows::Win32::UI::Shell::{FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FileSaveDialog, IFileSaveDialog, SIGDN_FILESYSPATH};
+    use windows::core::HSTRING;
+
+    let ask = || -> windows::core::Result<PathBuf> {
+        // SAFETY: COM is ready in this thread, every pointer comes from the dialog, and the name is freed once after it is copied.
+        unsafe {
+            let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
+            dialog.SetOptions(dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT)?;
+            dialog.SetFileName(&HSTRING::from(name))?;
+            if let Some((_, ending)) = name.rsplit_once('.') {
+                dialog.SetDefaultExtension(&HSTRING::from(ending))?;
+            }
+            dialog.Show(HWND(owner.0 as *mut _))?;
+            let chosen = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let path = chosen.to_string().map(PathBuf::from).unwrap_or_default();
+            CoTaskMemFree(Some(chosen.0.cast()));
+            Ok(path)
+        }
+    };
+    // SAFETY: this thread starts COM once and ends it once, after everything that uses it is gone.
+    unsafe {
+        if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() {
+            return None;
+        }
+        let chosen = ask().ok().filter(|path| !path.as_os_str().is_empty());
+        CoUninitialize();
+        chosen
+    }
+}
+
+/// Without a dialog, a file goes to the folder of the downloads.
+#[cfg(not(windows))]
+pub fn save(name: &str, _: Owner) -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    Some([home.join("Downloads"), home].into_iter().find(|folder| folder.is_dir())?.join(name))
+}
+
 #[cfg(not(windows))]
 pub fn choose(_: Wanted, _: Owner) -> Vec<PathBuf> {
     Vec::new()

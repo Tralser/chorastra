@@ -168,6 +168,12 @@ pub struct Answer {
     pub ending: &'static str,
     pub seconds: Option<f64>,
     pub said: String,
+    /// The text that says what to do about what went wrong, where it is known. What it said is then the detail.
+    pub help: Option<&'static str>,
+    /// Somebody else could answer it: it had no quota, or its service failed.
+    pub can_pass: bool,
+    /// The tokens that went in, the ones of them that were kept from before, and the ones that came out.
+    pub tokens: [f64; 3],
     pub verdict: Option<Verdict>,
 }
 
@@ -245,6 +251,21 @@ pub struct Turn {
     pub step: Option<(i64, usize)>,
     pub answers: Vec<Answer>,
     pub proposals: Vec<Proposal>,
+    pub sent: Sent,
+}
+
+/// What Chorastra sent with a question, and why to whom.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Sent {
+    /// The rules of the project that chose.
+    pub rules: Vec<String>,
+    /// How many turns of the chat, about how many tokens, and with how much memory of them.
+    pub history: Option<(usize, i64, String)>,
+    pub notes_of: Option<String>,
+    pub pieces: Option<i64>,
+    /// Whose data it is.
+    pub data: String,
+    pub effort: String,
 }
 
 /// What a model did with the answers of a turn.
@@ -701,10 +722,25 @@ fn turns_at(list: &[Value], now: f64) -> Vec<Turn> {
         step: None,
         answers: answers_of(turn),
         proposals: turn["memoria"].as_array().into_iter().flatten().map(proposal).collect(),
+        sent: sent_of(&turn["orq"]),
     };
     let mut turns: Vec<Turn> = list.iter().map(turn).collect();
     follow_plans(&mut turns, list, now);
     turns
+}
+
+fn sent_of(about: &Value) -> Sent {
+    let history = &about["session_history"];
+    let turns = history["tasks"].as_array().map(Vec::len).filter(|turns| *turns > 0);
+    let rules = about["route"].as_array().into_iter().flatten().map(text);
+    Sent {
+        rules: rules.filter(|rule| rule.starts_with("elegido")).collect(),
+        history: turns.map(|turns| (turns, history["chars"].as_i64().unwrap_or_default() / 4, text(&history["presupuesto"]))),
+        notes_of: about["memory"]["project"].as_str().map(str::to_owned),
+        pieces: about["selection"]["chosen"].as_i64(),
+        data: text(&about["data"]),
+        effort: text(&about["effort"]),
+    }
 }
 
 fn proposal(note: &Value) -> Proposal {
@@ -817,6 +853,19 @@ fn answer_of(attempt: &Value) -> Answer {
         },
         seconds: attempt["duration_s"].as_f64(),
         said: said.into_iter().find(|said| !said.is_empty()).unwrap_or_default(),
+        help: match attempt["error_class"].as_str().unwrap_or_default() {
+            "denied_tool" => Some("fail_denied_tool"),
+            "empty_output" => Some("fail_empty_output"),
+            "rate_limited" => Some("fail_rate_limited"),
+            "auth" => Some("fail_auth"),
+            "no_plan" => Some("fail_no_plan"),
+            "admission" => Some("fail_admission"),
+            "policy" => Some("fail_policy"),
+            _ => None,
+        },
+        can_pass: matches!(attempt["status"].as_str(), Some("rate_limited" | "waiting_quota"))
+            || matches!(attempt["error_class"].as_str(), Some("rate_limited" | "timeout" | "provider_error")),
+        tokens: ["input_total", "input_cached", "output"].map(|name| attempt["usage"][name].as_f64().unwrap_or_default()),
         verdict: None,
     }
 }

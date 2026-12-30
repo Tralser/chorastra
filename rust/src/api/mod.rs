@@ -217,7 +217,7 @@ pub fn write_brief(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Value> 
 }
 
 /// 404 for a task that does not exist.
-fn compared(session: &Session, task: &str) -> ApiAnswer<Value> {
+pub fn compared(session: &Session, task: &str) -> ApiAnswer<Value> {
     let rows = session.db.query("SELECT 1 FROM tasks WHERE id=?", &[task.into()]).map_err(|e| ApiErr::unexpected(session.texts, e))?;
     if rows.is_empty() {
         return Err(ApiErr::not_found(session.texts, "err_not_found", &[]));

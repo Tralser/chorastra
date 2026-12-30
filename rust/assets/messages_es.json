@@ -2989,6 +2989,7 @@
   "weekday_names": "lunes martes miércoles jueves viernes sábado domingo",
   "month_names": "ene feb mar abr may jun jul ago sept oct nov dic",
   "day_of_month": "{day} {month}",
+  "saved_in": "Guardado en {path}",
   "today": "Hoy",
   "today_title": "Hoy: todos los proyectos de un vistazo",
   "today_sky": "Tus proyectos",

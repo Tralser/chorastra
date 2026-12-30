@@ -37,6 +37,8 @@ pub struct Question {
     pub effort: &'static str,
     /// The turn that it takes the place of. It goes to a new chat, with what was said before that turn.
     pub instead_of: Option<String>,
+    /// The agent whose copy goes on, with what it already changed.
+    pub goes_on: Option<String>,
 }
 
 /// When a message that waits goes out.
@@ -52,6 +54,8 @@ pub enum When {
 pub struct Opinion {
     pub task: String,
     pub by: String,
+    /// Empty is its usual one.
+    pub model: String,
     /// Look for errors, or put several answers together.
     pub is_critique: bool,
 }
@@ -88,6 +92,10 @@ pub struct Changes {
     /// What was applied can be kept in Git.
     pub can_commit: bool,
     pub commit: Option<String>,
+    /// What the user had not kept in Git when the copy was made, which is not in it.
+    pub left_out: Vec<String>,
+    /// What the agent did, in order.
+    pub events: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -105,6 +113,8 @@ pub enum Ask {
     Tests { project: String, words: Vec<String> },
     /// To keep in Git what was applied, with a message.
     Commit { message: String, about: String },
+    /// To take back what was applied: what happens to each file, and whether anything can be done.
+    Undo { files: Vec<String>, is_possible: bool },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -112,6 +122,8 @@ pub struct ChangedFile {
     pub path: String,
     pub status: String,
     pub is_binary: bool,
+    /// It is not among what the agent was allowed to change, and it will not be applied.
+    pub is_outside: bool,
     pub plus: u64,
     pub minus: u64,
     pub blocks: Vec<Block>,
@@ -154,8 +166,8 @@ pub enum Reply {
     Rules(Box<Rules>, Vec<String>),
     /// The new chat that goes on from another one.
     Branch(String),
-    /// What was spent, as the program tells it.
-    Spent(Value),
+    /// What was asked, as the program tells it.
+    Told(Value),
     /// What the program says of what it did.
     Said(String),
 }
@@ -238,6 +250,52 @@ fn in_its_chat(home: &Path, question: &Question, send: impl Fn(&Question) -> Ans
     }
 }
 
+/// Ask the same thing again in a new chat, with the files that went with it.
+pub fn retry(home: &Path, question: &Question) -> Answer {
+    let attached = match question.instead_of.as_deref().map(|turn| attached_to(home, turn)).transpose()? {
+        Some(Reply::Attached(attached, _)) => attached,
+        _ => Vec::new(),
+    };
+    send(home, &Question { attached, ..question.clone() }, true)
+}
+
+/// Keep what was asked and the beginning of the answer in the notes of the project.
+pub fn keep_note(home: &Path, project: &str, asked: &str, said: &str) -> Answer {
+    let said: String = said.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(320).collect();
+    let asked: String = asked.trim().chars().take(140).collect();
+    let text = if asked.is_empty() { said } else { format!("{asked} -> {said}") };
+    notes(home, json!({"action": "add", "kind": "decision", "text": text, "project": project}))?;
+    Ok(Reply::Said(texts(home).get("promote_to_note_saved").to_owned()))
+}
+
+/// What sets the answers of a council apart. It spends no tokens.
+pub fn compare(home: &Path, task: &str) -> Answer {
+    let session = told(home, api::open_session(home))?;
+    told(home, api::compared(&session, task)).map(Reply::Told)
+}
+
+/// How each agent of a duel did, and which one Chorastra would choose.
+pub fn standing(home: &Path, duel: &str, project: &str) -> Answer {
+    let session = told(home, api::open_session(home))?;
+    let found = told(home, crate::commands::duel::standing_checked(&session, home, duel, Some(project)).map_err(Into::into))?;
+    Ok(Reply::Told(found.unwrap_or_default()))
+}
+
+/// Write a chat as text in the file that the user chooses.
+pub fn export(home: &Path, project: &str, session: &str, owner: system::Owner) -> Answer {
+    let field = |name: &str| Some(if name == "project" { project } else { session }.to_owned());
+    let made = told(home, api::downloads::answer(home, "/api/export", &field))?;
+    keep_as(home, &made, owner)
+}
+
+/// Write what the program made where the user says.
+fn keep_as(home: &Path, made: &Response, owner: system::Owner) -> Answer {
+    let named = made.headers.iter().find_map(|(name, value)| (name == "Content-Disposition").then(|| value.split('"').nth(1))).flatten();
+    let Some(path) = system::save(named.unwrap_or("chorastra"), owner) else { return Ok(Reply::Done) };
+    std::fs::write(&path, &made.body).map_err(|error| error.to_string())?;
+    Ok(Reply::Said(texts(home).with("saved_in", &[("path", &path.to_string_lossy())])))
+}
+
 /// Go on from a turn in a new chat. The one it comes from stays as it is.
 pub fn branch(home: &Path, project: &str, session: &str, turn: &str) -> Answer {
     split(home, project, session, turn, true).map(Reply::Branch)
@@ -277,7 +335,8 @@ pub fn attached_to(home: &Path, turn: &str) -> Answer {
 /// Ask somebody else about the answers of a turn, without saying who wrote them.
 pub fn consult(home: &Path, opinion: &Opinion, is_confirmed: bool) -> Answer {
     let op = if opinion.is_critique { "critique" } else { "synthesize" };
-    let args = json!({"tarea": opinion.task, "op": op, "by": opinion.by});
+    let model = Some(&opinion.model).filter(|model| !model.is_empty());
+    let args = json!({"tarea": opinion.task, "op": op, "by": opinion.by, "model": model});
     let asked = json!({"id": "follow", "args": args, "confirm": is_confirmed});
     outcome(home, &told(home, listed::run(home, &object(asked)))?)
 }
@@ -293,7 +352,7 @@ fn ask(home: &Path, question: &Question, is_confirmed: bool) -> Answer {
 }
 
 fn asked(question: &Question, is_confirmed: bool) -> Map<String, Value> {
-    let Question { project, session, text, to, attached, folder, edits, is_plan, model, effort, instead_of: _ } = question;
+    let Question { project, session, text, to, attached, folder, edits, is_plan, model, effort, goes_on, instead_of: _ } = question;
     let chosen = |value: &str| Some(value.to_owned()).filter(|value| !value.is_empty());
     let (model, effort) = (chosen(model), chosen(effort));
     let mode = edits.map(|edits| if edits { "edit" } else { "ask" });
@@ -312,7 +371,7 @@ fn asked(question: &Question, is_confirmed: bool) -> Map<String, Value> {
             json!({"id": "duel", "args": args, "confirm": is_confirmed})
         }
         Some(folder) => {
-            let args = json!({"carpeta": folder.to_string_lossy(), "tarea_txt": text, "provider": to.first(), "proyecto": project, "session": session, "modo": mode, "model": model, "effort": effort});
+            let args = json!({"carpeta": folder.to_string_lossy(), "tarea_txt": text, "provider": to.first(), "proyecto": project, "session": session, "modo": mode, "model": model, "effort": effort, "continue_copy": goes_on});
             json!({"id": "agent", "args": args, "confirm": is_confirmed})
         }
     };
@@ -346,7 +405,7 @@ pub fn dismiss(home: &Path, tasks: &[String]) -> Answer {
 /// What was spent in the last days, and on what.
 pub fn spent(home: &Path, days: u32) -> Answer {
     let read = api::open_session(home).and_then(|session| api::metrics::metrics(&session, home, &days.to_string()));
-    told(home, read).map(Reply::Spent)
+    told(home, read).map(Reply::Told)
 }
 
 /// Ask every client what is left of its quota. It spends no tokens.
@@ -624,6 +683,7 @@ pub fn changes(home: &Path, task: &str) -> Answer {
 fn read_changes(home: &Path, task: &str) -> Result<Changes, String> {
     let found = told(home, api::review::changes(home, task))?;
     let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
+    let outside: Vec<String> = list(&found["scope_violations"]).iter().map(|one| word(&one["path"])).collect();
     let line = |line: &Value| (line[0].as_str().and_then(|sign| sign.chars().next()).unwrap_or(' '), word(&line[1]));
     let block = |block: &Value| Block {
         id: block["id"].as_i64().unwrap_or_default(),
@@ -634,10 +694,12 @@ fn read_changes(home: &Path, task: &str) -> Result<Changes, String> {
         path: word(&file["path"]),
         status: word(&file["status"]),
         is_binary: file["binary"] == true,
+        is_outside: outside.contains(&word(&file["path"])),
         plus: file["plus"].as_u64().unwrap_or_default(),
         minus: file["minus"].as_u64().unwrap_or_default(),
         blocks: list(&file["hunks"]).iter().map(block).collect(),
     };
+    let events = api::open_session(home).and_then(|session| api::streams::agent(&session, home, task, "")).unwrap_or_default();
     let is_undone = is_set(found["undone"].get("undone"));
     let is_applied = !is_undone && is_set(found["applied"].get("applied"));
     let tests = found["pruebas"].get(scope(is_applied)).filter(|tests| tests.is_object());
@@ -655,6 +717,8 @@ fn read_changes(home: &Path, task: &str) -> Result<Changes, String> {
         }),
         can_commit: is_applied && commit.is_none() && found["mode"] == "worktree",
         commit,
+        left_out: list(&found["dirty"]).iter().map(word).collect(),
+        events: list(&events["lines"]).iter().map(word).collect(),
     })
 }
 
@@ -712,8 +776,29 @@ pub fn discard(home: &Path, task: &str) -> Answer {
     decided(home, task, texts(home).get("copy_discarded_unchanged").to_owned(), &Value::Null, "change_conflict")
 }
 
-/// Take back what was applied. What the user has changed since then stays.
-pub fn undo(home: &Path, task: &str) -> Answer {
+/// Take back what was applied. What the user has changed since then stays. Without a yes, only tell what would happen.
+pub fn undo(home: &Path, task: &str, is_confirmed: bool) -> Answer {
+    if !is_confirmed {
+        let preview = told(home, api::review::undo_preview(home, task))?;
+        let texts = texts(home);
+        let file = |one: &Value| {
+            let path = word(&one["path"]);
+            let action = match one["action"].as_str().unwrap_or_default() {
+                "conflict" => return texts.with("undo_conflict_item", &[("path", &path), ("reason", texts.get(why_kept(&one["reason"])))]),
+                "restore" => "undo_action_restore",
+                "recreate" => "undo_action_recreate",
+                "delete" => "undo_action_delete",
+                _ => "undo_action_noop",
+            };
+            format!("{path}: {}", texts.get(action))
+        };
+        let list = |name: &str| preview[name].as_array().map(Vec::as_slice).unwrap_or_default();
+        let mut files: Vec<String> = list("items").iter().map(file).collect();
+        if !list("conflicts").is_empty() {
+            files.push(texts.get("undo_preserves_user_work").to_owned());
+        }
+        return Ok(Reply::Asked(Ask::Undo { files, is_possible: !list("revertible").is_empty() }));
+    }
     let done = told(home, api::review::undo(home, &asked_about(task, json!({"confirm": true}))))?;
     let first = texts(home).get("applied_changes_undone").to_owned();
     let conflicts = done["conflicts"].as_array().into_iter().flatten();
@@ -871,7 +956,7 @@ mod tests {
         assert!(matches!(send(&home, &ask("second", &attached), true), Ok(Reply::Done)));
         let second = done("second");
 
-        let opinion = Opinion { task: second.clone(), by: "mine".into(), is_critique: true };
+        let opinion = Opinion { task: second.clone(), by: "mine".into(), model: String::new(), is_critique: true };
         assert!(matches!(consult(&home, &opinion, false), Ok(Reply::Confirm { .. })));
         assert!(matches!(consult(&home, &opinion, true), Ok(Reply::Done)));
         assert!(wait_for(&home, "SELECT objective FROM tasks WHERE status='completed' AND kind='critique'").ends_with(&second));
@@ -1098,7 +1183,11 @@ mod tests {
         };
         assert_eq!(decided(apply(&home, &task, &vec![("a.txt".into(), None)])), (false, true, false, 1));
         assert_eq!(now(), "two\n");
-        assert_eq!(decided(undo(&home, &task)), (false, false, false, 1));
+        let Ok(Reply::Asked(Ask::Undo { files, is_possible: true })) = undo(&home, &task, false) else {
+            panic!("what would be taken back")
+        };
+        assert!(!files.is_empty());
+        assert_eq!(decided(undo(&home, &task, true)), (false, false, false, 1));
         assert_eq!(now(), "one\n");
         assert_eq!(decided(discard(&home, &task)), (false, false, true, 1));
         assert_eq!(now(), "one\n");

@@ -42,6 +42,8 @@ pub struct Draft {
     /// The message that was sent and is being written again.
     pub editing: Option<Editing>,
     pub filling: Option<Filling>,
+    /// The agent whose copy goes on, with what it already changed.
+    pub goes_on: Option<String>,
 }
 
 /// A template whose fields are being filled.
@@ -54,6 +56,11 @@ pub struct Editing {
     pub turn: String,
     /// What was being written before, to come back to it.
     pub before: Box<Draft>,
+}
+
+/// The name that the program gives to how much to think.
+pub fn effort_of(name: &str) -> &'static str {
+    EFFORTS.iter().find(|(known, _)| *known == name).map_or("", |(known, _)| known)
 }
 
 /// How much to think, with its text.
@@ -96,7 +103,8 @@ impl Draft {
         let effort = if self.can_think(voices) { self.effort } else { "" };
         let (project, session, text) = (project.into(), session.into(), text.into());
         let instead_of = self.editing.as_ref().map(|editing| editing.turn.clone());
-        Ok(Question { project, session, text, to, attached, folder, edits, is_plan, model, effort, instead_of })
+        let goes_on = self.goes_on.clone().filter(|_| folder.is_some() && !is_plan && !self.is_council);
+        Ok(Question { project, session, text, to, attached, folder, edits, is_plan, model, effort, instead_of, goes_on })
     }
 
     /// The models to choose from. A council, a duel and a plan go with the usual one of each.
@@ -131,6 +139,16 @@ impl Draft {
         if !self.models(voices).contains(&self.model) {
             self.model.clear();
         }
+    }
+
+    /// Start a message for one of them, without a plan or a folder. What was written before stays above it.
+    pub fn prepare(&mut self, to: &str, text: &str) {
+        self.stop_editing();
+        self.set_plan(false);
+        (self.folder, self.goes_on) = (None, None);
+        self.to = vec![to.to_owned()];
+        self.model.clear();
+        self.insert(text);
     }
 
     pub fn stop_editing(&mut self) {
@@ -370,7 +388,14 @@ impl Composer<'_> {
             }
         }
         if folder.is_some() && self.remove(ui, self.texts.get("agent_folder")) {
-            draft.folder = None;
+            (draft.folder, draft.goes_on) = (None, None);
+        }
+        if draft.goes_on.is_some() && !draft.is_council && !draft.is_plan {
+            let label = self.texts.get("cmd_field_continue_copy");
+            ui.label(RichText::new(label).font(look::strong(14.0)));
+            if self.remove(ui, label) {
+                draft.goes_on = None;
+            }
         }
         if draft.folder.is_some() && !draft.is_council && !draft.is_plan {
             let mut edits = draft.edits.unwrap_or(self.shown.edits);
