@@ -76,6 +76,17 @@ def usual_port(port: int) -> int:
     return port + PORTS if KEPT else port
 
 
+def link(path: Path, target: Path) -> bool:
+    """Make a symbolic link. Not every Windows allows it, so the kept answers of Windows never have one."""
+    if KEPT and os.name == "nt":
+        return False
+    try:
+        path.symlink_to(target)
+    except OSError:
+        return False
+    return True
+
+
 def _same_place() -> None:
     """The variables that any computer has, a folder of the user with nothing in it, and only the programs that every test needs:
     what a client receives and which clients are installed are part of the answers."""
@@ -91,6 +102,7 @@ def _same_place() -> None:
     os.environ["CHORASTRA_HOME"] = str(BASE / "nobody")         # never the data of whoever runs the tests
     os.environ["GIT_TEMPLATE_DIR"] = str(STILL / "git")
     os.environ["CHORASTRA_LOCAL_PORT_SHIFT"] = str(PORTS)
+    os.environ["CHORASTRA_SYSTEM_LANGUAGE" if os.name == "nt" else "LANG"] = "en-US" if os.name == "nt" else "C.UTF-8"
 
 
 def _own_folders(place: Path) -> None:
@@ -121,7 +133,7 @@ def _same_moment() -> None:
         env = dict(os.environ if env is None else env)
         if Path(str(args[0][0])).stem == "cargo":
             env |= {name: value for name, value in WHOLE.items() if not name.startswith("CHORASTRA_")}
-        env |= {name: os.environ[name] for name in ("CHORASTRA_CLOCK_SHIFT", "CHORASTRA_LOCAL_PORT_SHIFT", "TZ")}
+        env |= {name: os.environ[name] for name in ("CHORASTRA_CLOCK_SHIFT", "CHORASTRA_LOCAL_PORT_SHIFT", "TZ", "CHORASTRA_SYSTEM_LANGUAGE" if os.name == "nt" else "LANG")}
         for who in ("AUTHOR", "COMMITTER"):         # the name of a commit depends on its date
             env.setdefault(f"GIT_{who}_DATE", f"{NOON} -0500")
         env["PYTHONPATH"] = os.pathsep.join([str(STILL), *filter(None, [env.get("PYTHONPATH")])])
@@ -464,7 +476,16 @@ def _keep(path: Path, key: str, entry: dict) -> None:
         _read.cache_clear()
         found = _read(path) | {key: entry}
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(_lines(_share(dict(sorted(found.items())))), encoding="utf-8", newline="\n")
+        text = _lines(_share(dict(sorted(found.items()))))
+        for left in range(100, -1, -1):
+            try:
+                path.with_suffix(".new").write_text(text, encoding="utf-8", newline="\n")
+                path.with_suffix(".new").replace(path)
+                break
+            except OSError:                 # an editor or Git may be looking at it
+                if not left:
+                    raise
+                _sleep(0.05)
         _read.cache_clear()
 
 

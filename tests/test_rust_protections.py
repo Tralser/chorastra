@@ -30,6 +30,11 @@ from tests.test_rust_server import NO_ENGINE
 LANGUAGES = ("en", "es")
 
 
+def setUpModule() -> None:
+    if not RUST.is_file():
+        raise unittest.SkipTest("The Rust program is not built")
+
+
 def said(key: str, language: str, **fields) -> str:
     return messages.text(key, {"language": language}, **fields)
 

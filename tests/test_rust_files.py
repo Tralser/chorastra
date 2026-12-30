@@ -124,13 +124,7 @@ class TestFiles(Sending):
 
     def test_what_may_not_go_is_explained_by_the_engine(self):
         case, refused = self.case, self.REFUSED
-        link = self.folder / "link.txt"
-        links = []
-        try:
-            link.symlink_to(self.folder / "last.txt")
-            links = [case("hola", files=["link.txt"])]
-        except OSError:
-            pass                                    # Windows may ask for a permission to make them
+        links = [case("hola", files=["link.txt"])] if support_expected.link(self.folder / "link.txt", self.folder / "last.txt") else []
         self.compare([
             *(case("hola", files=[name], **refused) for name in ("nothing.txt", "repo", "empty.txt", "latin.txt", "key.txt", ".env", "my-token.txt", "repo/secrets/d.md",
                                                                  "año.py:0-2", "año.py:3-2", "año.py:1-99", "año.py:2")),

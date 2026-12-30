@@ -1,6 +1,7 @@
 name: Rust
 
 on:
+  workflow_dispatch:      # records the answers of Linux, which can then be downloaded
   push:
     branches: [main]
     paths: ["rust/**", "chorastra/**", "tests/**", ".github/workflows/rust.yml"]
@@ -45,8 +46,16 @@ jobs:
       # Windows compares with the answers kept in tests/expected. Linux has none yet, so Python answers there.
       - name: Compare with the Python engine
         env:
-          CHORASTRA_EXPECTED: ${{ runner.os == 'Linux' && 'live' || '' }}
+          CHORASTRA_EXPECTED: ${{ runner.os == 'Linux' && (github.event_name == 'workflow_dispatch' && 'record' || 'live') || '' }}
         run: python -B -m unittest tests.test_rust_parity tests.test_rust_server tests.test_rust_ask tests.test_rust_ask_more tests.test_rust_codex_and_tools tests.test_rust_cli_edges tests.test_rust_chats tests.test_rust_files tests.test_rust_audit tests.test_rust_figures tests.test_rust_map tests.test_rust_review tests.test_rust_agent tests.test_rust_plans tests.test_rust_tasks tests.test_rust_upkeep tests.test_rust_copies tests.test_rust_continue tests.test_rust_ready tests.test_rust_quotas tests.test_rust_brief tests.test_rust_routes tests.test_rust_routes_refused tests.test_rust_init tests.test_rust_setup tests.test_rust_compaction tests.test_rust_background tests.test_rust_tui tests.test_rust_console tests.test_rust_help tests.test_rust_refusals tests.test_rust_send_refusals tests.test_rust_alone tests.test_rust_native tests.test_rust_protections tests.test_rust_sources tests.test_windows_packaging
+
+      - name: Keep the recorded answers
+        if: runner.os == 'Linux' && github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: expected-linux
+          path: tests/expected/linux
+          retention-days: 3
 
       - name: Run the contract with the Rust program
         shell: bash

@@ -165,13 +165,7 @@ class SendRefusalBase(Sending):
         (cls.mention_repo / "bin.txt").write_bytes(b"\xff\xfe\xfd")
         (cls.mention_repo / ".env").write_text("A=1\n", encoding="utf-8")
         (cls.mention_repo / "sec.txt").write_text("gh" + "p_123456789012345678901234567890123456\n", encoding="utf-8")
-        cls.escape_symlink = None
-        try:
-            link = cls.mention_repo / "escape_link.txt"
-            os.symlink(cls.good_txt, link)
-            cls.escape_symlink = link
-        except OSError:
-            pass
+        cls.can_link = support_expected.link(cls.mention_repo / "escape_link.txt", cls.good_txt)
 
         # Protected directory via protected_paths.json
         cls.protected_dir = cls.work / "vault_blocked"
@@ -562,7 +556,7 @@ class TestAskOptionsTemplatesFilesAndAuditor(SendRefusalBase):
         self.assert_refused(["ask", "see @diff", "-p", "fake", "--repo", str(self.non_git)], label="mention-diff-no-git")
         self.assert_refused(["ask", "see @diff", "-p", "fake", "--repo", str(self.work / "no_repo")], label="mention-no-repo")
         self.assert_refused(["ask", "see @map:ok.txt", "-p", "fake", "--repo", str(self.mention_repo)], label="mention-map-not-dir")
-        if self.escape_symlink is not None:
+        if self.can_link:
             self.assert_refused(["ask", "see @file:escape_link.txt", "-p", "fake", "--repo", str(self.mention_repo)], label="mention-symlink-escape")
         # --image refusals
         self.assert_refused(["ask", "hi", "-p", "claude", "--image", str(self.work / "no.png")], label="img-missing")

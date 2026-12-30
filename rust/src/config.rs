@@ -59,6 +59,10 @@ pub fn language(home: &Path) -> &'static str {
 
 #[cfg(windows)]
 fn system_language() -> String {
+    // The tests give the same answers on a computer in any language.
+    if let Ok(name) = env::var("CHORASTRA_SYSTEM_LANGUAGE") {
+        return name;
+    }
     #[link(name = "kernel32")]
     unsafe extern "system" {
         fn GetUserDefaultLocaleName(name: *mut u16, size: i32) -> i32;

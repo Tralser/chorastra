@@ -204,7 +204,7 @@ class TestRedirectedParity(unittest.TestCase):
             ("mode_and_aliases", ["console"], "/mode\n/mode council\n/mode consilio\n/mode auditoría\n/mode agente\n/mode nope\n/exit\n", False),
             ("providers_and_typos", ["console"], "/p fake\n/p big, small\n/p auto 2\n/p bgi\n/model sonnet\n/model default\n/auditor small\n/auditor off\n", False),
             ("project_session_new", ["console"], "/project demo\n/session s1\n/new my-chat\n/new\n/project bad/name\n/session bad/name\n", False),
-            ("folder_and_data", ["console"], f'/folder "{folder}"\n/folder\n/folder /no/such/dir\n/folder off\n/data work\n/data invalid\n', False),
+            ("folder_and_data", ["console"], f'/folder "{folder}"\n/folder\n/folder {Path.home().anchor}no/such/dir\n/folder off\n/data work\n/data invalid\n', False),
             ("unknown_and_quotes", ["console"], '/chek\n/zzzz\n/p "unclosed quote\n/?\n/quit\n', False),
             ("inspect_commands", ["console"], "/list\n/list 5\n/usage\n/usage 7\n/quota\n/brief\n/memory\n/show\n/changes\n/run\n/apply\n", False),
             ("language_switch", ["console"], "/lang es\n/mode\n/lang en\n/lang fr\n/exit\n", False),

@@ -69,6 +69,10 @@ if _far := int(os.environ.get("CHORASTRA_LOCAL_PORT_SHIFT") or 0):
         return _connect(self, place)
     socket.socket.connect = _connect_far
 
+if _language := os.environ.get("CHORASTRA_SYSTEM_LANGUAGE"):
+    import locale
+    locale.getlocale = lambda *_: (_language.replace("-", "_"), "UTF-8")
+
 if __name__ == "sitecustomize":
     # A test may have one of its own, which takes the place of a command. Hidden by this one, the real command would run.
     for _folder in sys.path:
