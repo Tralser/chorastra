@@ -25,6 +25,18 @@ pub struct Question {
     pub folder: Option<PathBuf>,
     /// Whether an agent writes at once or proposes first. Without a choice, as the project says.
     pub edits: Option<bool>,
+    /// Ask for the steps of a plan, from the first one chosen who can do it.
+    pub is_plan: bool,
+}
+
+/// The steps of a plan to run.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Run {
+    pub task: String,
+    pub steps: Vec<i64>,
+    pub folder: Option<PathBuf>,
+    /// The user agrees to spend more than the project allows without asking.
+    pub is_costly: bool,
 }
 
 /// A file or an image that the program keeps, known by its content.
@@ -71,6 +83,8 @@ pub enum Reply {
     Confirm {
         title: String,
         preview: String,
+        /// It may spend more than the project allows without asking.
+        is_costly: bool,
     },
     /// What was kept, and why the rest was not.
     Attached(Vec<Attachment>, Vec<String>),
@@ -97,7 +111,7 @@ fn told<T>(home: &Path, answer: ApiAnswer<T>) -> Result<T, String> {
 /// Send a question. It goes on by itself, also when the window closes; the answer here is whether it was accepted.
 pub fn send(home: &Path, question: &Question, is_confirmed: bool) -> Answer {
     let asked = asked(question, is_confirmed);
-    let answer = if question.folder.is_some() {
+    let answer = if question.folder.is_some() || question.is_plan {
         listed::run(home, &asked)
     } else {
         requests::ask(home, &asked).and_then(|words| commands::launch(home, &words))
@@ -106,10 +120,14 @@ pub fn send(home: &Path, question: &Question, is_confirmed: bool) -> Answer {
 }
 
 fn asked(question: &Question, is_confirmed: bool) -> Map<String, Value> {
-    let Question { project, session, text, to, attached, folder, edits } = question;
+    let Question { project, session, text, to, attached, folder, edits, is_plan } = question;
     let mode = edits.map(|edits| if edits { "edit" } else { "ask" });
     let of = |is_image: bool| attached.iter().filter(|one| one.is_image == is_image).map(|one| one.id.as_str()).collect::<Vec<_>>();
     let asked = match folder {
+        _ if *is_plan => {
+            let args = json!({"objetivo": text, "cadena": to, "project": project, "session": session});
+            json!({"id": "plan", "args": args, "confirm": is_confirmed})
+        }
         None => {
             let to = if to.is_empty() { &["auto".to_owned()][..] } else { to };
             json!({"prompt": text, "providers": to, "project": project, "session": session, "images": of(true), "files": of(false)})
@@ -134,7 +152,10 @@ fn outcome(home: &Path, response: &Response) -> Answer {
         let why = [word("error"), last_lines(&word("out")), texts(home).get("error_generic").to_owned()];
         return Err(why.into_iter().find(|why| !why.is_empty()).unwrap_or_default());
     }
-    Ok(if said["confirm"] == true { Reply::Confirm { title: word("title"), preview: word("preview") } } else { Reply::Done })
+    if said["confirm"] != true {
+        return Ok(Reply::Done);
+    }
+    Ok(Reply::Confirm { title: word("title"), preview: word("preview"), is_costly: said["confirm_spend_required"] == true })
 }
 
 fn last_lines(said: &str) -> String {
@@ -155,6 +176,38 @@ pub fn stop(home: &Path, tasks: &[String]) -> Answer {
 pub fn approve(home: &Path, task: &str) -> Answer {
     let words = requests::approve_plan(home, &asked_about(task, json!({})));
     outcome(home, &told(home, words.and_then(|words| commands::launch(home, &words)))?)
+}
+
+/// Run the steps of a plan, once the user has seen what they will do.
+pub fn run(home: &Path, run: &Run, is_confirmed: bool) -> Answer {
+    let steps: Vec<String> = run.steps.iter().map(i64::to_string).collect();
+    let folder = run.folder.as_ref().map(|folder| folder.to_string_lossy());
+    let args = json!({"tarea": run.task, "paso": steps, "folder": folder, "confirm_spend": run.is_costly});
+    let asked = json!({"id": "plan-run", "args": args, "confirm": is_confirmed});
+    let answer = outcome(home, &told(home, listed::run(home, asked.as_object().unwrap_or(&Map::new())))?)?;
+    // The command tells its steps for a terminal, and the window already shows them.
+    let Reply::Confirm { title, is_costly, .. } = answer else { return Ok(answer) };
+    let texts = texts(home);
+    let mut preview = texts.with("plan_will_run", &[("steps", &steps.join(", "))]);
+    if is_costly {
+        preview = [&preview, texts.get("plan_over_limit")].join("\n");
+    }
+    Ok(Reply::Confirm { title, preview, is_costly })
+}
+
+/// Change a step of a plan that has not started.
+pub fn rewrite(home: &Path, task: &str, step: i64, change: Value) -> Answer {
+    let mut asked = asked_about(task, change);
+    asked.insert("step".into(), step.into());
+    told(home, api::plans::edit(home, &asked))?;
+    Ok(Reply::Done)
+}
+
+/// Say whether an answer was of use. With several, each one has its own verdict.
+pub fn judge(home: &Path, task: &str, attempt: Option<&str>, is_good: bool) -> Answer {
+    let asked = asked_about(task, json!({"value": if is_good { "accepted" } else { "rejected" }, "attempt": attempt}));
+    let answer = requests::verdict(home, &asked).and_then(|words| commands::run(home, &words));
+    outcome(home, &told(home, answer)?)
 }
 
 /// Keep some files for a question. A folder among them is where the agents will work.
@@ -300,6 +353,7 @@ mod tests {
 
     use super::*;
 
+    const PLAN: &str = "STEP 1 | mine | text | Say one\nSTEP 2 | mine | edit | Change it\nRISKS: none";
     const CHANGE: &str = "a.txt\n<<<<<<< SEARCH\none\n=======\ntwo\n>>>>>>> REPLACE\n\nDone.";
 
     /// A local model that always answers the same.
@@ -316,9 +370,11 @@ mod tests {
                     }
                     line.clear();
                 }
-                let _ = stream.read_exact(&mut vec![0; length]);
-                let said =
-                    json!({"message": {"content": CHANGE}, "done": true, "prompt_eval_count": 2, "eval_count": 1}).to_string() + "\n";
+                let mut asked = vec![0; length];
+                let _ = stream.read_exact(&mut asked);
+                let is_plan = String::from_utf8_lossy(&asked).contains("Return only a work plan");
+                let said = if is_plan { PLAN } else { CHANGE };
+                let said = json!({"message": {"content": said}, "done": true, "prompt_eval_count": 2, "eval_count": 1}).to_string() + "\n";
                 let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", said.len());
                 let _ = stream.get_mut().write_all((head + &said).as_bytes());
             }
@@ -326,11 +382,9 @@ mod tests {
         format!("http://{address}")
     }
 
-    /// An agent changes a copy, and its change is applied, taken back and discarded.
-    #[test]
-    #[ignore = "CHORASTRA_TEST_COMMAND has to name the program that sends"]
-    fn the_folder_only_changes_when_the_user_says_so() {
-        let place = std::env::temp_dir().join(format!("chorastra-native-agent-{}", std::process::id()));
+    /// A data folder whose only model is the local one, and a folder with a file under Git.
+    fn start(name: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let place = std::env::temp_dir().join(format!("chorastra-native-{name}-{}", std::process::id()));
         let (home, folder) = (place.join("home"), place.join("folder"));
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&folder).unwrap();
@@ -341,6 +395,54 @@ mod tests {
         git(&["init", "-q"]);
         git(&["add", "a.txt"]);
         git(&["-c", "user.name=a", "-c", "user.email=a@example.org", "commit", "-qm", "one"]);
+        (place, home, folder)
+    }
+
+    /// Wait until something is written in the database.
+    fn wait_for(home: &Path, sql: &str) -> String {
+        let read = || {
+            let db = crate::db::Db::open(&home.join("chorastra.db"), 1000).ok()?;
+            db.query(sql, &[]).ok()?.first().map(|row| row[0].text().to_owned())
+        };
+        let wait = || std::thread::sleep(std::time::Duration::from_millis(100));
+        (0..300).find_map(|_| read().or_else(|| (wait(), None).1)).unwrap()
+    }
+
+    /// The steps of a plan run only once they are accepted, and an answer gets its verdict.
+    #[test]
+    #[ignore = "CHORASTRA_TEST_COMMAND has to name the program that sends"]
+    fn a_plan_waits_for_the_user_and_then_does_its_steps() {
+        let (place, home, folder) = start("plan");
+        let words = ["orchestrator", "garden", "--chain=mine", "--executors=mine"].map(str::to_owned);
+        assert!(commands::run(&home, &words).is_ok_and(|said| said.status == 200));
+        let (project, session, text) = ("garden".to_owned(), "one".to_owned(), "do it".to_owned());
+        let question = Question { project, session, text, is_plan: true, to: vec!["mine".into()], ..Question::default() };
+        assert!(matches!(send(&home, &question, true), Ok(Reply::Done)));
+        let plan = wait_for(&home, "SELECT id FROM tasks WHERE kind='plan' AND json_extract(meta, '$.plan') IS NOT NULL");
+        assert!(rewrite(&home, &plan, 1, json!({"text": "Say two"})).is_ok());
+
+        let steps = Run { task: plan.clone(), steps: vec![1, 2], folder: Some(folder.clone()), is_costly: false };
+        let Ok(Reply::Confirm { preview, is_costly, .. }) = run(&home, &steps, false) else { panic!("not asked") };
+        assert_eq!((preview.contains("1, 2"), preview.contains("--"), is_costly), (true, false, false));
+        let count = |sql: &str| crate::db::Db::open(&home.join("chorastra.db"), 1000).unwrap().query(sql, &[]).unwrap().len();
+        assert_eq!(count("SELECT id FROM tasks"), 1);
+        assert!(matches!(run(&home, &steps, true), Ok(Reply::Done)));
+        wait_for(&home, "SELECT id FROM tasks WHERE json_extract(meta, '$.ejecutado')=1");
+        assert_eq!(count("SELECT id FROM tasks WHERE status='completed'"), 3);
+        assert_eq!(std::fs::read_to_string(folder.join("a.txt")).unwrap(), "one\n");
+        assert!(rewrite(&home, &plan, 1, json!({"text": "late"})).is_err());
+
+        let first = wait_for(&home, "SELECT id FROM tasks WHERE objective='Say two'");
+        assert!(matches!(judge(&home, &first, None, false), Ok(Reply::Done)));
+        assert_eq!(count("SELECT id FROM tasks WHERE json_extract(meta, '$.verdict')='rechazada'"), 1);
+        std::fs::remove_dir_all(place).unwrap();
+    }
+
+    /// An agent changes a copy, and its change is applied, taken back and discarded.
+    #[test]
+    #[ignore = "CHORASTRA_TEST_COMMAND has to name the program that sends"]
+    fn the_folder_only_changes_when_the_user_says_so() {
+        let (place, home, folder) = start("agent");
         let now = || std::fs::read_to_string(folder.join("a.txt")).unwrap().replace('\r', "");
         let text = "change it".to_owned();
         let (project, session, to) = ("garden".to_owned(), "one".to_owned(), vec!["mine".to_owned()]);
@@ -349,13 +451,7 @@ mod tests {
         assert!(matches!(first, Ok(Reply::Confirm { .. })), "{:?}", first.err());
         assert!(matches!(send(&home, &question, true), Ok(Reply::Done)));
 
-        let task = || {
-            let db = crate::db::Db::open(&home.join("chorastra.db"), 1000).ok()?;
-            let rows = db.query("SELECT id FROM tasks WHERE status='completed'", &[]).ok()?;
-            rows.first().map(|row| row[0].text().to_owned())
-        };
-        let wait = std::time::Duration::from_millis(100);
-        let task = (0..300).find_map(|_| task().or_else(|| (std::thread::sleep(wait), None).1)).unwrap();
+        let task = wait_for(&home, "SELECT id FROM tasks WHERE status='completed'");
         let Ok(Reply::Changes(found)) = changes(&home, &task) else { panic!("no changes") };
         assert_eq!((found.files.len(), found.files[0].path.as_str(), found.can_undo, now().as_str()), (1, "a.txt", false, "one\n"));
         let decided = |answer: Answer| match answer {

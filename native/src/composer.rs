@@ -33,6 +33,8 @@ pub struct Draft {
     pub folder: Option<PathBuf>,
     /// Whether an agent writes at once or proposes first. Without a choice, as the project says.
     pub edits: Option<bool>,
+    /// Ask for a plan in steps. Whoever is chosen makes it, and the next one if it cannot.
+    pub is_plan: bool,
 }
 
 impl Draft {
@@ -42,11 +44,14 @@ impl Draft {
         if text.is_empty() {
             return Err("ui_err_prompt_empty");
         }
+        if self.is_plan && !self.attached.is_empty() {
+            return Err("plan_takes_no_files");
+        }
         if self.is_council && self.folder.is_none() && self.to.len() < 2 {
             return Err("model_pref_council_hint");
         }
         let mut to = self.to.clone();
-        if self.folder.is_some() {
+        if self.folder.is_some() && !self.is_plan {
             if !self.attached.is_empty() {
                 return Err("agent_takes_no_files");
             }
@@ -58,7 +63,8 @@ impl Draft {
             }
         }
         let (attached, folder) = (self.attached.clone(), self.folder.clone());
-        Ok(Question { project: project.into(), session: session.into(), text: text.into(), to, attached, folder, edits: self.edits })
+        let Self { edits, is_plan, .. } = *self;
+        Ok(Question { project: project.into(), session: session.into(), text: text.into(), to, attached, folder, edits, is_plan })
     }
 
     /// Whether the question that was sent is the one that is still written here.
@@ -83,10 +89,10 @@ impl Draft {
         trouble
     }
 
-    /// One more, or one less, in a council. Otherwise there is only one, and pressing it again leaves the choice to Chorastra.
+    /// One more, or one less, in a council or in the chain of a plan. Otherwise there is only one, and pressing it again leaves the choice to Chorastra.
     pub fn press(&mut self, name: &str) {
         let was_in = self.to.iter().any(|chosen| chosen == name);
-        if self.is_council {
+        if self.is_council || self.is_plan {
             self.to.retain(|chosen| chosen != name);
         } else {
             self.to.clear();
@@ -101,6 +107,11 @@ impl Draft {
         if !is_council {
             self.to.truncate(1);
         }
+    }
+
+    pub fn set_plan(&mut self, is_plan: bool) {
+        (self.is_plan, self.is_council) = (is_plan, false);
+        self.to.truncate(1);
     }
 }
 
@@ -147,7 +158,7 @@ pub fn field() -> Id {
 impl Composer<'_> {
     pub fn show(&self, ui: &mut Ui, draft: &mut Draft) -> Option<Act> {
         let mut act = None;
-        if draft.folder.is_some() && !self.shown.voices.is_empty() {
+        if draft.folder.is_some() && !draft.is_plan && !self.shown.voices.is_empty() {
             draft.to.retain(|name| self.shown.voices.iter().any(|voice| voice.is_agent && voice.name == *name));
         }
         let is_dropping = ui.input(|input| !input.raw.hovered_files.is_empty());
@@ -155,8 +166,12 @@ impl Composer<'_> {
         let is_writing = ui.memory(|memory| memory.has_focus(field()));
         let is_enter = is_writing && ui.input_mut(|input| !input.modifiers.any() && input.consume_key(Modifiers::NONE, Key::Enter));
         ScrollArea::vertical().id_salt("message-lines").max_height(168.0).show(ui, |ui| {
-            let hint =
-                RichText::new(self.texts.get(if draft.folder.is_some() { "prompt_agent" } else { "prompt_chat" })).color(self.sky.faint);
+            let hint = match (draft.is_plan, &draft.folder) {
+                (true, _) => "prompt_plan",
+                (false, Some(_)) => "prompt_agent",
+                (false, None) => "prompt_chat",
+            };
+            let hint = RichText::new(self.texts.get(hint)).color(self.sky.faint);
             let edit = TextEdit::multiline(&mut draft.text)
                 .id(field())
                 .hint_text(hint)
@@ -224,7 +239,12 @@ impl Composer<'_> {
     fn around(&self, ui: &mut Ui, draft: &mut Draft) -> Option<Act> {
         let mut act = None;
         let quiet = |text: &str| Button::new(RichText::new(text).font(look::text(14.0)).color(self.sky.muted)).frame(false);
-        if draft.folder.is_none() && system::HAS_DIALOGS {
+        let mut is_plan = draft.is_plan;
+        let label = RichText::new(self.texts.get("plan")).font(look::text(14.0)).color(self.sky.muted);
+        if ui.checkbox(&mut is_plan, label).on_hover_text(self.texts.get("help_plan")).changed() {
+            draft.set_plan(is_plan);
+        }
+        if draft.folder.is_none() && !draft.is_plan && system::HAS_DIALOGS {
             let attach = ui.add(quiet(self.texts.get("attach_files"))).on_hover_cursor(CursorIcon::PointingHand);
             if attach.on_hover_text(self.texts.get("attachment_formats")).clicked() {
                 act = Some(Act::Choose(system::Wanted::Files));
@@ -245,7 +265,7 @@ impl Composer<'_> {
         if folder.is_some() && self.remove(ui, self.texts.get("agent_folder")) {
             draft.folder = None;
         }
-        if draft.folder.is_some() && !draft.is_council {
+        if draft.folder.is_some() && !draft.is_council && !draft.is_plan {
             let mut edits = draft.edits.unwrap_or(self.shown.edits);
             let label = RichText::new(self.texts.get("agent_edits_at_once")).font(look::text(14.0)).color(self.sky.muted);
             if ui.checkbox(&mut edits, label).on_hover_text(self.texts.get("perm_help_edit")).changed() {
@@ -274,25 +294,35 @@ impl Composer<'_> {
 
     fn who(&self, ui: &mut Ui, draft: &mut Draft) {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-        let is_agent = draft.folder.is_some();
+        let is_agent = draft.folder.is_some() && !draft.is_plan;
         let auto = self.texts.get("auto");
         if self.chip(
             ui,
             None,
             auto,
             draft.to.is_empty() && !draft.is_council,
-            self.texts.get(if is_agent { "auto_agent_desc" } else { "auto_chat_desc" }),
+            self.texts.get(match (draft.is_plan, is_agent) {
+                (true, _) => "auto_plan_desc",
+                (false, true) => "auto_agent_desc",
+                (false, false) => "auto_chat_desc",
+            }),
         ) {
             draft.set_council(false);
             draft.to.clear();
         }
         for voice in self.shown.voices.iter().filter(|voice| voice.is_agent || !is_agent) {
-            let is_chosen = draft.to.contains(&voice.name);
-            if self.chip(ui, Some(voice), &name_of(&voice.name), is_chosen, &self.about(voice)) && (voice.trouble.is_none() || is_chosen) {
+            let place = draft.to.iter().position(|name| *name == voice.name);
+            let is_chosen = place.is_some();
+            // In a plan, the next one is only asked when the one before cannot answer.
+            let name = match place.filter(|_| draft.is_plan && draft.to.len() > 1) {
+                Some(place) => format!("{}. {}", place + 1, name_of(&voice.name)),
+                None => name_of(&voice.name),
+            };
+            if self.chip(ui, Some(voice), &name, is_chosen, &self.about(voice)) && (voice.trouble.is_none() || is_chosen) {
                 draft.press(&voice.name);
             }
         }
-        if self.shown.voices.len() > 1 {
+        if self.shown.voices.len() > 1 && !draft.is_plan {
             let (label, about) =
                 if is_agent { ("duel_several", "duel_hint") } else { ("console_mode_council", "console_mode_council_detail") };
             let label = self.texts.get(label);
@@ -425,6 +455,21 @@ mod tests {
         draft.attached.clear();
         draft.is_council = true;
         assert_eq!(to(&draft, &voices), Err("duel_pick"));
+    }
+
+    #[test]
+    fn a_plan_keeps_the_order_of_who_makes_it() {
+        let mut draft = Draft { text: "build it".into(), folder: Some("folder".into()), ..Draft::default() };
+        draft.set_plan(true);
+        for name in ["claude", "agy", "mine", "agy"] {
+            draft.press(name);
+        }
+        let question = draft.question("p", "s", &[]).unwrap();
+        assert_eq!((question.is_plan, question.to), (true, vec!["claude".into(), "mine".into()]));
+        draft.attached = vec![Attachment { id: "1".into(), name: "a.txt".into(), is_image: false }];
+        assert_eq!(draft.question("p", "s", &[]), Err("plan_takes_no_files"));
+        draft.set_plan(false);
+        assert_eq!(draft.to, ["claude"]);
     }
 
     #[test]

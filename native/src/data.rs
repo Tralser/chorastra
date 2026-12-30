@@ -36,7 +36,7 @@ pub struct Chat {
     pub pinned: bool,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum State {
     Working,
     Done,
@@ -53,6 +53,51 @@ pub struct Answer {
     pub ending: &'static str,
     pub seconds: Option<f64>,
     pub said: String,
+    pub verdict: Option<Verdict>,
+}
+
+/// Whether an answer was of use, and who says so when it was not the user.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Verdict {
+    pub is_good: bool,
+    pub by: Option<String>,
+}
+
+#[derive(Clone, PartialEq, Default)]
+pub struct Plan {
+    /// Empty until the orchestrator answers.
+    pub steps: Vec<Step>,
+    pub risks: String,
+    /// The orchestrator answered, but without steps.
+    pub is_empty: bool,
+    pub approved_at: Option<f64>,
+    /// The folder where its steps already work.
+    pub has_folder: bool,
+    /// One of its steps is being done, or the next one is about to start.
+    pub is_running: bool,
+    /// Only the last plan of a chat can go on.
+    pub is_last: bool,
+}
+
+impl Plan {
+    /// The steps that can still be run: the ones that failed and the ones that wait.
+    pub fn left(&self) -> Vec<i64> {
+        let is_left = |step: &&Step| step.trouble.is_none() && matches!(step.state, None | Some(State::Failed));
+        self.steps.iter().filter(is_left).map(|step| step.n).collect()
+    }
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Step {
+    pub n: i64,
+    pub executor: String,
+    pub task: String,
+    /// It changes files, and does not only answer.
+    pub edits: bool,
+    /// Why it cannot be done.
+    pub trouble: Option<String>,
+    /// Nothing until it starts.
+    pub state: Option<State>,
 }
 
 impl Turn {
@@ -74,6 +119,9 @@ pub struct Turn {
     pub fate: Option<&'static str>,
     /// The turns of one duel are one column of the score.
     pub duel: Option<String>,
+    pub plan: Option<Plan>,
+    /// The step of a plan that it does, and how many there are.
+    pub step: Option<(i64, usize)>,
     pub answers: Vec<Answer>,
 }
 
@@ -231,7 +279,8 @@ fn follow(around: &Around, mut turns: Vec<Turn>, steps: &mut Steps) -> Vec<Turn>
         return turns;
     }
     let Ok(session) = api::open_session(&around.home) else { return turns };
-    for turn in turns.iter_mut().filter(|turn| turn.is_working()) {
+    let is_asked = |turn: &&mut Turn| turn.is_working() && turn.plan.is_none();
+    for turn in turns.iter_mut().filter(is_asked) {
         if turn.is_agent {
             let (read, last) = steps.entry(turn.id.clone()).or_default();
             if let Ok(new) = streams::agent(&session, &around.home, &turn.id, read) {
@@ -317,6 +366,10 @@ fn chats_of(list: &Value) -> Vec<Chat> {
 
 fn turns_of(list: &Value) -> Vec<Turn> {
     let list = list.as_array().or_else(|| list["turns"].as_array()).map(Vec::as_slice).unwrap_or_default();
+    turns_at(list, crate::clock::now())
+}
+
+fn turns_at(list: &[Value], now: f64) -> Vec<Turn> {
     let turn = |turn: &Value| Turn {
         id: text(&turn["id"]),
         at: turn["created_at"].as_f64().unwrap_or_default(),
@@ -326,9 +379,86 @@ fn turns_of(list: &Value) -> Vec<Turn> {
         is_proposal: turn["kind"] == "agent" && turn["status"] == "completed" && turn["orq"]["modo"] != "edicion",
         fate: fate_of(&turn["orq"]),
         duel: turn["orq"]["duel"].as_str().map(str::to_owned),
-        answers: turn["attempts"].as_array().map(Vec::as_slice).unwrap_or_default().iter().map(answer_of).collect(),
+        plan: (turn["kind"] == "plan").then(|| plan_of(&turn["orq"])),
+        step: None,
+        answers: answers_of(turn),
     };
-    list.iter().map(turn).collect()
+    let mut turns: Vec<Turn> = list.iter().map(turn).collect();
+    follow_plans(&mut turns, list, now);
+    turns
+}
+
+fn plan_of(about: &Value) -> Plan {
+    let plan = &about["plan"];
+    let step = |step: &Value| Step {
+        n: step["n"].as_i64().unwrap_or_default(),
+        executor: text(&step["ejecutor"]),
+        task: text(&step["tarea"]),
+        edits: step["tipo"] == "edit",
+        trouble: (!is_set(Some(&step["valido"]))).then(|| text(&step["motivo"])),
+        state: None,
+    };
+    let steps: Vec<Step> = plan["pasos"].as_array().into_iter().flatten().map(step).collect();
+    Plan { is_empty: plan.is_object() && steps.is_empty(), steps, risks: text(&plan["riesgos"]), ..Plan::default() }
+}
+
+/// Between a step and the next one the program starts again, and nothing says that the plan goes on.
+const BETWEEN_STEPS: f64 = 20.0;
+
+/// Find the turn that did each step. The program writes down its task once the whole run ends, so until then it is known by what it asks.
+fn follow_plans(turns: &mut [Turn], list: &[Value], now: f64) {
+    let last = turns.iter().rposition(|turn| turn.plan.is_some());
+    for at in 0..turns.len() {
+        let Some(mut plan) = turns[at].plan.take() else { continue };
+        plan.is_last = Some(at) == last;
+        let recorded = list[at]["orq"]["step_results"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let task_of = |n: i64| recorded.iter().find(|result| result["step"] == n).and_then(|result| result["task_id"].as_str());
+        let total = plan.steps.len();
+        for step in plan.steps.iter_mut().filter(|step| step.trouble.is_none()) {
+            let known = task_of(step.n);
+            let asked = format!("\n\nTask:\n{}", step.task);
+            let is_its = |turn: &usize| {
+                let objective = list[*turn]["objective"].as_str().unwrap_or_default();
+                known == Some(turns[*turn].id.as_str())
+                    || plan.is_last && !step.task.is_empty() && (objective.trim() == step.task || objective.trim_end().ends_with(&asked))
+            };
+            let after = (at + 1..turns.len()).filter(|turn| turns[*turn].plan.is_none() && turns[*turn].step.is_none());
+            // A step that failed and was tried again has several turns, and the last one counts.
+            let tries: Vec<usize> = after.filter(is_its).collect();
+            let (Some(&first), Some(&done)) = (tries.first(), tries.last()) else { continue };
+            tries.iter().for_each(|turn| turns[*turn].step = Some((step.n, total)));
+            let began = turns[first].at;
+            let turn = &turns[done];
+            let state = turn.answers.last().map_or(State::Failed, |answer| answer.state);
+            step.state = Some(state);
+            plan.has_folder |= turn.is_agent;
+            plan.approved_at = Some(plan.approved_at.map_or(began, |at| at.min(began)));
+            let ended = turn.at + turn.answers.last().and_then(|answer| answer.seconds).unwrap_or_default();
+            plan.is_running |= state == State::Working || known != Some(turn.id.as_str()) && now - ended < BETWEEN_STEPS;
+        }
+        // Its answer is the list of steps, which is shown better.
+        if !plan.steps.is_empty() {
+            turns[at].answers.iter_mut().filter(|answer| answer.state == State::Done).for_each(|answer| answer.said.clear());
+        }
+        turns[at].plan = Some(plan);
+    }
+}
+
+/// The answers of a turn, each one with what was thought of it. The verdict of the only answer is the one of the turn.
+fn answers_of(turn: &Value) -> Vec<Answer> {
+    let attempts = turn["attempts"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let about = &turn["orq"];
+    let verdict = |value: &Value, by: &Value| {
+        let by = by.as_str().filter(|by| !matches!(*by, "" | "humano")).map(str::to_owned);
+        Some(Verdict { is_good: value.as_str().filter(|value| !value.is_empty())? == "aceptada", by })
+    };
+    let answer = |attempt: &Value| {
+        let answer = answer_of(attempt);
+        let own = &about["attempt_verdicts"][answer.id.as_str()];
+        let given = if attempts.len() > 1 { verdict(&own["value"], &own["by"]) } else { verdict(&about["verdict"], &about["verdict_by"]) };
+        Answer { verdict: given, ..answer }
+    };
+    attempts.iter().map(answer).collect()
 }
 
 fn fate_of(about: &Value) -> Option<&'static str> {
@@ -359,6 +489,7 @@ fn answer_of(attempt: &Value) -> Answer {
         },
         seconds: attempt["duration_s"].as_f64(),
         said: said.into_iter().find(|said| !said.is_empty()).unwrap_or_default(),
+        verdict: None,
     }
 }
 
@@ -384,5 +515,68 @@ impl Surroundings for Around {
 
     fn access(&self) -> &AccessCache {
         &self.access
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn turn(id: &str, kind: &str, objective: &str, at: f64, status: &str, about: Value) -> Value {
+        let attempts = json!([{"id": format!("A-{id}"), "provider": "mine", "status": status, "duration_s": 1.0, "output": "said"}]);
+        json!({"id": id, "kind": kind, "objective": objective, "created_at": at, "attempts": attempts, "orq": about})
+    }
+
+    fn plan(results: Value) -> Value {
+        let step = |n: i64, is_valid: bool| json!({"n": n, "ejecutor": "mine", "tarea": format!("do {n}"), "tipo": "text", "valido": is_valid, "motivo": "no"});
+        let plan = json!({"pasos": [step(1, true), step(2, true), step(3, false)], "riesgos": "few"});
+        turn("P", "plan", "goal", 10.0, "succeeded", json!({"plan": plan, "step_results": results}))
+    }
+
+    /// The states of the steps, whether the plan is going on, and what is left.
+    fn seen(list: &[Value], now: f64) -> (Vec<Option<State>>, bool, Vec<i64>) {
+        let turns = turns_at(list, now);
+        let plan = turns[0].plan.clone().unwrap();
+        (plan.steps.iter().map(|step| step.state).collect(), plan.is_running, plan.left())
+    }
+
+    #[test]
+    fn a_plan_knows_how_its_steps_go() {
+        let (done, failed, working) = (Some(State::Done), Some(State::Failed), Some(State::Working));
+        assert_eq!(seen(&[plan(json!(null))], 11.0), (vec![None; 3], false, vec![1, 2]));
+        let first = turn("T1", "ask", "do 1", 20.0, "running", json!({}));
+        assert_eq!(seen(&[plan(json!(null)), first], 21.0), (vec![working, None, None], true, vec![2]));
+
+        // The next step has not begun yet. If nothing comes for a while, the run was cut.
+        let first = turn("T1", "ask", "do 1", 20.0, "succeeded", json!({}));
+        assert_eq!(seen(&[plan(json!(null)), first.clone()], 25.0), (vec![done, None, None], true, vec![2]));
+        assert!(!seen(&[plan(json!(null)), first.clone()], 90.0).1);
+
+        let second = turn("T2", "ask", "Before.\n\nTask:\ndo 2", 30.0, "failed", json!({}));
+        let results = json!([{"step": 1, "task_id": "T1"}, {"step": 2, "task_id": "T2"}]);
+        let list = [plan(results), first, second];
+        assert_eq!(seen(&list, 32.0), (vec![done, failed, None], false, vec![2]));
+
+        // While a step is tried again, what counts is the new turn and not the one that failed.
+        let again = turn("T3", "ask", "do 2", 40.0, "running", json!({}));
+        let list: Vec<Value> = list.into_iter().chain([again]).collect();
+        assert_eq!(seen(&list, 41.0), (vec![done, working, None], true, vec![]));
+        let turns = turns_of(&json!(list));
+        assert_eq!(turns[1..].iter().map(|turn| turn.step).collect::<Vec<_>>(), [Some((1, 3)), Some((2, 3)), Some((2, 3))]);
+        let plan = turns[0].plan.as_ref().unwrap();
+        assert_eq!((turns[0].answers[0].said.as_str(), plan.approved_at), ("", Some(20.0)));
+    }
+
+    #[test]
+    fn each_answer_has_its_own_verdict() {
+        let one = turn("T", "ask", "how", 1.0, "succeeded", json!({"verdict": "aceptada", "verdict_by": "claude"}));
+        assert_eq!(answers_of(&one)[0].verdict, Some(Verdict { is_good: true, by: Some("claude".into()) }));
+        let mut two =
+            turn("T", "ask", "how", 1.0, "succeeded", json!({"attempt_verdicts": {"A-T": {"value": "rechazada", "by": "humano"}}}));
+        two["attempts"].as_array_mut().unwrap().push(json!({"id": "A-2", "status": "succeeded"}));
+        let verdicts: Vec<_> = answers_of(&two).into_iter().map(|answer| answer.verdict).collect();
+        assert_eq!(verdicts, [Some(Verdict { is_good: false, by: None }), None]);
     }
 }

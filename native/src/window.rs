@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::{Duration, Instant};
 
 use eframe::egui::{
     self, Align, Button, CentralPanel, CursorIcon, Frame, IconData, Key, Label, Margin, Modifiers, Rect, RichText, Rounding, ScrollArea,
@@ -13,9 +14,10 @@ use eframe::egui::{
 
 use crate::acts::{self, Question, Reply};
 use crate::composer::{self, Act, Composer, Draft};
-use crate::data::{Answer, Chat, Reader, Shown, State, Turn};
+use crate::data::{Answer, Chat, Plan, Reader, Shown, State, Turn, Verdict};
 use crate::look::{self, SKIES, Sky};
 use crate::messages::Texts;
+use crate::planning::{self, Planning};
 use crate::reviews::{Decision, Review};
 use crate::{prose, score, system};
 
@@ -34,6 +36,8 @@ enum About {
     Draft((String, String)),
     /// The changes of an agent.
     Review(String),
+    /// To run the steps of a plan, in a chat.
+    Run((String, String), acts::Run),
     Other,
 }
 
@@ -49,10 +53,18 @@ enum Asked {
     Question(Question),
     /// To do what an agent proposed.
     Approval(String),
+    /// To run the steps of a plan.
+    Run(acts::Run),
 }
+
+/// How long a plan may take to show its first step.
+const STARTING: Duration = Duration::from_secs(8);
 
 /// Whether any of them can spend a quota. One that is not known counts as if it could.
 fn costs(shown: &Shown, names: &[String]) -> bool {
+    if names.is_empty() {
+        return true; // whoever Chorastra chooses
+    }
     let is_local = |name: &String| shown.voices.iter().any(|voice| !voice.is_paid && voice.name == *name);
     !names.iter().all(is_local)
 }
@@ -100,6 +112,10 @@ struct Window {
     cost: Option<Cost>,
     /// The changes that are being reviewed, by the agent that made them.
     reviews: HashMap<String, Review>,
+    /// What is being decided about each plan.
+    plans: HashMap<String, Planning>,
+    /// The plan that was just sent to run, until its first step is seen.
+    started: Option<(String, Instant)>,
     pasting: Pasting,
     /// The name of the project that is being created.
     naming: Option<String>,
@@ -157,6 +173,8 @@ impl Window {
             notice: None,
             cost: None,
             reviews: HashMap::new(),
+            plans: HashMap::new(),
+            started: None,
             pasting: Pasting::default(),
             naming: None,
         }
@@ -177,10 +195,14 @@ impl Window {
 
     fn take(&mut self, said: acts::Answer, about: About) {
         match (said, about) {
-            (Ok(Reply::Confirm { title, preview }), About::Question(question)) => {
+            (Ok(Reply::Confirm { title, preview, .. }), About::Question(question)) => {
                 let place = (question.project.clone(), question.session.clone());
                 self.cost = Some(Cost { place, asked: Asked::Question(question), title, preview });
             }
+            (Ok(Reply::Confirm { title, preview, is_costly }), About::Run(place, run)) => {
+                self.cost = Some(Cost { place, asked: Asked::Run(acts::Run { is_costly, ..run }), title, preview });
+            }
+            (Err(why), About::Run(..)) => (self.started, self.notice) = (None, Some(why)),
             (Ok(_), About::Question(question)) => {
                 let draft = self.drafts.get_mut(&(question.project.clone(), question.session.clone()));
                 if let Some(draft) = draft.filter(|draft| draft.is_same(&question)) {
@@ -275,8 +297,8 @@ impl Window {
         match composer.show(ui, draft) {
             Some(Act::Send) => match draft.question(project, session, &shown.voices) {
                 Ok(question) => {
-                    // A local agent spends no quota, so there is nothing to accept.
-                    let is_accepted = question.folder.is_some() && !costs(shown, &question.to);
+                    // A local model spends no quota, so there is nothing to accept.
+                    let is_accepted = !costs(shown, &question.to);
                     self.send(question, is_accepted);
                     ui.memory_mut(|memory| memory.request_focus(composer::field()));
                 }
@@ -286,6 +308,10 @@ impl Window {
                 if let Some(cost) = self.cost.take().filter(|_| is_accepted) {
                     match cost.asked {
                         Asked::Question(question) => self.send(question, true),
+                        Asked::Run(run) => {
+                            self.started = Some((run.task.clone(), Instant::now()));
+                            self.act(About::Run(place, run.clone()), move |home| acts::run(home, &run, true));
+                        }
                         Asked::Approval(task) => self.act(About::Other, move |home| acts::approve(home, &task)),
                     }
                 }
@@ -556,6 +582,79 @@ impl Window {
     }
 
     fn turn(&mut self, ui: &mut Ui, turn: &Turn, shown: &Shown, locals: &[String]) -> Rect {
+        let place = match turn.step {
+            // The user did not write what a step asks.
+            Some((step, total)) => {
+                let label = self.texts.with("step_of_total", &[("step", &step.to_string()), ("total", &total.to_string())]);
+                ui.label(RichText::new(label).font(look::strong(14.0)).color(self.sky.muted)).rect
+            }
+            None => self.asked(ui, turn),
+        };
+        if self.marked.as_deref() == Some(&turn.id) {
+            ui.painter().rect_stroke(place, Rounding::same(16.0), Stroke::new(1.5_f32, self.sky.star));
+        }
+        ui.add_space(10.0);
+        for (at, answer) in turn.answers.iter().enumerate() {
+            if let Some(is_good) = self.answer(ui, answer, &format!("{}-{at}", turn.id), turn.plan.is_none(), locals) {
+                let attempt = (turn.answers.len() > 1).then(|| answer.id.clone());
+                let task = turn.id.clone();
+                self.act(About::Other, move |home| acts::judge(home, &task, attempt.as_deref(), is_good));
+            }
+        }
+        if let Some(plan) = &turn.plan {
+            self.plan(ui, turn, plan, shown, locals);
+        }
+        if turn.is_agent && !turn.is_working() {
+            self.outcome(ui, turn, shown);
+        }
+        ui.add_space(20.0);
+        place
+    }
+
+    fn plan(&mut self, ui: &mut Ui, turn: &Turn, plan: &Plan, shown: &Shown, locals: &[String]) {
+        let place = shown.open.clone().unwrap_or_default();
+        let folder = self.drafts.get(&place).and_then(|draft| draft.folder.clone());
+        if self.started.as_ref().is_some_and(|(task, at)| *task == turn.id && (plan.is_running || at.elapsed() > STARTING)) {
+            self.started = None;
+        }
+        let is_waiting = self.started.as_ref().is_some_and(|(task, _)| *task == turn.id)
+            || self.pending.iter().any(|pending| matches!(&pending.about, About::Run(_, run) if run.task == turn.id));
+        if is_waiting {
+            ui.ctx().request_repaint_after(Duration::from_secs(1));
+        }
+        let (sky, texts) = (self.sky, self.texts);
+        let decision = Frame::none().inner_margin(Margin { left: 28.0, ..Margin::ZERO }).show(ui, |ui| {
+            if plan.steps.is_empty() {
+                let note = if plan.is_empty { "plan_no_steps_lead" } else { "plan_preparing_note" };
+                if plan.is_empty || turn.is_working() {
+                    ui.add(Label::new(RichText::new(texts.get(note)).color(sky.muted)).wrap());
+                }
+                return None;
+            }
+            let is_open = plan.is_last && !plan.is_running && !is_waiting && !turn.is_working();
+            let has_folder = plan.has_folder || folder.is_some();
+            let card = planning::Card { sky: &sky, texts, plan, locals, is_open, has_folder };
+            self.plans.entry(turn.id.clone()).or_default().show(ui, &card)
+        });
+        let task = turn.id.clone();
+        match decision.inner {
+            Some(planning::Decision::Run(steps)) => {
+                let run = acts::Run { task, steps, folder, is_costly: false };
+                self.notice = None;
+                self.act(About::Run(place, run.clone()), move |home| acts::run(home, &run, false));
+            }
+            Some(planning::Decision::Rewrite(step, text)) => {
+                self.act(About::Other, move |home| acts::rewrite(home, &task, step, serde_json::json!({"text": text})));
+            }
+            Some(planning::Decision::SetEdits(step, edits)) => {
+                let kind = if edits { "edit" } else { "text" };
+                self.act(About::Other, move |home| acts::rewrite(home, &task, step, serde_json::json!({"type": kind})));
+            }
+            None => {}
+        }
+    }
+
+    fn asked(&self, ui: &mut Ui, turn: &Turn) -> Rect {
         let asked = Frame::none().fill(self.sky.surface).rounding(Rounding::same(16.0)).inner_margin(Margin::symmetric(18.0, 13.0)).show(
             ui,
             |ui| {
@@ -564,19 +663,7 @@ impl Window {
                 ui.label(RichText::new(score::when(turn.at)).font(look::text(12.5)).color(self.sky.muted));
             },
         );
-        let place = asked.response.rect;
-        if self.marked.as_deref() == Some(&turn.id) {
-            ui.painter().rect_stroke(place, Rounding::same(16.0), Stroke::new(1.5_f32, self.sky.star));
-        }
-        ui.add_space(10.0);
-        for (at, answer) in turn.answers.iter().enumerate() {
-            self.answer(ui, answer, &format!("{}-{at}", turn.id), locals);
-        }
-        if turn.is_agent && !turn.is_working() {
-            self.outcome(ui, turn, shown);
-        }
-        ui.add_space(20.0);
-        place
+        asked.response.rect
     }
 
     fn approve(&mut self, task: String, agents: &[String], shown: &Shown) {
@@ -631,7 +718,9 @@ impl Window {
         }
     }
 
-    fn answer(&self, ui: &mut Ui, answer: &Answer, id: &str, locals: &[String]) {
+    /// An answer, and whether the user has just said that it was of use.
+    fn answer(&self, ui: &mut Ui, answer: &Answer, id: &str, can_judge: bool, locals: &[String]) -> Option<bool> {
+        let mut judged = None;
         let color = self.sky.voice(&answer.provider, locals);
         ui.horizontal(|ui| {
             let (place, _) = ui.allocate_exact_size(vec2(20.0, 22.0), Sense::hover());
@@ -652,6 +741,9 @@ impl Window {
                     ui.output_mut(|output| output.copied_text.clone_from(&answer.said));
                 }
             }
+            if can_judge && answer.state == State::Done {
+                judged = self.verdict(ui, answer.verdict.as_ref());
+            }
         });
         Frame::none().inner_margin(Margin { left: 28.0, bottom: 12.0, ..Margin::ZERO }).show(ui, |ui| {
             if answer.ending == "stopped" {
@@ -662,6 +754,27 @@ impl Window {
                 prose::show(ui, &self.sky, id, &answer.said);
             }
         });
+        judged
+    }
+
+    fn verdict(&self, ui: &mut Ui, known: Option<&Verdict>) -> Option<bool> {
+        let small = |text: &str| RichText::new(text).font(look::text(13.0)).color(self.sky.muted);
+        if let Some(Verdict { is_good, by }) = known {
+            let said = match (is_good, by) {
+                (true, None) => self.texts.get("verdict_accepted").to_owned(),
+                (false, None) => self.texts.get("verdict_rejected").to_owned(),
+                (true, Some(by)) => self.texts.with("verdict_accepted_by", &[("by", by)]),
+                (false, Some(by)) => self.texts.with("verdict_rejected_by", &[("by", by)]),
+            };
+            ui.label(small(&said).color(if *is_good { self.sky.star } else { self.sky.bad }));
+            return None;
+        }
+        let mut say = |key: &str| {
+            let button = ui.add(Button::new(small(self.texts.get(key))).frame(false));
+            button.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(self.texts.get("helpful_hint")).clicked()
+        };
+        let (is_good, is_bad) = (say("helpful"), say("not_helpful"));
+        (is_good || is_bad).then_some(is_good)
     }
 }
 
@@ -755,7 +868,7 @@ mod tests {
         let shown = Shown { voices: vec![voice("claude", true), voice("mine", false)], ..Shown::default() };
         let costs = |names: &[&str]| costs(&shown, &names.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>());
         assert!(!costs(&["mine"]));
-        assert!(costs(&["claude"]) && costs(&["mine", "claude"]) && costs(&["unknown"]));
+        assert!(costs(&[]) && costs(&["claude"]) && costs(&["mine", "claude"]) && costs(&["unknown"]));
     }
 
     #[test]

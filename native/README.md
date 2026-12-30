@@ -18,10 +18,14 @@ agent works in a copy of it: it proposes what to do and waits for your approval,
 changes, block by block. Nothing reaches the folder until you apply it, and what was applied can be undone. The buttons that
 choose files and folders, and pasting images, are only on Windows; dropping them works everywhere.
 
+With Plan, whoever you choose proposes the steps and who does each one. Change them, leave some out, and approve: until then
+nothing runs. A step that failed can be tried again without repeating the others. Say whether an answer was helpful, and Auto
+will choose better.
+
 Press a note to go to its turn, and again to follow the end of the chat. Ctrl+K searches the chats, and Ctrl with the up and
 down arrows goes from one to another. The three circles at the bottom are the skies.
 
-Two tests send something to a simulated model, and need a built program (and the second one, Git):
+Some tests send something to a simulated model, and need a built program and Git:
 
 ```
 CHORASTRA_TEST_COMMAND=../rust/target/release/chorastra cargo test -- --ignored

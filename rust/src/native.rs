@@ -10,6 +10,8 @@ mod composer;
 mod data;
 #[path = "../../native/src/look.rs"]
 mod look;
+#[path = "../../native/src/planning.rs"]
+mod planning;
 #[path = "../../native/src/prose.rs"]
 mod prose;
 #[path = "../../native/src/reviews.rs"]
