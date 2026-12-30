@@ -154,6 +154,10 @@ pub enum Reply {
     Rules(Box<Rules>, Vec<String>),
     /// The new chat that goes on from another one.
     Branch(String),
+    /// What was spent, as the program tells it.
+    Spent(Value),
+    /// What the program says of what it did.
+    Said(String),
 }
 
 /// A change in how a project works.
@@ -332,6 +336,32 @@ fn outcome(home: &Path, response: &Response) -> Answer {
 fn last_lines(said: &str) -> String {
     let lines: Vec<&str> = said.lines().map(str::trim).filter(|line| !line.is_empty()).collect();
     lines[lines.len().saturating_sub(3)..].join(" ")
+}
+
+/// Take some tasks out of what waits for the user.
+pub fn dismiss(home: &Path, tasks: &[String]) -> Answer {
+    told(home, api::projects::dismiss(home, &object(json!({"dismiss": tasks})))).map(|_| Reply::Done)
+}
+
+/// What was spent in the last days, and on what.
+pub fn spent(home: &Path, days: u32) -> Answer {
+    let read = api::open_session(home).and_then(|session| api::metrics::metrics(&session, home, &days.to_string()));
+    told(home, read).map(Reply::Spent)
+}
+
+/// Ask every client what is left of its quota. It spends no tokens.
+pub fn check_quotas(home: &Path) -> Answer {
+    let response = told(home, listed::run(home, &object(json!({"id": "models", "args": {"refresh": true}}))))?;
+    outcome(home, &response)?;
+    let said: Value = serde_json::from_slice(&response.body).unwrap_or_default();
+    let is_warning = |line: &&str| line.starts_with("aviso:") || line.starts_with("warning:");
+    Ok(Reply::Said(said["out"].as_str().unwrap_or_default().lines().filter(is_warning).collect::<Vec<_>>().join(" ")))
+}
+
+/// Say whose account a provider uses.
+pub fn confirm_account(home: &Path, provider: &str, label: &str) -> Answer {
+    let asked = json!({"id": "account", "args": {"provider": provider, "label": label}});
+    outcome(home, &told(home, listed::run(home, &object(asked)))?)
 }
 
 pub fn stop(home: &Path, tasks: &[String]) -> Answer {

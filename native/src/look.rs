@@ -193,15 +193,20 @@ pub struct Constellation {
     pub links: Vec<(usize, usize)>,
 }
 
-/// The same name always gives the same stars, here and in the pages.
-pub fn constellation(name: &str) -> Constellation {
+/// Numbers from 0 to 1 that look random, and are always the same for a name.
+pub fn seeded(name: &str) -> impl FnMut() -> f64 + use<> {
     let mut seed = name.chars().fold(2_166_136_261_u32, |seed, letter| (seed ^ u32::from(letter)).wrapping_mul(16_777_619));
-    let mut random = || {
+    move || {
         seed = seed.wrapping_add(0x6d2b_79f5);
         let mut mixed = (seed ^ (seed >> 15)).wrapping_mul(1 | seed);
         mixed ^= mixed.wrapping_add((mixed ^ (mixed >> 7)).wrapping_mul(61 | mixed));
         f64::from(mixed ^ (mixed >> 14)) / 4_294_967_296.0
-    };
+    }
+}
+
+/// The same name always gives the same stars, here and in the pages.
+pub fn constellation(name: &str) -> Constellation {
+    let mut random = seeded(name);
     let want = 5 + (random() * 3.0) as usize;
     let mut places: Vec<(f64, f64)> = Vec::new();
     for _ in 0..300 {

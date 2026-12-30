@@ -16,12 +16,14 @@ use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
 
 use crate::acts::{self, Change, Opinion, Question, Reply, When};
+use crate::agenda;
 use crate::composer::{self, Act, Composer, Draft};
 use crate::data::{Answer, Away, Chat, Later, Plan, Reader, Shown, State, Turn, Verdict, Voice};
 use crate::look::{self, SKIES, Sky};
 use crate::messages::Texts;
 use crate::planning::{self, Planning};
 use crate::project::{self, Page};
+use crate::quotas::{self, Quotas};
 use crate::reviews::{Decision, Review};
 use crate::{prose, score, system};
 
@@ -48,6 +50,9 @@ enum About {
     Opinion((String, String), Opinion),
     /// To go on in a new chat of a project.
     Branch(String),
+    /// To read a quota again, or to say whose it is.
+    Quotas,
+    Spent,
     Other,
 }
 
@@ -71,6 +76,12 @@ enum Filing {
     Rename,
     Pin(bool),
     Away(Away),
+}
+
+/// A page of the whole program, in place of the open chat.
+enum Hall {
+    Today,
+    Quotas(Quotas),
 }
 
 /// What was pressed in the name of a project.
@@ -164,6 +175,7 @@ struct Window {
     put_away: Option<Chat>,
     /// The page of a project, in place of the open chat.
     page: Option<Page>,
+    hall: Option<Hall>,
 }
 
 pub fn open() -> eframe::Result {
@@ -199,9 +211,11 @@ impl eframe::App for Window {
             .width_range(220.0..=420.0)
             .show_separator_line(false)
             .show(ctx, |ui| self.side(ui, &shown));
-        CentralPanel::default()
-            .frame(Frame::none().fill(self.sky.ground))
-            .show(ctx, |ui| if self.page.is_some() { self.page(ui, &shown) } else { self.chat(ui, &shown) });
+        CentralPanel::default().frame(Frame::none().fill(self.sky.ground)).show(ctx, |ui| match (&self.page, &self.hall) {
+            (Some(_), _) => self.page(ui, &shown),
+            (None, Some(_)) => self.hall(ui, &shown),
+            (None, None) => self.chat(ui, &shown),
+        });
     }
 }
 
@@ -227,6 +241,7 @@ impl Window {
             renaming: None,
             put_away: None,
             page: None,
+            hall: None,
         }
     }
 
@@ -312,6 +327,25 @@ impl Window {
                 Some(page) => page.fail(why),
                 None => self.notice = Some(why),
             },
+            (said, About::Quotas) => {
+                if let Some(Hall::Quotas(quotas)) = &mut self.hall {
+                    quotas.is_reading = false;
+                    quotas.said = match said {
+                        Ok(Reply::Said(said)) => Some(said).filter(|said| !said.is_empty()).map(Ok),
+                        Ok(_) => None,
+                        Err(why) => Some(Err(why)),
+                    };
+                }
+            }
+            (said, About::Spent) => {
+                if let Some(Hall::Quotas(quotas)) = &mut self.hall {
+                    quotas.spent = match said {
+                        Ok(Reply::Spent(spent)) => Some(Ok(spent)),
+                        Ok(_) => None,
+                        Err(why) => Some(Err(why)),
+                    };
+                }
+            }
             (Err(why), _) => self.notice = Some(why),
             (Ok(_), _) => {}
         }
@@ -331,7 +365,7 @@ impl Window {
             }
             return;
         }
-        let Some(place) = shown.open.clone() else { return };
+        let Some(place) = shown.open.clone().filter(|_| self.hall.is_none()) else { return };
         if !dropped.is_empty() {
             self.act(About::Draft(place.clone()), move |home| acts::attach(home, &dropped));
         }
@@ -382,6 +416,7 @@ impl Window {
     fn visit(&mut self, project: &str, session: &str) {
         self.reader.open(project, session);
         self.close_page();
+        self.hall = None;
         self.marked = None;
         self.notice = None;
     }
@@ -421,9 +456,121 @@ impl Window {
             return;
         }
         self.close_page();
+        self.hall = None;
         self.page = Some(Page::new(project));
         let name = project.to_owned();
         self.act(About::Page(name.clone()), move |home| acts::rules(home, &name));
+    }
+
+    fn open_hall(&mut self, hall: Hall) {
+        self.close_page();
+        self.hall = Some(hall);
+    }
+
+    /// The page of today or the one of the quotas.
+    fn hall(&mut self, ui: &mut Ui, shown: &Shown) {
+        let is_left = ui.memory(|memory| memory.focused().is_none()) && ui.input(|input| input.key_pressed(Key::Escape));
+        let locals = score::locals(shown);
+        match &mut self.hall {
+            Some(Hall::Today) => match agenda::show(ui, &self.sky, self.texts, shown, &locals) {
+                Some(agenda::Act::Open { place: (project, session), task, is_review }) => {
+                    self.visit(&project, &session);
+                    if !task.is_empty() {
+                        self.marked = Some(task.clone());
+                        self.go_to = Some(task.clone());
+                    }
+                    if is_review {
+                        self.reviews.entry(task.clone()).or_default().wait("loading");
+                        self.act(About::Review(task.clone()), move |home| acts::changes(home, &task));
+                    }
+                }
+                Some(agenda::Act::Project(project)) => self.open_page(&project),
+                Some(agenda::Act::Dismiss(tasks)) => self.act(About::Other, move |home| acts::dismiss(home, &tasks)),
+                Some(agenda::Act::Close) => self.hall = None,
+                None => {}
+            },
+            Some(Hall::Quotas(quotas)) => match quotas.show(ui, &self.sky, self.texts, shown, &locals) {
+                Some(quotas::Act::Check) => {
+                    (quotas.is_reading, quotas.said) = (true, None);
+                    self.act(About::Quotas, acts::check_quotas);
+                }
+                Some(quotas::Act::Confirm(provider, label)) => {
+                    self.act(About::Quotas, move |home| acts::confirm_account(home, &provider, label));
+                }
+                Some(quotas::Act::Read(days)) => self.act(About::Spent, move |home| acts::spent(home, days)),
+                Some(quotas::Act::Use(name)) => {
+                    if let Some(place) = shown.open.clone() {
+                        let draft = self.drafts.entry(place).or_default();
+                        (draft.to, draft.model) = (vec![name], String::new());
+                    }
+                    self.hall = None;
+                    look::focus(ui.ctx(), composer::field());
+                }
+                Some(quotas::Act::Close) => self.hall = None,
+                None => {}
+            },
+            None => {}
+        }
+        if is_left {
+            self.hall = None;
+        }
+    }
+
+    /// The way to today, with how many things wait there.
+    fn today(&mut self, ui: &mut Ui, shown: &Shown) {
+        let (sky, texts) = (self.sky, self.texts);
+        let is_open = self.page.is_none() && matches!(self.hall, Some(Hall::Today));
+        let (place, button) = ui.allocate_exact_size(vec2(ui.available_width() - 6.0, 32.0), Sense::click());
+        let (name, count) = (texts.get("today"), shown.today.count());
+        button.widget_info(|| {
+            let told = format!("{name}, {}", agenda::count(texts, &shown.today));
+            WidgetInfo::selected(WidgetType::SelectableLabel, true, is_open, told)
+        });
+        let near = ui.ctx().animate_bool(button.id, button.hovered() || button.has_focus());
+        let painter = ui.painter();
+        painter.rect_filled(place, Rounding::same(7.0), sky.line(if is_open { 0.14 } else { 0.07 * near }));
+        let sun = place.left_center() + vec2(12.0, 0.0);
+        painter.circle_filled(sun, 3.6, sky.star);
+        painter.circle_stroke(sun, 7.5, Stroke::new(1.0_f32, sky.star.gamma_multiply(0.6)));
+        painter.text(place.left_center() + vec2(30.0, 0.0), egui::Align2::LEFT_CENTER, name, look::strong(15.0), sky.ink);
+        if count > 0 {
+            let at = place.right_center() - vec2(16.0, 0.0);
+            painter.circle_filled(at, 10.0, sky.star);
+            painter.text(at, egui::Align2::CENTER_CENTER, count, look::strong(12.5), sky.side);
+        }
+        if button.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(texts.get("today_title")).clicked() {
+            self.open_hall(Hall::Today);
+        }
+    }
+
+    /// What is left of each plan, as moons that open the page of the quotas.
+    fn moons(&mut self, ui: &mut Ui, shown: &Shown, locals: &[String]) {
+        let paid: Vec<&Voice> = shown.voices.iter().filter(|voice| voice.is_paid && voice.name != "agy-claude").take(3).collect();
+        if paid.is_empty() {
+            return;
+        }
+        let (sky, texts) = (self.sky, self.texts);
+        let (place, button) = ui.allocate_exact_size(vec2(ui.available_width() - 6.0, 34.0), Sense::click());
+        let words = |voice: &Voice| voice.known_left().map_or("—".to_owned(), |left| format!("{left:.0} %"));
+        button.widget_info(|| {
+            let told: Vec<String> = paid.iter().map(|voice| format!("{} {}", score::name_of(&voice.name), words(voice))).collect();
+            WidgetInfo::labeled(WidgetType::Button, true, format!("{}: {}", texts.get("quotas"), told.join(", ")))
+        });
+        let near = ui.ctx().animate_bool(button.id, button.hovered() || button.has_focus());
+        let is_open = self.page.is_none() && matches!(self.hall, Some(Hall::Quotas(_)));
+        ui.painter().rect_filled(place, Rounding::same(7.0), sky.line(if is_open { 0.14 } else { 0.07 * near }));
+        let step = place.width() / paid.len() as f32;
+        for (at, voice) in paid.iter().enumerate() {
+            let moon = place.left_center() + vec2(14.0 + at as f32 * step, 0.0);
+            let color = if voice.is_away() { sky.faint } else { sky.voice(&voice.name, locals) };
+            look::draw_moon(ui.painter(), moon, 8.0, voice.known_left(), color);
+            let is_low = voice.known_left().is_some_and(|left| left <= 10.0);
+            let color = if is_low { sky.bad } else { sky.muted };
+            ui.painter().text(moon + vec2(14.0, 0.0), egui::Align2::LEFT_CENTER, words(voice), look::text(13.5), color);
+        }
+        if button.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(texts.get("quota_details")).clicked() && !is_open {
+            self.open_hall(Hall::Quotas(Quotas::default()));
+        }
     }
 
     fn page(&mut self, ui: &mut Ui, shown: &Shown) {
@@ -644,7 +791,8 @@ impl Window {
             look::draw_mark(ui.painter(), place.center() + vec2(-2.0, 2.0), 11.0, self.sky.ink, self.sky.star, self.sky.side);
             ui.label(RichText::new("Chorastra").font(look::display(30.0)));
         });
-        ui.add_space(4.0);
+        self.today(ui, shown);
+        ui.add_space(6.0);
         let hint = RichText::new(self.texts.get("classic_search")).color(self.sky.faint);
         let find = TextEdit::singleline(&mut self.wanted)
             .hint_text(hint)
@@ -670,7 +818,7 @@ impl Window {
         }
         self.new_project(ui, shown);
         ui.add_space(4.0);
-        let skies = if self.put_away.is_some() { 84.0 } else { 46.0 };
+        let skies = if self.put_away.is_some() { 122.0 } else { 84.0 };
         ScrollArea::vertical().max_height(ui.available_height() - skies).auto_shrink(false).show(ui, |ui| {
             if chats.is_empty() && !shown.chats.is_empty() {
                 ui.label(RichText::new(self.texts.get("cli_search_empty")).color(self.sky.muted));
@@ -700,7 +848,7 @@ impl Window {
                         self.rename(ui, chat);
                         continue;
                     }
-                    let entry = self.entry(ui, chat, self.page.is_none() && is_open(shown, chat));
+                    let entry = self.entry(ui, chat, self.page.is_none() && self.hall.is_none() && is_open(shown, chat), shown);
                     if entry.clicked() {
                         self.go(ui.ctx(), &chat.project, &chat.session);
                     }
@@ -722,6 +870,7 @@ impl Window {
                     self.sky_button(ui, sky);
                 }
             });
+            self.moons(ui, shown, &score::locals(shown));
             self.restore(ui);
         });
     }
@@ -768,7 +917,7 @@ impl Window {
         name.clicked()
     }
 
-    fn entry(&self, ui: &mut Ui, chat: &Chat, open: bool) -> egui::Response {
+    fn entry(&self, ui: &mut Ui, chat: &Chat, open: bool, shown: &Shown) -> egui::Response {
         let (place, response) = ui.allocate_exact_size(vec2(ui.available_width() - 6.0, 29.0), Sense::click());
         response.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, open, &chat.title));
         let near = ui.ctx().animate_bool(response.id, response.hovered());
@@ -779,8 +928,19 @@ impl Window {
             ui.painter().rect_stroke(place, Rounding::same(7.0), Stroke::new(1.5_f32, self.sky.star));
         }
         let (mut end, color) = (place.right_center() - vec2(10.0, 0.0), if open { self.sky.muted } else { self.sky.faint });
-        if chat.turns > 0 {
+        let draft = self.drafts.get(&(chat.project.clone(), chat.session.clone()));
+        if !open && draft.is_some_and(|draft| !draft.text.trim().is_empty()) {
+            let draft = self.texts.get("draft");
+            end.x = ui.painter().text(end, egui::Align2::RIGHT_CENTER, draft, look::text(13.0), self.sky.star).left();
+        } else if chat.turns > 0 {
             end.x = ui.painter().text(end, egui::Align2::RIGHT_CENTER, chat.turns, look::text(13.0), color).left();
+        }
+        if shown.today.is_busy(&chat.project, &chat.session) {
+            let breath = 0.5 + 0.5 * (ui.input(|input| input.time) * 2.6).sin() as f32;
+            ui.painter().circle_filled(end - vec2(10.0, 0.0), 6.5, self.sky.star.gamma_multiply(0.15 + 0.2 * breath));
+            ui.painter().circle_filled(end - vec2(10.0, 0.0), 3.0, self.sky.star);
+            ui.ctx().request_repaint_after(Duration::from_millis(60));
+            end.x -= 18.0;
         }
         if chat.is_waiting {
             look::draw_clock(ui.painter(), end - vec2(10.0, 0.0), 5.0, self.sky.star);

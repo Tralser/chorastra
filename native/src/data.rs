@@ -29,7 +29,7 @@ const VOICES_EVERY: Duration = Duration::from_secs(4);
 /// The last things that an agent did, which is what the window shows while it works.
 const STEPS: usize = 6;
 
-#[derive(Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Default)]
 pub struct Chat {
     pub project: String,
     pub session: String,
@@ -40,6 +40,79 @@ pub struct Chat {
     pub away: Option<Away>,
     /// It has a message that has not gone out yet.
     pub is_waiting: bool,
+    /// When something last happened in it.
+    pub last: f64,
+}
+
+/// Something that waits for the user, in any chat.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Todo {
+    pub place: (String, String),
+    /// Empty for a message that did not go out.
+    pub task: String,
+    pub text: String,
+    pub at: f64,
+    pub need: Need,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Need {
+    /// A plan with so many steps to approve.
+    Plan(i64),
+    /// Changes to review, and whether the tests pass with them.
+    Changes(Option<bool>),
+    Duel,
+    /// Who did not answer, and the text that says why.
+    Failed {
+        who: String,
+        why: &'static str,
+    },
+    Unsent,
+    /// How many things a model wants to be remembered.
+    Memory(i64),
+}
+
+/// Something that is being answered now, in any chat.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Busy {
+    pub place: (String, String),
+    pub task: String,
+    pub text: String,
+    pub who: String,
+    pub since: Option<f64>,
+}
+
+/// Who answered on a day, and how many times.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Day {
+    pub day: i64,
+    pub voices: Vec<(String, i64)>,
+}
+
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Today {
+    pub waiting: Vec<Todo>,
+    /// The ones that wait and are not in the list.
+    pub more: i64,
+    pub working: Vec<Busy>,
+    pub days: Vec<Day>,
+}
+
+/// One window of a plan that is paid for.
+#[derive(Clone, PartialEq, Debug, Default)]
+pub struct Span {
+    pub name: String,
+    /// The part that is left, from 0 to 100.
+    pub left: f64,
+    pub renews: Option<f64>,
+    /// How many minutes ago it was read.
+    pub age: i64,
+    /// The part that would be left now with an even pace.
+    pub even: Option<f64>,
+    /// When it ends at this pace, if it does.
+    pub out_at: Option<f64>,
+    /// The part that would be lost at this pace.
+    pub spare: Option<f64>,
 }
 
 /// A message that goes out by itself when its time comes.
@@ -201,6 +274,31 @@ pub struct Voice {
     pub turn: Option<f64>,
     /// When it has quota again, where it is known.
     pub renews: Option<f64>,
+    pub spans: Vec<Span>,
+    /// Nobody has said whose account it is.
+    pub is_unconfirmed: bool,
+    /// So little is left that it only answers when it is asked for.
+    pub is_reserve: bool,
+    /// Its quota has to be read again before Chorastra chooses it.
+    pub needs_reading: bool,
+    /// Why its quota could not be read.
+    pub misread: Option<String>,
+    /// The tokens that every call costs, before the question.
+    pub fixed: Option<f64>,
+    /// How many times it was called in the last week.
+    pub calls: i64,
+}
+
+impl Voice {
+    /// Its client cannot answer, even if the user wants to pay.
+    pub fn is_away(&self) -> bool {
+        self.trouble.is_some_and(|trouble| trouble != "paid_disabled")
+    }
+
+    /// What is left of its quota, while it says something.
+    pub fn known_left(&self) -> Option<f64> {
+        self.left.filter(|_| !self.is_away())
+    }
 }
 
 #[derive(Clone, PartialEq, Default)]
@@ -215,6 +313,7 @@ pub struct Shown {
     /// Whether the agents of the open project write without proposing first.
     pub edits: bool,
     pub turns: Vec<Turn>,
+    pub today: Today,
     /// The messages of every chat that have not gone out.
     pub later: Vec<Later>,
     /// The templates of the open project.
@@ -285,7 +384,7 @@ fn keep_reading(
     wake: &dyn Fn(),
     hidden: &AtomicBool,
 ) {
-    let (mut open, mut last, mut voices, mut voices_at) = (None, None::<Shown>, Vec::new(), None::<Instant>);
+    let (mut open, mut last, mut voices, mut today, mut voices_at) = (None, None::<Shown>, Vec::new(), Today::default(), None::<Instant>);
     let mut steps = Steps::new();
     loop {
         if voices_at.is_none_or(|at| at.elapsed() > VOICES_EVERY) && !(hidden.load(Ordering::Relaxed) && voices_at.is_some()) {
@@ -293,10 +392,11 @@ fn keep_reading(
             if last.is_some() {
                 around.live.heartbeat();
                 voices = voices_of(around);
+                today = today_of(around);
                 voices_at = Some(Instant::now());
             }
         }
-        let now = Shown { voices: voices.clone(), ..look(around, &mut open, &mut steps) };
+        let now = Shown { voices: voices.clone(), today: today.clone(), ..look(around, &mut open, &mut steps) };
         let is_first = last.is_none();
         let is_lively = now.turns.iter().any(Turn::is_working);
         if last.as_ref() != Some(&now) {
@@ -315,6 +415,7 @@ fn keep_reading(
         };
         match asked.recv_timeout(patience) {
             Ok(chat) => {
+                today = today_of(around); // something was just done
                 if let Some(chat) = std::iter::once(chat).chain(asked.try_iter()).flatten().last() {
                     open = Some(chat);
                 }
@@ -359,7 +460,56 @@ fn look(around: &Around, open: &mut Option<(String, String)>, steps: &mut Steps)
     });
     let templates = session.zip(open.as_ref()).and_then(|(session, (project, _))| api::templates::list(&session, project).ok());
     let templates = templates.map(|list| templates_of(&list)).unwrap_or_default();
-    Shown { is_read: true, chats, away, open: open.clone(), edits, turns, later, templates, trouble, voices: Vec::new() }
+    Shown { is_read: true, chats, away, open: open.clone(), edits, turns, later, templates, trouble, ..Shown::default() }
+}
+
+fn today_of(around: &Around) -> Today {
+    api::read(around, "/api/today", &|_| None).map(|today| agenda_of(&today)).unwrap_or_default()
+}
+
+fn agenda_of(today: &Value) -> Today {
+    let list = |name: &str| today[name].as_array().map(Vec::as_slice).unwrap_or_default();
+    let place = |one: &Value| (text(&one["project"]), text(&one["session"]));
+    let need = |one: &Value| match one["kind"].as_str().unwrap_or_default() {
+        "plan" => Need::Plan(one["steps"].as_i64().unwrap_or_default()),
+        "changes" => Need::Changes(one["tests"].as_bool()),
+        "duel" => Need::Duel,
+        "memory" => Need::Memory(one["count"].as_i64().unwrap_or_default()),
+        "unsent" => Need::Unsent,
+        _ => Need::Failed {
+            who: text(&one["provider"]),
+            why: match one["status"].as_str() {
+                Some("rate_limited" | "waiting_quota") => "today_failed_quota",
+                Some("interrupted") => "today_failed_cut",
+                _ => "today_failed",
+            },
+        },
+    };
+    let todo = |one: &Value| Todo {
+        place: place(one),
+        task: text(&one["task"]),
+        text: text(&one["text"]),
+        at: one["at"].as_f64().unwrap_or_default(),
+        need: need(one),
+    };
+    let busy = |one: &Value| Busy {
+        place: place(one),
+        task: text(&one["task"]),
+        text: text(&one["text"]),
+        who: text(&one["provider"]),
+        since: one["started_at"].as_f64(),
+    };
+    let day = |one: &Value| {
+        let mut parts = one["day"].as_str()?.split('-').map(|part| part.parse().ok());
+        let voices = one["voices"].as_object()?.iter().filter_map(|(name, count)| Some((name.clone(), count.as_i64()?)));
+        Some(Day { day: crate::clock::days(parts.next()??, parts.next()??, parts.next()??), voices: voices.collect() })
+    };
+    Today {
+        waiting: list("waiting").iter().map(todo).collect(),
+        more: today["more"].as_i64().unwrap_or_default(),
+        working: list("working").iter().map(busy).collect(),
+        days: list("days").iter().filter_map(day).collect(),
+    }
 }
 
 fn later_of(one: &Value) -> Later {
@@ -453,17 +603,41 @@ fn voices_of(around: &Around) -> Vec<Voice> {
                 is_agent,
                 turn: is_free.then(|| voice["turn"].as_f64().unwrap_or_default()),
                 renews: renews.and_then(|session| later::renewal(session, &around.home, &name, now)),
-                name,
                 is_paid,
                 left: voice["remaining"].as_f64(),
                 model: text(&voice["default_model"]),
                 models: voice["models"].as_array().into_iter().flatten().map(text).collect(),
+                spans: voice["windows"].as_array().into_iter().flatten().map(span_of).collect(),
+                is_unconfirmed: is_paid && voice["confirmed"] == false,
+                is_reserve: voice["reserve"] == true,
+                needs_reading: voice["quota_needs_confirmation"] == true,
+                misread: {
+                    let account = if name == "agy-claude" { "agy" } else { &name };
+                    let read = &state["cuotas_auto"]["lecturas"][account];
+                    (read["ok"] == false).then(|| text(&read["error"]))
+                },
+                fixed: voice["fixed"]["tokens"].as_f64(),
+                calls: state["usage7d"][&name]["attempts"].as_i64().unwrap_or_default(),
                 trouble,
+                name,
             }
         })
         .collect();
     voices.sort_by_key(|voice| !voice.is_paid);
     voices
+}
+
+fn span_of(span: &Value) -> Span {
+    let pace = &span["pace"];
+    Span {
+        name: text(&span["window"]),
+        left: span["remaining"].as_f64().unwrap_or_default(),
+        renews: span["resets_at"].as_str().and_then(crate::clock::moment),
+        age: span["age_min"].as_i64().unwrap_or_default(),
+        even: pace["even"].as_f64(),
+        out_at: pace["out_at"].as_f64(),
+        spare: pace["left_at_reset"].as_f64(),
+    }
 }
 
 /// An answer that is only something to remember is shown as it is.
@@ -493,6 +667,7 @@ fn chats_of(list: &Value) -> Vec<Chat> {
                 _ => None,
             },
             is_waiting: false,
+            last: chat["last"].as_f64().unwrap_or_default(),
         }
     };
     list.iter().map(chat).collect()

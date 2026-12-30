@@ -183,6 +183,49 @@ pub fn when(at: f64) -> String {
     crate::clock::plain_minute(at).unwrap_or_default()
 }
 
+/// How long ago something happened.
+pub fn ago(texts: &Texts, at: f64, now: f64) -> String {
+    let (passed, days) = (now - at, crate::clock::day_of(now).unwrap_or_default() - crate::clock::day_of(at).unwrap_or_default());
+    let count = |key: &str, each: f64| texts.with(key, &[("count", &format!("{:.0}", passed / each))]);
+    match days {
+        _ if passed < 120.0 => texts.get("time_now").to_owned(),
+        _ if passed < 3600.0 => count("time_min_ago", 60.0),
+        ..=0 => count("time_hours_ago", 3600.0),
+        1 => texts.get("time_yesterday").to_owned(),
+        _ => crate::clock::day_of(at).map(|day| short_date(texts, day)).unwrap_or_default(),
+    }
+}
+
+/// The day and the month.
+fn short_date(texts: &Texts, day: i64) -> String {
+    let (_, month, day) = crate::clock::date(day);
+    let month = texts.get("month_names").split(' ').nth(month as usize - 1).unwrap_or_default();
+    texts.with("day_of_month", &[("day", &day.to_string()), ("month", month)])
+}
+
+pub fn weekday(texts: &Texts, day: i64) -> &str {
+    texts.get("weekday_names").split(' ').nth((day + 3).rem_euclid(7) as usize).unwrap_or_default()
+}
+
+/// The first letters of the day of the week, and its number.
+pub fn short_day(texts: &Texts, day: i64) -> String {
+    let name: String = weekday(texts, day).chars().take(3).collect();
+    format!("{name} {}", crate::clock::date(day).2)
+}
+
+pub fn duration(seconds: f64) -> String {
+    if seconds < 60.0 { format!("{:.0} s", seconds.max(0.0)) } else { format!("{:.0} min", seconds / 60.0) }
+}
+
+/// A number of tokens, without more detail than it needs.
+pub fn thousands(count: f64) -> String {
+    match count {
+        ..1000.0 => format!("{count:.0}"),
+        ..10_000.0 => format!("{:.1} K", count / 1000.0),
+        _ => format!("{:.0} K", count / 1000.0),
+    }
+}
+
 /// When something is going to happen, in the words of today and tomorrow.
 pub fn coming(texts: &Texts, at: f64, now: f64) -> String {
     let Some(moment) = crate::clock::on_calendar(at) else { return String::new() };

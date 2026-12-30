@@ -4,6 +4,8 @@
 
 #[path = "../../native/src/acts.rs"]
 mod acts;
+#[path = "../../native/src/agenda.rs"]
+mod agenda;
 #[path = "../../native/src/composer.rs"]
 mod composer;
 #[path = "../../native/src/data.rs"]
@@ -16,6 +18,8 @@ mod planning;
 mod project;
 #[path = "../../native/src/prose.rs"]
 mod prose;
+#[path = "../../native/src/quotas.rs"]
+mod quotas;
 #[path = "../../native/src/reviews.rs"]
 mod reviews;
 #[path = "../../native/src/score.rs"]
