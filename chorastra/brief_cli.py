@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from . import brief, messages, sessions, no_windows, term
-from .policy import PolicyError
+from .policy import PolicyError, clock_shift
 from .projects import carpeta
 
 
@@ -374,7 +374,7 @@ def _adquirir_cerrojo(store, ruta: Path) -> os.stat_result | None:
             fd = os.open(ruta, banderas, 0o600)
         except FileExistsError:
             try:
-                edad = time.time() - ruta.stat().st_mtime
+                edad = time.time() - clock_shift() - ruta.stat().st_mtime
                 if edad < _MAX_EDAD_CERROJO:
                     return None
                 ruta.unlink()

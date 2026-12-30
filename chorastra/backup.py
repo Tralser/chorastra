@@ -22,7 +22,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 from . import messages, term
-from .policy import PolicyError, atomic_write_bytes, database_path, harden_posix, is_link
+from .policy import PolicyError, atomic_write_bytes, clock_shift, database_path, harden_posix, is_link
 from .store import Store
 
 DATABASE = "chorastra.db"
@@ -207,7 +207,7 @@ def due(home: Path, now: float | None = None) -> bool:
     last = next((c["made_at"] for c in listing(home)), None)
     if last is None:
         return True
-    changed = max(p.stat().st_mtime for p in (database, Path(f"{database}-wal")) if p.exists())
+    changed = max(p.stat().st_mtime for p in (database, Path(f"{database}-wal")) if p.exists()) + clock_shift()
     return now - last >= EVERY_S and changed > last
 
 

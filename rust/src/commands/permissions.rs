@@ -10,7 +10,7 @@ use super::{print, shown};
 use crate::clock::{iso_day, now, on_calendar};
 use crate::db::Cell;
 use crate::json::{float, object, python};
-use crate::outcome::{Answer, Defer, Stop, py_repr_str};
+use crate::outcome::{Answer, OrUnexpected, Stop, py_repr_str};
 use crate::permissions::{TOOLS, check_project, of, options_checked, read_checked, save};
 use crate::session::Session;
 use crate::term::{Icon, Row, Theme, Tone};
@@ -25,10 +25,10 @@ pub fn permissions(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> 
         ("--threshold", "limit", true),
         ("--umbral", "limit", true),
     ];
-    let given = Given::parse(args, 0..=1, &known).defer()?;
+    let given = Given::parse(args, 0..=1, &known).or_unexpected()?;
     // Validate `--mode` choice before Session/project checks, matching argparse `choice_map`.
     let mode_arg = match given.one("mode") {
-        Some(raw) => Some(crate::permissions::mode(raw.trim_matches(is_space)).defer()?),
+        Some(raw) => Some(crate::permissions::mode(raw.trim_matches(is_space)).or_unexpected()?),
         None => None,
     };
     let tools_arg = given.one("tools").filter(|s| !s.is_empty());
@@ -74,22 +74,22 @@ pub fn permissions(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> 
     // The rules are read whole before saving, so nothing is written for a mode or a threshold that cannot be shown.
     let mode = match rules.get("modo") {
         Some(Value::String(m)) => m.as_str(),
-        _ => return Err(Stop::defer()),
+        _ => return Err(Stop::unexpected()),
     };
     let limit_text = match rules.get("umbral_tokens") {
         None | Some(Value::Null) => texts.get("no_threshold").to_owned(),
-        Some(Value::Number(n)) => n.as_i64().defer()?.to_string(),
-        _ => return Err(Stop::defer()),
+        Some(Value::Number(n)) => n.as_i64().or_unexpected()?.to_string(),
+        _ => return Err(Stop::unexpected()),
     };
     let tools_value = rules.get("herramientas");
     let tool_names = match tools_value {
         None | Some(Value::Null) => None,
         Some(Value::Array(items)) => {
-            let list: Vec<&str> = items.iter().map(Value::as_str).collect::<Option<_>>().defer()?;
+            let list: Vec<&str> = items.iter().map(Value::as_str).collect::<Option<_>>().or_unexpected()?;
             (!list.is_empty()).then(|| list.join(","))
         }
         Some(Value::String(_)) => None, // `permissions.flags` refuses string tools with `err_tools_list`.
-        _ => return Err(Stop::defer()),
+        _ => return Err(Stop::unexpected()),
     };
     // Match Python `_cmd_permisos`: `permissions.set_` persists BEFORE `render_permisos` validates `flags()`.
     if is_change && let Err(error) = save(home, all, project, &rules) {
@@ -119,9 +119,9 @@ pub fn permissions(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> 
 }
 
 pub fn approvals(args: &[&str], home: &Path, plain: bool) -> Answer<String> {
-    let given = Given::parse(args, 0..=0, &[("--days", "days", true), ("--dias", "days", true)]).defer()?;
+    let given = Given::parse(args, 0..=0, &[("--days", "days", true), ("--dias", "days", true)]).or_unexpected()?;
     let days = match given.one("days") {
-        Some(raw) => parse_py_float(raw).defer()?,
+        Some(raw) => parse_py_float(raw).or_unexpected()?,
         None => 7.0,
     };
     let session = Session::open_checked(home)?;
@@ -132,19 +132,19 @@ pub fn approvals(args: &[&str], home: &Path, plain: bool) -> Answer<String> {
     let mut out = vec![theme.header(texts.get("cli_approvals_title"), texts.get("cli_zero_tokens")), String::new()];
     let sql = "SELECT ts, task_id, type, data FROM events WHERE type LIKE 'approval.%' AND ts>=? ORDER BY ts DESC, seq DESC";
     let mut rows = Vec::new();
-    for row in session.db.query(sql, &[Cell::Real(now() - days * 86_400.0)]).defer()? {
-        let data = object(&row[3]).defer()?;
+    for row in session.db.query(sql, &[Cell::Real(now() - days * 86_400.0)]).or_unexpected()? {
+        let data = object(&row[3]).or_unexpected()?;
         let approval = data.get("approval").and_then(Value::as_object).unwrap_or(&data);
         let own = |name: &str| approval.get(name).map(python);
-        let at = on_calendar(approval.get("ts").map_or_else(|| row[0].number(), Value::as_f64).defer()?).defer()?;
+        let at = on_calendar(approval.get("ts").map_or_else(|| row[0].number(), Value::as_f64).or_unexpected()?).or_unexpected()?;
         let is_detail = |name: &str| !matches!(name, "seq" | "task_id" | "type" | "ts" | "accion" | "via");
         let details: Vec<String> =
             approval.iter().filter(|(name, _)| is_detail(name)).map(|(name, value)| format!("{name}={}", python(value))).collect();
-        let action = approval.get("accion").map_or(Some(""), Value::as_str).defer()?;
+        let action = approval.get("accion").map_or(Some(""), Value::as_str).or_unexpected()?;
         rows.push([
             format!("{} {:02}:{:02}:{:02}", iso_day(at.count), at.hour, at.minute, at.second),
             shown(&row[1]),
-            if action.is_empty() { row[2].text().strip_prefix("approval.").defer()?.to_owned() } else { action.to_owned() },
+            if action.is_empty() { row[2].text().strip_prefix("approval.").or_unexpected()?.to_owned() } else { action.to_owned() },
             own("via").unwrap_or_default(),
             if details.is_empty() { "-".to_owned() } else { details.join(", ") },
         ]);

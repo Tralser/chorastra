@@ -14,7 +14,7 @@ use crate::db::Db;
 use crate::disk;
 use crate::json::{is_set, object, pretty};
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::send::files::{Rules, inner_path, real};
 use crate::send::hash;
 
@@ -82,7 +82,7 @@ fn kept_checked(home: &Path, folder: &Path, name: Option<&Value>) -> Answer<Opti
     if !path.is_file() {
         return Ok(None);
     }
-    let bytes = std::fs::read(&path).defer()?;
+    let bytes = std::fs::read(&path).or_unexpected()?;
     Ok((hash::whole(&bytes) == digest).then_some(bytes))
 }
 
@@ -122,7 +122,7 @@ impl Undo {
         if parts.len() != 2 || !is_safe(parts[0]) || !is_safe(parts[1]) {
             return Err(bad());
         }
-        let root = real(home).defer()?.join("checkpoints");
+        let root = real(home).or_unexpected()?.join("checkpoints");
         if is_link(&root) {
             return Err(bad());
         }
@@ -166,7 +166,7 @@ impl Undo {
                 items.push(Item { path: name, action: Action::Conflict, reason: "replaced_with_dir", target: path, before: None });
                 continue;
             }
-            let present = if path.exists() { Some(hash::whole(std::fs::read(&path).defer()?)) } else { None };
+            let present = if path.exists() { Some(hash::whole(std::fs::read(&path).or_unexpected()?)) } else { None };
             let needs_blob = matches!(
                 (existed_before, after_exists, before, after, present.as_deref()),
                 (true, true, _, Some(a), Some(p)) if p == a

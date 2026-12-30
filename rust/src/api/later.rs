@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use super::{commands, requests};
 use crate::db::Cell;
 use crate::json::line;
-use crate::outcome::Defer;
+use crate::outcome::OrUnexpected;
 use crate::outcome::py_text;
 use crate::server::later::LaterSender;
 use crate::session::Session;
@@ -53,7 +53,7 @@ fn add(session: &Session, home: &Path, payload: &Map<String, Value>) -> super::A
         _ => "tarea_txt",
     };
     let objective = py_text(message.get(field));
-    let seconds = due.as_f64().defer()?;
+    let seconds = due.as_f64().or_unexpected()?;
     let due_cell = || due.as_i64().map_or(Cell::Real(seconds), Cell::Int);
     let identifier = send::store::change(&session.db, || {
         let rows = session.db.query("SELECT count(*) FROM scheduled WHERE state='waiting'", &[])?;

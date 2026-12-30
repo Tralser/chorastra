@@ -10,7 +10,7 @@ use super::{Session, shown};
 use crate::chats::check_name;
 use crate::db::Cell;
 use crate::json::from_cell;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::term::{Icon, Row, Theme, Tone};
 use crate::text::{fold, is_space, parse_py_amount, squeeze};
 
@@ -23,9 +23,9 @@ struct SearchArgs {
 }
 
 pub fn run(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
-    let given = Given::parse(words, 1..=1, &[("--project", "project", true), ("-n", "limit", true)]).defer()?;
+    let given = Given::parse(words, 1..=1, &[("--project", "project", true), ("-n", "limit", true)]).or_unexpected()?;
     let limit = match given.one("limit") {
-        Some(raw) => parse_py_amount(raw).defer()?,
+        Some(raw) => parse_py_amount(raw).or_unexpected()?,
         None => 30,
     };
     let session = Session::open_checked(home)?;
@@ -45,8 +45,8 @@ pub fn run(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
     if !needles.iter().any(|needle| needle.chars().nth(1).is_some()) {
         return Err(Stop::install(home, "err_search_short", &[]));
     }
-    let args = SearchArgs { needles, project: project.map(str::to_owned), limit: usize::try_from(limit).defer()? };
-    let hits = find(&args, &session).defer()?;
+    let args = SearchArgs { needles, project: project.map(str::to_owned), limit: usize::try_from(limit).or_unexpected()? };
+    let hits = find(&args, &session).or_unexpected()?;
     Ok(render(&hits, &session, &theme))
 }
 
@@ -90,14 +90,14 @@ pub fn value_checked(session: &Session, home: &Path, text: &str, project: Option
     if !needles.iter().any(|needle| needle.chars().nth(1).is_some()) {
         return Err(Stop::install(home, "err_search_short", &[]));
     }
-    let hits = find(&SearchArgs { needles, project: project.map(str::to_owned), limit: 30 }, session).defer()?;
+    let hits = find(&SearchArgs { needles, project: project.map(str::to_owned), limit: 30 }, session).or_unexpected()?;
     let show = |hit: Hit| {
         Some(json!({
             "project": from_cell(&hit.chat[0])?, "session": from_cell(&hit.chat[1])?, "task_id": hit.task, "campo": hit.place,
             "fragmento": hit.fragment, "created_at": from_cell(&hit.at)?,
         }))
     };
-    hits.into_iter().map(show).collect::<Option<Value>>().defer()
+    hits.into_iter().map(show).collect::<Option<Value>>().or_unexpected()
 }
 
 fn find(args: &SearchArgs, session: &Session) -> Option<Vec<Hit>> {

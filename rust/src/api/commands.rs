@@ -13,7 +13,7 @@ use crate::commands::follow::review_prompt;
 use crate::commands::usage::{draw_estimates, estimate};
 use crate::json::{is_set, line, object};
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::plan::roles::Roles;
 use crate::plans::{self, Provider};
 use crate::send::files::real;
@@ -82,7 +82,7 @@ pub fn build_checked(
     let Some(command) = named(id) else {
         return Err(ApiErr::bad(texts, "cmd_err_unknown_action", &[]));
     };
-    let fields = command["fields"].as_array().defer()?;
+    let fields = command["fields"].as_array().or_unexpected()?;
     let mut unknown: Vec<&str> = args.keys().map(String::as_str).filter(|key| !fields.iter().any(|field| field["n"] == *key)).collect();
     if !unknown.is_empty() {
         unknown.sort_unstable();
@@ -90,7 +90,7 @@ pub fn build_checked(
     }
     let (mut options, mut places, mut gap) = (Vec::new(), Vec::new(), false);
     for field in fields {
-        let vals = values_checked(field, args.get(field["n"].as_str().defer()?), providers, texts)?;
+        let vals = values_checked(field, args.get(field["n"].as_str().or_unexpected()?), providers, texts)?;
         if vals.is_empty() && field["req"] == true {
             return Err(ApiErr::bad(texts, "cmd_err_missing", &[("label", label(field, texts))]));
         }
@@ -117,8 +117,8 @@ pub fn build_checked(
     }
     options.extend(command["confirm"].as_str().filter(|_| confirmed).map(str::to_owned));
     options.extend(extra.map(str::to_owned));
-    let mut words = command["argv"].as_array().defer()?.iter().filter_map(Value::as_str).map(str::to_owned);
-    let mut out = vec![words.next().defer()?];
+    let mut words = command["argv"].as_array().or_unexpected()?.iter().filter_map(Value::as_str).map(str::to_owned);
+    let mut out = vec![words.next().or_unexpected()?];
     out.extend(options);
     let places: Vec<String> = words.chain(places).collect();
     if !places.is_empty() {
@@ -141,7 +141,7 @@ fn values_checked(field: &Value, given: Option<&Value>, providers: &[&str], text
         Value::Array(choices) => choices.iter().any(|choice| choice == value),
         choices => choices == "providers" && providers.contains(&value),
     };
-    let kind = field["t"].as_str().defer()?;
+    let kind = field["t"].as_str().or_unexpected()?;
     let value = match kind {
         "bool" => {
             return if given == true {
@@ -152,7 +152,12 @@ fn values_checked(field: &Value, given: Option<&Value>, providers: &[&str], text
         }
         "multi" => {
             let mut items = Vec::new();
+            let told;
             match given {
+                Value::Number(_) | Value::Bool(_) => {
+                    told = if given == true { "True".to_owned() } else { given.to_string() };
+                    items.push(clean_checked(&told, VALUE_MAX, lbl, texts)?);
+                }
                 Value::Array(raw) => {
                     for item in raw {
                         let Some(s) = item.as_str() else {
@@ -219,7 +224,7 @@ fn values_checked(field: &Value, given: Option<&Value>, providers: &[&str], text
             let Some(folder) = real(Path::new(value)).filter(|folder| folder.is_dir()) else {
                 return Err(ApiErr::bad(texts, "cmd_err_folder_missing", &[("label", lbl)]));
             };
-            Ok(vec![folder.to_str().defer()?.to_owned()])
+            Ok(vec![folder.to_str().or_unexpected()?.to_owned()])
         }
         _ => Ok(vec![value.to_owned()]),
     }
@@ -270,10 +275,10 @@ pub fn run(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Response> {
     let names: Vec<&str> = providers.iter().map(|provider| provider.name.as_str()).collect();
     let words = build_checked(id, args, &names, confirmed, None, texts)?;
     let tests = match args.get("tests").filter(|tests| command["id"] == "delegate" && is_set(Some(tests))) {
-        Some(tests) => Some(parse_test_command_checked(home, tests.as_str().defer()?)?),
+        Some(tests) => Some(parse_test_command_checked(home, tests.as_str().or_unexpected()?)?),
         None => None,
     };
-    let patience = Duration::from_secs(command.get("timeout").map_or(Some(USUAL_PATIENCE), Value::as_u64).defer()?);
+    let patience = Duration::from_secs(command.get("timeout").map_or(Some(USUAL_PATIENCE), Value::as_u64).or_unexpected()?);
     let described = !confirmed && has_risk(command, args);
     if !described && command["run"] == "launch" {
         return launch(home, &words);
@@ -294,7 +299,7 @@ pub fn run(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Response> {
             return Ok(describe(&session, command, &text));
         }
     };
-    Ok(match run_for(home, &words, patience).defer()? {
+    Ok(match run_for(home, &words, patience).or_unexpected()? {
         None => slow(home),
         Some((_, said)) if described => describe_dry(&session, home, id, command, args, &said),
         Some((code, said)) => Response::json(200, &json!({"rc": code, "ok": code == 0, "out": said})),
@@ -349,15 +354,15 @@ fn expected(session: &Session, home: &Path, command: &Value, args: &Map<String, 
     let roles;
     if names.is_empty() && command["id"] == "plan" {
         let project = args.get("project").and_then(Value::as_str).filter(|name| !name.is_empty());
-        roles = Roles::of(home, project.unwrap_or("general")).defer()?;
+        roles = Roles::of(home, project.unwrap_or("general")).or_unexpected()?;
         names.extend(roles.chain.first().map(String::as_str));
     }
     let word = |name: &str| args.get(name).and_then(Value::as_str).filter(|word| !word.is_empty());
     let mut chars = given(1).and_then(Value::as_str).map_or(0, length) + AROUND;
     if let (true, Some(task), Some(op @ ("critique" | "synthesize"))) = (command["id"] == "follow", word("tarea"), word("op")) {
-        let rows = session.db.query("SELECT objective, meta FROM tasks WHERE id=?", &[task.into()]).defer()?;
+        let rows = session.db.query("SELECT objective, meta FROM tasks WHERE id=?", &[task.into()]).or_unexpected()?;
         if let Some(row) = rows.first() {
-            let about = object(&row[1]).defer()?;
+            let about = object(&row[1]).or_unexpected()?;
             match review_prompt(session, home, op, task, row[0].text(), &about, !is_set(args.get("no_context"))) {
                 Ok(prompt) => chars = length(&prompt),
                 Err(Stop::Refuse(_)) => {}
@@ -366,6 +371,6 @@ fn expected(session: &Session, home: &Path, command: &Value, args: &Map<String, 
         }
     }
     let known = names.iter().filter_map(|name| providers.iter().find(|provider| provider.name == *name));
-    let rows = known.map(|provider| estimate(&session.db, provider, chars)).collect::<Option<Vec<_>>>().defer()?;
+    let rows = known.map(|provider| estimate(&session.db, provider, chars)).collect::<Option<Vec<_>>>().or_unexpected()?;
     Ok(if rows.is_empty() { session.texts.get("cmd_est_by_rule").to_owned() } else { draw_estimates(&rows, session.texts) })
 }

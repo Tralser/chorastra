@@ -11,7 +11,7 @@ use super::local::is_up;
 use super::quota;
 use crate::clock::now;
 use crate::json::float;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::plans::{self, Provider};
 use crate::quality::{Quality, quality};
 use crate::session::Session;
@@ -61,14 +61,14 @@ pub struct Wish<'a> {
 /// Choose one provider, matching `router.route(..., n=1)`.
 pub fn route_checked(session: &Session, home: &Path, known: &[Provider], wish: &Wish) -> Answer<Route> {
     let (mut names, reasons) = route_n_checked(session, home, known, wish, 1)?;
-    let name = names.drain(..).next().defer()?;
+    let name = names.drain(..).next().or_unexpected()?;
     Ok(Route { name, reasons })
 }
 
 /// Checked version of `router.route` selecting up to `n` providers (at most one launchable local model).
 pub fn route_n_checked(session: &Session, home: &Path, known: &[Provider], wish: &Wish, n: usize) -> Answer<(Vec<String>, Vec<String>)> {
     let texts = session.texts;
-    let quality = quality(&session.db, wish.work, 60.0).defer()?;
+    let quality = quality(&session.db, wish.work, 60.0).or_unexpected()?;
     let judge = Judge { session, home, quality: &quality, wish };
     let (mut reasons, mut candidates) = (Vec::new(), Vec::new());
     // Asking a server that is not running takes a moment, so all of them are asked at the same time.
@@ -162,7 +162,7 @@ impl Judge<'_> {
             Ok(Ok(Candidate { name: provider.name.clone(), group, score, then, detail: format!("{detail}; {known}"), launchable }))
         };
         if let Some(_client) = provider.client {
-            return match self.look_at_plan(provider).defer()? {
+            return match self.look_at_plan(provider).or_unexpected()? {
                 Ok((then, detail)) => candidate(if last { 2 } else { 0 }, then, detail, false),
                 Err(reason) => Ok(Err(reason)),
             };
@@ -170,7 +170,7 @@ impl Judge<'_> {
         let launcher = plans::launcher_checked(session, self.home, &provider.name)?;
         let is_launchable = launcher.is_some();
         let mut speed = seconds.filter(|&seconds| seconds != 0.0).unwrap_or(1e6);
-        if !running.defer()? {
+        if !running.or_unexpected()? {
             if !launcher.is_some_and(|launcher| launcher.is_file()) {
                 return no("router_reason_local_down", &[]);
             }

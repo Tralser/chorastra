@@ -13,7 +13,7 @@ use crate::commands::usage::estimate;
 use crate::config;
 use crate::json::is_set;
 use crate::messages::Texts;
-use crate::outcome::{Defer, Stop, py_repr_str};
+use crate::outcome::{OrUnexpected, Stop, py_repr_str};
 use crate::plan::roles::Roles;
 use crate::plans::{self, DATA_CLASSES, Provider};
 use crate::send::files::{Rules, preview_mentions, unread_mentions};
@@ -125,10 +125,10 @@ pub fn context(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Value> {
     let Asked { project, prompt, mode, .. } = asked;
     let is_out = |part: &str| asked.left_out.contains(part);
     let remembered = |left_out: &[&str]| memory(&session, home, project, prompt, left_out);
-    let instructions = length(&remembered(&["memory"]).defer()?);
-    let about = length(&remembered(&["instructions"]).defer()?);
+    let instructions = length(&remembered(&["memory"]).or_unexpected()?);
+    let about = length(&remembered(&["instructions"]).or_unexpected()?);
     let left_out: Vec<&str> = asked.left_out.iter().copied().collect();
-    let own = remembered(&left_out).defer()?;
+    let own = remembered(&left_out).or_unexpected()?;
 
     let told = match asked.chat.filter(|_| mode != "agente" && !is_out("history")) {
         Some(chat) => {
@@ -140,16 +140,16 @@ pub fn context(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Value> {
                         return Err(ApiErr::bad(session.texts, "err_budget_unknown", &[("value", &shown)]));
                     }
                 },
-                None => Budget::chosen(None, &session).defer()?,
+                None => Budget::chosen(None, &session).or_unexpected()?,
             };
-            history(&session, project, chat, prompt, budget, &own).defer()?.preview()
+            history(&session, project, chat, prompt, budget, &own).or_unexpected()?.preview()
         }
         None => {
             let layers = if own.is_empty() { json!({}) } else { json!({"memoria": length(&own)}) };
             json!({"layers": layers, "literal": [], "retrieved": [], "folded": 0, "is_new": false, "compaction": null})
         }
     };
-    let mut layers = told["layers"].as_object().defer()?.clone();
+    let mut layers = told["layers"].as_object().or_unexpected()?.clone();
     let turns: usize = layers.iter().filter(|(name, _)| *name != "memoria").filter_map(|(_, size)| size.as_u64()).sum::<u64>() as usize;
     let mut attached = 0;
     let mut active_files: Vec<String> = Vec::new();
@@ -203,14 +203,14 @@ pub fn context(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Value> {
         Err(stop) => return Err(stop.into()),
     };
     let mut estimates = Vec::new();
-    for provider in targets(home, &asked, &providers, chosen.as_deref()).defer()? {
-        estimates.push(cost(&session, provider, wish.length, asked.images * TOKENS_PER_IMAGE).defer()?);
+    for provider in targets(home, &asked, &providers, chosen.as_deref()).or_unexpected()? {
+        estimates.push(cost(&session, provider, wish.length, asked.images * TOKENS_PER_IMAGE).or_unexpected()?);
     }
     let hint = hint(prompt, mode, attached, estimates.iter().any(|row| row["commercial"] == true));
     Ok(json!({
         "capas": layers, "chars": around, "prompt_chars": own, "estimates": estimates,
         "routing": {"ok": chosen.is_some(), "chosen": Vec::from_iter(chosen), "reasons": reasons},
-        "savings_hint": hint, "memory_budget": notes_budget(home, project).defer()?,
+        "savings_hint": hint, "memory_budget": notes_budget(home, project).or_unexpected()?,
         "layer_turns": {"literal": told["literal"], "retrieved": told["retrieved"]},
         "breakdown": breakdown, "mentions": mentions, "excluded": left_out, "turnos_plegados": told["folded"],
         "plegado_estimado": told["is_new"], "compaction": told["compaction"],

@@ -19,7 +19,7 @@ use crate::db::{Cell, Db, Error};
 use crate::disk;
 use crate::knowledge;
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop, py_repr_str};
+use crate::outcome::{Answer, OrUnexpected, Stop, py_repr_str};
 use crate::send::files::{Rules, has_secret, real};
 use crate::send::project::{folder, knowledge_folder_checked, read};
 use crate::send::{hash, store};
@@ -59,11 +59,11 @@ fn read_knowledge_source(home: &Path, project: &str, named: &str, rules: &Rules)
         let shown = py_repr_str(&ext);
         return Err(Stop::install(home, "err_knowledge_extension", &[("extension", &shown)]));
     }
-    let size = resolved.metadata().defer()?.len();
+    let size = resolved.metadata().or_unexpected()?.len();
     if size > knowledge::FILE_MAX as u64 {
         return Err(Stop::install(home, "err_knowledge_size", &[("limit", &knowledge::FILE_MAX.to_string())]));
     }
-    let raw = std::fs::read(&resolved).defer()?;
+    let raw = std::fs::read(&resolved).or_unexpected()?;
     if raw.len() > knowledge::FILE_MAX {
         return Err(Stop::install(home, "err_knowledge_size", &[("limit", &knowledge::FILE_MAX.to_string())]));
     }
@@ -123,7 +123,7 @@ pub fn project(words: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> 
         ("--yes", "yes", false),
         ("--si", "yes", false),
     ];
-    let given = Given::parse(words, 1..=1, &known).defer()?;
+    let given = Given::parse(words, 1..=1, &known).or_unexpected()?;
     let project = given.places[0];
     let session = Session::open_checked(home)?;
     let theme = Theme::for_stdout(is_plain);
@@ -182,7 +182,7 @@ pub fn project(words: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> 
         let dir = knowledge_folder_checked(home, project)?;
         let removed = if dir.is_dir() {
             let target = dir.join(name);
-            let dir_real = real(&dir).defer()?;
+            let dir_real = real(&dir).or_unexpected()?;
             let target_real = real(&target).or_else(|| std::path::absolute(&target).ok()).unwrap_or_else(|| target.clone());
             if !target_real.starts_with(&dir_real) {
                 let shown = py_repr_str(name);
@@ -206,7 +206,7 @@ pub fn project(words: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> 
 
     check_name(home, project, "err_project")?;
     let place = folder(home, project);
-    let kept = read(&place.join("instrucciones.md")).defer()?.unwrap_or_default();
+    let kept = read(&place.join("instrucciones.md")).or_unexpected()?.unwrap_or_default();
     out.extend(theme.pair(texts.get("cli_project_label_instructions"), &length(&kept).to_string(), Tone::Cream));
     out.extend(theme.pair(texts.get("cli_project_label_folder"), &usual(&place).to_string_lossy(), Tone::Muted));
     out.extend([String::new(), theme.section(texts.get("cli_project_knowledge_section"))]);
@@ -249,15 +249,15 @@ pub fn chat(words: &[&str], home: &Path, is_plain: bool) -> Answer<String> {
         ("--include", "include", false),
         ("--incluir", "include", false),
     ];
-    let given = Given::parse(words, 2..=2, &known).defer()?;
+    let given = Given::parse(words, 2..=2, &known).or_unexpected()?;
     let pin_flags = ["pin", "fijar", "unpin", "desfijar"].iter().filter(|k| given.has(k)).count();
     if pin_flags > 1 {
-        return Err(Stop::defer());
+        return Err(Stop::unexpected());
     }
     let session = Session::open_checked(home)?;
     let (db, texts) = (&session.db, session.texts);
     if !db.columns("session_meta").iter().any(|name| name == "estado") {
-        return Err(Stop::defer());
+        return Err(Stop::unexpected());
     }
     let (project, chat) = (given.places[0], given.places[1]);
     let title = given.one("title").filter(|t| !t.is_empty());
@@ -266,7 +266,7 @@ pub fn chat(words: &[&str], home: &Path, is_plain: bool) -> Answer<String> {
     let export = given.one("export").filter(|p| !p.is_empty()).map(|p| usual(Path::new(p)));
     let branch = given.one("branch").filter(|t| !t.is_empty());
     if export.is_some() && Cleaner::new(home).is_none() {
-        return Err(Stop::defer());
+        return Err(Stop::unexpected());
     }
     let theme = Theme::for_stdout(is_plain);
     let mut head = vec![theme.header(texts.get("cli_chat_title"), &format!("{project}/{chat}")), String::new()];
@@ -278,12 +278,12 @@ pub fn chat(words: &[&str], home: &Path, is_plain: bool) -> Answer<String> {
         if !(1..=TITLE_MAX).contains(&length(trimmed)) {
             return Err(Stop::install(home, "err_title_size", &[]));
         }
-        store::change(db, || rename(db, project, chat, trimmed)).defer()?;
+        store::change(db, || rename(db, project, chat, trimmed)).or_unexpected()?;
     }
     if want_pin || want_unpin {
         check_name(home, project, "err_project")?;
         check_name(home, chat, "err_chat")?;
-        store::change(db, || pin(db, project, chat, want_pin)).defer()?;
+        store::change(db, || pin(db, project, chat, want_pin)).or_unexpected()?;
     }
     if let Some(path) = &export {
         if path.exists() {
@@ -291,7 +291,7 @@ pub fn chat(words: &[&str], home: &Path, is_plain: bool) -> Answer<String> {
         }
         check_name(home, project, "err_project")?;
         check_name(home, chat, "err_chat")?;
-        let exported = text(&session, home, project, chat).defer()?;
+        let exported = text(&session, home, project, chat).or_unexpected()?;
         let mut file = OpenOptions::new().write(true).create_new(true).open(path).map_err(|error| Stop::failed(texts, error))?;
         file.write_all(exported.as_bytes()).map_err(|error| Stop::failed(texts, error))?;
         let detail = texts.with("cli_chat_exported", &[("path", &path.to_string_lossy())]);
@@ -304,11 +304,11 @@ pub fn chat(words: &[&str], home: &Path, is_plain: bool) -> Answer<String> {
         if !task.starts_with("T-") || length(task) > 40 {
             return Err(Stop::install(home, "err_task", &[]));
         }
-        let history = turns(db, project, chat).defer()?;
+        let history = turns(db, project, chat).or_unexpected()?;
         if !history.iter().any(|turn| turn.row[0].text() == task) {
             return Err(Stop::install(home, "err_not_a_turn", &[("task", task), ("project", project), ("session", chat)]));
         }
-        Some(store::change(db, || split(db, project, chat, task, given.has("include"))).defer()?)
+        Some(store::change(db, || split(db, project, chat, task, given.has("include"))).or_unexpected()?)
     } else {
         None
     };
@@ -317,7 +317,7 @@ pub fn chat(words: &[&str], home: &Path, is_plain: bool) -> Answer<String> {
         let fields = [("project", project), ("session", &made.name), ("title", &made.title), ("source", chat)];
         (texts.count_with("cli_chat_branched", made.turns, &fields), Tone::Cyan)
     } else {
-        let (title, is_pinned) = about(db, project, chat).defer()?;
+        let (title, is_pinned) = about(db, project, chat).or_unexpected()?;
         let pinned = if is_pinned { texts.get("cli_chat_pinned_suffix") } else { "" };
         let title = title.unwrap_or_else(|| chat.to_owned());
         let fields = [("project", project), ("session", chat), ("title", &title), ("pinned", pinned)];

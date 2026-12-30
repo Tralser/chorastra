@@ -9,15 +9,15 @@ use super::given::Given;
 use super::{print, said};
 use crate::copies::{self, Copy};
 use crate::json::pretty;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::session::Session;
 use crate::term::{Icon, Row, Theme, Tone};
 
 pub fn backup(words: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
-    let given = Given::parse(words, 0..=2, &[("--yes", "yes", false), ("--json", "json", false)]).defer()?;
+    let given = Given::parse(words, 0..=2, &[("--yes", "yes", false), ("--json", "json", false)]).or_unexpected()?;
     let action = given.places.first().copied().unwrap_or("list");
     if !matches!(action, "list" | "now" | "restore") {
-        return Err(Stop::defer());
+        return Err(Stop::unexpected());
     }
     let session = Session::open_checked(home)?;
     let (texts, theme) = (session.texts, Theme::for_stdout(is_plain));
@@ -36,12 +36,12 @@ pub fn backup(words: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
             };
         }
         "now" => {
-            copies::make(home, false).defer()?;
+            copies::make(home, false).or_unexpected()?;
             // The new copy is made. The old ones can go the next time.
             let _ = copies::prune(home);
         }
         "list" => {}
-        _ => return Err(Stop::defer()),
+        _ => return Err(Stop::unexpected()),
     }
     let copies = copies::all(home);
     if given.has("json") {

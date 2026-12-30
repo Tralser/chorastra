@@ -15,7 +15,7 @@ pub enum Stop {
     /// A known policy refusal, with the exact localized reason for the user (exit code 2).
     Refuse(String),
     /// Something that this program does not expect, and where it met it.
-    Defer(&'static Location<'static>),
+    Unexpected(&'static Location<'static>),
 }
 
 /// Done, or why not.
@@ -23,15 +23,15 @@ pub type Answer<T = String> = Result<T, Stop>;
 
 impl Stop {
     #[track_caller]
-    pub fn defer() -> Self {
-        Self::Defer(Location::caller())
+    pub fn unexpected() -> Self {
+        Self::Unexpected(Location::caller())
     }
 
     /// The reason in words. For something unexpected, the place in this program that a report should name.
     pub fn why(self, texts: &Texts) -> String {
         match self {
             Self::Refuse(why) => why,
-            Self::Defer(at) => texts.with("err_unexpected", &[("detail", &at.to_string())]),
+            Self::Unexpected(at) => texts.with("err_unexpected", &[("detail", &at.to_string())]),
         }
     }
 
@@ -52,25 +52,25 @@ impl Stop {
 }
 
 /// Turn what should be there into an `Answer`, which remembers the place of the program that missed it.
-pub trait Defer<T> {
+pub trait OrUnexpected<T> {
     #[track_caller]
-    fn defer(self) -> Answer<T>;
+    fn or_unexpected(self) -> Answer<T>;
 }
 
-impl<T> Defer<T> for Option<T> {
+impl<T> OrUnexpected<T> for Option<T> {
     #[track_caller]
-    fn defer(self) -> Answer<T> {
+    fn or_unexpected(self) -> Answer<T> {
         match self {
             Some(value) => Ok(value),
-            None => Err(Stop::defer()),
+            None => Err(Stop::unexpected()),
         }
     }
 }
 
-impl<T, E> Defer<T> for Result<T, E> {
+impl<T, E> OrUnexpected<T> for Result<T, E> {
     #[track_caller]
-    fn defer(self) -> Answer<T> {
-        self.ok().defer()
+    fn or_unexpected(self) -> Answer<T> {
+        self.ok().or_unexpected()
     }
 }
 

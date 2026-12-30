@@ -17,7 +17,7 @@ use crate::commands::ask_args::EFFORTS;
 use crate::config;
 use crate::json::{is_set, line};
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop, py_repr_str};
+use crate::outcome::{Answer, OrUnexpected, Stop, py_repr_str};
 use crate::permissions;
 use crate::plans::{self, Provider, program};
 use crate::session::Session;
@@ -208,7 +208,7 @@ pub fn choose_model_for_provider(
     let rule = rule.and_then(|rule| [work, "*"].iter().filter_map(|key| rule.get(key)).find(|model| is_set(Some(model))));
     let (wanted, source) = match (asked, rule) {
         (Some(asked), _) => (Some(asked), "pedido"),
-        (None, Some(rule)) => (Some(rule.as_str().defer()?), "regla"),
+        (None, Some(rule)) => (Some(rule.as_str().or_unexpected()?), "regla"),
         (None, None) => (None, ""),
     };
     let model = complete_for_provider(home, session, provider, wanted, effort)?;
@@ -233,7 +233,7 @@ pub fn complete_for_provider(
     }
     let own = match provider.client {
         Some("agy") => usual_family(&provider.name).map(str::to_owned),
-        None => Some(local_model(session, &provider.name).defer()?.2),
+        None => Some(local_model(session, &provider.name).or_unexpected()?.2),
         _ => None,
     };
     let mut model = wanted.map(str::to_owned).or(own);
@@ -348,8 +348,8 @@ impl Client {
             let shown = py_repr_str(bad);
             return Err(Stop::install(home, "err_invalid_field", &[("field", "model"), ("value", &shown)]));
         }
-        let client_name = self.provider.client.defer()?;
-        let limits = permissions::options(client_name, work.mode, work.tools).defer()?;
+        let client_name = self.provider.client.or_unexpected()?;
+        let limits = permissions::options(client_name, work.mode, work.tools).or_unexpected()?;
         let limits: Vec<&str> = limits.iter().map(String::as_str).collect();
         let mut args = Vec::new();
         let mut add = |new: &[&str]| args.extend(new.iter().map(|arg| (*arg).to_owned()));
@@ -371,7 +371,7 @@ impl Client {
                 if prompt.contains('\0') {
                     return Err(Stop::install(home, "cli_agent_null_prompt", &[]));
                 }
-                add(&["-p", &as_message(prompt).defer()?, "--output-format", "stream-json"]);
+                add(&["-p", &as_message(prompt).or_unexpected()?, "--output-format", "stream-json"]);
                 add(&limits);
                 add(&["--sandbox", "--settings", WITHOUT_CREDITS]);
                 if let Some(model) = model {
@@ -410,7 +410,7 @@ impl Client {
                 let program = executable_checked("codex", home)?;
                 Ok(Call { program, args, input: Some(prompt.to_owned()), env: Vec::new(), folder: Some(work.folder.to_owned()) })
             }
-            _ => Err(Stop::defer()),
+            _ => Err(Stop::unexpected()),
         }
     }
 
@@ -480,7 +480,7 @@ impl Client {
             Kind::Claude => {
                 let lean = setting("claude_lean") != Some(&Value::Bool(false));
                 let system_prompt = match setting("claude_system_prompt").filter(|own| is_set(Some(own))) {
-                    Some(own) => Some(own.as_str().defer()?),
+                    Some(own) => Some(own.as_str().or_unexpected()?),
                     None => None,
                 };
                 let tool_flags = if tools.is_empty() {
@@ -497,7 +497,8 @@ impl Client {
                     tools_flags_checked(home, r, "claude", tools)?.0
                 };
                 let has_mcp = tools.iter().any(|t| t.starts_with("mcp:"));
-                let args = claude_args(!images.is_empty(), model, effort, resume, lean, system_prompt, &tool_flags, has_mcp).defer()?;
+                let args =
+                    claude_args(!images.is_empty(), model, effort, resume, lean, system_prompt, &tool_flags, has_mcp).or_unexpected()?;
                 let env = if lean { &LEAN[..] } else { &[] }.iter().map(|&(name, value)| (name.into(), value.into())).collect();
                 let input = if images.is_empty() { prompt.to_owned() } else { with_images(prompt, images) };
                 Ok(Call { program: executable_checked("claude", home)?, args, input: Some(input), env, folder: None })
@@ -539,7 +540,7 @@ impl Client {
                 if prompt.contains('\0') {
                     return Err(Stop::install(home, "err_prompt_null", &[]));
                 }
-                let args = agy_args(prompt, model.defer()?, effort, resume).defer()?;
+                let args = agy_args(prompt, model.or_unexpected()?, effort, resume).or_unexpected()?;
                 let program = executable_checked("agy", home)?;
                 if command_length(&program, &args) > LONGEST_COMMAND {
                     return Err(Stop::install(home, "cli_agy_command_too_long", &[]));
@@ -548,12 +549,12 @@ impl Client {
             }
             Kind::Local { url, style, .. } => {
                 add(&[super::local::ARGUMENT]);
-                let mut request = json!({"url": url, "style": style, "model": model.defer()?, "prompt": prompt, "stream": true});
+                let mut request = json!({"url": url, "style": style, "model": model.or_unexpected()?, "prompt": prompt, "stream": true});
                 if !images.is_empty() {
                     request["images"] = images.iter().map(|image| json!({"mime": image.kind, "b64": image.base64()})).collect();
                 }
                 Ok(Call {
-                    program: std::env::current_exe().ok().defer()?,
+                    program: std::env::current_exe().ok().or_unexpected()?,
                     args,
                     input: Some(line(&request)),
                     env: Vec::new(),
@@ -564,7 +565,13 @@ impl Client {
                 let size: usize = images.iter().map(|image| image.raw.len()).sum();
                 let seen = if images.is_empty() { String::new() } else { format!("[{} img {size} B] ", images.len()) };
                 add(&[super::fake::ARGUMENT, behavior]);
-                Ok(Call { program: std::env::current_exe().ok().defer()?, args, input: Some(seen + prompt), env: Vec::new(), folder: None })
+                Ok(Call {
+                    program: std::env::current_exe().ok().or_unexpected()?,
+                    args,
+                    input: Some(seen + prompt),
+                    env: Vec::new(),
+                    folder: None,
+                })
             }
         }
     }

@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
-use super::client::executable;
+use super::client::native;
 use super::guard::client_environment;
 use super::store::Reading;
 use crate::clock::utc;
@@ -51,8 +51,7 @@ pub fn windows(texts: &Texts) -> Result<Vec<Reading>, String> {
 
 fn limits(texts: &Texts) -> Result<Value, String> {
     let silent = || texts.get("err_codex_no_answer").to_owned();
-    let program = executable("codex").ok_or_else(silent)?;
-    let mut command = Command::new(program);
+    let mut command = Command::new(native("codex", texts)?);
     command.arg("app-server").env_clear().envs(client_environment());
     command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     without_window(&mut command);

@@ -15,7 +15,7 @@ use crate::clock::now;
 use crate::config::{self, language, owner_rules_checked};
 use crate::json::pretty;
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::plans;
 use crate::send::hash::whole;
 use crate::send::quota::Access;
@@ -34,11 +34,11 @@ pub fn setup(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
         ("--idioma", "language", true),
         ("--add-local", "add", true),
     ];
-    let given = Given::parse(words, 0..=0, &known).defer()?;
+    let given = Given::parse(words, 0..=0, &known).or_unexpected()?;
     let as_json = given.has("json");
     let wanted = given.one("language");
     if !wanted.is_none_or(|language| matches!(language, "en" | "es")) {
-        return Err(Stop::defer());
+        return Err(Stop::unexpected());
     }
     let session = Session::open_checked(home)?;
     let add_model = given.one("add").filter(|m| !m.is_empty());
@@ -46,9 +46,9 @@ pub fn setup(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     let mut said = Vec::new();
     let mut settings = session.settings.clone();
     if let Some(wanted) = wanted {
-        keep_previous(&path).defer()?;
+        keep_previous(&path).or_unexpected()?;
         settings.insert("language".into(), wanted.into());
-        save(&path, settings.clone()).defer()?;
+        save(&path, settings.clone()).or_unexpected()?;
         let texts = Texts::of(wanted);
         if !as_json {
             let line = texts.with("cli_setup_saved_lang", &[("lang", language_name(wanted, texts))]);
@@ -68,20 +68,20 @@ pub fn setup(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
         if !models.iter().any(|name| name == model) {
             return Err(Stop::install(home, "err_setup_model", &[]));
         }
-        let mut known = local_models(&session).defer()?;
+        let mut known = local_models(&session).or_unexpected()?;
         let address = format!("{}/api/chat", OLLAMA.url);
         let name =
             if let Some(same) = known.iter().find(|one| one["style"] == OLLAMA.style && one["model"] == model && one["url"] == address) {
-                same["name"].as_str().defer()?.to_owned()
+                same["name"].as_str().or_unexpected()?.to_owned()
             } else {
                 let name = format!("ollama-{}", &whole(model)[..10]);
                 if known.iter().any(|one| one["name"] == name) {
                     return Err(Stop::install(home, "err_local_name", &[]));
                 }
                 known.push(json!({"name": name, "url": OLLAMA.url, "model": model, "style": OLLAMA.style, "vision": false}));
-                keep_previous(&path).defer()?;
+                keep_previous(&path).or_unexpected()?;
                 settings.insert("local_models".into(), known.into());
-                save(&path, settings).defer()?;
+                save(&path, settings).or_unexpected()?;
                 name
             };
         let texts = Texts::of(language(home));
@@ -90,16 +90,16 @@ pub fn setup(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
 
     let session = Session::open_checked(home)?;
     let _ = owner_rules_checked(home, "excluded_local_models")?;
-    let found = inspect(&session, home, false).defer()?;
+    let found = inspect(&session, home, false).or_unexpected()?;
     if as_json {
         let mut all = json!({"language": language(home)});
-        let next = next_step(&found, session.texts).defer()?;
-        all.as_object_mut().defer()?.extend(found.as_object().defer()?.clone());
+        let next = next_step(&found, session.texts).or_unexpected()?;
+        all.as_object_mut().or_unexpected()?.extend(found.as_object().or_unexpected()?.clone());
         all["next_step"] = next.into();
         return Ok(print(&pretty(&all)));
     }
     let theme = Theme::for_stdout(plain);
-    said.push(draw(&found, language(home), session.texts, &theme).defer()?);
+    said.push(draw(&found, language(home), session.texts, &theme).or_unexpected()?);
     let interactive = should_prompt(&given, std::io::stdin().is_terminal());
     let code = print(&said.join("\n"));
     if !interactive || code != ExitCode::SUCCESS {

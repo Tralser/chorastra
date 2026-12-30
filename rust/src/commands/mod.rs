@@ -54,7 +54,7 @@ use crate::db::{Cell, Db, Error};
 use crate::help::{self, Reading};
 use crate::json::float;
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop, finish};
+use crate::outcome::{Answer, OrUnexpected, Stop, finish};
 use crate::send::store::change;
 use crate::session::Session;
 use crate::term::{Icon, Row, Theme, Tone};
@@ -75,11 +75,11 @@ pub fn run(words: &[&str]) -> ExitCode {
 pub fn command(cmd: &str, args: &[&str], plain: bool) -> Answer<ExitCode> {
     let theme = || Theme::for_stdout(plain);
     match cmd {
-        "ask" => ask::ask(&ask_args::AskArgs::parse(args).defer()?, &home(), plain),
-        "agent" => agent::agent(&agent::AgentArgs::parse(args).defer()?, &home(), plain),
-        "duel" => duel::duel(&duel::DuelArgs::parse(args).defer()?, &home(), plain),
-        "delegate" => delegate::delegate(&delegate::DelegateArgs::parse(args).defer()?, &home(), plain),
-        "plan" => plan::plan(&plan::PlanArgs::parse(args).defer()?, &home(), plain),
+        "ask" => ask::ask(&ask_args::AskArgs::parse(args).or_unexpected()?, &home(), plain),
+        "agent" => agent::agent(&agent::AgentArgs::parse(args).or_unexpected()?, &home(), plain),
+        "duel" => duel::duel(&duel::DuelArgs::parse(args).or_unexpected()?, &home(), plain),
+        "delegate" => delegate::delegate(&delegate::DelegateArgs::parse(args).or_unexpected()?, &home(), plain),
+        "plan" => plan::plan(&plan::PlanArgs::parse(args).or_unexpected()?, &home(), plain),
         "orchestrator" => plan::orchestrator(args, &home(), &theme()).map(|text| print(&text)),
         "approve-plan" => agent::approve_plan(args, &home(), plain),
         "project" => projects::project(args, &home(), plain),
@@ -123,7 +123,7 @@ pub fn command(cmd: &str, args: &[&str], plain: bool) -> Answer<ExitCode> {
         "console" => crate::console::loop_run::cmd_console(args, &home(), plain),
         "app" => app::app(args, &home(), plain),
         "ui" => app::ui(args, &home()),
-        _ => Err(Stop::defer()),
+        _ => Err(Stop::unexpected()),
     }
 }
 
@@ -135,7 +135,7 @@ fn recorded(db: &Db, work: impl FnOnce() -> Option<String>) -> Option<String> {
 /// All of the standard input as text, with every end of line as `\n`.
 fn typed_in(texts: &Texts) -> Answer {
     let mut raw = Vec::new();
-    stdin().read_to_end(&mut raw).defer()?;
+    stdin().read_to_end(&mut raw).or_unexpected()?;
     let text = String::from_utf8(raw).map_err(|_| Stop::refuse(texts, "err_file_utf8", &[]))?;
     Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
 }

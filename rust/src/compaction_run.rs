@@ -10,7 +10,7 @@ use crate::clock::now;
 use crate::compaction::{self, CompactionState};
 use crate::db::Cell;
 use crate::json::is_set;
-use crate::outcome::Defer;
+use crate::outcome::OrUnexpected;
 use crate::plans::{self, Provider};
 use crate::send::antigravity;
 use crate::send::client::{Client, Content};
@@ -45,8 +45,8 @@ pub fn generate(
     let Ok(_running) = state.running.try_lock() else {
         return refused("compact_busy");
     };
-    let turns = told(session, project, chat).defer()?;
-    let current = active_draft(&session.db, project, chat, &turns).defer()?;
+    let turns = told(session, project, chat).or_unexpected()?;
+    let current = active_draft(&session.db, project, chat, &turns).or_unexpected()?;
     let Some(providers) = plans::providers(session, home) else { return stale() };
     let Some(provider) = providers.iter().find(|p| p.name == approval.provider) else { return stale() };
     let Some(local_ready) = state.readiness_map(session, home, &providers) else { return stale() };

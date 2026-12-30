@@ -6,7 +6,7 @@ use super::given::Given;
 use super::{Session, model_name, recorded, shown};
 use crate::clock::{moment, now, on_calendar};
 use crate::db::Cell;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::send::quota::read_all;
 use crate::term::{DETAIL_COLUMN, Icon, NAME_WIDTH, Row, Theme, Tone};
 use crate::text::{is_space, parse_py_float};
@@ -21,14 +21,14 @@ pub fn cmd_quota(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
         ("--source", "source", true),
         ("--refresh", "refresh", false),
     ];
-    let given = Given::parse(words, 0..=2, &known).defer()?;
+    let given = Given::parse(words, 0..=2, &known).or_unexpected()?;
     let action = given.places.first().copied().unwrap_or("show");
     if !matches!(action, "show" | "set") {
-        return Err(Stop::defer());
+        return Err(Stop::unexpected());
     }
     // Validate `--remaining` float syntax before Session/usage checks, matching argparse `type=float`.
     let remaining = match given.one("left") {
-        Some(raw) => Some(parse_py_float(raw).defer()?),
+        Some(raw) => Some(parse_py_float(raw).or_unexpected()?),
         None => None,
     };
     let session = Session::open_checked(home)?;
@@ -45,7 +45,7 @@ pub fn cmd_quota(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
         {
             return Err(Stop::install(home, "cli_err_invalid_date", &[]));
         }
-        let state = if left <= session.reserve().defer()? { "limited" } else { "available" };
+        let state = if left <= session.reserve().or_unexpected()? { "limited" } else { "available" };
         let text = |name| given.one(name).map_or(Cell::Null, Cell::from);
         let source = given.one("source").unwrap_or("observación manual del usuario");
         let sql = "INSERT INTO quota_obs(provider,window,unit,remaining,resets_at,state,source,observed_at) VALUES(?,?,'%',?,?,?,?,?)";
@@ -54,12 +54,12 @@ pub fn cmd_quota(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
             session.db.query(sql, &cells).ok()?;
             Some(String::new())
         })
-        .defer()?;
+        .or_unexpected()?;
     }
     if given.has("refresh") {
         read_all(&session);
     }
-    quota(&session, &theme).defer()
+    quota(&session, &theme).or_unexpected()
 }
 
 pub fn quota(session: &Session, theme: &Theme) -> Option<String> {

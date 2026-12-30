@@ -11,7 +11,7 @@ use super::commands::{Console, cycle_mode_state, resolve_folder_path, status_for
 use super::state::{ConsoleState, default_providers, remember, remembered};
 use crate::chats::is_name;
 use crate::commands::given::Given;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::send::{process, run};
 use crate::session::Session;
 use crate::term::{Icon, Theme, Tone};
@@ -189,7 +189,7 @@ impl<K: KeySource, W: Write> Console<K, W> {
 
 /// CLI handler for `chorastra console`, `chorastra consola`, and bare `chorastra` inside a terminal.
 pub fn cmd_console(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
-    let args = ConsoleArgs::parse(words).defer()?;
+    let args = ConsoleArgs::parse(words).or_unexpected()?;
     let session = Session::open_checked(home)?;
     let saved = remembered(home, &session);
 

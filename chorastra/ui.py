@@ -26,7 +26,7 @@ from .policy import database_path
 from . import adapters as ad
 from . import later, messages, ui_cmds, ui_routes
 from .keeper import Keeper
-from .policy import PolicyError, load_config, state_home
+from .policy import PolicyError, clock_shift, load_config, state_home
 from .store import Store
 from .ui_actions import (
     IMAGE_EXT,
@@ -216,7 +216,7 @@ def sweep_stale_logs(home: Path) -> None:
         entries = list(os.scandir(home))
     except OSError:
         return
-    cutoff = time.time() - _STALE_LOG_S
+    cutoff = time.time() - clock_shift() - _STALE_LOG_S
     for entry in entries:
         if not _OWN_LOG_RE.match(entry.name):
             continue

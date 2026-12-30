@@ -11,7 +11,7 @@ use crate::brief;
 use crate::chats::is_name;
 use crate::json::line;
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::session::Session;
 use crate::term::{Icon, Row, Theme, Tone};
 use crate::text::{decimals, is_space, lines};
@@ -19,14 +19,14 @@ use crate::text::{decimals, is_space, lines};
 const LOOK: Row = Row { name_width: 0, name_tone: Tone::Cream, detail_tone: Tone::Cream };
 
 pub fn brief(words: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
-    let given = Given::parse(words, 1..=2, &[("--version", "version", true), ("--json", "json", false)]).defer()?;
+    let given = Given::parse(words, 1..=2, &[("--version", "version", true), ("--json", "json", false)]).or_unexpected()?;
     let action = match given.places.get(1).map(|a| a.trim_matches(is_space)) {
         None | Some("view" | "ver") => "view",
         Some("update" | "actualizar") => "update",
         Some("history" | "historial") => "history",
         Some("accept" | "aceptar") => "accept",
         Some("discard" | "descartar") => "discard",
-        _ => return Err(Stop::defer()),
+        _ => return Err(Stop::unexpected()),
     };
     let project = given.places[0];
     // Pre-ctx() checks match `brief_cli.cmd_ficha`: no config.json or database is touched on refusal.
@@ -46,35 +46,35 @@ pub fn brief(words: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
         if !path.exists() {
             return Err(Stop::refuse(texts, "cli_ficha_err_version_missing", &[("version", version), ("project", project)]));
         }
-        let text = brief::version(home, project, version).defer()?;
+        let text = brief::version(home, project, version).or_unexpected()?;
         let told = json!({"proyecto": project, "version": version, "texto": text});
         return Ok(print(&if given.has("json") { line(&told) } else { text }));
     }
     let (told, body) = match action {
-        "update" => match brief::update(&session, home, project).defer()? {
+        "update" => match brief::update(&session, home, project).or_unexpected()? {
             Ok(told) => updated(told, project, texts, &theme),
-            Err(_) => return Err(Stop::defer()),
+            Err(_) => return Err(Stop::unexpected()),
         },
-        "history" => history(home, project, texts, &theme).defer()?,
+        "history" => history(home, project, texts, &theme).or_unexpected()?,
         "accept" => {
-            let Some(waiting) = brief::proposal(home, project).defer()? else {
+            let Some(waiting) = brief::proposal(home, project).or_unexpected()? else {
                 return Err(Stop::refuse(texts, "cli_ficha_err_no_proposal", &[("project", project)]));
             };
-            let saved = brief::save(home, project, &waiting).defer()?;
+            let saved = brief::save(home, project, &waiting).or_unexpected()?;
             let _ = brief::drop_proposal(home, project);
             let told = json!({"estado": "aceptada", "chars": saved.chars, "version": saved.version, "fuente": "propuesta"});
             let fields = [("project", project), ("chars", &saved.chars.to_string())];
             (told, theme.summary(&texts.with("cli_ficha_proposal_accepted", &fields), Tone::Cyan))
         }
         "discard" => {
-            if brief::proposal(home, project).defer()?.is_none() {
+            if brief::proposal(home, project).or_unexpected()?.is_none() {
                 return Err(Stop::refuse(texts, "cli_ficha_err_no_proposal", &[("project", project)]));
             }
-            brief::drop_proposal(home, project).defer()?;
+            brief::drop_proposal(home, project).or_unexpected()?;
             let text = texts.with("cli_ficha_proposal_discarded", &[("project", project)]);
             (json!({"estado": "descartada"}), theme.summary(&text, Tone::Cyan))
         }
-        _ => view(home, project, texts, &theme).defer()?,
+        _ => view(home, project, texts, &theme).or_unexpected()?,
     };
     if given.has("json") {
         return Ok(print(&line(&told)));

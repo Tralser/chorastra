@@ -12,7 +12,7 @@ use super::review::{broken, plain};
 use crate::db::Cell;
 use crate::disk::unique;
 use crate::json::is_set;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::review::copy::{Work, target_checked};
 use crate::send::files::{Rules, git, real};
 use crate::send::store::add_all_to_meta;
@@ -43,11 +43,11 @@ impl<'a> Args<'a> {
 
 /// Run Git and wrap non-zero exit codes as `err_git` PolicyError, matching `task_commit.command`.
 fn done_checked(home: &Path, root: &Path, args: &[&str]) -> Answer<String> {
-    let answer = git(root, args, PATIENCE).defer()?;
+    let answer = git(root, args, PATIENCE).or_unexpected()?;
     if answer.code == Some(0) {
         return Ok(answer.output);
     }
-    let code = answer.code.defer()?.to_string();
+    let code = answer.code.or_unexpected()?.to_string();
     let command = args.join(" ");
     let detail = answer.errors.trim_matches(is_space);
     Err(Stop::install(home, "err_git", &[("command", &command), ("code", &code), ("detail", detail)]))
@@ -76,12 +76,12 @@ impl Ready {
         }
         let root = work.folder.clone();
         let top = done_checked(home, &root, &["rev-parse", "--show-toplevel"])?;
-        if real(Path::new(top.trim_matches(is_space))).defer()? != root {
+        if real(Path::new(top.trim_matches(is_space))).or_unexpected()? != root {
             return Err(Stop::install(home, "cli_commit_err_root", &[]));
         }
         let mut files = Vec::new();
-        for file in applied.defer()? {
-            let (_, name) = target_checked(home, rules, &root, file.as_str().defer()?)?;
+        for file in applied.or_unexpected()? {
+            let (_, name) = target_checked(home, rules, &root, file.as_str().or_unexpected()?)?;
             if !files.contains(&name) {
                 files.push(name);
             }
@@ -102,7 +102,7 @@ impl Ready {
         let tests = tests.and_then(|tests| tests.get("real")).filter(|tests| !tests.is_null());
         let passed = match tests {
             None => None,
-            Some(tests) => Some(tests.get("rc").defer()?.as_i64() == Some(0)),
+            Some(tests) => Some(tests.get("rc").or_unexpected()?.as_i64() == Some(0)),
         };
         let tests = texts.get(match passed {
             None => "cli_commit_tests_none",
@@ -136,8 +136,8 @@ impl Ready {
             return Err(Stop::install(home, "cli_commit_err_staged", &[]));
         }
         about_checked(home, root, &["add"], &files)?;
-        let hooks = NoHooks::new().defer()?;
-        let hooks = format!("core.hooksPath={}", hooks.0.to_str().defer()?);
+        let hooks = NoHooks::new().or_unexpected()?;
+        let hooks = format!("core.hooksPath={}", hooks.0.to_str().or_unexpected()?);
         if let Err(err) = about_checked(home, root, &["-c", &hooks, "commit", "--only", "-m", message, "-m", author], &files) {
             let _ = about_checked(home, root, &["reset", "-q", "HEAD"], &files);
             return Err(err);
@@ -195,16 +195,16 @@ fn check_message<'a>(home: &Path, message: Option<&'a str>) -> Answer<&'a str> {
 }
 
 pub fn commit(words: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
-    let args = Args::parse(words).defer()?;
+    let args = Args::parse(words).or_unexpected()?;
     let (session, rules) = (Session::open_checked(home)?, Rules::read_checked(home)?);
-    let work = Work::of_checked(&session.db, home, &rules, session.texts, args.task.defer()?, true)?;
+    let work = Work::of_checked(&session.db, home, &rules, session.texts, args.task.or_unexpected()?, true)?;
     let ready = Ready::of(home, &work, &rules)?;
     let (texts, theme) = (session.texts, Theme::for_stdout(is_plain));
     if !args.yes {
         return Ok(print(&ready.preview(home, &work, &session, &theme)?));
     }
     let message = check_message(home, args.message)?;
-    let sha = ready.commit(home, message, &author(&session, &work.task).defer()?)?;
+    let sha = ready.commit(home, message, &author(&session, &work.task).or_unexpected()?)?;
     let record = json!({"commit": {"sha": sha, "archivos": Value::from(ready.files)}});
     if let Err(error) = add_all_to_meta(&session.db, &work.task, "agent.commit", record) {
         return Ok(broken(error));

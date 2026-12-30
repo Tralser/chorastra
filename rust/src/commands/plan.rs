@@ -15,7 +15,7 @@ use super::{model_name, plan_run, print, refuse, shown};
 use crate::assistant::expand_user;
 use crate::chats::is_name;
 use crate::db::{Error, Row as Cells};
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::plan::roles::Roles;
 use crate::plan::steps;
 use crate::plans::{self, Provider};
@@ -121,7 +121,7 @@ impl<'a> PlanArgs<'a> {
 /// Checked folder resolution matching `orchestrator._resolve_folder` (`err_folder`).
 pub fn folder_checked(home: &Path, named: &str) -> Answer<PathBuf> {
     let expanded = expand_user(named);
-    let resolved = resolve_best(&expanded).defer()?;
+    let resolved = resolve_best(&expanded).or_unexpected()?;
     if !resolved.is_dir() {
         return Err(Stop::install(home, "err_folder", &[("path", named)]));
     }
@@ -131,7 +131,7 @@ pub fn folder_checked(home: &Path, named: &str) -> Answer<PathBuf> {
 pub fn orchestrator(args: &[&str], home: &Path, theme: &Theme) -> Answer<String> {
     let known =
         [("--chain", "chain", true), ("--cadena", "chain", true), ("--executors", "executors", true), ("--ejecutores", "executors", true)];
-    let given = Given::parse(args, 0..=1, &known).defer()?;
+    let given = Given::parse(args, 0..=1, &known).or_unexpected()?;
     let project = given.places.first().copied().unwrap_or("general");
     let chain = given.one("chain").and_then(parse_list);
     let executors = given.one("executors").and_then(parse_list);
@@ -139,7 +139,7 @@ pub fn orchestrator(args: &[&str], home: &Path, theme: &Theme) -> Answer<String>
     if chain.is_some() || executors.is_some() {
         let known = plans::providers_checked(&session, home)?;
         let known: Vec<&str> = known.iter().map(|provider| provider.name.as_str()).collect();
-        Roles::change_checked(home, project, chain.as_deref(), executors.as_deref(), &known)?.ok().defer()?;
+        Roles::change_checked(home, project, chain.as_deref(), executors.as_deref(), &known)?.ok().or_unexpected()?;
     }
     let (roles, texts) = (Roles::of_checked(home, project)?, session.texts);
     let mut out = vec![theme.header(texts.get("cli_orq_title"), project), String::new()];
@@ -241,12 +241,12 @@ fn request_checked(args: &PlanArgs, home: &Path, is_plain: bool, notes: &mut Not
     for name in &chain {
         if name.starts_with("fake") {
             usable_providers.push(Provider::unpaid(name, true));
-        } else if let Some(why) = left_out(&session, find(name), data).defer()? {
+        } else if let Some(why) = left_out(&session, find(name), data).or_unexpected()? {
             notes.lines.push(texts.with("cli_orq_skipped", &[("provider", name), ("reason", &why)]));
             skipped_details.push(format!("{name}: {why}"));
             skipped.push(json!([name, why]));
         } else {
-            usable_providers.push(find(name).defer()?.clone());
+            usable_providers.push(find(name).or_unexpected()?.clone());
         }
     }
     if usable_providers.is_empty() {
@@ -255,7 +255,7 @@ fn request_checked(args: &PlanArgs, home: &Path, is_plain: bool, notes: &mut Not
     let (mut executors, mut exec_skipped) = (Vec::new(), Vec::new());
     for name in &wanted {
         let why = match find(name).filter(|_| may_pay) {
-            Some(provider) => quota::closed(&session.db, provider).defer()?,
+            Some(provider) => quota::closed(&session.db, provider).or_unexpected()?,
             None => None,
         };
         let Some(why) = why else {
@@ -269,11 +269,11 @@ fn request_checked(args: &PlanArgs, home: &Path, is_plain: bool, notes: &mut Not
     if !wanted.is_empty() && executors.is_empty() {
         return Err(Stop::refuse(texts, "cli_orq_no_executors", &[("details", &exec_skipped.join("; "))]));
     }
-    let memory = project::memory(&session, home, project, objective, &[]).defer()?;
+    let memory = project::memory(&session, home, project, objective, &[]).or_unexpected()?;
     let history = match args.session_name() {
         Some(chat) => {
-            let budget = Budget::chosen(args.history, &session).defer()?;
-            let hist = history(&session, project, chat, objective, budget, &memory).defer()?;
+            let budget = Budget::chosen(args.history, &session).or_unexpected()?;
+            let hist = history(&session, project, chat, objective, budget, &memory).or_unexpected()?;
             if !hist.classes.is_empty() {
                 let mut classes = hist.classes.clone();
                 classes.sort();
@@ -305,8 +305,11 @@ fn request_checked(args: &PlanArgs, home: &Path, is_plain: bool, notes: &mut Not
     for (idx, provider) in usable_providers.into_iter().enumerate() {
         let model =
             if idx == 0 { first_model.clone() } else { choose_model_for_provider(home, &session, &provider, "plan", None, None)?.0 };
-        let client =
-            if provider.name.starts_with("fake") { Client::fake(&provider.name) } else { Client::new(provider, &session).defer()? };
+        let client = if provider.name.starts_with("fake") {
+            Client::fake(&provider.name)
+        } else {
+            Client::new(provider, &session).or_unexpected()?
+        };
         let call = match client.call_checked(&session, home, &Content { text: &prompt, images: &[] }, model.as_deref(), None, None) {
             Ok(call) => Ok(call),
             Err(Stop::Refuse(why)) => Err(why),
@@ -325,23 +328,23 @@ fn request_checked(args: &PlanArgs, home: &Path, is_plain: bool, notes: &mut Not
     });
     let mut meta = json!({"data": data, "prompt": prompt, "project": project, "session": args.session_name(), "session_history": record});
     if let Some(folder) = &folder {
-        meta["folder"] = folder.to_str().defer()?.into();
+        meta["folder"] = folder.to_str().or_unexpected()?.into();
     }
     let roles = json!({"cadena": chain, "ejecutores": executors, "saltados": skipped, "relevos": []});
     meta["orquestacion"] = roles.clone();
     if let (Some(chat), Some(history)) = (args.session_name(), &history) {
-        history.keep_summary(&session.db, project, chat).ok().defer()?;
+        history.keep_summary(&session.db, project, chat).ok().or_unexpected()?;
     }
     let first = &links[0];
     let attempt =
         store::NewAttempt { provider: &first.client.provider.name, model: first.model.as_deref(), simulated: first.client.is_simulated() };
     let new = store::NewTask { kind: "plan", objective, parent: None, attempts: &[attempt], prompt: &prompt, meta: &meta };
-    let (task, mut attempts) = store::create(&session.db, &new).ok().defer()?;
+    let (task, mut attempts) = store::create(&session.db, &new).ok().or_unexpected()?;
 
     // From here on the plan is recorded, so this program sees it through.
     process::prepare();
     let request = Request { conditions: &conditions, task: &task, prompt: &prompt, patience, is_plain };
-    Ok(request.ask(links, attempts.pop().defer()?, roles, &executors, notes).unwrap_or_else(broken))
+    Ok(request.ask(links, attempts.pop().or_unexpected()?, roles, &executors, notes).unwrap_or_else(broken))
 }
 
 /// A plan that is already recorded.

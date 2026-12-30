@@ -8,7 +8,7 @@ use super::{ApiAnswer, ApiErr};
 use crate::chats::is_name;
 use crate::compaction::{self, CompactionState};
 use crate::compaction_run;
-use crate::outcome::Defer;
+use crate::outcome::OrUnexpected;
 use crate::send::history::Budget;
 use crate::session::Session;
 
@@ -25,7 +25,7 @@ pub fn act(home: &Path, asked: &Map<String, Value>, state: &CompactionState) -> 
         let Some(budget) = resolve_budget(asked, &session) else {
             return Err(ApiErr::bad(texts, "compact_stale", &[]));
         };
-        let result = compaction::preview(state, &session, home, project, chat, budget).defer()?;
+        let result = compaction::preview(state, &session, home, project, chat, budget).or_unexpected()?;
         return Ok(result);
     }
     if asked.get("confirm") != Some(&Value::Bool(true)) {
@@ -33,12 +33,12 @@ pub fn act(home: &Path, asked: &Map<String, Value>, state: &CompactionState) -> 
     }
     match action {
         "generate" => compaction_run::generate(state, &session, home, project, chat, asked.get("ticket").and_then(Value::as_str)),
-        "apply" => match compaction::apply(&session, project, chat, asked.get("task").and_then(Value::as_str)).defer()? {
+        "apply" => match compaction::apply(&session, project, chat, asked.get("task").and_then(Value::as_str)).or_unexpected()? {
             Ok(()) => Ok(json!({"applied": true})),
             Err(why) => Err(ApiErr::Http(400, why)),
         },
         "restore" => {
-            compaction::restore(&session, project, chat).defer()?;
+            compaction::restore(&session, project, chat).or_unexpected()?;
             Ok(json!({"restored": true}))
         }
         _ => Err(ApiErr::bad(texts, "compact_stale", &[])),

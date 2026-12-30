@@ -8,7 +8,7 @@ use crate::chats::{self, PROJECT, SESSION, Turn};
 use crate::commands::title;
 use crate::db::{Cell, Row};
 use crate::json::{from_cell, is_set, object, record};
-use crate::outcome::Defer;
+use crate::outcome::OrUnexpected;
 use crate::plan::steps;
 use crate::session::Session;
 
@@ -200,8 +200,8 @@ pub fn task(session: &Session, id: &str) -> super::ApiAnswer<Value> {
     let Some(row) = rows.first() else {
         return Err(super::ApiErr::not_found(session.texts, "err_not_found", &[]));
     };
-    let mut task = fields(&columns, row).defer()?;
-    let meta = object(&row[columns.iter().position(|name| name == "meta").defer()?]).defer()?;
+    let mut task = fields(&columns, row).or_unexpected()?;
+    let meta = object(&row[columns.iter().position(|name| name == "meta").or_unexpected()?]).or_unexpected()?;
     let mut about = Map::new();
     for name in TASK {
         let value = meta.get(name).cloned().unwrap_or_default();
@@ -209,14 +209,14 @@ pub fn task(session: &Session, id: &str) -> super::ApiAnswer<Value> {
     }
     task.insert("meta".into(), about.into());
     let (columns, rows) = read("attempts", "task_id=? ORDER BY rowid")?;
-    let at = columns.iter().position(|name| name == "usage").defer()?;
+    let at = columns.iter().position(|name| name == "usage").or_unexpected()?;
     let mut attempts = Vec::new();
     for row in &rows {
-        let mut usage = object(&row[at]).defer()?;
+        let mut usage = object(&row[at]).or_unexpected()?;
         for name in ["raw", "raw_cumulative"] {
             usage.shift_remove(name);
         }
-        let mut attempt = fields(&columns, row).defer()?;
+        let mut attempt = fields(&columns, row).or_unexpected()?;
         attempt.insert("usage".into(), usage.into());
         attempts.push(Value::from(attempt));
     }

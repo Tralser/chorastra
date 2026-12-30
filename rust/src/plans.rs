@@ -9,7 +9,7 @@ use serde_json::{Map, Value, json};
 use crate::clock::moment;
 use crate::db::{Cell, Db};
 use crate::json::{from_cell, is_set};
-use crate::outcome::{Answer, Defer, Stop, py_repr_str};
+use crate::outcome::{Answer, OrUnexpected, Stop, py_repr_str};
 use crate::send::files::{Rules, real};
 use crate::session::Session;
 use crate::text::{is_space, median};
@@ -61,9 +61,9 @@ pub fn providers_checked(session: &Session, home: &Path) -> Answer<Vec<Provider>
     ];
     let excluded = crate::config::owner_rules_checked(home, "excluded_local_models")?;
     for model in crate::config::local_models_of(&session.settings) {
-        let name = model["name"].as_str().defer()?;
-        if !excluded.contains(&crate::text::casefold(model["model"].as_str().defer()?.trim_matches(is_space))) {
-            out.push(Provider::unpaid(name, model["vision"].as_bool().defer()?));
+        let name = model["name"].as_str().or_unexpected()?;
+        if !excluded.contains(&crate::text::casefold(model["model"].as_str().or_unexpected()?.trim_matches(is_space))) {
+            out.push(Provider::unpaid(name, model["vision"].as_bool().or_unexpected()?));
         }
     }
     Ok(out)
@@ -188,7 +188,7 @@ pub fn launcher_entry_checked(session: &Session, home: &Path, name: &str) -> Ans
         }
         Some(_) => return Err(Stop::install(home, "err_launcher_config", &[("name", name)])),
         None if name == "qwen-iq4" && is_set(settings.get("strata_launcher")) => {
-            (settings["strata_launcher"].as_str().defer()?, "strata-iq4".to_owned())
+            (settings["strata_launcher"].as_str().or_unexpected()?, "strata-iq4".to_owned())
         }
         None => return Ok(None),
     };

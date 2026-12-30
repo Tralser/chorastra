@@ -11,7 +11,7 @@ use super::{model_name, print, report};
 use crate::clock::now;
 use crate::config::owner_rules_checked;
 use crate::db::Cell;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::plans;
 use crate::send::guard::Around;
 use crate::send::process;
@@ -30,13 +30,13 @@ const ABSENT: Row = Row { name_width: 12, name_tone: Tone::Muted, detail_tone: T
 
 pub fn check(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     if !words.is_empty() {
-        return Err(Stop::defer());
+        return Err(Stop::unexpected());
     }
     let session = Session::open_checked(home)?;
     let theme = Theme::for_stdout(plain);
     let around = Around::above()?;
     let texts = session.texts;
-    let models = local_models(&session).defer()?;
+    let models = local_models(&session).or_unexpected()?;
     let excluded = owner_rules_checked(home, "excluded_local_models")?;
     let ollama = || served(OLLAMA.url, OLLAMA.style, PATIENCE, &|name| excluded.contains(&name.to_lowercase()));
     let (found, detected) = std::thread::scope(|scope| {
@@ -44,12 +44,12 @@ pub fn check(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
         (look(&models), detected.join().ok().flatten().unwrap_or_default())
     });
 
-    let providers = plans::providers(&session, home).defer()?;
+    let providers = plans::providers(&session, home).or_unexpected()?;
     let mut warnings = 0;
     let (mut paid, mut ready_paid) = (Vec::new(), 0);
     for provider in providers.iter().filter(|provider| provider.commercial) {
         let name = model_name(&provider.name);
-        let at = CLIENTS.iter().position(|(client, ..)| *client == provider.account).defer()?;
+        let at = CLIENTS.iter().position(|(client, ..)| *client == provider.account).or_unexpected()?;
         let (client, access, (_, login, install)) = (CLIENTS[at].0, found.clients[at], CLIENTS[at]);
         let is_missing = !plans::installed(client);
         let problem = if is_missing {
@@ -69,9 +69,9 @@ pub fn check(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
             paid.extend(theme.row(&theme.icon(icon), name, detail, &look));
             continue;
         }
-        let (now, reserve) = (now(), session.reserve().defer()?);
-        let since = plans::account(&session.db, &provider.account).defer()?.map_or(0.0, |account| account.2);
-        let plan = plans::plan(&session.db, provider, since, now).defer()?;
+        let (now, reserve) = (now(), session.reserve().or_unexpected()?);
+        let since = plans::account(&session.db, &provider.account).or_unexpected()?.map_or(0.0, |account| account.2);
+        let plan = plans::plan(&session.db, provider, since, now).or_unexpected()?;
         let is_low = plan.remaining.is_some_and(|left| left < reserve);
         // The switch of the client counts for all of its providers.
         let is_closed = access == Access::Open && !is_client_on(&session, &providers, client);
@@ -89,8 +89,8 @@ pub fn check(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
         }
         for (n, window) in windows.iter().enumerate() {
             let resets = window["resets_at"].as_str().filter(|at| !at.is_empty());
-            let (label, left) = (window["window"].as_str().defer()?, window["remaining"].as_f64().defer()?);
-            let mut line = window_line(label, left, resets, reserve, now, &session, &theme).defer()?;
+            let (label, left) = (window["window"].as_str().or_unexpected()?, window["remaining"].as_f64().or_unexpected()?);
+            let mut line = window_line(label, left, resets, reserve, now, &session, &theme).or_unexpected()?;
             if n > 0 {
                 paid.push(theme.subitem(&line));
                 continue;
@@ -128,7 +128,7 @@ pub fn check(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
         local.extend(theme.wrap(&line, 4, Tone::Muted));
     }
 
-    let mut facts = system(&session, &providers).defer()?;
+    let mut facts = system(&session, &providers).or_unexpected()?;
     let is_handed = |fact: &Fact| fact.part == "handoff" && fact.state == State::Good;
     if let Some(at) = facts.iter().position(is_handed) {
         if facts.iter().any(|fact| fact.part == "handoff" && fact.state != State::Good) {

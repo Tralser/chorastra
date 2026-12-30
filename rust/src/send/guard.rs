@@ -15,7 +15,7 @@ use crate::config;
 use crate::db::{Cell, Db};
 use crate::json::{float, is_set};
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::plans::Provider;
 use crate::session::Session;
 
@@ -110,7 +110,7 @@ pub struct Around {
 impl Around {
     /// Only what this program is inside of, even when it is part of an attempt.
     pub fn above() -> Answer<Self> {
-        Ok(Around { names: ancestors().defer()?.into_iter().map(|process| process.name).collect() })
+        Ok(Around { names: ancestors().or_unexpected()?.into_iter().map(|process| process.name).collect() })
     }
 
     /// Everything around this program, or why it may not send: it is part of an attempt, or that cannot be told.
@@ -127,8 +127,9 @@ impl Around {
             Ok(None) => {}
             Err(_) => return Err(Stop::install(home, "err_job_read", &[])),
         }
-        let above = ancestors().defer()?;
-        let running = db.query("SELECT id, pid FROM attempts WHERE status IN ('running','starting') AND pid IS NOT NULL", &[]).defer()?;
+        let above = ancestors().or_unexpected()?;
+        let running =
+            db.query("SELECT id, pid FROM attempts WHERE status IN ('running','starting') AND pid IS NOT NULL", &[]).or_unexpected()?;
         if let Some(hit) = running.iter().find(|row| above.iter().any(|process| i64::from(process.id) == row[1].int())) {
             return Err(Stop::install(home, "err_nested_inside", &[("attempt", hit[0].text())]));
         }
@@ -197,14 +198,14 @@ pub fn check_spend(session: &Session, home: &Path, provider: &Provider, planned:
     let fmt_num =
         |val: &Value| -> Option<String> { if let Some(i) = val.as_i64() { Some(i.to_string()) } else { val.as_f64().map(float) } };
     let window_val = session.settings.get("burst_window_s");
-    let window = window_val.map_or(Some(600.0), Value::as_f64).defer()?;
+    let window = window_val.map_or(Some(600.0), Value::as_f64).or_unexpected()?;
     let limit_val = session.settings.get("burst_max_commercial");
-    let raw_limit = limit_val.map_or(Some(15.0), Value::as_f64).defer()?;
+    let raw_limit = limit_val.map_or(Some(15.0), Value::as_f64).or_unexpected()?;
     let limit = raw_limit.min(MOST_CALLS);
     let at = now();
     let sql = "SELECT count(*) FROM attempts a JOIN tasks t ON t.id=a.task_id WHERE a.simulated=0 AND \
                a.provider IN ('codex','agy','agy-claude','claude') AND COALESCE(a.started_at, t.created_at)>?";
-    let sent = session.db.query(sql, &[Cell::Real(at - window)]).defer()?.first().defer()?[0].int();
+    let sent = session.db.query(sql, &[Cell::Real(at - window)]).or_unexpected()?.first().or_unexpected()?[0].int();
     if sent as f64 + planned as f64 > limit {
         let minutes = match window_val.and_then(Value::as_i64) {
             Some(w) => w.div_euclid(60).to_string(),
@@ -226,17 +227,17 @@ pub fn check_spend(session: &Session, home: &Path, provider: &Provider, planned:
     }
     let budgets = session.settings.get("daily_input_budget").filter(|budgets| is_set(Some(budgets)));
     let budget = match budgets {
-        Some(budgets) => budgets.as_object().defer()?.get(&provider.name).filter(|budget| is_set(Some(budget))),
+        Some(budgets) => budgets.as_object().or_unexpected()?.get(&provider.name).filter(|budget| is_set(Some(budget))),
         None => None,
     };
     let Some(budget) = budget else { return Ok(()) };
-    let budget_num = budget.as_f64().defer()?;
+    let budget_num = budget.as_f64().or_unexpected()?;
     let sql = "SELECT COALESCE(sum(COALESCE(json_extract(usage,'$.input_total'), prompt_chars/4)),0) FROM attempts \
                WHERE provider=? AND simulated=0 AND COALESCE(started_at, ?)>?";
     let cells = [provider.name.as_str().into(), Cell::Real(at), Cell::Real(at - 86_400.0)];
-    let row = session.db.query(sql, &cells).defer()?;
-    let cell = &row.first().defer()?[0];
-    let used_num = cell.number().defer()?;
+    let row = session.db.query(sql, &cells).or_unexpected()?;
+    let cell = &row.first().or_unexpected()?[0];
+    let used_num = cell.number().or_unexpected()?;
     if used_num + tokens as f64 > budget_num {
         let install_texts = Texts::of(config::language(home));
         let fmt_sep = |val: f64| -> Option<String> {
@@ -258,13 +259,13 @@ pub fn check_spend(session: &Session, home: &Path, provider: &Provider, planned:
         };
         let used_text = match cell {
             Cell::Int(i) => install_texts.number(*i),
-            Cell::Real(r) => fmt_sep(*r).defer()?,
-            _ => return Err(Stop::defer()),
+            Cell::Real(r) => fmt_sep(*r).or_unexpected()?,
+            _ => return Err(Stop::unexpected()),
         };
-        let estimate = install_texts.number(i64::try_from(tokens).ok().defer()?);
+        let estimate = install_texts.number(i64::try_from(tokens).ok().or_unexpected()?);
         let budget_text = match budget.as_i64() {
             Some(i) => install_texts.number(i),
-            None => fmt_sep(budget.as_f64().defer()?).defer()?,
+            None => fmt_sep(budget.as_f64().or_unexpected()?).or_unexpected()?,
         };
         return Err(Stop::install(
             home,

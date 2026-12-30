@@ -15,7 +15,7 @@ use crate::clock::{compact, now};
 use crate::disk;
 use crate::json::pretty;
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::send::files::Rules;
 use crate::send::hash;
 
@@ -97,20 +97,20 @@ pub fn plan_checked<'a>(home: &Path, work: &Work, rules: &Rules, files: &'a [Fil
         }
     }
     let wanted: Vec<(&str, bool)> = known.iter().flat_map(|file| [(file.path.as_str(), true), (file.path.as_str(), false)]).collect();
-    let mut contents = work.contents(&wanted).defer()?.into_iter();
+    let mut contents = work.contents(&wanted).or_unexpected()?.into_iter();
     let mut plan = Plan { steps: Vec::new(), conflicts: Vec::new(), files: files.len() };
     for (name, path, blocks) in chosen {
         let Some(file) = changed(&name) else {
             plan.conflicts.push((name, "conflict_unchanged"));
             continue;
         };
-        let (base, new) = (contents.next().defer()?, contents.next().defer()?);
+        let (base, new) = (contents.next().or_unexpected()?, contents.next().or_unexpected()?);
         let is_new = file.status == Status::Added;
         let Some(base) = (if is_new { Some(Vec::new()) } else { base }) else {
             plan.conflicts.push((file.path.clone(), "conflict_base"));
             continue;
         };
-        let before = if path.is_file() { Some(std::fs::read(&path).defer()?) } else { None };
+        let before = if path.is_file() { Some(std::fs::read(&path).or_unexpected()?) } else { None };
         let blocks = blocks.filter(|_| file.status != Status::Deleted); // never leaves an empty file
         let problem = match &before {
             _ if is_new && path.exists() => Some("conflict_exists"),
@@ -128,8 +128,8 @@ pub fn plan_checked<'a>(home: &Path, work: &Work, rules: &Rules, files: &'a [Fil
         let ended = |content: Vec<u8>| if is_for_windows { for_windows(&content) } else { content };
         let (after, chosen) = match blocks {
             _ if file.status == Status::Deleted => (None, None),
-            None if file.is_binary => (Some(new.defer()?), None),
-            None => (Some(ended(plain(&new.defer()?))), None),
+            None if file.is_binary => (Some(new.or_unexpected()?), None),
+            None => (Some(ended(plain(&new.or_unexpected()?))), None),
             Some(blocks) => {
                 let chosen: Vec<&Hunk> = file.hunks.iter().filter(|hunk| blocks.contains(&hunk.id)).collect();
                 if chosen.is_empty() {

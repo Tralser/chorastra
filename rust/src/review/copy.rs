@@ -13,7 +13,7 @@ use crate::db::Db;
 use crate::disk::patiently;
 use crate::json::{is_set, object};
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop, py_repr_str};
+use crate::outcome::{Answer, OrUnexpected, Stop, py_repr_str};
 use crate::send::files::{Rules, git_command, inner_path, real};
 
 /// An agent's task that has a copy of its own.
@@ -53,34 +53,35 @@ impl Work {
     /// `agent_err_not_workcopy`, `sec_workcopy_outside_home`). `allow_protected_folder` is true for callers such as
     /// `commit-task` and `undo` that report their own refusal when the folder is protected.
     pub fn of_checked(db: &Db, home: &Path, rules: &Rules, texts: &Texts, task: &str, allow_protected_folder: bool) -> Answer<Self> {
-        let rows = db.query("SELECT kind, objective, meta FROM tasks WHERE id=?", &[task.into()]).defer()?;
+        let rows = db.query("SELECT kind, objective, meta FROM tasks WHERE id=?", &[task.into()]).or_unexpected()?;
         let Some(row) = rows.first() else {
             return Err(Stop::refuse(texts, "cli_err_task_not_found", &[("task", task)]));
         };
-        let meta = object(&row[2]).defer()?;
+        let meta = object(&row[2]).or_unexpected()?;
         let wc = meta.get("workcopy").and_then(Value::as_object);
         let shown = wc.and_then(|w| w.get("work")).and_then(Value::as_str).filter(|s| !s.is_empty());
         let Some(shown) = shown.filter(|_| row[0].text() == "agent") else {
             return Err(Stop::refuse(texts, "agent_err_not_workcopy", &[("task", task)]));
         };
-        let root = real(home).defer()?.join("work");
-        let work_res = real(Path::new(shown)).or_else(|| lexical_abs(Path::new(shown))).defer()?;
+        let root = real(home).or_unexpected()?.join("work");
+        let work_res = real(Path::new(shown)).or_else(|| lexical_abs(Path::new(shown))).or_unexpected()?;
         if !work_res.starts_with(&root) || work_res == root {
             return Err(Stop::refuse(texts, "sec_workcopy_outside_home", &[("path", shown)]));
         }
         // It may have been deleted by hand, and there are still things to do with the task.
         let copy = real(Path::new(shown)).unwrap_or(work_res);
         let about = |name: &str| wc?.get(name)?.as_str().map(str::to_owned);
-        let folder =
-            real(Path::new(&about("folder").defer()?)).filter(|f| f.is_dir() && (allow_protected_folder || rules.allows(f))).defer()?;
-        let base = about("base").filter(|base| base.len() >= 40 && base.bytes().all(|b| b.is_ascii_hexdigit())).defer()?;
+        let folder = real(Path::new(&about("folder").or_unexpected()?))
+            .filter(|f| f.is_dir() && (allow_protected_folder || rules.allows(f)))
+            .or_unexpected()?;
+        let base = about("base").filter(|base| base.len() >= 40 && base.bytes().all(|b| b.is_ascii_hexdigit())).or_unexpected()?;
         Ok(Work {
             task: task.to_owned(),
             objective: row[1].text().to_owned(),
             copy,
             shown: shown.to_owned(),
             folder,
-            mode: about("mode").defer()?,
+            mode: about("mode").or_unexpected()?,
             base,
             meta,
         })
@@ -95,7 +96,7 @@ impl Work {
         if !self.copy.is_dir() {
             return Err(Stop::refuse(texts, "workcopy_err_missing", &[("task", &self.task)]));
         }
-        self.changes().defer()
+        self.changes().or_unexpected()
     }
 
     pub fn changes(&self) -> Option<Vec<File>> {
@@ -283,7 +284,7 @@ pub fn target_checked(home: &Path, rules: &Rules, root: &Path, rel: &str) -> Ans
         return Err(Stop::install(home, "sec_symlink_rejected", &[("path", rel)]));
     }
     let joined: PathBuf = segments.iter().filter(|&&p| p != ".").fold(root.to_path_buf(), |acc, p| acc.join(p));
-    let resolved = resolve_best(&joined).defer()?;
+    let resolved = resolve_best(&joined).or_unexpected()?;
     if !resolved.starts_with(root) || resolved == root {
         return repr("err_target_outside");
     }

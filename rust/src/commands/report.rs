@@ -11,7 +11,7 @@ use super::{Session, reported};
 use crate::clock::now;
 use crate::db::{Cell, Db};
 use crate::json::{float, from_cell, is_set, object, pretty};
-use crate::outcome::{Answer, Defer};
+use crate::outcome::{Answer, OrUnexpected};
 use crate::plans::round;
 use crate::quality::suggestions;
 use crate::term::{Icon, NAME_WIDTH, Row, Theme, Tone};
@@ -29,9 +29,9 @@ pub fn cmd_report(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
         ("--since", "since", true),
         ("--desde", "since", true),
     ];
-    let given = Given::parse(words, 0..=0, &known).defer()?;
+    let given = Given::parse(words, 0..=0, &known).or_unexpected()?;
     let mut days = match given.one("days") {
-        Some(raw) => Some(parse_py_float(raw).defer()?),
+        Some(raw) => Some(parse_py_float(raw).or_unexpected()?),
         None => None,
     };
     let session = Session::open_checked(home)?;
@@ -46,7 +46,7 @@ pub fn cmd_report(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
         Some(v) if v.is_finite() => Value::from(v),
         Some(_) => Value::Null,
     };
-    let rep = build_for(&session, days_f64, days_val).defer()?;
+    let rep = build_for(&session, days_f64, days_val).or_unexpected()?;
     if given.has("json") {
         let mut rendered = pretty(&rep);
         if !days_f64.is_finite() {
@@ -61,7 +61,7 @@ pub fn cmd_report(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
         }
         Ok(rendered)
     } else {
-        draw(&rep, &title, &session, &Theme::for_stdout(plain)).defer()
+        draw(&rep, &title, &session, &Theme::for_stdout(plain)).or_unexpected()
     }
 }
 

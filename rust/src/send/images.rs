@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use super::files::{Rules, real};
 use super::hash;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::session::Session;
 
 pub struct Image {
@@ -29,15 +29,15 @@ fn kind(raw: &[u8]) -> Option<&'static str> {
 /// Checked image loader matching `images.load_images` exact 6-step order and installation language.
 pub fn load_checked(session: &Session, home: &Path, rules: &Rules, paths: &[&str]) -> Answer<Vec<Image>> {
     let limit = |key: &str, usual: u64| session.settings.get(key).map_or(Some(usual), Value::as_u64);
-    let (count, size) = (limit("image_max_count", 4).defer()?, limit("image_max_bytes", 5_000_000).defer()?);
+    let (count, size) = (limit("image_max_count", 4).or_unexpected()?, limit("image_max_bytes", 5_000_000).or_unexpected()?);
     if paths.len() as u64 > count {
         return Err(Stop::install(home, "err_image_count", &[("limit", &count.to_string()), ("count", &paths.len().to_string())]));
     }
     let mut out: Vec<Image> = Vec::new();
     for raw_spec in paths {
         let raw_path = Path::new(raw_spec);
-        let path = real(raw_path).or_else(|| std::path::absolute(raw_path).ok()).defer()?;
-        let shown = path.to_str().defer()?;
+        let path = real(raw_path).or_else(|| std::path::absolute(raw_path).ok()).or_unexpected()?;
+        let shown = path.to_str().or_unexpected()?;
         if !rules.allows(&path) {
             return Err(Stop::install(home, "err_path_protected", &[("path", shown)]));
         }
@@ -47,7 +47,7 @@ pub fn load_checked(session: &Session, home: &Path, rules: &Rules, paths: &[&str
         if !about.is_file() {
             return Err(Stop::install(home, "err_not_file", &[("path", shown)]));
         }
-        let name = path.file_name().and_then(|n| n.to_str()).defer()?;
+        let name = path.file_name().and_then(|n| n.to_str()).or_unexpected()?;
         if about.len() > size {
             return Err(Stop::install(
                 home,
@@ -55,7 +55,7 @@ pub fn load_checked(session: &Session, home: &Path, rules: &Rules, paths: &[&str
                 &[("name", name), ("size", &about.len().to_string()), ("limit", &size.to_string())],
             ));
         }
-        let raw = std::fs::read(&path).defer()?;
+        let raw = std::fs::read(&path).or_unexpected()?;
         let Some(mime) = kind(&raw) else {
             return Err(Stop::install(home, "err_image_format", &[("name", name)]));
         };

@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 use crate::assistant::{self, ApplyError, Diagnosis};
 use crate::config;
 use crate::messages::Texts;
-use crate::outcome::Defer;
+use crate::outcome::OrUnexpected;
 use crate::send::files::{Rules, real};
 use crate::text::is_space;
 
@@ -17,7 +17,7 @@ pub fn diagnose(home: &Path, folder: &str) -> super::ApiAnswer<Value> {
     config::checked(home)?;
     let texts = Texts::of(config::language(home));
     let (root, _rules) = allowed_folder_checked(home, folder, texts)?;
-    let diag = assistant::diagnose(&root, texts).defer()?;
+    let diag = assistant::diagnose(&root, texts).or_unexpected()?;
     Ok(payload(&diag, texts))
 }
 
@@ -38,7 +38,7 @@ pub fn apply(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value>
     };
 
     // Never trust proposals sent by the client: diagnose fresh right before writing.
-    let diag = assistant::diagnose(&root, texts).defer()?;
+    let diag = assistant::diagnose(&root, texts).or_unexpected()?;
     if approved.iter().any(|n| !diag.proposals.iter().any(|prop| prop.n == *n)) {
         return Err(super::ApiErr::bad(texts, "init_err_approved", &[]));
     }

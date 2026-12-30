@@ -13,7 +13,7 @@ use crate::failures::{CheckRun, run_project_checks_checked};
 use crate::json::float;
 use crate::map;
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::review::copy::resolve_best;
 use crate::send::files::{FILE_MAX, Rules, attach_file_checked, attach_mentions_checked, has_secret, real};
 use crate::send::hash;
@@ -79,7 +79,7 @@ pub fn gather_checked(
     let mut omitted_specs: Vec<String> = Vec::new();
 
     if let Some(raw_find) = args.find_spec() {
-        let repo = resolve_best(repo_arg).defer()?;
+        let repo = resolve_best(repo_arg).or_unexpected()?;
         let terms = resolve_find_terms_checked(home, rules, raw_find, question, &repo, texts, &mut want_map, notes)?;
         if let Some(terms) = terms {
             let select_budget = match args.budget {
@@ -94,7 +94,7 @@ pub fn gather_checked(
                 json!({"spec": span.place(), "label": span.label(), "terms": own, "hits": span.hits})
             };
             selection = json!({
-                "repo": repo.to_str().defer()?,
+                "repo": repo.to_str().or_unexpected()?,
                 "terms": terms,
                 "chars": choice.chars,
                 "budget": select_budget,
@@ -102,7 +102,7 @@ pub fn gather_checked(
                 "omitted": choice.omitted.iter().map(desc).collect::<Vec<_>>(),
             });
             for span in &choice.chosen {
-                found_specs.push(repo.join(span.place()).to_str().defer()?.to_owned());
+                found_specs.push(repo.join(span.place()).to_str().or_unexpected()?.to_owned());
             }
             omitted_specs = choice.omitted.iter().map(Span::place).collect();
             if !omitted_specs.is_empty() {
@@ -116,7 +116,7 @@ pub fn gather_checked(
     let mut map_payload: Option<(PathBuf, String, Vec<u8>)> = None;
     if want_map {
         let map_text = map::map(rules, repo_arg)?;
-        let maps_dir = real(home).defer()?.join("maps");
+        let maps_dir = real(home).or_unexpected()?.join("maps");
         let mp = maps_dir.join("mapa.md");
         if is_link(&maps_dir) || is_link(&mp) {
             return Err(Stop::install(home, "sec_symlink_rejected", &[("path", &mp.to_string_lossy())]));
@@ -159,7 +159,7 @@ pub fn gather_checked(
 
     let mut pending_map = None;
     if let Some((mp, map_text, map_bytes)) = map_payload {
-        let shown = mp.to_str().defer()?;
+        let shown = mp.to_str().or_unexpected()?;
         if !rules.allows(&mp) {
             return Err(Stop::install(home, "err_path_protected", &[("path", shown)]));
         }

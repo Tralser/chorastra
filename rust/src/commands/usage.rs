@@ -11,7 +11,7 @@ use crate::clock::now;
 use crate::db::{Cell, Db};
 use crate::json::{is_set, object, pretty};
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer};
+use crate::outcome::{Answer, OrUnexpected};
 use crate::plans::{self, round};
 use crate::term::{Icon, NAME_WIDTH, Row, Theme, Tone};
 use crate::text::{is_space, median, parse_py_float, thousands};
@@ -178,9 +178,9 @@ fn by_model(session: &Session, home: &Path, calls: &[Call]) -> Option<Vec<Value>
 }
 
 pub fn cmd_usage(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
-    let args = UsageArgs::parse(words).defer()?;
+    let args = UsageArgs::parse(words).or_unexpected()?;
     let session = Session::open_checked(home)?;
-    usage(&args, &session, home, &Theme::for_stdout(plain)).defer()
+    usage(&args, &session, home, &Theme::for_stdout(plain)).or_unexpected()
 }
 
 fn usage(args: &UsageArgs, session: &Session, home: &Path, theme: &Theme) -> Option<String> {

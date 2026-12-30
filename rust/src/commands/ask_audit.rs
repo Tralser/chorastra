@@ -80,7 +80,7 @@ impl Audit<'_> {
                 notes.say();
                 return Review { status: "failed".into(), task: None, verdict: None, error: Some(why) };
             }
-            Err(Stop::Defer(_)) => Vec::new(),
+            Err(Stop::Unexpected(_)) => Vec::new(),
         };
         let prompt = follow::message(REQUEST, message, &[answer[0].text()]);
         let model = self.auditor.model.as_deref();

@@ -6,14 +6,14 @@ use super::given::Given;
 use super::{said, typed_in};
 use crate::chats::is_name;
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::session::Session;
 use crate::templates::{BODY_MAX, NAME_MAX, fields, key};
 use crate::term::{Icon, Theme, Tone};
 use crate::text::{is_blank, is_printable, is_space, length};
 
 pub fn template(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
-    let given = Given::parse(words, 1..=3, &[("--project", "project", true)]).defer()?;
+    let given = Given::parse(words, 1..=3, &[("--project", "project", true)]).or_unexpected()?;
     let session = Session::open_checked(home)?;
     let (db, texts) = (&session.db, session.texts);
     let theme = Theme::for_stdout(plain);
@@ -23,7 +23,7 @@ pub fn template(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
     }
     let done = |key, name| Ok(said(&theme, texts.get("cli_template_title"), project, &texts.with(key, &[("name", name)]), Tone::Cyan));
     match given.places[..] {
-        ["list"] => list(project, &session, &theme).defer(),
+        ["list"] => list(project, &session, &theme).or_unexpected(),
         ["add", raw_name, body] => {
             let typed = if body == "-" { Some(typed_in(texts)?) } else { None };
             let body = typed.as_deref().unwrap_or(body);
@@ -33,24 +33,24 @@ pub fn template(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
             }
             let existing = db
                 .query("SELECT name FROM project_templates WHERE project = ? AND name_key = ?", &[project.into(), name_key.as_str().into()])
-                .defer()?;
+                .or_unexpected()?;
             if let Some(row) = existing.first() {
                 return Err(Stop::refuse(texts, "template_duplicate", &[("name", row[0].text())]));
             }
             let cells = [project.into(), name_key.as_str().into(), name.into(), body.into()];
-            db.query("INSERT INTO project_templates VALUES (?, ?, ?, ?)", &cells).defer()?;
+            db.query("INSERT INTO project_templates VALUES (?, ?, ?, ?)", &cells).or_unexpected()?;
             done("template_saved", name)
         }
         ["remove", raw_name] => {
             let (name, name_key) = check_name(raw_name, texts)?;
             let cells = [project.into(), name_key.as_str().into()];
-            db.query("DELETE FROM project_templates WHERE project = ? AND name_key = ?", &cells).defer()?;
-            if db.changed().defer()? == 0 {
+            db.query("DELETE FROM project_templates WHERE project = ? AND name_key = ?", &cells).or_unexpected()?;
+            if db.changed().or_unexpected()? == 0 {
                 return Err(Stop::refuse(texts, "template_not_found", &[("name", name)]));
             }
             done("template_removed", raw_name)
         }
-        _ => Err(Stop::defer()),
+        _ => Err(Stop::unexpected()),
     }
 }
 
@@ -59,7 +59,7 @@ fn check_name<'a>(raw: &'a str, texts: &Texts) -> Answer<(&'a str, String)> {
     if !(1..=NAME_MAX).contains(&length(trimmed)) || !raw.chars().all(is_printable) {
         return Err(Stop::refuse(texts, "template_invalid_name", &[("limit", &NAME_MAX.to_string())]));
     }
-    let name_key = key(raw).defer()?;
+    let name_key = key(raw).or_unexpected()?;
     Ok((trimmed, name_key))
 }
 

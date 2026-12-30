@@ -11,7 +11,7 @@ use crate::chats;
 use crate::config;
 use crate::json;
 use crate::messages::Texts;
-use crate::outcome::{Defer, py_text};
+use crate::outcome::{OrUnexpected, py_text};
 use crate::plans;
 use crate::send::files;
 use crate::text;
@@ -80,8 +80,8 @@ pub fn ask(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Vec<String>> {
         if !repository.is_dir() {
             return Err(ApiErr::bad(texts, "err_repo", &[]));
         }
-        let resolved = files::real(repository).defer()?;
-        push_pair(&mut arguments, "--repo", resolved.to_str().defer()?);
+        let resolved = files::real(repository).or_unexpected()?;
+        push_pair(&mut arguments, "--repo", resolved.to_str().or_unexpected()?);
     }
     if let Some(effort) = asked.get("effort").and_then(Value::as_str)
         && ASK_EFFORTS.contains(&effort)
@@ -125,8 +125,8 @@ pub fn agent(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Vec<String>> 
     if !folder_path.is_dir() {
         return Err(ApiErr::bad(texts, "err_folder_missing", &[]));
     }
-    let resolved = files::real(folder_path).defer()?;
-    let resolved = resolved.to_str().defer()?;
+    let resolved = files::real(folder_path).or_unexpected()?;
+    let resolved = resolved.to_str().or_unexpected()?;
     let Some(task) = asked
         .get("task")
         .and_then(Value::as_str)
@@ -346,7 +346,7 @@ fn add_images(home: &Path, asked: &Map<String, Value>, arguments: &mut Vec<Strin
         else {
             return Err(ApiErr::bad(texts, "err_image_missing", &[("id", hash)]));
         };
-        push_pair(arguments, "--image", path.to_str().defer()?);
+        push_pair(arguments, "--image", path.to_str().or_unexpected()?);
     }
     Ok(())
 }
@@ -411,7 +411,7 @@ pub fn attachment_path_checked(home: &Path, hash: &str, texts: &Texts) -> ApiAns
     if entries.next().is_some() || !first.path().is_file() {
         return Err(ApiErr::not_found(texts, "err_attach_ambiguous", &[("id", hash)]));
     }
-    Ok(first.path().to_str().defer()?.to_string())
+    Ok(first.path().to_str().or_unexpected()?.to_string())
 }
 
 fn push_pair(arguments: &mut Vec<String>, flag: &str, value: &str) {

@@ -15,7 +15,7 @@ use crate::assistant::is_link;
 use crate::commands::model_name;
 use crate::config::owner_rules_checked;
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop, py_repr_str};
+use crate::outcome::{Answer, OrUnexpected, Stop, py_repr_str};
 use crate::plans::{self, Provider};
 use crate::review::copy::resolve_best;
 use crate::session::Session;
@@ -155,7 +155,7 @@ pub fn tools_flags_checked(home: &Path, rules: &Rules, provider: &str, requested
             if raw_mcp.contains('\0') || raw_mcp.trim_start().starts_with('-') || has_link_component(Path::new(raw_mcp)) {
                 return Err(Stop::install(home, "sec_mcp_path_rejected", &[("path", raw_mcp)]));
             }
-            let resolved = resolve_best(Path::new(raw_mcp)).defer()?;
+            let resolved = resolve_best(Path::new(raw_mcp)).or_unexpected()?;
             let ext_ok = resolved.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("json"));
             if !rules.allows(&resolved) || !ext_ok || !resolved.is_file() {
                 return Err(Stop::install(home, "sec_mcp_path_rejected", &[("path", raw_mcp)]));
@@ -219,7 +219,7 @@ pub fn start_local_checked(session: &Session, home: &Path, providers: &[Provider
     }
     let mut started = Vec::new();
     for (name, script, profile) in launchable {
-        let (url, style, _) = local_model(session, name).defer()?;
+        let (url, style, _) = local_model(session, name).or_unexpected()?;
         if let Some(served) = launcher::ensure_up(home, name, &url, &style, &script, &profile)? {
             started.push(served);
         }

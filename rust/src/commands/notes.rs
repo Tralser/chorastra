@@ -7,15 +7,15 @@ use super::{Session, said, shown};
 use crate::clock::now;
 use crate::db::Cell;
 use crate::memory::{self, ACTIVE, Bundle, KINDS, body, note};
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::term::{Icon, Row, Theme, Tone};
 use crate::text::{length, parse_py_amount, parse_py_int};
 
 pub fn cmd_note(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
-    let given = Given::parse(words, 1..=3, &[("--ref", "ref", true), ("--project", "project", true)]).defer()?;
+    let given = Given::parse(words, 1..=3, &[("--ref", "ref", true), ("--project", "project", true)]).or_unexpected()?;
     let action = given.places[0];
     if !matches!(action, "add" | "close" | "list" | "show") {
-        return Err(Stop::defer());
+        return Err(Stop::unexpected());
     }
     let session = Session::open_checked(home)?;
     let theme = Theme::for_stdout(plain);
@@ -26,58 +26,58 @@ pub fn cmd_note(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
             if !kind.is_some_and(|k| KINDS.contains(&k)) || text.is_none_or(str::is_empty) {
                 return Err(Stop::refuse(session.texts, "cli_err_note_usage", &[("kinds", &KINDS.join("|"))]));
             }
-            let (kind, text) = (kind.defer()?, text.defer()?);
+            let (kind, text) = (kind.or_unexpected()?, text.or_unexpected()?);
             let project = given.one("project").unwrap_or("chorastra");
             let sql = "INSERT INTO notes(kind,text,ref,created_at,project,state,source) VALUES(?,?,?,?,?,'active',NULL)";
             let reference = given.one("ref").map_or(Cell::Null, Cell::from);
-            session.db.query(sql, &[kind.into(), text.into(), reference, Cell::Real(now()), project.into()]).defer()?;
-            let id = session.db.query("SELECT last_insert_rowid()", &[]).defer()?.first().defer()?[0].int().to_string();
+            session.db.query(sql, &[kind.into(), text.into(), reference, Cell::Real(now()), project.into()]).or_unexpected()?;
+            let id = session.db.query("SELECT last_insert_rowid()", &[]).or_unexpected()?.first().or_unexpected()?[0].int().to_string();
             let texts = session.texts;
             Ok(said(&theme, texts.get("cli_note_title"), project, &texts.with("cli_note_added", &[("id", &id)]), Tone::Cyan))
         }
-        "list" => list(given.one("project").unwrap_or("chorastra"), &session, &theme).defer(),
+        "list" => list(given.one("project").unwrap_or("chorastra"), &session, &theme).or_unexpected(),
         "close" => {
             let raw = given.places.get(1).copied().ok_or_else(|| Stop::refuse(session.texts, "err_note_id", &[]))?;
             let id = parse_py_int(raw).ok_or_else(|| Stop::refuse(session.texts, "err_note_id", &[]))?;
-            close(raw, id, &session, &theme).defer()
+            close(raw, id, &session, &theme).or_unexpected()
         }
         "show" => {
             let raw = given.places.get(1).copied().ok_or_else(|| Stop::refuse(session.texts, "err_note_id", &[]))?;
             let id = parse_py_int(raw).ok_or_else(|| Stop::refuse(session.texts, "err_note_id", &[]))?;
-            show(raw, id, &session, &theme).defer()
+            show(raw, id, &session, &theme).or_unexpected()
         }
-        _ => Err(Stop::defer()),
+        _ => Err(Stop::unexpected()),
     }
 }
 
 pub fn cmd_memory(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
-    let given = Given::parse(words, 1..=2, &[("--project", "project", true), ("--budget", "budget", true)]).defer()?;
+    let given = Given::parse(words, 1..=2, &[("--project", "project", true), ("--budget", "budget", true)]).or_unexpected()?;
     let action = given.places[0];
     if !matches!(action, "brief" | "pending" | "accept" | "reject") {
-        return Err(Stop::defer());
+        return Err(Stop::unexpected());
     }
     let budget = match given.one("budget") {
-        Some(raw) => parse_py_amount(raw).defer()?,
+        Some(raw) => parse_py_amount(raw).or_unexpected()?,
         None => 3000,
     };
     let session = Session::open_checked(home)?;
     let theme = Theme::for_stdout(plain);
     match action {
-        "pending" => pending(&session, &theme).defer(),
+        "pending" => pending(&session, &theme).or_unexpected(),
         "accept" | "reject" => {
             let task = given.places.get(1).copied().unwrap_or("");
             if task.is_empty() {
                 return Err(Stop::refuse(session.texts, "cli_err_memory_usage", &[("action", action)]));
             }
             let id = parse_py_int(task).ok_or_else(|| Stop::refuse(session.texts, "err_note_id", &[]))?;
-            decide(action, id, &session, &theme).defer()
+            decide(action, id, &session, &theme).or_unexpected()
         }
         "brief" => {
             let project = given.one("project").unwrap_or("chorastra").to_owned();
             let task = given.places.get(1).copied().map(str::to_owned);
-            brief(&BriefArgs { project, task, budget }, &session, &theme).defer()
+            brief(&BriefArgs { project, task, budget }, &session, &theme).or_unexpected()
         }
-        _ => Err(Stop::defer()),
+        _ => Err(Stop::unexpected()),
     }
 }
 

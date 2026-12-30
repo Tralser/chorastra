@@ -14,7 +14,7 @@ use super::hash;
 use super::quota::{Answer, wait_for};
 use crate::map::map;
 use crate::messages::Texts;
-use crate::outcome::{self, Defer, Stop};
+use crate::outcome::{self, OrUnexpected, Stop};
 use crate::plans;
 use crate::review::copy::{resolve_best, target_checked};
 use crate::send::process::without_window;
@@ -46,7 +46,7 @@ impl Rules {
 
     pub fn read_checked(home: &Path) -> outcome::Answer<Self> {
         let protected = crate::config::owner_rules_checked(home, "components")?.iter().map(|name| fold(name)).collect();
-        let home = real(home).or_else(|| resolve_best(home)).defer()?;
+        let home = real(home).or_else(|| resolve_best(home)).or_unexpected()?;
         Ok(Rules { protected, attachments: home.join("adjuntos"), copies: home.join("work"), home })
     }
 
@@ -173,8 +173,8 @@ pub fn attach_file_checked(
 ) -> outcome::Answer<(String, Value)> {
     let (named, range) = split_range(spec);
     let raw_p = Path::new(named);
-    let path = resolve_best(raw_p).defer()?;
-    let shown = path.to_str().defer()?;
+    let path = resolve_best(raw_p).or_unexpected()?;
+    let shown = path.to_str().or_unexpected()?;
     if !rules.allows(raw_p) || !rules.allows(&path) {
         return Err(Stop::install(home, "err_path_protected", &[("path", shown)]));
     }
@@ -191,7 +191,7 @@ pub fn attach_file_checked(
     if about.len() > FILE_MAX {
         return Err(Stop::install(home, "err_file_big", &[("name", name), ("limit", &FILE_MAX.to_string())]));
     }
-    let raw = std::fs::read(&path).defer()?;
+    let raw = std::fs::read(&path).or_unexpected()?;
     let print = hash::short(&raw);
     let Ok(text) = String::from_utf8(raw) else {
         return Err(Stop::install(home, "err_not_utf8", &[("name", name)]));
@@ -303,7 +303,7 @@ pub fn attach_mentions_checked(
         }
     }
     if total > budget {
-        let shown = texts.number(i64::try_from(budget).ok().defer()?);
+        let shown = texts.number(i64::try_from(budget).ok().or_unexpected()?);
         return Err(Stop::refuse(texts, "mention_err_budget", &[("budget:,", &shown)]));
     }
     out.text = blocks.join("\n\n");

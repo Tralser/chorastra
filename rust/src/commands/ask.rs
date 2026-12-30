@@ -15,7 +15,7 @@ use super::ask_estimate::{self, BreakdownRow};
 use super::{model_name, print, show};
 use crate::chats::is_name;
 use crate::memory;
-use crate::outcome::{Answer, Defer, Stop, py_repr_value};
+use crate::outcome::{Answer, OrUnexpected, Stop, py_repr_value};
 use crate::plans::{self, Provider};
 use crate::send::checks;
 use crate::send::client::{Client, Content, LONGEST_COMMAND, choose_model_for_provider};
@@ -112,13 +112,13 @@ impl Message {
             if !(is_name(chat) && is_name(project)) {
                 return Err(Stop::refuse(texts, "cli_err_invalid_project_or_session", &[]));
             }
-            let parts = project::memory_parts(session, home, project, question).defer()?;
+            let parts = project::memory_parts(session, home, project, question).or_unexpected()?;
             out.inst_chars = parts.inst_chars();
             out.mem_chars = parts.mem_chars();
             let memory = parts.joined(&args.left_out);
             if args.has("history") {
-                let budget = Budget::chosen(args.history, session).defer()?;
-                let history = history(session, project, chat, question, budget, &memory).defer()?;
+                let budget = Budget::chosen(args.history, session).or_unexpected()?;
+                let history = history(session, project, chat, question, budget, &memory).or_unexpected()?;
                 if !history.classes.is_empty() {
                     let mut classes = history.classes.clone();
                     classes.sort();
@@ -163,10 +163,10 @@ impl Message {
         }
         out.text += question;
         out.text += beside;
-        let budget = session.settings.get("memory_char_budget").map_or(Some(3000), Value::as_i64).defer()?;
+        let budget = session.settings.get("memory_char_budget").map_or(Some(3000), Value::as_i64).or_unexpected()?;
         match args.memory.filter(|m| !m.is_empty()) {
             Some(project) if args.has("memory") => {
-                let notes = memory::bundle(session, project, Some(question), budget).defer()?;
+                let notes = memory::bundle(session, project, Some(question), budget).or_unexpected()?;
                 out.mem_chars += length(&notes.text);
                 let (inside, total) = (notes.included.len(), notes.included.len() as i64 + notes.left_out);
                 let tokens = (length(&notes.text) / 4).to_string();
@@ -236,7 +236,7 @@ fn resolve_continue_checked(args: &AskArgs, session: &Session, notes: &mut Notes
     let Some(attempt_id) = args.continue_id() else {
         return Ok((args.providers.iter().map(|&name| name.to_owned()).collect(), None));
     };
-    let rows = session.db.query("SELECT provider, native_id, status FROM attempts WHERE id=?", &[attempt_id.into()]).defer()?;
+    let rows = session.db.query("SELECT provider, native_id, status FROM attempts WHERE id=?", &[attempt_id.into()]).or_unexpected()?;
     let Some(row) = rows.first() else {
         return Err(Stop::refuse(session.texts, "cli_err_no_native_session", &[("attempt", attempt_id)]));
     };
@@ -305,7 +305,7 @@ fn resolve_providers_checked(
             notes.add(&texts.with("cli_routed", &[("reasons", &reasons.join("; "))]), Tone::Muted);
         }
         route = reasons.into();
-        picked.into_iter().map(|name| known.iter().find(|p| p.name == name).cloned()).collect::<Option<Vec<_>>>().defer()?
+        picked.into_iter().map(|name| known.iter().find(|p| p.name == name).cloned()).collect::<Option<Vec<_>>>().or_unexpected()?
     } else {
         names.iter().map(|name| checks::resolve_provider_checked(session, home, known, name)).collect::<Answer<Vec<_>>>()?
     };
@@ -426,11 +426,12 @@ fn ask_checked(
         None => None,
     };
     let needs_around = names[0] == "auto" || matches!(names[0].as_str(), "agy" | "agy-claude") || names.len() > 1;
-    let around_len = if needs_around { around_chars(args, &session, home, &question).defer()? } else { 0 };
+    let around_len = if needs_around { around_chars(args, &session, home, &question).or_unexpected()? } else { 0 };
     let asked = length(&question);
-    let base_room = settings.get("context_char_budget").map_or(Some(ROOM), |v| v.as_u64().and_then(|n| usize::try_from(n).ok())).defer()?;
+    let base_room =
+        settings.get("context_char_budget").map_or(Some(ROOM), |v| v.as_u64().and_then(|n| usize::try_from(n).ok())).or_unexpected()?;
     if base_room == 0 {
-        return Err(Stop::defer());
+        return Err(Stop::unexpected());
     }
     let (providers, route) = resolve_providers_checked(
         args, &session, home, &around, &rules, &known, &names, &question, around_len, base_room, &images, data, quiet, notes,
@@ -519,7 +520,7 @@ fn ask_checked(
             BreakdownRow { key: "prompt", chars: asked, excluded: false },
         ];
         notes.lines.extend(ask_estimate::render_breakdown(&breakdown, texts, notes.theme));
-        if let Some(cost) = ask_estimate::expected_cost(&session, &providers, length(&message.text)).defer()? {
+        if let Some(cost) = ask_estimate::expected_cost(&session, &providers, length(&message.text)).or_unexpected()? {
             notes.lines.push(String::new());
             notes.lines.extend(notes.theme.summary(&texts.with("consumo_preview_prefix", &[("detail", &cost)]), Tone::Cream));
         }
@@ -527,7 +528,7 @@ fn ask_checked(
         return Ok(ExitCode::SUCCESS);
     }
     if !(quiet && !providers.iter().any(|p| p.commercial))
-        && let Some(cost) = ask_estimate::expected_cost(&session, &providers, length(&message.text)).defer()?
+        && let Some(cost) = ask_estimate::expected_cost(&session, &providers, length(&message.text)).or_unexpected()?
     {
         notes.add(&texts.with("consumo_preview_prefix", &[("detail", &cost)]), Tone::Muted);
     }
@@ -537,9 +538,9 @@ fn ask_checked(
         .zip(picked_models)
         .map(|(p, (model, source))| Some(Chosen { client: to_client(p)?, model, source }))
         .collect::<Option<Vec<_>>>()
-        .defer()?;
+        .or_unexpected()?;
     let auditor = match (auditor_provider, auditor_model) {
-        (Some(p), Some((model, source))) => Some(Chosen { client: to_client(p).defer()?, model, source }),
+        (Some(p), Some((model, source))) => Some(Chosen { client: to_client(p).or_unexpected()?, model, source }),
         _ => None,
     };
     let conditions = Conditions { session: &session, home, around, data, use_reserve: args.use_reserve, allow_self: args.allow_self };
@@ -617,7 +618,7 @@ fn commit_and_run(
     let mut meta = json!({
         "data": conditions.data, "context_refs": gathered.records, "images": Some(seen).filter(|seen| !seen.is_empty()),
         "prompt": message.text, "resumed_native": resume, "effort": effort, "route": route,
-        "accounts": accounts.collect::<Option<Map<_, _>>>().defer()?, "models": models.collect::<Map<_, _>>(),
+        "accounts": accounts.collect::<Option<Map<_, _>>>().or_unexpected()?, "models": models.collect::<Map<_, _>>(),
         "continue_from": args.continue_id(), "selection": gathered.selection, "memory": message.notes,
         "project": args.session_name().map(|_| args.project()), "session": args.session_name(),
         "session_history": message.history.as_ref().map(|history| history.record(message.excerpts.clone())), "herramientas": tools_meta,
@@ -637,12 +638,12 @@ fn commit_and_run(
             simulated: one.client.is_simulated(),
         })
         .collect();
-    gathered.write_map().ok().defer()?;
+    gathered.write_map().ok().or_unexpected()?;
     if let (Some(chat), Some(history)) = (args.session_name(), &message.history) {
-        history.keep_summary(&session.db, args.project(), chat).ok().defer()?;
+        history.keep_summary(&session.db, args.project(), chat).ok().or_unexpected()?;
     }
     let new = store::NewTask { kind: work, objective: question, parent: None, attempts: &attempts, prompt: &message.text, meta: &meta };
-    let (id, ids) = store::create(&session.db, &new).ok().defer()?;
+    let (id, ids) = store::create(&session.db, &new).ok().or_unexpected()?;
 
     // From here on the question is recorded, so this program sees it through.
     process::prepare();

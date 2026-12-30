@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 
 use crate::commands::review::{carry_out, scope_checked, take_back, throw_away};
 use crate::json::{is_set, object};
-use crate::outcome::{Defer, py_repr_str, py_text};
+use crate::outcome::{OrUnexpected, py_repr_str, py_text};
 use crate::review::apply::{Selection, is_safe, plan_checked};
 use crate::review::copy::{Work, project_of};
 use crate::review::diff::File;
@@ -37,27 +37,27 @@ pub fn changes(home: &Path, task: &str) -> super::ApiAnswer<Value> {
     let Some(row) = rows.first() else {
         return Err(super::ApiErr::not_found(texts, "cli_err_task_not_found", &[("task", task)]));
     };
-    let (objective, meta) = (row[1].text(), object(&row[2]).defer()?);
+    let (objective, meta) = (row[1].text(), object(&row[2]).or_unexpected()?);
     let copy = meta.get("workcopy").and_then(Value::as_object);
     let shown = copy.and_then(|w| w.get("work")).and_then(Value::as_str).filter(|s| !s.is_empty());
     let Some(shown) = shown.filter(|_| row[0].text() == "agent") else {
         return Err(super::ApiErr::not_found(texts, "agent_err_not_workcopy", &[("task", task)]));
     };
-    let root = real(home).defer()?.join("work");
+    let root = real(home).or_unexpected()?.join("work");
     let work_path = Path::new(shown);
-    let work_res = real(work_path).or_else(|| std::path::absolute(work_path).ok()).defer()?;
+    let work_res = real(work_path).or_else(|| std::path::absolute(work_path).ok()).or_unexpected()?;
     if !work_res.starts_with(&root) || work_res == root {
         return Err(super::ApiErr::not_found(texts, "sec_workcopy_outside_home", &[("path", shown)]));
     }
-    let copy = copy.defer()?;
+    let copy = copy.or_unexpected()?;
     let folder = copy.get("folder").and_then(Value::as_str).unwrap_or("");
     let is_discarded = is_set(meta.get("discarded"));
     let files = if is_discarded || !work_path.exists() {
         Vec::new()
     } else {
-        Work::of(&session.db, home, &rules, task).and_then(|w| w.changes()).defer()?
+        Work::of(&session.db, home, &rules, task).and_then(|w| w.changes()).or_unexpected()?
     };
-    let (allowed, denied) = scope_checked(home, project_of(&meta).defer()?, meta.get("scope"), (&[], &[]))?;
+    let (allowed, denied) = scope_checked(home, project_of(&meta).or_unexpected()?, meta.get("scope"), (&[], &[]))?;
     let out_of_reach = blocked(files.iter().map(|file| file.path.as_str()), &allowed, &denied);
     let of = |name: &str| meta.get(name).cloned().unwrap_or_default();
     let (applied, undone) = (of("applied"), Some(of("undone")).filter(Value::is_object));
@@ -120,7 +120,7 @@ pub fn apply(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value>
     let rules = Rules::read_checked(home)?;
     let work = Work::of_checked(&session.db, home, &rules, texts, task, false).map_err(|stop| super::ApiErr::of(404, stop))?;
     let selection = selection_checked(asked.get("selection"), texts)?;
-    let (allowed, denied) = scope_checked(home, work.project().defer()?, work.meta.get("scope"), (&[], &[]))?;
+    let (allowed, denied) = scope_checked(home, work.project().or_unexpected()?, work.meta.get("scope"), (&[], &[]))?;
     let out_of_reach = blocked(selection.iter().map(|(path, _)| path.as_str()), &allowed, &denied);
     let within: Selection = selection.into_iter().filter(|(path, _)| !out_of_reach.iter().any(|one| one.path == *path)).collect();
     if within.is_empty() {
@@ -142,7 +142,7 @@ pub fn apply(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value>
     }
     let files = work.changes_checked(texts)?;
     let plan = plan_checked(home, &work, &rules, &files, &within)?;
-    let applied = carry_out(&session.db, &real(home).defer()?, &work, plan, &out_of_reach, (texts, PLACE));
+    let applied = carry_out(&session.db, &real(home).or_unexpected()?, &work, plan, &out_of_reach, (texts, PLACE));
     finished(&session, applied.map(|applied| applied.json()))
 }
 
@@ -181,7 +181,7 @@ pub fn undo(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value> 
         Ok(loaded) => loaded,
         Err(stop) => return Err(super::ApiErr::of(if has_cp { 400 } else { 404 }, stop)),
     };
-    let undone = take_back(&session.db, home, &work, loaded, PLACE).defer()?;
+    let undone = take_back(&session.db, home, &work, loaded, PLACE).or_unexpected()?;
     let answer = undone.map(|undone| {
         let mut answer = json!({"task": work.task});
         if let (Some(answer), Value::Object(undone)) = (answer.as_object_mut(), undone.json()) {

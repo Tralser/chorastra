@@ -16,6 +16,7 @@ from pathlib import Path
 
 from . import messages
 from .adapters import Adapter
+from .policy import clock_shift
 from .store import Store
 
 POLL_S = 0.4
@@ -53,11 +54,11 @@ def process_started(pid: int) -> float | None:
         times = [ctypes.c_ulonglong() for _ in range(4)]
         ok = ctypes.windll.kernel32.GetProcessTimes(h, *(ctypes.byref(x) for x in times))
         ctypes.windll.kernel32.CloseHandle(h)
-        return times[0].value / 1e7 - 11644473600 if ok else None    # 100 ns units since 1601
+        return times[0].value / 1e7 - 11644473600 + clock_shift() if ok else None    # 100 ns units since 1601
     try:
         ticks = int(Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[19])
         boot = next(int(ln.split()[1]) for ln in Path("/proc/stat").read_text().splitlines() if ln.startswith("btime"))
-        return boot + ticks / os.sysconf("SC_CLK_TCK")
+        return boot + ticks / os.sysconf("SC_CLK_TCK") + clock_shift()
     except (OSError, ValueError, IndexError, StopIteration):
         return None
 

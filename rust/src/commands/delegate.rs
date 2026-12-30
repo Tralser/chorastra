@@ -19,7 +19,7 @@ use crate::config;
 use crate::db::Error;
 use crate::json::{float, object};
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::plans;
 use crate::review::copy::{resolve_best, target, target_checked};
 use crate::send::checks;
@@ -299,9 +299,9 @@ struct Place {
 
 impl Place {
     fn of_checked(home: &Path, python: &Path, file: &Path, inner: &str, function: &str) -> Answer<Self> {
-        let raw = String::from_utf8(std::fs::read(file).ok().defer()?).ok().defer()?;
+        let raw = String::from_utf8(std::fs::read(file).ok().or_unexpected()?).ok().or_unexpected()?;
         let text = raw.replace("\r\n", "\n").replace('\r', "\n");
-        let code = read(python, function, &text).defer()?;
+        let code = read(python, function, &text).or_unexpected()?;
         if let Some(error) = code.error {
             return Err(Stop::Refuse(format!("{inner}: {error}")));
         }
@@ -310,8 +310,8 @@ impl Place {
         };
         let lines: Vec<&str> = text.split_inclusive('\n').collect();
         Ok(Place {
-            before: lines.get(..first - 1).defer()?.concat(),
-            function: lines.get(first - 1..last).defer()?.concat(),
+            before: lines.get(..first - 1).or_unexpected()?.concat(),
+            function: lines.get(first - 1..last).or_unexpected()?.concat(),
             after: lines[last..].concat(),
             line_end: if raw.contains("\r\n") { "\r\n" } else { "\n" },
         })
@@ -349,7 +349,7 @@ impl Drop for Tree {
 }
 
 fn git_checked(folder: &Path, args: &[&str]) -> Answer<String> {
-    let answer = git(folder, args, GIT).defer()?;
+    let answer = git(folder, args, GIT).or_unexpected()?;
     if answer.code != Some(0) {
         let detail = answer.errors.trim_matches(is_space);
         return Err(Stop::Refuse(format!("git {}: {detail}", args.join(" "))));
@@ -478,18 +478,18 @@ fn delegate_checked(args: &DelegateArgs, home: &Path, is_plain: bool, notes: &mu
     let rules = Rules::read_checked(home)?;
     let known = plans::providers_checked(&session, home)?;
     let data = args.data.unwrap_or("personal");
-    let repo_arg = args.repo.defer()?;
-    let file_arg = args.file.defer()?;
-    let function = args.function.defer()?;
-    let instruction = args.instruction.defer()?;
-    let command = args.command.defer()?;
+    let repo_arg = args.repo.or_unexpected()?;
+    let file_arg = args.file.or_unexpected()?;
+    let function = args.function.or_unexpected()?;
+    let instruction = args.instruction.or_unexpected()?;
+    let command = args.command.or_unexpected()?;
 
     let wanted = args.provider.unwrap_or("auto");
     let provider = if wanted == "auto" {
         let wish = Wish { work: "delegate", data, prefer: "local", length: length(instruction), has_images: false };
         let Route { name: chosen, reasons } = route_checked(&session, home, &known, &wish)?;
         notes.lines.push(texts.with("cli_routed", &[("reasons", &reasons.join("; "))]));
-        known.iter().find(|p| p.name == chosen).cloned().defer()?
+        known.iter().find(|p| p.name == chosen).cloned().or_unexpected()?
     } else {
         checks::resolve_provider_checked(&session, home, &known, wanted)?
     };
@@ -507,10 +507,10 @@ fn delegate_checked(args: &DelegateArgs, home: &Path, is_plain: bool, notes: &mu
                 return Err(Stop::refuse(texts, "sec_credential_file_rejected", &[("name", name)]));
             }
             if !hp.is_file() {
-                let shown = hp.to_str().defer()?;
+                let shown = hp.to_str().or_unexpected()?;
                 return Err(Stop::refuse(texts, "err_not_file", &[("path", shown)]));
             }
-            let raw = std::fs::read(&hp).ok().defer()?;
+            let raw = std::fs::read(&hp).ok().or_unexpected()?;
             match String::from_utf8(raw) {
                 Ok(text) => text.replace("\r\n", "\n").replace('\r', "\n"),
                 Err(_) => return Err(Stop::refuse(texts, "err_not_utf8", &[("name", name)])),
@@ -521,15 +521,18 @@ fn delegate_checked(args: &DelegateArgs, home: &Path, is_plain: bool, notes: &mu
     checks::start_local_checked(&session, home, std::slice::from_ref(&provider))?;
     let is_paid = provider.commercial;
     let usual = || session.settings.get("context_effort").map_or(Some("low"), Value::as_str);
-    let effort =
-        if args.effort.is_none() && is_paid { Some(usual().filter(|effort| EFFORTS.contains(effort)).defer()?) } else { args.effort };
+    let effort = if args.effort.is_none() && is_paid {
+        Some(usual().filter(|effort| EFFORTS.contains(effort)).or_unexpected()?)
+    } else {
+        args.effort
+    };
     let (model, source) = choose_model_for_provider(home, &session, &provider, "delegate", args.model.filter(|s| !s.is_empty()), effort)?;
     if is_paid {
         let shown = model.as_deref().unwrap_or(texts.get("cli_model_client_choice"));
         notes.lines.push(texts.with("cli_model_chosen", &[("provider", &provider.name), ("model", shown), ("source", source)]));
     }
 
-    let repo = resolve_best(Path::new(repo_arg)).defer()?;
+    let repo = resolve_best(Path::new(repo_arg)).or_unexpected()?;
     let (path, inner) = target_checked(home, &rules, &repo, file_arg)?;
     let target_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
     if rules.is_credential(&path) {
@@ -567,12 +570,12 @@ fn delegate_checked(args: &DelegateArgs, home: &Path, is_plain: bool, notes: &mu
         return Err(Stop::install(home, "err_invalid_field", &[("field", "max_attempts"), ("value", &most.to_string())]));
     }
     let name = provider.name.clone();
-    let client = if name.starts_with("fake") { Client::fake(&name) } else { Client::new(provider, &session).defer()? };
-    let tests = Tests::new(tests_argv, TESTS).defer()?;
-    let id = store::new_id('T').ok().defer()?;
-    let mut tree = Tree { repo: repo.clone(), place: real(home).defer()?.join("worktrees").join(&id), is_kept: false };
-    done(&repo, &["worktree", "add", "--detach", tree.place.to_str().defer()?, &head]).defer()?;
-    let (file, _) = target(&rules, &real(&tree.place).defer()?, &inner).defer()?;
+    let client = if name.starts_with("fake") { Client::fake(&name) } else { Client::new(provider, &session).or_unexpected()? };
+    let tests = Tests::new(tests_argv, TESTS).or_unexpected()?;
+    let id = store::new_id('T').ok().or_unexpected()?;
+    let mut tree = Tree { repo: repo.clone(), place: real(home).or_unexpected()?.join("worktrees").join(&id), is_kept: false };
+    done(&repo, &["worktree", "add", "--detach", tree.place.to_str().or_unexpected()?, &head]).or_unexpected()?;
+    let (file, _) = target(&rules, &real(&tree.place).or_unexpected()?, &inner).or_unexpected()?;
     let job = Job {
         file_arg,
         function,
@@ -593,7 +596,7 @@ fn delegate_checked(args: &DelegateArgs, home: &Path, is_plain: bool, notes: &mu
     let meta = json!({"repo": repo, "base": head, "file": inner, "function": function, "tests": command, "provider": name});
     let objective = format!("{inner}:{function} — {instruction}");
     let task = store::NewTask { kind: "delegate", objective: &objective, parent: None, attempts: &[], prompt: "", meta: &meta };
-    store::create_as(&session.db, &id, &task).ok().defer()?;
+    store::create_as(&session.db, &id, &task).ok().or_unexpected()?;
 
     // From here on the task is recorded, so this program sees it through.
     tree.is_kept = true;

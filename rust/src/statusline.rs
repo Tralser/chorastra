@@ -8,7 +8,6 @@ use serde_json::Value;
 use std::io::{IsTerminal, Read, Write, stdin, stdout};
 use std::path::Path;
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::clock;
 use crate::config;
@@ -134,7 +133,7 @@ fn keep(home: &Path, status: &Status) -> Result<(), Error> {
     if db.columns("quota_obs").is_empty() {
         db.query(QUOTA_TABLE, &[])?;
     }
-    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0.0, |time| time.as_secs_f64());
+    let now = crate::clock::now();
     for (window, (_, name, _)) in status.windows.iter().zip(WINDOWS) {
         let Some(window) = window else { continue };
         let remaining = one_decimal(100.0 - window.used);

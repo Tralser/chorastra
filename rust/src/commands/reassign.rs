@@ -12,7 +12,7 @@ use super::follow::ended;
 use super::given::Given;
 use super::model_name;
 use crate::json::{is_set, object};
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::plans;
 use crate::send::checks;
 use crate::send::client::{Client, Content, choose_model_for_provider};
@@ -48,28 +48,32 @@ fn reassign_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes)
         ("--use-reserve", "reserve", false),
         ("--allow-self", "allow_self", false),
     ];
-    let given = Given::parse(words, 1..=1, &known).defer()?;
-    let to = given.one("to").defer()?;
+    let given = Given::parse(words, 1..=1, &known).or_unexpected()?;
+    let to = given.one("to").or_unexpected()?;
     let timeout = given.one("timeout").and_then(parse_py_float);
     let session = Session::open_checked(home)?;
     let texts = session.texts;
     let around = Around::look_checked(&session.db, home)?;
     let task = given.places[0];
-    let rows = session.db.query("SELECT kind, meta FROM tasks WHERE id=?", &[task.into()]).defer()?;
+    let rows = session.db.query("SELECT kind, meta FROM tasks WHERE id=?", &[task.into()]).or_unexpected()?;
     let Some(row) = rows.first() else {
         return Err(Stop::refuse(texts, "cli_err_task_not_found", &[("task", task)]));
     };
-    let (kind, about) = (row[0].text(), object(&row[1]).defer()?);
+    let (kind, about) = (row[0].text(), object(&row[1]).or_unexpected()?);
     let Some(prompt) = about.get("prompt").and_then(Value::as_str) else {
         return Err(Stop::refuse(texts, "cli_err_task_no_prompt", &[]));
     };
-    let effort = about.get("effort").filter(|effort| !effort.is_null()).map_or(Some(None), |effort| effort.as_str().map(Some)).defer()?;
-    let data = about.get("data").map_or(Some("personal"), Value::as_str).defer()?;
+    let effort =
+        about.get("effort").filter(|effort| !effort.is_null()).map_or(Some(None), |effort| effort.as_str().map(Some)).or_unexpected()?;
+    let data = about.get("data").map_or(Some("personal"), Value::as_str).or_unexpected()?;
 
     let known_providers = plans::providers_checked(&session, home)?;
     let provider = checks::resolve_provider_checked(&session, home, &known_providers, to)?;
-    let kept =
-        about.get("images").filter(|images| is_set(Some(images))).map_or(Some(&[][..]), |all| all.as_array().map(Vec::as_slice)).defer()?;
+    let kept = about
+        .get("images")
+        .filter(|images| is_set(Some(images)))
+        .map_or(Some(&[][..]), |all| all.as_array().map(Vec::as_slice))
+        .or_unexpected()?;
     plans::check_vision(&session, &provider, kept.len())?;
     if !provider.name.starts_with("fake") {
         plans::admit_checked(&session, &provider, data, kept.len(), false)?;
@@ -87,7 +91,7 @@ fn reassign_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes)
     }
 
     let sql = "SELECT id, provider, status, superseded_by IS NOT NULL FROM attempts WHERE task_id=? ORDER BY rowid";
-    let attempts = session.db.query(sql, &[task.into()]).defer()?;
+    let attempts = session.db.query(sql, &[task.into()]).or_unexpected()?;
     let is_wanted = |row: &&crate::db::Row| match given.one("attempt").filter(|s| !s.is_empty()) {
         Some(id) => row[0].text() == id,
         None => row[2].text() != "succeeded" && row[3].int() == 0,
@@ -105,12 +109,13 @@ fn reassign_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes)
         return Err(Stop::install(home, key, &[("attempt", old[0].text()), ("state", old_status)]));
     }
 
-    let client = if provider.name.starts_with("fake") { Client::fake(&provider.name) } else { Client::new(provider, &session).defer()? };
+    let client =
+        if provider.name.starts_with("fake") { Client::fake(&provider.name) } else { Client::new(provider, &session).or_unexpected()? };
     let patience = patience(timeout, &session);
 
     let name = client.provider.name.as_str();
     let attempt = store::NewAttempt { provider: name, model: model.as_deref(), simulated: client.is_simulated() };
-    let new = store::supersede(&session.db, task, old[0].text(), &attempt).ok().defer()?;
+    let new = store::supersede(&session.db, task, old[0].text(), &attempt).ok().or_unexpected()?;
     process::prepare();
     let count = attempts.iter().filter(|row| row[2].text() == "succeeded").count().to_string();
     let fields = [

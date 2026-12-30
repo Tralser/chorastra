@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 
 use crate::commands::projects::split;
 use crate::db::Cell;
-use crate::outcome::Defer;
+use crate::outcome::OrUnexpected;
 use crate::send::{hash, project, store};
 use crate::{brief, chats, disk, json, knowledge, text};
 
@@ -16,14 +16,17 @@ const INSTRUCTIONS_MAX: usize = 20_000;
 pub fn about(home: &Path, project: &str) -> super::ApiAnswer<Value> {
     let texts = crate::messages::Texts::of(crate::config::language(home));
     chats::check_name(home, project, "err_project")?;
-    let instructions = project::read(&project::folder(home, project).join("instrucciones.md")).defer()?.unwrap_or_default();
+    let instructions = project::read(&project::folder(home, project).join("instrucciones.md")).or_unexpected()?.unwrap_or_default();
     let folder = project::knowledge_folder_checked(home, project)?;
     let files = if folder.is_dir() { knowledge::list(&folder).map_err(|e| super::ApiErr::unexpected(texts, e))? } else { Vec::new() };
     let knowledge: Vec<Value> =
         files.into_iter().map(|(name, bytes)| json!({"nombre": name, "bytes": bytes.len(), "sha256_16": hash::short(&bytes)})).collect();
-    let brief_text = brief::text(home, project).defer()?;
-    let history: Vec<Value> =
-        brief::versions(home, project).defer()?.into_iter().map(|(version, length)| json!({"version": version, "chars": length})).collect();
+    let brief_text = brief::text(home, project).or_unexpected()?;
+    let history: Vec<Value> = brief::versions(home, project)
+        .or_unexpected()?
+        .into_iter()
+        .map(|(version, length)| json!({"version": version, "chars": length}))
+        .collect();
     Ok(json!({
         "project": project,
         "instrucciones": instructions,
@@ -107,9 +110,11 @@ pub fn change_chat(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<
         .query("SELECT title, pinned, estado FROM session_meta WHERE project = ? AND session = ?", &[Cell::from(project), Cell::from(chat)])
         .map_err(|e| super::ApiErr::unexpected(texts, e))?;
     let (current_title, current_pinned, current_state) = match rows.first() {
-        Some(row) => {
-            (json::from_cell(row.first().defer()?).defer()?, row.get(1).defer()?.int() != 0, json::from_cell(row.get(2).defer()?).defer()?)
-        }
+        Some(row) => (
+            json::from_cell(row.first().or_unexpected()?).or_unexpected()?,
+            row.get(1).or_unexpected()?.int() != 0,
+            json::from_cell(row.get(2).or_unexpected()?).or_unexpected()?,
+        ),
         None => (Value::Null, false, Value::Null),
     };
     Ok(json!({
@@ -139,7 +144,7 @@ pub fn fork(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value> 
         return Err(super::ApiErr::bad(texts, "err_task", &[]));
     }
     let session = super::open_session(home)?;
-    let turns = chats::turns(&session.db, project, chat).defer()?;
+    let turns = chats::turns(&session.db, project, chat).or_unexpected()?;
     if !turns.iter().any(|turn| turn.row[0].text() == task) {
         return Err(super::ApiErr::bad(texts, "err_not_a_turn", &[("task", task), ("project", project), ("session", chat)]));
     }
@@ -168,15 +173,15 @@ pub fn dismiss(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Valu
         let Some(row) = rows.first() else {
             continue;
         };
-        let meta = json::object(row.first().defer()?).defer()?;
+        let meta = json::object(row.first().or_unexpected()?).or_unexpected()?;
         if json::is_set(meta.get("duel")) {
-            let duel = duel_cell(meta.get("duel").defer()?).defer()?;
+            let duel = duel_cell(meta.get("duel").or_unexpected()?).or_unexpected()?;
             let matches = session
                 .db
                 .query("SELECT id FROM tasks WHERE json_extract(meta,'$.duel')=?", &[duel])
                 .map_err(|e| super::ApiErr::unexpected(texts, e))?;
             for matched in matches {
-                targets.push(matched.first().defer()?.text().to_owned());
+                targets.push(matched.first().or_unexpected()?.text().to_owned());
             }
         } else {
             targets.push(task.to_owned());

@@ -13,7 +13,7 @@ use crate::bundle::import::{FILE_MAX, import_checked};
 use crate::chats::check_name;
 use crate::disk;
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::send::files::{Rules, real};
 use crate::session::Session;
 use crate::term::{Icon, Row, Theme, Tone};
@@ -26,15 +26,15 @@ pub fn write(project: &str, to: &str, is_sure: bool, session: &Session, home: &P
         return Err(Stop::refuse(session.texts, "cli_bundle_err_exists", &[("path", &path.to_string_lossy())]));
     }
     check_name(home, project, "err_project")?;
-    let bundle = Bundle::of(session, home, project, &[]).defer()?;
+    let bundle = Bundle::of(session, home, project, &[]).or_unexpected()?;
     if !is_sure {
         return Ok(print(&preview(&bundle.preview, Some(&path.to_string_lossy()), session.texts, theme)));
     }
     if bundle.is_empty() {
         return Err(Stop::refuse(session.texts, "cli_bundle_err_empty_project", &[("project", project)]));
     }
-    let content = bundle.pack().defer()?;
-    disk::replace(&path, &content).defer()?;
+    let content = bundle.pack().or_unexpected()?;
+    disk::replace(&path, &content).or_unexpected()?;
     let fields = [("path", &*path.to_string_lossy()), ("bytes", &content.len().to_string())];
     let mut out = vec![preview(&bundle.preview, None, session.texts, theme), String::new()];
     out.extend(theme.summary(&session.texts.with("cli_bundle_written", &fields), Tone::Cyan));
@@ -54,11 +54,11 @@ pub fn read(project: &str, from: &str, session: &Session, home: &Path, theme: &T
         let reason = format!("file not found: {}", path.to_string_lossy());
         return Err(Stop::refuse(texts, "cli_bundle_err_zip", &[("reason", &reason)]));
     }
-    if path.metadata().defer()?.len() > FILE_MAX as u64 {
+    if path.metadata().or_unexpected()?.len() > FILE_MAX as u64 {
         let reason = format!("exceeds {FILE_MAX} bytes");
         return Err(Stop::refuse(texts, "cli_bundle_err_zip", &[("reason", &reason)]));
     }
-    let raw = std::fs::read(&path).defer()?;
+    let raw = std::fs::read(&path).or_unexpected()?;
     let added = import_checked(session, home, &raw, Some(project))?;
     let shown_project = added["project"].as_str().unwrap_or(project);
     let count = |name: &str| added[name].to_string();

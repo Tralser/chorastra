@@ -17,7 +17,7 @@ use crate::db::{Db, Error};
 use crate::disk::{self, Draft};
 use crate::json::ascii_line;
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::send::hash;
 use crate::zip::{Reader, Writer};
 
@@ -253,7 +253,7 @@ fn is_due(home: &Path, at: f64) -> bool {
         let mut file = database(home).into_os_string();
         file.push(ending);
         let at = Path::new(&file).metadata().and_then(|about| about.modified()).ok()?;
-        Some(at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs_f64())
+        Some(crate::clock::told(at.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs_f64()))
     };
     let Some(whole) = changed("") else { return false };
     all(home).first().is_none_or(|last| at - last.made_at >= DAY && changed("-wal").unwrap_or(whole).max(whole) > last.made_at)
@@ -281,14 +281,14 @@ pub fn restore_checked(db: &Db, home: &Path, name: &str, texts: &Texts) -> Answe
     if Copy::of(&path).filter(|copy| copy.name == name && path.is_file()).is_none() {
         return Err(Stop::refuse(texts, "backup_err_missing", &[]));
     }
-    if !db.query("SELECT 1 FROM attempts WHERE status IN ('queued','starting','running') LIMIT 1", &[]).defer()?.is_empty() {
+    if !db.query("SELECT 1 FROM attempts WHERE status IN ('queued','starting','running') LIMIT 1", &[]).or_unexpected()?.is_empty() {
         return Err(Stop::refuse(texts, "backup_err_busy", &[]));
     }
     let damaged = || Stop::refuse(texts, "backup_err_damaged", &[]);
     let mut zip = Reader::new(File::open(&path).map_err(|_| damaged())?).map_err(|_| damaged())?;
-    let (draft, mut file) = Draft::new(&folder(home), "copy").defer()?;
+    let (draft, mut file) = Draft::new(&folder(home), "copy").or_unexpected()?;
     let db_bytes = zip.named(DATABASE).map_err(|_| damaged())?.ok_or_else(damaged)?;
-    file.write_all(&db_bytes).defer()?;
+    file.write_all(&db_bytes).or_unexpected()?;
     drop(file);
     let mut files = Vec::new();
     for at in 0..zip.entries.len() {
@@ -299,7 +299,7 @@ pub fn restore_checked(db: &Db, home: &Path, name: &str, texts: &Texts) -> Answe
     let attached = listed(&mut zip).map_err(|_| damaged())?;
     let snapshot = Db::open(draft.path(), WAIT_MS).map_err(|_| damaged())?;
     check(&snapshot).map_err(|_| damaged())?;
-    let undo = make(home, true).map_err(|e| Stop::refuse(texts, "backup_err_failed", &[("detail", &e.to_string())]))?;
+    let undo = make(home, true).map_err(|e| Stop::refuse(texts, "backup_err_failed", &[("error", &e.to_string())]))?;
     let bring = || -> io::Result<()> {
         snapshot.copy_to(db)?;
         for (path, content) in &files {
@@ -316,7 +316,7 @@ pub fn restore_checked(db: &Db, home: &Path, name: &str, texts: &Texts) -> Answe
         Ok(())
     };
     if let Err(err) = bring() {
-        return Err(Stop::refuse(texts, "backup_err_failed", &[("detail", &err.to_string())]));
+        return Err(Stop::refuse(texts, "backup_err_failed", &[("error", &err.to_string())]));
     }
     drop(snapshot);
     crate::db::migrate_db(db, &crate::config::database(home), home)?;

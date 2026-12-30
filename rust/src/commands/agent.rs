@@ -22,7 +22,7 @@ use crate::chats::is_name;
 use crate::db::Error;
 use crate::json::{is_set, object};
 use crate::markdown;
-use crate::outcome::{Answer, Defer, Stop, py_repr_str};
+use crate::outcome::{Answer, OrUnexpected, Stop, py_repr_str};
 use crate::permissions;
 use crate::plans::{self, Provider};
 use crate::review::copy::{Work, resolve_best};
@@ -162,7 +162,7 @@ pub struct Order<'a> {
 pub fn resolve_agent_provider(session: &Session, home: &Path, name: &str) -> Answer<(Provider, bool)> {
     let known = plans::providers_checked(session, home)?;
     if matches!(name, "claude" | "agy" | "codex") {
-        let provider = known.into_iter().find(|provider| provider.name == name).defer()?;
+        let provider = known.into_iter().find(|provider| provider.name == name).or_unexpected()?;
         return Ok((provider, false));
     }
     if let Some(provider) = known.into_iter().find(|provider| provider.name == name && !provider.commercial) {
@@ -210,7 +210,7 @@ pub struct Prepared<'a> {
 /// Do what an order says.
 fn work_checked(order: &Order, session: &Session, home: &Path, theme: &Theme, is_shown: bool) -> Answer<Result<Work, Error>> {
     let mut agent = Prepared::new_checked(order, session, home, true)?;
-    let attempts = agent.record(session).ok().defer()?;
+    let attempts = agent.record(session).ok().or_unexpected()?;
     // From here on the task is recorded, so this program sees it through.
     process::prepare();
     Ok(agent.run(session, &attempts, theme, is_shown))
@@ -229,7 +229,7 @@ impl<'a> Prepared<'a> {
         let project = permissions::check_project(home, order.project)?;
         let perm_all = permissions::read_checked(home)?;
         let own = permissions::of(&perm_all, project);
-        let raw_mode = order.mode.or_else(|| own.get("modo").and_then(Value::as_str)).defer()?;
+        let raw_mode = order.mode.or_else(|| own.get("modo").and_then(Value::as_str)).or_unexpected()?;
         let Some(mode) = permissions::MODES.into_iter().find(|(_, stored)| *stored == raw_mode) else {
             let shown = py_repr_str(raw_mode);
             return Err(Stop::install(home, "err_mode", &[("mode", &shown)]));
@@ -238,7 +238,7 @@ impl<'a> Prepared<'a> {
         if order.provider == "codex" {
             permissions::options_checked(home, "codex", mode.1, own.get("herramientas"))?;
         }
-        let memory = project::memory(session, home, project, order.task, &[]).defer()?;
+        let memory = project::memory(session, home, project, order.task, &[]).or_unexpected()?;
         let handoff = order.handoff.map(|text| text.trim_matches(is_space)).filter(|text| !text.is_empty());
         let task = handoff.map_or_else(|| order.task.to_owned(), |text| format!("Previous step summary:\n{text}\n\nTask:\n{}", order.task));
         let note = if edits { EDITS_NOTE } else { PLAN_NOTE };
@@ -246,10 +246,10 @@ impl<'a> Prepared<'a> {
         if !memory.is_empty() {
             prompt = format!("## Project memory\n{memory}\n\n## Task\n{prompt}");
         }
-        let limit = own.get("umbral_tokens").filter(|limit| !limit.is_null()).map(|limit| limit.as_i64().defer()).transpose()?;
+        let limit = own.get("umbral_tokens").filter(|limit| !limit.is_null()).map(|limit| limit.as_i64().or_unexpected()).transpose()?;
         let total = if provider.commercial {
-            let fixed = plans::fixed_cost(&session.db, order.provider).defer()?;
-            if fixed.is_null() { None } else { Some(fixed["tokens"].as_i64().defer()? + (length(&prompt) / 4) as i64) }
+            let fixed = plans::fixed_cost(&session.db, order.provider).or_unexpected()?;
+            if fixed.is_null() { None } else { Some(fixed["tokens"].as_i64().or_unexpected()? + (length(&prompt) / 4) as i64) }
         } else {
             None
         };
@@ -288,7 +288,7 @@ impl<'a> Prepared<'a> {
             tell("session", chat.into());
         }
         let meta = Value::Object(meta);
-        let id = store::new_id('T').ok().defer()?;
+        let id = store::new_id('T').ok().or_unexpected()?;
         let mut new = None;
         let (folder, about) = match reused {
             Some(reused) => reused,
@@ -308,9 +308,10 @@ impl<'a> Prepared<'a> {
             },
         };
         let tools = own.get("herramientas").filter(|tools| !tools.is_null());
-        let tools =
-            tools.map_or(Some(None), |tools| tools.as_array()?.iter().map(Value::as_str).collect::<Option<Vec<_>>>().map(Some)).defer()?;
-        let client = Client::new(provider, session).defer()?;
+        let tools = tools
+            .map_or(Some(None), |tools| tools.as_array()?.iter().map(Value::as_str).collect::<Option<Vec<_>>>().map(Some))
+            .or_unexpected()?;
+        let client = Client::new(provider, session).or_unexpected()?;
         let tests = if edits { Tests::of(&own, session.texts)? } else { None };
         let ready = Ready { order, home, rules, client, edits, scope, tests };
         let model = client::complete_for_provider(home, session, &ready.client.provider, order.model, order.effort)?;
@@ -319,12 +320,12 @@ impl<'a> Prepared<'a> {
             && !order.full
             && tools.is_none()
             && settings.get("agent_direct") != Some(&Value::Bool(false))
-            && !failed_before(session, order.task).defer()?;
+            && !failed_before(session, order.task).or_unexpected()?;
         let mut message = None;
         if is_local {
-            message = Some(request.message(&LOCAL).defer()?);
+            message = Some(request.message(&LOCAL).or_unexpected()?);
         } else if may_be_direct {
-            message = request.direct(ready.client.provider.max_chars).defer()?;
+            message = request.direct(ready.client.provider.max_chars).or_unexpected()?;
         }
         let codex_lean = settings.get("codex_lean") != Some(&Value::Bool(false));
         let direct_call = if !is_local {
@@ -341,7 +342,7 @@ impl<'a> Prepared<'a> {
         let call = match direct_call {
             Some(call) => Ok(call),
             None if is_local => {
-                let msg = message.as_ref().defer()?;
+                let msg = message.as_ref().or_unexpected()?;
                 match ready.client.call_checked(
                     session,
                     home,
@@ -434,11 +435,11 @@ fn record_failed_prepare(session: &Session, id: &str, order: &Order, meta: &Valu
 
 /// Validate `--continue-copy TASK` in exact Python order (`agent.py:362-378`).
 fn copy_of_checked(session: &Session, home: &Path, rules: &Rules, folder: &Path, task: &str) -> Answer<(PathBuf, Value)> {
-    let rows = session.db.query("SELECT kind, meta FROM tasks WHERE id=?", &[task.into()]).defer()?;
+    let rows = session.db.query("SELECT kind, meta FROM tasks WHERE id=?", &[task.into()]).or_unexpected()?;
     let Some(row) = rows.first().filter(|row| row[0].text() == "agent") else {
         return Err(Stop::install(home, "err_not_agent_task", &[("task", task)]));
     };
-    let meta = object(&row[1]).defer()?;
+    let meta = object(&row[1]).or_unexpected()?;
     if is_set(meta.get("discarded")) {
         return Err(Stop::install(home, "err_copy_gone_discarded", &[("task", task)]));
     }
@@ -449,21 +450,21 @@ fn copy_of_checked(session: &Session, home: &Path, rules: &Rules, folder: &Path,
     let Some(shown) = wc.and_then(|w| w.get("work")).and_then(Value::as_str).filter(|s| !s.is_empty()) else {
         return Err(Stop::refuse(session.texts, "agent_err_not_workcopy", &[("task", task)]));
     };
-    let root = real(home).defer()?.join("work");
-    let work_res = resolve_best(Path::new(shown)).defer()?;
+    let root = real(home).or_unexpected()?.join("work");
+    let work_res = resolve_best(Path::new(shown)).or_unexpected()?;
     if !work_res.starts_with(&root) || work_res == root {
         return Err(Stop::refuse(session.texts, "sec_workcopy_outside_home", &[("path", shown)]));
     }
-    let src_folder = wc.and_then(|w| w.get("folder")).and_then(Value::as_str).defer()?;
-    if resolve_best(Path::new(src_folder)).defer()? != resolve_best(folder).defer()? {
+    let src_folder = wc.and_then(|w| w.get("folder")).and_then(Value::as_str).or_unexpected()?;
+    if resolve_best(Path::new(src_folder)).or_unexpected()? != resolve_best(folder).or_unexpected()? {
         return Err(Stop::install(home, "err_copy_other_folder", &[]));
     }
     if !Path::new(shown).exists() {
         return Err(Stop::install(home, "err_copy_gone", &[("task", task)]));
     }
-    let mut about = meta.get("workcopy").defer()?.clone();
-    let cwd_raw = about.get("cwd").and_then(Value::as_str).defer()?;
-    let cwd = real(Path::new(cwd_raw)).filter(|cwd| cwd.starts_with(&work_res) && rules.allows(cwd)).defer()?;
+    let mut about = meta.get("workcopy").or_unexpected()?.clone();
+    let cwd_raw = about.get("cwd").and_then(Value::as_str).or_unexpected()?;
+    let cwd = real(Path::new(cwd_raw)).filter(|cwd| cwd.starts_with(&work_res) && rules.allows(cwd)).or_unexpected()?;
     about["continued_from"] = task.into();
     Ok((cwd, about))
 }
@@ -645,36 +646,37 @@ fn report(work: &Work, order: &Order, session: &Session, home: &Path, is_plain: 
 
 /// Do what an agent proposed without writing, now with leave to write.
 pub fn approve_plan(args: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
-    let given = Given::parse(args, 1..=1, &[("--confirm-spend", "confirm", false), ("--confirmo-gasto", "confirm", false)]).defer()?;
+    let given =
+        Given::parse(args, 1..=1, &[("--confirm-spend", "confirm", false), ("--confirmo-gasto", "confirm", false)]).or_unexpected()?;
     let (task_id, confirms) = (given.places[0], given.has("confirm"));
     let (session, rules) = (Session::open_checked(home)?, Rules::read_checked(home)?);
-    let rows = session.db.query("SELECT kind, objective, meta FROM tasks WHERE id=?", &[task_id.into()]).defer()?;
+    let rows = session.db.query("SELECT kind, objective, meta FROM tasks WHERE id=?", &[task_id.into()]).or_unexpected()?;
     let Some(row) = rows.first() else {
         return Err(Stop::install(home, "err_agent_plan_not_pending", &[("task", task_id)]));
     };
-    let meta = object(&row[2]).defer()?;
+    let meta = object(&row[2]).or_unexpected()?;
     let raw_mode = meta.get("modo").and_then(Value::as_str).or_else(|| meta.get("mode").and_then(Value::as_str)).unwrap_or("preguntar");
     let writes = matches!(raw_mode, "edicion" | "edit");
     if row[0].text() != "agent" || writes {
         return Err(Stop::install(home, "err_agent_plan_not_pending", &[("task", task_id)]));
     }
     let sql = "SELECT provider, status, output FROM attempts WHERE task_id=? ORDER BY rowid DESC LIMIT 1";
-    let att_rows = session.db.query(sql, &[task_id.into()]).defer()?;
+    let att_rows = session.db.query(sql, &[task_id.into()]).or_unexpected()?;
     let Some(att) = att_rows.first().filter(|r| r[1].text() == "succeeded" && !r[2].text().is_empty()) else {
         return Err(Stop::install(home, "err_agent_plan_failed", &[("task", task_id)]));
     };
     let plan = Work::of_checked(&session.db, home, &rules, session.texts, task_id, true)?;
     let text = |name: &str| plan.meta.get(name).filter(|value| !value.is_null()).map(|value| value.as_str().ok_or(()));
-    let inner = plan.meta.get("workcopy").and_then(|wc| wc.get("rel")).map_or(Some(""), Value::as_str).defer()?;
+    let inner = plan.meta.get("workcopy").and_then(|wc| wc.get("rel")).map_or(Some(""), Value::as_str).or_unexpected()?;
     let objective = format!("{}\n\nApproved plan:\n{}", plan.objective, att[2].text());
     let order = Order {
         folder: inner.split('/').filter(|part| !part.is_empty()).fold(plan.folder.clone(), |folder, part| folder.join(part)),
         task: &objective,
         provider: att[0].text(),
-        data: text("data").unwrap_or(Ok("personal")).ok().defer()?,
+        data: text("data").unwrap_or(Ok("personal")).ok().or_unexpected()?,
         patience: Duration::from_secs_f64(PATIENCE),
-        project: plan.project().defer()?,
-        session: text("session").transpose().ok().defer()?,
+        project: plan.project().or_unexpected()?,
+        session: text("session").transpose().ok().or_unexpected()?,
         mode: Some("edicion"),
         confirms,
         ..Order::default()

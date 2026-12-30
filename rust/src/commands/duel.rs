@@ -16,7 +16,7 @@ use crate::db::Error;
 use crate::disk::unique;
 use crate::json::{is_set, object, pretty};
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::plans;
 use crate::review::copy::Work;
 use crate::send::files::Rules;
@@ -161,17 +161,18 @@ impl Agent {
 pub fn standing_checked(session: &Session, home: &Path, duel: &str, project: Option<&str>) -> Answer<Option<Value>> {
     let rules = Rules::read_checked(home)?;
     let sql = "SELECT id FROM tasks WHERE kind='agent' AND json_extract(meta,'$.duel')=? ORDER BY created_at, id";
-    let tasks = session.db.query(sql, &[duel.into()]).defer()?;
+    let tasks = session.db.query(sql, &[duel.into()]).or_unexpected()?;
     if tasks.is_empty() {
         return Ok(None);
     }
-    let agents: Vec<Agent> = tasks.iter().map(|row| Agent::of(session, home, &rules, row[0].text())).collect::<Option<_>>().defer()?;
+    let agents: Vec<Agent> =
+        tasks.iter().map(|row| Agent::of(session, home, &rules, row[0].text())).collect::<Option<_>>().or_unexpected()?;
     let is_live = agents.iter().any(|agent| matches!(agent.status.as_str(), "queued" | "starting" | "running"));
     let project = project.map_or(Cell::Null, Cell::from);
     let sql = "SELECT a.provider, count(DISTINCT t.id) n FROM tasks t JOIN attempts a ON a.task_id=t.id WHERE t.kind='agent' \
                AND json_extract(t.meta,'$.duel') IS NOT NULL AND json_extract(t.meta,'$.verdict')='aceptada' \
                AND (?1 IS NULL OR json_extract(t.meta,'$.project')=?1) GROUP BY a.provider ORDER BY n DESC, a.provider";
-    let won = session.db.query(sql, &[project]).defer()?;
+    let won = session.db.query(sql, &[project]).or_unexpected()?;
     let won: Map<String, Value> = won.iter().map(|row| (row[0].text().to_owned(), row[1].int().into())).collect();
     Ok(Some(json!({"duel": duel, "live": is_live, "rows": agents.iter().map(Agent::json).collect::<Vec<_>>(),
            "tested": agents.iter().any(|agent| agent.passed.is_some()),
@@ -199,12 +200,12 @@ pub fn duel(args: &DuelArgs, home: &Path, is_plain: bool) -> Answer<ExitCode> {
     for &name in &args.providers {
         let (provider, _) = resolve_agent_provider(&session, home, name)?;
         plans::admit_checked(&session, &provider, data, 0, false)?;
-        if let Some(reason) = quota::closed(&session.db, &provider).defer()? {
+        if let Some(reason) = quota::closed(&session.db, &provider).or_unexpected()? {
             return Err(Stop::Refuse(format!("{name}: {}", texts.get(&format!("access_{reason}")))));
         }
     }
     let rules = Rules::read_checked(home)?;
-    let id = format!("D-{}{}", unique().ok().defer()?, &unique().ok().defer()?[..4]);
+    let id = format!("D-{}{}", unique().ok().or_unexpected()?, &unique().ok().or_unexpected()?[..4]);
     let patience = wait(args.timeout.unwrap_or(PATIENCE));
     let orders: Vec<Order> = args
         .providers

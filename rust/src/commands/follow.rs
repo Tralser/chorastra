@@ -13,7 +13,7 @@ use super::given::Given;
 use super::{model_name, print, show};
 use crate::compare::compare;
 use crate::json::{is_set, object, pretty};
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::plans;
 use crate::send::checks;
 use crate::send::client::{Call, Client, Content, choose_model_for_provider};
@@ -53,29 +53,29 @@ fn follow_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes) -
         ("--use-reserve", "reserve", false),
         ("--allow-self", "allow_self", false),
     ];
-    let given = Given::parse(words, 1..=1, &known).defer()?;
-    let op = given.one("op").defer()?;
+    let given = Given::parse(words, 1..=1, &known).or_unexpected()?;
+    let op = given.one("op").or_unexpected()?;
     let effort = given.one("effort");
     let timeout = given.one("timeout").and_then(parse_py_float);
     let session = Session::open_checked(home)?;
     let texts = session.texts;
     let around = if op != "compare" { Some(Around::look_checked(&session.db, home)?) } else { None };
     let source = given.places[0];
-    let rows = session.db.query("SELECT objective, meta FROM tasks WHERE id=?", &[source.into()]).defer()?;
+    let rows = session.db.query("SELECT objective, meta FROM tasks WHERE id=?", &[source.into()]).or_unexpected()?;
     let Some(row) = rows.first() else {
         return Err(Stop::refuse(texts, "cli_err_task_not_found", &[("task", source)]));
     };
     if op == "compare" {
-        return compared(source, &session, given.has("json"), plain).defer();
+        return compared(source, &session, given.has("json"), plain).or_unexpected();
     }
     let Some(by) = given.one("by").filter(|s| !s.is_empty()) else {
         return Err(Stop::refuse(texts, "cli_err_follow_by", &[("op", op)]));
     };
     let known_providers = plans::providers_checked(&session, home)?;
     let provider = checks::resolve_provider_checked(&session, home, &known_providers, by)?;
-    let (objective, about) = (row[0].text(), object(&row[1]).defer()?);
-    let data = about.get("data").map_or(Some("personal"), Value::as_str).defer()?;
-    let around = around.defer()?;
+    let (objective, about) = (row[0].text(), object(&row[1]).or_unexpected()?);
+    let data = about.get("data").map_or(Some("personal"), Value::as_str).or_unexpected()?;
+    let around = around.or_unexpected()?;
     if !provider.name.starts_with("fake") {
         plans::admit_checked(&session, &provider, data, 0, false)?;
         checks::pre_send_checked(
@@ -94,7 +94,8 @@ fn follow_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes) -
     let (model, _) = choose_model_for_provider(home, &session, &provider, op, given.one("model").filter(|s| !s.is_empty()), effort)?;
     let _served = checks::start_local_checked(&session, home, std::slice::from_ref(&provider))?;
     let patience = patience(timeout, &session);
-    let client = if provider.name.starts_with("fake") { Client::fake(&provider.name) } else { Client::new(provider, &session).defer()? };
+    let client =
+        if provider.name.starts_with("fake") { Client::fake(&provider.name) } else { Client::new(provider, &session).or_unexpected()? };
     let call_res = match client.call_checked(&session, home, &Content { text: &prompt, images: &[] }, model.as_deref(), effort, None) {
         Ok(call) => Ok(call),
         Err(Stop::Refuse(why)) => Err(why),
@@ -104,7 +105,7 @@ fn follow_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes) -
     let mut meta = json!({"data": data, "prompt": prompt, "source_task": source, "effort": effort, "automatic_audit": false});
     for name in ["project", "session"] {
         if let Some(value) = about.get(name).filter(|value| is_set(Some(value))) {
-            meta[name] = value.as_str().defer()?.into();
+            meta[name] = value.as_str().or_unexpected()?.into();
         }
     }
     let title = texts.with(&format!("cli_review_title_{op}"), &[("task", source)]);
@@ -120,13 +121,13 @@ fn follow_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes) -
                 prompt: &prompt,
                 patience,
             };
-            review.send(&meta, call, notes, !plain).defer()?
+            review.send(&meta, call, notes, !plain).or_unexpected()?
         }
         Err(why) => {
             let attempt = store::NewAttempt { provider: &client.provider.name, model: model.as_deref(), simulated: client.is_simulated() };
             let new =
                 store::NewTask { kind: op, objective: &title, parent: Some(source), attempts: &[attempt], prompt: &prompt, meta: &meta };
-            let (id, ids) = store::create(&session.db, &new).ok().defer()?;
+            let (id, ids) = store::create(&session.db, &new).ok().or_unexpected()?;
             let fields = [("task", id.as_str()), ("op", op), ("source", source), ("provider", client.provider.name.as_str())];
             notes.add(&texts.with("cli_review_task_created", &fields), Tone::Muted);
             notes.say();
@@ -190,7 +191,7 @@ pub fn review_prompt(
     has_context: bool,
 ) -> Answer<String> {
     let sql = "SELECT output FROM attempts WHERE task_id=? AND status='succeeded' AND superseded_by IS NULL AND output<>'' ORDER BY rowid";
-    let rows = session.db.query(sql, &[source.into()]).defer()?;
+    let rows = session.db.query(sql, &[source.into()]).or_unexpected()?;
     let answers: Vec<&str> = rows.iter().map(|row| row[0].text()).collect();
     if answers.is_empty() {
         return Err(Stop::install(home, "stage_error_no_answers", &[]));
@@ -199,7 +200,7 @@ pub fn review_prompt(
         return Err(Stop::install(home, "stage_error_synthesis_count", &[]));
     }
     let question = match about.get("prompt").filter(|asked| has_context && is_set(Some(asked))) {
-        Some(asked) => asked.as_str().defer()?,
+        Some(asked) => asked.as_str().or_unexpected()?,
         None => objective,
     };
     Ok(message(if op == "synthesize" { SYNTHESIZE } else { CRITIQUE }, question, &answers))

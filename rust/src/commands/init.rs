@@ -9,7 +9,7 @@ use super::print;
 use crate::assistant::{ApplyError, Diagnosis, Outcome, apply, diagnose, resolve_folder};
 use crate::config;
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop, py_repr_str};
+use crate::outcome::{Answer, OrUnexpected, Stop, py_repr_str};
 use crate::send::files::Rules;
 use crate::term::{Icon, Row, Theme, Tone};
 use crate::text::is_space;
@@ -17,11 +17,11 @@ use crate::text::is_space;
 const KNOWN: [Known; 4] = [("--approve", "approve", true), ("--aprobar", "approve", true), ("--yes", "yes", false), ("--si", "yes", false)];
 
 pub fn init(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
-    let given = Given::parse(words, 1..=1, &KNOWN).defer()?;
+    let given = Given::parse(words, 1..=1, &KNOWN).or_unexpected()?;
     config::checked(home)?;
     let texts = Texts::of(config::language(home));
-    let root = resolve_folder(Path::new(given.places[0])).defer()?;
-    let diag = diagnose(&root, texts).defer()?;
+    let root = resolve_folder(Path::new(given.places[0])).or_unexpected()?;
+    let diag = diagnose(&root, texts).or_unexpected()?;
 
     let raw_approve = given.one("approve").filter(|s| !s.is_empty());
     let approved_tokens = match raw_approve {
@@ -33,7 +33,7 @@ pub fn init(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     let confirmed = given.has("yes");
     let outcomes = if confirmed && !approved.is_empty() {
         // Re-diagnose immediately before writing so proposals reflect the folder's current state.
-        let fresh = diagnose(&root, texts).defer()?;
+        let fresh = diagnose(&root, texts).or_unexpected()?;
         let approved = check_known_tokens(&approved_tokens, &fresh, texts)?;
         let rules = Rules::read_checked(home)?;
         match apply(&root, &fresh, &approved, &rules, texts) {

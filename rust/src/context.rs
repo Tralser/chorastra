@@ -9,7 +9,7 @@ use std::time::Duration;
 use regex::Regex;
 use serde_json::Value;
 
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::plans;
 use crate::send::files::{FILE_MAX, Rules, git, git_command, real};
 use crate::send::quota::wait_for;
@@ -187,7 +187,7 @@ pub fn chosen_terms(rules: &Rules, repo: &Path, request: &str) -> Answer<Terms> 
     }
     let mut scored = Vec::new();
     for (rank, (is_weak, term)) in found.into_iter().enumerate() {
-        let files = search(repo, term, &["-l"]).defer()?.lines().filter(|line| !is_blank(line)).count();
+        let files = search(repo, term, &["-l"]).or_unexpected()?.lines().filter(|line| !is_blank(line)).count();
         if files > 0 {
             scored.push((is_weak, files, rank, term));
         }
@@ -323,7 +323,7 @@ fn is_test(path: &str) -> bool {
 
 /// The files that Git follows.
 pub fn tracked(rules: &Rules, repo: &Path) -> Answer<BTreeSet<String>> {
-    let answer = git(repo, &["ls-files", "-z"], PATIENCE).defer()?;
+    let answer = git(repo, &["ls-files", "-z"], PATIENCE).or_unexpected()?;
     if answer.code != Some(0) {
         return Err(Stop::install(&rules.home, "err_not_git", &[("path", &repo.to_string_lossy())]));
     }
@@ -386,8 +386,8 @@ pub fn choose(rules: &Rules, repo: &Path, terms: &[String], budget: usize) -> An
     let mut known: HashMap<String, Option<(String, Vec<Named>)>> = HashMap::new();
     let mut spans: Vec<Span> = Vec::new();
     for term in terms {
-        let n = terms.iter().position(|known| known == term).defer()?;
-        for (path, line) in places(repo, term).defer()? {
+        let n = terms.iter().position(|known| known == term).or_unexpected()?;
+        for (path, line) in places(repo, term).or_unexpected()? {
             if !known.contains_key(&path) {
                 let file = if tracked.contains(&path) { read(rules, repo, &path) } else { None };
                 let file = match file.map(|text| lines(&text).join("\n")) {

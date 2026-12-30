@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use crate::context::tracked;
 use crate::json::{nonfinite_repr, parse_python_json};
-use crate::outcome::{Answer, Defer};
+use crate::outcome::{Answer, OrUnexpected};
 use crate::review::copy::resolve_best;
 use crate::send::files::{Rules, git, real};
 use crate::source::{Outline, outline};
@@ -20,9 +20,9 @@ const SYMBOLS: usize = 14;
 
 /// The map of a folder that Git follows.
 pub fn map(rules: &Rules, folder: &Path) -> Answer<String> {
-    let folder = &resolve_best(folder).defer()?;
+    let folder = &resolve_best(folder).or_unexpected()?;
     let files = tracked(rules, folder)?;
-    let head = git(folder, &["rev-parse", "--short", "HEAD"], Duration::from_secs(60)).defer()?.output;
+    let head = git(folder, &["rev-parse", "--short", "HEAD"], Duration::from_secs(60)).or_unexpected()?.output;
     let head = Some(head.trim_matches(is_space)).filter(|head| !head.is_empty()).unwrap_or("no-commit");
     let mut out = vec![
         format!("# Map of {} @ {head}", folder.file_name().unwrap_or_default().to_string_lossy()),
@@ -48,13 +48,13 @@ pub fn map(rules: &Rules, folder: &Path) -> Answer<String> {
             section = Some(parent);
         }
         let ending = ending(name);
-        let size = path.metadata().defer()?.len();
+        let size = path.metadata().or_unexpected()?.len();
         let is_small = (ending.is_empty() || name.starts_with('.')) && size < 65_536;
         if !(TEXTS.contains(&ending.to_lowercase().as_str()) || is_small) || size > FILE_MAX {
             out.push(format!("- {name} (binario o grande, {size} B)"));
             continue;
         }
-        let Ok(text) = String::from_utf8(std::fs::read(&path).defer()?) else {
+        let Ok(text) = String::from_utf8(std::fs::read(&path).or_unexpected()?) else {
             out.push(format!("- {name} (not UTF-8)"));
             continue;
         };

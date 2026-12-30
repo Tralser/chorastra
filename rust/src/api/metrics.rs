@@ -3,7 +3,7 @@
 use crate::clock;
 use crate::commands;
 use crate::json::is_set;
-use crate::outcome::Defer;
+use crate::outcome::OrUnexpected;
 use crate::plans;
 use crate::session::Session;
 use crate::text;
@@ -28,21 +28,21 @@ pub fn metrics(session: &Session, home: &Path, raw_days: &str) -> super::ApiAnsw
         return Err(super::ApiErr::bad(session.texts, "err_days_choice", &[]));
     }
     let since = clock::now() - days as f64 * 86_400.0;
-    let Value::Object(mut report) = commands::report::build(session, json!(days as f64)).defer()? else {
+    let Value::Object(mut report) = commands::report::build(session, json!(days as f64)).or_unexpected()? else {
         return Err(super::ApiErr::unexpected(session.texts, "report"));
     };
     let providers = plans::providers_checked(session, home)?;
     let commercial: BTreeSet<&str> =
         providers.iter().filter(|provider| provider.commercial).map(|provider| provider.name.as_str()).collect();
-    let (provider_rows, balance) = provider_summary(&mut report, &commercial).defer()?;
-    let modes = mode_rows(session, since).defer()?;
-    let fixed_costs = fixed_cost_rows(session, &commercial).defer()?;
-    let real_tasks = integer(report.get("tareas_reales")).defer()?;
-    let accepted = integer(report.get("aceptadas")).defer()?;
-    let rejected = integer(report.get("rechazadas")).defer()?;
-    let unreviewed = integer(report.get("completadas_sin_revisar")).defer()?;
+    let (provider_rows, balance) = provider_summary(&mut report, &commercial).or_unexpected()?;
+    let modes = mode_rows(session, since).or_unexpected()?;
+    let fixed_costs = fixed_cost_rows(session, &commercial).or_unexpected()?;
+    let real_tasks = integer(report.get("tareas_reales")).or_unexpected()?;
+    let accepted = integer(report.get("aceptadas")).or_unexpected()?;
+    let rejected = integer(report.get("rechazadas")).or_unexpected()?;
+    let unreviewed = integer(report.get("completadas_sin_revisar")).or_unexpected()?;
     let judged = accepted + rejected;
-    let commercial_input_total = integer(report.get("entrada_comercial_total")).defer()?;
+    let commercial_input_total = integer(report.get("entrada_comercial_total")).or_unexpected()?;
     let commercial_input_per_accepted = report.remove("entrada_comercial_por_aceptada").unwrap_or(Value::Null);
     let accepted_per_hundred_thousand = report.remove("aceptadas_por_100k").unwrap_or(Value::Null);
     let context_savings = match report.remove("ahorro_contexto") {

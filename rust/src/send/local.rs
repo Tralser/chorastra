@@ -4,6 +4,7 @@
 use std::io::{self, BufRead, BufReader, ErrorKind, Read, Write, stdin, stdout};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::process::ExitCode;
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
@@ -160,7 +161,7 @@ impl<'a> Address<'a> {
 
     fn connect(&self, patience: Option<Duration>) -> io::Result<TcpStream> {
         let mut last = ErrorKind::ConnectionRefused.into();
-        for place in (self.host, self.port).to_socket_addrs()? {
+        for place in (self.host, real_port(self.port)).to_socket_addrs()? {
             let reached = patience.map_or_else(|| TcpStream::connect(place), |patience| TcpStream::connect_timeout(&place, patience));
             match reached {
                 Ok(stream) => return Ok(stream),
@@ -174,6 +175,15 @@ impl<'a> Address<'a> {
     fn name(&self) -> &str {
         &self.server["http://".len()..]
     }
+}
+
+/// The port to use for one of the usual ones. Only the tests move them, so that the models of the computer do not take part.
+fn real_port(port: u16) -> u16 {
+    static SHIFT: LazyLock<u16> = LazyLock::new(|| {
+        let far = std::env::var("CHORASTRA_LOCAL_PORT_SHIFT").ok().and_then(|far| far.parse().ok());
+        far.filter(|far| *far >= 10_000).unwrap_or(0)
+    });
+    if matches!(port, 11434 | 1234 | 8081) { port.saturating_add(*SHIFT) } else { port }
 }
 
 /// Send the question and read the answer up to its body.

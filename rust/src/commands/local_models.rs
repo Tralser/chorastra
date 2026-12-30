@@ -13,7 +13,7 @@ use crate::config::{check_loopback_url, owner_rules_checked};
 use crate::disk;
 use crate::json::{float, pretty};
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::send::local::{Address, get, post};
 use crate::session::Session;
 use crate::setup::{Engine, detected, local_models, served_result, shown};
@@ -34,10 +34,10 @@ pub fn models(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
         ("--json", "json", false),
         ("--discover", "discover", true),
     ];
-    let given = Given::parse(words, 0..=2, &known).defer()?;
+    let given = Given::parse(words, 0..=2, &known).or_unexpected()?;
     let discover_opt = given.one_or("discover", "__ALL__");
     let session = Session::open_checked(home)?;
-    let all = local_models(&session).defer()?;
+    let all = local_models(&session).or_unexpected()?;
     let raw_action = given.places.first().copied();
     let norm_action = raw_action.unwrap_or("").trim_matches(is_space).to_lowercase();
     let target = given.places.get(1).copied();
@@ -47,21 +47,21 @@ pub fn models(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
         "" if discover_opt.is_some() => {
             let custom = discover_opt.filter(|u| *u != "__ALL__" && !u.is_empty()).or(target.filter(|s| !s.is_empty()));
             match custom {
-                Some(url) => show.discovered(&at_address(home, url)?).defer(),
+                Some(url) => show.discovered(&at_address(home, url)?).or_unexpected(),
                 None => {
                     let _ = owner_rules_checked(home, "excluded_local_models")?;
-                    show.discovered(&detected(home).defer()?).defer()
+                    show.discovered(&detected(home).or_unexpected()?).or_unexpected()
                 }
             }
         }
-        "" | "list" | "listar" => show.list(&all).defer(),
+        "" | "list" | "listar" => show.list(&all).or_unexpected(),
         "discover" | "descubrir" => {
             let custom = discover_opt.filter(|u| *u != "__ALL__" && !u.is_empty()).or(target.filter(|s| !s.is_empty()));
             match custom {
-                Some(url) => show.discovered(&at_address(home, url)?).defer(),
+                Some(url) => show.discovered(&at_address(home, url)?).or_unexpected(),
                 None => {
                     let _ = owner_rules_checked(home, "excluded_local_models")?;
-                    show.discovered(&detected(home).defer()?).defer()
+                    show.discovered(&detected(home).or_unexpected()?).or_unexpected()
                 }
             }
         }
@@ -70,9 +70,9 @@ pub fn models(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
                 return Err(Stop::refuse(texts, "cli_local_models_err_need_model", &[]));
             };
             let (all, name) = with_one_more(&session, home, all, target, &given)?;
-            keep(&session, home, all).defer()?;
-            let kept = local_models(&Session::open_checked(home)?).defer()?;
-            show.added(kept.iter().find(|model| model["name"] == name.as_str()).defer()?).defer()
+            keep(&session, home, all).or_unexpected()?;
+            let kept = local_models(&Session::open_checked(home)?).or_unexpected()?;
+            show.added(kept.iter().find(|model| model["name"] == name.as_str()).or_unexpected()?).or_unexpected()
         }
         "remove" | "rm" | "quitar" => {
             let Some(target) = target.filter(|s| !s.is_empty()) else {
@@ -83,8 +83,8 @@ pub fn models(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
             let Some(removed) = removed.into_iter().next() else {
                 return Err(Stop::refuse(texts, "cli_local_models_err_not_found", &[("name", name)]));
             };
-            keep(&session, home, rest).defer()?;
-            show.removed(&removed).defer()
+            keep(&session, home, rest).or_unexpected()?;
+            show.removed(&removed).or_unexpected()
         }
         "test" | "probar" => {
             let Some(target) = target.filter(|s| !s.is_empty()) else {
@@ -93,7 +93,7 @@ pub fn models(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
             let Some(profile) = all.iter().find(|model| model["name"] == target) else {
                 return Err(Stop::refuse(texts, "cli_local_models_err_not_found", &[("name", target)]));
             };
-            show.tried(&tried(profile, texts).defer()?).defer()
+            show.tried(&tried(profile, texts).or_unexpected()?).or_unexpected()
         }
         _ => Err(Stop::refuse(texts, "cli_local_models_err_action", &[("action", raw_action.unwrap_or(""))])),
     }
@@ -102,7 +102,7 @@ pub fn models(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
 /// The models of one server, whichever of the two ways of asking it understands.
 fn at_address(home: &Path, url: &str) -> Answer<Vec<Value>> {
     check_loopback_url(home, url)?;
-    let Address { server, port, path, .. } = Address::of(url).defer()?;
+    let Address { server, port, path, .. } = Address::of(url).or_unexpected()?;
     let excluded = owner_rules_checked(home, "excluded_local_models")?;
     let styles = if port == 11434 || path.starts_with("/api") { ["ollama", "openai"] } else { ["openai", "ollama"] };
     let texts = Texts::of(crate::config::language(home));
@@ -150,19 +150,19 @@ fn with_one_more(session: &Session, home: &Path, mut all: Vec<Value>, model: &st
     let (engine, url, style) = match given.one("url").filter(|u| !u.is_empty()) {
         Some(url) => {
             check_loopback_url(home, url)?;
-            let Address { server, port, path, .. } = Address::of(url).defer()?;
+            let Address { server, port, path, .. } = Address::of(url).or_unexpected()?;
             let usual = if port == 11434 || path.starts_with("/api") { "ollama" } else { "openai" };
             let style = wanted.unwrap_or(usual);
             let url = if path.trim_end_matches('/').is_empty() { server } else { url.to_owned() };
             (engine_of(port, style).0.to_owned(), url, style.to_owned())
         }
         None => {
-            let found = detected(home).defer()?;
+            let found = detected(home).or_unexpected()?;
             let Some(one) = found.iter().find(|one| one["model"] == model && wanted.is_none_or(|style| one["style"] == style)) else {
                 return Err(Stop::refuse(texts, "cli_local_models_err_not_detected", &[("model", model)]));
             };
             let field = |name: &str| one[name].as_str().map(str::to_owned);
-            (field("engine").defer()?, field("url").defer()?, field("style").defer()?)
+            (field("engine").or_unexpected()?, field("url").or_unexpected()?, field("style").or_unexpected()?)
         }
     };
     let is_used = |name: &str| all.iter().any(|one| one["name"] == name);
@@ -181,7 +181,7 @@ fn with_one_more(session: &Session, home: &Path, mut all: Vec<Value>, model: &st
     };
     all.push(json!({"name": name, "url": url, "model": model, "style": style, "vision": given.has("vision")}));
     if !session.settings.get("local_models").is_none_or(Value::is_array) {
-        return Err(Stop::defer());
+        return Err(Stop::unexpected());
     }
     Ok((all, name))
 }

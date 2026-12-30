@@ -14,7 +14,7 @@ use crate::clock::now;
 use crate::db::{Db, Error};
 use crate::json::{is_set, pretty};
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop, py_repr_str};
+use crate::outcome::{Answer, OrUnexpected, Stop, py_repr_str};
 use crate::permissions;
 use crate::review::apply::{Applied, Plan, Selection, is_safe, plan_checked, write_all};
 use crate::review::copy::Work;
@@ -144,9 +144,10 @@ pub fn scope_checked(home: &Path, project: &str, own: Option<&Value>, (allowed, 
     let rules = permissions::read_checked(home)?;
     let rules = rules.get(project).filter(|rules| rules.is_object());
     let own = own.filter(|own| own.is_object());
-    let allowed =
-        [allowed.to_vec(), list(own, "allow").defer()?, list(rules, "allow_paths").defer()?].into_iter().find(|list| !list.is_empty());
-    let denied = [list(rules, "deny_paths").defer()?, list(own, "deny").defer()?, denied.to_vec()].concat();
+    let allowed = [allowed.to_vec(), list(own, "allow").or_unexpected()?, list(rules, "allow_paths").or_unexpected()?]
+        .into_iter()
+        .find(|list| !list.is_empty());
+    let denied = [list(rules, "deny_paths").or_unexpected()?, list(own, "deny").or_unexpected()?, denied.to_vec()].concat();
     Ok((normalize_checked(home, allowed.unwrap_or_default())?, normalize_checked(home, denied)?))
 }
 
@@ -186,15 +187,15 @@ pub fn tests(tests: &Value, texts: &Texts, theme: &Theme) -> Option<Vec<String>>
 }
 
 pub fn changes(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
-    let args = Args::parse(args, 1..=1, &[("--json", "json", false)]).defer()?;
+    let args = Args::parse(args, 1..=1, &[("--json", "json", false)]).or_unexpected()?;
     let (session, rules) = (Session::open_checked(home)?, Rules::read_checked(home)?);
-    let work = Work::of_checked(&session.db, home, &rules, session.texts, args.task.defer()?, true)?;
+    let work = Work::of_checked(&session.db, home, &rules, session.texts, args.task.or_unexpected()?, true)?;
     let files = work.changes_checked(session.texts)?;
     if args.json {
         return Ok(print(&pretty(&files.iter().map(File::json).collect())));
     }
     let (texts, theme) = (session.texts, Theme::for_stdout(plain));
-    let (allowed, denied) = scope_checked(home, work.project().defer()?, work.meta.get("scope"), (&args.allowed, &args.denied))?;
+    let (allowed, denied) = scope_checked(home, work.project().or_unexpected()?, work.meta.get("scope"), (&args.allowed, &args.denied))?;
     let mut out = vec![theme.header(texts.get("cli_changes_title"), &work.task), String::new()];
     let out_of_reach = blocked(files.iter().map(|file| file.path.as_str()), &allowed, &denied);
     if !out_of_reach.is_empty() {
@@ -250,19 +251,19 @@ pub fn apply_code(args: &[&str], home: &Path, is_plain: bool) -> Answer<u8> {
         ("--allow-path", "allow", true),
         ("--deny-path", "deny", true),
     ];
-    let args = Args::parse(args, 1..=1, &known).defer()?;
+    let args = Args::parse(args, 1..=1, &known).or_unexpected()?;
     let (session, rules) = (Session::open_checked(home)?, Rules::read_checked(home)?);
-    let work = Work::of_checked(&session.db, home, &rules, session.texts, args.task.defer()?, true)?;
+    let work = Work::of_checked(&session.db, home, &rules, session.texts, args.task.or_unexpected()?, true)?;
     let files = work.changes_checked(session.texts)?;
     let selection = selection_checked(home, &args, &files)?;
-    let (allowed, denied) = scope_checked(home, work.project().defer()?, work.meta.get("scope"), (&args.allowed, &args.denied))?;
+    let (allowed, denied) = scope_checked(home, work.project().or_unexpected()?, work.meta.get("scope"), (&args.allowed, &args.denied))?;
     let out_of_reach = blocked(selection.iter().map(|(path, _)| path.as_str()), &allowed, &denied);
     let is_blocked = |path: &str| out_of_reach.iter().any(|one| one.path == path);
     let (texts, theme) = (session.texts, Theme::for_stdout(is_plain));
     let mut out = vec![theme.header(texts.get("cli_apply_title"), &work.task), String::new()];
     if !args.yes {
         out.extend(match tested(&work.meta) {
-            Some(record) => tests(record, texts, &theme).defer()?,
+            Some(record) => tests(record, texts, &theme).or_unexpected()?,
             None => vec![theme.nothing(texts.get("cli_verify_none"))],
         });
         if !out_of_reach.is_empty() {
@@ -294,7 +295,7 @@ pub fn apply_code(args: &[&str], home: &Path, is_plain: bool) -> Answer<u8> {
         return Err(Stop::install(home, "undo_err_bad_checkpoint", &[]));
     }
     let plan = plan_checked(home, &work, &rules, &files, &allowed)?;
-    let own = real(home).defer()?;
+    let own = real(home).or_unexpected()?;
     // From here on things are written: what fails is told together with what was done.
     let applied = match carry_out(&session.db, &own, &work, plan, &out_of_reach, (texts, "cli")) {
         Ok(applied) => applied,
@@ -374,7 +375,7 @@ pub fn undo(args: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
 /// The same with its code as a number.
 pub fn undo_code(args: &[&str], home: &Path, is_plain: bool) -> Answer<u8> {
     let known = [("--yes", "yes", false), ("--si", "yes", false), ("--json", "json", false)];
-    let args = Args::parse(args, 0..=1, &known).defer()?;
+    let args = Args::parse(args, 0..=1, &known).or_unexpected()?;
     let (session, rules) = (Session::open_checked(home)?, Rules::read_checked(home)?);
     let task = match args.task.filter(|t| !t.is_empty()) {
         Some(task) => task.to_owned(),
@@ -416,7 +417,7 @@ pub fn undo_code(args: &[&str], home: &Path, is_plain: bool) -> Answer<u8> {
         }
         return Ok(end_code(&out.join("\n"), PREVIEW));
     }
-    let undone = match take_back(&session.db, home, &work, undo, "cli").defer()? {
+    let undone = match take_back(&session.db, home, &work, undo, "cli").or_unexpected()? {
         Ok(undone) => undone,
         Err(error) => return Ok(broken_code(error)),
     };
@@ -453,9 +454,9 @@ pub fn throw_away(db: &Db, work: &Work, place: &str) -> Result<(), Box<dyn std::
 }
 
 pub fn discard(args: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
-    let args = Args::parse(args, 1..=1, &[("--yes", "yes", false), ("--si", "yes", false)]).defer()?;
+    let args = Args::parse(args, 1..=1, &[("--yes", "yes", false), ("--si", "yes", false)]).or_unexpected()?;
     let (session, rules) = (Session::open_checked(home)?, Rules::read_checked(home)?);
-    let work = Work::of_checked(&session.db, home, &rules, session.texts, args.task.defer()?, true)?;
+    let work = Work::of_checked(&session.db, home, &rules, session.texts, args.task.or_unexpected()?, true)?;
     let (texts, theme) = (session.texts, Theme::for_stdout(is_plain));
     let mut out = vec![theme.header(texts.get("cli_discard_title"), &work.task), String::new()];
     let task = [("task", work.task.as_str())];

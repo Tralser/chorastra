@@ -12,7 +12,7 @@ use crate::clean::Cleaner;
 use crate::clock::{now, plain_minute};
 use crate::db::Cell;
 use crate::json::object;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::place;
 use crate::send::files::git;
 use crate::session::Session;
@@ -28,13 +28,13 @@ pub fn handoff(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     let writes = match words {
         [] => false,
         ["--write"] => true,
-        _ => return Err(Stop::defer()),
+        _ => return Err(Stop::unexpected()),
     };
     let session = Session::open_checked(home)?;
     let checkout = place::checkout().filter(|root| root.join(".git").exists() && root.join("pyproject.toml").is_file());
     let checkout = checkout.and_then(|root| std::path::absolute(root).ok());
-    let folder = checkout.clone().or_else(|| std::env::current_dir().ok()).defer()?;
-    let text = Cleaner::new(home).defer()?.clean(&written(&session, &folder).defer()?);
+    let folder = checkout.clone().or_else(|| std::env::current_dir().ok()).or_unexpected()?;
+    let text = Cleaner::new(home).or_unexpected()?.clean(&written(&session, &folder).or_unexpected()?);
     if !writes {
         return Ok(print(&text));
     }
@@ -43,10 +43,10 @@ pub fn handoff(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
         None => home.to_path_buf(),
     };
     let path = folder.join(FILE);
-    std::fs::write(&path, if cfg!(windows) { text.replace('\n', "\r\n") } else { text }).defer()?;
+    std::fs::write(&path, if cfg!(windows) { text.replace('\n', "\r\n") } else { text }).or_unexpected()?;
     let (texts, theme) = (session.texts, Theme::for_stdout(plain));
     let mut out = vec![theme.header(texts.get("cli_handoff_title"), texts.get("cli_zero_tokens")), String::new()];
-    out.extend(theme.summary(&texts.with("cli_handoff_written", &[("path", path.to_str().defer()?)]), Tone::Cyan));
+    out.extend(theme.summary(&texts.with("cli_handoff_written", &[("path", path.to_str().or_unexpected()?)]), Tone::Cyan));
     Ok(print(&out.join("\n")))
 }
 

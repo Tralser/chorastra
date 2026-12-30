@@ -5,7 +5,7 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use crate::json;
-use crate::outcome::{Defer, py_text};
+use crate::outcome::{OrUnexpected, py_text};
 use crate::send;
 use crate::text::{is_blank, is_space, length, lines};
 
@@ -49,7 +49,7 @@ pub fn edit(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value> 
     let Some(row) = rows.first().filter(|r| r.first().is_some_and(|c| c.text() == "plan")) else {
         return Err(super::ApiErr::not_found(texts, "err_plan_missing", &[]));
     };
-    let mut meta = json::object(row.get(1).defer()?).defer()?;
+    let mut meta = json::object(row.get(1).or_unexpected()?).or_unexpected()?;
     if json::is_set(meta.get("ejecutado")) || json::is_set(meta.get("step_results")) {
         return Err(super::ApiErr::Http(409, texts.get("err_plan_started").to_owned()));
     }
@@ -63,7 +63,7 @@ pub fn edit(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value> 
     let mut found = None;
     for item in pasos {
         let Some(entry) = item.as_object_mut() else { continue };
-        if same_step(entry.get("n"), step).defer()? && json::is_set(entry.get("valido")) {
+        if same_step(entry.get("n"), step).or_unexpected()? && json::is_set(entry.get("valido")) {
             found = Some(entry);
             break;
         }
@@ -84,7 +84,7 @@ pub fn edit(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value> 
             let Some(entry) = item.as_object_mut() else {
                 continue;
             };
-            if same_step(entry.get("number"), step).defer()? {
+            if same_step(entry.get("number"), step).or_unexpected()? {
                 if let Some(text) = new_text.as_ref() {
                     entry.insert("task".into(), Value::String(text.clone()));
                 }

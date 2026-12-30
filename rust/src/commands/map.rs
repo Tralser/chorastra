@@ -8,13 +8,13 @@ use super::given::Given;
 use super::print;
 use crate::config::language;
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::send::files::Rules;
 use crate::term::{Theme, Tone};
 use crate::text::length;
 
 pub fn map(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
-    let given = Given::parse(args, 0..=0, &[("--repo", "repo", true), ("--write", "write", true)]).defer()?;
+    let given = Given::parse(args, 0..=0, &[("--repo", "repo", true), ("--write", "write", true)]).or_unexpected()?;
     let folder = given.one("repo").filter(|s| !s.is_empty()).unwrap_or(".");
     let target = given.one("write").filter(|s| !s.is_empty());
     let rules = Rules::read_checked(home)?;

@@ -15,7 +15,7 @@ use crate::config;
 use crate::db::{Cell, Db, Error};
 use crate::json::is_set;
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::session::Session;
 use crate::text::is_space;
 
@@ -73,11 +73,11 @@ pub fn check_checked(session: &Session, home: &Path) -> Answer<()> {
     if setting("account_check").is_some_and(|check| !is_set(Some(check))) {
         return Ok(());
     }
-    let recent = setting("account_check_ttl_s").map_or(Some(60.0), Value::as_f64).defer()?;
+    let recent = setting("account_check_ttl_s").map_or(Some(60.0), Value::as_f64).or_unexpected()?;
     if recent != 0.0 {
-        let since = account(&session.db).defer()?.map_or(0.0, |account| account.seen_at).max(now() - recent);
+        let since = account(&session.db).or_unexpected()?.map_or(0.0, |account| account.seen_at).max(now() - recent);
         let sql = "SELECT 1 FROM quota_obs WHERE provider='agy' AND source=? AND observed_at>?";
-        if !session.db.query(sql, &[SOURCE.into(), Cell::Real(since)]).defer()?.is_empty() {
+        if !session.db.query(sql, &[SOURCE.into(), Cell::Real(since)]).or_unexpected()?.is_empty() {
             return Ok(());
         }
     }
@@ -97,7 +97,7 @@ pub fn check_checked(session: &Session, home: &Path) -> Answer<()> {
         );
         return Err(Stop::install(home, "cli_err_agy_check_failed", &[("error", &obs)]));
     }
-    keep(&session.db, &readings).defer()
+    keep(&session.db, &readings).or_unexpected()
 }
 
 /// Read what is left and keep it, or say in a warning what went wrong.

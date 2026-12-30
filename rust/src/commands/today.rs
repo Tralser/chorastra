@@ -9,7 +9,7 @@ use super::{Session, model_name, title};
 use crate::clock::{iso_day, midnight, now, on_calendar};
 use crate::db::Cell;
 use crate::json::{from_cell, is_set, pretty};
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::review::copy::Work;
 use crate::term::{Icon, NAME_WIDTH, Row, Theme, Tone};
 
@@ -256,10 +256,10 @@ pub fn cmd_today(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
     let as_json = match words {
         [] => false,
         ["--json"] => true,
-        _ => return Err(Stop::defer()),
+        _ => return Err(Stop::unexpected()),
     };
     let session = Session::open_checked(home)?;
-    if as_json { json(&session, home).defer() } else { today(&session, home, &Theme::for_stdout(plain)).defer() }
+    if as_json { json(&session, home).or_unexpected() } else { today(&session, home, &Theme::for_stdout(plain)).or_unexpected() }
 }
 
 pub fn json(session: &Session, home: &Path) -> Option<String> {

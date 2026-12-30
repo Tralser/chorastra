@@ -35,7 +35,21 @@ pub fn utc(seconds: i64) -> String {
 }
 
 pub fn now() -> f64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |since| since.as_secs_f64())
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |since| since.as_secs_f64()) + shift()
+}
+
+/// A moment that the system tells, about a file or a process, on the same clock as `now`.
+pub fn told(by_the_system: f64) -> f64 {
+    by_the_system + shift()
+}
+
+/// How far the tests move this clock, so that the answers they keep are the same on any day.
+fn shift() -> f64 {
+    static SHIFT: std::sync::LazyLock<f64> = std::sync::LazyLock::new(|| {
+        let moved = std::env::var("CHORASTRA_CLOCK_SHIFT").ok().and_then(|seconds| seconds.parse().ok());
+        moved.filter(|seconds: &f64| seconds.is_finite()).unwrap_or(0.0)
+    });
+    *SHIFT
 }
 
 /// A moment on the local calendar and clock.

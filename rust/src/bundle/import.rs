@@ -15,7 +15,7 @@ use crate::json::{is_set, line, parse_python_json};
 use crate::knowledge;
 use crate::memory::KINDS;
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop, py_repr_str, py_text};
+use crate::outcome::{Answer, OrUnexpected, Stop, py_repr_str, py_text};
 use crate::plans::{Provider, providers_checked};
 use crate::send::files::{Rules, has_secret};
 use crate::send::project::{folder, knowledge_folder};
@@ -190,7 +190,7 @@ impl Found {
         }
         let eff_project = project.filter(|p| !p.is_empty()).or_else(|| about["project"].as_str()).unwrap_or_default();
         check_name(home, eff_project, "err_project")?;
-        let mut cleaner = Cleaner::new(home).defer()?;
+        let mut cleaner = Cleaner::new(home).or_unexpected()?;
         let mut templates = Vec::new();
         if let Some(content) = files.get("templates.json") {
             let parsed: Value = std::str::from_utf8(content)

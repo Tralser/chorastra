@@ -16,7 +16,7 @@ use crate::agent::message::beside;
 use crate::brief;
 use crate::db::{Db, Error};
 use crate::json::{is_set, object};
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::permissions;
 use crate::plan::steps;
 use crate::plans;
@@ -81,39 +81,40 @@ pub fn run_checked(task: &str, args: &PlanArgs, home: &Path, is_plain: bool, std
     let theme = Theme::for_stdout(is_plain);
     stdout_prefix.push(theme.header(texts.get("cli_plan_exec_title"), task));
     stdout_prefix.push(String::new());
-    let rows = session.db.query("SELECT kind, meta FROM tasks WHERE id=?", &[task.into()]).defer()?;
+    let rows = session.db.query("SELECT kind, meta FROM tasks WHERE id=?", &[task.into()]).or_unexpected()?;
     let Some(row) = rows.first().filter(|row| row[0].text() == "plan") else {
         return Err(Stop::refuse(texts, "cli_orq_err_not_plan", &[("task", task)]));
     };
-    let meta = object(&row[1]).defer()?;
+    let meta = object(&row[1]).or_unexpected()?;
     let all = meta.get("plan").and_then(|plan| plan.get("pasos")).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
     let step = |step| {
         let (n, executor, task) = steps::parts(step)?;
         Some(Step { n, executor, task, edits: steps::kind(step) == "edit" })
     };
     let is_chosen = |n: i64| args.steps.is_empty() || args.steps.contains(&n);
-    let valid: Vec<Step> = all.iter().filter(|one| steps::is_valid(one)).map(step).collect::<Option<_>>().defer()?;
+    let valid: Vec<Step> = all.iter().filter(|one| steps::is_valid(one)).map(step).collect::<Option<_>>().or_unexpected()?;
     let chosen: Vec<&Step> = valid.iter().filter(|step| is_chosen(step.n)).collect();
     if chosen.is_empty() {
         return Err(Stop::refuse(texts, "cli_orq_err_no_steps", &[]));
     }
     let text = |name: &str| meta.get(name).filter(|value| is_set(Some(value))).map(|value| value.as_str().ok_or(()));
-    let own_folder = ["folder", "repo"].iter().find_map(|name| text(name)).transpose().ok().defer()?;
+    let own_folder = ["folder", "repo"].iter().find_map(|name| text(name)).transpose().ok().or_unexpected()?;
     let folder = match args.folder.filter(|s| !s.is_empty()).or(own_folder) {
         Some(named) => Some(folder_checked(home, named)?),
         None => None,
     };
-    let project = text("project").transpose().ok().defer()?.unwrap_or("general");
+    let project = text("project").transpose().ok().or_unexpected()?.unwrap_or("general");
     let perm_all = permissions::read_checked(home)?;
     let own = permissions::of(&perm_all, permissions::check_project(home, project)?);
-    let limit = own.get("umbral_tokens").filter(|limit| !limit.is_null()).map(|limit| limit.as_i64().ok_or(())).transpose().ok().defer()?;
+    let limit =
+        own.get("umbral_tokens").filter(|limit| !limit.is_null()).map(|limit| limit.as_i64().ok_or(())).transpose().ok().or_unexpected()?;
     let mut said = Vec::new();
     for Step { n, executor, task, .. } in &chosen {
         said.push(texts.with("cli_orq_step_line", &[("n", &n.to_string()), ("executor", executor), ("task", task)]));
     }
     let mut left_out = Vec::new();
     for one in all.iter().filter(|one| !steps::is_valid(one)) {
-        let (n, _, task) = steps::parts(one).defer()?;
+        let (n, _, task) = steps::parts(one).or_unexpected()?;
         if is_chosen(n) {
             let reason = one.get("motivo").and_then(Value::as_str).filter(|reason| !reason.is_empty()).unwrap_or("?");
             said.push(texts.with("cli_orq_invalid_step_warn", &[("n", &n.to_string()), ("reason", reason), ("task", task)]));
@@ -135,11 +136,11 @@ pub fn run_checked(task: &str, args: &PlanArgs, home: &Path, is_plain: bool, std
         confirms: args.confirms,
         is_plain,
         theme,
-        results: RefCell::new(known_results(&meta).defer()?),
+        results: RefCell::new(known_results(&meta).or_unexpected()?),
     };
     if !args.yes {
         for step in chosen.iter().filter(|_| !args.confirms) {
-            if let Some(why) = plan.too_much(step, 0).defer()? {
+            if let Some(why) = plan.too_much(step, 0).or_unexpected()? {
                 said.push(texts.with("cli_orq_spend_warn", &[("n", &step.n.to_string()), ("reason", &why)]));
             }
         }

@@ -9,7 +9,7 @@ use crate::bundle::import;
 use crate::chats;
 use crate::config;
 use crate::messages::Texts;
-use crate::outcome::Defer;
+use crate::outcome::OrUnexpected;
 use crate::server::http::Response;
 
 pub fn answer(home: &Path, path: &str, field: &dyn Fn(&str) -> Option<String>) -> super::ApiAnswer<Response> {
@@ -23,10 +23,10 @@ pub fn answer(home: &Path, path: &str, field: &dyn Fn(&str) -> Option<String>) -
     let (content, kind, name) = if path == "/api/export" {
         let chat = field("session").unwrap_or_default();
         chats::check_name(home, &chat, "err_chat")?;
-        let text = chats::text(&session, home, &project, &chat).defer()?;
+        let text = chats::text(&session, home, &project, &chat).or_unexpected()?;
         (text.into_bytes(), "text/markdown; charset=utf-8", format!("{}.md", safe(&format!("{project}-{chat}"), "chat")))
     } else {
-        let bundle = Bundle::of(&session, home, &project, &left_out(field)).defer()?;
+        let bundle = Bundle::of(&session, home, &project, &left_out(field)).or_unexpected()?;
         if bundle.is_empty() {
             return Err(super::ApiErr::bad(session.texts, "cli_bundle_err_empty_project", &[("project", &project)]));
         }
@@ -43,7 +43,7 @@ pub fn preview(home: &Path, field: &dyn Fn(&str) -> Option<String>) -> super::Ap
     let session = super::open_session(home)?;
     let project = field("project").unwrap_or_default();
     chats::check_name(home, &project, "err_project")?;
-    let bundle = Bundle::of(&session, home, &project, &left_out(field)).defer()?;
+    let bundle = Bundle::of(&session, home, &project, &left_out(field)).or_unexpected()?;
     Ok(bundle.preview)
 }
 

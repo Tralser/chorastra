@@ -11,7 +11,7 @@ use crate::config;
 use crate::context::{Span, choose, chosen_terms};
 use crate::json::pretty;
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop, py_repr_value};
+use crate::outcome::{Answer, OrUnexpected, Stop, py_repr_value};
 use crate::review::copy::resolve_best;
 use crate::send::files::Rules;
 use crate::session::Session;
@@ -26,9 +26,9 @@ pub fn context(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
         ("--budget", "budget", true),
         ("--json", "json", false),
     ];
-    let given = Given::parse(words, 0..=1, &known).defer()?;
+    let given = Given::parse(words, 0..=1, &known).or_unexpected()?;
     let budget_arg = match given.one("budget") {
-        Some(raw) => Some(parse_py_amount(raw).defer()?),
+        Some(raw) => Some(parse_py_amount(raw).or_unexpected()?),
         None => None,
     };
     let session = Session::open_checked(home)?;
@@ -38,9 +38,9 @@ pub fn context(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
         return Err(Stop::refuse(texts, "cli_context_err_missing_find", &[]));
     };
     let repo_arg = given.one("repo").filter(|r| !r.is_empty()).unwrap_or(".");
-    let repo = resolve_best(Path::new(repo_arg)).defer()?;
+    let repo = resolve_best(Path::new(repo_arg)).or_unexpected()?;
     let budget = match budget_arg {
-        Some(0) | None => session.settings.get("context_char_budget").map_or(Some(60_000), Value::as_i64).defer()?,
+        Some(0) | None => session.settings.get("context_char_budget").map_or(Some(60_000), Value::as_i64).or_unexpected()?,
         Some(b) => b,
     };
     let theme = Theme::for_stderr(plain);

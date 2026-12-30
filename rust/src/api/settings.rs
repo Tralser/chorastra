@@ -2,7 +2,7 @@
 
 use crate::db::Cell;
 use crate::json::is_set;
-use crate::outcome::Defer;
+use crate::outcome::OrUnexpected;
 use crate::outcome::{py_repr_value, py_text};
 use crate::permissions;
 use crate::place;
@@ -25,7 +25,7 @@ pub fn read(session: &Session, home: &Path, project: &str) -> super::ApiAnswer<V
         return Err(super::ApiErr::bad(session.texts, "err_project_needed", &[]));
     }
     permissions::check_project(home, project)?;
-    let test_results = latest_tests(session, project).defer()?;
+    let test_results = latest_tests(session, project).or_unexpected()?;
     let rules = permissions::of(&permissions::read_checked(home)?, project);
     let modes: Vec<&str> = permissions::MODES.iter().map(|(_, stored)| *stored).collect();
     let roles = Roles::of_checked(home, project)?;
@@ -42,7 +42,7 @@ pub fn read(session: &Session, home: &Path, project: &str) -> super::ApiAnswer<V
         .unwrap_or_else(|| Value::String(String::new()));
     let budget = session.settings.get("session_budget").cloned().unwrap_or_else(|| Value::String("normal".to_owned()));
     let version = place::version();
-    let preferences = model_preferences(session, project).defer()?;
+    let preferences = model_preferences(session, project).or_unexpected()?;
     Ok(json!({
         "project": project,
         "test_results": test_results,
@@ -83,7 +83,7 @@ pub fn write(home: &Path, body: &Map<String, Value>) -> super::ApiAnswer<Value> 
     }
     if has_auxiliary {
         let stored = prepare_auxiliary(&session, home, &providers, &body["auxiliary_model"], texts)?;
-        crate::commands::settings::save(&home.join("config.json"), stored).defer()?;
+        crate::commands::settings::save(&home.join("config.json"), stored).or_unexpected()?;
     }
     if !has_permissions && !has_orchestration && !has_auxiliary {
         return Err(super::ApiErr::bad(texts, "err_nothing", &[]));
@@ -230,7 +230,7 @@ fn prepare_auxiliary(
     let path = home.join("config.json");
     let mut stored = if path.is_file() {
         let raw_cfg = std::fs::read(&path).map_err(|e| super::ApiErr::unexpected(texts, e))?;
-        serde_json::from_slice::<Map<String, Value>>(&raw_cfg).defer()?
+        serde_json::from_slice::<Map<String, Value>>(&raw_cfg).or_unexpected()?
     } else {
         session.settings.clone()
     };

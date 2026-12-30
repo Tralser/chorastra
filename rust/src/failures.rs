@@ -8,7 +8,7 @@ use crate::assistant::expand_user;
 use crate::clean::Cleaner;
 use crate::disk::unique;
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::permissions;
 use crate::review::copy::resolve_best;
 use crate::send::files::Rules;
@@ -28,7 +28,7 @@ pub enum CheckRun {
 /// `err_project`, `err_permissions_*`).
 pub fn run_project_checks_checked(home: &Path, project: &str, folder: &Path, texts: &'static Texts, rules: &Rules) -> Answer<CheckRun> {
     let expanded = folder.to_str().map_or_else(|| folder.to_path_buf(), expand_user);
-    let cwd = resolve_best(&expanded).defer()?;
+    let cwd = resolve_best(&expanded).or_unexpected()?;
     if !cwd.is_dir() || !rules.allows(&cwd) {
         return Err(Stop::install(home, "err_tests_folder", &[]));
     }
@@ -37,7 +37,7 @@ pub fn run_project_checks_checked(home: &Path, project: &str, folder: &Path, tex
     let Some(tests) = Tests::of(&settings, texts)? else {
         return Ok(CheckRun::Unconfigured);
     };
-    let kept = std::env::temp_dir().join(format!("chorastra-checks-{}.txt", unique().defer()?));
+    let kept = std::env::temp_dir().join(format!("chorastra-checks-{}.txt", unique().or_unexpected()?));
     let result = tests.run(&cwd, &kept, texts);
     let command = tests.command();
     let duration_s = result["duracion"].as_f64().unwrap_or(0.0);
@@ -46,7 +46,7 @@ pub fn run_project_checks_checked(home: &Path, project: &str, folder: &Path, tex
         return Ok(CheckRun::Passed { command, duration_s });
     }
     let raw = extract(result["salida"].as_str().unwrap_or_default(), MAX_CHARS);
-    let summary = Cleaner::new(home).defer()?.clean(&raw);
+    let summary = Cleaner::new(home).or_unexpected()?.clean(&raw);
     Ok(CheckRun::Failed { command, rc, duration_s, summary })
 }
 

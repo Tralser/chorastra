@@ -7,7 +7,7 @@ use serde_json::{Map, Value};
 use crate::config;
 use crate::db::Db;
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::text::is_space;
 
 const WAIT_MS: i32 = 30_000;
@@ -31,7 +31,7 @@ impl Session {
         if !db_path.exists() {
             crate::db::ensure_db(home);
         }
-        let db = Db::open(&db_path, WAIT_MS).defer()?;
+        let db = Db::open(&db_path, WAIT_MS).or_unexpected()?;
         if let Err(err) = db.query("SELECT 1 FROM sqlite_master LIMIT 1", &[]) {
             let shown = db_path.to_string_lossy();
             return Err(Stop::install(home, "cli_err_db_corrupt", &[("path", &shown), ("error", &err.to_string())]));

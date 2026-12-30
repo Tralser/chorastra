@@ -210,7 +210,7 @@ mod system {
             CloseHandle(process);
             is_known
         };
-        (code == RUNNING).then(|| is_known.then(|| times[0] as f64 / 1e7 - EPOCH))
+        (code == RUNNING).then(|| is_known.then(|| crate::clock::told(times[0] as f64 / 1e7 - EPOCH)))
     }
 
     /// Before the first attempt. Ctrl+C stops the ones in progress, which are closed properly, instead of leaving them
@@ -304,7 +304,7 @@ mod system {
             let after: f64 = about.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()?;
             let system = std::fs::read_to_string("/proc/stat").ok()?;
             let boot: f64 = system.lines().find_map(|line| line.strip_prefix("btime"))?.trim().parse().ok()?;
-            (ticks > 0).then(|| boot + after / ticks as f64)
+            (ticks > 0).then(|| crate::clock::told(boot + after / ticks as f64))
         };
         lives.then(start)
     }

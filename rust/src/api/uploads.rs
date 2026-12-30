@@ -12,7 +12,7 @@ use crate::config;
 use crate::disk;
 use crate::knowledge;
 use crate::messages::Texts;
-use crate::outcome::Defer;
+use crate::outcome::OrUnexpected;
 use crate::send::{files, hash, project};
 use crate::server::http::unquote;
 use crate::text;
@@ -56,7 +56,7 @@ pub fn attach(home: &Path, name: Option<&str>, project_name: Option<&str>, body:
     }
     let digest = hash::short(body);
     let folder = home.join("adjuntos").join(&digest);
-    let saved_name = match existing_file(&folder).defer()? {
+    let saved_name = match existing_file(&folder).or_unexpected()? {
         Some(previous) => previous,
         None => {
             disk::replace(&folder.join(&decoded), body).map_err(|error| super::ApiErr::unexpected(texts, error))?;
@@ -121,8 +121,8 @@ fn validate_content(body: &[u8], texts: &Texts) -> Result<(), String> {
 fn add_to_knowledge(home: &Path, proj: &str, src: &Path, body: &[u8], texts: &Texts) -> super::ApiAnswer<serde_json::Value> {
     chats::check_name(home, proj, "err_project")?;
     let rules = files::Rules::read_checked(home)?;
-    let name = src.file_name().and_then(|n| n.to_str()).defer()?;
-    let resolved = files::real(src).defer()?;
+    let name = src.file_name().and_then(|n| n.to_str()).or_unexpected()?;
+    let resolved = files::real(src).or_unexpected()?;
     if !rules.allows(src) || !rules.allows(&resolved) || rules.is_credential(&resolved) {
         return Err(super::ApiErr::bad(texts, "sec_credential_file_rejected", &[("name", name)]));
     }

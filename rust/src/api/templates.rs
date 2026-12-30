@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
-use crate::outcome::Defer;
+use crate::outcome::OrUnexpected;
 use crate::session::Session;
 use crate::templates::{self, BODY_MAX, fields, key};
 use crate::text::{is_blank, is_space, length};
@@ -18,7 +18,7 @@ pub fn list(session: &Session, project: &str) -> super::ApiAnswer<Value> {
     let rows = session.db.query(sql, &[project.into()]).map_err(|e| super::ApiErr::unexpected(session.texts, e))?;
     let mut entries = Vec::with_capacity(rows.len());
     for row in &rows {
-        let (name, body) = (row.first().defer()?.text(), row.get(1).defer()?.text());
+        let (name, body) = (row.first().or_unexpected()?.text(), row.get(1).or_unexpected()?.text());
         entries.push(json!({"fields": fields(body), "name": name, "body": body}));
     }
     Ok(Value::Array(entries))
@@ -37,7 +37,7 @@ pub fn act(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value> {
         return Err(super::ApiErr::bad(texts, "template_invalid_project", &[]));
     }
     let raw_name = asked.get("name").and_then(Value::as_str).unwrap_or("");
-    let name_key = key_checked(raw_name, texts)?.defer()?;
+    let name_key = key_checked(raw_name, texts)?.or_unexpected()?;
     let name = raw_name.trim_matches(is_space);
     match action {
         "save" => save(&session, asked, project, name, &name_key),
@@ -65,7 +65,7 @@ fn save(session: &Session, asked: &Map<String, Value>, project: &str, name: &str
     }
     let old_key = match asked.get("original") {
         None | Some(Value::Null) => None,
-        Some(Value::String(s)) => Some(key_checked(s, texts)?.defer()?),
+        Some(Value::String(s)) => Some(key_checked(s, texts)?.or_unexpected()?),
         Some(_) => return Err(super::ApiErr::bad(texts, "template_invalid_name", &[("limit", "80")])),
     };
     if let Some(old_key) = old_key {

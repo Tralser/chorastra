@@ -17,7 +17,7 @@ use crate::config;
 use crate::db::{Cell, Db};
 use crate::disk;
 use crate::messages::Texts;
-use crate::outcome::Defer;
+use crate::outcome::OrUnexpected;
 use crate::place;
 use crate::send::process::without_window;
 use crate::send::quota::wait_for;
@@ -43,7 +43,7 @@ fn command(home: &Path, args: &[String]) -> Option<Command> {
 
 /// Run a short command, and answer with what it says.
 pub fn run(home: &Path, args: &[String]) -> ApiAnswer<Response> {
-    Ok(match run_for(home, args, PATIENCE).defer()? {
+    Ok(match run_for(home, args, PATIENCE).or_unexpected()? {
         Some((code, said)) => Response::json(if code == 0 { 200 } else { 400 }, &json!({ "out": said })),
         None => slow(home),
     })

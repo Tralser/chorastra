@@ -40,7 +40,7 @@ use crate::config;
 use crate::db::{Cell, Db};
 use crate::json::record;
 use crate::messages::Texts;
-use crate::outcome::{Defer, Stop, py_repr_str};
+use crate::outcome::{OrUnexpected, Stop, py_repr_str};
 use crate::server::access::AccessCache;
 use crate::server::http::Response;
 use crate::session::Session;
@@ -50,7 +50,7 @@ use crate::text::{is_space, length};
 pub enum ApiErr {
     Http(u16, String),
     /// Something that this program does not expect, and where it met it.
-    Defer(&'static Location<'static>),
+    Unexpected(&'static Location<'static>),
 }
 
 impl From<Stop> for ApiErr {
@@ -77,7 +77,7 @@ impl ApiErr {
     pub fn of(status: u16, stop: Stop) -> Self {
         match stop {
             Stop::Refuse(why) => Self::Http(status, why),
-            Stop::Defer(at) => Self::Defer(at),
+            Stop::Unexpected(at) => Self::Unexpected(at),
         }
     }
 
@@ -85,7 +85,7 @@ impl ApiErr {
     pub fn why(self, texts: &Texts) -> String {
         match self {
             Self::Http(_, why) => why,
-            Self::Defer(at) => Stop::Defer(at).why(texts),
+            Self::Unexpected(at) => Stop::Unexpected(at).why(texts),
         }
     }
 
@@ -131,7 +131,7 @@ pub trait Surroundings {
 pub fn read(around: &impl Surroundings, path: &str, field: &dyn Fn(&str) -> Option<String>) -> ApiAnswer<Value> {
     let home = around.home();
     let text = |name: &str| field(name).unwrap_or_default();
-    let opt = |value: Option<Value>| Ok(value.defer()?);
+    let opt = |value: Option<Value>| Ok(value.or_unexpected()?);
     match path {
         "/api/state" => opt(state::state(&open_session(home)?, around)),
         "/api/events" => events(&open_session(home)?, &field("since").unwrap_or_else(|| "0".into())),
@@ -210,7 +210,7 @@ pub fn write_brief(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Value> 
     }
     check_name(home, project, "err_project")?;
     let session = open_session(home)?;
-    match brief::save_by_hand(&session, home, project, written, anterior).defer()? {
+    match brief::save_by_hand(&session, home, project, written, anterior).or_unexpected()? {
         Some(saved) => Ok(json!({"chars": saved.chars, "version": saved.version, "fuente": "humano"})),
         None => Err(ApiErr::Http(409, session.texts.get("err_brief_changed").to_owned())),
     }
@@ -222,7 +222,7 @@ fn compared(session: &Session, task: &str) -> ApiAnswer<Value> {
     if rows.is_empty() {
         return Err(ApiErr::not_found(session.texts, "err_not_found", &[]));
     }
-    Ok(compare(&session.db, task, session.texts).defer()?)
+    Ok(compare(&session.db, task, session.texts).or_unexpected()?)
 }
 
 fn events(session: &Session, since: &str) -> ApiAnswer<Value> {
@@ -230,5 +230,5 @@ fn events(session: &Session, since: &str) -> ApiAnswer<Value> {
     let names = ["seq", "ts", "task_id", "attempt_id", "type"];
     let sql = "SELECT seq, ts, task_id, attempt_id, type FROM events WHERE seq>? ORDER BY seq LIMIT 300";
     let rows = session.db.query(sql, &[Cell::Int(since)]).map_err(|e| ApiErr::unexpected(session.texts, e))?;
-    Ok(rows.iter().map(|row| Some(json!(record(&names, row)?))).collect::<Option<Value>>().defer()?)
+    Ok(rows.iter().map(|row| Some(json!(record(&names, row)?))).collect::<Option<Value>>().or_unexpected()?)
 }

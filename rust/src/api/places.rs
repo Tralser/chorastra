@@ -3,7 +3,7 @@
 use crate::assistant;
 use crate::config;
 use crate::messages::Texts;
-use crate::outcome::Defer;
+use crate::outcome::OrUnexpected;
 use crate::send::files;
 use crate::text;
 use serde_json::{Value, json};
@@ -22,7 +22,7 @@ const BASE_MENTIONS: [(&str, &str, &str); 3] =
 pub fn folders(home: &Path, path: &str) -> super::ApiAnswer<Value> {
     config::checked(home)?;
     let texts = Texts::of(config::language(home));
-    let user = user_home().defer()?;
+    let user = user_home().or_unexpected()?;
     let target = if path.is_empty() { user.clone() } else { assistant::expand_user(path) };
     let base = if target.is_dir() { files::real(&target) } else { None };
     let Some(base) = base.filter(|p| p.is_dir()) else {
@@ -40,15 +40,15 @@ pub fn folders(home: &Path, path: &str) -> super::ApiAnswer<Value> {
     let more = names.len() > FOLDER_LIMIT;
     names.truncate(FOLDER_LIMIT);
     let parent = match base.parent().filter(|parent| *parent != base.as_path()) {
-        Some(parent) => Some(parent.to_str().defer()?),
+        Some(parent) => Some(parent.to_str().or_unexpected()?),
         None => None,
     };
     Ok(json!({
-        "path": base.to_str().defer()?,
+        "path": base.to_str().or_unexpected()?,
         "parent": parent,
         "dirs": names,
         "more": more,
-        "home": user.to_str().defer()?,
+        "home": user.to_str().or_unexpected()?,
         "roots": roots(),
     }))
 }

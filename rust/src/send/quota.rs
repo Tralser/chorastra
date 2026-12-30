@@ -19,7 +19,7 @@ use crate::clock::{date, days, now, utc};
 use crate::db::{Cell, Db};
 use crate::json::is_set;
 use crate::messages::Texts;
-use crate::outcome::{Answer as Outcome, Defer, Stop};
+use crate::outcome::{Answer as Outcome, OrUnexpected, Stop};
 use crate::plans::{self, Provider};
 use crate::send::process::without_window;
 use crate::session::Session;
@@ -131,7 +131,7 @@ pub fn refresh_checked(session: &Session, home: &Path, provider: &Provider) -> O
         Some("claude") => {
             let sql =
                 "SELECT 1 FROM quota_obs WHERE provider='claude' AND unit='%' AND source NOT LIKE '%manual%' AND observed_at>? LIMIT 1";
-            if !session.db.query(sql, &[Cell::Real(now() - 60.0)]).defer()?.is_empty() {
+            if !session.db.query(sql, &[Cell::Real(now() - 60.0)]).or_unexpected()?.is_empty() {
                 return Ok(None);
             }
             Ok(read_official(session, "claude"))
@@ -213,6 +213,7 @@ fn claude(texts: &Texts) -> Result<Vec<Reading>, String> {
     }
     let args = ["-p", "/usage", "--safe-mode", "--tools", "", "--model", "haiku", "--output-format", "json", "--no-session-persistence"];
     let failed = |detail: &str| texts.with("err_claude_usage", &[("detail", detail)]);
+    super::client::native("claude", texts)?; // why it cannot be asked
     let answer = answer("claude", &args, Duration::from_secs(30), true).ok_or_else(|| failed(""))?;
     let result = serde_json::from_str::<Value>(&answer.output).ok().filter(|result| result.is_object() && answer.code == Some(0));
     let Some(result) = result else {
@@ -309,7 +310,7 @@ pub fn is_in_reserve(session: &Session, provider: &Provider) -> Option<bool> {
 
 /// Checked account guard matching `router.account_guard` (`router_err_account_unconfirmed`).
 pub fn account_guard_checked(session: &Session, provider: &Provider) -> Outcome<()> {
-    if let Some((_, confirmed, _, source)) = plans::account_with_source(&session.db, &provider.account).defer()?
+    if let Some((_, confirmed, _, source)) = plans::account_with_source(&session.db, &provider.account).or_unexpected()?
         && !confirmed
     {
         return Err(Stop::refuse(session.texts, "router_err_account_unconfirmed", &[("provider", &provider.name), ("source", &source)]));
@@ -322,9 +323,9 @@ pub fn reserve_guard_checked(session: &Session, provider: &Provider, use_reserve
     if !provider.commercial || use_reserve {
         return Ok(());
     }
-    let since = plans::account(&session.db, &provider.account).defer()?.map_or(0.0, |(.., since)| since);
-    let plan = plans::plan(&session.db, provider, since, now()).defer()?;
-    let reserve = session.reserve().defer()?;
+    let since = plans::account(&session.db, &provider.account).or_unexpected()?.map_or(0.0, |(.., since)| since);
+    let plan = plans::plan(&session.db, provider, since, now()).or_unexpected()?;
+    let reserve = session.reserve().or_unexpected()?;
     if let Some(rem) = plan.remaining
         && rem <= reserve
     {

@@ -6,7 +6,7 @@ use super::given::Given;
 use super::{Session, title};
 use crate::clock::{date, days, midnight};
 use crate::db::{Cell, Db};
-use crate::outcome::{Answer, Defer, Stop, py_repr_str};
+use crate::outcome::{Answer, OrUnexpected, Stop, py_repr_str};
 use crate::term::{Row, Theme, Tone, visible_len};
 use crate::text::{is_py_int_str, parse_py_int, squeeze};
 
@@ -49,14 +49,14 @@ pub fn list_cmd(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
         ("--since", "since", true),
         ("--desde", "since", true),
     ];
-    let given = Given::parse(words, 0..=0, &known).defer()?;
+    let given = Given::parse(words, 0..=0, &known).or_unexpected()?;
     let count = match given.one("count") {
         Some(raw) => match parse_py_int(raw) {
             Some(n) => n,
             None if is_py_int_str(raw) => {
                 return Err(Stop::install(home, "err_invalid_field", &[("field", "limit"), ("value", &py_repr_str(raw))]));
             }
-            None => return Err(Stop::defer()),
+            None => return Err(Stop::unexpected()),
         },
         None => 15,
     };
@@ -66,13 +66,13 @@ pub fn list_cmd(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
         None => None,
     };
     let args = ListArgs { count, pending: given.has("pending"), since };
-    list(&args, &session, &Theme::for_stdout(plain)).defer()
+    list(&args, &session, &Theme::for_stdout(plain)).or_unexpected()
 }
 
 pub fn sessions_cmd(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
-    let _ = Given::parse(words, 0..=0, &[]).defer()?;
+    let _ = Given::parse(words, 0..=0, &[]).or_unexpected()?;
     let session = Session::open_checked(home)?;
-    sessions(&session, &Theme::for_stdout(plain)).defer()
+    sessions(&session, &Theme::for_stdout(plain)).or_unexpected()
 }
 
 fn list(args: &ListArgs, session: &Session, theme: &Theme) -> Option<String> {

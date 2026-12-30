@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use crate::chats;
 use crate::commands::setup::{inspect, save_language, save_local, save_paid};
 use crate::config;
-use crate::outcome::Defer;
+use crate::outcome::OrUnexpected;
 use crate::plan::roles::Roles;
 use crate::plans;
 use crate::server::access::AccessCache;
@@ -49,8 +49,8 @@ pub fn act(home: &Path, asked: &Map<String, Value>, on_language: impl FnOnce()) 
             let project = asked.get("project").and_then(Value::as_str).unwrap_or("");
             let name = asked.get("name").and_then(Value::as_str).unwrap_or("");
             let session = super::open_session(home)?;
-            let status = inspect(&session, home, true).defer()?;
-            let ready = status["ready"].as_array().defer()?;
+            let status = inspect(&session, home, true).or_unexpected()?;
+            let ready = status["ready"].as_array().or_unexpected()?;
             if !ready.iter().any(|item| item.as_str() == Some(name)) {
                 return Err(super::ApiErr::bad(texts, "err_setup_orchestrator", &[]));
             }
@@ -66,7 +66,7 @@ pub fn act(home: &Path, asked: &Map<String, Value>, on_language: impl FnOnce()) 
                 return Err(super::ApiErr::bad(texts, "err_setup_paid", &[]));
             };
             config::checked(home)?;
-            save_paid(home, *enabled).defer()?;
+            save_paid(home, *enabled).or_unexpected()?;
             Ok(json!({"ok": true}))
         }
         Some("language") => {
@@ -74,7 +74,7 @@ pub fn act(home: &Path, asked: &Map<String, Value>, on_language: impl FnOnce()) 
                 return Err(super::ApiErr::bad(texts, "err_setup_language", &[]));
             };
             config::checked(home)?;
-            save_language(home, lang).defer()?;
+            save_language(home, lang).or_unexpected()?;
             on_language();
             Ok(json!({"ok": true}))
         }

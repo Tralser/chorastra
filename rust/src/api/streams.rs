@@ -8,7 +8,7 @@ use serde_json::{Map, Value, json};
 
 use crate::agent::events;
 use crate::json::from_cell;
-use crate::outcome::Defer;
+use crate::outcome::OrUnexpected;
 use crate::plans;
 use crate::session::Session;
 use crate::text::is_blank;
@@ -121,7 +121,7 @@ pub fn question(session: &Session, home: &Path, task: &str) -> super::ApiAnswer<
         }
         attempts.push(json!({
             "id": id, "provider": provider, "status": status, "live": is_live,
-            "started_at": from_cell(&row[3]).defer()?, "text": said,
+            "started_at": from_cell(&row[3]).or_unexpected()?, "text": said,
             "streaming": comes_in_pieces,
         }));
     }

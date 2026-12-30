@@ -22,6 +22,11 @@ _CREDENTIAL_NAME_RE = re.compile(
 )
 
 
+def clock_shift() -> float:
+    """How far the tests move the clock of this program from the one that dates files and processes."""
+    return float(os.environ.get("CHORASTRA_CLOCK_SHIFT") or 0)
+
+
 def is_credential_path(path: Path) -> bool:
     """Return True if a path (resolved) looks like a credential directory, .state, or secret file."""
     resolved = path.resolve()

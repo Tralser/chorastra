@@ -9,7 +9,7 @@ use super::given::Given;
 use super::quota::{reset_at, window_label, window_line};
 use super::{Session, model_name};
 use crate::clock::now;
-use crate::outcome::{Answer, Defer};
+use crate::outcome::{Answer, OrUnexpected};
 use crate::plans;
 use crate::send::{client, quota};
 use crate::term::{DETAIL_COLUMN, Icon, Theme, Tone};
@@ -46,9 +46,9 @@ fn families() -> Vec<(&'static str, String)> {
 }
 
 pub fn cmd_models(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
-    let given = Given::parse(words, 0..=0, &[("--refresh", "refresh", false), ("--list", "list", false)]).defer()?;
+    let given = Given::parse(words, 0..=0, &[("--refresh", "refresh", false), ("--list", "list", false)]).or_unexpected()?;
     let session = Session::open_checked(home)?;
-    models(&given, &session, home, &Theme::for_stdout(plain)).defer()
+    models(&given, &session, home, &Theme::for_stdout(plain)).or_unexpected()
 }
 
 fn models(given: &Given, session: &Session, home: &Path, theme: &Theme) -> Option<String> {

@@ -13,7 +13,7 @@ use super::given::Given;
 use super::{print, shortcut};
 use crate::config;
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::place;
 use crate::plans::program;
 use crate::send::process::without_window;
@@ -26,14 +26,14 @@ const WINDOW_SIZE: &str = "--window-size=1440,900";
 
 /// `chorastra ui`: the server alone, and the usual browser with it if they ask for it.
 pub fn ui(args: &[&str], home: &Path) -> Answer<ExitCode> {
-    let given = Given::parse(args, 0..=0, &[("--port", "port", true), ("--open", "open", false)]).defer()?;
+    let given = Given::parse(args, 0..=0, &[("--port", "port", true), ("--open", "open", false)]).or_unexpected()?;
     start(home, given.one("port"), None, given.has("open"))
 }
 
 /// `chorastra app`: the server with a window of its own, or a shortcut that opens it.
 pub fn app(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     let known = [("--port", "port", true), ("--shortcut", "shortcut", true), ("--acceso-directo", "shortcut", true)];
-    let given = Given::parse(args, 0..=0, &known).defer()?;
+    let given = Given::parse(args, 0..=0, &known).or_unexpected()?;
     let texts = Texts::of(config::language(home));
     if let Some(folder) = given.one_or("shortcut", "") {
         let made = match shortcut::create(Some(folder).filter(|folder| !folder.is_empty()), home, texts) {
@@ -51,7 +51,7 @@ pub fn app(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
 
 /// Start the server, and the window if there is a browser for it.
 fn start(home: &Path, port: Option<&str>, browser: Option<PathBuf>, opens: bool) -> Answer<ExitCode> {
-    let home = std::path::absolute(home).defer()?;
+    let home = std::path::absolute(home).or_unexpected()?;
     let texts = Texts::of(config::language(&home));
     let asked = port.map_or(Some(DEFAULT_PORT.into()), parse_py_int);
     let Some(port) = asked.and_then(|port| u16::try_from(port).ok()) else {
@@ -68,7 +68,7 @@ fn start(home: &Path, port: Option<&str>, browser: Option<PathBuf>, opens: bool)
             return Ok(complain(&texts.with("app_err_port_busy", &[("port", &port.to_string()), ("error", &error.to_string())])));
         }
     };
-    let address = server.address().defer()?;
+    let address = server.address().or_unexpected()?;
     let Some(browser) = browser else {
         say(&texts.with("ui_server_listening", &[("url", &address)]));
         if opens {

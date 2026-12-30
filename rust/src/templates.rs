@@ -8,7 +8,7 @@ use regex::Regex;
 use crate::chats::is_name;
 use crate::db::Db;
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::text::{casefold, is_blank, is_printable, is_space, length};
 
 pub const NAME_MAX: usize = 80;
@@ -66,7 +66,7 @@ pub fn expand_checked(db: &Db, project: &str, name: &str, values: &HashMap<&str,
         return Err(Stop::refuse(texts, "template_invalid_name", &[("limit", &NAME_MAX.to_string())]));
     };
     let sql = "SELECT body FROM project_templates WHERE project = ? AND name_key = ?";
-    let rows = db.query(sql, &[project.into(), name_key.as_str().into()]).defer()?;
+    let rows = db.query(sql, &[project.into(), name_key.as_str().into()]).or_unexpected()?;
     let Some(row) = rows.first() else {
         return Err(Stop::refuse(texts, "template_not_found", &[("name", trimmed)]));
     };
