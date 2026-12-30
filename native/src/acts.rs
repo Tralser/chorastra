@@ -9,6 +9,7 @@ use crate::messages::Texts;
 use crate::project::{Note, Rules};
 use crate::server::commands;
 use crate::server::http::Response;
+use crate::system;
 
 const IMAGE_MAX: u64 = 5_000_000;
 const TEXT_MAX: u64 = 200_000;
@@ -28,6 +29,9 @@ pub struct Question {
     pub edits: Option<bool>,
     /// Ask for the steps of a plan, from the first one chosen who can do it.
     pub is_plan: bool,
+    /// The model of the only one it goes to, and how much to think. Empty is what is usual.
+    pub model: String,
+    pub effort: &'static str,
 }
 
 /// The steps of a plan to run.
@@ -97,8 +101,8 @@ pub enum Reply {
         is_bad: bool,
         now: Changes,
     },
-    /// How a project works, as it is now.
-    Rules(Box<Rules>),
+    /// How a project works, as it is now, and why something was refused.
+    Rules(Box<Rules>, Vec<String>),
 }
 
 /// A change in how a project works.
@@ -109,6 +113,14 @@ pub enum Change {
     Notes(Value),
     /// The language of the whole program.
     Language(&'static str),
+    /// What every chat of the project has to follow.
+    Instructions(String),
+    /// Files that the project knows. The program keeps a copy of each one.
+    Add(Vec<PathBuf>),
+    /// Ask the user for those files.
+    Choose(system::Owner),
+    /// Remove the copy of a file.
+    Remove(String),
 }
 
 pub type Answer = Result<Reply, String>;
@@ -133,7 +145,9 @@ pub fn send(home: &Path, question: &Question, is_confirmed: bool) -> Answer {
 }
 
 fn asked(question: &Question, is_confirmed: bool) -> Map<String, Value> {
-    let Question { project, session, text, to, attached, folder, edits, is_plan } = question;
+    let Question { project, session, text, to, attached, folder, edits, is_plan, model, effort } = question;
+    let chosen = |value: &str| Some(value.to_owned()).filter(|value| !value.is_empty());
+    let (model, effort) = (chosen(model), chosen(effort));
     let mode = edits.map(|edits| if edits { "edit" } else { "ask" });
     let of = |is_image: bool| attached.iter().filter(|one| one.is_image == is_image).map(|one| one.id.as_str()).collect::<Vec<_>>();
     let asked = match folder {
@@ -143,14 +157,14 @@ fn asked(question: &Question, is_confirmed: bool) -> Map<String, Value> {
         }
         None => {
             let to = if to.is_empty() { &["auto".to_owned()][..] } else { to };
-            json!({"prompt": text, "providers": to, "project": project, "session": session, "images": of(true), "files": of(false)})
+            json!({"prompt": text, "providers": to, "project": project, "session": session, "images": of(true), "files": of(false), "model": model, "effort": effort})
         }
         Some(folder) if to.len() > 1 => {
             let args = json!({"folder": folder.to_string_lossy(), "task": text, "provider": to, "project": project, "session": session});
             json!({"id": "duel", "args": args, "confirm": is_confirmed})
         }
         Some(folder) => {
-            let args = json!({"carpeta": folder.to_string_lossy(), "tarea_txt": text, "provider": to.first(), "proyecto": project, "session": session, "modo": mode});
+            let args = json!({"carpeta": folder.to_string_lossy(), "tarea_txt": text, "provider": to.first(), "proyecto": project, "session": session, "modo": mode, "model": model, "effort": effort});
             json!({"id": "agent", "args": args, "confirm": is_confirmed})
         }
     };
@@ -253,6 +267,8 @@ pub fn rules(home: &Path, project: &str) -> Answer {
     let sql = "SELECT id, kind, text, state FROM notes WHERE closed_at IS NULL AND state IN ('active', 'proposed') \
                AND project IN (?, 'global') ORDER BY kind, id";
     let notes = session.db.query(sql, &[project.into()]).map_err(|error| error.to_string())?;
+    let about = told(home, api::projects::about(home, project))?;
+    let file = |file: &Value| (word(&file["nombre"]), file["bytes"].as_u64().unwrap_or_default());
     let note = |row: &Vec<crate::db::Cell>| Note {
         id: row[0].int(),
         kind: row[1].text().to_owned(),
@@ -260,22 +276,32 @@ pub fn rules(home: &Path, project: &str) -> Answer {
         is_proposed: row[3].text() == "proposed",
     };
     let allowed = &found["permisos"];
-    Ok(Reply::Rules(Box::new(Rules {
-        chain: names(&found["orquestacion"]["cadena"]),
-        executors: names(&found["orquestacion"]["ejecutores"]),
-        mode: word(&allowed["modo"]),
-        limit: allowed["umbral_tokens"].as_u64(),
-        helper: word(&found["auxiliary_model"]),
-        helpers: names(&found["local_providers"]),
-        notes: notes.iter().map(note).collect(),
-        notes_size: allowed["memory_budget"].as_i64().unwrap_or(crate::send::project::NOTES_BUDGET),
-        language: crate::config::language(home),
-        version: word(&found["version"]),
-    })))
+    Ok(Reply::Rules(
+        Box::new(Rules {
+            chain: names(&found["orquestacion"]["cadena"]),
+            executors: names(&found["orquestacion"]["ejecutores"]),
+            mode: word(&allowed["modo"]),
+            limit: allowed["umbral_tokens"].as_u64(),
+            helper: word(&found["auxiliary_model"]),
+            helpers: names(&found["local_providers"]),
+            notes: notes.iter().map(note).collect(),
+            notes_size: allowed["memory_budget"].as_i64().unwrap_or(crate::send::project::NOTES_BUDGET),
+            language: crate::config::language(home),
+            version: word(&found["version"]),
+            instructions: word(&about["instrucciones"]),
+            files: about["conocimiento"].as_array().into_iter().flatten().map(file).collect(),
+        }),
+        Vec::new(),
+    ))
 }
 
 /// Change how a project works, and tell how it is left.
 pub fn change(home: &Path, project: &str, change: Change) -> Answer {
+    let mut refused = Vec::new();
+    let change = match change {
+        Change::Choose(owner) => Change::Add(system::choose(system::Wanted::Files, owner)),
+        change => change,
+    };
     match change {
         Change::Rules(mut change) => {
             change["project"] = project.into();
@@ -289,8 +315,30 @@ pub fn change(home: &Path, project: &str, change: Change) -> Answer {
             let change = json!({"action": "language", "language": language});
             told(home, api::setup::act(home, &object(change), || {}))?;
         }
+        Change::Instructions(text) => {
+            told(home, api::projects::instruct(home, &object(json!({"project": project, "instrucciones": text}))))?;
+        }
+        Change::Add(files) => {
+            // Each one by itself, so that one that is refused does not stop the rest.
+            for file in files {
+                if let Err(why) = know(home, project, &format!("--add={}", file.display())) {
+                    refused.push(format!("{}: {why}", file.file_name().unwrap_or_default().to_string_lossy()));
+                }
+            }
+        }
+        Change::Remove(name) => know(home, project, &format!("--remove={name}"))?,
+        Change::Choose(_) => {}
     }
-    rules(home, project)
+    match rules(home, project)? {
+        Reply::Rules(rules, _) => Ok(Reply::Rules(rules, refused)),
+        other => Ok(other),
+    }
+}
+
+/// Change what a project knows, with the command that checks each file.
+fn know(home: &Path, project: &str, option: &str) -> Result<(), String> {
+    let words = ["project", option, "--", project].map(str::to_owned);
+    outcome(home, &told(home, commands::run(home, &words))?).map(|_| ())
 }
 
 /// Keep some files for a question. A folder among them is where the agents will work.
@@ -525,13 +573,29 @@ mod tests {
         std::fs::remove_dir_all(place).unwrap();
     }
 
+    #[test]
+    fn a_question_carries_its_model_and_effort_only_when_they_are_chosen() {
+        let home = std::env::temp_dir();
+        let words = |model: &str, effort| {
+            let question = Question { text: "how".into(), to: vec!["claude".into()], model: model.into(), effort, ..Question::default() };
+            let question = Question { project: "garden".into(), session: "one".into(), ..question };
+            requests::ask(&home, &asked(&question, false)).unwrap_or_default().join(" ")
+        };
+        let (chosen, usual) = (words("opus", "high"), words("", ""));
+        assert!(
+            chosen.contains("--model") && chosen.contains("opus") && chosen.contains("--effort") && chosen.contains("high"),
+            "{chosen}"
+        );
+        assert!(usual.contains("claude") && !usual.contains("--model") && !usual.contains("--effort"), "{usual}");
+    }
+
     /// What is changed in the page of a project is what the page shows next, and a chat that is put away comes back whole.
     #[test]
     #[ignore = "CHORASTRA_TEST_COMMAND has to name the program that keeps the notes"]
     fn a_project_is_left_as_the_user_says() {
         let (place, home, _) = start("rules");
         let settled = |answer: Answer| match answer {
-            Ok(Reply::Rules(rules)) => *rules,
+            Ok(Reply::Rules(rules, refused)) => (*rules, assert!(refused.is_empty())).0,
             Err(why) => panic!("{why}"),
             Ok(_) => panic!("no rules"),
         };
@@ -549,6 +613,21 @@ mod tests {
         assert_eq!(set(Change::Notes(json!({"action": "budget", "memory_budget": 3000}))).notes_size, 3000);
         assert!(set(Change::Notes(json!({"action": "close", "id": now.notes[0].id}))).notes.is_empty());
         assert_eq!(set(Change::Language("es")).language, "es");
+
+        assert_eq!(set(Change::Instructions("Short.\nIn Spanish.".into())).instructions, "Short.\nIn Spanish.");
+        assert!(set(Change::Instructions(String::new())).instructions.is_empty());
+        let (one, other, image) = (place.join("plan.md"), place.join("folder/plan.md"), place.join("photo.png"));
+        for (path, text) in [(&one, "first"), (&other, "second"), (&image, "none")] {
+            std::fs::write(path, text).unwrap();
+        }
+        // A file with the name of another one does not take its place, and one that is refused does not stop the rest.
+        let Ok(Reply::Rules(now, refused)) = change(&home, "garden", Change::Add(vec![one.clone(), image, other])) else {
+            panic!("not added")
+        };
+        assert_eq!((now.files, refused.len()), (vec![("plan-2.md".into(), 6), ("plan.md".into(), 5)], 1));
+        assert!(refused[0].starts_with("photo.png: "), "{refused:?}");
+        assert_eq!(set(Change::Remove("plan-2.md".into())).files, [("plan.md".to_owned(), 5)]);
+        assert!(one.is_file());
 
         for state in [json!("archivado"), json!("eliminado"), Value::Null] {
             assert!(file(&home, "garden", "one", json!({"estado": state})).is_ok());

@@ -15,7 +15,7 @@ use eframe::egui::{
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
 
-use crate::acts::{self, Question, Reply};
+use crate::acts::{self, Change, Question, Reply};
 use crate::composer::{self, Act, Composer, Draft};
 use crate::data::{Answer, Away, Chat, Plan, Reader, Shown, State, Turn, Verdict};
 use crate::look::{self, SKIES, Sky};
@@ -254,17 +254,16 @@ impl Window {
                 self.reviews.entry(task).or_default().receive(now, said, is_bad);
             }
             (Err(why), About::Review(task)) => self.reviews.entry(task).or_default().fail(why),
-            (Ok(Reply::Rules(rules)), About::Page(project)) => {
+            (Ok(Reply::Rules(rules, refused)), About::Page(project)) => {
                 self.texts = Texts::of(rules.language);
                 if let Some(page) = self.page.as_mut().filter(|page| page.project == project) {
-                    page.receive(*rules);
+                    page.receive(*rules, &refused);
                 }
             }
-            (Err(why), About::Page(project)) => {
-                if let Some(page) = self.page.as_mut().filter(|page| page.project == project) {
-                    page.fail(why);
-                }
-            }
+            (Err(why), About::Page(project)) => match self.page.as_mut().filter(|page| page.project == project) {
+                Some(page) => page.fail(why),
+                None => self.notice = Some(why),
+            },
             (Err(why), _) => self.notice = Some(why),
             (Ok(_), _) => {}
         }
@@ -276,8 +275,15 @@ impl Window {
 
     /// Files and images that are dropped or pasted go with the message of the open chat.
     fn gather(&mut self, ctx: &egui::Context, shown: &Shown) {
-        let Some(place) = shown.open.clone().filter(|_| self.page.is_none()) else { return };
         let dropped: Vec<PathBuf> = ctx.input(|input| input.raw.dropped_files.iter().filter_map(|file| file.path.clone()).collect());
+        if let Some(page) = &self.page {
+            if !dropped.is_empty() {
+                let project = page.project.clone();
+                self.change(&project, Change::Add(dropped));
+            }
+            return;
+        }
+        let Some(place) = shown.open.clone() else { return };
         if !dropped.is_empty() {
             self.act(About::Draft(place.clone()), move |home| acts::attach(home, &dropped));
         }
@@ -311,7 +317,7 @@ impl Window {
 
     fn go(&mut self, ctx: &egui::Context, project: &str, session: &str) {
         self.reader.open(project, session);
-        self.page = None;
+        self.close_page();
         self.marked = None;
         self.notice = None;
         ctx.request_repaint();
@@ -324,7 +330,27 @@ impl Window {
         ctx.memory_mut(|memory| memory.request_focus(composer::field()));
     }
 
+    fn change(&mut self, project: &str, change: Change) {
+        if let Some(page) = self.page.as_mut().filter(|page| page.project == project) {
+            page.wait();
+        }
+        let project = project.to_owned();
+        self.act(About::Page(project.clone()), move |home| acts::change(home, &project, change));
+    }
+
+    /// Leave the page of a project. What was written in it is kept.
+    fn close_page(&mut self) {
+        let Some(mut page) = self.page.take() else { return };
+        if let Some(change) = page.unkept() {
+            self.change(&page.project, change);
+        }
+    }
+
     fn open_page(&mut self, project: &str) {
+        if self.page.as_ref().is_some_and(|page| page.project == project) {
+            return;
+        }
+        self.close_page();
         self.page = Some(Page::new(project));
         let name = project.to_owned();
         self.act(About::Page(name.clone()), move |home| acts::rules(home, &name));
@@ -337,13 +363,10 @@ impl Window {
         let act = page.show(ui, &self.sky, self.texts, shown, &score::locals(shown), margin);
         let project = page.project.clone();
         match act {
-            Some(project::Act::Change(change)) => {
-                page.wait();
-                self.act(About::Page(project.clone()), move |home| acts::change(home, &project, change));
-            }
+            Some(project::Act::Change(change)) => self.change(&project, change),
             Some(project::Act::File(chat, away)) => self.put(&chat, away),
-            Some(project::Act::Close) => self.page = None,
-            None if is_left => self.page = None,
+            Some(project::Act::Close) => self.close_page(),
+            None if is_left => self.close_page(),
             None => {}
         }
     }

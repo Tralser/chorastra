@@ -151,7 +151,10 @@ pub struct Voice {
     pub is_paid: bool,
     /// The part of the quota that is left, from 0 to 100, where it is known.
     pub left: Option<f64>,
+    /// The one that answers when the user does not choose another, where it is known.
     pub model: String,
+    /// The ones to choose from.
+    pub models: Vec<String>,
     /// The text that says why it cannot answer now.
     pub trouble: Option<&'static str>,
     /// It can work in a folder.
@@ -349,6 +352,7 @@ fn voices_of(around: &Around) -> Vec<Voice> {
                 is_paid,
                 left: voice["remaining"].as_f64(),
                 model: text(&voice["default_model"]),
+                models: voice["models"].as_array().into_iter().flatten().map(text).collect(),
                 trouble,
             }
         })

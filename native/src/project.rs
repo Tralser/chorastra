@@ -12,6 +12,7 @@ use crate::data::{Away, Chat, Shown, Voice};
 use crate::look::{self, Sky};
 use crate::messages::Texts;
 use crate::score::name_of;
+use crate::system;
 
 const MODES: [(&str, &str, &str); 4] = [
     ("preguntar", "perm_ask", "perm_help_ask"),
@@ -43,6 +44,10 @@ pub struct Rules {
     pub notes_size: i64,
     pub language: &'static str,
     pub version: String,
+    /// What every chat of the project has to follow.
+    pub instructions: String,
+    /// The files that it knows, with their size in bytes.
+    pub files: Vec<(String, u64)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -58,6 +63,7 @@ pub struct Note {
 enum Part {
     #[default]
     Rules,
+    Knowledge,
     Notes,
     Away,
 }
@@ -79,6 +85,10 @@ pub struct Page {
     kind: &'static str,
     text: String,
     wanted: String,
+    /// The instructions that are being written, until they are kept.
+    written: Option<String>,
+    /// The file that is about to be removed.
+    leaving: Option<String>,
 }
 
 struct View<'a> {
@@ -105,14 +115,27 @@ impl Page {
             kind: "decision",
             text: String::new(),
             wanted: String::new(),
+            written: None,
+            leaving: None,
         }
+    }
+
+    /// What was written and not kept yet, so that leaving the page loses nothing.
+    pub fn unkept(&mut self) -> Option<Change> {
+        let now = self.rules.as_ref()?;
+        self.written.take().filter(|written| *written != now.instructions).map(Change::Instructions)
     }
 
     pub fn wait(&mut self) {
         (self.is_waiting, self.trouble) = (true, None);
     }
 
-    pub fn receive(&mut self, rules: Rules) {
+    pub fn receive(&mut self, rules: Rules, refused: &[String]) {
+        if self.written.as_ref() == Some(&rules.instructions) {
+            self.written = None;
+        }
+        self.leaving = None;
+        self.trouble = Some(refused.join("\n")).filter(|refused| !refused.is_empty());
         // The note leaves its field once it is kept.
         if rules.notes.iter().any(|note| note.text == self.text.trim()) {
             self.text.clear();
@@ -146,6 +169,7 @@ impl Page {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 22.0;
                 self.tab(ui, sky, Part::Rules, texts.get("settings"));
+                self.tab(ui, sky, Part::Knowledge, texts.get("instructions"));
                 self.tab(ui, sky, Part::Notes, texts.get("notes_panel_title"));
                 self.tab(ui, sky, Part::Away, &texts.with("archived_and_trash", &[("count", &count)]));
             });
@@ -154,6 +178,7 @@ impl Page {
         ui.painter().hline(ui.max_rect().x_range(), edge, Stroke::new(1.0_f32, sky.line(0.12)));
         let part = match self.part {
             Part::Rules => "rules",
+            Part::Knowledge => "knowledge",
             Part::Notes => "notes",
             Part::Away => "away",
         };
@@ -177,6 +202,7 @@ impl Page {
                 let change = ui
                     .add_enabled_ui(!self.is_waiting, |ui| match self.part {
                         Part::Notes => self.notes(ui, &view, &rules),
+                        Part::Knowledge => self.knowledge(ui, &view, &rules),
                         _ => settings(ui, &view, &rules),
                     })
                     .inner;
@@ -199,6 +225,61 @@ impl Page {
         if tab.clicked() {
             self.part = part;
         }
+    }
+
+    /// What goes with every chat of the project: its instructions, and the files that it knows.
+    fn knowledge(&mut self, ui: &mut Ui, view: &View, rules: &Rules) -> Option<Change> {
+        let View { sky, texts, .. } = *view;
+        let mut change = None;
+        let label = texts.get("project_instructions_label");
+        heading(ui, view, label, "");
+        let mut text = self.written.clone().unwrap_or_else(|| rules.instructions.clone());
+        let field = TextEdit::multiline(&mut text)
+            .hint_text(RichText::new(texts.get("no_instructions")).color(sky.faint))
+            .font(look::text(15.0))
+            .desired_rows(7)
+            .desired_width(f32::INFINITY)
+            .margin(Margin::symmetric(12.0, 10.0));
+        let field = ui.add(field);
+        field.widget_info(|| WidgetInfo { label: Some(label.to_owned()), ..WidgetInfo::text_edit(true, "", &text) });
+        let is_new = text != rules.instructions;
+        if ui.add_enabled(is_new, Button::new(texts.get("save"))).clicked() {
+            change = Some(Change::Instructions(text.clone()));
+        }
+        self.written = is_new.then_some(text);
+
+        ui.add_space(24.0);
+        heading(ui, view, texts.get("knowledge"), texts.get("knowledge_about"));
+        for (name, size) in &rules.files {
+            let is_leaving = self.leaving.as_ref() == Some(name);
+            row(ui, sky, |ui| {
+                let mut press = |key: &str| {
+                    let button = ui.add(Button::new(RichText::new(texts.get(key)).font(look::text(13.5)).color(sky.muted)));
+                    button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{}: {name}", texts.get(key))));
+                    button.on_hover_cursor(CursorIcon::PointingHand).clicked()
+                };
+                if is_leaving {
+                    if press("cancel") {
+                        self.leaving = None;
+                    }
+                    if press("later_remove") {
+                        change = Some(Change::Remove(name.clone()));
+                    }
+                } else if press("later_remove") {
+                    self.leaving = Some(name.clone());
+                }
+                let size = if *size < 1024 { format!("{size} B") } else { format!("{} KB", size.div_ceil(1024)) };
+                described(ui, sky, name, if is_leaving { texts.get("knowledge_remove_about") } else { &size });
+            });
+        }
+        if rules.files.is_empty() {
+            ui.label(RichText::new(texts.get("no_knowledge_files")).color(sky.muted));
+        }
+        ui.add_space(6.0);
+        if system::HAS_DIALOGS && ui.button(texts.get("knowledge_add")).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            change = Some(Change::Choose(system::owner()));
+        }
+        change
     }
 
     fn notes(&mut self, ui: &mut Ui, view: &View, rules: &Rules) -> Option<Change> {
@@ -487,4 +568,25 @@ pub fn proposal(ui: &mut Ui, sky: &Sky, texts: &Texts, kind: &str, text: &str) -
         });
     });
     decided
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leaving_the_page_keeps_what_was_written() {
+        let rules = |text: &str| Rules { instructions: text.into(), ..Rules::default() };
+        let mut page = Page::new("garden");
+        page.receive(rules("old"), &[]);
+        assert!(page.unkept().is_none());
+        page.written = Some("new".into());
+        // Another change does not lose it, and once it is kept there is nothing left to do.
+        page.receive(rules("old"), &["photo.png: no".into()]);
+        assert!(page.trouble.is_some() && page.written.is_some());
+        page.receive(rules("new"), &[]);
+        assert!(page.trouble.is_none() && page.unkept().is_none());
+        page.written = Some("newer".into());
+        assert!(matches!(page.unkept(), Some(Change::Instructions(text)) if text == "newer"));
+    }
 }

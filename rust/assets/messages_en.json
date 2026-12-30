@@ -3054,5 +3054,8 @@
   "chat_is_archived": "Archived: {name}",
   "chat_is_in_trash": "In the trash: {name}",
   "nothing_put_away": "No chats are archived or in the trash.",
-  "notes_none": "Nothing is remembered in this project yet."
+  "notes_none": "Nothing is remembered in this project yet.",
+  "knowledge_about": "The parts that have to do with what you ask go with each question. The project keeps its own copy of each file.",
+  "knowledge_add": "Add files",
+  "knowledge_remove_about": "The copy of the project is deleted. Your file stays where it is."
 }

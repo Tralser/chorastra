@@ -9,9 +9,10 @@ cd native
 cargo run --release
 ```
 
-Enter sends, and Shift+Enter starts a new line. Below the message is everyone who can answer, with a moon for what is left of
-each quota: choose one, leave it to Auto, or press Council to ask several at once. A question goes on by itself, also when
-the window closes. `+` starts a chat in a project, and Ctrl+N in the open one.
+Enter sends, and Shift+Enter starts a new line. Below the message is everyone who can answer, with a moon for what is left
+of each quota: choose one, leave it to Auto, or press Council to ask several at once. With one chosen, pick also its model,
+and with a paid one how much it thinks. A question goes on by itself, also when the window closes. `+` starts a chat in a
+project, and Ctrl+N in the open one.
 
 Attach files and images with the button, by dropping them on the window, or by pasting a screenshot. Choose a folder, and an
 agent works in a copy of it: it proposes what to do and waits for your approval, or edits the copy at once. Then review its
@@ -22,9 +23,10 @@ With Plan, whoever you choose proposes the steps and who does each one. Change t
 nothing runs. A step that failed can be tried again without repeating the others. Say whether an answer was helpful, and Auto
 will choose better.
 
-Press the name of a project to choose who makes its plans and who does the steps, what agents may do, and from how many tokens
-to ask first. Its notes are there too, with what the models propose to remember, and the chats that were archived or thrown
-away. The menu of a chat, also with the right button, renames it, pins it or puts it away.
+Press the name of a project to choose who makes its plans and who does the steps, what agents may do, and from how many
+tokens to ask first. Its instructions, the files that it knows and its notes are there too, with what the models propose to
+remember, and the chats that were archived or thrown away. The menu of a chat, also with the right button, renames it, pins
+it or puts it away.
 
 Press a note to go to its turn, and again to follow the end of the chat. Ctrl+K searches the chats, and Ctrl with the up and
 down arrows goes from one to another. The three circles at the bottom are the skies.

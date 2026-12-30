@@ -3054,5 +3054,8 @@
   "chat_is_archived": "Archivado: {name}",
   "chat_is_in_trash": "En la papelera: {name}",
   "nothing_put_away": "No hay chats archivados ni en la papelera.",
-  "notes_none": "Este proyecto aún no recuerda nada."
+  "notes_none": "Este proyecto aún no recuerda nada.",
+  "knowledge_about": "Con cada pregunta van las partes que tengan que ver con ella. El proyecto guarda su propia copia de cada archivo.",
+  "knowledge_add": "Añadir archivos",
+  "knowledge_remove_about": "Se borra la copia del proyecto. Tu archivo sigue donde está."
 }

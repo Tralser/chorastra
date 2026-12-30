@@ -4,8 +4,9 @@ use std::cmp::Ordering;
 use std::path::PathBuf;
 
 use eframe::egui::{
-    Align, Align2, Button, CursorIcon, Id, Key, KeyboardShortcut, Label, Layout, Margin, Modifiers, PointerButton, Response, RichText,
-    Rounding, ScrollArea, Sense, Stroke, TextEdit, Ui, Vec2, WidgetInfo, WidgetType, vec2,
+    AboveOrBelow, Align, Align2, Button, CursorIcon, Id, Key, KeyboardShortcut, Label, Layout, Margin, Modifiers, PointerButton,
+    PopupCloseBehavior, Response, RichText, Rounding, ScrollArea, Sense, Stroke, TextEdit, Ui, Vec2, WidgetInfo, WidgetType,
+    popup_above_or_below_widget, vec2,
 };
 
 use crate::acts::{Attachment, Question};
@@ -35,7 +36,19 @@ pub struct Draft {
     pub edits: Option<bool>,
     /// Ask for a plan in steps. Whoever is chosen makes it, and the next one if it cannot.
     pub is_plan: bool,
+    /// The model of the only one chosen, and how much to think. Empty is what is usual.
+    pub model: String,
+    pub effort: &'static str,
 }
+
+/// How much to think, with its text.
+const EFFORTS: [(&str, &str); 5] = [
+    ("", "console_model_default"),
+    ("low", "effort_low_short"),
+    ("medium", "effort_medium_short"),
+    ("high", "effort_high_short"),
+    ("max", "effort_max_short"),
+];
 
 impl Draft {
     /// What would be sent, or the text that says what is missing.
@@ -64,7 +77,24 @@ impl Draft {
         }
         let (attached, folder) = (self.attached.clone(), self.folder.clone());
         let Self { edits, is_plan, .. } = *self;
-        Ok(Question { project: project.into(), session: session.into(), text: text.into(), to, attached, folder, edits, is_plan })
+        let model = if self.models(voices).contains(&self.model) { self.model.clone() } else { String::new() };
+        let effort = if self.can_think(voices) { self.effort } else { "" };
+        let (project, session, text) = (project.into(), session.into(), text.into());
+        Ok(Question { project, session, text, to, attached, folder, edits, is_plan, model, effort })
+    }
+
+    /// The models to choose from. A council, a duel and a plan go with the usual one of each.
+    fn models<'a>(&self, voices: &'a [Voice]) -> &'a [String] {
+        let [only] = self.to.as_slice() else { return &[] };
+        let only = voices.iter().find(|voice| voice.name == *only && !self.is_plan && !self.is_council);
+        only.map(|voice| voice.models.as_slice()).unwrap_or_default()
+    }
+
+    /// Local models always think the same.
+    fn can_think(&self, voices: &[Voice]) -> bool {
+        let is_paid = |name: &String| voices.iter().any(|voice| voice.is_paid && voice.name == *name);
+        let is_duel = self.is_council && self.folder.is_some();
+        !self.is_plan && !is_duel && if self.to.is_empty() { voices.iter().any(|voice| voice.is_paid) } else { self.to.iter().any(is_paid) }
     }
 
     /// Whether the question that was sent is the one that is still written here.
@@ -100,6 +130,7 @@ impl Draft {
         if !was_in {
             self.to.push(name.to_owned());
         }
+        self.model.clear();
     }
 
     pub fn set_council(&mut self, is_council: bool) {
@@ -272,6 +303,7 @@ impl Composer<'_> {
                 draft.edits = Some(edits);
             }
         }
+        self.how(ui, draft);
         let mut gone = None;
         for (at, one) in draft.attached.iter().enumerate() {
             ui.label(RichText::new(&one.name).font(look::strong(14.0)));
@@ -283,6 +315,60 @@ impl Composer<'_> {
             draft.attached.remove(gone);
         }
         act
+    }
+
+    /// Which model answers, and how much it thinks.
+    fn how(&self, ui: &mut Ui, draft: &mut Draft) {
+        let voices = &self.shown.voices;
+        let models = draft.models(voices);
+        // With only one there is nothing to choose.
+        if models.len() > 1 {
+            let usual = voices.iter().find(|voice| draft.to.contains(&voice.name)).map_or("", |voice| &voice.model);
+            let usual = match usual {
+                "" => self.texts.get("client_model_option").to_owned(),
+                usual => self.texts.with("default_model_option", &[("model", usual)]),
+            };
+            let choices: Vec<&str> = std::iter::once(usual.as_str()).chain(models.iter().map(String::as_str)).collect();
+            let now = models.iter().position(|model| *model == draft.model).map_or(0, |at| at + 1);
+            if let Some(at) = self.pick(ui, "model_pref_model", &choices, now) {
+                draft.model = at.checked_sub(1).map(|at| models[at].clone()).unwrap_or_default();
+            }
+        }
+        if draft.can_think(voices) {
+            let choices = EFFORTS.map(|(_, label)| self.texts.get(label));
+            let now = EFFORTS.iter().position(|(effort, _)| *effort == draft.effort).unwrap_or_default();
+            if let Some(at) = self.pick(ui, "effort_label", &choices, now) {
+                draft.effort = EFFORTS[at].0;
+            }
+        }
+    }
+
+    /// A choice that shows what is chosen now, and opens above, where there is room.
+    fn pick(&self, ui: &mut Ui, name: &'static str, choices: &[&str], now: usize) -> Option<usize> {
+        let said = format!("{}: {}", self.texts.get(name), choices[now]);
+        let button = Button::new(RichText::new(&said).font(look::text(14.0)).color(self.sky.muted)).frame(false);
+        let button = ui.add(button).on_hover_cursor(CursorIcon::PointingHand);
+        button.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, true, &said));
+        let id = Id::new(name);
+        if button.clicked() {
+            ui.memory_mut(|memory| memory.toggle_popup(id));
+        }
+        let mut chosen = None;
+        popup_above_or_below_widget(ui, id, &button, AboveOrBelow::Above, PopupCloseBehavior::CloseOnClick, |ui| {
+            ui.set_min_width(200.0);
+            ui.spacing_mut().button_padding = vec2(10.0, 6.0);
+            ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
+                for (at, choice) in choices.iter().enumerate() {
+                    if ui.selectable_label(at == now, *choice).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                        chosen = Some(at);
+                    }
+                }
+            });
+        });
+        if chosen.is_some() {
+            ui.memory_mut(|memory| memory.close_popup()); // the keyboard does not close it by itself
+        }
+        chosen
     }
 
     fn remove(&self, ui: &mut Ui, name: &str) -> bool {
@@ -461,6 +547,33 @@ mod tests {
         draft.attached.clear();
         draft.is_council = true;
         assert_eq!(to(&draft, &voices), Err("duel_pick"));
+    }
+
+    #[test]
+    fn the_model_and_the_effort_only_go_to_who_has_them() {
+        let voice = |name: &str, is_paid, models: &[&str]| Voice {
+            name: name.into(),
+            is_paid,
+            models: models.iter().map(|model| (*model).to_owned()).collect(),
+            ..Voice::default()
+        };
+        let voices = [voice("claude", true, &["sonnet", "opus"]), voice("mine", false, &["mine"])];
+        let mut draft = Draft { text: "how".into(), effort: "high", ..Draft::default() };
+        let sent = |draft: &Draft| draft.question("p", "s", &voices).map(|question| (question.model, question.effort)).unwrap();
+        assert_eq!(sent(&draft), (String::new(), "high"));
+        draft.press("claude");
+        draft.model = "opus".into();
+        assert_eq!(sent(&draft), ("opus".into(), "high"));
+        // Somebody else does not get the model of the one before, and a local model always thinks the same.
+        draft.press("mine");
+        assert_eq!(sent(&draft), (String::new(), ""));
+        draft.press("claude");
+        draft.model = "opus".into();
+        draft.set_council(true);
+        draft.press("mine");
+        assert_eq!(sent(&draft), (String::new(), "high"));
+        draft.set_plan(true);
+        assert_eq!(sent(&draft), (String::new(), ""));
     }
 
     #[test]
