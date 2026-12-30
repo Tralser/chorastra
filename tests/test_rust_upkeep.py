@@ -19,11 +19,10 @@ from pathlib import Path
 
 from chorastra.store import Store
 from tests.blackbox._harness import http_json
-from tests.test_rust_parity import PYTHON, ROOT, RUST, fill, fill_details
+from tests.test_rust_parity import PYTHON, ROOT, RUST, expected, fill, fill_details
 from tests.test_rust_review import World, clean, steady, wait_for_brief, write
 from tests.test_rust_server import NO_ENGINE, RustServerCase
 
-ENGINE = "engine"               # a command that only the Python engine can do
 LOCAL = [{"name": name, "model": name, "style": "ollama", "vision": False, "url": "http://127.0.0.1:11434/api/chat"} for name in ("mine", "other-one")]
 SEEN = time.time() - 40
 
@@ -95,7 +94,7 @@ class SameSteps(unittest.TestCase):
         with closing(sqlite3.connect(home / "chorastra.db")) as c:
             c.execute("UPDATE attempts SET duration_s='<long>' WHERE abs(ended_at-started_at-duration_s)<0.01 AND error IS NOT NULL")
             found = {table: settle(rows) for table, rows in tables(c).items()}
-        files = sorted((settle(path.relative_to(root).as_posix()), settle(self.content(path))) for path in root.rglob("*") if path.is_file() and "chorastra.db" not in path.name)
+        files = sorted((settle(path.relative_to(root).as_posix()), settle(self.content(path))) for path in root.rglob("*") if path.is_file() and path.name != RUST.name and "chorastra.db" not in path.name)
         return {"said": settle(said), "files": files, **found}
 
     def content(self, path: Path):
@@ -109,14 +108,16 @@ class SameSteps(unittest.TestCase):
         self.start(first, case)
         for program in (PYTHON, [str(RUST)]):
             shutil.copytree(first, root)
+            if case.get("program") and program is not PYTHON:       # it finds the folder it belongs to from where it is
+                program = [str(shutil.copy2(RUST, root / case["program"] / RUST.name))]
             said = []
             for step in case["steps"]:
-                args = [word.replace("@/", f"{root}{os.sep}") for word in step if isinstance(word, str) and word != ENGINE]
+                args = [word.replace("@/", f"{root}{os.sep}") for word in step if isinstance(word, str)]
                 look = next((word for word in step if isinstance(word, dict)), {})
                 ours = ("CHORASTRA", "ORQ", "CLAUDE", "CODEX")
                 plain = ("NO_COLOR", "FORCE_COLOR", "COLORTERM", "WT_SESSION", "TERM", "TERM_PROGRAM")
                 env = {k: v for k, v in os.environ.items() if not k.startswith(ours) and k not in plain}
-                engine = sys.executable if program is PYTHON or ENGINE in step else "no-such-python"
+                engine = sys.executable if program is PYTHON else "no-such-python"
                 env |= {"CHORASTRA_HOME": str(home), "PYTHONPATH": str(ROOT), "CHORASTRA_PYTHON": engine, "CHORASTRA_FICHA_AUTO": "0", "COLUMNS": "400"} | {name: text.replace("@/", f"{root}{os.sep}") for name, text in look.items()}
                 done = subprocess.run([*program, *args], capture_output=True, env=env, cwd=root, timeout=60, stdin=subprocess.DEVNULL)
                 said.append((step, done.returncode, done.stdout, done.stderr))
@@ -129,7 +130,7 @@ class SameSteps(unittest.TestCase):
             for case, (python, rust) in zip(cases, pool.map(self.both, enumerate(cases))):
                 for name in python:
                     with self.subTest(steps=case["steps"], part=name):
-                        self.assertEqual(rust[name], python[name])
+                        self.assertEqual(rust[name], expected(python[name], rust[name]) if name == "said" else python[name])
 
 
 class TestUpkeep(SameSteps):
@@ -143,7 +144,7 @@ class TestUpkeep(SameSteps):
         self.compare({"steps": verdicts}, {"steps": attempts, "config": {"language": "es"}}, {"steps": others}, {"steps": [*others, *verdicts[:3]], "config": {"language": "es"}})
 
     def test_what_cannot_be_said_is_for_the_engine(self):
-        self.compare({"steps": [[*step, ENGINE] for step in (
+        self.compare({"steps": [[*step] for step in (
             ["cancel", "T-nothing"], ["cancel"], ["dismiss", "T-done", "--reason", "x"], ["dismiss", "T-failed"], ["dismiss", "T-no", "--reason", "x"], ["verdict", "T-done", "good"], ["verdict", "T-no", "accepted"],
             ["verdict", "T-done", "accepted", "--by", "claude"], ["verdict", "T-done", "accepted", "--by", "claude", "--note", " "], ["verdict", "T-done", "accepted", "--attempt", "A-two-0"], ["verdict", "T-done", "accepted", "--by", "me"],
             ["verdict", "T-plan", "accepted"], ["verdict", "T-mine", "accepted"], ["verdict", "T-done", "accepted", "--not", "x"], ["reconcile", "x"])]})
@@ -173,29 +174,29 @@ class TestUpkeep(SameSteps):
                  ["note", "close", "1"], ["note", "close", "1"], ["note", "close", "007"], ["note", "close", "9999"], *([["memory", action, str(n)] for n in range(1, 25) for action in ("accept", "reject")][:12]), ["memory", "reject", "9999"], ["note", "list"]]
         refused = [["note", "add", "decision"], ["note", "add", "idea", "x"], ["note", "close", "x"], ["note", "close"], ["memory", "accept"], ["memory", "accept", "x"], ["note", "add", "decision", ""]]
         waiting = ["UPDATE notes SET state='proposed' WHERE id<9"]
-        self.compare({"steps": steps, "sql": waiting}, {"steps": steps, "sql": waiting, "config": {"language": "es"}}, {"steps": [[*step, ENGINE] for step in refused]})
+        self.compare({"steps": steps, "sql": waiting}, {"steps": steps, "sql": waiting, "config": {"language": "es"}}, {"steps": refused})
 
     def test_accounts_and_readings(self):
         steps = [["account", "set", "codex", "mine año"], ["account", "set", "codex", "mine año"], ["account", "set", "codex", "other", {"COLUMNS": "50", "FORCE_COLOR": "1"}], ["account", "set", "claude", "x"], ["account"],
                  ["quota", "set", "codex", "--remaining", "40"], ["quota", "set", "claude", "--remaining=5.0", "--window", "semanal", "--resets", "2027-01-05T10:00:00Z"], ["quota", "set", "claude", "--remaining", "5.5", "--source", "the page"], ["quota", "set", "new one", "--remaining", "0", "--window", "x / y"]]
         refused = [["account", "set", "codex"], ["quota", "set", "codex"], ["quota", "set", "codex", "--remaining", "101"], ["quota", "set", "codex", "--remaining", "-1"], ["quota", "set", "codex", "--remaining", "1e1"], ["quota", "set", "codex", "--remaining", "x"]]
-        odd = [["quota", "set", "codex", "--remaining", "40", "--resets", "tomorrow", ENGINE], ["quota", "set", "codex", "--remaining", "40", ENGINE]]
+        odd = [["quota", "set", "codex", "--remaining", "40", "--resets", "tomorrow"], ["quota", "set", "codex", "--remaining", "40"]]
         doubt = ["INSERT INTO accounts(provider,label,fingerprint,confirmed,source,observed_at) VALUES('codex','mine año',NULL,0,'x',1)"]
-        self.compare({"steps": steps, "sql": doubt}, {"steps": steps, "config": {"language": "es", "quota_reserve_pct": 5.5}}, {"steps": [[*step, ENGINE] for step in refused]}, {"steps": odd})
+        self.compare({"steps": steps, "sql": doubt}, {"steps": steps, "config": {"language": "es", "quota_reserve_pct": 5.5}}, {"steps": refused}, {"steps": odd})
 
     def test_settings(self):
         steps = [["settings"], ["settings", "language"], ["settings", "language", "ES"], ["settings"], ["settings", "auxiliary"], ["settings", "Auxiliary", " mine "], ["settings", "auxiliar"], ["settings"], ["settings", "auxiliary", "None"], ["settings", "idioma", "en"], ["settings", {"COLUMNS": "40", "FORCE_COLOR": "1"}]]
         refused = [["settings", "language", "fr"], ["settings", "color"], ["settings", "auxiliary", "claude"], ["settings", "auxiliary", "no-such"], ["settings", "a", "b", "c"], ["settings", "--help"]]
         full = {"allow_commercial": True, "auto_commercial": True, "ficha_resumidor": "other-one", "big": 1e16, "small": [1.0, {"a": []}], "language": "en"}
-        self.compare({"steps": steps}, {"steps": steps, "config": full}, {"steps": [*steps[4:7], *steps[-3:]], "config": {"session_summarizer": "mine", "ficha_resumidor": "x", "last": 1, "more": 2}}, {"steps": [[*step, ENGINE] for step in refused]},
-                     {"steps": [["settings", ENGINE]], "config": {"ollama_model": "qwen", "session_summarizer": 5}})
+        self.compare({"steps": steps}, {"steps": steps, "config": full}, {"steps": [*steps[4:7], *steps[-3:]], "config": {"session_summarizer": "mine", "ficha_resumidor": "x", "last": 1, "more": 2}}, {"steps": refused},
+                     {"steps": [["settings"]], "config": {"ollama_model": "qwen", "session_summarizer": 5}})
 
     def test_templates(self):
         add = lambda name, body, *more: ["template", "add", name, body, *more]
         steps = [["template", "list"], add("Review", "Look at {{file}} and {{ goal }} and {{file}}"), add(" Año ÁRBOL ", "No fields {{1x}}", "--project", "web"), add("b" * 80, "{{a}}" * 3, "--project=web"), add("計画", "x\ny", "--project", "web"), ["template", "list"], ["template", "list", "--project", "web"],
-                 ["template", "list", "--project", "web", {"COLUMNS": "40", "FORCE_COLOR": "1"}], ["template", "remove", "REVIEW"], ["template", "--project", "web", "remove", "año árbol", ENGINE], ["template", "remove", "año árbol", "--project", "web"], ["template", "list", "--project", "web"]]
+                 ["template", "list", "--project", "web", {"COLUMNS": "40", "FORCE_COLOR": "1"}], ["template", "remove", "REVIEW"], ["template", "--project", "web", "remove", "año árbol"], ["template", "remove", "año árbol", "--project", "web"], ["template", "list", "--project", "web"]]
         refused = [add("review", "x"), add("Straße", "x"), add("a\tb", "x"), add("b" * 81, "x"), add("c", " "), add("c", "x" * 20_001), add("c", "-"), add("c", "x", "--project", "a/b"), ["template", "remove", "nothing"], ["template"], ["template", "remove"]]
-        self.compare({"steps": steps}, {"steps": steps, "config": {"language": "es"}}, {"steps": [steps[1], *([*step, ENGINE] for step in refused)]})
+        self.compare({"steps": steps}, {"steps": steps, "config": {"language": "es"}}, {"steps": [steps[1], *refused]})
 
     def test_projects(self):
         files = {"rules.md": "Short names.\r\nAño\n".encode(), "empty.md": b"", "Notes.MD": b"# T\r\nx\n", "other/Notes.MD": b"# Other\n", "data.csv": b"a,b\n", "bad.bin": b"x", "bad.md": b"\xff\xfe", "null.md": b"a\0b", "big.md": b"x" * (512 * 1024 + 1), "limit.md": b"x" * (512 * 1024),
@@ -206,7 +207,7 @@ class TestUpkeep(SameSteps):
         refused = [project(*more) for more in (("--add", "rules.md", "--add", "bad.bin"), ("--add", "bad.md"), ("--add", "null.md"), ("--add", "big.md"), ("--add", "keys.md"), ("--add", "my-token.md"), ("--add", "missing.md"), ("--add", "other"), ("--instructions", "long.md"), ("--instructions", "bad.md"),
                    ("--instructions", "missing.md"), ("--remove", "../ficha.md"), ("--remove", "a/b"), ("--remove", "."), ("--remove", ".."), ("--remove", "a..b"), ("--yes",))] + [["project", "a/b"], ["project"]]
         kept = {"proyectos/web/conocimiento/.hidden.md": b"x", "proyectos/web/conocimiento/zeta.txt": b"z", "proyectos/web/instrucciones.md": b"Old\r\none\n", "proyectos/web/conocimiento/folder/x.md": b"x"}
-        self.compare({"steps": steps, "files": files}, {"steps": steps, "files": files, "home_files": kept, "config": {"language": "es"}}, {"steps": [[*step, ENGINE] for step in refused], "files": files, "home_files": kept})
+        self.compare({"steps": steps, "files": files}, {"steps": steps, "files": files, "home_files": kept, "config": {"language": "es"}}, {"steps": refused, "files": files, "home_files": kept})
 
     def test_chats(self):
         turns = [f"INSERT INTO tasks(id,kind,objective,status,created_at,updated_at,meta) VALUES('T-c{n}','ask','x','completed',{1000 + n}.5,1,'{json.dumps({'project': 'shop', 'session': session})}')" for n, session in enumerate(("s", "s", "s", "s-r2-r5", "a" * 58, "s-r3"))]
@@ -214,7 +215,7 @@ class TestUpkeep(SameSteps):
         steps = [chat(), chat("--title", " Árbol de año "), chat("--pin"), chat("--title", "Cache", "--unpin"), chat("--branch", "T-c1"), chat("--branch", "T-c1", "--include"), chat("--rama", "T-c0"), chat("--branch", "T-c0", "--include", session="s-r2"), chat("--branch", "T-c5", "--incluir", session="s-r3"), chat("--fijar", "--titulo", "x" * 80, "--branch", "T-c2", "--include"),
                  chat("--branch", "T-c4", "--include", session="a" * 58), chat("--branch", "T-c3", session="s-r2-r5"), chat("--desfijar", {"COLUMNS": "40", "FORCE_COLOR": "1"}), ["chat", "web", "one"], ["chat", "nobody", "año: 1", "--include"]]
         refused = [chat("--branch", "T-c4"), chat("--title", "New", "--branch", "T-none"), chat("--title", " "), chat("--title", "x" * 81), chat("--pin", "--unpin"), chat("--branch", "c1"), chat(session="a/b"), ["chat", "shop"], chat("--export", "@/out.md"), chat("--export", "@/out.md")]
-        self.compare({"steps": steps, "sql": turns}, {"steps": steps, "sql": turns, "config": {"language": "es"}}, {"steps": [[*step, ENGINE] for step in refused], "sql": turns})
+        self.compare({"steps": steps, "sql": turns}, {"steps": steps, "sql": turns, "config": {"language": "es"}}, {"steps": refused, "sql": turns})
 
     def test_an_accepted_answer_goes_to_the_brief(self):
         for n, (task, value, expected) in enumerate((("T-done", "accepted", True), ("T-done", "rejected", False), ("T-agent", "accepted", True), ("T-failed", "accepted", False), ("T-mine", "accepted", False), ("T-plan", "accepted", True))):
@@ -231,10 +232,9 @@ class TestWindow(RustServerCase):
     TURN = threading.Lock()
 
     def servers(self, *homes):
-        """The Python server, the Rust one, and the Rust one without an engine."""
+        """The Python server and the Rust one."""
         with self.TURN:                 # two that start at the same time could choose the same port
-            found = [self.start(home, rust=n > 0, engine=NO_ENGINE if n == 2 else sys.executable) for n, home in enumerate(homes)]
-        self.wait_until_ready(found[1])
+            found = [self.start(home, rust=n > 0, engine=NO_ENGINE if n else sys.executable) for n, home in enumerate(homes)]
         return found
 
     @staticmethod

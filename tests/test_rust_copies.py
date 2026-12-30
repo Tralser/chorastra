@@ -19,10 +19,10 @@ from pathlib import Path
 
 from chorastra import backup
 from chorastra.store import Store
-from tests.blackbox._harness import http_json, http_request
+from tests.blackbox._harness import http_request
 from tests.test_rust_parity import PYTHON, RUST
 from tests.test_rust_server import NO_ENGINE, RustServerCase
-from tests.test_rust_upkeep import ENGINE, SameSteps, tables
+from tests.test_rust_upkeep import SameSteps, tables
 
 KEY = "ghp_" + "a1B2" * 10
 IMAGE = b"\x89PNG not really"
@@ -219,10 +219,10 @@ class TestCopies(Zipped):
             {"steps": [back], "prepare": with_copy(add_to_copy("proyectos/other/x.md", b"new"))}, {"steps": [["backup", "restore", "missing"]]})
 
     def test_a_copy_that_cannot_be_brought_back_is_for_the_engine(self):
-        back = [["backup", "restore", OLD, "--yes", ENGINE]]
+        back = [["backup", "restore", OLD, "--yes"]]
         damaged = lambda home: (backup.folder(home) / OLD).write_bytes((backup.folder(home) / OLD).read_bytes()[:-500])
         self.compare(
-            {"steps": [["backup", "restore", ENGINE], ["backup", "restore", "chorastra-20260101-101501.zip", "--yes", ENGINE], ["backup", "restore", "../../config.json", "--yes", ENGINE], ["backup", "other", ENGINE]]},
+            {"steps": [["backup", "restore"], ["backup", "restore", "chorastra-20260101-101501.zip", "--yes"], ["backup", "restore", "../../config.json", "--yes"], ["backup", "other"]]},
             *({"steps": back, "prepare": with_copy(change)} for change in (
                 damaged, in_sql("INSERT INTO attempts(id,task_id,provider,status) VALUES('A-now','T-done','claude','queued')"), in_copy("PRAGMA user_version=0"), in_copy("ALTER TABLE attempts DROP COLUMN superseded_by"),
                 in_copy("DROP TABLE attempts"), add_to_copy("adjuntos.json", b"not json"))))
@@ -262,7 +262,7 @@ class TestExports(Zipped):
         export = lambda chat, *more: ["chat", "web", chat, *more]
         steps = [export("one", "--export", "@/one.md"), export("two", "--exportar=two.md", "--title", f"Nuevo {KEY}"), export("nobody", "--export", "@/none.md", "--pin", {"COLUMNS": "60", "FORCE_COLOR": "1"}),
                  ["chat", "odd", "año", "--export", "x.md"]]
-        refused = [export("one", "--export", "@/one.md", ENGINE), export("one", "--title", "No", "--export", "@/no/such/folder.md", ENGINE), export("one", "--title", "No", "--export", "@/other.md", "--branch", "T-none", ENGINE)]
+        refused = [export("one", "--export", "@/one.md"), export("one", "--title", "No", "--export", "@/no/such/folder.md"), export("one", "--title", "No", "--export", "@/other.md", "--branch", "T-none")]
         self.compare({"steps": [*steps, *refused], "prepare": fill_project}, {"steps": steps, "prepare": fill_project, "config": {"language": "es"}},
                      {"steps": [export("two", "--export", "@/two.md", "--branch", "T-two", "--include")], "prepare": fill_project})
 
@@ -270,10 +270,10 @@ class TestExports(Zipped):
         project = lambda name, *more: ["project", name, *more]
         steps = [project("web", "--export-bundle", "@/web.zip"), project("web", "--export-bundle", "@/web.zip", "--yes"), project("web", "--exportar-paquete=./b.zip", "--si", {"COLUMNS": "46", "FORCE_COLOR": "1"}),
                  project("star", "--export-bundle", "@/star.zip"), project("other", "--import-bundle", "@/web.zip"), project("other", "--importar-paquete", "@/web.zip"), project("web", "--import-bundle", "@/web.zip")]
-        refused = [project("web", "--export-bundle", "@/web.zip", "--yes", ENGINE), project("star", "--export-bundle", "@/star.zip", "--yes", ENGINE), project("web", "--import-bundle", "@/none.zip", ENGINE), project("web", "--import-bundle", "@/data/config.json", ENGINE)]
+        refused = [project("web", "--export-bundle", "@/web.zip", "--yes"), project("star", "--export-bundle", "@/star.zip", "--yes"), project("web", "--import-bundle", "@/none.zip"), project("web", "--import-bundle", "@/data/config.json")]
         chosen = "INSERT INTO project_model_preferences VALUES('web','chat','{\"providers\": [\"mine\"], \"model\": \"\"}')"
         self.compare({"steps": [*steps, *refused], "prepare": fill_project}, {"steps": steps[:5], "prepare": fill_project, "config": {"language": "es"}},
-                     {"steps": [*steps[:2], [*steps[4], ENGINE]], "prepare": lambda home: (fill_project(home), in_sql(chosen)(home))})
+                     {"steps": [*steps[:2], [*steps[4]]], "prepare": lambda home: (fill_project(home), in_sql(chosen)(home))})
 
     def test_what_somebody_else_wrote_is_checked(self):
         chat = lambda *turns, **more: [{"session": "s", "turns": list(turns)} | more]
@@ -287,12 +287,12 @@ class TestExports(Zipped):
             {"brief.md": "lost\n## Goal\r\nx\n", "instructions.md": "a\r\nb", "knowledge/a.md": "a\r\nb", "knowledge/b/c.md": "x", "knowledge/secret.md": "x", "knowledge/c.md": f"password = '{KEY}'", "knowledge/d.md": b"\xff", "knowledge/e.md": "", "knowledge/f.exe": "x", "other.txt": "x"},
             {"brief.md": "x" * 5000, "templates.json": [{"name": " Uno ", "body": f"b {KEY}"}, {"name": "uno", "body": "other"}, {"name": "Año", "body": "x"}]}, {"brief.md": " "}, {}]
         wrong = [
-            {"manifest.json": None}, {"manifest.json": {"format": "other", "schema_version": 1}}, {"manifest.json": {"format": "chorastra-project-bundle", "schema_version": 2}}, {"notes.json": {}}, {"notes.json": "["}, {"chats.json": {}},
+            {"manifest.json": None}, {"manifest.json": {"format": "other", "schema_version": 1}}, {"manifest.json": {"format": "chorastra-project-bundle", "schema_version": 2}}, {"notes.json": {}}, {"chats.json": {}},
             {"chats.json": chat(turn(), title="x" * 90)}, {"../a.md": "x"}, {"a:b": "x"}, {"instructions.md": "/home/a " * 2600}, {"templates.json": [{"name": "", "body": "x"}]}, {"templates.json": [5]}, {"instructions.md": b"\xff"}, {"big.txt": b"0" * (10 * 1024 * 1024 + 1)},
             {f"f{n}": "x" for n in range(201)}, {"model_preferences.json": {"chat": {"providers": ["mine"]}, "odd": 1}}]
         put = lambda files: {"files": {"b.zip": bundle(**files)}}
         step = ["project", "new", "--import-bundle", "@/b.zip"]
-        self.compare(*({"steps": [step, step], **put(files)} for files in fine), *({"steps": [[*step, ENGINE]], **put(files)} for files in wrong))
+        self.compare(*({"steps": [step, step], **put(files)} for files in fine), *({"steps": [[*step]], **put(files)} for files in wrong))
 
 
 class TestWindow(RustServerCase):
@@ -300,9 +300,8 @@ class TestWindow(RustServerCase):
         zipped = bundle(**{"notes.json": [{"kind": "rule", "text": "a"}], "chats.json": [{"session": "s", "turns": [{"objective": "hi", "created_at": 5}]}]})
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             keep, last = SameSteps("compare"), time.strftime("chorastra-%Y%m%d-%H%M%S.zip", time.localtime(time.time() - 60))      # recent: the app makes no other by itself
-            homes = [keep.start(Path(folder).resolve() / str(n), {"config": {"quota_auto_s": 0}, "prepare": with_copy(name=last)}) for n in range(3)]
-            servers = [self.start(home, rust=n > 0, engine=NO_ENGINE if n == 2 else sys.executable) for n, home in enumerate(homes)]
-            self.wait_until_ready(servers[1])
+            homes = [keep.start(Path(folder).resolve() / str(n), {"config": {"quota_auto_s": 0}, "prepare": with_copy(name=last)}) for n in range(2)]
+            servers = [self.start(home, rust=n > 0, engine=NO_ENGINE if n else sys.executable) for n, home in enumerate(homes)]
             asks = [("/api/export?project=web&session=one", None), ("/api/export?project=od%20d&session=nobody", None), ("/api/project-bundle/preview?project=web", None), ("/api/project-bundle/preview?project=web&exclude=chats,%20templates,odd,knowledge", None),
                     ("/api/project-bundle?project=web&confirm=1", None), ("/api/project-bundle?project=web&confirm=1&exclude=chats,templates,preferences", None), ("/api/backup", None), ("/api/project-bundle/import?project=new", zipped), ("/api/project-bundle/import", zipped),
                     ("/api/backup", {"action": "now"}), ("/api/backup", {"action": "restore", "name": last, "confirm": True}), ("/api/backup", None), ("/api/sessions", None)]
@@ -323,15 +322,14 @@ class TestWindow(RustServerCase):
                 return text
             for path, body in asks + refused:
                 with self.subTest(path=path, body=body):
-                    said = [answer(n, path, body) for n in range(3)]
+                    said = [answer(n, path, body) for n in range(2)]
                     self.assertEqual(said[1], said[0])
-                    self.assertEqual(said[2], said[0])
                     self.assertEqual(said[0].startswith("[200,"), (path, body) in asks, said[0])
             left = []
             for n, home in enumerate(homes):
                 with closing(sqlite3.connect(home / "chorastra.db")) as c:
                     left.append(without(n, [tables(c)[name] for name in ("tasks", "attempts", "notes", "session_meta")]))
-            self.assertEqual(left[1:], left[:1] * 2)
+            self.assertEqual(left[1], left[0])
 
 
 if __name__ == "__main__":

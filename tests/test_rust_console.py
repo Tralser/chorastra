@@ -275,9 +275,8 @@ class TestRedirectedParity(unittest.TestCase):
             self.assertNotIn("Unknown command", rust_all["out"])
             self.assertNotIn("Comando desconocido", rust_all["out"])
 
-    def test_engine_fallback_and_refusals_keep_console_open(self):
-        # Commands whose refusals delegate to Python (/undo with no checkpoint, same-provider /audit) must
-        # print the exact Python refusal and leave the Rust console open for subsequent commands.
+    def test_refusals_keep_console_open(self):
+        # What cannot be done (/undo with no checkpoint, same-provider /audit) is explained and the console stays open.
         for lang in ("en", "es"):
             results = []
             for is_rust in (False, True):
@@ -517,26 +516,6 @@ class TestCtrlC(unittest.TestCase):
             self.assertIn("eco:again", out.decode("utf-8", "replace"))
             with closing(sqlite3.connect(home / "chorastra.db")) as conn:
                 self.assertEqual([row[0] for row in conn.execute("SELECT status FROM tasks ORDER BY rowid")], ["cancelled", "completed"])
-
-    def test_it_stops_only_the_command_that_the_engine_is_running(self):
-        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td, tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as other:
-            home, engine = Path(td).resolve(), Path(other)
-            init_home(home, language="en")
-            started = engine / "started"
-            (engine / "sitecustomize.py").write_text(
-                "import os, pathlib, time\npathlib.Path(os.environ['STARTED']).touch()\ntime.sleep(60)\n", encoding="utf-8")
-            process = self.start(home, "fake", STARTED=str(started), PYTHONPATH=f"{engine}{os.pathsep}{ROOT}")
-            self.write(process, "/list x\n")      # the engine explains what is wrong with it
-            deadline = time.monotonic() + 20
-            while not started.exists():
-                self.assertLess(time.monotonic(), deadline)
-                time.sleep(0.05)
-            self.press(process)
-            self.write(process, "hello\n/exit\n")
-            out, _ = process.communicate(timeout=30)
-            self.assertEqual(process.returncode, 0)
-            self.assertIn("eco:hello", out.decode("utf-8", "replace"))
-
 
 @unittest.skipIf(os.name == "nt", "needs a POSIX pseudo-terminal")
 @unittest.skipUnless(RUST.is_file(), "Release Rust binary is not built")

@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use super::ask::Notes;
 use super::ask_args::EFFORTS;
 use super::review::broken;
-use super::{print, refuse, show};
+use super::{print, show};
 use crate::agent::tests::{Tests, python};
 use crate::config;
 use crate::db::Error;
@@ -27,10 +27,10 @@ use crate::send::client::{Client, Content, choose_model_for_provider, native};
 use crate::send::files::{Rules, git, has_secret, real};
 use crate::send::guard::{Around, client_environment};
 use crate::send::process;
+use crate::send::process::without_window;
 use crate::send::route::{Route, Wish, route_checked};
 use crate::send::run::{self, Attempt, Task};
 use crate::send::store::{self};
-use crate::server::worker::without_window;
 use crate::session::Session;
 use crate::term::{NAME_WIDTH, Row, Theme, Tone};
 use crate::text::{is_blank, is_space, length, one_decimal};
@@ -98,9 +98,9 @@ impl<'a> DelegateArgs<'a> {
             ("--use-reserve", "reserve", false),
             ("--allow-self", "allow_self", false),
         ];
-        let given = super::given::Given::parse_raw(words, 0..=0, &known)?;
+        let given = super::given::Given::parse(words, 0..=0, &known)?;
         let most = match given.one("most") {
-            Some(raw) => Some(crate::text::parse_py_int(raw)?),
+            Some(raw) => Some(crate::text::parse_py_amount(raw)?),
             None => None,
         };
         let args = DelegateArgs {
@@ -425,8 +425,7 @@ impl Job<'_> {
                     let one = Task { id: task, home: self.home, prompt: &prompt, patience: ATTEMPT, texts: self.session.texts };
                     run::all(&one, &[Attempt { id: &attempt, client: &self.client, call }]);
                 }
-                Err(Stop::Refuse(why)) => run::fail_admission(db, task, &attempt, why),
-                Err(Stop::Defer) => run::fail_admission(db, task, &attempt, self.session.texts.get("err_unexpected").to_owned()),
+                Err(stop) => run::fail_admission(db, task, &attempt, stop.why(self.session.texts)),
             }
             let rows = db.query("SELECT status, output FROM attempts WHERE id=?", &[attempt.as_str().into()])?;
             let row = rows.first().ok_or_else(|| Error::new("no attempt"))?;
@@ -462,17 +461,14 @@ fn code_in(answer: &str) -> &str {
     BLOCK.captures(answer).and_then(|found| found.get(1)).map_or(answer, |code| code.as_str()).trim_matches('\n')
 }
 
-pub fn delegate(args: &DelegateArgs, home: &Path, is_plain: bool) -> Option<ExitCode> {
+pub fn delegate(args: &DelegateArgs, home: &Path, is_plain: bool) -> Answer<ExitCode> {
     let theme = Theme::for_stderr(is_plain);
     let mut notes = Notes { theme: &theme, lines: Vec::new() };
-    match delegate_checked(args, home, is_plain, &mut notes) {
-        Ok(code) => Some(code),
-        Err(Stop::Defer) => None,
-        Err(Stop::Refuse(why)) => {
-            notes.say();
-            Some(refuse(&why, Texts::of(config::language(home)), is_plain))
-        }
+    let done = delegate_checked(args, home, is_plain, &mut notes);
+    if done.is_err() {
+        notes.say();
     }
+    done
 }
 
 fn delegate_checked(args: &DelegateArgs, home: &Path, is_plain: bool, notes: &mut Notes) -> Answer<ExitCode> {

@@ -10,6 +10,7 @@ use crate::clock::{iso_day, midnight, now, on_calendar};
 use crate::db::Cell;
 use crate::json::{from_cell, is_set, pretty};
 use crate::outcome::{Answer, Defer, Stop};
+use crate::review::copy::Work;
 use crate::term::{Icon, NAME_WIDTH, Row, Theme, Tone};
 
 const DAY: f64 = 86_400.0;
@@ -113,7 +114,7 @@ pub fn later(session: &Session) -> Option<Vec<Map<String, Value>>> {
     rows.iter().map(|row| FIELDS.iter().zip(row).map(|(name, cell)| Some(((*name).to_owned(), from_cell(cell)?))).collect()).collect()
 }
 
-/// How many steps of a plan can run. Nothing when the plan has a form only the engine knows.
+/// How many steps of a plan can run. Nothing when the plan does not have the form of one.
 fn steps(meta: &Map<String, Value>) -> Option<usize> {
     let Some(plan) = meta.get("plan").filter(|plan| is_set(Some(plan))) else { return Some(0) };
     let Some(steps) = plan.as_object()?.get("pasos").filter(|steps| is_set(Some(steps))) else { return Some(0) };
@@ -251,21 +252,18 @@ fn build(session: &Session, now: f64, changed: Changed) -> Option<Today> {
     Some(Today { waiting, more, working, later })
 }
 
-/// The commands leave the comparison of folders to the engine.
-const UNKNOWN: Changed = &|_, _| None;
-
 pub fn cmd_today(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
     let as_json = match words {
         [] => false,
         ["--json"] => true,
-        _ => return Err(Stop::Defer),
+        _ => return Err(Stop::defer()),
     };
     let session = Session::open_checked(home)?;
-    if as_json { json(&session).defer() } else { today(&session, &Theme::for_stdout(plain)).defer() }
+    if as_json { json(&session, home).defer() } else { today(&session, home, &Theme::for_stdout(plain)).defer() }
 }
 
-pub fn json(session: &Session) -> Option<String> {
-    value(session, now(), UNKNOWN).map(|today| pretty(&today))
+pub fn json(session: &Session, home: &Path) -> Option<String> {
+    value(session, now(), &|task, _| Some(Work::has_changes(&session.db, home, task))).map(|today| pretty(&today))
 }
 
 pub fn value(session: &Session, now: f64, changed: Changed) -> Option<Value> {
@@ -292,13 +290,20 @@ fn detail(item: &Item, session: &Session) -> String {
             };
             texts.with(key, &[("provider", model_name(item.text("provider")))])
         }
+        "changes" => texts
+            .get(match item.fields["tests"].as_bool() {
+                None => "today_changes",
+                Some(true) => "today_changes_pass",
+                Some(false) => "today_changes_fail",
+            })
+            .to_owned(),
         _ => texts.get(&format!("today_{kind}")).to_owned(),
     }
 }
 
-pub fn today(session: &Session, theme: &Theme) -> Option<String> {
+pub fn today(session: &Session, home: &Path, theme: &Theme) -> Option<String> {
     let texts = &session.texts;
-    let today = build(session, now(), UNKNOWN)?;
+    let today = build(session, now(), &|task, _| Some(Work::has_changes(&session.db, home, task)))?;
     let look = Row { name_width: NAME_WIDTH, name_tone: Tone::Cream, detail_tone: Tone::Cream };
     let mut rows = Vec::new();
     for work in &today.working {

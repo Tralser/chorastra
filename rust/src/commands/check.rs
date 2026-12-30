@@ -30,11 +30,11 @@ const ABSENT: Row = Row { name_width: 12, name_tone: Tone::Muted, detail_tone: T
 
 pub fn check(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     if !words.is_empty() {
-        return Err(Stop::Defer);
+        return Err(Stop::defer());
     }
     let session = Session::open_checked(home)?;
     let theme = Theme::for_stdout(plain);
-    let around = Around::look(&session.db).defer()?;
+    let around = Around::above()?;
     let texts = session.texts;
     let models = local_models(&session).defer()?;
     let excluded = owner_rules_checked(home, "excluded_local_models")?;

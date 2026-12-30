@@ -1,4 +1,4 @@
-"""Parity tests for `/api/provider-setup`, interactive `chorastra setup`, `/api/checks`, and `/api/app-restart`.
+"""Parity tests for `/api/provider-setup`, interactive `chorastra setup` and `/api/checks`.
 
 All official clients and local model servers are simulated on isolated PATH / localhost ports so
 nothing real is ever contacted.
@@ -19,13 +19,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from chorastra import messages, permissions, project_tests
+from chorastra import permissions, project_tests
 from chorastra.store import Store
-from tests.blackbox._harness import http_json, http_request
+from tests.blackbox._harness import http_request
 from tests.test_rust_ask import install_program
 from tests.test_rust_parity import ROOT, RUST
 from tests.test_rust_ready import hide, readings, serve
-from tests.test_rust_routes import StepsCase
 from tests.test_rust_server import IGNORED, NO_ENGINE, RustServerCase
 
 STATUS_CLIENT = r'''
@@ -131,10 +130,11 @@ class TestProviderSetupRoutes(RustServerCase):
                 if n < len(steps):
                     self.assertLess(py_ans[0], 300, py_ans)
                     self.assertEqual(rs_ans, py_ans)
-                elif isinstance(body, dict) and body.get("action") == "local" and body.get("model") == "not-served:1b" and rs_ans[0] == 503:
-                    # When Ollama is unreachable, Rust defers so Python formats `err_ollama_list`.
-                    self.assertEqual(py_ans[0], 400, py_ans)
+                elif isinstance(body, dict) and body.get("action") == "local" and body.get("model") == "not-served:1b":
+                    # Without Ollama, each program describes the failed connection in its own words.
+                    self.assertEqual((py_ans[0], rs_ans[0]), (400, 400), (py_ans, rs_ans))
                     self.assertIn(b"Ollama", py_ans[1])
+                    self.assertIn(b"Ollama", rs_ans[1])
                 else:
                     self.assertEqual(py_ans[0], 400, py_ans)
                     self.assertEqual(rs_ans, py_ans)
@@ -241,7 +241,6 @@ class TestProviderSetupRoutes(RustServerCase):
         isolated2 = _isolated_client_env(self.clients, home2, STUB_MODE="ok")
         with patch.dict(os.environ, isolated2):
             srv = self.start(home2, rust=True)
-        self.wait_until_ready(srv)
         # Wait for the worker's quota reader to record a failed quota read in English.
         from chorastra import messages as _messages
         en_prefix = _messages.catalog("en")["err_claude_usage"].split("{")[0]
@@ -580,7 +579,7 @@ class TestExtractFailures(unittest.TestCase):
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
 class TestChecksRoute(RustServerCase):
-    """Compare `POST /api/checks` natively (`NO_ENGINE`) and with rejections handed to Python."""
+    """Compare `POST /api/checks` and what it refuses."""
 
     def test_checks_unconfigured_pass_fail_redaction_and_rejections(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
@@ -634,13 +633,11 @@ class TestChecksRoute(RustServerCase):
                 raw["pboolto"] = {"modo": "preguntar", "pruebas": None, "pruebas_timeout_s": True}
                 (home / "permisos.json").write_text(json.dumps(raw, indent=2), encoding="utf-8")
 
-            homes = [self.home(language="en", quota_auto_s=0) for _ in range(3)]
+            homes = [self.home(language="en", quota_auto_s=0) for _ in range(2)]
             for h in homes:
                 prepare(h)
             py_srv = self.start(homes[0], rust=False)
             rs_srv = self.start(homes[1], rust=True)
-            alone_srv = self.start(homes[2], rust=True, engine=NO_ENGINE)
-            self.wait_until_ready(rs_srv)
 
             def norm(code: int, raw: bytes) -> tuple[int, dict]:
                 data = json.loads(raw)
@@ -663,22 +660,19 @@ class TestChecksRoute(RustServerCase):
                 with self.subTest(valid=label):
                     py_code, py_body, _ = http_request(py_srv[1], "/api/checks", body=body, token=py_srv[2], timeout=30)
                     rs_code, rs_body, _ = http_request(rs_srv[1], "/api/checks", body=body, token=rs_srv[2], timeout=30)
-                    al_code, al_body, _ = http_request(alone_srv[1], "/api/checks", body=body, token=alone_srv[2], timeout=30)
-                    self.assertEqual(norm(al_code, al_body), norm(py_code, py_body))
                     self.assertEqual(norm(rs_code, rs_body), norm(py_code, py_body))
-                    parsed = json.loads(al_body)
+                    parsed = json.loads(rs_body)
                     if label == "failing_unittest_redacted":
                         self.assertFalse(parsed["ok"])
                         self.assertIn("[REDACTED]", parsed["summary"])
                         self.assertNotIn(fake_secret, parsed["summary"])
                         self.assertIn("<CHORASTRA_HOME>", parsed["summary"])
-                        self.assertNotIn(str(homes[2]), parsed["summary"])
+                        self.assertNotIn(str(homes[1]), parsed["summary"])
                     elif label == "failing_long_accents":
                         self.assertFalse(parsed["ok"])
                         self.assertLessEqual(len(parsed["summary"]), 3500)
                         self.assertTrue(parsed["summary"].endswith("[truncated]"))
 
-            # Rejections must be handed over to Python (503 on NO_ENGINE, exact matching 400 with worker).
             rejections = [
                 ("invalid_project_space", {"project": "bad project", "repo": str(repo)}),
                 ("invalid_project_dot", {"project": ".hidden", "repo": str(repo)}),
@@ -693,305 +687,8 @@ class TestChecksRoute(RustServerCase):
                 with self.subTest(rejection=label):
                     py_code, py_body, _ = http_request(py_srv[1], "/api/checks", body=body, token=py_srv[2], timeout=30)
                     rs_code, rs_body, _ = http_request(rs_srv[1], "/api/checks", body=body, token=rs_srv[2], timeout=30)
-                    al_code, al_body, _ = http_request(alone_srv[1], "/api/checks", body=body, token=alone_srv[2], timeout=30)
-                    self.assertEqual((al_code, json.loads(al_body)), (py_code, json.loads(py_body)), f"expected native refusal for {label}")
                     self.assertEqual((rs_code, json.loads(rs_body)), (py_code, json.loads(py_body)))
                     self.assertEqual(py_code, 400)
-
-
-SLOW_CLIENT = r'''
-import os, sys, time
-from pathlib import Path
-args = sys.argv[1:]
-if "login" in args and "status" in args:
-    print("someone@example.org")
-    sys.exit(0)
-if "usage" in args or "/usage" in args or "app-server" in args:
-    sys.stderr.write("usage broken\n")
-    sys.exit(1)
-ready = Path(__READY__)
-release = Path(__RELEASE__)
-ready.write_text("started", encoding="utf-8")
-deadline = time.monotonic() + 20
-while not release.exists() and time.monotonic() < deadline:
-    time.sleep(0.05)
-print('{"type":"item.completed","item":{"type":"agent_message","text":"done"}}')
-print('{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}')
-sys.exit(0)
-'''
-
-
-@unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
-class TestAppRestartRoute(RustServerCase):
-    """Compare `/api/app-restart` natively, verify real worker replacement, and block while commands run."""
-
-    def ready(self, url: str, token: str) -> dict:
-        deadline = time.monotonic() + 20
-        while time.monotonic() < deadline:
-            code, status = http_json(url, "/api/app-status", token=token)
-            self.assertEqual(code, 200)
-            if status["ready"] or status["error"]:
-                return status
-            time.sleep(0.05)
-        self.fail("the worker did not start")
-
-    @staticmethod
-    def workers(home: Path) -> set[int]:
-        return {int(p.name) for p in (home / "pids").iterdir()}
-
-    @staticmethod
-    def watched(home: Path) -> str:
-        (home / "pids").mkdir()
-        (home / "sitecustomize.py").write_text(
-            f"import os, sys\nif 'app_worker' in ' '.join(sys.orig_argv): open(os.path.join({str(home / 'pids')!r}, str(os.getpid())), 'w').close()\n",
-            encoding="utf-8",
-        )
-        return str(home)
-
-    def _seed_task(self, store: Store, home: Path, *, project: str = "general", folder: Path = ROOT,
-                   applied: list[str] | None = None, pruebas: dict | None = None,
-                   kind: str = "agent", status: str = "completed", work: Path | None = None) -> str:
-        meta: dict = {
-            "project": project,
-            "workcopy": {"work": str(work or (home / "work" / "copy")), "folder": str(folder), "rel": ""},
-        }
-        if applied is not None:
-            meta["applied"] = {"applied": applied}
-        if pruebas is not None:
-            meta["pruebas"] = pruebas
-        tid, _ = store.create_task(kind, "restart test", [], meta=meta)
-        store.set_task_status(tid, status)
-        return tid
-
-    def test_restart_non_restarting_paths_native_and_rejections_handed_over(self) -> None:
-        home_rs = self.home(language="en", quota_auto_s=0)
-        home_alone = self.home(language="en", quota_auto_s=0)
-        other_dir = home_rs.parent / "other_repo"
-        other_dir.mkdir()
-
-        def populate(home: Path) -> dict[str, str]:
-            st = Store(home / "chorastra.db")
-            permissions.set_(
-                home, "pfail",
-                pruebas=["python", "-c", "import sys; print('FAIL: broken check'); sys.exit(1)"],
-                pruebas_timeout_s=30,
-            )
-            tids = {
-                "unconf": self._seed_task(st, home, project="general", applied=["chorastra/app.py"]),
-                "fail": self._seed_task(st, home, project="pfail", applied=["chorastra/ui.py"]),
-                "not_own_file": self._seed_task(st, home, project="general", applied=["tests/test_app.py"]),
-                "not_own_ext": self._seed_task(st, home, project="general", applied=["chorastra/ui.js"]),
-                "not_own_folder": self._seed_task(st, home, project="general", folder=other_dir, applied=["chorastra/app.py"]),
-                "escape_work": self._seed_task(st, home, project="general", applied=["chorastra/app.py"], work=home.parent / "outside"),
-                "not_agent": self._seed_task(st, home, project="general", applied=["chorastra/app.py"], kind="ask"),
-                "rc_zero": self._seed_task(st, home, project="general", applied=["chorastra/app.py"], pruebas={"real": {"rc": 0}}),
-                "no_prior": self._seed_task(st, home, project="general", applied=["chorastra/app.py"]),
-            }
-            return tids
-
-        tids_rs = populate(home_rs)
-        tids_al = populate(home_alone)
-        with patch.dict(os.environ, {"PYTHONPATH": self.watched(home_rs)}):
-            _, url_rs, tok_rs = self.start(home_rs, rust=True)
-        self.ready(url_rs, tok_rs)
-        _, url_al, tok_al = self.start(home_alone, rust=True, engine=NO_ENGINE)
-
-        # Native `restart: false` (unconfigured command) answered without Python engine.
-        c_al, b_al = http_json(url_al, "/api/app-restart", method="POST", token=tok_al, body={"task": tids_al["unconf"], "confirm": True})
-        c_rs, b_rs = http_json(url_rs, "/api/app-restart", method="POST", token=tok_rs, body={"task": tids_rs["unconf"], "confirm": True})
-        self.assertEqual((c_al, b_al), (200, {"restart": False, "error": messages.text("err_restart_command", {"language": "en"})}))
-        self.assertEqual((c_rs, b_rs), (c_al, b_al))
-
-        # Native `restart: false` with failing real tests answered without Python engine and persisted to SQLite.
-        c_al, b_al = http_json(url_al, "/api/app-restart", method="POST", token=tok_al, body={"task": tids_al["fail"], "confirm": True}, timeout=30)
-        self.assertEqual(c_al, 200)
-        self.assertFalse(b_al["restart"])
-        self.assertTrue(b_al["force_allowed"])
-        self.assertEqual(b_al["error"], messages.text("err_restart_tests_failed", {"language": "en"}))
-        self.assertEqual(b_al["resultado"]["rc"], 1)
-        self.assertIn("FAIL: broken check", b_al["resultado"]["salida"])
-        # Verify DB recorded pruebas.real and agent.pruebas event.
-        st_al = Store(home_alone / "chorastra.db")
-        task_row, _ = st_al.task(tids_al["fail"])
-        self.assertEqual(json.loads(task_row["meta"])["pruebas"]["real"]["rc"], 1)
-        events = st_al.query("SELECT type, data FROM events WHERE task_id=? AND type='agent.pruebas'", (tids_al["fail"],))
-        self.assertEqual(len(events), 1)
-        self.assertEqual(json.loads(events[0]["data"]), {"alcance": "real", "rc": 1})
-
-        # Rejections must hand over to Python (503 with NO_ENGINE, 400/404 with real worker, worker NEVER restarted).
-        rejections = [
-            ("missing_confirm", {"task": tids_al["unconf"]}, {"task": tids_rs["unconf"]}, 400),
-            ("false_confirm", {"task": tids_al["unconf"], "confirm": False}, {"task": tids_rs["unconf"], "confirm": False}, 400),
-            ("missing_task", {"task": "T-does-not-exist", "confirm": True}, {"task": "T-does-not-exist", "confirm": True}, 404),
-            ("not_agent", {"task": tids_al["not_agent"], "confirm": True}, {"task": tids_rs["not_agent"], "confirm": True}, 404),
-            ("escape_work", {"task": tids_al["escape_work"], "confirm": True}, {"task": tids_rs["escape_work"], "confirm": True}, 404),
-            ("not_own_file", {"task": tids_al["not_own_file"], "confirm": True}, {"task": tids_rs["not_own_file"], "confirm": True}, 400),
-            ("not_own_ext", {"task": tids_al["not_own_ext"], "confirm": True}, {"task": tids_rs["not_own_ext"], "confirm": True}, 400),
-            ("not_own_folder", {"task": tids_al["not_own_folder"], "confirm": True}, {"task": tids_rs["not_own_folder"], "confirm": True}, 400),
-            ("force_without_prior", {"task": tids_al["no_prior"], "confirm": True, "force": True}, {"task": tids_rs["no_prior"], "confirm": True, "force": True}, 400),
-            ("force_after_pass", {"task": tids_al["rc_zero"], "confirm": True, "force": True}, {"task": tids_rs["rc_zero"], "confirm": True, "force": True}, 400),
-        ]
-        for label, body_al, body_rs, expected_code in rejections:
-            with self.subTest(rejection=label):
-                code_al, res_al = http_json(url_al, "/api/app-restart", method="POST", token=tok_al, body=body_al)
-                code_rs, res_rs = http_json(url_rs, "/api/app-restart", method="POST", token=tok_rs, body=body_rs)
-                self.assertEqual(code_al, expected_code, f"expected native refusal for {label}")
-                self.assertEqual(code_rs, expected_code)
-                norm = lambda err, home_p, tid_s: err.replace(str(home_p.parent), "<tmp>").replace(tid_s, "<tid>")
-                tid_al = str(body_al.get("task") or "")
-                tid_rs = str(body_rs.get("task") or "")
-                self.assertEqual(norm(res_al["error"], home_alone, tid_al), norm(res_rs["error"], home_rs, tid_rs))
-
-        # Active attempt in DB also rejects natively without starting or restarting any worker.
-        for home_x, url_x, tok_x, tids_x in ((home_alone, url_al, tok_al, tids_al), (home_rs, url_rs, tok_rs, tids_rs)):
-            st_x = Store(home_x / "chorastra.db")
-            _, (aid,) = st_x.create_task("ask", "running", [{"provider": "codex", "model": "m", "simulated": 1, "prompt_sha": "a", "prompt_chars": 1}])
-            with st_x.tx() as c:
-                c.execute("UPDATE attempts SET status='running' WHERE id=?", (aid,))
-            code_x, body_x = http_json(url_x, "/api/app-restart", method="POST", token=tok_x, body={"task": tids_x["unconf"], "confirm": True})
-            self.assertEqual(code_x, 400)
-            self.assertEqual(body_x["error"], messages.text("err_restart_attempts", {"language": "en"}))
-        self.assertEqual(len(self.workers(home_rs)), 0)
-
-    def test_restart_replaces_worker_and_blocks_on_running_rust_or_worker_commands(self) -> None:
-        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        self.addCleanup(tmp.cleanup)
-        tmp_dir = Path(tmp.name).resolve()
-        clients = tmp_dir / "clients"
-        clients.mkdir()
-        ready_rust = tmp_dir / "rust_ready.flag"
-        release_rust = tmp_dir / "rust_release.flag"
-        client_code = SLOW_CLIENT.replace("__READY__", repr(str(ready_rust))).replace("__RELEASE__", repr(str(release_rust)))
-        for name in ("codex", "claude", "agy"):
-            if not install_program(clients / name, client_code):
-                self.skipTest("No launcher available for simulated clients")
-
-        home = self.home(
-            language="en",
-            quota_auto_s=0,
-            allow_commercial=True,
-            auto_commercial=False,
-            providers={"codex": {"enabled": True, "data": ["public"], "auto": False}},
-            local_models=[],
-        )
-        st = Store(home / "chorastra.db")
-        permissions.set_(home, "ppass", pruebas=["python", "-c", "print('ok')"], pruebas_timeout_s=30)
-        permissions.set_(home, "pfail", pruebas=["python", "-c", "import sys; print('FAIL: x'); sys.exit(1)"], pruebas_timeout_s=30)
-        tid_pass = self._seed_task(st, home, project="ppass", applied=["chorastra/app.py"])
-        tid_fail = self._seed_task(st, home, project="pfail", applied=["chorastra/ui.py"])
-        tid_null_rc = self._seed_task(st, home, project="general", applied=["chorastra/app.py"], pruebas={"real": {"rc": None}})
-
-        env = _isolated_client_env(
-            clients,
-            home,
-            PYTHONPATH=self.watched(home),
-        )
-        # Keep Python's own directory on PATH so `python` in approved `pruebas` resolves cleanly.
-        env["PATH"] = os.pathsep.join([str(Path(sys.executable).parent), env["PATH"]])
-        with patch.dict(os.environ, env):
-            _, url, token = self.start(home, rust=True)
-        def _release_slow() -> None:
-            if tmp_dir.exists():
-                release_rust.write_text("go", encoding="utf-8")
-                time.sleep(0.4)
-        self.addCleanup(_release_slow)
-        self.ready(url, token)
-        self.assertEqual(len(self.workers(home)), 0)
-
-        # 1. Passing real tests restarts/starts the worker natively (0 -> 1).
-        code, body = http_json(url, "/api/app-restart", method="POST", token=token, body={"task": tid_pass, "confirm": True}, timeout=30)
-        self.assertEqual((code, body), (200, {"ready": True, "error": ""}))
-        self.assertEqual(len(self.workers(home)), 1)
-
-        # 2. Failing real tests does not restart, then force=True restarts (1 -> 2).
-        code, body = http_json(url, "/api/app-restart", method="POST", token=token, body={"task": tid_fail, "confirm": True}, timeout=30)
-        self.assertEqual(code, 200)
-        self.assertFalse(body["restart"])
-        self.assertEqual(len(self.workers(home)), 1)
-
-        code, body = http_json(url, "/api/app-restart", method="POST", token=token, body={"task": tid_fail, "confirm": True, "force": True}, timeout=30)
-        self.assertEqual((code, body), (200, {"ready": True, "error": ""}))
-        self.assertEqual(len(self.workers(home)), 2)
-
-        # 3. Prior rc=None (timeout/error) also allows force=True restart (2 -> 3).
-        code, body = http_json(url, "/api/app-restart", method="POST", token=token, body={"task": tid_null_rc, "confirm": True, "force": True}, timeout=30)
-        self.assertEqual((code, body), (200, {"ready": True, "error": ""}))
-        self.assertEqual(len(self.workers(home)), 3)
-
-        # 4. Active Rust-launched command (/api/ask) MUST block restart with `err_restart_commands` (not restart!).
-        code, body = http_json(
-            url, "/api/ask", method="POST", token=token,
-            body={"prompt": "wait", "providers": ["codex"], "data": "public", "project": "general", "session": "s1"},
-            timeout=30,
-        )
-        self.assertEqual((code, body), (202, {"started": True}))
-        deadline = time.monotonic() + 15
-        while not ready_rust.exists():
-            self.assertLess(time.monotonic(), deadline, "Rust-launched slow client never started")
-            time.sleep(0.05)
-
-        code, body = http_json(url, "/api/app-restart", method="POST", token=token, body={"task": tid_fail, "confirm": True, "force": True}, timeout=30)
-        self.assertEqual(code, 400)
-        self.assertEqual(body["error"], messages.text("err_restart_commands", {"language": "en"}))
-        self.assertEqual(len(self.workers(home)), 3)
-
-        # Release the Rust-launched command and wait for it to finish, then restart succeeds (3 -> 4).
-        release_rust.write_text("go", encoding="utf-8")
-        deadline = time.monotonic() + 20
-        restarted = False
-        while time.monotonic() < deadline:
-            code, body = http_json(url, "/api/app-restart", method="POST", token=token, body={"task": tid_fail, "confirm": True, "force": True}, timeout=30)
-            if code == 200 and body.get("ready") is True:
-                restarted = True
-                break
-            time.sleep(0.15)
-        self.assertTrue(restarted, "restart did not succeed after Rust-launched command finished")
-        self.assertEqual(len(self.workers(home)), 4)
-
-        # 5. Active Python-worker-launched command (`/api/later` action="now") MUST also block restart with `err_restart_commands`.
-        ready_rust.unlink(missing_ok=True)
-        release_rust.unlink(missing_ok=True)
-        code, added = http_json(
-            url, "/api/later", method="POST", token=token,
-            body={
-                "action": "add",
-                "project": "general",
-                "session": "s2",
-                "kind": "ask",
-                "body": {"prompt": "later wait", "providers": ["codex"], "data": "public", "project": "general", "session": "s2"},
-                "when": {"at": time.time() + 3600},
-            },
-            timeout=30,
-        )
-        self.assertEqual(code, 200, added)
-        code, sent = http_json(url, "/api/later", method="POST", token=token, body={"action": "now", "id": added["id"]}, timeout=30)
-        self.assertEqual((code, sent), (200, {"ok": True}))
-        deadline = time.monotonic() + 15
-        while not ready_rust.exists():
-            self.assertLess(time.monotonic(), deadline, "Worker-launched slow client never started")
-            time.sleep(0.05)
-
-        # Clear any active attempt row so only the worker's live `h.server.children` stands in the way
-        # (matching the window before an attempt is recorded, or commands without attempt rows).
-        with st.tx() as c:
-            c.execute("UPDATE attempts SET status='succeeded' WHERE status IN ('starting', 'running')")
-
-        code, body = http_json(url, "/api/app-restart", method="POST", token=token, body={"task": tid_fail, "confirm": True, "force": True}, timeout=30)
-        self.assertEqual(code, 400)
-        self.assertEqual(body["error"], messages.text("err_restart_commands", {"language": "en"}))
-        self.assertEqual(len(self.workers(home)), 4)
-
-        release_rust.write_text("go", encoding="utf-8")
-        deadline = time.monotonic() + 20
-        restarted = False
-        while time.monotonic() < deadline:
-            code, body = http_json(url, "/api/app-restart", method="POST", token=token, body={"task": tid_fail, "confirm": True, "force": True}, timeout=30)
-            if code == 200 and body.get("ready") is True:
-                restarted = True
-                break
-            time.sleep(0.15)
-        self.assertTrue(restarted, "restart did not succeed after worker-launched command finished")
-        self.assertEqual(len(self.workers(home)), 5)
 
 
 if __name__ == "__main__":

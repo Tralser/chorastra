@@ -25,7 +25,7 @@ from unittest.mock import patch
 from chorastra import chat_compaction, messages, sessions
 from chorastra.store import Store
 from tests.blackbox._harness import http_request, start_ui_server
-from tests.test_rust_ask import CLIENT, install_clients
+from tests.test_rust_ask import install_clients
 from tests.test_rust_parity import PYTHON, ROOT, RUST
 from tests.test_rust_server import NO_ENGINE, RustServerCase
 
@@ -160,7 +160,6 @@ class CompactionServerBase(RustServerCase):
             "HOME": str(self.fake_profile),
             "CHORASTRA_BIN": str(RUST) if rust else "",
             "CHORASTRA_PYTHON": engine,
-            "CHORASTRA_ENGINE": str(ROOT),
             "STUB_NOTES": str(home / "notes"),
             "STUB_RESET": self.reset,
             "STUB_REVIEW": "**VERDICT: PASS**",
@@ -838,13 +837,13 @@ class TestCompactionGenerate(CompactionServerBase):
             )
             self.assertEqual((st, json.loads(raw)["error"]), (400, messages.catalog("en")["compact_confirm"]))
 
-        # 2. Invented ticket with NO_ENGINE -> handed to Python (503) without touching anything, 0 calls
-        st, _, _ = http_request(
+        # 2. Invented ticket -> 400 compact_stale, 0 calls
+        st, raw, _ = http_request(
             url, "/api/compaction",
             body={"project": "demo", "session": "Rej", "action": "generate", "ticket": "invented-unknown-ticket", "confirm": True},
             token=token, timeout=30,
         )
-        self.assertEqual(st, 503)
+        self.assertEqual((st, json.loads(raw)["error"]), (400, messages.catalog("en")["compact_stale"]))
 
         # 3. Non-string ticket -> 400 compact_stale, 0 calls
         st, raw, _ = http_request(
@@ -1018,36 +1017,23 @@ class TestCompactionGenerate(CompactionServerBase):
         with CompactionLocalServer.lock:
             self.assertEqual(len(CompactionLocalServer.calls), 1, "Server must allow only one compaction at a time")
 
-    def test_python_issued_ticket_and_invented_ticket_handoff_through_rust_server(self) -> None:
+    def test_a_chat_with_a_non_latin_name_is_summarized(self) -> None:
         home = self.isolated_home(language="en", allow_commercial=False)
         _seed_turns(home, "demo", "星", n=3, data="synthetic")
-        server = self.start_isolated(home, rust=True, engine=sys.executable)
-        self.wait_until_ready(server)
-        _, url, token = server
+        _, url, token = self.start_isolated(home, rust=True, engine=NO_ENGINE)
 
-        # Invented ticket forwarded cleanly to Python -> 400 compact_stale, 0 calls
         with CompactionLocalServer.lock:
             CompactionLocalServer.calls.clear()
-        st, raw, _ = http_request(
-            url, "/api/compaction",
-            body={"project": "demo", "session": "星", "action": "generate", "ticket": "invented-ticket", "confirm": True},
-            token=token, timeout=30,
-        )
-        self.assertEqual((st, json.loads(raw)["error"]), (400, messages.catalog("en")["compact_stale"]))
-        with CompactionLocalServer.lock:
-            self.assertEqual(len(CompactionLocalServer.calls), 0)
-
-        # Non-Latin session name hands preview to Python -> Python issues ticket -> Rust hands generate to Python -> 200!
         st, raw, _ = http_request(
             url, "/api/compaction",
             body={"project": "demo", "session": "星", "action": "preview"},
             token=token, timeout=30,
         )
         self.assertEqual(st, 200, raw)
-        py_ticket = next(o["ticket"] for o in json.loads(raw)["options"] if o["provider"] == "mine")
+        ticket = next(o["ticket"] for o in json.loads(raw)["options"] if o["provider"] == "mine")
         st, raw, _ = http_request(
             url, "/api/compaction",
-            body={"project": "demo", "session": "星", "action": "generate", "ticket": py_ticket, "confirm": True},
+            body={"project": "demo", "session": "星", "action": "generate", "ticket": ticket, "confirm": True},
             token=token, timeout=30,
         )
         self.assertEqual(st, 200, raw)

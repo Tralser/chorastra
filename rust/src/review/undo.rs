@@ -113,7 +113,7 @@ impl Undo {
         };
         let name = match cp_val {
             Value::String(s) => s.clone(),
-            _ => return Err(Stop::Defer),
+            _ => return Err(bad()),
         };
         if name.contains('\\') || name.starts_with('/') {
             return Err(bad());

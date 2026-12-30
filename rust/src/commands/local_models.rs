@@ -32,43 +32,10 @@ pub fn models(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
         ("--style", "style", true),
         ("--vision", "vision", false),
         ("--json", "json", false),
+        ("--discover", "discover", true),
     ];
-    // Extract optional `--discover [URL]` matching argparse `nargs="?", const="__ALL__"`.
-    let mut discover_opt: Option<&str> = None;
-    let mut rest = Vec::with_capacity(words.len());
-    let mut idx = 0;
-    while idx < words.len() {
-        let word = words[idx];
-        if word == "--" {
-            rest.extend_from_slice(&words[idx..]);
-            break;
-        }
-        if word == "--discover" {
-            if let Some(&next) = words.get(idx + 1)
-                && !next.starts_with('-')
-            {
-                discover_opt = Some(next);
-                idx += 2;
-            } else {
-                discover_opt = Some("__ALL__");
-                idx += 1;
-            }
-            continue;
-        }
-        if let Some(val) = word.strip_prefix("--discover=") {
-            discover_opt = Some(val);
-            idx += 1;
-            continue;
-        }
-        rest.push(word);
-        idx += 1;
-    }
-    let given = Given::parse_raw(&rest, 0..=2, &known).defer()?;
-    if let Some(style) = given.one("style")
-        && !matches!(style, "ollama" | "openai")
-    {
-        return Err(Stop::Defer);
-    }
+    let given = Given::parse(words, 0..=2, &known).defer()?;
+    let discover_opt = given.one_or("discover", "__ALL__");
     let session = Session::open_checked(home)?;
     let all = local_models(&session).defer()?;
     let raw_action = given.places.first().copied();
@@ -214,7 +181,7 @@ fn with_one_more(session: &Session, home: &Path, mut all: Vec<Value>, model: &st
     };
     all.push(json!({"name": name, "url": url, "model": model, "style": style, "vision": given.has("vision")}));
     if !session.settings.get("local_models").is_none_or(Value::is_array) {
-        return Err(Stop::Defer);
+        return Err(Stop::defer());
     }
     Ok((all, name))
 }
@@ -257,7 +224,7 @@ fn keep(session: &Session, home: &Path, models: Vec<Value>) -> Option<()> {
     save(&path, settings)
 }
 
-/// Ask a model for two letters. Nothing for a failure that only the engine can put into words.
+/// Ask a model for two letters. Nothing for a model without an address.
 fn tried(model: &Value, texts: &Texts) -> Option<Value> {
     let field = |name: &str| model[name].as_str();
     let (url, style) = (field("url")?, field("style")?);

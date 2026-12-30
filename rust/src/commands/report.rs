@@ -29,7 +29,7 @@ pub fn cmd_report(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
         ("--since", "since", true),
         ("--desde", "since", true),
     ];
-    let given = Given::parse_raw(words, 0..=0, &known).defer()?;
+    let given = Given::parse(words, 0..=0, &known).defer()?;
     let mut days = match given.one("days") {
         Some(raw) => Some(parse_py_float(raw).defer()?),
         None => None,
@@ -111,7 +111,7 @@ fn usage_by_provider(db: &Db, since: f64) -> Option<Map<String, Value>> {
             continue;
         }
         for (n, field) in FIELDS.iter().enumerate() {
-            match reported(&usage, field)? {
+            match reported(&usage, field) {
                 Some(amount) => one.sums[n] += amount,
                 None => one.missing[n] += 1,
             }
@@ -177,7 +177,8 @@ fn build_for(session: &Session, length: f64, days: Value) -> Option<Value> {
         match row[1] {
             Cell::Null => {}
             Cell::Int(tokens) => drop(paid_input.insert(row[0].text().to_owned(), tokens)),
-            _ => return None,
+            Cell::Real(tokens) => drop(paid_input.insert(row[0].text().to_owned(), tokens.round() as i64)),
+            Cell::Text(_) => return None,
         }
     }
     let paid_input = |task: &Task| paid_input.get(&task.id).copied().unwrap_or(0);

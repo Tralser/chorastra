@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import re
 import sqlite3
 import subprocess
 import sys
@@ -29,6 +30,18 @@ WORDS = ("garden", "año", "e\u0301clair", "星の光", "🎵", "«quoted»", "a
          "line\nbreak", "\n\n", "- item", "## Title", "it’s", "…", "zero\u200bwidth", "nbsp\xa0here", "null", "50%", "{braces}")
 STATES = ("completed", "failed", "partial", "running", "queued", "waiting_quota", "cancelled", "strange")
 ANSWERS = ("succeeded", "failed", "rate_limited", "timeout", "interrupted", "cancelled", "running")
+
+
+def expected(python: list, rust: list) -> list:
+    """What the Rust program must answer to each command, given the answers of both, which end in code, output and errors. The same
+    as the engine, except where the engine breaks with a trace: there, a refusal in one line that gives a reason."""
+    def is_refusal(code, out, err):
+        text = err.decode("utf-8") if isinstance(err, bytes) else err
+        return code == 2 and not out and re.fullmatch(r"\s*\S+ (rejected|rechazado)  \S[^{}]*", text) is not None
+
+    def has_broken(code, _, err):
+        return code == 1 and (b"Traceback (most recent call last)" if isinstance(err, bytes) else "Traceback (most recent call last)") in err
+    return [theirs if has_broken(*one[-3:]) and is_refusal(*theirs[-3:]) else one for one, theirs in zip(python, rust, strict=True)]
 
 
 def fill(home: Path, seed: int, tasks: int) -> None:
@@ -116,10 +129,10 @@ def fill_details(home: Path, seed: int) -> list[str]:
 
 class Comparing(unittest.TestCase):
     """Runs the same command with both programs."""
-    def run_both(self, home, args, stdin=b"", rust_only=False, **env):
+    def run_both(self, home, args, stdin=b"", **env):
         base = {k: v for k, v in os.environ.items() if k not in ("NO_COLOR", "FORCE_COLOR", "COLUMNS", "COLORTERM", "WT_SESSION", "TERM", "TERM_PROGRAM")}
         base |= {"CHORASTRA_HOME": str(home), "PYTHONPATH": str(ROOT), "CHORASTRA_PYTHON": sys.executable, **env}
-        broken = base | {"CHORASTRA_PYTHON": "no-such-python"} if rust_only else base
+        broken = base | {"CHORASTRA_PYTHON": "no-such-python"}
         return [subprocess.run([*command, *args], input=stdin, capture_output=True, env=e, cwd=ROOT, timeout=60)
                 for command, e in ((PYTHON, base), ([str(RUST)], broken))]
 
@@ -163,22 +176,22 @@ class TestParity(Comparing):
     def test_ported_commands_give_the_same_bytes_without_the_engine(self):
         looks = ({}, {"COLUMNS": "40"}, {"COLUMNS": "57", "FORCE_COLOR": "1"}, {"COLUMNS": "150", "FORCE_COLOR": "1", "COLORTERM": "truecolor"},
                  {"COLUMNS": "400"}, {"FORCE_COLOR": "1", "NO_COLOR": "1"})
-        cases = [(home, args, {"rust_only": True, **look}) for home in self.homes.values() for look in looks
+        cases = [(home, args, {**look}) for home in self.homes.values() for look in looks
                  for args in (["list", "-n", "40"], ["sessions"])]
         big = self.homes["en", 30]
-        cases += [(big, args, {"rust_only": True}) for args in (["list"], ["list", "--pending"], ["list", "--pendientes", "-n", "2"], ["--plain", "list"],
+        cases += [(big, args, {}) for args in (["list"], ["list", "--pending"], ["list", "--pendientes", "-n", "2"], ["--plain", "list"],
                   ["list", "--plain"], ["list", "--since", "2025-10-15"], ["list", "--desde", "2025-10-15", "-n", "0"], ["sessions", "--plain"])]
         self.assert_same(cases)
 
     def test_everything_else_is_answered_by_the_engine(self):
         home = self.homes["en", 1]
-        self.assert_same([(home, args, {"rust_only": True}) for args in (
+        self.assert_same([(home, args, {}) for args in (
             ["--version"], [], ["list", "--help"], ["list", "-n", "x"], ["list", "--since", "2025-02-30"],
             ["show", "missing"], ["nonsense"], ["buscar", "año"], ["list", "--pend"],
             ["search", "a"], ["search", "--", "año"], ["search", "año", "--project", "a/b"],
             ["memory", "brief", "--budget", "-1"],
         )])
-        _, rust_bad = self.run_both(home, ["note", "show", "x"], rust_only=True)
+        _, rust_bad = self.run_both(home, ["note", "show", "x"])
         self.assertEqual((rust_bad.returncode, rust_bad.stdout), (2, b""))
         self.assertIn(b"Invalid note", rust_bad.stderr)
 
@@ -188,16 +201,16 @@ class TestParity(Comparing):
                  ["memory", "brief", "garden A15 árboles", "--budget", "600"], ["memory", "brief", "429 para", "--project", "web"], ["memory", "brief", "--project", "nobody", "--budget", "0"])
         found = (["search", "garden"], ["search", "ANO luz", "-n", "3"], ["search", '"two spaces" X'], ["search", "星の"], ["search", "arbol"], ["search", "éclair", "--project", "web"],
                  ["search", "nothing like this"], ["search", "palabra", "-n", "100"], ["search", "가 zero"], ["today", "--json"])
-        cases = [(home, list(args), {"rust_only": True, **look}) for home in self.rich for look in looks for args in fixed]
-        cases += [(home, args, {"rust_only": True, "COLUMNS": "70"}) for home in self.rich for args in found]
-        cases += [(self.homes["en", size], args, {"rust_only": True}) for size in (0, 30) for args in fixed]
-        cases += [(home, ["note", "show", str(n)], {"rust_only": True}) for home in self.rich for n in range(1, 13)]
+        cases = [(home, list(args), {**look}) for home in self.rich for look in looks for args in fixed]
+        cases += [(home, args, {"COLUMNS": "70"}) for home in self.rich for args in found]
+        cases += [(self.homes["en", size], args, {}) for size in (0, 30) for args in fixed]
+        cases += [(home, ["note", "show", str(n)], {}) for home in self.rich for n in range(1, 13)]
         self.assert_same(cases)
 
     def test_every_answer_is_drawn_the_same(self):
         looks = ({}, {"COLUMNS": "40", "FORCE_COLOR": "1"}, {"COLUMNS": "77", "FORCE_COLOR": "1", "COLORTERM": "truecolor"}, {"COLUMNS": "160", "FORCE_COLOR": "1"})
-        cases = [(home, ["show", tid], {"rust_only": True, **looks[n % len(looks)]}) for home, ids in self.rich.items() for n, tid in enumerate(ids)]
-        cases += [(home, ["show", tid, "--json"], {"rust_only": True}) for home, ids in self.rich.items() for tid in ids[:6]]
+        cases = [(home, ["show", tid], {**looks[n % len(looks)]}) for home, ids in self.rich.items() for n, tid in enumerate(ids)]
+        cases += [(home, ["show", tid, "--json"], {}) for home, ids in self.rich.items() for tid in ids[:6]]
         self.assert_same(cases)
 
     def test_changes_of_an_agent_are_compared_by_the_engine(self):
@@ -207,8 +220,9 @@ class TestParity(Comparing):
         with Store(home / "chorastra.db").tx() as c:
             meta = {"project": "web", "session": "one", "workcopy": {"work": str(home), "source": str(home)}}
             c.execute("INSERT INTO tasks(id,kind,objective,status,created_at,updated_at,meta) VALUES('T-1','agent','x','completed',?,?,?)", (time.time(), time.time(), json.dumps(meta)))
-        self.assert_same([(home, ["today"], {})])
-        self.assertNotEqual(self.run_both(home, ["today"], rust_only=True)[1].returncode, 0)
+        python, rust = self.run_both(home, ["today"])
+        self.assertEqual((python.returncode, rust.returncode), (1, 0), "a task without its first commit has nothing to compare")
+        self.assertIn(b"Nothing is waiting for you", rust.stdout)
 
     def test_settings_and_databases_it_does_not_know_go_to_the_engine(self):
         def home(name, config):
@@ -221,13 +235,13 @@ class TestParity(Comparing):
         old = home("old", '{"language": "en"}')
         with closing(sqlite3.connect(old / "chorastra.db")) as c:
             c.execute("CREATE TABLE tasks(id TEXT PRIMARY KEY)")
-        self.assert_same([(h, ["sessions"], {"rust_only": True}) for h in (*cases, old, home("fresh", '{"language": "en"}'))])
-        py_broken, rust_broken = self.run_both(home("broken", "{"), ["sessions"], rust_only=True)
+        self.assert_same([(h, ["sessions"], {}) for h in (*cases, old, home("fresh", '{"language": "en"}'))])
+        py_broken, rust_broken = self.run_both(home("broken", "{"), ["sessions"])
         self.assertEqual((rust_broken.returncode, rust_broken.stdout), (2, b""))
         self.assertEqual((py_broken.returncode, py_broken.stdout), (2, b""))
         self.assertIn(b"config.json", rust_broken.stderr)
         self.assertNotIn(b"panicked", rust_broken.stderr)
-        rust = self.run_both(old, ["sessions"], rust_only=True)[1]
+        rust = self.run_both(old, ["sessions"])[1]
         self.assertEqual(rust.returncode, 2, rust.stderr)
         self.assertNotIn(b"panicked", rust.stderr)
 
@@ -243,7 +257,7 @@ class TestParity(Comparing):
                     c.execute("INSERT INTO tasks(id,kind,objective,status,created_at,updated_at) VALUES(?,'ask','x','failed',?,?)", (f"T-{at}", at, at))
                     c.execute("INSERT INTO attempts(id,task_id,provider,status) VALUES(?,?,'claude','failed')", (f"A-{at}", f"T-{at}"))
         days = [f"2025-{day}" for day in ("09-05", "09-06", "09-07", "09-08", "04-04", "04-05", "04-06", "12-05", "12-06")]
-        self.assert_same([(home, ["list", "-n", "500", "--since", day], {"rust_only": True}) for day in days])
+        self.assert_same([(home, ["list", "-n", "500", "--since", day], {}) for day in days])
 
     def test_the_status_line_is_the_same(self):
         def status(five, week, context, model="Opus 5.6", resets=1_798_761_599):
@@ -254,7 +268,7 @@ class TestParity(Comparing):
                   '{"rate_limits": {"five_hour": {"used_percentage": 50.05}}}']
         looks = ([], {}), (["--plain"], {}), ([], {"NO_COLOR": "1"}), ([], {"COLORTERM": "truecolor"})
         homes = [self.homes[language, 1] for language in ("en", "es")]
-        self.assert_same([(home, ["statusline", "claude", *flags], {"stdin": text.encode(), "rust_only": True, **env})
+        self.assert_same([(home, ["statusline", "claude", *flags], {"stdin": text.encode(), **env})
                           for home in homes for text in inputs for flags, env in looks])
 
     def test_the_status_line_keeps_the_same_readings(self):

@@ -17,7 +17,7 @@ use crate::text::is_space;
 const KNOWN: [Known; 4] = [("--approve", "approve", true), ("--aprobar", "approve", true), ("--yes", "yes", false), ("--si", "yes", false)];
 
 pub fn init(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
-    let given = Given::parse_raw(words, 1..=1, &KNOWN).defer()?;
+    let given = Given::parse(words, 1..=1, &KNOWN).defer()?;
     config::checked(home)?;
     let texts = Texts::of(config::language(home));
     let root = resolve_folder(Path::new(given.places[0])).defer()?;
@@ -38,12 +38,8 @@ pub fn init(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
         let rules = Rules::read_checked(home)?;
         match apply(&root, &fresh, &approved, &rules, texts) {
             Ok(outcomes) => Some(outcomes),
-            Err(ApplyError::HandOver) => return Err(Stop::Defer),
             Err(ApplyError::Policy(why)) => return Err(Stop::Refuse(why)),
-            Err(ApplyError::Io(why)) => {
-                eprintln!("{why}");
-                return Ok(ExitCode::from(1));
-            }
+            Err(ApplyError::Io(why)) => return Err(Stop::refuse(texts, "err_unexpected", &[("detail", &why)])),
         }
     } else {
         None
@@ -97,11 +93,6 @@ fn parse_approve_tokens(raw: &str, texts: &Texts) -> Answer<Vec<String>> {
     Ok(out)
 }
 
-#[cfg(test)]
-fn parse_approve(raw: &str, texts: &Texts) -> Answer<BTreeSet<usize>> {
-    parse_approve_tokens(raw, texts)?.into_iter().map(|s| s.parse::<usize>().defer()).collect()
-}
-
 fn render(diag: &Diagnosis, texts: &Texts, theme: &Theme) -> Vec<String> {
     let status_label = texts.get(diag.status_key());
     let status_tone = if diag.status == "ordenada" { Tone::Cyan } else { Tone::Warn };
@@ -146,10 +137,11 @@ mod tests {
     #[test]
     fn approve_list_accepts_digits_and_rejects_noise() {
         let texts = Texts::of("en");
-        assert_eq!(parse_approve("1", texts), Ok(BTreeSet::from([1])));
-        assert_eq!(parse_approve(" 1 , 3 , 1 ", texts), Ok(BTreeSet::from([1, 3])));
+        let approved = |raw: &str| parse_approve_tokens(raw, texts).map(|items| items.join(" "));
+        assert_eq!(approved("1").as_deref(), Ok("1"));
+        assert_eq!(approved(" 1 , 13 , 3 , 01 ").as_deref(), Ok("1 3 13"));
         for bad in ["", " ", "1,x", ",1", "1,", "-1", "1.0", "١"] {
-            assert!(matches!(parse_approve(bad, texts), Err(Stop::Refuse(_))), "{bad:?}");
+            assert!(matches!(approved(bad), Err(Stop::Refuse(_))), "{bad:?}");
         }
     }
 }

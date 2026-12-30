@@ -62,12 +62,12 @@ class TestCommit(test_rust_agent.Launching):
             hook.write_bytes(b"#!/bin/sh\nexit 1\n")
             hook.chmod(0o755)
         self.compare(
-            {"steps": [agent(), yes, ["commit-task", "#0"]], "env": env, "codes": [0, 2, 2], "engine": True},
-            {"steps": [*done, yes, yes, ["commit-task", "#0"]], "env": env, "codes": [0, 0, 0, 2, 2], "engine": True},
-            {"steps": [*done, yes], "env": env, "git": False, "codes": [0, 0, 2], "engine": True},
-            {"steps": [*done, yes], "env": env | {"GIT_CONFIG_GLOBAL": str(broken)}, "codes": [0, 0, 2], "engine": True},
-            {"steps": [*done, ["commit-task", "#0", "--yes", "--message", "x\nco-authored-by: me"], ["commit-task", "#0", "--yes", "--message", " "], ["commit-task", "#0", "--yes"]], "env": env, "codes": [0, 0, 2, 2, 2], "engine": True},
-            {"steps": [*done, yes], "env": env, "before": stage, "codes": [0, 0, 2], "engine": True},
+            {"steps": [agent(), yes, ["commit-task", "#0"]], "env": env, "codes": [0, 2, 2]},
+            {"steps": [*done, yes, yes, ["commit-task", "#0"]], "env": env, "codes": [0, 0, 0, 2, 2]},
+            {"steps": [*done, yes], "env": env, "git": False, "codes": [0, 0, 2]},
+            {"steps": [*done, yes], "env": env | {"GIT_CONFIG_GLOBAL": str(broken)}, "codes": [0, 0, 2]},
+            {"steps": [*done, ["commit-task", "#0", "--yes", "--message", "x\nco-authored-by: me"], ["commit-task", "#0", "--yes", "--message", " "], ["commit-task", "#0", "--yes"]], "env": env, "codes": [0, 0, 2, 2, 2]},
+            {"steps": [*done, yes], "env": env, "before": stage, "codes": [0, 0, 2]},
             {"steps": [["agent", "@/src", "Change RATE", "-p", "claude", "--project", "web"], done[1], yes], "env": ME | {"STUB_ANSWER": "deep/tax.py\n<<<<<<< SEARCH\nRATE = 2\n=======\nRATE = 3\n>>>>>>> REPLACE\n"}},
             {"steps": [*done, yes], "env": env, "before": {0: refuse}},
         )
@@ -111,9 +111,9 @@ class TestDuel(test_rust_plans.Measured):
     def test_nobody_starts_unless_all_can(self):
         duel = lambda *more: ["duel", "@/", "Round it", "--project", "web", *more]
         self.compare(
-            {"steps": [duel("-p", "claude"), duel("-p", "claude", "-p", "claude"), duel("-p", "claude", "-p", "nobody"), duel("-p", "claude", "-p", "mine", "--data", "work")], "codes": [2] * 4, "engine": True},
-            {"steps": [duel("-p", "mine", "-p", "claude")], "env": {"STUB_SIGNED_OUT": "claude"}, "codes": [2], "engine": True},
-            {"steps": [["duel", "@/no", "Round it", "-p", "mine", "-p", "agy"]], "codes": [2], "engine": True},
+            {"steps": [duel("-p", "claude"), duel("-p", "claude", "-p", "claude"), duel("-p", "claude", "-p", "nobody"), duel("-p", "claude", "-p", "mine", "--data", "work")], "codes": [2] * 4},
+            {"steps": [duel("-p", "mine", "-p", "claude")], "env": {"STUB_SIGNED_OUT": "claude"}, "codes": [2]},
+            {"steps": [["duel", "@/no", "Round it", "-p", "mine", "-p", "agy"]], "codes": [2]},
         )
 
 
@@ -173,7 +173,7 @@ class TestDelegate(test_rust_plans.Measured):
     def test_what_cannot_be_done_is_for_the_engine(self):
         def do(*more, file="shop.py", function="total", tests="python -c 1", provider="mine"):
             return ["delegate", "--repo", "@/.", "--file", file, "--function", function, "--instruction", "Add", "--tests", tests, "-p", provider, *more]
-        case = lambda *steps, **more: {"steps": list(steps), "files": FILES | {"secrets/a.py": b"def total(): pass\n", "key.py": b"def total():\n    password = 'hunter2hunter2'\n"}, "codes": [2] * len(steps), "engine": True, "answer": RIGHT, **more}
+        case = lambda *steps, **more: {"steps": list(steps), "files": FILES | {"secrets/a.py": b"def total(): pass\n", "key.py": b"def total():\n    password = 'hunter2hunter2'\n"}, "codes": [2] * len(steps), "answer": RIGHT, **more}
         self.compare(
             case(do(function="nothing"), do(file="bad.py"), do(file="no.py"), do(file="../x.py"), do(file="secrets/a.py")),
             case(do(tests="no-such-program x"), do("--test-hint", "no.py"), do(tests="bash -c 1"), do(tests="python 'x"), do("--base", "abc"), do("--test-hint", "secrets/a.py"), do("--data", "work")),

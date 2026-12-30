@@ -1,38 +1,35 @@
 //! The settings of a project, and the models chosen for it, as the window shows them and changes them.
 
-use crate::chats;
 use crate::db::Cell;
-use crate::engine;
 use crate::json::is_set;
+use crate::outcome::Defer;
+use crate::outcome::{py_repr_value, py_text};
 use crate::permissions;
+use crate::place;
 use crate::plan::roles::Roles;
 use crate::plans::{self, Provider};
+use crate::preferences;
 use crate::send::project::NOTES_BUDGET;
-use crate::server::http::Response;
 use crate::session::Session;
 use crate::text::is_space;
 use serde_json::{Map, Value, json};
-use std::collections::HashSet;
 use std::path::Path;
 
 const LATEST_TESTS_SQL: &str = "SELECT json_extract(meta, '$.pruebas') FROM tasks WHERE kind='agent' \
     AND COALESCE(json_extract(meta, '$.project'), json_extract(meta, '$.proyecto'), 'general')=? \
     AND json_type(meta, '$.pruebas')='object' ORDER BY updated_at DESC LIMIT 1";
 const PREFERENCES_SQL: &str = "SELECT mode, selection FROM project_model_preferences WHERE project = ?";
-const DELETE_PREFERENCE_SQL: &str = "DELETE FROM project_model_preferences WHERE project = ? AND mode = ?";
-const SAVE_PREFERENCE_SQL: &str = "INSERT INTO project_model_preferences VALUES (?, ?, ?) \
-    ON CONFLICT(project, mode) DO UPDATE SET selection = excluded.selection";
 
 pub fn read(session: &Session, home: &Path, project: &str) -> super::ApiAnswer<Value> {
     if project.is_empty() {
         return Err(super::ApiErr::bad(session.texts, "err_project_needed", &[]));
     }
-    permissions::check_project(home, project).map_err(super::ApiErr::from_stop)?;
-    let test_results = latest_tests(session, project).ok_or(super::ApiErr::Defer)?;
-    let rules = permissions::of(&permissions::read_checked(home).map_err(super::ApiErr::from_stop)?, project);
+    permissions::check_project(home, project)?;
+    let test_results = latest_tests(session, project).defer()?;
+    let rules = permissions::of(&permissions::read_checked(home)?, project);
     let modes: Vec<&str> = permissions::MODES.iter().map(|(_, stored)| *stored).collect();
-    let roles = Roles::of_checked(home, project).map_err(super::ApiErr::from_stop)?;
-    let providers = plans::providers_checked(session, home).map_err(super::ApiErr::from_stop)?;
+    let roles = Roles::of_checked(home, project)?;
+    let providers = plans::providers_checked(session, home)?;
     let mut provider_names: Vec<&str> = providers.iter().map(|provider| provider.name.as_str()).collect();
     provider_names.sort_unstable();
     let mut local_providers: Vec<&str> =
@@ -44,8 +41,8 @@ pub fn read(session: &Session, home: &Path, project: &str) -> super::ApiAnswer<V
         .cloned()
         .unwrap_or_else(|| Value::String(String::new()));
     let budget = session.settings.get("session_budget").cloned().unwrap_or_else(|| Value::String("normal".to_owned()));
-    let version = engine::version();
-    let preferences = model_preferences(session, project).ok_or(super::ApiErr::Defer)?;
+    let version = place::version();
+    let preferences = model_preferences(session, project).defer()?;
     Ok(json!({
         "project": project,
         "test_results": test_results,
@@ -61,12 +58,7 @@ pub fn read(session: &Session, home: &Path, project: &str) -> super::ApiAnswer<V
     }))
 }
 
-pub fn write(home: &Path, body: &[u8]) -> Option<Response> {
-    super::to_response(write_inner(home, body))
-}
-
-fn write_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
-    let body: Map<String, Value> = serde_json::from_slice(body).ok().ok_or(super::ApiErr::Defer)?;
+pub fn write(home: &Path, body: &Map<String, Value>) -> super::ApiAnswer<Value> {
     let session = super::open_session(home)?;
     let texts = session.texts;
     let project = match body.get("project").and_then(Value::as_str) {
@@ -76,23 +68,22 @@ fn write_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
     let has_permissions = ["modo", "umbral_tokens", "pruebas", "pruebas_timeout_s"].iter().any(|key| body.contains_key(*key));
     let has_orchestration = body.contains_key("cadena") || body.contains_key("ejecutores");
     let has_auxiliary = body.contains_key("auxiliary_model");
-    let providers = plans::providers_checked(&session, home).map_err(super::ApiErr::from_stop)?;
+    let providers = plans::providers_checked(&session, home)?;
     if has_permissions {
-        let valid = permissions::check_project(home, project).map_err(super::ApiErr::from_stop)?;
-        let (all, rules) = prepare_permissions(home, valid, &body, texts)?;
+        let valid = permissions::check_project(home, project)?;
+        let (all, rules) = prepare_permissions(home, valid, body, texts)?;
         permissions::save(home, all, valid, &rules).map_err(|e| super::ApiErr::unexpected(texts, e))?;
     }
     if has_orchestration {
         let chain = optional_names(body.get("cadena"), "cadena", texts)?;
         let executors = optional_names(body.get("ejecutores"), "ejecutores", texts)?;
         let known: Vec<&str> = providers.iter().map(|provider| provider.name.as_str()).collect();
-        Roles::change_checked(home, project, chain.as_deref(), executors.as_deref(), &known)
-            .map_err(super::ApiErr::from_stop)?
+        Roles::change_checked(home, project, chain.as_deref(), executors.as_deref(), &known)?
             .map_err(|e| super::ApiErr::unexpected(texts, e))?;
     }
     if has_auxiliary {
         let stored = prepare_auxiliary(&session, home, &providers, &body["auxiliary_model"], texts)?;
-        crate::commands::settings::save(&home.join("config.json"), stored).ok_or(super::ApiErr::Defer)?;
+        crate::commands::settings::save(&home.join("config.json"), stored).defer()?;
     }
     if !has_permissions && !has_orchestration && !has_auxiliary {
         return Err(super::ApiErr::bad(texts, "err_nothing", &[]));
@@ -105,27 +96,18 @@ fn write_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
 }
 
 /// How many characters the notes of a project may take in a question. None is the usual amount.
-pub fn change_notes_budget(home: &Path, asked: &Map<String, Value>) -> Option<Response> {
-    super::to_response(change_notes_budget_inner(home, asked))
-}
-
-fn change_notes_budget_inner(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value> {
+pub fn change_notes_budget(home: &Path, body: &Map<String, Value>) -> super::ApiAnswer<Value> {
     let texts = crate::messages::Texts::of(crate::config::language(home));
-    let raw_proj = match asked.get("project") {
-        None | Some(Value::Null) => "general",
-        Some(Value::String(s)) if s.is_empty() => "general",
-        Some(Value::String(s)) => s.trim_matches(is_space),
-        Some(_) => return Err(super::ApiErr::Defer),
-    };
-    let budget = match asked.get("memory_budget") {
+    let named = Some(py_text(body.get("project"))).filter(|named| !named.is_empty()).unwrap_or_else(|| "general".into());
+    let budget = match body.get("memory_budget") {
         None | Some(Value::Null) => None,
         Some(value) => match value.as_i64().filter(|budget| (300..=12_000).contains(budget)) {
             Some(budget) => Some(budget),
             None => return Err(super::ApiErr::bad(texts, "err_memory_budget_range", &[])),
         },
     };
-    let project = permissions::check_project(home, raw_proj).map_err(super::ApiErr::from_stop)?;
-    let all = permissions::read_checked(home).map_err(super::ApiErr::from_stop)?;
+    let project = permissions::check_project(home, named.trim_matches(is_space))?;
+    let all = permissions::read_checked(home)?;
     let mut rules = permissions::of(&all, project);
     match budget {
         Some(budget) => rules.insert("memory_budget".to_owned(), budget.into()),
@@ -135,90 +117,17 @@ fn change_notes_budget_inner(home: &Path, asked: &Map<String, Value>) -> super::
     Ok(json!({"ok": true, "project": project, "memory_budget": budget.unwrap_or(NOTES_BUDGET)}))
 }
 
-/// Any non-empty model name is left to the engine to verify against its live catalog.
-pub fn prefer(home: &Path, body: &[u8]) -> Option<Response> {
-    super::to_response(prefer_inner(home, body))
-}
-
-fn prefer_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
-    let body: Map<String, Value> = serde_json::from_slice(body).ok().ok_or(super::ApiErr::Defer)?;
+/// Keep the models that the user chose for a project and a mode.
+pub fn prefer(home: &Path, body: &Map<String, Value>) -> super::ApiAnswer<Value> {
     let session = super::open_session(home)?;
     let texts = session.texts;
-    let invalid = || super::ApiErr::bad(texts, "model_pref_invalid", &[]);
-    let Some(selection) = body.get("selection") else {
-        return Err(invalid());
+    let word = |name: &str| body.get(name).and_then(Value::as_str).unwrap_or_default();
+    let (project, mode) = (word("project"), word("mode"));
+    let providers = plans::providers_checked(&session, home)?;
+    let Some(choice) = body.get("selection").filter(|choice| preferences::is_valid(&providers, project, mode, choice)) else {
+        return Err(super::ApiErr::bad(texts, "model_pref_invalid", &[]));
     };
-    let project = body.get("project").and_then(Value::as_str).unwrap_or("");
-    if !chats::is_name(project) {
-        return Err(invalid());
-    }
-    let Some(mode) = body.get("mode").and_then(Value::as_str).filter(|m| matches!(*m, "chat" | "council" | "audit" | "plan" | "agente"))
-    else {
-        return Err(invalid());
-    };
-    if selection.is_null() {
-        session
-            .db
-            .query(DELETE_PREFERENCE_SQL, &[Cell::from(project), Cell::from(mode)])
-            .map_err(|e| super::ApiErr::unexpected(texts, e))?;
-        return Ok(json!({"saved": true}));
-    }
-    let Some(chosen) = selection.as_object() else {
-        return Err(invalid());
-    };
-    if chosen.keys().any(|key| !matches!(key.as_str(), "providers" | "model" | "auditor" | "auditor_model")) {
-        return Err(invalid());
-    }
-    let registry = plans::providers_checked(&session, home).map_err(super::ApiErr::from_stop)?;
-    let Some(selected) =
-        chosen.get("providers").and_then(Value::as_array).and_then(|arr| arr.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
-    else {
-        return Err(invalid());
-    };
-    let (minimum, maximum) = match mode {
-        "council" => (2, 6),
-        "plan" => (1, 6),
-        "agente" => (1, 3),
-        _ => (1, 1),
-    };
-    if !(minimum..=maximum).contains(&selected.len()) {
-        return Err(invalid());
-    }
-    let mut seen = HashSet::new();
-    for name in &selected {
-        let Some(provider) = registry.iter().find(|provider| provider.name == *name) else {
-            return Err(invalid());
-        };
-        if !seen.insert(*name) {
-            return Err(invalid());
-        }
-        if mode == "agente" && !matches!(*name, "agy" | "claude" | "codex") && provider.commercial {
-            return Err(invalid());
-        }
-    }
-    let optional_text = |field: &str| match chosen.get(field) {
-        None => Ok(""),
-        Some(Value::String(s)) => Ok(s.as_str()),
-        Some(_) => Err(invalid()),
-    };
-    let model = optional_text("model")?;
-    let auditor = optional_text("auditor")?;
-    let auditor_model = optional_text("auditor_model")?;
-    if !model.is_empty() || !auditor_model.is_empty() {
-        return Err(super::ApiErr::Defer);
-    }
-    if mode == "audit" {
-        if !registry.iter().any(|provider| provider.name == auditor) || auditor == *selected.first().ok_or_else(invalid)? {
-            return Err(invalid());
-        }
-    } else if !auditor.is_empty() {
-        return Err(invalid());
-    }
-    let encoded = crate::json::ascii_line(selection);
-    session
-        .db
-        .query(SAVE_PREFERENCE_SQL, &[Cell::from(project), Cell::from(mode), Cell::Text(encoded)])
-        .map_err(|e| super::ApiErr::unexpected(texts, e))?;
+    preferences::save(&session.db, project, mode, choice).map_err(|error| super::ApiErr::unexpected(texts, error))?;
     Ok(json!({"saved": true}))
 }
 
@@ -250,7 +159,7 @@ fn prepare_permissions(
     body: &Map<String, Value>,
     texts: &crate::messages::Texts,
 ) -> super::ApiAnswer<(Map<String, Value>, Map<String, Value>)> {
-    let all = permissions::read_checked(home).map_err(super::ApiErr::from_stop)?;
+    let all = permissions::read_checked(home)?;
     let mut rules = permissions::of(&all, project);
     if let Some(value) = body.get("modo") {
         let Some(mode) = value.as_str().filter(|m| permissions::MODES.iter().any(|(_, stored)| stored == m)) else {
@@ -305,9 +214,7 @@ fn prepare_auxiliary(
     let owned = match raw {
         Value::Null => String::new(),
         Value::String(text) => text.trim_matches(is_space).to_owned(),
-        Value::Bool(b) => if *b { "True" } else { "False" }.to_owned(),
-        Value::Number(n) => n.as_i64().map(|v| v.to_string()).or_else(|| n.as_u64().map(|v| v.to_string())).ok_or(super::ApiErr::Defer)?,
-        _ => return Err(super::ApiErr::Defer),
+        other => py_repr_value(other),
     };
     let chosen = if owned.is_empty() || owned.eq_ignore_ascii_case("none") {
         ""
@@ -323,7 +230,7 @@ fn prepare_auxiliary(
     let path = home.join("config.json");
     let mut stored = if path.is_file() {
         let raw_cfg = std::fs::read(&path).map_err(|e| super::ApiErr::unexpected(texts, e))?;
-        serde_json::from_slice::<Map<String, Value>>(&raw_cfg).ok().ok_or(super::ApiErr::Defer)?
+        serde_json::from_slice::<Map<String, Value>>(&raw_cfg).defer()?
     } else {
         session.settings.clone()
     };

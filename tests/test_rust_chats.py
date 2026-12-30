@@ -156,7 +156,7 @@ class TestChats(Sending):
             self.chat(before=compaction()), self.chat("--json", before=compaction(covered=7), language="es"),
             self.chat(before=compaction(target=5)), self.chat(before=compaction(after=change_a_turn)),
             self.chat(before=compaction(), provider="claude"),
-            self.chat(before=compaction(data="work"), provider="claude", engine=True, code=2),
+            self.chat(before=compaction(data="work"), provider="claude", code=2),
         ])
 
     def test_the_project_goes_along(self):
@@ -181,13 +181,13 @@ class TestChats(Sending):
             {"args": [GARDEN, "-p", "claude", "--memory"], "before": notes("chorastra")},
             {"args": [GARDEN, "-p", "agy", "--memory", "general"], "before": notes(), "config": {"language": "es", "memory_char_budget": 900}},
             {"args": ["-p", "claude", "--session", "s", "--repo", ".", "--", "--rare question"], "before": talk(1)},
-            {"args": ["hola", "-p", "fake", "--session", "/s"], "engine": True, "code": 2},
-            {"args": ["hola", "-p", "fake", "--session", "s", "--project", "a/b"], "engine": True, "code": 2},
+            {"args": ["hola", "-p", "fake", "--session", "/s"], "code": 2},
+            {"args": ["hola", "-p", "fake", "--session", "s", "--project", "a/b"], "code": 2},
         ])
 
     def test_the_best_one_is_chosen_without_naming_it(self):
         def auto(*more, prompt="hola", before=None, code=0, **config):
-            return {"args": [prompt, "-p", "auto", *more], "config": config, "before": before, "local": True, "code": code, "engine": code != 0}
+            return {"args": [prompt, "-p", "auto", *more], "config": config, "before": before, "local": True, "code": code}
         def without_costs(home):                 # then only what is left decides between two plans
             with Store(home / "chorastra.db").tx() as c:
                 c.execute("DELETE FROM attempts")

@@ -7,12 +7,11 @@ use std::process::ExitCode;
 use serde_json::Value;
 
 use super::ask::Notes;
-use super::follow::{ended, patience};
+use super::ask_args::patience;
+use super::follow::ended;
 use super::given::Given;
-use super::{model_name, refuse};
-use crate::config;
+use super::model_name;
 use crate::json::{is_set, object};
-use crate::messages::Texts;
 use crate::outcome::{Answer, Defer, Stop};
 use crate::plans;
 use crate::send::checks;
@@ -24,20 +23,18 @@ use crate::send::run::{self, Attempt, Task};
 use crate::send::{process, store};
 use crate::session::Session;
 use crate::term::Theme;
+use crate::text::parse_py_float;
 
 const TERMINAL: [&str; 6] = ["succeeded", "failed", "rate_limited", "timeout", "cancelled", "interrupted"];
 
-pub fn reassign(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
+pub fn reassign(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     let theme = Theme::for_stderr(plain);
     let mut notes = Notes { theme: &theme, lines: Vec::new() };
-    match reassign_checked(words, home, plain, &mut notes) {
-        Ok(code) => Some(code),
-        Err(Stop::Defer) => None,
-        Err(Stop::Refuse(why)) => {
-            notes.say();
-            Some(refuse(&why, Texts::of(config::language(home)), plain))
-        }
+    let done = reassign_checked(words, home, plain, &mut notes);
+    if done.is_err() {
+        notes.say();
     }
+    done
 }
 
 fn reassign_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes) -> Answer<ExitCode> {
@@ -51,11 +48,9 @@ fn reassign_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes)
         ("--use-reserve", "reserve", false),
         ("--allow-self", "allow_self", false),
     ];
-    let given = Given::parse_raw(words, 1..=1, &known).defer()?;
+    let given = Given::parse(words, 1..=1, &known).defer()?;
     let to = given.one("to").defer()?;
-    if let Some(raw) = given.one("timeout") {
-        super::ask_args::seconds(raw).defer()?;
-    }
+    let timeout = given.one("timeout").and_then(parse_py_float);
     let session = Session::open_checked(home)?;
     let texts = session.texts;
     let around = Around::look_checked(&session.db, home)?;
@@ -111,7 +106,7 @@ fn reassign_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes)
     }
 
     let client = if provider.name.starts_with("fake") { Client::fake(&provider.name) } else { Client::new(provider, &session).defer()? };
-    let patience = patience(given.one("timeout"), &session).defer()?;
+    let patience = patience(timeout, &session);
 
     let name = client.provider.name.as_str();
     let attempt = store::NewAttempt { provider: name, model: model.as_deref(), simulated: client.is_simulated() };
@@ -133,11 +128,8 @@ fn reassign_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes)
         for item in kept {
             loaded.push(images::read_stored_ref(home, item)?);
         }
-        match client.call_checked(&session, home, &Content { text: prompt, images: &loaded }, model.as_deref(), effort, None) {
-            Ok(call) => Ok(call),
-            Err(Stop::Refuse(why)) => Err(why),
-            Err(Stop::Defer) => Err(texts.get("err_unexpected").to_owned()),
-        }
+        let content = Content { text: prompt, images: &loaded };
+        client.call_checked(&session, home, &content, model.as_deref(), effort, None).map_err(|stop| stop.why(texts))
     })();
     match call_res {
         Ok(call) => {

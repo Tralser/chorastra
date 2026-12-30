@@ -46,7 +46,7 @@ impl Provider {
     }
 }
 
-/// Every provider in the order of the engine. Nothing when the rules of the owner cannot be read.
+/// Every provider in its usual order. Nothing when the rules of the owner cannot be read.
 pub fn providers(session: &Session, home: &Path) -> Option<Vec<Provider>> {
     providers_checked(session, home).ok()
 }
@@ -158,7 +158,7 @@ pub fn default_model(session: &Session, name: &str) -> Option<Value> {
     }
 }
 
-/// The program that starts the server of a local model, if the settings have one. Nothing when the engine has to check them.
+/// The program that starts the server of a local model, if the settings have one. Nothing when they are wrong.
 pub fn launcher(session: &Session, home: &Path, name: &str) -> Option<Option<PathBuf>> {
     launcher_checked(session, home, name).ok()
 }
@@ -192,7 +192,7 @@ pub fn launcher_entry_checked(session: &Session, home: &Path, name: &str) -> Ans
         }
         None => return Ok(None),
     };
-    let expanded = crate::assistant::expand_user(script).defer()?;
+    let expanded = crate::assistant::expand_user(script);
     let resolved = real(&expanded).or_else(|| std::path::absolute(&expanded).ok()).unwrap_or(expanded);
     let rules = Rules::read_checked(home)?;
     if !rules.allows(&resolved) {
@@ -271,7 +271,7 @@ struct Window {
     source: String,
 }
 
-/// The valid windows of a plan since the last change of account. Nothing when a date needs the engine.
+/// The valid windows of a plan since the last change of account. Nothing when a date cannot be read.
 fn windows(db: &Db, provider: &Provider, since: f64, now: f64) -> Option<Vec<Window>> {
     let rows = db
         .query(

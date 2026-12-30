@@ -6,7 +6,6 @@ import io
 import json
 import os
 import random
-import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -16,7 +15,6 @@ import unittest
 import zipfile
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import patch
 from urllib.parse import urlencode, urlsplit
 
 from chorastra import projects
@@ -278,7 +276,6 @@ class TestRouteRefusalParity(StepsCase):
             ("/api/pruebas", {"task": "T-ask1", "scope": "bad"}),
             ("/api/checks", {"project": "bad project", "repo": str(ROOT)}),
             ("/api/checks", {"project": "web", "repo": missing_dir}),
-            ("/api/app-restart", {"task": "T-ask1", "confirm": False}),
             ("/api/project-init", {"path": missing_dir, "approved": [1], "confirm": True}),
             ("/api/project-init", {"path": str(ROOT), "approved": [1], "confirm": False}),
             ("/api/provider-setup", {"action": "unknown"}),
@@ -331,7 +328,7 @@ class TestRouteRefusalParity(StepsCase):
             rs_code, rs_body, _ = http_request(rs_srv[1], "/api/state", token=rs_srv[2])
             self.assertEqual((rs_code, rs_body), (py_code, py_body))
             self.assertEqual(rs_code, 400)
-            self.assertEqual(http_request(rs_srv[1], "/api/app-status", token=rs_srv[2])[0], 200)
+            self.assertEqual(http_request(rs_srv[1], "/")[0], 200)
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
@@ -363,7 +360,6 @@ class TestStandaloneSessionWithoutPython(RustServerCase):
         # 1. Open app assets and initial status/state.
         for route in ("/", "/messages.js", "/v2.js"):
             self.assertEqual(http_request(url, route)[0], 200)
-        self.assertEqual(http_json(url, "/api/app-status", token=token), (200, {"ready": True, "error": ""}))
         code, state = http_json(url, "/api/state", token=token)
         self.assertEqual(code, 200)
         self.assertIn("tasks", state)
@@ -505,7 +501,6 @@ class TestMalformedFuzzing(RustServerCase):
         "/api/undo",
         "/api/pruebas",
         "/api/checks",
-        "/api/app-restart",
         "/api/discard",
         "/api/memory",
         "/api/cancel",
@@ -604,65 +599,8 @@ class TestMalformedFuzzing(RustServerCase):
             for marker in INTERNAL_LEAKS:
                 self.assertNotIn(marker, lowered, f"req #{i} leaked internal text {marker!r}: {lowered[:200]}")
 
-        self.assertEqual(http_json(url, "/api/app-status", token=token)[0], 200)
         self.assertEqual(http_json(url, "/api/state", token=token)[0], 200)
-
-
-@unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
-class TestConcurrentLazyWorker(RustServerCase):
-    """Two simultaneous requests that need the Python worker spawn exactly one worker process."""
-
-    @staticmethod
-    def _watched(home: Path) -> str:
-        (home / "pids").mkdir()
-        (home / "sitecustomize.py").write_text(
-            "import os, sys\n"
-            f"if 'app_worker' in ' '.join(sys.orig_argv): open(os.path.join({str(home / 'pids')!r}, str(os.getpid())), 'w').close()\n",
-            encoding="utf-8",
-        )
-        return str(home)
-
-    @staticmethod
-    def _workers(home: Path) -> set[int]:
-        return {int(p.name) for p in (home / "pids").iterdir()}
-
-    def test_two_concurrent_forwarded_requests_start_only_one_worker(self) -> None:
-        home = self.home(quota_auto_s=0)
-        Store(home / "chorastra.db")
-        with patch.dict(os.environ, {"PYTHONPATH": self._watched(home)}):
-            _, url, token = self.start(home, rust=True)
-
-        # Native traffic keeps worker count at zero.
-        self.assertEqual(http_json(url, "/api/app-status", token=token), (200, {"ready": True, "error": ""}))
         self.assertEqual(http_json(url, "/api/state", token=token)[0], 200)
-        self.assertEqual(self._workers(home), set())
-
-        barrier = threading.Barrier(2)
-        results: list[tuple[int, dict]] = []
-        lock = threading.Lock()
-
-        def call_worker() -> None:
-            barrier.wait(timeout=10)
-            res = http_json(
-                url,
-                "/api/context",
-                method="POST",
-                token=token,
-                body={"project": "web", "mode": "plan", "prompt": "@diff"},
-                timeout=30,
-            )
-            with lock:
-                results.append(res)
-
-        threads = [threading.Thread(target=call_worker) for _ in range(2)]
-        for t in threads:
-            t.start()
-        for t in threads:
-            t.join(timeout=35)
-
-        self.assertEqual(len(results), 2)
-        self.assertEqual([code for code, _ in results], [200, 200], results)
-        self.assertEqual(len(self._workers(home)), 1, f"expected 1 worker, saw {self._workers(home)}")
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")

@@ -1,4 +1,4 @@
-//! The arguments of the command that each request of the window runs, with native refusals matching Python.
+//! The arguments of the command that each request of the window runs, and why it is refused.
 
 use std::fs;
 use std::path::Path;
@@ -11,7 +11,7 @@ use crate::chats;
 use crate::config;
 use crate::json;
 use crate::messages::Texts;
-use crate::outcome::py_text;
+use crate::outcome::{Defer, py_text};
 use crate::plans;
 use crate::send::files;
 use crate::text;
@@ -80,8 +80,8 @@ pub fn ask(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Vec<String>> {
         if !repository.is_dir() {
             return Err(ApiErr::bad(texts, "err_repo", &[]));
         }
-        let resolved = files::real(repository).ok_or(ApiErr::Defer)?;
-        push_pair(&mut arguments, "--repo", resolved.to_str().ok_or(ApiErr::Defer)?);
+        let resolved = files::real(repository).defer()?;
+        push_pair(&mut arguments, "--repo", resolved.to_str().defer()?);
     }
     if let Some(effort) = asked.get("effort").and_then(Value::as_str)
         && ASK_EFFORTS.contains(&effort)
@@ -125,8 +125,8 @@ pub fn agent(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Vec<String>> 
     if !folder_path.is_dir() {
         return Err(ApiErr::bad(texts, "err_folder_missing", &[]));
     }
-    let resolved = files::real(folder_path).ok_or(ApiErr::Defer)?;
-    let resolved = resolved.to_str().ok_or(ApiErr::Defer)?;
+    let resolved = files::real(folder_path).defer()?;
+    let resolved = resolved.to_str().defer()?;
     let Some(task) = asked
         .get("task")
         .and_then(Value::as_str)
@@ -137,7 +137,7 @@ pub fn agent(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Vec<String>> 
     };
     let provider = asked.get("provider").and_then(Value::as_str).unwrap_or("");
     let is_local = || -> ApiAnswer<bool> {
-        let known = plans::providers_checked(&open_session(home)?, home).map_err(ApiErr::from_stop)?;
+        let known = plans::providers_checked(&open_session(home)?, home)?;
         Ok(known.iter().any(|item| !item.commercial && item.name == provider))
     };
     if provider.is_empty() || !AGENT_PROVIDERS.contains(&provider) && !is_local()? {
@@ -225,44 +225,24 @@ pub fn memory(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Vec<String>>
             Ok(vec!["note".to_string(), "close".to_string(), number.to_string()])
         }
         Some("add") => {
-            let kind = match asked.get("kind") {
-                other if !json::is_set(other) => "decision",
-                Some(Value::String(s)) => s.trim_matches(text::is_space),
-                _ => return Err(ApiErr::bad(texts, "err_note_kind", &[])),
+            let word = |name: &str, usual: &str| {
+                let given = py_text(asked.get(name));
+                if given.is_empty() { usual.to_owned() } else { given.trim_matches(text::is_space).to_owned() }
             };
-            if !crate::memory::KINDS.contains(&kind) {
+            let (kind, content, project) = (word("kind", "decision"), word("text", ""), word("project", "general"));
+            if !crate::memory::KINDS.contains(&kind.as_str()) {
                 return Err(ApiErr::bad(texts, "err_note_kind", &[]));
             }
-            let content = match asked.get("text") {
-                Some(Value::String(s)) => {
-                    if s.contains('\0') {
-                        return Err(ApiErr::Defer);
-                    }
-                    s.trim_matches(text::is_space)
-                }
-                other if !json::is_set(other) => "",
-                _ => return Err(ApiErr::Defer),
-            };
-            if content.is_empty() || text::length(content) > NOTE_LIMIT {
+            if content.contains('\0') {
+                return Err(ApiErr::bad(texts, "err_prompt_null", &[]));
+            }
+            if content.is_empty() || text::length(&content) > NOTE_LIMIT {
                 return Err(ApiErr::bad(texts, "err_note_size", &[]));
             }
-            let project = match asked.get("project") {
-                other if !json::is_set(other) => "general",
-                Some(Value::String(s)) => s.trim_matches(text::is_space),
-                _ => return Err(ApiErr::Defer),
-            };
-            if !chats::is_name(project) {
+            if !chats::is_name(&project) {
                 return Err(ApiErr::bad(texts, "err_project_invalid", &[]));
             }
-            Ok(vec![
-                "note".to_string(),
-                "add".to_string(),
-                "--project".to_string(),
-                project.to_string(),
-                kind.to_string(),
-                "--".to_string(),
-                content.to_string(),
-            ])
+            Ok(vec!["note".to_string(), "add".to_string(), "--project".to_string(), project, kind, "--".to_string(), content])
         }
         Some(action @ ("accept" | "reject")) => {
             let Some(number) = asked.get("id").and_then(Value::as_i64) else {
@@ -366,7 +346,7 @@ fn add_images(home: &Path, asked: &Map<String, Value>, arguments: &mut Vec<Strin
         else {
             return Err(ApiErr::bad(texts, "err_image_missing", &[("id", hash)]));
         };
-        push_pair(arguments, "--image", path.to_str().ok_or(ApiErr::Defer)?);
+        push_pair(arguments, "--image", path.to_str().defer()?);
     }
     Ok(())
 }
@@ -431,7 +411,7 @@ pub fn attachment_path_checked(home: &Path, hash: &str, texts: &Texts) -> ApiAns
     if entries.next().is_some() || !first.path().is_file() {
         return Err(ApiErr::not_found(texts, "err_attach_ambiguous", &[("id", hash)]));
     }
-    Ok(first.path().to_str().ok_or(ApiErr::Defer)?.to_string())
+    Ok(first.path().to_str().defer()?.to_string())
 }
 
 fn push_pair(arguments: &mut Vec<String>, flag: &str, value: &str) {

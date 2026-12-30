@@ -133,7 +133,7 @@ impl Judge<'_> {
         match plans::admit_checked(session, provider, self.wish.data, usize::from(self.wish.has_images), false) {
             Ok(()) => {}
             Err(Stop::Refuse(reason)) => return Ok(Err(reason)),
-            Err(Stop::Defer) => return Err(Stop::Defer),
+            Err(stop) => return Err(stop),
         }
         if !plans::in_auto(session, provider) {
             return no("router_reason_out_of_auto", &[name]);

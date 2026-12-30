@@ -13,8 +13,8 @@ use regex::Regex;
 
 use crate::clock::{compact, now};
 use crate::disk;
+use crate::send::process::without_window;
 use crate::send::project::{folder, read};
-use crate::server::worker::without_window;
 use crate::text::{first, fold, is_blank, is_space, length, lines};
 
 pub use news::{Forgetting, tell};

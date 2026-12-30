@@ -160,7 +160,11 @@ fn follow(db: &Db, task: &Task, attempt: &Attempt, folder: &Path, started: &mut 
     read_aside(started.child.stdout.take(), Arc::clone(&output), Some(live), tell.clone());
     read_aside(started.child.stderr.take(), Arc::clone(&errors), None, tell);
     let (begun, mut looked, mut open, mut stopped, mut status) = (Instant::now(), Instant::now(), 2, None, None);
-    loop {
+    if task.patience.is_zero() {
+        stopped = Some("timeout");
+        started.end();
+    }
+    while stopped.is_none() {
         if open == 0 {
             status = started.child.try_wait()?;
             if status.is_some() {
@@ -182,7 +186,6 @@ fn follow(db: &Db, task: &Task, attempt: &Attempt, folder: &Path, started: &mut 
         }
         if stopped.is_some() {
             started.end();
-            break;
         }
     }
     let since = Instant::now();

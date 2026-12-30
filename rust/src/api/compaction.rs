@@ -4,48 +4,44 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
+use super::{ApiAnswer, ApiErr};
 use crate::chats::is_name;
 use crate::compaction::{self, CompactionState};
 use crate::compaction_run;
+use crate::outcome::Defer;
 use crate::send::history::Budget;
-use crate::server::http::Response;
 use crate::session::Session;
 
-/// Handle `/api/compaction` requests natively where supported, returning `None` for the engine otherwise.
-pub fn act(home: &Path, body: &[u8], state: &CompactionState) -> Option<Response> {
-    let asked: Map<String, Value> = serde_json::from_slice(body).ok()?;
-    let session = match super::open_session(home) {
-        Ok(session) => session,
-        Err(err) => return err.into_response(),
-    };
+pub fn act(home: &Path, asked: &Map<String, Value>, state: &CompactionState) -> ApiAnswer<Value> {
+    let session = super::open_session(home)?;
     let texts = session.texts;
     let project = asked.get("project").and_then(Value::as_str).unwrap_or("");
     let chat = asked.get("session").and_then(Value::as_str).unwrap_or("");
     if !is_name(project) || !is_name(chat) {
-        return Some(Response::error(400, texts.get("cli_err_invalid_project_or_session")));
+        return Err(ApiErr::bad(texts, "cli_err_invalid_project_or_session", &[]));
     }
     let action = asked.get("action").and_then(Value::as_str).unwrap_or("");
     if action == "preview" {
-        let Some(budget) = resolve_budget(&asked, &session) else {
-            return Some(Response::error(400, texts.get("compact_stale")));
+        let Some(budget) = resolve_budget(asked, &session) else {
+            return Err(ApiErr::bad(texts, "compact_stale", &[]));
         };
-        let result = compaction::preview(state, &session, home, project, chat, budget)?;
-        return Some(Response::json(200, &result));
+        let result = compaction::preview(state, &session, home, project, chat, budget).defer()?;
+        return Ok(result);
     }
     if asked.get("confirm") != Some(&Value::Bool(true)) {
-        return Some(Response::error(400, texts.get("compact_confirm")));
+        return Err(ApiErr::bad(texts, "compact_confirm", &[]));
     }
     match action {
         "generate" => compaction_run::generate(state, &session, home, project, chat, asked.get("ticket").and_then(Value::as_str)),
-        "apply" => match compaction::apply(&session, project, chat, asked.get("task").and_then(Value::as_str))? {
-            Ok(()) => Some(Response::json(200, &json!({"applied": true}))),
-            Err(why) => Some(Response::error(400, &why)),
+        "apply" => match compaction::apply(&session, project, chat, asked.get("task").and_then(Value::as_str)).defer()? {
+            Ok(()) => Ok(json!({"applied": true})),
+            Err(why) => Err(ApiErr::Http(400, why)),
         },
         "restore" => {
-            compaction::restore(&session, project, chat)?;
-            Some(Response::json(200, &json!({"restored": true})))
+            compaction::restore(&session, project, chat).defer()?;
+            Ok(json!({"restored": true}))
         }
-        _ => Some(Response::error(400, texts.get("compact_stale"))),
+        _ => Err(ApiErr::bad(texts, "compact_stale", &[])),
     }
 }
 

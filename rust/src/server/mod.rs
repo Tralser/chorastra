@@ -1,5 +1,4 @@
-//! The server of the window. It listens on this computer only, answers what is already ported, and passes everything
-//! else on to the Python worker.
+//! The server of the window. It listens on this computer only.
 //!
 //! Every `/api` address needs the token of the session. The address of the window carries only a code that works once
 //! and for a short time, and requests that come from another site or for another host are refused.
@@ -13,7 +12,6 @@ mod pages;
 pub mod quotas;
 pub mod readiness;
 pub mod socket;
-pub mod worker;
 
 use std::collections::HashMap;
 use std::io::{self, BufReader, Read};
@@ -22,9 +20,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
-use crate::api::{self, requests};
+use crate::api::{self, ApiAnswer, ApiErr, requests};
 use crate::compaction::CompactionState;
 use crate::config;
 use crate::db::Db;
@@ -35,7 +33,6 @@ use http::{Request, Response};
 use later::LaterSender;
 use live::Live;
 use readiness::LocalReadiness;
-use worker::Worker;
 
 /// Kept free for another program of the user.
 pub const FORBIDDEN_PORT: u16 = 8080;
@@ -68,7 +65,6 @@ pub struct Server {
     port: u16,
     token: String,
     codes: Mutex<HashMap<String, Instant>>,
-    worker: Arc<Worker>,
     live: Arc<Live>,
     access: Arc<AccessCache>,
     later: Arc<LaterSender>,
@@ -77,13 +73,12 @@ pub struct Server {
 }
 
 impl Server {
-    /// Listen on a port and prepare local storage. The Python worker stays stopped until a request needs it.
+    /// Listen on a port and prepare local storage.
     pub fn open(package_root: Option<&Path>, home: &Path, port: u16) -> io::Result<(TcpListener, Arc<Self>)> {
         let listener = socket::listen(port)?;
         let token = socket::secret()?;
         crate::db::prepare_home(home);
         commands::sweep_stale(home);
-        let worker = Arc::new(Worker::new(package_root.map(Path::to_path_buf), home, &token));
         let keeper = keeper::keep(home.into());
         let readiness = Arc::new(LocalReadiness::default());
         let access = Arc::new(AccessCache::default());
@@ -94,7 +89,6 @@ impl Server {
             port: listener.local_addr()?.port(),
             token,
             codes: Mutex::default(),
-            worker,
             live: Arc::new(Live::new(home, Arc::clone(&readiness), Arc::clone(&access))),
             access,
             later,
@@ -167,21 +161,13 @@ impl Server {
                 if !self.has_token(request) {
                     return refuse(403, "err_token_open");
                 }
-                if path == "/api/app-status" {
-                    return Ok(Response::json(200, &self.worker.status()));
-                }
                 self.live.heartbeat();
                 let field = |name: &str| request.field(name);
-                if let Some(response) = api::answer_get(self, path, &field) {
-                    return Ok(response);
-                }
-                if let Some(response) = api::downloads::answer(&self.home, path, &field) {
-                    return Ok(response);
-                }
-                if !api::is_known_get(path) {
-                    return refuse(404, "err_route");
-                }
-                Ok(self.worker.forward(request, &[]))
+                let answer = match path {
+                    "/api/export" | "/api/project-bundle" => api::downloads::answer(&self.home, path, &field),
+                    _ => api::read(self, path, &field).map(|found| Response::json(200, &found)),
+                };
+                Ok(answer.unwrap_or_else(|why| why.into_response(texts)))
             }
             "POST" => {
                 let own = self.is_own_origin(request);
@@ -218,79 +204,69 @@ impl Server {
 
     /// Something the window asks to do.
     fn act(&self, request: &Request, body: &[u8]) -> Response {
-        let path = request.path();
-        if path == "/api/app-retry" {
-            self.worker.retry();
-            return Response::json(200, &self.worker.status());
-        }
-        let home = self.home.as_path();
-        let texts = Texts::of(config::language(home));
-        let done = if is_raw_upload(path) {
-            match path {
-                "/api/image" => api::uploads::image(home, body),
-                "/api/attach" => api::uploads::attach(home, request.header("x-nombre"), request.field("project").as_deref(), body),
-                "/api/project-bundle/import" => api::downloads::import(home, body, request.field("project").as_deref()),
-                _ => None,
-            }
+        let texts = Texts::of(config::language(&self.home));
+        let done = if is_raw_upload(request.path()) {
+            self.receive(request, body)
         } else {
             if !request.header("content-type").is_some_and(|kind| kind.starts_with("application/json")) {
                 return Response::error(415, texts.get("err_expect_json"));
             }
-            let effective: &[u8] = if body.is_empty() { b"{}" } else { body };
-            let asked = match std::str::from_utf8(effective).ok().and_then(|s| serde_json::from_str::<Value>(s).ok()) {
-                Some(Value::Object(map)) => map,
-                Some(_) => return Response::error(400, texts.get("err_expect_object")),
-                None => return Response::error(400, texts.get("err_json")),
-            };
-            let with_cmd = |built: api::ApiAnswer<Vec<String>>, run: fn(&Path, &[String]) -> Option<Response>| match built {
-                Ok(cmd) => run(home, &cmd),
-                Err(err) => err.into_response(),
-            };
-            match path {
-                "/api/ask" => with_cmd(requests::ask(home, &asked), commands::launch),
-                "/api/agent" => with_cmd(requests::agent(home, &asked), commands::launch),
-                "/api/approve-plan" => with_cmd(requests::approve_plan(home, &asked), commands::launch),
-                "/api/verdict" => with_cmd(requests::verdict(home, &asked), commands::run),
-                "/api/cancel" => with_cmd(requests::cancel(home, &asked), commands::run),
-                "/api/memory" => match asked.get("action").and_then(Value::as_str) {
-                    Some("budget") => api::settings::change_notes_budget(home, &asked),
-                    _ => with_cmd(requests::memory(home, &asked), commands::run),
-                },
-                "/api/later" => api::later::act(home, effective, &self.later),
-                "/api/run" => api::commands::run(home, effective),
-                "/api/context" => api::context::context(home, effective),
-                "/api/settings" => api::settings::write(home, effective),
-                "/api/model-preference" => api::settings::prefer(home, effective),
-                "/api/pruebas" => api::tests::run(home, effective),
-                "/api/checks" => api::checks::run(home, effective),
-                "/api/app-restart" => api::restart::act(home, effective, &self.worker),
-                "/api/backup" => api::copies::act(home, effective),
-                "/api/apply" => api::review::apply(home, effective),
-                "/api/undo" => api::review::undo(home, effective),
-                "/api/discard" => api::review::discard(home, effective),
-                "/api/templates" => api::templates::act(home, effective),
-                "/api/plan/edit" => api::plans::edit(home, effective),
-                "/api/project" => api::projects::instruct(home, effective),
-                "/api/chat" => api::projects::change_chat(home, effective),
-                "/api/fork" => api::projects::fork(home, effective),
-                "/api/today" => api::projects::dismiss(home, effective),
-                "/api/ficha" => api::write_brief(home, effective),
-                "/api/project-init" => api::init::apply(home, effective),
-                "/api/provider-setup" => api::setup::act(home, effective, || self.live.retry_quotas()),
-                "/api/compaction" => api::compaction::act(home, effective, &self.compaction),
-                _ => return Response::error(404, texts.get("err_route")),
+            match serde_json::from_slice(if body.is_empty() { b"{}" } else { body }) {
+                Ok(Value::Object(asked)) => self.change(request.path(), &asked),
+                Ok(_) => return Response::error(400, texts.get("err_expect_object")),
+                Err(_) => return Response::error(400, texts.get("err_json")),
             }
         };
-        if let Some(done) = done {
-            return done;
-        }
-        let answer = self.worker.forward(request, body);
-        let restart = |answer: &Response| serde_json::from_slice::<Value>(&answer.body).is_ok_and(|answer| answer["restart"] == true);
-        if path == "/api/app-restart" && answer.status == 200 && restart(&answer) {
-            self.worker.start();
-            return Response::json(200, &self.worker.status());
-        }
-        answer
+        done.unwrap_or_else(|why| why.into_response(texts))
+    }
+
+    /// Keep a file of the user.
+    fn receive(&self, request: &Request, body: &[u8]) -> ApiAnswer<Response> {
+        let (home, project) = (self.home.as_path(), request.field("project"));
+        let kept = match request.path() {
+            "/api/image" => api::uploads::image(home, body)?,
+            "/api/attach" => api::uploads::attach(home, request.header("x-nombre"), project.as_deref(), body)?,
+            _ => api::downloads::import(home, body, project.as_deref())?,
+        };
+        Ok(Response::json(200, &kept))
+    }
+
+    fn change(&self, path: &str, asked: &Map<String, Value>) -> ApiAnswer<Response> {
+        let home = self.home.as_path();
+        let done = match path {
+            "/api/ask" => return commands::launch(home, &requests::ask(home, asked)?),
+            "/api/agent" => return commands::launch(home, &requests::agent(home, asked)?),
+            "/api/approve-plan" => return commands::launch(home, &requests::approve_plan(home, asked)?),
+            "/api/verdict" => return commands::run(home, &requests::verdict(home, asked)?),
+            "/api/cancel" => return commands::run(home, &requests::cancel(home, asked)?),
+            "/api/memory" if asked.get("action").is_some_and(|action| action == "budget") => {
+                api::settings::change_notes_budget(home, asked)
+            }
+            "/api/memory" => return commands::run(home, &requests::memory(home, asked)?),
+            "/api/run" => return api::commands::run(home, asked),
+            "/api/later" => api::later::act(home, asked, &self.later),
+            "/api/context" => api::context::context(home, asked),
+            "/api/settings" => api::settings::write(home, asked),
+            "/api/model-preference" => api::settings::prefer(home, asked),
+            "/api/pruebas" => api::tests::run(home, asked),
+            "/api/checks" => api::checks::run(home, asked),
+            "/api/backup" => api::copies::act(home, asked),
+            "/api/apply" => api::review::apply(home, asked),
+            "/api/undo" => api::review::undo(home, asked),
+            "/api/discard" => api::review::discard(home, asked),
+            "/api/templates" => api::templates::act(home, asked),
+            "/api/plan/edit" => api::plans::edit(home, asked),
+            "/api/project" => api::projects::instruct(home, asked),
+            "/api/chat" => api::projects::change_chat(home, asked),
+            "/api/fork" => api::projects::fork(home, asked),
+            "/api/today" => api::projects::dismiss(home, asked),
+            "/api/ficha" => api::write_brief(home, asked),
+            "/api/project-init" => api::init::apply(home, asked),
+            "/api/provider-setup" => api::setup::act(home, asked, || self.live.retry_quotas()),
+            "/api/compaction" => api::compaction::act(home, asked, &self.compaction),
+            _ => Err(ApiErr::not_found(Texts::of(config::language(home)), "err_route", &[])),
+        };
+        Ok(Response::json(200, &done?))
     }
 
     fn is_own_host(&self, host: &str) -> bool {

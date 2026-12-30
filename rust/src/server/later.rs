@@ -14,19 +14,14 @@ use super::commands;
 use crate::api::{commands as api_commands, later as api_later, requests};
 use crate::clock;
 use crate::db::{Cell, Db};
-use crate::engine;
-use crate::messages::Texts;
 use crate::plans;
 use crate::send;
-use crate::send::quota::wait_for;
 use crate::session::Session;
 use crate::text::first;
 
 const GIVE_UP_S: f64 = 86_400.0;
 const MARGIN_S: f64 = 60.0;
 const RETRY_S: f64 = 300.0;
-/// How long the engine may take to explain a message.
-const ENGINE: Duration = Duration::from_secs(30);
 const DEFAULT_POLL: Duration = Duration::from_secs(15);
 
 pub struct LaterSender {
@@ -118,7 +113,7 @@ fn postponed(session: &Session, home: &Path, access: &AccessCache, kind: &str, b
     None
 }
 
-/// The command that sends a message, with native refusal errors matching `chorastra.later.argv_of`.
+/// The command that sends a message, or why it cannot be sent.
 fn argv_of(session: &Session, home: &Path, kind: &str, body: &Map<String, Value>) -> crate::api::ApiAnswer<Vec<String>> {
     if kind == "ask" {
         return requests::ask(home, body);
@@ -126,25 +121,9 @@ fn argv_of(session: &Session, home: &Path, kind: &str, body: &Map<String, Value>
     if !matches!(kind, "plan" | "agent" | "duel") {
         return Err(crate::api::ApiErr::bad(session.texts, "later_err_kind", &[]));
     }
-    let providers = plans::providers_checked(session, home).map_err(crate::api::ApiErr::from_stop)?;
+    let providers = plans::providers_checked(session, home)?;
     let names: Vec<&str> = providers.iter().map(|provider| provider.name.as_str()).collect();
     api_commands::build_checked(kind, body, &names, true, None, session.texts)
-}
-
-/// The command according to the engine, or why the message cannot go out: a file that is gone, a provider that was
-/// removed. Nothing when the engine does not answer.
-fn ask_engine(home: &Path, id: i64, texts: &Texts) -> Option<Result<Vec<String>, String>> {
-    let Some(root) = engine::package_root() else {
-        return Some(Err(texts.get("err_python_engine_missing").to_owned()));
-    };
-    let mut command = engine::python_command(&root);
-    command.args(["-B", "-m", "chorastra.scheduled_command", &id.to_string()]).env("CHORASTRA_HOME", home);
-    let answer = wait_for(command, ENGINE, true).filter(|answer| answer.code == Some(0))?;
-    let answer: Value = serde_json::from_str(&answer.output).ok()?;
-    if let Some(why) = answer["error"].as_str() {
-        return Some(Err(why.to_owned()));
-    }
-    answer["argv"].as_array()?.iter().map(|arg| arg.as_str().map(str::to_owned)).collect::<Option<_>>().map(Ok)
 }
 
 fn claim(db: &Db, id: i64) -> bool {
@@ -199,23 +178,10 @@ where
             postpone_due(&session.db, id, next_due);
             continue;
         }
-        let built = match argv_of(&session, home, kind, &body) {
-            Ok(argv) => Some(Ok(argv)),
-            Err(crate::api::ApiErr::Http(_, error)) => Some(Err(error)),
-            Err(crate::api::ApiErr::Defer) => ask_engine(home, id, session.texts),
-        };
-        let argv = match built {
-            Some(Ok(argv)) => argv,
-            Some(Err(error)) => {
-                mark_failed(&session.db, id, "waiting", &error);
-                continue;
-            }
-            None if now - first_due_at < GIVE_UP_S => {
-                postpone_due(&session.db, id, now + RETRY_S);
-                continue;
-            }
-            None => {
-                mark_failed(&session.db, id, "waiting", session.texts.get("err_server_down"));
+        let argv = match argv_of(&session, home, kind, &body) {
+            Ok(argv) => argv,
+            Err(error) => {
+                mark_failed(&session.db, id, "waiting", &error.why(session.texts));
                 continue;
             }
         };

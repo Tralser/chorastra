@@ -1,4 +1,4 @@
-//! The English and Spanish texts, shared with the Python engine.
+//! The English and Spanish texts.
 
 use std::sync::OnceLock;
 

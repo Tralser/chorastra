@@ -19,14 +19,14 @@ use crate::text::{decimals, is_space, lines};
 const LOOK: Row = Row { name_width: 0, name_tone: Tone::Cream, detail_tone: Tone::Cream };
 
 pub fn brief(words: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
-    let given = Given::parse_raw(words, 1..=2, &[("--version", "version", true), ("--json", "json", false)]).defer()?;
+    let given = Given::parse(words, 1..=2, &[("--version", "version", true), ("--json", "json", false)]).defer()?;
     let action = match given.places.get(1).map(|a| a.trim_matches(is_space)) {
         None | Some("view" | "ver") => "view",
         Some("update" | "actualizar") => "update",
         Some("history" | "historial") => "history",
         Some("accept" | "aceptar") => "accept",
         Some("discard" | "descartar") => "discard",
-        _ => return Err(Stop::Defer),
+        _ => return Err(Stop::defer()),
     };
     let project = given.places[0];
     // Pre-ctx() checks match `brief_cli.cmd_ficha`: no config.json or database is touched on refusal.
@@ -53,7 +53,7 @@ pub fn brief(words: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
     let (told, body) = match action {
         "update" => match brief::update(&session, home, project).defer()? {
             Ok(told) => updated(told, project, texts, &theme),
-            Err(_) => return Err(Stop::Defer),
+            Err(_) => return Err(Stop::defer()),
         },
         "history" => history(home, project, texts, &theme).defer()?,
         "accept" => {

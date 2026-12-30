@@ -1,4 +1,4 @@
-"""The Rust server of the window: the same answers as the Python one, the same locks on the door, and a worker behind it.
+"""The Rust server of the window: the same answers as the Python one, and the same locks on the door.
 
 Built and skipped like `test_rust_parity`.
 """
@@ -65,8 +65,8 @@ def add_unusual_chats(home: Path) -> None:
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
 class RustServerCase(unittest.TestCase):
-    def start(self, home: Path, rust: bool = True, engine: str = sys.executable, program: Path = RUST):
-        env = {"CHORASTRA_BIN": str(program) if rust else "", "CHORASTRA_PYTHON": engine, "CHORASTRA_ENGINE": str(ROOT)}
+    def start(self, home: Path, rust: bool = True, engine: str = NO_ENGINE, program: Path = RUST):
+        env = {"CHORASTRA_BIN": str(program) if rust else "", "CHORASTRA_PYTHON": engine}
         with patch.dict(os.environ, env):
             proc, url, _, token = start_ui_server(home)
         self.addCleanup(self.stop, proc)
@@ -78,12 +78,6 @@ class RustServerCase(unittest.TestCase):
         proc.wait(timeout=10)
         proc.stdout.close()
         proc.stderr.close()
-
-    def wait_until_ready(self, server):
-        deadline = time.monotonic() + 20
-        while not http_json(server[1], "/api/app-status", token=server[2])[1]["ready"]:
-            self.assertLess(time.monotonic(), deadline)
-            time.sleep(0.05)
 
     def home(self, **config) -> Path:
         folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -104,18 +98,16 @@ class TestSameAnswers(RustServerCase):
         close_lost(Store(home / "chorastra.db"))
         return home, ids
 
-    def compare(self, home: Path, routes: list[str], native: set[str]):
-        servers = [self.start(home, rust=False), self.start(home), self.start(home, engine=NO_ENGINE)]
-        self.wait_until_ready(servers[1])
+    def compare(self, home: Path, routes: list[str]):
+        servers = [self.start(home, rust=False), self.start(home)]
 
         def ask(route):
             return [http_request(url, route, token=token, timeout=30) for _, url, token in servers]
         with ThreadPoolExecutor(4) as pool:
-            for route, (python, rust, alone) in zip(routes, pool.map(ask, routes)):
+            for route, (python, rust) in zip(routes, pool.map(ask, routes)):
                 with self.subTest(route=route):
                     known = route.split("?")[0] == "/api/state"
                     self.assertEqual(self.plain(python, known), self.plain(rust, known))
-                    self.assertEqual(alone[0] != 503, route in native, "who answers has changed")
 
     @staticmethod
     def plain(answer, moving: bool):
@@ -144,11 +136,11 @@ class TestSameAnswers(RustServerCase):
             sessions = ["/api/session?" + urlencode({"project": p, "session": s}) for p, s in chats]
             tasks = [f"/api/task/{tid}" for tid in (*ids[:25], "U-0", "U-1", "U-2")]
             searches = ["/api/search?" + urlencode(q) for q in ({"q": "garden"}, {"q": '"two spaces" X'}, {"q": "ANO luz"}, {"q": "arbol", "project": "web"}, {"q": "none of this"})]
-            native = ["/api/sessions", "/api/events", "/api/events?since=20", "/api/events?since=", "/api/state", "/api/today", *sessions, *tasks, *searches,
-                      *(f"/api/compare?task={tid}" for tid in ids[:6])]
+            found = ["/api/sessions", "/api/events", "/api/events?since=20", "/api/events?since=", "/api/state", "/api/today", *sessions, *tasks, *searches,
+                     *(f"/api/compare?task={tid}" for tid in ids[:6])]
             self.assertTrue(any(self.untyped(self.meta(home, r.rsplit("/", 1)[-1])) for r in tasks), "no plan lacks the kinds of its steps")
-            handed = ["/api/search?q=a", "/api/search?q=garden&project=a%2Fb", "/api/events?since=x", "/api/task/nothing", "/api/compare?task=nothing", "/api/nothing", "/nothing"]
-            self.compare(home, native + handed, set(native + handed))
+            refused = ["/api/search?q=a", "/api/search?q=garden&project=a%2Fb", "/api/events?since=x", "/api/task/nothing", "/api/compare?task=nothing", "/api/nothing", "/nothing"]
+            self.compare(home, found + refused)
 
     @staticmethod
     def meta(home, tid):
@@ -243,7 +235,7 @@ class TestDoor(RustServerCase):
             quiet.sendall(b"GET / HTTP/1.1\r\n")
             broken.sendall(b"what\r\n\r\n")
             self.assertTrue(broken.recv(100).startswith(b"HTTP/1.1 400"))
-            self.assertEqual(http_request(url, "/api/app-status", token=token)[0], 200)
+            self.assertEqual(http_request(url, "/api/state", token=token)[0], 200)
 
     def test_only_one_program_can_have_the_port(self):
         proc, url, _ = self.start(self.home())
@@ -266,7 +258,6 @@ class TestQuestions(RustServerCase):
         model = {"name": "slow", "model": "m", "style": "ollama", "vision": True, "url": f"http://127.0.0.1:{silent.getsockname()[1]}"}
         home = self.home(quota_auto_s=0, local_models=[model])
         proc, url, token = self.start(home)
-        self.wait_until_ready((proc, url, token))
         store = Store(home / "chorastra.db")
         sent = {}
         for path, raw in (("/api/attach?project=web", b"lo adjunto"), ("/api/image", b"\x89PNG\r\n\x1a\n" + b"x" * 40)):
@@ -304,101 +295,6 @@ class TestQuestions(RustServerCase):
         while {row["status"] for row in store.query("SELECT status FROM tasks")} != {"cancelled"}:
             self.assertLess(time.monotonic(), deadline)
             time.sleep(0.1)
-
-
-class TestWorker(RustServerCase):
-    def ready(self, url, token):
-        deadline = time.monotonic() + 20
-        while time.monotonic() < deadline:
-            status = http_json(url, "/api/app-status", token=token)[1]
-            if status["ready"] or status["error"]:
-                return status
-            time.sleep(0.05)
-        self.fail("the worker did not start")
-
-    def workers(self, home: Path) -> set[int]:
-        """The workers of one data folder announce themselves in it (see `sitecustomize` below)."""
-        return {int(p.name) for p in (home / "pids").iterdir()}
-
-    def watched(self, home: Path) -> str:
-        """A folder that makes every Python process of a server write down its number."""
-        (home / "pids").mkdir()
-        (home / "sitecustomize.py").write_text(f"import os, sys\nif 'app_worker' in ' '.join(sys.orig_argv): open(os.path.join({str(home / 'pids')!r}, str(os.getpid())), 'w').close()\n", encoding="utf-8")
-        return str(home)
-
-    @staticmethod
-    def alive(pid: int) -> bool:
-        if os.name == "nt":
-            out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH", "/FO", "CSV"], capture_output=True, text=True, errors="replace").stdout
-            return f'"{pid}"' in out
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return False
-        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z" if Path(f"/proc/{pid}/stat").exists() else False
-
-    def gone(self, pid: int):
-        deadline = time.monotonic() + 15
-        while self.alive(pid):
-            self.assertLess(time.monotonic(), deadline, "the worker outlived the server")
-            time.sleep(0.1)
-
-    @staticmethod
-    def of_the_engine(url, token):
-        """What a mention brings along is only read by the engine."""
-        return http_json(url, "/api/context", method="POST", token=token, body={"project": "web", "mode": "plan", "prompt": "@diff"})
-
-    def test_it_leaves_with_the_server_and_can_be_started_again(self):
-        home = self.home(quota_auto_s=0)
-        with patch.dict(os.environ, {"PYTHONPATH": self.watched(home)}):
-            proc, url, token = self.start(home)
-        self.assertTrue(self.ready(url, token)["ready"])
-        self.assertEqual(http_request(url, "/api/state", token=token)[0], 200)
-        self.assertEqual(self.workers(home), set(), "the worker must stay stopped until a request needs it")
-        self.assertEqual(self.of_the_engine(url, token)[0], 200)
-        (first,) = self.workers(home)
-        os.kill(first, 9)
-        self.gone(first)
-        code, answer = self.of_the_engine(url, token)
-        self.assertEqual((code, answer["error"]), (503, "The Chorastra process closed."))
-        self.assertEqual(http_request(url, "/api/state", token=token)[0], 200)          # what is ported goes on
-        self.assertEqual(http_json(url, "/api/app-retry", method="POST", token=token, body={})[1], {"ready": True, "error": ""})
-        self.assertEqual(self.of_the_engine(url, token)[0], 200)
-        (second,) = self.workers(home) - {first}
-        proc.kill()
-        self.gone(second)
-
-    def test_a_worker_that_cannot_start_says_why(self):
-        _, url, token = self.start(self.home(), engine=NO_ENGINE)
-        self.assertEqual(http_json(url, "/api/app-status", token=token), (200, {"ready": True, "error": ""}))
-        self.assertEqual(http_json(url, "/api/commands", token=token)[0], 200)
-        code, answer = self.of_the_engine(url, token)
-        self.assertEqual(code, 503)
-        self.assertTrue(answer["error"])
-        status = http_json(url, "/api/app-status", token=token)[1]
-        self.assertEqual(status, {"ready": False, "error": answer["error"]})
-        self.assertEqual(self.of_the_engine(url, token), (503, {"error": status["error"]}))
-
-    def test_it_is_replaced_only_after_changes_to_the_app_itself(self):
-        home = self.home(quota_auto_s=0)
-        store = Store(home / "chorastra.db")
-        tid, _ = store.create_task("agent", "restart", [], meta={"project": "general", "applied": {"applied": ["chorastra/app.py"]}, "pruebas": {"real": {"rc": 1}},
-                                                                 "workcopy": {"work": str(home / "work" / "copy"), "folder": str(ROOT), "rel": ""}})
-        store.set_task_status(tid, "completed")
-        with patch.dict(os.environ, {"PYTHONPATH": self.watched(home)}):
-            _, url, token = self.start(home)
-        self.ready(url, token)
-        self.assertEqual(len(self.workers(home)), 0)
-        self.assertEqual(self.of_the_engine(url, token)[0], 200)
-        self.assertEqual(len(self.workers(home)), 1)
-
-        def restart(**extra):
-            return http_json(url, "/api/app-restart", method="POST", token=token, body={"task": tid, "confirm": True, **extra}, timeout=30)
-        self.assertNotIn("ready", restart()[1])
-        self.assertEqual(len(self.workers(home)), 1)
-        self.assertEqual(restart(force=True), (200, {"ready": True, "error": ""}))
-        self.assertEqual(len(self.workers(home)), 2)
-        self.assertEqual(self.of_the_engine(url, token)[0], 200)
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")

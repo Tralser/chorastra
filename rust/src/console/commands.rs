@@ -1,11 +1,11 @@
 //! Console session container, interactive pickers, autocomplete suggestions, and slash commands.
 //!
-//! Normal CLI subcommands run in-process via `crate::commands::run` first, falling back to `crate::engine::run_code`
-//! whenever Rust does not handle an option or refusal — keeping the console decoupled from which commands are ported.
+//! Any other command of the terminal runs in this same process through `crate::commands::run`.
 
 use std::collections::HashSet;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -21,6 +21,8 @@ use crate::commands::lists::list_chats;
 use crate::commands::review::{apply_code, undo_code};
 use crate::commands::setup::save_language;
 use crate::db::Db;
+use crate::help::{self, Reading};
+use crate::outcome::finish;
 use crate::plans;
 use crate::send::files::{Rules, real};
 use crate::server::access::AccessCache;
@@ -231,7 +233,7 @@ impl<K: KeySource, W: Write> Console<K, W> {
         let _ = writeln!(io::stderr(), "{}", rows.join("\n"));
     }
 
-    /// Run a normal CLI command in-process first via `commands::run`, falling back to `engine::run_code`.
+    /// Run a command of the terminal here, and tell how it ended.
     pub fn cli(&mut self, argv: &[String]) -> u8 {
         let _ = self.out.flush();
         if let Some(runner) = &mut self.cli_override {
@@ -243,23 +245,20 @@ impl<K: KeySource, W: Write> Console<K, W> {
         }
         full.extend(argv.iter().cloned());
         let refs: Vec<&str> = full.iter().map(String::as_str).collect();
-        if let Some(first) = argv.first().map(String::as_str) {
-            let tail: Vec<&str> = argv[1..].iter().map(String::as_str).collect();
-            if first == "apply"
-                && let Some(code) = apply_code(&tail, &self.home, self.plain)
-            {
-                return code;
-            }
-            if first == "undo"
-                && let Some(code) = undo_code(&tail, &self.home, self.plain)
-            {
-                return code;
-            }
-        }
-        if let Some(code) = crate::commands::run(&refs) {
-            return if code == std::process::ExitCode::SUCCESS { 0 } else { 1 };
-        }
-        crate::engine::run_code("chorastra", &full)
+        let (plain, words) = match help::read(&refs) {
+            Reading::Said(code) => return u8::from(code != ExitCode::SUCCESS),
+            Reading::Command { plain, words } => (plain, words),
+        };
+        let words: Vec<&str> = words.iter().map(String::as_str).collect();
+        let done = match words[0] {
+            "apply" => apply_code(&words[1..], &self.home, plain),
+            "undo" => undo_code(&words[1..], &self.home, plain),
+            command => crate::commands::command(command, &words[1..], plain).map(|code| u8::from(code != ExitCode::SUCCESS)),
+        };
+        done.unwrap_or_else(|stop| {
+            let _ = finish(Err(stop), &self.home, plain);
+            2
+        })
     }
 
     /// Interactive picker; returns `None` when not interactive, cancelled, or empty choices.
@@ -877,7 +876,7 @@ impl<K: KeySource, W: Write> Console<K, W> {
             return;
         }
         if save_language(&self.home, &lang).is_none() {
-            // The engine says why the settings cannot be saved.
+            // The command says why the settings cannot be saved.
             self.cli(&["setup".into(), "--language".into(), lang]);
             return;
         }

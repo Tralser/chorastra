@@ -64,7 +64,7 @@ pub struct Request<'a> {
 }
 
 impl Request<'_> {
-    /// Nothing when only the engine can tell.
+    /// Nothing when the files of the folder cannot be listed.
     pub fn message(&self, size: &Size) -> Option<Message> {
         self.write(size, &list(self.rules, self.folder)?)
     }
@@ -92,7 +92,7 @@ impl Request<'_> {
     fn write(&self, size: &Size, files: &[String]) -> Option<Message> {
         let named = named(self.task, files);
         let is_small = files.len() <= SMALL;
-        let find = || relevant(self.rules, self.folder, self.task, size.whole);
+        let find = || relevant(self.rules, self.folder, self.task, size.whole).ok();
         let mut relevant: Option<Relevant> = if is_small { None } else { Some(find()?) };
         let known: HashSet<&str> = files.iter().map(String::as_str).collect();
         let others: Vec<String> = match &relevant {

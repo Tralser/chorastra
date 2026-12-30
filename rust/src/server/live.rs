@@ -1,5 +1,5 @@
 //! In-memory server state for `/api/state` and `/api/today`: automatic quota readings, local model readiness,
-//! official client sign-in state, and cached unreviewed agent changes. All answered natively without stalling the UI.
+//! official client sign-in state, and cached unreviewed agent changes. None of it makes the window wait.
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -48,7 +48,7 @@ impl Live {
         }
     }
 
-    /// Latest live state for `/api/state`, answered directly in Rust without contacting the Python worker.
+    /// Latest live state for `/api/state`.
     pub fn news(&self, home: &Path) -> Arc<Value> {
         let mut out = Map::new();
         out.insert("cuotas_auto".into(), self.quotas.as_ref().map_or(Value::Null, |reader| reader.state_json()));

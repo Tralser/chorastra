@@ -91,8 +91,8 @@ class TestPlans(Measured):
             {"steps": [["orchestrator", "web", "--chain", " agy, mine ,"], ["orchestrator", "web", "--ejecutores=claude"], ["orchestrator", "--cadena", "claude", "--executors", "mine,agy"], ["orchestrator", "web"]]},
             {"steps": [["orchestrator", "other", "--executors", "mine"], ["orchestrator", "other"]], "home_files": ROLES, "config": {"language": "es"}},
             {"steps": [["orchestrator", "web", "--chain", "nobody"], ["orchestrator", "web", "--chain", "agy,agy"], ["orchestrator", "web", "--chain", ","], ["orchestrator", "../x"], ["orchestrator", "a", "b"]],
-             "codes": [2] * 5, "engine": True},
-            {"steps": [["orchestrator", "web"], ["orchestrator", "web", "--chain", "agy"]], "home_files": {"orquestacion.json": b"[]"}, "codes": [2, 2], "engine": True},
+             "codes": [2] * 5},
+            {"steps": [["orchestrator", "web"], ["orchestrator", "web", "--chain", "agy"]], "home_files": {"orquestacion.json": b"[]"}, "codes": [2, 2]},
         )
 
     def test_the_first_of_the_chain_plans(self):
@@ -125,20 +125,20 @@ class TestPlans(Measured):
             {"steps": [plan("--chain", "claude,mine")], "config": {"allow_commercial": False}},
             {"steps": [plan("--chain", "claude", "--use-reserve")], "env": {"STUB_USED": "97"}},
             {"steps": [plan("--chain", "mine,claude")], "answer": {}, "codes": [2]},
-            {"steps": [plan("--chain", "mine,agy,claude", "--use-reserve")], "env": {"STUB_USED": "97"}, "answer": {"plan": None}, "confirmed": 0, "engine": True},
-            {"steps": [plan("--chain", "claude,agy,mine", "--timeout", "20", "--plain")], "env": {"STUB_FAIL_CLAUDE": LIMIT}, "confirmed": 0, "engine": True},
-            {"steps": [plan("--chain", "claude,agy")], "env": {"STUB_FAIL_CLAUDE": LIMIT}, "confirmed": 0, "engine": True, "codes": [2]},
-            {"steps": [plan("--chain", "agy,claude")], "confirmed": 0, "engine": True},
-            {"steps": [plan("--chain", "fake:ratelimit,fake:plan", "--executors", "fake"), run("--yes", "--skip-invalid")], "engine": True},
+            {"steps": [plan("--chain", "mine,agy,claude", "--use-reserve")], "env": {"STUB_USED": "97"}, "answer": {"plan": None}, "confirmed": 0},
+            {"steps": [plan("--chain", "claude,agy,mine", "--timeout", "20", "--plain")], "env": {"STUB_FAIL_CLAUDE": LIMIT}, "confirmed": 0},
+            {"steps": [plan("--chain", "claude,agy")], "env": {"STUB_FAIL_CLAUDE": LIMIT}, "confirmed": 0, "codes": [2]},
+            {"steps": [plan("--chain", "agy,claude")], "confirmed": 0},
+            {"steps": [plan("--chain", "fake:ratelimit,fake:plan", "--executors", "fake"), run("--yes", "--skip-invalid")]},
         )
 
     def test_the_engine_says_what_is_wrong(self):
         self.compare(
             {"steps": [plan("--chain", "nobody"), plan("--chain", ","), plan(objective=" "), plan("--data", "work"), plan("--data", "secret"), plan(project="../x"), plan("--folder", "@/no")],
-             "codes": [2, 0, 2, 2, 2, 2, 2], "engine": True},
+             "codes": [2, 0, 2, 2, 2, 2, 2]},
             {"steps": [["plan"], ["plan", "run"], ["plan", "run", "T-old1"], ["plan", "run", "T-none", "--yes"], ["plan", "run", "a", "b"], ["plan", "x", "--step", "z"], ["plan", "x", "--budget", "huge"]],
-             "codes": [2] * 7, "engine": True},
-            {"steps": [plan("--chain", "agy"), run("--yes"), run("--step", "9"), run("--step", "3"), run("--folder", "@/no")], "codes": [0, 2, 2, 2, 2], "engine": True},
+             "codes": [2] * 7},
+            {"steps": [plan("--chain", "agy"), run("--yes"), run("--step", "9"), run("--step", "3"), run("--folder", "@/no")], "codes": [0, 2, 2, 2, 2]},
         )
 
     def test_the_steps_are_shown_first(self):
@@ -188,7 +188,7 @@ class TestPlans(Measured):
         two = {"STUB_ANSWER": NEW, "STUB_PLAN": lines("agy | text | Explain it", "claude | edit | Fix main.py")}
         self.compare(
             {"steps": [ask, [*yes, {"STUB_FAIL_AGY": BROKEN}], yes], "env": two, "codes": [0, 3, 0]},
-            {"steps": [ask, run("--yes", "--step", "1"), [*yes, {"STUB_SIGNED_OUT": "agy"}]], "env": two, "codes": [0, 0, 2], "engine": True},
+            {"steps": [ask, run("--yes", "--step", "1"), [*yes, {"STUB_SIGNED_OUT": "agy"}]], "env": two, "codes": [0, 0, 2]},
             {"steps": [ask, [*yes, {"STUB_FAIL_CLAUDE": LIMIT}], run("--yes", "--step", "2")], "env": two, "codes": [0, 1, 0]},
             {"steps": [ask, yes, run("--yes", "--confirm-spend"), run("--yes", "--confirm-spend", "--step", "2")], "env": two, "rules": costly, "codes": [0, 2, 0, 1], "config": {"language": "es"}},
             {"steps": [ask, yes], "env": {"STUB_PLAN": lines("agy | text | Explain it", "claude | text | Review")}, "rules": {"umbral_tokens": 12_400}, "answer": {"plan": "", "step": ""}, "codes": [0, 2]},

@@ -8,7 +8,7 @@ use super::state::{ConsoleState, local_profiles, mode_label, provider_label, pro
 use super::{COMMANDS, KEYS_HELP};
 use crate::clock::now;
 use crate::commands::quota::window_label;
-use crate::engine;
+use crate::place;
 use crate::plans;
 use crate::server::access::AccessCache;
 use crate::session::Session;
@@ -184,7 +184,7 @@ pub fn render_banner(state: &ConsoleState, session: &Session, home: &Path, acces
         None => theme.style(texts.get("console_no_folder"), Tone::Faint),
     };
     let where_now = format!("{}{}{}", theme.bold(&state.project, Tone::Cream), theme.dot(), theme.style(&state.session, Tone::Muted));
-    let version = engine::version();
+    let version = place::version();
     let facts = [
         format!("{}  {}", theme.bold("Chorastra", Tone::BrassBright), theme.style(version, Tone::Faint)),
         theme.style(texts.get("console_banner_tagline"), Tone::Muted),

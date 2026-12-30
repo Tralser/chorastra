@@ -23,7 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from chorastra import cli, messages, policy, ui
+from chorastra import cli, policy, ui
 from chorastra.store import Store
 from tests.test_rust_server import IGNORED, NO_ENGINE, http_json, http_request
 
@@ -59,7 +59,6 @@ def _dir_snapshot(folder: Path) -> list[tuple[str, int, int]] | None:
 def _isolated_env(sandbox: Path, *, home: Path | None = None, python_cmd: str = NO_ENGINE, extra: dict[str, str] | None = None) -> dict[str, str]:
     """Build an isolated environment with no repo path, no Python engine, and temporary user data folders."""
     drop_exact = {
-        "CHORASTRA_ENGINE",
         "CHORASTRA_HOME",
         "CHORASTRA_BIN",
         "PYTHONPATH",
@@ -239,7 +238,7 @@ class TestRustStandalone(unittest.TestCase):
             rs_ver = tomllib.load(fh)["package"]["version"]
         self.assertEqual(rs_ver, py_ver)
 
-    def test_cli_commands_all_helps_and_missing_python_refusal(self) -> None:
+    def test_cli_commands_and_all_helps(self) -> None:
         real_user_before = _dir_snapshot(_real_user_state_dir())
         repo_state_before = _dir_snapshot(ROOT / ".state")
 
@@ -329,13 +328,6 @@ class TestRustStandalone(unittest.TestCase):
                 r = run("check")
                 self.assertEqual(r.returncode, 0, r.stderr)
 
-                # An option that still requires Python returns exit code 2 with the catalog message and zero OS errors.
-                r = run("--plain", "ui", "--open")
-                expected_msg = messages.catalog(lang)["err_python_engine_missing"]
-                self.assertEqual(r.returncode, 2, (lang, r.stdout, r.stderr))
-                self.assertIn(expected_msg, " ".join(r.stderr.split()))
-                for leak in ("os error", "Python could not start", "No such file", "cannot find"):
-                    self.assertNotIn(leak, r.stderr)
 
             self.assertFalse(marker.exists(), "Standalone binary must never spawn Python")
 
@@ -445,7 +437,6 @@ class TestRustStandalone(unittest.TestCase):
                     self.assertEqual(st, 404, f"{forbidden} must not be served")
 
                 # Authenticated API routes work natively without Python.
-                self.assertEqual(http_json(url_rs, "/api/app-status", token=tok_rs), (200, {"ready": True, "error": ""}))
                 self.assertEqual(http_json(url_rs, "/api/state", token=tok_rs)[0], 200)
                 self.assertEqual(http_json(url_rs, "/api/today", token=tok_rs)[0], 200)
                 self.assertEqual(http_json(url_rs, "/api/commands", token=tok_rs)[0], 200)
@@ -456,11 +447,9 @@ class TestRustStandalone(unittest.TestCase):
                 st_chk, chk_payload = http_json(url_rs, "/api/checks", method="POST", token=tok_rs, body={"project": "general"})
                 self.assertEqual((st_chk, chk_payload["configured"]), (200, False))
 
-                # A request that still needs Python returns 503 with the catalog message and NEVER spawns Python.
+                # A mention that cannot be read is told in the answer.
                 st_fw, fw_payload = http_json(url_rs, "/api/context", method="POST", token=tok_rs, body={"project": "web", "mode": "plan", "prompt": "@diff"})
-                self.assertEqual(st_fw, 503)
-                self.assertEqual(fw_payload["error"], messages.catalog(lang)["err_python_engine_missing"])
-                self.assertEqual(http_json(url_rs, "/api/app-status", token=tok_rs), (200, {"ready": True, "error": ""}))
+                self.assertEqual(st_fw, 200, fw_payload)
 
                 # Server-launched commands (e.g. /api/memory) work with a valid working directory outside the repo.
                 st_mem, mem_payload = http_json(
@@ -473,20 +462,6 @@ class TestRustStandalone(unittest.TestCase):
 
             self.assertFalse(marker.exists(), "Standalone app server must never spawn Python")
 
-            # Disk override check: when CHORASTRA_ENGINE points to a package folder, edits on disk show immediately.
-            override_root = base / "dev_override"
-            shutil.copytree(ROOT / "chorastra", override_root / "chorastra", ignore=shutil.ignore_patterns("__pycache__"))
-            custom_js = b"// live disk edit check\n"
-            (override_root / "chorastra" / "ui_sky.js").write_bytes(custom_js)
-            home_dev = base / "dev_home"
-            home_dev.mkdir()
-            (home_dev / "config.json").write_text(json.dumps({"language": "en", "quota_auto_s": 0}), encoding="utf-8")
-            env_dev = _isolated_env(base / "sb_dev", home=home_dev, python_cmd=NO_ENGINE, extra={"CHORASTRA_ENGINE": str(override_root)})
-            proc_dev, url_dev, _ = _start_standalone_ui(exe, env_dev, work)
-            self.addCleanup(_stop_proc, proc_dev)
-            st_dev, body_dev, _ = http_request(url_dev, "/ui_sky.js", timeout=10)
-            self.assertEqual((st_dev, body_dev), (200, custom_js))
-            _stop_proc(proc_dev)
 
     def test_python_and_standalone_rust_share_data_folders_both_ways(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

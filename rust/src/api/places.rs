@@ -3,6 +3,7 @@
 use crate::assistant;
 use crate::config;
 use crate::messages::Texts;
+use crate::outcome::Defer;
 use crate::send::files;
 use crate::text;
 use serde_json::{Value, json};
@@ -19,15 +20,15 @@ const BASE_MENTIONS: [(&str, &str, &str); 3] =
     [("@diff", "diff", "mention_desc_diff"), ("@staged", "staged", "mention_desc_staged"), ("@map", "map", "mention_desc_map")];
 
 pub fn folders(home: &Path, path: &str) -> super::ApiAnswer<Value> {
-    config::checked(home).map_err(super::ApiErr::from_stop)?;
+    config::checked(home)?;
     let texts = Texts::of(config::language(home));
-    let user = user_home().ok_or(super::ApiErr::Defer)?;
-    let target = if path.is_empty() { user.clone() } else { assistant::expand_user(path).ok_or(super::ApiErr::Defer)? };
+    let user = user_home().defer()?;
+    let target = if path.is_empty() { user.clone() } else { assistant::expand_user(path) };
     let base = if target.is_dir() { files::real(&target) } else { None };
     let Some(base) = base.filter(|p| p.is_dir()) else {
         return Err(super::ApiErr::bad(texts, "cmd_dir_missing", &[]));
     };
-    let rules = files::Rules::read_checked(home).map_err(super::ApiErr::from_stop)?;
+    let rules = files::Rules::read_checked(home)?;
     if !rules.allows(&base) || rules.is_private(&base) {
         return Err(super::ApiErr::bad(texts, "sec_dir_protected", &[]));
     }
@@ -39,15 +40,15 @@ pub fn folders(home: &Path, path: &str) -> super::ApiAnswer<Value> {
     let more = names.len() > FOLDER_LIMIT;
     names.truncate(FOLDER_LIMIT);
     let parent = match base.parent().filter(|parent| *parent != base.as_path()) {
-        Some(parent) => Some(parent.to_str().ok_or(super::ApiErr::Defer)?),
+        Some(parent) => Some(parent.to_str().defer()?),
         None => None,
     };
     Ok(json!({
-        "path": base.to_str().ok_or(super::ApiErr::Defer)?,
+        "path": base.to_str().defer()?,
         "parent": parent,
         "dirs": names,
         "more": more,
-        "home": user.to_str().ok_or(super::ApiErr::Defer)?,
+        "home": user.to_str().defer()?,
         "roots": roots(),
     }))
 }
@@ -119,11 +120,11 @@ fn resolve_folder(home: &Path, folder: &str) -> super::ApiAnswer<Option<(PathBuf
     if trimmed.is_empty() {
         return Ok(None);
     }
-    let candidate = assistant::expand_user(trimmed).ok_or(super::ApiErr::Defer)?;
+    let candidate = assistant::expand_user(trimmed);
     if !candidate.is_dir() {
         return Ok(None);
     }
-    let rules = files::Rules::read_checked(home).map_err(super::ApiErr::from_stop)?;
+    let rules = files::Rules::read_checked(home)?;
     let Some(resolved) = files::real(&candidate) else { return Ok(None) };
     Ok(rules.allows(&resolved).then_some((resolved, rules)))
 }

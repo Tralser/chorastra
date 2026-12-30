@@ -560,8 +560,8 @@ fn backup_before_metadata_migration(db_path: &Path, home: &Path) -> crate::outco
     draft.place(&backup_path).map_err(|e| fail(e.to_string()))
 }
 
-/// Ensure a server data directory has `config.json` and an initialized SQLite schema so the app starts cleanly
-/// without launching the Python worker. Errors on corrupt existing files are ignored so routes report them normally.
+/// Ensure a server data directory has `config.json` and an initialized SQLite schema so the app starts cleanly.
+/// Errors on corrupt existing files are ignored so routes report them normally.
 pub fn prepare_home(home: &Path) {
     ensure_config(home);
     ensure_db(home);

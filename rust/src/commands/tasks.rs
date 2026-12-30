@@ -32,7 +32,7 @@ impl Task {
 }
 
 pub fn cancel(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
-    let given = Given::parse_raw(words, 1..=1, &[]).defer()?;
+    let given = Given::parse(words, 1..=1, &[]).defer()?;
     let (task, session, theme) = (given.places[0], Session::open_checked(home)?, Theme::for_stdout(plain));
     let is_known = store::request_cancel(&session.db, task).defer()?;
     let (key, tone) = if is_known { ("cli_cancel_requested", Tone::Cyan) } else { ("cli_task_missing", Tone::Warn) };
@@ -41,7 +41,7 @@ pub fn cancel(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
 }
 
 pub fn dismiss(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
-    let given = Given::parse_raw(words, 1..=1, &[("--reason", "reason", true)]).defer()?;
+    let given = Given::parse(words, 1..=1, &[("--reason", "reason", true)]).defer()?;
     let reason = given.one("reason").defer()?;
     let (session, theme) = (Session::open_checked(home)?, Theme::for_stdout(plain));
     let task = Task::of(&session, given.places[0])?;
@@ -62,16 +62,16 @@ pub fn verdict(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
         ("--by", "by", true),
         ("--por", "by", true),
     ];
-    let given = Given::parse_raw(words, 2..=2, &known).defer()?;
+    let given = Given::parse(words, 2..=2, &known).defer()?;
     let value = match given.places[1].trim_matches(is_space) {
         "accepted" | "aceptada" => "aceptada",
         "rejected" | "rechazada" => "rechazada",
-        _ => return Err(Stop::Defer),
+        _ => return Err(Stop::defer()),
     };
     let by = match given.one("by").map(|s| s.trim_matches(is_space)) {
         None | Some("human" | "humano") => "humano",
         Some("claude") => "claude",
-        Some(_) => return Err(Stop::Defer),
+        Some(_) => return Err(Stop::defer()),
     };
     let note = given.one("note");
     let (session, theme) = (&Session::open_checked(home)?, &Theme::for_stdout(plain));
@@ -120,7 +120,7 @@ pub fn verdict(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
 /// Close the attempts whose programs are gone. None is sent again by itself.
 pub fn reconcile_cmd(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
     if !words.is_empty() {
-        return Err(Stop::Defer);
+        return Err(Stop::defer());
     }
     let session = Session::open_checked(home)?;
     let texts = session.texts;

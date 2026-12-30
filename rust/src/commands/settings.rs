@@ -19,7 +19,7 @@ use crate::text::is_space;
 const COLUMN: usize = 16;
 
 pub fn settings(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
-    let given = Given::parse_raw(words, 0..=2, &[]).defer()?;
+    let given = Given::parse(words, 0..=2, &[]).defer()?;
     let session = Session::open_checked(home)?;
     let theme = Theme::for_stdout(plain);
     let raw_key = given.places.first().copied();

@@ -27,14 +27,14 @@ pub enum CheckRun {
 /// Checked version of `run_project_checks` matching `project_tests.project_failures` (`err_tests_folder`,
 /// `err_project`, `err_permissions_*`).
 pub fn run_project_checks_checked(home: &Path, project: &str, folder: &Path, texts: &'static Texts, rules: &Rules) -> Answer<CheckRun> {
-    let expanded = folder.to_str().and_then(expand_user).unwrap_or_else(|| folder.to_path_buf());
+    let expanded = folder.to_str().map_or_else(|| folder.to_path_buf(), expand_user);
     let cwd = resolve_best(&expanded).defer()?;
     if !cwd.is_dir() || !rules.allows(&cwd) {
         return Err(Stop::install(home, "err_tests_folder", &[]));
     }
     let project = permissions::check_project(home, project)?;
     let settings = permissions::of(&permissions::read_checked(home)?, project);
-    let Some(tests) = Tests::of_checked(&settings, texts)? else {
+    let Some(tests) = Tests::of(&settings, texts)? else {
         return Ok(CheckRun::Unconfigured);
     };
     let kept = std::env::temp_dir().join(format!("chorastra-checks-{}.txt", unique().defer()?));

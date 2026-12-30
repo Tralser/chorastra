@@ -5,15 +5,16 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::Regex;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::chats;
 use crate::config;
 use crate::disk;
 use crate::knowledge;
 use crate::messages::Texts;
+use crate::outcome::Defer;
 use crate::send::{files, hash, project};
-use crate::server::http::{Response, unquote};
+use crate::server::http::unquote;
 use crate::text;
 
 const MAX_IMAGE_BYTES: usize = 5_000_000;
@@ -31,44 +32,34 @@ const ATTACH_SECRETS: [(&str, &str); 5] = [
 static ATTACH_SECRET_PATTERNS: LazyLock<Vec<(&'static str, Regex)>> =
     LazyLock::new(|| ATTACH_SECRETS.iter().map(|(kind, pat)| (*kind, Regex::new(pat).expect("a fixed pattern"))).collect());
 
-pub fn image(home: &Path, body: &[u8]) -> Option<Response> {
+pub fn image(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
     let texts = Texts::of(config::language(home));
     let Some((mime, extension)) = sniff(body).filter(|_| body.len() <= MAX_IMAGE_BYTES) else {
-        return Some(Response::error(400, &texts.with("err_image_upload", &[("limit", &MAX_IMAGE_BYTES.to_string())])));
+        return Err(super::ApiErr::bad(texts, "err_image_upload", &[("limit", &MAX_IMAGE_BYTES.to_string())]));
     };
-    if !home.is_dir() {
-        return None;
-    }
     let digest = hash::short(body);
     let file = home.join("adjuntos").join(format!("{digest}{extension}"));
     if !file.exists() {
-        disk::replace(&file, body).ok()?;
+        disk::replace(&file, body).map_err(|error| super::ApiErr::unexpected(texts, error))?;
     }
-    Some(Response::json(
-        200,
-        &json!({
-            "sha256_16": digest,
-            "mime": mime,
-            "bytes": body.len(),
-        }),
-    ))
+    Ok(json!({"sha256_16": digest, "mime": mime, "bytes": body.len()}))
 }
 
-pub fn attach(home: &Path, name: Option<&str>, project_name: Option<&str>, body: &[u8]) -> Option<Response> {
+pub fn attach(home: &Path, name: Option<&str>, project_name: Option<&str>, body: &[u8]) -> super::ApiAnswer<Value> {
     let texts = Texts::of(config::language(home));
     let decoded = unquote(name.unwrap_or(""));
     if let Err(why) = validate_name(&decoded, texts) {
-        return Some(Response::error(400, &why));
+        return Err(super::ApiErr::Http(400, why));
     }
     if let Err(why) = validate_content(body, texts) {
-        return Some(Response::error(400, &why));
+        return Err(super::ApiErr::Http(400, why));
     }
     let digest = hash::short(body);
     let folder = home.join("adjuntos").join(&digest);
-    let saved_name = match existing_file(&folder)? {
+    let saved_name = match existing_file(&folder).defer()? {
         Some(previous) => previous,
         None => {
-            disk::replace(&folder.join(&decoded), body).ok()?;
+            disk::replace(&folder.join(&decoded), body).map_err(|error| super::ApiErr::unexpected(texts, error))?;
             decoded
         }
     };
@@ -78,13 +69,9 @@ pub fn attach(home: &Path, name: Option<&str>, project_name: Option<&str>, body:
         "bytes": body.len(),
     });
     if let Some(proj) = project_name.filter(|value| !value.is_empty()) {
-        let added = match add_to_knowledge(home, proj, &folder.join(&saved_name), body, texts) {
-            Ok(info) => info,
-            Err(err) => return err.into_response(),
-        };
-        payload["conocimiento"] = added;
+        payload["conocimiento"] = add_to_knowledge(home, proj, &folder.join(&saved_name), body, texts)?;
     }
-    Some(Response::json(200, &payload))
+    Ok(payload)
 }
 
 fn validate_name(name: &str, texts: &Texts) -> Result<(), String> {
@@ -132,10 +119,10 @@ fn validate_content(body: &[u8], texts: &Texts) -> Result<(), String> {
 }
 
 fn add_to_knowledge(home: &Path, proj: &str, src: &Path, body: &[u8], texts: &Texts) -> super::ApiAnswer<serde_json::Value> {
-    chats::check_name(home, proj, "err_project").map_err(super::ApiErr::from_stop)?;
-    let rules = files::Rules::read_checked(home).map_err(super::ApiErr::from_stop)?;
-    let name = src.file_name().and_then(|n| n.to_str()).ok_or(super::ApiErr::Defer)?;
-    let resolved = files::real(src).ok_or(super::ApiErr::Defer)?;
+    chats::check_name(home, proj, "err_project")?;
+    let rules = files::Rules::read_checked(home)?;
+    let name = src.file_name().and_then(|n| n.to_str()).defer()?;
+    let resolved = files::real(src).defer()?;
     if !rules.allows(src) || !rules.allows(&resolved) || rules.is_credential(&resolved) {
         return Err(super::ApiErr::bad(texts, "sec_credential_file_rejected", &[("name", name)]));
     }
@@ -143,12 +130,12 @@ fn add_to_knowledge(home: &Path, proj: &str, src: &Path, body: &[u8], texts: &Te
     if files::has_secret(content) {
         return Err(super::ApiErr::bad(texts, "sec_secret_content_rejected", &[("name", name)]));
     }
-    let dest_dir = project::knowledge_folder_checked(home, proj).map_err(super::ApiErr::from_stop)?;
+    let dest_dir = project::knowledge_folder_checked(home, proj)?;
     let dest = dest_dir.join(name);
     if dest.is_symlink() {
         return Err(super::ApiErr::bad(texts, "sec_symlink_rejected", &[("path", &dest.to_string_lossy())]));
     }
-    disk::replace(&dest, body).map_err(|_| super::ApiErr::Defer)?;
+    disk::replace(&dest, body).map_err(|error| super::ApiErr::unexpected(texts, error))?;
     Ok(json!({
         "nombre": name,
         "bytes": body.len(),

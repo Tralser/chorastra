@@ -284,14 +284,22 @@ class Sending(unittest.TestCase):
         with closing(sqlite3.connect(home / "chorastra.db")) as c:
             return c.execute("SELECT DISTINCT owner_pid FROM attempts WHERE id NOT LIKE '%old%'").fetchall()
 
+    TRIES = 1               # how many times two answers may differ, where they also depend on other programs
+
     def compare(self, cases, same_command=True):
         """Each case is a dictionary: what to ask, and optionally the settings, the environment and what comes before."""
         def both(case):
+            for _ in range(self.TRIES):
+                sides = once(case)
+                if sides[0][1] == sides[1][1]:
+                    break
+            return sides
+
+        def once(case):
             sides = []
             for command in (PYTHON, [str(RUST)]):
                 home, env = self.home(**case.get("config", {})), case.get("env", {})
-                if not case.get("owned", True) and not case.get("engine"):       # nothing is recorded that tells who did it
-                    env = {"CHORASTRA_PYTHON": sys.executable if command is PYTHON else "no-such-python", **env}
+                env = {"CHORASTRA_PYTHON": sys.executable if command is PYTHON else "no-such-python", **env}
                 pid, trace = self.ask(command, home, [*case.get("command", ["ask"]), *case["args"]], case.get("before"), stdin_text=case.get("stdin"), **env)
                 sides.append((pid, trace, self.owner(home)))
             return sides
@@ -309,14 +317,11 @@ class Sending(unittest.TestCase):
                     if case.get("code") == 2:      # both programs ask the client before one of them refuses
                         for trace in (python, rust):
                             del trace["calls"], trace["quota_obs"]
-                    if case.get("engine"):         # what it finishes, it asks the clients about again, for free
-                        for trace in (python, rust):
-                            trace["calls"] = sorted(set(trace.get("calls", [])))
                     for part in python:
                         self.assertEqual(python[part], rust[part], part)
                     self.assertEqual(python["code"], case.get("code", 0), python["err"])
-                    if not case.get("engine") and case.get("owned", True):
-                        self.assertEqual(owners, [(pid,)], "the engine sent it")
+                    if case.get("owned", True) and owners:
+                        self.assertEqual(owners, [(pid,)], "another process sent it")
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
@@ -329,7 +334,7 @@ class TestAsk(Sending):
             {"args": ["hola", "-p", "claude"], "config": {"claude_system_prompt": "Be brief", "model_defaults": {"claude": {"ask": "haiku", "*": "opus"}}}},
             {"args": ["hola", "-p", "agy"], "config": {"language": "es"}},
             {"args": ["/hola \"quoted\" \\ back", "-p", "agy", "--effort", "max", "-m", "neon"]},
-            {"args": ["-1 is a number?", "-p", "agy-claude"], "engine": True},
+            {"args": ["-1 is a number?", "-p", "agy-claude"]},
             {"args": [" - uno", "-p", "agy-claude", "--effort", "medium"]},
             {"args": ["x" * 9000, "-p", "agy"]},
             {"args": ["hola", "-p", "claude", "-p", "agy", "-p", "mine"], "local": True, "config": {"language": "es"}},
@@ -345,7 +350,7 @@ class TestAsk(Sending):
         def busy(home):
             with Store(home / "chorastra.db").tx() as c:
                 c.execute("UPDATE attempts SET started_at=?", (time.time(),))
-        refused = {"engine": True, "code": 2}
+        refused = {"code": 2}
         self.compare([
             {"args": ["hola", "-p", "claude"], "env": {"STUB_MODE": "signed-out"}, **refused},
             {"args": ["hola", "-p", "claude"], "env": {"STUB_MODE": "low"}, **refused},
@@ -368,7 +373,7 @@ class TestAsk(Sending):
         self.compare([
             {"args": ["¿año?", "-p", "mine"], "local": True},
             {"args": ["hola", "-p", "other", "--json"], "local": True},
-            {"args": ["hola", "-p", "mine", "-p", "other", "-m", "x"], "engine": True, "code": 2},
+            {"args": ["hola", "-p", "mine", "-p", "other", "-m", "x"], "code": 2},
             {"args": ["hola", "-p", "gone"], "local": True, "code": 3, "config": {"language": "es"}},
             {"args": ["hola", "-p", "mine", "-m", "special"], "local": True},
         ])

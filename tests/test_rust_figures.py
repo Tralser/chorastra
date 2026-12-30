@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import os
 import random
+import subprocess
 import tempfile
 import time
 import unittest
@@ -10,7 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from chorastra.store import Store
-from tests.test_rust_parity import RUST, Comparing
+from tests.test_rust_parity import ROOT, RUST, Comparing
 
 PROVIDERS = ("claude", "codex", "agy", "agy-claude", "mine", "other", "gone")
 KINDS = ("ask", "ask", "ask", "council", "delegate", "critique", "synthesize", "compaction", "agent", "plan")
@@ -83,7 +85,7 @@ class TestFigures(Comparing):
         return home
 
     def alone(self, homes, commands, looks=({},)):
-        self.assert_same([(home, list(args), {"rust_only": True, **look}) for home in homes for look in looks for args in commands])
+        self.assert_same([(home, list(args), {**look}) for home in homes for look in looks for args in commands])
 
     def test_figures_are_the_same_without_the_engine(self):
         self.alone(self.figures, (["models"], ["account"], ["account", "show"], ["usage"], ["usage", "--by", "mode"], ["usage", "--por", "modelo", "--dias", "3.5"], ["report"], ["report", "--days", "60"]), LOOKS)
@@ -113,7 +115,7 @@ class TestFigures(Comparing):
     def test_an_empty_installation(self):
         self.alone([self.home(language, {"language": language}) for language in ("en", "es")], (["models"], ["account"], ["usage"], ["usage", "--json"], ["report"], ["report", "--json"]), LOOKS[:2])
 
-    def test_the_engine_answers_what_is_unusual(self):
+    def test_what_is_unusual(self):
         odd = self.home("odd", {"language": "en"}, 5, 20)
         with Store(odd / "chorastra.db").tx() as c:
             c.execute("UPDATE attempts SET usage='{\"input_total\": 1.5, \"output\": 2}' WHERE usage IS NOT NULL")
@@ -121,7 +123,14 @@ class TestFigures(Comparing):
             ["usage", "--days", "-1"], ["usage", "--by", "x"], ["report", "--since", "2999-01-01"], ["report", "--since", "2001-1-5"],
             ["report", "--days", "1e3"], ["report", "--days", "12345678"], ["account", "set"], ["models", "--help"],
         )]
-        self.assert_same([(home, args, {"rust_only": True}) for home, args in cases] + [(odd, args, {}) for args in (["usage"], ["report", "--days", "90"], ["models"])])
+        self.assert_same([(home, args, {}) for home, args in cases] + [(odd, ["models"], {})])
+        for args in (["usage"], ["report", "--days", "90"], ["report", "--days", "90", "--json"]):      # whole tokens, although a client counted halves
+            with self.subTest(args=args):
+                done = subprocess.run([str(RUST), *args], capture_output=True, cwd=ROOT, env=os.environ | {"CHORASTRA_HOME": str(odd)}, timeout=60)
+                self.assertEqual((done.returncode, done.stderr), (0, b""))
+                self.assertNotIn(b"1.5", done.stdout)
+        done = subprocess.run([str(RUST), "usage", "--json"], capture_output=True, cwd=ROOT, env=os.environ | {"CHORASTRA_HOME": str(odd)}, timeout=60)
+        self.assertEqual({row["input_median"] for row in json.loads(done.stdout) if row["n"]}, {2})
 
 
 if __name__ == "__main__":

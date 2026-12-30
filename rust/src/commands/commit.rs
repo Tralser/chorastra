@@ -36,7 +36,7 @@ struct Args<'a> {
 impl<'a> Args<'a> {
     fn parse(words: &[&'a str]) -> Option<Self> {
         let known = [("--yes", "yes", false), ("--si", "yes", false), ("--message", "message", true), ("--mensaje", "message", true)];
-        let given = Given::parse_raw(words, 1..=1, &known)?;
+        let given = Given::parse(words, 1..=1, &known)?;
         Some(Args { task: given.places.first().copied(), message: given.one("message"), yes: given.has("yes") })
     }
 }
@@ -217,15 +217,20 @@ pub fn commit(words: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::given::typed;
+
+    fn parse(words: &[&str]) -> Option<Args<'static>> {
+        Args::parse(&typed("commit-task", words)?)
+    }
 
     #[test]
     fn a_request_names_one_task() {
-        let args = Args::parse(&["T-1", "--message", "Fix it", "--yes"]).unwrap();
+        let args = parse(&["T-1", "--message", "Fix it", "--yes"]).unwrap();
         assert_eq!(args, Args { task: Some("T-1"), message: Some("Fix it"), yes: true });
-        assert_eq!(Args::parse(&["--message=- a", "T-1"]).unwrap().message, Some("- a"));
-        assert!(Args::parse(&["T-1", "--si"]).unwrap().yes);
+        assert_eq!(parse(&["--message=- a", "T-1"]).unwrap().message, Some("- a"));
+        assert!(parse(&["T-1", "--si"]).unwrap().yes);
         for words in [&["T-1", "T-2"][..], &["T-1", "--message"], &["T-1", "--message", "-x"]] {
-            assert_eq!(Args::parse(words), None, "{words:?}");
+            assert_eq!(parse(words), None, "{words:?}");
         }
     }
 

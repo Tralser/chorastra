@@ -275,7 +275,7 @@ fn may_return(name: &str) -> bool {
 }
 
 /// Checked version of `restore` matching `backup.restore` refusals (`backup_err_missing`, `backup_err_busy`,
-/// `backup_err_damaged`, `backup_err_failed`) and migrating older restored schemas natively.
+/// `backup_err_damaged`, `backup_err_failed`) and bringing older databases up to date.
 pub fn restore_checked(db: &Db, home: &Path, name: &str, texts: &Texts) -> Answer<io::Result<String>> {
     let path = folder(home).join(name);
     if Copy::of(&path).filter(|copy| copy.name == name && path.is_file()).is_none() {

@@ -29,7 +29,7 @@ impl UsageArgs {
     pub fn parse(args: &[&str]) -> Option<Self> {
         let known =
             [("--json", "json", false), ("--days", "days", true), ("--dias", "days", true), ("--by", "by", true), ("--por", "by", true)];
-        let given = Given::parse_raw(args, 0..=0, &known)?;
+        let given = Given::parse(args, 0..=0, &known)?;
         let days = match given.one("days") {
             Some(raw) => Some(parse_py_float(raw)?),
             None => None,
@@ -72,13 +72,13 @@ pub fn calls(db: &Db, since: Option<f64>) -> Option<Vec<Call>> {
     let since: Vec<Cell> = since.map(Cell::Real).into_iter().collect();
     let read = |row: Vec<Cell>| {
         let usage = object(&row[7])?;
-        let amount = |field: &str| Some(reported(&usage, field)?.unwrap_or(0));
-        let usage = match reported(&usage, "input_total")? {
-            Some(input) => {
-                Some(Usage { input, cached: amount("input_cached")?, output: amount("output")?, reasoning: amount("reasoning")? })
-            }
-            None => None,
-        };
+        let amount = |field: &str| reported(&usage, field).unwrap_or(0);
+        let usage = reported(&usage, "input_total").map(|input| Usage {
+            input,
+            cached: amount("input_cached"),
+            output: amount("output"),
+            reasoning: amount("reasoning"),
+        });
         let mode = match row[0].text() {
             _ if is_set(object(&row[1])?.get("session")) => "chat",
             "ask" => "consulta",

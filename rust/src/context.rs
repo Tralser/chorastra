@@ -9,9 +9,10 @@ use std::time::Duration;
 use regex::Regex;
 use serde_json::Value;
 
+use crate::outcome::{Answer, Defer, Stop};
 use crate::plans;
 use crate::send::files::{FILE_MAX, Rules, git, git_command, real};
-use crate::send::quota::{Answer, wait_for};
+use crate::send::quota::wait_for;
 use crate::source::definitions;
 use crate::text::{fold, is_blank, is_space, length, lines};
 
@@ -138,14 +139,14 @@ pub struct Choice {
 /// Each file that matters with its lines, from the first one to the last one, within a budget of characters.
 pub type Relevant = BTreeMap<String, Vec<(usize, usize)>>;
 
-/// The lines of a project that a request needs. Nothing when only the engine can tell.
-pub fn relevant(rules: &Rules, repo: &Path, request: &str, budget: usize) -> Option<Relevant> {
-    let terms = chosen_terms(repo, request)?.terms;
+/// The lines of a project that a request needs.
+pub fn relevant(rules: &Rules, repo: &Path, request: &str, budget: usize) -> Answer<Relevant> {
+    let terms = chosen_terms(rules, repo, request)?.terms;
     let mut out = Relevant::new();
     for span in choose(rules, repo, &terms, budget)?.chosen {
         out.entry(span.path).or_default().push((span.from, span.to));
     }
-    Some(out)
+    Ok(out)
 }
 
 /// What to look for, and how to tell it to the user.
@@ -162,19 +163,19 @@ pub fn has_direct_names(request: &str) -> bool {
 }
 
 /// Functions and classes matching the request by words and glossary, with their scores.
-pub fn matching_symbols(repo: &Path, request: &str) -> Option<Vec<(String, usize)>> {
-    symbols(repo, request)
+pub fn matching_symbols(rules: &Rules, repo: &Path, request: &str) -> Answer<Vec<(String, usize)>> {
+    symbols(rules, repo, request)
 }
 
 /// What to look for: names of the code in the request, or the rarest of its words.
-pub fn chosen_terms(repo: &Path, request: &str) -> Option<Terms> {
+pub fn chosen_terms(rules: &Rules, repo: &Path, request: &str) -> Answer<Terms> {
     let strong = names_in(request);
     if strong.is_empty() {
-        let symbols = symbols(repo, request)?;
+        let symbols = symbols(rules, repo, request)?;
         if !symbols.is_empty() {
             let told: Vec<String> = symbols.iter().map(|(name, score)| format!("{name}={score}")).collect();
             let terms = symbols.into_iter().map(|(name, _)| name).collect();
-            return Some(Terms { terms, are_symbols: true, told: told.join(", ") });
+            return Ok(Terms { terms, are_symbols: true, told: told.join(", ") });
         }
     }
     let (mut seen, mut found) = (HashSet::new(), Vec::new());
@@ -186,14 +187,14 @@ pub fn chosen_terms(repo: &Path, request: &str) -> Option<Terms> {
     }
     let mut scored = Vec::new();
     for (rank, (is_weak, term)) in found.into_iter().enumerate() {
-        let files = search(repo, term, &["-l"])?.lines().filter(|line| !is_blank(line)).count();
+        let files = search(repo, term, &["-l"]).defer()?.lines().filter(|line| !is_blank(line)).count();
         if files > 0 {
             scored.push((is_weak, files, rank, term));
         }
     }
     scored.sort_unstable();
     let terms: Vec<String> = scored.into_iter().take(MOST_TERMS).map(|(.., term)| term.to_owned()).collect();
-    Some(Terms { told: terms.join(", "), terms, are_symbols: false })
+    Ok(Terms { told: terms.join(", "), terms, are_symbols: false })
 }
 
 fn pattern(text: &str) -> Regex {
@@ -252,28 +253,28 @@ struct Symbol {
     roots: HashSet<String>,
 }
 
-fn index(repo: &Path) -> Option<Vec<Symbol>> {
+fn index(rules: &Rules, repo: &Path) -> Answer<Vec<Symbol>> {
     let mut out = Vec::new();
-    for file in tracked(repo)?.into_iter().filter(|file| file.ends_with(".py") && !is_test(file)) {
+    for file in tracked(rules, repo)?.into_iter().filter(|file| file.ends_with(".py") && !is_test(file)) {
         let Some(text) = std::fs::read(repo.join(file)).ok().and_then(|raw| String::from_utf8(raw).ok()) else { continue };
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
-        for found in definitions(&text)?.unwrap_or_default().into_iter().filter(|found| !found.name.starts_with("__")) {
+        for found in definitions(&text).into_iter().filter(|found| !found.name.starts_with("__")) {
             let roots = words(&found.purpose, 4).iter().map(|word| root(word).to_owned()).collect();
             out.push(Symbol { name: found.name.to_owned(), parts: parts(found.name), roots });
         }
     }
-    Some(out)
+    Ok(out)
 }
 
 /// The functions and classes that a request names in its own words, with their points, when it is clear which ones. A part
 /// of a name counts twice as much as a word of its text. Each idea puts its best name first, so one with many names leaves
 /// room for others.
-fn symbols(repo: &Path, request: &str) -> Option<Vec<(String, usize)>> {
+fn symbols(rules: &Rules, repo: &Path, request: &str) -> Answer<Vec<(String, usize)>> {
     let words = words(request, 3);
     let roots: HashSet<&str> = words.iter().filter(|word| word.len() >= 4).map(|word| root(word)).collect();
     let known = GLOSSARY.iter().filter(|(start, _)| words.iter().any(|word| word.starts_with(start)));
     let english: HashSet<&str> = known.flat_map(|(_, names)| names.split(' ')).chain(words.iter().map(String::as_str)).collect();
-    let index = index(repo)?;
+    let index = index(rules, repo)?;
     let mut defined: HashMap<&str, usize> = HashMap::new();
     for symbol in &index {
         *defined.entry(&symbol.name).or_default() += 1;
@@ -312,7 +313,7 @@ fn symbols(repo: &Path, request: &str) -> Option<Vec<(String, usize)>> {
     ranked.retain(|(name, ..)| picked.contains(name));
     let top = ranked.first().map_or(0, |(_, score, _)| *score);
     let is_clear = top >= 3 || ranked.iter().filter(|(_, score, _)| *score == 2).count() == 1;
-    Some(if is_clear { ranked.into_iter().map(|(name, score, _)| (name.to_owned(), score)).collect() } else { Vec::new() })
+    Ok(if is_clear { ranked.into_iter().map(|(name, score, _)| (name.to_owned(), score)).collect() } else { Vec::new() })
 }
 
 fn is_test(path: &str) -> bool {
@@ -321,14 +322,17 @@ fn is_test(path: &str) -> bool {
 }
 
 /// The files that Git follows.
-fn tracked(repo: &Path) -> Option<BTreeSet<String>> {
-    let answer = git(repo, &["ls-files", "-z"], PATIENCE).filter(|answer| answer.code == Some(0) && !answer.output.contains('\u{fffd}'))?;
-    Some(answer.output.split('\0').filter(|file| !file.is_empty()).map(str::to_owned).collect())
+pub fn tracked(rules: &Rules, repo: &Path) -> Answer<BTreeSet<String>> {
+    let answer = git(repo, &["ls-files", "-z"], PATIENCE).defer()?;
+    if answer.code != Some(0) {
+        return Err(Stop::install(&rules.home, "err_not_git", &[("path", &repo.to_string_lossy())]));
+    }
+    Ok(answer.output.split('\0').filter(|file| !file.is_empty()).map(str::to_owned).collect())
 }
 
 /// Search a text in every file, whatever its case. The usual search program is used if it is there, and otherwise Git.
 fn search(repo: &Path, term: &str, form: &[&str]) -> Option<String> {
-    let run = |mut command: Command| -> Option<Answer> {
+    let run = |mut command: Command| {
         command.current_dir(repo);
         wait_for(command, PATIENCE, true)
     };
@@ -337,9 +341,15 @@ fn search(repo: &Path, term: &str, form: &[&str]) -> Option<String> {
         command.args(if form == ["-l"] { "-l" } else { "--json" }.split(' ')).args(["-i", "-F", "--", term, "."]);
         return Some(run(command)?.output);
     }
-    let mut command = git_command(repo)?;
-    command.args(["-c", "core.quotepath=false", "grep"]).args(form).args(["-i", "-F", "-I", "--", term]);
-    Some(run(command)?.output)
+    let with_git = |own: &[&str], places: &[&str]| {
+        let mut command = git_command(repo)?;
+        command.args(["-c", "core.quotepath=false", "grep"]).args(own).args(form).args(["-i", "-F", "-I", "--", term]).args(places);
+        run(command)
+    };
+    let answer = with_git(&[], &[])?;
+    // This is what Git says of a folder that it does not follow.
+    let answer = if answer.code == Some(128) { with_git(&["--no-index"], &["."])? } else { answer };
+    Some(answer.output)
 }
 
 fn searcher() -> Option<std::path::PathBuf> {
@@ -356,9 +366,11 @@ fn places(repo: &Path, term: &str) -> Option<Vec<(String, usize)>> {
     if searcher().is_some() {
         let events = output.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok());
         let matches = events.filter(|event| event["type"] == "match");
-        return matches
-            .map(|found| Some((own(found["data"]["path"]["text"].as_str()?), found["data"]["line_number"].as_u64()? as usize)))
-            .collect();
+        return Some(
+            matches
+                .filter_map(|found| Some((own(found["data"]["path"]["text"].as_str()?), found["data"]["line_number"].as_u64()? as usize)))
+                .collect(),
+        );
     }
     let found = output.lines().filter_map(|line| {
         let mut fields = line.splitn(3, '\0');
@@ -368,20 +380,20 @@ fn places(repo: &Path, term: &str) -> Option<Vec<(String, usize)>> {
 }
 
 /// The lines of a project where some terms are, the best ones within a budget of characters.
-pub fn choose(rules: &Rules, repo: &Path, terms: &[String], budget: usize) -> Option<Choice> {
-    let tracked = tracked(repo)?;
+pub fn choose(rules: &Rules, repo: &Path, terms: &[String], budget: usize) -> Answer<Choice> {
+    let tracked = tracked(rules, repo)?;
     // Each file with its functions and classes, or nothing for one that must not be read.
     let mut known: HashMap<String, Option<(String, Vec<Named>)>> = HashMap::new();
     let mut spans: Vec<Span> = Vec::new();
     for term in terms {
-        let n = terms.iter().position(|known| known == term)?;
-        for (path, line) in places(repo, term)? {
+        let n = terms.iter().position(|known| known == term).defer()?;
+        for (path, line) in places(repo, term).defer()? {
             if !known.contains_key(&path) {
                 let file = if tracked.contains(&path) { read(rules, repo, &path) } else { None };
                 let file = match file.map(|text| lines(&text).join("\n")) {
                     Some(text) if path.ends_with(".py") => {
-                        let found = definitions(&text)?.unwrap_or_default();
-                        let found = found.into_iter().map(|one| (one.first_line, one.last_line, one.name.to_owned())).collect();
+                        let found =
+                            definitions(&text).into_iter().map(|one| (one.first_line, one.last_line, one.name.to_owned())).collect();
                         Some((text, found))
                     }
                     other => other.map(|text| (text, Vec::new())),
@@ -435,7 +447,7 @@ pub fn choose(rules: &Rules, repo: &Path, terms: &[String], budget: usize) -> Op
         }
     }
     out.chosen.sort_by(|a, b| (&a.path, a.from).cmp(&(&b.path, b.from)));
-    Some(out)
+    Ok(out)
 }
 
 /// A text of the project that may be read, reached through no link.

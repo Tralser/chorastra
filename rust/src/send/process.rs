@@ -349,6 +349,18 @@ fn chain(all: Vec<Process>, from: u32) -> io::Result<Vec<Process>> {
     Ok(out)
 }
 
+/// Programs without a console of their own must not open one.
+pub fn without_window(command: &mut Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = command;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

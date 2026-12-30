@@ -3,12 +3,11 @@
 
 use std::path::Path;
 use std::process::ExitCode;
-use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
 use super::agent::{Order, PATIENCE, Prepared, resolve_agent_provider};
-use super::ask_args::seconds;
+use super::ask_args::wait;
 use super::review::broken;
 use super::{model_name, print, refuse};
 use crate::chats::is_name;
@@ -24,6 +23,7 @@ use crate::send::files::Rules;
 use crate::send::{process, quota};
 use crate::session::Session;
 use crate::term::{Icon, NAME_WIDTH, Row as Look, Theme, Tone};
+use crate::text::parse_py_float;
 
 const AGENTS: std::ops::RangeInclusive<usize> = 2..=3;
 
@@ -57,7 +57,7 @@ impl<'a> DuelArgs<'a> {
             ("--allow-path", "allow", true),
             ("--deny-path", "deny", true),
         ];
-        let given = super::given::Given::parse_raw(words, 2..=2, &known)?;
+        let given = super::given::Given::parse(words, 2..=2, &known)?;
         let mut providers = Vec::new();
         for p in given.all("provider") {
             if !providers.contains(&p) {
@@ -68,7 +68,7 @@ impl<'a> DuelArgs<'a> {
             return None;
         }
         let timeout = match given.one("timeout") {
-            Some(v) => Some(seconds(v)?),
+            Some(v) => Some(parse_py_float(v)?),
             None => None,
         };
         Some(DuelArgs {
@@ -205,7 +205,7 @@ pub fn duel(args: &DuelArgs, home: &Path, is_plain: bool) -> Answer<ExitCode> {
     }
     let rules = Rules::read_checked(home)?;
     let id = format!("D-{}{}", unique().ok().defer()?, &unique().ok().defer()?[..4]);
-    let patience = Duration::try_from_secs_f64(args.timeout.unwrap_or(PATIENCE)).ok().defer()?;
+    let patience = wait(args.timeout.unwrap_or(PATIENCE));
     let orders: Vec<Order> = args
         .providers
         .iter()
@@ -230,7 +230,7 @@ pub fn duel(args: &DuelArgs, home: &Path, is_plain: bool) -> Answer<ExitCode> {
         match Prepared::new_checked(order, &session, home, true) {
             Ok(agent) => prepared.push(Ok(agent)),
             Err(Stop::Refuse(why)) => prepared.push(Err(why)),
-            Err(Stop::Defer) => return Err(Stop::Defer),
+            Err(stop) => return Err(stop),
         }
     }
     if prepared.iter().all(Result::is_err) {
@@ -335,17 +335,22 @@ fn show(id: &str, agents: &[Agent], failed: &[(&str, String)], texts: &Texts, th
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::given::typed;
+
+    fn parse(words: &[&str]) -> Option<DuelArgs<'static>> {
+        DuelArgs::parse(&typed("duel", words)?)
+    }
 
     #[test]
     fn a_duel_has_two_or_three_agents() {
-        let args = DuelArgs::parse(&[".", "Fix it", "-p", "claude", "-p=agy", "--provider", "claude", "--json"]).unwrap();
+        let args = parse(&[".", "Fix it", "-p", "claude", "-p=agy", "--provider", "claude", "--json"]).unwrap();
         assert_eq!((args.folder, args.task, args.providers, args.json), (".", "Fix it", vec!["claude", "agy"], true));
         // Runtime-refusable counts and invalid project names now parse cleanly.
-        assert_eq!(DuelArgs::parse(&[".", "Fix it", "-p", "claude", "-p", "claude"]).unwrap().providers, vec!["claude"]);
-        assert_eq!(DuelArgs::parse(&[".", "Fix it", "-p", "a", "-p", "b", "-p", "c", "-p", "d"]).unwrap().providers.len(), 4);
-        assert!(DuelArgs::parse(&[".", "Fix it", "-p", "a", "-p", "b", "--project", "../x"]).is_some());
+        assert_eq!(parse(&[".", "Fix it", "-p", "claude", "-p", "claude"]).unwrap().providers, vec!["claude"]);
+        assert_eq!(parse(&[".", "Fix it", "-p", "a", "-p", "b", "-p", "c", "-p", "d"]).unwrap().providers.len(), 4);
+        assert!(parse(&[".", "Fix it", "-p", "a", "-p", "b", "--project", "../x"]).is_some());
         for words in [&[".", "-p", "a", "-p", "b"][..], &[".", "Fix it", "-p", "a", "-p", "b", "--mode", "plan"]] {
-            assert_eq!(DuelArgs::parse(words), None, "{words:?}");
+            assert_eq!(parse(words), None, "{words:?}");
         }
     }
 

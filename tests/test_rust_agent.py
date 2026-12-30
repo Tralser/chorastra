@@ -14,7 +14,6 @@ import sys
 import tempfile
 import threading
 import unittest
-import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -224,8 +223,7 @@ class Launching(unittest.TestCase):
         system = [p for p in os.environ["PATH"].split(os.pathsep) if "system32" in p.lower()] if os.name == "nt" else ["/usr/bin", "/bin"]
         tools = [shutil.which("git"), sys.executable, *([shutil.which("rg")] if case.get("rg") else [])]
         folders = [str(self.tmp / "clients"), *(str(Path(tool).parent) for tool in tools if tool), *system]
-        only_rust = rust and not case.get("engine")
-        return base | GIT | {"PATH": os.pathsep.join(folders), "CHORASTRA_HOME": str(home), "PYTHONPATH": str(ROOT), "CHORASTRA_PYTHON": "no-such-python" if only_rust else sys.executable,
+        return base | GIT | {"PATH": os.pathsep.join(folders), "CHORASTRA_HOME": str(home), "PYTHONPATH": str(ROOT), "CHORASTRA_PYTHON": sys.executable if not rust else "no-such-python",
                              "STUB_NOTES": str(home / "notes"), "SOME_TOKEN": "x", "ANTHROPIC_API_KEY": "x", "COLUMNS": "100", "CHORASTRA_FICHA_AUTO": "0",
                              "PYTHONDONTWRITEBYTECODE": "1"} | case.get("env", {})
 
@@ -324,7 +322,7 @@ class TestAgent(Launching):
             {"steps": [do("--model=opus", "--deny-path", "docs/**", "--deny-path", "docs/**")], "env": files, "rules": {"herramientas": ["Edit", "Read"], "allow_paths": ["src/**"], "deny_paths": ["*.lock"]}},
             {"steps": [do("--mode", "read", "--data", "public", provider="agy")], "config": {"agent_direct": False}},
             {"steps": [do(provider="agy")], "codes": [1], "env": {"STUB_MODE": "denied"}, "config": {"agent_direct": False}},
-            {"steps": [do(task="-- strange", provider="agy")], "codes": [1], "engine": True},
+            {"steps": [do(task="-- strange", provider="agy")], "codes": [1]},
             {"steps": [do("--timeout", "20", provider="agy", task="Change big.json")], "env": files, "files": {"big.json": ('{"a": "b"}\n' * 2000).encode()}},
             {"steps": [do(provider="agy", task="/fix main.py")], "env": files, "git": False, "home": "data", "config": {"agent_direct": False}},
         )
@@ -357,25 +355,32 @@ class TestAgent(Launching):
             {"steps": [do], "rules": {"pruebas": ["no-such-program", "x"]}},
             {"steps": [do], "answer": "No.", "codes": [1], **python("print(1)")},
             {"steps": [do], "rules": {"modo": "plan", "pruebas": ["python", "-c", "1"]}},
-            {"steps": [do], "rules": {"pruebas": ["python"], "pruebas_timeout_s": 0}, "engine": True},
         )
 
-    def test_what_cannot_be_done_is_for_the_engine(self):
+    def test_a_time_limit_that_cannot_be_is_refused_before_asking(self):
+        case, key = {"rules": {"pruebas": ["python"], "pruebas_timeout_s": 0}}, "model-limit"
+        home, repo = self.start(self.tmp / "limit", case, key)
+        done = subprocess.run([str(RUST), "agent", str(repo), "Round it", "-p", "mine", "--project", "web"], capture_output=True, env=self.environment(home, True, case),
+                              cwd=ROOT, timeout=60, stdin=subprocess.DEVNULL)
+        self.assertEqual((done.returncode, Models.asked.get(key, [])), (2, []), done.stderr)
+        self.assertIn(b"3600", done.stderr)
+
+    def test_what_cannot_be_done_is_said(self):
         do = lambda *more, folder="@/": ["agent", folder, "Round it", "-p", "agy", "--project", "web", *more]
         self.compare(
-            {"steps": [do()], "rules": {"umbral_tokens": 10}, "codes": [2], "engine": True},
+            {"steps": [do()], "rules": {"umbral_tokens": 10}, "codes": [2]},
             {"steps": [do("--confirm-spend")], "rules": {"umbral_tokens": 10}, "env": {"STUB_ANSWER": CHANGE}},
             {"steps": [["agent", "@/", "Round it", "--project", "web", "--confirm-spend"]], "rules": {"umbral_tokens": 12_000}, "env": {"STUB_ANSWER": CHANGE}},
             {"steps": [["agent", "@/", "Round it", "--project", "web"]], "rules": {"umbral_tokens": 90_000}, "env": {"STUB_ANSWER": CHANGE}},
-            {"steps": [do()], "commit": False, "codes": [2], "engine": True},
-            {"steps": [do(folder="@/no")], "codes": [2], "engine": True},
-            {"steps": [do(folder="@/../.state")], "codes": [2], "engine": True},
-            {"steps": [do("--data", "work")], "codes": [2], "engine": True},
-            {"steps": [do("--allow-path", "../x")], "codes": [2], "engine": True},
-            {"steps": [do(), ["approve-plan", "#0"]], "env": {"STUB_ANSWER": CHANGE}, "codes": [0, 2], "engine": True},
-            {"steps": [do("--continue-copy", "T-old1")], "codes": [2], "engine": True},
-            {"steps": [do(), ["apply", "#0", "--yes"], do("--continue-copy", "#0")], "env": {"STUB_ANSWER": CHANGE}, "codes": [0, 0, 2], "engine": True},
-            {"steps": [do()], "files": {"\u00f1.py": "def a\u00f1o(): pass\n".encode()} | LARGE, "engine": True, "env": {"STUB_ANSWER": CHANGE}},
+            {"steps": [do()], "commit": False, "codes": [2]},
+            {"steps": [do(folder="@/no")], "codes": [2]},
+            {"steps": [do(folder="@/../.state")], "codes": [2]},
+            {"steps": [do("--data", "work")], "codes": [2]},
+            {"steps": [do("--allow-path", "../x")], "codes": [2]},
+            {"steps": [do(), ["approve-plan", "#0"]], "env": {"STUB_ANSWER": CHANGE}, "codes": [0, 2]},
+            {"steps": [do("--continue-copy", "T-old1")], "codes": [2]},
+            {"steps": [do(), ["apply", "#0", "--yes"], do("--continue-copy", "#0")], "env": {"STUB_ANSWER": CHANGE}, "codes": [0, 0, 2]},
+            {"steps": [do()], "files": {"\u00f1.py": "def a\u00f1o(): pass\n".encode()} | LARGE, "env": {"STUB_ANSWER": CHANGE}},
         )
 
 

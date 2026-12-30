@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
-use crate::engine;
 use crate::messages::Texts;
 use crate::outcome::{Answer, Stop};
 use crate::plans::program;
@@ -29,13 +28,8 @@ pub struct Tests {
 }
 
 impl Tests {
-    /// The command of a project. Inside, nothing when it has none. Outside, when the engine has to say what is wrong.
-    pub fn of(rules: &Map<String, Value>) -> Option<Option<Self>> {
-        Self::of_checked(rules, Texts::of("en")).ok()
-    }
-
-    /// Checked version of `Tests::of` matching `project_tests.validate(argv, timeout)` order and messages.
-    pub fn of_checked(rules: &Map<String, Value>, texts: &Texts) -> Answer<Option<Self>> {
+    /// The command of a project, if it has one.
+    pub fn of(rules: &Map<String, Value>, texts: &Texts) -> Answer<Option<Self>> {
         let words = match rules.get("pruebas") {
             None | Some(Value::Null) => None,
             Some(Value::Array(items)) => {
@@ -136,9 +130,10 @@ impl Tests {
     }
 }
 
-/// The Python of the user, for the code of their projects: the one of the engine, unless it is the private copy of the installer.
+/// The Python of the user, for the code of their projects: the one that `CHORASTRA_PYTHON` names, or the usual one.
 pub fn python() -> Option<PathBuf> {
-    let named = PathBuf::from(engine::python());
+    let named = std::env::var_os("CHORASTRA_PYTHON").filter(|named| !named.is_empty()).map(PathBuf::from);
+    let named = named.unwrap_or_else(|| if cfg!(windows) { "python" } else { "python3" }.into());
     let own = if named.is_absolute() { Some(named).filter(|path| path.is_file()) } else { program(&named.to_string_lossy()) };
     // Windows has an empty file with this name that only opens its store.
     let works = |path: &PathBuf| path.metadata().is_ok_and(|about| about.is_file() && about.len() > 0);
@@ -176,17 +171,21 @@ fn tail(path: &Path) -> io::Result<String> {
 mod validation {
     use super::*;
 
+    fn of(rules: &Map<String, Value>) -> Answer<Option<Tests>> {
+        Tests::of(rules, Texts::of("en"))
+    }
+
     #[test]
     fn tests_of_validates_argv_and_timeout_even_when_unconfigured() {
         let map = |v: Value| v.as_object().cloned().unwrap();
-        assert!(Tests::of(&map(json!({}))).unwrap().is_none());
-        assert!(Tests::of(&map(json!({"pruebas": null, "pruebas_timeout_s": 30}))).unwrap().is_none());
-        assert!(Tests::of(&map(json!({"pruebas": null, "pruebas_timeout_s": 0}))).is_none());
-        assert!(Tests::of(&map(json!({"pruebas": null, "pruebas_timeout_s": 3601}))).is_none());
-        assert!(Tests::of(&map(json!({"pruebas": null, "pruebas_timeout_s": true}))).is_none());
-        assert!(Tests::of(&map(json!({"pruebas": []}))).is_none());
-        assert!(Tests::of(&map(json!({"pruebas": "python"}))).is_none());
-        let configured = Tests::of(&map(json!({"pruebas": ["python", "-c", "print(1)"], "pruebas_timeout_s": 45}))).unwrap().unwrap();
+        assert!(of(&map(json!({}))).unwrap().is_none());
+        assert!(of(&map(json!({"pruebas": null, "pruebas_timeout_s": 30}))).unwrap().is_none());
+        assert!(of(&map(json!({"pruebas": null, "pruebas_timeout_s": 0}))).is_err());
+        assert!(of(&map(json!({"pruebas": null, "pruebas_timeout_s": 3601}))).is_err());
+        assert!(of(&map(json!({"pruebas": null, "pruebas_timeout_s": true}))).is_err());
+        assert!(of(&map(json!({"pruebas": []}))).is_err());
+        assert!(of(&map(json!({"pruebas": "python"}))).is_err());
+        let configured = of(&map(json!({"pruebas": ["python", "-c", "print(1)"], "pruebas_timeout_s": 45}))).unwrap().unwrap();
         assert_eq!(configured.command(), "python -c print(1)");
     }
 }

@@ -21,7 +21,7 @@ from tests.test_rust_ask import Sending
 from tests.test_rust_files import PNG
 from tests.test_rust_parity import ROOT, RUST
 from tests.test_rust_server import RustServerCase
-from tests.test_rust_upkeep import ENGINE, SameSteps
+from tests.test_rust_upkeep import SameSteps
 
 ONE = "Use src/ui.py:10-20 and src/cli.py:45. The año starts here."
 TWO = "It is in src/ui.py:10-20, ./docs/año.md:7 and src/ui.py:10-20.\n\nThe year starts later, as in a.toml:3."
@@ -76,12 +76,12 @@ class TestFollow(Sending):
             follow("critique", "--by", "claude", env={"STUB_MODE": "usage-fails"}),
         ])
 
-    def test_what_cannot_be_reviewed_is_explained_by_the_engine(self):
-        follow, refused = self.follow, {"engine": True, "code": 2}
+    def test_what_cannot_be_reviewed_is_explained(self):
+        follow, refused = self.follow, {"code": 2}
         self.compare([
             follow("critique", **refused), follow("critique", "--by", "nobody", **refused), follow("synthesize", "--by", "fake", before=task(*GOOD[:1]), **refused), follow("critique", "--by", "fake", before=task(*GOOD[2:]), **refused),
             follow("critique", "--by", "claude", before=task(*GOOD, data="work"), **refused), follow("critique", "--by", "claude", env={"STUB_MODE": "low"}, **refused), follow("critique", "--by", "claude", env={"CLAUDECODE": "1"}, **refused),
-            follow("critique", "--by", "fake", env={"CHORASTRA_DEPTH": "1"}, **refused), follow("judge", "--by", "fake", **refused), follow("critique", "--by", "claude", "--effort", "huge", engine=True, code=3),
+            follow("critique", "--by", "fake", env={"CHORASTRA_DEPTH": "1"}, **refused), follow("judge", "--by", "fake", **refused), follow("critique", "--by", "claude", "--effort", "huge", code=3), follow("critique", "--by", "claude", "--effort", "", code=3), follow("critique", "--by", "fake", "--effort", "huge"),
             {"command": ["follow", "T-none", "--op", "compare"], "args": [], **refused}])
 
 
@@ -108,15 +108,15 @@ class TestReassign(Sending):
             to("claude", before=task(("agy", "cancelled", None))), to("claude", before=task(("agy", "failed", None, "A-old-x1"), ("mine", "failed", None))), to("claude", before=task(("agy", "interrupted", None))), to("claude", env={"STUB_MODE": "usage-fails"}),
         ])
 
-    def test_what_cannot_be_reassigned_is_explained_by_the_engine(self):
-        to, refused = self.reassign, {"engine": True, "code": 2}
+    def test_what_cannot_be_reassigned_is_explained(self):
+        to, refused = self.reassign, {"code": 2}
         two = task(("claude", "rate_limited", None), ("agy", "timeout", "half"))
         changed = task(("agy", "failed", None), images=[{"path": str(ROOT / "docs" / "assets" / "app.png"), "name": "x.png", "mime": "image/png", "bytes": 1, "sha256_16": "0"}])
         lost = task(("agy", "failed", None), images=[{"path": str(ROOT / "nothing.png"), "name": "nothing.png", "mime": "image/png", "bytes": 1, "sha256_16": "0"}])
         self.compare([
             to("claude", before=two, **refused), to("claude", before=task(*GOOD[:2]), **refused), to("claude", "--attempt", "A-old-x0", **refused), to("claude", "--attempt", "A-old-x9", **refused), to("claude", "--attempt", "A-old-x4", **refused),
             to("nobody", **refused), to("claude", before=task(("agy", "running", None)), **refused), to("claude", before=task(*GOOD, data="work"), **refused), to("claude", env={"STUB_MODE": "signed-out"}, **refused), to("claude", env={"CHORASTRA_DEPTH": "1"}, **refused),
-            to("agy", before=lost, **refused), to("claude", before=changed, engine=True, code=3), {"command": ["reassign", "T-none", "--to", "fake"], "args": [], **refused}, {"command": ["reassign", "T-old0", "--to", "fake"], "args": [], **refused}])
+            to("agy", before=lost, **refused), to("claude", before=changed, code=3), {"command": ["reassign", "T-none", "--to", "fake"], "args": [], **refused}, {"command": ["reassign", "T-old0", "--to", "fake"], "args": [], **refused}])
 
 
 CODE = {"src/store.py": '''"""Keeps things."""
@@ -153,7 +153,7 @@ class TestOverview(SameSteps):
                  ask("¿Cuándo se reserva la cuota?"), ask("What does `reserve_quota` do?"), ask("explains the assert", "--json"), look(" AUTO ", "--question", "reserve_quota"), look("reserve_quota", {"COLUMNS": "46", "FORCE_COLOR": "1"})]
         refused = [["context"], look("auto"), ask("¿De quién es la huella de la cuenta?"), look("x", "--budget", "-3"), look("reserve_quota", "--budget", "0"), look("x", "--budget", "many"), ["context", "x", "--repo", "@/data"], ["context", "x", "--repo", "@/nowhere"], look("x", "y")]
         case = {"prepare": self.repository}
-        self.compare(case | {"steps": steps}, case | {"steps": steps, "config": {"language": "es", "context_char_budget": 700}}, case | {"steps": [[*step, ENGINE] for step in refused]})
+        self.compare(case | {"steps": steps}, case | {"steps": steps, "config": {"language": "es", "context_char_budget": 700}}, case | {"steps": [[*step] for step in refused]})
 
     def test_the_handoff(self):
         """The package is copied, because the file is written next to it."""
@@ -171,14 +171,15 @@ class TestOverview(SameSteps):
                     if checkout != "copy":
                         (root / "pyproject.toml").write_text("")
                     subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True, capture_output=True)
+                    (root / ".git" / "info" / "exclude").write_text(RUST.name)
                 if private:
                     (root / "privado").mkdir()
             return prepare
-        own = lambda step: [*step, {"PYTHONPATH": "@/app", "CHORASTRA_ENGINE": "@/app"}]
+        own = lambda step: [*step, {"PYTHONPATH": "@/app"}]
         steps = [own(["handoff"]), own(["handoff", "--write"])]
-        cases = [{"prepare": installed(checkout, private), "steps": steps, "sql": sql, "config": {"language": language}} for checkout, private, language in ((True, True, "en"), (True, False, "es"), (False, False, "en"), ("copy", True, "en"))]
-        empty = {"steps": steps[:1], "prepare": installed(False, False), "sql": ["DELETE FROM notes", "DELETE FROM quota_obs", "DELETE FROM attempts", "DELETE FROM tasks"]}
-        self.compare(*cases, empty, {"steps": [["handoff", "x", ENGINE]]})
+        cases = [{"program": "app", "prepare": installed(checkout, private), "steps": steps, "sql": sql, "config": {"language": language}} for checkout, private, language in ((True, True, "en"), (True, False, "es"), (False, False, "en"), ("copy", True, "en"))]
+        empty = {"program": "app", "steps": steps[:1], "prepare": installed(False, False), "sql": ["DELETE FROM notes", "DELETE FROM quota_obs", "DELETE FROM attempts", "DELETE FROM tasks"]}
+        self.compare(*cases, empty, {"steps": [["handoff", "x"]]})
 
 
 def write_files(folder: Path, files: dict[str, bytes]) -> None:

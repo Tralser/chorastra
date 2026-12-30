@@ -19,7 +19,7 @@ from pathlib import Path
 
 from chorastra import workcopy
 from chorastra.store import Store
-from tests.test_rust_parity import PYTHON, ROOT, RUST
+from tests.test_rust_parity import PYTHON, ROOT, RUST, expected
 
 LINES = "".join(f"line {n}\n" for n in range(40))
 BEFORE = {
@@ -144,9 +144,8 @@ class TestReview(unittest.TestCase):
                     step(world)
                     continue
                 args, look = (step[:-1], step[-1]) if isinstance(step[-1], dict) else (step, {})
-                engine = look.get("engine")
-                more = {"CHORASTRA_HOME": str(world.home), "PYTHONPATH": str(ROOT), "CHORASTRA_FICHA_AUTO": "0", "CHORASTRA_PYTHON": sys.executable if engine or program is PYTHON else "no-such-python"}
-                result = subprocess.run([*program, *args], capture_output=True, env=env | more | {k: v for k, v in look.items() if k != "engine"}, cwd=ROOT, timeout=60, stdin=subprocess.DEVNULL)
+                more = {"CHORASTRA_HOME": str(world.home), "PYTHONPATH": str(ROOT), "CHORASTRA_FICHA_AUTO": "0", "CHORASTRA_PYTHON": sys.executable if program is PYTHON else "no-such-python"}
+                result = subprocess.run([*program, *args], capture_output=True, env=env | more | look, cwd=ROOT, timeout=60, stdin=subprocess.DEVNULL)
                 said.append((args, result.returncode, steady(result.stdout), steady(result.stderr)))
             out.append((said, world.left()))
             clean(world.root)
@@ -157,7 +156,7 @@ class TestReview(unittest.TestCase):
             for (python, rust), (steps, options) in zip(pool.map(lambda item: self.both(item[0], *item[1]), enumerate(cases)), cases):
                 with self.subTest(steps=[step for step in steps if not callable(step)], options=list(options)):
                     self.maxDiff = 3000
-                    for one, other in zip(python[0], rust[0]):
+                    for one, other in zip(expected(python[0], rust[0]), rust[0]):
                         self.assertEqual(one, other)
                     self.assertEqual(python[1], rust[1])
 
@@ -177,14 +176,14 @@ class TestReview(unittest.TestCase):
         )
 
     def test_everything_is_applied_undone_and_discarded(self):
-        whole = [["apply", "T-1", "--yes"], ["undo"], ["undo", "T-1", "--json"], ["undo", "--yes"], ["undo", "T-1", {"COLUMNS": "45", "FORCE_COLOR": "1"}], ["undo", {"engine": True}],
-                 ["changes", "T-1"], ["discard", "T-1", "--yes"], ["changes", "T-1", {"engine": True}], ["approvals"], ["approvals", "--days", "0.5", {"COLUMNS": "60", "FORCE_COLOR": "1"}]]
+        whole = [["apply", "T-1", "--yes"], ["undo"], ["undo", "T-1", "--json"], ["undo", "--yes"], ["undo", "T-1", {"COLUMNS": "45", "FORCE_COLOR": "1"}], ["undo"],
+                 ["changes", "T-1"], ["discard", "T-1", "--yes"], ["changes", "T-1"], ["approvals"], ["approvals", "--days", "0.5", {"COLUMNS": "60", "FORCE_COLOR": "1"}]]
         self.compare(
             (whole, {"brief": BRIEF, "meta": {"project": "web", "extra": 1.0}}),
             (whole, {"is_git": False, "config": {"language": "es"}}),
             (whole[:4], {"eol": "true", "sub": "src", "meta": {"proyecto": "web"}, "brief": BRIEF.replace("Hecho", "Done").replace("\n", "\r\n")}),
             ([["apply", "T-1", "--yes"], ["undo", "T-1", "--yes", "--json"]], {"after": FEW, "brief": BRIEF.replace("primero", "x"), "meta": {"project": "web"}}),
-            ([["apply", "T-1", "--yes"], ["undo", {"engine": True}]], {"after": {}}),
+            ([["apply", "T-1", "--yes"], ["undo"]], {"after": {}}),
             ([["discard", "T-1", "--yes"]], {"later": lambda world: [os.chmod(world.work / name, stat.S_IREAD) for name in ("lf.txt", "same.txt")]}),
         )
 
@@ -234,7 +233,6 @@ class TestReview(unittest.TestCase):
         )
 
     def test_the_engine_answers_what_is_not_certain(self):
-        engine = {"engine": True}
 
         def link(world):
             sha = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=world.work, input=b"x", capture_output=True, check=True).stdout.decode().strip()
@@ -246,13 +244,13 @@ class TestReview(unittest.TestCase):
             for manifest in (world.home / "checkpoints").rglob("manifest.json"):
                 manifest.write_text(manifest.read_text(encoding="utf-8").replace('"path": "', '"path": "../'), encoding="utf-8")
 
-        wrong = [["changes", "T-2", engine], ["changes", "nothing", engine], ["changes", engine], ["apply", "T-1", "--file", "../x", "--yes", engine], ["apply", "T-1", "--file", ".git/config", "--yes", engine], ["apply", "T-1", "--file", "C:/x", "--yes", engine],
-                 ["apply", "T-1", "--hunk", "lf.txt", engine], ["apply", "T-1", "--deny-path", "../x", engine], ["apply", "T-1", "--si", "--archivo", "lf.txt", engine], ["undo", "T-2", engine], ["discard", "T-2", "--yes", engine], ["apply", "T-1", "--help", engine]]
+        wrong = [["changes", "T-2"], ["changes", "nothing"], ["changes"], ["apply", "T-1", "--file", "../x", "--yes"], ["apply", "T-1", "--file", ".git/config", "--yes"], ["apply", "T-1", "--file", "C:/x", "--yes"],
+                 ["apply", "T-1", "--hunk", "lf.txt"], ["apply", "T-1", "--deny-path", "../x"], ["apply", "T-1", "--si", "--archivo", "lf.txt"], ["undo", "T-2"], ["discard", "T-2", "--yes"], ["apply", "T-1", "--help"]]
         self.compare(
             (wrong, {"after": FEW}),
-            ([link, ["changes", "T-1"], ["apply", "T-1", "--yes", engine]], {"after": {"lf.txt": b"1\n"}}),
-            ([["apply", "T-1", "--yes"], damage, ["undo", engine], ["undo", "--yes", engine]], {"after": FEW}),
-                        ([["changes", "T-1", engine]], {"after": FEW, "rules": {"general": {"allow_paths": ["[a-z]*"]}}}),
+            ([link, ["changes", "T-1"], ["apply", "T-1", "--yes"]], {"after": {"lf.txt": b"1\n"}}),
+            ([["apply", "T-1", "--yes"], damage, ["undo"], ["undo", "--yes"]], {"after": FEW}),
+                        ([["changes", "T-1"]], {"after": FEW, "rules": {"general": {"allow_paths": ["[a-z]*"]}}}),
         )
 
     def test_permissions_are_read_and_changed(self):
@@ -260,14 +258,13 @@ class TestReview(unittest.TestCase):
         looks = ({}, {"COLUMNS": "40", "FORCE_COLOR": "1"}, {"COLUMNS": "90", "FORCE_COLOR": "1", "COLORTERM": "truecolor"})
         asked = [["permissions", *args, look] for args in ([], ["web"], ["a\u00f1o"]) for look in looks]
         changed = [["permissions", "web", "--mode", "read"], ["permissions", "--tools", "Read,Grep", "--threshold", "12"], ["permissions", "new", "--mode", "ask", "--tools", "all", "--threshold", "none"], ["approvals"]]
-        engine = {"engine": True}
-        refused = [["permissions", *args, engine] for args in (["a/b"], ["--mode", "x"], ["--tools", "Bash"], ["--threshold", "-1"], ["--threshold", "x"], ["--tools", "Edit", "--mode", "plan"], ["--mode", "lectura"], ["x", "y"])]
+        refused = [["permissions", *args] for args in (["a/b"], ["--mode", "x"], ["--tools", "Bash"], ["--threshold", "-1"], ["--threshold", "x"], ["--tools", "Edit", "--mode", "plan"], ["--mode", "lectura"], ["x", "y"])]
         small = {"before": {"a": b"1\n"}, "after": {}}
 
         def empty(world):
             (world.home / "chorastra.db").unlink()
 
-        self.compare(([empty, ["permissions", "--mode", "edit", engine]], small), (asked + changed + refused, small | {"rules": own}), (asked + changed, small | {"config": {"language": "es"}}))
+        self.compare(([empty, ["permissions", "--mode", "edit"]], small), (asked + changed + refused, small | {"rules": own}), (asked + changed, small | {"config": {"language": "es"}}))
 
     def test_the_brief_is_updated_in_the_background(self):
         """By the same program, without the engine."""

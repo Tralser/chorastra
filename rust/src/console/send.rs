@@ -9,6 +9,8 @@ use super::commands::{Console, latest_task_id};
 use super::stream::stream_single_attempt;
 use crate::commands::ask::{self};
 use crate::commands::ask_args::AskArgs;
+use crate::help::understood;
+use crate::outcome::finish;
 use crate::permissions;
 use crate::plans;
 use crate::send::client::executable;
@@ -18,6 +20,11 @@ use crate::tui::menu::Choice;
 
 /// Stop reading quotas in the background after 15 minutes of inactivity, matching `chorastra.console.QUOTA_IDLE_S`.
 pub const QUOTA_IDLE_S: f64 = 900.0;
+
+/// The words of a command of the console, in the form that the commands read.
+fn typed(argv: &[String]) -> Option<Vec<String>> {
+    understood(&argv.iter().map(String::as_str).collect::<Vec<_>>())
+}
 
 impl<K: KeySource, W: Write> Console<K, W> {
     /// Start background official quota polling (0 tokens, non-blocking startup).
@@ -105,9 +112,12 @@ impl<K: KeySource, W: Write> Console<K, W> {
             };
             let argv = self.ask_argv(text, &extra, providers);
             if interactive {
-                let refs: Vec<&str> = argv[1..].iter().map(String::as_str).collect();
-                let handled = AskArgs::parse(&refs).and_then(|parsed| ask::ask_with(&parsed, &self.home, self.plain, true, None));
-                if handled.is_none() {
+                let words = typed(&argv);
+                let refs: Option<Vec<&str>> = words.as_ref().map(|words| words.iter().map(String::as_str).collect());
+                let parsed = refs.as_deref().and_then(AskArgs::parse);
+                if let Some(parsed) = parsed {
+                    let _ = finish(ask::ask_with(&parsed, &self.home, self.plain, true, None), &self.home, self.plain);
+                } else {
                     self.cli(&argv);
                 }
             } else {
@@ -161,8 +171,8 @@ impl<K: KeySource, W: Write> Console<K, W> {
 
     fn send_streamed_chat(&mut self, text: &str) {
         let argv = self.ask_argv(text, &[], None);
-        let refs: Vec<&str> = argv[1..].iter().map(String::as_str).collect();
-        let Some(parsed) = AskArgs::parse(&refs) else {
+        let words = typed(&argv).unwrap_or_default();
+        let Some(parsed) = AskArgs::parse(&words.iter().map(String::as_str).collect::<Vec<_>>()) else {
             self.cli(&argv);
             return;
         };
@@ -176,10 +186,8 @@ impl<K: KeySource, W: Write> Console<K, W> {
         let mut runner = |session: &crate::session::Session, task: &crate::send::run::Task<'_>, attempt: &crate::send::run::Attempt<'_>| {
             stream_single_attempt(session, task, attempt, &home, out, &th, is_tty, keys_slot.as_deref_mut(), lines_fn);
         };
-        let handled = ask::ask_with(&parsed, &self.home, self.plain, true, Some(&mut runner));
-        if handled.is_none() {
-            self.cli(&argv);
-        }
+        let done = ask::ask_with(&parsed, &self.home, self.plain, true, Some(&mut runner));
+        let _ = finish(done, &self.home, self.plain);
     }
 
     /// Launch an agent task on `state.folder`, asking for read vs edit access when the project mode does not write.

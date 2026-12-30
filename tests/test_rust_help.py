@@ -31,7 +31,7 @@ WIDTHS = (50, 80, 100, 200)
 
 
 def _clean_env(home: Path, extra: dict[str, str] | None = None, *, no_engine: bool = False) -> dict[str, str]:
-    drop = {"NO_COLOR", "FORCE_COLOR", "COLUMNS", "COLORTERM", "WT_SESSION", "TERM", "TERM_PROGRAM", "PYTHONIOENCODING", "CHORASTRA_ENGINE"}
+    drop = {"NO_COLOR", "FORCE_COLOR", "COLUMNS", "COLORTERM", "WT_SESSION", "TERM", "TERM_PROGRAM", "PYTHONIOENCODING"}
     env = {k: v for k, v in os.environ.items() if k not in drop}
     env["CHORASTRA_HOME"] = str(home)
     env["PYTHONPATH"] = str(ROOT)
@@ -204,16 +204,6 @@ class TestRustHelp(unittest.TestCase):
             (home / "config.json").write_text(json.dumps({"language": lang}), encoding="utf-8")
             cls.homes[lang] = home
         cls.spec = json.loads((ROOT / "chorastra" / "cli_commands.json").read_text(encoding="utf-8"))
-
-        # Stub engine that echoes received argv whenever Rust hands a valid command over to Python.
-        cls.stub_engine = cls.base / "stub_engine"
-        pkg = cls.stub_engine / "chorastra"
-        pkg.mkdir(parents=True)
-        (pkg / "__init__.py").write_text("", encoding="utf-8")
-        (pkg / "__main__.py").write_text(
-            "import json, sys\nprint(json.dumps({'handed_over': sys.argv[1:]}))\n",
-            encoding="utf-8",
-        )
 
     def _run_rust(self, lang: str, argv: list[str], extra_env: dict[str, str] | None = None, *, no_engine: bool = True):
         env = _clean_env(self.homes[lang], extra_env, no_engine=no_engine)
@@ -604,62 +594,33 @@ class TestRustHelp(unittest.TestCase):
             rc, _, err = _python_parse_in_process(argv, "en", th)
             self.assertEqual(rc, 0, f"Line expected valid failed in Python: {argv!r} -> {err!r}")
 
-        # Build >= 220 valid lines that all run safely through the real Rust binary (with stub_engine as Python).
-        # Commands that start interactive/server/model work are routed to stub_engine via valid `--` or delegated flags
-        # so Rust's help/error validator inspects EVERY single one of them and must hand over silently with exact argv.
-        interactive_or_heavy = {
-            "ui", "app", "console", "consola", "setup", "asistente", "ask", "agent", "duel",
-            "delegate", "plan", "reassign", "follow", "init", "nuevo", "backup", "local-models",
-            "handoff", "map", "check", "models", "quota", "reconcile", "commit-task", "apply",
-            "undo", "discard", "approve-plan", "changes",
-        }
-        runnable: list[list[str]] = []
+        # An option that does not exist goes after each valid line, so nothing runs: it is all that may be wrong with it.
+        lines = []
         for argv in valid_lines:
-            head = next((t for t in argv if not t.startswith("-")), "")
-            if head in interactive_or_heavy and argv not in extras:
-                # Insert `--` right before the trailing positional args (or at the end if no trailing positionals)
-                # so commands::run returns None and help::check_error MUST validate it and delegate to stub_engine.
-                if "--" in argv:
-                    runnable.append(argv)
-                else:
-                    # Only append `--` when it remains valid in Python's parser too.
-                    cand = [*argv, "--"]
-                    rc, _, _ = _python_parse_in_process(cand, "en", th)
-                    if rc == 0:
-                        runnable.append(cand)
-            else:
-                runnable.append(argv)
+            at = argv.index("--") if "--" in argv else len(argv)
+            line = [*argv[:at], "--not-an-option", *argv[at:]]
+            lines.append((line, *_python_parse_in_process(line, "en", th)))
 
-        self.assertGreaterEqual(len(runnable), 200, f"Expected >= 200 runnable valid lines, got {len(runnable)}")
-
-        def check_valid(argv: list[str]):
-            env = _clean_env(self.homes["en"], {"CHORASTRA_ENGINE": str(self.stub_engine)}, no_engine=False)
-            env.pop("PYTHONPATH", None)
-            res = subprocess.run([str(RUST), *argv], stdin=subprocess.DEVNULL, capture_output=True, env=env, cwd=self.base, timeout=20)
-            if res.returncode == 0 and res.stderr == b"":
-                if b"handed_over" in res.stdout:
-                    data = json.loads(res.stdout.decode("utf-8"))
-                    if data["handed_over"] != argv:
-                        return f"Handed-over argv mutated for {argv!r}: got {data['handed_over']!r}"
-                return True
-            err_text = res.stderr.decode("utf-8", "replace")
-            if "usage:" in err_text or "uso:" in err_text or "unrecognized arguments" in err_text or "argumentos no reconocidos" in err_text:
-                return f"Rust rejected valid line {argv!r} as parse error:\n{err_text}"
+        def check_valid(case: tuple):
+            line, rc, _, wrong = case
+            done = self._run_rust("en", line, {"COLUMNS": "80", "NO_COLOR": "1"})
+            found = done.stderr.decode("utf-8", "replace").replace("\r\n", "\n")
+            if (rc, done.returncode) != (2, 2) or "--not-an-option" not in found or found != wrong:
+                return f"{line!r}: exit {done.returncode}\n{found}\nPython:\n{wrong}"
             return True
 
         with ThreadPoolExecutor(8) as pool:
-            for res in pool.map(check_valid, runnable):
+            for res in pool.map(check_valid, lines):
                 self.assertIs(res, True, res)
 
-    def test_deferred_exotic_inputs_fall_back_to_python_cleanly(self) -> None:
-        # Control characters and non-ASCII digits intentionally defer to Python rather than guessing repr/int.
+    def test_exotic_inputs_are_refused_the_same(self) -> None:
         exotic = [
             ["ask", "--prefer", "a\x07b", "hi"],
             ["ask", "--budget", "\u0660", "hi"],
         ]
         for argv in exotic:
             py = self._run_python("en", argv)
-            rs = self._run_rust("en", argv, no_engine=False)
+            rs = self._run_rust("en", argv)
             self.assertEqual((rs.returncode, rs.stdout, rs.stderr), (py.returncode, py.stdout, py.stderr), argv)
 
 

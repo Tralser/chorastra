@@ -34,11 +34,11 @@ pub fn setup(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
         ("--idioma", "language", true),
         ("--add-local", "add", true),
     ];
-    let given = Given::parse_raw(words, 0..=0, &known).defer()?;
+    let given = Given::parse(words, 0..=0, &known).defer()?;
     let as_json = given.has("json");
     let wanted = given.one("language");
     if !wanted.is_none_or(|language| matches!(language, "en" | "es")) {
-        return Err(Stop::Defer);
+        return Err(Stop::defer());
     }
     let session = Session::open_checked(home)?;
     let add_model = given.one("add").filter(|m| !m.is_empty());
@@ -391,7 +391,7 @@ mod tests {
             ("--idioma", "language", true),
             ("--add-local", "add", true),
         ];
-        let parse = |args: &[&'static str]| Given::parse(args, 0..=0, &known).unwrap();
+        let parse = |args: &[&'static str]| Given::parse(&crate::commands::given::typed("setup", args).unwrap(), 0..=0, &known).unwrap();
         assert!(should_prompt(&parse(&[]), true));
         assert!(!should_prompt(&parse(&[]), false));
         assert!(!should_prompt(&parse(&["--check"]), true));

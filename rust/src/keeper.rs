@@ -40,7 +40,6 @@ pub fn keep(home: Arc<Path>) -> Stop {
             if *bg.0.lock().unwrap_or_else(PoisonError::into_inner) || !home.is_dir() {
                 break;
             }
-            // An old database waits until the engine brings it up to date.
             if let Some(session) = Session::open(&home) {
                 let _ = close_lost(&session.db, session.texts, now());
                 if copied.is_none_or(|at| at.elapsed() >= COPY_EVERY) {

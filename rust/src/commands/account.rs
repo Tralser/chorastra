@@ -16,10 +16,10 @@ use crate::term::{Icon, Row, Theme, Tone};
 const DECLARED: &str = "declarada por el usuario";
 
 pub fn cmd_account(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
-    let given = Given::parse_raw(words, 0..=3, &[]).defer()?;
+    let given = Given::parse(words, 0..=3, &[]).defer()?;
     let action = given.places.first().copied().unwrap_or("show");
     if !matches!(action, "show" | "set") {
-        return Err(Stop::Defer);
+        return Err(Stop::defer());
     }
     let session = Session::open_checked(home)?;
     let theme = Theme::for_stdout(plain);
@@ -90,7 +90,6 @@ pub fn accounts(session: &Session, theme: &Theme, notice: Vec<String>) -> Option
                     "ventana semanal renovada" => texts.get("account_src_renewed"),
                     "la renovación semanal cambió antes de cumplirse: posible cambio de cuenta" => texts.get("account_src_changed"),
                     DECLARED => texts.get("account_src_declared"),
-                    "" => return None,
                     other => other,
                 };
                 let (icon, tone, state) = match account[1].int() {

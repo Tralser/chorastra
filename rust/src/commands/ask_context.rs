@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use super::ask::Notes;
 use super::ask_args::AskArgs;
+use crate::assistant::is_link;
 use crate::context::{self, Span};
 use crate::failures::{CheckRun, run_project_checks_checked};
 use crate::json::float;
@@ -26,7 +27,7 @@ pub struct Gathered {
     pub selection: Value,
     /// Active file paths attached via map, `-f`, `--find`, or `@file:` mentions (for scoped project knowledge).
     pub active_paths: Vec<String>,
-    /// Deferred `maps/mapa.md` write, flushed only when Rust commits or refuses after `--map`.
+    /// The map to keep in `maps/mapa.md`, written once nothing before it can refuse the question.
     pending_map: Option<(PathBuf, Vec<u8>)>,
 }
 
@@ -79,13 +80,13 @@ pub fn gather_checked(
 
     if let Some(raw_find) = args.find_spec() {
         let repo = resolve_best(repo_arg).defer()?;
-        let terms = resolve_find_terms_checked(home, raw_find, question, &repo, texts, &mut want_map, notes)?;
+        let terms = resolve_find_terms_checked(home, rules, raw_find, question, &repo, texts, &mut want_map, notes)?;
         if let Some(terms) = terms {
             let select_budget = match args.budget {
                 Some(b) if b != 0 => b.min(room as i64),
                 _ => room as i64,
             };
-            let choice = context::choose(rules, &repo, &terms, usize::try_from(select_budget).unwrap_or(0)).defer()?;
+            let choice = context::choose(rules, &repo, &terms, usize::try_from(select_budget).unwrap_or(0))?;
             let desc = |span: &Span| {
                 let mut own: Vec<&str> = span.terms.iter().map(|&n| terms[n].as_str()).collect();
                 own.sort_unstable();
@@ -114,11 +115,11 @@ pub fn gather_checked(
 
     let mut map_payload: Option<(PathBuf, String, Vec<u8>)> = None;
     if want_map {
-        let map_text = map::map(rules, repo_arg).defer()?;
+        let map_text = map::map(rules, repo_arg)?;
         let maps_dir = real(home).defer()?.join("maps");
         let mp = maps_dir.join("mapa.md");
-        if maps_dir.is_symlink() || mp.is_symlink() {
-            return Err(Stop::Defer);
+        if is_link(&maps_dir) || is_link(&mp) {
+            return Err(Stop::install(home, "sec_symlink_rejected", &[("path", &mp.to_string_lossy())]));
         }
         let map_bytes = if cfg!(windows) { map_text.replace('\n', "\r\n") } else { map_text.clone() };
         *pending_map_out = Some((mp.clone(), map_bytes.as_bytes().to_vec()));
@@ -279,8 +280,10 @@ fn strip_line_suffix(spec: &str) -> &str {
 }
 
 /// Resolve `--find` into terms, or switch to `--map` when `--find auto` finds no clear symbols.
+#[allow(clippy::too_many_arguments)]
 fn resolve_find_terms_checked(
     home: &Path,
+    rules: &Rules,
     raw_find: &str,
     question: &str,
     repo: &Path,
@@ -294,7 +297,7 @@ fn resolve_find_terms_checked(
         return Ok(Some(terms));
     }
     if !context::has_direct_names(question) {
-        let symbols = context::matching_symbols(repo, question).defer()?;
+        let symbols = context::matching_symbols(rules, repo, question)?;
         if !symbols.is_empty() {
             let scored: Vec<String> = symbols.iter().map(|(name, score)| format!("{name}={score}")).collect();
             notes.lines.push(texts.with("cli_symbols_chosen", &[("scored", &scored.join(", "))]));
@@ -304,7 +307,7 @@ fn resolve_find_terms_checked(
         *want_map = true;
         return Ok(None);
     }
-    let found = context::chosen_terms(repo, question).defer()?;
+    let found = context::chosen_terms(rules, repo, question)?;
     let shown = if found.terms.is_empty() { texts.get("cli_none_paren") } else { &found.told };
     notes.lines.push(texts.with("cli_terms_derived", &[("terms", shown)]));
     if found.terms.is_empty() {

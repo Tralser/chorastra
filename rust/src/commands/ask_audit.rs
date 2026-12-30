@@ -47,7 +47,7 @@ struct Review {
 }
 
 impl Audit<'_> {
-    /// Review the answer of a task that has just ended, record the audit result, and show both natively.
+    /// Review the answer of a task that has just ended, record the audit result, and show both.
     pub fn finish(&self, id: &str, message: &str, notes: &mut Notes) -> ExitCode {
         let review = self.review(id, message, notes);
         self.tell(id, &review)
@@ -70,10 +70,7 @@ impl Audit<'_> {
         if let Err(stop) = self.conditions.check_checked(&client.provider, 1, 0, &mut warnings) {
             notes.lines.extend(warnings);
             notes.say();
-            let why = match stop {
-                Stop::Refuse(why) => why,
-                Stop::Defer => session.texts.get("err_unexpected").to_owned(),
-            };
+            let why = stop.why(session.texts);
             return Review { status: "failed".into(), task: None, verdict: None, error: Some(why) };
         }
         let _served = match checks::start_local_checked(session, home, std::slice::from_ref(&client.provider)) {
@@ -83,7 +80,7 @@ impl Audit<'_> {
                 notes.say();
                 return Review { status: "failed".into(), task: None, verdict: None, error: Some(why) };
             }
-            Err(Stop::Defer) => Vec::new(),
+            Err(Stop::Defer(_)) => Vec::new(),
         };
         let prompt = follow::message(REQUEST, message, &[answer[0].text()]);
         let model = self.auditor.model.as_deref();
@@ -96,10 +93,7 @@ impl Audit<'_> {
         let call = match client.call_checked(session, home, &Content { text: &prompt, images: self.images }, model, self.effort, None) {
             Ok(call) => call,
             Err(stop) => {
-                let why = match stop {
-                    Stop::Refuse(why) => why,
-                    Stop::Defer => session.texts.get("err_unexpected").to_owned(),
-                };
+                let why = stop.why(session.texts);
                 // Match Python `_run_review` -> `runner._run_attempt`: create the audit task and finish its attempt as failed/admission.
                 let new = store::NewTask {
                     kind: "critique",

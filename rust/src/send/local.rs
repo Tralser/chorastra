@@ -363,7 +363,7 @@ mod tests {
     }
 
     #[test]
-    fn addresses_are_read_like_the_engine_does() {
+    fn addresses_are_read_like_python_does() {
         let seen = |url| Address::of(url).map(|address| (address.server, address.port, address.path));
         for (url, server, port, path) in [
             ("http://127.0.0.1:11434", "http://127.0.0.1:11434", 11434, ""),

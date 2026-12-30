@@ -30,7 +30,7 @@ pub fn check_name(home: &Path, name: &str, key: &str) -> Answer<()> {
     Err(Stop::install(home, key, &[("name", &shown)]))
 }
 
-/// A letter or a digit of any script, or `_`. The marks that go with a letter are not one, as in the engine.
+/// A letter or a digit of any script, or `_`. The marks that go with a letter are not one.
 pub fn is_letter(ch: char) -> bool {
     static LETTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[\p{L}\p{N}]$").expect("a fixed pattern"));
     if ch.is_ascii() { ch == '_' || ch.is_ascii_alphanumeric() } else { LETTER.is_match(ch.encode_utf8(&mut [0; 4])) }

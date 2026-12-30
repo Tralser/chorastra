@@ -68,7 +68,8 @@ impl Work {
         if !work_res.starts_with(&root) || work_res == root {
             return Err(Stop::refuse(texts, "sec_workcopy_outside_home", &[("path", shown)]));
         }
-        let copy = real(Path::new(shown)).defer()?;
+        // It may have been deleted by hand, and there are still things to do with the task.
+        let copy = real(Path::new(shown)).unwrap_or(work_res);
         let about = |name: &str| wc?.get(name)?.as_str().map(str::to_owned);
         let folder =
             real(Path::new(&about("folder").defer()?)).filter(|f| f.is_dir() && (allow_protected_folder || rules.allows(f))).defer()?;
@@ -87,6 +88,14 @@ impl Work {
 
     pub fn project(&self) -> Option<&str> {
         project_of(&self.meta)
+    }
+
+    /// What the agent changed, or why it cannot be known.
+    pub fn changes_checked(&self, texts: &Texts) -> Answer<Vec<File>> {
+        if !self.copy.is_dir() {
+            return Err(Stop::refuse(texts, "workcopy_err_missing", &[("task", &self.task)]));
+        }
+        self.changes().defer()
     }
 
     pub fn changes(&self) -> Option<Vec<File>> {
@@ -285,8 +294,9 @@ pub fn target_checked(home: &Path, rules: &Rules, root: &Path, rel: &str) -> Ans
     if posix.is_empty() {
         return repr("err_target_outside");
     }
+    // Windows would write another file.
     if cfg!(windows) && posix.iter().any(|p| p.ends_with([' ', '.'])) {
-        return Err(Stop::Defer);
+        return repr("err_target_outside");
     }
     Ok((joined, posix.join("/")))
 }

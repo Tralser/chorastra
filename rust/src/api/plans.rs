@@ -2,26 +2,18 @@
 
 use std::path::Path;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::json;
-use crate::outcome::py_text;
+use crate::outcome::{Defer, py_text};
 use crate::send;
-use crate::server::http::Response;
 use crate::text::{is_blank, is_space, length, lines};
 
 const TASK_MAX: usize = 40;
 const STEP_TEXT_MAX: usize = 1_000;
 
-pub fn edit(home: &Path, body: &[u8]) -> Option<Response> {
-    super::to_response(edit_inner(home, body))
-}
-
-fn edit_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
+pub fn edit(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value> {
     let texts = crate::messages::Texts::of(crate::config::language(home));
-    let Value::Object(asked) = serde_json::from_slice::<Value>(body).ok().ok_or(super::ApiErr::Defer)? else {
-        return Err(super::ApiErr::Defer);
-    };
     let task = py_text(asked.get("task"));
     let task = task.trim_matches(is_space);
     if !task.starts_with("T-") || length(task) > TASK_MAX {
@@ -57,7 +49,7 @@ fn edit_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
     let Some(row) = rows.first().filter(|r| r.first().is_some_and(|c| c.text() == "plan")) else {
         return Err(super::ApiErr::not_found(texts, "err_plan_missing", &[]));
     };
-    let mut meta = json::object(row.get(1).ok_or(super::ApiErr::Defer)?).ok_or(super::ApiErr::Defer)?;
+    let mut meta = json::object(row.get(1).defer()?).defer()?;
     if json::is_set(meta.get("ejecutado")) || json::is_set(meta.get("step_results")) {
         return Err(super::ApiErr::Http(409, texts.get("err_plan_started").to_owned()));
     }
@@ -71,7 +63,7 @@ fn edit_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
     let mut found = None;
     for item in pasos {
         let Some(entry) = item.as_object_mut() else { continue };
-        if same_step(entry.get("n"), step).ok_or(super::ApiErr::Defer)? && json::is_set(entry.get("valido")) {
+        if same_step(entry.get("n"), step).defer()? && json::is_set(entry.get("valido")) {
             found = Some(entry);
             break;
         }
@@ -92,7 +84,7 @@ fn edit_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
             let Some(entry) = item.as_object_mut() else {
                 continue;
             };
-            if same_step(entry.get("number"), step).ok_or(super::ApiErr::Defer)? {
+            if same_step(entry.get("number"), step).defer()? {
                 if let Some(text) = new_text.as_ref() {
                     entry.insert("task".into(), Value::String(text.clone()));
                 }

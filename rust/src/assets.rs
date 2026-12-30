@@ -1,12 +1,11 @@
 //! Static interface assets and JSON catalogs bundled into the executable.
 //!
-//! When running from a source checkout or with `CHORASTRA_ENGINE` set, files are read from disk so interface edits show
-//! up without recompiling. Outside a checkout the bundled copy is served directly.
+//! From a source checkout they are read from disk, so that a change of the interface shows up without compiling again.
 
 use std::borrow::Cow;
 use std::path::Path;
 
-use crate::engine;
+use crate::place;
 
 macro_rules! bundle {
     ($($name:literal),+ $(,)?) => {
@@ -59,9 +58,9 @@ pub fn bytes(package: Option<&Path>, name: &str) -> Option<Cow<'static, [u8]>> {
     embedded(name).map(Cow::Borrowed)
 }
 
-/// Read a UTF-8 bundled text file, preferring the source checkout or `CHORASTRA_ENGINE` when the file exists there.
+/// Read a UTF-8 bundled text file, preferring the one of the source checkout.
 pub fn text(name: &str) -> Option<Cow<'static, str>> {
-    if let Some(dir) = engine::package_root().map(|root| root.join("chorastra")).filter(|dir| dir.join(name).is_file())
+    if let Some(dir) = place::checkout().map(|root| root.join("chorastra")).filter(|dir| dir.join(name).is_file())
         && let Ok(disk) = std::fs::read_to_string(dir.join(name))
     {
         return Some(Cow::Owned(disk));

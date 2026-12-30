@@ -1,6 +1,6 @@
 //! User-approved chat compaction with reversible, versioned history boundaries and single-use preview tickets.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -32,7 +32,6 @@ const MAX_TARGET: i64 = 3000;
 const MIN_TARGET: i64 = 180;
 const TICKET_TTL: Duration = Duration::from_secs(300);
 const MAX_TICKETS: usize = 64;
-const MAX_SPENT: usize = 256;
 
 /// In-memory server state for compaction previews, single-use tickets, local readiness, and exclusive generation.
 #[derive(Default)]
@@ -63,63 +62,25 @@ pub struct TicketEntry {
 }
 
 #[derive(Default)]
-struct TicketBook {
-    live: Vec<TicketEntry>,
-    spent: VecDeque<String>,
-}
+struct TicketBook(Vec<TicketEntry>);
 
 impl TicketBook {
-    fn remember_spent(&mut self, code: String) {
-        if self.spent.len() >= MAX_SPENT {
-            self.spent.pop_front();
-        }
-        self.spent.push_back(code);
-    }
-
-    fn prune_expired(&mut self, at: Instant) {
-        let old = std::mem::take(&mut self.live);
-        for entry in old {
-            if at < entry.expires {
-                self.live.push(entry);
-            } else {
-                self.remember_spent(entry.code);
-            }
-        }
-    }
-
     fn issue(&mut self, mut entry: TicketEntry, at: Instant) -> String {
-        self.prune_expired(at);
-        while self.live.len() >= MAX_TICKETS {
-            let oldest = self.live.remove(0);
-            self.remember_spent(oldest.code);
+        self.0.retain(|entry| at < entry.expires);
+        if self.0.len() >= MAX_TICKETS {
+            self.0.remove(0);
         }
         entry.expires = at + TICKET_TTL;
         let code = entry.code.clone();
-        self.live.push(entry);
+        self.0.push(entry);
         code
     }
 
-    /// Look up and consume a ticket using constant-time comparison.
-    /// Returns `TicketLookup::Unknown` only if Rust never issued this code (so Python can check its own tickets).
-    fn take(&mut self, given: &str, at: Instant) -> TicketLookup {
-        if let Some(pos) = self.live.iter().position(|entry| socket::same(&entry.code, given)) {
-            let entry = self.live.remove(pos);
-            self.remember_spent(entry.code.clone());
-            return if at < entry.expires { TicketLookup::Valid(Box::new(entry)) } else { TicketLookup::Expired };
-        }
-        if self.spent.iter().any(|code| socket::same(code, given)) {
-            return TicketLookup::Spent;
-        }
-        TicketLookup::Unknown
+    /// Consume a ticket. Nothing for one that was used, is too old, or was never given.
+    fn take(&mut self, given: &str, at: Instant) -> Option<TicketEntry> {
+        let place = self.0.iter().position(|entry| socket::same(&entry.code, given))?;
+        Some(self.0.remove(place)).filter(|entry| at < entry.expires)
     }
-}
-
-#[derive(Debug)]
-pub enum TicketLookup {
-    Valid(Box<TicketEntry>),
-    Expired,
-    Spent,
-    Unknown,
 }
 
 impl CompactionState {
@@ -127,7 +88,7 @@ impl CompactionState {
         self.tickets.lock().unwrap_or_else(PoisonError::into_inner).issue(entry, Instant::now())
     }
 
-    pub fn take_ticket(&self, given: &str) -> TicketLookup {
+    pub fn take_ticket(&self, given: &str) -> Option<TicketEntry> {
         self.tickets.lock().unwrap_or_else(PoisonError::into_inner).take(given, Instant::now())
     }
 
@@ -500,25 +461,25 @@ mod tests {
         let mut book = TicketBook::default();
         let t0 = Instant::now();
         let c1 = book.issue(sample_entry("tok-1"), t0);
-        assert!(matches!(book.take("unknown", t0), TicketLookup::Unknown));
-        let TicketLookup::Valid(got) = book.take(&c1, t0 + Duration::from_secs(299)) else { panic!("expected valid ticket") };
+        assert!(book.take("unknown", t0).is_none());
+        let got = book.take(&c1, t0 + Duration::from_secs(299)).unwrap();
         assert_eq!(
             (got.project.as_str(), got.session.as_str(), got.budget.as_str(), got.provider.as_str()),
             ("demo", "s1", "normal", "mine")
         );
         assert_eq!((got.cost_total, got.cost_prompt, got.snapshot["covered"].as_i64()), (Some(500), 500, Some(3)));
-        assert!(matches!(book.take(&c1, t0 + Duration::from_secs(299)), TicketLookup::Spent));
+        assert!(book.take(&c1, t0 + Duration::from_secs(299)).is_none());
 
         let c2 = book.issue(sample_entry("tok-2"), t0);
-        assert!(matches!(book.take(&c2, t0 + Duration::from_secs(300)), TicketLookup::Expired));
-        assert!(matches!(book.take(&c2, t0 + Duration::from_secs(300)), TicketLookup::Spent));
+        assert!(book.take(&c2, t0 + Duration::from_secs(300)).is_none());
+        assert!(book.take(&c2, t0 + Duration::from_secs(300)).is_none());
 
         let mut codes = Vec::new();
         for i in 0..70 {
             codes.push(book.issue(sample_entry(&format!("cap-{i}")), t0));
         }
-        assert_eq!(book.live.len(), MAX_TICKETS);
-        assert!(matches!(book.take(&codes[0], t0), TicketLookup::Spent));
-        assert!(matches!(book.take(&codes[69], t0), TicketLookup::Valid(_)));
+        assert_eq!(book.0.len(), MAX_TICKETS);
+        assert!(book.take(&codes[0], t0).is_none());
+        assert!(book.take(&codes[69], t0).is_some());
     }
 }

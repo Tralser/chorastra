@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -22,13 +21,13 @@ from contextlib import closing
 from pathlib import Path
 
 from chorastra.store import Store
-from tests.test_rust_copies import OLD, add_to_copy, fill_files, with_copy
-from tests.test_rust_init import _make_dir_link, _remove_tree
+from tests.test_rust_copies import OLD, with_copy
+from tests.test_rust_init import _remove_tree
 from tests.test_rust_parity import PYTHON, ROOT, RUST, Comparing, fill
 from tests.test_rust_ready import serve
-from tests.test_rust_review import AFTER, BEFORE, World, clean, steady, write
+from tests.test_rust_review import World, clean, steady, write
 from tests.test_rust_setup import _take_port_turn
-from tests.test_rust_upkeep import ENGINE, SameSteps
+from tests.test_rust_upkeep import SameSteps
 
 STRIP_PREFIXES = ("CHORASTRA", "ORQ", "CLAUDE", "CODEX", "AGY", "ANTIGRAVITY")
 STRIP_KEYS = ("NO_COLOR", "FORCE_COLOR", "COLUMNS", "COLORTERM", "WT_SESSION", "TERM", "TERM_PROGRAM")
@@ -150,7 +149,7 @@ class TestReadRefusals(Comparing):
         cls.protected_dir.mkdir()
         (cls.protected_dir / "note.txt").write_text("hi\n", encoding="utf-8")
 
-    def run_both(self, home, args, stdin=b"", rust_only=True, **env):
+    def run_both(self, home, args, stdin=b"", **env):
         base = _clean_env() | {
             "CHORASTRA_HOME": str(home),
             "PYTHONPATH": str(ROOT),
@@ -161,7 +160,7 @@ class TestReadRefusals(Comparing):
             "XDG_CONFIG_HOME": str(self.iso),
             **env,
         }
-        broken = base | {"CHORASTRA_PYTHON": "no-such-python"} if rust_only else base
+        broken = base | {"CHORASTRA_PYTHON": "no-such-python"}
         return [
             subprocess.run([*command, *args], input=stdin, capture_output=True, env=e, cwd=self.tmp, timeout=60)
             for command, e in ((PYTHON, base), ([str(RUST)], broken))
@@ -246,19 +245,19 @@ class TestReadRefusals(Comparing):
             ]
             for label, cfg in bad_configs:
                 home = self._bad_home(label, lang, cfg)
-                cases.append((home, ["list"], {"rust_only": True}))
+                cases.append((home, ["list"], {}))
             # Verify other read commands also refuse bad config natively
             bad_h = self._bad_home("allow_int", lang, {"language": lang, "allow_commercial": 1})
             for cmd in (["today"], ["models"], ["usage"], ["report"], ["sessions"], ["check"], ["reconcile"], ["handoff"]):
-                cases.append((bad_h, cmd, {"rust_only": True}))
+                cases.append((bad_h, cmd, {}))
             # Protected paths schema errors
             p_non_obj = self._bad_home("prot_non_obj", lang, {"language": lang}, protected_obj=[1])
             p_bad_list = self._bad_home("prot_bad_list", lang, {"language": lang}, protected_obj={"components": "not-a-list"})
             p_bad_item = self._bad_home("prot_bad_item", lang, {"language": lang}, protected_obj={"excluded_local_models": [""]})
             for ph in (p_non_obj, p_bad_list, p_bad_item):
-                cases.append((ph, ["map", "--repo", str(self.git_repo)], {"rust_only": True}))
-                cases.append((ph, ["init", str(self.git_repo), "--approve", "1", "--yes"], {"rust_only": True}))
-                cases.append((ph, ["check"], {"rust_only": True}))
+                cases.append((ph, ["map", "--repo", str(self.git_repo)], {}))
+                cases.append((ph, ["init", str(self.git_repo), "--approve", "1", "--yes"], {}))
+                cases.append((ph, ["check"], {}))
             # Check launcher schema errors (requires a configured local model matching the launcher key)
             ollama_model = [{"name": "ollama", "model": "m", "style": "ollama", "vision": False, "url": "http://127.0.0.1:11434/api/chat"}]
             for label, launchers, prot in (
@@ -268,7 +267,7 @@ class TestReadRefusals(Comparing):
                 ("l_protected", {"ollama": {"script": "secret-vault/run.py", "profile": "p"}}, {"components": ["secret-vault"]}),
             ):
                 lh = self._bad_home(label, lang, {"language": lang, "local_models": ollama_model, "local_launchers": launchers}, protected_obj=prot)
-                cases.append((lh, ["check"], {"rust_only": True}))
+                cases.append((lh, ["check"], {}))
         self.assert_refusals(cases)
 
     def test_addresses_of_local_models(self):
@@ -288,93 +287,93 @@ class TestReadRefusals(Comparing):
             h = self.homes[lang]
             cases += [
                 # show
-                (h, ["show", "T-missing"], {"rust_only": True}),
-                (h, ["show", "T-missing", "--json"], {"rust_only": True}),
-                (h, ["show", "T-café 🚀", "--plain"], {"rust_only": True, "COLUMNS": "40"}),
-                (h, ["show", long_id], {"rust_only": True, "COLUMNS": "40"}),
+                (h, ["show", "T-missing"], {}),
+                (h, ["show", "T-missing", "--json"], {}),
+                (h, ["show", "T-café 🚀", "--plain"], {"COLUMNS": "40"}),
+                (h, ["show", long_id], {"COLUMNS": "40"}),
                 # list / report --since
-                (h, ["list", "--since", "today"], {"rust_only": True}),
-                (h, ["list", "--since", "2026-02-30"], {"rust_only": True}),
-                (h, ["list", "--since", "2026-13-01", "--plain"], {"rust_only": True}),
-                (h, ["report", "--since", "today"], {"rust_only": True}),
-                (h, ["report", "--since", "2026-02-30"], {"rust_only": True}),
+                (h, ["list", "--since", "today"], {}),
+                (h, ["list", "--since", "2026-02-30"], {}),
+                (h, ["list", "--since", "2026-13-01", "--plain"], {}),
+                (h, ["report", "--since", "today"], {}),
+                (h, ["report", "--since", "2026-02-30"], {}),
                 # search (including ordering: query length checked before project, invalid project before needles)
-                (h, ["search", ""], {"rust_only": True}),
-                (h, ["search", "a"], {"rust_only": True}),
-                (h, ["search", "a b"], {"rust_only": True}),
-                (h, ["search", "hello", "--project", "bad/proj"], {"rust_only": True}),
-                (h, ["search", "hello", "--project", "café 🚀"], {"rust_only": True}),
-                (h, ["search", "hello", "--project", "x" * 65], {"rust_only": True}),
-                (h, ["search", "a", "--project", "bad/proj"], {"rust_only": True}),
-                (h, ["search", "a b", "--project", "bad/proj"], {"rust_only": True}),
+                (h, ["search", ""], {}),
+                (h, ["search", "a"], {}),
+                (h, ["search", "a b"], {}),
+                (h, ["search", "hello", "--project", "bad/proj"], {}),
+                (h, ["search", "hello", "--project", "café 🚀"], {}),
+                (h, ["search", "hello", "--project", "x" * 65], {}),
+                (h, ["search", "a", "--project", "bad/proj"], {}),
+                (h, ["search", "a b", "--project", "bad/proj"], {}),
                 # note add
-                (h, ["note", "add", "bogus", "hello"], {"rust_only": True}),
-                (h, ["note", "add", "café 🚀", "hello"], {"rust_only": True}),
-                (h, ["note", "add", "rule"], {"rust_only": True}),
-                (h, ["note", "add", "rule", ""], {"rust_only": True}),
+                (h, ["note", "add", "bogus", "hello"], {}),
+                (h, ["note", "add", "café 🚀", "hello"], {}),
+                (h, ["note", "add", "rule"], {}),
+                (h, ["note", "add", "rule", ""], {}),
                 # memory accept/reject
-                (h, ["memory", "accept"], {"rust_only": True}),
-                (h, ["memory", "reject"], {"rust_only": True}),
+                (h, ["memory", "accept"], {}),
+                (h, ["memory", "reject"], {}),
                 # context
-                (h, ["context", "--repo", str(self.git_repo)], {"rust_only": True}),
-                (h, ["context", "--repo", str(self.git_repo), ""], {"rust_only": True}),
-                (h, ["context", "--repo", str(self.git_repo), "auto"], {"rust_only": True}),
+                (h, ["context", "--repo", str(self.git_repo)], {}),
+                (h, ["context", "--repo", str(self.git_repo), ""], {}),
+                (h, ["context", "--repo", str(self.git_repo), "auto"], {}),
                 # quota set
-                (h, ["quota", "set"], {"rust_only": True}),
-                (h, ["quota", "set", "claude"], {"rust_only": True}),
-                (h, ["quota", "set", "claude", "--remaining", "-0.1"], {"rust_only": True}),
-                (h, ["quota", "set", "claude", "--remaining", "100.1"], {"rust_only": True}),
-                (h, ["quota", "set", "claude", "--remaining", "nan"], {"rust_only": True}),
-                (h, ["quota", "set", "claude", "--remaining", "inf"], {"rust_only": True}),
-                (h, ["quota", "set", "claude", "--remaining=-inf"], {"rust_only": True}),
+                (h, ["quota", "set"], {}),
+                (h, ["quota", "set", "claude"], {}),
+                (h, ["quota", "set", "claude", "--remaining", "-0.1"], {}),
+                (h, ["quota", "set", "claude", "--remaining", "100.1"], {}),
+                (h, ["quota", "set", "claude", "--remaining", "nan"], {}),
+                (h, ["quota", "set", "claude", "--remaining", "inf"], {}),
+                (h, ["quota", "set", "claude", "--remaining=-inf"], {}),
                 # account set
-                (h, ["account", "set"], {"rust_only": True}),
-                (h, ["account", "set", "codex"], {"rust_only": True}),
-                (h, ["account", "set", "codex", ""], {"rust_only": True}),
+                (h, ["account", "set"], {}),
+                (h, ["account", "set", "codex"], {}),
+                (h, ["account", "set", "codex", ""], {}),
                 # settings
-                (h, ["settings", "language", "fr"], {"rust_only": True}),
-                (h, ["settings", "language", "año 🚀", "--plain"], {"rust_only": True, "COLUMNS": "40"}),
-                (h, ["settings", "auxiliary", "ghost"], {"rust_only": True}),
-                (h, ["settings", "auxiliary", "claude"], {"rust_only": True}),
-                (h, ["settings", "bogus", "1"], {"rust_only": True}),
+                (h, ["settings", "language", "fr"], {}),
+                (h, ["settings", "language", "año 🚀", "--plain"], {"COLUMNS": "40"}),
+                (h, ["settings", "auxiliary", "ghost"], {}),
+                (h, ["settings", "auxiliary", "claude"], {}),
+                (h, ["settings", "bogus", "1"], {}),
                 # local-models
-                (h, ["local-models", "bogus"], {"rust_only": True}),
-                (h, ["local-models", "año 🚀"], {"rust_only": True}),
-                (h, ["local-models", "discover", "http://example.org:11434"], {"rust_only": True}),
-                (h, ["local-models", "discover", "http://127.0.0.1:11434/a b"], {"rust_only": True}),
-                (h, ["local-models", "add"], {"rust_only": True}),
-                (h, ["local-models", "add", ""], {"rust_only": True}),
-                (h, ["local-models", "add", "banned-model"], {"rust_only": True}),
-                (h, ["local-models", "add", "foo", "--url", "http://example.org:11434"], {"rust_only": True}),
-                (h, ["local-models", "remove"], {"rust_only": True}),
-                (h, ["local-models", "remove", "ghost"], {"rust_only": True}),
-                (h, ["local-models", "remove", "año 🚀"], {"rust_only": True}),
-                (h, ["local-models", "test"], {"rust_only": True}),
-                (h, ["local-models", "test", "ghost"], {"rust_only": True}),
+                (h, ["local-models", "bogus"], {}),
+                (h, ["local-models", "año 🚀"], {}),
+                (h, ["local-models", "discover", "http://example.org:11434"], {}),
+                (h, ["local-models", "discover", "http://127.0.0.1:11434/a b"], {}),
+                (h, ["local-models", "add"], {}),
+                (h, ["local-models", "add", ""], {}),
+                (h, ["local-models", "add", "banned-model"], {}),
+                (h, ["local-models", "add", "foo", "--url", "http://example.org:11434"], {}),
+                (h, ["local-models", "remove"], {}),
+                (h, ["local-models", "remove", "ghost"], {}),
+                (h, ["local-models", "remove", "año 🚀"], {}),
+                (h, ["local-models", "test"], {}),
+                (h, ["local-models", "test", "ghost"], {}),
                 # approvals
-                (h, ["approvals", "--days", "-1"], {"rust_only": True}),
-                (h, ["approvals", "--days", "-2.5"], {"rust_only": True}),
+                (h, ["approvals", "--days", "-1"], {}),
+                (h, ["approvals", "--days", "-2.5"], {}),
                 # template list
-                (h, ["template", "list", "--project", "bad/proj"], {"rust_only": True}),
-                (h, ["template", "list", "--project", "café 🚀"], {"rust_only": True}),
+                (h, ["template", "list", "--project", "bad/proj"], {}),
+                (h, ["template", "list", "--project", "café 🚀"], {}),
                 # brief (including ordering: project checked before version action)
-                (h, ["brief", "bad/proj"], {"rust_only": True}),
-                (h, ["brief", "café 🚀", "update", "--version", "x"], {"rust_only": True}),
-                (h, ["brief", "web", "update", "--version", "20250101-000000"], {"rust_only": True}),
-                (h, ["brief", "web", "accept", "--version", "20250101-000000"], {"rust_only": True}),
-                (h, ["brief", "web", "discard", "--version", "20250101-000000"], {"rust_only": True}),
-                (h, ["brief", "web", "view", "--version", "bad..ver"], {"rust_only": True}),
-                (h, ["brief", "web", "view", "--version", "20990101-000000"], {"rust_only": True}),
-                (h, ["brief", "web", "accept"], {"rust_only": True}),
-                (h, ["brief", "web", "discard"], {"rust_only": True}),
+                (h, ["brief", "bad/proj"], {}),
+                (h, ["brief", "café 🚀", "update", "--version", "x"], {}),
+                (h, ["brief", "web", "update", "--version", "20250101-000000"], {}),
+                (h, ["brief", "web", "accept", "--version", "20250101-000000"], {}),
+                (h, ["brief", "web", "discard", "--version", "20250101-000000"], {}),
+                (h, ["brief", "web", "view", "--version", "bad..ver"], {}),
+                (h, ["brief", "web", "view", "--version", "20990101-000000"], {}),
+                (h, ["brief", "web", "accept"], {}),
+                (h, ["brief", "web", "discard"], {}),
                 # init / nuevo (including ordering: approve fmt before protected folder)
-                (h, ["init", str(self.git_repo), "--approve", "abc", "--yes"], {"rust_only": True}),
-                (h, ["init", str(self.git_repo), "--approve", "0", "--yes"], {"rust_only": True}),
-                (h, ["init", str(self.git_repo), "--approve", "-1", "--yes"], {"rust_only": True}),
-                (h, ["init", str(self.git_repo), "--approve", "1,,2", "--yes"], {"rust_only": True}),
-                (h, ["init", str(self.git_repo), "--approve", "99", "--yes"], {"rust_only": True}),
-                (h, ["nuevo", str(self.protected_dir), "--approve", "1", "--yes"], {"rust_only": True}),
-                (h, ["init", str(self.protected_dir), "--approve", "abc", "--yes"], {"rust_only": True}),
+                (h, ["init", str(self.git_repo), "--approve", "abc", "--yes"], {}),
+                (h, ["init", str(self.git_repo), "--approve", "0", "--yes"], {}),
+                (h, ["init", str(self.git_repo), "--approve", "-1", "--yes"], {}),
+                (h, ["init", str(self.git_repo), "--approve", "1,,2", "--yes"], {}),
+                (h, ["init", str(self.git_repo), "--approve", "99", "--yes"], {}),
+                (h, ["nuevo", str(self.protected_dir), "--approve", "1", "--yes"], {}),
+                (h, ["init", str(self.protected_dir), "--approve", "abc", "--yes"], {}),
             ]
         self.assert_refusals(cases)
 
@@ -812,17 +811,16 @@ class TestReviewAndCommitRefusals(unittest.TestCase):
                     step(world)
                     continue
                 args, look = (step[:-1], step[-1]) if isinstance(step[-1], dict) else (step, {})
-                engine = look.get("engine")
                 more = {
                     "CHORASTRA_HOME": str(world.home),
                     "PYTHONPATH": str(ROOT),
                     "CHORASTRA_FICHA_AUTO": "0",
-                    "CHORASTRA_PYTHON": sys.executable if engine or program is PYTHON else "no-such-python",
+                    "CHORASTRA_PYTHON": sys.executable if program is PYTHON else "no-such-python",
                 }
                 result = subprocess.run(
                     [*program, *args],
                     capture_output=True,
-                    env=env | more | {k: v for k, v in look.items() if k != "engine"},
+                    env=env | more | look,
                     cwd=ROOT,
                     timeout=60,
                     stdin=subprocess.DEVNULL,
@@ -1059,8 +1057,8 @@ class TestDeferredCases(SameSteps):
                     "config": {"language": lang},
                     "files": {"plain_dir/a.txt": b"hi\n"},
                     "steps": [
-                        ["project", "web", "--instructions", "@/no-such-file.md", ENGINE],
-                        ["context", "--repo", "@/plain_dir", "auto", ENGINE],
+                        ["project", "web", "--instructions", "@/no-such-file.md"],
+                        ["context", "--repo", "@/plain_dir", "auto"],
                     ],
                 },
             ]

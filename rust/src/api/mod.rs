@@ -1,5 +1,4 @@
-//! What the window reads most often, answered here. Each answer is nothing when it meets something this program does
-//! not know, and the Python worker then gives it.
+//! What the window asks for: each module answers some of the routes, or says why it cannot.
 
 mod chats;
 pub mod checks;
@@ -16,7 +15,6 @@ mod places;
 pub mod plans;
 pub mod projects;
 pub mod requests;
-pub mod restart;
 pub mod review;
 pub mod settings;
 pub mod setup;
@@ -26,10 +24,11 @@ pub mod templates;
 pub mod tests;
 pub mod uploads;
 
+use std::panic::Location;
 use std::path::Path;
 use std::sync::Arc;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::asked;
 use crate::brief;
@@ -41,16 +40,23 @@ use crate::config;
 use crate::db::{Cell, Db};
 use crate::json::record;
 use crate::messages::Texts;
-use crate::outcome::{Stop, py_repr_str};
+use crate::outcome::{Defer, Stop, py_repr_str};
 use crate::server::access::AccessCache;
 use crate::server::http::Response;
 use crate::session::Session;
 use crate::text::{is_space, length};
 
-/// Failure inside an HTTP route handler: either a native HTTP error response or deferral to Python.
+/// Why a route could not be answered.
 pub enum ApiErr {
     Http(u16, String),
-    Defer,
+    /// Something that this program does not expect, and where it met it.
+    Defer(&'static Location<'static>),
+}
+
+impl From<Stop> for ApiErr {
+    fn from(stop: Stop) -> Self {
+        Self::of(400, stop)
+    }
 }
 
 pub type ApiAnswer<T = Value> = Result<T, ApiErr>;
@@ -67,38 +73,30 @@ impl ApiErr {
     pub fn unexpected(texts: &Texts, detail: impl std::fmt::Display) -> Self {
         Self::Http(500, texts.with("err_unexpected", &[("detail", &detail.to_string())]))
     }
-
-    pub fn from_stop(stop: Stop) -> Self {
+    /// A refusal with the status that tells what it is about.
+    pub fn of(status: u16, stop: Stop) -> Self {
         match stop {
-            Stop::Refuse(why) => Self::Http(400, why),
-            Stop::Defer => Self::Defer,
+            Stop::Refuse(why) => Self::Http(status, why),
+            Stop::Defer(at) => Self::Defer(at),
         }
     }
 
-    pub fn from_stop_404(stop: Stop) -> Self {
-        match stop {
-            Stop::Refuse(why) => Self::Http(404, why),
-            Stop::Defer => Self::Defer,
-        }
-    }
-
-    pub fn into_response(self) -> Option<Response> {
+    /// The reason in words.
+    pub fn why(self, texts: &Texts) -> String {
         match self {
-            Self::Http(status, text) => Some(Response::error(status, &text)),
-            Self::Defer => None,
+            Self::Http(_, why) => why,
+            Self::Defer(at) => Stop::Defer(at).why(texts),
         }
     }
-}
 
-pub fn to_response(res: ApiAnswer<Value>) -> Option<Response> {
-    match res {
-        Ok(value) => Some(Response::json(200, &value)),
-        Err(err) => err.into_response(),
+    pub fn into_response(self, texts: &Texts) -> Response {
+        let status = if let Self::Http(status, _) = self { status } else { 400 };
+        Response::error(status, &self.why(texts))
     }
 }
 
 pub fn open_session(home: &Path) -> ApiAnswer<Session> {
-    Session::open_checked(home).map_err(ApiErr::from_stop)
+    Session::open_checked(home).map_err(ApiErr::from)
 }
 
 /// A whole number as `int()` of Python reads it: with spaces around it, a sign, and single `_` between digits.
@@ -129,49 +127,11 @@ pub trait Surroundings {
     fn access(&self) -> &AccessCache;
 }
 
-/// Whether `path` is a known GET API route (anything else returns 404 `err_route` natively).
-pub fn is_known_get(path: &str) -> bool {
-    matches!(
-        path,
-        "/api/state"
-            | "/api/events"
-            | "/api/sessions"
-            | "/api/session"
-            | "/api/backup"
-            | "/api/project-bundle/preview"
-            | "/api/project-bundle"
-            | "/api/export"
-            | "/api/today"
-            | "/api/search"
-            | "/api/changes"
-            | "/api/undo"
-            | "/api/templates"
-            | "/api/project"
-            | "/api/duel"
-            | "/api/ask/stream"
-            | "/api/agent/stream"
-            | "/api/dirs"
-            | "/api/mentions"
-            | "/api/settings"
-            | "/api/provider-setup"
-            | "/api/commands"
-            | "/api/health"
-            | "/api/metrics"
-            | "/api/similar"
-            | "/api/ficha"
-            | "/api/compare"
-            | "/api/project-init"
-    ) || path.starts_with("/api/task/")
-}
-
-pub fn answer_get(around: &impl Surroundings, path: &str, field: &dyn Fn(&str) -> Option<String>) -> Option<Response> {
-    to_response(dispatch_get(around, path, field))
-}
-
-fn dispatch_get(around: &impl Surroundings, path: &str, field: &dyn Fn(&str) -> Option<String>) -> ApiAnswer<Value> {
+/// What the window asks to know.
+pub fn read(around: &impl Surroundings, path: &str, field: &dyn Fn(&str) -> Option<String>) -> ApiAnswer<Value> {
     let home = around.home();
     let text = |name: &str| field(name).unwrap_or_default();
-    let opt = |value: Option<Value>| value.ok_or(ApiErr::Defer);
+    let opt = |value: Option<Value>| Ok(value.defer()?);
     match path {
         "/api/state" => opt(state::state(&open_session(home)?, around)),
         "/api/events" => events(&open_session(home)?, &field("since").unwrap_or_else(|| "0".into())),
@@ -183,17 +143,14 @@ fn dispatch_get(around: &impl Surroundings, path: &str, field: &dyn Fn(&str) -> 
             let session = open_session(home)?;
             opt(today::value(&session, now(), &|task, at| around.changed(&session.db, task, at)))
         }
-        "/api/search" => {
-            search::value_checked(&open_session(home)?, home, &text("q"), field("project").as_deref()).map_err(ApiErr::from_stop)
-        }
+        "/api/search" => search::value_checked(&open_session(home)?, home, &text("q"), field("project").as_deref()).map_err(ApiErr::from),
         "/api/changes" => review::changes(home, &text("task")),
         "/api/undo" => review::undo_preview(home, &text("task")),
         "/api/templates" => templates::list(&open_session(home)?, &text("project")),
         "/api/project" => projects::about(home, &text("project")),
         "/api/duel" => {
             let session = open_session(home)?;
-            let Some(data) = duel::standing_checked(&session, home, &text("id"), field("project").as_deref()).map_err(ApiErr::from_stop)?
-            else {
+            let Some(data) = duel::standing_checked(&session, home, &text("id"), field("project").as_deref())? else {
                 return Err(ApiErr::not_found(session.texts, "err_not_found", &[]));
             };
             Ok(data)
@@ -218,7 +175,7 @@ fn dispatch_get(around: &impl Surroundings, path: &str, field: &dyn Fn(&str) -> 
             let id = path.rsplit('/').next().unwrap_or("");
             chats::task(&open_session(home)?, id)
         }
-        _ => Err(ApiErr::Defer),
+        _ => Err(ApiErr::not_found(Texts::of(config::language(home)), "err_route", &[])),
     }
 }
 
@@ -227,7 +184,7 @@ fn read_brief(home: &Path, project: &str, version: &str) -> ApiAnswer<Value> {
     if !brief::is_version(version) {
         return Err(ApiErr::bad(texts, "err_brief_version", &[]));
     }
-    check_name(home, project, "err_project").map_err(ApiErr::from_stop)?;
+    check_name(home, project, "err_project")?;
     let path = home.join("proyectos").join(project).join("ficha_hist").join(format!("{version}.md"));
     match std::fs::read_to_string(&path) {
         Ok(text) => Ok(json!({"texto": text})),
@@ -237,13 +194,8 @@ fn read_brief(home: &Path, project: &str, version: &str) -> ApiAnswer<Value> {
 }
 
 /// Keep the brief that the user has written.
-pub fn write_brief(home: &Path, body: &[u8]) -> Option<Response> {
-    to_response(write_brief_inner(home, body))
-}
-
-fn write_brief_inner(home: &Path, body: &[u8]) -> ApiAnswer<Value> {
+pub fn write_brief(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Value> {
     let texts = Texts::of(config::language(home));
-    let asked: Value = serde_json::from_slice(body).ok().ok_or(ApiErr::Defer)?;
     let Some(project) = asked.get("project").and_then(Value::as_str) else {
         return Err(ApiErr::bad(texts, "err_brief_size", &[("limit", &brief::MAX.to_string())]));
     };
@@ -256,9 +208,9 @@ fn write_brief_inner(home: &Path, body: &[u8]) -> ApiAnswer<Value> {
     if brief::loses_lines(written) {
         return Err(ApiErr::bad(texts, "cli_ficha_err_loss", &[]));
     }
-    check_name(home, project, "err_project").map_err(ApiErr::from_stop)?;
+    check_name(home, project, "err_project")?;
     let session = open_session(home)?;
-    match brief::save_by_hand(&session, home, project, written, anterior).ok_or(ApiErr::Defer)? {
+    match brief::save_by_hand(&session, home, project, written, anterior).defer()? {
         Some(saved) => Ok(json!({"chars": saved.chars, "version": saved.version, "fuente": "humano"})),
         None => Err(ApiErr::Http(409, session.texts.get("err_brief_changed").to_owned())),
     }
@@ -270,7 +222,7 @@ fn compared(session: &Session, task: &str) -> ApiAnswer<Value> {
     if rows.is_empty() {
         return Err(ApiErr::not_found(session.texts, "err_not_found", &[]));
     }
-    compare(&session.db, task, session.texts).ok_or(ApiErr::Defer)
+    Ok(compare(&session.db, task, session.texts).defer()?)
 }
 
 fn events(session: &Session, since: &str) -> ApiAnswer<Value> {
@@ -278,5 +230,5 @@ fn events(session: &Session, since: &str) -> ApiAnswer<Value> {
     let names = ["seq", "ts", "task_id", "attempt_id", "type"];
     let sql = "SELECT seq, ts, task_id, attempt_id, type FROM events WHERE seq>? ORDER BY seq LIMIT 300";
     let rows = session.db.query(sql, &[Cell::Int(since)]).map_err(|e| ApiErr::unexpected(session.texts, e))?;
-    rows.iter().map(|row| Some(json!(record(&names, row)?))).collect::<Option<Value>>().ok_or(ApiErr::Defer)
+    Ok(rows.iter().map(|row| Some(json!(record(&names, row)?))).collect::<Option<Value>>().defer()?)
 }

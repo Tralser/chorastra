@@ -5,16 +5,14 @@ use std::path::Path;
 use std::process::ExitCode;
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::ask::{Conditions, Notes};
-use super::ask_args::seconds;
+use super::ask_args::patience;
 use super::given::Given;
-use super::{model_name, print, refuse, show};
+use super::{model_name, print, show};
 use crate::compare::compare;
-use crate::config;
 use crate::json::{is_set, object, pretty};
-use crate::messages::Texts;
 use crate::outcome::{Answer, Defer, Stop};
 use crate::plans;
 use crate::send::checks;
@@ -25,23 +23,21 @@ use crate::send::run::{self, Attempt, Task};
 use crate::send::{process, store};
 use crate::session::Session;
 use crate::term::{Theme, Tone};
+use crate::text::parse_py_float;
 
 const CRITIQUE: &str = "Review the answers to the original question. List only concrete errors, unsupported claims, and relevant \
     omissions. Cite the file and line numbers when available. Keep it under 150 words. Answer in the language of the original question.";
 const SYNTHESIZE: &str = "Combine the answers into one response to the original question. Keep points of agreement, explain how you \
     resolve contradictions, and mark unverifiable claims. Keep it under 150 words. Answer in the language of the original question.";
 
-pub fn follow(words: &[&str], home: &Path, plain: bool) -> Option<ExitCode> {
+pub fn follow(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     let theme = Theme::for_stderr(plain);
     let mut notes = Notes { theme: &theme, lines: Vec::new() };
-    match follow_checked(words, home, plain, &mut notes) {
-        Ok(code) => Some(code),
-        Err(Stop::Defer) => None,
-        Err(Stop::Refuse(why)) => {
-            notes.say();
-            Some(refuse(&why, Texts::of(config::language(home)), plain))
-        }
+    let done = follow_checked(words, home, plain, &mut notes);
+    if done.is_err() {
+        notes.say();
     }
+    done
 }
 
 fn follow_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes) -> Answer<ExitCode> {
@@ -57,18 +53,10 @@ fn follow_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes) -
         ("--use-reserve", "reserve", false),
         ("--allow-self", "allow_self", false),
     ];
-    let given = Given::parse_raw(words, 1..=1, &known).defer()?;
+    let given = Given::parse(words, 1..=1, &known).defer()?;
     let op = given.one("op").defer()?;
-    let request = match op {
-        "compare" => None,
-        "critique" => Some(CRITIQUE),
-        "synthesize" => Some(SYNTHESIZE),
-        _ => return Err(Stop::Defer),
-    };
-    let effort = given.one("effort").filter(|e| !e.is_empty());
-    if let Some(raw) = given.one("timeout") {
-        seconds(raw).defer()?;
-    }
+    let effort = given.one("effort");
+    let timeout = given.one("timeout").and_then(parse_py_float);
     let session = Session::open_checked(home)?;
     let texts = session.texts;
     let around = if op != "compare" { Some(Around::look_checked(&session.db, home)?) } else { None };
@@ -102,35 +90,21 @@ fn follow_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes) -
             &mut notes.lines,
         )?;
     }
-    let sql = "SELECT output FROM attempts WHERE task_id=? AND status='succeeded' AND superseded_by IS NULL AND output<>'' ORDER BY rowid";
-    let answer_rows = session.db.query(sql, &[source.into()]).defer()?;
-    let answers: Vec<&str> = answer_rows.iter().map(|row| row[0].text()).collect();
-    if answers.is_empty() {
-        return Err(Stop::install(home, "stage_error_no_answers", &[]));
-    }
-    if op == "synthesize" && answers.len() < 2 {
-        return Err(Stop::install(home, "stage_error_synthesis_count", &[]));
-    }
-    let text = |name: &str| match about.get(name).filter(|value| is_set(Some(value))) {
-        Some(value) => value.as_str().map(Some),
-        None => Some(None),
-    };
-    let question = if given.has("alone") { None } else { text("prompt").defer()? };
-    let prompt = message(request.defer()?, question.unwrap_or(objective), &answers);
+    let prompt = review_prompt(&session, home, op, source, objective, &about, !given.has("alone"))?;
     let (model, _) = choose_model_for_provider(home, &session, &provider, op, given.one("model").filter(|s| !s.is_empty()), effort)?;
     let _served = checks::start_local_checked(&session, home, std::slice::from_ref(&provider))?;
-    let patience = patience(given.one("timeout"), &session).defer()?;
+    let patience = patience(timeout, &session);
     let client = if provider.name.starts_with("fake") { Client::fake(&provider.name) } else { Client::new(provider, &session).defer()? };
     let call_res = match client.call_checked(&session, home, &Content { text: &prompt, images: &[] }, model.as_deref(), effort, None) {
         Ok(call) => Ok(call),
         Err(Stop::Refuse(why)) => Err(why),
-        Err(Stop::Defer) => return Err(Stop::Defer),
+        Err(stop) => return Err(stop),
     };
     let conditions = Conditions::of_one(&session, home, around, data, given.has("reserve"));
     let mut meta = json!({"data": data, "prompt": prompt, "source_task": source, "effort": effort, "automatic_audit": false});
     for name in ["project", "session"] {
-        if let Some(value) = text(name).defer()? {
-            meta[name] = value.into();
+        if let Some(value) = about.get(name).filter(|value| is_set(Some(value))) {
+            meta[name] = value.as_str().defer()?.into();
         }
     }
     let title = texts.with(&format!("cli_review_title_{op}"), &[("task", source)]);
@@ -205,19 +179,36 @@ fn compared(task: &str, session: &Session, as_json: bool, plain: bool) -> Option
     Some(print(&out.join("\n")))
 }
 
-/// What a model gets to review some answers.
+/// What a model gets to review the answers of a task.
+pub fn review_prompt(
+    session: &Session,
+    home: &Path,
+    op: &str,
+    source: &str,
+    objective: &str,
+    about: &Map<String, Value>,
+    has_context: bool,
+) -> Answer<String> {
+    let sql = "SELECT output FROM attempts WHERE task_id=? AND status='succeeded' AND superseded_by IS NULL AND output<>'' ORDER BY rowid";
+    let rows = session.db.query(sql, &[source.into()]).defer()?;
+    let answers: Vec<&str> = rows.iter().map(|row| row[0].text()).collect();
+    if answers.is_empty() {
+        return Err(Stop::install(home, "stage_error_no_answers", &[]));
+    }
+    if op == "synthesize" && answers.len() < 2 {
+        return Err(Stop::install(home, "stage_error_synthesis_count", &[]));
+    }
+    let question = match about.get("prompt").filter(|asked| has_context && is_set(Some(asked))) {
+        Some(asked) => asked.as_str().defer()?,
+        None => objective,
+    };
+    Ok(message(if op == "synthesize" { SYNTHESIZE } else { CRITIQUE }, question, &answers))
+}
+
+/// The message with some answers.
 pub fn message(request: &str, question: &str, answers: &[&str]) -> String {
     let answers: Vec<String> = answers.iter().enumerate().map(|(n, answer)| format!("### Response {}\n{answer}", n + 1)).collect();
     format!("{request}\n\n## Original question\n{question}\n\n## Responses\n{}", answers.join("\n\n"))
-}
-
-/// How long an answer is waited for.
-pub fn patience(asked: Option<&str>, session: &Session) -> Option<Duration> {
-    let seconds = match asked {
-        Some(text) => seconds(text)?,
-        None => session.settings.get("timeout_s").map_or(Some(600.0), Value::as_f64)?,
-    };
-    Duration::try_from_secs_f64(seconds).ok()
 }
 
 /// Show how a task ended.

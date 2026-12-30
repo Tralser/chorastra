@@ -12,12 +12,11 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
 
-from chorastra import guard, permissions, projects, templates
+from chorastra import guard, messages, permissions, projects, templates
 from chorastra.store import Store
 from tests.test_rust_ask import Sending
 from tests.test_rust_parity import PYTHON, RUST
@@ -170,7 +169,7 @@ class TestAskTemplates(AskMoreBase):
 
     def test_template_rejections_hand_over_to_python_with_zero_client_calls(self) -> None:
         huge = "x" * 16_500
-        refused = {"before": self._seed_templates, "engine": True, "code": 2}
+        refused = {"before": self._seed_templates, "code": 2}
         cases = [
             # Prompt + --template conflict
             {"args": ["extra prompt", "--template", "Plain", "-p", "claude"], **refused},
@@ -338,19 +337,22 @@ class TestAskContext(AskMoreBase):
         self.assertFalse((excl_home / "maps" / "mapa.md").exists())
 
         # 4. Rejections and engine-only cases handed over to Python with matching exit codes.
-        refused = {"engine": True, "code": 2}
+        refused = {"code": 2}
         self.compare([
             # --find auto with direct identifier not present in repo -> cli_err_no_terms_found
             {"args": ["Explain missing_symbol_xyz", "--find", "auto", "--repo", repo, "-p", "claude"], **refused},
-            # --find / --map on non-git folder (RuntimeError -> exit 1)
-            {"args": ["Check", "--find", "x", "--repo", str(self.non_git), "-p", "claude"], "engine": True, "code": 1},
-            {"args": ["Check", "--map", "--repo", str(self.non_git), "-p", "claude"], "engine": True, "code": 1},
-            # Negative budget hands over to Python (exit 0 with all omitted); non-int budget fails argparse (exit 2)
-            {"args": ["Check", "--find", "quota", "--budget", "-5", "--repo", repo, "-p", "claude"], "engine": True, "code": 0},
+            # A negative budget leaves everything out; one that is not a number is refused
+            {"args": ["Check", "--find", "quota", "--budget", "-5", "--repo", repo, "-p", "claude"], "code": 0},
             {"args": ["Check", "--find", "quota", "--budget", "abc", "--repo", repo, "-p", "claude"], **refused},
             # Tight context_char_budget exceeded by mapa.md
             {"args": ["Check", "--map", "--repo", repo, "-p", "claude"], "config": {"context_char_budget": 50}, **refused},
         ])
+
+        # 5. A folder that is not a Git repository is refused with its reason.
+        for option in (["--find", "x"], ["--map"]):
+            _, out = self.ask([str(RUST)], self.home(), ["ask", "Check", *option, "--repo", str(self.non_git), "-p", "claude"])
+            self.assertEqual(out["code"], 2, out)
+            self.assertIn(messages.text("err_not_git", {"language": "en"}).split("{")[0].strip(), " ".join(out["err"].split()))
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
@@ -467,7 +469,7 @@ class TestAskWithChecks(AskMoreBase):
         self.assertEqual(trace["code"], 0)
         self.assertFalse(sentinel.exists(), "--with-checks must not run when --exclude files is active")
 
-        refused = {"before": self._seed_checks, "engine": True, "code": 2}
+        refused = {"before": self._seed_checks, "code": 2}
         self.compare([
             # Protected repo
             {"args": ["Fix", "--with-checks", "--project", "pok", "--repo", str(self.protected_repo), "-p", "claude"], **refused},
@@ -682,7 +684,7 @@ class TestAskEstimate(AskMoreBase):
         self.assertFalse((home / "maps" / "mapa.md").exists(), "--estimate must not write maps/mapa.md")
 
         # Rejections with --estimate still hand over to Python with matching exit code and zero client sends.
-        refused = {"engine": True, "code": 2}
+        refused = {"code": 2}
         self.compare([
             # Disallowed data class (work is not allowed on claude even with --estimate)
             {"args": ["Work secret", "--estimate", "--data", "work", "-p", "claude"], "config": {"allow_commercial": False}, **refused},
@@ -870,22 +872,22 @@ class TestAskContinue(AskMoreBase):
     def test_continue_invalid_failed_and_mismatched_hand_over_to_python(self) -> None:
         self.compare([
             # Missing attempt
-            {"args": ["Hi", "--continue", "A-missing"], "before": self._seed_attempts, "engine": True, "code": 2},
+            {"args": ["Hi", "--continue", "A-missing"], "before": self._seed_attempts, "code": 2},
             # Attempt without native_id
-            {"args": ["Hi", "--continue", "A-old-no-native"], "before": self._seed_attempts, "engine": True, "code": 2},
+            {"args": ["Hi", "--continue", "A-old-no-native"], "before": self._seed_attempts, "code": 2},
             # Failed attempt without native_id
-            {"args": ["Hi", "--continue", "A-old-failed-none"], "before": self._seed_attempts, "engine": True, "code": 2},
+            {"args": ["Hi", "--continue", "A-old-failed-none"], "before": self._seed_attempts, "code": 2},
             # Failed attempt WITH native_id: Rust still hands over to Python as required
-            {"args": ["Hi", "--continue", "A-old-failed-id"], "before": self._seed_attempts, "engine": True, "code": 0},
+            {"args": ["Hi", "--continue", "A-old-failed-id"], "before": self._seed_attempts, "code": 0},
             # Wrong provider
-            {"args": ["Hi", "--continue", "A-old-claude-ok", "-p", "mine"], "before": self._seed_attempts, "engine": True, "code": 2},
+            {"args": ["Hi", "--continue", "A-old-claude-ok", "-p", "mine"], "before": self._seed_attempts, "code": 2},
             # Multiple providers with --continue
-            {"args": ["Hi", "--continue", "A-old-claude-ok", "-p", "claude", "-p", "mine"], "before": self._seed_attempts, "engine": True, "code": 2},
+            {"args": ["Hi", "--continue", "A-old-claude-ok", "-p", "claude", "-p", "mine"], "before": self._seed_attempts, "code": 2},
             # Auditor with --continue (both without -p and with explicit -p)
-            {"args": ["Hi", "--continue", "A-old-claude-ok", "--auditor", "claude", "--auditor-model", "opus"], "before": self._seed_attempts, "engine": True, "code": 2},
-            {"args": ["Hi", "--continue", "A-old-claude-ok", "-p", "claude", "--auditor", "claude", "--auditor-model", "opus"], "before": self._seed_attempts, "engine": True, "code": 2},
+            {"args": ["Hi", "--continue", "A-old-claude-ok", "--auditor", "claude", "--auditor-model", "opus"], "before": self._seed_attempts, "code": 2},
+            {"args": ["Hi", "--continue", "A-old-claude-ok", "-p", "claude", "--auditor", "claude", "--auditor-model", "opus"], "before": self._seed_attempts, "code": 2},
             # Unsafe native_id starting with '-' (runner marks attempt failed -> exit 3, Rust hands over before task creation)
-            {"args": ["Hi", "--continue", "A-old-bad-token"], "before": self._seed_attempts, "engine": True, "code": 3},
+            {"args": ["Hi", "--continue", "A-old-bad-token"], "before": self._seed_attempts, "code": 3},
             # Failed attempt with native_id and Codex --estimate now run natively without Python
             {
                 "args": ["Hi", "--continue", "A-old-codex-ok", "--estimate"],

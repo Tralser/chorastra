@@ -14,7 +14,7 @@ use crate::term::{Icon, NAME_WIDTH, Row, Theme, Tone};
 use crate::text::{is_space, lines, thousands};
 
 pub fn run(words: &[&str], home: &std::path::Path, plain: bool) -> Answer<String> {
-    let given = Given::parse_raw(words, 1..=1, &[("--json", "json", false)]).defer()?;
+    let given = Given::parse(words, 1..=1, &[("--json", "json", false)]).defer()?;
     let session = Session::open_checked(home)?;
     let id = given.places[0];
     if session.db.query("SELECT 1 FROM tasks WHERE id=?", &[id.into()]).defer()?.is_empty() {
@@ -100,7 +100,7 @@ fn render_task(id: &str, session: &Session, theme: &Theme, compact: bool) -> Opt
     Some(out.join("\n"))
 }
 
-/// Print a task natively without falling back to Python.
+/// Print a task.
 pub fn print_task(id: &str, session: &Session, theme: &Theme) -> ExitCode {
     match show(id, session, theme) {
         Some(text) => print(&text),
@@ -108,7 +108,7 @@ pub fn print_task(id: &str, session: &Session, theme: &Theme) -> ExitCode {
     }
 }
 
-/// Print a compact task for the interactive console natively without falling back to Python.
+/// Print a compact task for the interactive console.
 pub fn print_task_compact(id: &str, session: &Session, theme: &Theme) -> ExitCode {
     match show_compact(id, session, theme) {
         Some(text) => print(&text),

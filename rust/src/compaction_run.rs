@@ -1,28 +1,25 @@
 //! Execution path for `POST /api/compaction` (`action == "generate"`).
-//!
-//! Safety invariant: once a Rust-issued ticket is consumed, this module NEVER returns `None` (so the
-//! request is never forwarded to Python after consumption, preventing any double-send).
 
 use std::path::Path;
 use std::time::Duration;
 
 use serde_json::{Value, json};
 
+use crate::api::{ApiAnswer, ApiErr};
 use crate::clock::now;
-use crate::compaction::{self, CompactionState, TicketLookup};
+use crate::compaction::{self, CompactionState};
 use crate::db::Cell;
 use crate::json::is_set;
+use crate::outcome::Defer;
 use crate::plans::{self, Provider};
 use crate::send::antigravity;
 use crate::send::client::{Client, Content};
 use crate::send::guard::{Around, has_room};
 use crate::send::history::{Budget, active_draft, read_draft, told};
-use crate::send::process::{ancestors, attempt_around};
 use crate::send::quota::{self, Access};
 use crate::send::route::short;
 use crate::send::run::{self, Attempt, Task};
 use crate::send::store::{self, NewAttempt, NewTask};
-use crate::server::http::Response;
 use crate::session::Session;
 use crate::text::length;
 
@@ -30,7 +27,6 @@ const MOST_BURST: f64 = 40.0;
 const MAX_TIMEOUT_S: f64 = 180.0;
 
 /// Redeem a single-use preview ticket and run one compaction attempt without retries or fallback.
-/// Returns `None` ONLY when `ticket` was never issued by Rust (so Python can redeem its own tickets).
 pub fn generate(
     state: &CompactionState,
     session: &Session,
@@ -38,38 +34,19 @@ pub fn generate(
     project: &str,
     chat: &str,
     ticket: Option<&str>,
-) -> Option<Response> {
+) -> ApiAnswer<Value> {
     let texts = session.texts;
-    let stale = || Response::error(400, texts.get("compact_stale"));
-    let Some(ticket) = ticket else { return Some(stale()) };
-    let approval = match state.take_ticket(ticket) {
-        TicketLookup::Unknown => return None,
-        TicketLookup::Expired | TicketLookup::Spent => return Some(stale()),
-        TicketLookup::Valid(entry) => entry,
-    };
-    // Ticket is consumed: from here on we NEVER return `None`.
-    Some(run_consumed(state, session, home, project, chat, &approval))
-}
-
-fn run_consumed(
-    state: &CompactionState,
-    session: &Session,
-    home: &Path,
-    project: &str,
-    chat: &str,
-    approval: &compaction::TicketEntry,
-) -> Response {
-    let texts = session.texts;
-    let stale = || Response::error(400, texts.get("compact_stale"));
+    let refused = |key: &str| Err(ApiErr::bad(texts, key, &[]));
+    let stale = || refused("compact_stale");
+    let Some(approval) = ticket.and_then(|ticket| state.take_ticket(ticket)) else { return stale() };
     if approval.project != project || approval.session != chat {
         return stale();
     }
     let Ok(_running) = state.running.try_lock() else {
-        return Response::error(400, texts.get("compact_busy"));
+        return refused("compact_busy");
     };
-    let unexpected = |detail: &str| Response::error(500, &texts.with("err_unexpected", &[("detail", detail)]));
-    let Some(turns) = told(session, project, chat) else { return unexpected("db") };
-    let Some(current) = active_draft(&session.db, project, chat, &turns) else { return unexpected("db") };
+    let turns = told(session, project, chat).defer()?;
+    let current = active_draft(&session.db, project, chat, &turns).defer()?;
     let Some(providers) = plans::providers(session, home) else { return stale() };
     let Some(provider) = providers.iter().find(|p| p.name == approval.provider) else { return stale() };
     let Some(local_ready) = state.readiness_map(session, home, &providers) else { return stale() };
@@ -90,21 +67,16 @@ fn run_consumed(
         return stale();
     }
 
-    let around = match check_nesting(session) {
-        Ok(around) => around,
-        Err(why) => return Response::error(400, &why),
-    };
+    let around = Around::look_checked(&session.db, home)?;
     let Some(client) = Client::new(provider.clone(), session) else { return stale() };
     let Some((model, _)) = client.choose_model(session, "compaction", None, None) else {
-        return Response::error(400, texts.get("compact_failed"));
+        return refused("compact_failed");
     };
     let est_tokens = (cost_total.unwrap_or(cost_prompt) + prepared.target / 4).max(0) as usize;
-    if let Err(why) = pre_send_checks(session, &client, &around, est_tokens) {
-        return Response::error(400, &why);
-    }
+    pre_send_checks(session, &client, &around, est_tokens).map_err(|why| ApiErr::Http(400, why))?;
     let content = Content { text: &prepared.prompt, images: &[] };
     let Some(call) = client.call(session, &content, model.as_deref(), None) else {
-        return Response::error(400, texts.get("compact_failed"));
+        return refused("compact_failed");
     };
 
     let meta = json!({"compaction": prepared.snapshot});
@@ -117,10 +89,7 @@ fn run_consumed(
         prompt: &prepared.prompt,
         meta: &meta,
     };
-    let (tid, ids) = match store::create(&session.db, &new_task) {
-        Ok(created) => created,
-        Err(error) => return unexpected(&error.to_string()),
-    };
+    let (tid, ids) = store::create(&session.db, &new_task).map_err(|error| ApiErr::unexpected(texts, error))?;
     let timeout_s = session.settings.get("timeout_s").and_then(Value::as_f64).unwrap_or(600.0).clamp(0.001, MAX_TIMEOUT_S);
     let patience = Duration::from_secs_f64(timeout_s);
     let task = Task { id: &tid, home, prompt: &prepared.prompt, patience, texts };
@@ -129,39 +98,12 @@ fn run_consumed(
 
     let draft = match read_draft(&session.db, &tid) {
         Some(Some(draft)) => draft,
-        _ => return Response::error(400, texts.get("compact_failed")),
+        _ => return refused("compact_failed"),
     };
     match compaction::draft_view(&session.db, project, chat, &turns, &draft, current.as_ref()) {
-        Some(view) => Response::json(200, &view),
-        None => Response::error(400, texts.get("compact_failed")),
+        Some(view) => Ok(view),
+        None => refused("compact_failed"),
     }
-}
-
-/// Nesting check matching `chorastra.guard.check_nesting` with exact error messages.
-fn check_nesting(session: &Session) -> Result<Around, String> {
-    let texts = session.texts;
-    if let Some(around) = Around::look(&session.db) {
-        return Ok(around);
-    }
-    for name in ["CHORASTRA_DEPTH", "ORQ_DEPTH"] {
-        if std::env::var_os(name).is_some_and(|depth| !depth.is_empty() && depth != "0") {
-            let attempt = std::env::var("CHORASTRA_ATTEMPT").unwrap_or_else(|_| "?".into());
-            return Err(texts.with("err_nested_attempt", &[("attempt", &attempt)]));
-        }
-    }
-    if let Ok(Some(pid)) = attempt_around() {
-        return Err(texts.with("err_nested_job", &[("pid", &pid.to_string())]));
-    }
-    if let (Ok(chain), Ok(rows)) =
-        (ancestors(), session.db.query("SELECT id, pid FROM attempts WHERE status IN ('running','starting') AND pid IS NOT NULL", &[]))
-    {
-        for row in rows {
-            if chain.iter().any(|proc| i64::from(proc.id) == row[1].int()) {
-                return Err(texts.with("err_nested_inside", &[("attempt", row[0].text())]));
-            }
-        }
-    }
-    Err(texts.with("err_nested_attempt", &[("attempt", "?")]))
 }
 
 /// Commercial pre-send checks matching `chorastra.cli_common.pre_send_checks` with exact error messages.

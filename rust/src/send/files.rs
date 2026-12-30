@@ -1,5 +1,5 @@
 //! Files that go with a question, and what `@diff`, `@staged`, `@map` and `@file:` ask for. Everything is read here and never
-//! cut. The checks are the ones of the engine or wider: with any doubt it looks again and explains the refusal.
+//! cut: what may not go, or does not fit, is refused with its reason.
 
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
@@ -12,12 +12,12 @@ use serde_json::{Value, json};
 
 use super::hash;
 use super::quota::{Answer, wait_for};
-use crate::map::{is_followed, map};
+use crate::map::map;
 use crate::messages::Texts;
 use crate::outcome::{self, Defer, Stop};
 use crate::plans;
 use crate::review::copy::{resolve_best, target_checked};
-use crate::server::worker::without_window;
+use crate::send::process::without_window;
 use crate::text::{is_space, length, lines};
 
 pub const FILE_MAX: u64 = 2_000_000;
@@ -32,6 +32,7 @@ fn fold(name: &str) -> String {
 
 /// What the owner of this computer keeps out of any message.
 pub struct Rules {
+    pub home: PathBuf,
     protected: HashSet<String>,
     attachments: PathBuf,
     /// Where the agents have their copies.
@@ -46,7 +47,7 @@ impl Rules {
     pub fn read_checked(home: &Path) -> outcome::Answer<Self> {
         let protected = crate::config::owner_rules_checked(home, "components")?.iter().map(|name| fold(name)).collect();
         let home = real(home).or_else(|| resolve_best(home)).defer()?;
-        Ok(Rules { protected, attachments: home.join("adjuntos"), copies: home.join("work") })
+        Ok(Rules { protected, attachments: home.join("adjuntos"), copies: home.join("work"), home })
     }
 
     pub fn allows(&self, path: &Path) -> bool {
@@ -98,16 +99,6 @@ impl Rules {
         }
         !self.is_attached(path) && self.is_in_private_folder(path)
     }
-
-    /// The whole file, if it is a text that may be sent.
-    pub fn read_text(&self, path: &Path) -> Option<(String, String)> {
-        let about = path.metadata().ok()?;
-        if !self.allows(path) || self.is_private(path) || !about.is_file() || about.len() > FILE_MAX {
-            return None;
-        }
-        let raw = std::fs::read(path).ok()?;
-        Some((hash::short(&raw), String::from_utf8(raw).ok()?))
-    }
 }
 
 /// Where a path really leads, written as usual. Nothing when it does not exist or is on another computer.
@@ -142,26 +133,25 @@ pub fn has_secret(text: &str) -> bool {
     SECRET.is_match(text)
 }
 
-/// `path:3-9` names some lines of a file. Huge integers saturate to `usize::MAX` so range checks refuse cleanly.
-fn split_range(text: &str) -> Option<(&str, Option<(usize, usize)>)> {
+/// `path:3-9` names some lines of a file: the path, and the first and last lines as written.
+fn split_range(text: &str) -> (&str, Option<(&str, &str)>) {
     let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
-    let parse_sat = |text: &str| text.parse::<usize>().unwrap_or(usize::MAX);
     let range = text.rsplit_once(':').and_then(|(path, range)| Some((path, range.split_once('-')?)));
     match range.filter(|(path, (from, to))| path.chars().nth(1).is_some() && digits(from) && digits(to)) {
-        Some((path, (from, to))) => Some((path, Some((parse_sat(from), parse_sat(to))))),
-        None => Some((text, None)),
+        Some((path, range)) => (path, Some(range)),
+        None => (text, None),
     }
 }
 
-/// Those lines, checked, and the first and last ones.
-fn part(text: &str, range: Option<(usize, usize)>, last: impl Fn(usize) -> usize) -> Option<(String, usize, usize)> {
+/// Those lines and their numbers. Nothing when the file does not have them.
+fn part(text: &str, range: Option<(&str, &str)>, least: usize) -> Option<(String, usize, usize)> {
     let lines = lines(text);
-    let (from, to) = range.unwrap_or((1, last(lines.len())));
-    if !(1 <= from && from <= to && to <= lines.len().max(1)) {
-        return None;
-    }
-    let body = lines.get(from - 1..to).unwrap_or_default().join("\n");
-    (!has_secret(&body)).then_some((body, from, to))
+    let (from, to) = match range {
+        Some((from, to)) => (from.parse().ok()?, to.parse().ok()?),
+        None => (1, lines.len().max(least)),
+    };
+    let is_there = 1 <= from && from <= to && to <= lines.len().max(1);
+    is_there.then(|| (lines.get(from - 1..to).unwrap_or_default().join("\n"), from, to))
 }
 
 /// Resolved `@diff`, `@staged`, `@map` and `@file:...` mentions from a question.
@@ -181,7 +171,7 @@ pub fn attach_file_checked(
     budget: usize,
     running_total: &mut usize,
 ) -> outcome::Answer<(String, Value)> {
-    let (named, range) = split_range(spec).defer()?;
+    let (named, range) = split_range(spec);
     let raw_p = Path::new(named);
     let path = resolve_best(raw_p).defer()?;
     let shown = path.to_str().defer()?;
@@ -206,16 +196,12 @@ pub fn attach_file_checked(
     let Ok(text) = String::from_utf8(raw) else {
         return Err(Stop::install(home, "err_not_utf8", &[("name", name)]));
     };
-    let all_lines = lines(&text);
-    let (from, to) = range.unwrap_or((1, all_lines.len()));
-    if !(1 <= from && from <= to && to <= all_lines.len().max(1)) {
-        return Err(Stop::install(
-            home,
-            "err_range",
-            &[("start", &from.to_string()), ("end", &to.to_string()), ("name", name), ("lines", &all_lines.len().to_string())],
-        ));
-    }
-    let body = all_lines.get(from - 1..to).unwrap_or_default().join("\n");
+    let Some((body, from, to)) = part(&text, range, 0) else {
+        let shown = |line: &str| Some(line.trim_start_matches('0')).filter(|line| !line.is_empty()).unwrap_or("0").to_owned();
+        let (from, to) = range.map_or(("1".into(), "0".into()), |(from, to)| (shown(from), shown(to)));
+        let count = lines(&text).len().to_string();
+        return Err(Stop::install(home, "err_range", &[("start", &from), ("end", &to), ("name", name), ("lines", &count)]));
+    };
     if has_secret(&body) {
         return Err(Stop::install(home, "sec_secret_content_rejected", &[("name", name)]));
     }
@@ -228,7 +214,66 @@ pub fn attach_file_checked(
     Ok((block, record))
 }
 
-/// Checked version of `attach_mentions` matching `mentions.resolve_mentions(..., strict=True)`.
+/// What a mention gives: its block, and the path of its file from the project.
+type Seen = (String, Option<String>);
+
+/// Read what one mention names. Empty when there is nothing to say.
+fn see(home: &Path, rules: &Rules, texts: &Texts, repo: &Path, (raw, kind, name): (&str, &str, Option<&str>)) -> outcome::Answer<Seen> {
+    let refuse = |key: &str| Err(Stop::refuse(texts, key, &[("raw", raw)]));
+    let failed = |why: &str| Err(Stop::Refuse(format!("{raw}: {why}")));
+    let base = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    match kind {
+        "diff" | "staged" => {
+            let args: &[&str] = if kind == "staged" { &["diff", "--staged", "--no-color"] } else { &["diff", "--no-color"] };
+            let Some(answer) = git(repo, args, Duration::from_secs(15)).filter(|answer| answer.code == Some(0)) else {
+                return refuse("mention_err_git");
+            };
+            let body = answer.output.replace('\r', "\n");
+            let body = body.trim_matches(is_space);
+            if has_secret(body) {
+                return refuse("mention_err_secret");
+            }
+            Ok((if body.is_empty() { String::new() } else { format!("--- {raw} ---\n{body}") }, None))
+        }
+        "map" => {
+            let target = name.map_or(Ok(repo.to_path_buf()), |name| target_checked(home, rules, repo, name).map(|(path, _)| path))?;
+            if !target.is_dir() {
+                return failed(&base(&target));
+            }
+            if !rules.allows(&target) {
+                return failed("protected");
+            }
+            let Ok(map) = map(rules, &target) else { return refuse("mention_err_git") };
+            Ok((format!("--- {raw} ---\n{}", map.trim_matches(is_space)), None))
+        }
+        _ => {
+            let (named, range) = split_range(name.unwrap_or_default());
+            let (target, name) = target_checked(home, rules, repo, named)?;
+            if rules.is_credential(&target) {
+                return Err(Stop::refuse(texts, "sec_credential_file_rejected", &[("name", &base(&target))]));
+            }
+            let Some(about) = target.metadata().ok().filter(std::fs::Metadata::is_file) else { return failed("missing") };
+            if about.len() > FILE_MAX {
+                return failed(&format!("exceeds {FILE_MAX} bytes"));
+            }
+            let raw_bytes = std::fs::read(&target).map_err(|error| Stop::failed(texts, error))?;
+            let print = hash::short(&raw_bytes);
+            let Ok(text) = String::from_utf8(raw_bytes) else { return failed("not UTF-8") };
+            let Some((body, from, to)) = part(&text, range, 1) else { return refuse("mention_err_range") };
+            if has_secret(&body) {
+                return refuse("mention_err_secret");
+            }
+            Ok((format!("--- {name} (lines {from}-{to}, sha256:{print}) ---\n{body}"), Some(name)))
+        }
+    }
+}
+
+/// The project folder, if something may be read from it.
+fn readable(rules: &Rules, repo: &Path) -> Option<PathBuf> {
+    real(repo).filter(|repo| repo.is_dir() && rules.allows(repo))
+}
+
+/// What the mentions of a question bring with it. Any of them that cannot be read stops the question.
 pub fn attach_mentions_checked(
     home: &Path,
     rules: &Rules,
@@ -237,102 +282,27 @@ pub fn attach_mentions_checked(
     repo: &Path,
     budget: usize,
 ) -> outcome::Answer<Mentions> {
-    let found_mentions = mentions(question);
-    if found_mentions.is_empty() {
+    let found = mentions(question);
+    if found.is_empty() {
         return Ok(Mentions::default());
     }
-    let repo_ok = real(repo).filter(|r| r.is_dir() && rules.allows(r));
     let mut out = Mentions::default();
-    let (mut said, mut blocks, mut total_chars) = (Vec::new(), Vec::new(), 0usize);
-    for (raw, kind, name) in found_mentions {
-        let Some(repo_p) = &repo_ok else {
-            return Err(Stop::refuse(texts, "mention_err_no_repo", &[("raw", raw)]));
-        };
-        let (block, rel_path) = match kind {
-            "diff" | "staged" => {
-                let args: &[&str] = if kind == "staged" { &["diff", "--staged", "--no-color"] } else { &["diff", "--no-color"] };
-                let Some(ans) = git(repo_p, args, Duration::from_secs(15)).filter(|a| a.code == Some(0)) else {
-                    return Err(Stop::refuse(texts, "mention_err_git", &[("raw", raw)]));
-                };
-                let body = ans.output.replace('\r', "\n");
-                let body = body.trim_matches(is_space);
-                if body.is_empty() {
-                    (String::new(), None)
-                } else {
-                    if has_secret(body) {
-                        return Err(Stop::refuse(texts, "mention_err_secret", &[("raw", raw)]));
-                    }
-                    (format!("--- {raw} ---\n{body}"), None)
-                }
-            }
-            "map" => {
-                let target = match name {
-                    Some(arg) => {
-                        let (path, _) = target_checked(home, rules, repo_p, arg)?;
-                        if !path.is_dir() {
-                            let base = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                            return Err(Stop::Refuse(format!("{raw}: {base}")));
-                        }
-                        path
-                    }
-                    None => repo_p.clone(),
-                };
-                if !rules.allows(&target) {
-                    return Err(Stop::Refuse(format!("{raw}: protected")));
-                }
-                let mapped = match map(rules, &target) {
-                    None if !is_followed(&target) => return Err(Stop::refuse(texts, "mention_err_git", &[("raw", raw)])),
-                    found => found.defer()?,
-                };
-                let trimmed = mapped.trim_matches(is_space);
-                (if trimmed.is_empty() { String::new() } else { format!("--- {raw} ---\n{trimmed}") }, None)
-            }
-            _ => {
-                let arg = name.defer()?;
-                let (path_part, rng) = split_range(arg).defer()?;
-                let (target, norm_rel) = target_checked(home, rules, repo_p, path_part)?;
-                let base = target.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                if rules.is_credential(&target) {
-                    return Err(Stop::refuse(texts, "sec_credential_file_rejected", &[("name", base)]));
-                }
-                let Ok(about) = target.metadata() else {
-                    return Err(Stop::Refuse(format!("{raw}: missing")));
-                };
-                if !about.is_file() {
-                    return Err(Stop::Refuse(format!("{raw}: missing")));
-                }
-                if about.len() > FILE_MAX {
-                    return Err(Stop::Refuse(format!("{raw}: exceeds {FILE_MAX} bytes")));
-                }
-                let raw_bytes = std::fs::read(&target).defer()?;
-                let print = hash::short(&raw_bytes);
-                let Ok(decoded) = String::from_utf8(raw_bytes) else {
-                    return Err(Stop::Refuse(format!("{raw}: not UTF-8")));
-                };
-                let all_lines = lines(&decoded);
-                let (from, to) = rng.unwrap_or((1, all_lines.len().max(1)));
-                if rng.is_some() && !(1 <= from && from <= to && to <= all_lines.len().max(1)) {
-                    return Err(Stop::refuse(texts, "mention_err_range", &[("raw", raw)]));
-                }
-                let body = if all_lines.is_empty() { String::new() } else { all_lines[from - 1..to].join("\n") };
-                if has_secret(&body) {
-                    return Err(Stop::refuse(texts, "mention_err_secret", &[("raw", raw)]));
-                }
-                (format!("--- {norm_rel} (lines {from}-{to}, sha256:{print}) ---\n{body}"), Some(norm_rel))
-            }
-        };
+    let (mut said, mut blocks, mut total) = (Vec::new(), Vec::new(), 0);
+    let repo = readable(rules, repo);
+    for mention in found {
+        let raw = mention.0;
+        let repo = repo.as_deref().ok_or_else(|| Stop::refuse(texts, "mention_err_no_repo", &[("raw", raw)]))?;
+        let (block, path) = see(home, rules, texts, repo, mention)?;
         let chars = length(&block);
-        total_chars += chars;
+        total += chars;
         said.push(format!("{raw} (~{} tok)", chars / 4));
-        if let Some(path) = &rel_path {
-            out.paths.push(path.clone());
-        }
+        out.paths.extend(path.clone());
         if chars > 0 {
-            out.records.push(json!({"mention": raw, "path": rel_path, "chars": chars}));
+            out.records.push(json!({"mention": raw, "path": path, "chars": chars}));
             blocks.push(block);
         }
     }
-    if total_chars > budget {
+    if total > budget {
         let shown = texts.number(i64::try_from(budget).ok().defer()?);
         return Err(Stop::refuse(texts, "mention_err_budget", &[("budget:,", &shown)]));
     }
@@ -341,10 +311,56 @@ pub fn attach_mentions_checked(
     Ok(out)
 }
 
-/// Character length of explicit `-f` files (strict) plus valid `@mentions` (lenient), matching `cli_ask._file_chars`.
+/// What the mentions of a question would bring with it, before it is sent: each one, with the reason if it cannot be read,
+/// the characters of all of them together, and the files.
+pub fn preview_mentions(
+    home: &Path,
+    rules: &Rules,
+    texts: &Texts,
+    question: &str,
+    repo: Option<&Path>,
+) -> (Vec<Value>, usize, Vec<String>) {
+    let (mut items, mut blocks, mut files) = (Vec::new(), Vec::new(), Vec::new());
+    let repo = repo.and_then(|repo| readable(rules, repo));
+    for mention in mentions(question) {
+        let (raw, kind, _) = mention;
+        let seen = repo.as_deref().ok_or_else(|| Stop::refuse(texts, "mention_err_no_repo", &[("raw", raw)]));
+        let seen = seen.and_then(|repo| see(home, rules, texts, repo, mention));
+        let ((block, path), error) = match seen {
+            Ok(seen) => (seen, None),
+            Err(stop) => (Seen::default(), Some(stop.why(texts))),
+        };
+        items.push(mention_item(raw, kind, path.as_deref(), length(&block), error));
+        files.extend(path);
+        if !block.is_empty() {
+            blocks.push(block);
+        }
+    }
+    (items, length(&blocks.join("\n\n")), files)
+}
+
+fn mention_item(raw: &str, kind: &str, path: Option<&str>, chars: usize, error: Option<String>) -> Value {
+    json!({
+        "raw": raw, "kind": kind, "path": path, "chars": chars, "tokens": chars / 4,
+        "empty": chars == 0 && error.is_none(), "error": error,
+    })
+}
+
+/// The mentions of a question whose files are left out.
+pub fn unread_mentions(question: &str) -> Vec<Value> {
+    let unread = |(raw, kind, _): (&str, &str, Option<&str>)| {
+        let mut item = mention_item(raw, kind, None, 0, None);
+        item["empty"] = false.into();
+        item
+    };
+    mentions(question).into_iter().map(unread).collect()
+}
+
+/// The characters of the files of a question and of what its mentions name.
 pub fn file_chars_checked(
     home: &Path,
     rules: &Rules,
+    texts: &Texts,
     specs: &[&str],
     question: &str,
     repo: &Path,
@@ -356,33 +372,7 @@ pub fn file_chars_checked(
         let (block, _) = attach_file_checked(home, rules, spec, budget, &mut running)?;
         blocks.push(block);
     }
-    let files_len = length(&blocks.join("\n\n"));
-    let mention_len = mentions_len_lenient(rules, question, repo)?;
-    Ok(files_len + mention_len)
-}
-
-/// Non-strict total character count of resolvable mentions, matching `mentions.resolve_mentions(..., strict=False)`.
-fn mentions_len_lenient(rules: &Rules, question: &str, repo: &Path) -> outcome::Answer<usize> {
-    let found = mentions(question);
-    if found.is_empty() {
-        return Ok(0);
-    }
-    let Some(repo) = real(repo).filter(|repo| repo.is_dir() && rules.allows(repo)) else {
-        return Ok(0);
-    };
-    let mut blocks = Vec::new();
-    for (raw, kind, name) in found {
-        let block = match kind {
-            "file" => name.and_then(|n| rules.file_of(&repo, n)).map(|(b, _)| b),
-            "diff" => changes(&repo, raw, &["diff", "--no-color"]),
-            "staged" => changes(&repo, raw, &["diff", "--staged", "--no-color"]),
-            _ => rules.map_of(&repo, name)?.map(|m| format!("--- {raw} ---\n{m}")),
-        };
-        if let Some(b) = block.filter(|b| !b.is_empty()) {
-            blocks.push(b);
-        }
-    }
-    Ok(length(&blocks.join("\n\n")))
+    Ok(length(&blocks.join("\n\n")) + preview_mentions(home, rules, texts, question, Some(repo)).1)
 }
 
 /// Each different `@diff`, `@staged`, `@map` or `@file:path` that starts a word, with its kind and what it names.
@@ -401,31 +391,6 @@ fn mentions(text: &str) -> Vec<(&str, &str, Option<&str>)> {
         }
     }
     out
-}
-
-impl Rules {
-    fn file_of(&self, repo: &Path, name: &str) -> Option<(String, String)> {
-        let (named, range) = split_range(name)?;
-        let (path, name) = inside(repo, named)?;
-        let (print, text) = self.read_text(&path)?;
-        let (body, from, to) = part(&text, range, |count| count.max(1))?;
-        Some((format!("--- {name} (lines {from}-{to}, sha256:{print}) ---\n{body}"), name))
-    }
-
-    /// The map of the project, or of one of its folders. Nothing when it cannot have one.
-    fn map_of(&self, repo: &Path, name: Option<&str>) -> outcome::Answer<Option<String>> {
-        let folder = name.map_or(Some(repo.to_path_buf()), |name| Some(inside(repo, name)?.0));
-        let Some(folder) = folder.filter(|folder| folder.is_dir() && self.allows(folder) && is_followed(folder)) else {
-            return Ok(None);
-        };
-        Ok(Some(map(self, &folder).defer()?.trim_matches(is_space).to_owned()))
-    }
-}
-
-/// Something in the project folder, which no link may leave, and its name from there.
-fn inside(repo: &Path, named: &str) -> Option<(PathBuf, String)> {
-    let (path, name) = inner_path(repo, named)?;
-    Some((real(&path).filter(|path| path.starts_with(repo) && path != repo)?, name))
 }
 
 /// A place below a folder, that may not exist yet, reached through no link.
@@ -470,17 +435,6 @@ pub fn git_command(folder: &Path) -> Option<Command> {
     Some(command)
 }
 
-/// What Git says has changed. Empty when nothing has.
-fn changes(repo: &Path, raw: &str, args: &[&str]) -> Option<String> {
-    let answer = git(repo, args, Duration::from_secs(15)).filter(|answer| answer.code == Some(0))?;
-    let body = answer.output.replace('\r', "\n");
-    let body = body.trim_matches(is_space);
-    if has_secret(body) {
-        return None;
-    }
-    Some(if body.is_empty() { String::new() } else { format!("--- {raw} ---\n{body}") })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -517,6 +471,7 @@ mod tests {
     fn private_files_are_told_by_their_place() {
         let base = if cfg!(windows) { "C:\\" } else { "/" };
         let rules = Rules {
+            home: PathBuf::new(),
             protected: ["strasse".to_owned()].into(),
             attachments: Path::new(base).join(".state").join("adjuntos"),
             copies: Path::new(base).join(".state").join("work"),
@@ -538,11 +493,11 @@ mod tests {
 
     #[test]
     fn some_lines_can_be_named() {
-        assert_eq!(split_range("a/b.py:3-9"), Some(("a/b.py", Some((3, 9)))));
-        assert_eq!(split_range("C:\\a-b"), Some(("C:\\a-b", None)));
-        assert_eq!(split_range("a.py:x-9"), Some(("a.py:x-9", None)));
-        assert_eq!(part("1\n2\r\n3", Some((2, 3)), |n| n), Some(("2\n3".into(), 2, 3)));
-        assert_eq!(part("", None, |n| n.max(1)), Some((String::new(), 1, 1)));
-        assert!(part("", None, |n| n).is_none() && part("1", Some((1, 2)), |n| n).is_none() && part("1", Some((0, 1)), |n| n).is_none());
+        assert_eq!(split_range("a/b.py:3-9"), ("a/b.py", Some(("3", "9"))));
+        assert_eq!(split_range("C:\\a-b"), ("C:\\a-b", None));
+        assert_eq!(split_range("a.py:x-9"), ("a.py:x-9", None));
+        assert_eq!(part("1\n2\r\n3", Some(("2", "3")), 0), Some(("2\n3".into(), 2, 3)));
+        assert_eq!(part("", None, 1), Some((String::new(), 1, 1)));
+        assert!(part("", None, 0).is_none() && part("1", Some(("1", "2")), 0).is_none() && part("1", Some(("0", "1")), 0).is_none());
     }
 }

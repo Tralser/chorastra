@@ -1,4 +1,4 @@
-//! The commands that the window offers and runs. The table is the same file that the engine reads.
+//! The commands that the window offers and runs.
 
 use std::path::Path;
 use std::sync::LazyLock;
@@ -8,9 +8,12 @@ use serde_json::{Map, Value, json};
 
 use super::{ApiAnswer, ApiErr};
 use crate::chats::is_name;
+use crate::commands::delegate::parse_test_command_checked;
+use crate::commands::follow::review_prompt;
 use crate::commands::usage::{draw_estimates, estimate};
-use crate::json::is_set;
+use crate::json::{is_set, line, object};
 use crate::messages::Texts;
+use crate::outcome::{Answer, Defer, Stop};
 use crate::plan::roles::Roles;
 use crate::plans::{self, Provider};
 use crate::send::files::real;
@@ -79,7 +82,7 @@ pub fn build_checked(
     let Some(command) = named(id) else {
         return Err(ApiErr::bad(texts, "cmd_err_unknown_action", &[]));
     };
-    let fields = command["fields"].as_array().ok_or(ApiErr::Defer)?;
+    let fields = command["fields"].as_array().defer()?;
     let mut unknown: Vec<&str> = args.keys().map(String::as_str).filter(|key| !fields.iter().any(|field| field["n"] == *key)).collect();
     if !unknown.is_empty() {
         unknown.sort_unstable();
@@ -87,7 +90,7 @@ pub fn build_checked(
     }
     let (mut options, mut places, mut gap) = (Vec::new(), Vec::new(), false);
     for field in fields {
-        let vals = values_checked(field, args.get(field["n"].as_str().ok_or(ApiErr::Defer)?), providers, texts)?;
+        let vals = values_checked(field, args.get(field["n"].as_str().defer()?), providers, texts)?;
         if vals.is_empty() && field["req"] == true {
             return Err(ApiErr::bad(texts, "cmd_err_missing", &[("label", label(field, texts))]));
         }
@@ -114,8 +117,8 @@ pub fn build_checked(
     }
     options.extend(command["confirm"].as_str().filter(|_| confirmed).map(str::to_owned));
     options.extend(extra.map(str::to_owned));
-    let mut words = command["argv"].as_array().ok_or(ApiErr::Defer)?.iter().filter_map(Value::as_str).map(str::to_owned);
-    let mut out = vec![words.next().ok_or(ApiErr::Defer)?];
+    let mut words = command["argv"].as_array().defer()?.iter().filter_map(Value::as_str).map(str::to_owned);
+    let mut out = vec![words.next().defer()?];
     out.extend(options);
     let places: Vec<String> = words.chain(places).collect();
     if !places.is_empty() {
@@ -138,7 +141,7 @@ fn values_checked(field: &Value, given: Option<&Value>, providers: &[&str], text
         Value::Array(choices) => choices.iter().any(|choice| choice == value),
         choices => choices == "providers" && providers.contains(&value),
     };
-    let kind = field["t"].as_str().ok_or(ApiErr::Defer)?;
+    let kind = field["t"].as_str().defer()?;
     let value = match kind {
         "bool" => {
             return if given == true {
@@ -167,7 +170,7 @@ fn values_checked(field: &Value, given: Option<&Value>, providers: &[&str], text
                         }
                     }
                 }
-                _ => return Err(ApiErr::Defer),
+                _ => return Err(ApiErr::bad(texts, "cmd_err_text_expected", &[("label", lbl)])),
             }
             if items.len() > VALUES_MAX {
                 return Err(ApiErr::bad(texts, "cmd_err_too_many", &[("label", lbl)]));
@@ -216,7 +219,7 @@ fn values_checked(field: &Value, given: Option<&Value>, providers: &[&str], text
             let Some(folder) = real(Path::new(value)).filter(|folder| folder.is_dir()) else {
                 return Err(ApiErr::bad(texts, "cmd_err_folder_missing", &[("label", lbl)]));
             };
-            Ok(vec![folder.to_str().ok_or(ApiErr::Defer)?.to_owned()])
+            Ok(vec![folder.to_str().defer()?.to_owned()])
         }
         _ => Ok(vec![value.to_owned()]),
     }
@@ -249,59 +252,49 @@ fn has_risk(command: &Value, args: &Map<String, Value>) -> bool {
 }
 
 /// Run a command. One with a risk is only described until the user confirms it.
-pub fn run(home: &Path, body: &[u8]) -> Option<Response> {
-    let asked: Map<String, Value> = serde_json::from_slice(body).ok()?;
-    let session = match super::open_session(home) {
-        Ok(session) => session,
-        Err(err) => return err.into_response(),
-    };
+pub fn run(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Response> {
+    let session = super::open_session(home)?;
     let texts = session.texts;
-    let Some(id) = asked.get("id").and_then(Value::as_str) else {
-        return Some(Response::error(400, texts.get("cmd_err_unknown_action")));
-    };
+    let id = asked.get("id").and_then(Value::as_str).unwrap_or_default();
     let Some(command) = named(id) else {
-        return Some(Response::error(400, texts.get("cmd_err_unknown_action")));
+        return Err(ApiErr::bad(texts, "cmd_err_unknown_action", &[]));
     };
     let none = Map::new();
     let args = match asked.get("args") {
         other if !is_set(other) => &none,
         Some(Value::Object(map)) => map,
-        _ => return Some(Response::error(400, texts.get("cmd_err_args_object"))),
+        _ => return Err(ApiErr::bad(texts, "cmd_err_args_object", &[])),
     };
     let confirmed = asked.get("confirm") == Some(&Value::Bool(true));
-    let providers = match plans::providers_checked(&session, home) {
-        Ok(providers) => providers,
-        Err(stop) => return ApiErr::from_stop(stop).into_response(),
-    };
+    let providers = plans::providers_checked(&session, home)?;
     let names: Vec<&str> = providers.iter().map(|provider| provider.name.as_str()).collect();
-    let words = match build_checked(id, args, &names, confirmed, None, texts) {
-        Ok(words) => words,
-        Err(err) => return err.into_response(),
+    let words = build_checked(id, args, &names, confirmed, None, texts)?;
+    let tests = match args.get("tests").filter(|tests| command["id"] == "delegate" && is_set(Some(tests))) {
+        Some(tests) => Some(parse_test_command_checked(home, tests.as_str().defer()?)?),
+        None => None,
     };
-    if command["id"] == "delegate" && is_set(args.get("tests")) {
-        return None;
-    }
-    let patience = Duration::from_secs(command.get("timeout").map_or(Some(USUAL_PATIENCE), Value::as_u64)?);
+    let patience = Duration::from_secs(command.get("timeout").map_or(Some(USUAL_PATIENCE), Value::as_u64).defer()?);
     let described = !confirmed && has_risk(command, args);
     if !described && command["run"] == "launch" {
         return launch(home, &words);
     }
     let words = match (described, command["preview"].as_str()) {
         (false, _) | (true, Some("dry")) => words,
-        (true, Some("estimar")) => match build_checked(id, args, &names, false, Some("--estimate"), texts) {
-            Ok(words) => words,
-            Err(err) => return err.into_response(),
-        },
+        (true, Some("estimar")) => build_checked(id, args, &names, false, Some("--estimate"), texts)?,
         (true, preview) => {
-            let text = if preview.is_some() {
+            let mut text = if preview.is_some() {
                 expected(&session, home, command, args, &providers)?
             } else {
-                session.texts.get("cmd_preview_spends_quota").into()
+                texts.get("cmd_preview_spends_quota").into()
             };
-            return Some(describe(&session, command, &text));
+            if let Some(tests) = tests {
+                text += "\n";
+                text += &texts.with("sec_delegate_test_preview", &[("argv", &line(&json!(tests)))]);
+            }
+            return Ok(describe(&session, command, &text));
         }
     };
-    Some(match run_for(home, &words, patience)? {
+    Ok(match run_for(home, &words, patience).defer()? {
         None => slow(home),
         Some((_, said)) if described => describe_dry(&session, home, id, command, args, &said),
         Some((code, said)) => Response::json(200, &json!({"rc": code, "ok": code == 0, "out": said})),
@@ -347,12 +340,8 @@ fn describe_dry(session: &Session, home: &Path, id: &str, command: &Value, args:
 }
 
 /// What a command would spend, without asking any model.
-fn expected(session: &Session, home: &Path, command: &Value, args: &Map<String, Value>, providers: &[Provider]) -> Option<String> {
+fn expected(session: &Session, home: &Path, command: &Value, args: &Map<String, Value>, providers: &[Provider]) -> Answer<String> {
     let given = |at: usize| command["est"][at].as_str().and_then(|name| args.get(name));
-    // These read the answers of the task, and the engine measures them.
-    if command["id"] == "follow" {
-        return None;
-    }
     let mut names: Vec<&str> = match given(0) {
         Some(Value::Array(names)) => names.iter().filter_map(Value::as_str).collect(),
         name => name.and_then(Value::as_str).filter(|name| !name.is_empty()).into_iter().collect(),
@@ -360,11 +349,23 @@ fn expected(session: &Session, home: &Path, command: &Value, args: &Map<String, 
     let roles;
     if names.is_empty() && command["id"] == "plan" {
         let project = args.get("project").and_then(Value::as_str).filter(|name| !name.is_empty());
-        roles = Roles::of(home, project.unwrap_or("general"))?;
+        roles = Roles::of(home, project.unwrap_or("general")).defer()?;
         names.extend(roles.chain.first().map(String::as_str));
     }
-    let chars = given(1).and_then(Value::as_str).map_or(0, length) + AROUND;
+    let word = |name: &str| args.get(name).and_then(Value::as_str).filter(|word| !word.is_empty());
+    let mut chars = given(1).and_then(Value::as_str).map_or(0, length) + AROUND;
+    if let (true, Some(task), Some(op @ ("critique" | "synthesize"))) = (command["id"] == "follow", word("tarea"), word("op")) {
+        let rows = session.db.query("SELECT objective, meta FROM tasks WHERE id=?", &[task.into()]).defer()?;
+        if let Some(row) = rows.first() {
+            let about = object(&row[1]).defer()?;
+            match review_prompt(session, home, op, task, row[0].text(), &about, !is_set(args.get("no_context"))) {
+                Ok(prompt) => chars = length(&prompt),
+                Err(Stop::Refuse(_)) => {}
+                Err(stop) => return Err(stop),
+            }
+        }
+    }
     let known = names.iter().filter_map(|name| providers.iter().find(|provider| provider.name == *name));
-    let rows = known.map(|provider| estimate(&session.db, provider, chars)).collect::<Option<Vec<_>>>()?;
-    Some(if rows.is_empty() { session.texts.get("cmd_est_by_rule").to_owned() } else { draw_estimates(&rows, session.texts) })
+    let rows = known.map(|provider| estimate(&session.db, provider, chars)).collect::<Option<Vec<_>>>().defer()?;
+    Ok(if rows.is_empty() { session.texts.get("cmd_est_by_rule").to_owned() } else { draw_estimates(&rows, session.texts) })
 }

@@ -39,7 +39,7 @@ impl<'a> ConsoleArgs<'a> {
             ("--provider", "provider", true),
             ("--folder", "folder", true),
         ];
-        let given = Given::parse_raw(words, 0..=0, &known)?;
+        let given = Given::parse(words, 0..=0, &known)?;
         let mode = match given.one("mode") {
             Some(mode) if MODES.contains(&mode) => Some(mode),
             Some(_) => return None,
@@ -245,7 +245,7 @@ pub fn cmd_console(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode>
     let mut console = Console::new(home.to_path_buf(), session, state, plain, keys, stdout(), input_fn);
     console.is_tty = tty_both;
 
-    // Ctrl+C stops what is running and the console stays, even when the engine is the one running it.
+    // Ctrl+C stops what is running and the console stays.
     process::prepare();
     if interactive {
         console.start_quota();
@@ -261,11 +261,16 @@ pub fn cmd_console(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::given::typed;
+
+    fn parse(words: &[&str]) -> Option<ConsoleArgs<'static>> {
+        ConsoleArgs::parse(&typed("console", words)?)
+    }
 
     #[test]
     fn console_args_parses_known_options_and_defers_unknowns() {
         assert_eq!(
-            ConsoleArgs::parse(&["--project", "demo", "--session=s1", "--mode", "plan", "-p", "fake", "--provider=big", "--folder", "."]),
+            parse(&["--project", "demo", "--session=s1", "--mode", "plan", "-p", "fake", "--provider=big", "--folder", "."]),
             Some(ConsoleArgs {
                 project: Some("demo"),
                 session: Some("s1"),
@@ -274,9 +279,9 @@ mod tests {
                 folder: Some("."),
             })
         );
-        assert_eq!(ConsoleArgs::parse(&["--help"]), None);
-        assert_eq!(ConsoleArgs::parse(&["--mode", "invalid"]), None);
-        assert_eq!(ConsoleArgs::parse(&["--unknown"]), None);
+        assert_eq!(parse(&["--help"]), None);
+        assert_eq!(parse(&["--mode", "invalid"]), None);
+        assert_eq!(parse(&["--unknown"]), None);
     }
 
     #[test]

@@ -11,19 +11,20 @@ use crate::chats::{self, PROJECT, SESSION, check_name, is_name};
 use crate::clean::Cleaner;
 use crate::clock::now;
 use crate::db::{Cell, Db, Error};
-use crate::json::{is_set, line};
+use crate::json::{is_set, line, parse_python_json};
 use crate::knowledge;
 use crate::memory::KINDS;
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop, py_repr_str};
+use crate::outcome::{Answer, Defer, Stop, py_repr_str, py_text};
+use crate::plans::{Provider, providers_checked};
 use crate::send::files::{Rules, has_secret};
 use crate::send::project::{folder, knowledge_folder};
 use crate::send::store::{change, new_id, tell};
 use crate::session::Session;
 use crate::templates::{NAME_MAX, key};
-use crate::text::{first, is_blank, is_printable, is_space, length, one_decimal};
+use crate::text::{first, is_blank, is_printable, is_space, length, one_decimal, parse_py_float};
 use crate::zip::Reader;
-use crate::{brief, disk};
+use crate::{brief, disk, preferences};
 
 pub const FILE_MAX: usize = 5 * 1024 * 1024;
 const CONTENT_MAX: usize = 10 * 1024 * 1024;
@@ -41,6 +42,7 @@ struct Found {
     notes: Vec<(String, String)>,
     chats: Vec<Chat>,
     templates: Vec<(String, String)>,
+    preferences: Map<String, Value>,
     knowledge_left: usize,
     notes_left: usize,
 }
@@ -78,8 +80,9 @@ struct Attempt {
 
 /// Checked bundle import matching `bundle.import_bundle` refusal order and messages.
 pub fn import_checked(session: &Session, home: &Path, raw: &[u8], project: Option<&str>) -> Answer<Value> {
+    let known = providers_checked(session, home)?;
     let found = Found::read(session.texts, home, raw, project)?;
-    change(&session.db, || found.add(&session.db, home)).defer()
+    change(&session.db, || found.add(&session.db, home, &known)).map_err(|error| Stop::failed(session.texts, error))
 }
 
 /// The files of a bundle by their names, refusing unsafe or oversized archives with Python's exact reasons.
@@ -119,14 +122,12 @@ fn unpack(texts: &Texts, raw: &[u8]) -> Answer<BTreeMap<String, Vec<u8>>> {
             return Err(zip_err("uncompressed size limit exceeded"));
         }
         let name = entry.name.clone();
-        let data = zip.read(at).defer()?;
+        let data = zip.read(at).map_err(|error| zip_err(&error.to_string()))?;
         total = total.saturating_add(data.len());
         if total > CONTENT_MAX {
             return Err(zip_err("uncompressed size limit exceeded"));
         }
-        if files.insert(name, data).is_some() {
-            return Err(Stop::Defer);
-        }
+        files.insert(name, data);
     }
     Ok(files)
 }
@@ -145,9 +146,6 @@ fn check_template_entry(texts: &Texts, name: Option<&str>, body: Option<&str>) -
     if is_blank(body) || length(body) > TEMPLATE_MAX || body.contains('\0') {
         return Err(Stop::refuse(texts, "template_invalid_body", &[("limit", &TEMPLATE_MAX.to_string())]));
     }
-    if key(name).is_none() {
-        return Err(Stop::Defer);
-    }
     Ok((trimmed.to_owned(), body.to_owned()))
 }
 
@@ -156,9 +154,22 @@ fn one_of(value: Option<&Value>, known: &[&str]) -> Option<String> {
     value.and_then(Value::as_str).filter(|word| known.contains(word)).map(str::to_owned)
 }
 
-/// A number, or nothing inside when there is none.
+/// A number, which may come as text, or nothing inside when there is none.
 fn number(value: Option<&Value>) -> Option<Option<f64>> {
-    value.filter(|value| !value.is_null()).map_or(Some(None), |value| value.as_f64().map(Some))
+    match value {
+        None | Some(Value::Null) => Some(None),
+        Some(Value::String(text)) => parse_py_float(text).filter(|number| number.is_finite()).map(Some),
+        Some(value) => value.as_f64().map(Some),
+    }
+}
+
+/// The items of a list. What cannot have any counts as an empty one, and nothing for a number.
+fn items(value: Option<&Value>) -> Option<&[Value]> {
+    match value.filter(|value| is_set(Some(value))) {
+        Some(Value::Array(items)) => Some(items),
+        Some(Value::Number(_) | Value::Bool(_)) => None,
+        _ => Some(&[]),
+    }
 }
 
 /// A moment, or another one when there is none.
@@ -173,15 +184,11 @@ impl Found {
         let Some(manifest_bytes) = files.get("manifest.json") else {
             return Err(zip_err("missing manifest.json"));
         };
-        let manifest_text = std::str::from_utf8(manifest_bytes).defer()?;
-        let about: Value = serde_json::from_str(manifest_text).defer()?;
+        let about = parse_python_json(manifest_bytes).map_err(|why| zip_err(&format!("bad manifest: {why}")))?;
         if !about.is_object() || about["format"] != FORMAT || about["schema_version"] != VERSION {
             return Err(zip_err("unsupported bundle format"));
         }
-        let eff_project = project.filter(|p| !p.is_empty()).or_else(|| about["project"].as_str());
-        let Some(eff_project) = eff_project else {
-            return Err(Stop::Defer);
-        };
+        let eff_project = project.filter(|p| !p.is_empty()).or_else(|| about["project"].as_str()).unwrap_or_default();
         check_name(home, eff_project, "err_project")?;
         let mut cleaner = Cleaner::new(home).defer()?;
         let mut templates = Vec::new();
@@ -203,25 +210,27 @@ impl Found {
                 templates.push(check_template_entry(texts, Some(&clean_name), Some(&clean_body))?);
             }
         }
-        // Whether a model can be chosen here is for the engine to say.
-        if files.contains_key("model_preferences.json") {
-            return Err(Stop::Defer);
-        }
-        let mut document = |name: &str, max: usize| match files.get(name) {
-            Some(content) => Some(cleaner.clean(first(std::str::from_utf8(content).ok()?, max))),
-            None => Some(String::new()),
+        let preferences = files.get("model_preferences.json").and_then(|content| parse_python_json(content).ok());
+        let mut document = |name: &str, max: usize| match files.get(name).map(|content| std::str::from_utf8(content)) {
+            Some(Ok(text)) => Ok(cleaner.clean(first(text, max))),
+            Some(Err(_)) => Err(Stop::install(home, "err_file_utf8", &[])),
+            None => Ok(String::new()),
         };
         let mut found = Found {
             project: eff_project.to_owned(),
-            brief: Some(document("brief.md", brief::MAX).defer()?).filter(|text| !is_blank(text)).unwrap_or_default(),
-            instructions: document("instructions.md", INSTRUCTIONS_MAX).filter(|text| length(text) <= INSTRUCTIONS_MAX).defer()?,
+            brief: Some(document("brief.md", brief::MAX)?).filter(|text| !is_blank(text)).unwrap_or_default(),
+            instructions: document("instructions.md", INSTRUCTIONS_MAX)?,
             knowledge: Vec::new(),
             notes: Vec::new(),
             chats: Vec::new(),
             templates,
+            preferences: preferences.and_then(|chosen| chosen.as_object().cloned()).unwrap_or_default(),
             knowledge_left: 0,
             notes_left: 0,
         };
+        if length(&found.instructions) > INSTRUCTIONS_MAX {
+            return Err(Stop::install(home, "err_instructions_size", &[("limit", &INSTRUCTIONS_MAX.to_string())]));
+        }
         let rules = Rules::read_checked(home)?;
         for (path, content) in &files {
             let Some(name) = path.strip_prefix("knowledge/") else { continue };
@@ -232,45 +241,42 @@ impl Found {
             };
             let text = cleaner.clean(text);
             let place = Path::new(name);
-            if !rules.allows(place) || rules.is_private(place) || has_secret(&text) || text.len() > knowledge::FILE_MAX {
-                return Err(Stop::Defer);
+            if !rules.allows(place) || rules.is_private(place) {
+                return Err(Stop::install(home, "sec_credential_file_rejected", &[("name", name)]));
+            }
+            if text.len() > knowledge::FILE_MAX {
+                return Err(Stop::install(home, "err_knowledge_size", &[("limit", &knowledge::FILE_MAX.to_string())]));
+            }
+            if has_secret(&text) {
+                return Err(Stop::install(home, "sec_secret_content_rejected", &[("name", name)]));
             }
             found.knowledge.push((name.to_owned(), text));
         }
-        let has_prior_docs = !found.brief.is_empty() || !found.instructions.is_empty() || !found.knowledge.is_empty();
-        if let Some(content) = files.get("notes.json") {
-            let parsed: Value = serde_json::from_str(std::str::from_utf8(content).defer()?).defer()?;
-            let Some(items) = parsed.as_array() else {
-                return if has_prior_docs { Err(Stop::Defer) } else { Err(zip_err("notes.json must be a list")) };
-            };
-            for note in items {
-                let Value::Object(note) = note else { continue };
-                let text = note.get("text").and_then(Value::as_str).filter(|text| !is_blank(text));
-                match one_of(note.get("kind"), &KINDS).zip(text) {
-                    Some((kind, text)) => found.notes.push((kind, cleaner.clean(text.trim_matches(is_space)))),
-                    None => found.notes_left += 1,
-                }
+        let list = |name: &str| match files.get(name).map(|content| parse_python_json(content)) {
+            Some(Ok(Value::Array(items))) => Ok(items),
+            Some(Ok(_)) => Err(zip_err(&format!("{name} must be a list"))),
+            Some(Err(why)) => Err(zip_err(&format!("bad {name}: {why}"))),
+            None => Ok(Vec::new()),
+        };
+        for note in list("notes.json")?.iter().filter_map(Value::as_object) {
+            let text = note.get("text").and_then(Value::as_str).filter(|text| !is_blank(text));
+            match one_of(note.get("kind"), &KINDS).zip(text) {
+                Some((kind, text)) => found.notes.push((kind, cleaner.clean(text.trim_matches(is_space)))),
+                None => found.notes_left += 1,
             }
         }
-        let has_prior_notes = has_prior_docs || !found.notes.is_empty();
-        if let Some(content) = files.get("chats.json") {
-            let parsed: Value = serde_json::from_str(std::str::from_utf8(content).defer()?).defer()?;
-            let Some(items) = parsed.as_array() else {
-                return if has_prior_notes { Err(Stop::Defer) } else { Err(zip_err("chats.json must be a list")) };
-            };
-            for chat in items {
-                let Value::Object(chat) = chat else { continue };
-                let Some(name) = chat.get("session").and_then(Value::as_str) else { continue };
-                if !is_name(name) {
-                    continue;
-                }
-                found.chats.push(Chat::read(name, chat, &mut cleaner).defer()?);
+        for chat in list("chats.json")?.iter().filter_map(Value::as_object) {
+            let Some(name) = chat.get("session").and_then(Value::as_str).filter(|name| is_name(name)) else { continue };
+            let chat = Chat::read(name, chat, &mut cleaner).ok_or_else(|| zip_err("chats.json has a wrong chat"))?;
+            if chat.title.as_ref().is_some_and(|title| !(1..=TITLE_MAX).contains(&length(title))) {
+                return Err(Stop::install(home, "err_title_size", &[]));
             }
+            found.chats.push(chat);
         }
         Ok(found)
     }
 
-    fn add(&self, db: &Db, home: &Path) -> Result<Value, Error> {
+    fn add(&self, db: &Db, home: &Path, known_providers: &[Provider]) -> Result<Value, Error> {
         let project = self.project.as_str();
         let mut known: HashSet<(String, String)> = HashSet::new();
         for row in db.query("SELECT kind, text FROM notes WHERE project=? AND state='active' AND closed_at IS NULL", &[project.into()])? {
@@ -320,6 +326,13 @@ impl Found {
             db.query(sql, &[project.into(), key.as_str().into(), name.as_str().into(), body.as_str().into()])?;
             templates += db.changed()?;
         }
+        let mut preferences = 0;
+        for (mode, choice) in &self.preferences {
+            if preferences::is_valid(known_providers, project, mode, choice) {
+                preferences::save(db, project, mode, choice)?;
+                preferences += 1;
+            }
+        }
         self.write(home).map_err(|error| Error::new(error.to_string()))?;
         Ok(json!({
             "project": project,
@@ -334,8 +347,8 @@ impl Found {
             "turns_skipped": turns_left,
             "templates_added": templates,
             "templates_skipped": self.templates.len() as i64 - templates,
-            "preferences_added": 0,
-            "preferences_skipped": 0,
+            "preferences_added": preferences,
+            "preferences_skipped": self.preferences.len() - preferences,
         }))
     }
 
@@ -358,13 +371,7 @@ impl Chat {
     fn read(name: &str, about: &Map<String, Value>, cleaner: &mut Cleaner) -> Option<Self> {
         let title = about.get("title").and_then(Value::as_str).filter(|title| !is_blank(title));
         let title = title.map(|title| cleaner.clean(title.trim_matches(is_space)).trim_matches(is_space).to_owned());
-        if title.as_ref().is_some_and(|title| !(1..=TITLE_MAX).contains(&length(title))) {
-            return None;
-        }
-        let turns = match about.get("turns").filter(|turns| is_set(Some(turns))) {
-            Some(turns) => turns.as_array()?.as_slice(),
-            None => &[],
-        };
+        let turns = items(about.get("turns"))?;
         let mut out = Chat {
             name: name.to_owned(),
             title,
@@ -398,10 +405,7 @@ impl Turn {
                 meta.insert("automatic_audit".into(), audit.clone());
             }
         }
-        let attempts = match about.get("attempts").filter(|attempts| is_set(Some(attempts))) {
-            Some(attempts) => attempts.as_array()?.as_slice(),
-            None => &[],
-        };
+        let attempts = items(about.get("attempts"))?;
         let mut out = Turn {
             kind: one_of(about.get("kind"), &["ask", "council", "critique", "synthesize", "plan"]).unwrap_or_else(|| "ask".into()),
             objective,
@@ -417,7 +421,7 @@ impl Turn {
         Some(out)
     }
 
-    /// The same that the engine leaves when it creates a task and then says how it ended.
+    /// The same as when a task is created here and then ends.
     fn add(&self, db: &Db, project: &str, chat: &str) -> Result<(), Error> {
         let task = new_id('T')?;
         let mut meta = self.meta.clone();
@@ -456,10 +460,7 @@ const PEOPLE: [&str; 3] = ["human", "claude", "humano"];
 impl Attempt {
     fn read(about: &Map<String, Value>, turn: &Turn, cleaner: &mut Cleaner) -> Option<Self> {
         let model = about.get("model").and_then(Value::as_str).map(|model| first(model.trim_matches(is_space), 120));
-        let output = match about.get("output").filter(|output| is_set(Some(output))) {
-            Some(output) => cleaner.clean(output.as_str()?),
-            None => String::new(),
-        };
+        let output = cleaner.clean(&py_text(about.get("output")));
         let mut usage = Map::new();
         if let Some(Value::Object(given)) = about.get("usage") {
             usage.extend(USED.iter().filter_map(|name| {
@@ -480,7 +481,7 @@ impl Attempt {
         }
         const ENDS: [&str; 6] = ["succeeded", "failed", "rate_limited", "timeout", "cancelled", "interrupted"];
         Some(Attempt {
-            provider: first(about.get("provider")?.as_str()?, 20).to_owned(),
+            provider: first(&py_text(about.get("provider")), 20).to_owned(),
             model: model.filter(|model| !model.is_empty()).map(|model| cleaner.clean(model)),
             is_simulated: is_set(about.get("simulated")),
             status: one_of(about.get("status"), &ENDS).unwrap_or_else(|| "succeeded".into()),

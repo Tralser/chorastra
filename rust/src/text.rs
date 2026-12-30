@@ -1,4 +1,4 @@
-//! Text helpers that give exactly the same result as the Python engine.
+//! Text helpers that give exactly the same result as Python, which wrote what is already stored.
 
 use crate::unicode_tables::{BASES, CASEFOLD, DIGITS, MARKS, PARTS, UNPRINTABLE, contains};
 
@@ -260,6 +260,12 @@ pub fn parse_py_int(s: &str) -> Option<i64> {
     }
     let digits: String = norm.chars().filter(|&c| c != '_').collect();
     if neg { format!("-{digits}").parse().ok() } else { digits.parse().ok() }
+}
+
+/// The same for an amount, where one that does not fit is as good as the largest that does.
+pub fn parse_py_amount(s: &str) -> Option<i64> {
+    let limit = if s.trim_matches(is_space).starts_with('-') { i64::MIN } else { i64::MAX };
+    parse_py_int(s).or_else(|| is_py_int_str(s).then_some(limit))
 }
 
 /// Parse a Python `float(s)` string (including Unicode whitespace/digits, `_` separators, `inf`, `infinity`, `nan`).

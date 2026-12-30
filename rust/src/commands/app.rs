@@ -9,58 +9,73 @@ use std::process::{Command, ExitCode, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::given::Given;
+use super::{print, shortcut};
 use crate::config;
-use crate::engine;
 use crate::messages::Texts;
+use crate::outcome::{Answer, Defer, Stop};
+use crate::place;
 use crate::plans::program;
-use crate::server::worker::without_window;
+use crate::send::process::without_window;
 use crate::server::{FORBIDDEN_PORT, Server};
+use crate::term::{Theme, Tone};
+use crate::text::{is_space, parse_py_int};
 
 const DEFAULT_PORT: u16 = 18_800;
 const WINDOW_SIZE: &str = "--window-size=1440,900";
 
-/// The port in the arguments. Nothing for any other argument, or for a port that cannot be used.
-pub fn port(args: &[&str]) -> Option<u16> {
-    let port = match args {
-        [] => DEFAULT_PORT,
-        ["--port", port] if port.bytes().all(|b| b.is_ascii_digit()) => port.parse().ok()?,
-        _ => return None,
-    };
-    (port != FORBIDDEN_PORT).then_some(port)
+/// `chorastra ui`: the server alone, and the usual browser with it if they ask for it.
+pub fn ui(args: &[&str], home: &Path) -> Answer<ExitCode> {
+    let given = Given::parse(args, 0..=0, &[("--port", "port", true), ("--open", "open", false)]).defer()?;
+    start(home, given.one("port"), None, given.has("open"))
 }
 
-/// Start the local server (and optional app window). Reports browser or port errors directly on stderr.
-pub fn run(with_window: bool, port: u16) -> Option<ExitCode> {
-    let root = engine::package_root()
-        .and_then(|root| std::path::absolute(root).ok())
-        .filter(|root| root.join("chorastra").join("ui_v2.html").is_file());
-    let home = std::path::absolute(config::home()).ok()?;
+/// `chorastra app`: the server with a window of its own, or a shortcut that opens it.
+pub fn app(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
+    let known = [("--port", "port", true), ("--shortcut", "shortcut", true), ("--acceso-directo", "shortcut", true)];
+    let given = Given::parse(args, 0..=0, &known).defer()?;
+    let texts = Texts::of(config::language(home));
+    if let Some(folder) = given.one_or("shortcut", "") {
+        let made = match shortcut::create(Some(folder).filter(|folder| !folder.is_empty()), home, texts) {
+            Ok(made) => made,
+            Err(stop) => return Ok(complain(&stop.why(texts))),
+        };
+        let theme = Theme::for_stdout(plain);
+        let mut out = vec![theme.header(texts.get("cli_app_title"), ""), String::new()];
+        out.extend(theme.summary(&texts.with("cli_shortcut_created", &[("path", &made.to_string_lossy())]), Tone::Cyan));
+        return Ok(print(&out.join("\n")));
+    }
+    let Some(browser) = browser() else { return Ok(complain(texts.get("app_err_no_edge"))) };
+    start(home, given.one("port"), Some(browser), false)
+}
+
+/// Start the server, and the window if there is a browser for it.
+fn start(home: &Path, port: Option<&str>, browser: Option<PathBuf>, opens: bool) -> Answer<ExitCode> {
+    let home = std::path::absolute(home).defer()?;
     let texts = Texts::of(config::language(&home));
-    let browser = if with_window {
-        match browser() {
-            Some(found) => Some(found),
-            None => {
-                complain(texts.get("app_err_no_edge"));
-                return Some(ExitCode::from(1));
-            }
-        }
-    } else {
-        None
+    let asked = port.map_or(Some(DEFAULT_PORT.into()), parse_py_int);
+    let Some(port) = asked.and_then(|port| u16::try_from(port).ok()) else {
+        let shown = port.unwrap_or_default().trim_matches(is_space);
+        return Err(Stop::refuse(texts, "err_invalid_field", &[("field", "port"), ("value", shown)]));
     };
+    if port == FORBIDDEN_PORT {
+        return Ok(complain(&texts.with("err_port", &[("port", &port.to_string())])));
+    }
+    let root = place::checkout().filter(|root| root.join("chorastra").join("ui_v2.html").is_file());
     let (listener, server) = match Server::open(root.as_deref(), &home, port) {
         Ok(open) => open,
         Err(error) => {
-            let port_str = port.to_string();
-            let err_str = error.to_string();
-            complain(&texts.with("app_err_port_busy", &[("port", &port_str), ("error", &err_str)]));
-            return Some(ExitCode::from(1));
+            return Ok(complain(&texts.with("app_err_port_busy", &[("port", &port.to_string()), ("error", &error.to_string())])));
         }
     };
-    let address = server.address().ok()?;
+    let address = server.address().defer()?;
     let Some(browser) = browser else {
         say(&texts.with("ui_server_listening", &[("url", &address)]));
+        if opens {
+            open(&address);
+        }
         server.serve(&listener);
-        return Some(ExitCode::SUCCESS);
+        return Ok(ExitCode::SUCCESS);
     };
     let serving = Arc::clone(&server);
     std::thread::spawn(move || serving.serve(&listener));
@@ -77,9 +92,8 @@ pub fn run(with_window: bool, port: u16) -> Option<ExitCode> {
     let mut window = match window.spawn() {
         Ok(child) => child,
         Err(error) => {
-            complain(&error.to_string());
             server.stop();
-            return Some(ExitCode::from(1));
+            return Ok(complain(&error.to_string()));
         }
     };
     say(&texts.with("app_window_opened", &[("profile", &profile.display().to_string())]));
@@ -89,7 +103,7 @@ pub fn run(with_window: bool, port: u16) -> Option<ExitCode> {
         std::thread::sleep(Duration::from_secs(1));
     }
     server.stop();
-    Some(ExitCode::SUCCESS)
+    Ok(ExitCode::SUCCESS)
 }
 
 fn say(text: &str) {
@@ -97,9 +111,28 @@ fn say(text: &str) {
     let _ = writeln!(out, "{text}").and_then(|()| out.flush());
 }
 
-fn complain(text: &str) {
+/// Say what is wrong without any adornment: the program that opens the window shows it in a message.
+fn complain(text: &str) -> ExitCode {
     let mut err = stderr().lock();
     let _ = writeln!(err, "{text}").and_then(|()| err.flush());
+    ExitCode::from(1)
+}
+
+/// Open an address in the browser that `BROWSER` names, or in the usual one.
+fn open(address: &str) {
+    let named = std::env::var_os("BROWSER").filter(|named| !named.is_empty());
+    let mut command = match named {
+        Some(named) => Command::new(named),
+        None if cfg!(windows) => {
+            let mut command = Command::new("rundll32");
+            command.arg("url.dll,FileProtocolHandler");
+            command
+        }
+        None => Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }),
+    };
+    command.arg(address).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    without_window(&mut command);
+    let _ = command.spawn();
 }
 
 fn browser() -> Option<PathBuf> {
@@ -140,19 +173,4 @@ fn browser() -> Option<PathBuf> {
         "brave",
     ];
     bundled.or_else(|| names.into_iter().find_map(program))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_usable_port_starts_here() {
-        assert_eq!((port(&[]), port(&["--port", "0"]), port(&["--port", "18801"])), (Some(18_800), Some(0), Some(18_801)));
-        for args in
-            [&["--port", "8080"][..], &["--port", "-1"], &["--port", "70000"], &["--port", ""], &["--port"], &["--open"], &["--shortcut"]]
-        {
-            assert_eq!(port(args), None, "{args:?}");
-        }
-    }
 }

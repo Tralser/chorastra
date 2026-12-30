@@ -49,14 +49,14 @@ pub fn list_cmd(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
         ("--since", "since", true),
         ("--desde", "since", true),
     ];
-    let given = Given::parse_raw(words, 0..=0, &known).defer()?;
+    let given = Given::parse(words, 0..=0, &known).defer()?;
     let count = match given.one("count") {
         Some(raw) => match parse_py_int(raw) {
             Some(n) => n,
             None if is_py_int_str(raw) => {
                 return Err(Stop::install(home, "err_invalid_field", &[("field", "limit"), ("value", &py_repr_str(raw))]));
             }
-            None => return Err(Stop::Defer),
+            None => return Err(Stop::defer()),
         },
         None => 15,
     };
@@ -70,7 +70,7 @@ pub fn list_cmd(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
 }
 
 pub fn sessions_cmd(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
-    let _ = Given::parse_raw(words, 0..=0, &[]).defer()?;
+    let _ = Given::parse(words, 0..=0, &[]).defer()?;
     let session = Session::open_checked(home)?;
     sessions(&session, &Theme::for_stdout(plain)).defer()
 }
@@ -150,12 +150,11 @@ fn chats(db: &Db) -> Option<Vec<Chat>> {
         .ok()?;
     let mut out = Vec::new();
     for row in rows {
-        // A chat always names its project; anything else is for the engine.
-        let (Cell::Text(project), Cell::Text(session)) = (&row[0], &row[1]) else { return None };
+        let (project, session) = (super::shown(&row[0]), super::shown(&row[1]));
         let first = db
-            .query(&format!("SELECT objective FROM tasks WHERE {PROJECT}=? AND {SESSION}=? ORDER BY created_at LIMIT 1"), &row[..2])
+            .query(&format!("SELECT objective FROM tasks WHERE {PROJECT} IS ? AND {SESSION}=? ORDER BY created_at LIMIT 1"), &row[..2])
             .ok()?;
-        out.push(Chat { project: project.clone(), session: session.clone(), turns: row[2].int(), title: title(first.first()?[0].text()) });
+        out.push(Chat { project, session, turns: row[2].int(), title: title(first.first().map_or("", |row| row[0].text())) });
     }
     // Branches without a turn of their own yet go first.
     let known = out.len();

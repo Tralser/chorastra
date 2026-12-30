@@ -2,25 +2,24 @@
 
 use std::collections::BTreeSet;
 use std::path::Path;
-use std::sync::LazyLock;
 
-use regex::Regex;
 use serde_json::{Map, Value, json};
 
 use super::requests::attachment_path_checked;
 use super::{ApiAnswer, ApiErr};
+use crate::assistant::expand_user;
 use crate::chats::is_name;
 use crate::commands::usage::estimate;
 use crate::config;
 use crate::json::is_set;
 use crate::messages::Texts;
-use crate::outcome::{Stop, py_repr_str};
+use crate::outcome::{Defer, Stop, py_repr_str};
 use crate::plan::roles::Roles;
 use crate::plans::{self, DATA_CLASSES, Provider};
+use crate::send::files::{Rules, preview_mentions, unread_mentions};
 use crate::send::history::{Budget, history};
 use crate::send::project::{knowledge_checked, memory, notes_budget};
 use crate::send::route::{Wish, route_checked};
-use crate::server::http::Response;
 use crate::session::Session;
 use crate::text::{is_space, length};
 
@@ -41,12 +40,11 @@ struct Asked<'a> {
     images: i64,
     left_out: BTreeSet<&'a str>,
     files: Vec<&'a str>,
+    repo: Option<&'a str>,
 }
 
 impl<'a> Asked<'a> {
-    /// Validate request fields in Python `_post_context` order; defer when prompt contains a `@` mention.
     fn read(body: &'a Map<String, Value>, texts: &Texts) -> ApiAnswer<Self> {
-        static MENTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(^|\W)@(diff|staged|file|map)").expect("a fixed pattern"));
         let project = match body.get("project").and_then(Value::as_str) {
             Some(p) if is_name(p) => p,
             _ => return Err(ApiErr::bad(texts, "err_context_request", &[])),
@@ -110,35 +108,27 @@ impl<'a> Asked<'a> {
             }
             _ => return Err(ApiErr::bad(texts, "err_files", &[])),
         };
-        match body.get("repo") {
-            None | Some(Value::Null) => {}
-            Some(Value::String(s)) if s.is_empty() => {}
-            Some(Value::String(_)) => {}
+        let repo = match body.get("repo") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(folder)) => Some(folder.as_str()).filter(|folder| !folder.is_empty()),
             _ => return Err(ApiErr::bad(texts, "err_repo", &[])),
-        }
-        if MENTION.is_match(prompt) {
-            return Err(ApiErr::Defer);
-        }
-        Ok(Asked { project, chat, prompt, mode, budget_raw, providers, images, left_out, files })
+        };
+        Ok(Asked { project, chat, prompt, mode, budget_raw, providers, images, left_out, files, repo })
     }
 }
 
-pub fn context(home: &Path, body: &[u8]) -> Option<Response> {
-    super::to_response(context_inner(home, body))
-}
-
-fn context_inner(home: &Path, body: &[u8]) -> ApiAnswer<Value> {
-    let body: Map<String, Value> = serde_json::from_slice(body).ok().ok_or(ApiErr::Defer)?;
+pub fn context(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Value> {
     let texts = Texts::of(config::language(home));
-    let asked = Asked::read(&body, texts)?;
+    let body = asked;
+    let asked = Asked::read(body, texts)?;
     let session = super::open_session(home)?;
     let Asked { project, prompt, mode, .. } = asked;
     let is_out = |part: &str| asked.left_out.contains(part);
     let remembered = |left_out: &[&str]| memory(&session, home, project, prompt, left_out);
-    let instructions = length(&remembered(&["memory"]).ok_or(ApiErr::Defer)?);
-    let about = length(&remembered(&["instructions"]).ok_or(ApiErr::Defer)?);
+    let instructions = length(&remembered(&["memory"]).defer()?);
+    let about = length(&remembered(&["instructions"]).defer()?);
     let left_out: Vec<&str> = asked.left_out.iter().copied().collect();
-    let own = remembered(&left_out).ok_or(ApiErr::Defer)?;
+    let own = remembered(&left_out).defer()?;
 
     let told = match asked.chat.filter(|_| mode != "agente" && !is_out("history")) {
         Some(chat) => {
@@ -150,19 +140,20 @@ fn context_inner(home: &Path, body: &[u8]) -> ApiAnswer<Value> {
                         return Err(ApiErr::bad(session.texts, "err_budget_unknown", &[("value", &shown)]));
                     }
                 },
-                None => Budget::chosen(None, &session).ok_or(ApiErr::Defer)?,
+                None => Budget::chosen(None, &session).defer()?,
             };
-            history(&session, project, chat, prompt, budget, &own).ok_or(ApiErr::Defer)?.preview()
+            history(&session, project, chat, prompt, budget, &own).defer()?.preview()
         }
         None => {
             let layers = if own.is_empty() { json!({}) } else { json!({"memoria": length(&own)}) };
             json!({"layers": layers, "literal": [], "retrieved": [], "folded": 0, "is_new": false, "compaction": null})
         }
     };
-    let mut layers = told["layers"].as_object().ok_or(ApiErr::Defer)?.clone();
+    let mut layers = told["layers"].as_object().defer()?.clone();
     let turns: usize = layers.iter().filter(|(name, _)| *name != "memoria").filter_map(|(_, size)| size.as_u64()).sum::<u64>() as usize;
     let mut attached = 0;
     let mut active_files: Vec<String> = Vec::new();
+    let mut mentions = unread_mentions(prompt);
     if !is_out("files") {
         let mut seen = BTreeSet::new();
         for &hash in &asked.files {
@@ -175,10 +166,15 @@ fn context_inner(home: &Path, body: &[u8]) -> ApiAnswer<Value> {
             }
             attached += std::fs::metadata(&path).map_or(0, |file| file.len() as usize);
         }
+        let rules = Rules::read_checked(home)?;
+        let (seen, chars, paths) = preview_mentions(home, &rules, session.texts, prompt, asked.repo.map(expand_user).as_deref());
+        mentions = seen;
+        active_files.extend(paths);
+        attached += chars;
     }
     let mut known = 0;
     if matches!(mode, "chat" | "council" | "audit") {
-        known = length(&knowledge_checked(&session, home, project, prompt, &active_files).map_err(ApiErr::from_stop)?.text);
+        known = length(&knowledge_checked(&session, home, project, prompt, &active_files)?.text);
         if known > 0 && !is_out("knowledge") {
             layers.insert("conocimiento".into(), known.into());
         }
@@ -199,24 +195,24 @@ fn context_inner(home: &Path, body: &[u8]) -> ApiAnswer<Value> {
         length: own + around,
         has_images: asked.images > 0,
     };
-    let providers = plans::providers_checked(&session, home).map_err(ApiErr::from_stop)?;
+    let providers = plans::providers_checked(&session, home)?;
     // Nobody can answer: the window says why, and shows the sizes all the same.
     let (chosen, reasons) = match route_checked(&session, home, &providers, &wish) {
         Ok(route) => (Some(route.name), route.reasons),
         Err(Stop::Refuse(why)) => (None, vec![why]),
-        Err(Stop::Defer) => return Err(ApiErr::Defer),
+        Err(stop) => return Err(stop.into()),
     };
     let mut estimates = Vec::new();
-    for provider in targets(home, &asked, &providers, chosen.as_deref()).ok_or(ApiErr::Defer)? {
-        estimates.push(cost(&session, provider, wish.length, asked.images * TOKENS_PER_IMAGE).ok_or(ApiErr::Defer)?);
+    for provider in targets(home, &asked, &providers, chosen.as_deref()).defer()? {
+        estimates.push(cost(&session, provider, wish.length, asked.images * TOKENS_PER_IMAGE).defer()?);
     }
     let hint = hint(prompt, mode, attached, estimates.iter().any(|row| row["commercial"] == true));
     Ok(json!({
         "capas": layers, "chars": around, "prompt_chars": own, "estimates": estimates,
         "routing": {"ok": chosen.is_some(), "chosen": Vec::from_iter(chosen), "reasons": reasons},
-        "savings_hint": hint, "memory_budget": notes_budget(home, project).ok_or(ApiErr::Defer)?,
+        "savings_hint": hint, "memory_budget": notes_budget(home, project).defer()?,
         "layer_turns": {"literal": told["literal"], "retrieved": told["retrieved"]},
-        "breakdown": breakdown, "mentions": [], "excluded": left_out, "turnos_plegados": told["folded"],
+        "breakdown": breakdown, "mentions": mentions, "excluded": left_out, "turnos_plegados": told["folded"],
         "plegado_estimado": told["is_new"], "compaction": told["compaction"],
     }))
 }

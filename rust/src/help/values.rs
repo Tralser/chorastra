@@ -119,20 +119,9 @@ pub(crate) fn arg_error<'a>(spec: &'a Spec, parser: &'a ParserSpec, act: &Action
     ParseError { parser, message: msg }
 }
 
+/// Whether a word with a dash is a value: `argparse` only looks at how it starts, so `-5abc` is one too.
 pub(crate) fn is_negative_number(arg: &str) -> bool {
-    let Some(rest) = arg.strip_prefix('-') else {
-        return false;
-    };
-    if rest.is_empty() {
-        return false;
-    }
-    if rest.chars().all(is_digit) {
-        return true;
-    }
-    if let Some((left, right)) = rest.split_once('.') {
-        return !right.is_empty() && left.chars().all(is_digit) && right.chars().all(is_digit);
-    }
-    false
+    arg.strip_prefix('-').is_some_and(|rest| rest.strip_prefix('.').unwrap_or(rest).starts_with(is_digit))
 }
 
 fn normalize_digits(s: &str) -> String {

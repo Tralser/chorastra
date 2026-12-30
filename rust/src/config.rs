@@ -6,10 +6,10 @@ use std::env;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use crate::engine;
-use crate::json::{is_set, parse_python_json};
+use crate::json::{number, parse_python_json};
 use crate::messages::Texts;
 use crate::outcome::{Answer, Stop, py_repr_value};
+use crate::place;
 use crate::send::files::real;
 use crate::send::local::Address;
 
@@ -27,7 +27,7 @@ fn installed_state(local_app_data: Option<PathBuf>, xdg_data_home: Option<PathBu
 
 /// A source checkout keeps its data next to the code; an installed program, in the user's own storage.
 fn default_state() -> PathBuf {
-    if let Some(root) = engine::checkout().filter(|root| root.join(".git").exists()) {
+    if let Some(root) = place::checkout().filter(|root| root.join(".git").exists()) {
         return root.join(".state");
     }
     installed_state(absolute("LOCALAPPDATA"), absolute("XDG_DATA_HOME"), env::home_dir().unwrap_or_default())
@@ -46,7 +46,7 @@ pub fn database(home: &Path) -> PathBuf {
 }
 
 pub fn read(home: &Path) -> Option<Map<String, Value>> {
-    match serde_json::from_slice(&std::fs::read(home.join("config.json")).ok()?) {
+    match parse_python_json(&std::fs::read(home.join("config.json")).ok()?) {
         Ok(Value::Object(settings)) => Some(settings),
         _ => None,
     }
@@ -54,12 +54,7 @@ pub fn read(home: &Path) -> Option<Map<String, Value>> {
 
 /// The language of the texts: the chosen one, or the system's.
 pub fn language(home: &Path) -> &'static str {
-    match read(home).as_ref().and_then(|c| c.get("language")).and_then(Value::as_str) {
-        Some("es") => "es",
-        Some("en") => "en",
-        _ if system_language().to_lowercase().starts_with("es") => "es",
-        _ => "en",
-    }
+    language_of(&read(home).unwrap_or_default())
 }
 
 #[cfg(windows)]
@@ -79,29 +74,14 @@ fn system_language() -> String {
     ["LC_ALL", "LC_CTYPE", "LANG"].iter().filter_map(|name| env::var(name).ok()).find(|v| !v.is_empty()).unwrap_or_default()
 }
 
-/// The settings when this program knows every one of them to be right. Otherwise the engine explains what is wrong.
+/// The settings when every one of them is right. `checked` says what is wrong otherwise.
 pub fn sound(home: &Path) -> Option<Map<String, Value>> {
     checked(home).ok()
 }
 
-/// Resolve configured local models, including the legacy `ollama_model` / `ollama_url` keys.
+/// The local models that the user has set up.
 pub fn local_models_of(settings: &Map<String, Value>) -> Vec<Value> {
-    if let Some(models) = settings.get("local_models") {
-        return models.as_array().cloned().unwrap_or_default();
-    }
-    match settings.get("ollama_model").filter(|v| is_set(Some(v))) {
-        Some(model) => {
-            let url = settings.get("ollama_url").cloned().unwrap_or_else(|| Value::String("http://127.0.0.1:11434".into()));
-            vec![serde_json::json!({
-                "name": "ollama",
-                "url": url,
-                "model": model,
-                "style": "ollama",
-                "vision": true,
-            })]
-        }
-        None => Vec::new(),
-    }
+    settings.get("local_models").and_then(Value::as_array).cloned().unwrap_or_default()
 }
 
 /// Validate `config.json` with the exact rules and order of `policy.load_config` and `local_models.profiles`.
@@ -135,13 +115,13 @@ pub fn checked(home: &Path) -> Answer<Map<String, Value>> {
         }
     }
     if let Some(reserve) = settings.get("quota_reserve_pct")
-        && reserve.as_f64().is_none_or(|n| !(0.0..=100.0).contains(&n))
+        && number(reserve).is_none_or(|n| !(0.0..=100.0).contains(&n))
     {
         return Err(Stop::refuse(texts, "policy_err_config_reserve", &[]));
     }
     for key in ["context_char_budget", "timeout_s"] {
         if let Some(value) = settings.get(key)
-            && value.as_f64().is_none_or(|n| n <= 0.0)
+            && number(value).is_none_or(|n| n <= 0.0)
         {
             return Err(Stop::refuse(texts, "policy_err_config_positive", &[("setting", key)]));
         }
@@ -153,9 +133,6 @@ pub fn checked(home: &Path) -> Answer<Map<String, Value>> {
     }
     if let Some(models) = settings.get("local_models") {
         check_local_models(home, models)?;
-    } else if settings.get("ollama_model").is_some_and(|v| is_set(Some(v))) {
-        let synthetic = Value::Array(local_models_of(&settings));
-        check_local_models(home, &synthetic)?;
     }
     Ok(settings)
 }

@@ -1,7 +1,7 @@
 //! Faithful mirror of Python 3.15 `argparse` parsing and error reporting from `cli_commands.json`.
 //!
-//! Used strictly to detect `--help`, `--version`, and CLI parse errors. Valid invocations return
-//! `Outcome::Valid` silently.
+//! The only place that knows how a command line is read. What it understands is written again in one plain form, so that
+//! no command has to know about abbreviations, joined values or negative numbers.
 
 use std::collections::{HashMap, HashSet};
 
@@ -18,9 +18,13 @@ pub(crate) struct ParseError<'a> {
 }
 
 pub(crate) enum Outcome<'a> {
-    Valid,
+    /// The command, its options as `--name=value` or `--name`, and after a `--` the words with a place of their own.
+    Valid(Vec<String>),
     ShowRootHelp,
-    ShowSubHelp { parser: &'a ParserSpec, summary_key: Option<&'a str> },
+    ShowSubHelp {
+        parser: &'a ParserSpec,
+        summary_key: Option<&'a str>,
+    },
     ShowVersion,
     Error(ParseError<'a>),
 }
@@ -28,6 +32,31 @@ pub(crate) enum Outcome<'a> {
 pub(crate) enum Flow<'a> {
     Stop(Outcome<'a>),
     Err(ParseError<'a>),
+}
+
+/// What has been understood so far.
+#[derive(Default)]
+struct Said {
+    command: String,
+    options: Vec<String>,
+    places: Vec<String>,
+}
+
+impl Said {
+    fn words(self) -> Vec<String> {
+        let mut words = vec![self.command];
+        words.extend(self.options);
+        if !self.places.is_empty() {
+            words.push("--".into());
+            words.extend(self.places);
+        }
+        words
+    }
+
+    fn option(&mut self, act: &ActionSpec, values: &[String]) {
+        let Some(name) = act.flags.iter().find(|flag| flag.starts_with("--")).or(act.flags.first()) else { return };
+        self.options.push(values.first().map_or_else(|| name.clone(), |value| format!("{name}={value}")));
+    }
 }
 
 #[derive(Clone)]
@@ -53,10 +82,11 @@ pub(crate) fn inspect<'a>(spec: &'a Spec, args: &[&str], texts: &Texts, spanish:
             break;
         }
     }
-    match parse_known_args(spec, &spec.root, None, true, &owned, texts, spanish) {
+    let mut said = Said::default();
+    match parse_known_args(spec, &spec.root, None, true, &owned, texts, spanish, &mut said) {
         Ok(extras) => {
             if extras.is_empty() {
-                Outcome::Valid
+                Outcome::Valid(said.words())
             } else {
                 let tpl = spec.tr("unrecognized arguments: %s", spanish);
                 let msg = tpl.replacen("%s", &extras.join(" "), 1);
@@ -68,6 +98,7 @@ pub(crate) fn inspect<'a>(spec: &'a Spec, args: &[&str], texts: &Texts, spanish:
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "mirrors the state that argparse keeps while it reads")]
 fn parse_known_args<'a>(
     spec: &'a Spec,
     parser: &'a ParserSpec,
@@ -76,6 +107,7 @@ fn parse_known_args<'a>(
     arg_strings: &[String],
     texts: &Texts,
     spanish: bool,
+    said: &mut Said,
 ) -> Result<Vec<String>, Flow<'a>> {
     let mut opt_map: Vec<(&str, usize)> = Vec::new();
     for (idx, act) in parser.actions.iter().enumerate() {
@@ -161,10 +193,21 @@ fn parse_known_args<'a>(
                 let Some(sub) = subs.iter().find(|s| s.name == *sub_name) else {
                     return Ok(());
                 };
-                let child_extras = parse_known_args(spec, &sub.parser, sub.help_key.as_deref(), false, rest, texts, spanish)?;
+                // The actions of a command come first among its places, as when they are not commands of their own.
+                if said.command.is_empty() {
+                    said.command.clone_from(sub_name);
+                } else {
+                    said.places.push(sub_name.clone());
+                }
+                let child_extras = parse_known_args(spec, &sub.parser, sub.help_key.as_deref(), false, rest, texts, spanish, said)?;
                 sub_extras.extend(child_extras);
             }
             ActionKind::Flag | ActionKind::Store | ActionKind::Append => {
+                if act.flags.is_empty() {
+                    said.places.extend_from_slice(values);
+                } else if act.dest != "plain" {
+                    said.option(act, values);
+                }
                 if act.dest == "prompt" && !values.is_empty() {
                     saw_prompt = true;
                 }

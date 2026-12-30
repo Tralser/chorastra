@@ -13,6 +13,7 @@ use super::images::Image;
 use super::local::Address;
 use super::store::{Outcome, Reading};
 use crate::clock::utc;
+use crate::commands::ask_args::EFFORTS;
 use crate::config;
 use crate::json::{is_set, line};
 use crate::messages::Texts;
@@ -185,7 +186,7 @@ fn with_effort(base: &str, effort: Option<&str>) -> String {
         return base.to_owned();
     }
     let highest = if base.starts_with("claude-") || base.starts_with("gemini-4-carbon") { "high" } else { "xhigh" };
-    let level = match effort.unwrap_or("low") {
+    let level = match effort.filter(|e| !e.is_empty()).unwrap_or("low") {
         "none" => "low",
         "max" | "xhigh" => highest,
         level => level,
@@ -409,11 +410,11 @@ impl Client {
                 let program = executable_checked("codex", home)?;
                 Ok(Call { program, args, input: Some(prompt.to_owned()), env: Vec::new(), folder: Some(work.folder.to_owned()) })
             }
-            _ => Err(Stop::Defer),
+            _ => Err(Stop::defer()),
         }
     }
 
-    /// The program and arguments that send the message. Nothing when the engine has to explain why it cannot be sent.
+    /// The program and arguments that send the message. Nothing when it cannot be sent.
     pub fn call(&self, session: &Session, content: &Content, model: Option<&str>, effort: Option<&str>) -> Option<Call> {
         self.call_with_resume(session, content, model, effort, None)
     }
@@ -465,6 +466,11 @@ impl Client {
         if let Some(bad) = resume.filter(|r| !is_plain_name(r)) {
             let shown = py_repr_str(bad);
             return Err(Stop::install(home, "err_invalid_field", &[("field", "resume"), ("value", &shown)]));
+        }
+        if self.provider.commercial
+            && let Some(bad) = effort.filter(|e| !EFFORTS.contains(e))
+        {
+            return Err(Stop::install(home, "err_effort", &[("value", &py_repr_str(bad))]));
         }
         let Content { text: prompt, images } = *content;
         let setting = |key: &str| session.settings.get(key);

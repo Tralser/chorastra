@@ -368,12 +368,12 @@ def _make_home(parent: Path, language: str, **extra) -> Path:
     return home
 
 
-def _run_cmd(program: list[str], home: Path, args: list[str], *, cwd: Path = ROOT, rust_only: bool = False, extra_env: dict | None = None):
+def _run_cmd(program: list[str], home: Path, args: list[str], *, cwd: Path = ROOT, extra_env: dict | None = None):
     env = {k: v for k, v in os.environ.items() if k not in CLEAN_ENV_DROP}
     env |= {
         "CHORASTRA_HOME": str(home),
         "PYTHONPATH": str(ROOT),
-        "CHORASTRA_PYTHON": NO_ENGINE if rust_only else sys.executable,
+        "CHORASTRA_PYTHON": sys.executable if program is PYTHON else NO_ENGINE,
     }
     if extra_env:
         env |= extra_env
@@ -399,7 +399,6 @@ class TestInitCliParity(unittest.TestCase):
         args_fn,
         *,
         cwd: Path = ROOT,
-        rust_only: bool = True,
         extra_env: dict | None = None,
     ) -> tuple[tuple, tuple]:
         """Run the same command on identical freshly built folders at the exact same path."""
@@ -415,7 +414,6 @@ class TestInitCliParity(unittest.TestCase):
                     self.homes[lang],
                     args_fn(folder),
                     cwd=cwd,
-                    rust_only=is_rust and rust_only,
                     extra_env=extra_env,
                 )
                 snap = _snapshot(folder)
@@ -540,29 +538,24 @@ class TestInitCliParity(unittest.TestCase):
         for args in bad_invocations:
             with self.subTest(args=args):
                 py = _run_cmd(PYTHON, prot_home, args)
-                rs_with_py = _run_cmd([str(RUST)], prot_home, args, rust_only=False)
-                rs_alone = _run_cmd([str(RUST)], prot_home, args, rust_only=True)
+                rs = _run_cmd([str(RUST)], prot_home, args)
                 self.assertNotEqual(py.returncode, 0)
-                self.assertEqual((rs_with_py.returncode, rs_with_py.stdout, rs_with_py.stderr), (py.returncode, py.stdout, py.stderr))
-                # Without Python, Rust must fail hand-over (not silently succeed) and write nothing.
-                self.assertNotEqual(rs_alone.returncode, 0)
+                self.assertEqual((rs.returncode, rs.stdout, rs.stderr), (py.returncode, py.stdout, py.stderr))
                 self.assertEqual(_snapshot(proj), before)
 
-        # Protected folder: diagnose-only works natively without Python; applying hands over before writing.
+        # Protected folder: it can be looked at, and nothing is written in it.
         protected = base / "forbidden_zone" / "proj"
         protected.mkdir(parents=True)
         prot_before = _snapshot(protected)
 
         py_diag = _run_cmd(PYTHON, prot_home, ["init", str(protected)])
-        rs_diag = _run_cmd([str(RUST)], prot_home, ["init", str(protected)], rust_only=True)
+        rs_diag = _run_cmd([str(RUST)], prot_home, ["init", str(protected)])
         self.assertEqual((rs_diag.returncode, rs_diag.stdout, rs_diag.stderr), (py_diag.returncode, py_diag.stdout, py_diag.stderr))
 
         py_apply = _run_cmd(PYTHON, prot_home, ["init", str(protected), "--approve", "1", "--yes"])
-        rs_apply = _run_cmd([str(RUST)], prot_home, ["init", str(protected), "--approve", "1", "--yes"], rust_only=False)
-        rs_apply_alone = _run_cmd([str(RUST)], prot_home, ["init", str(protected), "--approve", "1", "--yes"], rust_only=True)
+        rs_apply = _run_cmd([str(RUST)], prot_home, ["init", str(protected), "--approve", "1", "--yes"])
         self.assertEqual(py_apply.returncode, 2)
         self.assertEqual((rs_apply.returncode, rs_apply.stdout, rs_apply.stderr), (py_apply.returncode, py_apply.stdout, py_apply.stderr))
-        self.assertNotEqual(rs_apply_alone.returncode, 0)
         self.assertEqual(_snapshot(protected), prot_before)
 
 
@@ -602,7 +595,7 @@ class TestInitLinksAndMidway(RustServerCase):
         # 1. Diagnose with symlinked/junctioned docs/ matches Python (and link entries are skipped by scan_tree).
         proj, outside = setup_escape(base / "diag_slot")
         py_d = _run_cmd(PYTHON, home, ["init", str(proj)])
-        rs_d = _run_cmd([str(RUST)], home, ["init", str(proj)], rust_only=True)
+        rs_d = _run_cmd([str(RUST)], home, ["init", str(proj)])
         self.assertEqual((rs_d.returncode, rs_d.stdout, rs_d.stderr), (py_d.returncode, py_d.stdout, py_d.stderr))
         diag = diagnosticar(proj, {"language": "en"})
         self.assertEqual(diag["estado"], "nueva")
@@ -615,18 +608,18 @@ class TestInitLinksAndMidway(RustServerCase):
             results = []
             for is_rust, program in ((False, PYTHON), (True, [str(RUST)])):
                 proj, outside = setup_escape(base / f"single_{bad_n}")
-                proc = _run_cmd(program, home, ["init", str(proj), "--approve", str(bad_n), "--yes"], rust_only=False)
+                proc = _run_cmd(program, home, ["init", str(proj), "--approve", str(bad_n), "--yes"])
                 self.assertEqual(_snapshot(outside), [], "Nothing may be written outside the folder")
                 results.append((proc.returncode, proc.stdout, proc.stderr, _snapshot(proj)))
             self.assertEqual(results[1], results[0])
             self.assertEqual(results[0][0], 2)
 
-        # 3. Mid-way failure in CLI: proposal 1 (AGENTS.md) writes, then proposal dec_n escapes -> Rust handles it directly
-        # without falling back to Python (rust_only=True), matching Python's stdout, stderr, exit code and disk state.
+        # 3. Mid-way failure in CLI: proposal 1 (AGENTS.md) writes, then proposal dec_n escapes,
+        # matching Python's stdout, stderr, exit code and disk state.
         cli_mid = []
         for is_rust, program in ((False, PYTHON), (True, [str(RUST)])):
             proj, outside = setup_escape(base / "cli_mid")
-            proc = _run_cmd(program, home, ["init", str(proj), "--approve", f"{agents_n},{dec_n}", "--yes"], rust_only=is_rust)
+            proc = _run_cmd(program, home, ["init", str(proj), "--approve", f"{agents_n},{dec_n}", "--yes"])
             self.assertEqual(_snapshot(outside), [], "Nothing may be written outside the folder")
             self.assertTrue((proj / "AGENTS.md").is_file())
             cli_mid.append((proc.returncode, proc.stdout, proc.stderr, _snapshot(proj)))
@@ -814,9 +807,7 @@ class TestInitApiRoutes(RustServerCase):
         before_prot = _snapshot(prot)
 
         py_srv = self.start(home, rust=False)
-        rs_alone = self.start(home, rust=True, engine=NO_ENGINE)
-        rs_full = self.start(home, rust=True)
-        self.wait_until_ready(rs_full)
+        rs_alone = self.start(home, rust=True)
 
         # Missing auth token is rejected directly by Rust with 403.
         st_unauth, _, _ = http_request(rs_alone[1], "/api/project-init?" + urlencode({"path": str(proj)}), token=None, timeout=30)
@@ -851,10 +842,8 @@ class TestInitApiRoutes(RustServerCase):
             with self.subTest(route=route, body=body):
                 py_st, py_body, _ = http_request(py_srv[1], route, body=body, token=py_srv[2], timeout=30)
                 alone_st, alone_body, _ = http_request(rs_alone[1], route, body=body, token=rs_alone[2], timeout=30)
-                full_st, full_body, _ = http_request(rs_full[1], route, body=body, token=rs_full[2], timeout=30)
                 self.assertEqual(py_st, 400)
                 self.assertEqual((alone_st, alone_body), (py_st, py_body), "Rejection must match Python natively")
-                self.assertEqual((full_st, full_body), (py_st, py_body))
 
         self.assertEqual(_snapshot(proj), before_proj)
         self.assertEqual(_snapshot(prot), before_prot)

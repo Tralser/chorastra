@@ -11,7 +11,6 @@ use super::print;
 use crate::brief::{self, Forgetting};
 use crate::chats::is_name;
 use crate::clock::now;
-use crate::config;
 use crate::db::{Db, Error};
 use crate::json::{is_set, pretty};
 use crate::messages::Texts;
@@ -45,7 +44,7 @@ struct Args<'a> {
 
 impl<'a> Args<'a> {
     fn parse(args: &[&'a str], places: std::ops::RangeInclusive<usize>, known: &[Known]) -> Option<Self> {
-        let given = Given::parse_raw(args, places, known)?;
+        let given = Given::parse(args, places, known)?;
         Some(Args {
             task: given.places.first().copied(),
             json: given.has("json"),
@@ -71,7 +70,7 @@ fn end(text: &str, code: u8) -> ExitCode {
     ExitCode::from(end_code(text, code))
 }
 
-/// Something was written and the rest could not be finished: there is no way back to the engine.
+/// Something was written and the rest could not be finished.
 pub fn broken(error: impl std::fmt::Display) -> ExitCode {
     eprintln!("Chorastra: {error}");
     ExitCode::from(1)
@@ -190,7 +189,7 @@ pub fn changes(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     let args = Args::parse(args, 1..=1, &[("--json", "json", false)]).defer()?;
     let (session, rules) = (Session::open_checked(home)?, Rules::read_checked(home)?);
     let work = Work::of_checked(&session.db, home, &rules, session.texts, args.task.defer()?, true)?;
-    let files = work.changes().defer()?;
+    let files = work.changes_checked(session.texts)?;
     if args.json {
         return Ok(print(&pretty(&files.iter().map(File::json).collect())));
     }
@@ -236,21 +235,11 @@ fn selection_checked(home: &Path, args: &Args, files: &[File]) -> Answer<Selecti
 }
 
 pub fn apply(args: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
-    apply_inner(args, home, is_plain).map(ExitCode::from)
+    apply_code(args, home, is_plain).map(ExitCode::from)
 }
 
-pub fn apply_code(args: &[&str], home: &Path, is_plain: bool) -> Option<u8> {
-    match apply_inner(args, home, is_plain) {
-        Ok(code) => Some(code),
-        Err(Stop::Refuse(why)) => {
-            let _ = super::refuse(&why, Texts::of(config::language(home)), is_plain);
-            Some(2)
-        }
-        Err(Stop::Defer) => None,
-    }
-}
-
-fn apply_inner(args: &[&str], home: &Path, is_plain: bool) -> Answer<u8> {
+/// The same with its code as a number.
+pub fn apply_code(args: &[&str], home: &Path, is_plain: bool) -> Answer<u8> {
     let known = [
         ("--yes", "yes", false),
         ("--si", "yes", false),
@@ -264,7 +253,7 @@ fn apply_inner(args: &[&str], home: &Path, is_plain: bool) -> Answer<u8> {
     let args = Args::parse(args, 1..=1, &known).defer()?;
     let (session, rules) = (Session::open_checked(home)?, Rules::read_checked(home)?);
     let work = Work::of_checked(&session.db, home, &rules, session.texts, args.task.defer()?, true)?;
-    let files = work.changes().defer()?;
+    let files = work.changes_checked(session.texts)?;
     let selection = selection_checked(home, &args, &files)?;
     let (allowed, denied) = scope_checked(home, work.project().defer()?, work.meta.get("scope"), (&args.allowed, &args.denied))?;
     let out_of_reach = blocked(selection.iter().map(|(path, _)| path.as_str()), &allowed, &denied);
@@ -306,7 +295,7 @@ fn apply_inner(args: &[&str], home: &Path, is_plain: bool) -> Answer<u8> {
     }
     let plan = plan_checked(home, &work, &rules, &files, &allowed)?;
     let own = real(home).defer()?;
-    // From here on things are written, so the engine cannot start again.
+    // From here on things are written: what fails is told together with what was done.
     let applied = match carry_out(&session.db, &own, &work, plan, &out_of_reach, (texts, "cli")) {
         Ok(applied) => applied,
         Err(error) => return Ok(broken_code(error)),
@@ -379,21 +368,11 @@ fn reason(reason: &'static str, texts: &'static Texts) -> &'static str {
 }
 
 pub fn undo(args: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
-    undo_inner(args, home, is_plain).map(ExitCode::from)
+    undo_code(args, home, is_plain).map(ExitCode::from)
 }
 
-pub fn undo_code(args: &[&str], home: &Path, is_plain: bool) -> Option<u8> {
-    match undo_inner(args, home, is_plain) {
-        Ok(code) => Some(code),
-        Err(Stop::Refuse(why)) => {
-            let _ = super::refuse(&why, Texts::of(config::language(home)), is_plain);
-            Some(2)
-        }
-        Err(Stop::Defer) => None,
-    }
-}
-
-fn undo_inner(args: &[&str], home: &Path, is_plain: bool) -> Answer<u8> {
+/// The same with its code as a number.
+pub fn undo_code(args: &[&str], home: &Path, is_plain: bool) -> Answer<u8> {
     let known = [("--yes", "yes", false), ("--si", "yes", false), ("--json", "json", false)];
     let args = Args::parse(args, 0..=1, &known).defer()?;
     let (session, rules) = (Session::open_checked(home)?, Rules::read_checked(home)?);
@@ -453,7 +432,7 @@ fn undo_inner(args: &[&str], home: &Path, is_plain: bool) -> Answer<u8> {
 pub fn take_back(db: &Db, home: &Path, work: &Work, undo: Undo, place: &str) -> Option<Result<Undone, Box<dyn std::error::Error>>> {
     let forgetting = |project| Forgetting::of(db, home, project, &work.task, &work.objective, &work.meta).map(Some);
     let brief = own_project(work).map_or(Some(None), forgetting)?;
-    // From here on things are written, so the engine cannot start again.
+    // From here on things are written: what fails is told together with what was done.
     let write = || {
         let undone = undo.write_all()?;
         add_all_to_meta(db, &work.task, "agent.undone", json!({"undone": undone.json()}))?;

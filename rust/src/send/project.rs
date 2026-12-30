@@ -12,7 +12,7 @@ use crate::assistant::is_link;
 use crate::chats::is_letter;
 use crate::json::is_set;
 use crate::memory::{bundle, terms};
-use crate::outcome::{Answer, Stop};
+use crate::outcome::{Answer, Defer, Stop};
 use crate::session::Session;
 use crate::text::{is_blank, is_space, length, lines};
 
@@ -157,7 +157,7 @@ pub fn knowledge(session: &Session, home: &Path, project: &str, question: &str, 
 pub fn knowledge_checked(session: &Session, home: &Path, project: &str, question: &str, active_paths: &[String]) -> Answer<Knowledge> {
     let budget = match session.settings.get("knowledge_char_budget") {
         None => 4000.0,
-        Some(v) => v.as_f64().ok_or(Stop::Defer)?,
+        Some(v) => v.as_f64().defer()?,
     };
     let wanted = terms(question);
     if budget <= 0.0 || wanted.len() < 2 {

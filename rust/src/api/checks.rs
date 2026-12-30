@@ -6,21 +6,15 @@ use serde_json::{Map, Value, json};
 
 use crate::assistant::expand_user;
 use crate::chats::is_name;
-use crate::engine;
 use crate::failures::{CheckRun, run_project_checks_checked};
 use crate::outcome::py_text;
 use crate::permissions;
+use crate::place;
 use crate::send::files::Rules;
-use crate::server::http::Response;
 use crate::text::is_space;
 
 /// Run only the approved `pruebas` command configured for `project` in `permisos.json`, never a command from the request.
-pub fn run(home: &Path, body: &[u8]) -> Option<Response> {
-    super::to_response(run_inner(home, body))
-}
-
-fn run_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
-    let asked: Map<String, Value> = serde_json::from_slice(body).ok().ok_or(super::ApiErr::Defer)?;
+pub fn run(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value> {
     let session = super::open_session(home)?;
     let named = py_text(asked.get("project"));
     let project = Some(named.trim_matches(is_space)).filter(|name| !name.is_empty()).unwrap_or("general");
@@ -29,10 +23,10 @@ fn run_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
     }
     let place = py_text(asked.get("repo"));
     let folder = match place.trim_matches(is_space) {
-        "" => engine::work_dir(home),
-        place => expand_user(place).ok_or(super::ApiErr::Defer)?,
+        "" => place::work_dir(home),
+        place => expand_user(place),
     };
-    let rules = Rules::read_checked(home).map_err(super::ApiErr::from_stop)?;
+    let rules = Rules::read_checked(home)?;
     if permissions::name(project).is_none() {
         // Folder check runs before permissions.get in Python project_tests.project_failures.
         let resolved = crate::send::files::real(&folder);
@@ -40,8 +34,8 @@ fn run_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
             return Err(super::ApiErr::bad(session.texts, "err_tests_folder", &[]));
         }
     }
-    permissions::check_project(home, project).map_err(super::ApiErr::from_stop)?;
-    let check_run = run_project_checks_checked(home, project, &folder, session.texts, &rules).map_err(super::ApiErr::from_stop)?;
+    permissions::check_project(home, project)?;
+    let check_run = run_project_checks_checked(home, project, &folder, session.texts, &rules)?;
     let payload = match check_run {
         CheckRun::Unconfigured => json!({
             "configured": false, "ok": Value::Null, "summary": "", "command": "", "rc": Value::Null, "duration_s": 0.0,

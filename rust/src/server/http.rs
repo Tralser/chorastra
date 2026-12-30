@@ -122,33 +122,6 @@ impl Response {
         Self::json(status, &serde_json::json!({ "error": text }))
     }
 
-    /// An answer of another server, read to its end.
-    pub fn read(input: &mut impl BufRead) -> io::Result<Self> {
-        let invalid = || io::Error::from(io::ErrorKind::InvalidData);
-        let mut line = String::new();
-        input.read_line(&mut line)?;
-        let status = line.split(' ').nth(1).and_then(|code| code.trim_end().parse().ok()).ok_or_else(invalid)?;
-        let (mut headers, mut length) = (Vec::new(), None);
-        loop {
-            line.clear();
-            input.read_line(&mut line)?;
-            let field = line.trim_end_matches(['\r', '\n']);
-            if field.is_empty() {
-                break;
-            }
-            let (name, value) = field.split_once(':').ok_or_else(invalid)?;
-            match name.to_ascii_lowercase().as_str() {
-                "content-length" => length = value.trim().parse::<u64>().ok(),
-                "server" | "date" | "connection" => {}
-                _ => headers.push((name.to_owned(), value.trim().to_owned())),
-            }
-        }
-        let length = length.ok_or_else(invalid)?;
-        let mut body = Vec::new();
-        input.take(length).read_to_end(&mut body)?;
-        if body.len() as u64 == length { Ok(Response { status, body, headers }) } else { Err(io::ErrorKind::UnexpectedEof.into()) }
-    }
-
     pub fn write(&self, out: &mut impl Write) -> io::Result<()> {
         let mut head = format!("HTTP/1.1 {} {}\r\n", self.status, reason(self.status));
         for (name, value) in &self.headers {
@@ -216,11 +189,12 @@ mod tests {
     }
 
     #[test]
-    fn answers_are_read_back_as_written() {
+    fn answers_say_how_long_they_are() {
         let mut bytes = Vec::new();
         Response::error(404, "ñ").write(&mut bytes).unwrap();
-        let answer = Response::read(&mut bytes.as_slice()).unwrap();
-        assert_eq!((answer.status, answer.body.as_slice()), (404, "{\"error\": \"ñ\"}".as_bytes()));
-        assert!(Response::read(&mut &bytes[..bytes.len() - 1]).is_err());
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(
+            text.starts_with("HTTP/1.1 404 ") && text.contains("Content-Length: 15\r\n") && text.ends_with("\r\n\r\n{\"error\": \"ñ\"}")
+        );
     }
 }

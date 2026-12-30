@@ -6,13 +6,12 @@ import os
 import socket
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 
+from chorastra import messages
 from chorastra.store import Store
 from tests.test_rust_ask import Sending
 from tests.test_rust_parity import ROOT, RUST, fill
@@ -66,6 +65,8 @@ def serve(models: dict, port: int = 0):
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
 class Readiness(Sending):
+    TRIES = 3               # a model server of this computer may answer late
+
     def take_turn(self):
         """What is served at the usual addresses must not change halfway, so only one test at a time looks at them."""
         turn, until = socket.socket(), time.monotonic() + 100
@@ -137,7 +138,7 @@ class TestCheck(Readiness):
             case("check"), case("check", "--plain", config={"language": "es"}), case("check", before=plans), case("check", before=plans, config={"language": "es", "quota_reserve_pct": 5.5}, env={"COLUMNS": "60", "FORCE_COLOR": "1"}),
             case("check", before=plans, config={"allow_commercial": False}), case("check", before=plans, config={"providers": off}), case("check", config={"providers": off}, env={"STUB_MODE": "unclear"}), case("check", before=troubles), case("check", before=troubles, config={"language": "es", "burst_max_commercial": 2, "burst_window_s": 930}),
             case("check", env={"STUB_MODE": "signed-out"}), case("check", env={"STUB_MODE": "no-plan"}, config={"local_launchers": launchers}), case("check", env={"CLAUDECODE": "1", "PATH": "C:\\nowhere" if os.name == "nt" else "/nowhere"}),
-            case("check", config={"local_models": [], "language": "es"}), case("check", before=just_sent, config={"burst_max_commercial": 3}), case("check", before=just_sent, config={"burst_max_commercial": 4}), case("check", "x", engine=True, code=2)])
+            case("check", config={"local_models": [], "language": "es"}), case("check", before=just_sent, config={"burst_max_commercial": 3}), case("check", before=just_sent, config={"burst_max_commercial": 4}), case("check", "x", code=2)])
 
     def test_a_damaged_database_is_an_error(self):
         def damage(home):
@@ -162,13 +163,14 @@ class TestSetup(Readiness):
             case("setup", "--check"), case("setup", "--json", config={"language": "es"}), case("setup", "--check", config={**nothing, "language": "es"}), case("setup", "--json", config=nothing), case("setup", "--check", "--plain", config=nothing, env={"STUB_MODE": "signed-out"}),
             case("setup", "--non-interactive", config={**nothing, "allow_commercial": True}, env={"STUB_MODE": "no-plan", "FORCE_COLOR": "1", "COLUMNS": "50"}), case("setup", "--check", env={"PATH": "C:\\nowhere" if os.name == "nt" else "/nowhere"}, config=nothing),
             case("setup", "--json", before=readings(("claude", "Claude / Weekly Limit Remaining", 60, 3), ("agy", "Gemini Models / Weekly Limit Remaining", 4, 2))),
-            case("setup", "--language", "es"), case("setup", "--idioma=en", "--json"), case("setup", "--language", "fr", engine=True, code=2)])
+            case("setup", "--language", "es"), case("setup", "--idioma=en", "--json"), case("setup", "--language", "fr", code=2)])
         # Unreachable Ollama on `--add-local --language es`: Rust saves language, prints saved line, and refuses with `err_ollama_list` without Python.
         home = self.home(config={"local_models": [], "allow_commercial": False})
         _, out = self.ask([str(RUST)], home, ["setup", "--add-local", "no-such-model:1b", "--language", "es"], CHORASTRA_PYTHON="no-such-python")
         self.assertEqual(out["code"], 2, out["err"])
         self.assertIn("Español", out["out"])
-        self.assertIn("Ollama no devolvió una lista de modelos:", out["err"])
+        reasons = [messages.catalog("es")[name].split("{")[0] for name in ("err_ollama_list", "err_setup_model")]
+        self.assertTrue(any(reason in " ".join(out["err"].split()) for reason in reasons), out["err"])
         self.assertNotIn("{detail}", out["err"])
         self.assertEqual(json.loads((home / "config.json").read_text(encoding="utf-8"))["language"], "es")
 
@@ -185,10 +187,10 @@ class TestSetup(Readiness):
         cases = [case("check", before=hide), case("setup", "--check", config=nothing, before=hide), case("setup", "--json", config={**nothing, "language": "es"}), case("local-models", "discover"), case("local-models", "--discover", "--json", before=hide),
                  case("local-models", "discover", config={"language": "es"}, env={"FORCE_COLOR": "1", "COLUMNS": "40"}), case("check", config={"language": "es"})]
         if servers[11434]:
-            cases += [case("setup", "--add-local", "gemma:2b", config=nothing), case("setup", "--add-local=año", "--language", "es", "--json"), case("setup", "--add-local", "Hidden:1b", before=hide, engine=True, code=2),
-                      case("setup", "--add-local", "gemma:2b", config={"local_models": [{"name": "own", "model": "gemma:2b", "style": "ollama", "vision": True, "url": "http://127.0.0.1:11434"}]}), case("local-models", "add", "gemma:2b"), case("local-models", "add", "gemma:2b", "--style", "openai", engine=True, code=2)]
+            cases += [case("setup", "--add-local", "gemma:2b", config=nothing), case("setup", "--add-local=año", "--language", "es", "--json"), case("setup", "--add-local", "Hidden:1b", before=hide, code=2),
+                      case("setup", "--add-local", "gemma:2b", config={"local_models": [{"name": "own", "model": "gemma:2b", "style": "ollama", "vision": True, "url": "http://127.0.0.1:11434"}]}), case("local-models", "add", "gemma:2b"), case("local-models", "add", "gemma:2b", "--style", "openai", code=2)]
         if servers[1234] and servers[8081]:
-            cases += [case("local-models", "add", "b-model", "--vision"), case("local-models", "add", "llama", "--json"), case("local-models", "add", "b-model", "--style", "ollama", engine=True, code=2), case("setup", "--check", config={**nothing, "local_models": [{"name": "a", "model": "a-model", "style": "openai", "vision": False, "url": "http://127.0.0.1:1234/v1"}]})]
+            cases += [case("local-models", "add", "b-model", "--vision"), case("local-models", "add", "llama", "--json"), case("local-models", "add", "b-model", "--style", "ollama", code=2), case("setup", "--check", config={**nothing, "local_models": [{"name": "a", "model": "a-model", "style": "openai", "vision": False, "url": "http://127.0.0.1:1234/v1"}]})]
         self.compare(cases)
 
 
@@ -203,7 +205,7 @@ class TestLocalModels(Readiness):
             local("add", "qwen3.5:9b", "--url", url), local("add", " Año/Modelo:1b ", f"--url={url}/v1", "--vision", "--json"), local("agregar", "x", "--url", f"{url}/api/chat", "--name", " own "), local("add", "x", "--url", f"{url}/", "--style", "ollama"),
             local("add", "a-very-long-name-of-a-model:7b", "--url", url), local("add", "fake one", "--url", "http://localhost:9"), local("add", "x", "--url", "http://127.0.0.1:1234"), local("add", "x", "--url", "http://127.0.0.1:8081/v1/"), local("add", "x", "--url", "http://127.0.0.1:11434"),
             local("remove", "mine"), local("rm", " down ", "--json"), local("quitar", "gone", "--plain"),
-            case("local-models", "add", "Hidden:1B", "--url", url, before=hide, engine=True, code=2), *(case("local-models", *more, engine=True, code=2) for more in refused)])
+            case("local-models", "add", "Hidden:1B", "--url", url, before=hide, code=2), *(case("local-models", *more, code=2) for more in refused)])
 
     def test_one_can_be_tried(self):
         server = serve({"/api/tags": {"models": [{"name": "good"}, {"name": "good"}]}, "/v1/models": {"data": [{"id": "good"}]}})

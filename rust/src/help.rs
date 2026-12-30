@@ -1,7 +1,6 @@
 //! Grouped CLI help, `--version`, and argparse-compatible parse errors driven by `cli_commands.json`.
 //!
 //! Python's `build_parser` is the single source of truth via `chorastra/cli_commands.json`.
-//! Valid command lines that Rust does not handle natively return `None` silently so the Python engine runs them.
 
 mod parse;
 mod render;
@@ -12,76 +11,56 @@ use std::io::{Write, stderr, stdout};
 use std::process::ExitCode;
 
 use crate::config;
-use crate::engine;
 use crate::messages::Texts;
+use crate::place;
 use crate::term::Theme;
 
 use parse::{Outcome, ParseError};
 use spec::Spec;
 
-/// Handle bare non-TTY help, `--help`/`-h` (general, complete, or subcommand), and `--version` before commands run.
-/// Returns `None` for normal commands or errors so ported commands run fast.
-pub fn handle_early(words: &[&str], tty: bool) -> Option<ExitCode> {
-    let (plain, normalized, non_plain) = normalize_plain(words);
-    if non_plain.is_empty() {
-        if !plain && tty {
-            return None;
-        }
-        let spec = Spec::load();
-        let (texts, spanish) = language_texts();
-        let theme = Theme::for_stdout(plain);
-        return Some(write_out(&render::render_root(spec, false, texts, spanish, &theme)));
-    }
-    if matches!(non_plain.as_slice(), ["--help", "all"] | ["-h", "all"] | ["all", "--help"] | ["all", "-h"]) {
-        let spec = Spec::load();
-        let (texts, spanish) = language_texts();
-        let theme = Theme::for_stdout(plain);
-        return Some(write_out(&render::render_root(spec, true, texts, spanish, &theme)));
-    }
-    if !may_trigger_help_or_version(&normalized) {
-        return None;
-    }
-    let spec = Spec::load();
-    let (texts, spanish) = language_texts();
-    match parse::inspect(spec, &normalized, texts, spanish) {
-        Outcome::ShowRootHelp => {
-            let theme = Theme::for_stdout(plain);
-            Some(write_out(&render::render_root(spec, false, texts, spanish, &theme)))
-        }
-        Outcome::ShowSubHelp { parser, summary_key } => {
-            let theme = Theme::for_stdout(plain);
-            Some(write_out(&render::render_subcommand(spec, parser, summary_key, texts, spanish, &theme)))
-        }
-        Outcome::ShowVersion => Some(write_out(&format!("chorastra {}\n", engine::version()))),
-        Outcome::Valid | Outcome::Error(_) => None,
-    }
+/// What a command line asks for.
+pub enum Reading {
+    /// Everything is said: the help, the version, or what is wrong with it.
+    Said(ExitCode),
+    /// A command to run, in the form that `Given` reads: `[command, --name=value, --name, "--", place, …]`.
+    Command { plain: bool, words: Vec<String> },
 }
 
-/// Check CLI syntax after `commands::run` returned `None`.
-/// Prints the exact Planetarium parse error and exits 2 on invalid syntax; returns `None` silently for valid lines.
-pub fn check_error(words: &[&str]) -> Option<ExitCode> {
-    let (plain, normalized, non_plain) = normalize_plain(words);
-    if non_plain.is_empty() {
+/// The help of a line without a command, before the terminal of the console opens. Nothing for the other lines.
+pub fn handle_early(words: &[&str], tty: bool) -> Option<ExitCode> {
+    let (plain, _, non_plain) = normalize_plain(words);
+    let all = matches!(non_plain.as_slice(), ["--help", "all"] | ["-h", "all"] | ["all", "--help"] | ["all", "-h"]);
+    if !all && (!non_plain.is_empty() || !plain && tty) {
         return None;
     }
+    let (texts, spanish) = language_texts();
+    Some(write_out(&render::render_root(Spec::load(), all, texts, spanish, &Theme::for_stdout(plain))))
+}
+
+/// Read a command line, and answer it when there is nothing to run.
+pub fn read(words: &[&str]) -> Reading {
+    let (plain, normalized, _) = normalize_plain(words);
     let spec = Spec::load();
     let (texts, spanish) = language_texts();
-    match parse::inspect(spec, &normalized, texts, spanish) {
+    Reading::Said(match parse::inspect(spec, &normalized, texts, spanish) {
+        Outcome::Valid(words) => return Reading::Command { plain, words },
         Outcome::Error(ParseError { parser, message }) => {
-            let theme = Theme::for_stderr(plain);
-            let rendered = render::render_error(spec, parser, &message, spanish, &theme);
-            Some(write_err(&rendered))
+            write_err(&render::render_error(spec, parser, &message, spanish, &Theme::for_stderr(plain)))
         }
-        Outcome::ShowRootHelp => {
-            let theme = Theme::for_stdout(plain);
-            Some(write_out(&render::render_root(spec, false, texts, spanish, &theme)))
-        }
+        Outcome::ShowRootHelp => write_out(&render::render_root(spec, false, texts, spanish, &Theme::for_stdout(plain))),
         Outcome::ShowSubHelp { parser, summary_key } => {
-            let theme = Theme::for_stdout(plain);
-            Some(write_out(&render::render_subcommand(spec, parser, summary_key, texts, spanish, &theme)))
+            write_out(&render::render_subcommand(spec, parser, summary_key, texts, spanish, &Theme::for_stdout(plain)))
         }
-        Outcome::ShowVersion => Some(write_out(&format!("chorastra {}\n", engine::version()))),
-        Outcome::Valid => None,
+        Outcome::ShowVersion => write_out(&format!("chorastra {}\n", place::version())),
+    })
+}
+
+/// The words of a command without its name, in the form that `Given` reads. Nothing for a line that is not right.
+pub fn understood(words: &[&str]) -> Option<Vec<String>> {
+    let (_, normalized, _) = normalize_plain(words);
+    match parse::inspect(Spec::load(), &normalized, Texts::of("en"), false) {
+        Outcome::Valid(mut words) => Some(words.split_off(1)),
+        _ => None,
     }
 }
 
@@ -100,30 +79,6 @@ fn normalize_plain<'a>(words: &[&'a str]) -> (bool, Vec<&'a str>, Vec<&'a str>) 
     }
     let non_plain: Vec<&'a str> = normalized.iter().copied().filter(|&word| word != "--plain").collect();
     (plain, normalized, non_plain)
-}
-
-/// Fast pre-filter so normal commands skip loading `cli_commands.json` on the early path.
-fn may_trigger_help_or_version(words: &[&str]) -> bool {
-    for &word in words {
-        if word == "--" {
-            break;
-        }
-        if word == "-h" {
-            return true;
-        }
-        if let Some(long) = word.strip_prefix("--") {
-            let head = long.split('=').next().unwrap_or(long);
-            if !head.is_empty() && ("help".starts_with(head) || "version".starts_with(head)) {
-                return true;
-            }
-        } else if let Some(short) = word.strip_prefix('-')
-            && !short.is_empty()
-            && short.starts_with('h')
-        {
-            return true;
-        }
-    }
-    false
 }
 
 fn language_texts() -> (&'static Texts, bool) {
@@ -171,5 +126,36 @@ mod tests {
         let (plain_after, norm_after, _) = normalize_plain(&["ask", "--", "--plain"]);
         assert!(!plain_after);
         assert_eq!(norm_after, vec!["ask", "--", "--plain"]);
+    }
+
+    #[test]
+    fn a_line_is_written_again_in_one_form() {
+        let read = |words: &[&str]| understood(words).map(|words| words.join("|"));
+        for (words, form) in [
+            (&["list"][..], ""),
+            (&["list", "-n5", "--pendin"], "-n=5|--pending"),
+            (&["list", "-n", "-5"], "-n=-5"),
+            (&["ask", "-pclaude", "- hello", "--mem"], "--provider=claude|--memory|--|- hello"),
+            (&["ask", "x", "--memory", "web", "--and=--y=1"], "--memory=web|--and=--y=1|--|x"),
+            (&["ask", "x", "--memory="], "--memory=|--|x"),
+            (&["ask", "--", "--json"], "--|--json"),
+            (&["ask", "-1.5.2 y"], "--|-1.5.2 y"),
+            (&["buscar", ""], "--|"),
+            (&["plan", "a", "--", "--b", "--"], "--|a|--b|--"),
+        ] {
+            assert_eq!(read(words).as_deref(), Some(form), "{words:?}");
+        }
+        for wrong in [
+            &["list", "--"][..],
+            &["ask", "x", "-ñ"],
+            &["ask", "x", "-é=1"],
+            &["list", "-"],
+            &["list", "--pend"],
+            &["nothing"],
+            &["ask"],
+            &[],
+        ] {
+            assert_eq!(read(wrong), None, "{wrong:?}");
+        }
     }
 }

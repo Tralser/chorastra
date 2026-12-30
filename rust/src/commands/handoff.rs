@@ -11,9 +11,9 @@ use super::{print, shown};
 use crate::clean::Cleaner;
 use crate::clock::{now, plain_minute};
 use crate::db::Cell;
-use crate::engine;
 use crate::json::object;
 use crate::outcome::{Answer, Defer, Stop};
+use crate::place;
 use crate::send::files::git;
 use crate::session::Session;
 use crate::term::{Theme, Tone};
@@ -28,10 +28,10 @@ pub fn handoff(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     let writes = match words {
         [] => false,
         ["--write"] => true,
-        _ => return Err(Stop::Defer),
+        _ => return Err(Stop::defer()),
     };
     let session = Session::open_checked(home)?;
-    let checkout = engine::package_root().filter(|root| root.join(".git").exists() && root.join("pyproject.toml").is_file());
+    let checkout = place::checkout().filter(|root| root.join(".git").exists() && root.join("pyproject.toml").is_file());
     let checkout = checkout.and_then(|root| std::path::absolute(root).ok());
     let folder = checkout.clone().or_else(|| std::env::current_dir().ok()).defer()?;
     let text = Cleaner::new(home).defer()?.clean(&written(&session, &folder).defer()?);

@@ -3,31 +3,27 @@
 use std::fs;
 use std::path::Path;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::commands::projects::split;
 use crate::db::Cell;
+use crate::outcome::Defer;
 use crate::send::{hash, project, store};
-use crate::server::http::Response;
 use crate::{brief, chats, disk, json, knowledge, text};
 
 const INSTRUCTIONS_MAX: usize = 20_000;
 
 pub fn about(home: &Path, project: &str) -> super::ApiAnswer<Value> {
     let texts = crate::messages::Texts::of(crate::config::language(home));
-    chats::check_name(home, project, "err_project").map_err(super::ApiErr::from_stop)?;
-    let instructions =
-        project::read(&project::folder(home, project).join("instrucciones.md")).ok_or(super::ApiErr::Defer)?.unwrap_or_default();
-    let folder = project::knowledge_folder_checked(home, project).map_err(super::ApiErr::from_stop)?;
+    chats::check_name(home, project, "err_project")?;
+    let instructions = project::read(&project::folder(home, project).join("instrucciones.md")).defer()?.unwrap_or_default();
+    let folder = project::knowledge_folder_checked(home, project)?;
     let files = if folder.is_dir() { knowledge::list(&folder).map_err(|e| super::ApiErr::unexpected(texts, e))? } else { Vec::new() };
     let knowledge: Vec<Value> =
         files.into_iter().map(|(name, bytes)| json!({"nombre": name, "bytes": bytes.len(), "sha256_16": hash::short(&bytes)})).collect();
-    let brief_text = brief::text(home, project).ok_or(super::ApiErr::Defer)?;
-    let history: Vec<Value> = brief::versions(home, project)
-        .ok_or(super::ApiErr::Defer)?
-        .into_iter()
-        .map(|(version, length)| json!({"version": version, "chars": length}))
-        .collect();
+    let brief_text = brief::text(home, project).defer()?;
+    let history: Vec<Value> =
+        brief::versions(home, project).defer()?.into_iter().map(|(version, length)| json!({"version": version, "chars": length})).collect();
     Ok(json!({
         "project": project,
         "instrucciones": instructions,
@@ -37,13 +33,8 @@ pub fn about(home: &Path, project: &str) -> super::ApiAnswer<Value> {
     }))
 }
 
-pub fn instruct(home: &Path, body: &[u8]) -> Option<Response> {
-    super::to_response(instruct_inner(home, body))
-}
-
-fn instruct_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
+pub fn instruct(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value> {
     let texts = crate::messages::Texts::of(crate::config::language(home));
-    let asked: Value = serde_json::from_slice(body).ok().ok_or(super::ApiErr::Defer)?;
     let (Some(project), Some(instructions)) =
         (asked.get("project").and_then(Value::as_str), asked.get("instrucciones").and_then(Value::as_str))
     else {
@@ -53,7 +44,7 @@ fn instruct_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
     if length > INSTRUCTIONS_MAX {
         return Err(super::ApiErr::bad(texts, "err_instructions_size", &[("limit", &INSTRUCTIONS_MAX.to_string())]));
     }
-    chats::check_name(home, project, "err_project").map_err(super::ApiErr::from_stop)?;
+    chats::check_name(home, project, "err_project")?;
     let path = project::folder(home, project).join("instrucciones.md");
     if instructions.is_empty() {
         if path.is_file() {
@@ -65,14 +56,9 @@ fn instruct_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
     Ok(json!({"ok": true, "chars": length}))
 }
 
-pub fn change_chat(home: &Path, body: &[u8]) -> Option<Response> {
-    super::to_response(change_chat_inner(home, body))
-}
-
-fn change_chat_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
+pub fn change_chat(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value> {
     let texts = crate::messages::Texts::of(crate::config::language(home));
-    let asked: Value = serde_json::from_slice(body).ok().ok_or(super::ApiErr::Defer)?;
-    let fields = asked.as_object().ok_or(super::ApiErr::Defer)?;
+    let fields = asked;
     let (Some(project), Some(chat)) = (fields.get("project").and_then(Value::as_str), fields.get("session").and_then(Value::as_str)) else {
         return Err(super::ApiErr::bad(texts, "err_chat_request", &[]));
     };
@@ -82,7 +68,7 @@ fn change_chat_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
     let check_names = || {
         chats::check_name(home, project, "err_project")
             .and_then(|()| chats::check_name(home, chat, "err_chat"))
-            .map_err(super::ApiErr::from_stop)
+            .map_err(super::ApiErr::from)
     };
     let session = super::open_session(home)?;
     // Apply fields sequentially to match Python side effects if a later field is invalid.
@@ -121,11 +107,9 @@ fn change_chat_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
         .query("SELECT title, pinned, estado FROM session_meta WHERE project = ? AND session = ?", &[Cell::from(project), Cell::from(chat)])
         .map_err(|e| super::ApiErr::unexpected(texts, e))?;
     let (current_title, current_pinned, current_state) = match rows.first() {
-        Some(row) => (
-            json::from_cell(row.first().ok_or(super::ApiErr::Defer)?).ok_or(super::ApiErr::Defer)?,
-            row.get(1).ok_or(super::ApiErr::Defer)?.int() != 0,
-            json::from_cell(row.get(2).ok_or(super::ApiErr::Defer)?).ok_or(super::ApiErr::Defer)?,
-        ),
+        Some(row) => {
+            (json::from_cell(row.first().defer()?).defer()?, row.get(1).defer()?.int() != 0, json::from_cell(row.get(2).defer()?).defer()?)
+        }
         None => (Value::Null, false, Value::Null),
     };
     Ok(json!({
@@ -138,13 +122,8 @@ fn change_chat_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
 }
 
 /// Go on from a turn in another chat.
-pub fn fork(home: &Path, body: &[u8]) -> Option<Response> {
-    super::to_response(fork_inner(home, body))
-}
-
-fn fork_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
+pub fn fork(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value> {
     let texts = crate::messages::Texts::of(crate::config::language(home));
-    let asked: Value = serde_json::from_slice(body).ok().ok_or(super::ApiErr::Defer)?;
     let (Some(project), Some(chat), Some(task), Some(with_it)) = (
         asked.get("project").and_then(Value::as_str),
         asked.get("session").and_then(Value::as_str),
@@ -160,7 +139,7 @@ fn fork_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
         return Err(super::ApiErr::bad(texts, "err_task", &[]));
     }
     let session = super::open_session(home)?;
-    let turns = chats::turns(&session.db, project, chat).ok_or(super::ApiErr::Defer)?;
+    let turns = chats::turns(&session.db, project, chat).defer()?;
     if !turns.iter().any(|turn| turn.row[0].text() == task) {
         return Err(super::ApiErr::bad(texts, "err_not_a_turn", &[("task", task), ("project", project), ("session", chat)]));
     }
@@ -170,13 +149,8 @@ fn fork_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
 }
 
 /// Take finished work off the list of today. The chats, copies and changes stay as they are.
-pub fn dismiss(home: &Path, body: &[u8]) -> Option<Response> {
-    super::to_response(dismiss_inner(home, body))
-}
-
-fn dismiss_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
+pub fn dismiss(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value> {
     let texts = crate::messages::Texts::of(crate::config::language(home));
-    let asked: Value = serde_json::from_slice(body).ok().ok_or(super::ApiErr::Defer)?;
     let Some(items) = asked.get("dismiss").and_then(Value::as_array).filter(|items| !items.is_empty()) else {
         return Err(super::ApiErr::bad(texts, "err_task", &[]));
     };
@@ -194,15 +168,15 @@ fn dismiss_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
         let Some(row) = rows.first() else {
             continue;
         };
-        let meta = json::object(row.first().ok_or(super::ApiErr::Defer)?).ok_or(super::ApiErr::Defer)?;
+        let meta = json::object(row.first().defer()?).defer()?;
         if json::is_set(meta.get("duel")) {
-            let duel = duel_cell(meta.get("duel").ok_or(super::ApiErr::Defer)?).ok_or(super::ApiErr::Defer)?;
+            let duel = duel_cell(meta.get("duel").defer()?).defer()?;
             let matches = session
                 .db
                 .query("SELECT id FROM tasks WHERE json_extract(meta,'$.duel')=?", &[duel])
                 .map_err(|e| super::ApiErr::unexpected(texts, e))?;
             for matched in matches {
-                targets.push(matched.first().ok_or(super::ApiErr::Defer)?.text().to_owned());
+                targets.push(matched.first().defer()?.text().to_owned());
             }
         } else {
             targets.push(task.to_owned());

@@ -1,5 +1,6 @@
-//! The three outcomes of a command or guarded helper: done, refused with a reason, or unknown to Rust.
+//! How a command or one of its steps ends: done, or stopped with a reason.
 
+use std::panic::Location;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -13,17 +14,35 @@ use crate::messages::Texts;
 pub enum Stop {
     /// A known policy refusal, with the exact localized reason for the user (exit code 2).
     Refuse(String),
-    /// Outside what Rust handles cleanly; hand off untouched to the Python engine.
-    Defer,
+    /// Something that this program does not expect, and where it met it.
+    Defer(&'static Location<'static>),
 }
 
-/// Done (`Ok`), refused with a reason (`Err(Stop::Refuse)`), or unknown (`Err(Stop::Defer)`).
+/// Done, or why not.
 pub type Answer<T = String> = Result<T, Stop>;
 
 impl Stop {
+    #[track_caller]
+    pub fn defer() -> Self {
+        Self::Defer(Location::caller())
+    }
+
+    /// The reason in words. For something unexpected, the place in this program that a report should name.
+    pub fn why(self, texts: &Texts) -> String {
+        match self {
+            Self::Refuse(why) => why,
+            Self::Defer(at) => texts.with("err_unexpected", &[("detail", &at.to_string())]),
+        }
+    }
+
     /// Refuse with a catalog message in the given language.
     pub fn refuse(texts: &Texts, key: &str, fields: &[(&str, &str)]) -> Self {
         Self::Refuse(if fields.is_empty() { texts.get(key).to_owned() } else { texts.with(key, fields) })
+    }
+
+    /// The computer did not do what this program needs.
+    pub fn failed(texts: &Texts, error: impl std::fmt::Display) -> Self {
+        Self::refuse(texts, "err_unexpected", &[("detail", &error.to_string())])
     }
 
     /// Refuse using the installation language (matching Python's `messages.text(key, **kw)` without `cfg`).
@@ -32,35 +51,35 @@ impl Stop {
     }
 }
 
-/// Turn an `Option` or `Result` into `Answer`, deferring to Python on absence or error.
+/// Turn what should be there into an `Answer`, which remembers the place of the program that missed it.
 pub trait Defer<T> {
+    #[track_caller]
     fn defer(self) -> Answer<T>;
 }
 
 impl<T> Defer<T> for Option<T> {
+    #[track_caller]
     fn defer(self) -> Answer<T> {
-        self.ok_or(Stop::Defer)
+        match self {
+            Some(value) => Ok(value),
+            None => Err(Stop::defer()),
+        }
     }
 }
 
 impl<T, E> Defer<T> for Result<T, E> {
+    #[track_caller]
     fn defer(self) -> Answer<T> {
-        self.map_err(|_| Stop::Defer)
+        self.ok().defer()
     }
 }
 
-/// Convert a command's `Answer<ExitCode>` into `Option<ExitCode>` for `commands::run`.
-pub fn finish(answer: Answer<ExitCode>, home: &Path, plain: bool) -> Option<ExitCode> {
-    match answer {
-        Ok(code) => Some(code),
-        Err(Stop::Refuse(why)) => Some(crate::commands::refuse(&why, Texts::of(config::language(home)), plain)),
-        Err(Stop::Defer) => None,
-    }
-}
-
-/// Convert a command's `Answer<String>` into `Option<ExitCode>`, printing stdout on success.
-pub fn finish_text(answer: Answer<String>, home: &Path, plain: bool) -> Option<ExitCode> {
-    finish(answer.map(|text| crate::commands::print(&text)), home, plain)
+/// The code that a command ends with, after saying why if it could not be done.
+pub fn finish(answer: Answer<ExitCode>, home: &Path, plain: bool) -> ExitCode {
+    answer.unwrap_or_else(|stop| {
+        let texts = Texts::of(config::language(home));
+        crate::commands::refuse(&stop.why(texts), texts, plain)
+    })
 }
 
 /// Format a string identically to Python's `repr(str)`.

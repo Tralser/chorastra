@@ -9,7 +9,6 @@ import os
 import random
 import re
 import sqlite3
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -32,9 +31,9 @@ from chorastra.ui_cmds import CATALOG
 from tests.blackbox._harness import http_request
 from tests.test_rust_ask import LocalServer, install_program
 from tests.test_rust_chats import GARDEN, branch, compaction, notes, project_files, talk, together, verdicts
-from tests.test_rust_parity import RUST, fill, fill_details
+from tests.test_rust_parity import fill, fill_details
 from tests.test_rust_review import AFTER, BRIEF, FEW, World, clean, steady, write
-from tests.test_rust_server import IGNORED, ROOT, NO_ENGINE, RustServerCase
+from tests.test_rust_server import IGNORED, NO_ENGINE, RustServerCase
 from tests.test_rust_upkeep import tables
 
 PROVIDERS = sorted(registry())
@@ -423,11 +422,10 @@ class TestContext(StepsCase):
                  ask(providers=["claude", "agy", "claude", "nobody"]), ask(providers=["claude"], images=3), ask(providers=["mine"], images=1), ask("x" * 25_000, providers=["agy", "mine"]), ask(providers=["nobody"]), ask(providers=[]),
                  ask("hola", providers=["claude"], project="other"), ask("```a``` ```b```"), ask(" ñ " + "x" * 4000), ask(""), ask("write to a@b.com, @anne"), ask(data="public", prefer="local"), ask(data="other", prefer=5), ask(repo=""), ask(repo="none")]
         left = [ask("see @diff"), ask("(@file:a.md)"), ask(mode="other"), ask(project="a/b"), ask(session="a/b"), ask(session=""), ask(budget="deep"), ask(budget=5), ask(providers="claude"), ask(providers=["a"] * 9), ask(providers=[1]), ask(images=5), ask(images=True), ask(images=-1), ask(exclude=["other"]), ask(exclude="files"), ask(files=["gone"]), ask(files=files * 2), ask(files="x"), ask(prompt=None), ask(repo=5)]
-        # A mention that cannot be read is told in the answer of the engine, not refused.
-        self.compare(everything, steps, left[2:])
-        self.assertEqual(self.alone(everything, left[:2]), [503, 503])
+        # A mention that cannot be read is told in the answer, not refused.
+        self.compare(everything, [*steps, *left[:2]], left[2:])
         # Knowledge for some files only depends on the ones that are attached.
-        self.assertEqual(self.alone(together(notes(), project_files, self.attached), [ask(files=files), ask()]), [503, 200])
+        self.compare(together(notes(), project_files, self.attached), [ask(files=files), ask()])
 
     def test_nobody_can_answer(self):
         steps = [self.ask(images=1), self.ask(images=1, data="work", prefer="local"), self.ask(images=1, providers=["claude"])]
@@ -437,12 +435,6 @@ class TestContext(StepsCase):
         _, url, token = self.start(home, engine=NO_ENGINE)
         routing = json.loads(http_request(url, steps[0][0], body=steps[0][1], token=token)[1])["routing"]
         self.assertEqual((routing["ok"], routing["chosen"], len(routing["reasons"])), (False, [], 1))
-
-    def alone(self, prepare, steps) -> list:
-        home = self.home(quota_auto_s=0, local_models=[self.model()])
-        prepare(home)
-        _, url, token = self.start(home, engine=NO_ENGINE)
-        return [http_request(url, path, body=body, token=token)[0] for path, body in steps]
 
     def test_summaries_and_settings(self):
         for prepare, config in ((compaction(), {}), (branch, {"session_budget": "profundo"}), (together(project_files, notes(), lambda home: (home / "permisos.json").write_text('{"general": {"memory_budget": 700}}')), {"language": "es", "knowledge_char_budget": 90})):
@@ -469,33 +461,22 @@ os._exit({"FAIL": 1, "THREE": 3}.get(said[-1], 0))
     RECORDER += textwrap.indent(WRITE, "    ")
     PROGRAM = "import json, os, sys\nsaid = sys.argv\n" + WRITE
 
-    def said(self, steps: list, named: bool = False) -> list:
+    def said(self, steps: list) -> list:
         folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(folder.cleanup)
         (Path(folder.name) / "sitecustomize.py").write_text(self.RECORDER, encoding="utf-8")
         (Path(folder.name) / "work ñ").mkdir()
+        self.assertTrue(install_program(Path(folder.name) / "recorder", self.PROGRAM))
+        recorder = Path(folder.name) / ("recorder.exe" if os.name == "nt" else "recorder")
         both = []
         for rust in (False, True):
             home = self.home(quota_auto_s=0, language="en")
-            if rust and not named:
-                # Legacy ollama_model without local_models causes child CLI commands to defer to the Python recorder.
-                cfg = json.loads((home / "config.json").read_text(encoding="utf-8"))
-                cfg.pop("local_models", None)
-                cfg["ollama_model"] = "m"
-                (home / "config.json").write_text(json.dumps(cfg), encoding="utf-8")
             write(home / "adjuntos", {"0123456789abcdef.png": b"x", "00000000000000aa.webp": b"x", "00000000000000ff/a ñ.txt": b"x", "00000000000000ee/b.txt": b"x", "00000000000000dd/c": b"x", "00000000000000dd/d": b"x"})
             Store(home / "chorastra.db")
             out = home / "said"
             out.touch()
-            program = Path(folder.name) / "chorastra.exe" if rust and named else RUST
-            if program != RUST:
-                shutil.copy(RUST, program)
-            with patch.dict(os.environ, {"PYTHONPATH": folder.name, "SAID": str(out)}):
-                _, url, token = self.start(home, rust=rust, program=program)
-            if program != RUST:
-                # A server that needs its providers cannot have unusable settings: the program that its commands find is changed.
-                program.rename(program.with_name("server.exe"))
-                self.assertTrue(install_program(program, self.PROGRAM))
+            with patch.dict(os.environ, {"PYTHONPATH": folder.name, "SAID": str(out), "CHORASTRA_TEST_COMMAND": str(recorder)}):
+                _, url, token = self.start(home, rust=rust)
             answers = []
             for path, body in steps:
                 before = len(out.read_text(encoding="utf-8").splitlines())
@@ -505,7 +486,6 @@ os._exit({"FAIL": 1, "THREE": 3}.get(said[-1], 0))
             both.append(answers)
         return both
 
-    @unittest.skipUnless(os.name == "nt", "Only Windows keeps the first name of a running program")
     def test_every_command_of_the_table(self):
         given = {"task": "T-1", "attempt": "A-1", "name": "web ñ", "int": 7, "bool": True, "area": "--two\nlines ñ", "text": " --a text ", "folder": "<work>"}
         def value(field):
@@ -529,7 +509,7 @@ os._exit({"FAIL": 1, "THREE": 3}.get(said[-1], 0))
         act = lambda name, confirm=True, **args: ("/api/run", {"id": name, "args": args, "confirm": confirm})
         steps += [act("ask", prompt="x", model="m", provider=["agy"]), act("agente", carpeta="<work>", tarea_txt="x"), act("list", n="12"), act("list", n="", pendientes=False, desde=None), act("orchestrator", cadena="claude\nagy"), act("plan", objetivo="runs"), act("orchestrator", cadena=[" "]), act("init", False, carpeta="<work>"), act("init", False, carpeta="<work>", aprobar="a.txt"), act("agent", carpeta="<work>/../work ñ", tarea_txt="x"), act("follow", False, tarea="T-1", op="compare"), ("/api/run", {"id": "today"}), ("/api/run", {"id": "today", "args": None})]
         left += [act("ask", prompt="x", model="m"), act("ask", prompt="x", model="m", provider=["agy", "claude"]), act("plan", objetivo=" run x"), act("nothing"), act("list", other=1), act("list", n=10_000_001), act("list", n="1.5"), act("show", tarea="T-" + "x" * 41), act("search", texto="x" * 501), act("ask", prompt="x" * 20_001), act("ask", prompt="x", y=["a"] * 13), act("plan-run", tarea="T-1", paso=["x"]), act("brief", accion="view"), ("/api/run", {"args": {}}), ("/api/run", {"id": "today", "args": [1]})]
-        python, rust = self.said([*steps, *left], named=True)
+        python, rust = self.said([*steps, *left])
         for at, (step, one, other) in enumerate(zip((*steps, *left), python, rust, strict=True)):
             with self.subTest(step=str(step)[:300]):
                 if at < len(steps):
@@ -549,17 +529,17 @@ os._exit({"FAIL": 1, "THREE": 3}.get(said[-1], 0))
         act = lambda name, **args: ("/api/run", {"id": name, "args": args})
         folder = str(Path(__file__).parent)
         steps = [("/api/commands", None), act("agent", carpeta=folder, tarea_txt="x" * 999, provider="claude"), act("agent", carpeta=folder, tarea_txt="x"), act("duel", folder=folder, task="ñ", provider=["claude", "agy", "mine"]), act("plan", objetivo="x"), act("plan", objetivo="x", project="own", cadena=["agy"]), act("plan", objetivo="x", project="own"),
-                 act("reassign", tarea="T-1", to="codex"), act("approve-plan", tarea="T-1"), act("plan-run", tarea="T-1"), act("delegate", repo=folder, file="a", function="f", instruction="x", provider=["mine"])]
-        left = [act("follow", tarea="T-1", op="critique", by="claude"), act("delegate", repo=folder, file="a", function="f", instruction="x", tests="python -m unittest")]
+                 act("reassign", tarea="T-1", to="codex"), act("approve-plan", tarea="T-1"), act("plan-run", tarea="T-1"), act("delegate", repo=folder, file="a", function="f", instruction="x", provider=["mine"]),
+                 act("follow", tarea="T-1", op="critique", by="claude"), act("delegate", repo=folder, file="a", function="f", instruction="x", tests="python -m unittest")]
         for language in ("en", "es"):
             home = self.home(quota_auto_s=0, language=language, local_models=TestSettings.LOCAL)
             measured(home)
             (home / "orquestacion.json").write_text('{"own": {"cadena": ["claude"], "ejecutores": ["agy"]}}')
             servers = [self.start(home, rust=rust, engine=NO_ENGINE if rust else sys.executable) for rust in (False, True)]
-            for path, body in (*steps, *left):
+            for path, body in steps:
                 with self.subTest(language=language, body=str(body)[:200]):
                     python, rust = (http_request(url, path, body=body, token=token)[:2] for _, url, token in servers)
-                    self.assertEqual(rust[0] if (path, body) in left else rust, 503 if (path, body) in left else python)
+                    self.assertEqual(rust, python)
                     self.assertEqual(python[0], 200)
 
     def test_the_same_commands(self):
@@ -712,6 +692,10 @@ class TestCommandLogs(RustServerCase):
         bins.mkdir()
         install_program(bins / "codex", "import sys\nsys.exit(0)\n")
         (Path(folder.name) / "sitecustomize.py").write_text(self.HOOK, encoding="utf-8")
+        first, body = self.HOOK.split("said = ", 1)
+        program = first + 'said = ["chorastra", *sys.argv[1:]]\n' + body.split("\n", 1)[1]
+        self.assertTrue(install_program(Path(folder.name) / "recorder", program))
+        recorder = Path(folder.name) / ("recorder.exe" if os.name == "nt" else "recorder")
         home = self.home(quota_auto_s=0, language=language, allow_commercial=True)
         store = Store(home / "chorastra.db")
         now = time.time()
@@ -724,7 +708,7 @@ class TestCommandLogs(RustServerCase):
         if setup is not None:
             setup(home, Path(folder.name))
         path_env = f"{bins}{os.pathsep}{os.environ.get('PATH', '')}"
-        with patch.dict(os.environ, {"PYTHONPATH": folder.name, "CMD_LOG_SIGNALS": str(signals), "PATH": path_env}):
+        with patch.dict(os.environ, {"PYTHONPATH": folder.name, "CMD_LOG_SIGNALS": str(signals), "PATH": path_env, "CHORASTRA_TEST_COMMAND": str(recorder)}):
             proc, url, token = self.start(home, rust=is_rust)
         return proc, url, token, home, signals
 

@@ -6,8 +6,9 @@ use serde_json::{Map, Value, json};
 
 use super::{commands, requests};
 use crate::db::Cell;
-use crate::json::{is_set, line};
-use crate::server::http::Response;
+use crate::json::line;
+use crate::outcome::Defer;
+use crate::outcome::py_text;
 use crate::server::later::LaterSender;
 use crate::session::Session;
 use crate::{chats, clock, plans, send};
@@ -16,19 +17,12 @@ const MAX_WAITING: i64 = 20;
 const MAX_AHEAD_SECONDS: f64 = 14.0 * 86_400.0;
 const MARGIN_SECONDS: f64 = 60.0;
 
-pub fn act(home: &Path, body: &[u8], sender: &LaterSender) -> Option<Response> {
-    super::to_response(act_inner(home, body, sender))
-}
-
-fn act_inner(home: &Path, body: &[u8], sender: &LaterSender) -> super::ApiAnswer<Value> {
-    let Value::Object(payload) = serde_json::from_slice(body).ok().ok_or(super::ApiErr::Defer)? else {
-        return Err(super::ApiErr::Defer);
-    };
+pub fn act(home: &Path, payload: &Map<String, Value>, sender: &LaterSender) -> super::ApiAnswer<Value> {
     let session = super::open_session(home)?;
     match payload.get("action").and_then(Value::as_str) {
-        Some("add") => add(&session, home, &payload),
-        Some("cancel") => cancel(&session, &payload),
-        Some("now") => send_now(&session, home, &payload, sender),
+        Some("add") => add(&session, home, payload),
+        Some("cancel") => cancel(&session, payload),
+        Some("now") => send_now(&session, home, payload, sender),
         _ => Err(super::ApiErr::bad(session.texts, "later_err_action", &[])),
     }
 }
@@ -58,12 +52,8 @@ fn add(session: &Session, home: &Path, payload: &Map<String, Value>) -> super::A
         "duel" => "task",
         _ => "tarea_txt",
     };
-    let objective = match message.get(field) {
-        Some(Value::String(text)) => text.as_str(),
-        other if !is_set(other) => "",
-        _ => return Err(super::ApiErr::Defer),
-    };
-    let seconds = due.as_f64().ok_or(super::ApiErr::Defer)?;
+    let objective = py_text(message.get(field));
+    let seconds = due.as_f64().defer()?;
     let due_cell = || due.as_i64().map_or(Cell::Real(seconds), Cell::Int);
     let identifier = send::store::change(&session.db, || {
         let rows = session.db.query("SELECT count(*) FROM scheduled WHERE state='waiting'", &[])?;
@@ -78,7 +68,7 @@ fn add(session: &Session, home: &Path, payload: &Map<String, Value>) -> super::A
                 Cell::from(chat),
                 Cell::from(kind),
                 Cell::Text(line(body_value)),
-                Cell::from(objective),
+                Cell::Text(objective.clone()),
                 provider.map_or(Cell::Null, Cell::from),
                 due_cell(),
                 due_cell(),
@@ -140,7 +130,7 @@ fn validate_command(session: &Session, home: &Path, kind: &str, message: &Map<St
     if !matches!(kind, "plan" | "agent" | "duel") {
         return Err(super::ApiErr::bad(session.texts, "later_err_kind", &[]));
     }
-    let providers = plans::providers_checked(session, home).map_err(super::ApiErr::from_stop)?;
+    let providers = plans::providers_checked(session, home)?;
     let names: Vec<&str> = providers.iter().map(|provider| provider.name.as_str()).collect();
     commands::build_checked(kind, message, &names, true, None, session.texts)?;
     Ok(())

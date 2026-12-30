@@ -11,13 +11,14 @@ use serde_json::json;
 
 use super::given::Given;
 use super::review::{broken, plain};
-use super::{bundle, print, settings::usual};
+use super::{bundle, print, settings::usual, typed_in};
 use crate::chats::{PROJECT, SESSION, about, check_name, is_name, pin, rename, text, turns};
 use crate::clean::Cleaner;
 use crate::clock::now;
 use crate::db::{Cell, Db, Error};
 use crate::disk;
 use crate::knowledge;
+use crate::messages::Texts;
 use crate::outcome::{Answer, Defer, Stop, py_repr_str};
 use crate::send::files::{Rules, has_secret, real};
 use crate::send::project::{folder, knowledge_folder_checked, read};
@@ -77,10 +78,26 @@ fn read_knowledge_source(home: &Path, project: &str, named: &str, rules: &Rules)
     }
     check_name(home, project, "err_project")?;
     let _ = knowledge_folder_checked(home, project)?;
-    if src_name.contains(':') {
-        return Err(Stop::Defer);
+    // On Windows it would be a part of another file.
+    if cfg!(windows) && src_name.contains(':') {
+        return Err(Stop::install(home, "err_not_file", &[("path", named)]));
     }
     Ok((src_name, raw))
+}
+
+/// The text of a file that the user names.
+fn source_text(named: &str, home: &Path, texts: &Texts) -> Answer<String> {
+    let path = Path::new(if named.is_empty() { "." } else { named });
+    let refuse = |key| Err(Stop::install(home, key, &[("path", &path.to_string_lossy())]));
+    if !path.exists() {
+        return refuse("err_source_missing");
+    }
+    if !path.is_file() {
+        return refuse("err_not_file");
+    }
+    let raw = std::fs::read(path).map_err(|error| Stop::failed(texts, error))?;
+    let text = String::from_utf8(raw).map_err(|_| Stop::install(home, "err_file_utf8", &[]))?;
+    Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
 }
 
 fn is_valid_knowledge_name(name: &str) -> bool {
@@ -106,7 +123,7 @@ pub fn project(words: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> 
         ("--yes", "yes", false),
         ("--si", "yes", false),
     ];
-    let given = Given::parse_raw(words, 1..=1, &known).defer()?;
+    let given = Given::parse(words, 1..=1, &known).defer()?;
     let project = given.places[0];
     let session = Session::open_checked(home)?;
     let theme = Theme::for_stdout(is_plain);
@@ -116,17 +133,11 @@ pub fn project(words: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> 
     if let Some(from) = given.one("import").filter(|s| !s.is_empty()) {
         return bundle::read(project, from, &session, home, &theme);
     }
-    if given.one("instructions") == Some("-") {
-        return Err(Stop::Defer);
-    }
     let adds: Vec<&str> = given.all("add").collect();
     let removes: Vec<&str> = given.all("remove").collect();
-    // Pre-read instructions source so missing/unreadable file errors (Python OSError, exit 1) defer before writing.
     let new_inst = match given.one("instructions") {
-        Some(path) => {
-            let text = read(Path::new(path)).defer()?.defer()?;
-            Some(text)
-        }
+        Some("-") => Some(typed_in(session.texts)?),
+        Some(path) => Some(source_text(path, home, session.texts)?),
         None => None,
     };
     let rules = if !adds.is_empty() { Some(Rules::read_checked(home)?) } else { None };
@@ -238,15 +249,15 @@ pub fn chat(words: &[&str], home: &Path, is_plain: bool) -> Answer<String> {
         ("--include", "include", false),
         ("--incluir", "include", false),
     ];
-    let given = Given::parse_raw(words, 2..=2, &known).defer()?;
+    let given = Given::parse(words, 2..=2, &known).defer()?;
     let pin_flags = ["pin", "fijar", "unpin", "desfijar"].iter().filter(|k| given.has(k)).count();
     if pin_flags > 1 {
-        return Err(Stop::Defer);
+        return Err(Stop::defer());
     }
     let session = Session::open_checked(home)?;
     let (db, texts) = (&session.db, session.texts);
     if !db.columns("session_meta").iter().any(|name| name == "estado") {
-        return Err(Stop::Defer);
+        return Err(Stop::defer());
     }
     let (project, chat) = (given.places[0], given.places[1]);
     let title = given.one("title").filter(|t| !t.is_empty());
@@ -255,7 +266,7 @@ pub fn chat(words: &[&str], home: &Path, is_plain: bool) -> Answer<String> {
     let export = given.one("export").filter(|p| !p.is_empty()).map(|p| usual(Path::new(p)));
     let branch = given.one("branch").filter(|t| !t.is_empty());
     if export.is_some() && Cleaner::new(home).is_none() {
-        return Err(Stop::Defer);
+        return Err(Stop::defer());
     }
     let theme = Theme::for_stdout(is_plain);
     let mut head = vec![theme.header(texts.get("cli_chat_title"), &format!("{project}/{chat}")), String::new()];
@@ -281,8 +292,8 @@ pub fn chat(words: &[&str], home: &Path, is_plain: bool) -> Answer<String> {
         check_name(home, project, "err_project")?;
         check_name(home, chat, "err_chat")?;
         let exported = text(&session, home, project, chat).defer()?;
-        let mut file = OpenOptions::new().write(true).create_new(true).open(path).defer()?;
-        file.write_all(exported.as_bytes()).defer()?;
+        let mut file = OpenOptions::new().write(true).create_new(true).open(path).map_err(|error| Stop::failed(texts, error))?;
+        file.write_all(exported.as_bytes()).map_err(|error| Stop::failed(texts, error))?;
         let detail = texts.with("cli_chat_exported", &[("path", &path.to_string_lossy())]);
         head.extend(theme.row(&theme.icon(Icon::Local), "", &detail, &plain(Tone::Cyan)));
     }

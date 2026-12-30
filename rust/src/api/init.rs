@@ -8,28 +8,23 @@ use serde_json::{Map, Value, json};
 use crate::assistant::{self, ApplyError, Diagnosis};
 use crate::config;
 use crate::messages::Texts;
+use crate::outcome::Defer;
 use crate::send::files::{Rules, real};
-use crate::server::http::Response;
 use crate::text::is_space;
 
 /// GET `/api/project-init?path=...`: diagnose an existing, non-protected folder.
 pub fn diagnose(home: &Path, folder: &str) -> super::ApiAnswer<Value> {
-    config::checked(home).map_err(super::ApiErr::from_stop)?;
+    config::checked(home)?;
     let texts = Texts::of(config::language(home));
     let (root, _rules) = allowed_folder_checked(home, folder, texts)?;
-    let diag = assistant::diagnose(&root, texts).ok_or(super::ApiErr::Defer)?;
+    let diag = assistant::diagnose(&root, texts).defer()?;
     Ok(payload(&diag, texts))
 }
 
 /// POST `/api/project-init`: re-diagnose, apply explicitly confirmed proposals, and return a fresh diagnosis.
-pub fn apply(home: &Path, body: &[u8]) -> Option<Response> {
-    super::to_response(apply_inner(home, body))
-}
-
-fn apply_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
-    config::checked(home).map_err(super::ApiErr::from_stop)?;
+pub fn apply(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value> {
+    config::checked(home)?;
     let texts = Texts::of(config::language(home));
-    let asked: Map<String, Value> = serde_json::from_slice(body).ok().ok_or(super::ApiErr::Defer)?;
     if asked.get("confirm") != Some(&Value::Bool(true)) {
         return Err(super::ApiErr::bad(texts, "init_err_confirm", &[]));
     }
@@ -43,14 +38,13 @@ fn apply_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
     };
 
     // Never trust proposals sent by the client: diagnose fresh right before writing.
-    let diag = assistant::diagnose(&root, texts).ok_or(super::ApiErr::Defer)?;
+    let diag = assistant::diagnose(&root, texts).defer()?;
     if approved.iter().any(|n| !diag.proposals.iter().any(|prop| prop.n == *n)) {
         return Err(super::ApiErr::bad(texts, "init_err_approved", &[]));
     }
 
     let outcomes = match assistant::apply(&root, &diag, &approved, &rules, texts) {
         Ok(outcomes) => outcomes,
-        Err(ApplyError::HandOver) => return Err(super::ApiErr::Defer),
         Err(ApplyError::Policy(why)) => return Err(super::ApiErr::Http(400, why)),
         Err(ApplyError::Io(why)) => return Err(super::ApiErr::unexpected(texts, why)),
     };
@@ -67,11 +61,11 @@ fn allowed_folder_checked(home: &Path, folder: &str, texts: &Texts) -> super::Ap
     if folder.trim_matches(is_space).is_empty() || folder.contains('\0') {
         return Err(bad());
     }
-    let candidate = assistant::expand_user(folder).ok_or(super::ApiErr::Defer)?;
+    let candidate = assistant::expand_user(folder);
     let Some(root) = real(&candidate).filter(|p| p.is_dir()) else {
         return Err(bad());
     };
-    let rules = Rules::read_checked(home).map_err(super::ApiErr::from_stop)?;
+    let rules = Rules::read_checked(home)?;
     if !rules.allows(&root) {
         return Err(bad());
     }

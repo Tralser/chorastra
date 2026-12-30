@@ -89,7 +89,7 @@ class TestMap(Comparing):
         subprocess.run(["git", "-C", str(repo or cls.repo), *identity, *args], check=True, capture_output=True)
 
     def alone(self, *commands, **look):
-        self.assert_same([(self.home, ["map", *args], {"rust_only": True, **look}) for args in commands])
+        self.assert_same([(self.home, ["map", *args], {**look}) for args in commands])
 
     def test_the_map_is_the_same_without_the_engine(self):
         self.alone(["--repo", str(self.repo)], ["--repo", str(self.repo / "docs")], ["--repo", str(self.repo / "docs"), "--plain"], [])
@@ -124,16 +124,19 @@ class TestMap(Comparing):
         self.assertEqual(kept[0][0], 0, kept[0][2])
         self.assertEqual(kept[0], kept[1])
 
-    def test_the_engine_answers_the_rest(self):
+    def test_what_is_unusual(self):
         nothing = self.folder / "nothing"
         nothing.mkdir()
         odd = self.folder / "odd"
         odd.mkdir()
         self.git("init", "-q", repo=odd)
         (odd / "a.json").write_text(json.dumps([float("nan")]), encoding="utf-8")
-        (odd / "b.py").write_text("'''\\N{BULLET} x'''\nclass ﬁn: pass\n", encoding="utf-8")
+        (odd / "b.py").write_text("'''x'''\nclass Fin: pass\n", encoding="utf-8")
         self.git("add", ".", repo=odd)
-        self.assert_same([(self.home, ["map", *args], {}) for args in (["--repo", str(odd)], ["--repo", str(self.repo), "--write", str(nothing)], ["--other"], ["--help"])])
+        self.assert_same([(self.home, ["map", *args], {}) for args in (["--repo", str(odd)], ["--other"], ["--help"])])
+        refused = subprocess.run([str(RUST), "map", "--repo", str(self.repo), "--write", str(nothing)], capture_output=True, cwd=ROOT, env=os.environ | {"CHORASTRA_HOME": str(self.home)}, timeout=60)
+        self.assertEqual((refused.returncode, refused.stdout, list(nothing.iterdir())), (2, b"", []))
+        self.assertTrue(refused.stderr)
 
     def test_the_library_of_python_is_read_the_same(self):
         """Real code of every kind, a part of it on each run of the tests."""

@@ -14,10 +14,10 @@ use crate::session::Session;
 use crate::term::{Icon, Row, Theme, Tone};
 
 pub fn backup(words: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
-    let given = Given::parse_raw(words, 0..=2, &[("--yes", "yes", false), ("--json", "json", false)]).defer()?;
+    let given = Given::parse(words, 0..=2, &[("--yes", "yes", false), ("--json", "json", false)]).defer()?;
     let action = given.places.first().copied().unwrap_or("list");
     if !matches!(action, "list" | "now" | "restore") {
-        return Err(Stop::Defer);
+        return Err(Stop::defer());
     }
     let session = Session::open_checked(home)?;
     let (texts, theme) = (session.texts, Theme::for_stdout(is_plain));
@@ -41,7 +41,7 @@ pub fn backup(words: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
             let _ = copies::prune(home);
         }
         "list" => {}
-        _ => return Err(Stop::Defer),
+        _ => return Err(Stop::defer()),
     }
     let copies = copies::all(home);
     if given.has("json") {

@@ -97,7 +97,7 @@ struct Writer {
 }
 
 impl Writer {
-    /// Nothing for settings that the engine has to explain.
+    /// Nothing for settings that cannot be right.
     fn of(session: &Session, home: &Path) -> Option<Option<Self>> {
         let setting = ["ficha_resumidor", "session_summarizer"].iter().find_map(|name| session.settings.get(*name));
         let Some(name) =
@@ -148,7 +148,7 @@ fn extended(before: &str, events: &[&Event]) -> String {
     render(&sections)
 }
 
-/// How an update went, as it is told. Nothing when the engine has to do it.
+/// How an update went, as it is told. Nothing when it could not start.
 pub fn update(session: &Session, home: &Path, project: &str) -> Option<Result<Value, Error>> {
     let nothing = || json!({"estado": "sin_eventos", "eventos": 0});
     let folder = folder(home, project);
@@ -209,7 +209,7 @@ pub fn loses_lines(text: &str) -> bool {
 }
 
 /// Save what the user wrote over the brief that was on the screen. Inside, nothing when it is no longer that one. Nothing
-/// when a line would be lost, which the engine explains.
+/// when a line would be lost.
 pub fn save_by_hand(session: &Session, home: &Path, project: &str, text: &str, before: &str) -> Option<Option<Saved>> {
     if loses_lines(text) {
         return None;

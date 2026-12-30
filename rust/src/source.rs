@@ -32,13 +32,8 @@ struct Statement {
     body: usize,
 }
 
-/// Why the reading stopped.
-enum Stop {
-    /// The file does not compile.
-    Broken,
-    /// It may be right, but it has something that is not read here.
-    Unknown,
-}
+/// The file does not compile.
+struct Broken;
 
 const PREFIXES: [&str; 11] = ["r", "u", "b", "f", "t", "br", "rb", "fr", "rf", "tr", "rt"];
 /// The words of the language, which may come next to a name.
@@ -48,26 +43,17 @@ const KEYWORDS: [&str; 39] = [
     "raise", "return", "try", "type", "while", "with", "yield",
 ];
 
-/// The outline of a file. Nothing when only the engine can tell.
-pub fn outline(text: &str) -> Option<Outline> {
-    let mut reader = Reader { text, at: 0, line: 1 };
-    let statements = match reader.statements() {
-        Ok(statements) => statements,
-        Err(Stop::Broken) => return Some(Outline::Broken),
-        Err(Stop::Unknown) => return None,
-    };
-    let purpose = match statements.first().map(|first| opening_text(text, first.start)) {
-        Some(Ok(purpose)) => purpose,
-        Some(Err(Stop::Broken)) => return Some(Outline::Broken),
-        Some(Err(Stop::Unknown)) => return None,
-        None => String::new(),
-    };
+/// The outline of a file.
+pub fn outline(text: &str) -> Outline {
+    read(text).unwrap_or(Outline::Broken)
+}
+
+fn read(text: &str) -> Result<Outline, Broken> {
+    let statements = Reader { text, at: 0, line: 1 }.statements()?;
+    let purpose = statements.first().map_or(Ok(String::new()), |first| opening_text(text, first.start))?;
     let mut symbols = Vec::new();
     for (n, statement) in statements.iter().enumerate().filter(|(_, statement)| statement.indent == 0) {
         let Some((kind, name)) = definition(&text[statement.start..]) else { continue };
-        if !name.is_ascii() {
-            return None; // such names have several spellings
-        }
         let body: Vec<&Statement> = statements[n + 1..].iter().take_while(|inner| inner.indent > 0).collect();
         let last_line = body.last().map_or(statement.last_line, |last| last.last_line);
         let lines = format!("{name}:{}-{last_line}", statement.first_line);
@@ -83,43 +69,32 @@ pub fn outline(text: &str) -> Option<Outline> {
             .map(|(_, name)| name)
             .filter(|name| !name.starts_with("__") || *name == "__init__")
             .collect();
-        if methods.iter().any(|name| !name.is_ascii()) {
-            return None;
-        }
         symbols.push(if methods.is_empty() { format!("class {lines}") } else { format!("class {lines} [{}]", methods.join(" ")) });
     }
-    Some(Outline::Of { purpose, symbols })
+    Ok(Outline::Of { purpose, symbols })
 }
 
-/// Every function and class of a file. Inside, nothing when it does not compile. Outside, when only the engine can tell.
-pub fn definitions(text: &str) -> Option<Option<Vec<Definition<'_>>>> {
-    let statements = match (Reader { text, at: 0, line: 1 }).statements() {
-        Ok(statements) => statements,
-        Err(Stop::Broken) => return Some(None),
-        Err(Stop::Unknown) => return None,
-    };
+/// Every function and class of a file. None when it does not compile.
+pub fn definitions(text: &str) -> Vec<Definition<'_>> {
+    defined(text).unwrap_or_default()
+}
+
+fn defined(text: &str) -> Result<Vec<Definition<'_>>, Broken> {
+    let statements = Reader { text, at: 0, line: 1 }.statements()?;
     let mut out = Vec::new();
     for (n, statement) in statements.iter().enumerate() {
         let Some((_, name)) = definition(&text[statement.start..]) else { continue };
-        if !name.is_ascii() {
-            return None; // such names have several spellings
-        }
         let body = statements[n + 1..].iter().take_while(|inner| inner.indent > statement.indent);
         let decorators = statements[..n].iter().rev().take_while(|before| text[before.start..].starts_with('@'));
-        let opening = if statement.opens { statements.get(n + 1)?.start } else { statement.body };
-        let purpose = match opening_text(text, opening) {
-            Ok(purpose) => purpose,
-            Err(Stop::Broken) => return Some(None),
-            Err(Stop::Unknown) => return None,
-        };
+        let opening = if statement.opens { statements.get(n + 1).ok_or(Broken)?.start } else { statement.body };
         out.push(Definition {
             name,
             first_line: decorators.last().map_or(statement.first_line, |first| first.first_line),
             last_line: body.last().map_or(statement.last_line, |last| last.last_line),
-            purpose: first_line(&purpose),
+            purpose: first_line(&opening_text(text, opening)?),
         });
     }
-    Some(Some(out))
+    Ok(out)
 }
 
 /// The first line that says something in a text whose other lines carry the indent of the code.
@@ -158,14 +133,25 @@ fn is_word(ch: char) -> bool {
 }
 
 /// The text that opens a file and explains it, if it does.
-fn opening_text(text: &str, start: usize) -> Result<String, Stop> {
+fn opening_text(text: &str, start: usize) -> Result<String, Broken> {
     let mut reader = Reader { text, at: start, line: 1 };
     let mut out = String::new();
+    let (mut depth, mut is_closed) = (0, false);
     loop {
         reader.skip_spaces();
         match reader.peek() {
-            Some('(') if out.is_empty() && reader.may_open_a_text() => return Err(Stop::Unknown),
+            Some('(') if out.is_empty() => {
+                reader.next();
+                depth += 1;
+            }
+            Some(')') if depth > 0 => {
+                reader.next();
+                (depth, is_closed) = (depth - 1, true);
+            }
+            Some('\n') if depth > 0 => drop(reader.next()),
+            Some('#') if depth > 0 => reader.skip_comment(),
             None | Some('\n' | '#' | ';') => return Ok(out),
+            Some(_) if is_closed => return Ok(String::new()),
             Some('\'' | '"') => out += &reader.literal("")?,
             Some(ch) if is_word(ch) => {
                 let word = reader.word().to_lowercase();
@@ -225,22 +211,15 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Whether some brackets may have only a text inside.
-    fn may_open_a_text(&self) -> bool {
-        let inside = self.text[self.at..].trim_start_matches(['(', ' ', '\t', '\u{c}', '\n']);
-        let text = inside.strip_prefix(['r', 'R', 'u', 'U']).unwrap_or(inside);
-        text.starts_with(['\'', '"']) || inside.starts_with(['#', '\\'])
-    }
-
     fn skip_comment(&mut self) {
         let rest = &self.text[self.at..];
         self.at += rest.find('\n').unwrap_or(rest.len());
     }
 
     /// Every statement, with its blocks checked.
-    fn statements(&mut self) -> Result<Vec<Statement>, Stop> {
+    fn statements(&mut self) -> Result<Vec<Statement>, Broken> {
         if self.text.contains('\0') {
-            return Err(Stop::Broken);
+            return Err(Broken);
         }
         let mut out: Vec<Statement> = Vec::new();
         let mut levels = vec![(0, 0)];
@@ -270,29 +249,29 @@ impl<'a> Reader<'a> {
             let opened = out.last().is_some_and(|last| last.opens);
             let (level, narrow_level) = levels.last().copied().unwrap_or((0, 0));
             if opened != (indent > level) || indent.cmp(&level) != narrow.cmp(&narrow_level) {
-                return Err(Stop::Broken);
+                return Err(Broken);
             }
             if opened {
                 levels.push((indent, narrow));
             }
             levels.retain(|&(level, _)| level <= indent);
             if levels.last() != Some(&(indent, narrow)) {
-                return Err(Stop::Broken);
+                return Err(Broken);
             }
             let (first_line, start) = (self.line, self.at);
             let (opens, last_line, body) = self.statement()?;
             out.push(Statement { indent, first_line, last_line, start, opens, body });
         }
-        if out.last().is_some_and(|last| last.opens) { Err(Stop::Broken) } else { Ok(out) }
+        if out.last().is_some_and(|last| last.opens) { Err(Broken) } else { Ok(out) }
     }
 
     /// Go past a statement. Whether it ends with a colon, the line of its last word, and what follows its first colon.
-    fn statement(&mut self) -> Result<(bool, usize, usize), Stop> {
+    fn statement(&mut self) -> Result<(bool, usize, usize), Broken> {
         let (mut open, mut opens, mut last_line, mut body) = (Vec::new(), false, self.line, None);
         loop {
             match self.peek() {
                 None if open.is_empty() => return Ok((opens, last_line, body.unwrap_or(self.at))),
-                None => return Err(Stop::Broken),
+                None => return Err(Broken),
                 Some('\n') => {
                     let end = self.at;
                     self.next();
@@ -304,7 +283,7 @@ impl<'a> Reader<'a> {
                 Some(' ' | '\t' | '\u{c}') => self.at += 1,
                 Some('\\') => {
                     if !self.eat("\\\n") {
-                        return Err(Stop::Broken);
+                        return Err(Broken);
                     }
                     self.line += 1;
                 }
@@ -320,7 +299,7 @@ impl<'a> Reader<'a> {
     }
 
     /// Go past a word, a text or a sign, and keep the brackets that are still open.
-    fn token(&mut self, ch: char, open: &mut Vec<char>) -> Result<(), Stop> {
+    fn token(&mut self, ch: char, open: &mut Vec<char>) -> Result<(), Broken> {
         match ch {
             '\'' | '"' => self.string(""),
             _ if is_word(ch) => {
@@ -338,7 +317,7 @@ impl<'a> Reader<'a> {
                 self.at = after;
                 let is_text = next.is_empty() && matches!(self.peek(), Some('\'' | '"'));
                 let is_loose = is_text || !next.is_empty() && !KEYWORDS.contains(&next);
-                if is_name && is_loose { Err(Stop::Broken) } else { Ok(()) }
+                if is_name && is_loose { Err(Broken) } else { Ok(()) }
             }
             '(' | '[' | '{' => {
                 self.next();
@@ -352,10 +331,10 @@ impl<'a> Reader<'a> {
                     ']' => '[',
                     _ => '{',
                 };
-                if open.pop() == Some(opening) { Ok(()) } else { Err(Stop::Broken) }
+                if open.pop() == Some(opening) { Ok(()) } else { Err(Broken) }
             }
-            '$' | '?' | '`' => Err(Stop::Broken),
-            _ if !ch.is_ascii() => Err(Stop::Broken),
+            '$' | '?' | '`' => Err(Broken),
+            _ if !ch.is_ascii() => Err(Broken),
             _ => {
                 self.next();
                 Ok(())
@@ -364,20 +343,20 @@ impl<'a> Reader<'a> {
     }
 
     /// The marks that open a text, which also close it.
-    fn quotes(&mut self) -> Result<&'static str, Stop> {
+    fn quotes(&mut self) -> Result<&'static str, Broken> {
         let marks = ["\"\"\"", "'''", "\"", "'"];
-        marks.into_iter().find(|marks| self.eat(marks)).ok_or(Stop::Broken)
+        marks.into_iter().find(|marks| self.eat(marks)).ok_or(Broken)
     }
 
-    fn string(&mut self, prefix: &str) -> Result<(), Stop> {
+    fn string(&mut self, prefix: &str) -> Result<(), Broken> {
         let quotes = self.quotes()?;
         if prefix.contains(['f', 't']) {
             return self.pieces(quotes, prefix.contains('r'), false);
         }
         while !self.eat(quotes) {
             match self.next() {
-                None => return Err(Stop::Broken),
-                Some('\n') if quotes.len() == 1 => return Err(Stop::Broken),
+                None => return Err(Broken),
+                Some('\n') if quotes.len() == 1 => return Err(Broken),
                 Some('\\') => drop(self.next()),
                 Some(_) => {}
             }
@@ -386,42 +365,42 @@ impl<'a> Reader<'a> {
     }
 
     /// Go past a text with expressions inside, or past the format of one of them, which ends at its bracket.
-    fn pieces(&mut self, quotes: &str, raw: bool, is_format: bool) -> Result<(), Stop> {
+    fn pieces(&mut self, quotes: &str, raw: bool, is_format: bool) -> Result<(), Broken> {
         loop {
             if is_format && self.peek() == Some('}') {
                 return Ok(());
             }
             if self.eat(quotes) {
-                return if is_format { Err(Stop::Broken) } else { Ok(()) };
+                return if is_format { Err(Broken) } else { Ok(()) };
             }
             if !is_format && (self.eat("{{") || self.eat("}}")) {
                 continue;
             }
             match self.next() {
-                None => return Err(Stop::Broken),
-                Some('\n') if quotes.len() == 1 => return Err(Stop::Broken),
+                None => return Err(Broken),
+                Some('\n') if quotes.len() == 1 => return Err(Broken),
                 Some('\\') => match self.peek() {
                     Some('{' | '}') => {}
                     Some('N') if !raw && self.eat("N{") => {
                         while !self.eat("}") {
-                            self.next().filter(|&ch| ch != '\n').ok_or(Stop::Broken)?;
+                            self.next().filter(|&ch| ch != '\n').ok_or(Broken)?;
                         }
                     }
                     _ => drop(self.next()),
                 },
                 Some('{') => self.expression(quotes, raw)?,
-                Some('}') => return Err(Stop::Broken),
+                Some('}') => return Err(Broken),
                 Some(_) => {}
             }
         }
     }
 
     /// Go past an expression inside a text, with its closing bracket.
-    fn expression(&mut self, quotes: &str, raw: bool) -> Result<(), Stop> {
+    fn expression(&mut self, quotes: &str, raw: bool) -> Result<(), Broken> {
         let mut open = Vec::new();
         loop {
             match self.peek() {
-                None => return Err(Stop::Broken),
+                None => return Err(Broken),
                 Some('}') if open.is_empty() => {
                     self.next();
                     return Ok(());
@@ -434,7 +413,7 @@ impl<'a> Reader<'a> {
                 Some(' ' | '\t' | '\u{c}' | '\n') => drop(self.next()),
                 Some('\\') => {
                     if !self.eat("\\\n") {
-                        return Err(Stop::Broken);
+                        return Err(Broken);
                     }
                     self.line += 1;
                 }
@@ -444,11 +423,11 @@ impl<'a> Reader<'a> {
     }
 
     /// What a text says.
-    fn literal(&mut self, prefix: &str) -> Result<String, Stop> {
+    fn literal(&mut self, prefix: &str) -> Result<String, Broken> {
         let quotes = self.quotes()?;
         let mut out = String::new();
         while !self.eat(quotes) {
-            let ch = self.next().ok_or(Stop::Broken)?;
+            let ch = self.next().ok_or(Broken)?;
             if ch != '\\' || prefix == "r" {
                 out.push(ch);
                 if ch == '\\' {
@@ -456,13 +435,12 @@ impl<'a> Reader<'a> {
                 }
                 continue;
             }
-            let escaped = self.next().ok_or(Stop::Broken)?;
+            let escaped = self.next().ok_or(Broken)?;
             let digits = match escaped {
                 '\n' => continue,
                 'x' => 2,
                 'u' => 4,
                 'U' => 8,
-                'N' => return Err(Stop::Unknown),
                 '0'..='7' => {
                     let mut code = escaped.to_digit(8).unwrap_or(0);
                     for _ in 0..2 {
@@ -470,7 +448,7 @@ impl<'a> Reader<'a> {
                         self.next();
                         code = code * 8 + digit;
                     }
-                    out.push(char::from_u32(code).ok_or(Stop::Unknown)?);
+                    out.extend(char::from_u32(code));
                     continue;
                 }
                 _ => {
@@ -488,9 +466,11 @@ impl<'a> Reader<'a> {
                     continue;
                 }
             };
-            let code = self.text.get(self.at..self.at + digits).and_then(|code| u32::from_str_radix(code, 16).ok()).ok_or(Stop::Unknown)?;
+            let code = self.text.get(self.at..self.at + digits).and_then(|code| u32::from_str_radix(code, 16).ok()).ok_or(Broken)?;
             self.at += digits;
-            out.push(char::from_u32(code).ok_or(Stop::Unknown)?);
+            // Half of a character says nothing by itself.
+            let is_half = (0xd800..0xe000).contains(&code);
+            out.push(if is_half { char::REPLACEMENT_CHARACTER } else { char::from_u32(code).ok_or(Broken)? });
         }
         Ok(out)
     }
@@ -502,8 +482,8 @@ mod tests {
 
     fn of(text: &str) -> (String, Vec<String>) {
         match outline(text) {
-            Some(Outline::Of { purpose, symbols }) => (purpose, symbols),
-            other => panic!("{other:?}"),
+            Outline::Of { purpose, symbols } => (purpose, symbols),
+            Outline::Broken => panic!("{text} does not compile"),
         }
     }
 
@@ -522,7 +502,10 @@ mod tests {
     #[test]
     fn the_opening_text_is_read_as_written() {
         assert_eq!(of("# x\n\n\"a\\tb\\x41\\\n\" r'\\n' ; x = 1").0, "a\tbA\\n");
-        for text in ["f'a'", "b'a'", "'a'.join(x)", "'a' + 'b'", "x = 'a'"] {
+        for (text, purpose) in [("('a')", "a"), ("( # x\n('a'\n r'b') )\nx = 1", "ab"), (r"'\N{DASH}\ud800'", "\\N{DASH}\u{fffd}")] {
+            assert_eq!(of(text).0, purpose, "{text}");
+        }
+        for text in ["('a', 'b')", "('a').join(x)", "('a' + 'b')", "(f'a')", "f'a'", "b'a'", "'a'.join(x)", "'a' + 'b'", "x = 'a'"] {
             assert_eq!(of(text).0, "", "{text}");
         }
     }
@@ -542,8 +525,9 @@ mod tests {
             "def f():",
             "'''",
             "f'{a'",
+            r"'\xz'",
         ] {
-            assert_eq!(outline(text), Some(Outline::Broken), "{text}");
+            assert_eq!(outline(text), Outline::Broken, "{text}");
         }
     }
 }

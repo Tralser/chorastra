@@ -2,23 +2,20 @@
 //! Every pre-send safety barrier runs in Python's exact order before any task is created or client launched.
 
 use std::collections::HashSet;
-use std::io::{Read, Write, stderr, stdin};
+use std::io::{Write, stderr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
-use super::ask_args::{AskArgs, EFFORTS};
+use super::ask_args::{AskArgs, EFFORTS, patience};
 use super::ask_audit::Audit;
 use super::ask_context::{self, Gathered};
 use super::ask_estimate::{self, BreakdownRow};
-use super::{model_name, print, refuse, show};
+use super::{model_name, print, show};
 use crate::chats::is_name;
-use crate::config;
 use crate::memory;
-use crate::messages::Texts;
-use crate::outcome::{Answer, Defer, Stop};
+use crate::outcome::{Answer, Defer, Stop, py_repr_value};
 use crate::plans::{self, Provider};
 use crate::send::checks;
 use crate::send::client::{Client, Content, LONGEST_COMMAND, choose_model_for_provider};
@@ -224,9 +221,7 @@ fn resolve_prompt_checked(args: &AskArgs, session: &Session) -> Answer<String> {
     } else if !args.vars.is_empty() {
         return Err(Stop::refuse(texts, "template_var_requires_template", &[]));
     } else if args.prompt == Some("-") {
-        let mut raw = Vec::new();
-        let _ = stdin().read_to_end(&mut raw);
-        String::from_utf8_lossy(&raw).replace("\r\n", "\n")
+        super::typed_in(texts)?
     } else {
         args.prompt.unwrap_or("").to_owned()
     };
@@ -296,7 +291,8 @@ fn resolve_providers_checked(
             }
         }
         let repo = Path::new(args.repo.unwrap_or("."));
-        let file_chars = if args.has("files") { file_chars_checked(home, rules, &args.files, question, repo, base_room)? } else { 0 };
+        let file_chars =
+            if args.has("files") { file_chars_checked(home, rules, texts, &args.files, question, repo, base_room)? } else { 0 };
         let wish = Wish {
             work: if n > 1 { "council" } else { "ask" },
             data,
@@ -355,26 +351,23 @@ pub struct Chosen {
 /// Optional streaming hook used by the interactive console for single-provider answers.
 pub type StreamRunner<'a> = &'a mut dyn FnMut(&Session, &Task, &Attempt);
 
-pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Option<ExitCode> {
+pub fn ask(args: &AskArgs, home: &Path, plain: bool) -> Answer<ExitCode> {
     ask_with(args, home, plain, false, None)
 }
 
 /// Shared `ask` implementation supporting console quiet output and live single-attempt streaming.
-pub fn ask_with(args: &AskArgs, home: &Path, plain: bool, quiet: bool, stream_runner: Option<StreamRunner<'_>>) -> Option<ExitCode> {
+pub fn ask_with(args: &AskArgs, home: &Path, plain: bool, quiet: bool, stream_runner: Option<StreamRunner<'_>>) -> Answer<ExitCode> {
     let theme = Theme::for_stderr(plain);
     let mut notes = Notes { theme: &theme, lines: Vec::new() };
     let mut pending_map: Option<(PathBuf, Vec<u8>)> = None;
-    match ask_checked(args, home, plain, quiet, stream_runner, &mut notes, &mut pending_map) {
-        Ok(code) => Some(code),
-        Err(Stop::Defer) => None,
-        Err(Stop::Refuse(why)) => {
-            if let Some((path, bytes)) = pending_map {
-                let _ = ask_context::write_pending_map(&path, &bytes);
-            }
-            notes.say();
-            Some(refuse(&why, Texts::of(config::language(home)), plain))
+    let done = ask_checked(args, home, plain, quiet, stream_runner, &mut notes, &mut pending_map);
+    if done.is_err() {
+        if let Some((path, bytes)) = pending_map {
+            let _ = ask_context::write_pending_map(&path, &bytes);
         }
+        notes.say();
     }
+    done
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -437,7 +430,7 @@ fn ask_checked(
     let asked = length(&question);
     let base_room = settings.get("context_char_budget").map_or(Some(ROOM), |v| v.as_u64().and_then(|n| usize::try_from(n).ok())).defer()?;
     if base_room == 0 {
-        return Err(Stop::Defer);
+        return Err(Stop::defer());
     }
     let (providers, route) = resolve_providers_checked(
         args, &session, home, &around, &rules, &known, &names, &question, around_len, base_room, &images, data, quiet, notes,
@@ -472,7 +465,11 @@ fn ask_checked(
     let is_eased = args.effort.is_none() && !gathered.text.is_empty() && providers.iter().any(|p| p.commercial);
     let effort = if is_eased {
         let usual = settings.get("context_effort").map_or(Some("low"), Value::as_str);
-        Some(usual.filter(|effort| EFFORTS.contains(effort)).defer()?)
+        let Some(usual) = usual.filter(|effort| EFFORTS.contains(effort)) else {
+            let shown = py_repr_value(&settings["context_effort"]);
+            return Err(Stop::refuse(texts, "err_invalid_field", &[("field", "context_effort"), ("value", &shown)]));
+        };
+        Some(usual)
     } else {
         args.effort
     };
@@ -591,7 +588,7 @@ fn commit_and_run(
     stream_runner: Option<StreamRunner<'_>>,
     notes: &mut Notes,
 ) -> Answer<ExitCode> {
-    let (texts, settings) = (session.texts, &session.settings);
+    let texts = session.texts;
     let content = Content { text: &message.text, images };
     let mut prepared_calls: Vec<Result<crate::send::client::Call, String>> = Vec::with_capacity(chosen.len());
     for one in &chosen {
@@ -607,7 +604,7 @@ fn commit_and_run(
         ) {
             Ok(call) => prepared_calls.push(Ok(call)),
             Err(Stop::Refuse(why)) => prepared_calls.push(Err(why)),
-            Err(Stop::Defer) => return Err(Stop::Defer),
+            Err(stop) => return Err(stop),
         }
     }
     let accounts = chosen.iter().filter(|one| one.client.provider.commercial).map(|one| {
@@ -631,8 +628,7 @@ fn commit_and_run(
     if let Some(Chosen { client, model, .. }) = &auditor {
         meta["audit"] = json!({"provider": client.provider.name, "model": model, "status": "pending"});
     }
-    let patience = args.timeout.or_else(|| settings.get("timeout_s")?.as_f64()).unwrap_or(600.0);
-    let patience = Duration::try_from_secs_f64(patience).ok().defer()?;
+    let patience = patience(args.timeout, session);
     let attempts: Vec<_> = chosen
         .iter()
         .map(|one| store::NewAttempt {

@@ -1,4 +1,4 @@
-//! JSON and decimal numbers written the way the Python engine writes them, two spaces per level.
+//! JSON and decimal numbers written the way Python writes them, as in the files that are already stored: two spaces per level.
 
 use serde_json::{Map, Value};
 
@@ -46,6 +46,9 @@ fn write(value: &Value, level: usize, out: &mut String) {
             out.push(']');
         }
         Value::Object(fields) if !fields.is_empty() => {
+            if let Some(name) = nonfinite_name(value) {
+                return out.push_str(name);
+            }
             out.push('{');
             for (n, (name, item)) in fields.iter().enumerate() {
                 out.push_str(if n > 0 { "," } else { "" });
@@ -57,6 +60,13 @@ fn write(value: &Value, level: usize, out: &mut String) {
             line(out, level);
             out.push('}');
         }
+        _ => write_simple(value, out),
+    }
+}
+
+/// A number, or something that is the same in both programs.
+fn write_simple(value: &Value, out: &mut String) {
+    match value {
         Value::Number(n) if n.is_f64() => out.push_str(&float(n.as_f64().unwrap_or_default())),
         _ => out.push_str(&value.to_string()),
     }
@@ -97,6 +107,9 @@ fn write_line(value: &Value, quoted: &dyn Fn(&str, &mut String), out: &mut Strin
             out.push(']');
         }
         Value::Object(fields) => {
+            if let Some(name) = nonfinite_name(value) {
+                return out.push_str(name);
+            }
             out.push('{');
             for (n, (name, item)) in fields.iter().enumerate() {
                 out.push_str(if n > 0 { ", " } else { "" });
@@ -106,8 +119,7 @@ fn write_line(value: &Value, quoted: &dyn Fn(&str, &mut String), out: &mut Strin
             }
             out.push('}');
         }
-        Value::Number(n) if n.is_f64() => out.push_str(&float(n.as_f64().unwrap_or_default())),
-        _ => out.push_str(&value.to_string()),
+        _ => write_simple(value, out),
     }
 }
 
@@ -131,7 +143,7 @@ pub fn from_cell(cell: &Cell) -> Option<Value> {
     })
 }
 
-/// Whether the engine takes the value as a yes: not missing, empty, zero or false.
+/// Whether a value counts as a yes: not missing, empty, zero or false.
 pub fn is_set(value: Option<&Value>) -> bool {
     match value {
         None | Some(Value::Null | Value::Bool(false)) => false,
@@ -143,7 +155,7 @@ pub fn is_set(value: Option<&Value>) -> bool {
     }
 }
 
-/// A text between quotes, as the engine writes it.
+/// A text between quotes, as Python writes it.
 pub fn quoted(text: &str) -> String {
     let quote = if text.contains('\'') && !text.contains('"') { '"' } else { '\'' };
     let mut out = String::from(quote);
@@ -180,6 +192,20 @@ pub fn nonfinite_repr(value: &Value) -> Option<&'static str> {
         "-inf" => Some("-inf"),
         _ => None,
     }
+}
+
+/// The same inside a file.
+fn nonfinite_name(value: &Value) -> Option<&'static str> {
+    Some(match nonfinite_repr(value)? {
+        "nan" => "NaN",
+        "inf" => "Infinity",
+        _ => "-Infinity",
+    })
+}
+
+/// A number, which may be one of those that JSON cannot hold.
+pub fn number(value: &Value) -> Option<f64> {
+    value.as_f64().or_else(|| nonfinite_repr(value)?.parse().ok())
 }
 
 /// Parse JSON bytes with Python `json.loads` semantics: rejects UTF-8 BOM and invalid UTF-8 cleanly, and tolerates
@@ -233,8 +259,12 @@ fn replace_nonfinite_tokens(text: &str) -> Option<String> {
         }
         let prev_ok = i == 0 || is_delim(bytes[i - 1]) || bytes[i - 1] == b'[';
         let rest = &text[i..];
+        let size = rest.find(|ch: char| !matches!(ch, '0'..='9' | '+' | '-' | '.' | 'e' | 'E')).unwrap_or(rest.len());
+        let is_huge = rest[..size].parse::<f64>().is_ok_and(f64::is_infinite);
         let matched = if !prev_ok {
             None
+        } else if is_huge {
+            Some((size, if b == b'-' { "-inf" } else { "inf" }))
         } else if rest.starts_with("-Infinity") {
             Some(("-Infinity".len(), "-inf"))
         } else if rest.starts_with("Infinity") {
@@ -260,7 +290,7 @@ fn replace_nonfinite_tokens(text: &str) -> Option<String> {
     changed.then_some(out)
 }
 
-/// A value inside a text, as the engine writes it: plain at first, and quoted inside a list.
+/// A value inside a text, as Python writes it: plain at first, and quoted inside a list.
 pub fn python(value: &Value) -> String {
     fn inside(value: &Value) -> String {
         match value {
@@ -291,6 +321,16 @@ mod tests {
             pretty(&json!({"a": [], "b": [1, {"ñ": 2.0}], "c": {}})),
             "{\n  \"a\": [],\n  \"b\": [\n    1,\n    {\n      \"ñ\": 2.0\n    }\n  ],\n  \"c\": {}\n}"
         );
+    }
+
+    #[test]
+    fn numbers_that_are_not_finite_are_kept() {
+        let value = parse_python_json(br#"{"a": NaN, "b": [Infinity, -Infinity, 1e999, -2E+400, 1.5e3], "NaN": "1e999 NaN"}"#).unwrap();
+        assert_eq!(line(&value), r#"{"a": NaN, "b": [Infinity, -Infinity, Infinity, -Infinity, 1500.0], "NaN": "1e999 NaN"}"#);
+        assert_eq!(pretty(&value["b"][0]), "Infinity");
+        assert!(number(&value["a"]).unwrap().is_nan());
+        assert_eq!((number(&value["b"][1]), number(&value["b"][4]), number(&value["NaN"])), (Some(f64::NEG_INFINITY), Some(1500.0), None));
+        assert!(parse_python_json(b"{\"a\": NaNo}").is_err());
     }
 
     #[test]

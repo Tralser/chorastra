@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
-use crate::server::http::Response;
+use crate::outcome::Defer;
 use crate::session::Session;
 use crate::templates::{self, BODY_MAX, fields, key};
 use crate::text::{is_blank, is_space, length};
@@ -18,19 +18,14 @@ pub fn list(session: &Session, project: &str) -> super::ApiAnswer<Value> {
     let rows = session.db.query(sql, &[project.into()]).map_err(|e| super::ApiErr::unexpected(session.texts, e))?;
     let mut entries = Vec::with_capacity(rows.len());
     for row in &rows {
-        let (name, body) = (row.first().ok_or(super::ApiErr::Defer)?.text(), row.get(1).ok_or(super::ApiErr::Defer)?.text());
+        let (name, body) = (row.first().defer()?.text(), row.get(1).defer()?.text());
         entries.push(json!({"fields": fields(body), "name": name, "body": body}));
     }
     Ok(Value::Array(entries))
 }
 
 /// Save, remove or expand one template of a project.
-pub fn act(home: &Path, body: &[u8]) -> Option<Response> {
-    super::to_response(act_inner(home, body))
-}
-
-fn act_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
-    let asked: Value = serde_json::from_slice(body).ok().ok_or(super::ApiErr::Defer)?;
+pub fn act(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value> {
     let session = super::open_session(home)?;
     let texts = session.texts;
     let action = asked.get("action").and_then(Value::as_str).unwrap_or("");
@@ -42,14 +37,12 @@ fn act_inner(home: &Path, body: &[u8]) -> super::ApiAnswer<Value> {
         return Err(super::ApiErr::bad(texts, "template_invalid_project", &[]));
     }
     let raw_name = asked.get("name").and_then(Value::as_str).unwrap_or("");
-    let Some(name_key) = key_checked(raw_name, texts)? else {
-        return Err(super::ApiErr::Defer);
-    };
+    let name_key = key_checked(raw_name, texts)?.defer()?;
     let name = raw_name.trim_matches(is_space);
     match action {
-        "save" => save(&session, &asked, project, name, &name_key),
+        "save" => save(&session, asked, project, name, &name_key),
         "remove" => remove(&session, project, name, &name_key),
-        "expand" => expand(&session, &asked, project, raw_name),
+        "expand" => expand(&session, asked, project, raw_name),
         _ => Err(super::ApiErr::bad(texts, "template_invalid_action", &[])),
     }
 }
@@ -62,7 +55,7 @@ fn key_checked(raw: &str, texts: &crate::messages::Texts) -> super::ApiAnswer<Op
     Ok(key(raw))
 }
 
-fn save(session: &Session, asked: &Value, project: &str, name: &str, name_key: &str) -> super::ApiAnswer<Value> {
+fn save(session: &Session, asked: &Map<String, Value>, project: &str, name: &str, name_key: &str) -> super::ApiAnswer<Value> {
     let (db, texts) = (&session.db, session.texts);
     let Some(body) = asked.get("body").and_then(Value::as_str) else {
         return Err(super::ApiErr::bad(texts, "template_invalid_body", &[("limit", &BODY_MAX.to_string())]));
@@ -72,7 +65,7 @@ fn save(session: &Session, asked: &Value, project: &str, name: &str, name_key: &
     }
     let old_key = match asked.get("original") {
         None | Some(Value::Null) => None,
-        Some(Value::String(s)) => Some(key_checked(s, texts)?.ok_or(super::ApiErr::Defer)?),
+        Some(Value::String(s)) => Some(key_checked(s, texts)?.defer()?),
         Some(_) => return Err(super::ApiErr::bad(texts, "template_invalid_name", &[("limit", "80")])),
     };
     if let Some(old_key) = old_key {
@@ -114,7 +107,7 @@ fn remove(session: &Session, project: &str, name: &str, name_key: &str) -> super
     Ok(json!({"removed": true}))
 }
 
-fn expand(session: &Session, asked: &Value, project: &str, raw_name: &str) -> super::ApiAnswer<Value> {
+fn expand(session: &Session, asked: &Map<String, Value>, project: &str, raw_name: &str) -> super::ApiAnswer<Value> {
     let (db, texts) = (&session.db, session.texts);
     let empty = Map::new();
     let raw_values = match asked.get("values") {
@@ -129,6 +122,6 @@ fn expand(session: &Session, asked: &Value, project: &str, raw_name: &str) -> su
         };
         values.insert(k.as_str(), s);
     }
-    let prompt = templates::expand_checked(db, project, raw_name, &values, texts).map_err(super::ApiErr::from_stop)?;
+    let prompt = templates::expand_checked(db, project, raw_name, &values, texts)?;
     Ok(json!({"prompt": prompt}))
 }

@@ -21,7 +21,7 @@ use crate::json::is_set;
 use crate::messages::Texts;
 use crate::outcome::{Answer as Outcome, Defer, Stop};
 use crate::plans::{self, Provider};
-use crate::server::worker::without_window;
+use crate::send::process::without_window;
 use crate::session::Session;
 use crate::text::{is_space, one_decimal};
 
@@ -145,7 +145,7 @@ pub fn refresh_checked(session: &Session, home: &Path, provider: &Provider) -> O
     }
 }
 
-/// Read the plan again unless it was read a moment ago. Nothing when the engine has to decide, or the warning to show.
+/// Read the plan again unless it was read a moment ago. Inside, the warning to show, if there is one.
 pub fn refresh(session: &Session, provider: &Provider) -> Option<Option<String>> {
     match provider.client? {
         "claude" => {

@@ -8,15 +8,13 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::ask::{Conditions, Notes};
-use super::ask_args::seconds;
-use super::given::{Given, Known, is_value_token, resolve_flag};
+use super::ask_args::patience;
+use super::given::{Given, Known};
 use super::review::broken;
 use super::{model_name, plan_run, print, refuse, shown};
 use crate::assistant::expand_user;
 use crate::chats::is_name;
-use crate::config;
 use crate::db::{Error, Row as Cells};
-use crate::messages::Texts;
 use crate::outcome::{Answer, Defer, Stop};
 use crate::plan::roles::Roles;
 use crate::plan::steps;
@@ -31,7 +29,7 @@ use crate::send::run::{self, Attempt, Task};
 use crate::send::{process, project, quota, store};
 use crate::session::Session;
 use crate::term::{Icon, Row, Theme, Tone};
-use crate::text::{is_space, parse_py_int};
+use crate::text::{is_space, parse_py_amount, parse_py_float};
 
 #[derive(Default, Debug, PartialEq)]
 pub struct PlanArgs<'a> {
@@ -64,7 +62,7 @@ fn parse_list(raw: &str) -> Option<Vec<&str>> {
 
 impl<'a> PlanArgs<'a> {
     pub fn parse(words: &[&'a str]) -> Option<Self> {
-        const KNOWN: [Known; 21] = [
+        const KNOWN: [Known; 20] = [
             ("--use-reserve", "use_reserve", false),
             ("--yes", "yes", false),
             ("--si", "yes", false),
@@ -85,59 +83,30 @@ impl<'a> PlanArgs<'a> {
             ("--paso", "step", true),
             ("--folder", "folder", true),
             ("--repo", "folder", true),
-            ("--", "sep", false),
         ];
-        let mut args = PlanArgs::default();
-        let mut words = words.iter().copied();
-        let mut is_closed = false;
-        while let Some(word) = words.next() {
-            if word == "--" {
-                if is_closed || !args.words.is_empty() {
-                    return None;
-                }
-                args.words.extend(words.by_ref());
-                break;
-            }
-            if is_value_token(word) {
-                // Words after an option are not part of the objective, and argparse reports unrecognized args.
-                if is_closed {
-                    return None;
-                }
-                args.words.push(word);
-                continue;
-            }
-            is_closed = !args.words.is_empty();
-            let (name, takes, joined) = resolve_flag(word, &KNOWN[..20])?;
-            if !takes {
-                if joined.is_some() {
-                    return None;
-                }
-                match name {
-                    "use_reserve" => args.use_reserve = true,
-                    "yes" => args.yes = true,
-                    "confirm" => args.confirms = true,
-                    "skip_invalid" => args.skips_invalid = true,
-                    _ => return None,
-                }
-                continue;
-            }
-            let raw_given = joined.or_else(|| words.next().filter(|v| is_value_token(v)))?;
-            let given = || (!raw_given.is_empty()).then_some(raw_given);
-            match name {
-                "project" => args.project = Some(raw_given),
-                "session" => args.session = Some(raw_given),
-                "data" => args.data = Some(raw_given),
-                "budget" => args.history = Some(Budget::named(given()?.trim_matches(is_space))?),
-                "chain" => args.chain = parse_list(raw_given).filter(|v| !v.is_empty()),
-                "executors" => args.executors = parse_list(raw_given).filter(|v| !v.is_empty()),
-                "timeout" => args.timeout = Some(seconds(given()?)?),
-                "step" => args.steps.push(parse_py_int(given()?)?),
-                "folder" => args.folder = Some(raw_given),
-                _ => return None,
-            }
+        let given = Given::parse(words, 1..=usize::MAX, &KNOWN)?;
+        let mut args = PlanArgs {
+            project: given.one("project"),
+            session: given.one("session"),
+            data: given.one("data"),
+            chain: given.one("chain").and_then(parse_list).filter(|names| !names.is_empty()),
+            executors: given.one("executors").and_then(parse_list).filter(|names| !names.is_empty()),
+            use_reserve: given.has("use_reserve"),
+            folder: given.one("folder"),
+            yes: given.has("yes"),
+            confirms: given.has("confirm"),
+            skips_invalid: given.has("skip_invalid"),
+            ..Default::default()
+        };
+        if let Some(budget) = given.one("budget") {
+            args.history = Some(Budget::named(budget.trim_matches(is_space))?);
         }
-        let right = !args.words.is_empty() && args.words.iter().all(|word| !word.contains('\0'));
-        right.then_some(args)
+        if let Some(timeout) = given.one("timeout") {
+            args.timeout = Some(parse_py_float(timeout)?);
+        }
+        args.steps = given.all("step").map(parse_py_amount).collect::<Option<_>>()?;
+        args.words = given.places;
+        Some(args)
     }
 
     fn project(&self) -> &'a str {
@@ -151,7 +120,7 @@ impl<'a> PlanArgs<'a> {
 
 /// Checked folder resolution matching `orchestrator._resolve_folder` (`err_folder`).
 pub fn folder_checked(home: &Path, named: &str) -> Answer<PathBuf> {
-    let expanded = expand_user(named).unwrap_or_else(|| PathBuf::from(named));
+    let expanded = expand_user(named);
     let resolved = resolve_best(&expanded).defer()?;
     if !resolved.is_dir() {
         return Err(Stop::install(home, "err_folder", &[("path", named)]));
@@ -162,8 +131,8 @@ pub fn folder_checked(home: &Path, named: &str) -> Answer<PathBuf> {
 pub fn orchestrator(args: &[&str], home: &Path, theme: &Theme) -> Answer<String> {
     let known =
         [("--chain", "chain", true), ("--cadena", "chain", true), ("--executors", "executors", true), ("--ejecutores", "executors", true)];
-    let given = Given::parse_raw(args, 0..=1, &known).defer()?;
-    let project = given.places.first().copied().filter(|s| !s.is_empty()).unwrap_or("general");
+    let given = Given::parse(args, 0..=1, &known).defer()?;
+    let project = given.places.first().copied().unwrap_or("general");
     let chain = given.one("chain").and_then(parse_list);
     let executors = given.one("executors").and_then(parse_list);
     let session = Session::open_checked(home)?;
@@ -179,26 +148,22 @@ pub fn orchestrator(args: &[&str], home: &Path, theme: &Theme) -> Answer<String>
     Ok(out.join("\n"))
 }
 
-pub fn plan(args: &PlanArgs, home: &Path, is_plain: bool) -> Option<ExitCode> {
+pub fn plan(args: &PlanArgs, home: &Path, is_plain: bool) -> Answer<ExitCode> {
     let theme = Theme::for_stderr(is_plain);
     let mut notes = Notes { theme: &theme, lines: Vec::new() };
     let mut stdout_prefix: Vec<String> = Vec::new();
-    let res = match args.words[..] {
+    let done = match args.words[..] {
         ["run" | "ejecutar", task] => plan_run::run_checked(task, args, home, is_plain, &mut stdout_prefix),
         ["run" | "ejecutar", ..] => run_usage_error(home),
         _ => request_checked(args, home, is_plain, &mut notes),
     };
-    match res {
-        Ok(code) => Some(code),
-        Err(Stop::Defer) => None,
-        Err(Stop::Refuse(why)) => {
-            if !stdout_prefix.is_empty() {
-                let _ = print(&stdout_prefix.join("\n"));
-            }
-            notes.say();
-            Some(refuse(&why, Texts::of(config::language(home)), is_plain))
+    if done.is_err() {
+        if !stdout_prefix.is_empty() {
+            let _ = print(&stdout_prefix.join("\n"));
         }
+        notes.say();
     }
+    done
 }
 
 fn run_usage_error(home: &Path) -> Answer<ExitCode> {
@@ -345,12 +310,11 @@ fn request_checked(args: &PlanArgs, home: &Path, is_plain: bool, notes: &mut Not
         let call = match client.call_checked(&session, home, &Content { text: &prompt, images: &[] }, model.as_deref(), None, None) {
             Ok(call) => Ok(call),
             Err(Stop::Refuse(why)) => Err(why),
-            Err(Stop::Defer) => return Err(Stop::Defer),
+            Err(stop) => return Err(stop),
         };
         links.push(Link { client, model, call });
     }
-    let patience = args.timeout.or_else(|| session.settings.get("timeout_s")?.as_f64()).unwrap_or(600.0);
-    let patience = Duration::try_from_secs_f64(patience).ok().defer()?;
+    let patience = patience(args.timeout, &session);
     let conditions = Conditions::of_one(&session, home, around, data, args.use_reserve);
     let record = history.as_ref().map(|history| {
         let mut record = history.record(Vec::new());
@@ -402,10 +366,7 @@ impl Request<'_> {
                 match self.conditions.check_checked(&client.provider, 1, 0, &mut notes.lines) {
                     Ok(()) => {}
                     Err(stop) => {
-                        let why = match stop {
-                            Stop::Refuse(why) => why,
-                            Stop::Defer => texts.get("err_unexpected").to_owned(),
-                        };
+                        let why = stop.why(texts);
                         store::finish(db, self.task, &attempt, &store::Outcome::failed("policy", why.clone()))?;
                         notes.lines.push(texts.with("cli_orq_not_sent", &[("provider", name), ("error", &why)]));
                         policy_failed = true;
@@ -511,37 +472,41 @@ fn show(task: &str, name: &str, plan: &Value, session: &Session, theme: &Theme) 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::given::typed;
 
-    #[test]
-    fn an_objective_may_have_many_words() {
-        let args = PlanArgs::parse(&["--chain", "a, b", "--budget=deep", "Fix", "it", "--step", "2", "--step=3", "--yes"]).unwrap();
-        assert_eq!((args.words, args.chain, args.steps, args.yes), (vec!["Fix", "it"], Some(vec!["a", "b"]), vec![2, 3], true));
-        assert_eq!((args.history, args.confirms), (Budget::named("deep"), false));
-        let args = PlanArgs::parse(&["--skip-invalid", "--", "run", "--yes"]).unwrap();
-        assert_eq!((args.words, args.yes, args.skips_invalid), (vec!["run", "--yes"], false, true));
-        // Runtime-refusable flags now parse cleanly so Rust explains them.
-        assert!(PlanArgs::parse(&["a", "--project", "x/y"]).is_some());
-        assert!(PlanArgs::parse(&["a", "--session", ".s"]).is_some());
-        assert!(PlanArgs::parse(&["a", "--data", "secret"]).is_some());
-        assert!(PlanArgs::parse(&["a", "--chain", ","]).unwrap().chain.is_none());
-        assert_eq!(PlanArgs::parse(&["a", "--step=-1"]).unwrap().steps, vec![-1]);
+    fn parse(words: &[&str]) -> Option<PlanArgs<'static>> {
+        PlanArgs::parse(&typed("plan", words)?)
     }
 
     #[test]
-    fn the_rest_is_for_the_engine() {
+    fn an_objective_may_have_many_words() {
+        let args = parse(&["--chain", "a, b", "--budget=deep", "Fix", "it", "--step", "2", "--step=3", "--yes"]).unwrap();
+        assert_eq!((args.words, args.chain, args.steps, args.yes), (vec!["Fix", "it"], Some(vec!["a", "b"]), vec![2, 3], true));
+        assert_eq!((args.history, args.confirms), (Budget::named("deep"), false));
+        let args = parse(&["--skip-invalid", "--", "run", "--yes"]).unwrap();
+        assert_eq!((args.words, args.yes, args.skips_invalid), (vec!["run", "--yes"], false, true));
+        // Runtime-refusable flags now parse cleanly so Rust explains them.
+        assert!(parse(&["a", "--project", "x/y"]).is_some());
+        assert!(parse(&["a", "--session", ".s"]).is_some());
+        assert!(parse(&["a", "--data", "secret"]).is_some());
+        assert!(parse(&["a", "--chain", ","]).unwrap().chain.is_none());
+        assert_eq!(parse(&["a", "--step=-1"]).unwrap().steps, vec![-1]);
+    }
+
+    #[test]
+    fn what_is_wrong_is_not_a_plan() {
         for words in [
             &[][..],
             &["--yes"],
             &["a", "--yes", "b"],
-            &["a", "--", "b"],
             &["a", "--yes=1"],
             &["a", "--step", "two"],
             &["a", "--budget", "huge"],
-            &["a", "--timeout", "nan"],
+            &["a", "--timeout", "soon"],
             &["a", "--folder"],
             &["a", "--quiet"],
         ] {
-            assert_eq!(PlanArgs::parse(words), None, "{words:?}");
+            assert_eq!(parse(words), None, "{words:?}");
         }
     }
 }

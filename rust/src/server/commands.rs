@@ -1,11 +1,9 @@
-//! The commands that the window runs: this same program, with the data folder of the window. What a command does not do
-//! by itself, it hands over to the engine.
+//! The commands that the window runs: this same program, with the data folder of the window.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -13,13 +11,15 @@ use serde_json::json;
 
 use super::http::Response;
 use super::socket;
-use super::worker::without_window;
+use crate::api::{ApiAnswer, ApiErr};
 use crate::clock::now;
 use crate::config;
 use crate::db::{Cell, Db};
 use crate::disk;
-use crate::engine;
 use crate::messages::Texts;
+use crate::outcome::Defer;
+use crate::place;
+use crate::send::process::without_window;
 use crate::send::quota::wait_for;
 use crate::text::{first, is_blank, is_space, lines};
 
@@ -31,40 +31,19 @@ const STALE_AGE: Duration = Duration::from_secs(86_400);
 /// The auditor failed after the question was answered, and the answer is there.
 const AUDIT_FAILED: i32 = 3;
 
-static ACTIVE_LAUNCHES: AtomicUsize = AtomicUsize::new(0);
 static COMMON_LOG_LOCK: Mutex<()> = Mutex::new(());
 
-/// Tracks one background command spawned by `launch` until the child exits.
-struct ActiveLaunch;
-
-impl ActiveLaunch {
-    fn enter() -> Self {
-        ACTIVE_LAUNCHES.fetch_add(1, Ordering::AcqRel);
-        Self
-    }
-}
-
-impl Drop for ActiveLaunch {
-    fn drop(&mut self) {
-        ACTIVE_LAUNCHES.fetch_sub(1, Ordering::AcqRel);
-    }
-}
-
-/// Whether the Rust server currently has any launched background commands still running.
-pub fn has_running() -> bool {
-    ACTIVE_LAUNCHES.load(Ordering::Acquire) > 0
-}
-
 fn command(home: &Path, args: &[String]) -> Option<Command> {
-    let mut command = Command::new(std::env::current_exe().ok()?);
-    command.args(args).env("CHORASTRA_HOME", home).current_dir(engine::work_dir(home)).stdin(Stdio::null());
+    let program = std::env::var_os("CHORASTRA_TEST_COMMAND").map(PathBuf::from).or_else(|| std::env::current_exe().ok())?;
+    let mut command = Command::new(program);
+    command.args(args).env("CHORASTRA_HOME", home).current_dir(place::work_dir(home)).stdin(Stdio::null());
     without_window(&mut command);
     Some(command)
 }
 
 /// Run a short command, and answer with what it says.
-pub fn run(home: &Path, args: &[String]) -> Option<Response> {
-    Some(match run_for(home, args, PATIENCE)? {
+pub fn run(home: &Path, args: &[String]) -> ApiAnswer<Response> {
+    Ok(match run_for(home, args, PATIENCE).defer()? {
         Some((code, said)) => Response::json(if code == 0 { 200 } else { 400 }, &json!({ "out": said })),
         None => slow(home),
     })
@@ -98,10 +77,9 @@ pub fn start(home: &Path, args: &[String], recorded_failure: bool) -> Result<(),
         }
     };
     drop(command);
-    let active = ActiveLaunch::enter();
     let is_question = args.first().is_some_and(|name| name == "ask");
     let db = is_question.then(|| Db::open(&config::database(home), 1000).ok()).flatten();
-    match ended(child, active, home.to_path_buf(), own_path.clone(), db, since) {
+    match ended(child, home.to_path_buf(), own_path.clone(), db, since) {
         None => Ok(()),
         Some(0) => {
             collect_log(home, &own_path);
@@ -120,13 +98,10 @@ pub fn start(home: &Path, args: &[String], recorded_failure: bool) -> Result<(),
 }
 
 /// Start a command that goes on after the answer. One that is refused ends at once, and its reason goes to the window.
-pub fn launch(home: &Path, args: &[String]) -> Option<Response> {
-    command(home, args)?;
+pub fn launch(home: &Path, args: &[String]) -> ApiAnswer<Response> {
     let is_audited = args.iter().take_while(|arg| *arg != "--").any(|arg| arg == "--auditor");
-    Some(match start(home, args, is_audited) {
-        Ok(()) => Response::json(202, &json!({"started": true})),
-        Err(error) => Response::error(400, &error),
-    })
+    start(home, args, is_audited).map_err(|why| ApiErr::Http(400, why))?;
+    Ok(Response::json(202, &json!({"started": true})))
 }
 
 /// Exact name pattern of a per-command stderr log file inside the data folder.
@@ -215,7 +190,7 @@ pub fn sweep_stale(home: &Path) {
 }
 
 /// The code of a command that ends soon. A question that is already recorded will not be refused.
-fn ended(mut child: Child, active: ActiveLaunch, home: PathBuf, own_path: PathBuf, questions: Option<Db>, since: f64) -> Option<i32> {
+fn ended(mut child: Child, home: PathBuf, own_path: PathBuf, questions: Option<Db>, since: f64) -> Option<i32> {
     let process = [Cell::Int(child.id().into()), Cell::Real(since)];
     let is_recorded = |db: &Db| {
         let rows = db.query("SELECT 1 FROM attempts WHERE owner_pid=? AND started_at>?", &process);
@@ -235,7 +210,6 @@ fn ended(mut child: Child, active: ActiveLaunch, home: PathBuf, own_path: PathBu
     }
     // Somebody has to wait for it, or it would stay in the list of the system when it ends.
     std::thread::spawn(move || {
-        let _active = active;
         let _ = child.wait();
         collect_log(&home, &own_path);
     });
@@ -245,17 +219,6 @@ fn ended(mut child: Child, active: ActiveLaunch, home: PathBuf, own_path: PathBu
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn active_launch_tracks_running_count() {
-        let before = ACTIVE_LAUNCHES.load(Ordering::Acquire);
-        {
-            let _guard = ActiveLaunch::enter();
-            assert!(has_running());
-            assert_eq!(ACTIVE_LAUNCHES.load(Ordering::Acquire), before + 1);
-        }
-        assert_eq!(ACTIVE_LAUNCHES.load(Ordering::Acquire), before);
-    }
 
     #[test]
     fn own_log_name_matches_only_exact_hex_pattern() {

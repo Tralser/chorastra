@@ -1,68 +1,21 @@
-//! The words of a command, sorted into places, options with a value and options without one.
+//! The words of a command, sorted into places, options with a value and options without one. They come from `help::read`,
+//! which has already checked them: the options first, as `--name=value` or `--name`, and the places after a `--`.
 
 use std::ops::RangeInclusive;
-
-use super::value;
-use crate::text::is_digit;
 
 /// An option as it is written, the name it goes by, and whether it takes a value.
 pub type Known = (&'static str, &'static str, bool);
 
-/// Resolve a flag token against `known`, supporting exact matches, unambiguous `--` long prefixes,
-/// `--opt=val`, and glued short options (`-n5`, `-pclaude`) matching Python's `argparse`.
-pub fn resolve_flag<'a>(word: &'a str, known: &[Known]) -> Option<(&'static str, bool, Option<&'a str>)> {
-    if word.starts_with("--") {
-        let (flag, joined) = word.split_once('=').map_or((word, None), |(f, v)| (f, Some(v)));
-        if let Some(&(_, name, takes)) = known.iter().find(|&&(w, ..)| w == flag) {
-            return Some((name, takes, joined));
-        }
-        let mut matches = known.iter().filter(|&&(w, ..)| w.starts_with("--") && w.starts_with(flag));
-        let first = matches.next()?;
-        if matches.next().is_some() {
-            return None;
-        }
-        return Some((first.1, first.2, joined));
-    }
-    if !word.starts_with('-') || word.len() < 2 {
-        return None;
-    }
-    if let Some(&(_, name, takes)) = known.iter().find(|&&(w, ..)| w == word) {
-        return Some((name, takes, None));
-    }
-    let short = &word[..2];
-    if let Some(&(_, name, takes)) = known.iter().find(|&&(w, ..)| w == short) {
-        let rest = &word[2..];
-        let joined = rest.strip_prefix('=').unwrap_or(rest);
-        return takes.then_some((name, true, Some(joined)));
-    }
-    None
-}
-
-/// Whether `word` is treated by Python's `argparse` as an ordinary value rather than a flag
-/// (anything not starting with `-`, bare `"-"`, or a negative number literal like `-5` / `-.5`).
-pub fn is_value_token(word: &str) -> bool {
-    !word.starts_with('-') || word == "-" || is_negative_number(word)
-}
-
 #[derive(Default, Debug, PartialEq)]
 pub struct Given<'a> {
     pub places: Vec<&'a str>,
-    options: Vec<(&'static str, &'a str)>,
+    /// An option that may go without its value has none.
+    options: Vec<(&'static str, Option<&'a str>)>,
 }
 
 impl<'a> Given<'a> {
-    /// Nothing for a word that only the engine knows how to read.
+    /// Nothing for a word that this command does not know.
     pub fn parse(words: &[&'a str], places: RangeInclusive<usize>, known: &[Known]) -> Option<Self> {
-        Self::parse_inner(words, places, known, false)
-    }
-
-    /// Like `parse`, but accepts empty positional/option strings, bare `"-"`, negative number values,
-    /// glued short flags, and unambiguous long option abbreviations matching Python's `argparse`.
-    pub fn parse_raw(words: &[&'a str], places: RangeInclusive<usize>, known: &[Known]) -> Option<Self> {
-        Self::parse_inner(words, places, known, true)
-    }
-
-    fn parse_inner(words: &[&'a str], places: RangeInclusive<usize>, known: &[Known], raw: bool) -> Option<Self> {
         let mut out = Given::default();
         let mut words = words.iter().copied();
         while let Some(word) = words.next() {
@@ -70,33 +23,25 @@ impl<'a> Given<'a> {
                 out.places.extend(words.by_ref());
                 break;
             }
-            if !word.starts_with('-') || (raw && (word == "-" || is_negative_number(word))) {
-                out.places.push(if raw { word } else { value(word)? });
-                continue;
+            let (flag, value) = word.split_once('=').map_or((word, None), |(flag, value)| (flag, Some(value)));
+            let &(_, name, takes) = known.iter().find(|(known, ..)| *known == flag)?;
+            if value.is_some() && !takes {
+                return None;
             }
-            let (name, takes, joined) = resolve_flag(word, known)?;
-            let text = match (takes, joined) {
-                (true, Some(text)) if raw => text,
-                (true, Some(text)) => Some(text).filter(|text| !text.is_empty())?,
-                (true, None) if raw => {
-                    let next = words.next()?;
-                    if !is_value_token(next) {
-                        return None;
-                    }
-                    next
-                }
-                (true, None) => value(words.next()?)?,
-                (false, None) => "",
-                (false, Some(_)) => return None,
-            };
-            out.options.push((name, text));
+            out.options.push((name, value));
         }
-        let sound = |text: &&str| (raw || !text.is_empty()) && !text.contains('\0');
+        // A program cannot be given a zero byte, but the console and the window can.
+        let sound = |text: &&str| !text.contains('\0');
         (places.contains(&out.places.len()) && out.places.iter().all(sound)).then_some(out)
     }
 
+    /// Every option in order. Without a value, it is an empty text.
+    pub fn options(&self) -> impl Iterator<Item = (&'static str, &'a str)> {
+        self.options.iter().map(|&(name, value)| (name, value.unwrap_or_default()))
+    }
+
     pub fn all(&self, name: &str) -> impl Iterator<Item = &'a str> {
-        self.options.iter().filter(move |(known, _)| *known == name).map(|(_, text)| *text)
+        self.options().filter(move |(known, _)| *known == name).map(|(_, text)| text)
     }
 
     /// The value of an option. The last one counts.
@@ -104,24 +49,21 @@ impl<'a> Given<'a> {
         self.all(name).last()
     }
 
+    /// The same for an option that means something of its own without a value.
+    pub fn one_or(&self, name: &str, alone: &'a str) -> Option<&'a str> {
+        self.options.iter().rev().find(|(known, _)| *known == name).map(|(_, value)| value.unwrap_or(alone))
+    }
+
     pub fn has(&self, name: &str) -> bool {
         self.one(name).is_some()
     }
 }
 
-/// Negative number literals (`-1`, `-3.5`, `-.5`, Unicode digits) that Python's `argparse` treats as values rather than flags.
-pub fn is_negative_number(word: &str) -> bool {
-    let Some(rest) = word.strip_prefix('-') else { return false };
-    if rest.is_empty() {
-        return false;
-    }
-    if rest.chars().all(is_digit) {
-        return true;
-    }
-    if let Some((left, right)) = rest.split_once('.') {
-        return !right.is_empty() && left.chars().all(is_digit) && right.chars().all(is_digit);
-    }
-    false
+/// The words of a command as a person types them, for the tests.
+#[cfg(test)]
+pub fn typed(command: &str, words: &[&str]) -> Option<Vec<&'static str>> {
+    let line: Vec<&str> = std::iter::once(command).chain(words.iter().copied()).collect();
+    Some(crate::help::understood(&line)?.into_iter().map(|word| &*word.leak()).collect())
 }
 
 #[cfg(test)]
@@ -131,19 +73,13 @@ mod tests {
     #[test]
     fn every_word_has_its_place() {
         let known = [("--note", "note", true), ("--nota", "note", true), ("--yes", "yes", false)];
-        let given = Given::parse(&["a", "--note", "x", "--nota=y z", "--yes", "--", "--b"], 1..=2, &known).unwrap();
-        assert_eq!((given.places.as_slice(), given.one("note"), given.has("yes")), (["a", "--b"].as_slice(), Some("y z"), true));
-        assert_eq!(given.all("note").collect::<Vec<_>>(), ["x", "y z"]);
-        for wrong in [
-            &["a", "--note"][..],
-            &["a", "--note", "-x"],
-            &["a", "--note="],
-            &["a", "--yes=1"],
-            &["a", "-n"],
-            &[],
-            &["a", "b", "c"],
-            &["--", ""],
-        ] {
+        let given = Given::parse(&["--note=x", "--nota=y = z", "--yes", "--", "a", "--b"], 1..=2, &known).unwrap();
+        assert_eq!((given.places.as_slice(), given.one("note"), given.has("yes")), (["a", "--b"].as_slice(), Some("y = z"), true));
+        assert_eq!(given.all("note").collect::<Vec<_>>(), ["x", "y = z"]);
+        assert_eq!((given.one_or("note", "alone"), given.one_or("other", "alone")), (Some("y = z"), None));
+        let alone = Given::parse(&["--note"], 0..=0, &known).unwrap();
+        assert_eq!((alone.one("note"), alone.one_or("note", "alone")), (Some(""), Some("alone")));
+        for wrong in [&["--yes=1", "--", "a"][..], &["-n", "--", "a"], &[], &["--", "a", "b", "c"], &["--", "a\0"]] {
             assert_eq!(Given::parse(wrong, 1..=2, &known), None, "{wrong:?}");
         }
     }

@@ -21,10 +21,10 @@ pub fn cmd_quota(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
         ("--source", "source", true),
         ("--refresh", "refresh", false),
     ];
-    let given = Given::parse_raw(words, 0..=2, &known).defer()?;
+    let given = Given::parse(words, 0..=2, &known).defer()?;
     let action = given.places.first().copied().unwrap_or("show");
     if !matches!(action, "show" | "set") {
-        return Err(Stop::Defer);
+        return Err(Stop::defer());
     }
     // Validate `--remaining` float syntax before Session/usage checks, matching argparse `type=float`.
     let remaining = match given.one("left") {

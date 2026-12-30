@@ -274,7 +274,6 @@ class TestWindowsDistributionBuild(unittest.TestCase):
         env = dict(os.environ)
         env["CHORASTRA_HOME"] = str(home)
         env["CHORASTRA_PYTHON"] = "no-such-python"
-        env.pop("CHORASTRA_ENGINE", None)
 
         exe = str(self.dist_dir / "bin" / "chorastra.exe")
         ver = subprocess.run([exe, "--version"], env=env, capture_output=True, text=True, check=False)

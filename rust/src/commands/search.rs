@@ -10,9 +10,9 @@ use super::{Session, shown};
 use crate::chats::check_name;
 use crate::db::Cell;
 use crate::json::from_cell;
-use crate::outcome::{Answer, Defer, Stop, py_repr_str};
+use crate::outcome::{Answer, Defer, Stop};
 use crate::term::{Icon, Row, Theme, Tone};
-use crate::text::{fold, is_py_int_str, is_space, parse_py_int, squeeze};
+use crate::text::{fold, is_space, parse_py_amount, squeeze};
 
 const AROUND: usize = 60;
 
@@ -23,15 +23,9 @@ struct SearchArgs {
 }
 
 pub fn run(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
-    let given = Given::parse_raw(words, 1..=1, &[("--project", "project", true), ("-n", "limit", true)]).defer()?;
+    let given = Given::parse(words, 1..=1, &[("--project", "project", true), ("-n", "limit", true)]).defer()?;
     let limit = match given.one("limit") {
-        Some(raw) => match parse_py_int(raw) {
-            Some(n) => n,
-            None if is_py_int_str(raw) => {
-                return Err(Stop::install(home, "err_invalid_field", &[("field", "limit"), ("value", &py_repr_str(raw))]));
-            }
-            None => return Err(Stop::Defer),
-        },
+        Some(raw) => parse_py_amount(raw).defer()?,
         None => 30,
     };
     let session = Session::open_checked(home)?;

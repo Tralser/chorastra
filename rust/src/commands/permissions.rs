@@ -25,7 +25,7 @@ pub fn permissions(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> 
         ("--threshold", "limit", true),
         ("--umbral", "limit", true),
     ];
-    let given = Given::parse_raw(args, 0..=1, &known).defer()?;
+    let given = Given::parse(args, 0..=1, &known).defer()?;
     // Validate `--mode` choice before Session/project checks, matching argparse `choice_map`.
     let mode_arg = match given.one("mode") {
         Some(raw) => Some(crate::permissions::mode(raw.trim_matches(is_space)).defer()?),
@@ -71,15 +71,15 @@ pub fn permissions(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> 
         }
         rules.insert("umbral_tokens".into(), limit.map_or(Value::Null, Value::from));
     }
-    // Check renderable non-policy fields before saving so an unknown shape defers cleanly without partial writes.
+    // The rules are read whole before saving, so nothing is written for a mode or a threshold that cannot be shown.
     let mode = match rules.get("modo") {
         Some(Value::String(m)) => m.as_str(),
-        _ => return Err(Stop::Defer),
+        _ => return Err(Stop::defer()),
     };
     let limit_text = match rules.get("umbral_tokens") {
         None | Some(Value::Null) => texts.get("no_threshold").to_owned(),
         Some(Value::Number(n)) => n.as_i64().defer()?.to_string(),
-        _ => return Err(Stop::Defer),
+        _ => return Err(Stop::defer()),
     };
     let tools_value = rules.get("herramientas");
     let tool_names = match tools_value {
@@ -89,7 +89,7 @@ pub fn permissions(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> 
             (!list.is_empty()).then(|| list.join(","))
         }
         Some(Value::String(_)) => None, // `permissions.flags` refuses string tools with `err_tools_list`.
-        _ => return Err(Stop::Defer),
+        _ => return Err(Stop::defer()),
     };
     // Match Python `_cmd_permisos`: `permissions.set_` persists BEFORE `render_permisos` validates `flags()`.
     if is_change && let Err(error) = save(home, all, project, &rules) {
@@ -119,7 +119,7 @@ pub fn permissions(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> 
 }
 
 pub fn approvals(args: &[&str], home: &Path, plain: bool) -> Answer<String> {
-    let given = Given::parse_raw(args, 0..=0, &[("--days", "days", true), ("--dias", "days", true)]).defer()?;
+    let given = Given::parse(args, 0..=0, &[("--days", "days", true), ("--dias", "days", true)]).defer()?;
     let days = match given.one("days") {
         Some(raw) => parse_py_float(raw).defer()?,
         None => 7.0,

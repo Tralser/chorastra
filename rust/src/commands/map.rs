@@ -8,22 +8,25 @@ use super::given::Given;
 use super::print;
 use crate::config::language;
 use crate::messages::Texts;
-use crate::outcome::{Answer, Defer};
+use crate::outcome::{Answer, Defer, Stop};
 use crate::send::files::Rules;
 use crate::term::{Theme, Tone};
 use crate::text::length;
 
 pub fn map(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
-    let given = Given::parse_raw(args, 0..=0, &[("--repo", "repo", true), ("--write", "write", true)]).defer()?;
+    let given = Given::parse(args, 0..=0, &[("--repo", "repo", true), ("--write", "write", true)]).defer()?;
     let folder = given.one("repo").filter(|s| !s.is_empty()).unwrap_or(".");
     let target = given.one("write").filter(|s| !s.is_empty());
     let rules = Rules::read_checked(home)?;
-    let map = crate::map::map(&rules, Path::new(folder)).defer()?;
+    let map = crate::map::map(&rules, Path::new(folder))?;
     let Some(target) = target else { return Ok(print(&map)) };
     let target: PathBuf = Path::new(target).components().collect();
-    std::fs::write(&target, if cfg!(windows) { map.replace('\n', "\r\n") } else { map.clone() }).defer()?;
-    let fields = [("path", target.to_str().defer()?), ("chars", &length(&map).to_string())];
-    let said = Texts::of(language(home)).with("cli_map_written", &fields);
+    let texts = Texts::of(language(home));
+    let written = std::fs::write(&target, if cfg!(windows) { map.replace('\n', "\r\n") } else { map.clone() });
+    written.map_err(|error| Stop::failed(texts, error))?;
+    let shown = target.to_string_lossy();
+    let fields = [("path", shown.as_ref()), ("chars", &length(&map).to_string())];
+    let said = texts.with("cli_map_written", &fields);
     let theme = Theme::for_stderr(plain);
     Notes { theme: &theme, lines: theme.summary(&said, Tone::Cyan) }.say();
     Ok(ExitCode::SUCCESS)

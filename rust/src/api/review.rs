@@ -5,31 +5,22 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use crate::commands::review::{carry_out, scope_checked, take_back, throw_away};
-use crate::engine;
 use crate::json::{is_set, object};
-use crate::outcome::{Stop, py_repr_str, py_text};
+use crate::outcome::{Defer, py_repr_str, py_text};
 use crate::review::apply::{Selection, is_safe, plan_checked};
 use crate::review::copy::{Work, project_of};
 use crate::review::diff::File;
 use crate::review::scope::{Blocked, blocked};
 use crate::review::undo::Undo;
 use crate::send::files::{Rules, real};
-use crate::server::http::Response;
 use crate::session::Session;
 use crate::text::is_blank;
 
 const PLACE: &str = "ui";
 
-/// What a decision left, or why it could not be finished. Things were written, so the engine cannot start again.
-fn finished<E: std::fmt::Display>(session: &Session, result: Result<Value, E>) -> Response {
-    match result {
-        Ok(value) => Response::json(200, &value),
-        Err(error) => Response::error(500, &session.texts.with("err_unexpected", &[("detail", &error.to_string())])),
-    }
-}
-
-fn asked(body: &[u8]) -> Option<Map<String, Value>> {
-    serde_json::from_slice(body).ok()
+/// What a decision left, or why it could not be finished.
+fn finished<E: std::fmt::Display>(session: &Session, result: Result<Value, E>) -> super::ApiAnswer<Value> {
+    result.map_err(|error| super::ApiErr::unexpected(session.texts, error))
 }
 
 pub fn changes(home: &Path, task: &str) -> super::ApiAnswer<Value> {
@@ -38,7 +29,7 @@ pub fn changes(home: &Path, task: &str) -> super::ApiAnswer<Value> {
     if is_blank(task) {
         return Err(super::ApiErr::not_found(texts, "err_task_missing", &[]));
     }
-    let rules = Rules::read_checked(home).map_err(super::ApiErr::from_stop)?;
+    let rules = Rules::read_checked(home)?;
     let rows = session
         .db
         .query("SELECT kind, objective, meta FROM tasks WHERE id=?", &[task.into()])
@@ -46,38 +37,31 @@ pub fn changes(home: &Path, task: &str) -> super::ApiAnswer<Value> {
     let Some(row) = rows.first() else {
         return Err(super::ApiErr::not_found(texts, "cli_err_task_not_found", &[("task", task)]));
     };
-    let (objective, meta) = (row[1].text(), object(&row[2]).ok_or(super::ApiErr::Defer)?);
+    let (objective, meta) = (row[1].text(), object(&row[2]).defer()?);
     let copy = meta.get("workcopy").and_then(Value::as_object);
     let shown = copy.and_then(|w| w.get("work")).and_then(Value::as_str).filter(|s| !s.is_empty());
     let Some(shown) = shown.filter(|_| row[0].text() == "agent") else {
         return Err(super::ApiErr::not_found(texts, "agent_err_not_workcopy", &[("task", task)]));
     };
-    let root = real(home).ok_or(super::ApiErr::Defer)?.join("work");
+    let root = real(home).defer()?.join("work");
     let work_path = Path::new(shown);
-    let work_res = real(work_path).or_else(|| std::path::absolute(work_path).ok()).ok_or(super::ApiErr::Defer)?;
+    let work_res = real(work_path).or_else(|| std::path::absolute(work_path).ok()).defer()?;
     if !work_res.starts_with(&root) || work_res == root {
         return Err(super::ApiErr::not_found(texts, "sec_workcopy_outside_home", &[("path", shown)]));
     }
-    let copy = copy.ok_or(super::ApiErr::Defer)?;
+    let copy = copy.defer()?;
     let folder = copy.get("folder").and_then(Value::as_str).unwrap_or("");
     let is_discarded = is_set(meta.get("discarded"));
     let files = if is_discarded || !work_path.exists() {
         Vec::new()
     } else {
-        Work::of(&session.db, home, &rules, task).and_then(|w| w.changes()).ok_or(super::ApiErr::Defer)?
+        Work::of(&session.db, home, &rules, task).and_then(|w| w.changes()).defer()?
     };
-    let (allowed, denied) = scope_checked(home, project_of(&meta).ok_or(super::ApiErr::Defer)?, meta.get("scope"), (&[], &[]))
-        .map_err(super::ApiErr::from_stop)?;
+    let (allowed, denied) = scope_checked(home, project_of(&meta).defer()?, meta.get("scope"), (&[], &[]))?;
     let out_of_reach = blocked(files.iter().map(|file| file.path.as_str()), &allowed, &denied);
     let of = |name: &str| meta.get(name).cloned().unwrap_or_default();
     let (applied, undone) = (of("applied"), Some(of("undone")).filter(Value::is_object));
     let can_undo = is_set(applied.get("checkpoint")) && !undone.as_ref().is_some_and(|undone| is_set(undone.get("undone")));
-    let own_python = !folder.is_empty()
-        && engine::package_root().is_some_and(|pkg| real(&pkg).is_some() && real(&pkg) == real(Path::new(folder)))
-        && applied
-            .get("applied")
-            .and_then(Value::as_array)
-            .is_some_and(|list| list.iter().filter_map(Value::as_str).any(|name| name.starts_with("chorastra/") && name.ends_with(".py")));
     Ok(json!({
         "task": task,
         "mode": copy.get("mode").cloned().unwrap_or_else(|| Value::String(String::new())),
@@ -93,7 +77,7 @@ pub fn changes(home: &Path, task: &str) -> super::ApiAnswer<Value> {
         "objective": objective,
         "commit": of("commit"),
         "files": files.iter().map(File::json).collect::<Vec<_>>(),
-        "reiniciar": own_python,
+        "reiniciar": false,
     }))
 }
 
@@ -126,33 +110,17 @@ fn selection_checked(value: Option<&Value>, texts: &crate::messages::Texts) -> s
     Ok(out)
 }
 
-pub fn apply(home: &Path, body: &[u8]) -> Option<Response> {
-    let asked = asked(body)?;
-    let session = match super::open_session(home) {
-        Ok(session) => session,
-        Err(err) => return err.into_response(),
-    };
+pub fn apply(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value> {
+    let session = super::open_session(home)?;
     let texts = session.texts;
     let task = &py_text(asked.get("task"));
     if is_blank(task) {
-        return Some(Response::error(404, texts.get("err_task_missing")));
+        return Err(super::ApiErr::not_found(texts, "err_task_missing", &[]));
     }
-    let rules = match Rules::read_checked(home) {
-        Ok(rules) => rules,
-        Err(stop) => return super::ApiErr::from_stop(stop).into_response(),
-    };
-    let work = match Work::of_checked(&session.db, home, &rules, texts, task, false) {
-        Ok(work) => work,
-        Err(stop) => return super::ApiErr::from_stop_404(stop).into_response(),
-    };
-    let selection = match selection_checked(asked.get("selection"), texts) {
-        Ok(selection) => selection,
-        Err(err) => return err.into_response(),
-    };
-    let (allowed, denied) = match scope_checked(home, work.project()?, work.meta.get("scope"), (&[], &[])) {
-        Ok(scope) => scope,
-        Err(stop) => return super::ApiErr::from_stop(stop).into_response(),
-    };
+    let rules = Rules::read_checked(home)?;
+    let work = Work::of_checked(&session.db, home, &rules, texts, task, false).map_err(|stop| super::ApiErr::of(404, stop))?;
+    let selection = selection_checked(asked.get("selection"), texts)?;
+    let (allowed, denied) = scope_checked(home, work.project().defer()?, work.meta.get("scope"), (&[], &[]))?;
     let out_of_reach = blocked(selection.iter().map(|(path, _)| path.as_str()), &allowed, &denied);
     let within: Selection = selection.into_iter().filter(|(path, _)| !out_of_reach.iter().any(|one| one.path == *path)).collect();
     if within.is_empty() {
@@ -167,18 +135,15 @@ pub fn apply(home: &Path, body: &[u8]) -> Option<Response> {
         if !out_of_reach.is_empty() {
             payload["partial"] = Value::Bool(true);
         }
-        return Some(Response::json(200, &payload));
+        return Ok(payload);
     }
     if !is_safe(&work.task) {
-        return Some(Response::error(400, texts.get("undo_err_bad_checkpoint")));
+        return Err(super::ApiErr::bad(texts, "undo_err_bad_checkpoint", &[]));
     }
-    let files = work.changes()?;
-    let plan = match plan_checked(home, &work, &rules, &files, &within) {
-        Ok(plan) => plan,
-        Err(stop) => return super::ApiErr::from_stop(stop).into_response(),
-    };
-    let applied = carry_out(&session.db, &real(home)?, &work, plan, &out_of_reach, (texts, PLACE));
-    Some(finished(&session, applied.map(|applied| applied.json())))
+    let files = work.changes_checked(texts)?;
+    let plan = plan_checked(home, &work, &rules, &files, &within)?;
+    let applied = carry_out(&session.db, &real(home).defer()?, &work, plan, &out_of_reach, (texts, PLACE));
+    finished(&session, applied.map(|applied| applied.json()))
 }
 
 pub fn undo_preview(home: &Path, task: &str) -> super::ApiAnswer<Value> {
@@ -187,48 +152,36 @@ pub fn undo_preview(home: &Path, task: &str) -> super::ApiAnswer<Value> {
     if is_blank(task) {
         return Err(super::ApiErr::not_found(texts, "err_task_missing", &[]));
     }
-    let rules = Rules::read_checked(home).map_err(super::ApiErr::from_stop)?;
-    let work = Work::of_checked(&session.db, home, &rules, texts, task, true).map_err(super::ApiErr::from_stop_404)?;
+    let rules = Rules::read_checked(home)?;
+    let work = Work::of_checked(&session.db, home, &rules, texts, task, true).map_err(|stop| super::ApiErr::of(404, stop))?;
     let has_cp = work.meta.get("applied").and_then(Value::as_object).and_then(|a| a.get("checkpoint")).is_some_and(|v| is_set(Some(v)));
     let undo = match Undo::read_checked(&work, home, &rules, texts) {
         Ok(undo) => undo,
-        Err(Stop::Refuse(why)) => return Err(super::ApiErr::Http(if !has_cp { 404 } else { 400 }, why)),
-        Err(Stop::Defer) => return Err(super::ApiErr::Defer),
+        Err(stop) => return Err(super::ApiErr::of(if has_cp { 400 } else { 404 }, stop)),
     };
     let mut preview = undo.json(&work);
     preview["task"] = work.task.into();
     Ok(preview)
 }
 
-pub fn undo(home: &Path, body: &[u8]) -> Option<Response> {
-    let asked = asked(body)?;
+pub fn undo(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value> {
     let texts = crate::messages::Texts::of(crate::config::language(home));
     if asked.get("confirm") != Some(&Value::Bool(true)) {
-        return Some(Response::error(400, texts.get("err_undo_confirm")));
+        return Err(super::ApiErr::bad(texts, "err_undo_confirm", &[]));
     }
-    let session = match super::open_session(home) {
-        Ok(session) => session,
-        Err(err) => return err.into_response(),
-    };
+    let session = super::open_session(home)?;
     let task = &py_text(asked.get("task"));
     if is_blank(task) {
-        return Some(Response::error(404, texts.get("err_task_missing")));
+        return Err(super::ApiErr::not_found(texts, "err_task_missing", &[]));
     }
-    let rules = match Rules::read_checked(home) {
-        Ok(rules) => rules,
-        Err(stop) => return super::ApiErr::from_stop(stop).into_response(),
-    };
-    let work = match Work::of_checked(&session.db, home, &rules, texts, task, true) {
-        Ok(work) => work,
-        Err(stop) => return super::ApiErr::from_stop_404(stop).into_response(),
-    };
+    let rules = Rules::read_checked(home)?;
+    let work = Work::of_checked(&session.db, home, &rules, texts, task, true).map_err(|stop| super::ApiErr::of(404, stop))?;
     let has_cp = work.meta.get("applied").and_then(Value::as_object).and_then(|a| a.get("checkpoint")).is_some_and(|v| is_set(Some(v)));
     let loaded = match Undo::read_checked(&work, home, &rules, texts) {
         Ok(loaded) => loaded,
-        Err(Stop::Refuse(why)) => return Some(Response::error(if !has_cp { 404 } else { 400 }, &why)),
-        Err(Stop::Defer) => return None,
+        Err(stop) => return Err(super::ApiErr::of(if has_cp { 400 } else { 404 }, stop)),
     };
-    let undone = take_back(&session.db, home, &work, loaded, PLACE)?;
+    let undone = take_back(&session.db, home, &work, loaded, PLACE).defer()?;
     let answer = undone.map(|undone| {
         let mut answer = json!({"task": work.task});
         if let (Some(answer), Value::Object(undone)) = (answer.as_object_mut(), undone.json()) {
@@ -236,28 +189,18 @@ pub fn undo(home: &Path, body: &[u8]) -> Option<Response> {
         }
         answer
     });
-    Some(finished(&session, answer))
+    finished(&session, answer)
 }
 
-pub fn discard(home: &Path, body: &[u8]) -> Option<Response> {
-    let asked = asked(body)?;
-    let session = match super::open_session(home) {
-        Ok(session) => session,
-        Err(err) => return err.into_response(),
-    };
+pub fn discard(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value> {
+    let session = super::open_session(home)?;
     let texts = session.texts;
     let task = &py_text(asked.get("task"));
     if is_blank(task) {
-        return Some(Response::error(404, texts.get("err_task_missing")));
+        return Err(super::ApiErr::not_found(texts, "err_task_missing", &[]));
     }
-    let rules = match Rules::read_checked(home) {
-        Ok(rules) => rules,
-        Err(stop) => return super::ApiErr::from_stop(stop).into_response(),
-    };
-    let work = match Work::of_checked(&session.db, home, &rules, texts, task, true) {
-        Ok(work) => work,
-        Err(stop) => return super::ApiErr::from_stop_404(stop).into_response(),
-    };
+    let rules = Rules::read_checked(home)?;
+    let work = Work::of_checked(&session.db, home, &rules, texts, task, true).map_err(|stop| super::ApiErr::of(404, stop))?;
     let done = throw_away(&session.db, &work, PLACE).map(|()| json!({"discarded": true, "task": work.task}));
-    Some(finished(&session, done))
+    finished(&session, done)
 }

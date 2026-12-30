@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use super::given::Given;
-use super::said;
+use super::{said, typed_in};
 use crate::chats::is_name;
 use crate::messages::Texts;
 use crate::outcome::{Answer, Defer, Stop};
@@ -13,18 +13,7 @@ use crate::term::{Icon, Theme, Tone};
 use crate::text::{is_blank, is_printable, is_space, length};
 
 pub fn template(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
-    let (action, rest) = words.split_first().defer()?;
-    let places = match *action {
-        "list" => 0..=0,
-        "add" => 2..=2,
-        "remove" => 1..=1,
-        _ => return Err(Stop::Defer),
-    };
-    let given = Given::parse_raw(rest, places, &[("--project", "project", true)]).defer()?;
-    // `body == "-"` reads stdin before validation in Python; defer before touching anything.
-    if *action == "add" && given.places[1] == "-" {
-        return Err(Stop::Defer);
-    }
+    let given = Given::parse(words, 1..=3, &[("--project", "project", true)]).defer()?;
     let session = Session::open_checked(home)?;
     let (db, texts) = (&session.db, session.texts);
     let theme = Theme::for_stdout(plain);
@@ -33,9 +22,11 @@ pub fn template(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
         return Err(Stop::refuse(texts, "template_invalid_project", &[]));
     }
     let done = |key, name| Ok(said(&theme, texts.get("cli_template_title"), project, &texts.with(key, &[("name", name)]), Tone::Cyan));
-    match (*action, given.places.as_slice()) {
-        ("list", []) => list(project, &session, &theme).defer(),
-        ("add", &[raw_name, body]) => {
+    match given.places[..] {
+        ["list"] => list(project, &session, &theme).defer(),
+        ["add", raw_name, body] => {
+            let typed = if body == "-" { Some(typed_in(texts)?) } else { None };
+            let body = typed.as_deref().unwrap_or(body);
             let (name, name_key) = check_name(raw_name, texts)?;
             if is_blank(body) || length(body) > BODY_MAX || body.contains('\0') {
                 return Err(Stop::refuse(texts, "template_invalid_body", &[("limit", &BODY_MAX.to_string())]));
@@ -50,7 +41,7 @@ pub fn template(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
             db.query("INSERT INTO project_templates VALUES (?, ?, ?, ?)", &cells).defer()?;
             done("template_saved", name)
         }
-        ("remove", &[raw_name]) => {
+        ["remove", raw_name] => {
             let (name, name_key) = check_name(raw_name, texts)?;
             let cells = [project.into(), name_key.as_str().into()];
             db.query("DELETE FROM project_templates WHERE project = ? AND name_key = ?", &cells).defer()?;
@@ -59,7 +50,7 @@ pub fn template(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
             }
             done("template_removed", raw_name)
         }
-        _ => Err(Stop::Defer),
+        _ => Err(Stop::defer()),
     }
 }
 

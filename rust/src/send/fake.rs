@@ -10,10 +10,10 @@ use std::time::Duration;
 use serde_json::json;
 
 use crate::json::ascii_line;
-use crate::server::worker::without_window;
+use crate::send::process::without_window;
 use crate::text::{first, is_space, length};
 
-/// Internal flag used to emulate `chorastra.fake` natively without Python.
+/// Internal flag used to run the simulated provider.
 pub const ARGUMENT: &str = "--fake-call";
 
 fn self_exe() -> PathBuf {

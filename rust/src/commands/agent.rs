@@ -9,7 +9,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use super::ask::Notes;
-use super::ask_args::{EFFORTS, seconds};
+use super::ask_args::{EFFORTS, wait};
 use super::given::{Given, Known};
 use super::review::{Scope, approve, broken, scope, scope_checked, show as show_files, tested, tests, warnings};
 use super::{model_name, print, show};
@@ -35,7 +35,7 @@ use crate::send::run::{self, Attempt, Task};
 use crate::send::{process, project, store};
 use crate::session::Session;
 use crate::term::{Row, Theme, Tone};
-use crate::text::{is_blank, is_space, length, lines};
+use crate::text::{is_blank, is_space, length, lines, parse_py_float};
 
 /// What an agent with tools of its own has to know about its place.
 const EDITS_NOTE: &str = "You are working in a temporary copy. Edit files only within this folder. Do not run terminal commands. \
@@ -68,7 +68,7 @@ pub struct AgentArgs<'a> {
 
 impl<'a> AgentArgs<'a> {
     pub fn parse(words: &[&'a str]) -> Option<Self> {
-        let known: [Known; 20] = [
+        let known: [Known; 19] = [
             ("--confirm-spend", "confirm", false),
             ("--confirmo-gasto", "confirm", false),
             ("--full-agent", "full", false),
@@ -88,15 +88,14 @@ impl<'a> AgentArgs<'a> {
             ("--deny-path", "deny", true),
             ("--continue-copy", "copy", true),
             ("--handoff", "handoff", true),
-            ("--", "sep", false),
         ];
-        let given = Given::parse_raw(words, 2..=2, &known[..19])?;
+        let given = Given::parse(words, 2..=2, &known)?;
         let effort = match given.one("effort") {
             Some(v) => Some(Some(v).filter(|e| EFFORTS.contains(e))?),
             None => None,
         };
         let timeout = match given.one("timeout") {
-            Some(v) => Some(seconds(v)?),
+            Some(v) => Some(parse_py_float(v)?),
             None => None,
         };
         let mode = match given.one("mode") {
@@ -208,7 +207,7 @@ pub struct Prepared<'a> {
     spent: Option<Value>,
 }
 
-/// Do what an order says. Refusals return `Stop::Refuse`; unsupported paths return `Stop::Defer`.
+/// Do what an order says.
 fn work_checked(order: &Order, session: &Session, home: &Path, theme: &Theme, is_shown: bool) -> Answer<Result<Work, Error>> {
     let mut agent = Prepared::new_checked(order, session, home, true)?;
     let attempts = agent.record(session).ok().defer()?;
@@ -305,14 +304,14 @@ impl<'a> Prepared<'a> {
                     }
                     return Err(Stop::Refuse(why));
                 }
-                Err(Stop::Defer) => return Err(Stop::Defer),
+                Err(stop) => return Err(stop),
             },
         };
         let tools = own.get("herramientas").filter(|tools| !tools.is_null());
         let tools =
             tools.map_or(Some(None), |tools| tools.as_array()?.iter().map(Value::as_str).collect::<Option<Vec<_>>>().map(Some)).defer()?;
         let client = Client::new(provider, session).defer()?;
-        let tests = if edits { Tests::of(&own).defer()? } else { None };
+        let tests = if edits { Tests::of(&own, session.texts)? } else { None };
         let ready = Ready { order, home, rules, client, edits, scope, tests };
         let model = client::complete_for_provider(home, session, &ready.client.provider, order.model, order.effort)?;
         let request = Request { rules: &ready.rules, folder: &folder, task: &task, memory: &memory, edits };
@@ -353,7 +352,7 @@ impl<'a> Prepared<'a> {
                 ) {
                     Ok(call) => Ok(call),
                     Err(Stop::Refuse(why)) => Err(why),
-                    Err(Stop::Defer) => return Err(Stop::Defer),
+                    Err(stop) => return Err(stop),
                 }
             }
             None => {
@@ -362,7 +361,7 @@ impl<'a> Prepared<'a> {
                 match ready.client.work_checked(home, codex_lean, &prompt, model.as_deref(), order.effort, &place) {
                     Ok(call) => Ok(call),
                     Err(Stop::Refuse(why)) => Err(why),
-                    Err(Stop::Defer) => return Err(Stop::Defer),
+                    Err(stop) => return Err(stop),
                 }
             }
         };
@@ -567,7 +566,7 @@ pub fn agent(args: &AgentArgs, home: &Path, is_plain: bool) -> Answer<ExitCode> 
         model: args.model.filter(|s| !s.is_empty()),
         effort: args.effort,
         data: args.data.unwrap_or("personal"),
-        patience: Duration::try_from_secs_f64(args.timeout.unwrap_or(PATIENCE)).ok().defer()?,
+        patience: wait(args.timeout.unwrap_or(PATIENCE)),
         project: args.project(),
         session: args.session_name(),
         mode: args.mode,
@@ -646,7 +645,7 @@ fn report(work: &Work, order: &Order, session: &Session, home: &Path, is_plain: 
 
 /// Do what an agent proposed without writing, now with leave to write.
 pub fn approve_plan(args: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
-    let given = Given::parse_raw(args, 1..=1, &[("--confirm-spend", "confirm", false), ("--confirmo-gasto", "confirm", false)]).defer()?;
+    let given = Given::parse(args, 1..=1, &[("--confirm-spend", "confirm", false), ("--confirmo-gasto", "confirm", false)]).defer()?;
     let (task_id, confirms) = (given.places[0], given.has("confirm"));
     let (session, rules) = (Session::open_checked(home)?, Rules::read_checked(home)?);
     let rows = session.db.query("SELECT kind, objective, meta FROM tasks WHERE id=?", &[task_id.into()]).defer()?;
@@ -700,23 +699,28 @@ pub fn approve_plan(args: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCo
 #[cfg(test)]
 mod tests_of_arguments {
     use super::*;
+    use crate::commands::given::typed;
+
+    fn parse(words: &[&str]) -> Option<AgentArgs<'static>> {
+        AgentArgs::parse(&typed("agent", words)?)
+    }
 
     #[test]
     fn an_order_has_a_folder_and_a_task() {
         let words = [".", "Fix it", "-p=agy", "--mode", "edit", "--allow-path", "a/**", "--allow-path=b", "--full-agent", "--timeout", "5"];
-        let args = AgentArgs::parse(&words).unwrap();
+        let args = parse(&words).unwrap();
         assert_eq!((args.folder, args.task, args.provider, args.mode), (".", "Fix it", Some("agy"), Some("edicion")));
         assert_eq!((args.allowed, args.full, args.confirms, args.timeout), (vec!["a/**", "b"], true, false, Some(5.0)));
-        let args = AgentArgs::parse(&["--handoff=- done", "--", ".", "-x --full-agent"]).unwrap();
+        let args = parse(&["--handoff=- done", "--", ".", "-x --full-agent"]).unwrap();
         assert_eq!((args.folder, args.task, args.handoff, args.full), (".", "-x --full-agent", Some("- done"), false));
         // Runtime-refusable flags and aliases now parse cleanly.
-        assert_eq!(AgentArgs::parse(&[".", "a", "--modo", "edicion"]).unwrap().mode, Some("edicion"));
-        assert!(AgentArgs::parse(&[".", "a", "--session", ".s"]).is_some());
-        assert!(AgentArgs::parse(&[".", "a", "--confirmo-gasto"]).unwrap().confirms);
+        assert_eq!(parse(&[".", "a", "--modo", "edicion"]).unwrap().mode, Some("edicion"));
+        assert!(parse(&[".", "a", "--session", ".s"]).is_some());
+        assert!(parse(&[".", "a", "--confirmo-gasto"]).unwrap().confirms);
     }
 
     #[test]
-    fn the_rest_is_for_the_engine() {
+    fn what_is_wrong_is_not_an_order() {
         for words in [
             &["."][..],
             &[".", "a", "b"],
@@ -725,7 +729,7 @@ mod tests_of_arguments {
             &[".", "a", "--full-agent=1"],
             &[".", "a", "--model"],
         ] {
-            assert_eq!(AgentArgs::parse(words), None, "{words:?}");
+            assert_eq!(parse(words), None, "{words:?}");
         }
     }
 }

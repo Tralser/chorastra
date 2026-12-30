@@ -9,13 +9,13 @@ use crate::db::Cell;
 use crate::memory::{self, ACTIVE, Bundle, KINDS, body, note};
 use crate::outcome::{Answer, Defer, Stop};
 use crate::term::{Icon, Row, Theme, Tone};
-use crate::text::{length, parse_py_int};
+use crate::text::{length, parse_py_amount, parse_py_int};
 
 pub fn cmd_note(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
-    let given = Given::parse_raw(words, 1..=3, &[("--ref", "ref", true), ("--project", "project", true)]).defer()?;
+    let given = Given::parse(words, 1..=3, &[("--ref", "ref", true), ("--project", "project", true)]).defer()?;
     let action = given.places[0];
     if !matches!(action, "add" | "close" | "list" | "show") {
-        return Err(Stop::Defer);
+        return Err(Stop::defer());
     }
     let session = Session::open_checked(home)?;
     let theme = Theme::for_stdout(plain);
@@ -46,18 +46,18 @@ pub fn cmd_note(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
             let id = parse_py_int(raw).ok_or_else(|| Stop::refuse(session.texts, "err_note_id", &[]))?;
             show(raw, id, &session, &theme).defer()
         }
-        _ => Err(Stop::Defer),
+        _ => Err(Stop::defer()),
     }
 }
 
 pub fn cmd_memory(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
-    let given = Given::parse_raw(words, 1..=2, &[("--project", "project", true), ("--budget", "budget", true)]).defer()?;
+    let given = Given::parse(words, 1..=2, &[("--project", "project", true), ("--budget", "budget", true)]).defer()?;
     let action = given.places[0];
     if !matches!(action, "brief" | "pending" | "accept" | "reject") {
-        return Err(Stop::Defer);
+        return Err(Stop::defer());
     }
     let budget = match given.one("budget") {
-        Some(raw) => parse_py_int(raw).defer()?,
+        Some(raw) => parse_py_amount(raw).defer()?,
         None => 3000,
     };
     let session = Session::open_checked(home)?;
@@ -77,7 +77,7 @@ pub fn cmd_memory(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
             let task = given.places.get(1).copied().map(str::to_owned);
             brief(&BriefArgs { project, task, budget }, &session, &theme).defer()
         }
-        _ => Err(Stop::Defer),
+        _ => Err(Stop::defer()),
     }
 }
 

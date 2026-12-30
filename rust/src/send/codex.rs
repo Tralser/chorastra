@@ -13,7 +13,7 @@ use super::store::Reading;
 use crate::clock::utc;
 use crate::json::is_set;
 use crate::messages::Texts;
-use crate::server::worker::without_window;
+use crate::send::process::without_window;
 use crate::text::first;
 
 const PATIENCE: Duration = Duration::from_secs(30);

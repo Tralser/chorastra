@@ -123,7 +123,7 @@ fn ways(folder: &Path) -> Option<Vec<String>> {
     Some(out)
 }
 
-/// The engine takes the dotless `i` and the dotted capital as the same letter.
+/// The dotless `i` and the dotted capital count as the same letter.
 fn any_case(text: &str) -> String {
     format!("(?i){}", regex::escape(text).replace(['i', 'I'], "[iıİ]"))
 }

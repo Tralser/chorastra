@@ -6,24 +6,20 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
-import sqlite3
-import sys
 import tempfile
 import threading
 import time
 import unittest
-from contextlib import closing
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from chorastra import later, messages, workcopy
+from chorastra import later, workcopy
 from chorastra.store import Store
 from tests.blackbox._harness import http_json, http_request
 from tests.test_rust_ask import LocalServer, install_program
-from tests.test_rust_parity import ROOT, RUST
+from tests.test_rust_parity import ROOT
 from tests import test_rust_routes
 from tests.test_rust_server import NO_ENGINE, RustServerCase
 
@@ -268,7 +264,6 @@ class TestChangedBackground(RustServerCase):
         _, url_py, tok_py = self.start(home_py, rust=False)
         _, url_rs, tok_rs = self.start(home_rs, engine=NO_ENGINE)
         srv_att = self.start(home_att)
-        self.wait_until_ready(srv_att)
 
         expected = {"T-edited", "T-unicode"}
         for label, url, tok in (("python", url_py, tok_py), ("rust_no_engine", url_rs, tok_rs), ("rust_attached", srv_att[1], srv_att[2])):
@@ -320,7 +315,6 @@ class TestLocalReadinessBackground(RustServerCase):
         Store(home_att / "chorastra.db")
         with patch.dict(os.environ, {"CHORASTRA_TEST_LOCAL_TTL_MS": "900"}):
             srv = self.start(home_att)
-        self.wait_until_ready(srv)
         for _ in range(4):
             code, state = http_json(srv[1], "/api/state", token=srv[2])
             self.assertEqual(code, 200)
@@ -414,7 +408,6 @@ class TestAccessAndQuotasBackground(RustServerCase):
         Store(home / "chorastra.db")
         with patch.dict(os.environ, stubs.env({"CHORASTRA_TEST_ACCESS_TTL_MS": "30000"})):
             srv = self.start(home)
-        self.wait_until_ready(srv)
 
         # Trigger heartbeat and wait for first quota/access pass to finish.
         def settled():
@@ -479,7 +472,6 @@ class TestAccessAndQuotasBackground(RustServerCase):
         Store(home / "chorastra.db")
         with patch.dict(os.environ, stubs.env({"CHORASTRA_TEST_QUOTA_HEARTBEAT_S": "1.2", "CHORASTRA_TEST_ACCESS_TTL_MS": "30000"})):
             srv = self.start(home)
-        self.wait_until_ready(srv)
 
         # Unauthenticated request must NOT count as a heartbeat; waiting > initial 2s yields ZERO usage calls.
         code_unauth, _, _ = http_request(srv[1], "/api/events?since=0")
@@ -589,14 +581,10 @@ class TestLaterBackground(RustServerCase):
             env["PYTHONPATH"] = f"{folder.name}{os.pathsep}{ROOT}"
             with patch.dict(os.environ, env):
                 return self.start(home, rust=False)
-        program = Path(folder.name) / ("chorastra.exe" if os.name == "nt" else "chorastra")
-        shutil.copy(RUST, program)
+        self.assertTrue(install_program(Path(folder.name) / "recorder", test_rust_routes.TestCommands.PROGRAM))
+        env["CHORASTRA_TEST_COMMAND"] = str(Path(folder.name) / ("recorder.exe" if os.name == "nt" else "recorder"))
         with patch.dict(os.environ, env):
-            srv = self.start(home, rust=True, engine=engine, program=program)
-        if os.name == "nt":
-            program.rename(program.with_name("server.exe"))
-            self.assertTrue(install_program(program, test_rust_routes.TestCommands.PROGRAM))
-        return srv
+            return self.start(home, rust=True, engine=engine)
 
     @staticmethod
     def _recorded(out: Path) -> list[list[str]]:
@@ -604,7 +592,6 @@ class TestLaterBackground(RustServerCase):
             return []
         return [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines() if line.strip()]
 
-    @unittest.skipUnless(os.name == "nt", "Uses Windows rename-to-recorder pattern from TestCommands")
     def test_later_time_renewal_postponed_cancelled_overdue_and_now_without_engine(self):
         stubs = StubClients(
             Path(self._make_tmp()),
@@ -689,33 +676,14 @@ class TestLaterBackground(RustServerCase):
         self.assertEqual(code_gone, 404)
         self.assertEqual(sum(1 for cmd in self._recorded(out) if "never-send" in cmd), 0)
 
-    @unittest.skipUnless(os.name == "nt", "Uses Windows rename-to-recorder pattern from TestCommands")
-    def test_no_duplication_with_attached_worker_and_two_servers_on_same_db(self):
+    def test_no_duplication_with_one_or_two_servers_on_same_db(self):
         stubs = StubClients(Path(self._make_tmp()), {"claude": {"status": "ready"}, "codex": {"status": "ready"}, "agy": {"status": "ready"}})
-        # 1) Rust server WITH attached Python worker: each message goes out ONCE and Python never starts later.Sender.
+        # 1) One server: each message goes out ONCE.
         home_att = self.home(quota_auto_s=0, allow_commercial=True)
         store_att = Store(home_att / "chorastra.db")
         out_att = home_att / "said_att.jsonl"
         out_att.touch()
-        spy_dir = Path(self._make_tmp())
-        py_later_log = spy_dir / "py_later.log"
-        (spy_dir / "sitecustomize.py").write_text(
-            "import os\n"
-            "try:\n"
-            "    from chorastra import later as _l\n"
-            "    _orig = _l.Sender.start\n"
-            "    def _spy(self):\n"
-            "        with open(os.environ['PY_LATER_LOG'], 'a', encoding='utf-8') as f: f.write('started\\n')\n"
-            "        return _orig(self)\n"
-            "    _l.Sender.start = _spy\n"
-            "except Exception:\n"
-            "    pass\n",
-            encoding="utf-8",
-        )
-        att_env = stubs.env({"PYTHONPATH": f"{spy_dir}{os.pathsep}{ROOT}", "PY_LATER_LOG": str(py_later_log)})
-        srv = self._start_recorded(home_att, out_att, engine=sys.executable, extra_env=att_env)
-        self.wait_until_ready(srv)
-        self.assertFalse(py_later_log.exists(), "attached Python worker must not start later.Sender")
+        srv = self._start_recorded(home_att, out_att, extra_env=stubs.env())
         for n in range(3):
             code, _ = http_json(
                 srv[1], "/api/later", method="POST", token=srv[2],
@@ -830,20 +798,6 @@ class TestLaterBackground(RustServerCase):
                     self.assertEqual(reasons[0][0], "failed")
                     self.assertTrue(reasons[0][1])
                     self.assertEqual(reasons[1], reasons[0])
-
-    def test_a_message_waits_while_the_engine_cannot_answer_and_not_forever(self):
-        # Only the engine knows how to write this odd prompt, and it is not there.
-        body = {"prompt": {"a": "\x00"}, "providers": ["fake"]}
-        home = self.home(quota_auto_s=0)
-        store, recent = self._scheduled(home, "ask", body)
-        _, old = self._scheduled(home, "ask", body, age=90_000)
-        with patch.dict(os.environ, {"CHORASTRA_TEST_LATER_POLL_MS": "60"}):
-            self.start(home, engine=NO_ENGINE)
-        self.assertTrue(_wait_until(lambda: self._row(store, old)["state"] == "failed"))
-        self.assertEqual(self._row(store, old)["error"], messages.catalog("en")["err_server_down"])
-        row = self._row(store, recent)
-        self.assertEqual((row["state"], row["error"]), ("waiting", None))
-        self.assertGreater(row["due_at"], time.time() + 200)
 
     def _make_tmp(self) -> str:
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)

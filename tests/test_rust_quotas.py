@@ -47,7 +47,7 @@ class TestQuotas(Sending):
 
     def test_a_question_goes_on_after_a_new_week(self):
         ask = {"args": ["hola", "-p", "agy"]}
-        self.compare([{**ask, "before": account("Gemini Models=2020-01-05T00:00:00Z")}, {**ask, "before": account(None)}, {**ask, "before": account("Gemini Models=2030-01-04T00:00:00Z"), "engine": True, "code": 2}, {**ask, "config": {"account": False}, "engine": True, "code": 2}])
+        self.compare([{**ask, "before": account("Gemini Models=2020-01-05T00:00:00Z")}, {**ask, "before": account(None)}, {**ask, "before": account("Gemini Models=2030-01-04T00:00:00Z"), "code": 2}, {**ask, "config": {"account": False}, "code": 2}])
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")

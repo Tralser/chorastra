@@ -20,12 +20,12 @@ pub struct Session {
 }
 
 impl Session {
-    /// Only with sound settings and an up-to-date database: the engine creates, migrates and explains the rest.
+    /// Nothing when the settings or the database cannot be used. `open_checked` says why.
     pub fn open(home: &Path) -> Option<Self> {
         Self::open_checked(home).ok()
     }
 
-    /// Open the database and validate `config.json`, bootstrapping or migrating older schemas natively.
+    /// Open the database and validate `config.json`, creating them or bringing them up to date first.
     pub fn open_checked(home: &Path) -> Answer<Self> {
         let db_path = config::database(home);
         if !db_path.exists() {

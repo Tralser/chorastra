@@ -1,7 +1,7 @@
 //! Interactive Planetarium terminal console (`chorastra console`, alias `consola`, and bare TTY launch).
 //!
 //! Separated into pure state/banner/help modules, slash commands, sending & live streaming, post-run menus, and the
-//! main loop. Reuses `crate::tui`, `crate::commands::run`, `crate::engine::run`, and `crate::send::*`.
+//! main loop. Reuses `crate::tui`, `crate::commands::run`, and `crate::send::*`.
 
 pub mod after;
 pub mod banner;

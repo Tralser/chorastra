@@ -24,6 +24,8 @@ const MAX_DEPTH: usize = 3;
 const MAX_ENTRIES: usize = 5000;
 const MAX_ROOT_FILES: usize = 12;
 const MAX_AGENTS_LINES: usize = 60;
+/// More links in a row than this go around in circles.
+const MAX_LINKS: usize = 40;
 const GIT_TIMEOUT: Duration = Duration::from_secs(15);
 const GITIGNORE_TEMPLATE: &str = ".state/\n.env\n__pycache__/\n*.pyc\n.venv/\n";
 
@@ -93,69 +95,61 @@ pub struct Outcome {
 
 #[derive(Debug, PartialEq)]
 pub enum ApplyError {
-    /// Rejected before anything was written, so the Python engine can explain it.
-    HandOver,
-    /// Policy error hit after a previous proposal already wrote to disk.
+    /// The folder is protected, or a proposal leaves it.
     Policy(String),
-    /// Filesystem error hit after a previous proposal already wrote to disk.
+    /// The disk refuses.
     Io(String),
+}
+
+impl From<io::Error> for ApplyError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error.to_string())
+    }
 }
 
 // ---------------------------------------------------------------------------
 // Path resolution and link checks
 // ---------------------------------------------------------------------------
 
-/// Resolve a folder like `Path(folder).resolve()`, including folders that do not exist yet.
-/// Unusual forms return `None` so the Python engine resolves them.
+/// Resolve a folder like `Path(folder).resolve()`, including folders that do not exist yet and links to nowhere.
 pub fn resolve_folder(raw: &Path) -> Option<PathBuf> {
-    let text = raw.to_str()?;
-    if text.is_empty() || text.contains('\0') {
-        return None;
-    }
-    if raw.exists() {
-        return real(raw);
-    }
-    if raw.symlink_metadata().is_ok() {
-        return None;
-    }
-    let mut probe = if raw.is_absolute() {
-        raw.to_path_buf()
-    } else if matches!(raw.components().next(), Some(Component::Prefix(_) | Component::RootDir)) {
-        return None;
-    } else {
-        env::current_dir().ok()?.join(raw)
-    };
+    let mut probe = std::path::absolute(if raw.as_os_str().is_empty() { Path::new(".") } else { raw }).ok()?;
     let mut tail = Vec::new();
+    let mut links = 0;
     while !probe.exists() {
-        if probe.symlink_metadata().is_ok() {
-            return None;
+        if let Ok(target) = fs::read_link(&probe) {
+            links += 1;
+            if links > MAX_LINKS {
+                break;
+            }
+            probe.pop();
+            probe.push(target);
+            continue;
         }
-        let Component::Normal(part) = probe.components().next_back()? else { return None };
-        if cfg!(windows) && part.to_str()?.ends_with(['.', ' ']) {
-            return None;
-        }
-        tail.push(part.to_os_string());
-        if !probe.pop() {
-            return None;
-        }
+        let Some(part) = probe.components().next_back().filter(|part| matches!(part, Component::Normal(_) | Component::ParentDir)) else {
+            break;
+        };
+        tail.push(part.as_os_str().to_os_string());
+        probe.pop();
     }
-    let mut resolved = real(&probe)?;
+    let mut resolved = real(&probe).unwrap_or(probe);
     for part in tail.into_iter().rev() {
-        resolved.push(part);
+        if part == ".." {
+            resolved.pop();
+        } else {
+            resolved.push(part);
+        }
     }
     Some(resolved)
 }
 
-/// Expand a leading `~` or `~/` to the user's home directory; other `~user` forms go to Python.
-pub fn expand_user(raw: &str) -> Option<PathBuf> {
-    let home = || env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).filter(|v| !v.is_empty()).map(PathBuf::from);
-    if raw == "~" {
-        return home();
-    }
-    if let Some(rest) = raw.strip_prefix("~/").or_else(|| cfg!(windows).then(|| raw.strip_prefix("~\\")).flatten()) {
-        return Some(home()?.join(rest));
-    }
-    (!raw.starts_with('~')).then(|| PathBuf::from(raw))
+/// A path that may start with `~`, the folder of the user, or with `~name`, the one next to it.
+pub fn expand_user(raw: &str) -> PathBuf {
+    let own = env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).filter(|own| !own.is_empty()).map(PathBuf::from);
+    let (Some(named), Some(own)) = (raw.strip_prefix('~'), own) else { return raw.into() };
+    let (name, rest) = named.split_at(named.find(|ch| ch == '/' || cfg!(windows) && ch == '\\').unwrap_or(named.len()));
+    let folder = if name.is_empty() { own } else { own.with_file_name(name) };
+    if rest.len() > 1 { folder.join(&rest[1..]) } else { folder }
 }
 
 /// Whether `path` is a symbolic link or (on Windows) a directory junction.
@@ -467,50 +461,23 @@ fn find_git() -> Option<PathBuf> {
     (!(cfg!(windows) && (name.ends_with(".cmd") || name.ends_with(".bat")))).then_some(git)
 }
 
-fn ensure_parent(parent: &Path, touched: &mut bool) -> Result<(), ApplyError> {
-    if parent.is_dir() {
-        return Ok(());
-    }
-    if parent.exists() {
-        return Err(if *touched { ApplyError::Io(format!("Not a directory: {}", parent.display())) } else { ApplyError::HandOver });
-    }
-    let only_leaf = parent.parent().is_some_and(Path::exists);
-    match fs::create_dir_all(parent) {
-        Ok(()) => {
-            *touched = true;
-            Ok(())
-        }
-        Err(_) if !*touched && only_leaf && !parent.exists() => Err(ApplyError::HandOver),
-        Err(err) => {
-            *touched = true;
-            Err(ApplyError::Io(err.to_string()))
-        }
-    }
-}
-
-fn move_file(src: &Path, dest: &Path, touched: &mut bool) -> io::Result<()> {
+fn move_file(src: &Path, dest: &Path) -> io::Result<()> {
     match fs::rename(src, dest) {
-        Ok(()) => {
-            *touched = true;
-            Ok(())
-        }
         Err(err) if err.kind() == io::ErrorKind::CrossesDevices => {
             fs::copy(src, dest)?;
-            *touched = true;
             fs::remove_file(src)
         }
-        Err(err) => Err(err),
+        moved => moved,
     }
 }
 
 /// Apply only the proposals listed in `approved`, never overwriting existing files or destinations.
-/// Rejects protected folders before touching disk; once anything is written, errors stay in Rust.
+/// Rejects protected folders before touching disk.
 pub fn apply(root: &Path, diag: &Diagnosis, approved: &BTreeSet<usize>, rules: &Rules, texts: &Texts) -> Result<Vec<Outcome>, ApplyError> {
     if !rules.allows(root) {
         return Err(ApplyError::Policy(texts.with("err_folder_protected", &[("path", &root.to_string_lossy())])));
     }
     let mut outcomes = Vec::new();
-    let mut touched = false;
     let outside = |rel: &str| ApplyError::Policy(texts.with("err_path_outside", &[("path", rel)]));
 
     for prop in diag.proposals.iter().filter(|p| approved.contains(&p.n)) {
@@ -522,16 +489,11 @@ pub fn apply(root: &Path, diag: &Diagnosis, approved: &BTreeSet<usize>, rules: &
                     continue;
                 }
                 if let Some(parent) = dest.parent() {
-                    ensure_parent(parent, &mut touched)?;
+                    fs::create_dir_all(parent)?;
                 }
                 let text = if cfg!(windows) { content.replace('\n', "\r\n") } else { content.clone() };
-                let mut file = OpenOptions::new()
-                    .write(true)
-                    .create_new(true)
-                    .open(&dest)
-                    .map_err(|err| if touched { ApplyError::Io(err.to_string()) } else { ApplyError::HandOver })?;
-                touched = true;
-                file.write_all(text.as_bytes()).map_err(|err| ApplyError::Io(err.to_string()))?;
+                let mut file = OpenOptions::new().write(true).create_new(true).open(&dest)?;
+                file.write_all(text.as_bytes())?;
                 outcomes.push(Outcome { n: prop.n, done: true, detail: texts.with("init_res_created", &[("path", &prop.path)]) });
             }
             ProposalKind::Move { origin, dest: dest_rel } => {
@@ -546,10 +508,9 @@ pub fn apply(root: &Path, diag: &Diagnosis, approved: &BTreeSet<usize>, rules: &
                     continue;
                 }
                 if let Some(parent) = dest.parent() {
-                    ensure_parent(parent, &mut touched)?;
+                    fs::create_dir_all(parent)?;
                 }
-                move_file(&src, &dest, &mut touched)
-                    .map_err(|err| if touched { ApplyError::Io(err.to_string()) } else { ApplyError::HandOver })?;
+                move_file(&src, &dest)?;
                 outcomes.push(Outcome {
                     n: prop.n,
                     done: true,
@@ -558,15 +519,11 @@ pub fn apply(root: &Path, diag: &Diagnosis, approved: &BTreeSet<usize>, rules: &
             }
             ProposalKind::GitInit => {
                 let Some(git) = find_git() else {
-                    if !touched {
-                        return Err(ApplyError::HandOver);
-                    }
                     let missing = texts.with("cli_executable_missing", &[("name", "git")]);
                     outcomes.push(Outcome { n: prop.n, done: false, detail: texts.with("init_res_git_err", &[("error", &missing)]) });
                     continue;
                 };
-                ensure_parent(root, &mut touched)?;
-                touched = true;
+                fs::create_dir_all(root)?;
                 let mut command = Command::new(git);
                 command.arg("init").current_dir(root);
                 let (done, detail) = match wait_for(command, GIT_TIMEOUT, true) {

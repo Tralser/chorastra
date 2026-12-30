@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import unittest
 from pathlib import Path
@@ -56,11 +57,6 @@ class TestFiles(Sending):
         cls.git("init", "-q", repo=cls.odd)
         for name, text in (("a.json", "[NaN]"), ("b.json", '{"a": -Infinity, "NaN": "\\"Infinity"}'), ("c.json", "3"), ("d.json", "[-NaN]")):
             (cls.odd / name).write_text(text, encoding="utf-8")
-        cls.deep = cls.folder / "deep"              # with something that only the engine can read
-        cls.deep.mkdir()
-        cls.git("init", "-q", repo=cls.deep)
-        (cls.deep / "a.json").write_text("[" * 500 + "]" * 500, encoding="utf-8")
-        cls.git("add", ".", repo=cls.deep)
         cls.git("add", ".", repo=cls.odd)
 
     @classmethod
@@ -88,7 +84,6 @@ class TestFiles(Sending):
 
     def environment(self, home, **env):
         """Git has to be found next to the simulated clients."""
-        import shutil
         found = super().environment(home, **env)
         return found | {"PATH": os.pathsep.join([found["PATH"], str(Path(shutil.which("git")).parent)])}
 
@@ -100,7 +95,7 @@ class TestFiles(Sending):
         repo = [] if "repo" not in more else ["--repo", str(more.pop("repo"))]
         return {"args": [question, "-p", provider, *attached, *repo, *args], **more}
 
-    REFUSED = {"engine": True, "code": 2}
+    REFUSED = {"code": 2}
 
     def test_files_go_along(self):
         case = self.case
@@ -109,7 +104,6 @@ class TestFiles(Sending):
             case("hola", files=["año.py:2-5", "windows.txt", "last.txt:1-1"], provider="agy", config={"language": "es"}),
             case("hola", "--effort", "high", files=["windows.txt:2-3"]),
             case("hola", "--json", files=["last.txt"], config={"context_effort": "medium"}),
-            case("hola", files=["last.txt"], config={"context_effort": "huge"}, engine=True, code=3),
             case("hola", files=["last.txt"], provider="fake"),
             case("hola", "-p", "mine", files=["last.txt"], local=True),
             case("hola", files=["last.txt"], provider="mine", local=True),
@@ -119,6 +113,12 @@ class TestFiles(Sending):
             case("hola", files=["long.txt"]),
             case("hola", files=["{home}/adjuntos/0123456789abcdef/nota.txt"], config={"attached": {"nota.txt": "lo adjunto\n"}}),
         ])
+
+    def test_an_unknown_context_effort_is_refused_before_asking(self):
+        home = self.home(context_effort="huge")
+        _, out = self.ask([str(RUST)], home, ["ask", *self.case("hola", files=["last.txt"])["args"]])
+        self.assertEqual((out["code"], [row for row in out["attempts"] if "old" not in row[0]]), (2, []), out["err"])
+        self.assertNotIn("usage:", out["err"])
 
     def test_what_may_not_go_is_explained_by_the_engine(self):
         case, refused = self.case, self.REFUSED
@@ -156,7 +156,6 @@ class TestFiles(Sending):
             case("mira @map:src y @map:./src @file:b.md", repo=repo, config={"language": "es"}),
             case("@map", repo=repo, provider="agy", config={"protected": ["taboo"]}),
             case("@map", repo=self.odd),
-            case("@map", repo=self.deep, engine=True),
             case("@diff", "--exclude", "files", repo=self.leaks),
             case("@file:taboo/c.md", repo=repo),
         ])
@@ -225,9 +224,9 @@ class TestFiles(Sending):
         self.compare([
             case(question, *chat, files=["año.py"], images=["a.png"], config=known, before=before),
             case(question + " @file:b.md", *chat, "--memory", "p", repo=self.repo, provider="agy", config=known, before=before),
-            case(question, *chat, files=["año.py"], config=scoped, engine=True),
-            case(question, *chat, files=["last.txt"], config=scoped, engine=True),
-            case(question, *chat, "--exclude", "files", files=["last.txt"], config=scoped, engine=True),
+            case(question, *chat, files=["año.py"], config=scoped),
+            case(question, *chat, files=["last.txt"], config=scoped),
+            case(question, *chat, "--exclude", "files", files=["last.txt"], config=scoped),
             case(question, *chat, config=scoped),
             case(question + " @diff", *chat, repo=self.repo, config=scoped),
         ])

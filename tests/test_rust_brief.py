@@ -91,7 +91,7 @@ class TestBrief(Sending):
         return {"command": ["brief"], "args": list(words), "owned": False, **options}
 
     def test_it_is_read_and_its_versions_too(self):
-        brief, engine = self.brief, {"engine": True, "code": 2}
+        brief, engine = self.brief, {"code": 2}
 
         def full(home):
             written(home)

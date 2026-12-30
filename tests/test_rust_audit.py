@@ -54,8 +54,8 @@ class TestAudit(Sending):
             self.case("hola", "claude", "fake", "--image", str(image), "-f", str(text)),
             self.case("hola", "claude", "agy", "-f", str(text), config={"context_char_budget": 30_000}),
             self.case("x" * 5000, "claude", "agy", *chat, before=before),
-            self.case("hola", "claude", "agy", "--image", str(image), engine=True, code=2),
-            self.case("hola", "claude", "agy", *chat, "--data", "public", before=compaction(data="personal"), engine=True, code=2,
+            self.case("hola", "claude", "agy", "--image", str(image), code=2),
+            self.case("hola", "claude", "agy", *chat, "--data", "public", before=compaction(data="personal"), code=2,
                       config={"providers": {"claude": {"enabled": True, "data": ["public", "personal"]}, "agy": {"enabled": True, "data": ["public"]}}}),
         ])
 
@@ -83,7 +83,7 @@ class TestAudit(Sending):
         ])
 
     def test_the_engine_finishes_what_cannot_be_audited(self):
-        case, engine = self.case, {"engine": True, "code": 3}
+        case, engine = self.case, {"code": 3}
         self.compare([
             case("hola", "claude", "agy", config={"burst_max_commercial": 1}, **engine),
             case("hola", "claude", "agy", "--json", "--timeout", "20", config={"burst_max_commercial": 1, "language": "es"}, **engine),
@@ -93,7 +93,7 @@ class TestAudit(Sending):
         ])
 
     def test_what_cannot_be_asked_is_explained_by_the_engine(self):
-        case, refused = self.case, {"engine": True, "code": 2}
+        case, refused = self.case, {"code": 2}
         self.compare([
             case("hola", "claude", "claude", **refused),
             case("hola", "claude", "claude", "-m", "sonnet", **refused),

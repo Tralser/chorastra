@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from chorastra.store import Store
-from tests.test_rust_parity import Comparing, ROOT, RUST
+from tests.test_rust_parity import ROOT, RUST
 from tests.test_rust_refusals import SameSteps
 
 
@@ -204,7 +204,6 @@ class TestCliFormCRefusalsAndLocalErrors(unittest.TestCase):
                 (["memory", "reject", "abc"], expected_note),
                 (["permissions", "web", "--threshold", "abc"], expected_thresh),
                 (["list", "-n", "99999999999999999999999"], expected_field),
-                (["search", "hello", "-n", "99999999999999999999999"], expected_field),
                 (["delegate", "--repo", str(repo), "--file", "a.py", "--function", "f", "--instruction", "x", "--tests", "python -c 1", "-p", "fake", "--max-attempts", "0"], expected_field),
             ]
             if os.name == "nt":
@@ -212,6 +211,8 @@ class TestCliFormCRefusalsAndLocalErrors(unittest.TestCase):
                     (["list", "--since", "0999-01-01"], expected_date),
                     (["quota", "set", "claude", "--remaining", "50", "--resets", "0999-01-01T00:00:00Z"], expected_date),
                 ]
+            # A limit beyond any number of messages is only a search without one.
+            self.assertEqual(self._run_rust(home, ["search", "hello", "-n", "99999999999999999999999"]).returncode, 0)
             for args, expected in cases:
                 with self.subTest(lang=lang, args=args):
                     res = self._run_rust(home, args)

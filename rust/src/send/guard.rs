@@ -1,5 +1,5 @@
 //! The checks before spending: no attempt starts another one, no client calls itself, and there is a brake on how much
-//! is sent. A failed check only says so: the engine repeats it and explains it.
+//! is sent. A failed check says why.
 
 use std::env;
 use std::ffi::OsString;
@@ -108,12 +108,12 @@ pub struct Around {
 }
 
 impl Around {
-    /// Nothing when this program is part of an attempt, or when that cannot be told.
-    pub fn look(db: &Db) -> Option<Self> {
-        Self::look_checked(db, Path::new(".")).ok()
+    /// Only what this program is inside of, even when it is part of an attempt.
+    pub fn above() -> Answer<Self> {
+        Ok(Around { names: ancestors().defer()?.into_iter().map(|process| process.name).collect() })
     }
 
-    /// Checked version of `look` matching `guard.check_nesting` exact refusal order and installation language.
+    /// Everything around this program, or why it may not send: it is part of an attempt, or that cannot be told.
     pub fn look_checked(db: &Db, home: &Path) -> Answer<Self> {
         let nested = DEPTH
             .iter()
@@ -259,7 +259,7 @@ pub fn check_spend(session: &Session, home: &Path, provider: &Provider, planned:
         let used_text = match cell {
             Cell::Int(i) => install_texts.number(*i),
             Cell::Real(r) => fmt_sep(*r).defer()?,
-            _ => return Err(Stop::Defer),
+            _ => return Err(Stop::defer()),
         };
         let estimate = install_texts.number(i64::try_from(tokens).ok().defer()?);
         let budget_text = match budget.as_i64() {
