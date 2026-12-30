@@ -5,10 +5,13 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 
 use crate::api::{self, ApiAnswer, commands as listed, requests, uploads};
+use crate::data::{Template, templates_of};
+use crate::json::is_set;
 use crate::messages::Texts;
 use crate::project::{Note, Rules};
 use crate::server::commands;
 use crate::server::http::Response;
+use crate::server::later::LaterSender;
 use crate::system;
 
 const IMAGE_MAX: u64 = 5_000_000;
@@ -34,6 +37,14 @@ pub struct Question {
     pub effort: &'static str,
     /// The turn that it takes the place of. It goes to a new chat, with what was said before that turn.
     pub instead_of: Option<String>,
+}
+
+/// When a message that waits goes out.
+#[derive(Clone, Debug, PartialEq)]
+pub enum When {
+    At(f64),
+    /// Once this provider has quota again.
+    Renewed(String),
 }
 
 /// To have the answers of a turn read by somebody else.
@@ -70,6 +81,30 @@ pub struct Changes {
     pub files: Vec<ChangedFile>,
     pub is_discarded: bool,
     pub can_undo: bool,
+    /// Some of them are in the folder of the user.
+    pub is_applied: bool,
+    /// How the project was tested last: in the folder of the user once they are applied, and before in the copy.
+    pub tests: Option<Tests>,
+    /// What was applied can be kept in Git.
+    pub can_commit: bool,
+    pub commit: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Tests {
+    /// Nothing when they could not run or took too long.
+    pub code: Option<i64>,
+    pub seconds: f64,
+    pub said: String,
+}
+
+/// What the user has to agree to before something is done with the changes.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ask {
+    /// To test the project from now on with a command that nobody has chosen yet.
+    Tests { project: String, words: Vec<String> },
+    /// To keep in Git what was applied, with a message.
+    Commit { message: String, about: String },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -112,6 +147,9 @@ pub enum Reply {
         is_bad: bool,
         now: Changes,
     },
+    Asked(Ask),
+    /// Something to write in the message.
+    Text(String),
     /// How a project works, as it is now, and why something was refused.
     Rules(Box<Rules>, Vec<String>),
     /// The new chat that goes on from another one.
@@ -134,6 +172,10 @@ pub enum Change {
     Choose(system::Owner),
     /// Remove the copy of a file.
     Remove(String),
+    /// Something about its templates.
+    Template(Value),
+    /// Whether the whole program may use the paid plans.
+    Paid(bool),
 }
 
 pub type Answer = Result<Reply, String>;
@@ -149,10 +191,40 @@ fn told<T>(home: &Path, answer: ApiAnswer<T>) -> Result<T, String> {
 /// Send a question. It goes on by itself, also when the window closes; the answer here is whether it was accepted.
 pub fn send(home: &Path, question: &Question, is_confirmed: bool) -> Answer {
     // Until the user accepts what it costs there is no new chat.
-    let is_asked_first = !is_confirmed && (question.folder.is_some() || question.is_plan);
-    let Some(turn) = question.instead_of.as_ref().filter(|_| !is_asked_first) else { return ask(home, question, is_confirmed) };
+    if !is_confirmed && (question.folder.is_some() || question.is_plan) {
+        return ask(home, question, false);
+    }
+    in_its_chat(home, question, |question| ask(home, question, is_confirmed))
+}
+
+/// Leave a question to go out by itself later.
+pub fn postpone(home: &Path, question: &Question, when: &When, sender: &LaterSender) -> Answer {
+    in_its_chat(home, question, |question| {
+        let (body, when) = (
+            Value::Object(asked(question, false)),
+            match when {
+                When::At(at) => json!({"at": at}),
+                When::Renewed(provider) => json!({"provider": provider}),
+            },
+        );
+        let (kind, body) = body["id"].as_str().map_or(("ask", &body), |kind| (kind, &body["args"]));
+        let asked =
+            json!({"action": "add", "project": question.project, "session": question.session, "kind": kind, "body": body, "when": when});
+        told(home, api::later::act(home, &object(asked), sender)).map(|_| Reply::Done)
+    })
+}
+
+/// Send at once a message that waits, or never.
+pub fn settle(home: &Path, id: i64, is_wanted: bool, sender: &LaterSender) -> Answer {
+    let asked = json!({"action": if is_wanted { "now" } else { "cancel" }, "id": id});
+    told(home, api::later::act(home, &object(asked), sender)).map(|_| Reply::Done)
+}
+
+/// A message that was written again goes to a new chat, and the others to their own.
+fn in_its_chat(home: &Path, question: &Question, send: impl Fn(&Question) -> Answer) -> Answer {
+    let Some(turn) = &question.instead_of else { return send(question) };
     let session = split(home, &question.project, &question.session, turn, false)?;
-    match ask(home, &Question { session: session.clone(), ..question.clone() }, is_confirmed) {
+    match send(&Question { session: session.clone(), ..question.clone() }) {
         Ok(Reply::Done) => Ok(Reply::Branch(session)),
         other => {
             // Nothing was said in it.
@@ -331,6 +403,18 @@ fn notes(home: &Path, change: Value) -> Answer {
     outcome(home, &told(home, answer)?)
 }
 
+fn templates(home: &Path, project: &str) -> Result<Vec<Template>, String> {
+    let session = told(home, api::open_session(home))?;
+    told(home, api::templates::list(&session, project)).map(|list| templates_of(&list))
+}
+
+/// The text of a template with its fields filled.
+pub fn fill(home: &Path, project: &str, name: &str, fields: &[(String, String)]) -> Answer {
+    let values: Map<String, Value> = fields.iter().map(|(field, value)| (field.clone(), value.as_str().into())).collect();
+    let asked = json!({"action": "expand", "project": project, "name": name, "values": values});
+    told(home, api::templates::act(home, &object(asked))).map(|filled| Reply::Text(word(&filled["prompt"])))
+}
+
 /// How a project works, and what it remembers.
 pub fn rules(home: &Path, project: &str) -> Answer {
     let session = told(home, api::open_session(home))?;
@@ -362,6 +446,9 @@ pub fn rules(home: &Path, project: &str) -> Answer {
             version: word(&found["version"]),
             instructions: word(&about["instrucciones"]),
             files: about["conocimiento"].as_array().into_iter().flatten().map(file).collect(),
+            templates: templates(home, project)?,
+            tests: line_of(&names(&allowed["pruebas"])),
+            may_pay: session.settings.get("allow_commercial") == Some(&Value::Bool(true)),
         }),
         Vec::new(),
     ))
@@ -398,6 +485,14 @@ pub fn change(home: &Path, project: &str, change: Change) -> Answer {
                 }
             }
         }
+        Change::Template(mut change) => {
+            change["project"] = project.into();
+            told(home, api::templates::act(home, &object(change)))?;
+        }
+        Change::Paid(may_pay) => {
+            let change = json!({"action": "paid", "enabled": may_pay});
+            told(home, api::setup::act(home, &object(change), || {}))?;
+        }
         Change::Remove(name) => know(home, project, &format!("--remove={name}"))?,
         Change::Choose(_) => {}
     }
@@ -405,6 +500,37 @@ pub fn change(home: &Path, project: &str, change: Change) -> Answer {
         Reply::Rules(rules, _) => Ok(Reply::Rules(rules, refused)),
         other => Ok(other),
     }
+}
+
+/// The words of a command. Quotes keep together the ones of a name with spaces.
+pub fn words_of(line: &str) -> Vec<String> {
+    let (mut words, mut is_quoted, mut is_word) = (vec![String::new()], false, false);
+    for letter in line.chars() {
+        match letter {
+            '"' => (is_quoted, is_word) = (!is_quoted, true),
+            letter if letter.is_whitespace() && !is_quoted => {
+                if std::mem::take(&mut is_word) {
+                    words.push(String::new());
+                }
+            }
+            letter => {
+                is_word = true;
+                words.last_mut().unwrap_or(&mut String::new()).push(letter);
+            }
+        }
+    }
+    if !is_word {
+        words.pop();
+    }
+    words
+}
+
+pub fn line_of(words: &[String]) -> String {
+    let quoted = |word: &String| {
+        let is_plain = !word.is_empty() && !word.contains(char::is_whitespace);
+        if is_plain { word.clone() } else { format!("\"{word}\"") }
+    };
+    words.iter().map(quoted).collect::<Vec<_>>().join(" ")
 }
 
 /// Change what a project knows, with the command that checks each file.
@@ -482,12 +608,58 @@ fn read_changes(home: &Path, task: &str) -> Result<Changes, String> {
         minus: file["minus"].as_u64().unwrap_or_default(),
         blocks: list(&file["hunks"]).iter().map(block).collect(),
     };
+    let is_undone = is_set(found["undone"].get("undone"));
+    let is_applied = !is_undone && is_set(found["applied"].get("applied"));
+    let tests = found["pruebas"].get(scope(is_applied)).filter(|tests| tests.is_object());
+    let commit = found["commit"]["sha"].as_str().map(|sha| sha.chars().take(12).collect());
     Ok(Changes {
         folder: word(&found["folder"]),
         files: list(&found["files"]).iter().map(file).collect(),
         is_discarded: found["discarded"] == true,
         can_undo: found["undo_available"] == true,
+        is_applied,
+        tests: tests.map(|tests| Tests {
+            code: tests["rc"].as_i64(),
+            seconds: tests["duracion"].as_f64().unwrap_or_default(),
+            said: word(&tests["salida"]),
+        }),
+        can_commit: is_applied && commit.is_none() && found["mode"] == "worktree",
+        commit,
     })
+}
+
+/// The name that the program gives to the place where the project is tested.
+fn scope(is_applied: bool) -> &'static str {
+    if is_applied { "real" } else { "copia" }
+}
+
+/// Test the project where the changes are. A command that the user has just accepted is kept first.
+pub fn test(home: &Path, task: &str, is_applied: bool, accepted: Option<(String, Vec<String>)>) -> Answer {
+    if let Some((project, words)) = accepted {
+        told(home, api::settings::write(home, &object(json!({"project": project, "pruebas": words}))))?;
+    }
+    let done = told(home, api::tests::run(home, &asked_about(task, json!({"scope": scope(is_applied)}))))?;
+    if done["resultado"].is_object() {
+        return Ok(Reply::Decided { said: Vec::new(), is_bad: false, now: read_changes(home, task)? });
+    }
+    let words: Vec<String> = done["sugerencia"].as_array().into_iter().flatten().map(word).collect();
+    if words.is_empty() {
+        return Err(texts(home).get("configure_tests").to_owned());
+    }
+    Ok(Reply::Asked(Ask::Tests { project: word(&done["project"]), words }))
+}
+
+/// Keep in Git only what was applied, once the user has seen what goes in.
+pub fn commit(home: &Path, task: &str, message: &str, is_confirmed: bool) -> Answer {
+    let asked = json!({"id": "commit-task", "args": {"tarea": task, "mensaje": message}, "confirm": is_confirmed});
+    match outcome(home, &told(home, listed::run(home, &object(asked)))?)? {
+        Reply::Confirm { preview, .. } => {
+            // The first line names the task and the last one is for a terminal.
+            let lines: Vec<&str> = preview.lines().map(str::trim).filter(|line| !line.is_empty() && !line.contains("--yes")).collect();
+            Ok(Reply::Asked(Ask::Commit { message: message.to_owned(), about: lines[1.min(lines.len())..].join("\n") }))
+        }
+        _ => Ok(Reply::Decided { said: Vec::new(), is_bad: false, now: read_changes(home, task)? }),
+    }
 }
 
 /// Write the chosen changes in the folder of the user. What cannot be written is told, and the rest can be undone.
@@ -601,7 +773,9 @@ mod tests {
         let git = |words: &[&str]| assert!(Command::new("git").current_dir(&folder).args(words).output().unwrap().status.success());
         git(&["init", "-q"]);
         git(&["add", "a.txt"]);
-        git(&["-c", "user.name=a", "-c", "user.email=a@example.org", "commit", "-qm", "one"]);
+        git(&["config", "user.name", "a"]);
+        git(&["config", "user.email", "a@example.org"]);
+        git(&["commit", "-qm", "one"]);
         (place, home, folder)
     }
 
@@ -752,11 +926,124 @@ mod tests {
         assert_eq!(set(Change::Remove("plan-2.md".into())).files, [("plan.md".to_owned(), 5)]);
         assert!(one.is_file());
 
+        let write = |name: &str, body: &str, original: Value| {
+            change(&home, "garden", Change::Template(json!({"action": "save", "name": name, "body": body, "original": original})))
+        };
+        assert!(write("Water", "Water the {{what}} {{when}}.", Value::Null).is_ok());
+        assert!(write("water", "again", Value::Null).is_err());
+        let now = settled(write("Watering", "Water the {{what}} {{when}}.", json!("Water"))).templates;
+        assert_eq!((now.len(), now[0].name.as_str(), now[0].fields.join(" ").as_str()), (1, "Watering", "what when"));
+        let given = |when: &str| [("what".to_owned(), "seeds".to_owned()), ("when".to_owned(), when.to_owned())];
+        assert!(matches!(fill(&home, "garden", "Watering", &given("today")), Ok(Reply::Text(text)) if text == "Water the seeds today."));
+        assert!(fill(&home, "garden", "Watering", &given("today")[..1]).is_err());
+        assert!(set(Change::Template(json!({"action": "remove", "name": "Watering"}))).templates.is_empty());
+
+        assert!(!settled(rules(&home, "garden")).may_pay);
+        assert!(set(Change::Paid(true)).may_pay && !set(Change::Paid(false)).may_pay);
+        let line = "python -m \"my tests\"";
+        assert_eq!(set(Change::Rules(json!({"pruebas": words_of(line)}))).tests, line);
+        assert!(set(Change::Rules(json!({"pruebas": null}))).tests.is_empty());
+
         for state in [json!("archivado"), json!("eliminado"), Value::Null] {
             assert!(file(&home, "garden", "one", json!({"estado": state})).is_ok());
         }
         assert!(file(&home, "garden", "one", json!({"title": ""})).is_err());
         std::fs::remove_dir_all(place).unwrap();
+    }
+
+    /// A message that waits goes out when its time comes, at once, or never.
+    #[test]
+    #[ignore = "CHORASTRA_TEST_COMMAND has to name the program that sends"]
+    fn a_message_waits_for_its_time() {
+        let (place, home, folder) = start("later");
+        crate::db::prepare_home(&home);
+        let sender = LaterSender::start(home.clone(), Default::default());
+        let ask = |text: &str| Question {
+            project: "garden".into(),
+            session: "one".into(),
+            text: text.into(),
+            to: vec!["mine".into()],
+            ..Question::default()
+        };
+        let tomorrow = When::At(crate::clock::now() + 86_400.0);
+        let agent = Question { folder: Some(folder), edits: Some(true), ..ask("change it") };
+        let plan = Question { is_plan: true, ..ask("a plan") };
+        for question in [&ask("first"), &agent, &plan] {
+            assert!(matches!(postpone(&home, question, &tomorrow, &sender), Ok(Reply::Done)));
+        }
+        assert!(postpone(&home, &ask("late"), &When::At(1.0), &sender).is_err());
+        assert!(postpone(&home, &ask("never"), &When::Renewed("mine".into()), &sender).is_err());
+        let waiting = || {
+            let db = crate::db::Db::open(&home.join("chorastra.db"), 1000).unwrap();
+            let rows = db.query("SELECT id, kind FROM scheduled WHERE state='waiting' ORDER BY id", &[]).unwrap();
+            rows.iter().map(|row| (row[0].int(), row[1].text().to_owned())).collect::<Vec<_>>()
+        };
+        let all = waiting();
+        assert_eq!(all.iter().map(|(_, kind)| kind.as_str()).collect::<Vec<_>>(), ["ask", "agent", "plan"]);
+        assert!(settle(&home, all[2].0, false, &sender).is_ok() && settle(&home, all[2].0, true, &sender).is_err());
+        for (id, _) in &all[..2] {
+            assert!(settle(&home, *id, true, &sender).is_ok());
+        }
+        assert!(waiting().is_empty());
+        for kind in ["ask", "agent"] {
+            wait_for(&home, &format!("SELECT id FROM tasks WHERE status='completed' AND kind='{kind}'"));
+        }
+
+        // A message that is written again waits in its own chat.
+        let first = wait_for(&home, "SELECT id FROM tasks WHERE objective='first'");
+        let again = Question { instead_of: Some(first), ..ask("better") };
+        let Ok(Reply::Branch(session)) = postpone(&home, &again, &tomorrow, &sender) else { panic!("not left") };
+        assert_eq!(wait_for(&home, "SELECT session FROM scheduled WHERE state='waiting'"), session);
+        sender.stop();
+        std::fs::remove_dir_all(place).unwrap();
+    }
+
+    /// The project is tested in the copy and in the folder, and Git keeps only what was applied.
+    #[test]
+    #[ignore = "CHORASTRA_TEST_COMMAND has to name the program that sends"]
+    fn what_was_applied_is_tested_and_kept_in_git() {
+        let (place, home, folder) = start("commit");
+        let (project, session, text) = ("garden".to_owned(), "one".to_owned(), "change it".to_owned());
+        let question = Question { project, session, text, to: vec!["mine".into()], edits: Some(true), ..Question::default() };
+        assert!(matches!(send(&home, &Question { folder: Some(folder.clone()), ..question }, true), Ok(Reply::Done)));
+        let task = wait_for(&home, "SELECT id FROM tasks WHERE status='completed'");
+        let now = |answer: Answer| match answer {
+            Ok(Reply::Decided { now, .. } | Reply::Changes(now)) => now,
+            Err(why) => panic!("{why}"),
+            Ok(_) => panic!("not decided"),
+        };
+        let code = |changes: &Changes| changes.tests.as_ref().map(|tests| tests.code);
+
+        // Nobody has said how to test this folder, and nothing in it tells.
+        assert!(test(&home, &task, false, None).is_err());
+        let words = |line: &str| Some(("garden".to_owned(), words_of(line)));
+        let tested = now(test(&home, &task, false, words("git --version")));
+        assert_eq!((code(&tested), tested.is_applied, tested.can_commit), (Some(Some(0)), false, false));
+        assert!(tested.tests.is_some_and(|tests| tests.said.starts_with("git version")));
+
+        std::fs::write(folder.join("b.txt"), "mine\n").unwrap();
+        let applied = now(apply(&home, &task, &vec![("a.txt".into(), None)]));
+        assert_eq!((code(&applied), applied.is_applied, applied.can_commit), (None, true, true));
+        assert_eq!(code(&now(test(&home, &task, true, words("git nothing")))), Some(Some(1)));
+        let Ok(Reply::Asked(Ask::Commit { message, about })) = commit(&home, &task, "Change a", false) else { panic!("not asked") };
+        assert!(message == "Change a" && about.contains("a.txt") && !about.contains("--yes") && !about.contains(&task), "{about}");
+        let git =
+            |words: &[&str]| String::from_utf8(Command::new("git").current_dir(&folder).args(words).output().unwrap().stdout).unwrap();
+        assert_eq!(git(&["rev-list", "--count", "HEAD"]).trim(), "1");
+        let kept = now(commit(&home, &task, "Change a", true));
+        assert_eq!((kept.commit, kept.can_commit), (Some(git(&["rev-parse", "HEAD"])[..12].to_owned()), false));
+        assert_eq!(git(&["status", "--short"]).trim(), "?? b.txt");
+        assert_eq!(git(&["log", "-1", "--format=%s"]).trim(), "Change a");
+        std::fs::remove_dir_all(place).unwrap();
+    }
+
+    #[test]
+    fn a_command_is_written_as_in_a_terminal() {
+        for line in ["", "python -m unittest", "\"C:\\My tools\\run.exe\" --fast \"\""] {
+            assert_eq!(line_of(&words_of(line)), line);
+        }
+        assert_eq!(words_of("  a   \"b c\"d "), ["a", "b cd"]);
+        assert!(words_of("  ").is_empty());
     }
 
     /// An agent changes a copy, and its change is applied, taken back and discarded.

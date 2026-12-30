@@ -183,6 +183,17 @@ pub fn when(at: f64) -> String {
     crate::clock::plain_minute(at).unwrap_or_default()
 }
 
+/// When something is going to happen, in the words of today and tomorrow.
+pub fn coming(texts: &Texts, at: f64, now: f64) -> String {
+    let Some(moment) = crate::clock::on_calendar(at) else { return String::new() };
+    let time = format!("{:02}:{:02}", moment.hour, moment.minute);
+    match crate::clock::day_of(now).map(|today| moment.count - today) {
+        Some(0) => texts.with("later_today", &[("time", &time)]),
+        Some(1) => texts.with("later_next", &[("time", &time)]),
+        _ => texts.with("later_day", &[("day", &crate::clock::iso_day(moment.count)), ("time", &time)]),
+    }
+}
+
 pub fn draw_note(painter: &eframe::egui::Painter, sky: &Sky, at: Pos2, state: State, color: Color32, scale: f32) {
     match state {
         State::Failed => {

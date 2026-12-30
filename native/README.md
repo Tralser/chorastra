@@ -16,8 +16,13 @@ project, and Ctrl+N in the open one.
 
 Attach files and images with the button, by dropping them on the window, or by pasting a screenshot. Choose a folder, and an
 agent works in a copy of it: it proposes what to do and waits for your approval, or edits the copy at once. Then review its
-changes, block by block. Nothing reaches the folder until you apply it, and what was applied can be undone. The buttons that
-choose files and folders, and pasting images, are only on Windows; dropping them works everywhere.
+changes, block by block. Nothing reaches the folder until you apply it, and what was applied can be undone. Run the tests of
+the project on the copy or on the folder, and commit to Git only what the agent changed. The buttons that choose files and
+folders, and pasting images, are only on Windows; dropping them works everywhere.
+
+The clock beside Send keeps a message for later, or until the quota of whoever you chose starts again. It waits in its chat,
+where it can go at once or not at all. It leaves while the window is open; if the window was closed at that time, it leaves
+the next time you open it. A question that you ask often can be a template, with fields such as `{{plant}}` to fill in.
 
 With Plan, whoever you choose proposes the steps and who does each one. Change them, leave some out, and approve: until then
 nothing runs. A step that failed can be tried again without repeating the others. Say whether an answer was helpful, and Auto
@@ -28,8 +33,9 @@ answers can also be put together. Edit a message that was sent, or go on from an
 chat, and the first one stays as it is.
 
 Press the name of a project to choose who makes its plans and who does the steps, what agents may do, and from how many
-tokens to ask first. Its instructions, the files that it knows and its notes are there too, with what the models propose to
-remember, and the chats that were archived or thrown away. The menu of a chat, also with the right button, renames it, pins
+tokens to ask first. Its instructions, the files that it knows, its templates and its notes are there too, with what the
+models propose to remember, and the chats that were archived or thrown away. So is the command that tests the project, and
+whether the plans that you pay for may be used at all. The menu of a chat, also with the right button, renames it, pins
 it or puts it away.
 
 Press a note to go to its turn, and again to follow the end of the chat. Ctrl+K searches the chats, and Ctrl with the up and

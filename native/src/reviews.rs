@@ -2,9 +2,11 @@
 
 use eframe::egui::collapsing_header::CollapsingState;
 use eframe::egui::text::{LayoutJob, TextFormat};
-use eframe::egui::{Button, Checkbox, Frame, Id, Label, Margin, RichText, Rounding, ScrollArea, Stroke, Ui, WidgetInfo, WidgetType};
+use eframe::egui::{
+    Button, Checkbox, Frame, Id, Label, Margin, RichText, Rounding, ScrollArea, Stroke, TextEdit, Ui, WidgetInfo, WidgetType,
+};
 
-use crate::acts::{Block, ChangedFile, Changes, Selection};
+use crate::acts::{self, Ask, Block, ChangedFile, Changes, Selection, Tests};
 use crate::look::{self, Sky};
 use crate::messages::Texts;
 
@@ -15,6 +17,16 @@ pub enum Decision {
     Apply(Selection),
     Discard,
     Undo,
+    /// Test the project where the changes are, with a command that the user has just accepted if there was none.
+    Test {
+        is_applied: bool,
+        accepted: Option<(String, Vec<String>)>,
+    },
+    /// Look at what would go to Git with a message, or keep it.
+    Commit {
+        message: String,
+        is_confirmed: bool,
+    },
     Close,
 }
 
@@ -25,25 +37,38 @@ pub struct Review {
     chosen: Vec<Vec<bool>>,
     said: Vec<String>,
     is_bad: bool,
-    is_waiting: bool,
+    /// The text for what is being done.
+    waiting: Option<&'static str>,
     is_discarding: bool,
+    /// What the user has to agree to.
+    ask: Option<Ask>,
 }
 
 impl Review {
-    pub fn wait(&mut self) {
-        (self.is_waiting, self.is_discarding) = (true, false);
+    pub fn wait(&mut self, doing: &'static str) {
+        (self.waiting, self.is_discarding) = (Some(doing), false);
         self.said.clear();
     }
 
     pub fn fail(&mut self, why: String) {
-        (self.is_waiting, self.is_bad, self.said) = (false, true, vec![why]);
+        (self.waiting, self.is_bad, self.said) = (None, true, vec![why]);
+    }
+
+    pub fn ask(&mut self, ask: Ask) {
+        (self.waiting, self.ask) = (None, Some(ask));
     }
 
     /// What was applied starts without a mark, so that it is not sent twice.
     pub fn receive(&mut self, changes: Changes, said: Vec<String>, is_bad: bool) {
-        self.chosen = changes.files.iter().map(|file| vec![!changes.can_undo; file.blocks.len().max(1)]).collect();
+        // A test or a commit changes nothing, and has nothing to say.
+        let is_same = said.is_empty()
+            && self.changes.as_ref().is_some_and(|before| (&before.files, before.can_undo) == (&changes.files, changes.can_undo));
+        if !is_same {
+            self.chosen = changes.files.iter().map(|file| vec![!changes.can_undo; file.blocks.len().max(1)]).collect();
+        }
         self.changes = Some(changes);
-        (self.is_waiting, self.is_bad, self.said) = (false, is_bad, said);
+        self.ask = None;
+        (self.waiting, self.is_bad, self.said) = (None, is_bad, said);
     }
 
     fn selection(&self) -> Selection {
@@ -56,7 +81,8 @@ impl Review {
         selected.collect()
     }
 
-    pub fn show(&mut self, ui: &mut Ui, sky: &Sky, texts: &Texts, task: &str) -> Option<Decision> {
+    /// `asked` is what the agent was asked, which is a good start for the message of a commit.
+    pub fn show(&mut self, ui: &mut Ui, sky: &Sky, texts: &Texts, task: &str, asked: &str) -> Option<Decision> {
         let mut decision = None;
         Frame::none()
             .stroke(Stroke::new(1.0_f32, sky.line(0.25)))
@@ -72,22 +98,69 @@ impl Review {
                     for (at, (file, chosen)) in changes.files.iter().zip(&mut self.chosen).enumerate() {
                         show_file(ui, sky, texts, Id::new((task, "file", at)), file, chosen);
                     }
+                    if let Some(tests) = &changes.tests {
+                        show_tests(ui, sky, texts, Id::new((task, "tests")), tests, changes.is_applied);
+                    }
+                    if let Some(commit) = &changes.commit {
+                        ui.label(texts.with("cli_commit_saved", &[("sha", commit)]));
+                    }
                 }
                 for said in &self.said {
                     let color = if self.is_bad { sky.bad } else { sky.ink };
                     ui.add(Label::new(RichText::new(said).color(color)).wrap().selectable(true));
                 }
-                if self.is_waiting {
-                    ui.label(RichText::new(texts.get("loading")).color(sky.muted));
+                if let Some(doing) = self.waiting {
+                    ui.label(RichText::new(texts.get(doing)).color(sky.muted));
                     return;
                 }
                 ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| decision = self.decide(ui, sky, texts, task));
+                if self.ask.is_some() {
+                    decision = self.agree(ui, sky, texts);
+                    return;
+                }
+                ui.horizontal_wrapped(|ui| decision = self.decide(ui, sky, texts, task, asked));
             });
         decision
     }
 
-    fn decide(&mut self, ui: &mut Ui, sky: &Sky, texts: &Texts, task: &str) -> Option<Decision> {
+    /// What is about to be done, for the user to accept it.
+    fn agree(&mut self, ui: &mut Ui, sky: &Sky, texts: &Texts) -> Option<Decision> {
+        let ask = self.ask.as_mut()?;
+        let action = match ask {
+            Ask::Tests { project, words } => {
+                let question = texts.with("confirm_test_command", &[("project", project), ("command", &acts::line_of(words))]);
+                ui.add(Label::new(question).wrap());
+                "save"
+            }
+            Ask::Commit { message, about } => {
+                let label = texts.get("commit_message");
+                ui.label(RichText::new(label).font(look::strong(14.5)));
+                let field = TextEdit::multiline(message).font(look::text(15.0)).desired_rows(2).desired_width(f32::INFINITY);
+                let field = ui.add(field.margin(Margin::symmetric(10.0, 7.0)));
+                field.widget_info(|| WidgetInfo { label: Some(label.to_owned()), ..WidgetInfo::text_edit(true, "", &message) });
+                ui.add(Label::new(RichText::new(about.as_str()).font(look::text(14.0)).color(sky.muted)).wrap());
+                "commit_in_git"
+            }
+        };
+        let is_ready = !matches!(ask, Ask::Commit { message, .. } if message.trim().is_empty());
+        let (mut is_agreed, mut is_left) = (false, false);
+        ui.horizontal(|ui| {
+            let agree = RichText::new(texts.get(action)).font(look::strong(14.5)).color(sky.ground);
+            is_agreed = ui.add_enabled(is_ready, Button::new(agree).fill(sky.ink)).clicked();
+            is_left = ui.button(RichText::new(texts.get("cancel")).font(look::strong(14.5))).clicked();
+        });
+        if is_left {
+            self.ask = None;
+            self.said.clear();
+        }
+        let is_applied = self.changes.as_ref().is_some_and(|changes| changes.is_applied);
+        self.ask.as_ref().filter(|_| is_agreed).map(|ask| match ask.clone() {
+            Ask::Tests { project, words } => Decision::Test { is_applied, accepted: Some((project, words)) },
+            Ask::Commit { message, .. } => Decision::Commit { message, is_confirmed: true },
+        })
+    }
+
+    fn decide(&mut self, ui: &mut Ui, sky: &Sky, texts: &Texts, task: &str, asked: &str) -> Option<Decision> {
         let plain = |text: &str| Button::new(RichText::new(text).font(look::strong(14.5)));
         let danger = |text: &str| Button::new(RichText::new(text).font(look::strong(14.5)).color(sky.bad));
         if self.is_discarding {
@@ -101,13 +174,24 @@ impl Review {
             return None;
         }
         if let Some(changes) = self.changes.as_ref().filter(|changes| !changes.is_discarded) {
-            if !changes.files.is_empty() {
-                let selection = self.selection();
+            let selection = self.selection();
+            // Once they are applied it comes back only when something is marked again.
+            if !changes.files.is_empty() && !(changes.is_applied && selection.is_empty()) {
                 let apply = RichText::new(texts.get("apply_selection")).font(look::strong(14.5)).color(sky.ground);
                 let apply = ui.add_enabled(!selection.is_empty(), Button::new(apply).fill(sky.ink));
                 if apply.on_disabled_hover_text(texts.get("select_changes")).clicked() {
                     return Some(Decision::Apply(selection));
                 }
+            }
+            let Changes { is_applied, can_commit, .. } = *changes;
+            let has_work = is_applied || !changes.files.is_empty();
+            if has_work && ui.add(plain(texts.get(if is_applied { "test_live_folder" } else { "test_copy" }))).clicked() {
+                return Some(Decision::Test { is_applied, accepted: None });
+            }
+            if can_commit && ui.add(plain(texts.get("commit_in_git"))).on_hover_text(texts.get("cmd_title_commit_tarea")).clicked() {
+                let first = asked.trim().lines().next().unwrap_or_default().chars().take(100).collect::<String>();
+                let message = if first.is_empty() { texts.get("default_commit_message").to_owned() } else { first };
+                return Some(Decision::Commit { message, is_confirmed: false });
             }
             if changes.can_undo && ui.add(plain(texts.get("undo_applied_btn"))).clicked() {
                 return Some(Decision::Undo);
@@ -118,6 +202,32 @@ impl Review {
         }
         ui.add(plain(texts.get("close"))).clicked().then_some(Decision::Close)
     }
+}
+
+/// How the tests ended. What they said is one press away, or in sight when they failed.
+fn show_tests(ui: &mut Ui, sky: &Sky, texts: &Texts, id: Id, tests: &Tests, is_applied: bool) {
+    let outcome = match tests.code {
+        None => texts.get("test_failed_to_run").trim_end_matches('.').to_owned(),
+        Some(0) => texts.get("project_test_passed").to_owned(),
+        Some(code) => texts.with("project_test_failed", &[("code", &code.to_string())]),
+    };
+    let place = texts.get(if is_applied { "project_test_folder" } else { "project_test_copy" });
+    let seconds = format!("{:.1}", tests.seconds);
+    let said = texts.with("project_test_outcome", &[("scope", place), ("outcome", &outcome), ("duration", &seconds)]);
+    let is_good = tests.code == Some(0);
+    ui.label(RichText::new(said).font(look::strong(14.0)).color(if is_good { sky.voices[1] } else { sky.bad }));
+    if tests.said.trim().is_empty() {
+        return;
+    }
+    let state = CollapsingState::load_with_default_open(ui.ctx(), id.with((is_applied, is_good)), !is_good);
+    let header = state.show_header(ui, |ui| ui.label(RichText::new(texts.get("test_output")).font(look::text(13.5)).color(sky.muted)));
+    header.body(|ui| {
+        Frame::none().fill(sky.side).rounding(Rounding::same(7.0)).inner_margin(Margin::symmetric(12.0, 8.0)).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            let said = RichText::new(tests.said.trim_end()).font(look::code(13.0)).color(sky.muted);
+            ScrollArea::both().id_salt(id.with("said")).max_height(260.0).show(ui, |ui| ui.add(Label::new(said).extend().selectable(true)));
+        });
+    });
 }
 
 fn show_file(ui: &mut Ui, sky: &Sky, texts: &Texts, id: Id, file: &ChangedFile, chosen: &mut [bool]) {
@@ -192,6 +302,22 @@ mod tests {
         review.chosen = vec![vec![true, true], vec![false, true], vec![false]];
         assert_eq!(review.selection(), [("whole".into(), None), ("part".into(), Some(vec![4]))]);
         review.receive(Changes { files, can_undo: true, ..Changes::default() }, Vec::new(), false);
+        assert!(review.selection().is_empty());
+    }
+
+    #[test]
+    fn testing_keeps_what_was_marked() {
+        let file = ChangedFile { path: "a".into(), blocks: vec![Block::default(), Block::default()], ..ChangedFile::default() };
+        let changes = Changes { files: vec![file], ..Changes::default() };
+        let mut review = Review::default();
+        review.receive(changes.clone(), Vec::new(), false);
+        review.chosen = vec![vec![true, false]];
+        review.ask(Ask::Tests { project: "garden".into(), words: vec!["test".into()] });
+        let tests = Some(Tests { code: Some(1), ..Tests::default() });
+        review.receive(Changes { tests, ..changes.clone() }, Vec::new(), false);
+        assert!(review.chosen == [[true, false]] && review.ask.is_none());
+        // Once something is applied nothing stays marked, so that it is not sent twice.
+        review.receive(Changes { is_applied: true, can_undo: true, ..changes }, vec!["done".into()], false);
         assert!(review.selection().is_empty());
     }
 }

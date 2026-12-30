@@ -9,11 +9,11 @@ use eframe::egui::{
     popup_above_or_below_widget, vec2,
 };
 
-use crate::acts::{Attachment, Question};
+use crate::acts::{Attachment, Question, When};
 use crate::data::{Shown, Turn, Voice};
 use crate::look::{self, Sky};
 use crate::messages::Texts;
-use crate::score::name_of;
+use crate::score::{coming, name_of};
 use crate::system;
 
 const IMAGES: usize = 4;
@@ -41,6 +41,13 @@ pub struct Draft {
     pub effort: &'static str,
     /// The message that was sent and is being written again.
     pub editing: Option<Editing>,
+    pub filling: Option<Filling>,
+}
+
+/// A template whose fields are being filled.
+pub struct Filling {
+    pub name: String,
+    pub fields: Vec<(String, String)>,
 }
 
 pub struct Editing {
@@ -103,7 +110,13 @@ impl Draft {
     fn can_think(&self, voices: &[Voice]) -> bool {
         let is_paid = |name: &String| voices.iter().any(|voice| voice.is_paid && voice.name == *name);
         let is_duel = self.is_council && self.folder.is_some();
-        !self.is_plan && !is_duel && if self.to.is_empty() { voices.iter().any(|voice| voice.is_paid) } else { self.to.iter().any(is_paid) }
+        !self.is_plan
+            && !is_duel
+            && if self.to.is_empty() {
+                voices.iter().any(|voice| voice.is_paid && voice.trouble.is_none())
+            } else {
+                self.to.iter().any(is_paid)
+            }
     }
 
     /// Write a message again. Its first answerers are still chosen.
@@ -124,6 +137,12 @@ impl Draft {
         if let Some(editing) = self.editing.take() {
             *self = *editing.before;
         }
+    }
+
+    /// Add the text of a template to what is written.
+    pub fn insert(&mut self, text: &str) {
+        self.text = [self.text.trim(), text].join("\n\n").trim().to_owned();
+        self.filling = None;
     }
 
     /// Whether the question that was sent is the one that is still written here.
@@ -193,6 +212,10 @@ fn next_agent(voices: &[Voice]) -> Option<&Voice> {
 
 pub enum Act {
     Send,
+    /// Leave the message to go out later.
+    Postpone(When),
+    /// Write the text of a template in the message.
+    Fill(String, Vec<(String, String)>),
     Stop,
     Choose(system::Wanted),
     /// The answer to what the question will cost.
@@ -253,6 +276,7 @@ impl Composer<'_> {
                 .margin(Margin::symmetric(14.0, 10.0))
                 .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter));
             let edit = ui.add(edit);
+            look::take_focus(&edit);
             edit.widget_info(|| WidgetInfo {
                 label: Some(self.texts.get("message").to_owned()),
                 ..WidgetInfo::text_edit(true, "", &draft.text)
@@ -272,16 +296,22 @@ impl Composer<'_> {
         if let Some(notice) = self.notice {
             ui.colored_label(self.sky.bad, notice);
         }
+        if draft.filling.is_some() {
+            return self.fill(ui, draft);
+        }
         ui.horizontal_wrapped(|ui| act = self.around(ui, draft));
         ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
-            ui.allocate_ui_with_layout(vec2(176.0, 32.0), Layout::right_to_left(Align::Center), |ui| {
-                ui.set_min_width(176.0); // the names stay where they are when the button to stop appears
+            ui.allocate_ui_with_layout(vec2(212.0, 32.0), Layout::right_to_left(Align::Center), |ui| {
+                ui.set_min_width(212.0); // the names stay where they are when another button appears
                 let send = Button::new(RichText::new(self.texts.get("classic_send")).font(look::strong(15.0)).color(self.sky.ground))
                     .fill(self.sky.ink)
                     .min_size(vec2(84.0, 32.0));
                 let send = ui.add_enabled(!self.is_sending, send).on_hover_text(self.texts.get("send"));
                 if send.clicked() || (is_enter && !self.is_sending) {
                     act = Some(Act::Send);
+                }
+                if !draft.text.trim().is_empty() && !self.is_sending {
+                    act = self.postpone(ui, draft).map(Act::Postpone).or(act.take());
                 }
                 if self.shown.turns.iter().any(|turn| turn.is_working()) {
                     let stop = Button::new(RichText::new(self.texts.get("stop")).font(look::strong(15.0)).color(self.sky.bad));
@@ -350,6 +380,7 @@ impl Composer<'_> {
             }
         }
         self.how(ui, draft);
+        act = act.or(self.templates(ui, draft));
         let mut gone = None;
         for (at, one) in draft.attached.iter().enumerate() {
             ui.label(RichText::new(&one.name).font(look::strong(14.0)));
@@ -361,6 +392,85 @@ impl Composer<'_> {
             draft.attached.remove(gone);
         }
         act
+    }
+
+    /// The clock next to the button that sends, with the moments when the message can go out.
+    fn postpone(&self, ui: &mut Ui, draft: &Draft) -> Option<When> {
+        let (place, clock) = ui.allocate_exact_size(vec2(28.0, 32.0), Sense::click());
+        let label = self.texts.get("later_button");
+        clock.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
+        let color = if clock.hovered() || clock.has_focus() { self.sky.ink } else { self.sky.muted };
+        look::draw_clock(ui.painter(), place.center(), 8.0, color);
+        let clock = clock.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(label);
+        let now = crate::clock::now();
+        let is_asked = |voice: &&Voice| draft.to.is_empty() || draft.to.contains(&voice.name);
+        let renewed = self.shown.voices.iter().filter(is_asked).filter_map(|voice| {
+            let label = self.texts.with("later_renews", &[("provider", &name_of(&voice.name))]);
+            Some((label, voice.renews?, When::Renewed(voice.name.clone())))
+        });
+        let times = moments(now).into_iter().map(|(label, at)| (self.texts.get(label).to_owned(), at, When::At(at)));
+        let choices: Vec<(String, f64, When)> = renewed.chain(times).collect();
+        let hints: Vec<String> = choices.iter().map(|(_, at, _)| coming(self.texts, *at, now)).collect();
+        let shown: Vec<(&str, &str)> = choices.iter().zip(&hints).map(|((label, ..), hint)| (label.as_str(), hint.as_str())).collect();
+        self.choose(ui, "later", &clock, &shown, None).map(|at| choices[at].2.clone())
+    }
+
+    /// What a template asks for. Its text goes to the message once every field has something.
+    fn fill(&self, ui: &mut Ui, draft: &mut Draft) -> Option<Act> {
+        let filling = draft.filling.as_mut()?;
+        ui.add_space(4.0);
+        ui.label(RichText::new(&filling.name).font(look::strong(15.5)));
+        let mut is_enter = false;
+        for (at, (field, value)) in filling.fields.iter_mut().enumerate() {
+            ui.horizontal(|ui| {
+                ui.allocate_ui_with_layout(vec2(150.0, 32.0), Layout::left_to_right(Align::Center), |ui| {
+                    ui.set_min_width(150.0);
+                    ui.add(Label::new(RichText::new(field.as_str()).font(look::text(14.5)).color(self.sky.muted)).truncate());
+                });
+                let edit = TextEdit::singleline(value).id(Id::new(("template-field", at))).font(look::text(15.0));
+                let edit = ui.add(edit.margin(Margin::symmetric(10.0, 6.0)).desired_width(ui.available_width()));
+                look::take_focus(&edit);
+                edit.widget_info(|| WidgetInfo { label: Some(field.clone()), ..WidgetInfo::text_edit(true, "", &value) });
+                is_enter |= edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+            });
+        }
+        let empty = filling.fields.iter().position(|(_, value)| value.trim().is_empty());
+        // Enter goes to the next field without anything, and from the last one the text is written.
+        if let Some(empty) = empty.filter(|_| is_enter || ui.memory(|memory| memory.focused().is_none())) {
+            look::focus(ui.ctx(), Id::new(("template-field", empty)));
+        }
+        let pressed = ui.horizontal(|ui| {
+            let insert = RichText::new(self.texts.get("template_insert")).font(look::strong(15.0)).color(self.sky.ground);
+            let insert = ui.add_enabled(empty.is_none(), Button::new(insert).fill(self.sky.ink).min_size(vec2(84.0, 32.0)));
+            let cancel = Button::new(RichText::new(self.texts.get("cancel")).font(look::strong(15.0))).min_size(vec2(84.0, 32.0));
+            (insert.clicked(), ui.add(cancel).clicked() || ui.input(|input| input.key_pressed(Key::Escape)))
+        });
+        let act = Act::Fill(filling.name.clone(), filling.fields.clone());
+        if pressed.inner.1 {
+            draft.filling = None;
+            return None;
+        }
+        (empty.is_none() && (pressed.inner.0 || is_enter)).then_some(act)
+    }
+
+    /// The templates of the project. One without fields is written at once.
+    fn templates(&self, ui: &mut Ui, draft: &mut Draft) -> Option<Act> {
+        let known = &self.shown.templates;
+        if known.is_empty() {
+            return None;
+        }
+        let label = self.texts.get("template_heading");
+        let button = Button::new(RichText::new(label).font(look::text(14.0)).color(self.sky.muted)).frame(false);
+        let button = ui.add(button).on_hover_cursor(CursorIcon::PointingHand).on_hover_text(self.texts.get("template_choose"));
+        let choices: Vec<(&str, &str)> = known.iter().map(|one| (one.name.as_str(), "")).collect();
+        let one = &known[self.choose(ui, "templates", &button, &choices, None)?];
+        if one.fields.is_empty() {
+            return Some(Act::Fill(one.name.clone(), Vec::new()));
+        }
+        look::focus(ui.ctx(), Id::new(("template-field", 0_usize)));
+        let fields = one.fields.iter().map(|field| (field.clone(), String::new())).collect();
+        draft.filling = Some(Filling { name: one.name.clone(), fields });
+        None
     }
 
     /// Which model answers, and how much it thinks.
@@ -395,17 +505,30 @@ impl Composer<'_> {
         let button = Button::new(RichText::new(&said).font(look::text(14.0)).color(self.sky.muted)).frame(false);
         let button = ui.add(button).on_hover_cursor(CursorIcon::PointingHand);
         button.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, true, &said));
+        let choices: Vec<(&str, &str)> = choices.iter().map(|choice| (*choice, "")).collect();
+        self.choose(ui, name, &button, &choices, Some(now))
+    }
+
+    /// Open some choices above a button, each one with its hint, and give the one that is pressed.
+    fn choose(&self, ui: &mut Ui, name: &str, button: &Response, choices: &[(&str, &str)], now: Option<usize>) -> Option<usize> {
         let id = Id::new(name);
         if button.clicked() {
             ui.memory_mut(|memory| memory.toggle_popup(id));
         }
         let mut chosen = None;
-        popup_above_or_below_widget(ui, id, &button, AboveOrBelow::Above, PopupCloseBehavior::CloseOnClick, |ui| {
-            ui.set_min_width(200.0);
+        popup_above_or_below_widget(ui, id, button, AboveOrBelow::Above, PopupCloseBehavior::CloseOnClick, |ui| {
+            ui.set_min_width(if choices.iter().any(|(_, hint)| !hint.is_empty()) { 340.0 } else { 200.0 });
             ui.spacing_mut().button_padding = vec2(10.0, 6.0);
+            ui.visuals_mut().widgets.hovered.weak_bg_fill = self.sky.line(0.12);
             ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
-                for (at, choice) in choices.iter().enumerate() {
-                    if ui.selectable_label(at == now, *choice).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                for (at, (choice, hint)) in choices.iter().enumerate() {
+                    let button = Button::new(*choice).selected(Some(at) == now).frame(true).stroke(Stroke::NONE);
+                    let button = ui.add(if hint.is_empty() { button } else { button.shortcut_text(*hint) });
+                    button.widget_info(|| {
+                        let label = [*choice, hint].join(if hint.is_empty() { "" } else { ", " });
+                        WidgetInfo::selected(WidgetType::SelectableLabel, true, Some(at) == now, label)
+                    });
+                    if button.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                         chosen = Some(at);
                     }
                 }
@@ -469,10 +592,17 @@ impl Composer<'_> {
     fn chip(&self, ui: &mut Ui, voice: Option<&Voice>, name: &str, is_chosen: bool, about: &str) -> bool {
         let response = chip(ui, (self.sky, self.locals), voice, name, is_chosen, about);
         if response.clicked_by(PointerButton::Primary) {
-            ui.memory_mut(|memory| memory.request_focus(field()));
+            look::focus(ui.ctx(), field());
         }
         response.clicked()
     }
+}
+
+/// The moments to choose from, with their text: in an hour, tonight at ten and tomorrow at eight.
+fn moments(now: f64) -> Vec<(&'static str, f64)> {
+    let next_day = crate::clock::day_of(now).and_then(|day| crate::clock::midnight(day + 1)).unwrap_or(now + 86_400.0);
+    let tonight = Some(("later_tonight", next_day - 7_200.0)).filter(|(_, at)| at - now > 3600.0);
+    [("later_hour", now + 3600.0)].into_iter().chain(tonight).chain([("later_tomorrow", next_day + 28_800.0)]).collect()
 }
 
 /// What is known of someone who can answer.
@@ -527,9 +657,9 @@ pub fn chip(ui: &mut Ui, (sky, locals): (&Sky, &[String]), voice: Option<&Voice>
 
 #[cfg(test)]
 mod tests {
-    use eframe::egui::{CentralPanel, Context, Event, Key, Modifiers, RawInput};
+    use eframe::egui::{CentralPanel, Context, Event, Id, Key, Modifiers, RawInput};
 
-    use super::{Act, Attachment, Composer, Draft, Shown, Texts, Voice, field, look};
+    use super::{Act, Attachment, Composer, Draft, Filling, Shown, Texts, Voice, field, look, moments};
 
     #[test]
     fn enter_sends_and_with_shift_it_starts_a_line() {
@@ -558,6 +688,47 @@ mod tests {
         frame(vec![Event::Text("one".into())], Modifiers::NONE);
         assert_eq!(frame(enter(Modifiers::SHIFT), Modifiers::SHIFT), (false, "one\n".into()));
         assert_eq!(frame(enter(Modifiers::NONE), Modifiers::NONE), (true, "one\n".into()));
+    }
+
+    #[test]
+    fn a_template_takes_its_fields_one_after_another() {
+        let ctx = Context::default();
+        look::letters(&ctx);
+        ctx.enable_accesskit();
+        look::focus(&ctx, Id::new(("template-field", 0_usize)));
+        let fields = vec![("what".to_owned(), String::new()), ("when".to_owned(), String::new())];
+        let filling = Some(Filling { name: "Water".into(), fields });
+        let (mut draft, shown) = (Draft { text: "please".into(), filling, ..Draft::default() }, Shown::default());
+        let mut frame = |events: Vec<Event>| {
+            let mut act = None;
+            let output = ctx.run(RawInput { events, focused: true, ..RawInput::default() }, |ctx| {
+                let (sky, texts) = (&look::SKIES[0], Texts::of("en"));
+                let composer = Composer { sky, texts, shown: &shown, locals: &[], is_sending: false, notice: None, cost: None };
+                CentralPanel::default().show(ctx, |ui| act = composer.show(ui, &mut draft));
+            });
+            assert!(look::is_focus_drawn(&output));
+            act
+        };
+        let enter = || Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        frame(vec![]);
+        frame(vec![]);
+        frame(vec![Event::Text("seeds".into())]);
+        assert!(frame(vec![enter()]).is_none());
+        frame(vec![]);
+        frame(vec![Event::Text("today".into())]);
+        let Some(Act::Fill(name, fields)) = frame(vec![enter()]) else { panic!("not filled") };
+        assert_eq!((name.as_str(), fields[0].1.as_str(), fields[1].1.as_str()), ("Water", "seeds", "today"));
+        draft.insert("water the seeds today");
+        assert_eq!((draft.text.as_str(), draft.filling.is_none()), ("please\n\nwater the seeds today", true));
+    }
+
+    #[test]
+    fn tonight_is_only_offered_while_it_is_far() {
+        let midnight = crate::clock::midnight(crate::clock::day_of(crate::clock::now()).unwrap()).unwrap();
+        let at = |hour: f64| moments(midnight + hour * 3600.0);
+        let morning = at(9.0);
+        assert_eq!(morning.iter().map(|(label, _)| *label).collect::<Vec<_>>(), ["later_hour", "later_tonight", "later_tomorrow"]);
+        assert!(morning.windows(2).all(|two| two[0].1 < two[1].1) && at(21.5).len() == 2);
     }
 
     #[test]

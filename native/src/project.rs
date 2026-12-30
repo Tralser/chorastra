@@ -6,9 +6,9 @@ use eframe::egui::{
 };
 use serde_json::json;
 
-use crate::acts::Change;
+use crate::acts::{Change, words_of};
 use crate::composer::{about, capital, chip};
-use crate::data::{Away, Chat, Shown, Voice};
+use crate::data::{Away, Chat, Shown, Template, Voice};
 use crate::look::{self, Sky};
 use crate::messages::Texts;
 use crate::score::name_of;
@@ -48,6 +48,28 @@ pub struct Rules {
     pub instructions: String,
     /// The files that it knows, with their size in bytes.
     pub files: Vec<(String, u64)>,
+    pub templates: Vec<Template>,
+    /// The command that tests the project, or nothing.
+    pub tests: String,
+    /// Whether the whole program may use the paid plans.
+    pub may_pay: bool,
+}
+
+/// A template that is being written.
+#[derive(Default)]
+struct Writing {
+    /// The name that it had.
+    original: Option<String>,
+    name: String,
+    body: String,
+}
+
+impl Writing {
+    fn change(&self) -> Option<Change> {
+        let (name, body) = (self.name.trim(), &self.body);
+        let is_whole = !name.is_empty() && !body.trim().is_empty();
+        is_whole.then(|| Change::Template(json!({"action": "save", "name": name, "body": body, "original": self.original})))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -64,6 +86,7 @@ enum Part {
     #[default]
     Rules,
     Knowledge,
+    Templates,
     Notes,
     Away,
 }
@@ -87,8 +110,13 @@ pub struct Page {
     wanted: String,
     /// The instructions that are being written, until they are kept.
     written: Option<String>,
-    /// The file that is about to be removed.
+    /// The file or the template that is about to be removed.
     leaving: Option<String>,
+    template: Option<Writing>,
+    /// The command to test the project that is being written, until it is kept.
+    tests: Option<String>,
+    /// The user was asked whether to use the paid plans.
+    is_paying: bool,
 }
 
 struct View<'a> {
@@ -117,13 +145,24 @@ impl Page {
             wanted: String::new(),
             written: None,
             leaving: None,
+            template: None,
+            tests: None,
+            is_paying: false,
         }
     }
 
+    /// Start a template with a message that was sent. It only needs a name.
+    pub fn write_template(&mut self, body: &str) {
+        self.part = Part::Templates;
+        self.template = Some(Writing { body: body.to_owned(), ..Writing::default() });
+    }
+
     /// What was written and not kept yet, so that leaving the page loses nothing.
-    pub fn unkept(&mut self) -> Option<Change> {
-        let now = self.rules.as_ref()?;
-        self.written.take().filter(|written| *written != now.instructions).map(Change::Instructions)
+    pub fn unkept(&mut self) -> Vec<Change> {
+        let Some(now) = &self.rules else { return Vec::new() };
+        let instructions = self.written.take().filter(|written| *written != now.instructions).map(Change::Instructions);
+        let tests = self.tests.take().filter(|tests| *tests != now.tests).map(|tests| tests_change(&tests));
+        instructions.into_iter().chain(tests).chain(self.template.take().and_then(|template| template.change())).collect()
     }
 
     pub fn wait(&mut self) {
@@ -134,7 +173,10 @@ impl Page {
         if self.written.as_ref() == Some(&rules.instructions) {
             self.written = None;
         }
-        self.leaving = None;
+        let is_kept = |template: &Writing| rules.templates.iter().any(|one| one.name == template.name.trim() && one.body == template.body);
+        self.template = self.template.take().filter(|template| !is_kept(template));
+        self.tests = self.tests.take().filter(|tests| *tests != rules.tests);
+        (self.leaving, self.is_paying) = (None, false);
         self.trouble = Some(refused.join("\n")).filter(|refused| !refused.is_empty());
         // The note leaves its field once it is kept.
         if rules.notes.iter().any(|note| note.text == self.text.trim()) {
@@ -170,6 +212,7 @@ impl Page {
                 ui.spacing_mut().item_spacing.x = 22.0;
                 self.tab(ui, sky, Part::Rules, texts.get("settings"));
                 self.tab(ui, sky, Part::Knowledge, texts.get("instructions"));
+                self.tab(ui, sky, Part::Templates, texts.get("template_heading"));
                 self.tab(ui, sky, Part::Notes, texts.get("notes_panel_title"));
                 self.tab(ui, sky, Part::Away, &texts.with("archived_and_trash", &[("count", &count)]));
             });
@@ -179,6 +222,7 @@ impl Page {
         let part = match self.part {
             Part::Rules => "rules",
             Part::Knowledge => "knowledge",
+            Part::Templates => "templates",
             Part::Notes => "notes",
             Part::Away => "away",
         };
@@ -203,7 +247,8 @@ impl Page {
                     .add_enabled_ui(!self.is_waiting, |ui| match self.part {
                         Part::Notes => self.notes(ui, &view, &rules),
                         Part::Knowledge => self.knowledge(ui, &view, &rules),
-                        _ => settings(ui, &view, &rules),
+                        Part::Templates => self.templates(ui, &view, &rules),
+                        _ => self.settings(ui, &view, &rules),
                     })
                     .inner;
                 self.rules = Some(rules);
@@ -278,6 +323,79 @@ impl Page {
         ui.add_space(6.0);
         if system::HAS_DIALOGS && ui.button(texts.get("knowledge_add")).on_hover_cursor(CursorIcon::PointingHand).clicked() {
             change = Some(Change::Choose(system::owner()));
+        }
+        change
+    }
+
+    /// The messages to use again, and the field to write one.
+    fn templates(&mut self, ui: &mut Ui, view: &View, rules: &Rules) -> Option<Change> {
+        let View { sky, texts, .. } = *view;
+        let mut change = None;
+        if let Some(writing) = &mut self.template {
+            heading(ui, view, texts.get(if writing.original.is_some() { "template_edit" } else { "template_new" }), "");
+            let labels = [texts.get("template_name"), texts.get("template_body")];
+            ui.label(RichText::new(labels[0]).font(look::text(14.0)).color(sky.muted));
+            let name = TextEdit::singleline(&mut writing.name).char_limit(80).font(look::text(15.0)).desired_width(f32::INFINITY);
+            let name = ui.add(name.margin(Margin::symmetric(12.0, 8.0)));
+            name.widget_info(|| WidgetInfo { label: Some(labels[0].to_owned()), ..WidgetInfo::text_edit(true, "", &writing.name) });
+            // A message that comes from a chat already has its text.
+            if writing.name.is_empty() && ui.memory(|memory| memory.focused().is_none()) {
+                name.request_focus();
+            }
+            ui.add_space(6.0);
+            ui.label(RichText::new(labels[1]).font(look::text(14.0)).color(sky.muted));
+            let body = TextEdit::multiline(&mut writing.body).font(look::text(15.0)).desired_rows(7).desired_width(f32::INFINITY);
+            let body = ui.add(body.margin(Margin::symmetric(12.0, 10.0)));
+            body.widget_info(|| WidgetInfo { label: Some(labels[1].to_owned()), ..WidgetInfo::text_edit(true, "", &writing.body) });
+            ui.add(Label::new(RichText::new(texts.get("template_field_help")).font(look::text(13.5)).color(sky.muted)).wrap());
+            ui.add_space(4.0);
+            let written = writing.change();
+            let is_left = ui.horizontal(|ui| {
+                if ui.add_enabled(written.is_some(), Button::new(texts.get("save"))).clicked() {
+                    change = written;
+                }
+                ui.button(texts.get("cancel")).clicked()
+            });
+            if is_left.inner {
+                self.template = None;
+            }
+            return change;
+        }
+        for one in &rules.templates {
+            let is_leaving = self.leaving.as_ref() == Some(&one.name);
+            row(ui, sky, |ui| {
+                let mut press = |key: &str| {
+                    let button = ui.add(Button::new(RichText::new(texts.get(key)).font(look::text(13.5)).color(sky.muted)));
+                    button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{}: {}", texts.get(key), one.name)));
+                    button.on_hover_cursor(CursorIcon::PointingHand).clicked()
+                };
+                if is_leaving {
+                    if press("cancel") {
+                        self.leaving = None;
+                    }
+                    if press("later_remove") {
+                        change = Some(Change::Template(json!({"action": "remove", "name": one.name})));
+                    }
+                } else {
+                    if press("later_remove") {
+                        self.leaving = Some(one.name.clone());
+                    }
+                    if press("edit") {
+                        let (name, body) = (one.name.clone(), one.body.clone());
+                        self.template = Some(Writing { original: Some(name.clone()), name, body });
+                    }
+                }
+                let first = one.body.trim().lines().next().unwrap_or_default();
+                let question = texts.with("template_confirm_remove", &[("name", &one.name)]);
+                described(ui, sky, &one.name, if is_leaving { &question } else { first });
+            });
+        }
+        if rules.templates.is_empty() {
+            ui.add(Label::new(RichText::new(texts.get("template_empty")).color(sky.muted)).wrap());
+        }
+        ui.add_space(6.0);
+        if ui.button(texts.get("template_new")).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            self.template = Some(Writing::default());
         }
         change
     }
@@ -396,9 +514,78 @@ impl Page {
         }
         act
     }
+
+    fn settings(&mut self, ui: &mut Ui, view: &View, rules: &Rules) -> Option<Change> {
+        let work = work(ui, view, rules);
+        let tests = self.tests(ui, view, rules);
+        let paid = self.paid(ui, view, rules);
+        general(ui, view, rules).or(paid).or(tests).or(work)
+    }
+
+    /// The command that says whether the project still works.
+    fn tests(&mut self, ui: &mut Ui, view: &View, rules: &Rules) -> Option<Change> {
+        let View { sky, texts, .. } = *view;
+        let mut change = None;
+        ui.add_space(24.0);
+        heading(ui, view, texts.get("project_tests"), texts.get("project_tests_about"));
+        ui.horizontal(|ui| {
+            let mut line = self.tests.clone().unwrap_or_else(|| rules.tests.clone());
+            let label = texts.get("cmd_field_tests_cmd");
+            let field = TextEdit::singleline(&mut line)
+                .hint_text(RichText::new("python -m unittest discover -s tests").font(look::code(14.0)).color(sky.faint))
+                .font(look::code(14.0))
+                .margin(Margin::symmetric(10.0, 7.0))
+                .desired_width(ui.available_width() - 100.0);
+            let field = ui.add(field);
+            field.widget_info(|| WidgetInfo { label: Some(capital(label)), ..WidgetInfo::text_edit(true, "", &line) });
+            let is_new = line != rules.tests;
+            let is_enter = field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
+            if (ui.add_enabled(is_new, Button::new(texts.get("save"))).clicked() || is_enter) && is_new {
+                change = Some(tests_change(&line));
+            }
+            self.tests = is_new.then_some(line);
+        });
+        change
+    }
+
+    /// Whether the paid plans can be used. To allow it, the user has to say so twice.
+    fn paid(&mut self, ui: &mut Ui, view: &View, rules: &Rules) -> Option<Change> {
+        let View { sky, texts, .. } = *view;
+        let mut change = None;
+        ui.add_space(24.0);
+        heading(ui, view, texts.get("welcome_step_paid"), texts.get("paid_plans_about"));
+        if self.is_paying {
+            ui.label(texts.get("confirm_paid"));
+            ui.horizontal(|ui| {
+                let agree = RichText::new(texts.get("confirm")).font(look::strong(14.5)).color(sky.ground);
+                if ui.add(Button::new(agree).fill(sky.ink)).clicked() {
+                    change = Some(Change::Paid(true));
+                }
+                if ui.button(RichText::new(texts.get("cancel")).font(look::strong(14.5))).clicked() {
+                    self.is_paying = false;
+                }
+            });
+            return change;
+        }
+        let mut may_pay = rules.may_pay;
+        if ui.checkbox(&mut may_pay, RichText::new(texts.get("allow_paid")).font(look::text(15.0))).clicked() {
+            if may_pay {
+                self.is_paying = true;
+            } else {
+                change = Some(Change::Paid(false));
+            }
+        }
+        change
+    }
 }
 
-fn settings(ui: &mut Ui, view: &View, rules: &Rules) -> Option<Change> {
+fn tests_change(line: &str) -> Change {
+    let words = words_of(line);
+    Change::Rules(json!({"pruebas": Some(words).filter(|words| !words.is_empty())}))
+}
+
+/// Who does what in the project, and what they may do and spend.
+fn work(ui: &mut Ui, view: &View, rules: &Rules) -> Option<Change> {
     let View { sky, texts, shown, locals } = *view;
     let mut change = None;
     let voice = |name: &str| shown.voices.iter().find(|voice| voice.name == name);
@@ -502,6 +689,12 @@ fn settings(ui: &mut Ui, view: &View, rules: &Rules) -> Option<Change> {
         }
     });
 
+    change.map(Change::Rules)
+}
+
+/// The language and the version of the whole program.
+fn general(ui: &mut Ui, view: &View, rules: &Rules) -> Option<Change> {
+    let View { sky, texts, locals, .. } = *view;
     ui.add_space(24.0);
     heading(ui, view, texts.get("settings_general"), "");
     let mut language = None;
@@ -513,7 +706,7 @@ fn settings(ui: &mut Ui, view: &View, rules: &Rules) -> Option<Change> {
         }
         ui.label(RichText::new(format!("Chorastra {}", rules.version)).font(look::text(13.5)).color(sky.muted));
     });
-    language.map(Change::Language).or(change.map(Change::Rules))
+    language.map(Change::Language)
 }
 
 fn with(names: &[String], name: &str) -> Vec<String> {
@@ -579,14 +772,31 @@ mod tests {
         let rules = |text: &str| Rules { instructions: text.into(), ..Rules::default() };
         let mut page = Page::new("garden");
         page.receive(rules("old"), &[]);
-        assert!(page.unkept().is_none());
+        assert!(page.unkept().is_empty());
         page.written = Some("new".into());
         // Another change does not lose it, and once it is kept there is nothing left to do.
         page.receive(rules("old"), &["photo.png: no".into()]);
         assert!(page.trouble.is_some() && page.written.is_some());
         page.receive(rules("new"), &[]);
-        assert!(page.trouble.is_none() && page.unkept().is_none());
+        assert!(page.trouble.is_none() && page.unkept().is_empty());
         page.written = Some("newer".into());
-        assert!(matches!(page.unkept(), Some(Change::Instructions(text)) if text == "newer"));
+        assert!(matches!(&page.unkept()[..], [Change::Instructions(text)] if text == "newer"));
+    }
+
+    #[test]
+    fn a_template_waits_for_its_name() {
+        let mut page = Page::new("garden");
+        page.receive(Rules::default(), &[]);
+        page.write_template("water {{what}}");
+        assert!(page.template.as_ref().unwrap().change().is_none());
+        page.template.as_mut().unwrap().name = " Water ".into();
+        let kept = Template { name: "Water".into(), body: "water {{what}}".into(), fields: vec!["what".into()] };
+        page.receive(Rules::default(), &["no".into()]);
+        assert!(page.template.is_some());
+        page.receive(Rules { templates: vec![kept], ..Rules::default() }, &[]);
+        assert!(page.template.is_none());
+        page.write_template("seeds");
+        page.template.as_mut().unwrap().name = "Seeds".into();
+        assert!(matches!(&page.unkept()[..], [Change::Template(change)] if change["name"] == "Seeds" && change["original"].is_null()));
     }
 }

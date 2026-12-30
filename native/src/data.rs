@@ -10,13 +10,15 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::acts;
-use crate::api::{self, Surroundings, requests, streams};
+use crate::api::{self, Surroundings, later, requests, streams};
 use crate::commands::show::without_proposals;
+use crate::commands::today;
 use crate::db::Db;
 use crate::json::is_set;
 use crate::messages::Texts;
 use crate::permissions;
 use crate::server::access::AccessCache;
+use crate::server::later::LaterSender;
 use crate::server::live::Live;
 use crate::server::readiness::LocalReadiness;
 
@@ -36,6 +38,28 @@ pub struct Chat {
     pub pinned: bool,
     /// Whether it was archived or thrown away. Neither loses anything.
     pub away: Option<Away>,
+    /// It has a message that has not gone out yet.
+    pub is_waiting: bool,
+}
+
+/// A message that goes out by itself when its time comes.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Later {
+    pub id: i64,
+    pub project: String,
+    pub session: String,
+    pub text: String,
+    pub at: f64,
+    /// Why it could not go out. It waits until the user says what to do.
+    pub trouble: Option<String>,
+}
+
+/// A message to use again, with the fields that are filled each time.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Template {
+    pub name: String,
+    pub body: String,
+    pub fields: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -175,6 +199,8 @@ pub struct Voice {
     pub is_agent: bool,
     /// Its place when Chorastra chooses the agent. Without one, it is not chosen.
     pub turn: Option<f64>,
+    /// When it has quota again, where it is known.
+    pub renews: Option<f64>,
 }
 
 #[derive(Clone, PartialEq, Default)]
@@ -189,6 +215,10 @@ pub struct Shown {
     /// Whether the agents of the open project write without proposing first.
     pub edits: bool,
     pub turns: Vec<Turn>,
+    /// The messages of every chat that have not gone out.
+    pub later: Vec<Later>,
+    /// The templates of the open project.
+    pub templates: Vec<Template>,
     pub trouble: Option<String>,
 }
 
@@ -199,6 +229,14 @@ pub struct Reader {
     home: PathBuf,
     wake: Arc<dyn Fn() + Send + Sync>,
     pub is_hidden: Arc<AtomicBool>,
+    /// It sends what was left for later, while the window is open.
+    pub later: Arc<LaterSender>,
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        self.later.stop();
+    }
 }
 
 impl Reader {
@@ -208,8 +246,14 @@ impl Reader {
         let (place, wake, is_hidden) =
             (Arc::clone(&shown), Arc::new(wake) as Arc<dyn Fn() + Send + Sync>, Arc::new(AtomicBool::new(false)));
         let (own, wakes, hidden) = (home.clone(), Arc::clone(&wake), Arc::clone(&is_hidden));
-        std::thread::spawn(move || keep_reading(&own, &asked, &place, &*wakes, &hidden));
-        Self { shown, asked: sender, home, wake, is_hidden }
+        let access = Arc::new(AccessCache::default());
+        let later = LaterSender::start(home.clone(), Arc::clone(&access));
+        std::thread::spawn(move || {
+            crate::db::prepare_home(&own);
+            let live = Live::new(&own, Arc::new(LocalReadiness::default()), Arc::clone(&access));
+            keep_reading(&Around { home: own, access, live }, &asked, &place, &*wakes, &hidden);
+        });
+        Self { shown, asked: sender, home, wake, is_hidden, later }
     }
 
     pub fn shown(&self) -> Arc<Shown> {
@@ -234,11 +278,13 @@ impl Reader {
     }
 }
 
-fn keep_reading(home: &Path, asked: &Receiver<Option<(String, String)>>, place: &Mutex<Arc<Shown>>, wake: &dyn Fn(), hidden: &AtomicBool) {
-    crate::db::prepare_home(home);
-    let access = Arc::new(AccessCache::default());
-    let live = Live::new(home, Arc::new(LocalReadiness::default()), Arc::clone(&access));
-    let around = Around { home: home.to_path_buf(), access, live };
+fn keep_reading(
+    around: &Around,
+    asked: &Receiver<Option<(String, String)>>,
+    place: &Mutex<Arc<Shown>>,
+    wake: &dyn Fn(),
+    hidden: &AtomicBool,
+) {
     let (mut open, mut last, mut voices, mut voices_at) = (None, None::<Shown>, Vec::new(), None::<Instant>);
     let mut steps = Steps::new();
     loop {
@@ -246,11 +292,11 @@ fn keep_reading(home: &Path, asked: &Receiver<Option<(String, String)>>, place: 
             // The chats do not wait for the first reading, which asks the local models whether they are there.
             if last.is_some() {
                 around.live.heartbeat();
-                voices = voices_of(&around);
+                voices = voices_of(around);
                 voices_at = Some(Instant::now());
             }
         }
-        let now = Shown { voices: voices.clone(), ..look(&around, &mut open, &mut steps) };
+        let now = Shown { voices: voices.clone(), ..look(around, &mut open, &mut steps) };
         let is_first = last.is_none();
         let is_lively = now.turns.iter().any(Turn::is_working);
         if last.as_ref() != Some(&now) {
@@ -292,10 +338,14 @@ fn look(around: &Around, open: &mut Option<(String, String)>, steps: &mut Steps)
         };
         api::read(around, path, &field).map_err(|error| error.why(texts))
     };
-    let (chats, away): (Vec<Chat>, Vec<Chat>) = match ask("/api/sessions", &Default::default()) {
+    let (mut chats, away): (Vec<Chat>, Vec<Chat>) = match ask("/api/sessions", &Default::default()) {
         Ok(list) => chats_of(&list).into_iter().partition(|chat| chat.away.is_none()),
         Err(why) => return Shown { trouble: Some(why), ..Shown::default() },
     };
+    let session = api::open_session(&around.home).ok();
+    let later = session.as_ref().and_then(today::later).unwrap_or_default().into_iter().map(Value::Object);
+    let later: Vec<Later> = later.map(|one| later_of(&one)).collect();
+    mark_waiting(&mut chats, &away, &later);
     if open.is_none() {
         *open = chats.first().map(|chat| (chat.project.clone(), chat.session.clone()));
     }
@@ -307,7 +357,43 @@ fn look(around: &Around, open: &mut Option<(String, String)>, steps: &mut Steps)
     let edits = open.as_ref().is_some_and(|(project, _)| {
         permissions::read(&around.home).is_some_and(|rules| permissions::of(&rules, project)["modo"] == "edicion")
     });
-    Shown { is_read: true, chats, away, open: open.clone(), edits, turns, trouble, voices: Vec::new() }
+    let templates = session.zip(open.as_ref()).and_then(|(session, (project, _))| api::templates::list(&session, project).ok());
+    let templates = templates.map(|list| templates_of(&list)).unwrap_or_default();
+    Shown { is_read: true, chats, away, open: open.clone(), edits, turns, later, templates, trouble, voices: Vec::new() }
+}
+
+fn later_of(one: &Value) -> Later {
+    Later {
+        id: one["id"].as_i64().unwrap_or_default(),
+        project: text(&one["project"]),
+        session: text(&one["session"]),
+        text: text(&one["objective"]),
+        at: one["due_at"].as_f64().unwrap_or_default(),
+        trouble: (one["state"] == "failed").then(|| text(&one["error"])),
+    }
+}
+
+/// A chat with nothing but a message that waits is known only by it.
+fn mark_waiting(chats: &mut Vec<Chat>, away: &[Chat], later: &[Later]) {
+    for one in later {
+        let is_its = |chat: &Chat| chat.project == one.project && chat.session == one.session;
+        if let Some(chat) = chats.iter_mut().find(|chat| is_its(chat)) {
+            chat.is_waiting = true;
+        } else if !away.iter().any(is_its) {
+            let (project, session) = (one.project.clone(), one.session.clone());
+            let title = one.text.lines().next().unwrap_or(&session).to_owned();
+            chats.insert(0, Chat { project, session, title, is_waiting: true, ..Chat::default() });
+        }
+    }
+}
+
+pub fn templates_of(list: &Value) -> Vec<Template> {
+    let template = |one: &Value| Template {
+        name: text(&one["name"]),
+        body: one["body"].as_str().unwrap_or_default().to_owned(),
+        fields: one["fields"].as_array().into_iter().flatten().map(text).collect(),
+    };
+    list.as_array().into_iter().flatten().map(template).collect()
 }
 
 /// The turns, with what those who are still answering have written until now.
@@ -346,22 +432,27 @@ fn follow(around: &Around, mut turns: Vec<Turn>, steps: &mut Steps) -> Vec<Turn>
 fn voices_of(around: &Around) -> Vec<Voice> {
     let Ok(state) = api::read(around, "/api/state", &|_| None) else { return Vec::new() };
     let list = state["providers"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let (session, now) = (api::open_session(&around.home).ok(), crate::clock::now());
+    let may_pay = state["policy"]["allow_commercial"] == true;
     let installed = list.iter().filter(|voice| voice["installed"].as_bool().unwrap_or_default());
     let mut voices: Vec<Voice> = installed
         .map(|voice| {
+            let (name, is_paid) = (text(&voice["name"]), voice["commercial"].as_bool().unwrap_or_default());
             let trouble = match voice["access"].as_str() {
                 Some("signed_out") => Some("access_signed_out_help"),
                 Some(_) => Some("access_no_plan_help"),
+                None if is_paid && !may_pay => Some("paid_disabled"),
                 None if voice["local_ready"] == false && voice["exclusive_local"] != true => Some("model_pref_offline"),
                 None => None,
             };
-            let (name, is_paid) = (text(&voice["name"]), voice["commercial"].as_bool().unwrap_or_default());
+            let renews = session.as_ref().filter(|_| is_paid && trouble.is_none());
             let is_agent = !is_paid || requests::AGENT_PROVIDERS.contains(&name.as_str());
             let is_held = voice["in_auto"] == false || voice["reserve"] == true || voice["quota_needs_confirmation"] == true;
             let is_free = is_agent && trouble.is_none() && !(is_paid && is_held);
             Voice {
                 is_agent,
                 turn: is_free.then(|| voice["turn"].as_f64().unwrap_or_default()),
+                renews: renews.and_then(|session| later::renewal(session, &around.home, &name, now)),
                 name,
                 is_paid,
                 left: voice["remaining"].as_f64(),
@@ -401,6 +492,7 @@ fn chats_of(list: &Value) -> Vec<Chat> {
                 Some("eliminado") => Some(Away::Trash),
                 _ => None,
             },
+            is_waiting: false,
         }
     };
     list.iter().map(chat).collect()
@@ -647,6 +739,22 @@ mod tests {
         one["memoria"] = json!([{"id": 1, "state": "proposed"}, {"id": 2, "state": "active"}, {"id": 3, "state": "rejected"}]);
         let kept: Vec<_> = turns_at(&[one], 2.0)[0].proposals.iter().map(|note| (note.id, note.is_kept)).collect();
         assert_eq!(kept, [(1, None), (2, Some(true)), (3, Some(false))]);
+    }
+
+    #[test]
+    fn a_chat_with_only_a_message_that_waits_is_in_the_list() {
+        let list = json!([{"project": "a", "session": "1", "n": 2}, {"project": "a", "session": "2", "estado": "archivado"}]);
+        let (mut chats, away): (Vec<Chat>, Vec<Chat>) = chats_of(&list).into_iter().partition(|chat| chat.away.is_none());
+        let later = |session: &str, state: &str| {
+            later_of(
+                &json!({"id": 1, "project": "a", "session": session, "objective": "water\nseeds", "due_at": 5, "state": state, "error": null}),
+            )
+        };
+        let all = [later("1", "waiting"), later("2", "waiting"), later("3", "failed")];
+        assert_eq!(all.iter().map(|one| one.trouble.clone()).collect::<Vec<_>>(), [None, None, Some(String::new())]);
+        mark_waiting(&mut chats, &away, &all);
+        let seen: Vec<_> = chats.iter().map(|chat| (chat.session.as_str(), chat.title.as_str(), chat.turns, chat.is_waiting)).collect();
+        assert_eq!(seen, [("3", "water", 0, true), ("1", "1", 2, true)]);
     }
 
     #[test]

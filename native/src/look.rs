@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use eframe::egui::{
-    self, Color32, FontData, FontDefinitions, FontFamily, FontId, Painter, Pos2, Rect, Rounding, Stroke, Style, Vec2, Visuals, pos2,
+    self, Color32, Context, FontData, FontDefinitions, FontFamily, FontId, Id, Painter, Pos2, Rect, Response, Rounding, Stroke, Style,
+    Vec2, Visuals, pos2,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -117,6 +118,31 @@ impl Sky {
     }
 }
 
+fn wanted() -> Id {
+    Id::new("wanted-focus")
+}
+
+/// Give the keyboard to a field as soon as it is drawn. The program that reads the screen aloud ends the window when it is told
+/// of a field that is not there.
+pub fn focus(ctx: &Context, field: Id) {
+    ctx.data_mut(|data| data.insert_temp(wanted(), field));
+    ctx.request_repaint();
+}
+
+/// What a field that others may ask for does once it is drawn.
+pub fn take_focus(field: &Response) {
+    if field.ctx.data(|data| data.get_temp(wanted())) == Some(field.id) {
+        field.ctx.data_mut(|data| data.remove::<Id>(wanted()));
+        field.request_focus();
+    }
+}
+
+/// Whether what has the keyboard is among what was drawn.
+#[cfg(test)]
+pub fn is_focus_drawn(output: &egui::FullOutput) -> bool {
+    output.platform_output.accesskit_update.as_ref().is_none_or(|update| update.nodes.iter().any(|(id, _)| *id == update.focus))
+}
+
 pub fn text(size: f32) -> FontId {
     FontId::new(size, FontFamily::Proportional)
 }
@@ -209,6 +235,14 @@ pub fn draw_constellation(painter: &Painter, name: &str, place: Rect, color: Col
     for (star, (_, size)) in found.stars.iter().enumerate() {
         painter.circle_filled(at(star), size * scale * star_size, color);
     }
+}
+
+/// The sign of what goes out later.
+pub fn draw_clock(painter: &Painter, center: Pos2, radius: f32, color: Color32) {
+    let line = Stroke::new(1.5_f32, color);
+    painter.circle_stroke(center, radius, line);
+    painter.line_segment([center, center - Vec2::new(0.0, radius * 0.6)], line);
+    painter.line_segment([center, center + Vec2::new(radius * 0.45, radius * 0.2)], line);
 }
 
 /// What is left of a quota is a waning moon: full is all of it, and dark is none. A ring alone is a quota that is not known.

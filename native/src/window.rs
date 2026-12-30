@@ -15,9 +15,9 @@ use eframe::egui::{
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
 
-use crate::acts::{self, Change, Opinion, Question, Reply};
+use crate::acts::{self, Change, Opinion, Question, Reply, When};
 use crate::composer::{self, Act, Composer, Draft};
-use crate::data::{Answer, Away, Chat, Plan, Reader, Shown, State, Turn, Verdict, Voice};
+use crate::data::{Answer, Away, Chat, Later, Plan, Reader, Shown, State, Turn, Verdict, Voice};
 use crate::look::{self, SKIES, Sky};
 use crate::messages::Texts;
 use crate::planning::{self, Planning};
@@ -55,6 +55,8 @@ enum About {
 enum Again {
     Edit,
     Elsewhere,
+    /// Keep it to use it again.
+    Template,
 }
 
 /// What the user says of an answer.
@@ -294,6 +296,11 @@ impl Window {
             (Ok(Reply::Decided { said, is_bad, now }), About::Review(task)) => {
                 self.reviews.entry(task).or_default().receive(now, said, is_bad);
             }
+            (Ok(Reply::Asked(ask)), About::Review(task)) => self.reviews.entry(task).or_default().ask(ask),
+            (Ok(Reply::Text(text)), About::Draft(place)) => {
+                self.drafts.entry(place).or_default().insert(&text);
+                self.notice = None;
+            }
             (Err(why), About::Review(task)) => self.reviews.entry(task).or_default().fail(why),
             (Ok(Reply::Rules(rules, refused)), About::Page(project)) => {
                 self.texts = Texts::of(rules.language);
@@ -341,14 +348,25 @@ impl Window {
         self.act(About::Question(question), move |home| acts::send(home, &sent, is_confirmed));
     }
 
+    fn postpone(&mut self, question: Question, when: When) {
+        self.notice = None;
+        self.marked = None;
+        self.drawn = None;
+        let (left, sender) = (question.clone(), Arc::clone(&self.reader.later));
+        self.act(About::Question(question), move |home| acts::postpone(home, &left, &when, &sender));
+    }
+
     fn review(&mut self, task: &str, decision: Decision) {
         let id = task.to_owned();
         if let Decision::Close = decision {
             self.reviews.remove(task);
             return;
         }
-        self.reviews.entry(id.clone()).or_default().wait();
+        let doing = if matches!(decision, Decision::Test { .. }) { "running_tests" } else { "loading" };
+        self.reviews.entry(id.clone()).or_default().wait(doing);
         self.act(About::Review(id.clone()), move |home| match decision {
+            Decision::Test { is_applied, accepted } => acts::test(home, &id, is_applied, accepted),
+            Decision::Commit { message, is_confirmed } => acts::commit(home, &id, &message, is_confirmed),
             Decision::Apply(chosen) => acts::apply(home, &id, &chosen),
             Decision::Discard => acts::discard(home, &id),
             Decision::Undo => acts::undo(home, &id),
@@ -379,7 +397,7 @@ impl Window {
     fn start_chat(&mut self, ctx: &egui::Context, project: &str, shown: &Shown) {
         let session = free_name(&new_name(), project, shown.chats.iter().chain(&shown.away));
         self.go(ctx, project, &session);
-        ctx.memory_mut(|memory| memory.request_focus(composer::field()));
+        look::focus(ctx, composer::field());
     }
 
     fn change(&mut self, project: &str, change: Change) {
@@ -393,7 +411,7 @@ impl Window {
     /// Leave the page of a project. What was written in it is kept.
     fn close_page(&mut self) {
         let Some(mut page) = self.page.take() else { return };
-        if let Some(change) = page.unkept() {
+        for change in page.unkept() {
             self.change(&page.project, change);
         }
     }
@@ -543,10 +561,19 @@ impl Window {
                     // A local model spends no quota, so there is nothing to accept.
                     let is_accepted = !costs(shown, &question.to);
                     self.send(question, is_accepted);
-                    ui.memory_mut(|memory| memory.request_focus(composer::field()));
+                    look::focus(ui.ctx(), composer::field());
                 }
                 Err(key) => self.notice = Some(self.texts.get(key).to_owned()),
             },
+            Some(Act::Postpone(when)) => match draft.question(project, session, &shown.voices) {
+                Ok(question) => self.postpone(question, when),
+                Err(key) => self.notice = Some(self.texts.get(key).to_owned()),
+            },
+            Some(Act::Fill(name, fields)) => {
+                let project = project.to_owned();
+                self.act(About::Draft(place), move |home| acts::fill(home, &project, &name, &fields));
+                look::focus(ui.ctx(), composer::field());
+            }
             Some(Act::Spend(is_accepted)) => {
                 if let Some(cost) = self.cost.take().filter(|_| is_accepted) {
                     match cost.asked {
@@ -677,6 +704,9 @@ impl Window {
                     if entry.clicked() {
                         self.go(ui.ctx(), &chat.project, &chat.session);
                     }
+                    if chat.turns == 0 {
+                        continue; // only its message that waits is there
+                    }
                     let mut filing = None;
                     entry.context_menu(|ui| filing = self.menu(ui, chat));
                     if let Some(filing) = filing {
@@ -748,19 +778,20 @@ impl Window {
         if response.has_focus() {
             ui.painter().rect_stroke(place, Rounding::same(7.0), Stroke::new(1.5_f32, self.sky.star));
         }
-        let count = ui.painter().text(
-            place.right_center() - vec2(10.0, 0.0),
-            egui::Align2::RIGHT_CENTER,
-            chat.turns,
-            look::text(13.0),
-            if open { self.sky.muted } else { self.sky.faint },
-        );
+        let (mut end, color) = (place.right_center() - vec2(10.0, 0.0), if open { self.sky.muted } else { self.sky.faint });
+        if chat.turns > 0 {
+            end.x = ui.painter().text(end, egui::Align2::RIGHT_CENTER, chat.turns, look::text(13.0), color).left();
+        }
+        if chat.is_waiting {
+            look::draw_clock(ui.painter(), end - vec2(10.0, 0.0), 5.0, self.sky.star);
+            end.x -= 16.0;
+        }
         let mut title = egui::text::LayoutJob::simple_singleline(
             chat.title.clone(),
             look::text(14.5),
             if open { self.sky.ink } else { self.sky.muted },
         );
-        title.wrap = egui::text::TextWrapping::truncate_at_width((count.left() - place.left() - 40.0).max(20.0));
+        title.wrap = egui::text::TextWrapping::truncate_at_width((end.x - place.left() - 40.0).max(20.0));
         let title = ui.fonts(|fonts| fonts.layout_job(title));
         let at = pos2(place.left() + 30.0, place.center().y - title.size().y / 2.0);
         let whole = !title.elided;
@@ -812,7 +843,7 @@ impl Window {
                 if self.project_name(ui, project, self.sky.muted) {
                     self.open_page(project);
                 }
-                if let Some(chat) = known {
+                if let Some(chat) = known.filter(|chat| chat.turns > 0) {
                     let options = self.texts.get("chat_options");
                     let dots = RichText::new("⋯").font(look::strong(18.0)).color(self.sky.muted);
                     let menu = ui.menu_button(dots, |ui| self.menu(ui, chat));
@@ -855,6 +886,9 @@ impl Window {
                         seek = Some(place);
                     }
                 }
+                for one in shown.later.iter().filter(|one| one.project == *project && one.session == *session) {
+                    self.waiting(ui, one);
+                }
                 // Asked at the end: a block of code scrolls too, and would keep the request for itself.
                 if let Some(place) = seek {
                     ui.scroll_to_rect(place.expand(14.0), Some(Align::TOP));
@@ -877,6 +911,12 @@ impl Window {
                 match again {
                     Some(Again::Edit) => self.edit(ui, turn, shown),
                     Some(Again::Elsewhere) => self.branch(turn, shown),
+                    Some(Again::Template) => {
+                        self.open_page(&shown.open.clone().unwrap_or_default().0);
+                        if let Some(page) = &mut self.page {
+                            page.write_template(&turn.asked);
+                        }
+                    }
                     None => {}
                 }
                 place
@@ -921,6 +961,44 @@ impl Window {
         place
     }
 
+    /// A message that has not gone out, and what the user can do with it.
+    fn waiting(&mut self, ui: &mut Ui, one: &Later) {
+        let (sky, texts) = (self.sky, self.texts);
+        let mut wanted = None;
+        let frame = Frame::none().stroke(Stroke::new(1.0_f32, sky.line(0.3))).rounding(Rounding::same(16.0));
+        frame.inner_margin(Margin::symmetric(18.0, 13.0)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(Label::new(RichText::new(&one.text).font(look::text(16.0))).wrap().selectable(true));
+            if let Some(why) = one.trouble.as_ref().filter(|why| !why.is_empty()) {
+                ui.add(Label::new(RichText::new(why).font(look::text(14.0)).color(sky.bad)).wrap().selectable(true));
+            }
+            ui.horizontal(|ui| {
+                let (place, _) = ui.allocate_exact_size(vec2(16.0, 20.0), Sense::hover());
+                let is_failed = one.trouble.is_some();
+                look::draw_clock(ui.painter(), place.center(), 6.0, if is_failed { sky.bad } else { sky.star });
+                let when = score::coming(texts, one.at, crate::clock::now());
+                let when = if is_failed { texts.get("later_failed").to_owned() } else { texts.with("later_goes_out", &[("when", &when)]) };
+                let when = ui.label(RichText::new(when).font(look::strong(13.5)).color(if is_failed { sky.bad } else { sky.muted }));
+                if !is_failed {
+                    when.on_hover_text(texts.get("later_open_note"));
+                }
+                ui.add_space(6.0);
+                let labels = if is_failed { ["later_retry", "later_remove"] } else { ["later_now", "later_cancel"] };
+                for (label, is_wanted) in labels.into_iter().zip([true, false]) {
+                    let button = Button::new(RichText::new(texts.get(label)).font(look::text(13.5)).color(sky.muted)).frame(false);
+                    if ui.add(button).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                        wanted = Some(is_wanted);
+                    }
+                }
+            });
+        });
+        ui.add_space(12.0);
+        if let Some(is_wanted) = wanted {
+            let (id, sender) = (one.id, Arc::clone(&self.reader.later));
+            self.act(About::Other, move |home| acts::settle(home, id, is_wanted, &sender));
+        }
+    }
+
     /// Write a message again, in the field of the chat.
     fn edit(&mut self, ui: &Ui, turn: &Turn, shown: &Shown) {
         let Some(place) = shown.open.clone() else { return };
@@ -928,7 +1006,7 @@ impl Window {
         self.drafts.entry(place.clone()).or_default().edit(turn, &shown.voices);
         let task = turn.id.clone();
         self.act(About::Draft(place), move |home| acts::attached_to(home, &task));
-        ui.memory_mut(|memory| memory.request_focus(composer::field()));
+        look::focus(ui.ctx(), composer::field());
     }
 
     fn branch(&mut self, turn: &Turn, shown: &Shown) {
@@ -969,7 +1047,7 @@ impl Window {
                 draft.to = vec![answer.provider.clone()];
                 draft.model.clear();
                 draft.text = [draft.text.trim(), self.texts.get("fix_answer_prompt")].join("\n\n").trim().to_owned();
-                ui.memory_mut(|memory| memory.request_focus(composer::field()));
+                look::focus(ui.ctx(), composer::field());
             }
         });
     }
@@ -1074,16 +1152,27 @@ impl Window {
                         return;
                     }
                     ui.add_space(6.0);
-                    let choices =
-                        [("edit_short", "edit_again_hint", Again::Edit), ("go_on_elsewhere", "go_on_elsewhere_hint", Again::Elsewhere)];
-                    for (label, hint, choice) in choices {
-                        let label =
-                            Button::new(RichText::new(self.texts.get(label)).font(look::text(13.0)).color(self.sky.muted)).frame(false);
-                        let button = ui.add(label).on_hover_cursor(CursorIcon::PointingHand);
-                        if button.on_hover_text(self.texts.get(hint)).clicked() {
-                            again = Some(choice);
-                        }
+                    let quiet = |text: &str| Button::new(RichText::new(text).font(look::text(13.0)).color(self.sky.muted)).frame(false);
+                    let edit = ui.add(quiet(self.texts.get("edit_short"))).on_hover_cursor(CursorIcon::PointingHand);
+                    if edit.on_hover_text(self.texts.get("edit_again_hint")).clicked() {
+                        again = Some(Again::Edit);
                     }
+                    let options = self.texts.get("message_options");
+                    let menu = egui::menu::menu_custom_button(ui, quiet("⋯"), |ui| {
+                        self.menu_look(ui);
+                        let elsewhere = ui.button(self.texts.get("go_on_elsewhere")).on_hover_text(self.texts.get("go_on_elsewhere_hint"));
+                        let template = ui.button(self.texts.get("template_from_message"));
+                        let pressed = [(elsewhere, Again::Elsewhere), (template, Again::Template)];
+                        let chosen =
+                            pressed.into_iter().find(|(button, _)| button.clone().on_hover_cursor(CursorIcon::PointingHand).clicked());
+                        if chosen.is_some() {
+                            ui.close_menu();
+                        }
+                        chosen.map(|(_, choice)| choice)
+                    });
+                    menu.response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, options));
+                    menu.response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(options);
+                    again = menu.inner.flatten().or(again.take());
                 });
             },
         );
@@ -1119,7 +1208,7 @@ impl Window {
         let review = self.reviews.get_mut(&turn.id);
         let decision = Frame::none().inner_margin(Margin { left: 28.0, ..Margin::ZERO }).show(ui, |ui| {
             if let Some(review) = review {
-                return review.show(ui, &sky, texts, &turn.id).map(Some);
+                return review.show(ui, &sky, texts, &turn.id, &turn.asked).map(Some);
             }
             ui.horizontal(|ui| {
                 let look = Button::new(RichText::new(texts.get("review_changes")).font(look::strong(14.5)));
@@ -1135,7 +1224,7 @@ impl Window {
             Some(Some(decision)) => self.review(&turn.id, decision),
             Some(None) => {
                 let task = turn.id.clone();
-                self.reviews.entry(task.clone()).or_default().wait();
+                self.reviews.entry(task.clone()).or_default().wait("loading");
                 self.act(About::Review(task.clone()), move |home| acts::changes(home, &task));
             }
             None => {}
@@ -1339,6 +1428,20 @@ mod tests {
         assert!(window.wanted.is_empty() && window.renaming.is_some_and(|(_, title)| title == "Concerts"));
     }
 
+    /// The text of a message becomes a template of its project, which only needs a name.
+    #[test]
+    fn what_was_written_in_the_page_is_kept_when_it_closes() {
+        let home = std::env::temp_dir().join(format!("chorastra-native-page-{}", std::process::id()));
+        let mut window = Window::new(Reader::start(home, || {}), Texts::of("en"), SKIES[0]);
+        window.open_page("garden");
+        let page = window.page.as_mut().unwrap();
+        page.receive(project::Rules::default(), &[]);
+        page.write_template("water");
+        window.pending.clear();
+        window.close_page();
+        assert!(window.page.is_none() && window.pending.is_empty());
+    }
+
     #[test]
     fn a_new_chat_does_not_take_the_name_of_another() {
         let chats = [chat("garden", "2026-12-30 10:15"), chat("garden", "2026-12-30 10:15 2"), chat("choir", "2026-12-30 10:16")];
@@ -1423,14 +1526,16 @@ mod tests {
             let place = shown.open.clone().unwrap_or_default();
             window.drafts.entry(place.clone()).or_default().to = vec!["fake".into()];
             let screen_rect = Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(900.0, 700.0)));
-            let _ = ctx.run(RawInput { events, screen_rect, focused: true, ..RawInput::default() }, |ctx| {
+            let output = ctx.run(RawInput { events, screen_rect, focused: true, ..RawInput::default() }, |ctx| {
                 CentralPanel::default().show(ctx, |ui| window.chat(ui, &shown));
             });
+            assert!(look::is_focus_drawn(&output));
             (shown, window.drafts[&place].text.clone(), window.notice.clone())
         };
-        // Without any chat, the window starts the first one.
+        // Without any chat, the window starts the first one, and its field has the keyboard.
+        ctx.enable_accesskit();
         assert!((0..100).any(|_| frame(vec![]).0.open.as_ref().is_some_and(|(project, _)| project == "general")));
-        ctx.memory_mut(|memory| memory.request_focus(composer::field()));
+        frame(vec![]);
         frame(vec![]);
         assert_eq!(frame(vec![Event::Text("how?".into())]).1, "how?");
         frame(vec![Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
