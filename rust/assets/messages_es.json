@@ -79,6 +79,7 @@
   "audit_fixes_prompt": "Resuelve estos hallazgos de auditoría y entrega la solución actualizada:\n\n{findings}",
   "audit_fixes_ready_hint": "Hallazgos cargados para el solucionador. Revísalos y envíalos cuando quieras.",
   "audit_missing_pair_err": "Elige un ejecutor en «con» y un auditor.",
+  "audit_needs_solver": "Elige primero quién responde; el auditor revisa después esa respuesta.",
   "audit_pair_ready": "Resuelve {solver}; audita {auditor} con la solución y el mismo contexto.",
   "audit_pending": "Auditoría pendiente",
   "audit_pick_auditor": "Resuelve {solver}; elige quién audita.",

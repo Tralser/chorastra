@@ -6,6 +6,8 @@
 mod acts;
 #[path = "../../native/src/agenda.rs"]
 mod agenda;
+#[path = "../../native/src/ahead.rs"]
+mod ahead;
 #[path = "../../native/src/composer.rs"]
 mod composer;
 #[path = "../../native/src/data.rs"]
@@ -14,6 +16,8 @@ mod data;
 mod groups;
 #[path = "../../native/src/look.rs"]
 mod look;
+#[path = "../../native/src/menus.rs"]
+mod menus;
 #[path = "../../native/src/planning.rs"]
 mod planning;
 #[path = "../../native/src/project.rs"]

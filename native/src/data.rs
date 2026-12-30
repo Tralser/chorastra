@@ -11,6 +11,7 @@ use serde_json::Value;
 
 use crate::acts;
 use crate::api::{self, Surroundings, later, requests, streams};
+use crate::commands::ask_audit;
 use crate::commands::show::without_proposals;
 use crate::commands::today;
 use crate::db::Db;
@@ -266,6 +267,10 @@ pub struct Sent {
     /// Whose data it is.
     pub data: String,
     pub effort: String,
+    /// Somebody else has to check the answer, and has not yet.
+    pub is_audit_pending: bool,
+    /// Why nobody could check it.
+    pub audit_trouble: Option<String>,
 }
 
 /// What a model did with the answers of a turn.
@@ -274,6 +279,8 @@ pub struct About {
     pub turn: String,
     /// It looks for errors, and does not put the answers together.
     pub is_critique: bool,
+    /// Whether it found the answer good, where it says so in a line of its own.
+    pub passes: Option<bool>,
 }
 
 /// Someone who can answer.
@@ -293,6 +300,8 @@ pub struct Voice {
     pub is_agent: bool,
     /// Its place when Chorastra chooses the agent. Without one, it is not chosen.
     pub turn: Option<f64>,
+    /// The part of its week that would be lost unused at this pace, from 0 to 100.
+    pub unused: Option<f64>,
     /// When it has quota again, where it is known.
     pub renews: Option<f64>,
     pub spans: Vec<Span>,
@@ -623,6 +632,7 @@ fn voices_of(around: &Around) -> Vec<Voice> {
             Voice {
                 is_agent,
                 turn: is_free.then(|| voice["turn"].as_f64().unwrap_or_default()),
+                unused: voice["expires_pct"].as_f64(),
                 renews: renews.and_then(|session| later::renewal(session, &around.home, &name, now)),
                 is_paid,
                 left: voice["remaining"].as_f64(),
@@ -704,7 +714,9 @@ fn turns_at(list: &[Value], now: f64) -> Vec<Turn> {
     let review = |turn: &Value| {
         let is_critique = turn["kind"] == "critique";
         let source = turn["objective"].as_str()?.rsplit(' ').next()?.to_owned();
-        (is_critique || turn["kind"] == "synthesize").then_some(About { turn: source, is_critique })
+        let said = turn["attempts"][0]["output"].as_str().filter(|_| is_critique).unwrap_or_default();
+        let passes = ask_audit::verdict(said).map(|verdict| verdict == "pass");
+        (is_critique || turn["kind"] == "synthesize").then_some(About { turn: source, is_critique, passes })
     };
     let turn = |turn: &Value| Turn {
         id: text(&turn["id"]),
@@ -725,8 +737,18 @@ fn turns_at(list: &[Value], now: f64) -> Vec<Turn> {
         sent: sent_of(&turn["orq"]),
     };
     let mut turns: Vec<Turn> = list.iter().map(turn).collect();
+    for review in turns.iter_mut().filter(|turn| turn.review.as_ref().is_some_and(|review| review.passes.is_some())) {
+        review.answers.iter_mut().for_each(|answer| answer.said = without_verdict(&answer.said));
+    }
     follow_plans(&mut turns, list, now);
     turns
+}
+
+/// The line of the verdict is shown in another way.
+fn without_verdict(said: &str) -> String {
+    let own = said.lines().position(|line| ask_audit::verdict(line).is_some());
+    let rest: Vec<&str> = said.lines().enumerate().filter(|(at, _)| Some(*at) != own).map(|(_, line)| line).collect();
+    rest.join("\n").trim().to_owned()
 }
 
 fn sent_of(about: &Value) -> Sent {
@@ -740,6 +762,8 @@ fn sent_of(about: &Value) -> Sent {
         pieces: about["selection"]["chosen"].as_i64(),
         data: text(&about["data"]),
         effort: text(&about["effort"]),
+        is_audit_pending: about["audit"]["status"] == "pending",
+        audit_trouble: about["audit"]["error"].as_str().map(str::to_owned),
     }
 }
 
@@ -985,14 +1009,22 @@ mod tests {
     fn a_review_knows_what_it_is_about() {
         let list = [
             turn("T-1", "ask", "how", 1.0, "succeeded", json!({})),
-            turn("T-2", "critique", "Critique of T-1", 2.0, "succeeded", json!({})),
+            {
+                let mut review = turn("T-2", "critique", "Critique of T-1", 2.0, "succeeded", json!({}));
+                review["attempts"][0]["output"] = "Verdict: ISSUES\n1. It leaks".into();
+                review
+            },
             turn("T-3", "synthesize", "Síntesis de T-1", 3.0, "succeeded", json!({})),
             turn("T-4", "council", "why", 4.0, "succeeded", json!({})),
         ];
         let turns = turns_at(&list, 5.0);
         assert_eq!(turns.iter().map(|turn| turn.is_question).collect::<Vec<_>>(), [true, false, false, true]);
-        let about = |is_critique| Some(About { turn: "T-1".into(), is_critique });
-        assert_eq!(turns.into_iter().map(|turn| turn.review).collect::<Vec<_>>(), [None, about(true), about(false), None]);
+        assert_eq!(turns[1].answers[0].said, "1. It leaks");
+        let about = |is_critique, passes| Some(About { turn: "T-1".into(), is_critique, passes });
+        assert_eq!(
+            turns.into_iter().map(|turn| turn.review).collect::<Vec<_>>(),
+            [None, about(true, Some(false)), about(false, None), None]
+        );
     }
 
     #[test]

@@ -5,10 +5,12 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 
 use crate::api::{self, ApiAnswer, commands as listed, requests, uploads};
+use crate::compaction::CompactionState;
 use crate::data::{Template, templates_of};
 use crate::json::is_set;
 use crate::messages::Texts;
 use crate::project::{Note, Rules};
+use crate::score::name_of;
 use crate::server::commands;
 use crate::server::http::Response;
 use crate::server::later::LaterSender;
@@ -39,7 +41,42 @@ pub struct Question {
     pub instead_of: Option<String>,
     /// The agent whose copy goes on, with what it already changed.
     pub goes_on: Option<String>,
+    pub terms: Terms,
 }
+
+/// How something is asked, beyond what and to whom. Empty is what is usual.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Terms {
+    /// Whose data it has.
+    pub data: &'static str,
+    /// How much of the chat goes along.
+    pub budget: &'static str,
+    /// Among whom Chorastra chooses: the paid ones or the local ones.
+    pub pool: &'static str,
+    /// Who checks the answer, and with which model.
+    pub auditor: Option<(String, String)>,
+    /// What an agent may change, by its place in `SCOPES`.
+    pub scope: usize,
+    /// The parts of what goes around the message that stay out of it.
+    pub left_out: Vec<String>,
+    /// Where the files that the message names are.
+    pub looks_in: Option<PathBuf>,
+}
+
+impl Terms {
+    /// Data of the job only goes to local models.
+    pub fn is_work(&self) -> bool {
+        self.data == "work"
+    }
+}
+
+/// The text of each scope, what an agent may change with it, and what not.
+pub const SCOPES: [(&str, &[&str], &[&str]); 4] = [
+    ("scope_preset_all", &[], &[]),
+    ("scope_preset_docs", &["docs/**", "*.md"], &[]),
+    ("scope_preset_tests", &["tests/**"], &[]),
+    ("scope_preset_protect", &[], &["**/.env", "*.env", ".github/**"]),
+];
 
 /// When a message that waits goes out.
 #[derive(Clone, Debug, PartialEq)]
@@ -210,6 +247,16 @@ pub fn send(home: &Path, question: &Question, is_confirmed: bool) -> Answer {
     if !is_confirmed && (question.folder.is_some() || question.is_plan) {
         return ask(home, question, false);
     }
+    if let Some((auditor, model)) = question.terms.auditor.as_ref().filter(|_| !is_confirmed) {
+        let named = |name: &str, model: &str| {
+            let name = name_of(name);
+            if model.is_empty() { name } else { format!("{name} ({model})") }
+        };
+        let solver = named(question.to.first().map(String::as_str).unwrap_or_default(), &question.model);
+        let fields = [("solver", solver.as_str()), ("auditor", &named(auditor, model))];
+        let (title, preview) = (texts(home).get("confirm_audit_title"), texts(home).with("confirm_audit_preview_pair", &fields));
+        return Ok(Reply::Confirm { title: title.to_owned(), preview, is_costly: false });
+    }
     in_its_chat(home, question, |question| ask(home, question, is_confirmed))
 }
 
@@ -352,30 +399,84 @@ fn ask(home: &Path, question: &Question, is_confirmed: bool) -> Answer {
 }
 
 fn asked(question: &Question, is_confirmed: bool) -> Map<String, Value> {
-    let Question { project, session, text, to, attached, folder, edits, is_plan, model, effort, goes_on, instead_of: _ } = question;
+    let Question { project, session, text, to, attached, folder, edits, is_plan, model, effort, goes_on, terms, instead_of: _ } = question;
     let chosen = |value: &str| Some(value.to_owned()).filter(|value| !value.is_empty());
     let (model, effort) = (chosen(model), chosen(effort));
     let mode = edits.map(|edits| if edits { "edit" } else { "ask" });
     let of = |is_image: bool| attached.iter().filter(|one| one.is_image == is_image).map(|one| one.id.as_str()).collect::<Vec<_>>();
+    let (data, budget) = (chosen(terms.data), chosen(terms.budget));
+    let (_, allow, deny) = SCOPES[terms.scope];
     let asked = match folder {
         _ if *is_plan => {
-            let args = json!({"objetivo": text, "cadena": to, "project": project, "session": session});
+            let args = json!({"objetivo": text, "cadena": to, "project": project, "session": session, "data": data, "presupuesto": budget});
             json!({"id": "plan", "args": args, "confirm": is_confirmed})
         }
         None => {
             let to = if to.is_empty() { &["auto".to_owned()][..] } else { to };
-            json!({"prompt": text, "providers": to, "project": project, "session": session, "images": of(true), "files": of(false), "model": model, "effort": effort})
+            let (auditor, auditor_model) = terms.auditor.clone().unzip();
+            let looks_in = terms.looks_in.as_ref().map(|folder| folder.to_string_lossy());
+            // Only a choice of Chorastra can be among some of them.
+            let prefer = chosen(terms.pool).filter(|_| to == ["auto"]);
+            json!({
+                "prompt": text, "providers": to, "project": project, "session": session, "images": of(true), "files": of(false),
+                "model": model, "effort": effort, "data": data, "presupuesto": budget, "prefer": prefer, "exclude": terms.left_out,
+                "repo": looks_in, "auditor": auditor, "auditor_model": auditor_model.filter(|model| !model.is_empty()),
+            })
         }
         Some(folder) if to.len() > 1 => {
-            let args = json!({"folder": folder.to_string_lossy(), "task": text, "provider": to, "project": project, "session": session});
+            let args = json!({"folder": folder.to_string_lossy(), "task": text, "provider": to, "project": project, "session": session, "data": data, "allow_path": allow, "deny_path": deny});
             json!({"id": "duel", "args": args, "confirm": is_confirmed})
         }
         Some(folder) => {
-            let args = json!({"carpeta": folder.to_string_lossy(), "tarea_txt": text, "provider": to.first(), "proyecto": project, "session": session, "modo": mode, "model": model, "effort": effort, "continue_copy": goes_on});
+            let args = json!({"carpeta": folder.to_string_lossy(), "tarea_txt": text, "provider": to.first(), "proyecto": project, "session": session, "modo": mode, "model": model, "effort": effort, "continue_copy": goes_on, "data": data, "allow_path": allow, "deny_path": deny});
             json!({"id": "agent", "args": args, "confirm": is_confirmed})
         }
     };
     asked.as_object().cloned().unwrap_or_default()
+}
+
+/// What would go with a message and what it would cost, and who already answered the same. It spends no tokens.
+pub fn ahead(home: &Path, about: &Value) -> Answer {
+    let context = told(home, api::context::context(home, &object(about.clone())))?;
+    let asked = about["prompt"].as_str().unwrap_or_default();
+    let is_question = matches!(about["mode"].as_str(), Some("chat" | "council" | "audit")) && !about["session"].is_null();
+    let is_alone = about["images"] == 0 && about["files"].as_array().is_none_or(Vec::is_empty);
+    let similar = if is_question && is_alone && (12..=1500).contains(&asked.chars().count()) {
+        let db = told(home, api::open_session(home))?.db;
+        crate::asked::similar(&db, asked, about["project"].as_str(), 2)
+    } else {
+        None
+    };
+    Ok(Reply::Told(json!({"context": context, "similar": similar})))
+}
+
+/// What can be named with an @ in a message.
+pub fn names(home: &Path, folder: Option<&Path>, word: &str) -> Answer {
+    let folder = folder.map(|folder| folder.to_string_lossy()).unwrap_or_default();
+    told(home, api::places::mentions(home, texts(home), &folder, word)).map(Reply::Told)
+}
+
+/// Test the project with its own command, and write what failed in the message. It spends no tokens.
+pub fn failures(home: &Path, project: &str, folder: Option<&Path>) -> Answer {
+    let folder = folder.map(|folder| folder.to_string_lossy());
+    let ran = told(home, api::checks::run(home, &object(json!({"project": project, "repo": folder}))))?;
+    let texts = texts(home);
+    if ran["configured"] != true {
+        return Ok(Reply::Said(texts.get("checks_not_configured").to_owned()));
+    }
+    if ran["ok"] == true {
+        return Ok(Reply::Said(texts.with("checks_all_passed", &[("duration", &ran["duration_s"].to_string())])));
+    }
+    let fields = [("command", word(&ran["command"])), ("rc", ran["rc"].to_string()), ("summary", word(&ran["summary"]))];
+    Ok(Reply::Text(texts.with("checks_prompt_block", &fields.each_ref().map(|(name, value)| (*name, value.as_str())))))
+}
+
+/// Something about the summary that takes the place of the first turns of a chat.
+pub fn compact(home: &Path, (project, session): &(String, String), budget: &str, action: Value, state: &CompactionState) -> Answer {
+    let mut asked = object(action);
+    let budget = Some(budget).filter(|budget| !budget.is_empty());
+    asked.extend(object(json!({"project": project, "session": session, "budget": budget})));
+    told(home, api::compaction::act(home, &asked, state)).map(Reply::Told)
 }
 
 /// What a command answered: that it is on its way, what it will cost, or why it was refused.

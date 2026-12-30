@@ -16,12 +16,15 @@ use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
 use serde_json::Value;
 
-use crate::acts::{self, Change, Opinion, Question, Reply, When};
+use crate::acts::{self, Change, Opinion, Question, Reply, Terms, When};
 use crate::agenda;
-use crate::composer::{self, Act, Composer, Draft};
+use crate::ahead::{self, Ahead, Shrinking};
+use crate::compaction::CompactionState;
+use crate::composer::{self, Act, Composer, Draft, audited};
 use crate::data::{Answer, Away, Chat, Later, Plan, Reader, Shown, State, Turn, Verdict, Voice};
 use crate::groups::{self, Pick};
 use crate::look::{self, SKIES, Sky};
+use crate::menus::Menus;
 use crate::messages::Texts;
 use crate::planning::{self, Planning};
 use crate::project::{self, Page};
@@ -32,6 +35,9 @@ use crate::{prose, score, system};
 /// Lines longer than this tire the eye.
 const COLUMN: f32 = 740.0;
 
+/// From so many turns on, a summary of the first ones is worth it.
+const LONG_CHAT: i64 = 8;
+
 /// Something asked of the program that has not answered yet.
 struct Pending {
     answer: Receiver<acts::Answer>,
@@ -39,7 +45,7 @@ struct Pending {
 }
 
 enum About {
-    Question(Question),
+    Question(Box<Question>),
     /// What goes with the message of a chat.
     Draft((String, String)),
     /// The changes of an agent.
@@ -59,6 +65,14 @@ enum About {
     /// To read a quota again, or to say whose it is.
     Quotas,
     Spent,
+    /// What would go with a message.
+    Ahead(Value),
+    /// What can be named with some letters, in the message of a chat.
+    Names((String, String), String),
+    /// The folder of the files that the message of a chat names.
+    LookIn((String, String)),
+    /// Something about the summary of a chat.
+    Compact((String, String), String),
     Other,
 }
 
@@ -101,6 +115,8 @@ struct Round<'a> {
 enum Filing {
     /// Write it as text in a file.
     Export,
+    /// Put a summary in the place of its first turns.
+    Compact,
     Rename,
     Pin(bool),
     Away(Away),
@@ -212,6 +228,12 @@ struct Window {
     compared: HashMap<String, Option<Result<Value, String>>>,
     /// How each duel stands, and what was known of it when that was read.
     duels: HashMap<String, (String, Option<Value>)>,
+    /// What goes with the message that is being written, and whether all of it is shown.
+    ahead: Ahead,
+    is_ahead_open: bool,
+    /// The summary of the chat that is open.
+    shrinking: ((String, String), Shrinking),
+    summaries: Arc<CompactionState>,
 }
 
 pub fn open() -> eframe::Result {
@@ -241,12 +263,22 @@ impl eframe::App for Window {
         self.hear();
         self.gather(ctx, &shown);
         let side = Frame::none().fill(self.sky.side).inner_margin(Margin { left: 14.0, right: 8.0, top: 16.0, bottom: 12.0 });
-        SidePanel::left("chats")
-            .frame(side)
-            .default_width(282.0)
-            .width_range(220.0..=420.0)
-            .show_separator_line(false)
-            .show(ctx, |ui| self.side(ui, &shown));
+        // A low window has no room for the three of them.
+        let has_room = !self.is_ahead_open || ctx.screen_rect().width() > 1080.0;
+        let left = SidePanel::left("chats");
+        let place = (self.page.is_none() && self.hall.is_none() && self.is_ahead_open).then(|| shown.open.clone()).flatten();
+        if let Some(place) = &place {
+            let frame = Frame::none().fill(self.sky.surface).inner_margin(Margin { left: 18.0, right: 12.0, top: 14.0, bottom: 12.0 });
+            let panel = SidePanel::right("ahead").frame(frame).default_width(330.0).width_range(280.0..=480.0);
+            panel.show_separator_line(false).show(ctx, |ui| self.around(ui, place, &shown));
+        }
+        if has_room || place.is_none() {
+            left.frame(side)
+                .default_width(282.0)
+                .width_range(220.0..=420.0)
+                .show_separator_line(false)
+                .show(ctx, |ui| self.side(ui, &shown));
+        }
         CentralPanel::default().frame(Frame::none().fill(self.sky.ground)).show(ctx, |ui| match (&self.page, &self.hall) {
             (Some(_), _) => self.page(ui, &shown),
             (None, Some(_)) => self.hall(ui, &shown),
@@ -282,7 +314,48 @@ impl Window {
             news: None,
             compared: HashMap::new(),
             duels: HashMap::new(),
+            ahead: Ahead::default(),
+            is_ahead_open: false,
+            shrinking: Default::default(),
+            summaries: Arc::default(),
         }
+    }
+
+    /// All that goes with the message that is being written, and what it costs.
+    fn around(&mut self, ui: &mut Ui, place: &(String, String), shown: &Shown) {
+        if self.shrinking.0 != *place {
+            self.shrinking = (place.clone(), Shrinking::default());
+        }
+        let act = self.ahead.show(ui, &self.sky, self.texts, &mut self.shrinking.1, shown.turns.len());
+        match act {
+            Some(ahead::Act::Close) => self.is_ahead_open = false,
+            Some(ahead::Act::GoTo(turn)) => self.show_turn(turn),
+            Some(ahead::Act::Toggle(part)) => {
+                let left_out = &mut self.drafts.entry(place.clone()).or_default().terms.left_out;
+                match left_out.iter().position(|one| *one == part) {
+                    Some(at) => drop(left_out.remove(at)),
+                    None => left_out.push(part),
+                }
+            }
+            Some(ahead::Act::Compact(action)) => self.compact(place, action),
+            None => {}
+        }
+    }
+
+    /// Bring a turn into view. Marked, the chat does not go back to its end.
+    fn show_turn(&mut self, turn: String) {
+        (self.marked, self.go_to) = (Some(turn.clone()), Some(turn));
+    }
+
+    fn compact(&mut self, place: &(String, String), action: Value) {
+        if self.shrinking.0 != *place {
+            self.shrinking = (place.clone(), Shrinking::default());
+        }
+        let name = action["action"].as_str().unwrap_or_default().to_owned();
+        self.shrinking.1.wait(&name);
+        let budget = self.drafts.get(place).map_or("", |draft| draft.terms.budget);
+        let (chat, summaries) = (place.clone(), Arc::clone(&self.summaries));
+        self.act(About::Compact(place.clone(), name), move |home| acts::compact(home, &chat, budget, action, &summaries));
     }
 
     /// What was just done, over everything else for a moment.
@@ -329,7 +402,7 @@ impl Window {
         match (said, about) {
             (Ok(Reply::Confirm { title, preview, .. }), About::Question(question)) => {
                 let place = (question.project.clone(), question.session.clone());
-                self.cost = Some(Cost { place, asked: Asked::Question(question), title, preview });
+                self.cost = Some(Cost { place, asked: Asked::Question(*question), title, preview });
             }
             (Ok(Reply::Confirm { title, preview, is_costly }), About::Run(place, run)) => {
                 self.cost = Some(Cost { place, asked: Asked::Run(acts::Run { is_costly, ..run }), title, preview });
@@ -348,8 +421,7 @@ impl Window {
                 match self.drafts.remove(&place) {
                     Some(mut draft) if is_edited(&draft) => {
                         if draft.is_same(&question) {
-                            draft.text.clear();
-                            draft.attached.clear();
+                            draft.sent();
                         }
                         let before = draft.editing.take().map(|editing| *editing.before);
                         self.drafts.insert(place, before.unwrap_or_default());
@@ -374,13 +446,39 @@ impl Window {
             (Ok(Reply::Told(standing)), About::Duel(duel)) => {
                 self.duels.entry(duel).and_modify(|known| known.1 = Some(standing));
             }
-            (Ok(Reply::Said(said)), About::Other) => self.say(said),
+            (Ok(Reply::Said(said)), About::Other | About::Draft(_)) => self.say(said),
+            (said, About::Ahead(asked)) => {
+                let found = match said {
+                    Ok(Reply::Told(found)) => Ok(found),
+                    Ok(_) => return,
+                    Err(why) => Err(why),
+                };
+                self.ahead.receive(&asked, found);
+            }
+            (Ok(Reply::Told(found)), About::Names(place, word)) => {
+                if let Some(naming) = self.drafts.get_mut(&place).and_then(|draft| draft.naming.as_mut()) {
+                    naming.receive(&word, &found);
+                }
+            }
+            (Ok(Reply::Folder(folder)), About::LookIn(place)) => self.drafts.entry(place).or_default().terms.looks_in = Some(folder),
+            (said, About::Compact(place, action)) => {
+                let found = match said {
+                    Ok(Reply::Told(found)) => Ok(found),
+                    Ok(_) => return,
+                    Err(why) => Err(why),
+                };
+                if self.shrinking.0 == place
+                    && let Some(key) = self.shrinking.1.receive(&action, found)
+                {
+                    self.ahead.forget();
+                    self.say(self.texts.get(key));
+                }
+            }
             (Err(why), About::Run(..)) => (self.started, self.notice) = (None, Some(why)),
             (Ok(_), About::Question(question)) => {
                 let draft = self.drafts.get_mut(&(question.project.clone(), question.session.clone()));
                 if let Some(draft) = draft.filter(|draft| draft.is_same(&question)) {
-                    draft.text.clear();
-                    draft.attached.clear();
+                    draft.sent();
                 }
             }
             (Ok(Reply::Attached(kept, mut refused)), About::Draft(place)) => {
@@ -465,7 +563,7 @@ impl Window {
         self.marked = None;
         self.drawn = None; // go to the end, where the answer will be
         let sent = question.clone();
-        self.act(About::Question(question), move |home| acts::send(home, &sent, is_confirmed));
+        self.act(About::Question(Box::new(question)), move |home| acts::send(home, &sent, is_confirmed));
     }
 
     fn postpone(&mut self, question: Question, when: When) {
@@ -473,7 +571,7 @@ impl Window {
         self.marked = None;
         self.drawn = None;
         let (left, sender) = (question.clone(), Arc::clone(&self.reader.later));
-        self.act(About::Question(question), move |home| acts::postpone(home, &left, &when, &sender));
+        self.act(About::Question(Box::new(question)), move |home| acts::postpone(home, &left, &when, &sender));
     }
 
     fn review(&mut self, task: &str, decision: Decision) {
@@ -697,6 +795,12 @@ impl Window {
                 let (project, session, owner) = (chat.project.clone(), chat.session.clone(), system::owner());
                 self.act(About::Other, move |home| acts::export(home, &project, &session, owner));
             }
+            Filing::Compact => {
+                let place = (chat.project.clone(), chat.session.clone());
+                self.go(ctx, &chat.project, &chat.session);
+                self.is_ahead_open = true;
+                self.compact(&place, serde_json::json!({"action": "preview"}));
+            }
             Filing::Pin(is_pinned) => self.file(chat, serde_json::json!({"pinned": is_pinned})),
             Filing::Away(away) => {
                 if is_open(shown, chat) {
@@ -711,16 +815,13 @@ impl Window {
         }
     }
 
-    fn menu_look(&self, ui: &mut Ui) {
-        ui.set_min_width(230.0);
-        ui.spacing_mut().button_padding = vec2(10.0, 6.0);
-        ui.visuals_mut().widgets.hovered.weak_bg_fill = self.sky.line(0.12);
-        ui.visuals_mut().widgets.active.weak_bg_fill = self.sky.line(0.2);
+    fn menus(&self) -> Menus {
+        Menus { sky: self.sky, texts: self.texts }
     }
 
     fn menu(&self, ui: &mut Ui, chat: &Chat) -> Option<Filing> {
         let mut chosen = None;
-        self.menu_look(ui);
+        self.menus().wear(ui);
         let mut item = |key: &str, hint: &str, filing: Filing| {
             let button = Button::new(self.texts.get(key));
             let button = ui.add(if hint.is_empty() { button } else { button.shortcut_text(self.texts.get(hint)) });
@@ -731,6 +832,9 @@ impl Window {
         item("rename", "", Filing::Rename);
         item(if chat.pinned { "unpin" } else { "pin_top" }, "", Filing::Pin(!chat.pinned));
         item("export_markdown", "", Filing::Export);
+        if chat.turns > 1 {
+            item(if chat.turns >= LONG_CHAT { "compact_suggest" } else { "compact_open" }, "", Filing::Compact);
+        }
         item("archive", "archive_hint", Filing::Away(Away::Archived));
         item("delete", "delete_hint", Filing::Away(Away::Trash));
         if chosen.is_some() {
@@ -790,23 +894,27 @@ impl Window {
             locals,
             is_sending: self.pending.iter().any(|pending| matches!(pending.about, About::Question(_))),
             notice: self.notice.as_deref(),
+            ahead: &self.ahead,
             cost: self.cost.as_ref().filter(|cost| cost.place == place).map(|cost| (cost.title.as_str(), cost.preview.as_str())),
         };
         let draft = self.drafts.entry(place.clone()).or_default();
         match composer.show(ui, draft) {
-            Some(Act::Send) => match draft.question(project, session, &shown.voices) {
+            Some(Act::Send) => match draft.question(project, session, &shown.voices).and_then(|one| audited(one, self.ahead.chosen())) {
                 Ok(question) => {
                     // A local model spends no quota, so there is nothing to accept.
-                    let is_accepted = !costs(shown, &question.to);
+                    let auditor = question.terms.auditor.iter().map(|(name, _)| name);
+                    let is_accepted = !costs(shown, &question.to.iter().chain(auditor).cloned().collect::<Vec<_>>());
                     self.send(question, is_accepted);
                     look::focus(ui.ctx(), composer::field());
                 }
                 Err(key) => self.notice = Some(self.texts.get(key).to_owned()),
             },
-            Some(Act::Postpone(when)) => match draft.question(project, session, &shown.voices) {
-                Ok(question) => self.postpone(question, when),
-                Err(key) => self.notice = Some(self.texts.get(key).to_owned()),
-            },
+            Some(Act::Postpone(when)) => {
+                match draft.question(project, session, &shown.voices).and_then(|one| audited(one, self.ahead.chosen())) {
+                    Ok(question) => self.postpone(question, when),
+                    Err(key) => self.notice = Some(self.texts.get(key).to_owned()),
+                }
+            }
             Some(Act::Fill(name, fields)) => {
                 let project = project.to_owned();
                 self.act(About::Draft(place), move |home| acts::fill(home, &project, &name, &fields));
@@ -833,12 +941,41 @@ impl Window {
                     chosen => acts::attach(home, &chosen),
                 });
             }
+            Some(Act::Name(word)) => {
+                let folder = draft.terms.looks_in.clone();
+                self.act(About::Names(place, word.clone()), move |home| acts::names(home, folder.as_deref(), &word));
+            }
+            Some(Act::LookIn) => {
+                let owner = system::owner();
+                self.act(About::LookIn(place), move |_| {
+                    Ok(system::choose(system::Wanted::Folder, owner).into_iter().next().map_or(Reply::Done, Reply::Folder))
+                });
+            }
+            Some(Act::Failures) => {
+                let (project, folder) = (project.to_owned(), draft.folder.clone().or_else(|| draft.terms.looks_in.clone()));
+                self.say(self.texts.get("checks_running"));
+                self.act(About::Draft(place), move |home| acts::failures(home, &project, folder.as_deref()));
+            }
+            Some(Act::Context) => self.is_ahead_open = !self.is_ahead_open,
+            Some(Act::Read(earlier)) => {
+                let word = |name: &str| earlier[name].as_str().unwrap_or_default().to_owned();
+                self.go(ui.ctx(), &word("project"), &word("session"));
+                self.show_turn(word("task"));
+            }
+            Some(Act::Hush) => self.ahead.hush(),
             Some(Act::Stop) => {
                 let working = shown.turns.iter().filter(|turn| turn.is_working()).map(|turn| turn.id.clone());
                 let working: Vec<String> = working.collect();
                 self.act(About::Other, move |home| acts::stop(home, &working));
             }
             None => {}
+        }
+        let place = (project.to_owned(), session.to_owned());
+        let draft = self.drafts.entry(place).or_default();
+        let is_worth = self.is_ahead_open || !draft.text.trim().is_empty();
+        let wanted = (is_worth && shown.is_read).then(|| draft.about(project, session, shown, self.ahead.chosen()));
+        if let Some(wanted) = self.ahead.follow(ui, wanted) {
+            self.act(About::Ahead(wanted.clone()), move |home| acts::ahead(home, &wanted));
         }
     }
 
@@ -1164,9 +1301,17 @@ impl Window {
             (Some((step, total)), _) => {
                 heading(ui, &self.texts.with("step_of_total", &[("step", &step.to_string()), ("total", &total.to_string())]))
             }
-            (None, Some(review)) => heading(ui, self.texts.get(if review.is_critique { "role_critique" } else { "role_synthesize" })),
+            (None, Some(review)) => {
+                let (key, color) = match (review.is_critique, review.passes) {
+                    (true, Some(true)) => ("audit_verdict_pass", self.sky.star),
+                    (true, Some(false)) => ("audit_verdict_issues", self.sky.bad),
+                    (true, None) => ("role_critique", self.sky.muted),
+                    (false, _) => ("role_synthesize", self.sky.muted),
+                };
+                ui.label(RichText::new(self.texts.get(key)).font(look::strong(14.0)).color(color)).rect
+            }
             (None, None) => {
-                let ready = ready(&shown.voices);
+                let ready = ready(&shown.voices, &turn.sent.data);
                 let (place, again) = self.asked(ui, turn, &ready);
                 match again {
                     Some(Again::Edit) => self.edit(ui, turn, shown),
@@ -1191,7 +1336,7 @@ impl Window {
         let is_waiting = self.pending.iter().any(|pending| matches!(&pending.about, About::Opinion(_, asked) if asked.task == turn.id));
         let readers = if is_waiting { Vec::new() } else { readers(turn, &shown.voices) };
         let own = if turn.answers.len() == 1 { &readers[..] } else { &[] };
-        let ready = ready(&shown.voices);
+        let ready = ready(&shown.voices, &turn.sent.data);
         let round = Round { turn, locals, readers: own, ready: &ready };
         if turn.answers.len() > 1
             && !turn.is_working()
@@ -1220,13 +1365,13 @@ impl Window {
                 Some(Heard::Implement(by)) => {
                     let design: String = answer.said.trim().chars().take(3500).collect();
                     let text = self.texts.with("implement_handoff_prompt", &[("design", &design)]);
-                    self.drafts.entry(open.clone()).or_default().prepare(&by, &text);
+                    self.drafts.entry(open.clone()).or_default().prepare(&by, &text, &turn.sent.data);
                     self.say(self.texts.with("implement_ready_hint", &[("provider", &score::name_of(&by))]));
                     look::focus(ui.ctx(), composer::field());
                 }
                 Some(Heard::Retry(to)) => self.retry(turn, to, shown),
                 Some(Heard::Pass(to)) => {
-                    self.drafts.entry(open.clone()).or_default().prepare(&to, &turn.asked);
+                    self.drafts.entry(open.clone()).or_default().prepare(&to, &turn.asked, &turn.sent.data);
                     look::focus(ui.ctx(), composer::field());
                 }
                 Some(Heard::Wait(who)) => {
@@ -1239,7 +1384,16 @@ impl Window {
         if turn.answers.len() > 1 && !readers.is_empty() {
             self.consult_all(ui, turn, &readers, shown);
         }
-        if let Some(review) = turn.review.as_ref().filter(|review| review.is_critique) {
+        if let Some(why) = &turn.sent.audit_trouble {
+            ui.colored_label(self.sky.bad, why);
+        } else if turn.sent.is_audit_pending && !turn.is_working() {
+            ui.horizontal(|ui| {
+                ui.add_space(28.0);
+                ui.label(RichText::new(self.texts.get("audit_pending")).font(look::text(14.0)).color(self.sky.muted));
+            });
+        }
+        // An answer that passed has nothing to correct.
+        if let Some(review) = turn.review.as_ref().filter(|review| review.is_critique && review.passes != Some(true)) {
             self.fix(ui, turn, &review.turn, shown);
         }
         if let Some(plan) = &turn.plan {
@@ -1320,7 +1474,7 @@ impl Window {
     fn ask_again(&mut self, question: Question) {
         self.notice = None;
         let sent = question.clone();
-        self.act(About::Question(question), move |home| acts::retry(home, &sent));
+        self.act(About::Question(Box::new(question)), move |home| acts::retry(home, &sent));
     }
 
     /// A message that has not gone out, and what the user can do with it.
@@ -1387,8 +1541,8 @@ impl Window {
                 self.compared.insert(task.clone(), None);
                 self.act(About::Compared(task.clone()), move |home| acts::compare(home, &task));
             }
-            let critic = self.pick(ui, "review_with", "review_with_hint", readers, true).map(|by| (by, true));
-            critic.or(self.pick(ui, "combine_with", "combine_with_hint", readers, true).map(|by| (by, false)))
+            let critic = self.menus().pick(ui, "review_with", "review_with_hint", readers, true).map(|by| (by, true));
+            critic.or(self.menus().pick(ui, "combine_with", "combine_with_hint", readers, true).map(|by| (by, false)))
         });
         if let Some(found) = self.compared.get(&turn.id) {
             groups::compared(ui, &groups::View { sky: &self.sky, texts: self.texts, locals: &[] }, found.as_ref());
@@ -1408,7 +1562,9 @@ impl Window {
                 }
             }
         });
-        self.go_to = wanted.or(self.go_to.take());
+        if let Some(wanted) = wanted {
+            self.show_turn(wanted);
+        }
         if let Some(((by, model), is_critique)) = chosen.inner {
             let is_accepted = !costs(shown, std::slice::from_ref(&by));
             let place = shown.open.clone().unwrap_or_default();
@@ -1443,58 +1599,6 @@ impl Window {
     fn quiet(&self, ui: &mut Ui, label: &str) -> egui::Response {
         let label = RichText::new(self.texts.get(label)).font(look::text(13.0)).color(self.sky.muted);
         ui.add(Button::new(label).frame(false)).on_hover_cursor(CursorIcon::PointingHand)
-    }
-
-    /// The button with a menu of who can do something, and who is chosen, with a model where it matters.
-    fn pick(&self, ui: &mut Ui, label: &str, hint: &str, voices: &[&Voice], has_models: bool) -> Option<(String, String)> {
-        let label = Button::new(RichText::new(self.texts.get(label)).font(look::text(13.0)).color(self.sky.muted)).frame(false);
-        let menu = egui::menu::menu_custom_button(ui, label, |ui| self.list(ui, voices, has_models));
-        let button = menu.response.on_hover_cursor(CursorIcon::PointingHand);
-        if !hint.is_empty() {
-            button.on_hover_text(self.texts.get(hint));
-        }
-        menu.inner.flatten()
-    }
-
-    /// The names in a menu, with what each one costs.
-    fn list(&self, ui: &mut Ui, voices: &[&Voice], has_models: bool) -> Option<(String, String)> {
-        self.menu_look(ui);
-        let mut chosen = None;
-        for voice in voices {
-            let name = score::name_of(&voice.name);
-            if has_models && voice.models.len() > 1 {
-                let models = ui.menu_button(&name, |ui| {
-                    self.menu_look(ui);
-                    let usual = self.item(ui, self.texts.get("council_default_model"), &self.price(voice)).then(String::new);
-                    let others = voice.models.iter().find(|model| self.item(ui, model, "")).cloned();
-                    usual.or(others)
-                });
-                chosen = models.inner.flatten().map(|model| (voice.name.clone(), model)).or(chosen);
-            } else if self.item(ui, &name, &self.price(voice)) {
-                chosen = Some((voice.name.clone(), String::new()));
-            }
-        }
-        if chosen.is_some() {
-            ui.close_menu();
-        }
-        chosen
-    }
-
-    fn price(&self, voice: &Voice) -> String {
-        let kind = self.texts.get(if voice.is_paid { "paid_provider_short" } else { "local_free_short" });
-        let fixed = voice.fixed.filter(|_| voice.is_paid);
-        let fixed = fixed.map(|fixed| self.texts.with("council_fixed_hint", &[("tokens", &score::thousands(fixed))]));
-        fixed.map_or(kind.to_owned(), |fixed| format!("{kind}, {fixed}"))
-    }
-
-    fn item(&self, ui: &mut Ui, name: &str, about: &str) -> bool {
-        let button = Button::new(name);
-        let button = ui.add(if about.is_empty() { button } else { button.shortcut_text(about) });
-        button.widget_info(|| {
-            let told = if about.is_empty() { name.to_owned() } else { format!("{name}, {about}") };
-            WidgetInfo::labeled(WidgetType::Button, true, told)
-        });
-        button.on_hover_cursor(CursorIcon::PointingHand).clicked()
     }
 
     /// What the models want to be remembered from this turn.
@@ -1582,7 +1686,7 @@ impl Window {
                     }
                     let options = self.texts.get("message_options");
                     let menu = egui::menu::menu_custom_button(ui, quiet("⋯"), |ui| {
-                        self.menu_look(ui);
+                        self.menus().wear(ui);
                         let elsewhere = ui.button(self.texts.get("go_on_elsewhere")).on_hover_text(self.texts.get("go_on_elsewhere_hint"));
                         let template = ui.button(self.texts.get("template_from_message"));
                         let pressed = [(elsewhere, Again::Elsewhere), (template, Again::Template)];
@@ -1593,11 +1697,11 @@ impl Window {
                         }
                         let mut chosen = chosen.map(|(_, choice)| choice);
                         ui.separator();
-                        if self.item(ui, self.texts.get("retry_short"), "") {
+                        if self.menus().item(ui, self.texts.get("retry_short"), "") {
                             chosen = Some(Again::Retry(asked_to(turn)));
                             ui.close_menu();
                         }
-                        let other = ui.menu_button(self.texts.get("retry_with_other"), |ui| self.list(ui, ready, false));
+                        let other = ui.menu_button(self.texts.get("retry_with_other"), |ui| self.menus().list(ui, ready, false));
                         other.inner.flatten().map(|(name, _)| Again::Retry(vec![name])).or(chosen)
                     });
                     menu.response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, options));
@@ -1664,7 +1768,7 @@ impl Window {
                 let text = texts.with("agent_repair_prompt", &fields);
                 let answer = turn.answers.last();
                 let draft = self.drafts.entry(place).or_default();
-                draft.prepare(answer.map(|answer| answer.provider.as_str()).unwrap_or_default(), &text);
+                draft.prepare(answer.map(|answer| answer.provider.as_str()).unwrap_or_default(), &text, &turn.sent.data);
                 draft.folder = Some(PathBuf::from(folder));
                 draft.goes_on = (!is_applied).then(|| turn.id.clone());
                 draft.model = answer.map(|answer| answer.model.clone()).unwrap_or_default();
@@ -1736,7 +1840,7 @@ impl Window {
                 if !answer.can_pass {
                     return retry;
                 }
-                let pass = self.pick(ui, "handoff_continue_btn", "", &others, false).map(|(name, _)| Heard::Pass(name));
+                let pass = self.menus().pick(ui, "handoff_continue_btn", "", &others, false).map(|(name, _)| Heard::Pass(name));
                 let known = self.reader.shown();
                 let own = known.voices.iter().find(|voice| voice.name == answer.provider && voice.is_paid);
                 let label = self.texts.with("later_renews", &[("provider", &score::name_of(&answer.provider))]);
@@ -1783,28 +1887,23 @@ impl Window {
 
     /// Everything else that can be done with an answer, behind one button.
     fn more(&self, ui: &mut Ui, turn: &Turn, readers: &[&Voice], ready: &[&Voice]) -> Option<Heard> {
-        let options = self.texts.get("turn_options");
-        let dots = Button::new(RichText::new("⋯").font(look::text(13.0)).color(self.sky.muted)).frame(false);
-        let menu = egui::menu::menu_custom_button(ui, dots, |ui| {
-            self.menu_look(ui);
+        let menu = self.menus().dots(ui, "turn_options", 13.0, |ui| {
             let mut heard = None;
-            if turn.answers.len() == 1 && self.item(ui, self.texts.get("promote_to_note"), "") {
+            if turn.answers.len() == 1 && self.menus().item(ui, self.texts.get("promote_to_note"), "") {
                 heard = Some(Heard::Note);
                 ui.close_menu();
             }
             if !readers.is_empty() {
-                let review = ui.menu_button(self.texts.get("review_with"), |ui| self.list(ui, readers, true));
+                let review = ui.menu_button(self.texts.get("review_with"), |ui| self.menus().list(ui, readers, true));
                 heard = review.inner.flatten().map(|(by, model)| Heard::Review(by, model)).or(heard);
             }
             if !ready.is_empty() {
-                let implement = ui.menu_button(self.texts.get("implement_with"), |ui| self.list(ui, ready, false));
+                let implement = ui.menu_button(self.texts.get("implement_with"), |ui| self.menus().list(ui, ready, false));
                 heard = implement.inner.flatten().map(|(by, _)| Heard::Implement(by)).or(heard);
             }
             heard
         });
-        menu.response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, options));
-        menu.response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(options);
-        menu.inner.flatten()
+        menu.flatten()
     }
 
     /// Which of several answers is the best one. Once it is said there is nothing else to ask.
@@ -1839,9 +1938,10 @@ impl Window {
     }
 }
 
-/// Who can do something now.
-fn ready(voices: &[Voice]) -> Vec<&Voice> {
-    let mut ready: Vec<&Voice> = voices.iter().filter(|voice| voice.trouble.is_none()).collect();
+/// Who can do something now with some data. The one of the job only goes to local models.
+fn ready<'a>(voices: &'a [Voice], data: &str) -> Vec<&'a Voice> {
+    let is_ready = |voice: &&Voice| voice.trouble.is_none() && !(voice.is_paid && data == "work");
+    let mut ready: Vec<&Voice> = voices.iter().filter(is_ready).collect();
     ready.sort_by_key(|voice| voice.is_paid);
     ready
 }
@@ -1870,6 +1970,7 @@ fn again(turn: &Turn, to: Vec<String>, (project, session): &(String, String)) ->
         text: turn.asked.clone(),
         to,
         effort: composer::effort_of(&turn.sent.effort),
+        terms: Terms { data: composer::data_of(&turn.sent.data), ..Terms::default() },
         instead_of: Some(turn.id.clone()),
         ..Question::default()
     }
@@ -1913,7 +2014,8 @@ fn readers<'a>(turn: &Turn, voices: &'a [Voice]) -> Vec<&'a Voice> {
     let done: Vec<&Answer> = turn.answers.iter().filter(|answer| answer.state == State::Done && !answer.said.is_empty()).collect();
     let is_own = |voice: &Voice| turn.answers.len() == 1 && turn.answers[0].provider == voice.name;
     let is_enough = is_ready && !done.is_empty() && (done.len() > 1 || turn.answers.len() == 1);
-    voices.iter().filter(|voice| is_enough && voice.trouble.is_none() && !is_own(voice)).collect()
+    let is_allowed = |voice: &Voice| !(voice.is_paid && turn.sent.data == "work");
+    voices.iter().filter(|voice| is_enough && voice.trouble.is_none() && is_allowed(voice) && !is_own(voice)).collect()
 }
 
 /// A chat is named after the moment it starts, until it has a title.
@@ -2090,7 +2192,7 @@ mod tests {
         draft.stop_editing();
         assert_eq!((draft.text.as_str(), draft.to.len()), ("half a thought", 0));
         draft.edit(&crate::data::one_turn("mine"), &voices);
-        window.take(Ok(Reply::Branch("one-r2".into())), About::Question(question));
+        window.take(Ok(Reply::Branch("one-r2".into())), About::Question(Box::new(question)));
         let new = &window.drafts[&("garden".to_owned(), "one-r2".to_owned())];
         assert_eq!((new.text.as_str(), new.to.len(), new.editing.is_none()), ("", 1, true));
         assert_eq!(window.drafts[&place].text, "half a thought");

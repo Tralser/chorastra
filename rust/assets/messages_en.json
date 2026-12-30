@@ -79,6 +79,7 @@
   "audit_fixes_prompt": "Address these audit findings and provide the updated solution:\n\n{findings}",
   "audit_fixes_ready_hint": "Audit findings loaded for the solver. Review and send when ready.",
   "audit_missing_pair_err": "Choose one executor under “with” and an auditor.",
+  "audit_needs_solver": "Choose who answers first; the auditor then checks that answer.",
   "audit_pair_ready": "{solver} solves; {auditor} audits using the solution and the same context.",
   "audit_pending": "Audit pending",
   "audit_pick_auditor": "{solver} solves; choose an auditor.",

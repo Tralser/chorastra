@@ -3,17 +3,23 @@
 use std::cmp::Ordering;
 use std::path::PathBuf;
 
+use eframe::egui::text::{CCursor, CCursorRange};
+use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{
-    AboveOrBelow, Align, Align2, Button, CursorIcon, Id, Key, KeyboardShortcut, Label, Layout, Margin, Modifiers, PointerButton,
-    PopupCloseBehavior, Response, RichText, Rounding, ScrollArea, Sense, Stroke, TextEdit, Ui, Vec2, WidgetInfo, WidgetType,
-    popup_above_or_below_widget, vec2,
+    AboveOrBelow, Align, Align2, Area, Button, CursorIcon, Frame, Id, Key, KeyboardShortcut, Label, Layout, Margin, Modifiers, Order,
+    PointerButton, PopupCloseBehavior, Rect, Response, RichText, Rounding, ScrollArea, Sense, Stroke, TextEdit, Ui, Vec2, WidgetInfo,
+    WidgetType, popup_above_or_below_widget, vec2,
 };
 
-use crate::acts::{Attachment, Question, When};
+use serde_json::{Value, json};
+
+use crate::acts::{Attachment, Question, SCOPES, Terms, When};
+use crate::ahead::{self, Ahead};
 use crate::data::{Shown, Turn, Voice};
 use crate::look::{self, Sky};
+use crate::menus::Menus;
 use crate::messages::Texts;
-use crate::score::{coming, name_of};
+use crate::score::{ago, coming, name_of};
 use crate::system;
 
 const IMAGES: usize = 4;
@@ -44,6 +50,50 @@ pub struct Draft {
     pub filling: Option<Filling>,
     /// The agent whose copy goes on, with what it already changed.
     pub goes_on: Option<String>,
+    pub terms: Terms,
+    /// What is being named with an @.
+    pub naming: Option<Naming>,
+}
+
+/// Something that the message names with an @, while it is being written.
+#[derive(Default)]
+pub struct Naming {
+    /// Where the sign is, and the letters after it.
+    from: usize,
+    word: String,
+    is_asked: bool,
+    /// What there is with those letters, each one with what it is.
+    found: Vec<(String, String)>,
+    has_folder: bool,
+    chosen: usize,
+    is_closed: bool,
+    /// Where the list was drawn.
+    place: Option<Rect>,
+}
+
+impl Naming {
+    pub fn receive(&mut self, word: &str, found: &Value) {
+        if self.word != word {
+            return;
+        }
+        let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+        self.found = found["items"].as_array().into_iter().flatten().map(|one| (text(&one["value"]), text(&one["desc"]))).collect();
+        (self.has_folder, self.chosen) = (found["has_repo"] == true, 0);
+    }
+
+    fn is_shown(&self) -> bool {
+        !self.is_closed && !self.found.is_empty()
+    }
+}
+
+/// The @ that the cursor is after, with the letters between them.
+fn name_at(text: &str, cursor: usize) -> Option<(usize, String)> {
+    let before: Vec<char> = text.chars().take(cursor).collect();
+    let is_part = |letter: &char| letter.is_ascii_alphanumeric() || "_./:-".contains(*letter);
+    let letters = before.iter().rev().take_while(|letter| is_part(letter)).count();
+    let from = (before.len() - letters).checked_sub(1)?;
+    let is_name = before[from] == '@' && (from == 0 || before[from - 1].is_whitespace());
+    is_name.then(|| (from, before[from + 1..].iter().collect()))
 }
 
 /// A template whose fields are being filled.
@@ -64,6 +114,18 @@ pub fn effort_of(name: &str) -> &'static str {
 }
 
 /// How much to think, with its text.
+/// Whose data the message has, how much of the chat goes with it, and among whom Chorastra chooses, with their texts.
+const DATA: [(&str, &str); 4] =
+    [("", "data_personal_short"), ("public", "data_public_short"), ("synthetic", "data_synthetic_short"), ("work", "data_work_short")];
+const BUDGETS: [(&str, &str); 4] =
+    [("", "console_model_default"), ("economico", "budget_economic"), ("normal", "budget_normal"), ("profundo", "budget_deep")];
+const POOLS: [(&str, &str); 3] = [("", "pool_all_opt"), ("commercial", "pool_paid_opt"), ("local", "pool_local_opt")];
+
+/// The name that the program gives to a kind of data.
+pub fn data_of(name: &str) -> &'static str {
+    DATA.iter().find(|(known, _)| *known == name).map_or("", |(known, _)| known)
+}
+
 const EFFORTS: [(&str, &str); 5] = [
     ("", "console_model_default"),
     ("low", "effort_low_short"),
@@ -86,6 +148,13 @@ impl Draft {
             return Err("model_pref_council_hint");
         }
         let mut to = self.to.clone();
+        if self.is_plan && to.is_empty() && !self.terms.pool.is_empty() {
+            let is_wanted = |voice: &&Voice| voice.trouble.is_none() && voice.is_paid == (self.terms.pool == "commercial");
+            to = voices.iter().filter(is_wanted).take(3).map(|voice| voice.name.clone()).collect();
+            if to.is_empty() {
+                return Err(if self.terms.pool == "local" { "compact_no_local" } else { "no_paid_quota_err" });
+            }
+        }
         if self.folder.is_some() && !self.is_plan {
             if !self.attached.is_empty() {
                 return Err("agent_takes_no_files");
@@ -94,7 +163,7 @@ impl Draft {
                 return Err("duel_pick");
             }
             if to.is_empty() {
-                to.push(next_agent(voices).ok_or("no_agent_installed")?.name.clone());
+                to.push(next_agent(voices, self.terms.is_work()).ok_or("no_agent_installed")?.name.clone());
             }
         }
         let (attached, folder) = (self.attached.clone(), self.folder.clone());
@@ -104,7 +173,54 @@ impl Draft {
         let (project, session, text) = (project.into(), session.into(), text.into());
         let instead_of = self.editing.as_ref().map(|editing| editing.turn.clone());
         let goes_on = self.goes_on.clone().filter(|_| folder.is_some() && !is_plan && !self.is_council);
-        Ok(Question { project, session, text, to, attached, folder, edits, is_plan, model, effort, instead_of, goes_on })
+        let mut terms = self.terms.clone();
+        if !self.is_audited() {
+            terms.auditor = None;
+        }
+        Ok(Question { project, session, text, to, attached, folder, edits, is_plan, model, effort, instead_of, goes_on, terms })
+    }
+
+    /// Somebody else checks the answer. Only one question to one model can be.
+    fn is_audited(&self) -> bool {
+        self.terms.auditor.is_some() && !self.is_plan && !self.is_council && self.folder.is_none()
+    }
+
+    /// What the program has to know to tell what goes with the message and what it costs.
+    pub fn about(&self, project: &str, session: &str, shown: &Shown, chosen: Option<&str>) -> Value {
+        let is_agent = self.folder.is_some() && !self.is_plan;
+        let mode = match () {
+            () if self.is_plan => "plan",
+            () if is_agent => "agente",
+            () if self.is_audited() => "audit",
+            () if self.is_council => "council",
+            () => "chat",
+        };
+        let mut to = self.to.clone();
+        if is_agent && to.is_empty() {
+            to.extend(next_agent(&shown.voices, self.terms.is_work()).map(|voice| voice.name.clone()));
+        }
+        if mode == "audit" && to.is_empty() {
+            to.extend(chosen.map(str::to_owned));
+        }
+        to.extend(self.terms.auditor.iter().filter(|_| mode == "audit").map(|(name, _)| name.clone()));
+        let chosen = |value: &str| Some(value.to_owned()).filter(|value| !value.is_empty());
+        let files: Vec<&str> = self.attached.iter().filter(|one| !one.is_image).map(|one| one.id.as_str()).collect();
+        let answered = shown.turns.iter().filter(|turn| !turn.is_working()).count();
+        json!({
+            "project": project, "session": self.editing.is_none().then_some(session), "prompt": self.text.trim(), "mode": mode,
+            "budget": chosen(self.terms.budget), "providers": to, "data": chosen(self.terms.data), "prefer": chosen(self.terms.pool),
+            "images": self.attached.len() - files.len(), "files": files, "exclude": self.terms.left_out,
+            "repo": self.folder.as_ref().or(self.terms.looks_in.as_ref()).map(|folder| folder.to_string_lossy()),
+            "answered": answered, // the same message has something else around it once there is another answer
+        })
+    }
+
+    /// Whom each part of what is written is not for any more, now that it was sent.
+    pub fn sent(&mut self) {
+        self.text.clear();
+        self.attached.clear();
+        self.terms.left_out.clear();
+        self.goes_on = None;
     }
 
     /// The models to choose from. A council, a duel and a plan go with the usual one of each.
@@ -135,17 +251,19 @@ impl Draft {
         let model = turn.answers.first().map(|answer| answer.model.clone()).unwrap_or_default();
         let before = Box::new(std::mem::take(self));
         let editing = Some(Editing { turn: turn.id.clone(), before });
-        *self = Self { text: turn.asked.clone(), is_council: to.len() > 1, to, model, editing, ..Self::default() };
+        let terms = Terms { data: data_of(&turn.sent.data), ..Terms::default() };
+        *self = Self { terms, text: turn.asked.clone(), is_council: to.len() > 1, to, model, editing, ..Self::default() };
         if !self.models(voices).contains(&self.model) {
             self.model.clear();
         }
     }
 
     /// Start a message for one of them, without a plan or a folder. What was written before stays above it.
-    pub fn prepare(&mut self, to: &str, text: &str) {
+    pub fn prepare(&mut self, to: &str, text: &str, data: &str) {
         self.stop_editing();
         self.set_plan(false);
         (self.folder, self.goes_on) = (None, None);
+        (self.terms.data, self.terms.auditor) = (data_of(data), None);
         self.to = vec![to.to_owned()];
         self.model.clear();
         self.insert(text);
@@ -201,7 +319,9 @@ impl Draft {
 
     pub fn set_council(&mut self, is_council: bool) {
         self.is_council = is_council;
-        if !is_council {
+        if is_council {
+            self.terms.auditor = None;
+        } else {
             self.to.truncate(1);
         }
     }
@@ -218,14 +338,15 @@ pub fn capital(text: &str) -> String {
 }
 
 /// The agent whose quota is worth spending now, and a local one when no other can work.
-fn next_agent(voices: &[Voice]) -> Option<&Voice> {
+fn next_agent(voices: &[Voice], is_local: bool) -> Option<&Voice> {
     let is_before = |one: &&Voice, other: &&Voice| {
         let left = |voice: &Voice| voice.left.unwrap_or(50.0);
         let paid = other.is_paid.cmp(&one.is_paid);
         let turn = one.turn.partial_cmp(&other.turn).unwrap_or(Ordering::Equal);
         paid.then(turn).then(left(other).total_cmp(&left(one)))
     };
-    voices.iter().filter(|voice| voice.turn.is_some() && voice.name != "codex").min_by(is_before)
+    let can = |voice: &&Voice| voice.turn.is_some() && voice.name != "codex" && !(is_local && voice.is_paid);
+    voices.iter().filter(can).min_by(is_before)
 }
 
 pub enum Act {
@@ -236,6 +357,18 @@ pub enum Act {
     Fill(String, Vec<(String, String)>),
     Stop,
     Choose(system::Wanted),
+    /// Look for what can be named with these letters.
+    Name(String),
+    /// Choose the folder of the files that the message names.
+    LookIn,
+    /// Test the project, and write what failed in the message.
+    Failures,
+    /// See what goes with the message, or stop seeing it.
+    Context,
+    /// Read an earlier answer.
+    Read(Value),
+    /// The earlier answer is not what the user wants.
+    Hush,
     /// The answer to what the question will cost.
     Spend(bool),
 }
@@ -249,6 +382,7 @@ pub struct Composer<'a> {
     pub notice: Option<&'a str>,
     /// What the question will cost, when it has to be accepted before.
     pub cost: Option<(&'a str, &'a str)>,
+    pub ahead: &'a Ahead,
 }
 
 /// The field of the message, to give it the keyboard.
@@ -261,6 +395,11 @@ impl Composer<'_> {
         let mut act = None;
         if draft.folder.is_some() && !draft.is_plan && !self.shown.voices.is_empty() {
             draft.to.retain(|name| self.shown.voices.iter().any(|voice| voice.is_agent && voice.name == *name));
+        }
+        if draft.terms.is_work() && !self.shown.voices.is_empty() {
+            let is_local = |name: &String| self.shown.voices.iter().any(|voice| !voice.is_paid && voice.name == *name);
+            draft.to.retain(is_local);
+            draft.terms.auditor = draft.terms.auditor.take().filter(|(name, _)| is_local(name));
         }
         let is_dropping = ui.input(|input| !input.raw.hovered_files.is_empty());
         // Enter sends, and with Shift it starts a new line.
@@ -275,6 +414,12 @@ impl Composer<'_> {
                 draft.stop_editing();
             }
             ui.add_space(4.0);
+        }
+        if self.cost.is_none() && draft.filling.is_none() {
+            act = self.notes(ui, draft);
+        }
+        if is_writing {
+            self.walk_names(ui, draft);
         }
         let is_enter = is_writing && ui.input_mut(|input| !input.modifiers.any() && input.consume_key(Modifiers::NONE, Key::Enter));
         let mut is_escape = false;
@@ -301,6 +446,12 @@ impl Composer<'_> {
             });
             // Escape takes the keyboard away from the field before anybody else sees it.
             is_escape = edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Escape));
+            if let Some(naming) = draft.naming.as_mut().filter(|naming| is_escape && naming.is_shown()) {
+                naming.is_closed = true;
+                is_escape = false;
+                look::focus(ui.ctx(), field());
+            }
+            act = act.take().or(self.names(ui, draft, edit.rect));
             if is_dropping {
                 ui.painter().rect_stroke(edit.rect, Rounding::same(7.0), Stroke::new(2.0_f32, self.sky.star));
             }
@@ -317,7 +468,10 @@ impl Composer<'_> {
         if draft.filling.is_some() {
             return self.fill(ui, draft);
         }
-        ui.horizontal_wrapped(|ui| act = self.around(ui, draft));
+        ui.horizontal_wrapped(|ui| {
+            let next = self.around(ui, draft);
+            act = act.take().or(next);
+        });
         ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
             ui.allocate_ui_with_layout(vec2(212.0, 32.0), Layout::right_to_left(Align::Center), |ui| {
                 ui.set_min_width(212.0); // the names stay where they are when another button appears
@@ -341,6 +495,214 @@ impl Composer<'_> {
             ui.with_layout(Layout::left_to_right(Align::TOP).with_main_wrap(true), |ui| self.who(ui, draft));
         });
         act
+    }
+
+    /// What is worth knowing before the message goes: that it was already answered, or that it does not fit.
+    fn notes(&self, ui: &mut Ui, draft: &mut Draft) -> Option<Act> {
+        if draft.text.trim().is_empty() {
+            return None;
+        }
+        let mut act = None;
+        let quiet = |key: &str| Button::new(RichText::new(self.texts.get(key)).font(look::strong(14.0))).frame(false);
+        let say = |ui: &mut Ui, said: String| {
+            ui.add(Label::new(RichText::new(said).font(look::text(14.0)).color(self.sky.muted)).wrap());
+        };
+        if let Some(earlier) = self.ahead.earlier() {
+            let word = |name: &str| earlier[name].as_str().unwrap_or_default();
+            let who: Vec<String> = earlier["providers"].as_array().into_iter().flatten().filter_map(Value::as_str).map(name_of).collect();
+            let when = ago(self.texts, earlier["at"].as_f64().unwrap_or_default(), crate::clock::now());
+            let is_here = self.shown.open.as_ref().is_some_and(|(project, _)| project == word("project"));
+            let fields = [("when", when.as_str()), ("project", word("project")), ("providers", &who.join(", "))];
+            let said = self.texts.with(if is_here { "asked_before" } else { "asked_before_in" }, &fields);
+            let asked: String = word("question").lines().next().unwrap_or_default().chars().take(90).collect();
+            say(ui, format!("{said} “{asked}”"));
+            ui.horizontal(|ui| {
+                if ui.add(quiet("asked_open")).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                    act = Some(Act::Read(earlier.clone()));
+                }
+                if ui.add(quiet("asked_dismiss")).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                    act = Some(Act::Hush);
+                }
+            });
+            ui.add_space(4.0);
+        }
+        if let Some(said) = self.ahead.too_long(self.texts).filter(|_| !draft.is_plan) {
+            say(ui, said);
+            if !draft.to.is_empty() && ui.add(quiet("too_long_auto")).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                draft.set_council(false);
+                draft.to.clear();
+            }
+            ui.add_space(4.0);
+        }
+        act
+    }
+
+    /// With the names open, the arrows go through them and Enter writes the chosen one.
+    fn walk_names(&self, ui: &Ui, draft: &mut Draft) {
+        let Some(naming) = draft.naming.as_mut().filter(|naming| naming.is_shown()) else { return };
+        let pressed = |key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
+        let count = naming.found.len();
+        if pressed(Key::ArrowDown) {
+            naming.chosen = (naming.chosen + 1) % count;
+        }
+        if pressed(Key::ArrowUp) {
+            naming.chosen = (naming.chosen + count - 1) % count;
+        }
+        if pressed(Key::Enter) {
+            let chosen = naming.chosen;
+            write_name(ui, draft, chosen);
+        }
+    }
+
+    /// What can be named after an @, above the message.
+    fn names(&self, ui: &Ui, draft: &mut Draft, field_place: Rect) -> Option<Act> {
+        let is_held = draft.naming.as_ref().and_then(|naming| naming.place).is_some_and(|place| ui.rect_contains_pointer(place));
+        let is_writing = ui.memory(|memory| memory.has_focus(field())) || is_held;
+        let can_name = is_writing && draft.folder.is_none() && !draft.is_plan;
+        let cursor = TextEditState::load(ui.ctx(), field()).and_then(|state| state.cursor.char_range()).map(|range| range.primary.index);
+        let Some((from, word)) = cursor.filter(|_| can_name).and_then(|cursor| name_at(&draft.text, cursor)) else {
+            draft.naming = None;
+            return None;
+        };
+        let naming = draft.naming.get_or_insert_with(Naming::default);
+        if naming.from != from {
+            *naming = Naming { from, ..Naming::default() };
+        }
+        if naming.word != word {
+            (naming.word, naming.is_asked) = (word, false);
+        }
+        if !std::mem::replace(&mut naming.is_asked, true) {
+            return Some(Act::Name(naming.word.clone()));
+        }
+        if !naming.is_shown() {
+            return None;
+        }
+        let menus = Menus { sky: *self.sky, texts: self.texts };
+        let area = Area::new(Id::new("names")).order(Order::Foreground).pivot(Align2::LEFT_BOTTOM);
+        let mut act = None;
+        let shown = area.fixed_pos(field_place.left_top() - vec2(0.0, 6.0)).show(ui.ctx(), |ui| {
+            let mut chosen = None;
+            Frame::popup(ui.style()).show(ui, |ui| {
+                menus.wear(ui);
+                ui.set_width(460.0);
+                ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                    ui.with_layout(Layout::top_down_justified(Align::Min), |ui| {
+                        for (at, (name, about)) in naming.found.iter().enumerate() {
+                            if menus.choice(ui, name, about, at == naming.chosen) {
+                                chosen = Some(at);
+                            }
+                        }
+                    });
+                });
+                if !naming.has_folder && system::HAS_DIALOGS {
+                    let hint = RichText::new(self.texts.get("mention_pick_folder_hint")).font(look::text(13.0)).color(self.sky.muted);
+                    ui.add(Label::new(hint).wrap());
+                    if menus.item(ui, self.texts.get("mention_pick_folder"), "") {
+                        act = Some(Act::LookIn);
+                    }
+                }
+            });
+            chosen
+        });
+        naming.place = Some(shown.response.rect);
+        if let Some(chosen) = shown.inner {
+            write_name(ui, draft, chosen);
+        }
+        act
+    }
+
+    /// The rest of what can be chosen for a message, behind one button, and what was chosen, to take it back.
+    fn terms(&self, ui: &mut Ui, draft: &mut Draft) -> Option<Act> {
+        let menus = Menus { sky: *self.sky, texts: self.texts };
+        let is_agent = draft.folder.is_some() && !draft.is_plan;
+        let is_chat = !is_agent && !draft.is_plan;
+        let one_of = |ui: &mut Ui, name: &str, all: &[(&'static str, &str)], now: &mut &'static str| {
+            ui.menu_button(self.texts.get(name), |ui| {
+                menus.wear(ui);
+                for (value, label) in all {
+                    if menus.choice(ui, &capital(self.texts.get(label)), "", value == now) {
+                        *now = value;
+                        ui.close_menu();
+                    }
+                }
+            });
+        };
+        let act = menus.dots(ui, "message_options", 14.0, |ui| {
+            let mut act = None;
+            if is_chat && !draft.is_council {
+                let voices: Vec<&Voice> = self.shown.voices.iter().filter(|voice| voice.trouble.is_none()).collect();
+                let voices: Vec<&Voice> = voices.into_iter().filter(|voice| !(voice.is_paid && draft.terms.is_work())).collect();
+                let audit = ui.menu_button(self.texts.get("audit"), |ui| menus.list(ui, &voices, true));
+                audit.response.on_hover_text(self.texts.get("audit_preview"));
+                draft.terms.auditor = audit.inner.flatten().or(draft.terms.auditor.take());
+            }
+            if !is_agent {
+                one_of(ui, "history_label", &BUDGETS, &mut draft.terms.budget);
+            }
+            one_of(ui, "data_label", &DATA, &mut draft.terms.data);
+            if !is_agent && !draft.is_council && !draft.terms.is_work() {
+                one_of(ui, "use_label", &POOLS, &mut draft.terms.pool);
+            }
+            if is_agent {
+                for (at, (label, ..)) in SCOPES.iter().enumerate() {
+                    if menus.choice(ui, self.texts.get(label), "", at == draft.terms.scope) {
+                        draft.terms.scope = at;
+                        ui.close_menu();
+                    }
+                }
+            }
+            if menus.item(ui, self.texts.get("checks_attach_btn"), "") {
+                act = Some(Act::Failures);
+                ui.close_menu();
+            }
+            act
+        });
+        let label = |name: &str, all: &[(&str, &str)], now: &str| {
+            let (_, chosen) = all.iter().find(|(value, _)| *value == now && !now.is_empty())?;
+            Some(format!("{}: {}", self.texts.get(name), self.texts.get(chosen)))
+        };
+        let terms = &mut draft.terms;
+        let mut said = Vec::new();
+        if let Some((name, model)) = terms.auditor.as_ref().filter(|_| is_chat) {
+            let model = if model.is_empty() { String::new() } else { format!(", {model}") };
+            said.push((0, format!("{}: {}{model}", self.texts.get("auditor"), name_of(name))));
+        }
+        said.extend(label("history_label", &BUDGETS, terms.budget).filter(|_| !is_agent).map(|said| (1, said)));
+        said.extend(label("data_label", &DATA, terms.data).map(|said| (2, said)));
+        said.extend(label("use_label", &POOLS, terms.pool).filter(|_| !is_agent).map(|said| (3, said)));
+        said.extend((is_agent && terms.scope > 0).then(|| (4, self.texts.get(SCOPES[terms.scope].0).to_owned())));
+        let folder = terms.looks_in.as_ref().filter(|_| is_chat).and_then(|folder| folder.file_name());
+        said.extend(folder.map(|folder| (5, format!("@ {}", folder.to_string_lossy()))));
+        let out = |(at, part): (usize, &String)| {
+            (6 + at, format!("{}: {}", self.texts.get("ctx_excluded_badge"), self.texts.get(&format!("ctx_part_{part}"))))
+        };
+        said.extend(terms.left_out.iter().enumerate().map(out));
+        for (what, said) in said {
+            ui.label(RichText::new(&said).font(look::strong(14.0)));
+            if self.remove(ui, &said) {
+                match what {
+                    0 => terms.auditor = None,
+                    1 => terms.budget = "",
+                    2 => terms.data = "",
+                    3 => terms.pool = "",
+                    4 => terms.scope = 0,
+                    5 => terms.looks_in = None,
+                    at => drop(terms.left_out.remove(at - 6)),
+                }
+                break;
+            }
+        }
+        act.flatten()
+    }
+
+    /// What the message will cost, which opens all that goes with it.
+    fn price(&self, ui: &mut Ui, draft: &Draft) -> Option<Act> {
+        let (cost, each) = match self.ahead.cost(self.texts).filter(|_| !draft.text.trim().is_empty()) {
+            Some(known) => known,
+            None => (self.texts.get("context").to_owned(), self.texts.get("context_preview").to_owned()),
+        };
+        let button = ui.add(Button::new(RichText::new(cost).font(look::text(14.0)).color(self.sky.muted)).frame(false));
+        button.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(each).clicked().then_some(Act::Context)
     }
 
     fn ask_cost(&self, ui: &mut Ui, title: &str, preview: &str) -> Option<bool> {
@@ -406,6 +768,8 @@ impl Composer<'_> {
         }
         self.how(ui, draft);
         act = act.or(self.templates(ui, draft));
+        act = act.or(self.terms(ui, draft));
+        act = act.or(self.price(ui, draft));
         let mut gone = None;
         for (at, one) in draft.attached.iter().enumerate() {
             ui.label(RichText::new(&one.name).font(look::strong(14.0)));
@@ -575,22 +939,34 @@ impl Composer<'_> {
     fn who(&self, ui: &mut Ui, draft: &mut Draft) {
         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
         let is_agent = draft.folder.is_some() && !draft.is_plan;
-        let auto = self.texts.get("auto");
-        if self.chip(
-            ui,
-            None,
-            auto,
-            draft.to.is_empty() && !draft.is_council,
-            self.texts.get(match (draft.is_plan, is_agent) {
-                (true, _) => "auto_plan_desc",
-                (false, true) => "auto_agent_desc",
-                (false, false) => "auto_chat_desc",
-            }),
-        ) {
+        let usual = match (draft.is_plan, is_agent, draft.terms.pool) {
+            (true, _, "commercial") => "auto_plan_paid_desc",
+            (true, _, "local") => "auto_plan_local_desc",
+            (true, ..) => "auto_plan_desc",
+            (false, true, _) => "auto_agent_desc",
+            (false, false, "commercial") => "auto_paid_desc",
+            (false, false, "local") => "auto_local_desc",
+            (false, false, _) => "auto_chat_desc",
+        };
+        // While something is written, it is known whom it would choose.
+        let is_auto = draft.to.is_empty() && !draft.is_council && !draft.is_plan;
+        let next = match is_agent {
+            true => next_agent(&self.shown.voices, draft.terms.is_work()),
+            false => self.shown.voices.iter().find(|voice| self.ahead.chosen() == Some(&voice.name)),
+        };
+        let next = next.filter(|_| is_auto && !draft.text.trim().is_empty());
+        let (auto, hint) = match next.map(|voice| (name_of(&voice.name), ahead::reason(self.texts, voice))) {
+            Some((name, reason)) => {
+                (self.texts.with("auto_pool", &[("pool", &name)]), self.texts.with("auto_why", &[("provider", &name), ("reason", &reason)]))
+            }
+            None => (self.texts.get("auto").to_owned(), self.texts.get(usual).to_owned()),
+        };
+        if self.chip(ui, None, &auto, draft.to.is_empty() && !draft.is_council, &hint) {
             draft.set_council(false);
             draft.to.clear();
         }
-        for voice in self.shown.voices.iter().filter(|voice| voice.is_agent || !is_agent) {
+        let is_work = draft.terms.is_work();
+        for voice in self.shown.voices.iter().filter(|voice| (voice.is_agent || !is_agent) && !(is_work && voice.is_paid)) {
             let place = draft.to.iter().position(|name| *name == voice.name);
             let is_chosen = place.is_some();
             // In a plan, the next one is only asked when the one before cannot answer.
@@ -621,6 +997,35 @@ impl Composer<'_> {
         }
         response.clicked()
     }
+}
+
+/// Write one of the names in the place of the letters after the @.
+fn write_name(ui: &Ui, draft: &mut Draft, chosen: usize) {
+    let Some(naming) = draft.naming.take() else { return };
+    let Some((name, _)) = naming.found.get(chosen) else { return };
+    let letters: Vec<char> = draft.text.chars().collect();
+    let end = (naming.from + 1 + naming.word.chars().count()).min(letters.len());
+    let before: String = letters[..naming.from].iter().collect();
+    let after: String = letters[end..].iter().collect();
+    draft.text = format!("{before}{name} {after}");
+    let mut state = TextEditState::load(ui.ctx(), field()).unwrap_or_default();
+    let cursor = CCursor::new(naming.from + name.chars().count() + 1);
+    state.cursor.set_char_range(Some(CCursorRange::one(cursor)));
+    state.store(ui.ctx(), field());
+    look::focus(ui.ctx(), field());
+}
+
+/// A question that somebody else checks needs one who answers it, whom Chorastra can choose, and another way of looking at it.
+pub fn audited(mut question: Question, chosen: Option<&str>) -> Result<Question, &'static str> {
+    let Some((auditor, model)) = &question.terms.auditor else { return Ok(question) };
+    if question.to.is_empty() {
+        question.to.extend(chosen.map(str::to_owned));
+    }
+    let [solver] = question.to.as_slice() else { return Err("audit_needs_solver") };
+    if solver == auditor && (question.model.is_empty() || model.is_empty() || question.model == *model) {
+        return Err("audit_same_model_err");
+    }
+    Ok(question)
 }
 
 /// The moments to choose from, with their text: in an hour, tonight at ten and tomorrow at eight.
@@ -684,7 +1089,74 @@ pub fn chip(ui: &mut Ui, (sky, locals): (&Sky, &[String]), voice: Option<&Voice>
 mod tests {
     use eframe::egui::{CentralPanel, Context, Event, Id, Key, Modifiers, RawInput};
 
-    use super::{Act, Attachment, Composer, Draft, Filling, Shown, Texts, Voice, field, look, moments};
+    use super::{Act, Ahead, Attachment, Composer, Draft, Filling, Naming, Question, Shown, Terms, Texts, Voice};
+    use super::{audited, field, look, moments, name_at};
+
+    #[test]
+    fn a_name_starts_with_its_sign_after_a_space() {
+        assert_eq!(name_at("see @di", 7), Some((4, "di".into())));
+        assert_eq!(name_at("@", 1), Some((0, String::new())));
+        assert_eq!(name_at("año @file:src/a.rs now", 18), Some((4, "file:src/a.rs".into())));
+        assert_eq!((name_at("me@home", 7), name_at("@diff now", 9), name_at("", 0)), (None, None, None));
+    }
+
+    #[test]
+    fn the_chosen_name_takes_the_place_of_its_letters() {
+        let ctx = Context::default();
+        look::letters(&ctx);
+        look::focus(&ctx, field());
+        let (mut draft, shown) = (Draft::default(), Shown::default());
+        let mut frame = |events: Vec<Event>, found: Option<&str>| {
+            let mut act = None;
+            let _ = ctx.run(RawInput { events, focused: true, ..RawInput::default() }, |ctx| {
+                let (sky, texts, ahead) = (&look::SKIES[0], Texts::of("en"), &Ahead::default());
+                let composer = Composer { sky, texts, shown: &shown, locals: &[], is_sending: false, notice: None, cost: None, ahead };
+                CentralPanel::default().show(ctx, |ui| act = composer.show(ui, &mut draft));
+            });
+            if let Some(word) = found {
+                let items = serde_json::json!([{"value": "@diff", "desc": "a"}, {"value": "@staged", "desc": "b"}]);
+                let naming: &mut Naming = draft.naming.as_mut().unwrap();
+                naming.receive(word, &serde_json::json!({"items": items, "has_repo": true}));
+            }
+            (act, draft.text.clone())
+        };
+        let key = |key| vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }];
+        frame(vec![], None);
+        frame(vec![], None);
+        let (act, _) = frame(vec![Event::Text("see @".into())], Some(""));
+        assert!(matches!(act, Some(Act::Name(word)) if word.is_empty()));
+        frame(key(Key::ArrowDown), None);
+        let (act, text) = frame(key(Key::Enter), None);
+        assert_eq!((act.is_none(), text.as_str()), (true, "see @staged "));
+        frame(vec![], None);
+        assert_eq!(frame(vec![Event::Text("ok".into())], None).1, "see @staged ok");
+    }
+
+    #[test]
+    fn whoever_checks_an_answer_is_not_who_gives_it() {
+        let ask = |to: &[&str], model: &str, auditor: (&str, &str)| {
+            let terms = Terms { auditor: Some((auditor.0.into(), auditor.1.into())), ..Terms::default() };
+            let to = to.iter().map(|name| (*name).to_owned()).collect();
+            Question { to, model: model.into(), terms, ..Question::default() }
+        };
+        assert_eq!(audited(ask(&[], "", ("agy", "")), Some("mine")).unwrap().to, ["mine"]);
+        assert_eq!(audited(ask(&[], "", ("agy", "")), None), Err("audit_needs_solver"));
+        assert_eq!(audited(ask(&["agy"], "", ("agy", "pro")), None), Err("audit_same_model_err"));
+        assert!(audited(ask(&["agy"], "fast", ("agy", "pro")), None).is_ok());
+    }
+
+    #[test]
+    fn data_of_the_job_only_goes_to_local_models() {
+        let voice = |name: &str, is_paid| Voice { name: name.into(), is_paid, turn: Some(0.0), is_agent: true, ..Voice::default() };
+        let voices = [voice("claude", true), voice("mine", false)];
+        let terms = Terms { data: "work", ..Terms::default() };
+        let draft = Draft { text: "fix".into(), folder: Some("folder".into()), terms, ..Draft::default() };
+        let question = draft.question("p", "s", &voices).unwrap();
+        assert_eq!((question.to, question.terms.data), (vec!["mine".to_owned()], "work"));
+        let terms = Terms { pool: "local", ..Terms::default() };
+        let draft = Draft { text: "build".into(), is_plan: true, terms, ..Draft::default() };
+        assert_eq!(draft.question("p", "s", &voices).unwrap().to, ["mine"]);
+    }
 
     #[test]
     fn enter_sends_and_with_shift_it_starts_a_line() {
@@ -703,6 +1175,7 @@ mod tests {
                     is_sending: false,
                     notice: None,
                     cost: None,
+                    ahead: &Ahead::default(),
                 };
                 CentralPanel::default().show(ctx, |ui| act = composer.show(ui, &mut draft));
             });
@@ -728,7 +1201,8 @@ mod tests {
             let mut act = None;
             let output = ctx.run(RawInput { events, focused: true, ..RawInput::default() }, |ctx| {
                 let (sky, texts) = (&look::SKIES[0], Texts::of("en"));
-                let composer = Composer { sky, texts, shown: &shown, locals: &[], is_sending: false, notice: None, cost: None };
+                let ahead = &Ahead::default();
+                let composer = Composer { sky, texts, shown: &shown, locals: &[], is_sending: false, notice: None, cost: None, ahead };
                 CentralPanel::default().show(ctx, |ui| act = composer.show(ui, &mut draft));
             });
             assert!(look::is_focus_drawn(&output));

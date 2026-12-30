@@ -159,7 +159,7 @@ impl Audit<'_> {
 }
 
 /// What the auditor said in a line of its own near the start, if it was clear.
-fn verdict(answer: &str) -> Option<&'static str> {
+pub fn verdict(answer: &str) -> Option<&'static str> {
     static LINE: LazyLock<Regex> = LazyLock::new(|| {
         let line = r"(?im)^[\s\x1c-\x1f]*(?:\*\*[\s\x1c-\x1f]*)?(?:verdict|veredicto)[\s\x1c-\x1f]*:[\s\x1c-\x1f]*(?:\*\*[\s\x1c-\x1f]*)?([A-Za-zÀ-ÿ _-]+?)(?:[\s\x1c-\x1f]*\*\*)?[\s\x1c-\x1f]*$";
         Regex::new(line).expect("the pattern is checked by the tests")

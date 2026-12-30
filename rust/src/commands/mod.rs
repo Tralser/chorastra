@@ -5,7 +5,7 @@ mod agent;
 mod app;
 pub mod ask;
 pub mod ask_args;
-mod ask_audit;
+pub mod ask_audit;
 mod ask_context;
 mod ask_estimate;
 mod backup;
