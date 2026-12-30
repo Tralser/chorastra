@@ -175,6 +175,8 @@ fn told(texts: &Texts, column: &Column) -> String {
     };
     let who: Vec<String> = column.notes.iter().map(who).collect();
     format!("{}, {}\n{}", who.join(", "), when(column.turn.at), column.turn.asked.chars().take(120).collect::<String>())
+        .trim_end()
+        .to_owned()
 }
 
 pub fn when(at: f64) -> String {

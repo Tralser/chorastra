@@ -15,9 +15,9 @@ use eframe::egui::{
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
 
-use crate::acts::{self, Change, Question, Reply};
+use crate::acts::{self, Change, Opinion, Question, Reply};
 use crate::composer::{self, Act, Composer, Draft};
-use crate::data::{Answer, Away, Chat, Plan, Reader, Shown, State, Turn, Verdict};
+use crate::data::{Answer, Away, Chat, Plan, Reader, Shown, State, Turn, Verdict, Voice};
 use crate::look::{self, SKIES, Sky};
 use crate::messages::Texts;
 use crate::planning::{self, Planning};
@@ -44,7 +44,24 @@ enum About {
     Run((String, String), acts::Run),
     /// How a project works.
     Page(String),
+    /// To have the answers of a turn reviewed, in a chat.
+    Opinion((String, String), Opinion),
+    /// To go on in a new chat of a project.
+    Branch(String),
     Other,
+}
+
+/// What the user can do again with a question of theirs.
+enum Again {
+    Edit,
+    Elsewhere,
+}
+
+/// What the user says of an answer.
+enum Heard {
+    Verdict(bool),
+    /// Who has to read it.
+    Review(String),
 }
 
 /// What the user can do with a chat from its menu.
@@ -74,6 +91,7 @@ enum Asked {
     Approval(String),
     /// To run the steps of a plan.
     Run(acts::Run),
+    Opinion(Opinion),
 }
 
 /// How long a plan may take to show its first step.
@@ -232,6 +250,29 @@ impl Window {
             (Ok(Reply::Confirm { title, preview, is_costly }), About::Run(place, run)) => {
                 self.cost = Some(Cost { place, asked: Asked::Run(acts::Run { is_costly, ..run }), title, preview });
             }
+            (Ok(Reply::Confirm { preview, .. }), About::Opinion(place, opinion)) => {
+                let title = if opinion.is_critique { "council_linked_critique" } else { "council_linked_synthesis" };
+                let title = self.texts.with(title, &[("who", &score::name_of(&opinion.by))]);
+                self.cost = Some(Cost { place, asked: Asked::Opinion(opinion), title, preview });
+            }
+            (Ok(Reply::Branch(session)), About::Branch(project)) => self.visit(&project, &session),
+            // The message goes on in its new chat, and what was being written before stays in the first one.
+            (Ok(Reply::Branch(session)), About::Question(question)) => {
+                let place = (question.project.clone(), question.session.clone());
+                let is_here = self.reader.shown().open.as_ref() == Some(&place);
+                if let Some(mut draft) = self.drafts.remove(&place) {
+                    if draft.is_same(&question) {
+                        draft.text.clear();
+                        draft.attached.clear();
+                    }
+                    let before = draft.editing.take().map(|editing| *editing.before);
+                    self.drafts.insert(place, before.unwrap_or_default());
+                    self.drafts.insert((question.project.clone(), session.clone()), draft);
+                }
+                if is_here {
+                    self.visit(&question.project, &session);
+                }
+            }
             (Err(why), About::Run(..)) => (self.started, self.notice) = (None, Some(why)),
             (Ok(_), About::Question(question)) => {
                 let draft = self.drafts.get_mut(&(question.project.clone(), question.session.clone()));
@@ -316,11 +357,22 @@ impl Window {
     }
 
     fn go(&mut self, ctx: &egui::Context, project: &str, session: &str) {
+        self.visit(project, session);
+        ctx.request_repaint();
+    }
+
+    fn visit(&mut self, project: &str, session: &str) {
         self.reader.open(project, session);
         self.close_page();
         self.marked = None;
         self.notice = None;
-        ctx.request_repaint();
+    }
+
+    fn consult(&mut self, place: (String, String), opinion: Opinion, is_confirmed: bool) {
+        self.notice = None;
+        self.marked = None;
+        self.drawn = None;
+        self.act(About::Opinion(place, opinion.clone()), move |home| acts::consult(home, &opinion, is_confirmed));
     }
 
     /// A chat exists once something is sent in it. Until then only the window knows it.
@@ -404,12 +456,16 @@ impl Window {
         }
     }
 
-    fn menu(&self, ui: &mut Ui, chat: &Chat) -> Option<Filing> {
-        let mut chosen = None;
+    fn menu_look(&self, ui: &mut Ui) {
         ui.set_min_width(230.0);
         ui.spacing_mut().button_padding = vec2(10.0, 6.0);
         ui.visuals_mut().widgets.hovered.weak_bg_fill = self.sky.line(0.12);
         ui.visuals_mut().widgets.active.weak_bg_fill = self.sky.line(0.2);
+    }
+
+    fn menu(&self, ui: &mut Ui, chat: &Chat) -> Option<Filing> {
+        let mut chosen = None;
+        self.menu_look(ui);
         let mut item = |key: &str, hint: &str, filing: Filing| {
             let button = Button::new(self.texts.get(key));
             let button = ui.add(if hint.is_empty() { button } else { button.shortcut_text(self.texts.get(hint)) });
@@ -499,6 +555,7 @@ impl Window {
                             self.started = Some((run.task.clone(), Instant::now()));
                             self.act(About::Run(place, run.clone()), move |home| acts::run(home, &run, true));
                         }
+                        Asked::Opinion(opinion) => self.consult(place, opinion, true),
                         Asked::Approval(task) => self.act(About::Other, move |home| acts::approve(home, &task)),
                     }
                 }
@@ -808,24 +865,50 @@ impl Window {
     }
 
     fn turn(&mut self, ui: &mut Ui, turn: &Turn, shown: &Shown, locals: &[String]) -> Rect {
-        let place = match turn.step {
-            // The user did not write what a step asks.
-            Some((step, total)) => {
-                let label = self.texts.with("step_of_total", &[("step", &step.to_string()), ("total", &total.to_string())]);
-                ui.label(RichText::new(label).font(look::strong(14.0)).color(self.sky.muted)).rect
+        let heading = |ui: &mut Ui, label: &str| ui.label(RichText::new(label).font(look::strong(14.0)).color(self.sky.muted)).rect;
+        let place = match (turn.step, &turn.review) {
+            // The user did not write what a step asks, nor what a review does.
+            (Some((step, total)), _) => {
+                heading(ui, &self.texts.with("step_of_total", &[("step", &step.to_string()), ("total", &total.to_string())]))
             }
-            None => self.asked(ui, turn),
+            (None, Some(review)) => heading(ui, self.texts.get(if review.is_critique { "role_critique" } else { "role_synthesize" })),
+            (None, None) => {
+                let (place, again) = self.asked(ui, turn);
+                match again {
+                    Some(Again::Edit) => self.edit(ui, turn, shown),
+                    Some(Again::Elsewhere) => self.branch(turn, shown),
+                    None => {}
+                }
+                place
+            }
         };
         if self.marked.as_deref() == Some(&turn.id) {
             ui.painter().rect_stroke(place, Rounding::same(16.0), Stroke::new(1.5_f32, self.sky.star));
         }
         ui.add_space(10.0);
+        let open = shown.open.clone().unwrap_or_default();
+        let is_waiting = self.pending.iter().any(|pending| matches!(&pending.about, About::Opinion(_, asked) if asked.task == turn.id));
+        let readers = if is_waiting { Vec::new() } else { readers(turn, &shown.voices) };
         for (at, answer) in turn.answers.iter().enumerate() {
-            if let Some(is_good) = self.answer(ui, answer, &format!("{}-{at}", turn.id), turn.plan.is_none(), locals) {
-                let attempt = (turn.answers.len() > 1).then(|| answer.id.clone());
-                let task = turn.id.clone();
-                self.act(About::Other, move |home| acts::judge(home, &task, attempt.as_deref(), is_good));
+            let own = if turn.answers.len() == 1 { &readers[..] } else { &[] };
+            match self.answer(ui, answer, &format!("{}-{at}", turn.id), turn.plan.is_none(), locals, own) {
+                Some(Heard::Verdict(is_good)) => {
+                    let attempt = (turn.answers.len() > 1).then(|| answer.id.clone());
+                    let task = turn.id.clone();
+                    self.act(About::Other, move |home| acts::judge(home, &task, attempt.as_deref(), is_good));
+                }
+                Some(Heard::Review(by)) => {
+                    let is_accepted = !costs(shown, std::slice::from_ref(&by));
+                    self.consult(open.clone(), Opinion { task: turn.id.clone(), by, is_critique: true }, is_accepted);
+                }
+                None => {}
             }
+        }
+        if turn.answers.len() > 1 && !readers.is_empty() {
+            self.consult_all(ui, turn, &readers, shown);
+        }
+        if let Some(review) = turn.review.as_ref().filter(|review| review.is_critique) {
+            self.fix(ui, turn, &review.turn, shown);
         }
         if let Some(plan) = &turn.plan {
             self.plan(ui, turn, plan, shown, locals);
@@ -836,6 +919,81 @@ impl Window {
         self.proposals(ui, turn);
         ui.add_space(20.0);
         place
+    }
+
+    /// Write a message again, in the field of the chat.
+    fn edit(&mut self, ui: &Ui, turn: &Turn, shown: &Shown) {
+        let Some(place) = shown.open.clone() else { return };
+        self.notice = None;
+        self.drafts.entry(place.clone()).or_default().edit(turn, &shown.voices);
+        let task = turn.id.clone();
+        self.act(About::Draft(place), move |home| acts::attached_to(home, &task));
+        ui.memory_mut(|memory| memory.request_focus(composer::field()));
+    }
+
+    fn branch(&mut self, turn: &Turn, shown: &Shown) {
+        let Some((project, session)) = shown.open.clone() else { return };
+        let task = turn.id.clone();
+        self.act(About::Branch(project.clone()), move |home| acts::branch(home, &project, &session, &task));
+    }
+
+    /// To have several answers reviewed at once, or put together.
+    fn consult_all(&mut self, ui: &mut Ui, turn: &Turn, readers: &[&Voice], shown: &Shown) {
+        let chosen = ui.horizontal(|ui| {
+            ui.add_space(28.0);
+            let critic = self.readers(ui, "review_with", "review_with_hint", readers).map(|by| (by, true));
+            critic.or(self.readers(ui, "combine_with", "combine_with_hint", readers).map(|by| (by, false)))
+        });
+        if let Some((by, is_critique)) = chosen.inner {
+            let is_accepted = !costs(shown, std::slice::from_ref(&by));
+            let place = shown.open.clone().unwrap_or_default();
+            self.consult(place, Opinion { task: turn.id.clone(), by, is_critique }, is_accepted);
+        }
+    }
+
+    /// Ask whoever gave the only answer to correct it. The review is already in the chat, so it is not sent twice.
+    fn fix(&mut self, ui: &mut Ui, review: &Turn, source: &str, shown: &Shown) {
+        let source = shown.turns.iter().find(|turn| turn.id == source);
+        let Some([answer]) = source.map(|turn| turn.answers.as_slice()) else { return };
+        if !review.answers.iter().any(|answer| answer.state == State::Done) {
+            return;
+        }
+        ui.horizontal(|ui| {
+            ui.add_space(28.0);
+            let fix = Button::new(RichText::new(self.texts.get("fix_answer")).font(look::strong(14.5)));
+            if ui.add(fix).on_hover_text(self.texts.get("fix_answer_hint")).clicked() {
+                let draft = self.drafts.entry(shown.open.clone().unwrap_or_default()).or_default();
+                draft.stop_editing();
+                draft.set_plan(false);
+                draft.folder = None;
+                draft.to = vec![answer.provider.clone()];
+                draft.model.clear();
+                draft.text = [draft.text.trim(), self.texts.get("fix_answer_prompt")].join("\n\n").trim().to_owned();
+                ui.memory_mut(|memory| memory.request_focus(composer::field()));
+            }
+        });
+    }
+
+    /// The menu with those who can read an answer, and the one that is chosen.
+    fn readers(&self, ui: &mut Ui, label: &str, hint: &str, readers: &[&Voice]) -> Option<String> {
+        let label = Button::new(RichText::new(self.texts.get(label)).font(look::text(13.0)).color(self.sky.muted)).frame(false);
+        let menu = egui::menu::menu_custom_button(ui, label, |ui| {
+            self.menu_look(ui);
+            let mut chosen = None;
+            for voice in readers {
+                let price = self.texts.get(if voice.is_paid { "paid_provider_short" } else { "local_free_short" });
+                let name = score::name_of(&voice.name);
+                let button = ui.add(Button::new(&name).shortcut_text(price));
+                button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{name}, {price}")));
+                if button.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                    chosen = Some(voice.name.clone());
+                    ui.close_menu();
+                }
+            }
+            chosen
+        });
+        menu.response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(self.texts.get(hint));
+        menu.inner.flatten()
     }
 
     /// What the models want to be remembered from this turn.
@@ -902,16 +1060,34 @@ impl Window {
         }
     }
 
-    fn asked(&self, ui: &mut Ui, turn: &Turn) -> Rect {
+    /// A question, and what the user wants to do again with it.
+    fn asked(&self, ui: &mut Ui, turn: &Turn) -> (Rect, Option<Again>) {
+        let mut again = None;
         let asked = Frame::none().fill(self.sky.surface).rounding(Rounding::same(16.0)).inner_margin(Margin::symmetric(18.0, 13.0)).show(
             ui,
             |ui| {
                 ui.set_width(ui.available_width());
                 ui.add(Label::new(RichText::new(&turn.asked).font(look::text(16.0))).wrap().selectable(true));
-                ui.label(RichText::new(score::when(turn.at)).font(look::text(12.5)).color(self.sky.muted));
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(score::when(turn.at)).font(look::text(12.5)).color(self.sky.muted));
+                    if !turn.is_question || turn.is_working() {
+                        return;
+                    }
+                    ui.add_space(6.0);
+                    let choices =
+                        [("edit_short", "edit_again_hint", Again::Edit), ("go_on_elsewhere", "go_on_elsewhere_hint", Again::Elsewhere)];
+                    for (label, hint, choice) in choices {
+                        let label =
+                            Button::new(RichText::new(self.texts.get(label)).font(look::text(13.0)).color(self.sky.muted)).frame(false);
+                        let button = ui.add(label).on_hover_cursor(CursorIcon::PointingHand);
+                        if button.on_hover_text(self.texts.get(hint)).clicked() {
+                            again = Some(choice);
+                        }
+                    }
+                });
             },
         );
-        asked.response.rect
+        (asked.response.rect, again)
     }
 
     fn approve(&mut self, task: String, agents: &[String], shown: &Shown) {
@@ -966,9 +1142,9 @@ impl Window {
         }
     }
 
-    /// An answer, and whether the user has just said that it was of use.
-    fn answer(&self, ui: &mut Ui, answer: &Answer, id: &str, can_judge: bool, locals: &[String]) -> Option<bool> {
-        let mut judged = None;
+    /// An answer, and what the user has just said of it.
+    fn answer(&self, ui: &mut Ui, answer: &Answer, id: &str, can_judge: bool, locals: &[String], readers: &[&Voice]) -> Option<Heard> {
+        let mut heard = None;
         let color = self.sky.voice(&answer.provider, locals);
         ui.horizontal(|ui| {
             let (place, _) = ui.allocate_exact_size(vec2(20.0, 22.0), Sense::hover());
@@ -990,7 +1166,10 @@ impl Window {
                 }
             }
             if can_judge && answer.state == State::Done {
-                judged = self.verdict(ui, answer.verdict.as_ref());
+                heard = self.verdict(ui, answer.verdict.as_ref()).map(Heard::Verdict);
+            }
+            if !readers.is_empty() {
+                heard = self.readers(ui, "review_with", "review_with_hint", readers).map(Heard::Review).or(heard.take());
             }
         });
         Frame::none().inner_margin(Margin { left: 28.0, bottom: 12.0, ..Margin::ZERO }).show(ui, |ui| {
@@ -1002,7 +1181,7 @@ impl Window {
                 prose::show(ui, &self.sky, id, &answer.said);
             }
         });
-        judged
+        heard
     }
 
     fn verdict(&self, ui: &mut Ui, known: Option<&Verdict>) -> Option<bool> {
@@ -1024,6 +1203,15 @@ impl Window {
         let (is_good, is_bad) = (say("helpful"), say("not_helpful"));
         (is_good || is_bad).then_some(is_good)
     }
+}
+
+/// Who can review the answers of a question: everybody who is there, but not whoever gave the only answer.
+fn readers<'a>(turn: &Turn, voices: &'a [Voice]) -> Vec<&'a Voice> {
+    let is_ready = turn.is_question && turn.step.is_none() && !turn.is_inherited && !turn.is_working();
+    let done: Vec<&Answer> = turn.answers.iter().filter(|answer| answer.state == State::Done && !answer.said.is_empty()).collect();
+    let is_own = |voice: &Voice| turn.answers.len() == 1 && turn.answers[0].provider == voice.name;
+    let is_enough = is_ready && !done.is_empty() && (done.len() > 1 || turn.answers.len() == 1);
+    voices.iter().filter(|voice| is_enough && voice.trouble.is_none() && !is_own(voice)).collect()
 }
 
 /// A chat is named after the moment it starts, until it has a title.
@@ -1156,6 +1344,40 @@ mod tests {
         let chats = [chat("garden", "2026-12-30 10:15"), chat("garden", "2026-12-30 10:15 2"), chat("choir", "2026-12-30 10:16")];
         assert_eq!(free_name("2026-12-30 10:15", "garden", chats.iter()), "2026-12-30 10:15 3");
         assert_eq!(free_name("2026-12-30 10:16", "garden", chats.iter()), "2026-12-30 10:16");
+    }
+
+    #[test]
+    fn whoever_answered_does_not_review_itself() {
+        let voice = |name: &str| Voice { name: name.into(), ..Voice::default() };
+        let voices = [voice("claude"), voice("mine"), Voice { trouble: Some("model_pref_offline"), ..voice("off") }];
+        let one = crate::data::one_turn("claude");
+        let names = |turn: &Turn| readers(turn, &voices).iter().map(|voice| voice.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&one), ["mine"]);
+        let two = Turn { answers: vec![one.answers[0].clone(), one.answers[0].clone()], ..one.clone() };
+        assert_eq!(names(&two), ["claude", "mine"]);
+        assert!(names(&Turn { step: Some((1, 2)), ..one.clone() }).is_empty() && names(&Turn { is_inherited: true, ..one }).is_empty());
+    }
+
+    /// A message that was sent again takes its settings to the new chat, and leaves in the first one what was being written there.
+    #[test]
+    fn what_was_being_written_comes_back_when_a_message_is_changed() {
+        let home = std::env::temp_dir().join(format!("chorastra-native-again-{}", std::process::id()));
+        let mut window = Window::new(Reader::start(home, || {}), Texts::of("en"), SKIES[0]);
+        let place = ("garden".to_owned(), "one".to_owned());
+        let voices = [Voice { name: "mine".into(), ..Voice::default() }];
+        let draft = window.drafts.entry(place.clone()).or_default();
+        draft.text = "half a thought".into();
+        draft.edit(&crate::data::one_turn("mine"), &voices);
+        assert_eq!((draft.text.as_str(), draft.to.as_slice()), ("how", ["mine".to_owned()].as_slice()));
+        let question = draft.question("garden", "one", &voices).unwrap();
+        assert_eq!(question.instead_of.as_deref(), Some("T-1"));
+        draft.stop_editing();
+        assert_eq!((draft.text.as_str(), draft.to.len()), ("half a thought", 0));
+        draft.edit(&crate::data::one_turn("mine"), &voices);
+        window.take(Ok(Reply::Branch("one-r2".into())), About::Question(question));
+        let new = &window.drafts[&("garden".to_owned(), "one-r2".to_owned())];
+        assert_eq!((new.text.as_str(), new.to.len(), new.editing.is_none()), ("", 1, true));
+        assert_eq!(window.drafts[&place].text, "half a thought");
     }
 
     #[test]

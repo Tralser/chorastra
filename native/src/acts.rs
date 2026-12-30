@@ -32,6 +32,17 @@ pub struct Question {
     /// The model of the only one it goes to, and how much to think. Empty is what is usual.
     pub model: String,
     pub effort: &'static str,
+    /// The turn that it takes the place of. It goes to a new chat, with what was said before that turn.
+    pub instead_of: Option<String>,
+}
+
+/// To have the answers of a turn read by somebody else.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Opinion {
+    pub task: String,
+    pub by: String,
+    /// Look for errors, or put several answers together.
+    pub is_critique: bool,
 }
 
 /// The steps of a plan to run.
@@ -103,6 +114,8 @@ pub enum Reply {
     },
     /// How a project works, as it is now, and why something was refused.
     Rules(Box<Rules>, Vec<String>),
+    /// The new chat that goes on from another one.
+    Branch(String),
 }
 
 /// A change in how a project works.
@@ -135,6 +148,65 @@ fn told<T>(home: &Path, answer: ApiAnswer<T>) -> Result<T, String> {
 
 /// Send a question. It goes on by itself, also when the window closes; the answer here is whether it was accepted.
 pub fn send(home: &Path, question: &Question, is_confirmed: bool) -> Answer {
+    // Until the user accepts what it costs there is no new chat.
+    let is_asked_first = !is_confirmed && (question.folder.is_some() || question.is_plan);
+    let Some(turn) = question.instead_of.as_ref().filter(|_| !is_asked_first) else { return ask(home, question, is_confirmed) };
+    let session = split(home, &question.project, &question.session, turn, false)?;
+    match ask(home, &Question { session: session.clone(), ..question.clone() }, is_confirmed) {
+        Ok(Reply::Done) => Ok(Reply::Branch(session)),
+        other => {
+            // Nothing was said in it.
+            let _ = file(home, &question.project, &session, json!({"estado": "eliminado"}));
+            other
+        }
+    }
+}
+
+/// Go on from a turn in a new chat. The one it comes from stays as it is.
+pub fn branch(home: &Path, project: &str, session: &str, turn: &str) -> Answer {
+    split(home, project, session, turn, true).map(Reply::Branch)
+}
+
+fn split(home: &Path, project: &str, session: &str, turn: &str, is_included: bool) -> Result<String, String> {
+    let asked = json!({"project": project, "session": session, "task": turn, "include": is_included});
+    let made = told(home, api::projects::fork(home, &object(asked)))?;
+    let name = word(&made["session"]);
+    // Without a title, the program names it after the moment when the first chat began.
+    if let Some(end) = made["title"].as_str().and_then(|title| title.strip_prefix(session)) {
+        let db = told(home, api::open_session(home))?.db;
+        let turns = crate::chats::turns(&db, project, session).unwrap_or_default();
+        let first = turns.first().and_then(|turn| turn.row[3].text().trim().lines().next()).unwrap_or(session);
+        let title = first.chars().take(64).collect::<String>() + end;
+        file(home, project, &name, json!({"title": title}))?;
+    }
+    Ok(name)
+}
+
+/// The files and images that went with a question.
+pub fn attached_to(home: &Path, turn: &str) -> Answer {
+    let session = told(home, api::open_session(home))?;
+    let rows = session.db.query("SELECT meta FROM tasks WHERE id=?", &[turn.into()]).map_err(|error| error.to_string())?;
+    let about: Value = rows.first().and_then(|row| serde_json::from_str(row[0].text()).ok()).unwrap_or_default();
+    let images = about["images"].as_array().into_iter().flatten();
+    let images = images.map(|one| Attachment { id: word(&one["sha256_16"]), name: word(&one["name"]), is_image: true });
+    let files = about["context_refs"].as_array().into_iter().flatten().filter_map(|one| {
+        // The ones that the program found by itself are not kept in a folder with their own mark.
+        let path = PathBuf::from(one["path"].as_str()?);
+        let id = one["sha256_16"].as_str().filter(|id| path.parent().is_some_and(|folder| folder.ends_with(id)))?;
+        Some(Attachment { id: id.into(), name: path.file_name()?.to_string_lossy().into(), is_image: false })
+    });
+    Ok(Reply::Attached(images.chain(files).collect(), Vec::new()))
+}
+
+/// Ask somebody else about the answers of a turn, without saying who wrote them.
+pub fn consult(home: &Path, opinion: &Opinion, is_confirmed: bool) -> Answer {
+    let op = if opinion.is_critique { "critique" } else { "synthesize" };
+    let args = json!({"tarea": opinion.task, "op": op, "by": opinion.by});
+    let asked = json!({"id": "follow", "args": args, "confirm": is_confirmed});
+    outcome(home, &told(home, listed::run(home, &object(asked)))?)
+}
+
+fn ask(home: &Path, question: &Question, is_confirmed: bool) -> Answer {
     let asked = asked(question, is_confirmed);
     let answer = if question.folder.is_some() || question.is_plan {
         listed::run(home, &asked)
@@ -145,7 +217,7 @@ pub fn send(home: &Path, question: &Question, is_confirmed: bool) -> Answer {
 }
 
 fn asked(question: &Question, is_confirmed: bool) -> Map<String, Value> {
-    let Question { project, session, text, to, attached, folder, edits, is_plan, model, effort } = question;
+    let Question { project, session, text, to, attached, folder, edits, is_plan, model, effort, instead_of: _ } = question;
     let chosen = |value: &str| Some(value.to_owned()).filter(|value| !value.is_empty());
     let (model, effort) = (chosen(model), chosen(effort));
     let mode = edits.map(|edits| if edits { "edit" } else { "ask" });
@@ -570,6 +642,57 @@ mod tests {
         let first = wait_for(&home, "SELECT id FROM tasks WHERE objective='Say two'");
         assert!(matches!(judge(&home, &first, None, false), Ok(Reply::Done)));
         assert_eq!(count("SELECT id FROM tasks WHERE json_extract(meta, '$.verdict')='rechazada'"), 1);
+        std::fs::remove_dir_all(place).unwrap();
+    }
+
+    /// Another model reads an answer, and a message that is written again goes on in a chat of its own with its file.
+    #[test]
+    #[ignore = "CHORASTRA_TEST_COMMAND has to name the program that sends"]
+    fn an_answer_is_reviewed_and_a_message_is_changed_in_a_new_chat() {
+        let (place, home, _) = start("again");
+        let note = place.join("note.md");
+        std::fs::write(&note, "water at seven").unwrap();
+        let Ok(Reply::Attached(attached, _)) = attach(&home, &[note]) else { panic!("not kept") };
+        let ask = |text: &str, attached: &[Attachment]| Question {
+            project: "garden".into(),
+            session: "one".into(),
+            text: text.into(),
+            to: vec!["mine".into()],
+            attached: attached.to_vec(),
+            ..Question::default()
+        };
+        let done = |text: &str| wait_for(&home, &format!("SELECT id FROM tasks WHERE status='completed' AND objective LIKE '{text}'"));
+        assert!(matches!(send(&home, &ask("first", &[]), true), Ok(Reply::Done)));
+        done("first");
+        assert!(matches!(send(&home, &ask("second", &attached), true), Ok(Reply::Done)));
+        let second = done("second");
+
+        let opinion = Opinion { task: second.clone(), by: "mine".into(), is_critique: true };
+        assert!(matches!(consult(&home, &opinion, false), Ok(Reply::Confirm { .. })));
+        assert!(matches!(consult(&home, &opinion, true), Ok(Reply::Done)));
+        assert!(wait_for(&home, "SELECT objective FROM tasks WHERE status='completed' AND kind='critique'").ends_with(&second));
+
+        let Ok(Reply::Attached(again, _)) = attached_to(&home, &second) else { panic!("not found") };
+        assert_eq!(again, attached);
+        let changed = Question { instead_of: Some(second.clone()), ..ask("better", &again) };
+        let Ok(Reply::Branch(session)) = send(&home, &changed, true) else { panic!("not sent") };
+        done("better");
+        let told = |session: &str| {
+            let db = crate::db::Db::open(&home.join("chorastra.db"), 1000).unwrap();
+            crate::chats::turns(&db, "garden", session).unwrap().iter().map(|turn| turn.row[3].text().to_owned()).collect::<Vec<_>>()
+        };
+        assert_eq!((told(&session), told("one").len()), (vec!["first".to_owned(), "better".into()], 3));
+        let Ok(Reply::Branch(session)) = branch(&home, "garden", "one", &second) else { panic!("not split") };
+        assert_eq!(told(&session), ["first", "second"]);
+        let titles = wait_for(&home, "SELECT group_concat(title, ', ') FROM session_meta");
+        assert_eq!(titles, "first · rama 2, first · rama 3");
+
+        // One that is refused does not leave an empty chat in the list.
+        let wrong = Question { to: vec!["nobody".into()], ..changed };
+        assert!(send(&home, &wrong, true).is_err());
+        let db = crate::db::Db::open(&home.join("chorastra.db"), 1000).unwrap();
+        assert_eq!(db.query("SELECT session FROM session_meta WHERE estado='eliminado'", &[]).unwrap().len(), 1);
+        drop(db);
         std::fs::remove_dir_all(place).unwrap();
     }
 

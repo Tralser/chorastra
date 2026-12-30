@@ -129,6 +129,12 @@ pub struct Turn {
     pub id: String,
     pub at: f64,
     pub asked: String,
+    /// The user asked it, and it can be asked again in another way.
+    pub is_question: bool,
+    /// It comes from the chat that this one is a branch of.
+    pub is_inherited: bool,
+    /// It is about the answers of another turn.
+    pub review: Option<About>,
     /// It worked in a copy of a folder, and left changes to review.
     pub is_agent: bool,
     /// It only proposed what to do, and waits for leave to do it.
@@ -142,6 +148,14 @@ pub struct Turn {
     pub step: Option<(i64, usize)>,
     pub answers: Vec<Answer>,
     pub proposals: Vec<Proposal>,
+}
+
+/// What a model did with the answers of a turn.
+#[derive(Clone, PartialEq, Debug)]
+pub struct About {
+    pub turn: String,
+    /// It looks for errors, and does not put the answers together.
+    pub is_critique: bool,
 }
 
 /// Someone who can answer.
@@ -398,11 +412,20 @@ fn turns_of(list: &Value) -> Vec<Turn> {
 }
 
 fn turns_at(list: &[Value], now: f64) -> Vec<Turn> {
+    // The program names what it reviews at the end of the title.
+    let review = |turn: &Value| {
+        let is_critique = turn["kind"] == "critique";
+        let source = turn["objective"].as_str()?.rsplit(' ').next()?.to_owned();
+        (is_critique || turn["kind"] == "synthesize").then_some(About { turn: source, is_critique })
+    };
     let turn = |turn: &Value| Turn {
         id: text(&turn["id"]),
         at: turn["created_at"].as_f64().unwrap_or_default(),
         // The plan that was approved is already in the turn before.
         asked: text(&turn["objective"]).split("\n\nApproved plan:\n").next().unwrap_or_default().to_owned(),
+        is_question: turn["kind"] == "ask" || turn["kind"] == "council",
+        is_inherited: turn["from_session"].is_string(),
+        review: review(turn),
         is_agent: turn["kind"] == "agent",
         is_proposal: turn["kind"] == "agent" && turn["status"] == "completed" && turn["orq"]["modo"] != "edicion",
         fate: fate_of(&turn["orq"]),
@@ -556,6 +579,14 @@ impl Surroundings for Around {
     }
 }
 
+/// A question with one answer.
+#[cfg(test)]
+pub fn one_turn(provider: &str) -> Turn {
+    let answer = serde_json::json!({"id": "A-1", "provider": provider, "status": "succeeded", "output": "so"});
+    let turn = serde_json::json!({"id": "T-1", "kind": "ask", "objective": "how", "created_at": 1.0, "attempts": [answer]});
+    turns_at(&[turn], 2.0).remove(0)
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -616,6 +647,20 @@ mod tests {
         one["memoria"] = json!([{"id": 1, "state": "proposed"}, {"id": 2, "state": "active"}, {"id": 3, "state": "rejected"}]);
         let kept: Vec<_> = turns_at(&[one], 2.0)[0].proposals.iter().map(|note| (note.id, note.is_kept)).collect();
         assert_eq!(kept, [(1, None), (2, Some(true)), (3, Some(false))]);
+    }
+
+    #[test]
+    fn a_review_knows_what_it_is_about() {
+        let list = [
+            turn("T-1", "ask", "how", 1.0, "succeeded", json!({})),
+            turn("T-2", "critique", "Critique of T-1", 2.0, "succeeded", json!({})),
+            turn("T-3", "synthesize", "Síntesis de T-1", 3.0, "succeeded", json!({})),
+            turn("T-4", "council", "why", 4.0, "succeeded", json!({})),
+        ];
+        let turns = turns_at(&list, 5.0);
+        assert_eq!(turns.iter().map(|turn| turn.is_question).collect::<Vec<_>>(), [true, false, false, true]);
+        let about = |is_critique| Some(About { turn: "T-1".into(), is_critique });
+        assert_eq!(turns.into_iter().map(|turn| turn.review).collect::<Vec<_>>(), [None, about(true), about(false), None]);
     }
 
     #[test]

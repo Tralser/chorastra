@@ -3057,5 +3057,16 @@
   "notes_none": "Este proyecto aún no recuerda nada.",
   "knowledge_about": "Con cada pregunta van las partes que tengan que ver con ella. El proyecto guarda su propia copia de cada archivo.",
   "knowledge_add": "Añadir archivos",
-  "knowledge_remove_about": "Se borra la copia del proyecto. Tu archivo sigue donde está."
+  "knowledge_remove_about": "Se borra la copia del proyecto. Tu archivo sigue donde está.",
+  "editing_message": "Cambias un mensaje enviado. Sigue en un chat nuevo, y este queda como está.",
+  "edit_again_hint": "Cambia el mensaje y vuelve a preguntar, en un chat nuevo.",
+  "go_on_elsewhere": "Seguir en otro chat",
+  "go_on_elsewhere_hint": "Un chat nuevo que sabe todo hasta aquí. Este queda como está.",
+  "review_with": "Revisar con…",
+  "review_with_hint": "Otra IA busca errores y omisiones, sin saber quién respondió.",
+  "combine_with": "Unir con…",
+  "combine_with_hint": "Una IA junta las respuestas y explica cómo resuelve lo que se contradice.",
+  "fix_answer": "Corregir la respuesta",
+  "fix_answer_hint": "Prepara el mensaje para quien respondió. Lo envías tú.",
+  "fix_answer_prompt": "Corrige tu respuesta con lo que dice la revisión. Si la revisión se equivoca en algo, dilo."
 }

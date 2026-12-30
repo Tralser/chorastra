@@ -3057,5 +3057,16 @@
   "notes_none": "Nothing is remembered in this project yet.",
   "knowledge_about": "The parts that have to do with what you ask go with each question. The project keeps its own copy of each file.",
   "knowledge_add": "Add files",
-  "knowledge_remove_about": "The copy of the project is deleted. Your file stays where it is."
+  "knowledge_remove_about": "The copy of the project is deleted. Your file stays where it is.",
+  "editing_message": "You are changing a message that was sent. It goes on in a new chat, and this one stays as it is.",
+  "edit_again_hint": "Change the message and ask again, in a new chat.",
+  "go_on_elsewhere": "Continue in another chat",
+  "go_on_elsewhere_hint": "A new chat that knows everything up to here. This one stays as it is.",
+  "review_with": "Review with…",
+  "review_with_hint": "Another AI looks for errors and omissions, without knowing who answered.",
+  "combine_with": "Combine with…",
+  "combine_with_hint": "One AI puts the answers together and explains how it settles what they disagree on.",
+  "fix_answer": "Fix the answer",
+  "fix_answer_hint": "Prepares the message for whoever answered. You send it.",
+  "fix_answer_prompt": "Fix your answer with what the review says. If the review is wrong about something, say so."
 }

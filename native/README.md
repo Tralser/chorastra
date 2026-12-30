@@ -23,6 +23,10 @@ With Plan, whoever you choose proposes the steps and who does each one. Change t
 nothing runs. A step that failed can be tried again without repeating the others. Say whether an answer was helpful, and Auto
 will choose better.
 
+Have an answer reviewed by somebody else, who does not know who wrote it, and prepare the correction with one press. Several
+answers can also be put together. Edit a message that was sent, or go on from any question in another chat: both open a new
+chat, and the first one stays as it is.
+
 Press the name of a project to choose who makes its plans and who does the steps, what agents may do, and from how many
 tokens to ask first. Its instructions, the files that it knows and its notes are there too, with what the models propose to
 remember, and the chats that were archived or thrown away. The menu of a chat, also with the right button, renames it, pins

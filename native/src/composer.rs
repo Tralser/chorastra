@@ -10,7 +10,7 @@ use eframe::egui::{
 };
 
 use crate::acts::{Attachment, Question};
-use crate::data::{Shown, Voice};
+use crate::data::{Shown, Turn, Voice};
 use crate::look::{self, Sky};
 use crate::messages::Texts;
 use crate::score::name_of;
@@ -39,6 +39,14 @@ pub struct Draft {
     /// The model of the only one chosen, and how much to think. Empty is what is usual.
     pub model: String,
     pub effort: &'static str,
+    /// The message that was sent and is being written again.
+    pub editing: Option<Editing>,
+}
+
+pub struct Editing {
+    pub turn: String,
+    /// What was being written before, to come back to it.
+    pub before: Box<Draft>,
 }
 
 /// How much to think, with its text.
@@ -80,7 +88,8 @@ impl Draft {
         let model = if self.models(voices).contains(&self.model) { self.model.clone() } else { String::new() };
         let effort = if self.can_think(voices) { self.effort } else { "" };
         let (project, session, text) = (project.into(), session.into(), text.into());
-        Ok(Question { project, session, text, to, attached, folder, edits, is_plan, model, effort })
+        let instead_of = self.editing.as_ref().map(|editing| editing.turn.clone());
+        Ok(Question { project, session, text, to, attached, folder, edits, is_plan, model, effort, instead_of })
     }
 
     /// The models to choose from. A council, a duel and a plan go with the usual one of each.
@@ -95,6 +104,26 @@ impl Draft {
         let is_paid = |name: &String| voices.iter().any(|voice| voice.is_paid && voice.name == *name);
         let is_duel = self.is_council && self.folder.is_some();
         !self.is_plan && !is_duel && if self.to.is_empty() { voices.iter().any(|voice| voice.is_paid) } else { self.to.iter().any(is_paid) }
+    }
+
+    /// Write a message again. Its first answerers are still chosen.
+    pub fn edit(&mut self, turn: &Turn, voices: &[Voice]) {
+        self.stop_editing();
+        let is_known = |name: &&String| voices.iter().any(|voice| voice.name == **name);
+        let to: Vec<String> = turn.answers.iter().map(|answer| &answer.provider).filter(is_known).cloned().collect();
+        let model = turn.answers.first().map(|answer| answer.model.clone()).unwrap_or_default();
+        let before = Box::new(std::mem::take(self));
+        let editing = Some(Editing { turn: turn.id.clone(), before });
+        *self = Self { text: turn.asked.clone(), is_council: to.len() > 1, to, model, editing, ..Self::default() };
+        if !self.models(voices).contains(&self.model) {
+            self.model.clear();
+        }
+    }
+
+    pub fn stop_editing(&mut self) {
+        if let Some(editing) = self.editing.take() {
+            *self = *editing.before;
+        }
     }
 
     /// Whether the question that was sent is the one that is still written here.
@@ -195,7 +224,19 @@ impl Composer<'_> {
         let is_dropping = ui.input(|input| !input.raw.hovered_files.is_empty());
         // Enter sends, and with Shift it starts a new line.
         let is_writing = ui.memory(|memory| memory.has_focus(field()));
+        if draft.editing.is_some() && self.cost.is_none() {
+            let is_left = ui.horizontal(|ui| {
+                ui.label(RichText::new(self.texts.get("editing_message")).font(look::text(14.0)).color(self.sky.muted));
+                let cancel = RichText::new(self.texts.get("cancel")).font(look::strong(14.0));
+                ui.add(Button::new(cancel).frame(false)).on_hover_cursor(CursorIcon::PointingHand).clicked()
+            });
+            if is_left.inner {
+                draft.stop_editing();
+            }
+            ui.add_space(4.0);
+        }
         let is_enter = is_writing && ui.input_mut(|input| !input.modifiers.any() && input.consume_key(Modifiers::NONE, Key::Enter));
+        let mut is_escape = false;
         ScrollArea::vertical().id_salt("message-lines").max_height(168.0).show(ui, |ui| {
             let hint = match (draft.is_plan, &draft.folder) {
                 (true, _) => "prompt_plan",
@@ -216,10 +257,15 @@ impl Composer<'_> {
                 label: Some(self.texts.get("message").to_owned()),
                 ..WidgetInfo::text_edit(true, "", &draft.text)
             });
+            // Escape takes the keyboard away from the field before anybody else sees it.
+            is_escape = edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Escape));
             if is_dropping {
                 ui.painter().rect_stroke(edit.rect, Rounding::same(7.0), Stroke::new(2.0_f32, self.sky.star));
             }
         });
+        if is_escape && self.cost.is_none() {
+            draft.stop_editing();
+        }
         if let Some((title, preview)) = self.cost {
             return self.ask_cost(ui, title, preview).map(Act::Spend);
         }
