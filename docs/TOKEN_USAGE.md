@@ -5,7 +5,7 @@ Figures in this guide come from one machine in December 2026, with small samples
 ## How usage is measured
 
 Usage data comes from `.state/chorastra.db`, which records the token counts reported by each client. You can
-regenerate the tables locally with `python -B -m chorastra usage` or `chorastra usage --by model`. None of
+regenerate the tables locally with `chorastra usage` or `chorastra usage --by model`. None of
 the tables in this section spent extra commercial tokens; the direct-work, permission-mode and cache figures come from
 short test calls.
 
@@ -50,7 +50,7 @@ Main findings, from the first round of measurements:
 - **Resuming costs more than a fresh turn.** Resuming a session in `agy` cost 17.5K input tokens versus 13.9K
   for a new query.
 - **Chorastra's own context is bounded.** The memory brief weighs ~810 tokens (3,241 characters), layered session
-  history uses three explicit budgets (`chorastra/layers.py`: `economic` = 2 recent turns × 1,200 chars + 800-char
+  history uses three explicit budgets (`economic` = 2 recent turns × 1,200 chars + 800-char
   summary + 1 retrieved older turn; `normal` = 4 × 3,000 + 1,500 + 2 retrieved; `deep` = 8 × 8,000 + 3,000 + 4
   retrieved), and `--find` context is capped at 60,000 characters (largest recorded prompt: 22,360 characters).
 

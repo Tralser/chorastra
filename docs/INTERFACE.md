@@ -1,6 +1,6 @@
 # Interface
 
-`chorastra app` (or `chorastra ui`) opens the web interface (`chorastra/ui_v2.html` and `ui_v2.js`),
+`chorastra app` (or `chorastra ui`) opens the web interface (`rust/assets/ui_v2.html` and its scripts),
 where you can run chats, councils, plans, agents, and project settings without a terminal. The previous
 Console (`Consola`) view remains available at `/clasica` via the chat `⋯` menu under Open classic view (`Abrir la vista clásica`).
 
@@ -82,7 +82,7 @@ The **Quotas** panel displays a moon and a pace bar for each plan, a **Check now
 
 ## Security
 
-The `Ctrl+K` command palette routes actions through a single validated catalog (`chorastra/ui_cmds.py`) executed via `POST /api/run`. The main interface also calls dedicated endpoints (`/api/ask`, `/api/agent`, `/api/apply`, `/api/discard`, `/api/pruebas`, `/api/project-init`, `/api/provider-setup`, `/api/settings`, and `/api/project-bundle/import`). Commands never go through a shell: options are passed as `--flag=value` and positional arguments come after `--` (including in `ui_agent.agent_argv`), so text starting with `-` is never parsed as an option.
+The `Ctrl+K` command palette routes actions through a single validated catalog (`rust/assets/commands.json`) executed via `POST /api/run`. The main interface also calls dedicated endpoints (`/api/ask`, `/api/agent`, `/api/apply`, `/api/discard`, `/api/pruebas`, `/api/project-init`, `/api/provider-setup`, `/api/settings`, and `/api/project-bundle/import`). Commands never go through a shell: options are passed as `--flag=value` and positional arguments come after `--`, so text starting with `-` is never parsed as an option.
 
 Tasks, attempts, projects, and sessions are validated with closed regular expressions, folders must exist, and providers come from the registry. `/api/dirs` lists only subfolders, excludes those starting with `.`, and rejects protected or credential directories. Commands that write outside normal chat state — such as `handoff --write`, `delegate`, `apply`, `discard`, `commit-task`, and `init` folder setup — require explicit confirmation with a preview before running (`map --write` and `chat --export` stay excluded from `/api/run`, while chat export uses a sanitized browser download).
 

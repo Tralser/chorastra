@@ -1,6 +1,6 @@
 # Chorastra App Quick Guide
 
-From a clone of the repository, run `python -m chorastra app` (or install locally with `pip install .` and run `chorastra app`). On systems without Microsoft Edge, run `python -m chorastra ui --open` to open Chorastra in your browser. You can switch between English and Spanish in **Settings → Language and version** or via `python -m chorastra settings language en|es`.
+[Install Chorastra](../README.md#quick-start) and run `chorastra app`. On systems without Microsoft Edge, run `chorastra ui --open` to open Chorastra in your browser. You can switch between English and Spanish in **Settings → Language and version** or via `chorastra settings language en|es`.
 
 The sidebar brings together projects and chats. Each project has its own brief, instructions, and memory shared across its chats. A new chat offers four starting points (ask, compare opinions, plan, or change files) and takes its title from your first message; use **Rename** in the `⋯` menu to change it. In a narrow window, open the sidebar with the menu button next to the title.
 
@@ -31,10 +31,9 @@ Each row has one button that takes you to the exact place. **Not now** takes the
 - **Agent.** Switch to **Agent**, choose the folder under **in …**, and write the task. In edit mode, the agent works in a copy. **Review changes** opens the **Changes** tab in the right panel. Each card starts collapsed with the number of added and removed lines. Expand it to see the green and red lines and select files or blocks. **Apply selection** requires confirmation. Close the panel with **×** or **Ctrl+B**.
 - **Duel.** In **Agent**, open **with** and choose **Duel**, then two or three agents. Each one does the whole task in its own copy, so a duel spends quota on every one of them. The card compares tests, files, lines, tokens and time. With a test command set, Chorastra suggests the smallest change that passes. **Choose this one** records your choice and opens its changes; nothing reaches your folder until you apply them.
 - **Proposed changes in chat.** Open the file summary in the turn, in **Threads**, or — if the chat does not have an agent copy — in **Changes**. Each file appears once. Its **Before** and **After** blocks are shown as diffs and share a total of added and removed lines. **Full file** indicates that the model delivered the entire content, without a previous version to compare against.
-- **Codex as agent.** Open Chorastra (`python -m chorastra app`, or create a Windows shortcut with `python -m chorastra app --shortcut`) and choose **Codex** under **Agent**. Select **Edit** in settings if you want it to write to the copy; in the other modes it delivers a proposal. Choose Codex explicitly to use its quota.
+- **Codex as agent.** Open Chorastra (`chorastra app`, or create a Windows shortcut with `chorastra app --shortcut`) and choose **Codex** under **Agent**. Select **Edit** in settings if you want it to write to the copy; in the other modes it delivers a proposal. Choose Codex explicitly to use its quota.
 - **Test.** Save the command as a JSON list and the timeout in **Settings → Project tests**. You can accept the unittest suggestion when it appears. Click **Test copy** in **Changes** before applying. After applying, click **Test real folder** in the turn or in the review. Open **Test output** to see the end of the run.
 - **Commit.** After applying, open **Commit**, edit the proposed message, and click **Review commit**. Review the branch, the files, and the tests before confirming. The commit stays local; Chorastra never pushes.
-- **Restart.** If you applied Python changes to Chorastra itself, click **Restart** in the review. The app tests the real folder and reloads automatically in the same window. If tests fail, you can review their output or confirm **Restart anyway**. (Create the Windows shortcut with `python -m chorastra app --shortcut` if you want to launch it from your desktop.)
 - **Direct work.** When the files a task needs fit in one message, Claude, Codex and Gemini answer with the whole plan or edit in a single call, which spends far fewer tokens than exploring the folder. If that is not enough, the turn explains why, and sending the task again uses the full agent. From the command line, `--full-agent` starts with it. Set `"agent_direct": false` in `config.json` to always use the full agent.
 - **Permissions.** Open **Settings** (`Ctrl+,`). **Ask** asks for confirmation per step. **Read** allows inspection. **Edit** allows changes in the copy. **Plan** only prepares the proposal. There you can also change the orchestrator chain and the executors.
 
@@ -63,7 +62,7 @@ In **Settings → Safety copies** you can make one now or go back to an earlier 
 
 Chorastra never edits Claude's settings, so you turn it on yourself:
 
-1. Install the command so it works from any folder. Use an editable install, so the status line and the app share the same data folder: run `pip install -e .` in your clone of the repository.
+1. [Install Chorastra](../README.md#quick-start), so that the `chorastra` command works from any folder.
 2. Add this to your user settings file for Claude Code (`~/.claude/settings.json`; create the file if it does not exist, and keep any other keys it has):
 
    ```json

@@ -5,8 +5,7 @@
 <p align="center">
   <a href="https://github.com/Tralser/chorastra/actions/workflows/tests.yml"><img src="https://github.com/Tralser/chorastra/actions/workflows/tests.yml/badge.svg?branch=main" alt="Tests"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-c9a45c" alt="License: Apache-2.0"></a>
-  <img src="https://img.shields.io/badge/python-3.15%2B-5ad2c6" alt="Python 3.15 or later">
-  <img src="https://img.shields.io/badge/dependencies-none-5ad2c6" alt="No third-party dependencies">
+  <img src="https://img.shields.io/badge/built%20with-Rust-5ad2c6" alt="Built with Rust">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-8a93a6" alt="Windows and Linux">
   <img src="https://img.shields.io/badge/status-early-f0b046" alt="Status: early">
 </p>
@@ -26,8 +25,8 @@
 each piece of work to Claude, Codex, Gemini or a model on your own machine. It keeps the project's memory across
 all of them, and it estimates what a call will cost before you send it.
 
-It runs on your computer, uses each provider's official client with your own sign-in, and needs no API keys and
-no third-party Python packages (standard library only).
+It runs on your computer, uses each provider's official client with your own sign-in, and needs no API keys. It is
+one native program written in Rust, with nothing else to install.
 
 ## Our goal
 
@@ -76,7 +75,7 @@ things we haven't found together in one place:
 | **Cost before you send** | You see the overhead of each provider and the size of your context before a single token is spent. |
 | **Coordination at zero tokens** | Routing, memory selection and diffs are plain code. Models are used only for the work itself. |
 | **Rules first** | Respecting each provider's terms and limits is a design rule, not an afterthought. |
-| **Small and local** | No server, no telemetry, no Python packages: one folder on your computer. |
+| **Small and local** | No server and no telemetry: one native program of about 7 MB and one folder with your data. |
 
 ## Features
 
@@ -141,7 +140,7 @@ calls as reported input tokens minus the estimated prompt:
 | Gemini, through Antigravity | ~13,300 | 49 |
 
 These are medians from one machine in December 2026. Some samples are small, and clients change. Run
-`python -m chorastra models` to see the figures for your own calls. [Token usage](docs/TOKEN_USAGE.md) explains
+`chorastra models` to see the figures for your own calls. [Token usage](docs/TOKEN_USAGE.md) explains
 how they are measured and what Chorastra does to lower them.
 
 Agents are where it adds up, because a client resends the conversation at every step. When the files a task needs fit
@@ -151,61 +150,39 @@ from about 65,600 to 14,600. Larger tasks still use the client's full agent.
 
 ## Quick start
 
-Install [Python 3.15](https://www.python.org/downloads/) and Git, then install Chorastra directly from GitHub.
+Chorastra is one native program. Build it from source with [Rust](https://rustup.rs) 1.88 or later and Git.
 
 **Windows (PowerShell)**
 
 ```powershell
-py -3.15 -m pip install git+https://github.com/Tralser/chorastra
+cargo install --locked --git https://github.com/Tralser/chorastra
 chorastra setup
+chorastra app --shortcut   # optional: adds a desktop shortcut
 chorastra app
 ```
-
-Use `chorastra app --shortcut` to create a desktop shortcut with the Chorastra icon. If the
-`chorastra` command is missing from PATH, use `py -3.15 -m chorastra` in its place.
 
 **Linux**
 
 ```bash
-python3.15 -m venv ~/.venvs/chorastra
-. ~/.venvs/chorastra/bin/activate
-python3.15 -m pip install git+https://github.com/Tralser/chorastra
+sudo apt install libsqlite3-dev   # the only library it needs, under this name on Debian and Ubuntu
+cargo install --locked --git https://github.com/Tralser/chorastra
 chorastra setup
 chorastra ui --open
 ```
 
-The Linux example uses a virtual environment so it works with system-managed Python installations.
-On Windows, you can also install into a virtual environment by running `py -3.15 -m venv .venv`
-and replacing `py -3.15` with `.\.venv\Scripts\python.exe`. Use that Python with `-m chorastra` or run
-`.\.venv\Scripts\chorastra.exe` directly.
+**Windows installer.** The
+[Windows installer workflow](https://github.com/Tralser/chorastra/actions/workflows/windows-installer.yml) builds an
+installer on every change, installs it, tests it, and keeps it as a downloadable artifact. It needs neither Rust nor
+administrator rights. To build your own, run `python packaging/windows/build.py` and compile
+`packaging/windows/chorastra.iss` with [Inno Setup](https://jrsoftware.org/isinfo.php).
 
-A pip installation stores its data and `config.json` in `%LOCALAPPDATA%\Chorastra` on Windows or
-`~/.local/share/chorastra` on Linux. On Linux, an absolute `XDG_DATA_HOME` takes precedence. Set
-`CHORASTRA_HOME` to choose a different folder. Paid providers are off by default.
+Your data and `config.json` are stored in `%LOCALAPPDATA%\Chorastra` on Windows or `~/.local/share/chorastra` on Linux,
+where an absolute `XDG_DATA_HOME` takes precedence. Set `CHORASTRA_HOME` to choose a different folder. A program that
+runs from inside a clone of this repository uses the clone's `.state/` folder instead. Paid providers are off by default.
 
-Use `chorastra app --shortcut` to create a Windows desktop shortcut. Projects linked to external
-directories use their saved locations. When upgrading older agent and plan history, Chorastra takes
-an SQLite backup next to your database before updating the metadata.
-
-Switch the interface and number formatting between English and Spanish in **Settings** or with `chorastra settings language en|es`, and check your version with
-`chorastra --version`. See [Changes](CHANGES.md) for the features included in each version.
-
-**Alternative: run from a checkout**
-
-```bash
-git clone https://github.com/Tralser/chorastra.git
-cd chorastra
-python -m chorastra setup
-python -m chorastra app  # Windows; use python -m chorastra ui --open on Linux
-```
-
-Use a Python 3.15 interpreter for these commands. A source checkout keeps its state in its local `.state/` folder.
-
-**Windows installer.** `python packaging/windows/build.py` creates a folder that runs on computers without Python, and
-[Inno Setup](https://jrsoftware.org/isinfo.php) turns it into an installer with `packaging/windows/chorastra.iss`. It
-needs no administrator rights. The
-[Windows installer workflow](https://github.com/Tralser/chorastra/actions/workflows/windows-installer.yml) builds one,
-installs it, tests it, and keeps it as a downloadable artifact.
+Switch the interface and number formatting between English and Spanish in **Settings** or with
+`chorastra settings language en|es`, and check your version with `chorastra --version`. See [Changes](CHANGES.md) for the
+features included in each version.
 
 ### See it
 
@@ -232,12 +209,12 @@ installs it, tests it, and keeps it as a downloadable artifact.
 <p align="center">
   <img src="docs/assets/cli-console.png" alt="The interactive Chorastra console: the orbit banner with local and paid models, a question answered by a local Qwen model, and the input box with the current mode (example data)." width="82%">
 </p>
-<p align="center"><em><code>python -m chorastra</code>: the interactive console, here with an answer from a local model.</em></p>
+<p align="center"><em><code>chorastra</code>: the interactive console, here with an answer from a local model.</em></p>
 
 <p align="center">
-  <img src="docs/assets/cli-check.png" alt="Output of python -m chorastra check showing paid plan quotas, a local model, and system health at zero tokens (example data)." width="82%">
+  <img src="docs/assets/cli-check.png" alt="Output of chorastra check showing paid plan quotas, a local model, and system health at zero tokens (example data)." width="82%">
 </p>
-<p align="center"><em><code>python -m chorastra check</code>: plans, local models and system health at zero tokens.</em></p>
+<p align="center"><em><code>chorastra check</code>: plans, local models and system health at zero tokens.</em></p>
 
 <p align="center"><em>All screenshots use example data.</em></p>
 
@@ -271,15 +248,15 @@ You can also add detected local models under **Settings → Models**, or edit `l
 Illustrative examples once paid use is enabled (run `agent` inside your own project folder, not inside Chorastra's repo):
 
 ```powershell
-python -m chorastra ask "Review this design" -p codex -p claude                # a council of two
-python -m chorastra agent /path/to/your-project "Add a parser test" -p agy --mode edit
+chorastra ask "Review this design" -p codex -p claude                # a council of two
+chorastra agent /path/to/your-project "Add a parser test" -p agy --mode edit
 ```
 
 <details>
 <summary><strong>Troubleshooting</strong></summary>
 
-- **`python` is older than 3.15:** install Python 3.15+ and invoke it explicitly (`py -3.15 -m chorastra check` on Windows or `python3.15 -m chorastra check` on Linux).
-- **`msedge.exe` was not found:** run `python -m chorastra ui --open` to open Chorastra in your default browser.
+- **`chorastra` is not found:** open a new terminal, or add `~/.cargo/bin` to your PATH.
+- **`msedge.exe` was not found:** run `chorastra ui --open` to open Chorastra in your default browser.
 - **Ollama is not detected:** start it first (`ollama serve`) and rerun `chorastra local-models discover`.
 - **A paid provider shows as signed out or without a plan:** sign in with its official client. Chorastra skips it
   meanwhile and uses it again by itself, with your project settings unchanged.
@@ -290,7 +267,6 @@ python -m chorastra agent /path/to/your-project "Add a parser test" -p agy --mod
 
 ## Everyday commands
 
-All commands work as `chorastra …` after installation, or as `python -m chorastra …` from the cloned folder.
 `chorastra --help` shows the essentials, and `chorastra --help all` lists all primary commands.
 Existing Spanish command aliases such as `agente`, `ajustes`, and `consumo` still work.
 
@@ -452,8 +428,7 @@ Use `-p fake-a` to try the flow without a real provider. Repeat `--var FIELD=VAL
 | English and Spanish interface | Complete |
 | Guided first run and local models (Ollama, LM Studio, llama.cpp) | Working, early testing |
 | Windows installer | Builds and passes its tests on every change; not signed or published as a release yet |
-| Migration to Rust | Complete for the commands, the console and the app: one native program, which is what the installer contains and needs no Python. The Python version is still what `pip` installs |
-| Linux | Unit tests pass in CI; web UI via `chorastra ui` and app window/launcher via `chorastra app` (Edge/Chrome/Chromium/Brave) |
+| Linux | Tests pass in CI; app in the browser via `chorastra ui` and app window/launcher via `chorastra app` (Edge/Chrome/Chromium/Brave) |
 | macOS | Browser discovery and `.command` launcher supported; not manually tested on macOS hardware yet |
 
 ## Documentation
