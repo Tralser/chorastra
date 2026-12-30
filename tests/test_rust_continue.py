@@ -1,5 +1,5 @@
-"""What helps to go on with some work must be the same from the Rust program: reviewing answers, giving a task to another provider,
-what goes with a question, the handoff, and what the app does by itself."""
+"""What helps to go on with some work: reviewing answers, giving a task to another provider, what goes with a question, the handoff,
+and what the app does by itself."""
 from __future__ import annotations
 
 from tests import support_expected  # first, because it settles the clock
@@ -8,7 +8,6 @@ import hashlib
 import json
 import os
 import random
-import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -17,11 +16,10 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from chorastra import backup
-from chorastra.store import Store
+from tests.example_data import Store, make_copy
 from tests.test_rust_ask import Sending
 from tests.test_rust_files import PNG
-from tests.test_rust_parity import ROOT, RUST
+from tests.test_rust_commands import ROOT, RUST
 from tests.test_rust_server import RustServerCase
 from tests.test_rust_upkeep import SameSteps
 
@@ -158,8 +156,7 @@ class TestOverview(SameSteps):
         self.compare(case | {"steps": steps}, case | {"steps": steps, "config": {"language": "es", "context_char_budget": 700}}, case | {"steps": [[*step] for step in refused]})
 
     def test_the_handoff(self):
-        """The package is copied, because the file is written next to it."""
-        ignored = shutil.ignore_patterns("__pycache__")
+        """The program is copied, because the file is written next to it."""
         notes = [("objective", "Port it: all"), ("rule", "No secrets: password = hunter2hunter2"), ("evidence", "The server is slow: it reads twice. More"), ("evidence", "Short. This has no headline of its own, so all of it goes here, cut at ninety letters or so, as it is long"), ("decision", "Año. " * 30)]
         sql = [f"INSERT INTO notes(kind,text,created_at,project,state,ref) VALUES('{kind}','{text}',1,'{project}','active',{ref})" for kind, text in notes for project, ref in (("chorastra", "NULL"), ("global", "'T-1'"), ("web", "NULL"))]
         sql += ["INSERT INTO quota_obs(provider,window,remaining,unit,resets_at,state,source,observed_at) VALUES('new',NULL,NULL,NULL,NULL,'limited','attempt:x',5.5)",
@@ -168,17 +165,16 @@ class TestOverview(SameSteps):
         def installed(checkout, private):
             def prepare(home):
                 root = home.parent / "app"
-                shutil.copytree(ROOT / "chorastra", root / "chorastra", ignore=ignored)
+                (root / "rust" / "assets").mkdir(parents=True)
                 if checkout:
                     if checkout != "copy":
-                        (root / "pyproject.toml").write_text("")
+                        (root / "rust" / "Cargo.toml").write_text("")
                     subprocess.run(["git", "init", "-q", "-b", "main", str(root)], check=True, capture_output=True)
                     (root / ".git" / "info" / "exclude").write_text(RUST.name)
                 if private:
                     (root / "privado").mkdir()
             return prepare
-        own = lambda step: [*step, {"PYTHONPATH": "@/app"}]
-        steps = [own(["handoff"]), own(["handoff", "--write"])]
+        steps = [["handoff"], ["handoff", "--write"]]
         cases = [{"program": "app", "prepare": installed(checkout, private), "steps": steps, "sql": sql, "config": {"language": language}} for checkout, private, language in ((True, True, "en"), (True, False, "es"), (False, False, "en"), ("copy", True, "en"))]
         empty = {"program": "app", "steps": steps[:1], "prepare": installed(False, False), "sql": ["DELETE FROM notes", "DELETE FROM quota_obs", "DELETE FROM attempts", "DELETE FROM tasks"]}
         self.compare(*cases, empty, {"steps": [["handoff", "x"]]})
@@ -206,9 +202,9 @@ class TestByItself(RustServerCase):
                 copies = home / "backups" / "copies"
                 if age is not None:
                     old = copies / time.strftime("chorastra-%Y%m%d-%H%M%S.zip", time.localtime(now - age))
-                    (copies / backup.make(home)["name"]).replace(old)
+                    make_copy(home).replace(old)
                     os.utime(old, (now - age, now - age))
-                self.start(home, rust=True, engine="no-such-python")
+                self.start(home)
                 left, until = {}, time.monotonic() + 15
                 while time.monotonic() < until and not (left.get("A-lost") == left.get("A-forgotten") == "interrupted" and len(list(copies.glob("*.zip"))) >= expected):
                     time.sleep(0.05)

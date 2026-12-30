@@ -12,6 +12,7 @@ jobs:
   test:
     name: Test (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -25,19 +26,31 @@ jobs:
         with:
           python-version: "3.15"
 
-      - name: Verify pip installation in a temporary environment
-        timeout-minutes: 4
-        env:
-          INSTALL_SOURCE: ${{ github.event_name == 'push' && format('git+https://github.com/{0}@{1}', github.repository, github.sha) || github.workspace }}
-        run: python -B tests/install_smoke.py
+      - name: Install the SQLite library
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libsqlite3-dev
 
-      - name: Run simulated workflows
-        timeout-minutes: 1
+      - name: Check format, lints and unit tests
+        working-directory: rust
+        shell: bash
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+          cargo build --locked
+          cargo build --release --locked
+
+      # Windows compares each answer with the one kept in tests/expected. Linux records its own, which can then be downloaded.
+      - name: Run the tests
         env:
           PYTHONUTF8: "1"
-        run: python -B -m unittest discover -s tests -p test_end_to_end.py
+          CHORASTRA_EXPECTED: ${{ runner.os == 'Linux' && 'record' || '' }}
+        run: python -B -m unittest discover -s tests -t .
 
-      - name: Run unit tests
-        env:
-          PYTHONUTF8: "1"
-        run: python -B -m unittest discover -s tests
+      - name: Keep the recorded answers
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: expected-linux
+          path: tests/expected/linux
+          retention-days: 3

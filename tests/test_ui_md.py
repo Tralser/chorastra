@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 
-UI_MD_PATH = Path(__file__).resolve().parent.parent / "chorastra" / "ui_md.js"
+UI_MD_PATH = Path(__file__).resolve().parent.parent / "rust" / "assets" / "ui_md.js"
 
 NODE_SCRIPT = (
     'const fs = require("fs");'

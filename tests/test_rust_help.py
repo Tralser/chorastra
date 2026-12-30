@@ -1,92 +1,32 @@
-"""Verify `chorastra/cli_commands.json` stays in sync with `build_parser` and Rust help/errors match Python."""
+"""Help, `--version` and the errors of a command line, from `rust/assets/cli_commands.json`."""
 from __future__ import annotations
 
 from tests import support_expected  # first, because it settles the clock
 
-import contextlib
-import io
 import json
 import os
 import random
 import subprocess
-import sys
 import tempfile
 import tomllib
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest import mock
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-if str(ROOT / "scripts") not in sys.path:
-    sys.path.insert(0, str(ROOT / "scripts"))
+from tests.example_data import ROOT, RUST, Store, catalog
 
-import export_cli_commands
-from chorastra import cli_help, messages, term
-
-BUILT = ROOT / "rust" / "target" / "release" / ("chorastra.exe" if os.name == "nt" else "chorastra")
-RUST = Path(os.environ.get("CHORASTRA_RUST") or BUILT)
-PYTHON = [sys.executable, "-B", "-m", "chorastra"]
 WIDTHS = (50, 80, 100, 200)
 
 
-def _clean_env(home: Path, extra: dict[str, str] | None = None, *, no_engine: bool = False) -> dict[str, str]:
+def _clean_env(home: Path, extra: dict[str, str] | None = None) -> dict[str, str]:
     drop = {"NO_COLOR", "FORCE_COLOR", "COLUMNS", "COLORTERM", "WT_SESSION", "TERM", "TERM_PROGRAM", "PYTHONIOENCODING"}
     env = {k: v for k, v in os.environ.items() if k not in drop}
     env["CHORASTRA_HOME"] = str(home)
     env["PYTHONPATH"] = str(ROOT)
-    env["CHORASTRA_PYTHON"] = "no-such-python" if no_engine else sys.executable
+    env["CHORASTRA_PYTHON"] = "no-such-python"
     if extra:
         env.update(extra)
     return env
-
-
-def _to_platform_newlines(text: str) -> bytes:
-    if os.name == "nt":
-        text = text.replace("\n", "\r\n")
-    return text.encode("utf-8")
-
-
-def _python_parse_in_process(argv: list[str], lang: str, theme: term.Theme) -> tuple[int, str, str]:
-    """Run Python's exact cli_help parser + renderer in-process with a controlled Theme."""
-    raw_args = list(argv)
-    want_plain = False
-    if "--plain" in raw_args:
-        sep_idx = raw_args.index("--") if "--" in raw_args else len(raw_args)
-        if "--plain" in raw_args[:sep_idx]:
-            want_plain = True
-            raw_args = ["--plain"] + [t for i, t in enumerate(raw_args) if not (i < sep_idx and t == "--plain")]
-
-    use_theme = term.Theme(color_mode="none" if want_plain else theme.color_mode, unicode_ok=theme.unicode_ok, width=theme.width, plain=want_plain)
-    cli_help.install_argparse_translator(lang)
-    labels = messages.catalog(lang)
-    parser = cli_help.build_parser(labels)
-    out, err = io.StringIO(), io.StringIO()
-    try:
-        with mock.patch.object(term, "current", return_value=use_theme), \
-                contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            non_plain = [t for t in raw_args if t != "--plain"]
-            if not non_plain:
-                out.write(parser.format_help(show_all=False))
-                return 0, out.getvalue(), err.getvalue()
-            if non_plain in (["--help", "all"], ["-h", "all"], ["all", "--help"], ["all", "-h"]):
-                out.write(parser.format_help(show_all=True))
-                return 0, out.getvalue(), err.getvalue()
-            try:
-                parser.parse_args(raw_args)
-                return 0, out.getvalue(), err.getvalue()
-            except SystemExit as exc:
-                code = exc.code if isinstance(exc.code, int) else 1
-                return code, out.getvalue(), err.getvalue()
-    finally:
-        cli_help.install_argparse_translator("en")
-
-
-def _python_says(argv: list[str], lang: str, color_mode: str, unicode_ok: bool, width: int) -> tuple[int, bytes, bytes]:
-    code, out, err = _python_parse_in_process(argv, lang, term.Theme(color_mode=color_mode, unicode_ok=unicode_ok, width=width))
-    return code, _to_platform_newlines(out), _to_platform_newlines(err)
 
 
 def _sample_valid_value(action: dict, rng: random.Random) -> str:
@@ -141,27 +81,9 @@ def _all_command_paths(spec: dict) -> list[tuple[list[str], dict]]:
 class TestCliCommandsData(unittest.TestCase):
     """`chorastra/cli_commands.json` must match `cli_help.build_parser` exactly."""
 
-    @support_expected.only_with_python
-    def test_cli_commands_json_matches_build_parser(self) -> None:
-        path = ROOT / "chorastra" / "cli_commands.json"
-        self.assertTrue(path.is_file(), "chorastra/cli_commands.json is missing; run scripts/export_cli_commands.py")
-        stored_text = path.read_text(encoding="utf-8")
-        expected_spec = export_cli_commands.build_spec()
-        expected_text = export_cli_commands.dump_spec(expected_spec)
-        self.assertEqual(
-            json.loads(stored_text),
-            expected_spec,
-            "chorastra/cli_commands.json drifted from build_parser; regenerate with scripts/export_cli_commands.py",
-        )
-        self.assertEqual(
-            stored_text,
-            expected_text,
-            "chorastra/cli_commands.json formatting differs from scripts/export_cli_commands.py output",
-        )
-
     def test_every_help_key_exists_in_both_catalogs(self) -> None:
-        spec = json.loads((ROOT / "chorastra" / "cli_commands.json").read_text(encoding="utf-8"))
-        catalogs = {lang: messages.catalog(lang) for lang in ("en", "es")}
+        spec = json.loads((ROOT / "rust" / "assets" / "cli_commands.json").read_text(encoding="utf-8"))
+        catalogs = {lang: catalog(lang) for lang in ("en", "es")}
 
         def check_key(key: str, where: str) -> None:
             for lang, catalog in catalogs.items():
@@ -188,17 +110,10 @@ class TestCliCommandsData(unittest.TestCase):
 
         walk_parser(spec["root"])
 
-    def test_cli_commands_json_is_included_in_package_data(self) -> None:
-        with (ROOT / "pyproject.toml").open("rb") as stream:
-            data = tomllib.load(stream)
-        patterns = data["tool"]["setuptools"]["package-data"]["chorastra"]
-        self.assertIn("*.json", patterns)
-        self.assertTrue((ROOT / "chorastra" / "cli_commands.json").is_file())
-
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
-class TestRustHelp(unittest.TestCase):
-    """Rust must answer help, --version, and parse errors identically to Python without starting Python."""
+class TestHelp(unittest.TestCase):
+    """Help, --version, and the errors of a command line."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -211,22 +126,18 @@ class TestRustHelp(unittest.TestCase):
             home.mkdir()
             (home / "config.json").write_text(json.dumps({"language": lang}), encoding="utf-8")
             cls.homes[lang] = home
-        cls.spec = json.loads((ROOT / "chorastra" / "cli_commands.json").read_text(encoding="utf-8"))
+        cls.spec = json.loads((ROOT / "rust" / "assets" / "cli_commands.json").read_text(encoding="utf-8"))
 
-    def _run_rust(self, lang: str, argv: list[str], extra_env: dict[str, str] | None = None, *, no_engine: bool = True):
-        env = _clean_env(self.homes[lang], extra_env, no_engine=no_engine)
+    def _run_program(self, lang: str, argv: list[str], extra_env: dict[str, str] | None = None):
+        env = _clean_env(self.homes[lang], extra_env)
         return subprocess.run([str(RUST), *argv], stdin=subprocess.DEVNULL, capture_output=True, env=env, cwd=ROOT, timeout=20)
 
-    def _each_in_rust(self, cases) -> list[tuple[int, bytes, bytes]]:
+    def _each(self, cases) -> list[tuple[int, bytes, bytes]]:
         def ask(case):
-            done = self._run_rust(*case)
+            done = self._run_program(*case)
             return done.returncode, done.stdout, done.stderr
         with ThreadPoolExecutor(8) as pool:
             return list(pool.map(ask, cases))
-
-    def _run_python(self, lang: str, argv: list[str], extra_env: dict[str, str] | None = None):
-        env = _clean_env(self.homes[lang], extra_env, no_engine=False)
-        return support_expected.python_says(self, f"{lang} {argv} {extra_env}", lambda: subprocess.run([*PYTHON, *argv], stdin=subprocess.DEVNULL, capture_output=True, env=env, cwd=ROOT, timeout=20))
 
     def test_root_and_complete_help_all_widths_colors_unicode_and_languages(self) -> None:
         root_invocations = [
@@ -261,10 +172,9 @@ class TestRustHelp(unittest.TestCase):
                     for argv in root_invocations:
                         cases.append((lang, width, label, {**style_env, "COLUMNS": str(width)}, color_mode, uni, argv))
 
-        support_expected.same_many(self, "all", self._each_in_rust((lang, argv, env) for lang, _, _, env, _, _, argv in cases), lambda: [
-            _python_says(argv, lang, color_mode, uni, width) for lang, width, _, _, color_mode, uni, argv in cases], cases)
+        support_expected.same_many(self, "all", self._each((lang, argv, env) for lang, _, _, env, _, _, argv in cases), cases)
 
-    def test_every_command_and_subcommand_help_matches_python_without_engine(self) -> None:
+    def test_help_of_every_command_and_subcommand(self) -> None:
         cmd_paths = [path for path, _ in _all_command_paths(self.spec)]
         # Include representative Spanish command aliases as well.
         cmd_paths.extend([["consola"], ["nuevo"], ["ajustes"], ["plantilla"], ["plantilla", "add"], ["agente"]])
@@ -289,11 +199,10 @@ class TestRustHelp(unittest.TestCase):
                         env, cm, uni = {"COLUMNS": str(width), "PYTHONIOENCODING": enc}, "none", False
                     cases.append((lang, width, env, cm, uni, [*path, flag]))
 
-        support_expected.same_many(self, "all", self._each_in_rust((lang, argv, env) for lang, _, env, _, _, argv in cases), lambda: [
-            _python_says(argv, lang, cm, uni, width) for lang, width, _, cm, uni, argv in cases], cases)
+        support_expected.same_many(self, "all", self._each((lang, argv, env) for lang, _, env, _, _, argv in cases), cases)
 
-    def test_live_python_subprocess_parity_on_help_and_version(self) -> None:
-        # Compare actual Python subprocess stdout/stderr/rc directly against Rust subprocess with NO engine.
+    def test_bytes_of_help_and_version(self) -> None:
+        # The bytes that a terminal gets.
         spot_cases = [
             ("en", [], {"COLUMNS": "80"}),
             ("es", [], {"COLUMNS": "50"}),
@@ -315,28 +224,26 @@ class TestRustHelp(unittest.TestCase):
 
         def check(case):
             lang, argv, env = case
-            py = self._run_python(lang, argv, env)
-            rs = self._run_rust(lang, argv, env, no_engine=True)
-            if (py.returncode, py.stdout, py.stderr) != (rs.returncode, rs.stdout, rs.stderr):
-                return f"{lang} {argv!r} {env!r}\nPY: rc={py.returncode} out={py.stdout[:300]!r} err={py.stderr[:300]!r}\nRS: rc={rs.returncode} out={rs.stdout[:300]!r} err={rs.stderr[:300]!r}"
-            return True
+            done = self._run_program(lang, argv, env)
+            return done.returncode, done.stdout, done.stderr
 
         with ThreadPoolExecutor(8) as pool:
-            for res in pool.map(check, spot_cases):
-                self.assertIs(res, True, res)
+            for (lang, argv, env), said in zip(spot_cases, pool.map(check, spot_cases)):
+                with self.subTest(lang=lang, argv=argv):
+                    support_expected.same(self, f"{lang} {argv} {env}", said)
 
     def test_version_does_not_create_state_directory(self) -> None:
         fresh_home = self.base / "never_created_home"
-        env = _clean_env(fresh_home, no_engine=True)
+        env = _clean_env(fresh_home)
         res = subprocess.run([str(RUST), "--version"], stdin=subprocess.DEVNULL, capture_output=True, env=env, cwd=ROOT, timeout=20)
         self.assertEqual(res.returncode, 0, res.stderr)
-        with (ROOT / "pyproject.toml").open("rb") as stream:
-            ver = tomllib.load(stream)["project"]["version"]
+        with (ROOT / "rust" / "Cargo.toml").open("rb") as stream:
+            ver = tomllib.load(stream)["package"]["version"]
         self.assertEqual(res.stdout.decode("utf-8").strip(), f"chorastra {ver}")
         self.assertFalse(fresh_home.exists())
 
-    def test_generated_parse_errors_match_python_without_engine(self) -> None:
-        """Generate >= 500 fixed-seed error cases from cli_commands.json and compare with Python."""
+    def test_generated_parse_errors(self) -> None:
+        """Generate >= 500 fixed-seed error cases from cli_commands.json."""
         rng = random.Random(20261228)
         cmd_paths = _all_command_paths(self.spec)
         cases: list[tuple[str, int, str, bool, list[str]]] = []
@@ -486,12 +393,12 @@ class TestRustHelp(unittest.TestCase):
         def styled(lang, width, cm, uni):
             return {"COLUMNS": str(width), "PYTHONIOENCODING": "utf-8" if uni else ("ascii" if lang == "en" else "cp1252"),
                     **({"FORCE_COLOR": "1"} if cm != "none" else {}), **({"COLORTERM": "truecolor"} if cm == "24" else {})}
-        rust = self._each_in_rust((lang, argv, styled(lang, width, cm, uni)) for lang, width, cm, uni, argv in cases)
-        self.assertEqual({code for code, _, _ in rust}, {2})
-        support_expected.same_many(self, "all", rust, lambda: [_python_says(argv, lang, cm, uni, width) for lang, width, cm, uni, argv in cases], cases)
+        got = self._each((lang, argv, styled(lang, width, cm, uni)) for lang, width, cm, uni, argv in cases)
+        self.assertEqual({code for code, _, _ in got}, {2})
+        support_expected.same_many(self, "all", got, cases)
 
     def test_valid_cli_lines_never_rejected_by_help(self) -> None:
-        """Generate >= 200 valid CLI lines; Rust must never reject them with a parse error."""
+        """Generate >= 200 valid command lines, which are never rejected with a parse error."""
         rng = random.Random(20261229)
         cmd_paths = _all_command_paths(self.spec)
         valid_lines: list[list[str]] = []
@@ -553,19 +460,15 @@ class TestRustHelp(unittest.TestCase):
         valid_lines.extend(extras)
         self.assertGreaterEqual(len(valid_lines), 200, f"Expected >= 200 valid lines, got {len(valid_lines)}")
 
-        # Every line is accepted by Python's parser.
-        accepted = support_expected.python_says(self, "accepted", lambda: [_python_says(argv, "en", "none", True, 80)[0] for argv in valid_lines])
-        self.assertEqual(accepted, [0] * len(valid_lines))
-
         # An option that does not exist goes after each valid line, so nothing runs: it is all that may be wrong with it.
         lines = []
         for argv in valid_lines:
             at = argv.index("--") if "--" in argv else len(argv)
             lines.append([*argv[:at], "--not-an-option", *argv[at:]])
-        rust = self._each_in_rust(("en", line, {"COLUMNS": "80", "NO_COLOR": "1"}) for line in lines)
-        for line, (code, _, wrong) in zip(lines, rust):
+        got = self._each(("en", line, {"COLUMNS": "80", "NO_COLOR": "1"}) for line in lines)
+        for line, (code, _, wrong) in zip(lines, got):
             self.assertEqual((code, "--not-an-option" in wrong.decode("utf-8", "replace")), (2, True), (line, wrong))
-        support_expected.same_many(self, "refused", rust, lambda: [_python_says(line, "en", "none", True, 80) for line in lines], lines)
+        support_expected.same_many(self, "refused", got, lines)
 
     def test_exotic_inputs_are_refused_the_same(self) -> None:
         exotic = [
@@ -573,9 +476,8 @@ class TestRustHelp(unittest.TestCase):
             ["ask", "--budget", "\u0660", "hi"],
         ]
         for argv in exotic:
-            py = self._run_python("en", argv)
-            rs = self._run_rust("en", argv)
-            self.assertEqual((rs.returncode, rs.stdout, rs.stderr), (py.returncode, py.stdout, py.stderr), argv)
+            rs = self._run_program("en", argv)
+            support_expected.same(self, f"en {argv} None", (rs.returncode, rs.stdout, rs.stderr))
 
 
 @unittest.skipUnless(RUST.is_file(), "Release chorastra binary not built")
@@ -601,31 +503,26 @@ class TestRetiredCommands(unittest.TestCase):
         ["--plain", "gh", "pr", "list"],
     )
 
-    def test_retired_commands_rejected_identically_without_python(self) -> None:
+    def test_retired_commands_are_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             for lang in ("en", "es"):
                 home = base / lang
                 home.mkdir()
                 (home / "config.json").write_text(json.dumps({"language": lang}), encoding="utf-8")
-                env_py = _clean_env(home, {"COLUMNS": "80"}, no_engine=False)
-                env_rs = _clean_env(home, {"COLUMNS": "80"}, no_engine=True)
+                env = _clean_env(home, {"COLUMNS": "80"})
                 for argv in self.RETIRED_ARGV:
                     with self.subTest(lang=lang, argv=argv):
-                        py = support_expected.python_says(self, None, lambda: subprocess.run([*PYTHON, *argv], stdin=subprocess.DEVNULL, capture_output=True, env=env_py, timeout=20))
-                        rs = subprocess.run([str(RUST), *argv], stdin=subprocess.DEVNULL, capture_output=True, env=env_rs, timeout=20)
-                        self.assertEqual((rs.returncode, rs.stdout, rs.stderr), (py.returncode, py.stdout, py.stderr))
+                        rs = subprocess.run([str(RUST), *argv], stdin=subprocess.DEVNULL, capture_output=True, env=env, timeout=20)
+                        support_expected.same(self, None, (rs.returncode, rs.stdout, rs.stderr))
                         # Only `gh --help` prints root help because `--help` is parsed globally once `gh` is not a subcommand.
                         if "--help" not in argv:
                             self.assertEqual(rs.returncode, 2)
 
     def test_retired_commands_absent_from_help_and_palette(self) -> None:
-        from chorastra import ui_cmds
-
         retired_ids = {"eval", "eval-recall", "eval-recuerda", "local", "tools", "herramientas", "gh"}
-        self.assertEqual(retired_ids & {c["id"] for c in ui_cmds.CATALOG}, set())
-        self.assertEqual(retired_ids & set(ui_cmds.EXCLUDED), set())
-        self.assertEqual(retired_ids & set(ui_cmds.BY_ID), set())
+        palette = json.loads((ROOT / "rust" / "assets" / "commands.json").read_text(encoding="utf-8"))
+        self.assertEqual({name for name in retired_ids if f'"id": "{name}"' in json.dumps(palette)}, set())
 
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
@@ -633,19 +530,15 @@ class TestRetiredCommands(unittest.TestCase):
                 home = base / lang
                 home.mkdir()
                 (home / "config.json").write_text(json.dumps({"language": lang}), encoding="utf-8")
-                env_py = _clean_env(home, {"COLUMNS": "100"}, no_engine=False)
-                env_rs = _clean_env(home, {"COLUMNS": "100"}, no_engine=True)
+                env = _clean_env(home, {"COLUMNS": "100"})
                 for argv in (["--help"], ["--help", "all"]):
-                    py = support_expected.python_says(self, None, lambda: subprocess.run([*PYTHON, *argv], stdin=subprocess.DEVNULL, capture_output=True, env=env_py, timeout=20))
-                    rs = subprocess.run([str(RUST), *argv], stdin=subprocess.DEVNULL, capture_output=True, env=env_rs, timeout=20)
-                    self.assertEqual((rs.returncode, rs.stdout, rs.stderr), (py.returncode, py.stdout, py.stderr))
+                    rs = subprocess.run([str(RUST), *argv], stdin=subprocess.DEVNULL, capture_output=True, env=env, timeout=20)
+                    support_expected.same(self, None, (rs.returncode, rs.stdout, rs.stderr))
                     text = rs.stdout.decode("utf-8")
                     for name in ("eval", "local", "tools", "herramientas", "gh"):
                         self.assertNotIn(f"\n  {name} ", text, (lang, argv, name))
 
     def test_historical_tasks_mentioning_retired_commands_still_open(self) -> None:
-        from chorastra.store import Store
-
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp)
             (home / "config.json").write_text(json.dumps({"language": "en"}), encoding="utf-8")
@@ -666,13 +559,11 @@ class TestRetiredCommands(unittest.TestCase):
             before_db = (home / "chorastra.db").read_bytes()
             for lang in ("en", "es"):
                 (home / "config.json").write_text(json.dumps({"language": lang}), encoding="utf-8")
-                env_py = _clean_env(home, {"COLUMNS": "100"}, no_engine=False)
-                env_rs = _clean_env(home, {"COLUMNS": "100"}, no_engine=True)
+                env = _clean_env(home, {"COLUMNS": "100"})
                 for tid in task_ids:
                     with self.subTest(lang=lang, task=tid):
-                        py = support_expected.python_says(self, None, lambda: subprocess.run([*PYTHON, "show", tid], stdin=subprocess.DEVNULL, capture_output=True, env=env_py, timeout=20))
-                        rs = support_expected.steady(subprocess.run([str(RUST), "show", tid], stdin=subprocess.DEVNULL, capture_output=True, env=env_rs, timeout=20))
-                        self.assertEqual((rs.returncode, rs.stdout, rs.stderr), (py.returncode, py.stdout, py.stderr))
+                        rs = subprocess.run([str(RUST), "show", tid], stdin=subprocess.DEVNULL, capture_output=True, env=env, timeout=20)
+                        support_expected.same(self, None, (rs.returncode, rs.stdout, rs.stderr))
                         self.assertEqual(rs.returncode, 0)
             self.assertEqual((home / "chorastra.db").read_bytes(), before_db)
 

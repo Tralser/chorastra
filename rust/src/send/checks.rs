@@ -1,7 +1,7 @@
 //! Shared pre-send checks, provider resolution, `--tool` validation, and local launcher guards.
 //!
 //! Used by `ask`, `agent`, `plan`, `duel`, `delegate`, `follow`, and `reassign` so every command
-//! enforces the exact same safety barriers in the exact same order as Python.
+//! enforces the exact same safety barriers in the same order.
 
 use std::path::Path;
 use std::time::Duration;

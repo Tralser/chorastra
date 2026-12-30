@@ -54,7 +54,7 @@ pub fn write_pending_map(path: &Path, bytes: &[u8]) -> io::Result<()> {
     std::fs::write(path, bytes)
 }
 
-/// Gather map, `-f` files, `--find` matches, and `@mentions` in Python's exact order and budget rules.
+/// Gather map, `-f` files, `--find` matches, and `@mentions`, in the order in which they share the budget.
 /// Writes nothing to disk: `maps/mapa.md` is stored in `pending_map` so callers flush it only on commit or refusal.
 #[allow(clippy::too_many_arguments)]
 pub fn gather_checked(

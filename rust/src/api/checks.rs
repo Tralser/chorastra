@@ -28,7 +28,7 @@ pub fn run(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value> {
     };
     let rules = Rules::read_checked(home)?;
     if permissions::name(project).is_none() {
-        // Folder check runs before permissions.get in Python project_tests.project_failures.
+        // The folder is checked before the permissions.
         let resolved = crate::send::files::real(&folder);
         if resolved.as_ref().is_none_or(|p| !p.is_dir() || !rules.allows(p)) {
             return Err(super::ApiErr::bad(session.texts, "err_tests_folder", &[]));

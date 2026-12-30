@@ -70,7 +70,7 @@ fn label<'a>(field: &'a Value, texts: &'a Texts) -> &'a str {
     if translated.is_empty() { key } else { translated }
 }
 
-/// Checked version of `build` returning Python-identical `400` validation errors.
+/// Checked version of `build` that says why a command is refused.
 pub fn build_checked(
     id: &str,
     args: &Map<String, Value>,

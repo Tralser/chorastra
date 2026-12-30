@@ -419,7 +419,7 @@ impl<'a> Prepared<'a> {
     }
 }
 
-/// Match Python `agent.run_agent`: record the failed `admission` task/attempt when `workcopy.prepare` refuses.
+/// Record the failed `admission` task/attempt when `workcopy.prepare` refuses.
 fn record_failed_prepare(session: &Session, id: &str, order: &Order, meta: &Value, spent: Option<&Value>, why: &str) {
     let attempt = store::NewAttempt { provider: order.provider, model: order.model, simulated: false };
     let task = store::NewTask { kind: "agent", objective: order.task, parent: None, attempts: &[attempt], prompt: order.task, meta };
@@ -433,7 +433,7 @@ fn record_failed_prepare(session: &Session, id: &str, order: &Order, meta: &Valu
     }
 }
 
-/// Validate `--continue-copy TASK` in exact Python order (`agent.py:362-378`).
+/// Validate `--continue-copy TASK` in a fixed order.
 fn copy_of_checked(session: &Session, home: &Path, rules: &Rules, folder: &Path, task: &str) -> Answer<(PathBuf, Value)> {
     let rows = session.db.query("SELECT kind, meta FROM tasks WHERE id=?", &[task.into()]).or_unexpected()?;
     let Some(row) = rows.first().filter(|row| row[0].text() == "agent") else {

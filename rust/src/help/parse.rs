@@ -1,4 +1,4 @@
-//! Faithful mirror of Python 3.15 `argparse` parsing and error reporting from `cli_commands.json`.
+//! Reads a command line and reports its errors with the rules of `argparse` of Python, from `cli_commands.json`.
 //!
 //! The only place that knows how a command line is read. What it understands is written again in one plain form, so that
 //! no command has to know about abbreviations, joined values or negative numbers.

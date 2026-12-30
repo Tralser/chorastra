@@ -39,13 +39,6 @@ body:
       placeholder: Windows 11 or Ubuntu 24.04
     validations:
       required: true
-  - type: input
-    id: python-version
-    attributes:
-      label: Python version
-      description: Run `python --version` or `python3 --version`.
-    validations:
-      required: true
   - type: checkboxes
     id: providers
     attributes:

@@ -61,7 +61,7 @@ fn start(home: &Path, port: Option<&str>, browser: Option<PathBuf>, opens: bool)
     if port == FORBIDDEN_PORT {
         return Ok(complain(&texts.with("err_port", &[("port", &port.to_string())])));
     }
-    let root = place::checkout().filter(|root| root.join("chorastra").join("ui_v2.html").is_file());
+    let root = place::checkout();
     let (listener, server) = match Server::open(root.as_deref(), &home, port) {
         Ok(open) => open,
         Err(error) => {

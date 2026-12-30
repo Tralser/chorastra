@@ -1,4 +1,4 @@
-"""The map of a repository must be the same from the Rust program, which reads Python code by itself."""
+"""The map of a repository, with the outline of its Python code."""
 from __future__ import annotations
 
 from tests import support_expected  # first, because it settles the clock
@@ -6,13 +6,11 @@ from tests import support_expected  # first, because it settles the clock
 import json
 import os
 import subprocess
-import sys
-import sysconfig
 import tempfile
 import unittest
 from pathlib import Path
 
-from tests.test_rust_parity import PYTHON, ROOT, RUST, Comparing
+from tests.test_rust_commands import ROOT, RUST, Comparing
 
 CODE = '''# note
 """\\tWhat\\tit does.\\x41\\1012
@@ -93,7 +91,7 @@ class TestMap(Comparing):
     def alone(self, *commands, **look):
         self.assert_same([(self.home, ["map", *args], {**look}) for args in commands])
 
-    def test_the_map_is_the_same_without_the_engine(self):
+    def test_the_map(self):
         self.alone(["--repo", str(self.repo)], ["--repo", str(self.repo / "docs")], ["--repo", str(self.repo / "docs"), "--plain"], [])
 
     def test_a_folder_without_commits_or_files(self):
@@ -118,9 +116,9 @@ class TestMap(Comparing):
         target = self.folder / "out" / "map.md"
         target.parent.mkdir()
         kept = support_expected.Sides(self)
-        for command in kept.of(PYTHON, [str(RUST)]):
+        for command in kept.of([str(RUST)]):
             result = subprocess.run([*command, "map", "--repo", str(self.repo), "--write", f"{target.parent.as_posix()}/./map.md"], capture_output=True, cwd=ROOT,
-                                    env=os.environ | {"CHORASTRA_HOME": str(self.home), "CHORASTRA_PYTHON": sys.executable if command is PYTHON else "none"}, timeout=60)
+                                    env=os.environ | {"CHORASTRA_HOME": str(self.home), "CHORASTRA_PYTHON": "none"}, timeout=60)
             kept.append((result.returncode, result.stdout, result.stderr, target.read_bytes()))
             target.unlink()
         self.assertEqual(kept[0][0], 0, kept[0][2])
@@ -139,22 +137,6 @@ class TestMap(Comparing):
         refused = subprocess.run([str(RUST), "map", "--repo", str(self.repo), "--write", str(nothing)], capture_output=True, cwd=ROOT, env=os.environ | {"CHORASTRA_HOME": str(self.home)}, timeout=60)
         self.assertEqual((refused.returncode, refused.stdout, list(nothing.iterdir())), (2, b"", []))
         self.assertTrue(refused.stderr)
-
-    @support_expected.only_live("it reads other files of the library of Python on each run")
-    def test_the_library_of_python_is_read_the_same(self):
-        """Real code of every kind, a part of it on each run of the tests."""
-        library, repo = Path(sysconfig.get_path("stdlib")), self.folder / "library"
-        files = [path for folder in ("asyncio", "json", "unittest", "concurrent", "email", "xml") for path in sorted((library / folder).rglob("*.py"))]
-        files += sorted(library.glob("*.py"))[::2]
-        for path in files:
-            target = repo / path.relative_to(library)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(path.read_bytes())
-        self.git("init", "-q", repo=repo)
-        self.git("add", ".", repo=repo)
-        self.assertGreater(len(files), 100)
-        self.alone(["--repo", str(repo)])
-
 
 if __name__ == "__main__":
     unittest.main()

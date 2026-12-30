@@ -91,7 +91,7 @@ pub fn permissions(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> 
         Some(Value::String(_)) => None, // `permissions.flags` refuses string tools with `err_tools_list`.
         _ => return Err(Stop::unexpected()),
     };
-    // Match Python `_cmd_permisos`: `permissions.set_` persists BEFORE `render_permisos` validates `flags()`.
+    // It is saved before the flags are checked to show them.
     if is_change && let Err(error) = save(home, all, project, &rules) {
         eprintln!("Chorastra: {error}");
         return Ok(ExitCode::from(1));

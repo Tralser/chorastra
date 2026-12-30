@@ -40,7 +40,7 @@ pub enum Key {
 }
 
 impl Key {
-    /// Convert a Python-compatible key name (e.g. `"<enter>"`, `"a"`, `"\t"`) into a `Key`.
+    /// Convert a key name (e.g. `"<enter>"`, `"a"`, `"\t"`) into a `Key`.
     #[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by tests and the debug TUI harness"))]
     pub fn from_name(name: &str) -> Option<Self> {
         Some(match name {
@@ -76,7 +76,7 @@ impl Key {
         })
     }
 
-    /// Format as the Python-compatible key name used in `chorastra.tui`.
+    /// Format as the key name that the tests use.
     #[cfg_attr(not(any(test, debug_assertions)), expect(dead_code, reason = "used by tests and the debug TUI harness"))]
     pub fn to_name(&self) -> String {
         match self {

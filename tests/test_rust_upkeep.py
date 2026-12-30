@@ -1,5 +1,5 @@
-"""What the user decides about tasks, notes, accounts, settings, projects and chats must be kept the same by the Rust program as by
-the Python engine. Every case starts from two equal data folders and runs the same commands, one after another, in each."""
+"""What the user decides about tasks, notes, accounts, settings, projects and chats must be kept as it is known. Every case runs its
+commands, one after another, from a new data folder."""
 from __future__ import annotations
 
 from tests import support_expected  # first, because it settles the clock
@@ -19,11 +19,11 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 
-from chorastra.store import Store
+from tests.example_data import Store
 from tests.blackbox._harness import http_json
-from tests.test_rust_parity import PYTHON, ROOT, RUST, expected, fill, fill_details
+from tests.test_rust_commands import ROOT, RUST, fill, fill_details
 from tests.test_rust_review import World, clean, steady, wait_for_brief, write
-from tests.test_rust_server import NO_ENGINE, RustServerCase
+from tests.test_rust_server import RustServerCase
 
 LOCAL = [{"name": name, "model": name, "style": "ollama", "vision": False, "url": "http://127.0.0.1:11434/api/chat"} for name in ("mine", "other-one")]
 SEEN = time.time() - 40
@@ -117,9 +117,9 @@ class SameSteps(unittest.TestCase):
         root = self.tmp / self._testMethodName / f"{n}"
         home = root / "data"
         self.start(first, case)
-        for program in out.of(PYTHON, [str(RUST)]):
+        for program in out.of([str(RUST)]):
             shutil.copytree(first, root)
-            if case.get("program") and program is not PYTHON:       # it finds the folder it belongs to from where it is
+            if case.get("program"):       # it finds the folder it belongs to from where it is
                 program = [str(shutil.copy2(RUST, root / case["program"] / RUST.name))]
             said = []
             for step in case["steps"]:
@@ -128,8 +128,7 @@ class SameSteps(unittest.TestCase):
                 ours = ("CHORASTRA", "ORQ", "CLAUDE", "CODEX")
                 plain = ("NO_COLOR", "FORCE_COLOR", "COLORTERM", "WT_SESSION", "TERM", "TERM_PROGRAM")
                 env = {k: v for k, v in os.environ.items() if not k.startswith(ours) and k not in plain}
-                engine = sys.executable if program is PYTHON else "no-such-python"
-                env |= {"CHORASTRA_HOME": str(home), "PYTHONPATH": str(ROOT), "CHORASTRA_PYTHON": engine, "CHORASTRA_FICHA_AUTO": "0", "COLUMNS": "400"} | {name: text.replace("@/", f"{root}{os.sep}") for name, text in look.items()}
+                env |= {"CHORASTRA_HOME": str(home), "PYTHONPATH": str(ROOT), "CHORASTRA_PYTHON": "no-such-python", "CHORASTRA_FICHA_AUTO": "0", "COLUMNS": "400"} | {name: text.replace("@/", f"{root}{os.sep}") for name, text in look.items()}
                 done = subprocess.run([*program, *args], capture_output=True, env=env, cwd=root, timeout=60, stdin=subprocess.DEVNULL)
                 said.append((step, done.returncode, done.stdout, done.stderr))
             out.append(self.left(root, home, said))
@@ -138,10 +137,10 @@ class SameSteps(unittest.TestCase):
 
     def compare(self, *cases):
         with ThreadPoolExecutor(6) as pool:
-            for case, (python, rust) in zip(cases, pool.map(self.both, support_expected.numbered(self, cases))):
-                for name in python:
+            for case, (known, got) in zip(cases, pool.map(self.both, support_expected.numbered(self, cases))):
+                for name in known:
                     with self.subTest(steps=case["steps"], part=name):
-                        self.assertEqual(rust[name], expected(python[name], rust[name]) if name == "said" else python[name])
+                        self.assertEqual(got[name], known[name])
 
 
 class TestUpkeep(SameSteps):
@@ -154,7 +153,7 @@ class TestUpkeep(SameSteps):
         others = [["cancel", "T-done"], ["cancel", "--plain", "T-failed"], ["dismiss", "T-failed", "--reason", "Done by año"], ["dismiss", "--reason=in another way", "T-quota", narrow]]
         self.compare({"steps": verdicts}, {"steps": attempts, "config": {"language": "es"}}, {"steps": others}, {"steps": [*others, *verdicts[:3]], "config": {"language": "es"}})
 
-    def test_what_cannot_be_said_is_for_the_engine(self):
+    def test_what_cannot_be_said_is_refused(self):
         self.compare({"steps": [[*step] for step in (
             ["cancel", "T-nothing"], ["cancel"], ["dismiss", "T-done", "--reason", "x"], ["dismiss", "T-failed"], ["dismiss", "T-no", "--reason", "x"], ["verdict", "T-done", "good"], ["verdict", "T-no", "accepted"],
             ["verdict", "T-done", "accepted", "--by", "claude"], ["verdict", "T-done", "accepted", "--by", "claude", "--note", " "], ["verdict", "T-done", "accepted", "--attempt", "A-two-0"], ["verdict", "T-done", "accepted", "--by", "me"],
@@ -177,8 +176,8 @@ class TestUpkeep(SameSteps):
         two = "INSERT INTO attempts(id,task_id,provider,status) VALUES('A-r1b','T-r1','agy','succeeded')"
         case = {"steps": [["reconcile"], ["reconcile", {"FORCE_COLOR": "1"}]], "sql": [*sql, two]}
         self.compare(case, case | {"config": {"language": "es"}}, {"steps": [["reconcile"]]}, {"steps": [["reconcile"]], "sql": sql[2:4]})
-        python, rust = self.both((9, case))
-        left = {row[0]: row[5] for row in rust["attempts"] if str(row[0]).startswith("A-r")}
+        known, got = self.both((9, case))
+        left = {row[0]: row[5] for row in got["attempts"] if str(row[0]).startswith("A-r")}
         self.assertEqual([left[f"A-r{n}"] == "interrupted" for n in range(len(rows))], [True, True, False, True, False, False, True, True, True, False, False], left)
 
     def test_notes_and_proposals(self):
@@ -243,11 +242,9 @@ class TestWindow(RustServerCase):
     """The same decisions from the window of the app."""
     TURN = threading.Lock()
 
-    def servers(self, *homes):
-        """The Python server and the Rust one."""
+    def server(self, home):
         with self.TURN:                 # two that start at the same time could choose the same port
-            found = [self.start(home, rust=n > 0, engine=NO_ENGINE if n else sys.executable) for n, home in enumerate(homes)]
-        return found
+            return self.start(home)
 
     @staticmethod
     def ask(server, path, body):
@@ -260,39 +257,36 @@ class TestWindow(RustServerCase):
         return re.sub(r'"duracion": [\d.]+|world\d+x\d', "<n>", repr(rows))
 
     def test_tasks_and_notes(self):
-        homes = []
-        for _ in range(2):
-            homes.append(self.home(quota_auto_s=0))
-            with Store(homes[-1] / "chorastra.db").tx() as c:
-                add_tasks(c)
-                c.execute("INSERT INTO notes(kind,text,created_at,project,state) VALUES('rule','x',1,'web','proposed')")
-        python, rust = self.servers(*homes)
+        home = self.home(quota_auto_s=0)
+        with Store(home / "chorastra.db").tx() as c:
+            add_tasks(c)
+            c.execute("INSERT INTO notes(kind,text,created_at,project,state) VALUES('rule','x',1,'web','proposed')")
+        server = self.server(home)
         for path, body in (("/api/verdict", {"task": "T-done", "value": "accepted"}), ("/api/verdict", {"task": "T-two", "value": "rejected", "attempt": "A-two-1"}), ("/api/verdict", {"task": "T-none", "value": "accepted"}), ("/api/verdict", {"task": "T-plan", "value": "aceptada"}),
                            ("/api/cancel", {"task": "T-done"}), ("/api/cancel", {"task": "T-none"}), ("/api/memory", {"action": "add", "kind": "next", "text": "- --one año", "project": "web"}), ("/api/memory", {"action": "accept", "id": 1}),
                            ("/api/memory", {"action": "close", "id": 2}), ("/api/run", {"id": "note-list", "args": {}}), ("/api/run", {"id": "reconcile", "args": {}})):
             with self.subTest(path=path, body=body):
-                self.assertEqual(*support_expected.both(self, None, lambda is_rust: self.ask(rust if is_rust else python, path, body)))
-        self.assertEqual(*support_expected.both(self, None, lambda is_rust: self.stored(homes[is_rust])))
+                self.assertEqual(*support_expected.both(self, None, lambda: self.ask(server, path, body)))
+        self.assertEqual(*support_expected.both(self, None, lambda: self.stored(home)))
 
     def test_the_brief_is_written_by_hand(self):
         old, text = "## Objetivo\nA garden, año 1\n", "## Goal\nA garden\n\n## Done\n- plan: one\n- plan: one"
-        homes = [self.home(quota_auto_s=0) for _ in range(2)]
-        for home in homes:
-            Store(home / "chorastra.db")
-            for name, content in (("ficha.md", old), ("ficha_hist/20250101-000000-000000.md", "old ñ")):
-                write(home / "proyectos" / "web", {name: content.encode()})
-        servers = self.servers(*homes)
+        home = self.home(quota_auto_s=0)
+        Store(home / "chorastra.db")
+        for name, content in (("ficha.md", old), ("ficha_hist/20250101-000000-000000.md", "old ñ")):
+            write(home / "proyectos" / "web", {name: content.encode()})
+        server = self.server(home)
         save = lambda text, before, project="web": {"project": project, "texto": text, "anterior": before}
         steps = [save(text, old), save(text, old), save(text, "", "año"), save("## Rules\n" + "- x\n" * 1200, ""), save("lost\n" + text, ""), save(text + "\n" * 2500, ""), save("## Goal\n" + "- line of the brief\n" * 124 + "- end of the brief\n", ""),
                  save(text, old, "a/b"), {"project": "web", "texto": text}, {"project": "web", "anterior": ""}, "?project=web&version=20250101-000000-000000", "?project=web&version=x", "?project=web", "?project=a/b&version=20250101-000000-000000", "?project=web&version=20250102-000000-000000"]
         clear = lambda answer: re.sub(r"\b20\d{6}-\d{6}-\d{6}", "<version>", json.dumps(answer))
         for step in steps:
             with self.subTest(step=str(step)[:80]):
-                def said(server):
+                def said():
                     return clear(http_json(server[1], f"/api/ficha{step}", token=server[2], timeout=60) if isinstance(step, str) else self.ask(server, "/api/ficha", step))
-                self.assertEqual(*support_expected.both(self, None, lambda is_rust: said(servers[is_rust])))
-        kept = support_expected.both(self, None, lambda is_rust: sorted(
-            (clear(path.relative_to(homes[is_rust]).as_posix()), path.read_bytes()) for path in (homes[is_rust] / "proyectos").rglob("*") if path.is_file()))
+                self.assertEqual(*support_expected.both(self, None, said))
+        kept = support_expected.both(self, None, lambda: sorted(
+            (clear(path.relative_to(home).as_posix()), path.read_bytes()) for path in (home / "proyectos").rglob("*") if path.is_file()))
         self.assertEqual(kept[1], kept[0])
 
     def test_the_tests_of_a_project_run_by_themselves(self):
@@ -315,15 +309,15 @@ class TestWindow(RustServerCase):
             def both(numbered):
                 n, (options, bodies) = numbered
                 before = {"b.txt": b"b\n", "src/x.txt": b"x"}
-                worlds = [World(Path(folder).resolve() / f"world{n}x{k}", **({"before": before, "after": {"b.txt": b"c\n"}} | options)) for k in range(2)]
-                servers = self.servers(*(world.home for world in worlds))
+                world = World(Path(folder).resolve() / f"world{n}x1", **({"before": before, "after": {"b.txt": b"c\n"}} | options))
+                server = self.server(world.home)
                 clear = lambda answer: re.sub(r'"duracion": [\d.]+', '"duracion": 0', json.dumps(answer))
-                return support_expected.both(self, n, lambda is_rust: (
-                    [clear(self.ask(servers[is_rust], "/api/pruebas", body)) for body in bodies], steady(self.stored(worlds[is_rust].home))))
+                return support_expected.both(self, n, lambda: (
+                    [clear(self.ask(server, "/api/pruebas", body)) for body in bodies], steady(self.stored(world.home))))
             with ThreadPoolExecutor(3) as pool:
-                for (options, _), (python, rust) in zip(cases, pool.map(both, enumerate(cases))):
+                for (options, _), (known, got) in zip(cases, pool.map(both, enumerate(cases))):
                     with self.subTest(options=options):
-                        self.assertEqual(rust, python)
+                        self.assertEqual(got, known)
 
 
 if __name__ == "__main__":

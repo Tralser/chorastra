@@ -1,5 +1,5 @@
-"""What an agent changed must be shown, applied, undone and discarded the same by the Rust program: every case starts twice
-from the same folder, once for each program, and at the end the answers, the files and the database are compared."""
+"""How what an agent changed is shown, applied, undone and discarded: every case starts from the same folder, and at the end the
+answers, the files and the database are compared."""
 from __future__ import annotations
 
 from tests import support_expected  # first, because it settles the clock
@@ -11,7 +11,6 @@ import shutil
 import sqlite3
 import stat
 import subprocess
-import sys
 import tempfile
 import time
 import unittest
@@ -19,9 +18,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 
-from chorastra import workcopy
-from chorastra.store import Store
-from tests.test_rust_parity import PYTHON, ROOT, RUST, expected
+from tests.example_data import Store, work_folder
+from tests.test_rust_commands import ROOT, RUST
 
 LINES = "".join(f"line {n}\n" for n in range(40))
 BEFORE = {
@@ -65,7 +63,7 @@ class World:
             self.git("config", "core.autocrlf", eol)
             self.git("add", ".")
             self.git("commit", "-qm", "start")
-        info = workcopy.prepare(self.repo / sub, self.home, "T-1")
+        info = work_folder(self.repo / sub, self.home, "T-1")
         write(Path(info["work"]), after)
         self.work = Path(info["work"])
         store = Store(self.home / "chorastra.db")
@@ -139,14 +137,14 @@ class TestReview(unittest.TestCase):
         """Run the steps with each program. A step is a command, or something that the user does meanwhile."""
         env = {k: v for k, v in os.environ.items() if k not in ("NO_COLOR", "FORCE_COLOR", "COLUMNS", "COLORTERM", "WT_SESSION", "TERM", "TERM_PROGRAM")}
         out = support_expected.Sides(self, n)
-        for program in out.of(PYTHON, [str(RUST)]):
+        for program in out.of([str(RUST)]):
             world, said = World(self.tmp / f"w{n}", **options), []
             for step in steps:
                 if callable(step):
                     step(world)
                     continue
                 args, look = (step[:-1], step[-1]) if isinstance(step[-1], dict) else (step, {})
-                more = {"CHORASTRA_HOME": str(world.home), "PYTHONPATH": str(ROOT), "CHORASTRA_FICHA_AUTO": "0", "CHORASTRA_PYTHON": sys.executable if program is PYTHON else "no-such-python"}
+                more = {"CHORASTRA_HOME": str(world.home), "PYTHONPATH": str(ROOT), "CHORASTRA_FICHA_AUTO": "0", "CHORASTRA_PYTHON": "no-such-python"}
                 result = subprocess.run([*program, *args], capture_output=True, env=env | more | look, cwd=ROOT, timeout=60, stdin=subprocess.DEVNULL)
                 said.append((args, result.returncode, steady(result.stdout), steady(result.stderr)))
             out.append((said, world.left()))
@@ -155,12 +153,12 @@ class TestReview(unittest.TestCase):
 
     def compare(self, *cases):
         with ThreadPoolExecutor(6) as pool:
-            for (python, rust), (steps, options) in zip(pool.map(lambda item: self.both(item[0], *item[1]), support_expected.numbered(self, cases)), cases):
+            for (known, got), (steps, options) in zip(pool.map(lambda item: self.both(item[0], *item[1]), support_expected.numbered(self, cases)), cases):
                 with self.subTest(steps=[step for step in steps if not callable(step)], options=list(options)):
                     self.maxDiff = 3000
-                    for one, other in zip(expected(python[0], rust[0]), rust[0]):
+                    for one, other in zip(known[0], got[0]):
                         self.assertEqual(one, other)
-                    self.assertEqual(python[1], rust[1])
+                    self.assertEqual(known[1], got[1])
 
     def test_changes_are_shown_the_same(self):
         looks = ({}, {"COLUMNS": "40", "FORCE_COLOR": "1"}, {"COLUMNS": "77", "FORCE_COLOR": "1", "COLORTERM": "truecolor"}, {"COLUMNS": "200"})
@@ -234,7 +232,7 @@ class TestReview(unittest.TestCase):
             ([["changes", "T-1", {"COLUMNS": "50"}]], {"rules": rules, "meta": web | {"scope": {"allow": ["new*"], "deny": []}}, "config": {"language": "es"}}),
         )
 
-    def test_the_engine_answers_what_is_not_certain(self):
+    def test_what_is_not_certain_is_refused(self):
 
         def link(world):
             sha = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=world.work, input=b"x", capture_output=True, check=True).stdout.decode().strip()
@@ -269,7 +267,7 @@ class TestReview(unittest.TestCase):
         self.compare(([empty, ["permissions", "--mode", "edit"]], small), (asked + changed + refused, small | {"rules": own}), (asked + changed, small | {"config": {"language": "es"}}))
 
     def test_the_brief_is_updated_in_the_background(self):
-        """By the same program, without the engine."""
+        """What is not certain is refused."""
         for n, (options, expected) in enumerate((({"meta": {"project": "web"}}, True), ({"meta": {"project": "web", "verdict": "rechazada"}}, False), ({"status": "failed", "meta": {"project": "web"}}, False), ({}, False))):
             world = World(self.tmp / f"b{n}", after=FEW, config={"language": "en", "ficha_resumidor": None}, **options)
             env = {k: v for k, v in os.environ.items() if k != "CHORASTRA_FICHA_AUTO"} | {"CHORASTRA_HOME": str(world.home), "CHORASTRA_PYTHON": "no-such-python"}

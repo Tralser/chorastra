@@ -1,5 +1,4 @@
-"""Committing what a task applied, a duel between agents and the delegation of one function must do and record the same from the
-Rust program as from the Python engine. Every case starts twice from the same folder, once for each program."""
+"""Committing what a task applied, a duel between agents and the delegation of one function. Every case starts from the same folder."""
 from __future__ import annotations
 
 from tests import support_expected  # first, because it settles the clock
@@ -12,7 +11,7 @@ from contextlib import closing
 
 from tests import test_rust_agent, test_rust_plans
 from tests.test_rust_agent import CHANGE
-from tests.test_rust_parity import RUST
+from tests.test_rust_commands import RUST
 
 ME = {"GIT_AUTHOR_NAME": "me", "GIT_AUTHOR_EMAIL": "me@example.org", "GIT_COMMITTER_NAME": "me", "GIT_COMMITTER_EMAIL": "me@example.org"}
 TWO = CHANGE + "\nnew/two words.txt\n<<<<<<< SEARCH\n=======\none\n>>>>>>> REPLACE\n<<<DELETE: src/deep/tax.py>>>\n"
@@ -50,7 +49,7 @@ class TestCommit(test_rust_agent.Launching):
             {"steps": [*done, commit()], "env": env, "before": apart},
         )
 
-    def test_what_cannot_be_committed_is_for_the_engine(self):
+    def test_what_cannot_be_committed_is_refused(self):
         yes = ["commit-task", "#0", "--message", "Round it", "--yes"]
         env = ME | {"STUB_ANSWER": CHANGE}
         done = [agent(), ["apply", "#0", "--yes"]]
@@ -140,8 +139,8 @@ WRONG = RIGHT.replace("sum(items)", "len(items) * 9")
 class TestDelegate(test_rust_plans.Measured):
     SERVER = Awake
 
-    def environment(self, home, rust, case):
-        return super().environment(home, rust, case) | {"COLUMNS": "300"}      # the names of the folders in one line
+    def environment(self, home, case):
+        return super().environment(home, case) | {"COLUMNS": "300"}      # the names of the folders in one line
 
     def left(self, home, repo, said, key):
         found = super().left(home, repo, said, key)
@@ -172,7 +171,7 @@ class TestDelegate(test_rust_plans.Measured):
             case(do(provider="auto"), do("--data", "public", provider="auto"), do(provider="auto"), answer=RIGHT, before={2: judge}, config={"auto_commercial": True}, env=paid),
         )
 
-    def test_what_cannot_be_done_is_for_the_engine(self):
+    def test_what_cannot_be_done_is_refused(self):
         def do(*more, file="shop.py", function="total", tests="python -c 1", provider="mine"):
             return ["delegate", "--repo", "@/.", "--file", file, "--function", function, "--instruction", "Add", "--tests", tests, "-p", provider, *more]
         case = lambda *steps, **more: {"steps": list(steps), "files": FILES | {"secrets/a.py": b"def total(): pass\n", "key.py": b"def total():\n    password = 'hunter2hunter2'\n"}, "codes": [2] * len(steps), "answer": RIGHT, **more}

@@ -1,11 +1,8 @@
-"""What the Python version answered, kept in `tests/expected`, so that the Rust program is still compared without it.
+"""What the program has to answer, kept in `tests/expected`. An answer that is missing is a failure: it is never skipped nor written down.
 
-`CHORASTRA_EXPECTED` says where the answers of Python come from:
-  (empty)   the kept ones. One that is missing is a failure: it is never skipped nor written down.
-  record    Python answers, and what it says is kept.
-  live      Python answers, and nothing is read or kept.
+After a change on purpose, `CHORASTRA_EXPECTED=record` keeps what the program answers now. Look at the difference before saving it.
 
-Every program of a test that uses kept answers believes that it is noon of the same Wednesday, in the same time zone and in the same
+Every program of a test believes that it is noon of the same Wednesday, in the same time zone and in the same
 folder of any computer. What still changes every time gets a fixed name in both answers.
 """
 from __future__ import annotations
@@ -38,8 +35,6 @@ SYSTEM = "windows" if os.name == "nt" else "linux"           # what they say abo
 FOLDER = Path(os.environ.get("CHORASTRA_EXPECTED_FOLDER") or ROOT / "tests" / "expected") / SYSTEM
 STILL = ROOT / "tests" / "still"
 MODE = os.environ.get("CHORASTRA_EXPECTED", "").strip()
-KEPT = MODE != "live"
-ANSWERS = MODE in ("live", "record")       # whether the Python version is asked
 ZONE = "EST5EDT"                    # a zone with summer time that both Windows and Linux know without its files
 NOON = 1_797_440_400                # Wednesday, 16 December 2026, 12:00 there
 PORTS = 20_000 + os.getpid() % 10_000     # how far from their usual ports the local models are looked for: the ones of this computer do not take part
@@ -73,12 +68,12 @@ def _still():
 
 def usual_port(port: int) -> int:
     """Where a test has to serve local models so that the programs find them at one of the usual ports."""
-    return port + PORTS if KEPT else port
+    return port + PORTS
 
 
 def link(path: Path, target: Path) -> bool:
-    """Make a symbolic link. Not every Windows allows it, so the kept answers of Windows never have one."""
-    if KEPT and os.name == "nt":
+    """Make a symbolic link. Not every Windows allows it, so on Windows no test has one."""
+    if os.name == "nt":
         return False
     try:
         path.symlink_to(target)
@@ -249,8 +244,8 @@ def _spelled(path: str) -> list[str]:
 @functools.cache
 def _places() -> list[tuple[re.Pattern, str]]:
     found = []
-    rust = os.environ.get("CHORASTRA_RUST") or str(ROOT / "rust" / "target" / "release" / ("chorastra.exe" if os.name == "nt" else "chorastra"))
-    for path, name in ((rust, "<rust>"), (str(BASE), "<tmp>"), (str(ROOT), "<root>"), (sys.executable, "<python>"), (str(Path(sys.executable).parent), "<pythons>"),
+    program = os.environ.get("CHORASTRA_RUST") or str(ROOT / "rust" / "target" / "release" / ("chorastra.exe" if os.name == "nt" else "chorastra"))
+    for path, name in ((program, "<rust>"), (str(BASE), "<tmp>"), (str(ROOT), "<root>"), (sys.executable, "<python>"), (str(Path(sys.executable).parent), "<pythons>"),
                        (shutil.which("git") or "", "<git>"), (WHOLE.get("USERPROFILE") or WHOLE.get("HOME") or "", "<user>")):
         found += [(re.compile(re.escape(one), re.I if os.name == "nt" else 0), name) for one in _spelled(path) if one]
     return found
@@ -376,7 +371,7 @@ def _unpack(value):
 
 
 def _filled(kept, value):
-    """What was kept. Where the Rust program says the same, its answer, which has the whole of what is only a summary there."""
+    """What was kept. Where the program says the same now, its answer, which has the whole of what is only a summary there."""
     if _pack(value) == kept:
         return copy.deepcopy(value)         # tests change what they compare
     if isinstance(value, dict) and isinstance(kept, dict) and value.keys() == kept.keys():
@@ -469,12 +464,11 @@ def numbered(test: unittest.TestCase, cases) -> list:
     return list(enumerate(cases, first))
 
 
-def _keep(path: Path, key: str, entry: dict) -> None:
+def _keep(path: Path, key: str, entry) -> None:
     with _lock:
-        if _written.setdefault((path, key), entry["python"]) != entry["python"]:
+        found = _written.setdefault(path, {})           # what was kept before for this test is not needed any more
+        if found.setdefault(key, entry) != entry:
             raise AssertionError(f"Two questions of {path.stem} are called {key!r}")
-        _read.cache_clear()
-        found = _read(path) | {key: entry}
         path.parent.mkdir(parents=True, exist_ok=True)
         text = _lines(_share(dict(sorted(found.items()))))
         for left in range(100, -1, -1):
@@ -486,111 +480,73 @@ def _keep(path: Path, key: str, entry: dict) -> None:
                 if not left:
                     raise
                 _sleep(0.05)
-        _read.cache_clear()
 
 
 class Sides(list):
-    """The answers of Python and Rust to the same question: what a test puts here for each program that it is told to run.
+    """The kept answer to a question and the one that the program gives now.
 
         sides = Sides(self, "name of the question")
-        for program in sides.of(PYTHON, [str(RUST)]):
+        for program in sides.of([str(RUST)]):
             sides.append(what the program did)
-        python, rust = sides
+        kept, now = sides
     """
     def __init__(self, test: unittest.TestCase, key=None):
         self.test, self.key = test, _named(test, key)
 
-    def of(self, python, rust):
-        if MODE in ("live", "record"):
-            yield python
-            assert len(self) == 1, "each program gives one answer"
-        if MODE == "live":
-            yield rust
-            return
-        path = _file(self.test)
+    def of(self, program=None):
+        yield program
+        now = steady(self[0])
         if MODE == "record":
-            self[0] = steady(self[0])
-            yield rust
-            self[1] = steady(self[1])
-            entry = {"python": _pack(self[0])}
-            if _pack(self[1]) != entry["python"]:       # a difference that the test accepts is kept too, and has to stay the same
-                entry["rust"] = _pack(self[1])
-            _keep(path, self.key, entry)
-            return
-        kept = _read(path).get(self.key)
-        if kept is None:
-            raise AssertionError(f"There is no kept answer {self.key!r} in {path}. Record it with CHORASTRA_EXPECTED=record")
-        self.append(None)
-        yield rust
-        self[1] = steady(self[1])
-        self[0] = _filled(kept["python"], self[1])
-        if "rust" in kept:
-            self.test.assertEqual(_pack(self[1]), kept["rust"], "not what this program answered when it was recorded")
+            _keep(_file(self.test), self.key, _pack(now))
+        self[:] = [_filled(_answer(self.test, self.key), now), now]
 
 
 def both(test: unittest.TestCase, key, ask) -> Sides:
-    """`ask(is_rust)` for each program."""
+    """The kept answer and the one of `ask()`."""
     sides = Sides(test, key)
-    for is_rust in sides.of(False, True):
-        sides.append(ask(is_rust))
+    for _ in sides.of():
+        sides.append(ask())
     return sides
 
 
-def python_says(test: unittest.TestCase, key, ask):
-    """What `ask()` obtains from the Python version, without anything of the Rust program."""
-    key = _named(test, key)
-    if MODE == "live":
-        return ask()
+def same(test: unittest.TestCase, key, now):
+    """Compare with the kept answer, of which nothing is shortened."""
+    now, key = steady(now), _named(test, key)
     if MODE == "record":
-        said = steady(ask())
-        _keep(_file(test), key, {"python": _pack(said, is_whole=True)})
-        return said
-    kept = _read(_file(test)).get(key)
-    if kept is None:
-        raise AssertionError(f"There is no kept answer {key!r} in {_file(test)}. Record it with CHORASTRA_EXPECTED=record")
-    return _unpack(kept["python"])
+        _keep(_file(test), key, _pack(now, is_whole=True))
+    test.assertEqual(now, _unpack(_answer(test, key)))
+    return now
 
 
 def asked_the_same(test: unittest.TestCase, asked: list) -> list:
-    """What a server of the test was asked, once for each question. When both programs ask, each question arrives twice."""
-    asked = sorted(json.dumps(each) for each in asked)
-    if ANSWERS:
-        test.assertEqual(asked[::2], asked[1::2])
-        asked = asked[::2]
-    test.assertEqual(steady(asked), python_says(test, "asked", lambda: steady(asked)))
-    return asked
+    """Compare what a server of the test was asked, in any order."""
+    return same(test, "asked", sorted(json.dumps(each) for each in asked))
 
 
-def same_many(test: unittest.TestCase, key, rust: list, ask, about: list) -> None:
-    """Compare a long list of answers with the ones of `ask()`. Only a summary of each is kept: whole, they would take many megabytes.
+def same_many(test: unittest.TestCase, key, now: list, about: list) -> None:
+    """Compare a long list of answers, of which only a summary is kept: whole, they would take many megabytes.
 
-    `about` says what each one answers to. To see what Python says to one that fails, run the test with CHORASTRA_EXPECTED=live."""
-    if MODE == "live":
-        python = ask()
-    else:
-        rust = steady(rust)
-        python = python_says(test, key, lambda: [_summary(answer) for answer in steady(ask())])
-    test.assertEqual(len(rust), len(python))
-    for case, one, other in zip(about, rust, python, strict=True):
-        if (one if MODE == "live" else _summary(one)) != other:
+    `about` says what each one answers to."""
+    now = steady(now)
+    summaries = [_print(_dumped(_pack(answer, is_whole=True))) for answer in now]
+    if MODE == "record":
+        _keep(_file(test), key, _pack(summaries, is_whole=True))
+    kept = _unpack(_answer(test, key))
+    test.assertEqual(len(now), len(kept))
+    for case, answer, one, other in zip(about, now, summaries, kept, strict=True):
+        if one != other:
             with test.subTest(case=str(case)[:300]):
-                test.assertEqual(one, other)
+                test.fail(f"It is not the kept answer: {answer!r}")
 
 
-def _summary(value) -> str:
-    return _print(_dumped(_pack(value, is_whole=True)))
+def _answer(test: unittest.TestCase, key: str):
+    found = _written[_file(test)] if MODE == "record" else _read(_file(test))
+    if key not in found:
+        raise AssertionError(f"There is no kept answer {key!r} in {_file(test)}. Record it with CHORASTRA_EXPECTED=record")
+    return found[key]
 
 
-only_with_python = unittest.skipUnless(ANSWERS, "It tests the Python version itself")
-
-
-def only_live(reason: str):
-    """For a test that asks Python something new each time, so that there is no answer to keep."""
-    return unittest.skipIf(KEPT, f"Only with CHORASTRA_EXPECTED=live: {reason}")
-
-
-if MODE not in ("", "live", "record"):
-    raise SystemExit(f"CHORASTRA_EXPECTED is {MODE!r}: it can be empty, record or live")
-if KEPT:
-    _same_place()
-    _same_moment()
+if MODE not in ("", "record"):
+    raise SystemExit(f"CHORASTRA_EXPECTED is {MODE!r}: it can be empty or record")
+_same_place()
+_same_moment()

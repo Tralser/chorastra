@@ -1,4 +1,4 @@
-"""What is ready to work must be told the same by the Rust program: the diagnosis, the first setup and the models of this computer."""
+"""What is ready to work: the diagnosis, the first setup and the models of this computer."""
 from __future__ import annotations
 
 from tests import support_expected  # first, because it settles the clock
@@ -13,10 +13,9 @@ import time
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-from chorastra import messages
-from chorastra.store import Store
+from tests.example_data import Store, catalog
 from tests.test_rust_ask import Sending
-from tests.test_rust_parity import ROOT, RUST, fill
+from tests.test_rust_commands import ROOT, RUST, fill
 
 DAY = 86_400
 LIVE: list = []         # a process that the tests can take for a client
@@ -166,12 +165,12 @@ class TestSetup(Readiness):
             case("setup", "--non-interactive", config={**nothing, "allow_commercial": True}, env={"STUB_MODE": "no-plan", "FORCE_COLOR": "1", "COLUMNS": "50"}), case("setup", "--check", env={"PATH": "C:\\nowhere" if os.name == "nt" else "/nowhere"}, config=nothing),
             case("setup", "--json", before=readings(("claude", "Claude / Weekly Limit Remaining", 60, 3), ("agy", "Gemini Models / Weekly Limit Remaining", 4, 2))),
             case("setup", "--language", "es"), case("setup", "--idioma=en", "--json"), case("setup", "--language", "fr", code=2)])
-        # Unreachable Ollama on `--add-local --language es`: Rust saves language, prints saved line, and refuses with `err_ollama_list` without Python.
+        # Unreachable Ollama on `--add-local --language es`: the language is saved, and the refusal is `err_ollama_list`.
         home = self.home(config={"local_models": [], "allow_commercial": False})
         _, out = self.ask([str(RUST)], home, ["setup", "--add-local", "no-such-model:1b", "--language", "es"], CHORASTRA_PYTHON="no-such-python")
         self.assertEqual(out["code"], 2, out["err"])
         self.assertIn("Español", out["out"])
-        reasons = [messages.catalog("es")[name].split("{")[0] for name in ("err_ollama_list", "err_setup_model")]
+        reasons = [catalog("es")[name].split("{")[0] for name in ("err_ollama_list", "err_setup_model")]
         self.assertTrue(any(reason in " ".join(out["err"].split()) for reason in reasons), out["err"])
         self.assertNotIn("{detail}", out["err"])
         self.assertEqual(json.loads((home / "config.json").read_text(encoding="utf-8"))["language"], "es")
@@ -225,7 +224,7 @@ class TestLocalModels(Readiness):
         self.compare([
             steady("test", "good"), steady("probar", "better", config={"language": "es"}), steady("test", "broken", code=1), steady("test", "off", code=1), steady("test", "off", "--json", code=1, config={"language": "es"}), steady("test", "good", "--json"),
             steady("test", "silent", code=1), steady("discover", url), steady("discover", f"{url}/api", "--json"), steady("discover", other)])
-        # Unreachable loopback URL on `local-models discover`: Rust refuses natively with catalog message without Python.
+        # Unreachable loopback URL on `local-models discover`: refused with a text of the catalogue.
         home = self.home(config=config)
         _, out = self.ask([str(RUST)], home, ["local-models", "discover", "http://127.0.0.1:9"], CHORASTRA_PYTHON="no-such-python")
         self.assertEqual(out["code"], 2, out["err"])
@@ -233,7 +232,7 @@ class TestLocalModels(Readiness):
         self.assertIn("No local model server responded at http://127.0.0.1:9: Ollama did not return a model", out["err"])
         self.assertNotIn("{detail}", out["err"])
         asked = [json.dumps(each) for each in server.RequestHandlerClass.asked if each[1]["model"] != "silent"]
-        self.assertEqual({asked.count(each) for each in asked}, {2, 4} if support_expected.ANSWERS else {1, 2})
+        self.assertEqual({asked.count(each) for each in asked}, {1, 2})
 
 
 if __name__ == "__main__":

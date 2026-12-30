@@ -1,4 +1,4 @@
-"""A question with files, mentions or images must reach the models the same from the Rust program and from the engine."""
+"""How a question with files, mentions or images reaches the models."""
 from __future__ import annotations
 
 from tests import support_expected  # first, because it settles the clock
@@ -10,10 +10,9 @@ import subprocess
 import unittest
 from pathlib import Path
 
-from chorastra.projects import carpeta
-from chorastra.store import Store
+from tests.example_data import Store
 from tests.test_rust_ask import LocalServer, Sending
-from tests.test_rust_parity import RUST
+from tests.test_rust_commands import RUST
 
 PNG, JPEG = b"\x89PNG\r\n\x1a\n" + bytes(range(256)), b"\xff\xd8\xff" + b"\x00\xfe" * 40
 WEBP = b"RIFF\x10\x00\x00\x00WEBPVP8 end"
@@ -79,7 +78,7 @@ class TestFiles(Sending):
             path.parent.mkdir(parents=True)
             path.write_text(text, encoding="utf-8")
         for name, text in (knowledge or {}).items():
-            path = carpeta(home, "p") / "conocimiento" / name
+            path = home / "proyectos" / "p" / "conocimiento" / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text, encoding="utf-8")
         return home
@@ -122,7 +121,7 @@ class TestFiles(Sending):
         self.assertEqual((out["code"], [row for row in out["attempts"] if "old" not in row[0]]), (2, []), out["err"])
         self.assertNotIn("usage:", out["err"])
 
-    def test_what_may_not_go_is_explained_by_the_engine(self):
+    def test_what_may_not_go_is_explained(self):
         case, refused = self.case, self.REFUSED
         links = [case("hola", files=["link.txt"])] if support_expected.link(self.folder / "link.txt", self.folder / "last.txt") else []
         self.compare([
@@ -184,7 +183,7 @@ class TestFiles(Sending):
         self.assertEqual(len(asked), 2)
         self.assertTrue(all("base64," in each or '"images"' in each for each in asked), asked)
 
-    def test_images_that_cannot_go_are_explained_by_the_engine(self):
+    def test_images_that_cannot_go_are_explained(self):
         case, refused = self.case, self.REFUSED
         self.compare([
             *(case("hola", images=names, **refused) for names in (["d.gif"], ["nothing.png"], ["a.png", "same.png"], ["a.png", "b.jpg", "c.webp", "e.png", "f.png"], ["repo"])),

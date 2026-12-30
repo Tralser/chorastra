@@ -1,17 +1,16 @@
-"""A question inside a chat, or without naming who answers, must reach the model the same from the Rust program."""
+"""How a question inside a chat, or without naming who answers, reaches the model."""
 from __future__ import annotations
 
 from tests import support_expected  # first, because it settles the clock
 
 import json
+import shutil
 import time
 import unittest
 
-from chorastra.chat_compaction import _fingerprint
-from chorastra.sessions import paquete_sesion, turnos_capas
-from chorastra.store import Store
+from tests.example_data import Store, fingerprint, useful_turns
 from tests.test_rust_ask import Sending
-from tests.test_rust_parity import RUST
+from tests.test_rust_commands import RUST
 
 GARDEN = "¿Cómo riego el jardín en verano? Los tomates y las lechugas necesitan agua."
 
@@ -96,8 +95,8 @@ def compaction(covered=4, target=500, data="personal", after=lambda home: None):
     def fill(home):
         talk(7, data=data)(home)
         store = Store(home / "chorastra.db")
-        turns = turnos_capas(store, "general", "s")
-        about = {"upto": turns[covered - 1]["id"], "covered": covered, "target": target, "fingerprint": _fingerprint(turns[:covered])}
+        turns = useful_turns(store, "general", "s")
+        about = {"upto": turns[covered - 1]["id"], "covered": covered, "target": target, "fingerprint": fingerprint(turns[:covered])}
         with store.tx() as c:
             c.execute("INSERT INTO tasks(id,kind,objective,status,created_at,updated_at,meta) VALUES('T-old-c','compaction','x','completed',1,1,?)",
                       (json.dumps({"compaction": about}),))
@@ -142,8 +141,12 @@ class TestChats(Sending):
         def asked_before(home):
             talk(8)(home)
             store = Store(home / "chorastra.db")
-            self.assertEqual(paquete_sesion(store, {}, home, "general", "s", "sigue")["resumen"]["covered"], 4)
-            with store.tx() as c:
+            _, trace = self.ask([str(RUST)], home, ["ask", "sigue", "-p", "fake", "--session", "s"])
+            self.assertEqual(trace["code"], 0, trace["err"])
+            shutil.rmtree(home / "runs")
+            with store.tx() as c:                # only the summary that it made is left
+                for table, column in (("events", "task_id"), ("attempts", "task_id"), ("tasks", "id")):
+                    c.execute(f"DELETE FROM {table} WHERE {column} NOT LIKE 'T-old%'")
                 for n in range(20, 26):
                     add_turn(c, "general", "s", n, f"nueva {n}", "Hecho. Sí" * n)
 

@@ -1,7 +1,7 @@
 //! Multi-line prompt editor in a rounded box with history, inline suggestions, and status rows.
 //!
 //! Character offsets (`cursor`, `Menu.start`, `rows_of`) count Unicode scalar values rather than UTF-8 bytes so
-//! accents, combining marks, CJK wide characters, and emoji match Python's `chorastra.tui` behavior identically.
+//! accents, combining marks, CJK wide characters, and emoji are edited as whole characters.
 
 use std::io::{self, Write};
 use std::time::Duration;

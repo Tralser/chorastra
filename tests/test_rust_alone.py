@@ -1,19 +1,16 @@
-"""Verify the single-file Rust binary runs standalone without Python and without the source tree."""
+"""The program works by itself: one file, without the source tree and without Python."""
 from __future__ import annotations
 
 from tests import support_expected, support_pages  # first, because it settles the clock
 
 from concurrent.futures import ThreadPoolExecutor
-import contextlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-import io
 import json
 import os
 from pathlib import Path
 import re
 import shutil
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -21,17 +18,10 @@ import tomllib
 import unittest
 from urllib.parse import urlsplit
 
-ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-
-from chorastra import cli, policy
-from chorastra.store import Store
-from tests.test_rust_server import IGNORED, NO_ENGINE, http_json, http_request
+from tests.example_data import ROOT, RUST, Store
+from tests.test_rust_server import IGNORED, NO_PYTHON, http_json, http_request
 
 BIN_NAME = "chorastra.exe" if os.name == "nt" else "chorastra"
-BUILT = ROOT / "rust" / "target" / "release" / BIN_NAME
-RUST = Path(os.environ.get("CHORASTRA_RUST") or BUILT)
 
 
 def _real_user_state_dir() -> Path:
@@ -58,8 +48,8 @@ def _dir_snapshot(folder: Path) -> list[tuple[str, int, int]] | None:
     return items
 
 
-def _isolated_env(sandbox: Path, *, home: Path | None = None, python_cmd: str = NO_ENGINE, extra: dict[str, str] | None = None) -> dict[str, str]:
-    """Build an isolated environment with no repo path, no Python engine, and temporary user data folders."""
+def _isolated_env(sandbox: Path, *, home: Path | None = None, python: str = NO_PYTHON, extra: dict[str, str] | None = None) -> dict[str, str]:
+    """Build an isolated environment with no repo path, no Python, and temporary user data folders."""
     drop_exact = {
         "CHORASTRA_HOME",
         "CHORASTRA_BIN",
@@ -89,7 +79,7 @@ def _isolated_env(sandbox: Path, *, home: Path | None = None, python_cmd: str = 
     env["XDG_DATA_HOME"] = str(xdg_data)
     env["XDG_CONFIG_HOME"] = str(xdg_cfg)
     env["XDG_CACHE_HOME"] = str(xdg_cache)
-    env["CHORASTRA_PYTHON"] = python_cmd
+    env["CHORASTRA_PYTHON"] = python
     if home is not None:
         env["CHORASTRA_HOME"] = str(home)
     if extra:
@@ -221,8 +211,8 @@ class _MockOllamaHandler(BaseHTTPRequestHandler):
 class TestRustStandalone(unittest.TestCase):
     """Run ONLY the copied executable in an empty folder with spaces & accents, no repo and no Python."""
 
-    def test_bundle_list_and_cargo_version_match_source(self) -> None:
-        pkg = ROOT / "chorastra"
+    def test_every_asset_is_in_the_program(self) -> None:
+        pkg = ROOT / "rust" / "assets"
         on_disk = sorted(
             p.name
             for p in pkg.iterdir()
@@ -232,13 +222,7 @@ class TestRustStandalone(unittest.TestCase):
         bundle_block = re.search(r"bundle!\((.*?)\);", assets_rs, re.S)
         self.assertIsNotNone(bundle_block, "bundle!(...) block missing in rust/src/assets.rs")
         bundled = sorted(re.findall(r'"([A-Za-z0-9_.-]+\.(?:html|js|json|svg))"', bundle_block.group(1)))
-        self.assertEqual(on_disk, bundled, "Every chorastra/*.{html,js,json,svg} file must be listed in rust/src/assets.rs")
-
-        with (ROOT / "pyproject.toml").open("rb") as fh:
-            py_ver = tomllib.load(fh)["project"]["version"]
-        with (ROOT / "rust" / "Cargo.toml").open("rb") as fh:
-            rs_ver = tomllib.load(fh)["package"]["version"]
-        self.assertEqual(rs_ver, py_ver)
+        self.assertEqual(on_disk, bundled, "Every file of rust/assets must be listed in rust/src/assets.rs")
 
     def test_cli_commands_and_all_helps(self) -> None:
         real_user_before = _dir_snapshot(_real_user_state_dir())
@@ -251,9 +235,9 @@ class TestRustStandalone(unittest.TestCase):
             work = base / "work espacio ñ"
             work.mkdir()
 
-            with (ROOT / "pyproject.toml").open("rb") as fh:
-                expected_version = tomllib.load(fh)["project"]["version"]
-            cli_spec = json.loads((ROOT / "chorastra" / "cli_commands.json").read_text(encoding="utf-8"))
+            with (ROOT / "rust" / "Cargo.toml").open("rb") as fh:
+                expected_version = tomllib.load(fh)["package"]["version"]
+            cli_spec = json.loads((ROOT / "rust" / "assets" / "cli_commands.json").read_text(encoding="utf-8"))
             top_commands = [
                 sub["name"]
                 for act in cli_spec["root"]["actions"]
@@ -265,7 +249,7 @@ class TestRustStandalone(unittest.TestCase):
                 sandbox = base / f"sb_{lang}"
                 sandbox.mkdir()
                 # Deliberately omit CHORASTRA_HOME so installed default state dir resolution is tested end-to-end.
-                env = _isolated_env(sandbox, home=None, python_cmd=str(canary))
+                env = _isolated_env(sandbox, home=None, python=str(canary))
                 expected_home = _expected_default_state(env)
 
                 def run(*args: str) -> subprocess.CompletedProcess[str]:
@@ -352,7 +336,7 @@ class TestRustStandalone(unittest.TestCase):
 
             for lang in ("en", "es"):
                 home = base / f"home_{lang}"
-                env = _isolated_env(base / f"sb_{lang}", home=home, python_cmd=NO_ENGINE)
+                env = _isolated_env(base / f"sb_{lang}", home=home, python=NO_PYTHON)
                 r = subprocess.run([str(exe), "settings", "language", lang], cwd=work, env=env, capture_output=True, text=True, timeout=20)
                 self.assertEqual(r.returncode, 0, r.stderr)
 
@@ -383,7 +367,7 @@ class TestRustStandalone(unittest.TestCase):
                 self.assertEqual(r_list.returncode, 0, r_list.stderr)
                 self.assertIn("Say hello from standalone", r_list.stdout)
 
-    def test_standalone_app_assets_match_repository_byte_for_byte_and_no_python(self) -> None:
+    def test_the_pages_are_the_ones_of_the_repository_and_python_is_never_started(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             exe = _copy_standalone(base)
@@ -391,19 +375,17 @@ class TestRustStandalone(unittest.TestCase):
             work = base / "work"
             work.mkdir()
 
-            with (ROOT / "pyproject.toml").open("rb") as fh:
-                expected_version = tomllib.load(fh)["project"]["version"]
+            with (ROOT / "rust" / "Cargo.toml").open("rb") as fh:
+                expected_version = tomllib.load(fh)["package"]["version"]
 
             for lang in ("en", "es"):
-                home_rs = base / f"rs_{lang}"
-                home_py = base / f"py_{lang}"
-                for h in (home_rs, home_py):
-                    h.mkdir()
-                    (h / "config.json").write_text(json.dumps({"language": lang, "quota_auto_s": 0}), encoding="utf-8")
+                home = base / f"home_{lang}"
+                home.mkdir()
+                (home / "config.json").write_text(json.dumps({"language": lang, "quota_auto_s": 0}), encoding="utf-8")
 
-                env_rs = _isolated_env(base / f"sb_{lang}", home=home_rs, python_cmd=str(canary))
-                proc_rs, url_rs, tok_rs = _start_standalone_ui(exe, env_rs, work)
-                self.addCleanup(_stop_proc, proc_rs)
+                env = _isolated_env(base / f"sb_{lang}", home=home, python=str(canary))
+                proc, url, tok = _start_standalone_ui(exe, env, work)
+                self.addCleanup(_stop_proc, proc)
 
                 def clean_headers(hdrs: dict[str, str]) -> dict[str, str]:
                     return {k: v for k, v in hdrs.items() if k not in IGNORED}
@@ -411,105 +393,43 @@ class TestRustStandalone(unittest.TestCase):
                 # Every public page and static asset must match the files of the repository byte for byte.
                 for route in support_pages.ROUTES:
                     with self.subTest(lang=lang, route=route):
-                        status, body, headers = http_request(url_rs, route, timeout=15)
+                        status, body, headers = http_request(url, route, timeout=15)
                         status, body, headers = support_pages.without_the_files(route, lang, (status, body, clean_headers(headers)))
                         self.assertEqual(status, 200)
                         self.assertIn("no-store", headers["cache-control"])
                         self.assertTrue(body.startswith("globalThis.") if route == "/messages.js" else body == "<the file>", body[:300])
 
-                # Non-served internal JSON/Python files must NEVER be served.
+                # Internal files must NEVER be served.
                 for forbidden in ("/messages_en.json", "/messages_es.json", "/commands.json", "/cli_commands.json", "/__init__.py"):
-                    st, _, _ = http_request(url_rs, forbidden, token=tok_rs, timeout=10)
+                    st, _, _ = http_request(url, forbidden, token=tok, timeout=10)
                     self.assertEqual(st, 404, f"{forbidden} must not be served")
 
-                # Authenticated API routes work natively without Python.
-                self.assertEqual(http_json(url_rs, "/api/state", token=tok_rs)[0], 200)
-                self.assertEqual(http_json(url_rs, "/api/today", token=tok_rs)[0], 200)
-                self.assertEqual(http_json(url_rs, "/api/commands", token=tok_rs)[0], 200)
-                st_cfg, cfg_payload = http_json(url_rs, "/api/settings?project=general", token=tok_rs)
+                # Authenticated API routes work without Python.
+                self.assertEqual(http_json(url, "/api/state", token=tok)[0], 200)
+                self.assertEqual(http_json(url, "/api/today", token=tok)[0], 200)
+                self.assertEqual(http_json(url, "/api/commands", token=tok)[0], 200)
+                st_cfg, cfg_payload = http_json(url, "/api/settings?project=general", token=tok)
                 self.assertEqual((st_cfg, cfg_payload["version"]), (200, expected_version))
 
-                # Repo-optional checks work natively without a checkout.
-                st_chk, chk_payload = http_json(url_rs, "/api/checks", method="POST", token=tok_rs, body={"project": "general"})
+                # Repo-optional checks work without a checkout.
+                st_chk, chk_payload = http_json(url, "/api/checks", method="POST", token=tok, body={"project": "general"})
                 self.assertEqual((st_chk, chk_payload["configured"]), (200, False))
 
                 # A mention that cannot be read is told in the answer.
-                st_fw, fw_payload = http_json(url_rs, "/api/context", method="POST", token=tok_rs, body={"project": "web", "mode": "plan", "prompt": "@diff"})
+                st_fw, fw_payload = http_json(url, "/api/context", method="POST", token=tok, body={"project": "web", "mode": "plan", "prompt": "@diff"})
                 self.assertEqual(st_fw, 200, fw_payload)
 
                 # Server-launched commands (e.g. /api/memory) work with a valid working directory outside the repo.
                 st_mem, mem_payload = http_json(
-                    url_rs, "/api/memory", method="POST", token=tok_rs,
+                    url, "/api/memory", method="POST", token=tok,
                     body={"action": "add", "project": "demo", "kind": "decision", "text": "Saved via standalone app"},
                 )
                 self.assertEqual(st_mem, 200, mem_payload)
 
-                _stop_proc(proc_rs)
+                _stop_proc(proc)
 
             self.assertFalse(marker.exists(), "Standalone app server must never spawn Python")
 
-
-    @support_expected.only_with_python
-    def test_python_and_standalone_rust_share_data_folders_both_ways(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            exe = _copy_standalone(base)
-            work = base / "work"
-            work.mkdir()
-
-            # Direction 1: data folder created by Python -> opened & extended by standalone Rust.
-            py_home = base / "from_python"
-            py_home.mkdir()
-            policy.load_config(py_home)
-            py_store = Store(py_home / "chorastra.db")
-            py_store.add_note("decision", "Created by Python store", project="demo")
-            tid, [aid] = py_store.create_task("ask", "Python question", [{"provider": "fake", "simulated": True}], meta={"project": "demo", "session": "s1"})
-            py_store.claim(aid)
-            py_store.attempt_finish(aid, "succeeded", output="Python answer")
-
-            env_rs = _isolated_env(base / "sb1", home=py_home, python_cmd=NO_ENGINE)
-            for argv, expected in (
-                (["show", tid], "Python answer"),
-                (["note", "list", "--project", "demo"], "Created by Python store"),
-                (["search", "Python"], "Python"),
-                (["today"], ""),
-            ):
-                r = subprocess.run([str(exe), *argv], cwd=work, env=env_rs, capture_output=True, text=True, timeout=20)
-                self.assertEqual(r.returncode, 0, (argv, r.stderr))
-                if expected:
-                    self.assertIn(expected, r.stdout)
-            r = subprocess.run([str(exe), "note", "add", "next", "Added by standalone Rust", "--project", "demo"], cwd=work, env=env_rs, capture_output=True, text=True, timeout=20)
-            self.assertEqual(r.returncode, 0, r.stderr)
-            py_notes = [row["text"] for row in Store(py_home / "chorastra.db").query("SELECT text FROM notes ORDER BY id")]
-            self.assertEqual(py_notes, ["Created by Python store", "Added by standalone Rust"])
-
-            # Direction 2: data folder created from scratch by standalone Rust -> opened cleanly by Python.
-            rs_home = base / "from_rust"
-            env_rs2 = _isolated_env(base / "sb2", home=rs_home, python_cmd=NO_ENGINE)
-            for argv in (
-                ["settings", "language", "es"],
-                ["note", "add", "rule", "Created by standalone Rust", "--project", "demo"],
-                ["template", "add", "Greet", "Hello {{name}}", "--project", "demo"],
-                ["backup", "now"],
-            ):
-                r = subprocess.run([str(exe), *argv], cwd=work, env=env_rs2, capture_output=True, text=True, timeout=20)
-                self.assertEqual(r.returncode, 0, (argv, r.stderr))
-
-            cfg = policy.load_config(rs_home)
-            self.assertEqual(cfg["language"], "es")
-            store2 = Store(rs_home / "chorastra.db")
-            self.assertEqual([row["text"] for row in store2.query("SELECT text FROM notes")], ["Created by standalone Rust"])
-            self.assertEqual([row["name"] for row in store2.query("SELECT name FROM project_templates")], ["Greet"])
-            old_home = os.environ.get("CHORASTRA_HOME")
-            os.environ["CHORASTRA_HOME"] = str(rs_home)
-            try:
-                with contextlib.redirect_stdout(io.StringIO()):
-                    self.assertEqual(cli.main(["today"]), 0)
-            finally:
-                if old_home is None:
-                    os.environ.pop("CHORASTRA_HOME", None)
-                else:
-                    os.environ["CHORASTRA_HOME"] = old_home
 
     def test_two_standalone_copies_concurrently_sharing_same_data_folder(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -519,7 +439,7 @@ class TestRustStandalone(unittest.TestCase):
             shared_home = base / "shared home ñ"
             work = base / "work"
             work.mkdir()
-            env = _isolated_env(base / "sb_conc", home=shared_home, python_cmd=NO_ENGINE)
+            env = _isolated_env(base / "sb_conc", home=shared_home, python=NO_PYTHON)
 
             # Initialize once so both copies hit the same SQLite WAL database simultaneously.
             r0 = subprocess.run([str(exe_a), "settings", "language", "en"], cwd=work, env=env, capture_output=True, text=True, timeout=20)

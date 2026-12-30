@@ -2,13 +2,9 @@
 from __future__ import annotations
 
 import re
-import sys
 import unittest
-from pathlib import Path
-
-ROOT = Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(ROOT), str(ROOT / "tests")]
-from ui_js_harness import node_available, run_ui_v2_probe  # noqa: E402
+from tests.support_pages import PAGE
+from tests.ui_js_harness import node_available, run_ui_v2_probe
 
 SCENE = """
     S = { providers: [
@@ -110,7 +106,7 @@ class Score(unittest.TestCase):
 
 class Skies(unittest.TestCase):
     def test_every_sky_defines_the_same_colors(self):
-        html = (ROOT / "chorastra" / "ui_v2.html").read_text(encoding="utf-8")
+        html = PAGE.read_text(encoding="utf-8")
         blocks = {sky: set(re.findall(r"(--[a-z0-9-]+): #", block))
                   for sky, block in re.findall(r'\[data-sky="(\w+)"\] \{(.*?)\n  \}', html, re.S)}
         self.assertEqual(set(blocks), {"cyanotype", "daylight", "brass"})

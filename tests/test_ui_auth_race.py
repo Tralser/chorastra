@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import unittest
 
-from ui_js_harness import node_available, run_ui_v2_probe
+from tests.ui_js_harness import node_available, run_ui_v2_probe
 
 
 @unittest.skipUnless(node_available(), "node not installed")

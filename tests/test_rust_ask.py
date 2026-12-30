@@ -1,4 +1,4 @@
-"""A question sent by the Rust program must do and record the same as one sent by the Python engine.
+"""A question must be sent and recorded as it is known.
 
 The official clients are replaced by a script that notes how it was called, so nothing real is ever asked.
 """
@@ -25,8 +25,8 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from chorastra.store import Store
-from tests.test_rust_parity import PYTHON, ROOT, RUST
+from tests.example_data import Store
+from tests.test_rust_commands import ROOT, RUST
 
 CLIENT = r'''
 import json, os, sys, time
@@ -190,7 +190,7 @@ def install_clients(folder: Path, names=("claude", "agy")) -> bool:
 
 
 class Sending(unittest.TestCase):
-    """What a test needs to ask the same to both programs."""
+    """What a test needs to ask."""
     CLIENTS = ("claude", "agy")
 
     @classmethod
@@ -286,43 +286,34 @@ class Sending(unittest.TestCase):
         with closing(sqlite3.connect(home / "chorastra.db")) as c:
             return c.execute("SELECT DISTINCT owner_pid FROM attempts WHERE id NOT LIKE '%old%'").fetchall()
 
-    TRIES = 1               # how many times two answers may differ, where they also depend on other programs
-
     def compare(self, cases, same_command=True):
         """Each case is a dictionary: what to ask, and optionally the settings, the environment and what comes before."""
         def both(numbered):
             key, case = numbered
-            for _ in range(self.TRIES if support_expected.MODE == "live" else 1):
-                sides = once(key, case)
-                if sides[0][0] == sides[1][0]:
-                    break
-            return sides
-
-        def once(key, case):
             sides = support_expected.Sides(self, key)
-            for command in sides.of(PYTHON, [str(RUST)]):
+            for command in sides.of([str(RUST)]):
                 home, env = self.home(**case.get("config", {})), case.get("env", {})
-                env = {"CHORASTRA_PYTHON": sys.executable if command is PYTHON else "no-such-python", **env}
+                env = {"CHORASTRA_PYTHON": "no-such-python", **env}
                 pid, trace = self.ask(command, home, [*case.get("command", ["ask"]), *case["args"]], case.get("before"), stdin_text=case.get("stdin"), **env)
                 sides.append((trace, self.owner(home) in ([], [(pid,)])))
             return sides
         with ThreadPoolExecutor(6) as pool:
-            for case, ((python, _), (rust, is_owner)) in zip(cases, pool.map(both, support_expected.numbered(self, cases))):
+            for case, ((known, _), (got, is_owner)) in zip(cases, pool.map(both, support_expected.numbered(self, cases))):
                 with self.subTest(**case):
                     is_internal = case.get("local") or any(
                         name.endswith("argv.json") and ("chorastra.fake" in text or "--fake-call" in text)
-                        for trace in (python, rust) for name, text in trace["files"].items()
+                        for trace in (known, got) for name, text in trace["files"].items()
                     )
                     if is_internal:          # local/fake run inside each runtime's own helper binary
-                        for trace in (python, rust):
+                        for trace in (known, got):
                             trace["files"] = {name: text for name, text in trace["files"].items() if not name.endswith("argv.json")}
                     self.maxDiff = 6000
-                    if case.get("code") == 2:      # both programs ask the client before one of them refuses
-                        for trace in (python, rust):
+                    if case.get("code") == 2:      # the client is asked before the refusal
+                        for trace in (known, got):
                             del trace["calls"], trace["quota_obs"]
-                    for part in python:
-                        self.assertEqual(python[part], rust[part], part)
-                    self.assertEqual(python["code"], case.get("code", 0), python["err"])
+                    for part in known:
+                        self.assertEqual(known[part], got[part], part)
+                    self.assertEqual(known["code"], case.get("code", 0), known["err"])
                     if case.get("owned", True):
                         self.assertTrue(is_owner, "another process sent it")
 
@@ -349,7 +340,7 @@ class TestAsk(Sending):
                    for name, language in (("claude", "en"), ("agy", "es")) for mode in ("limit", "silent", "noise", "denied")]
         self.compare([*failing, {"args": ["hola", "-p", "claude"], "env": {"STUB_MODE": "usage-fails"}}])
 
-    def test_what_cannot_be_sent_is_explained_by_the_engine(self):
+    def test_what_cannot_be_sent_is_explained(self):
         def busy(home):
             with Store(home / "chorastra.db").tx() as c:
                 c.execute("UPDATE attempts SET started_at=?", (time.time(),))
@@ -397,14 +388,13 @@ class TestAsk(Sending):
         ])
 
     def test_what_a_client_leaves_behind_is_ended(self):
-        for command in ([str(RUST)], *([PYTHON] if os.name == "nt" and support_expected.ANSWERS else [])):
-            home = self.home()
-            started = time.monotonic()
-            _, trace = self.ask(command, home, ["ask", "hola", "-p", "fake:orphan", "--timeout", "2"])
-            self.assertLess(time.monotonic() - started, 30)
-            self.assertEqual(trace["attempts"][-1][5], "timeout")
-            left = int(next((home / "runs").rglob("nieto.pid")).read_text())
-            self.assertFalse(is_running(left), command)
+        home = self.home()
+        started = time.monotonic()
+        _, trace = self.ask([str(RUST)], home, ["ask", "hola", "-p", "fake:orphan", "--timeout", "2"])
+        self.assertLess(time.monotonic() - started, 30)
+        self.assertEqual(trace["attempts"][-1][5], "timeout")
+        left = int(next((home / "runs").rglob("nieto.pid")).read_text())
+        self.assertFalse(is_running(left))
 
     def test_a_question_can_be_cancelled_from_outside_and_with_the_keyboard(self):
         def cancel(home, _process):

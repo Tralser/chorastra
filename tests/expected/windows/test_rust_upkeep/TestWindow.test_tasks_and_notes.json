@@ -1,16 +1,16 @@
 {"answers":{
-"#1":{"python":{"$t":[200,{"out":"◉ Chorastra  ·  verdict                                                 T-done\n\n  ✦ T-done: aceptada (humano)"}]}},
-"#10":{"python":{"$t":[200,{"ok":true,"out":"◉ Chorastra  ·  notes                                                chorastra\n\n  ◌ No active notes for this project.","rc":0}]}},
-"#11":{"python":{"$t":[200,{"ok":true,"out":"◉ Chorastra  ·  reconcile                                             0 tokens\n\n  ✦ 0 attempts marked 'interrupted': -","rc":0}]}},
-"#12":{"python":"[[('T-agent', 'completed', 0, '{\"project\": \"web\", \"applied\": {\"applied\": [\"a.py\"]}}'), ('T-done', 'completed', 1, '{\"project\": \"web\", \"session\": \"año\", \"verdict_humano\": \"aceptada\", \"verdict_humano_note\": null, \"verdict\": \"aceptada\", \"verdict_by\": \"humano\"}'), ('T-failed', 'failed', 0, '{}'), ('T-hu<1526 characters, 6273f1d84415>cts\": {\"A-two-1\": {\"value\": \"rechazada\", \"by\": \"humano\", \"note\": null}}}'), ('T-plan', 'task.verdict', '{\"verdict_humano\": \"aceptada\", \"verdict_humano_note\": null, \"verdict\": \"aceptada\", \"verdict_by\": \"humano\"}'), ('T-done', 'task.cancel_requested', '{}'), ('T-none', 'task.cancel_requested', '{}')]]"},
-"#2":{"python":{"$t":[200,{"out":"◉ Chorastra  ·  verdict                                                  T-two\n\n  ✦ T-two/A-two-1: rechazada (humano)"}]}},
-"#3":{"python":{"$t":[400,{"out":"✗ rejected  Task T-none does not exist"}]}},
-"#4":{"python":{"$t":[200,{"out":"◉ Chorastra  ·  verdict                                                 T-plan\n\n  ✦ T-plan: aceptada (humano)"}]}},
-"#5":{"python":{"$t":[200,{"out":"◉ Chorastra  ·  cancel                                                  T-done\n\n  ✦ cancellation requested"}]}},
-"#6":{"python":{"$t":[400,{"out":"◉ Chorastra  ·  cancel                                                  T-none\n\n  ✦ task not found"}]}},
-"#7":{"python":{"$t":[200,{"out":"◉ Chorastra  ·  notes                                                      web\n\n  ✦ Added note #2."}]}},
-"#8":{"python":{"$t":[200,{"out":"◉ Chorastra  ·  memory                                                  accept\n\n  ✦ 1 note → active"}]}},
-"#9":{"python":{"$t":[200,{"out":"◉ Chorastra  ·  notes                                                       #2\n\n  ✦ Closed note #2."}]}}
+"#1":{"$t":[200,{"out":"◉ Chorastra  ·  verdict                                                 T-done\n\n  ✦ T-done: aceptada (humano)"}]},
+"#10":{"$t":[200,{"ok":true,"out":"◉ Chorastra  ·  notes                                                chorastra\n\n  ◌ No active notes for this project.","rc":0}]},
+"#11":{"$t":[200,{"ok":true,"out":"◉ Chorastra  ·  reconcile                                             0 tokens\n\n  ✦ 0 attempts marked 'interrupted': -","rc":0}]},
+"#12":"[[('T-agent', 'completed', 0, '{\"project\": \"web\", \"applied\": {\"applied\": [\"a.py\"]}}'), ('T-done', 'completed', 1, '{\"project\": \"web\", \"session\": \"año\", \"verdict_humano\": \"aceptada\", \"verdict_humano_note\": null, \"verdict\": \"aceptada\", \"verdict_by\": \"humano\"}'), ('T-failed', 'failed', 0, '{}'), ('T-hu<1526 characters, 6273f1d84415>cts\": {\"A-two-1\": {\"value\": \"rechazada\", \"by\": \"humano\", \"note\": null}}}'), ('T-plan', 'task.verdict', '{\"verdict_humano\": \"aceptada\", \"verdict_humano_note\": null, \"verdict\": \"aceptada\", \"verdict_by\": \"humano\"}'), ('T-done', 'task.cancel_requested', '{}'), ('T-none', 'task.cancel_requested', '{}')]]",
+"#2":{"$t":[200,{"out":"◉ Chorastra  ·  verdict                                                  T-two\n\n  ✦ T-two/A-two-1: rechazada (humano)"}]},
+"#3":{"$t":[400,{"out":"✗ rejected  Task T-none does not exist"}]},
+"#4":{"$t":[200,{"out":"◉ Chorastra  ·  verdict                                                 T-plan\n\n  ✦ T-plan: aceptada (humano)"}]},
+"#5":{"$t":[200,{"out":"◉ Chorastra  ·  cancel                                                  T-done\n\n  ✦ cancellation requested"}]},
+"#6":{"$t":[400,{"out":"◉ Chorastra  ·  cancel                                                  T-none\n\n  ✦ task not found"}]},
+"#7":{"$t":[200,{"out":"◉ Chorastra  ·  notes                                                      web\n\n  ✦ Added note #2."}]},
+"#8":{"$t":[200,{"out":"◉ Chorastra  ·  memory                                                  accept\n\n  ✦ 1 note → active"}]},
+"#9":{"$t":[200,{"out":"◉ Chorastra  ·  notes                                                       #2\n\n  ✦ Closed note #2."}]}
 },"shared":[
 
 ]}

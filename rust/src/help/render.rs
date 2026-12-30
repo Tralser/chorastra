@@ -1,4 +1,4 @@
-//! Planetarium CLI help and parse-error rendering, matching `chorastra/cli_help.py`.
+//! Planetarium CLI help and parse-error rendering.
 
 use std::collections::HashSet;
 

@@ -1,6 +1,6 @@
 {"answers":{
-"#1":{"python":{"$t":[[{"$":0},{"$":0},{"$":0},{"$":0},{"$":1},{"$":1},{"$":1},{"$":1},{"$":1},{"$":2},{"$":1},{"$t":[200,{"applied":true}]},{"$":2},{"$t":[200,{"applied":true}]},{"$t":[200,{"restored":true}]},{"$t":[200,{"restored":true}]}],{"$":3}]}},
-"#2":{"python":{"$t":[[{"$":6},{"$":6},{"$":6},{"$":6},{"$":7},{"$":7},{"$":7},{"$":7},{"$":7},{"$":8},{"$":7},{"$t":[200,{"applied":true}]},{"$":8},{"$t":[200,{"applied":true}]},{"$t":[200,{"restored":true}]},{"$t":[200,{"restored":true}]}],{"$":3}]}}
+"#1":{"$t":[[{"$":0},{"$":0},{"$":0},{"$":0},{"$":1},{"$":1},{"$":1},{"$":1},{"$":1},{"$":2},{"$":1},{"$t":[200,{"applied":true}]},{"$":2},{"$t":[200,{"applied":true}]},{"$t":[200,{"restored":true}]},{"$t":[200,{"restored":true}]}],{"$":3}]},
+"#2":{"$t":[[{"$":6},{"$":6},{"$":6},{"$":6},{"$":7},{"$":7},{"$":7},{"$":7},{"$":7},{"$":8},{"$":7},{"$t":[200,{"applied":true}]},{"$":8},{"$t":[200,{"applied":true}]},{"$t":[200,{"restored":true}]},{"$t":[200,{"restored":true}]}],{"$":3}]}
 },"shared":[
 {"$t":[400,{"error":"Explicit confirmation is required for this compaction action."}]},
 {"$t":[400,{"error":"The history, provider or estimate changed. Refresh the compaction preview and confirm again."}]},

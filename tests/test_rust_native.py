@@ -1,4 +1,4 @@
-"""What the Rust program does with the computer by itself: ports, the browser, the shortcut, the standard input, and copies that are gone."""
+"""What the program does with the computer: ports, the browser, the shortcut, the standard input, and copies that are gone."""
 from __future__ import annotations
 
 from tests import support_expected  # first, because it settles the clock
@@ -13,10 +13,10 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from chorastra import messages
+from tests.example_data import catalog, message
 from tests.blackbox._harness import http_request
 from tests.test_rust_ask import install_program
-from tests.test_rust_parity import PYTHON, ROOT, RUST
+from tests.test_rust_commands import ROOT, RUST
 from tests.test_rust_review import World, clean
 
 
@@ -45,7 +45,7 @@ class Alone(unittest.TestCase):
     def both(self, args, *, before=(), language="en", **more) -> list:
         """What each program says in a data folder of its own, and what it leaves in the folder of the projects."""
         out = support_expected.Sides(self, f"{language} {before} {args} {more}")
-        for program in out.of(PYTHON, [str(RUST)]):
+        for program in out.of([str(RUST)]):
             home = self.home(f"home{time.perf_counter_ns()}", language)
             said = [self.run_one(program, home, *step) for step in before]
             said.append(self.run_one(program, home, *args, **more))
@@ -56,10 +56,10 @@ class Alone(unittest.TestCase):
     def same(self, code: int, *cases: tuple) -> None:
         cases = [(args, {**more, "language": language}) for args, more in cases for language in ("en", "es")]
         with ThreadPoolExecutor(6) as pool:
-            for (args, more), (python, rust) in zip(cases, pool.map(lambda case: self.both(case[0], **case[1]), cases)):
+            for (args, more), (known, got) in zip(cases, pool.map(lambda case: self.both(case[0], **case[1]), cases)):
                 with self.subTest(args=args, **more):
-                    self.assertEqual(rust, python)
-                    self.assertEqual(rust[0][0], code, rust[0])
+                    self.assertEqual(got, known)
+                    self.assertEqual(got[0][0], code, got[0])
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
@@ -69,7 +69,7 @@ class TestWindow(Alone):
         for language, value in (("en", "70000"), ("es", "-1"), ("en", "99999999999999999999")):
             code, out, err = self.run_one([str(RUST)], self.home(value, language), "ui", f"--port={value}")
             self.assertEqual((code, out), (2, ""))
-            self.assertIn(messages.catalog(language)["err_invalid_field"].split("{")[0], err)
+            self.assertIn(catalog(language)["err_invalid_field"].split("{")[0], err)
             self.assertIn(value, err)
 
     def test_the_browser_of_the_user_is_opened(self):
@@ -105,10 +105,10 @@ class TestWindow(Alone):
             target = "chorastra-app.exe" if os.name == "nt" and RUST.with_name("chorastra-app.exe").is_file() else RUST.name
             self.assertIn(target.encode("utf-16-le" if os.name == "nt" else "utf-8"), content)
             again = self.run_one([str(RUST)], home, "app", "--acceso-directo", str(folder))
-            self.assertEqual(again, (1, "", messages.text("app_err_shortcut_exists", texts, path=str(made)) + "\n"))
+            self.assertEqual(again, (1, "", message("app_err_shortcut_exists", texts, path=str(made)) + "\n"))
             self.assertEqual(made.read_bytes(), content)
             lost = self.run_one([str(RUST)], home, "app", "--shortcut", str(folder / "none"))
-            self.assertEqual(lost, (1, "", messages.text("app_err_folder_missing", texts, folder=str(folder / "none")) + "\n"))
+            self.assertEqual(lost, (1, "", message("app_err_folder_missing", texts, folder=str(folder / "none")) + "\n"))
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
@@ -126,7 +126,7 @@ class TestInput(Alone):
             self.assertIn("UTF-8", err)
         code, out, err = self.run_one([str(RUST)], self.home("missing"), "project", "web", "--instructions", missing)
         self.assertEqual((code, out), (2, ""))
-        self.assertIn(messages.text("err_source_missing", {"language": "en"}, path=missing), err)
+        self.assertIn(message("err_source_missing", {"language": "en"}, path=missing), err)
 
     def test_what_contradicts_itself_is_refused(self):
         self.same(2, (["chat", "web", "s", "--pin", "--unpin"], {}), (["chat", "web", "s", "--fijar", "--desfijar"], {}))
@@ -135,7 +135,7 @@ class TestInput(Alone):
         for language in ("en", "es"):
             home = self.home("depth", language)
             look = {"CHORASTRA_DEPTH": "1", "PATH": "C:\\nowhere" if os.name == "nt" else "/nowhere"}
-            self.assertEqual(*support_expected.both(self, None, lambda is_rust: self.run_one([str(RUST)] if is_rust else PYTHON, home, "check", **look)))
+            self.assertEqual(*support_expected.both(self, None, lambda: self.run_one([str(RUST)], home, "check", **look)))
 
     @unittest.skipIf(os.name == "nt", "the arguments of Windows are always text")
     def test_an_argument_that_is_not_text_is_refused(self):
@@ -151,7 +151,7 @@ class TestLostCopy(Alone):
             world = World(self.tmp / f"lost-{language}", config={"language": language})
             shutil.rmtree(world.work)
             before = {path: path.read_bytes() for path in world.repo.rglob("*") if path.is_file() and ".git" not in path.parts}
-            said = messages.text("workcopy_err_missing", {"language": language}, task="T-1")
+            said = message("workcopy_err_missing", {"language": language}, task="T-1")
             for args in (["changes", "T-1"], ["apply", "T-1", "--yes"]):
                 with self.subTest(language=language, args=args):
                     code, out, err = self.run_one([str(RUST)], world.home, *args)

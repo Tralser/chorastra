@@ -47,7 +47,7 @@ pub fn render_breakdown(rows: &[BreakdownRow], texts: &'static Texts, theme: &Th
         }
     }
     out.push(String::new());
-    // Python passes pre-formatted `f"{total_tokens:,}"` strings to `{tokens}`/`{chars}` (commas in both EN and ES).
+    // `{tokens}` and `{chars}` have commas in both languages.
     let total_tok_str = thousands(total_tokens as i64);
     let total_chr_str = thousands(total_chars as i64);
     out.extend(theme.wrap(&texts.with("cli_estimate_total_ctx", &[("tokens", &total_tok_str), ("chars", &total_chr_str)]), 2, Tone::Brass));

@@ -1,9 +1,6 @@
-"""Parity tests for command refusals handled natively by the Rust binary (non-sending commands).
+"""What the commands that send nothing refuse.
 
-Every reachable PolicyError across the 33 non-sending commands is compared against the Python
-engine in both English and Spanish with `CHORASTRA_PYTHON=no-such-python`, checking stdout,
-stderr, exit code (2), SQLite tables and files on disk. Explicit defer cases verify that Rust
-does not over-answer commands or runtime errors that still belong to Python.
+Each refusal, in English and Spanish: its text, its exit code (2), the database and the files on disk.
 """
 from __future__ import annotations
 
@@ -22,10 +19,10 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 
-from chorastra.store import Store
+from tests.example_data import Store
 from tests.test_rust_copies import OLD, with_copy
 from tests.test_rust_init import _remove_tree
-from tests.test_rust_parity import PYTHON, ROOT, RUST, Comparing, fill
+from tests.test_rust_commands import ROOT, RUST, Comparing, fill
 from tests.test_rust_ready import serve
 from tests.test_rust_review import World, clean, steady, write
 from tests.test_rust_setup import _take_port_turn
@@ -163,22 +160,22 @@ class TestReadRefusals(Comparing):
             **env,
         }
         broken = base | {"CHORASTRA_PYTHON": "no-such-python"}
-        return support_expected.both(self, f"{home.name} {args} {stdin} {env}", lambda is_rust: subprocess.run(
-            [*([str(RUST)] if is_rust else PYTHON), *args], input=stdin, capture_output=True, env=broken if is_rust else base, cwd=self.tmp, timeout=60))
+        return support_expected.both(self, f"{home.name} {args} {stdin} {env}", lambda: subprocess.run(
+            [str(RUST), *args], input=stdin, capture_output=True, env=broken, cwd=self.tmp, timeout=60))
 
     def same_refusal(self, case):
         home, args, kw = case
         expected_code = kw.pop("expected_code", 2)
-        python, rust = self.run_both(home, args, **kw)
-        if python.returncode != expected_code:
-            return f"expected exit {expected_code}, got python={python.returncode} for {args}: {python.stderr!r}"
-        if re.search(USAGE, python.stderr.decode("utf-8", "replace")):
-            return f"how the command is written, not a refusal: {args}: {python.stderr!r}"
-        if (python.returncode, python.stdout, python.stderr) != (rust.returncode, rust.stdout, rust.stderr):
+        known, got = self.run_both(home, args, **kw)
+        if known.returncode != expected_code:
+            return f"expected exit {expected_code}, got python={known.returncode} for {args}: {known.stderr!r}"
+        if re.search(USAGE, known.stderr.decode("utf-8", "replace")):
+            return f"how the command is written, not a refusal: {args}: {known.stderr!r}"
+        if (known.returncode, known.stdout, known.stderr) != (got.returncode, got.stdout, got.stderr):
             return (
                 f"{home.name} {args} {kw}\n"
-                f"PY ({python.returncode}): out={python.stdout!r} err={python.stderr!r}\n"
-                f"RS ({rust.returncode}): out={rust.stdout!r} err={rust.stderr!r}"
+                f"PY ({known.returncode}): out={known.stdout!r} err={known.stderr!r}\n"
+                f"RS ({got.returncode}): out={got.stdout!r} err={got.stderr!r}"
             )
         return True
 
@@ -246,7 +243,7 @@ class TestReadRefusals(Comparing):
             for label, cfg in bad_configs:
                 home = self._bad_home(label, lang, cfg)
                 cases.append((home, ["list"], {}))
-            # Verify other read commands also refuse bad config natively
+            # Verify other read commands also refuse a bad config
             bad_h = self._bad_home("allow_int", lang, {"language": lang, "allow_commercial": 1})
             for cmd in (["today"], ["models"], ["usage"], ["report"], ["sessions"], ["check"], ["reconcile"], ["handoff"]):
                 cases.append((bad_h, cmd, {}))
@@ -380,37 +377,36 @@ class TestReadRefusals(Comparing):
     def test_brief_pre_ctx_refusal_creates_no_files(self):
         """A pre-ctx brief refusal in an empty home must not create config.json or chorastra.db."""
         for lang in LANGS:
-            for is_rust in (False, True) if support_expected.ANSWERS else (True,):
-                empty = self.tmp / f"empty_brief_{lang}_{is_rust}"
-                empty.mkdir()
-                env = _clean_env() | {
-                    "CHORASTRA_HOME": str(empty),
-                    "PYTHONPATH": str(ROOT),
-                    "CHORASTRA_PYTHON": "no-such-python" if is_rust else sys.executable,
-                    "LOCALAPPDATA": str(self.iso),
-                    "XDG_DATA_HOME": str(self.iso),
-                }
-                cmd = [str(RUST)] if is_rust else PYTHON
-                res = subprocess.run([*cmd, "brief", "bad/proj"], capture_output=True, env=env, cwd=self.tmp, timeout=30)
-                self.assertEqual(res.returncode, 2)
-                self.assertEqual(list(empty.iterdir()), [])
+            empty = self.tmp / f"empty_brief_{lang}"
+            empty.mkdir()
+            env = _clean_env() | {
+                "CHORASTRA_HOME": str(empty),
+                "PYTHONPATH": str(ROOT),
+                "CHORASTRA_PYTHON": "no-such-python",
+                "LOCALAPPDATA": str(self.iso),
+                "XDG_DATA_HOME": str(self.iso),
+            }
+            cmd = [str(RUST)]
+            res = subprocess.run([*cmd, "brief", "bad/proj"], capture_output=True, env=env, cwd=self.tmp, timeout=30)
+            self.assertEqual(res.returncode, 2)
+            self.assertEqual(list(empty.iterdir()), [])
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
 class TestStateRefusals(SameSteps):
-    """Stateful refusals: stdout, stderr, exit code 2, full DB and files must match Python."""
+    """Stateful refusals: stdout, stderr, exit code 2, full DB and files."""
 
     def assert_refusal_steps(self, *cases, expected_codes: list[int] | None = None):
         with ThreadPoolExecutor(6) as pool:
-            for case, (python, rust) in zip(cases, pool.map(self.both, support_expected.numbered(self, cases))):
-                for name in python:
+            for case, (known, got) in zip(cases, pool.map(self.both, support_expected.numbered(self, cases))):
+                for name in known:
                     with self.subTest(steps=case["steps"], part=name, lang=case.get("config", {}).get("language", "en")):
-                        self.assertEqual(rust[name], python[name])
-                codes = [entry[1] for entry in rust["said"]]
+                        self.assertEqual(got[name], known[name])
+                codes = [entry[1] for entry in got["said"]]
                 want = expected_codes if expected_codes is not None else [2] * len(case["steps"])
                 with self.subTest(steps=case["steps"], part="codes"):
                     self.assertEqual(codes, want)
-                for step, _, _, errors in rust["said"]:
+                for step, _, _, errors in got["said"]:
                     with self.subTest(step=step, part="a reason, not how the command is written"):
                         self.assertNotRegex(errors, USAGE)
 
@@ -734,7 +730,7 @@ class TestLinkRefusals(unittest.TestCase):
     def _run_pair(self, setup_fn, args_fn):
         for lang in LANGS:
             results = support_expected.Sides(self)
-            for is_rust in results.of(False, True):
+            for _ in results.of():
                 run_dir = self.tmp / "run"
                 _remove_tree(run_dir)
                 home = run_dir / "home"
@@ -746,12 +742,12 @@ class TestLinkRefusals(unittest.TestCase):
                     "CHORASTRA_HOME": str(home),
                     "PYTHONPATH": str(ROOT),
                     "CHORASTRA_FICHA_AUTO": "0",
-                    "CHORASTRA_PYTHON": "no-such-python" if is_rust else sys.executable,
+                    "CHORASTRA_PYTHON": "no-such-python",
                     "LOCALAPPDATA": str(self.iso),
                     "XDG_DATA_HOME": str(self.iso),
                     "XDG_CONFIG_HOME": str(self.iso),
                 }
-                cmd = [str(RUST)] if is_rust else PYTHON
+                cmd = [str(RUST)]
                 res = subprocess.run([*cmd, *args_fn(run_dir, home)], capture_output=True, env=env, cwd=run_dir, timeout=60)
                 results.append((res.returncode, res.stdout, res.stderr))
                 _remove_tree(run_dir)
@@ -810,7 +806,7 @@ class TestReviewAndCommitRefusals(unittest.TestCase):
             "XDG_CONFIG_HOME": str(self.iso),
         }
         out = support_expected.Sides(self, n)
-        for program in out.of(PYTHON, [str(RUST)]):
+        for program in out.of([str(RUST)]):
             world = World(self.tmp / f"w{n}", **options)
             said = []
             for step in steps:
@@ -822,7 +818,7 @@ class TestReviewAndCommitRefusals(unittest.TestCase):
                     "CHORASTRA_HOME": str(world.home),
                     "PYTHONPATH": str(ROOT),
                     "CHORASTRA_FICHA_AUTO": "0",
-                    "CHORASTRA_PYTHON": sys.executable if program is PYTHON else "no-such-python",
+                    "CHORASTRA_PYTHON": "no-such-python",
                 }
                 result = subprocess.run(
                     [*program, *args],
@@ -841,17 +837,17 @@ class TestReviewAndCommitRefusals(unittest.TestCase):
 
     def compare_refusals(self, *cases):
         with ThreadPoolExecutor(6) as pool:
-            for (python, rust), (steps, options, codes) in zip(
+            for (known, got), (steps, options, codes) in zip(
                 pool.map(lambda item: self.both(item[0], item[1][0], item[1][1]), support_expected.numbered(self, cases)),
                 cases,
             ):
                 with self.subTest(steps=[s for s in steps if not callable(s)], lang=options.get("config", {}).get("language", "en")):
                     self.maxDiff = 4000
-                    for one, other in zip(python[0], rust[0]):
+                    for one, other in zip(known[0], got[0]):
                         self.assertEqual(one, other)
-                    self.assertEqual(python[1], rust[1])
+                    self.assertEqual(known[1], got[1])
                     if codes is not None:
-                        self.assertEqual([entry[1] for entry in rust[0]], codes)
+                        self.assertEqual([entry[1] for entry in got[0]], codes)
 
     def test_workcopy_scope_hunk_and_target_refusals(self):
         def _outside_workcopy(world: World) -> None:
@@ -1053,10 +1049,10 @@ class TestReviewAndCommitRefusals(unittest.TestCase):
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
-class TestDeferredCases(SameSteps):
-    """Cases that Rust must still hand off to Python without over-answering."""
+class TestMissingPlaces(SameSteps):
+    """A file that does not exist, and a folder without Git."""
 
-    def test_cases_that_must_defer_to_python(self):
+    def test_a_file_or_a_repository_that_is_not_there(self):
         cases = []
         for lang in LANGS:
             cases += [
@@ -1071,8 +1067,8 @@ class TestDeferredCases(SameSteps):
             ]
         self.compare(*cases)
 
-    def test_invalid_json_refused_natively_without_python(self):
-        """With CHORASTRA_PYTHON=no-such-python, corrupt/BOM/NaN config.json is refused natively in Rust."""
+    def test_invalid_json_is_refused(self):
+        """A config.json that is damaged, or has a BOM or NaN, is refused."""
         for name, raw, expected in (
             ("broken", b"{broken", b"config.json"),
             ("bom", b"\xef\xbb\xbf{}", b"UTF-8 BOM"),

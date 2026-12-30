@@ -94,7 +94,7 @@ impl Audit<'_> {
             Ok(call) => call,
             Err(stop) => {
                 let why = stop.why(session.texts);
-                // Match Python `_run_review` -> `runner._run_attempt`: create the audit task and finish its attempt as failed/admission.
+                // Create the audit task and finish its attempt as failed/admission.
                 let new = store::NewTask {
                     kind: "critique",
                     objective: &title,

@@ -1,0 +1,10 @@
+{"answers":{
+"broken ['sessions'] {} ":{"$e":[2,{"$b":""},{"$b":"  ✗ rejected  Invalid JSON in config.json: EOF while parsing an object at line 1\r\n              column 1\r\n"}]},
+"fresh ['sessions'] {} ":{"$e":[0,{"$b":"  ◉ Chorastra  ·  sessions                                                     0\r\n\r\n  ◌ No conversations recorded yet.\r\n"},{"$b":""}]},
+"list ['sessions'] {} ":{"$e":[2,{"$b":""},{"$b":"  ✗ rejected  config.json must be a JSON object with 'providers' as an object\r\n"}]},
+"old ['sessions'] {} ":{"$e":[2,{"$b":""},{"$b":"  ✗ rejected  Local database is unreadable (<tmp>\\6804f\r\n              9da\\tmpf9da0000\\old\\chorastra.db): no such column: kind. Back it\r\n              up and move or rename it so Chorastra can create a fresh database.\r\n"}]},
+"port ['sessions'] {} ":{"$e":[2,{"$b":""},{"$b":"  ✗ rejected  Use an HTTP loopback URL without credentials, query parameters,\r\n              fragments, or port 8080.\r\n"}]},
+"types ['sessions'] {} ":{"$e":[2,{"$b":""},{"$b":"  ✗ rejected  config.allow_commercial must be true or false (JSON boolean), not\r\n              'yes'\r\n"}]}
+},"shared":[
+
+]}

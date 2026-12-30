@@ -7,6 +7,8 @@ import subprocess
 from html.parser import HTMLParser
 from pathlib import Path
 
+from tests.support_pages import PAGE, V2_SCRIPTS, browser_script
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -19,7 +21,7 @@ def _hidden_ids() -> list[str]:
             if "id" in d and "hidden" in d:
                 found.append(d["id"])
 
-    HiddenParser().feed((ROOT / "chorastra" / "ui_v2.html").read_text(encoding="utf-8"))
+    HiddenParser().feed(PAGE.read_text(encoding="utf-8"))
     return found
 
 _DOM_BOOTSTRAP = r"""
@@ -241,15 +243,14 @@ def node_available() -> bool:
 
 def run_ui_v2_probe(probe_js: str, *, language: str = "en") -> dict:
     """Load real Planetarium UI scripts in Node with a minimal DOM stub and return JSON output from probe_js."""
-    from chorastra import messages, ui
     cfg = json.dumps({
-        "jsPaths": [str(p) for p in ui.V2_SCRIPTS],
+        "jsPaths": [str(p) for p in V2_SCRIPTS],
         "hiddenIds": _hidden_ids(),
         "probe": probe_js,
     })
     proc = subprocess.run(
         ["node", "-e", _DOM_BOOTSTRAP, cfg],
-        input=messages.browser_script(language),
+        input=browser_script(language),
         capture_output=True,
         text=True,
         encoding="utf-8",

@@ -1,5 +1,5 @@
-"""Parity tests for Codex adapter, per-call `--tool`, stdin `ask -`, native `fake` behaviors,
-post-create admission failures, and Codex compaction — all with simulated stubs and `CHORASTRA_PYTHON=no-such-python`."""
+"""Codex, `--tool`, a question from the standard input, the simulated provider, refusals after a task is created, and the
+summary of a chat, with simulated clients."""
 from __future__ import annotations
 
 from tests import support_expected  # first, because it settles the clock
@@ -14,12 +14,12 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from chorastra.store import Store
-from tests import test_rust_agent, test_rust_plans, test_rust_tasks
+from tests import test_rust_agent, test_rust_plans
+from tests.example_data import Store
 from tests.test_rust_ask import Sending, is_running
 from tests.test_rust_files import PNG
-from tests.test_rust_parity import ROOT, RUST
-from tests.test_rust_server import NO_ENGINE, RustServerCase, http_request
+from tests.test_rust_commands import ROOT, RUST
+from tests.test_rust_server import RustServerCase, http_request
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
@@ -102,7 +102,7 @@ class TestCodexAndToolsAsk(Sending):
             {"command": ["reassign", "T-old-c", "--to", "codex"], "args": [], "before": prev_codex_attempt("failed", None), "config": codex_cfg},
         ])
 
-    def test_native_fake_special_behaviors_run_without_python(self):
+    def test_special_behaviors_of_the_simulated_provider(self):
         for behavior, expected in (
             ("nest", "rc=2"),
             ("nest-plan", "rc=2"),
@@ -150,7 +150,7 @@ class TestCodexAndToolsAsk(Sending):
 class TestCodexAgentAndPlan(test_rust_plans.Measured):
     CLIENTS = ("claude", "agy", "codex")
 
-    def test_codex_agent_and_plan_match_python(self):
+    def test_codex_agent_and_plan(self):
         every = {"enabled": True, "data": ["personal", "public"]}
         codex_cfg = {"providers": {name: every for name in ("claude", "agy", "codex", "mine")}}
         codex_account = "INSERT INTO accounts(provider,label,fingerprint,confirmed,source,observed_at) VALUES('codex','main',NULL,1,'test',1)"
@@ -183,7 +183,7 @@ class TestCodexDuel(test_rust_plans.Measured):
                 answer[1] = sorted(answer[1].splitlines())
         return found
 
-    def test_codex_duel_matches_python(self):
+    def test_codex_duel(self):
         every = {"enabled": True, "data": ["personal", "public"]}
         codex_cfg = {"providers": {name: every for name in ("claude", "agy", "codex", "mine")}}
         codex_account = "INSERT INTO accounts(provider,label,fingerprint,confirmed,source,observed_at) VALUES('codex','main',NULL,1,'test',1)"
@@ -204,7 +204,7 @@ class TestCodexDuel(test_rust_plans.Measured):
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
 class TestCodexCompaction(RustServerCase):
-    def test_codex_compaction_preview_and_generate_without_engine(self):
+    def test_codex_compaction_preview_and_generate(self):
         tmp = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(lambda: __import__("shutil").rmtree(tmp, ignore_errors=True))
         clients = tmp / "clients"
@@ -237,7 +237,7 @@ class TestCodexCompaction(RustServerCase):
         }
         from unittest import mock
         with mock.patch.dict(os.environ, env):
-            server = self.start(home, rust=True, engine=NO_ENGINE)
+            server = self.start(home)
         status, raw, _ = http_request(server[1], "/api/compaction", token=server[2], body={"action": "preview", "project": "web", "session": "s", "budget": "normal"}, timeout=30)
         self.assertEqual(status, 200, raw)
         preview = json.loads(raw)

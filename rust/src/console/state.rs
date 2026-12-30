@@ -1,7 +1,4 @@
 //! Persistent console session state (`ConsoleState`) and `console.json` remember/restore helpers.
-//!
-//! `console.json` shares the exact JSON structure with Python's `chorastra.console._remember` / `_remembered` so
-//! users can alternate seamlessly between the Python and Rust consoles.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -155,7 +152,7 @@ pub fn remembered(home: &Path, session: &Session) -> Remembered {
     out
 }
 
-/// Persist `project`, `mode`, `providers`, and `folder` to `home/console.json` in the exact Python format.
+/// Persist `project`, `mode`, `providers`, and `folder` to `home/console.json`.
 pub fn remember(home: &Path, state: &ConsoleState) {
     let keep = json!({
         "project": state.project,

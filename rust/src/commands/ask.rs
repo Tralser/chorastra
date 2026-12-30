@@ -1,5 +1,5 @@
 //! A question to one model or to several at once, alone or as part of a chat.
-//! Every pre-send safety barrier runs in Python's exact order before any task is created or client launched.
+//! Every pre-send safety barrier runs in a fixed order before any task is created or client launched.
 
 use std::collections::HashSet;
 use std::io::{Write, stderr};
@@ -209,7 +209,7 @@ fn around_chars(args: &AskArgs, session: &Session, home: &Path, question: &str) 
     Some(total)
 }
 
-/// Resolve the prompt from positional text or `--template`/`--var` in Python's exact order.
+/// Resolve the prompt from positional text or `--template`/`--var`.
 fn resolve_prompt_checked(args: &AskArgs, session: &Session) -> Answer<String> {
     let texts = session.texts;
     let base = if let Some(name) = args.template {
@@ -231,7 +231,7 @@ fn resolve_prompt_checked(args: &AskArgs, session: &Session) -> Answer<String> {
     Ok(base)
 }
 
-/// Resolve `--continue ATTEMPT` into `(providers, resume_native_id)` matching `cli_ask.py`.
+/// Resolve `--continue ATTEMPT` into `(providers, resume_native_id)`.
 fn resolve_continue_checked(args: &AskArgs, session: &Session, notes: &mut Notes) -> Answer<(Vec<String>, Option<String>)> {
     let Some(attempt_id) = args.continue_id() else {
         return Ok((args.providers.iter().map(|&name| name.to_owned()).collect(), None));

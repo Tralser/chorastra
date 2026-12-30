@@ -1,5 +1,5 @@
-"""An agent launched by the Rust program must do and record the same as one launched by the Python engine: every case starts
-twice from the same folder, once for each program, and at the end the answers, the files and the database are compared.
+"""An agent must do and record what is known: every case starts from the same folder, and at the end the answers, the files and
+the database are compared with the ones kept in `tests/expected`.
 
 The official clients are replaced by a script that changes some files and notes how it was called, so nothing real is asked."""
 from __future__ import annotations
@@ -22,9 +22,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from chorastra.store import Store
 from tests import test_rust_ask
-from tests.test_rust_parity import PYTHON, ROOT, RUST
+from tests.example_data import Store
+from tests.test_rust_commands import ROOT, RUST
 from tests.test_rust_review import GIT, clean, steady, write
 
 CLIENT = r'''
@@ -170,7 +170,7 @@ class Models(BaseHTTPRequestHandler):
 
 
 class Launching(unittest.TestCase):
-    """What a test needs to launch the same agents with both programs."""
+    """What a test needs to launch agents."""
     CLIENT, ANSWER, SERVER, CLIENTS = CLIENT, CHANGE, Models, ("claude", "agy")
 
     @classmethod
@@ -217,7 +217,7 @@ class Launching(unittest.TestCase):
     def git(self, repo, *args):
         subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false", *args], cwd=repo, check=True, capture_output=True, env=os.environ | GIT)
 
-    def environment(self, home, rust, case):
+    def environment(self, home, case):
         """Nothing of a real client can be reached from here."""
         ours = ("CLAUDE", "CODEX", "ANTIGRAVITY", "AGY", "CHORASTRA", "ORQ")
         plain = ("NO_COLOR", "FORCE_COLOR", "COLORTERM", "WT_SESSION", "TERM", "TERM_PROGRAM", "PATH")
@@ -225,7 +225,7 @@ class Launching(unittest.TestCase):
         system = [p for p in os.environ["PATH"].split(os.pathsep) if "system32" in p.lower()] if os.name == "nt" else ["/usr/bin", "/bin"]
         tools = [shutil.which("git"), sys.executable, *([shutil.which("rg")] if case.get("rg") else [])]
         folders = [str(self.tmp / "clients"), *(str(Path(tool).parent) for tool in tools if tool), *system]
-        return base | GIT | {"PATH": os.pathsep.join(folders), "CHORASTRA_HOME": str(home), "PYTHONPATH": str(ROOT), "CHORASTRA_PYTHON": sys.executable if not rust else "no-such-python",
+        return base | GIT | {"PATH": os.pathsep.join(folders), "CHORASTRA_HOME": str(home), "PYTHONPATH": str(ROOT), "CHORASTRA_PYTHON": "no-such-python",
                              "STUB_NOTES": str(home / "notes"), "SOME_TOKEN": "x", "ANTHROPIC_API_KEY": "x", "COLUMNS": "100", "CHORASTRA_FICHA_AUTO": "0",
                              "PYTHONDONTWRITEBYTECODE": "1"} | case.get("env", {})
 
@@ -265,7 +265,7 @@ class Launching(unittest.TestCase):
 
     def both(self, n: int, case: dict) -> list:
         out = support_expected.Sides(self, n)
-        for program in out.of(PYTHON, [str(RUST)]):
+        for program in out.of([str(RUST)]):
             key = f"model-{n}"
             Models.answers[key] = case.get("answer", self.ANSWER)
             root = self.tmp / f"{self.id().rsplit('.', 1)[-1][:12]}{n}"
@@ -274,7 +274,7 @@ class Launching(unittest.TestCase):
                 case.get("before", {}).get(at, lambda *_: None)(home, repo)
                 look = step[-1] if isinstance(step[-1], dict) else {}
                 args = [str(repo / word[2:]) if word.startswith("@/") else tasks[int(word[1:])] if re.fullmatch(r"#\d", word) else word for word in step if isinstance(word, str)]
-                env = self.environment(home, program is not PYTHON, case) | look
+                env = self.environment(home, case) | look
                 result = subprocess.run([*program, *args], capture_output=True, env=env, cwd=ROOT, timeout=60, stdin=subprocess.DEVNULL)
                 said.append([result.returncode, result.stdout.decode(), result.stderr.decode()])
                 with closing(sqlite3.connect(home / "chorastra.db")) as c:
@@ -286,12 +286,12 @@ class Launching(unittest.TestCase):
     def compare(self, *cases):
         """A case has the steps, and what is there before. In a step `@/` is the folder of the project and `#0` the first task."""
         with ThreadPoolExecutor(6) as pool:
-            for case, (python, rust) in zip(cases, pool.map(lambda item: self.both(*item), support_expected.numbered(self, cases))):
+            for case, (known, got) in zip(cases, pool.map(lambda item: self.both(*item), support_expected.numbered(self, cases))):
                 with self.subTest(**{name: value for name, value in case.items() if name != "files"}):
                     self.maxDiff = 4000
-                    for part in python:
-                        self.assertEqual(python[part], rust[part], part)
-                    self.assertEqual([code for code, *_ in python["said"]], case.get("codes", [0] * len(case["steps"])), python["said"])
+                    for part in known:
+                        self.assertEqual(known[part], got[part], part)
+                    self.assertEqual([code for code, *_ in known["said"]], case.get("codes", [0] * len(case["steps"])), known["said"])
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
@@ -349,20 +349,20 @@ class TestAgent(Launching):
 
     def test_the_project_is_tested_afterwards(self):
         do = ["agent", "@/", "Round total_price in main.py", "-p", "mine", "--project", "web"]
-        python = lambda code, *more: {"rules": {"pruebas": ["python", "-c", code, *more]}}
+        known = lambda code, *more: {"rules": {"pruebas": ["python", "-c", code, *more]}}
         self.compare(
-            {"steps": [do, ["apply", "#0"]], "codes": [0, 3], **python("import main; print(main.total_price([1.234]))")},
-            {"steps": [do], **python("import sys; print('a\\n\\n' * 90); print('last', file=sys.stderr); sys.exit(3)")},
+            {"steps": [do, ["apply", "#0"]], "codes": [0, 3], **known("import main; print(main.total_price([1.234]))")},
+            {"steps": [do], **known("import sys; print('a\\n\\n' * 90); print('last', file=sys.stderr); sys.exit(3)")},
             {"steps": [do], "rules": {"pruebas": ["python", "-c", "import time; print('slow', flush=True); time.sleep(30)"], "pruebas_timeout_s": 1}},
             {"steps": [do], "rules": {"pruebas": ["no-such-program", "x"]}},
-            {"steps": [do], "answer": "No.", "codes": [1], **python("print(1)")},
+            {"steps": [do], "answer": "No.", "codes": [1], **known("print(1)")},
             {"steps": [do], "rules": {"modo": "plan", "pruebas": ["python", "-c", "1"]}},
         )
 
     def test_a_time_limit_that_cannot_be_is_refused_before_asking(self):
         case, key = {"rules": {"pruebas": ["python"], "pruebas_timeout_s": 0}}, "model-limit"
         home, repo = self.start(self.tmp / "limit", case, key)
-        done = subprocess.run([str(RUST), "agent", str(repo), "Round it", "-p", "mine", "--project", "web"], capture_output=True, env=self.environment(home, True, case),
+        done = subprocess.run([str(RUST), "agent", str(repo), "Round it", "-p", "mine", "--project", "web"], capture_output=True, env=self.environment(home, case),
                               cwd=ROOT, timeout=60, stdin=subprocess.DEVNULL)
         self.assertEqual((done.returncode, Models.asked.get(key, [])), (2, []), done.stderr)
         self.assertIn(b"3600", done.stderr)

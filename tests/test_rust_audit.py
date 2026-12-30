@@ -1,4 +1,4 @@
-"""An answer that a second model reviews must end the same, and be recorded the same, from the Rust program."""
+"""An answer that a second model reviews must end, and be recorded, as it is known."""
 from __future__ import annotations
 
 from tests import support_expected  # first, because it settles the clock
@@ -9,11 +9,11 @@ import time
 import unittest
 from pathlib import Path
 
-from chorastra.store import Store
+from tests.example_data import Store
 from tests.test_rust_ask import Sending
 from tests.test_rust_chats import compaction, project_files, talk, together
 from tests.test_rust_files import PNG
-from tests.test_rust_parity import ROOT, RUST
+from tests.test_rust_commands import ROOT, RUST
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
@@ -84,7 +84,7 @@ class TestAudit(Sending):
             case("hola", "claude", "agy", code=3, env={"STUB_MODE": "review-limit"}),
         ])
 
-    def test_the_engine_finishes_what_cannot_be_audited(self):
+    def test_what_cannot_be_audited_is_finished(self):
         case, engine = self.case, {"code": 3}
         self.compare([
             case("hola", "claude", "agy", config={"burst_max_commercial": 1}, **engine),
@@ -94,7 +94,7 @@ class TestAudit(Sending):
             case("x" * 29_500, "claude", "agy", "--use-reserve", env={"STUB_MODE": "low"}, **engine),
         ])
 
-    def test_what_cannot_be_asked_is_explained_by_the_engine(self):
+    def test_what_cannot_be_asked_is_explained(self):
         case, refused = self.case, {"code": 2}
         self.compare([
             case("hola", "claude", "claude", **refused),

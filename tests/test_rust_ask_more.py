@@ -1,5 +1,4 @@
-"""Parity tests for the remaining `chorastra ask` options ported to Rust:
---template/--var, --map/--find/--budget, --with-checks, --estimate/--estimar, and --continue.
+"""The other options of `chorastra ask`: --template/--var, --map/--find/--budget, --with-checks, --estimate/--estimar, and --continue.
 
 All official clients and local model servers are simulated via `Sending` so nothing real is ever called.
 """
@@ -18,10 +17,9 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from chorastra import guard, messages, permissions, projects, templates
-from chorastra.store import Store
+from tests.example_data import Store, message, permissions, template
 from tests.test_rust_ask import Sending
-from tests.test_rust_parity import PYTHON, RUST
+from tests.test_rust_commands import RUST
 
 
 def _init_sample_repo(folder: Path) -> Path:
@@ -93,10 +91,10 @@ class TestAskTemplates(AskMoreBase):
     @staticmethod
     def _seed_templates(home: Path) -> None:
         st = Store(home / "chorastra.db")
-        templates.save(st, "general", "Plain", "Summarize the architecture briefly.")
-        templates.save(st, "general", "Explain", "Explain {{error}} in {{ module }} (again: {{error}})")
-        templates.save(st, "demo", "Review ñ", "Review @file:alpha.py:1-5 for {{issue}} — detalle {{detail}}")
-        templates.save(st, "demo", "Huge", "Prefix {{big}} {{big}} {{big}} {{big}} {{big}}")
+        template(st, "general", "Plain", "Summarize the architecture briefly.")
+        template(st, "general", "Explain", "Explain {{error}} in {{ module }} (again: {{error}})")
+        template(st, "demo", "Review ñ", "Review @file:alpha.py:1-5 for {{issue}} — detalle {{detail}}")
+        template(st, "demo", "Huge", "Prefix {{big}} {{big}} {{big}} {{big}} {{big}}")
 
     def test_templates_work_alone_and_combined_in_en_and_es(self) -> None:
         repo = str(self.repo)
@@ -169,7 +167,7 @@ class TestAskTemplates(AskMoreBase):
             },
         ])
 
-    def test_template_rejections_hand_over_to_python_with_zero_client_calls(self) -> None:
+    def test_template_rejections_make_no_client_calls(self) -> None:
         huge = "x" * 16_500
         refused = {"before": self._seed_templates, "code": 2}
         cases = [
@@ -229,7 +227,7 @@ class TestAskContext(AskMoreBase):
         cls.extra_file = cls.tmp / "manual.txt"
         cls.extra_file.write_text("manual file line 1\nmanual file line 2 ñ\n", encoding="utf-8")
 
-    def test_map_find_auto_and_budget_match_python_in_exact_order(self) -> None:
+    def test_map_find_auto_and_budget_keep_their_order(self) -> None:
         repo = str(self.repo)
         manual = str(self.extra_file)
         self.compare([
@@ -308,17 +306,17 @@ class TestAskContext(AskMoreBase):
             },
         ])
 
-    def test_map_file_written_only_when_rust_commits_and_rejections_hand_over(self) -> None:
+    def test_the_map_is_written_only_when_the_question_is_sent(self) -> None:
         repo = str(self.repo)
-        # 1. Verify exact bytes of maps/mapa.md match Python on a successful Rust run.
-        def written(is_rust):
+        # 1. Verify exact bytes of maps/mapa.md on a successful run.
+        def written():
             home = self.home()
-            _, trace = self.ask([str(RUST)] if is_rust else PYTHON, home, ["ask", "Map check", "--map", "--repo", repo, "-p", "claude"])
+            _, trace = self.ask([str(RUST)], home, ["ask", "Map check", "--map", "--repo", repo, "-p", "claude"])
             self.assertEqual(trace["code"], 0)
             return (home / "maps" / "mapa.md").read_bytes()
         self.assertEqual(*support_expected.both(self, None, written))
 
-        # 2. Verify maps/mapa.md is NOT written when Rust hands over on refusal (before committing).
+        # 2. Verify maps/mapa.md is NOT written when the question is refused.
         refused_home = self.home(allow_commercial=False)
         _, refused_trace = self.ask(
             [str(RUST)],
@@ -339,7 +337,7 @@ class TestAskContext(AskMoreBase):
         self.assertEqual(excl_trace["code"], 0)
         self.assertFalse((excl_home / "maps" / "mapa.md").exists())
 
-        # 4. Rejections and engine-only cases handed over to Python with matching exit codes.
+        # 4. Refusals.
         refused = {"code": 2}
         self.compare([
             # --find auto with direct identifier not present in repo -> cli_err_no_terms_found
@@ -355,7 +353,7 @@ class TestAskContext(AskMoreBase):
         for option in (["--find", "x"], ["--map"]):
             _, out = self.ask([str(RUST)], self.home(), ["ask", "Check", *option, "--repo", str(self.non_git), "-p", "claude"])
             self.assertEqual(out["code"], 2, out)
-            self.assertIn(messages.text("err_not_git", {"language": "en"}).split("{")[0].strip(), " ".join(out["err"].split()))
+            self.assertIn(message("err_not_git", {"language": "en"}).split("{")[0].strip(), " ".join(out["err"].split()))
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
@@ -385,8 +383,8 @@ class TestAskWithChecks(AskMoreBase):
     @staticmethod
     def _seed_checks(home: Path) -> None:
         (home / "protected_paths.json").write_text(json.dumps({"components": ["secret_chk_repo"]}), encoding="utf-8")
-        permissions.set_(home, "pok", pruebas=["python", "-c", "print('all green')"], pruebas_timeout_s=30)
-        permissions.set_(home, "pfail", pruebas=["python", "run_fail.py"], pruebas_timeout_s=30)
+        permissions(home, "pok", pruebas=["python", "-c", "print('all green')"], pruebas_timeout_s=30)
+        permissions(home, "pfail", pruebas=["python", "run_fail.py"], pruebas_timeout_s=30)
         raw = json.loads((home / "permisos.json").read_text(encoding="utf-8"))
         raw["pempty"] = {"modo": "preguntar", "pruebas": [], "pruebas_timeout_s": 30}
         raw["pbadto"] = {"modo": "preguntar", "pruebas": None, "pruebas_timeout_s": 0}
@@ -449,13 +447,13 @@ class TestAskWithChecks(AskMoreBase):
         self.assertNotIn(self.fake_secret, sent)
         self.assertIn("<CHORASTRA_HOME>", sent)
 
-    def test_with_checks_skipped_on_exclude_files_and_rejections_hand_over(self) -> None:
+    def test_with_checks_skipped_on_exclude_files_and_rejections(self) -> None:
         repo = str(self.repo)
         sentinel = self.tmp / "should_not_run.flag"
 
         def seed_sentinel(home: Path) -> None:
             self._seed_checks(home)
-            permissions.set_(
+            permissions(
                 home,
                 "psent",
                 pruebas=["python", "-c", f"from pathlib import Path; Path({str(sentinel)!r}).write_text('ran')"],
@@ -523,7 +521,7 @@ class TestAskEstimate(AskMoreBase):
     @staticmethod
     def _seed_rich_project(home: Path) -> None:
         store = Store(home / "chorastra.db")
-        pdir = projects.carpeta(home, "estproj")
+        pdir = home / "proyectos" / "estproj"
         (pdir / "conocimiento").mkdir(parents=True, exist_ok=True)
         (pdir / "instrucciones.md").write_text("Follow strict billing audit rules and keep responses short.\n", encoding="utf-8")
         (pdir / "ficha.md").write_text("Current objective: verify billing margins and invoice parsing.\n", encoding="utf-8")
@@ -533,8 +531,8 @@ class TestAskEstimate(AskMoreBase):
         )
         store.add_note("estproj", "decision", "Always check quota reserves before billing exports.")
         store.add_note("chorastra", "next", "Keep billing estimator strictly read-only.")
-        templates.save(store, "estproj", "Audit", "Review {{topic}} billing margins and quota reserves.")
-        permissions.set_(home, "estproj", pruebas=["python", "-c", "import sys; print('FAILED billing_check'); sys.exit(1)"], pruebas_timeout_s=30)
+        template(store, "estproj", "Audit", "Review {{topic}} billing margins and quota reserves.")
+        permissions(home, "estproj", pruebas=["python", "-c", "import sys; print('FAILED billing_check'); sys.exit(1)"], pruebas_timeout_s=30)
         # Seed 5 completed turns in session `fold` so `--history-budget economic` (2+2=4) triggers folding in dry-run!
         for n in range(1, 6):
             tid, aids = store.create_task(
@@ -550,7 +548,7 @@ class TestAskEstimate(AskMoreBase):
                 )
                 c.execute("UPDATE tasks SET status='completed' WHERE id=?", (tid,))
 
-    def test_estimate_parity_en_es_disabled_paid_and_full_breakdown(self) -> None:
+    def test_estimate_in_en_and_es_with_paid_disabled_and_full_breakdown(self) -> None:
         repo = str(self.repo)
         extra = str(self.extra_file)
         dry = {"owned": False}
@@ -652,7 +650,7 @@ class TestAskEstimate(AskMoreBase):
 
     def test_estimate_writes_nothing_to_db_or_home_and_hands_over_rejections(self) -> None:
         repo = str(self.repo)
-        # Prove Rust writes ZERO DB rows (not even session_summary), ZERO files (not even maps/mapa.md), and ZERO client calls!
+        # Prove that it writes ZERO DB rows (not even session_summary), ZERO files (not even maps/mapa.md), and ZERO client calls!
         home = self.home(allow_commercial=False)
         self._seed_rich_project(home)
         files_before, tables_before = _snapshot_home(home)
@@ -686,7 +684,7 @@ class TestAskEstimate(AskMoreBase):
         self.assertEqual(files_before, files_after, "--estimate wrote files into CHORASTRA_HOME")
         self.assertFalse((home / "maps" / "mapa.md").exists(), "--estimate must not write maps/mapa.md")
 
-        # Rejections with --estimate still hand over to Python with matching exit code and zero client sends.
+        # Refusals with --estimate, with zero client sends.
         refused = {"code": 2}
         self.compare([
             # Disallowed data class (work is not allowed on claude even with --estimate)
@@ -748,7 +746,7 @@ def _insert_old_attempt(
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
 class TestAskContinue(AskMoreBase):
-    """Piece E: `--continue ATTEMPT` native session resume and cumulative usage delta."""
+    """`--continue ATTEMPT` resumes the session of the client and cumulative usage delta."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -797,10 +795,10 @@ class TestAskContinue(AskMoreBase):
         _insert_old_attempt(home, "A-old-bad-token", "claude", native_id="-evil-flag")
         _insert_old_attempt(home, "A-old-codex-ok", "codex", native_id="thread-codex-1")
         store = Store(home / "chorastra.db")
-        templates.save(store, "contproj", "Follow", "Continue checking {{item}}.")
-        permissions.set_(home, "contproj", pruebas=["python", "-c", "print('ok')"], pruebas_timeout_s=30)
+        template(store, "contproj", "Follow", "Continue checking {{item}}.")
+        permissions(home, "contproj", pruebas=["python", "-c", "print('ok')"], pruebas_timeout_s=30)
 
-    def test_continue_claude_fake_and_agy_estimate_parity(self) -> None:
+    def test_continue_claude_fake_and_agy_with_estimate(self) -> None:
         repo = str(self.repo)
         self.compare([
             # Resume claude without -p (EN & ES)
@@ -865,14 +863,12 @@ class TestAskContinue(AskMoreBase):
         self.assertEqual(meta["continue_from"], "A-old-claude-ok")
 
     def test_continue_agy_end_to_end_when_outside_agy(self) -> None:
-        if "agy" in guard.running_inside():
-            self.skipTest("Running inside Antigravity; self-call guard intentionally blocks live -p agy sends")
         self.compare([
             {"args": ["Follow up on agy", "--continue", "A-old-agy-ok"], "before": self._seed_attempts},
             {"args": ["Chained agy delta", "--continue", "A-old-agy-delta", "--json"], "before": self._seed_attempts, "config": {"language": "es"}},
         ])
 
-    def test_continue_invalid_failed_and_mismatched_hand_over_to_python(self) -> None:
+    def test_continue_invalid_failed_and_mismatched(self) -> None:
         self.compare([
             # Missing attempt
             {"args": ["Hi", "--continue", "A-missing"], "before": self._seed_attempts, "code": 2},
@@ -880,7 +876,7 @@ class TestAskContinue(AskMoreBase):
             {"args": ["Hi", "--continue", "A-old-no-native"], "before": self._seed_attempts, "code": 2},
             # Failed attempt without native_id
             {"args": ["Hi", "--continue", "A-old-failed-none"], "before": self._seed_attempts, "code": 2},
-            # Failed attempt WITH native_id: Rust still hands over to Python as required
+            # Failed attempt with native_id
             {"args": ["Hi", "--continue", "A-old-failed-id"], "before": self._seed_attempts, "code": 0},
             # Wrong provider
             {"args": ["Hi", "--continue", "A-old-claude-ok", "-p", "mine"], "before": self._seed_attempts, "code": 2},
@@ -889,9 +885,9 @@ class TestAskContinue(AskMoreBase):
             # Auditor with --continue (both without -p and with explicit -p)
             {"args": ["Hi", "--continue", "A-old-claude-ok", "--auditor", "claude", "--auditor-model", "opus"], "before": self._seed_attempts, "code": 2},
             {"args": ["Hi", "--continue", "A-old-claude-ok", "-p", "claude", "--auditor", "claude", "--auditor-model", "opus"], "before": self._seed_attempts, "code": 2},
-            # Unsafe native_id starting with '-' (runner marks attempt failed -> exit 3, Rust hands over before task creation)
+            # Unsafe native_id starting with '-' (refused before the task is created)
             {"args": ["Hi", "--continue", "A-old-bad-token"], "before": self._seed_attempts, "code": 3},
-            # Failed attempt with native_id and Codex --estimate now run natively without Python
+            # Failed attempt with native_id and Codex --estimate
             {
                 "args": ["Hi", "--continue", "A-old-codex-ok", "--estimate"],
                 "before": self._seed_attempts,
@@ -901,7 +897,7 @@ class TestAskContinue(AskMoreBase):
             },
         ])
 
-        # Explicitly verify Rust handles failed-attempt --continue and Codex --estimate natively without Python.
+        # --continue of a failed attempt and --estimate of Codex work without Python.
         for argv, cfg, expect_zero_calls in (
             (["ask", "Hi", "--continue", "A-old-failed-id"], {}, False),
             (["ask", "Hi", "--continue", "A-old-codex-ok", "--estimate"], {"providers": {"codex": {"enabled": True, "data": ["personal"]}}}, True),
@@ -928,17 +924,17 @@ class TestAskRandomCombinations(AskMoreBase):
     def _seed_world(home: Path) -> None:
         store = Store(home / "chorastra.db")
         for proj in ("pok", "pfail", "pnone"):
-            templates.save(store, proj, "Brief", "Summarize {{topic}} with focus on {{detail}}.")
-            pdir = projects.carpeta(home, proj)
+            template(store, proj, "Brief", "Summarize {{topic}} with focus on {{detail}}.")
+            pdir = home / "proyectos" / proj
             (pdir / "conocimiento").mkdir(parents=True, exist_ok=True)
             (pdir / "instrucciones.md").write_text(f"Rules for {proj}: keep answers concise.\n", encoding="utf-8")
             (pdir / "ficha.md").write_text(f"State of {proj}: billing and quota active.\n", encoding="utf-8")
-        permissions.set_(home, "pok", pruebas=["python", "-c", "print('ok')"], pruebas_timeout_s=30)
-        permissions.set_(home, "pfail", pruebas=["python", "-c", "import sys; print('FAILED check_rand'); sys.exit(1)"], pruebas_timeout_s=30)
+        permissions(home, "pok", pruebas=["python", "-c", "print('ok')"], pruebas_timeout_s=30)
+        permissions(home, "pfail", pruebas=["python", "-c", "import sys; print('FAILED check_rand'); sys.exit(1)"], pruebas_timeout_s=30)
         _insert_old_attempt(home, "A-old-claude-ok", "claude", native_id="sess-rand-01")
         _insert_old_attempt(home, "A-old-agy-ok", "agy", native_id="conv-rand-01")
 
-    def test_64_seeded_random_combinations_match_python(self) -> None:
+    def test_64_seeded_random_combinations(self) -> None:
         rng = random.Random(20261228)
         repo = str(self.repo)
         extra = str(self.extra_file)
@@ -1056,7 +1052,7 @@ class TestAskRandomCombinations(AskMoreBase):
             (["ask", "Audit this", "--map", "--repo", repo, "-p", "claude", "--auditor", "claude", "--auditor-model", "opus"], {}, 2, 0),
             # Dry-run estimate -> 0 ask calls
             (["ask", "Dry run", "--estimate", "--map", "--find", "compute_quota_margin", "--with-checks", "--project", "pfail", "--repo", repo, "-p", "claude"], {"allow_commercial": False}, 0, 0),
-            # Rejections handed over to Python -> 0 ask calls (never sent once in Rust then again in Python!)
+            # Refused -> 0 ask calls
             (["ask", "Conflict", "--template", "Brief", "--project", "pok", "-p", "claude"], {}, 0, 2),
             (["ask", "Wrong prov", "--continue", "A-old-claude-ok", "-p", "mine"], {}, 0, 2),
             (["ask", "Paid off", "--map", "--repo", repo, "-p", "claude"], {"allow_commercial": False}, 0, 2),

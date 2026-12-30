@@ -1,6 +1,6 @@
-"""Background work of the Rust server: unreviewed changes, local readiness, client access, automatic quota reading,
-and scheduled messages. Verifies native NO_ENGINE operation, zero duplication when the Python worker is attached,
-and unchanged standalone Python (`chorastra ui`) behavior. No real providers or Ollama servers are ever called.
+"""What the server does by itself: unreviewed changes, local readiness, client access, automatic quota reading, and scheduled messages.
+
+No real providers or Ollama servers are ever called.
 """
 from __future__ import annotations
 
@@ -17,13 +17,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from chorastra import later, workcopy
-from chorastra.store import Store
+from tests.example_data import Store, work_folder
 from tests.blackbox._harness import http_json, http_request
 from tests.test_rust_ask import LocalServer, install_program
-from tests.test_rust_parity import ROOT
 from tests import test_rust_routes
-from tests.test_rust_server import NO_ENGINE, RustServerCase
+from tests.test_rust_server import RustServerCase
 
 EMAIL_CANARY = "secret-user@example.org"
 
@@ -107,7 +105,7 @@ sys.exit(0)
 '''
 
 
-class FakeLocalEngine:
+class FakeModels:
     """In-process loopback Ollama or OpenAI server that counts probes and supports configurable delay/models."""
 
     def __init__(self, style: str, models: list[str], delay: float = 0.0):
@@ -183,7 +181,7 @@ class StubClients:
         self.cfg_path.write_text(json.dumps(cfg), encoding="utf-8")
 
     def env(self, extra: dict | None = None) -> dict:
-        # Keep system dirs so git/python work while shadowing any real claude/codex/agy on PATH.
+        # Keep system dirs so git works while shadowing any real claude/codex/agy on PATH.
         return {
             "PATH": f"{self.bin}{os.pathsep}{os.environ.get('PATH', '')}",
             "BG_NOTES": str(self.notes),
@@ -218,7 +216,7 @@ def _iso(ts: float) -> str:
 
 
 class TestChangedBackground(RustServerCase):
-    """Piece A: unreviewed agent changes are computed in Rust and disabled on the attached Python worker."""
+    """Which agents left changes that nobody has reviewed."""
 
     def _make_agent_home(self) -> tuple[Path, dict]:
         home = self.home(quota_auto_s=0)
@@ -231,7 +229,7 @@ class TestChangedBackground(RustServerCase):
             repo = home.parent / f"repo_{name}"
             repo.mkdir()
             (repo / "file.txt").write_text("one\n", encoding="utf-8")
-            copies[name] = workcopy.prepare(repo, home, name)
+            copies[name] = work_folder(repo, home, name)
         (Path(copies["edited"]["work"]) / "file.txt").write_text("two\n", encoding="utf-8")
         (Path(copies["unicode"]["work"]) / "año nuevo.txt").write_text("hola\n", encoding="utf-8")
         copies["bad_base"]["base"] = "0" * 40
@@ -258,48 +256,36 @@ class TestChangedBackground(RustServerCase):
                 )
         return home, copies
 
-    def test_changed_works_without_engine_caches_by_updated_at_and_matches_standalone(self):
-        home_py, _ = self._make_agent_home()
-        home_rs, copies_rs = self._make_agent_home()
-        home_att, _ = self._make_agent_home()
+    def test_unreviewed_changes_are_looked_up_again_only_when_the_task_changes(self):
+        home, copies = self._make_agent_home()
 
-        servers = [("python", *self.start(home_py, rust=False)[1:])] if support_expected.ANSWERS else []
-        _, url_rs, tok_rs = self.start(home_rs, engine=NO_ENGINE)
-        srv_att = self.start(home_att)
+        _, url, tok = self.start(home)
 
         expected = {"T-edited", "T-unicode"}
-        for label, url, tok in (*servers, ("rust_no_engine", url_rs, tok_rs), ("rust_attached", srv_att[1], srv_att[2])):
-            with self.subTest(server=label):
-                code, today = http_json(url, "/api/today", token=tok)
-                self.assertEqual(code, 200)
-                found = {item["task"] for item in today["waiting"] if item["kind"] == "changes"}
-                self.assertEqual(found, expected)
-                code_s, state = http_json(url, "/api/state", token=tok)
-                self.assertEqual(code_s, 200)
-                self.assertEqual(state["waiting"], len(expected))
+        code, today = http_json(url, "/api/today", token=tok)
+        self.assertEqual(code, 200)
+        self.assertEqual({item["task"] for item in today["waiting"] if item["kind"] == "changes"}, expected)
+        code, state = http_json(url, "/api/state", token=tok)
+        self.assertEqual((code, state["waiting"]), (200, len(expected)))
 
         # Editing T-clean WITHOUT bumping updated_at hits the (task, updated_at) cache -> still False.
-        (Path(copies_rs["clean"]["work"]) / "file.txt").write_text("changed later\n", encoding="utf-8")
-        _, today_cached = http_json(url_rs, "/api/today", token=tok_rs)
+        (Path(copies["clean"]["work"]) / "file.txt").write_text("changed later\n", encoding="utf-8")
+        _, today_cached = http_json(url, "/api/today", token=tok)
         self.assertEqual({item["task"] for item in today_cached["waiting"] if item["kind"] == "changes"}, expected)
 
         # Bumping updated_at invalidates the cache -> T-clean is now detected as changed.
-        with Store(home_rs / "chorastra.db").tx() as c:
+        with Store(home / "chorastra.db").tx() as c:
             c.execute("UPDATE tasks SET updated_at=updated_at+10 WHERE id='T-clean'")
-        _, today_fresh = http_json(url_rs, "/api/today", token=tok_rs)
+        _, today_fresh = http_json(url, "/api/today", token=tok)
         self.assertEqual({item["task"] for item in today_fresh["waiting"] if item["kind"] == "changes"}, expected | {"T-clean"})
-
-        # Attached Python worker no longer exposes /api/changed.
-        code_gone, _ = http_json(srv_att[1], "/api/changed?task=T-edited", token=srv_att[2])
-        self.assertEqual(code_gone, 404)
 
 
 class TestLocalReadinessBackground(RustServerCase):
-    """Piece B: local_ready runs in Rust with caching, zero duplication with attached worker, and bounded wait."""
+    """Which local models are ready: kept for a while, asked once, and with a bounded wait."""
 
-    def test_local_ready_no_duplication_cache_ttl_and_standalone_parity(self):
-        ollama = FakeLocalEngine("ollama", ["qwen3:latest", "secret-model:1b"])
-        openai = FakeLocalEngine("openai", ["llama-3"])
+    def test_each_server_is_asked_once_until_its_answer_is_old(self):
+        ollama = FakeModels("ollama", ["qwen3:latest", "secret-model:1b"])
+        openai = FakeModels("openai", ["llama-3"])
         self.addCleanup(ollama.close)
         self.addCleanup(openai.close)
 
@@ -311,19 +297,19 @@ class TestLocalReadinessBackground(RustServerCase):
             {"name": "secret", "model": "secret-model:1b", "style": "ollama", "vision": False, "url": ollama.url},
         ]
 
-        # 1) Rust + attached Python worker: probes each server ONCE (zero duplication, shared across profiles).
-        home_att = self.home(quota_auto_s=0, local_models=local_models)
-        (home_att / "protected_paths.json").write_text('{"excluded_local_models": ["SECRET-MODEL:1b"]}', encoding="utf-8")
-        Store(home_att / "chorastra.db")
+        # Each server is asked ONCE, for all its profiles.
+        home = self.home(quota_auto_s=0, local_models=local_models)
+        (home / "protected_paths.json").write_text('{"excluded_local_models": ["SECRET-MODEL:1b"]}', encoding="utf-8")
+        Store(home / "chorastra.db")
         with patch.dict(os.environ, {"CHORASTRA_TEST_LOCAL_TTL_MS": "900"}):
-            srv = self.start(home_att)
+            srv = self.start(home)
         for _ in range(4):
             code, state = http_json(srv[1], "/api/state", token=srv[2])
             self.assertEqual(code, 200)
         ready_map = {p["name"]: p["local_ready"] for p in state["providers"] if not p["commercial"]}
         self.assertEqual(ready_map, {"qwen": True, "missing": False, "lms": True, "down": False})
         self.assertNotIn("secret", ready_map)
-        self.assertEqual(ollama.count(), 1, "Ollama must be probed once (no Rust+Python duplication or duplicate per profile)")
+        self.assertEqual(ollama.count(), 1, "Ollama must be probed once for all its profiles")
         self.assertEqual(openai.count(), 1, "OpenAI must be probed once")
 
         # After TTL expires and model disappears, readiness updates on the next poll.
@@ -335,41 +321,14 @@ class TestLocalReadinessBackground(RustServerCase):
         self.assertEqual(ready2["qwen"], False)
         self.assertEqual(ollama.count(), 2)
 
-        # 2) NO_ENGINE works identically.
-        ollama.models = ["qwen3:latest"]
-        before_ol, before_oa = ollama.count(), openai.count()
-        home_no = self.home(quota_auto_s=0, local_models=local_models[:3])
-        Store(home_no / "chorastra.db")
-        _, url_no, tok_no = self.start(home_no, engine=NO_ENGINE)
-        code, state_no = http_json(url_no, "/api/state", token=tok_no)
-        self.assertEqual(code, 200)
-        self.assertEqual(
-            {p["name"]: p["local_ready"] for p in state_no["providers"] if not p["commercial"]},
-            {"qwen": True, "missing": False, "lms": True},
-        )
-        self.assertEqual((ollama.count() - before_ol, openai.count() - before_oa), (1, 1))
-
-        # 3) Standalone Python (`chorastra ui`) still works as before.
-        if not support_expected.ANSWERS:
-            return
-        home_py = self.home(quota_auto_s=0, local_models=local_models[:3])
-        Store(home_py / "chorastra.db")
-        _, url_py, tok_py = self.start(home_py, rust=False)
-        code, state_py = http_json(url_py, "/api/state", token=tok_py)
-        self.assertEqual(code, 200)
-        self.assertEqual(
-            {p["name"]: p["local_ready"] for p in state_py["providers"] if not p["commercial"]},
-            {"qwen": True, "missing": False, "lms": True},
-        )
-
     def test_slow_local_server_does_not_stall_state_when_cached(self):
-        ollama = FakeLocalEngine("ollama", ["qwen3:latest"], delay=0.0)
+        ollama = FakeModels("ollama", ["qwen3:latest"], delay=0.0)
         self.addCleanup(ollama.close)
         local_models = [{"name": "qwen", "model": "qwen3", "style": "ollama", "vision": False, "url": ollama.url}]
         home = self.home(quota_auto_s=0, local_models=local_models)
         Store(home / "chorastra.db")
         with patch.dict(os.environ, {"CHORASTRA_TEST_LOCAL_TTL_MS": "120"}):
-            _, url, tok = self.start(home, engine=NO_ENGINE)
+            _, url, tok = self.start(home)
         code, st1 = http_json(url, "/api/state", token=tok)
         self.assertEqual(code, 200)
         self.assertTrue(next(p for p in st1["providers"] if p["name"] == "qwen")["local_ready"])
@@ -395,7 +354,7 @@ class TestLocalReadinessBackground(RustServerCase):
 
 
 class TestAccessAndQuotasBackground(RustServerCase):
-    """Pieces C & D: client sign-in status and automatic quota reading in Rust, with zero duplication."""
+    """The access of each client and the automatic reading of quotas."""
 
     def _stubs(self, cfg: dict) -> StubClients:
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -447,15 +406,15 @@ class TestAccessAndQuotasBackground(RustServerCase):
         # Let a couple of intervals pass within access TTL: access status was probed once for background + once by setup.
         time.sleep(0.45)
         for client in ("claude", "codex", "agy"):
-            # 1 from background QuotaReader + 1 from explicit /api/provider-setup above = 2 (NEVER 3+ from Python worker!).
+            # 1 from background QuotaReader + 1 from explicit /api/provider-setup above = 2.
             self.assertEqual(len(stubs.calls(client, "status")), 2, f"unexpected status probe count for {client}")
 
-    def test_provider_setup_updates_access_cache_without_engine(self):
+    def test_provider_setup_updates_access_cache(self):
         stubs = self._stubs({"claude": {"status": "signed_out"}, "codex": {"status": "ready"}, "agy": {"status": "ready"}})
         home = self.home(quota_auto_s=0)
         Store(home / "chorastra.db")
         with patch.dict(os.environ, stubs.env()):
-            _, url, tok = self.start(home, engine=NO_ENGINE)
+            _, url, tok = self.start(home)
         _, st_before = http_json(url, "/api/state", token=tok)
         self.assertIsNone(next(p for p in st_before["providers"] if p["name"] == "claude")["access"])
         self.assertEqual(len(stubs.calls(kind="status")), 0)
@@ -499,7 +458,7 @@ class TestAccessAndQuotasBackground(RustServerCase):
         en_err = lecturas["agy"]["error"]
         self.assertIn("agy usage", en_err)
 
-        # Exact call counts right after first pass: 1 per provider (NO Python worker duplication!).
+        # Exact call counts right after first pass: 1 per provider.
         self.assertEqual(len(stubs.calls("claude", "usage")), 1)
         self.assertEqual(len(stubs.calls("codex", "usage")), 1)
         self.assertEqual(len(stubs.calls("agy", "usage")), 1)
@@ -528,17 +487,17 @@ class TestAccessAndQuotasBackground(RustServerCase):
         time.sleep(0.4)
         self.assertEqual(len(stubs.calls(kind="usage")), before_closed, "reader kept polling after heartbeat expired")
 
-    def test_claude_turn_guard_and_no_engine_and_zero_interval_and_standalone(self):
+    def test_claude_is_not_asked_again_after_it_spends_a_turn(self):
         stubs = self._stubs({
             "claude": {"status": "ready", "usage": "spent_turn"},
             "codex": {"status": "ready", "usage": "ok"},
             "agy": {"status": "signed_out", "usage": "ok"},
         })
-        # 1) NO_ENGINE: Claude spending a turn permanently stops further Claude /usage calls.
+        # 1) Claude spending a turn permanently stops further Claude /usage calls.
         home_no = self.home(quota_auto_s=0.12)
         Store(home_no / "chorastra.db")
         with patch.dict(os.environ, stubs.env({"CHORASTRA_TEST_ACCESS_TTL_MS": "30000"})):
-            _, url, tok = self.start(home_no, engine=NO_ENGINE)
+            _, url, tok = self.start(home_no)
         http_request(url, "/api/events?since=0", token=tok)
         settled = _wait_until(lambda: (http_json(url, "/api/state", token=tok)[1].get("cuotas_auto") or {}).get("pendiente") is False, timeout=10.0)
         self.assertTrue(settled)
@@ -556,42 +515,24 @@ class TestAccessAndQuotasBackground(RustServerCase):
         home_zero = self.home(quota_auto_s=0)
         Store(home_zero / "chorastra.db")
         with patch.dict(os.environ, stubs_zero.env()):
-            _, url_z, tok_z = self.start(home_zero, engine=NO_ENGINE)
+            _, url_z, tok_z = self.start(home_zero)
         _, st_z = http_json(url_z, "/api/state", token=tok_z)
         self.assertNotIn("cuotas_auto", st_z)
         time.sleep(0.25)
         self.assertEqual(stubs_zero.calls(kind="usage"), [])
 
-        # 3) Standalone Python (`chorastra ui` without Rust) still reads quotas automatically.
-        if not support_expected.ANSWERS:
-            return
-        stubs_py = self._stubs({"claude": {"status": "ready", "usage": "ok"}, "codex": {"status": "ready", "usage": "ok"}, "agy": {"status": "ready", "usage": "ok"}})
-        home_py = self.home(quota_auto_s=0.2)
-        Store(home_py / "chorastra.db")
-        with patch.dict(os.environ, stubs_py.env()):
-            _, url_py, tok_py = self.start(home_py, rust=False)
-        http_request(url_py, "/api/events?since=0", token=tok_py)
-        ok_py = _wait_until(lambda: (http_json(url_py, "/api/state", token=tok_py)[1].get("cuotas_auto") or {}).get("pendiente") is False, timeout=10.0)
-        self.assertTrue(ok_py)
-        self.assertGreaterEqual(len(stubs_py.calls("codex", "usage")), 1)
-
 
 class TestLaterBackground(RustServerCase):
     """Piece E: scheduled messages sender + /api/later `now`, atomic claim across servers, zero duplication."""
 
-    def _start_recorded(self, home: Path, out: Path, *, rust: bool = True, engine: str = NO_ENGINE, extra_env: dict | None = None):
+    def _start_recorded(self, home: Path, out: Path, *, extra_env: dict | None = None):
         folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(folder.cleanup)
         env = {"SAID": str(out), "CHORASTRA_TEST_LATER_POLL_MS": "60", **(extra_env or {})}
-        if not rust:
-            (Path(folder.name) / "sitecustomize.py").write_text(test_rust_routes.TestCommands.RECORDER, encoding="utf-8")
-            env["PYTHONPATH"] = f"{folder.name}{os.pathsep}{ROOT}"
-            with patch.dict(os.environ, env):
-                return self.start(home, rust=False)
         self.assertTrue(install_program(Path(folder.name) / "recorder", test_rust_routes.TestCommands.PROGRAM))
         env["CHORASTRA_TEST_COMMAND"] = str(Path(folder.name) / ("recorder.exe" if os.name == "nt" else "recorder"))
         with patch.dict(os.environ, env):
-            return self.start(home, rust=True, engine=engine)
+            return self.start(home)
 
     @staticmethod
     def _recorded(out: Path) -> list[list[str]]:
@@ -599,7 +540,7 @@ class TestLaterBackground(RustServerCase):
             return []
         return [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines() if line.strip()]
 
-    def test_later_time_renewal_postponed_cancelled_overdue_and_now_without_engine(self):
+    def test_later_time_renewal_postponed_cancelled_overdue_and_now(self):
         stubs = StubClients(
             Path(self._make_tmp()),
             {"claude": {"status": "ready"}, "codex": {"status": "ready"}, "agy": {"status": "signed_out"}},
@@ -608,7 +549,7 @@ class TestLaterBackground(RustServerCase):
         store = Store(home / "chorastra.db")
         out = home / "said.jsonl"
         out.touch()
-        _, url, tok = self._start_recorded(home, out, engine=NO_ENGINE, extra_env=stubs.env({"CHORASTRA_TEST_ACCESS_TTL_MS": "500"}))
+        _, url, tok = self._start_recorded(home, out, extra_env=stubs.env({"CHORASTRA_TEST_ACCESS_TTL_MS": "500"}))
 
         def add_later(when: dict, **body_extra):
             body = {"prompt": "Hello", "providers": ["claude"], "data": "personal", "project": "web", "session": "s", **body_extra}
@@ -679,7 +620,7 @@ class TestLaterBackground(RustServerCase):
         self.assertTrue(_wait_until(lambda: any("fixed-now" in cmd for cmd in self._recorded(out))))
         self.assertEqual(sum(1 for cmd in self._recorded(out) if "fixed-now" in cmd), 1)
 
-        # Calling `now` on an already-sent row returns 404 natively with NO_ENGINE.
+        # Calling `now` on an already-sent row returns 404.
         code_gone, _ = http_json(url, "/api/later", method="POST", token=tok, body={"action": "now", "id": res_fail["id"]})
         self.assertEqual(code_gone, 404)
         self.assertEqual(sum(1 for cmd in self._recorded(out) if "never-send" in cmd), 0)
@@ -687,11 +628,11 @@ class TestLaterBackground(RustServerCase):
     def test_no_duplication_with_one_or_two_servers_on_same_db(self):
         stubs = StubClients(Path(self._make_tmp()), {"claude": {"status": "ready"}, "codex": {"status": "ready"}, "agy": {"status": "ready"}})
         # 1) One server: each message goes out ONCE.
-        home_att = self.home(quota_auto_s=0, allow_commercial=True)
-        store_att = Store(home_att / "chorastra.db")
-        out_att = home_att / "said_att.jsonl"
+        home = self.home(quota_auto_s=0, allow_commercial=True)
+        store_att = Store(home / "chorastra.db")
+        out_att = home / "said_att.jsonl"
         out_att.touch()
-        srv = self._start_recorded(home_att, out_att, extra_env=stubs.env())
+        srv = self._start_recorded(home, out_att, extra_env=stubs.env())
         for n in range(3):
             code, _ = http_json(
                 srv[1], "/api/later", method="POST", token=srv[2],
@@ -706,13 +647,13 @@ class TestLaterBackground(RustServerCase):
         recorded = self._recorded(out_att)
         self.assertEqual(len(recorded), 3, f"expected 3 launches, got {len(recorded)}: {recorded}")
 
-        # 2) TWO Rust servers open on the SAME database: atomic DB claim guarantees each message goes out ONCE.
+        # 2) TWO servers open on the SAME database: atomic DB claim guarantees each message goes out ONCE.
         home_two = self.home(quota_auto_s=0, allow_commercial=True)
         store_two = Store(home_two / "chorastra.db")
         out_two = home_two / "said_two.jsonl"
         out_two.touch()
-        s1 = self._start_recorded(home_two, out_two, engine=NO_ENGINE, extra_env=stubs.env({"CHORASTRA_TEST_LATER_POLL_MS": "40"}))
-        s2 = self._start_recorded(home_two, out_two, engine=NO_ENGINE, extra_env=stubs.env({"CHORASTRA_TEST_LATER_POLL_MS": "40"}))
+        s1 = self._start_recorded(home_two, out_two, extra_env=stubs.env({"CHORASTRA_TEST_LATER_POLL_MS": "40"}))
+        s2 = self._start_recorded(home_two, out_two, extra_env=stubs.env({"CHORASTRA_TEST_LATER_POLL_MS": "40"}))
         due = time.time() + 0.25
         for n in range(6):
             code, _ = http_json(
@@ -730,27 +671,8 @@ class TestLaterBackground(RustServerCase):
         for n in range(6):
             self.assertEqual(sum(1 for cmd in cmds if f"dual-{n}" in cmd), 1)
 
-    @support_expected.only_with_python
-    def test_standalone_python_still_sends_scheduled_messages(self):
-        stubs = StubClients(Path(self._make_tmp()), {"claude": {"status": "ready"}, "codex": {"status": "ready"}, "agy": {"status": "ready"}})
-        home = self.home(quota_auto_s=0, allow_commercial=True)
-        store = Store(home / "chorastra.db")
-        out = home / "said_py.jsonl"
-        out.touch()
-        _, url, tok = self._start_recorded(home, out, rust=False, extra_env=stubs.env())
-        code, res = http_json(
-            url, "/api/later", method="POST", token=tok,
-            body={"action": "add", "project": "web", "session": "s", "kind": "ask",
-                  "body": {"prompt": "standalone-ok", "providers": ["codex"], "data": "personal", "project": "web", "session": "s"},
-                  "when": {"at": time.time() + 600}},
-        )
-        self.assertEqual(code, 200)
-        self.assertEqual(http_json(url, "/api/later", method="POST", token=tok, body={"action": "now", "id": res["id"]}), (200, {"ok": True}))
-        self.assertEqual(store.query("SELECT state FROM scheduled WHERE id=?", (res["id"],))[0]["state"], "sent")
-        self.assertEqual(sum(1 for cmd in self._recorded(out) if "standalone-ok" in cmd), 1)
-
-    def test_later_executes_local_ask_without_engine_on_all_platforms(self):
-        """Cross-platform (Linux + Windows) end-to-end check that Rust later sender launches a real local ask under NO_ENGINE."""
+    def test_later_executes_a_local_ask_on_all_platforms(self):
+        """On Windows and Linux, a message for later is sent to a local model."""
         LocalServer.asked = []
         srv_local = ThreadingHTTPServer(("127.0.0.1", 0), LocalServer)
         self.addCleanup(srv_local.server_close)
@@ -760,7 +682,7 @@ class TestLaterBackground(RustServerCase):
         home = self.home(quota_auto_s=0, local_models=[model])
         store = Store(home / "chorastra.db")
         with patch.dict(os.environ, {"CHORASTRA_TEST_LATER_POLL_MS": "60"}):
-            _, url, tok = self.start(home, engine=NO_ENGINE)
+            _, url, tok = self.start(home)
         code, res = http_json(
             url, "/api/later", method="POST", token=tok,
             body={"action": "add", "project": "web", "session": "s", "kind": "ask",
@@ -769,7 +691,7 @@ class TestLaterBackground(RustServerCase):
         )
         self.assertEqual(code, 200)
         done = _wait_until(lambda: len(store.query("SELECT id FROM attempts WHERE status='succeeded'")) == 1, timeout=10.0)
-        self.assertTrue(done, "scheduled local ask did not complete under NO_ENGINE")
+        self.assertTrue(done, "scheduled local ask did not complete")
         self.assertEqual(store.query("SELECT state FROM scheduled WHERE id=?", (res["id"],))[0]["state"], "sent")
         self.assertEqual(len(LocalServer.asked), 1)
 
@@ -784,23 +706,19 @@ class TestLaterBackground(RustServerCase):
     def _row(store: Store, number: int) -> dict:
         return dict(store.query("SELECT state, error, due_at FROM scheduled WHERE id=?", (number,))[0])
 
-    def test_a_message_that_cannot_go_out_says_the_same_reason_as_python(self):
+    def test_a_message_that_cannot_go_out_says_the_reason(self):
         gone = {"prompt": "hello", "providers": ["fake"], "repo": "no/such/folder"}
         cases = [("ask", gone), ("ask", {"prompt": "hello", "providers": ["fake"], "model": "-bad"}), ("song", {"provider": "fake"}),
                  ("agent", {"provider": "fake"})]
         for language in ("en", "es"):
             for kind, body in cases:
                 reasons = support_expected.Sides(self)
-                for is_rust in reasons.of(False, True):
+                for _ in reasons.of():
                     home = self.home(quota_auto_s=0, language=language)
                     store, number = self._scheduled(home, kind, body)
                     with patch.dict(os.environ, {"CHORASTRA_TEST_LATER_POLL_MS": "60"}):
-                        if is_rust:
-                            self.start(home)
-                            _wait_until(lambda: self._row(store, number)["state"] == "failed", timeout=20)
-                        else:
-                            with patch.dict(os.environ, {"CHORASTRA_HOME": str(home)}):
-                                later.tick(store, home, lambda _argv: self.fail("it was sent"))
+                        self.start(home)
+                        _wait_until(lambda: self._row(store, number)["state"] == "failed", timeout=20)
                     row = self._row(store, number)
                     reasons.append((row["state"], row["error"]))
                 with self.subTest(language=language, kind=kind, body=body):

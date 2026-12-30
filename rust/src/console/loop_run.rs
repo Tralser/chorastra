@@ -18,7 +18,7 @@ use crate::term::{Icon, Theme, Tone};
 use crate::tui::editor::ReadOptions;
 use crate::tui::keys::{KeySource, Keys};
 
-/// Parsed arguments for `chorastra console` (mirrors `cli_help.py`'s `console` subparser).
+/// Parsed arguments for `chorastra console`.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ConsoleArgs<'a> {
     pub project: Option<&'a str>,

@@ -1,8 +1,8 @@
 {"answers":{
-"en () ['chat', 'web', 's', '--fijar', '--desfijar'] {}":{"python":{"$t":[{"$t":[2,"","  usage: chorastra chat [options] PROJECT SESSION\n  ✗ error: argument --desfijar: not allowed with argument --fijar\n  ✦ chorastra chat --help\n"]},{},{"$":0}]}},
-"en () ['chat', 'web', 's', '--pin', '--unpin'] {}":{"python":{"$t":[{"$t":[2,"","  usage: chorastra chat [options] PROJECT SESSION\n  ✗ error: argument --unpin: not allowed with argument --pin\n  ✦ chorastra chat --help\n"]},{},{"$":0}]}},
-"es () ['chat', 'web', 's', '--fijar', '--desfijar'] {}":{"python":{"$t":[{"$t":[2,"","  uso: chorastra chat [opciones] PROJECT SESSION\n  ✗ error: argumento --desfijar: no permitido con el argumento --fijar\n  ✦ chorastra chat --help\n"]},{},{"$":1}]}},
-"es () ['chat', 'web', 's', '--pin', '--unpin'] {}":{"python":{"$t":[{"$t":[2,"","  uso: chorastra chat [opciones] PROJECT SESSION\n  ✗ error: argumento --unpin: no permitido con el argumento --pin\n  ✦ chorastra chat --help\n"]},{},{"$":1}]}}
+"en () ['chat', 'web', 's', '--fijar', '--desfijar'] {}":{"$t":[{"$t":[2,"","  usage: chorastra chat [options] PROJECT SESSION\n  ✗ error: argument --desfijar: not allowed with argument --fijar\n  ✦ chorastra chat --help\n"]},{},{"$":0}]},
+"en () ['chat', 'web', 's', '--pin', '--unpin'] {}":{"$t":[{"$t":[2,"","  usage: chorastra chat [options] PROJECT SESSION\n  ✗ error: argument --unpin: not allowed with argument --pin\n  ✦ chorastra chat --help\n"]},{},{"$":0}]},
+"es () ['chat', 'web', 's', '--fijar', '--desfijar'] {}":{"$t":[{"$t":[2,"","  uso: chorastra chat [opciones] PROJECT SESSION\n  ✗ error: argumento --desfijar: no permitido con el argumento --fijar\n  ✦ chorastra chat --help\n"]},{},{"$":1}]},
+"es () ['chat', 'web', 's', '--pin', '--unpin'] {}":{"$t":[{"$t":[2,"","  uso: chorastra chat [opciones] PROJECT SESSION\n  ✗ error: argumento --unpin: no permitido con el argumento --pin\n  ✦ chorastra chat --help\n"]},{},{"$":1}]}
 },"shared":[
 {"$t":[0,"  ◉ Chorastra  ·  templates                                    general · 0 templates\n\n  ◌ No templates yet. Create one in project settings or from a sent message.\n",""]},
 {"$t":[0,"  ◉ Chorastra  ·  plantillas                                  general · 0 plantillas\n\n  ◌ Aún no hay plantillas. Crea una en los ajustes del proyecto o desde un mensaje enviado.\n",""]}

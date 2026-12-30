@@ -1,4 +1,4 @@
-"""Protections that both programs must keep, in the situations that the other modules do not reach."""
+"""Protections that the program must keep, in the situations that the other modules do not reach."""
 from __future__ import annotations
 
 from tests import support_expected  # first, because it settles the clock
@@ -8,24 +8,21 @@ import os
 import socket
 import sqlite3
 import subprocess
-import sys
 import time
 import unittest
 from contextlib import closing
 from pathlib import Path
 
-from chorastra import messages
-from chorastra.store import Store
+from tests.example_data import Store, message
 from tests.blackbox._harness import http_request
 from tests.test_rust_agent import Launching
 from tests.test_rust_ask import install_program
 from tests.test_rust_native import Alone
-from tests.test_rust_parity import ROOT, RUST
+from tests.test_rust_commands import ROOT, RUST
 from tests.test_rust_ready import serve
 from tests.test_rust_review import clean
 from tests.test_rust_routes import StepsCase
 from tests.test_rust_send_refusals import SendRefusalBase
-from tests.test_rust_server import NO_ENGINE
 
 LANGUAGES = ("en", "es")
 
@@ -36,7 +33,7 @@ def setUpModule() -> None:
 
 
 def said(key: str, language: str, **fields) -> str:
-    return messages.text(key, {"language": language}, **fields)
+    return message(key, {"language": language}, **fields)
 
 
 def one_line(text: str) -> str:
@@ -62,13 +59,13 @@ class TestSending(SendRefusalBase):
     def said_the_same(self, argv, change, label):
         for language in LANGUAGES:
             with self.subTest(label=label, language=language):
-                python, rust = support_expected.both(self, f"{label} {language}", lambda is_rust: self.settled(self._run_one(
-                    [str(RUST)] if is_rust else [sys.executable, "-B", "-m", "chorastra"], self.home(language=language), argv, before=change, env={"COLUMNS": "400"}, is_rust=is_rust), argv))
-                self.assertEqual((rust[1], rust[2]), ([], []), "it was sent")
-                self.assertNotEqual(rust[0]["code"], 0)
-                self.assertNotIn("{", rust[0]["err"])
-                if python[0]["code"] != 1 or "Traceback" not in python[0]["err"]:
-                    self.assertEqual(rust[0]["code"], python[0]["code"])
+                known, got = support_expected.both(self, f"{label} {language}", lambda: self.settled(self._run_one(
+                    [str(RUST)], self.home(language=language), argv, before=change, env={"COLUMNS": "400"}), argv))
+                self.assertEqual((got[1], got[2]), ([], []), "it was sent")
+                self.assertNotEqual(got[0]["code"], 0)
+                self.assertNotIn("{", got[0]["err"])
+                if known[0]["code"] != 1 or "Traceback" not in known[0]["err"]:
+                    self.assertEqual(got[0]["code"], known[0]["code"])
 
     def test_tools_and_models_nobody_knows(self):
         self.assert_refused(["ask", "hi", "-p", "claude", "--tool", "shell"], label="unknown-tool")
@@ -105,7 +102,7 @@ class TestSending(SendRefusalBase):
             wrapper = said("cli_executable_shim", language, name="\0", path="\0").split("\0")[1].strip()
             for name in ("claude", "agy", "codex"):
                 with self.subTest(name=name, language=language):
-                    trace, sends, _ = self._run_one([str(RUST)], self.home(language=language), ["ask", "hi", "-p", name], env={"PATH": path}, is_rust=True)
+                    trace, sends, _ = self._run_one([str(RUST)], self.home(language=language), ["ask", "hi", "-p", name], env={"PATH": path})
                     self.assertIn(trace["code"], (2, 3))
                     self.assertEqual(sends, [])
                     if name != "agy":           # its account is looked at first, and that is refused already
@@ -166,7 +163,7 @@ class TestCopies(Launching):
                     home, repo = self.start(root, case, "x")
                     fill(repo)
                     done = subprocess.run([str(RUST), "agent", str(repo), "Do it", "-p", "claude", "--project", "web"], capture_output=True, cwd=root,
-                                          env=self.environment(home, True, case), stdin=subprocess.DEVNULL, timeout=60)
+                                          env=self.environment(home, case), stdin=subprocess.DEVNULL, timeout=60)
                     start = said(key, language, limit="\0").split("\0")[0].strip()
                     self.assertEqual(done.returncode, 2, done.stderr)
                     self.assertIn(start, one_line(done.stderr.decode("utf-8")))
@@ -180,18 +177,17 @@ class TestWindow(StepsCase):
         secrets = {"api": "sk" + "-" + "a1B2" * 8, "aws": "AKIA" + "ABCDEFGH12345678", "github": "gh" + "p_" + "a1B2" * 9, "slack": "xo" + "xb-1234567890-abcdefghij",
                    "pem": "-----BEGIN RSA " + "PRIVATE KEY-----\nx"}
         for language in LANGUAGES:
-            homes = [self.home(quota_auto_s=0, language=language) for _ in range(2)]
-            for home in homes:
-                Store(home / "chorastra.db")
-            servers = [self.start(homes[is_rust], rust=bool(is_rust), engine=NO_ENGINE if is_rust else sys.executable) for is_rust in (0, 1)]
+            home = self.home(quota_auto_s=0, language=language)
+            Store(home / "chorastra.db")
+            server = self.start(home)
             for kind, secret in secrets.items():
                 with self.subTest(language=language, kind=kind):
-                    python, rust = support_expected.both(self, f"{kind} {language}", lambda is_rust: http_request(
-                        servers[is_rust][1], "/api/attach", method="POST", token=servers[is_rust][2], body=f"before\n{secret} after\n".encode(), headers={"X-Nombre": "a.txt"})[:2])
-                    self.assertEqual(rust, python)
-                    self.assertEqual(rust[0], 400)
-                    self.assertNotIn(secret[:20].encode(), rust[1])
-            self.assertEqual([path.name for path in homes[1].rglob("a.txt")], [])
+                    known, got = support_expected.both(self, f"{kind} {language}", lambda: http_request(
+                        server[1], "/api/attach", method="POST", token=server[2], body=f"before\n{secret} after\n".encode(), headers={"X-Nombre": "a.txt"})[:2])
+                    self.assertEqual(got, known)
+                    self.assertEqual(got[0], 400)
+                    self.assertNotIn(secret[:20].encode(), got[1])
+            self.assertEqual([path.name for path in home.rglob("a.txt")], [])
 
     def test_what_is_not_an_answer_of_the_window_is_refused(self):
         task = lambda **more: ("/api/apply", {"task": "T-1", **more})
@@ -207,19 +203,18 @@ class TestWindow(StepsCase):
                 self.refused(wrong, language)
 
     def refused(self, wrong, language):
-        homes = [self.home(quota_auto_s=0, language=language) for _ in range(2)]
-        for home in homes:
-            Store(home / "chorastra.db")
-        servers = [self.start(homes[is_rust], rust=bool(is_rust), engine=NO_ENGINE if is_rust else sys.executable) for is_rust in (0, 1)]
-        before = self.left(homes[1])
+        home = self.home(quota_auto_s=0, language=language)
+        Store(home / "chorastra.db")
+        server = self.start(home)
+        before = self.left(home)
         for n, (path, body) in enumerate(wrong):
             with self.subTest(path=path, body=str(body)):
-                python, rust = support_expected.both(self, f"{language} {n}", lambda is_rust: http_request(servers[is_rust][1], path, body=body, token=servers[is_rust][2])[:2])
-                self.assertIn(rust[0], (400, 404), rust)
-                self.assertTrue(json.loads(rust[1])["error"].strip(), rust)
-                if python[0] < 500 and b"embedded null" not in python[1]:      # what SQLite says to Python has a text of its own here
-                    self.assertEqual(rust, python)
-        self.assertEqual(self.left(homes[1]), before, "something refused was written")
+                known, got = support_expected.both(self, f"{language} {n}", lambda: http_request(server[1], path, body=body, token=server[2])[:2])
+                self.assertIn(got[0], (400, 404), got)
+                self.assertTrue(json.loads(got[1])["error"].strip(), got)
+                if known[0] < 500 and b"embedded null" not in known[1]:      # what SQLite says has a text of its own here
+                    self.assertEqual(got, known)
+        self.assertEqual(self.left(home), before, "something refused was written")
 
     @unittest.skipUnless(os.name == "nt", "The browsers of other systems have fixed places")
     def test_the_window_does_not_take_a_port_in_use(self):
@@ -247,7 +242,7 @@ class TestSavedData(Alone):
         home = self.home(name, language)
         store = Store(home / "chorastra.db")
         task, _ = store.create_task("agent", "Prepare a guide", [], self.OLD)
-        with store.conn() as c:
+        with store.tx() as c:
             c.execute("PRAGMA user_version=0")
         return home, task
 

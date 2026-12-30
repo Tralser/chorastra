@@ -1,4 +1,4 @@
-"""What must hold in the whole code of the Rust program, and no answer shows."""
+"""What must hold in the whole code of the program, and no answer shows."""
 from __future__ import annotations
 
 import json
@@ -8,7 +8,7 @@ from pathlib import Path
 from string import Formatter
 
 ROOT = Path(__file__).resolve().parents[1]
-TEXTS = {language: json.loads((ROOT / "chorastra" / f"messages_{language}.json").read_text(encoding="utf-8")) for language in ("en", "es")}
+TEXTS = {language: json.loads((ROOT / "rust" / "assets" / f"messages_{language}.json").read_text(encoding="utf-8")) for language in ("en", "es")}
 KEY = r'"([a-z][a-z0-9_]*)"'
 
 
@@ -65,6 +65,16 @@ class TestSources(unittest.TestCase):
                     wrong.append(f"{name}: {key} gets {sorted(names)} instead of {sorted(fields_of(key))}")
         self.assertGreater(checked, 200)
         self.assertEqual((missing, wrong), ([], []))
+
+    def test_every_text_is_used(self) -> None:
+        """By its name, by the beginning of a name that is completed later, or by its singular and plural."""
+        assets = ROOT / "rust" / "assets"
+        code = "\n".join([*self.sources.values(), *(path.read_text(encoding="utf-8") for path in sorted(assets.iterdir())
+                                                    if path.suffix in (".html", ".js") or path.name in ("commands.json", "cli_commands.json"))])
+        names, beginnings = set(re.findall(r"[a-z][a-z0-9_]*", code)), tuple(set(re.findall(r'["`]([a-z][a-z0-9_]*_)(?:\{|\$\{|["`])', code)))
+        completed = {f"{kind}_{part}" for kind in ("cli_list", "cli_list_pending") for part in ("title", "empty")}
+        unused = [key for key in TEXTS["en"] if not {key, re.sub(r"_(one|other)$", "", key)} & (names | completed) and not key.startswith(beginnings)]
+        self.assertEqual(unused, [])
 
     def test_no_session_of_another_program_is_ever_read(self) -> None:
         """Chorastra works through the official clients: it does not know where they keep who the user is."""

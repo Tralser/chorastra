@@ -1,0 +1,12 @@
+{"answers":{
+"#1":{"$t":["failed","The repository does not exist."]},
+"#2":{"$t":["failed","Invalid model."]},
+"#3":{"$t":["failed","This action cannot be sent later."]},
+"#4":{"$t":["failed","missing: folder"]},
+"#5":{"$t":["failed","El repositorio no existe."]},
+"#6":{"$t":["failed","Modelo inválido."]},
+"#7":{"$t":["failed","Esta acción no se puede enviar más tarde."]},
+"#8":{"$t":["failed","falta: carpeta"]}
+},"shared":[
+
+]}

@@ -126,7 +126,7 @@ def _windows_crates(cargo: str) -> set[str]:
 
 
 def _version() -> str:
-    return tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    return tomllib.loads((ROOT / "rust" / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
 
 
 class TestWindowsInstallerMetadata(unittest.TestCase):
@@ -135,22 +135,6 @@ class TestWindowsInstallerMetadata(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.build = _load_build_module()
-
-    def test_project_version_matches_cargo_and_rejects_mismatch(self):
-        version = self.build.project_version(ROOT)
-        py_ver = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
-        rs_ver = tomllib.loads((ROOT / "rust" / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
-        self.assertEqual(version, py_ver)
-        self.assertEqual(version, rs_ver)
-
-        with tempfile.TemporaryDirectory(prefix="chorastra-ver-") as tmp:
-            fake = Path(tmp)
-            (fake / "rust").mkdir()
-            (fake / "pyproject.toml").write_text('[project]\nversion = "1.2.3"\n', encoding="utf-8")
-            (fake / "rust" / "Cargo.toml").write_text('[package]\nversion = "9.9.9"\n', encoding="utf-8")
-            with self.assertRaises(SystemExit) as ctx:
-                self.build.project_version(fake)
-            self.assertIn("Version mismatch", str(ctx.exception))
 
     def test_verify_folder_enforces_closed_allowlist(self):
         with tempfile.TemporaryDirectory(prefix="chorastra-allow-") as tmp:
@@ -252,8 +236,7 @@ class TestWindowsDistributionBuild(unittest.TestCase):
         self.assertEqual(files, self.build.EXPECTED_FILES)
         self.assertEqual(dirs, self.build.EXPECTED_DIRS)
         self.assertEqual((self.dist_dir / "LICENSE").read_bytes(), (ROOT / "LICENSE").read_bytes())
-        ico = (self.dist_dir / "chorastra.ico").read_bytes()
-        self.assertTrue(ico.startswith(b"\x00\x00\x01\x00"), "Invalid ICO signature")
+        self.assertEqual((self.dist_dir / "chorastra.ico").read_bytes(), (ROOT / "rust" / "assets" / "chorastra.ico").read_bytes())
 
     def test_pe_subsystems_separate_gui_launcher_from_cli(self):
         cli_magic, cli_sub = read_pe_subsystem(self.dist_dir / "bin" / "chorastra.exe")

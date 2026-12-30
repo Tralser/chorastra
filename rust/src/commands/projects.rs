@@ -144,7 +144,7 @@ pub fn project(words: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> 
     let texts = session.texts;
     let mut out = vec![theme.header(texts.get("cli_project_title"), project), String::new()];
 
-    // Execute sequentially matching Python's exact validation order and partial side effects.
+    // Execute sequentially one option after another: what is before an invalid one stays.
     if let Some(text) = new_inst {
         if length(&text) > INSTRUCTIONS_MAX {
             return Err(Stop::install(home, "err_instructions_size", &[("limit", &INSTRUCTIONS_MAX.to_string())]));

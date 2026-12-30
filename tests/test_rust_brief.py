@@ -1,4 +1,4 @@
-"""The brief of a project must be read, brought up to date and undone the same by the Rust program."""
+"""How the brief of a project is read, brought up to date and undone."""
 from __future__ import annotations
 
 from tests import support_expected  # first, because it settles the clock
@@ -16,18 +16,22 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 
-from chorastra import brief
-from chorastra.brief_cli import actualizar_pendientes, quitar_hecho_tarea
-from chorastra.store import Store
+from tests.example_data import Store
 from tests.test_rust_ask import LocalServer, Sending
-from tests.test_rust_parity import RUST
+from tests.test_rust_commands import RUST
 from tests.test_rust_review import FEW, World, clean
 
 TEXT = "## Goal\nA garden, año 1\n\n## Decisions\n- Wood\n* Stone\n\n  ## Done \n- plan: Dig.\n- chat: Ask\n\n## Pending\n- Water\n\n## Rules\n- Be kind\n"
+TIDY = "## Objetivo\nA garden, año 1\n\n## Decisiones\n- Wood\n* Stone\n\n## Hecho\n- plan: Dig.\n- chat: Ask\n\n## Pendiente\n- Water\n\n## Archivos clave\n\n\n## Reglas\n- Be kind"
 WRITTEN = {
     "scribe": "<think>\n## Goal\nno\n</think>\nHere it is:\n\n## Goal\nA garden, año 1\n## Decisions\n- Wood\n* Stone\n## Done\n- plan: Dig.\n- chat: Ask\n- Water\n## Rules\n- Be kind\n",
     "short": "## Goal\nA garden\n", "most": "## Goal\nA garden, año 1\n## Decisions\n- Wood\n* Stone\n## Done\n- plan: Dig.\n- chat: Ask\n", "long": "## Goal\nA garden, año 1\n## Decisions\n- Wood\n- Stone\n## Done\n" + "- something else was done\n" * 200,
 }
+
+
+def read_brief(home: Path, project: str) -> str:
+    path = home / "proyectos" / project / "ficha.md"
+    return path.read_text(encoding="utf-8") if path.exists() else ""
 
 
 class Scribes(LocalServer):
@@ -123,12 +127,12 @@ class TestBrief(Sending):
         alone = {"config": {"ficha_resumidor": None}}
         self.compare([self.brief("web", "update", before=ready(), config=config) for config in writers] + [self.brief("web", "update", "--json", before=ready(), config=config) for config in writers[:7]]
                      + [self.brief("web", "actualizar", before=ready(text=None), **look) for look in (alone, {"config": {"ficha_resumidor": None, "language": "es"}, "env": {"COLUMNS": "40"}}, {})]
-                     + [self.brief("web", "update", before=before, **alone) for before in (None, ready(*many), ready(("T-1", "ask", "Ask", GOOD), text=brief.render(brief.parse(TEXT))), ready(text=brief.render(brief.parse(TEXT + "- line\n" * 400))), ready(lock=10), ready(lock=700))])
+                     + [self.brief("web", "update", before=before, **alone) for before in (None, ready(*many), ready(("T-1", "ask", "Ask", GOOD), text=TIDY), ready(text=TIDY + "\n- line" * 334 + "\n…"), ready(lock=10), ready(lock=700))])
         half = [body for body in Scribes.asked if body["model"] == "scribe"]
         self.assertGreater(len(support_expected.asked_the_same(self, half)), 1)
 
     def test_plans_tell_only_what_was_applied(self):
-        """Many plans at random, told in turn by each program from the same data."""
+        """Many plans at random."""
         pick, home = random.Random(11), self.home(ficha_resumidor=None)
         projects = [f"p{n}" for n in range(240)]
         for n, project in enumerate(projects):
@@ -138,24 +142,21 @@ class TestBrief(Sending):
             one.backup(two)
         config = json.loads((home / "config.json").read_text(encoding="utf-8"))
         (other / "config.json").write_text(json.dumps(config), encoding="utf-8")
-        store, env = Store(home / "chorastra.db"), self.environment(other, CHORASTRA_PYTHON="no-such-python")
+        env = self.environment(other, CHORASTRA_PYTHON="no-such-python")
 
         def update(project):
             done = subprocess.run([str(RUST), "brief", project, "update", "--json"], capture_output=True, env=env, timeout=60)
             return json.loads(done.stdout or b"null"), done.stderr
         with ThreadPoolExecutor(6) as pool:
-            rust = list(pool.map(update, projects))
+            got = list(pool.map(update, projects))
         kinds = set()
-        for project, answer in zip(projects, rust):
+        for project, answer in zip(projects, got):
             with self.subTest(project=project):
-                def in_python():
-                    return actualizar_pendientes(home, store, config, project), brief.leer(home, project)
-                expected, text = support_expected.python_says(self, project, in_python)
-                self.assertEqual(answer, (expected, b""))
-                self.assertEqual(support_expected.steady(brief.leer(other, project)), text)
-                kinds |= {expected["estado"], *(("partial",) if "parcialmente" in text else ("steps",) if "plan: Step" in text else ("whole",) if "plan: Whole" in text else ())}
-        marks = support_expected.both(self, None, lambda is_rust: [
-            tuple(row) for row in Store((home, other)[is_rust] / "chorastra.db").query("SELECT id, json_extract(meta,'$.ficha') AS told FROM tasks ORDER BY id")])
+                self.assertEqual(answer[1], b"")
+                state, text = support_expected.same(self, project, (answer[0], read_brief(other, project)))
+                kinds |= {state["estado"], *(("partial",) if "parcialmente" in text else ("steps",) if "plan: Step" in text else ("whole",) if "plan: Whole" in text else ())}
+        marks = support_expected.both(self, None, lambda: [
+            tuple(row) for row in Store(other / "chorastra.db").query("SELECT id, json_extract(meta,'$.ficha') AS told FROM tasks ORDER BY id")])
         self.assertEqual(*marks)
         self.assertEqual(kinds, {"aplicada", "sin_eventos", "partial", "steps", "whole"})
 
@@ -213,15 +214,12 @@ class TestForgetting(unittest.TestCase):
                     meta = {"project": "web", "workcopy": {"work": str(world.work)}}
                     add(world.home, [("T-3", "agent", "x", meta), ("P-2", "plan", "q", steps | way)])
                 left = support_expected.Sides(self, name)
-                for own in left.of(False, True):
+                for _ in left.of():
                     world = World(self.tmp / "w", after=FEW, meta={"project": "web"}, plan=steps | way, brief=text, later=later)
                     env = os.environ | {"CHORASTRA_HOME": str(world.home), "CHORASTRA_PYTHON": "no-such-python", "CHORASTRA_FICHA_AUTO": "0"}
                     self.assertEqual(subprocess.run([str(RUST), "apply", "T-1", "--yes"], env=env, capture_output=True, timeout=60).returncode, 0)
-                    if own:
-                        done = subprocess.run([str(RUST), "undo", "--yes"], env=env, capture_output=True, timeout=60)
-                        self.assertEqual(done.returncode, 0, done.stderr)
-                    else:
-                        quitar_hecho_tarea(Store(world.home / "chorastra.db"), world.home, "T-1")
+                    done = subprocess.run([str(RUST), "undo", "--yes"], env=env, capture_output=True, timeout=60)
+                    self.assertEqual(done.returncode, 0, done.stderr)
                     folder = world.home / "proyectos" / "web"
                     new = [path.read_text(encoding="utf-8") for path in sorted((folder / "ficha_hist").iterdir()) if not path.name.startswith("2025")]
                     left.append([(folder / "ficha.md").read_text(encoding="utf-8"), new, Store(world.home / "chorastra.db").query("SELECT id, json_extract(meta,'$.ficha') AS told FROM tasks ORDER BY id")])

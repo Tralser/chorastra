@@ -1,5 +1,5 @@
-"""A plan requested or run by the Rust program must do and record the same as with the Python engine. Every case starts twice
-from the same folder, once for each program, and at the end the answers, the files and the database are compared."""
+"""A plan must be requested, run and recorded as it is known. Every case starts from the same folder, and at the end the answers,
+the files and the database are compared."""
 from __future__ import annotations
 
 from tests import support_expected  # first, because it settles the clock
@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 from tests import test_rust_agent
 from tests.test_rust_agent import CHANGE, LARGE
-from tests.test_rust_parity import RUST
+from tests.test_rust_commands import RUST
 from tests.test_rust_review import wait_for_brief
 
 # The clients say how much is left, give a plan when they are asked for one, and each of them can fail in its own way.
@@ -70,10 +70,9 @@ class Measured(test_rust_agent.Launching):
         account = f"INSERT INTO accounts(provider,label,fingerprint,confirmed,source,observed_at) VALUES('agy','main','Gemini Models=2030-01-05T00:00:00Z',{case.get('confirmed', 1)},'test',1)"
         return super().start(root, case | {"sql": [account, *case.get("sql", ())]}, key)
 
-    def environment(self, home, rust, case):
-        # Without a buffer, what the Python engine says keeps its place between what each step says.
+    def environment(self, home, case):
         reset = (datetime.now(timezone.utc) + timedelta(hours=3)).strftime("%I%p").lstrip("0").lower()
-        return super().environment(home, rust, case) | {"PYTHONUNBUFFERED": "1", "STUB_PLAN": PLAN, "STUB_RESET": reset} | case.get("env", {})
+        return super().environment(home, case) | {"PYTHONUNBUFFERED": "1", "STUB_PLAN": PLAN, "STUB_RESET": reset} | case.get("env", {})
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
@@ -134,7 +133,7 @@ class TestPlans(Measured):
             {"steps": [plan("--chain", "fake:ratelimit,fake:plan", "--executors", "fake"), run("--yes", "--skip-invalid")]},
         )
 
-    def test_the_engine_says_what_is_wrong(self):
+    def test_what_is_wrong_is_said(self):
         self.compare(
             {"steps": [plan("--chain", "nobody"), plan("--chain", ","), plan(objective=" "), plan("--data", "work"), plan("--data", "secret"), plan(project="../x"), plan("--folder", "@/no")],
              "codes": [2, 0, 2, 2, 2, 2, 2]},
@@ -174,7 +173,7 @@ class TestPlans(Measured):
         for n, kind in enumerate(("text", "edit")):
             home, repo = self.start(self.tmp / f"brief{n}", {"config": {"ficha_resumidor": None}}, f"brief-{n}")
             test_rust_agent.Models.answers[f"brief-{n}"] = {"plan": lines(f"mine | {kind} | Fix total_price in main.py"), "step": CHANGE}
-            env = self.environment(home, True, {"env": {"CHORASTRA_PYTHON": "no-such-python", "CHORASTRA_FICHA_AUTO": "1"}})
+            env = self.environment(home, {"env": {"CHORASTRA_PYTHON": "no-such-python", "CHORASTRA_FICHA_AUTO": "1"}})
             say = lambda *args: subprocess.run([str(RUST), *args], capture_output=True, text=True, encoding="utf-8", env=env, cwd=self.tmp, timeout=60, stdin=subprocess.DEVNULL)
             asked = say(*plan("--chain", "mine", "--executors", "mine", "--folder", str(repo)))
             task = re.search(r"T-\d{8}-\d{6}-[0-9a-f]{6}", asked.stdout)

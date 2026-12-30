@@ -185,8 +185,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Test-only replay harness invoked by `tests/test_rust_setup.py` to compare Rust `interactive_steps`
-    /// directly against Python `_interactive_steps(..., input_fn=...)` across 30+ sequences without a TTY.
+    /// Test-only replay harness invoked by `tests/test_rust_setup.py` to run `interactive_steps`
+    /// across 30+ sequences without a TTY.
     #[test]
     fn interactive_steps_replay_from_env() {
         let Ok(spec_path) = std::env::var("CHORASTRA_SETUP_REPLAY") else { return };

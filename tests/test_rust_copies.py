@@ -1,5 +1,4 @@
-"""Safety copies, exported chats and project bundles must have the same inside when the Rust program makes them, and each program
-must be able to read what the other one wrote."""
+"""What safety copies, exported chats and project bundles have inside, and how they are read again."""
 from __future__ import annotations
 
 from tests import support_expected  # first, because it settles the clock
@@ -9,9 +8,7 @@ import io
 import json
 import os
 import re
-import shutil
 import sqlite3
-import sys
 import tempfile
 import time
 import unittest
@@ -19,11 +16,9 @@ import zipfile
 from contextlib import closing, suppress
 from pathlib import Path
 
-from chorastra import backup
-from chorastra.store import Store
+from tests.example_data import copies, make_copy
 from tests.blackbox._harness import http_request
-from tests.test_rust_parity import PYTHON, RUST
-from tests.test_rust_server import NO_ENGINE, RustServerCase
+from tests.test_rust_server import RustServerCase
 from tests.test_rust_upkeep import SameSteps, tables
 
 KEY = "ghp_" + "a1B2" * 10
@@ -84,8 +79,7 @@ def with_copy(change=lambda home: None, name: str = OLD):
     """Data with a copy made before some changes."""
     def prepare(home: Path) -> None:
         fill_files(home)
-        made = backup.make(home)
-        (backup.folder(home) / made["name"]).rename(backup.folder(home) / name)
+        make_copy(home).rename(copies(home) / name)
         with closing(sqlite3.connect(home / "chorastra.db")) as c, c:
             c.execute("UPDATE tasks SET objective='changed'")
             c.execute("DELETE FROM notes")
@@ -99,7 +93,7 @@ def with_copy(change=lambda home: None, name: str = OLD):
 
 def add_to_copy(name: str, content: bytes):
     def change(home: Path) -> None:
-        with zipfile.ZipFile(backup.folder(home) / OLD, "a") as z:
+        with zipfile.ZipFile(copies(home) / OLD, "a") as z:
             z.writestr(name, content)
     return change
 
@@ -107,7 +101,7 @@ def add_to_copy(name: str, content: bytes):
 def in_copy(sql: str):
     """Change the database inside the copy."""
     def change(home: Path) -> None:
-        path = backup.folder(home) / OLD
+        path = copies(home) / OLD
         with zipfile.ZipFile(path) as z:
             files = {info.filename: z.read(info) for info in z.infolist()}
         inside = home / "inside.db"
@@ -201,7 +195,7 @@ class TestCopies(Zipped):
             """Copies of many days. The ones that go away were the last with an attachment."""
             with_copy(name="chorastra-20250101-000000.zip")(home)
             (home / "adjuntos" / f"{PRINT}.png").write_bytes(IMAGE)
-            folder = backup.folder(home)
+            folder = copies(home)
             with zipfile.ZipFile(folder / "chorastra-20250101-000000.zip") as z:
                 database = z.read("chorastra.db")
             now = time.time()
@@ -209,12 +203,12 @@ class TestCopies(Zipped):
                 with zipfile.ZipFile(folder / f"chorastra-{time.strftime('%Y%m%d-120000', time.localtime(now - days * DAY))}{'-before-restore' if days == 3 else ''}.zip", "w") as z:
                     z.writestr("chorastra.db", database)
             (folder / "chorastra-1.zip").write_bytes(b"x")
-            (backup.saved(home) / "old.png").write_bytes(b"x")
+            ((home / "backups" / "attachments") / "old.png").write_bytes(b"x")
         narrow = {"COLUMNS": "50", "FORCE_COLOR": "1"}
         self.compare(
             {"steps": [["backup"], ["backup", "--json"], ["backup", "now"], ["backup", "list", narrow], ["backup", "now", "--json"]], "prepare": fill_files},
             {"steps": [["backup", "now"]], "config": {"language": "es"}}, {"steps": [["backup", "--json"], ["backup", "now"], ["backup", "list"]], "config": {"language": "es"}, "prepare": old},
-            {"steps": [["backup", "now"], ["backup"]], "prepare": with_copy(lambda home: (backup.folder(home) / OLD).write_bytes(b"not a zip"))})
+            {"steps": [["backup", "now"], ["backup"]], "prepare": with_copy(lambda home: (copies(home) / OLD).write_bytes(b"not a zip"))})
 
     def test_a_copy_is_brought_back(self):
         back = ["backup", "restore", OLD, "--yes"]
@@ -223,30 +217,14 @@ class TestCopies(Zipped):
             {"steps": [back], "prepare": with_copy(add_to_copy("../outside.txt", b"x"))}, {"steps": [back], "prepare": with_copy(add_to_copy("config.json", b"{}"))},
             {"steps": [back], "prepare": with_copy(add_to_copy("proyectos/other/x.md", b"new"))}, {"steps": [["backup", "restore", "missing"]]})
 
-    def test_a_copy_that_cannot_be_brought_back_is_for_the_engine(self):
+    def test_a_copy_that_cannot_be_brought_back_is_refused(self):
         back = [["backup", "restore", OLD, "--yes"]]
-        damaged = lambda home: (backup.folder(home) / OLD).write_bytes((backup.folder(home) / OLD).read_bytes()[:-500])
+        damaged = lambda home: (copies(home) / OLD).write_bytes((copies(home) / OLD).read_bytes()[:-500])
         self.compare(
             {"steps": [["backup", "restore"], ["backup", "restore", "chorastra-20260101-101501.zip", "--yes"], ["backup", "restore", "../../config.json", "--yes"], ["backup", "other"]]},
             *({"steps": back, "prepare": with_copy(change)} for change in (
                 damaged, in_sql("INSERT INTO attempts(id,task_id,provider,status) VALUES('A-now','T-done','claude','queued')"), in_copy("PRAGMA user_version=0"), in_copy("ALTER TABLE attempts DROP COLUMN superseded_by"),
                 in_copy("DROP TABLE attempts"), add_to_copy("adjuntos.json", b"not json"))))
-
-    @support_expected.only_with_python
-    def test_each_program_reads_the_copies_of_the_other(self):
-        for n, (writer, reader) in enumerate((([str(RUST)], PYTHON), (PYTHON, [str(RUST)]))):
-            with self.subTest(writer=writer):
-                home = self.start(self.tmp / f"crossed{n}", {"prepare": fill_files})
-                before = self.contents(home)
-                run = lambda program, *args: self.run_one(program, home, args)
-                run(writer, "backup", "now")
-                name = backup.listing(home)[0]["name"]
-                with Store(home / "chorastra.db").tx() as c:
-                    c.execute("DELETE FROM attempts")
-                shutil.rmtree(home / "adjuntos")
-                shutil.rmtree(home / "proyectos")
-                run(reader, "backup", "restore", name, "--yes")
-                self.assertEqual(self.contents(home), before)
 
     def run_one(self, program, home, args):
         import subprocess
@@ -306,35 +284,35 @@ class TestWindow(RustServerCase):
         zipped = bundle(**{"notes.json": [{"kind": "rule", "text": "a"}], "chats.json": [{"session": "s", "turns": [{"objective": "hi", "created_at": 5}]}]})
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             keep, last = SameSteps("compare"), time.strftime("chorastra-%Y%m%d-%H%M%S.zip", time.localtime(time.time() - 60))      # recent: the app makes no other by itself
-            homes = [keep.start(Path(folder).resolve() / str(n), {"config": {"quota_auto_s": 0}, "prepare": with_copy(name=last)}) for n in range(2)]
-            servers = [self.start(home, rust=n > 0, engine=NO_ENGINE if n else sys.executable) if n or support_expected.ANSWERS else None for n, home in enumerate(homes)]
+            home = keep.start(Path(folder).resolve() / "1", {"config": {"quota_auto_s": 0}, "prepare": with_copy(name=last)})
+            server = self.start(home)
             asks = [("/api/export?project=web&session=one", None), ("/api/export?project=od%20d&session=nobody", None), ("/api/project-bundle/preview?project=web", None), ("/api/project-bundle/preview?project=web&exclude=chats,%20templates,odd,knowledge", None),
                     ("/api/project-bundle?project=web&confirm=1", None), ("/api/project-bundle?project=web&confirm=1&exclude=chats,templates,preferences", None), ("/api/backup", None), ("/api/project-bundle/import?project=new", zipped), ("/api/project-bundle/import", zipped),
                     ("/api/backup", {"action": "now"}), ("/api/backup", {"action": "restore", "name": last, "confirm": True}), ("/api/backup", None), ("/api/sessions", None)]
             refused = [("/api/project-bundle?project=web", None), ("/api/project-bundle?project=none&confirm=1", None), ("/api/export?project=/&session=x", None), ("/api/backup", {"action": "restore", "name": last}), ("/api/backup", {"action": "restore", "name": "x", "confirm": True}), ("/api/backup", {"action": "x"}),
                        ("/api/project-bundle/import?project=new", b"not a zip")]
 
-            def answer(n, path, body):
-                status, content, headers = http_request(servers[n][1], path, token=servers[n][2], body=body, timeout=60)
+            def answer(path, body):
+                status, content, headers = http_request(server[1], path, token=server[2], body=body, timeout=60)
                 same = {name: headers.get(name) for name in ("content-type", "content-disposition", "cache-control")}
                 if (path, body) == ("/api/backup", None):       # two copies can be of the same second
                     content = json.dumps(sorted(json.loads(content), key=lambda copy: copy["before_restore"])).encode()
-                return without(n, [status, same, repr(inside(content)) if content[:2] == b"PK" else content.decode()])
+                return without([status, same, repr(inside(content)) if content[:2] == b"PK" else content.decode()])
 
-            def without(n, value):
-                """The data was filled at another moment for each server, and in another folder."""
+            def without(value):
+                """The data is filled at another moment each time, and in another folder."""
                 text = re.sub(r"\b1[78]\d{8}(\.\d+)?\b", "<at>", repr(settled(value)))
-                text = re.sub(re.escape(str(homes[n].parent)).replace(r"\\", r"(\\+|/)"), "<root>", text, flags=re.IGNORECASE)
+                text = re.sub(re.escape(str(home.parent)).replace(r"\\", r"(\\+|/)"), "<root>", text, flags=re.IGNORECASE)
                 return text
             for path, body in asks + refused:
                 with self.subTest(path=path, body=body):
-                    said = support_expected.both(self, None, lambda is_rust: answer(int(is_rust), path, body))
+                    said = support_expected.both(self, None, lambda: answer(path, body))
                     self.assertEqual(said[1], said[0])
                     self.assertEqual(said[0].startswith("[200,"), (path, body) in asks, said[0])
             left = support_expected.Sides(self)
-            for n in left.of(0, 1):
-                with closing(sqlite3.connect(homes[n] / "chorastra.db")) as c:
-                    left.append(without(n, [tables(c)[name] for name in ("tasks", "attempts", "notes", "session_meta")]))
+            for _ in left.of():
+                with closing(sqlite3.connect(home / "chorastra.db")) as c:
+                    left.append(without([tables(c)[name] for name in ("tasks", "attempts", "notes", "session_meta")]))
             self.assertEqual(left[1], left[0])
 
 

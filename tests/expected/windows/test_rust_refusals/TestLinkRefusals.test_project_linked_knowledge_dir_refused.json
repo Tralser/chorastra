@@ -6,6 +6,6 @@
 "#5":{"$":0},
 "#6":{"$":1}
 },"shared":[
-{"python":{"$t":[2,{"$b":""},{"$b":"  ✗ rejected  Symbolic links are not allowed: <tmp>\\46f\r\n              ba452\\tmp49040000\\run\\home\\proyectos\\linked\\conocimiento\r\n"}]}},
-{"python":{"$t":[2,{"$b":""},{"$b":"  ✗ rechazado  No se permiten enlaces simbólicos: <tmp>\r\n               \\46fba452\\tmp49040000\\run\\home\\proyectos\\linked\\conocimiento\r\n"}]}}
+{"$t":[2,{"$b":""},{"$b":"  ✗ rejected  Symbolic links are not allowed: <tmp>\\46f\r\n              ba452\\tmp49040000\\run\\home\\proyectos\\linked\\conocimiento\r\n"}]},
+{"$t":[2,{"$b":""},{"$b":"  ✗ rechazado  No se permiten enlaces simbólicos: <tmp>\r\n               \\46fba452\\tmp49040000\\run\\home\\proyectos\\linked\\conocimiento\r\n"}]}
 ]}

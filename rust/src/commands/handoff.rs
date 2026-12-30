@@ -31,7 +31,7 @@ pub fn handoff(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
         _ => return Err(Stop::unexpected()),
     };
     let session = Session::open_checked(home)?;
-    let checkout = place::checkout().filter(|root| root.join(".git").exists() && root.join("pyproject.toml").is_file());
+    let checkout = place::checkout().filter(|root| root.join(".git").exists());
     let checkout = checkout.and_then(|root| std::path::absolute(root).ok());
     let folder = checkout.clone().or_else(|| std::env::current_dir().ok()).or_unexpected()?;
     let text = Cleaner::new(home).or_unexpected()?.clean(&written(&session, &folder).or_unexpected()?);

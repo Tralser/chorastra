@@ -122,7 +122,7 @@ struct Judge<'a> {
 }
 
 impl Judge<'_> {
-    /// A candidate, or why it is not one. Propagates launcher schema refusals like Python `router.route`.
+    /// A candidate, or why it is not one. Propagates launcher schema refusals.
     fn look(&self, provider: &Provider, running: Option<bool>) -> Answer<Result<Candidate, String>> {
         let (session, texts) = (self.session, self.session.texts);
         let name = ("name", provider.name.as_str());

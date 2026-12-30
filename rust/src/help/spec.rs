@@ -1,4 +1,4 @@
-//! Typed representation of `chorastra/cli_commands.json` embedded at compile time.
+//! Typed representation of `assets/cli_commands.json` embedded at compile time.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;

@@ -21,7 +21,7 @@ use crate::term::{Icon, Row, Theme, Tone};
 /// Show what the bundle of a project would have, and write it when the user has said yes.
 pub fn write(project: &str, to: &str, is_sure: bool, session: &Session, home: &Path, theme: &Theme) -> Answer<ExitCode> {
     let path = usual(Path::new(to));
-    // With `--yes`, Python checks destination existence before project name validation.
+    // With `--yes`, the destination is checked before the name of the project.
     if is_sure && path.exists() {
         return Err(Stop::refuse(session.texts, "cli_bundle_err_exists", &[("path", &path.to_string_lossy())]));
     }

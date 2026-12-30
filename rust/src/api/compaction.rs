@@ -45,7 +45,7 @@ pub fn act(home: &Path, asked: &Map<String, Value>, state: &CompactionState) -> 
     }
 }
 
-/// Match Python's `budget = body.get("budget") or cfg.get("session_budget", "normal")` against `layers.PRESUPUESTOS`.
+/// The budget of the request, or else the one of the settings.
 fn resolve_budget(asked: &Map<String, Value>, session: &Session) -> Option<Budget> {
     let from_body = match asked.get("budget") {
         None | Some(Value::Null | Value::Bool(false)) => None,

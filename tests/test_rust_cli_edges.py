@@ -1,6 +1,5 @@
-"""Parity and Form-C refusal tests for CLI argument parsing, Spanish aliases, unusual numbers/dates,
-delegate shlex splitting, setup/local-models unreachable servers, and console startup refusals.
-Every Rust call runs with `CHORASTRA_PYTHON=no-such-python`."""
+"""Unusual command lines: Spanish aliases, odd numbers and dates, quotes in `delegate`, servers that do not answer, and refusals when
+the console starts."""
 from __future__ import annotations
 
 from tests import support_expected  # first, because it settles the clock
@@ -17,8 +16,8 @@ from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from chorastra.store import Store
-from tests.test_rust_parity import ROOT, RUST
+from tests.example_data import Store
+from tests.test_rust_commands import ROOT, RUST
 from tests.test_rust_refusals import SameSteps
 
 
@@ -58,8 +57,8 @@ class _BrokenLocal(BaseHTTPRequestHandler):
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
-class TestCliEdgesParity(SameSteps):
-    def test_spanish_aliases_abbreviations_glued_flags_and_weird_numbers_match_python(self):
+class TestCliEdges(SameSteps):
+    def test_spanish_aliases_abbreviations_glued_flags_and_weird_numbers(self):
         cases = [
             {
                 "config": {"language": lang},
@@ -120,7 +119,7 @@ class TestCliEdgesParity(SameSteps):
         ]
         self.compare(*cases)
 
-    def test_console_empty_and_refused_startup_match_python(self):
+    def test_console_empty_and_refused_startup(self):
         for lang in ("en", "es"):
             tmp = Path(tempfile.mkdtemp()).resolve()
             self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
@@ -144,9 +143,9 @@ class TestCliEdgesParity(SameSteps):
                 ["consola", "--project", ""],
             ):
                 with self.subTest(lang=lang, args=args):
-                    py, rs = support_expected.both(self, None, lambda is_rust: subprocess.run(
-                        [*([str(RUST)] if is_rust else [os.sys.executable, "-B", "-m", "chorastra"]), *args], input=b"", capture_output=True,
-                        env=base_env | ({"CHORASTRA_PYTHON": "no-such-python"} if is_rust else {}), cwd=ROOT, timeout=30))
+                    py, rs = support_expected.both(self, None, lambda: subprocess.run(
+                        [str(RUST), *args], input=b"", capture_output=True,
+                        env=base_env | {"CHORASTRA_PYTHON": "no-such-python"}, cwd=ROOT, timeout=30))
                     self.assertEqual(rs.returncode, py.returncode)
                     self.assertEqual(rs.stdout.replace(b"\r\n", b"\n"), py.stdout.replace(b"\r\n", b"\n"))
                     self.assertEqual(rs.stderr.replace(b"\r\n", b"\n"), py.stderr.replace(b"\r\n", b"\n"))
@@ -166,15 +165,15 @@ class TestCliFormCRefusalsAndLocalErrors(unittest.TestCase):
         env.pop("FORCE_COLOR", None)
         return env
 
-    def _run_rust(self, home: Path, args: list[str], cwd: Path = ROOT) -> subprocess.CompletedProcess[str]:
+    def _run_program(self, home: Path, args: list[str], cwd: Path = ROOT) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [str(RUST), *args],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             env=self._env(home), cwd=cwd, timeout=30,
         )
 
-    def test_form_c_refusals_return_catalog_error_without_writing_or_python(self):
-        """Cases where Python crashes with an uncaught traceback must refuse cleanly (rc=2) with zero DB writes."""
+    def test_refusals_give_a_catalogued_reason_and_write_nothing(self):
+        """Odd values are refused with a reason (rc=2) and zero DB writes."""
         for lang, expected_note, expected_thresh, expected_date, expected_field in (
             ("en", "Invalid note", "Threshold must be a whole number", "invalid date", "Invalid "),
             ("es", "Nota no válida", "El umbral debe ser un entero", "fecha inválida", "no válido"),
@@ -215,10 +214,10 @@ class TestCliFormCRefusalsAndLocalErrors(unittest.TestCase):
                     (["quota", "set", "claude", "--remaining", "50", "--resets", "0999-01-01T00:00:00Z"], expected_date),
                 ]
             # A limit beyond any number of messages is only a search without one.
-            self.assertEqual(self._run_rust(home, ["search", "hello", "-n", "99999999999999999999999"]).returncode, 0)
+            self.assertEqual(self._run_program(home, ["search", "hello", "-n", "99999999999999999999999"]).returncode, 0)
             for args, expected in cases:
                 with self.subTest(lang=lang, args=args):
-                    res = self._run_rust(home, args)
+                    res = self._run_program(home, args)
                     self.assertEqual(res.returncode, 2, f"stdout={res.stdout!r} stderr={res.stderr!r}")
                     self.assertEqual(res.stdout, "")
                     self.assertIn(expected, res.stderr)
@@ -230,7 +229,7 @@ class TestCliFormCRefusalsAndLocalErrors(unittest.TestCase):
                 self.assertEqual(c.execute("SELECT count(*) FROM tasks").fetchone()[0], 0)
             self.assertFalse((home / "permisos.json").exists())
 
-    def test_local_models_unreachable_and_test_failures_answered_without_python(self):
+    def test_local_models_unreachable_and_test_failures(self):
         tmp = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         home = tmp / "home"
@@ -254,7 +253,7 @@ class TestCliFormCRefusalsAndLocalErrors(unittest.TestCase):
         Store(home / "chorastra.db")
 
         # Unreachable URL in `local-models discover`
-        res = self._run_rust(home, ["local-models", "discover", "http://127.0.0.1:1"])
+        res = self._run_program(home, ["local-models", "discover", "http://127.0.0.1:1"])
         self.assertEqual(res.returncode, 2, res.stderr)
         self.assertIn("127.0.0.1:1", res.stderr)
         self.assertNotIn("Python", res.stdout + res.stderr)
@@ -263,7 +262,7 @@ class TestCliFormCRefusalsAndLocalErrors(unittest.TestCase):
         for mode, expect in (("http500", "HTTP 500"), ("badjson", "FAIL"), ("empty", "empty response")):
             with self.subTest(mode=mode):
                 _BrokenLocal.mode = mode
-                res = self._run_rust(home, ["local-models", "test", "demo", "--json"])
+                res = self._run_program(home, ["local-models", "test", "demo", "--json"])
                 self.assertEqual(res.returncode, 1, res.stderr)
                 data = json.loads(res.stdout)
                 self.assertTrue(data["reachable"])

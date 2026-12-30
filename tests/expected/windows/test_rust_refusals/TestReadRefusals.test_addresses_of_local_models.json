@@ -18,6 +18,6 @@
 "cfg_url8_en ['list'] b'' {}":{"$":1},
 "cfg_url9_en ['list'] b'' {}":{"$":1}
 },"shared":[
-{"python":{"$e":[0,{"$b":"  ◉ Chorastra  ·  recent tasks                                           0 tasks\r\n\r\n  ◌ No tasks recorded yet.\r\n"},{"$b":""}]}},
-{"python":{"$e":[2,{"$b":""},{"$b":"  ✗ rejected  Use an HTTP loopback URL without credentials, query parameters,\r\n              fragments, or port 8080.\r\n"}]}}
+{"$e":[0,{"$b":"  ◉ Chorastra  ·  recent tasks                                           0 tasks\r\n\r\n  ◌ No tasks recorded yet.\r\n"},{"$b":""}]},
+{"$e":[2,{"$b":""},{"$b":"  ✗ rejected  Use an HTTP loopback URL without credentials, query parameters,\r\n              fragments, or port 8080.\r\n"}]}
 ]}

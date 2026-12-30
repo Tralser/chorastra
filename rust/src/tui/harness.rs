@@ -1,4 +1,4 @@
-//! Debug-only JSON test harness (`--tui-test`) for comparing Rust TUI blocks against Python's `chorastra.tui`.
+//! Debug-only JSON test harness (`--tui-test`) for the tests of the TUI blocks.
 //! Compiled only under `#[cfg(debug_assertions)]` and completely absent from `--release` binaries.
 
 use std::cell::{Cell, RefCell};

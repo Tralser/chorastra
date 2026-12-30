@@ -1,13 +1,13 @@
-"""What is left of each plan, the models and the accounts must be read again the same by the Rust program."""
+"""How what is left of each plan, the models and the accounts are read again."""
 from __future__ import annotations
 
 from tests import support_expected  # first, because it settles the clock
 
 import unittest
 
-from chorastra.store import Store
+from tests.example_data import Store
 from tests.test_rust_ask import Sending
-from tests.test_rust_parity import RUST
+from tests.test_rust_commands import RUST
 
 
 def account(mark: str | None, label: str | None = "main", confirmed: int = 1):

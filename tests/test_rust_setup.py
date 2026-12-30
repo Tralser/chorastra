@@ -1,4 +1,4 @@
-"""Parity tests for `/api/provider-setup`, interactive `chorastra setup` and `/api/checks`.
+"""`/api/provider-setup`, interactive `chorastra setup` and `/api/checks`.
 
 All official clients and local model servers are simulated on isolated PATH / localhost ports so
 nothing real is ever contacted.
@@ -14,20 +14,18 @@ import re
 import shutil
 import socket
 import subprocess
-import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from chorastra import permissions, project_tests
-from chorastra.store import Store
+from tests.example_data import Store, catalog, permissions
 from tests.blackbox._harness import http_request
 from tests.test_rust_ask import install_program
-from tests.test_rust_parity import ROOT, RUST
+from tests.test_rust_commands import ROOT, RUST
 from tests.test_rust_ready import hide, readings, serve
-from tests.test_rust_server import IGNORED, NO_ENGINE, RustServerCase
+from tests.test_rust_server import IGNORED, NO_PYTHON, RustServerCase
 
 STATUS_CLIENT = r'''
 import os, sys
@@ -90,7 +88,7 @@ def _normalize_files(home: Path) -> dict[str, object]:
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
 class TestProviderSetupRoutes(RustServerCase):
-    """Compare GET and POST `/api/provider-setup` with Rust answering natively (`NO_ENGINE`)."""
+    """GET and POST `/api/provider-setup`."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -107,19 +105,19 @@ class TestProviderSetupRoutes(RustServerCase):
         cls.addClassCleanup(cls.local_srv.server_close)
         cls.addClassCleanup(cls.local_srv.shutdown)
 
-    def _run_sequence(self, *, config: dict, steps: list[tuple[str, dict | None]], engine_steps: list[tuple[str, dict | None]], env: dict[str, str], prepare=None):
-        """Run identical GET/POST sequences against Python, Rust (`NO_ENGINE`), and (for rejections) Rust+worker."""
+    def _run_sequence(self, *, config: dict, steps: list[tuple[str, dict | None]], refused_steps: list[tuple[str, dict | None]], env: dict[str, str], prepare=None):
+        """Run a sequence of requests, of which `refused` are the last ones."""
         sides = support_expected.Sides(self)
-        for is_rust in sides.of(False, True):
+        for _ in sides.of():
             home = self.home(quota_auto_s=0, **config)
             Store(home / "chorastra.db")
             if prepare:
                 prepare(home)
             isolated = _isolated_client_env(self.clients, home, **env)
             with patch.dict(os.environ, isolated):
-                _, url, token = self.start(home, rust=is_rust, engine=NO_ENGINE if is_rust else sys.executable)
+                _, url, token = self.start(home)
             seq = []
-            for path, body in (*steps, *engine_steps):
+            for path, body in (*steps, *refused_steps):
                 status, raw, headers = http_request(url, path, body=body, token=token, timeout=30)
                 hdrs = {k: v for k, v in headers.items() if k not in IGNORED}
                 raw = re.sub(rb'"age_min": [1-9]\b', b'"age_min": 1', raw)      # one program answers later than the other
@@ -130,19 +128,19 @@ class TestProviderSetupRoutes(RustServerCase):
             sides.append((seq, _normalize_files(home)))
         traces, files = zip(*sides)
 
-        for n, ((path, body), py_ans, rs_ans) in enumerate(zip((*steps, *engine_steps), *traces, strict=True)):
+        for n, ((path, body), known_ans, got_ans) in enumerate(zip((*steps, *refused_steps), *traces, strict=True)):
             with self.subTest(n=n, path=path, body=body):
                 if n < len(steps):
-                    self.assertLess(py_ans[0], 300, py_ans)
-                    self.assertEqual(rs_ans, py_ans)
+                    self.assertLess(known_ans[0], 300, known_ans)
+                    self.assertEqual(got_ans, known_ans)
                 elif isinstance(body, dict) and body.get("action") == "local" and body.get("model") == "not-served:1b":
                     # Without Ollama, each program describes the failed connection in its own words.
-                    self.assertEqual((py_ans[0], rs_ans[0]), (400, 400), (py_ans, rs_ans))
-                    self.assertIn(b"Ollama", py_ans[1])
-                    self.assertIn(b"Ollama", rs_ans[1])
+                    self.assertEqual((known_ans[0], got_ans[0]), (400, 400), (known_ans, got_ans))
+                    self.assertIn(b"Ollama", known_ans[1])
+                    self.assertIn(b"Ollama", got_ans[1])
                 else:
-                    self.assertEqual(py_ans[0], 400, py_ans)
-                    self.assertEqual(rs_ans, py_ans)
+                    self.assertEqual(known_ans[0], 400, known_ans)
+                    self.assertEqual(got_ans, known_ans)
         self.assertEqual(files[1], files[0])
 
     def test_get_and_post_paid_language_orchestrator_and_rejections(self) -> None:
@@ -181,7 +179,7 @@ class TestProviderSetupRoutes(RustServerCase):
             ("/api/provider-setup", {"action": "local", "model": ""}),
             ("/api/provider-setup", {"action": "local", "model": "not-served:1b"}),
         ]
-        self._run_sequence(config=base_cfg, steps=steps, engine_steps=rejections, env={"STUB_MODE": "ok"}, prepare=plans)
+        self._run_sequence(config=base_cfg, steps=steps, refused_steps=rejections, env={"STUB_MODE": "ok"}, prepare=plans)
 
         # Also check signed-out, no-plan, unclear, and missing client states on GET.
         for mode in ("signed-out", "no-plan", "unclear"):
@@ -189,7 +187,7 @@ class TestProviderSetupRoutes(RustServerCase):
                 self._run_sequence(
                     config={"language": "es", "allow_commercial": True, "local_models": []},
                     steps=[("/api/provider-setup", None)],
-                    engine_steps=[],
+                    refused_steps=[],
                     env={"STUB_MODE": mode},
                 )
 
@@ -214,7 +212,7 @@ class TestProviderSetupRoutes(RustServerCase):
         self._run_sequence(
             config={"language": "en", "allow_commercial": False, "local_models": []},
             steps=steps,
-            engine_steps=rejections,
+            refused_steps=rejections,
             env={"STUB_MODE": "signed-out"},
             prepare=hide,
         )
@@ -228,7 +226,7 @@ class TestProviderSetupRoutes(RustServerCase):
 
         isolated = _isolated_client_env(self.clients, home, STUB_MODE_FILE=str(mode_file))
         with patch.dict(os.environ, isolated):
-            proc, url, token = self.start(home, rust=True, engine=NO_ENGINE)
+            proc, url, token = self.start(home)
         st1, body1, _ = http_request(url, "/api/provider-setup", token=token, timeout=30)
         self.assertEqual(st1, 200)
         self.assertTrue(all(c["status"] == "signed_out" for c in json.loads(body1)["clients"]))
@@ -239,17 +237,15 @@ class TestProviderSetupRoutes(RustServerCase):
         self.assertEqual(st2, 200)
         self.assertTrue(all(c["status"] == "ready" for c in json.loads(body2)["clients"]))
 
-        # With a real worker attached, language change saves config AND clears cached failed quota errors
-        # in the worker so they refresh in the new language (Spanish) well before the 60 s interval.
+        # A change of language is saved AND clears the errors of the quotas, so that they are read again in the new language (Spanish) well before the 60 s interval.
         home2 = self.home(language="en", quota_auto_s=60, local_models=[])
         Store(home2 / "chorastra.db")
         isolated2 = _isolated_client_env(self.clients, home2, STUB_MODE="ok")
         with patch.dict(os.environ, isolated2):
-            srv = self.start(home2, rust=True)
-        # Wait for the worker's quota reader to record a failed quota read in English.
-        from chorastra import messages as _messages
-        en_prefix = _messages.catalog("en")["err_claude_usage"].split("{")[0]
-        es_prefix = _messages.catalog("es")["err_claude_usage"].split("{")[0]
+            srv = self.start(home2)
+        # Wait for a failed reading in English.
+        en_prefix = catalog("en")["err_claude_usage"].split("{")[0]
+        es_prefix = catalog("es")["err_claude_usage"].split("{")[0]
         deadline = time.monotonic() + 15
         seen_en = False
         while time.monotonic() < deadline:
@@ -260,7 +256,7 @@ class TestProviderSetupRoutes(RustServerCase):
                 seen_en = True
                 break
             time.sleep(0.25)
-        self.assertTrue(seen_en, "worker did not record initial English quota failure")
+        self.assertTrue(seen_en, "the first failure was not recorded")
 
         st3, body3, _ = http_request(srv[1], "/api/provider-setup", body={"action": "language", "language": "es"}, token=srv[2], timeout=30)
         self.assertEqual((st3, json.loads(body3)), (200, {"ok": True}))
@@ -304,13 +300,13 @@ class TestInteractiveSetup(unittest.TestCase):
             if not install_program(cls.clients / name, STATUS_CLIENT):
                 raise unittest.SkipTest("No launcher available for simulated clients")
 
-    def test_bare_setup_on_non_tty_never_prompts_and_matches_python(self) -> None:
+    def test_bare_setup_on_non_tty_never_prompts(self) -> None:
         _take_port_turn(self)
         for lang in ("en", "es"):
             for args in (["setup"], ["setup", "--plain"], ["setup", "--check"], ["setup", "--non-interactive"]):
                 with self.subTest(lang=lang, args=args):
                     sides = support_expected.Sides(self)
-                    for is_rust, prog in sides.of((False, [sys.executable, "-B", "-m", "chorastra"]), (True, [str(RUST)])):
+                    for prog in sides.of([str(RUST)]):
                         slot = Path(tempfile.mkdtemp(dir=self.tmp))
                         home = slot / "home"
                         home.mkdir()
@@ -325,7 +321,7 @@ class TestInteractiveSetup(unittest.TestCase):
                         env |= {
                             "CHORASTRA_HOME": str(home),
                             "PYTHONPATH": str(ROOT),
-                            "CHORASTRA_PYTHON": NO_ENGINE if is_rust else sys.executable,
+                            "CHORASTRA_PYTHON": NO_PYTHON,
                         }
                         # Piped stdin is not a TTY: neither program may prompt or modify config.json.
                         proc = subprocess.run(
@@ -342,12 +338,7 @@ class TestInteractiveSetup(unittest.TestCase):
                     self.assertEqual(outputs[0][0], 0)
                     self.assertEqual(files[1], files[0])
 
-    def test_36_interactive_answer_sequences_match_python_in_en_and_es(self) -> None:
-        import contextlib
-        import io
-        from chorastra import provider_setup, setup_cli
-        from chorastra.policy import load_config
-
+    def test_36_interactive_answer_sequences_in_en_and_es(self) -> None:
         full_data = {
             "clients": [
                 {"name": "codex", "status": "ready", "enabled": False},
@@ -429,50 +420,21 @@ class TestInteractiveSetup(unittest.TestCase):
         ]
         self.assertGreaterEqual(len(scenarios), 30)
 
-        rs_spec_cases = []
-        py_homes, rs_homes = [], []
+        got_spec_cases = []
+        homes = []
 
         for label, lang, data, answers in scenarios:
             init_cfg = {"language": lang, "allow_commercial": bool(data.get("allow_commercial")), "auto_commercial": False, "local_models": []}
-            py_home = self.tmp / f"py_{label}"
-            rs_home = self.tmp / f"rs_{label}"
-            for home in (py_home, rs_home):
-                shutil.rmtree(home, ignore_errors=True)
-                home.mkdir(parents=True)
-                (home / "config.json").write_text(json.dumps(init_cfg, indent=2) + "\n", encoding="utf-8")
-            py_homes.append(py_home)
-            rs_homes.append(rs_home)
-            rs_spec_cases.append({"home": str(rs_home), "data": data, "answers": answers})
-
-        def in_python(lang, data, answers, py_home):
-            """Run Python `_interactive_steps` directly without touching real Ollama or real clients."""
-            store = Store(py_home / "chorastra.db")
-            cfg = load_config(py_home)
-            it = iter(answers)
-            py_prompts: list[str] = []
-
-            def fake_input(prompt: str, _it=it, _prompts=py_prompts) -> str:
-                _prompts.append(prompt)
-                try:
-                    val = next(_it)
-                except StopIteration:
-                    raise EOFError from None
-                if val is None:
-                    raise EOFError
-                return val
-
-            buf = io.StringIO()
-            with (
-                patch.object(provider_setup, "discover_ollama", return_value=list(data.get("detected", []))),
-                patch.object(provider_setup, "inspect", return_value=data),
-                contextlib.redirect_stdout(buf),
-            ):
-                _, _, changed = setup_cli._interactive_steps(py_home, store, cfg, data, input_fn=fake_input)
-            return {"prompts": py_prompts, "lines": buf.getvalue().splitlines(), "changed": changed}, _normalize_files(py_home)
+            home = self.tmp / f"rs_{label}"
+            shutil.rmtree(home, ignore_errors=True)
+            home.mkdir(parents=True)
+            (home / "config.json").write_text(json.dumps(init_cfg, indent=2) + "\n", encoding="utf-8")
+            homes.append(home)
+            got_spec_cases.append({"home": str(home), "data": data, "answers": answers})
 
         spec_file = self.tmp / "replay_in.json"
         out_file = self.tmp / "replay_out.json"
-        spec_file.write_text(json.dumps({"cases": rs_spec_cases, "out": str(out_file)}), encoding="utf-8")
+        spec_file.write_text(json.dumps({"cases": got_spec_cases, "out": str(out_file)}), encoding="utf-8")
 
         env = os.environ | {"CHORASTRA_SETUP_REPLAY": str(spec_file)}
         run = subprocess.run(
@@ -485,19 +447,18 @@ class TestInteractiveSetup(unittest.TestCase):
             timeout=120,
         )
         self.assertEqual(run.returncode, 0, f"Rust replay failed:\n{run.stdout}\n{run.stderr}")
-        rs_results = json.loads(out_file.read_text(encoding="utf-8"))
+        got_results = json.loads(out_file.read_text(encoding="utf-8"))
 
-        for (label, lang, data, answers), rs_res, py_home, rs_home in zip(scenarios, rs_results, py_homes, rs_homes, strict=True):
+        for (label, *_), result, home in zip(scenarios, got_results, homes, strict=True):
             with self.subTest(case=label):
-                expected = support_expected.python_says(self, label, lambda: in_python(lang, data, answers, py_home))
-                self.assertEqual((rs_res, support_expected.steady(_normalize_files(rs_home))), expected)
+                support_expected.same(self, label, (result, _normalize_files(home)))
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
 class TestExtractFailures(unittest.TestCase):
-    """Compare Rust `failures::extract` against Python `project_tests.extract_failures` on 50+ outputs."""
+    """What is kept of the output of 50+ failed tests."""
 
-    def test_50_failure_outputs_match_python_including_seeded_random(self) -> None:
+    def test_50_failure_outputs_including_seeded_random(self) -> None:
         cases: list[tuple[str, str, int]] = [
             ("empty", "", 3500),
             ("spaces_only", "   \n\t\n  ", 3500),
@@ -573,12 +534,12 @@ class TestExtractFailures(unittest.TestCase):
                 timeout=120,
             )
             self.assertEqual(run.returncode, 0, f"Rust failure replay failed:\n{run.stdout}\n{run.stderr}")
-            rs_results = json.loads(out_file.read_text(encoding="utf-8"))
+            got_results = json.loads(out_file.read_text(encoding="utf-8"))
 
-        for (label, _, cap), rs_out in zip(cases, rs_results, strict=True):
+        for (label, _, cap), got_out in zip(cases, got_results, strict=True):
             with self.subTest(case=label, max_chars=cap):
-                self.assertLessEqual(len(rs_out), cap)
-        support_expected.same_many(self, "all", rs_results, lambda: [project_tests.extract_failures(text, max_chars=cap) for _, text, cap in cases], cases)
+                self.assertLessEqual(len(got_out), cap)
+        support_expected.same_many(self, "all", got_results, cases)
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
@@ -626,10 +587,10 @@ class TestChecksRoute(RustServerCase):
                 (home / "protected_paths.json").write_text(
                     json.dumps({"components": ["secret_repo"]}), encoding="utf-8"
                 )
-                permissions.set_(home, "pok", pruebas=["python", "-c", "print('all green')"], pruebas_timeout_s=30)
-                permissions.set_(home, "punit", pruebas=["python", "fail_unittest.py"], pruebas_timeout_s=30)
-                permissions.set_(home, "ppytest", pruebas=["python", "fail_pytest.py"], pruebas_timeout_s=30)
-                permissions.set_(home, "plong", pruebas=["python", "fail_long.py"], pruebas_timeout_s=30)
+                permissions(home, "pok", pruebas=["python", "-c", "print('all green')"], pruebas_timeout_s=30)
+                permissions(home, "punit", pruebas=["python", "fail_unittest.py"], pruebas_timeout_s=30)
+                permissions(home, "ppytest", pruebas=["python", "fail_pytest.py"], pruebas_timeout_s=30)
+                permissions(home, "plong", pruebas=["python", "fail_long.py"], pruebas_timeout_s=30)
                 # Inject invalid raw entries directly to test rejection handover.
                 raw = json.loads((home / "permisos.json").read_text(encoding="utf-8"))
                 raw["pempty"] = {"modo": "preguntar", "pruebas": [], "pruebas_timeout_s": 30}
@@ -637,11 +598,9 @@ class TestChecksRoute(RustServerCase):
                 raw["pboolto"] = {"modo": "preguntar", "pruebas": None, "pruebas_timeout_s": True}
                 (home / "permisos.json").write_text(json.dumps(raw, indent=2), encoding="utf-8")
 
-            homes = [self.home(language="en", quota_auto_s=0) for _ in range(2)]
-            for h in homes:
-                prepare(h)
-            py_srv = self.start(homes[0], rust=False)
-            rs_srv = self.start(homes[1], rust=True)
+            home = self.home(language="en", quota_auto_s=0)
+            prepare(home)
+            got_srv = self.start(home)
 
             def norm(code: int, raw: bytes) -> tuple[int, dict]:
                 data = json.loads(raw)
@@ -651,7 +610,7 @@ class TestChecksRoute(RustServerCase):
                     data["duration_s"] = "<duration>"
                 return code, data
 
-            # Valid requests answered identically by Rust without Python engine (`NO_ENGINE`).
+            # Valid requests.
             native_bodies = [
                 ("unconfigured_default", {"repo": str(repo)}),
                 ("unconfigured_ignores_rogue_command", {"project": "unconf", "repo": str(repo), "command": ["python", "-c", "print('pwn')"], "argv": ["echo", "pwn"]}),
@@ -662,16 +621,16 @@ class TestChecksRoute(RustServerCase):
             ]
             for label, body in native_bodies:
                 with self.subTest(valid=label):
-                    python, rust = support_expected.both(self, None, lambda is_rust: norm(*http_request(
-                        (py_srv, rs_srv)[is_rust][1], "/api/checks", body=body, token=(py_srv, rs_srv)[is_rust][2], timeout=30)[:2]))
-                    self.assertEqual(rust, python)
-                    parsed = rust[1]
+                    known, got = support_expected.both(self, None, lambda: norm(*http_request(
+                        got_srv[1], "/api/checks", body=body, token=got_srv[2], timeout=30)[:2]))
+                    self.assertEqual(got, known)
+                    parsed = got[1]
                     if label == "failing_unittest_redacted":
                         self.assertFalse(parsed["ok"])
                         self.assertIn("[REDACTED]", parsed["summary"])
                         self.assertNotIn(fake_secret, parsed["summary"])
                         self.assertIn("<CHORASTRA_HOME>", parsed["summary"])
-                        self.assertNotIn(str(homes[1]), parsed["summary"])
+                        self.assertNotIn(str(home), parsed["summary"])
                     elif label == "failing_long_accents":
                         self.assertFalse(parsed["ok"])
                         self.assertLessEqual(len(parsed["summary"]), 3500)
@@ -689,10 +648,10 @@ class TestChecksRoute(RustServerCase):
             ]
             for label, body in rejections:
                 with self.subTest(rejection=label):
-                    (py_code, py_body), (rs_code, rs_body) = support_expected.both(self, None, lambda is_rust: http_request(
-                        (py_srv, rs_srv)[is_rust][1], "/api/checks", body=body, token=(py_srv, rs_srv)[is_rust][2], timeout=30)[:2])
-                    self.assertEqual((rs_code, json.loads(rs_body)), (py_code, json.loads(py_body)))
-                    self.assertEqual(py_code, 400)
+                    (known_code, known_body), (got_code, got_body) = support_expected.both(self, None, lambda: http_request(
+                        got_srv[1], "/api/checks", body=body, token=got_srv[2], timeout=30)[:2])
+                    self.assertEqual((got_code, json.loads(got_body)), (known_code, json.loads(known_body)))
+                    self.assertEqual(known_code, 400)
 
 
 if __name__ == "__main__":

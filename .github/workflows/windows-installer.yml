@@ -5,10 +5,8 @@ on:
   push:
     branches: [main]
     paths:
-      - chorastra/**
       - rust/**
       - packaging/windows/**
-      - pyproject.toml
       - .github/workflows/windows-installer.yml
 
 permissions:
@@ -39,7 +37,7 @@ jobs:
       - name: Build the installer
         run: |
           $ErrorActionPreference = 'Stop'
-          $version = python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])"
+          $version = python -c "import tomllib; print(tomllib.load(open('rust/Cargo.toml', 'rb'))['package']['version'])"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) { choco install innosetup --yes --no-progress }

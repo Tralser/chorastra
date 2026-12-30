@@ -74,7 +74,7 @@ pub fn change_chat(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<
             .map_err(super::ApiErr::from)
     };
     let session = super::open_session(home)?;
-    // Apply fields sequentially to match Python side effects if a later field is invalid.
+    // Fields are applied one by one: the ones before an invalid field stay.
     if let Some(value) = fields.get("title").filter(|v| !v.is_null()) {
         check_names()?;
         let Some(raw) = value.as_str() else {

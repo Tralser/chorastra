@@ -21,10 +21,11 @@ TASK_ID_RE = re.compile(r"\b(T-\d{8}-\d{6}-[0-9a-f]{6})\b")
 
 
 def command_prefix() -> list[str]:
-    """Return the CLI invocation prefix, configurable via CHORASTRA_BIN."""
+    """The program that is tested: the one that CHORASTRA_BIN names, or the one built from this folder."""
     raw = (os.environ.get("CHORASTRA_BIN") or "").strip()
     if not raw:
-        return [sys.executable, "-B", "-m", "chorastra"]
+        built = Path(__file__).resolve().parents[2] / "rust" / "target" / "release" / "chorastra"
+        return [str(built.with_suffix(".exe") if os.name == "nt" else built)]
     if os.path.exists(raw):
         return [raw]
     return shlex.split(raw, posix=(os.name != "nt"))

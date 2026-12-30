@@ -1,7 +1,7 @@
 """First steps in the app: an empty chat offers modes to pick, and narrow windows open the sidebar as a drawer."""
 import unittest
 
-from ui_js_harness import node_available, run_ui_v2_probe
+from tests.ui_js_harness import node_available, run_ui_v2_probe
 
 
 @unittest.skipUnless(node_available(), "Node.js is required for the UI probe")

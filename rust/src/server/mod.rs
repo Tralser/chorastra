@@ -60,7 +60,7 @@ fn is_raw_upload(path: &str) -> bool {
 }
 
 pub struct Server {
-    package: Option<PathBuf>,
+    assets: Option<PathBuf>,
     home: PathBuf,
     port: u16,
     token: String,
@@ -74,7 +74,7 @@ pub struct Server {
 
 impl Server {
     /// Listen on a port and prepare local storage.
-    pub fn open(package_root: Option<&Path>, home: &Path, port: u16) -> io::Result<(TcpListener, Arc<Self>)> {
+    pub fn open(checkout: Option<&Path>, home: &Path, port: u16) -> io::Result<(TcpListener, Arc<Self>)> {
         let listener = socket::listen(port)?;
         let token = socket::secret()?;
         crate::db::prepare_home(home);
@@ -84,7 +84,7 @@ impl Server {
         let access = Arc::new(AccessCache::default());
         let later = LaterSender::start(home.into(), Arc::clone(&access));
         let server = Server {
-            package: package_root.map(|root| root.join("chorastra")),
+            assets: checkout.map(|root| root.join("rust/assets")),
             home: home.into(),
             port: listener.local_addr()?.port(),
             token,
@@ -155,7 +155,7 @@ impl Server {
                 if !self.is_own_origin(request) {
                     return refuse(403, "sec_origin_rejected");
                 }
-                if let Some(page) = pages::serve(self.package.as_deref(), config::language(&self.home), path) {
+                if let Some(page) = pages::serve(self.assets.as_deref(), config::language(&self.home), path) {
                     return Ok(page);
                 }
                 if !self.has_token(request) {

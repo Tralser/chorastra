@@ -1,6 +1,6 @@
 //! Grouped CLI help, `--version`, and argparse-compatible parse errors driven by `cli_commands.json`.
 //!
-//! Python's `build_parser` is the single source of truth via `chorastra/cli_commands.json`.
+//! `assets/cli_commands.json` is the single source of truth about commands and options.
 
 mod parse;
 mod render;

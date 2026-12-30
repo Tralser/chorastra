@@ -45,7 +45,7 @@ impl Stop {
         Self::refuse(texts, "err_unexpected", &[("detail", &error.to_string())])
     }
 
-    /// Refuse using the installation language (matching Python's `messages.text(key, **kw)` without `cfg`).
+    /// Refuse using the installation language.
     pub fn install(home: &Path, key: &str, fields: &[(&str, &str)]) -> Self {
         Self::refuse(Texts::of(config::language(home)), key, fields)
     }

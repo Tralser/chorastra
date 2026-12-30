@@ -1,9 +1,8 @@
-"""Parity, interactive loop, cancellation, and POSIX PTY tests for the Rust interactive console.
+"""The interactive console.
 
-Compares redirected-input scripts (60+ cases across EN/ES and widths 60/80/120), every command listed by /help,
-interactive keyboard workflows (including pickers, mode prep, note review, and plan/change confirmation gates),
-mid-stream cancellation of slow simulated responses (verifying zero orphan processes), bare no-TTY help behavior,
-and real Linux PTY execution against Python's `chorastra.console`.
+Redirected scripts (60+ cases across EN/ES and widths 60/80/120), every command listed by /help, keyboard workflows (including
+pickers, mode prep, note review, and plan/change confirmation gates), mid-stream cancellation of slow simulated responses
+(verifying zero orphan processes), help without a terminal, and a real terminal on Linux.
 """
 from __future__ import annotations
 
@@ -22,28 +21,10 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from chorastra import term
-from chorastra.store import Store
-from tests.test_rust_ask import install_program, press_ctrl_c, wait_for_attempt
-from tests.test_rust_parity import PYTHON, ROOT, RUST
-from tests.test_rust_tui import DEBUG_RUST, render_screen, rust_tui
-
-# Wrapper used as CHORASTRA_PYTHON when testing Rust with `fake`: allows ONLY `-m chorastra.fake`, and aborts
-# loudly (exit 99) if Rust ever falls back to the Python engine (`-m chorastra`).
-FAKE_ONLY_SHIM = r'''
-import os, subprocess, sys
-args = sys.argv[1:]
-for idx, tok in enumerate(args):
-    if tok == "-m" and idx + 1 < len(args):
-        mod = args[idx + 1]
-        if mod != "chorastra.fake":
-            print(f"UNEXPECTED PYTHON ENGINE FALLBACK: {args!r}", file=sys.stderr)
-            sys.exit(99)
-        real_py = os.environ["REAL_PYTHON_FOR_FAKE"]
-        sys.exit(subprocess.call([real_py, *args]))
-print(f"UNEXPECTED PYTHON INVOCATION: {args!r}", file=sys.stderr)
-sys.exit(99)
-'''
+from tests.example_data import Store
+from tests.test_rust_ask import press_ctrl_c, wait_for_attempt
+from tests.test_rust_commands import ROOT, RUST
+from tests.test_rust_tui import DEBUG_RUST, render_screen, rust_tui, strip_ansi
 
 TASK_ID_RE = re.compile(r"\bT-\d{8}-\d{6}-[0-9a-f]{6}\b")
 ATT_ID_RE = re.compile(r"\bA-\d{8}-\d{6}-[0-9a-f]{6}\b")
@@ -129,15 +110,12 @@ def init_home(home: Path, language: str = "en", extra_cfg: dict | None = None) -
 
 
 @unittest.skipUnless(RUST.is_file(), "Release Rust binary is not built")
-class TestRedirectedParity(unittest.TestCase):
+class TestRedirected(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         cls.addClassCleanup(tmp.cleanup)
         cls.tmp = Path(tmp.name).resolve()
-        cls.shim_path = cls.tmp / ("fake_only.exe" if os.name == "nt" else "fake_only")
-        if not install_program(cls.tmp / "fake_only", FAKE_ONLY_SHIM):
-            raise unittest.SkipTest("No program launcher available for fake-only shim")
         cls.work_dir = cls.tmp / "sample repo"
         cls.work_dir.mkdir()
         (cls.work_dir / "hello.txt").write_text("hi\n", encoding="utf-8")
@@ -149,12 +127,11 @@ class TestRedirectedParity(unittest.TestCase):
         *,
         lang: str = "en",
         width: int = 80,
-        uses_fake: bool = False,
         seed_remembered: dict | None = None,
         extra_cfg: dict | None = None,
     ) -> tuple[dict, dict]:
         results = support_expected.Sides(self)
-        for is_rust in results.of(False, True):
+        for _ in results.of():
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
                 home = Path(td).resolve()
                 init_home(home, language=lang, extra_cfg=extra_cfg)
@@ -169,15 +146,8 @@ class TestRedirectedParity(unittest.TestCase):
                     "PYTHONPATH": str(ROOT),
                 }
                 env.pop("FORCE_COLOR", None)
-                if is_rust:
-                    if uses_fake:
-                        env["CHORASTRA_PYTHON"] = str(self.shim_path)
-                        env["REAL_PYTHON_FOR_FAKE"] = sys.executable
-                    else:
-                        env["CHORASTRA_PYTHON"] = "no-such-python"
-                    cmd = [str(RUST), *cli_args]
-                else:
-                    cmd = [*PYTHON, *cli_args]
+                env["CHORASTRA_PYTHON"] = "no-such-python"
+                cmd = [str(RUST), *cli_args]
                 done = subprocess.run(
                     cmd,
                     input=stdin_text.encode("utf-8"),
@@ -195,93 +165,93 @@ class TestRedirectedParity(unittest.TestCase):
                 })
         return results[0], results[1]
 
-    def test_66_redirected_console_scripts_match_python_in_en_es_and_three_widths(self):
+    def test_66_redirected_console_scripts_in_en_es_and_three_widths(self):
         # 11 distinct command/prompt scripts × 2 languages × 3 widths (60, 80, 120) = 66 full comparisons!
         folder = str(self.work_dir)
         scripts: list[tuple[str, list[str], str, bool]] = [
-            ("help_and_exit", ["console"], "/help\n/exit\n", False),
-            ("alias_consola_and_clear", ["consola"], "/clear\n/q\n", False),
-            ("mode_and_aliases", ["console"], "/mode\n/mode council\n/mode consilio\n/mode auditoría\n/mode agente\n/mode nope\n/exit\n", False),
-            ("providers_and_typos", ["console"], "/p fake\n/p big, small\n/p auto 2\n/p bgi\n/model sonnet\n/model default\n/auditor small\n/auditor off\n", False),
-            ("project_session_new", ["console"], "/project demo\n/session s1\n/new my-chat\n/new\n/project bad/name\n/session bad/name\n", False),
-            ("folder_and_data", ["console"], f'/folder "{folder}"\n/folder\n/folder {Path.home().anchor}no/such/dir\n/folder off\n/data work\n/data invalid\n', False),
-            ("unknown_and_quotes", ["console"], '/chek\n/zzzz\n/p "unclosed quote\n/?\n/quit\n', False),
-            ("inspect_commands", ["console"], "/list\n/list 5\n/usage\n/usage 7\n/quota\n/brief\n/memory\n/show\n/changes\n/run\n/apply\n", False),
-            ("language_switch", ["console"], "/lang es\n/mode\n/lang en\n/lang fr\n/exit\n", False),
-            ("ask_fake_and_backslash", ["console", "-p", "fake"], "hello \\\nworld ñ 😀\n/show\n/list 3\n", True),
-            ("council_audit_plan_estimate", ["console", "-p", "fake"], "/estimate check cost\n/audit missing auditor\n/p fake fake:ok\n/council two answers\n/new audit-s\n/p fake\n/auditor fake:ok\n/audit check this\n/p fake:plan\n/plan build it\n", True),
+            ("help_and_exit", ["console"], "/help\n/exit\n"),
+            ("alias_consola_and_clear", ["consola"], "/clear\n/q\n"),
+            ("mode_and_aliases", ["console"], "/mode\n/mode council\n/mode consilio\n/mode auditoría\n/mode agente\n/mode nope\n/exit\n"),
+            ("providers_and_typos", ["console"], "/p fake\n/p big, small\n/p auto 2\n/p bgi\n/model sonnet\n/model default\n/auditor small\n/auditor off\n"),
+            ("project_session_new", ["console"], "/project demo\n/session s1\n/new my-chat\n/new\n/project bad/name\n/session bad/name\n"),
+            ("folder_and_data", ["console"], f'/folder "{folder}"\n/folder\n/folder {Path.home().anchor}no/such/dir\n/folder off\n/data work\n/data invalid\n'),
+            ("unknown_and_quotes", ["console"], '/chek\n/zzzz\n/p "unclosed quote\n/?\n/quit\n'),
+            ("inspect_commands", ["console"], "/list\n/list 5\n/usage\n/usage 7\n/quota\n/brief\n/memory\n/show\n/changes\n/run\n/apply\n"),
+            ("language_switch", ["console"], "/lang es\n/mode\n/lang en\n/lang fr\n/exit\n"),
+            ("ask_fake_and_backslash", ["console", "-p", "fake"], "hello \\\nworld ñ 😀\n/show\n/list 3\n"),
+            ("council_audit_plan_estimate", ["console", "-p", "fake"], "/estimate check cost\n/audit missing auditor\n/p fake fake:ok\n/council two answers\n/new audit-s\n/p fake\n/auditor fake:ok\n/audit check this\n/p fake:plan\n/plan build it\n"),
         ]
         count = 0
         for lang in ("en", "es"):
             for width in (60, 80, 120):
-                for name, cli_args, stdin_text, uses_fake in scripts:
+                for name, cli_args, stdin_text in scripts:
                     count += 1
-                    py_res, rust_res = self._run_pair(cli_args, stdin_text, lang=lang, width=width, uses_fake=uses_fake)
+                    known_res, got_res = self._run_pair(cli_args, stdin_text, lang=lang, width=width)
                     tag = f"{name} lang={lang} width={width}"
-                    self.assertEqual(rust_res["rc"], py_res["rc"], f"{tag} rc mismatch\nrust err={rust_res['err']}\npy err={py_res['err']}")
-                    self.assertEqual(rust_res["out"], py_res["out"], f"{tag} stdout mismatch")
-                    self.assertEqual(rust_res["err"], py_res["err"], f"{tag} stderr mismatch")
-                    self.assertEqual(rust_res["db"], py_res["db"], f"{tag} DB mismatch")
-                    self.assertEqual(rust_res["remembered"], py_res["remembered"], f"{tag} console.json mismatch")
+                    self.assertEqual(got_res["rc"], known_res["rc"], f"{tag} rc mismatch\nrust err={got_res['err']}\npy err={known_res['err']}")
+                    self.assertEqual(got_res["out"], known_res["out"], f"{tag} stdout mismatch")
+                    self.assertEqual(got_res["err"], known_res["err"], f"{tag} stderr mismatch")
+                    self.assertEqual(got_res["db"], known_res["db"], f"{tag} DB mismatch")
+                    self.assertEqual(got_res["remembered"], known_res["remembered"], f"{tag} console.json mismatch")
         self.assertGreaterEqual(count, 60)
 
     def test_console_flags_remembered_roundtrip_and_bare_non_tty_help(self):
-        # Verify CLI flags + remembered console.json alternation between Python and Rust.
+        # Command-line flags, and what console.json remembers.
         folder = str(self.work_dir)
-        py_res, rust_res = self._run_pair(
+        known_res, got_res = self._run_pair(
             ["console", "--project", "alpha", "--session", "chat1", "--mode", "council", "-p", "fake", "--folder", folder],
             "/mode\n/folder\n/p\n/exit\n",
             lang="en",
             width=80,
             seed_remembered={"project": "old", "mode": "plan", "providers": ["small"], "folder": folder},
         )
-        self.assertEqual(rust_res["rc"], 0)
-        self.assertEqual(rust_res["out"], py_res["out"])
+        self.assertEqual(got_res["rc"], 0)
+        self.assertEqual(got_res["out"], known_res["out"])
 
         # Remembered values restored when flags omitted.
-        py_res2, rust_res2 = self._run_pair(
+        known_res2, got_res2 = self._run_pair(
             ["console"],
             "/mode\n/folder\n/p\n/exit\n",
             lang="es",
             width=80,
             seed_remembered={"project": "savedproj", "mode": "audit", "providers": ["big"], "folder": folder},
         )
-        self.assertEqual(rust_res2["rc"], 0)
-        self.assertEqual(rust_res2["out"], py_res2["out"])
+        self.assertEqual(got_res2["rc"], 0)
+        self.assertEqual(got_res2["out"], known_res2["out"])
 
         # Bare `chorastra` with redirected stdin/stdout prints CLI help, NOT the console.
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             home = Path(td).resolve()
             init_home(home, language="en")
             env = {**os.environ, "CHORASTRA_HOME": str(home), "NO_COLOR": "1", "PYTHONUTF8": "1", "PYTHONPATH": str(ROOT)}
-            py_help, rust_help = support_expected.both(self, None, lambda is_rust: subprocess.run(
-                [str(RUST)] if is_rust else [*PYTHON], input=b"", capture_output=True, env=env, cwd=str(ROOT), timeout=30))
-            self.assertEqual(rust_help.returncode, 0)
-            self.assertEqual(rust_help.stdout.decode("utf-8", "replace").replace("\r\n", "\n"),
-                             py_help.stdout.decode("utf-8", "replace").replace("\r\n", "\n"))
-            self.assertNotIn(b"Closing Chorastra console", rust_help.stdout)
+            known_help, got_help = support_expected.both(self, None, lambda: subprocess.run(
+                [str(RUST)], input=b"", capture_output=True, env=env, cwd=str(ROOT), timeout=30))
+            self.assertEqual(got_help.returncode, 0)
+            self.assertEqual(got_help.stdout.decode("utf-8", "replace").replace("\r\n", "\n"),
+                             known_help.stdout.decode("utf-8", "replace").replace("\r\n", "\n"))
+            self.assertNotIn(b"Closing Chorastra console", got_help.stdout)
 
     def test_every_command_listed_in_help_exists_and_responds(self):
         for lang in ("en", "es"):
-            py_help, rust_help = self._run_pair(["console"], "/help\n/exit\n", lang=lang, width=100)
-            self.assertEqual(rust_help["out"], py_help["out"])
-            listed = sorted(set(re.findall(r"^\s+(/[a-z]+)\b", rust_help["out"], re.MULTILINE)))
+            known_help, got_help = self._run_pair(["console"], "/help\n/exit\n", lang=lang, width=100)
+            self.assertEqual(got_help["out"], known_help["out"])
+            listed = sorted(set(re.findall(r"^\s+(/[a-z]+)\b", got_help["out"], re.MULTILINE)))
             self.assertGreaterEqual(len(listed), 25, listed)
             # Run every non-exit command (skip /check, /models, /setup which probe system clients, and /undo whose
-            # no-checkpoint refusal delegates to Python and is tested separately below).
+            # no-checkpoint refusal is tested separately below).
             probe_cmds = [c for c in listed if c not in ("/exit", "/check", "/models", "/setup", "/clear", "/undo")]
             script = "\n".join(probe_cmds) + "\n/exit\n"
-            py_all, rust_all = self._run_pair(["console"], script, lang=lang, width=100)
-            self.assertEqual(rust_all["rc"], 0)
-            self.assertEqual(rust_all["out"], py_all["out"])
-            self.assertNotIn("Unknown command", rust_all["out"])
-            self.assertNotIn("Comando desconocido", rust_all["out"])
+            known_all, got_all = self._run_pair(["console"], script, lang=lang, width=100)
+            self.assertEqual(got_all["rc"], 0)
+            self.assertEqual(got_all["out"], known_all["out"])
+            self.assertNotIn("Unknown command", got_all["out"])
+            self.assertNotIn("Comando desconocido", got_all["out"])
 
     def test_refusals_keep_console_open(self):
         # What cannot be done (/undo with no checkpoint, same-provider /audit) is explained and the console stays open.
         for lang in ("en", "es"):
             results = support_expected.Sides(self)
-            for is_rust in results.of(False, True):
+            for _ in results.of():
                 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
                     home = Path(td).resolve()
                     init_home(home, language=lang)
@@ -295,7 +265,7 @@ class TestRedirectedParity(unittest.TestCase):
                         "CHORASTRA_PYTHON": sys.executable,
                     }
                     env.pop("FORCE_COLOR", None)
-                    cmd = [str(RUST), "console", "-p", "fake"] if is_rust else [*PYTHON, "console", "-p", "fake"]
+                    cmd = [str(RUST), "console", "-p", "fake"]
                     done = subprocess.run(
                         cmd,
                         input="/undo\n/auditor fake\n/audit same provider\n/mode plan\n/exit\n".encode("utf-8"),
@@ -350,7 +320,7 @@ class TestInteractiveLoopAndCancel(unittest.TestCase):
             self.assertEqual(res["state"]["mode"], "audit")
             self.assertEqual(res["state"]["data"], "work")
             self.assertEqual(res["state"]["providers"], ["small"])
-            # Remembered console.json matches Python format.
+            # Remembered console.json keeps its format.
             saved = remembered_snapshot(home)
             self.assertEqual(saved, {"project": "general", "mode": "audit", "providers": ["small"], "folder": None})
             # Note states updated only per explicit choice.
@@ -383,7 +353,7 @@ class TestInteractiveLoopAndCancel(unittest.TestCase):
                 "keys": [*f"/run {tid}", "<enter>", "<down>", "<enter>", "<ctrl-d>"],
             })
             self.assertEqual(res["exit_code"], 0)
-            screen = render_screen(res["stream"], width=80)
+            screen = render_screen(res["stream"])
             self.assertIn("Plan saved", screen)
             # Confirm no step task was created (still only the original plan task!).
             with closing(sqlite3.connect(home / "chorastra.db")) as conn:
@@ -400,7 +370,7 @@ class TestInteractiveLoopAndCancel(unittest.TestCase):
                 "keys": [*"/apply T-1", "<enter>", "<down>", "<enter>", "<ctrl-d>"],
             })
             self.assertEqual(res_abort["cli_calls"], [["apply", "T-1"]])
-            self.assertIn("Aborted", render_screen(res_abort["stream"], width=80))
+            self.assertIn("Aborted", render_screen(res_abort["stream"]))
 
             res_yes = rust_tui({
                 "op": "console_run",
@@ -451,7 +421,7 @@ class TestInteractiveLoopAndCancel(unittest.TestCase):
             res = json.loads(done.stdout.decode("utf-8"))
             self.assertEqual(res["exit_code"], 0)
             self.assertEqual(res["state"]["mode"], "plan", "console did not stay open after cancellation")
-            screen = render_screen(res["stream"], width=80)
+            screen = render_screen(res["stream"])
             self.assertIn("Cancelled.", screen)
 
             # Verify DB recorded task + attempt as cancelled and the child PID is no longer alive!
@@ -521,7 +491,7 @@ class TestCtrlC(unittest.TestCase):
 
 @unittest.skipIf(os.name == "nt", "needs a POSIX pseudo-terminal")
 @unittest.skipUnless(RUST.is_file(), "Release Rust binary is not built")
-class TestPosixPtyParity(unittest.TestCase):
+class TestPosixTerminal(unittest.TestCase):
     def _run_pty_session(self, argv: list[str], home: Path) -> tuple[int, str]:
         import pty
         import select
@@ -544,7 +514,7 @@ class TestPosixPtyParity(unittest.TestCase):
             nonlocal seen
             chunk = ""
             deadline = time.monotonic() + 30
-            while needle not in term.strip_ansi(chunk):
+            while needle not in strip_ansi(chunk):
                 self.assertLess(time.monotonic(), deadline, f"no {needle!r} in {chunk!r}")
                 if select.select([fd], [], [], 0.2)[0]:
                     part = os.read(fd, 65536).decode("utf-8", "replace")
@@ -570,9 +540,8 @@ class TestPosixPtyParity(unittest.TestCase):
         os.close(fd)
         return os.waitstatus_to_exitcode(done[1]), seen
 
-    def test_real_terminal_session_matches_in_python_and_rust(self):
+    def test_real_terminal_session(self):
         for label, argv in (
-            *([("python", [*PYTHON, "console", "-p", "fake"])] if support_expected.ANSWERS else []),
             ("rust", [str(RUST), "console", "-p", "fake"]),
         ):
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
@@ -580,7 +549,7 @@ class TestPosixPtyParity(unittest.TestCase):
                 init_home(home, language="en")
                 rc, seen = self._run_pty_session(argv, home)
                 self.assertEqual(rc, 0, f"{label} PTY exit code != 0")
-                plain = term.strip_ansi(seen)
+                plain = strip_ansi(seen)
                 self.assertIn("Chorastra", plain, label)
                 self.assertIn("eco:hello ñ", plain, label)
                 self.assertEqual(remembered_snapshot(home), {"project": "general", "mode": "council", "providers": ["fake"], "folder": None})

@@ -40,7 +40,7 @@ impl Budget {
         }
     }
 
-    /// Only the exact keys of Python's `layers.PRESUPUESTOS` (used by `/api/compaction`).
+    /// Only the exact names (used by `/api/compaction`).
     pub fn exact(name: &str) -> Option<Self> {
         matches!(name, "economico" | "normal" | "profundo").then(|| Self::named(name)).flatten()
     }

@@ -1,4 +1,4 @@
-"""Refusal parity, standalone no-Python app session, deterministic fuzzing, and concurrent lazy-worker tests."""
+"""What the server refuses, a whole session of the app without Python, odd requests, and requests at the same time."""
 from __future__ import annotations
 
 from tests import support_expected  # first, because it settles the clock
@@ -9,7 +9,6 @@ import json
 import os
 import random
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -19,13 +18,12 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
-from chorastra import projects
-from chorastra.store import Store
+from tests.example_data import Store
 from tests.blackbox._harness import base_env, http_json, http_request
 from tests.test_rust_ask import LocalServer, install_program
-from tests.test_rust_parity import RUST
+from tests.test_rust_commands import RUST
 from tests.test_rust_routes import StepsCase
-from tests.test_rust_server import NO_ENGINE, ROOT, RustServerCase
+from tests.test_rust_server import NO_PYTHON, ROOT, RustServerCase
 
 
 INTERNAL_LEAKS = (
@@ -63,14 +61,13 @@ def _make_bad_zip(entries: dict[str, bytes]) -> bytes:
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
-class TestRouteRefusalParity(StepsCase):
-    """Every GET, POST, upload, and protocol refusal in EN and ES matches Python without the worker."""
+class TestRouteRefusals(StepsCase):
+    """Every GET, POST, upload, and protocol refusal in EN and ES."""
 
     @staticmethod
     def _seed(home: Path) -> None:
         now = time.time()
         with Store(home / "chorastra.db").tx() as c:
-            projects.migrate(c)
             c.execute(
                 "INSERT INTO tasks(id,kind,objective,status,created_at,updated_at,meta) VALUES(?,?,?,?,?,?,?)",
                 (
@@ -122,8 +119,7 @@ class TestRouteRefusalParity(StepsCase):
         for language in ("en", "es"):
             home = self.home(quota_auto_s=0, language=language)
             self._seed(home)
-            py_srv = self.start(home, rust=False)
-            rs_srv = self.start(home, rust=True, engine=NO_ENGINE)
+            got_srv = self.start(home)
             json_ct = {"Content-Type": "application/json"}
             cases = [
                 ("PUT", "/api/state", {}, b""),
@@ -143,8 +139,8 @@ class TestRouteRefusalParity(StepsCase):
             ]
             for method, path, headers, body in cases:
                 with self.subTest(language=language, method=method, path=path, headers=headers):
-                    py, rs = support_expected.both(self, None, lambda is_rust: _raw_http(
-                        (py_srv, rs_srv)[is_rust][1], method, path, {"X-Chorastra-Token": (py_srv, rs_srv)[is_rust][2], **headers}, body))
+                    py, rs = support_expected.both(self, None, lambda: _raw_http(
+                        got_srv[1], method, path, {"X-Chorastra-Token": got_srv[2], **headers}, body))
                     self.assertGreaterEqual(rs[0], 400)
                     if method not in ("GET", "POST"):
                         self.assertEqual((rs[0], py[0]), (501, 501))
@@ -307,16 +303,13 @@ class TestRouteRefusalParity(StepsCase):
             ("/api/project-bundle/import", missing_manifest_zip, {}),
         ]
         for language in ("en", "es"):
-            home_py = self.home(quota_auto_s=0, language=language)
-            home_rs = self.home(quota_auto_s=0, language=language)
-            Store(home_py / "chorastra.db")
-            Store(home_rs / "chorastra.db")
-            py_srv = self.start(home_py, rust=False)
-            rs_srv = self.start(home_rs, rust=True, engine=NO_ENGINE)
+            home = self.home(quota_auto_s=0, language=language)
+            Store(home / "chorastra.db")
+            got_srv = self.start(home)
             for path, raw, headers in uploads:
                 with self.subTest(language=language, path=path, headers=headers, size=len(raw)):
-                    py, rs = support_expected.both(self, None, lambda is_rust: http_request(
-                        (py_srv, rs_srv)[is_rust][1], path, method="POST", token=(py_srv, rs_srv)[is_rust][2], body=raw, headers=headers)[:2])
+                    py, rs = support_expected.both(self, None, lambda: http_request(
+                        got_srv[1], path, method="POST", token=got_srv[2], body=raw, headers=headers)[:2])
                     self.assertEqual(py[0], 400)
                     self.assertEqual(rs, py)
 
@@ -324,13 +317,12 @@ class TestRouteRefusalParity(StepsCase):
         for language in ("en", "es"):
             home = self.home(quota_auto_s=0, language=language)
             (home / "chorastra.db").write_bytes(b"corrupt sqlite header bytes")
-            py_srv = self.start(home, rust=False)
-            rs_srv = self.start(home, rust=True, engine=NO_ENGINE)
-            (py_code, py_body), (rs_code, rs_body) = support_expected.both(self, None, lambda is_rust: http_request(
-                (py_srv, rs_srv)[is_rust][1], "/api/state", token=(py_srv, rs_srv)[is_rust][2])[:2])
-            self.assertEqual((rs_code, rs_body), (py_code, py_body))
-            self.assertEqual(rs_code, 400)
-            self.assertEqual(http_request(rs_srv[1], "/")[0], 200)
+            got_srv = self.start(home)
+            (known_code, known_body), (got_code, got_body) = support_expected.both(self, None, lambda: http_request(
+                got_srv[1], "/api/state", token=got_srv[2])[:2])
+            self.assertEqual((got_code, got_body), (known_code, known_body))
+            self.assertEqual(got_code, 400)
+            self.assertEqual(http_request(got_srv[1], "/")[0], 200)
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
@@ -354,10 +346,10 @@ class TestStandaloneSessionWithoutPython(RustServerCase):
             fake_py,
             f"from pathlib import Path\nimport sys\nPath({str(canary)!r}).write_text('called', encoding='utf-8')\nsys.exit(99)\n",
         )
-        engine_cmd = str(fake_py.with_suffix(".exe") if os.name == "nt" and installed else NO_ENGINE)
+        python_command = str(fake_py.with_suffix(".exe") if os.name == "nt" and installed else NO_PYTHON)
 
         # Start server on a brand-new empty home (no chorastra.db, no config.json).
-        proc, url, token = self.start(home, rust=True, engine=engine_cmd)
+        proc, url, token = self.start(home, engine=python_command)
 
         # 1. Open app assets and initial status/state.
         for route in ("/", "/messages.js", "/v2.js"):
@@ -541,7 +533,7 @@ class TestMalformedFuzzing(RustServerCase):
     def test_1000_deterministic_malformed_requests_keep_server_alive(self) -> None:
         home = self.home(quota_auto_s=0, language="en")
         Store(home / "chorastra.db")
-        _, url, token = self.start(home, rust=True, engine=NO_ENGINE)
+        _, url, token = self.start(home)
         rng = random.Random(20261228)
         field_names = (
             "project", "session", "task", "prompt", "mode", "budget", "providers", "images", "exclude", "files",
@@ -606,8 +598,8 @@ class TestMalformedFuzzing(RustServerCase):
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
-class TestThreePortedSitesWithoutPython(unittest.TestCase):
-    """finish_audit, finish_plan, and show render/finish natively without invoking Python."""
+class TestUnusualTasks(unittest.TestCase):
+    """finish_audit, finish_plan, and show work without Python."""
 
     def test_show_handles_float_falsy_and_orphan_cached_usage_without_python(self) -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
@@ -630,10 +622,10 @@ class TestThreePortedSitesWithoutPython(unittest.TestCase):
                         "INSERT INTO attempts(id,task_id,provider,status,output,usage) VALUES(?,?,'claude','succeeded','ok',?)",
                         (tid.replace("T-", "A-"), tid, usage),
                     )
-            env = base_env(home) | {"CHORASTRA_PYTHON": NO_ENGINE}
+            env = base_env(home) | {"CHORASTRA_PYTHON": NO_PYTHON}
             for tid, _ in usages:
-                py, rs = support_expected.both(self, None, lambda is_rust: subprocess.run(
-                    [*([str(RUST)] if is_rust else [sys.executable, "-B", "-m", "chorastra"]), "show", tid, "--plain"], cwd=ROOT, env=env if is_rust else base_env(home),
+                py, rs = support_expected.both(self, None, lambda: subprocess.run(
+                    [str(RUST), "show", tid, "--plain"], cwd=ROOT, env=env,
                     capture_output=True, text=True, encoding="utf-8", timeout=20))
                 with self.subTest(tid=tid):
                     self.assertEqual((rs.returncode, rs.stdout, rs.stderr), (py.returncode, py.stdout, py.stderr))

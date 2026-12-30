@@ -1,4 +1,4 @@
-"""The figures of plans, accounts and use must come out of the Rust program as they do from the Python engine."""
+"""The figures of plans, accounts and use."""
 from __future__ import annotations
 
 from tests import support_expected  # first, because it settles the clock
@@ -13,8 +13,8 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from chorastra.store import Store
-from tests.test_rust_parity import ROOT, RUST, Comparing
+from tests.example_data import Store
+from tests.test_rust_commands import ROOT, RUST, Comparing
 
 PROVIDERS = ("claude", "codex", "agy", "agy-claude", "mine", "other", "gone")
 KINDS = ("ask", "ask", "ask", "council", "delegate", "critique", "synthesize", "compaction", "agent", "plan")
@@ -89,7 +89,7 @@ class TestFigures(Comparing):
     def alone(self, homes, commands, looks=({},)):
         self.assert_same([(home, list(args), {**look}) for home in homes for look in looks for args in commands])
 
-    def test_figures_are_the_same_without_the_engine(self):
+    def test_figures(self):
         self.alone(self.figures, (["models"], ["account"], ["account", "show"], ["usage"], ["usage", "--by", "mode"], ["usage", "--por", "modelo", "--dias", "3.5"], ["report"], ["report", "--days", "60"]), LOOKS)
 
     def test_other_periods_and_forms(self):

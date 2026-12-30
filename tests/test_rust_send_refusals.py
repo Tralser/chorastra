@@ -1,9 +1,7 @@
-"""Parity tests for native Rust refusals across all 9 model-sending commands:
-ask, agent, approve-plan, duel, delegate, plan, orchestrator, follow, and reassign.
+"""What the nine commands that ask models refuse: ask, agent, approve-plan, duel, delegate, plan, orchestrator, follow, and reassign.
 
-Every refusal is verified in both English and Spanish with `CHORASTRA_PYTHON=no-such-python`
-(proving Rust explains the refusal without invoking Python) and against isolated simulated
-clients and a local HTTP test server (proving ZERO model calls are ever launched on refusal).
+Every refusal is checked in English and Spanish against simulated clients and a local HTTP test server, which prove that no
+model is ever called.
 """
 from __future__ import annotations
 
@@ -21,12 +19,11 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from chorastra import permissions
-from chorastra.store import Store
+from tests.example_data import Store, permissions
 from tests.test_rust_ask import LocalServer, Sending
 from tests.test_rust_chats import compaction
 from tests.test_rust_files import PNG
-from tests.test_rust_parity import PYTHON, ROOT, RUST
+from tests.test_rust_commands import ROOT, RUST
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -96,8 +93,7 @@ def _seed_task(
 
 
 class SendRefusalBase(Sending):
-    """Strict refusal parity harness: compares Python vs Rust with CHORASTRA_PYTHON=no-such-python
-    and proves zero model invocations across every stub client and the local HTTP server."""
+    """Compares each refusal with the known one and proves zero model invocations across every stub client and the local HTTP server."""
 
     CLIENTS = ("claude", "agy", "codex")
 
@@ -186,12 +182,11 @@ class SendRefusalBase(Sending):
         (home / "protected_paths.json").write_text(json.dumps({"components": ["vault_blocked"]}), encoding="utf-8")
         return home
 
-    def _run_one(self, cmd_prefix, home: Path, argv: list[str], *, before=None, env: dict | None = None, is_rust: bool):
+    def _run_one(self, cmd_prefix, home: Path, argv: list[str], *, before=None, env: dict | None = None):
         if before:
             before(home)
         extra_env = dict(env or {})
-        if is_rust:
-            extra_env.setdefault("CHORASTRA_PYTHON", "no-such-python")
+        extra_env.setdefault("CHORASTRA_PYTHON", "no-such-python")
         before_http = len(LocalServer.asked)
         proc = subprocess.Popen(
             [*cmd_prefix, *argv],
@@ -240,7 +235,7 @@ class SendRefusalBase(Sending):
         ]
         tr["attempts"] = [row[:-1] for row in tr["attempts"]]
         if argv and argv[0] == "duel":
-            # Python's duel runs agents in a ThreadPoolExecutor, so two parallel
+            # A duel runs its agents at the same time, so two parallel
             # admission-failed rows can land in either order in SQLite.
             tr["attempts"] = sorted(tr["attempts"], key=lambda r: (r[0].startswith("<A"), r[2], r[5], r[11] or "", r[12] or ""))
             tr["attempts"] = [["<A>" if r[0].startswith("<A") else r[0], *r[1:]] for r in tr["attempts"]]
@@ -257,31 +252,31 @@ class SendRefusalBase(Sending):
         def run_pair(item):
             n, (case, lang) = item
             cfg = {"language": lang, **(case.get("config") or {})}
-            py, rs = support_expected.both(self, n, lambda is_rust: self.settled(self._run_one(
-                [str(RUST)] if is_rust else PYTHON, self.home(account=case.get("account", True), **cfg), case["argv"], before=case.get("before"), env=case.get("env"), is_rust=is_rust), case["argv"]))
+            py, rs = support_expected.both(self, n, lambda: self.settled(self._run_one(
+                [str(RUST)], self.home(account=case.get("account", True), **cfg), case["argv"], before=case.get("before"), env=case.get("env")), case["argv"]))
             return case, lang, py, rs
 
         with ThreadPoolExecutor(6) as pool:
-            for case, lang, (py_trace, py_sends, py_http), (rs_trace, rs_sends, rs_http) in pool.map(run_pair, support_expected.numbered(self, expanded)):
+            for case, lang, (known_trace, known_sends, known_http), (got_trace, got_sends, got_http) in pool.map(run_pair, support_expected.numbered(self, expanded)):
                 argv = case["argv"]
                 expected_code = case.get("expected_code", 2)
                 expect_zero_sends = case.get("expect_zero_sends", True)
                 with self.subTest(label=case.get("label") or " ".join(argv[:3]), lang=lang, argv=argv):
-                    self.assertEqual(py_trace["code"], expected_code, f"Python unexpected code:\n{py_trace['err']}")
-                    self.assertEqual(rs_trace["code"], expected_code, f"Rust unexpected code:\n{rs_trace['err']}")
+                    self.assertEqual(known_trace["code"], expected_code, f"Python unexpected code:\n{known_trace['err']}")
+                    self.assertEqual(got_trace["code"], expected_code, f"Rust unexpected code:\n{got_trace['err']}")
                     if expect_zero_sends:
-                        self.assertEqual(rs_sends, [], f"Rust invoked simulated client on refusal: {rs_sends}")
-                        self.assertEqual(rs_http, [], f"Rust sent HTTP request to local server on refusal: {rs_http}")
-                        self.assertEqual(py_sends, [], f"Python invoked simulated client on refusal: {py_sends}")
+                        self.assertEqual(got_sends, [], f"Rust invoked simulated client on refusal: {got_sends}")
+                        self.assertEqual(got_http, [], f"Rust sent HTTP request to local server on refusal: {got_http}")
+                        self.assertEqual(known_sends, [], f"Python invoked simulated client on refusal: {known_sends}")
                     for blocked in case.get("no_send_providers", ()):
-                        rs_blocked = [n for n in rs_sends if n.get("name") == blocked]
-                        py_blocked = [n for n in py_sends if n.get("name") == blocked]
-                        self.assertEqual(rs_blocked, [], f"Rust sent to refused provider {blocked}: {rs_blocked}")
-                        self.assertEqual(py_blocked, [], f"Python sent to refused provider {blocked}: {py_blocked}")
+                        got_blocked = [n for n in got_sends if n.get("name") == blocked]
+                        known_blocked = [n for n in known_sends if n.get("name") == blocked]
+                        self.assertEqual(got_blocked, [], f"Rust sent to refused provider {blocked}: {got_blocked}")
+                        self.assertEqual(known_blocked, [], f"Python sent to refused provider {blocked}: {known_blocked}")
 
                     self.maxDiff = 6000
                     for part in ("code", "out", "err", "tasks", "attempts", "events", "accounts", "notes", "files", "map_exists", "orq_json"):
-                        self.assertEqual(py_trace[part], rs_trace[part], f"{part} mismatch for {argv} ({lang})")
+                        self.assertEqual(known_trace[part], got_trace[part], f"{part} mismatch for {argv} ({lang})")
 
     def assert_refused(
         self,
@@ -603,11 +598,11 @@ class TestAskOptionsTemplatesFilesAndAuditor(SendRefusalBase):
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
 class TestAgentPlanDuelDelegateFollowReassignRefusals(SendRefusalBase):
-    """Refusal parity and zero client calls for agent, approve-plan, orchestrator, plan, duel, delegate, follow, reassign."""
+    """Refusals and zero client calls for agent, approve-plan, orchestrator, plan, duel, delegate, follow, reassign."""
 
     def test_agent_and_approve_plan_refusals(self) -> None:
         def set_codex_tools(home: Path) -> None:
-            permissions.set_(home, "p1", modo="edicion", herramientas=["Read"])
+            permissions(home, "p1", modo="edicion", herramientas=["Read"])
 
         def set_bad_mode(home: Path) -> None:
             (home / "permisos.json").write_text(json.dumps({"p1": {"modo": "bogus"}}), encoding="utf-8")
@@ -651,7 +646,7 @@ class TestAgentPlanDuelDelegateFollowReassignRefusals(SendRefusalBase):
         self.assert_refused(["agent", str(self.repo), "fix", "-p", "agy"], label="agent-spend-unmeasured")
         self.assert_refused(
             ["agent", str(self.repo), "fix", "-p", "claude", "--project", "tight"],
-            before=lambda h: permissions.set_(h, "tight", umbral_tokens=100),
+            before=lambda h: permissions(h, "tight", umbral_tokens=100),
             label="agent-spend-over",
         )
         # --continue-copy refusals
@@ -667,7 +662,7 @@ class TestAgentPlanDuelDelegateFollowReassignRefusals(SendRefusalBase):
             self.assert_refused(["agent", str(self.repo), "fix", "-p", "mine", "--continue-copy", tid], before=seed_continue_cases, label=lbl)
         # Invalid scope pattern
         self.assert_refused(["agent", str(self.repo), "fix", "-p", "mine", "--allow-path", "../escape/**"], label="agent-bad-scope")
-        # workcopy.prepare refusals (also verifies exact DB admission-failed task parity!)
+        # workcopy.prepare refusals (and the task that they leave in the DB)
         self.assert_refused(["agent", str(self.work / "no_dir"), "fix", "-p", "mine"], label="agent-missing-folder")
         self.assert_refused(["agent", str(self.protected_dir), "fix", "-p", "mine"], label="agent-protected-folder")
         self.assert_refused(["agent", str(self.no_commits_repo), "fix", "-p", "mine"], label="agent-no-commits")
@@ -678,7 +673,7 @@ class TestAgentPlanDuelDelegateFollowReassignRefusals(SendRefusalBase):
         self.assert_refused(["approve-plan", "T-outplan"], before=seed_approve_cases, label="approve-outside-home")
         self.assert_refused(
             ["approve-plan", "T-okplan"],
-            before=lambda h: (seed_approve_cases(h), permissions.set_(h, "general", umbral_tokens=100)),
+            before=lambda h: (seed_approve_cases(h), permissions(h, "general", umbral_tokens=100)),
             label="approve-spend-over",
         )
 
@@ -711,7 +706,7 @@ class TestAgentPlanDuelDelegateFollowReassignRefusals(SendRefusalBase):
                     },
                 },
             )
-            permissions.set_(home, "tight", umbral_tokens=100)
+            permissions(home, "tight", umbral_tokens=100)
 
         # orchestrator refusals
         self.assert_refused(["orchestrator", "../bad"], label="orq-bad-project")
@@ -758,7 +753,7 @@ class TestAgentPlanDuelDelegateFollowReassignRefusals(SendRefusalBase):
             before=busy,
             label="plan-in-chain-policy-no-fallback",
         )
-        # plan run refusals (including exact stdout header parity!)
+        # plan run refusals (and the header before them)
         self.assert_refused(["plan", "run"], label="plan-run-usage-short")
         self.assert_refused(["plan", "run", "T-1", "extra"], label="plan-run-usage-long")
         self.assert_refused(["plan", "run", "T-missing"], label="plan-run-missing")
@@ -878,7 +873,7 @@ class TestAgentPlanDuelDelegateFollowReassignRefusals(SendRefusalBase):
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
 class TestMultiReasonOrdering(SendRefusalBase):
-    """Two or more simultaneous refusal causes verify exact Python check ordering."""
+    """Two or more simultaneous refusal causes verify which one is told."""
 
     def test_ordering_pairs(self) -> None:
         # ask: nesting before empty prompt

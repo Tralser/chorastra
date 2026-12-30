@@ -1,46 +1,11 @@
-"""Check catalogue parity and guard the migrated Planetarium shell."""
-import contextlib
-import io
-import os
-import re
-import ast
+"""Every text is in both languages, and nothing on the pages is written outside the catalogues."""
 import json
-import tempfile
-import threading
+import re
 import unittest
-import urllib.request
 from html.parser import HTMLParser
-from string import Formatter
-from pathlib import Path
-from unittest.mock import patch
 
-from chorastra import (
-    agent,
-    assistant,
-    cli,
-    cli_admin,
-    cli_ask,
-    cli_common,
-    cli_help,
-    cli_tasks,
-    task_commit,
-    usage,
-    brief,
-    brief_cli,
-    health,
-    messages,
-    models,
-    orchestrator,
-    permissions,
-    provider_setup,
-    projects_cli,
-    report,
-    ui,
-    ui_cmds,
-    workcopy,
-)
-from chorastra.policy import load_config
-from chorastra.store import Store
+from tests.support_pages import CLASSIC, FILES, MD_JS, PAGE, PALETTE_JS, REVIEW_JS, V2_SCRIPTS, page, texts
+from tests.ui_js_harness import node_available, run_ui_v2_probe
 
 
 class ShellText(HTMLParser):
@@ -278,30 +243,20 @@ def uncatalogued_js_strings(source, allowed=()):
 
 
 class TestMessages(unittest.TestCase):
-    def test_plural_forms_match_counts_in_both_languages(self):
-        for language, words in (("en", ("call", "calls")), ("es", ("llamada", "llamadas"))):
-            config = {"language": language}
-            for count, noun in ((0, words[1]), (1, words[0]), (3, words[1])):
-                with self.subTest(language=language, count=count):
-                    self.assertTrue(messages.plural("usage_week_calls", count, config).endswith(f"{count} {noun}"))
-
+    @unittest.skipUnless(node_available(), "Node.js is required")
     def test_browser_uses_the_same_plural_forms(self):
-        from ui_js_harness import node_available, run_ui_v2_probe
-
-        if not node_available():
-            self.skipTest("Node.js is required for the UI probe")
         for language in ("en", "es"):
             result = run_ui_v2_probe("""
                 const calls = [0, 1, 3].map(count => uiText("usage_week_calls", { count }));
                 console.log(JSON.stringify({ calls }));
             """, language=language)
             self.assertEqual(result["calls"], [
-                messages.plural("usage_week_calls", count, {"language": language}) for count in (0, 1, 3)
+                texts(language)["usage_week_calls_one" if count == 1 else "usage_week_calls_other"].replace("{count}", str(count)) for count in (0, 1, 3)
             ])
 
     def test_catalogue_keys_and_placeholders_match(self):
-        en = messages.catalog("en")
-        es = messages.catalog("es")
+        en = texts("en")
+        es = texts("es")
         self.assertEqual(en.keys(), es.keys())
         retired = {
             "cli_eval_err_failed", "cli_eval_err_no_reply", "cli_eval_header", "cli_eval_title",
@@ -332,10 +287,6 @@ class TestMessages(unittest.TestCase):
                 f"Mismatched placeholders for {key}",
             )
 
-    def test_cli_uses_language_specific_grouping(self):
-        self.assertIn("12,345", messages.text("cli_progress_streaming", {"language": "en"}, tokens=12345))
-        self.assertIn("12.345", messages.text("cli_progress_streaming", {"language": "es"}, tokens=12345))
-
     def test_catalogue_prose_stays_in_its_own_language(self):
         english = set("the this these that those your with from were will been have does please can "
                       "only should which whose whether use choose".split())
@@ -343,7 +294,7 @@ class TestMessages(unittest.TestCase):
                       "esta estos esas sobre también después antes elige pulsa con sin qué más".split())
         signals = {"en": english, "es": spanish}
         for language, other in (("en", "es"), ("es", "en")):
-            for key, message in messages.catalog(language).items():
+            for key, message in texts(language).items():
                 prose = re.sub(r"\{[^}]*\}|\x60[^\x60]*\x60|https?://\S+", "", message.casefold())
                 words = re.findall(r"[a-záéíóúüñ]+", prose)
                 matches = lambda code: sum(word in signals[code] for word in words)
@@ -359,35 +310,35 @@ class TestMessages(unittest.TestCase):
             cli_zero_tokens cmd_field_id cmd_help_check commit_label console_mode_chat
             console_mode_plan console_usage_in_out consumo_col_prompt_med
             consumo_type_local cost_est_badge ctx_tokens_short data_personal_short diff_label duel_fact_tokens duel_tokens error_generic
-            health_mark_ok health_what_local init_prop_type_git_init key_panel local_label local_title
+            health_what_local init_prop_type_git_init key_panel local_label local_title
             metrics_kind_local metrics_provider_row mode_worktree model_pref_problem model_pref_variant_label
             no panel panel_shortcut perm_col_via plan plans_count_one project_test_outcome provider_name_agy
             provider_name_claude provider_name_codex provider_name_llamacpp provider_name_lmstudio
             provider_name_ollama quota_label_personal report_col_ok risk_irreversible tokens_count welcome_ollama_cmd
         """.split())
-        english, spanish = messages.catalog("en"), messages.catalog("es")
+        english, spanish = texts("en"), texts("es")
         self.assertEqual({key for key, text in english.items() if text == spanish.get(key)}, shared)
 
     def test_static_shells_use_catalogue_for_visible_strings(self):
-        template = ui.PAGE.read_text(encoding="utf-8")
+        template = PAGE.read_text(encoding="utf-8")
         parser = ShellText()
         parser.feed(template)
         exceptions = {"Chorastra", "Alt N", "Ctrl K"}  # Brand and keyboard shortcut notation.
         strings = {value for value in parser.labels if re.search(r"[A-Za-zÀ-ÿ]", value)}
-        keys = messages.catalog("en").keys()
+        keys = texts("en").keys()
         approved = exceptions | {"{{" + key + "}}" for key in keys}
         self.assertEqual(strings - approved, set())
         classic = ShellText()
-        classic.feed(ui.CLASSIC.read_text(encoding="utf-8"))
+        classic.feed(CLASSIC.read_text(encoding="utf-8"))
         self.assertEqual({value for value in classic.labels if re.search(r"[A-Za-zÀ-ÿ]", value)}
                          - approved - {"chorastra"}, set())
-        self.assertEqual(keys, messages.catalog("es").keys())
-        scripts = "\n".join(path.read_text(encoding="utf-8") for path in (*ui.V2_SCRIPTS, ui.REVIEW_JS, ui.MD_JS, ui.PALETTE_JS))
-        classic_script = re.search(r"<script>(.*?)</script>", ui.CLASSIC.read_text(encoding="utf-8"), re.S).group(1)
+        self.assertEqual(keys, texts("es").keys())
+        scripts = "\n".join(path.read_text(encoding="utf-8") for path in (*V2_SCRIPTS, REVIEW_JS, MD_JS, PALETTE_JS))
+        classic_script = re.search(r"<script>(.*?)</script>", CLASSIC.read_text(encoding="utf-8"), re.S).group(1)
         all_scripts = scripts + "\n" + classic_script
         self.assertEqual(set(re.findall(r'(?:uiText|reviewText|mdText|paletteText|classicText)\("([a-z_]+)"', all_scripts)) - keys, set())
-        self.assertIn("New chat", messages.page(template, "en"))
-        self.assertIn("Chat nuevo", messages.page(template, "es"))
+        self.assertIn("New chat", page(template, "en"))
+        self.assertIn("Chat nuevo", page(template, "es"))
 
     def test_all_ui_scripts_have_no_uncatalogued_visible_strings(self):
         v2_allowed = {
@@ -415,20 +366,20 @@ class TestMessages(unittest.TestCase):
             " %",
             "403",
         }
-        for script_path in ui.V2_SCRIPTS:
+        for script_path in V2_SCRIPTS:
             v2_findings = uncatalogued_js_strings(script_path.read_text(encoding="utf-8"), v2_allowed)
             self.assertEqual(v2_findings, [], f"Uncatalogued strings in {script_path.name}: {v2_findings}")
-        md_findings = uncatalogued_js_strings(ui.MD_JS.read_text(encoding="utf-8"), {"use strict", "noopener noreferrer"})
+        md_findings = uncatalogued_js_strings(MD_JS.read_text(encoding="utf-8"), {"use strict", "noopener noreferrer"})
         self.assertEqual(md_findings, [], f"Uncatalogued strings in ui_md.js: {md_findings}")
-        pal_findings = uncatalogued_js_strings(ui.PALETTE_JS.read_text(encoding="utf-8"), {"use strict"})
+        pal_findings = uncatalogued_js_strings(PALETTE_JS.read_text(encoding="utf-8"), {"use strict"})
         self.assertEqual(pal_findings, [], f"Uncatalogued strings in ui_palette.js: {pal_findings}")
         rev_allowed = {
             "use strict",
             'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
         }
-        rev_findings = uncatalogued_js_strings(ui.REVIEW_JS.read_text(encoding="utf-8"), rev_allowed)
+        rev_findings = uncatalogued_js_strings(REVIEW_JS.read_text(encoding="utf-8"), rev_allowed)
         self.assertEqual(rev_findings, [], f"Uncatalogued strings in ui_review.js: {rev_findings}")
-        classic_script = re.search(r"<script>(.*?)</script>", ui.CLASSIC.read_text(encoding="utf-8"), re.S).group(1)
+        classic_script = re.search(r"<script>(.*?)</script>", CLASSIC.read_text(encoding="utf-8"), re.S).group(1)
         classic_allowed = {
             "use strict",
             "chorastra",
@@ -444,365 +395,16 @@ class TestMessages(unittest.TestCase):
         classic_findings = uncatalogued_js_strings(classic_script, classic_allowed)
         self.assertEqual(classic_findings, [], f"Uncatalogued strings in ui_page.html script: {classic_findings}")
 
-    def test_command_palette_catalog_uses_message_catalog(self):
-        en = messages.catalog("en")
-        es = messages.catalog("es")
-        for cmd in ui_cmds.CATALOG:
+    def test_the_texts_of_the_palette_are_in_the_catalogue(self):
+        en = texts("en")
+        for cmd in json.loads((FILES / "commands.json").read_text(encoding="utf-8"))["commands"]:
             self.assertIn(cmd["group"], en, cmd["id"])
             self.assertIn(cmd["title"], en, cmd["id"])
             if cmd["help"]:
                 self.assertIn(cmd["help"], en, cmd["id"])
             for field in cmd["fields"]:
                 self.assertIn(field["label"], en, f"{cmd['id']}.{field['n']}")
-        cat_en = ui_cmds.catalog(["ollama"], lang="en")
-        cat_es = ui_cmds.catalog(["ollama"], lang="es")
-        by_en = {c["id"]: c for c in cat_en["commands"]}
-        by_es = {c["id"]: c for c in cat_es["commands"]}
-        self.assertEqual(by_en["models"]["title"], en["cmd_title_models"])
-        self.assertEqual(by_es["models"]["title"], es["cmd_title_models"])
-        self.assertNotEqual(by_en["models"]["title"], by_es["models"]["title"])
-
-    def test_core_parser_help_uses_catalogue(self):
-        catalogue = messages.catalog("en")
-        targets = [
-            (cli, "main"),
-            (__import__("chorastra.agent_cli", fromlist=["register"]), "register"),
-            (task_commit, "register"),
-            (orchestrator, "register"),
-            (projects_cli, "register"),
-            (brief_cli, "register"),
-            (assistant, "register"),
-        ]
-        for module, fn_name in targets:
-            tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
-            fn = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == fn_name)
-            for node in ast.walk(fn):
-                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "add_parser":
-                    help_kw = [kw for kw in node.keywords if kw.arg == "help"]
-                    self.assertEqual(len(help_kw), 1, f"{module.__name__}.{fn_name}: add_parser missing help")
-                if isinstance(node, ast.keyword) and node.arg == "help":
-                    is_suppress = (
-                        isinstance(node.value, ast.Attribute)
-                        and isinstance(node.value.value, ast.Name)
-                        and node.value.value.id == "argparse"
-                        and node.value.attr == "SUPPRESS"
-                    )
-                    if is_suppress:
-                        continue
-                    self.assertIsInstance(node.value, ast.Subscript, f"{module.__name__}.{fn_name}: help not subscript")
-                    self.assertIn(node.value.slice.value, catalogue, f"{module.__name__}.{fn_name}: unknown key")
-
-    def test_python_message_keys_exist_in_catalogue(self):
-        catalogue = messages.catalog("en")
-        pkg_dir = Path(messages.__file__).parent
-        missing = []
-        for path in sorted(pkg_dir.glob("*.py")):
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            for node in ast.walk(tree):
-                if not isinstance(node, ast.Call) or not node.args:
-                    continue
-                is_msg_call = (
-                    isinstance(node.func, ast.Name) and node.func.id in ("msg_text", "text")
-                ) or (
-                    isinstance(node.func, ast.Attribute)
-                    and node.func.attr == "text"
-                    and isinstance(node.func.value, ast.Name)
-                    and node.func.value.id == "messages"
-                )
-                if not is_msg_call:
-                    continue
-                arg = node.args[0]
-                if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
-                    if arg.value not in catalogue:
-                        missing.append((path.name, node.lineno, arg.value))
-                elif isinstance(arg, ast.IfExp):
-                    for branch in (arg.body, arg.orelse):
-                        if isinstance(branch, ast.Constant) and isinstance(branch.value, str):
-                            if branch.value not in catalogue:
-                                missing.append((path.name, node.lineno, branch.value))
-        self.assertEqual(missing, [], f"Unknown message keys in Python modules: {missing}")
-
-    def test_cli_handlers_have_no_uncatalogued_prose(self):
-        cli_modules = (
-            cli,
-            cli_common,
-            cli_ask,
-            cli_tasks,
-            cli_admin,
-            cli_help,
-            agent,
-            task_commit,
-            orchestrator,
-            projects_cli,
-            brief_cli,
-            assistant,
-        )
-        spanish_chars = re.compile(r"[áéíóúüñÁÉÍÓÚÜÑ¿¡«»]")
-        prose = re.compile(r"[A-Za-zÀ-ÿ]{2,}\s+[A-Za-zÀ-ÿ]{2,}")
-
-        def literal_parts(expr):
-            if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
-                return [expr.value]
-            if isinstance(expr, ast.JoinedStr):
-                return [v.value for v in expr.values if isinstance(v, ast.Constant) and isinstance(v.value, str)]
-            if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
-                return literal_parts(expr.left) + literal_parts(expr.right)
-            if isinstance(expr, ast.IfExp):
-                return literal_parts(expr.body) + literal_parts(expr.orelse)
-            return []
-
-        findings = []
-        for module in cli_modules:
-            tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
-            for fn in (n for n in tree.body if isinstance(n, ast.FunctionDef)):
-                if not (fn.name.startswith(("cmd_", "_cmd_")) or fn.name in ("main", "guardar_manual", "actualizar_pendientes", "prepare", "details", "commit", "pedir_plan", "ejecutar", "responder", "_parse_aprobar")):
-                    continue
-                for node in ast.walk(fn):
-                    exprs = []
-                    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "print":
-                        exprs.extend(node.args)
-                    elif isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call):
-                        if isinstance(node.exc.func, ast.Name) and node.exc.func.id == "PolicyError":
-                            exprs.extend(node.exc.args)
-                    for expr in exprs:
-                        for text in literal_parts(expr):
-                            stripped = text.strip()
-                            if not stripped:
-                                continue
-                            if spanish_chars.search(stripped) or prose.search(stripped):
-                                findings.append((Path(module.__file__).name, fn.name, node.lineno, stripped))
-        self.assertEqual(findings, [], f"Uncatalogued CLI prose: {findings}")
-
-    def test_cli_help_and_outputs_follow_configured_language(self):
-        with tempfile.TemporaryDirectory() as temp:
-            home = Path(temp)
-            for lang in ("en", "es"):
-                provider_setup.configure_language(home, lang)
-                cat = messages.catalog(lang)
-                with patch.dict(os.environ, {"CHORASTRA_HOME": str(home)}):
-                    buf = io.StringIO()
-                    with contextlib.redirect_stdout(buf):
-                        with self.assertRaises(SystemExit) as cm:
-                            cli.main(["--help"])
-                    self.assertEqual(cm.exception.code, 0)
-                    self.assertIn(cat["cli_help_show"], buf.getvalue())
-                    self.assertIn(cat["cli_help_ficha"], buf.getvalue())
-
-                    buf = io.StringIO()
-                    with contextlib.redirect_stdout(buf):
-                        rc = cli.main(["cancel", "T-nonexistent"])
-                    self.assertEqual(rc, 2)
-                    self.assertIn(cat["cli_task_missing"], buf.getvalue())
-
-                    buf = io.StringIO()
-                    with contextlib.redirect_stdout(buf):
-                        rc = cli.main(["memory", "pending"])
-                    self.assertEqual(rc, 0)
-                    self.assertIn(messages.catalog(lang)["cli_memory_no_proposals"], buf.getvalue())
-
-                    buf = io.StringIO()
-                    with contextlib.redirect_stdout(buf):
-                        rc = cli.main(["ficha", "demo", "ver"])
-                    self.assertEqual(rc, 0)
-                    self.assertIn(messages.catalog(lang)["cli_ficha_empty"].format(project="demo"), buf.getvalue())
-
-                    buf = io.StringIO()
-                    with contextlib.redirect_stdout(buf):
-                        rc = cli.main(["permisos", "demo"])
-                    self.assertEqual(rc, 0)
-                    self.assertIn(messages.catalog(lang)["cli_perm_all_tools"], buf.getvalue())
-
-                    buf = io.StringIO()
-                    with contextlib.redirect_stdout(buf):
-                        with self.assertRaises(SystemExit) as cm:
-                            cli.main(["ficha", "--help"])
-                    self.assertEqual(cm.exception.code, 0)
-                    self.assertIn(messages.catalog(lang)["cli_help_ficha_version"], buf.getvalue())
-
-                    buf = io.StringIO()
-                    with contextlib.redirect_stdout(buf):
-                        rc = cli.main(["models"])
-                    self.assertEqual(rc, 0)
-                    self.assertIn(cat["cli_models_title"], buf.getvalue())
-
-                    buf = io.StringIO()
-                    with contextlib.redirect_stdout(buf):
-                        rc = cli.main(["report"])
-                    self.assertEqual(rc, 0)
-                    self.assertIn(cat["report_usage_header"], buf.getvalue())
-
-                    buf = io.StringIO()
-                    with contextlib.redirect_stdout(buf):
-                        rc = cli.main(["consumo"])
-                    self.assertEqual(rc, 0)
-                    self.assertIn(cat["consumo_model_title"], buf.getvalue())
-                    self.assertIn(cat["consumo_mode_title"], buf.getvalue())
-
-                    buf = io.StringIO()
-                    with contextlib.redirect_stdout(buf):
-                        rc = cli.main(["aprobaciones"])
-                    self.assertEqual(rc, 0)
-                    self.assertIn(cat["perm_no_approvals"], buf.getvalue())
-
-                    buf = io.StringIO()
-                    with contextlib.redirect_stdout(buf):
-                        cli.main(["check"])
-                    self.assertIn(cat["health_what_db"], buf.getvalue())
-                    self.assertIn(cat["health_what_quality"], buf.getvalue())
-
-                    self.assertEqual(workcopy.render([], {"language": lang}), cat["workcopy_no_changes"])
-
-    def test_cli_renderers_have_no_uncatalogued_prose(self):
-        targets = (
-            (health, ("checks", "render", "render_check")),
-            (models, ("render", "format_window_line", "short_window_label")),
-            (report, ("render",)),
-            (usage, ("render_estimate", "render_por_modo", "render_por_modelo", "preview")),
-            (permissions, ("render",)),
-            (workcopy, ("render",)),
-        )
-        spanish_chars = re.compile(r"[áéíóúüñÁÉÍÓÚÜÑ¿¡«»]")
-        prose = re.compile(r"[A-Za-zÀ-ÿ]{2,}\s+[A-Za-zÀ-ÿ]{2,}")
-        allowed = {"elección del cliente", "5 horas", "weekly limit remaining", "five hour limit remaining"}
-        findings = []
-        for module, fn_names in targets:
-            tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
-            for fn in (n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in fn_names):
-                docstring = fn.body[0].value if fn.body and isinstance(fn.body[0], ast.Expr) else None
-                for node in ast.walk(fn):
-                    if node is docstring:
-                        continue
-                    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-                        val = node.value.strip()
-                        if not val or val in allowed:
-                            continue
-                        # Skip SQL queries inside checks()
-                        if val.startswith(("SELECT ", "PRAGMA ", "AND ", ") AND ")):
-                            continue
-                        if spanish_chars.search(val) or prose.search(val):
-                            findings.append((Path(module.__file__).name, fn.name, node.lineno, val))
-        self.assertEqual(findings, [], f"Uncatalogued prose in CLI renderers: {findings}")
-
-    def test_ficha_accepts_english_section_headings(self):
-        with tempfile.TemporaryDirectory() as temp:
-            home = Path(temp)
-            store = Store(home / "chorastra.db")
-            english_brief = "## Goal\n- Build cache.\n\n## Done\n- Added tests.\n"
-            saved = brief_cli.guardar_manual(home, store, "demo", english_brief, "")
-            self.assertIsNotNone(saved)
-            parsed = brief.parse(brief.leer(home, "demo"))
-            self.assertIn("Build cache.", parsed["Objetivo"])
-            self.assertIn("Added tests.", parsed["Hecho"])
-
-    def test_health_localizes_quota_window_names(self):
-        self.assertEqual(health._win_label("Weekly Limit Remaining", {"language": "en"}), "weekly")
-        self.assertEqual(health._win_label("Weekly Limit Remaining", {"language": "es"}), "semanal")
-        self.assertEqual(health._win_label("Five Hour Limit Remaining", {"language": "en"}), "5 hours")
-        self.assertEqual(health._win_label("Five Hour Limit Remaining", {"language": "es"}), "5 horas")
-
-    def test_system_language_and_explicit_setting(self):
-        with patch("chorastra.messages.locale.getlocale", return_value=("Spanish_Chile", "UTF-8")):
-            self.assertEqual(messages.language({}), "es")
-            self.assertEqual(messages.language({"language": "en"}), "en")
-        with patch("chorastra.messages.locale.getlocale", return_value=(None, None)):
-            self.assertEqual(messages.language({}), "en")
-        with tempfile.TemporaryDirectory() as temp:
-            home = Path(temp)
-            provider_setup.configure_language(home, "es")
-            self.assertEqual(messages.language(load_config(home)), "es")
-
-    def test_settings_language_changes_the_served_shell_and_catalogue(self):
-        with tempfile.TemporaryDirectory() as temp:
-            home = Path(temp)
-            provider_setup.configure_language(home, "en")
-            server, _ = ui.make_server(0, home)
-            thread = threading.Thread(target=server.serve_forever, daemon=True)
-            thread.start()
-            base = f"http://127.0.0.1:{server.server_address[1]}"
-            try:
-                with urllib.request.urlopen(base + "/", timeout=3) as response:
-                    self.assertIn(b'<html lang="en">', response.read())
-                request = urllib.request.Request(
-                    base + "/api/provider-setup",
-                    json.dumps({"action": "language", "language": "es"}).encode(),
-                    {"Content-Type": "application/json", "X-Chorastra-Token": server.token},
-                )
-                with urllib.request.urlopen(request, timeout=3) as response:
-                    self.assertEqual(response.status, 200)
-                with urllib.request.urlopen(base + "/", timeout=3) as response:
-                    page = response.read()
-                    self.assertIn(b'<html lang="es">', page)
-                    self.assertIn(b"Chat nuevo", page)
-                with urllib.request.urlopen(base + "/messages.js", timeout=3) as response:
-                    self.assertIn(b'"language": "es"', response.read())
-            finally:
-                server.shutdown()
-                server.server_close()
-                thread.join()
 
 
-class CataloguedErrorTests(unittest.TestCase):
-    # Caught and wrapped by the same module, or detail inside an already translated message.
-    INTERNAL = {("local_models.py", "expected a list of models"), ("local_models.py", "expected a JSON object"),
-                ("local_models.py", "empty response"), ("policy.py", "expected a JSON object"),
-                ("policy.py", " must be a list of nonempty strings"), ("tui.py", "no console input"),
-                # argparse wording, translated by cli_help, and a protocol step followed by the original detail.
-                ("cli_common.py", "invalid choice:   (choose from  )"), ("router.py", "codex app-server initialize: ")}
-
-    @staticmethod
-    def _sources():
-        for path in sorted(Path(messages.__file__).parent.glob("*.py")):
-            yield path.name, ast.parse(path.read_text(encoding="utf-8"))
-
-    def test_errors_never_carry_fixed_text(self):
-        """Every sentence shown as an error comes from the catalogs, so it follows the interface language."""
-        found = []
-        for name, tree in self._sources():
-            for node in ast.walk(tree):
-                if isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call) and node.exc.args:
-                    values = [node.exc.args[0]]
-                elif isinstance(node, ast.Dict):
-                    values = [v for k, v in zip(node.keys, node.values)
-                              if isinstance(k, ast.Constant) and k.value == "error"]
-                else:
-                    continue
-                for value in values:
-                    if isinstance(value, ast.JoinedStr):
-                        words = " ".join(v.value for v in value.values if isinstance(v, ast.Constant))
-                        if len(re.findall(r"[^\W\d_]{3,}", words)) < 4:     # an identifier plus the original detail
-                            continue
-                    elif isinstance(value, ast.Constant) and isinstance(value.value, str):
-                        words = value.value
-                    else:
-                        continue
-                    if " " in words.strip() and name not in ("term.py", "context.py") and (name, words) not in self.INTERNAL:
-                        found.append(f"{name}:{node.lineno}: {words}")
-        self.assertEqual(found, [])
-
-    def test_every_message_receives_exactly_its_fields(self):
-        catalog = messages.catalog("en")
-        for name, tree in self._sources():
-            for node in ast.walk(tree):
-                if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "text"
-                        and isinstance(node.func.value, ast.Name) and node.func.value.id == "messages" and node.args
-                        and isinstance(node.args[0], ast.Constant) and not any(k.arg is None for k in node.keywords)):
-                    continue
-                key = node.args[0].value
-                templates = [catalog[k] for k in (key, f"{key}_one", f"{key}_other") if k in catalog]
-                given = {k.arg for k in node.keywords} - {"config", "home"}
-                with self.subTest(file=name, line=node.lineno, key=key):
-                    self.assertTrue(templates)
-                    for template in templates if given else []:
-                        needed = {re.split(r"[.\[]", f[1])[0] for f in Formatter().parse(template) if f[1]}
-                        self.assertLessEqual(needed, given)
-
-    def test_a_new_project_gets_files_in_the_chosen_language(self):
-        from chorastra import assistant
-        for code, log, task in (("en", "docs/DECISIONS.md", "tasks/EXAMPLE.json"),
-                                ("es", "docs/DECISIONES.md", "tasks/EJEMPLO.json")):
-            with self.subTest(code), tempfile.TemporaryDirectory() as folder:
-                created = {p["ruta"]: p.get("contenido") for p in
-                           assistant.diagnosticar(folder, {"language": code})["propuestas"] if p["tipo"] == "crear"}
-                self.assertLessEqual({log, task, "AGENTS.md"}, set(created))
-                self.assertIn(log, created["AGENTS.md"])
-                self.assertIn(log, json.loads(created[task])["archivos"])
+if __name__ == "__main__":
+    unittest.main()

@@ -1,4 +1,4 @@
-//! Standalone simulated provider for contract tests without Python (mirrors `chorastra/fake.py`).
+//! Standalone simulated provider for the tests.
 
 use std::fs::{self, File};
 use std::io::{Read, Write, stdin, stdout};
@@ -20,7 +20,7 @@ fn self_exe() -> PathBuf {
     std::env::current_exe().unwrap_or_else(|_| PathBuf::from("chorastra"))
 }
 
-/// Run the simulated provider with stdin as prompt and print the same output as `chorastra/fake.py`.
+/// Run the simulated provider with stdin as prompt.
 pub fn run(behavior: &str) -> ExitCode {
     if behavior == "sleep60" {
         sleep(Duration::from_secs(60));

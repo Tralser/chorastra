@@ -33,14 +33,8 @@ EXPECTED_DIRS = frozenset({"bin"})
 
 
 def project_version(root: Path = ROOT) -> str:
-    """Return the package version after verifying `pyproject.toml` and `rust/Cargo.toml` match."""
-    py_ver = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
-    rs_ver = tomllib.loads((root / "rust" / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
-    if not isinstance(py_ver, str) or not py_ver:
-        raise SystemExit("Version is missing in pyproject.toml.")
-    if py_ver != rs_ver:
-        raise SystemExit(f"Version mismatch: pyproject.toml has {py_ver!r}, rust/Cargo.toml has {rs_ver!r}.")
-    return py_ver
+    """The version of `rust/Cargo.toml`, which the installer also carries."""
+    return tomllib.loads((root / "rust" / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
 
 
 def cargo_exe() -> str:
@@ -214,7 +208,6 @@ def build(
     """Create the Windows distribution folder and verify its exact closed contents."""
     if sys.platform != "win32":
         raise SystemExit("This build runs on Windows only.")
-    project_version(root)
     if out.exists():
         if not _is_previous_build(out):
             raise SystemExit(f"{out} exists and is not a previous Chorastra build.")
@@ -241,10 +234,7 @@ def build(
     shutil.copy2(license_file, out / "LICENSE")
     (out / "THIRD_PARTY_NOTICES.txt").write_text(notices, encoding="utf-8", newline="\r\n")
 
-    if str(root) not in sys.path:
-        sys.path.insert(0, str(root))
-    from chorastra.app import write_icon
-    write_icon(out / "chorastra.ico")
+    shutil.copy2(root / "rust" / "assets" / "chorastra.ico", out / "chorastra.ico")
 
     verify_folder(out)
     return out
