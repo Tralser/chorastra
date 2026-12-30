@@ -199,7 +199,8 @@ class ContractTests(unittest.TestCase):
     def test_every_http_route_is_covered_by_the_black_box_suite(self):
         from blackbox.test_http_routes import ROUTES
         self.assertEqual(set(ui_routes.GET_ROUTES) - set(ROUTES["GET"]), set())
-        self.assertEqual(set(ui_routes.POST_ROUTES) - set(ROUTES["POST"]), set())
+        self.assertEqual(set(ui_routes.POST_ROUTES) - set(ROUTES["POST"]), {"/api/app-restart"},
+                         "only the Python app restarts itself, and test_app covers it")
 
 
 if __name__ == "__main__":

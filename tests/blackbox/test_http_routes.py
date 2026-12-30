@@ -21,7 +21,7 @@ ROUTES = {
         /api/metrics /api/compare /api/duel /api/similar /api/today /api/backup /api/task/T-0""".split(),
     "POST": """/api/context /api/ficha /api/compaction /api/project /api/templates /api/chat /api/settings
         /api/model-preference /api/project-init /api/provider-setup /api/fork /api/ask /api/later /api/today /api/backup /api/agent /api/run
-        /api/approve-plan /api/plan/edit /api/apply /api/undo /api/pruebas /api/checks /api/app-restart /api/discard
+        /api/approve-plan /api/plan/edit /api/apply /api/undo /api/pruebas /api/checks /api/discard
         /api/memory /api/cancel /api/verdict /api/image /api/attach /api/project-bundle/import""".split(),
 }
 MODEL, RIVAL = "bb-local", "bb-rival"
@@ -326,7 +326,6 @@ class HttpRoutesTests(unittest.TestCase):
         self.post("/api/provider-setup", action="language", language="es")
         self.assertEqual(self.get("/api/provider-setup")["language"], "es")
         self.post("/api/provider-setup", action="language", language="en")
-        self.post("/api/app-restart", 400)
         code, page, _ = http_request(self.url, "/")
         self.assertEqual(code, 200)
         self.assertIn(b"Chorastra", page)
