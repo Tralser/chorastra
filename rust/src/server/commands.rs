@@ -135,9 +135,22 @@ fn create_own_log(home: &Path) -> io::Result<(PathBuf, File)> {
 fn read_reason(own: &Path, code: i32, texts: &Texts) -> String {
     let raw = fs::read(own).unwrap_or_default();
     let said = String::from_utf8_lossy(&raw);
-    let last = lines(&said).into_iter().rfind(|line| !is_blank(line) && !line.starts_with("warning"));
+    let last = last_error(&said, &texts.with("cli_agent_error", &[("error", "")]));
     let coded = || texts.with("err_command_code", &[("code", &code.to_string())]);
-    first(&last.map_or_else(coded, str::to_owned), 500).to_owned()
+    first(&last.unwrap_or_else(coded), 500).to_owned()
+}
+
+/// The last thing that a command said. An error of an agent takes several lines, and all of them are needed.
+fn last_error(said: &str, label: &str) -> Option<String> {
+    let said: Vec<&str> = lines(said).into_iter().filter(|line| !is_blank(line) && !line.starts_with("warning")).collect();
+    let last = said.last()?;
+    let start = said.iter().rposition(|line| line.trim_start_matches(is_space).starts_with(label.trim_end_matches(is_space)));
+    Some(
+        start.map_or_else(
+            || (*last).to_owned(),
+            |at| said[at..].iter().map(|line| line.trim_matches(is_space)).collect::<Vec<_>>().join(" "),
+        ),
+    )
 }
 
 /// Trim `ui-ask.log` when over limit and append `data` in a single write.
@@ -233,5 +246,13 @@ mod tests {
         ] {
             assert!(!is_own_log_name(other), "{other}");
         }
+    }
+
+    #[test]
+    fn an_error_is_told_whole() {
+        let said = "  a note\r\n  Error: nothing changed. Try\r\n  a larger model.\r\n\r\nwarning: x\n";
+        assert_eq!(last_error(said, "Error: ").as_deref(), Some("Error: nothing changed. Try a larger model."));
+        assert_eq!(last_error("one\ntwo\n", "Error: ").as_deref(), Some("two"));
+        assert_eq!(last_error("\n", "Error: "), None);
     }
 }
