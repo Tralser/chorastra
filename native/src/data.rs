@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::acts;
 use crate::api::{self, Surroundings, later, requests, streams};
@@ -22,6 +22,8 @@ use crate::server::access::AccessCache;
 use crate::server::later::LaterSender;
 use crate::server::live::Live;
 use crate::server::readiness::LocalReadiness;
+use crate::session::Session;
+use crate::system;
 
 const EVERY: Duration = Duration::from_millis(1200);
 /// While somebody answers, what they write is read more often.
@@ -348,7 +350,67 @@ pub struct Shown {
     pub later: Vec<Later>,
     /// The templates of the open project.
     pub templates: Vec<Template>,
+    /// Whom the user chose last in the open project, for each way of working.
+    pub remembered: Map<String, Value>,
     pub trouble: Option<String>,
+}
+
+/// How to tell that something ended, as the user wants it, and the chat that they asked for from there.
+#[derive(Default)]
+pub struct Bell {
+    /// Over the other programs, while the user is in one of them.
+    pub tells: AtomicBool,
+    /// With the note of whoever answered.
+    pub sings: AtomicBool,
+    /// The window had the keyboard the last time that it was drawn, which it is not while it is minimized.
+    pub is_here: AtomicBool,
+    pressed: Mutex<Option<(String, String)>>,
+}
+
+impl Bell {
+    /// The chat of the notice that was pressed.
+    pub fn answered(&self) -> Option<(String, String)> {
+        self.pressed.lock().ok()?.take()
+    }
+
+    fn is_on(&self) -> bool {
+        self.tells.load(Ordering::Relaxed) || self.sings.load(Ordering::Relaxed)
+    }
+
+    /// Tell what is not being done any more.
+    fn ring(self: &Arc<Self>, texts: &'static Texts, before: &[Busy], shown: &Shown, wake: &Arc<dyn Fn() + Send + Sync>) {
+        let ended: Vec<&Busy> = before.iter().filter(|one| !shown.today.working.iter().any(|now| now.task == one.task)).collect();
+        if ended.is_empty() {
+            return;
+        }
+        if self.sings.load(Ordering::Relaxed) {
+            let lines = crate::score::voices(&shown.turns);
+            let line = |who: &str| lines.iter().position(|name| name == who).map_or(2, |at| crate::score::line_of(at, lines.len()));
+            let notes: Vec<_> = ended.iter().enumerate().map(|(at, one)| (line(&one.who), at as f32 * 0.12)).collect();
+            system::play(crate::song::song(&notes));
+        }
+        let is_away = system::is_elsewhere(self.is_here.load(Ordering::Relaxed));
+        if !self.tells.load(Ordering::Relaxed) || !is_away {
+            return;
+        }
+        let mut told: Vec<&str> = Vec::new();
+        for one in ended {
+            // Several may answer the same question.
+            if told.contains(&one.task.as_str()) {
+                continue;
+            }
+            told.push(&one.task);
+            let need = shown.today.waiting.iter().find(|todo| todo.task == one.task);
+            let ending = need.map_or_else(|| texts.get("complete").to_owned(), |todo| crate::agenda::about(texts, &todo.need));
+            let (bell, wake, place) = (Arc::clone(self), Arc::clone(wake), one.place.clone());
+            system::notify(format!("Chorastra: {ending}"), one.text.chars().take(140).collect(), move || {
+                if let Ok(mut pressed) = bell.pressed.lock() {
+                    *pressed = Some(place);
+                }
+                wake();
+            });
+        }
+    }
 }
 
 pub struct Reader {
@@ -358,6 +420,9 @@ pub struct Reader {
     home: PathBuf,
     wake: Arc<dyn Fn() + Send + Sync>,
     pub is_hidden: Arc<AtomicBool>,
+    pub bell: Arc<Bell>,
+    /// What each client said of its account.
+    pub access: Arc<AccessCache>,
     /// It sends what was left for later, while the window is open.
     pub later: Arc<LaterSender>,
 }
@@ -375,14 +440,15 @@ impl Reader {
         let (place, wake, is_hidden) =
             (Arc::clone(&shown), Arc::new(wake) as Arc<dyn Fn() + Send + Sync>, Arc::new(AtomicBool::new(false)));
         let (own, wakes, hidden) = (home.clone(), Arc::clone(&wake), Arc::clone(&is_hidden));
-        let access = Arc::new(AccessCache::default());
+        let (access, bell) = (Arc::new(AccessCache::default()), Arc::new(Bell::default()));
+        let (known, rung) = (Arc::clone(&access), Arc::clone(&bell));
         let later = LaterSender::start(home.clone(), Arc::clone(&access));
         std::thread::spawn(move || {
             crate::db::prepare_home(&own);
             let live = Live::new(&own, Arc::new(LocalReadiness::default()), Arc::clone(&access));
-            keep_reading(&Around { home: own, access, live }, &asked, &place, &*wakes, &hidden);
+            keep_reading(&Around { home: own, access, live }, &asked, &place, &wakes, &hidden, &rung);
         });
-        Self { shown, asked: sender, home, wake, is_hidden, later }
+        Self { shown, asked: sender, home, wake, is_hidden, bell, access: known, later }
     }
 
     pub fn shown(&self) -> Arc<Shown> {
@@ -411,13 +477,15 @@ fn keep_reading(
     around: &Around,
     asked: &Receiver<Option<(String, String)>>,
     place: &Mutex<Arc<Shown>>,
-    wake: &dyn Fn(),
+    wake: &Arc<dyn Fn() + Send + Sync>,
     hidden: &AtomicBool,
+    bell: &Arc<Bell>,
 ) {
     let (mut open, mut last, mut voices, mut today, mut voices_at) = (None, None::<Shown>, Vec::new(), Today::default(), None::<Instant>);
-    let mut steps = Steps::new();
+    let (mut steps, mut today_at) = (Steps::new(), Instant::now());
     loop {
-        if voices_at.is_none_or(|at| at.elapsed() > VOICES_EVERY) && !(hidden.load(Ordering::Relaxed) && voices_at.is_some()) {
+        let is_quiet = hidden.load(Ordering::Relaxed) && !bell.is_on(); // a hidden window still tells what ends
+        if voices_at.is_none_or(|at| at.elapsed() > VOICES_EVERY) && !(is_quiet && voices_at.is_some()) {
             // The chats do not wait for the first reading, which asks the local models whether they are there.
             if last.is_some() {
                 around.live.heartbeat();
@@ -425,8 +493,14 @@ fn keep_reading(
                 today = today_of(around);
                 voices_at = Some(Instant::now());
             }
+        } else if bell.is_on() && !today.working.is_empty() && today_at.elapsed() > EVERY {
+            (today, today_at) = (today_of(around), Instant::now()); // so that the end is told at once
         }
         let now = Shown { voices: voices.clone(), today: today.clone(), ..look(around, &mut open, &mut steps) };
+        if bell.is_on() && now.is_read {
+            let before = last.as_ref().map(|last| last.today.working.as_slice()).unwrap_or_default();
+            bell.ring(Texts::of(crate::config::language(&around.home)), before, &now, wake);
+        }
         let is_first = last.is_none();
         let is_lively = now.turns.iter().any(Turn::is_working);
         if last.as_ref() != Some(&now) {
@@ -488,9 +562,16 @@ fn look(around: &Around, open: &mut Option<(String, String)>, steps: &mut Steps)
     let edits = open.as_ref().is_some_and(|(project, _)| {
         permissions::read(&around.home).is_some_and(|rules| permissions::of(&rules, project)["modo"] == "edicion")
     });
+    let remembered = session.as_ref().zip(open.as_ref()).and_then(|(session, (project, _))| remembered(session, project));
     let templates = session.zip(open.as_ref()).and_then(|(session, (project, _))| api::templates::list(&session, project).ok());
     let templates = templates.map(|list| templates_of(&list)).unwrap_or_default();
-    Shown { is_read: true, chats, away, open: open.clone(), edits, turns, later, templates, trouble, ..Shown::default() }
+    let remembered = remembered.unwrap_or_default();
+    Shown { is_read: true, chats, away, open: open.clone(), edits, turns, later, templates, remembered, trouble, ..Shown::default() }
+}
+
+fn remembered(session: &Session, project: &str) -> Option<Map<String, Value>> {
+    let rows = session.db.query("SELECT mode, selection FROM project_model_preferences WHERE project=?", &[project.into()]).ok()?;
+    Some(rows.iter().filter_map(|row| Some((row[0].text().to_owned(), serde_json::from_str(row[1].text()).ok()?))).collect())
 }
 
 fn today_of(around: &Around) -> Today {

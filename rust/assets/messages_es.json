@@ -2943,7 +2943,6 @@
   "message_options": "Más opciones del mensaje",
   "commit_in_git": "Guardar en Git",
   "project_tests_about": "Dice si el proyecto sigue funcionando. Se ejecuta en la copia cuando un agente termina, y cuando tú lo pides. No gasta tokens.",
-  "paid_plans_about": "Usa tus propias suscripciones oficiales. Vale para toda la aplicación.",
   "later_now": "Enviar ahora",
   "later_cancel": "No enviar",
   "later_retry": "Reintentar",
@@ -3077,5 +3076,16 @@
   "combine_with_hint": "Una IA junta las respuestas y explica cómo resuelve lo que se contradice.",
   "fix_answer": "Corregir la respuesta",
   "fix_answer_hint": "Prepara el mensaje para quien respondió. Lo envías tú.",
-  "fix_answer_prompt": "Corrige tu respuesta con lo que dice la revisión. Si la revisión se equivoca en algo, dilo."
+  "fix_answer_prompt": "Corrige tu respuesta con lo que dice la revisión. Si la revisión se equivoca en algo, dilo.",
+  "program_settings": "Ajustes de Chorastra",
+  "brief_waits": "Hay una ficha más nueva que deja fuera parte de la actual. ¿Quieres usarla?",
+  "brief_update_about": "Añade lo que pasó en los chats desde la última vez.",
+  "health_fine_one": "{count} comprobación correcta",
+  "health_fine_other": "{count} comprobaciones correctas",
+  "notify_from_afar": "Avisarme cuando termine algo mientras uso otro programa",
+  "work_in_folder": "Trabajar en {folder}",
+  "model_unused": "Sueles elegir {models}, pero ahora no se puede: {reason}.",
+  "test_time_limit": "Pueden tardar",
+  "choose_other_folder": "Elegir otra carpeta…",
+  "backup_restored": "Todo está como en ese momento. En la lista queda una copia de cómo estaba antes."
 }

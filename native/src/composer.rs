@@ -1,8 +1,9 @@
 //! Where a question is written, and who will answer it.
 
 use std::cmp::Ordering;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+use eframe::egui::menu::menu_custom_button;
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{
@@ -11,7 +12,7 @@ use eframe::egui::{
     WidgetType, popup_above_or_below_widget, vec2,
 };
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::acts::{Attachment, Question, SCOPES, Terms, When};
 use crate::ahead::{self, Ahead};
@@ -53,6 +54,12 @@ pub struct Draft {
     pub terms: Terms,
     /// What is being named with an @.
     pub naming: Option<Naming>,
+    /// Who answers was chosen here. Until then, it is whoever the user chose last for the same way of working.
+    is_own: bool,
+    /// The way of working that this was decided for.
+    mode: &'static str,
+    /// Why the one of the last time is not chosen now.
+    unused: Option<(Vec<String>, &'static str)>,
 }
 
 /// Something that the message names with an @, while it is being written.
@@ -185,16 +192,81 @@ impl Draft {
         self.terms.auditor.is_some() && !self.is_plan && !self.is_council && self.folder.is_none()
     }
 
-    /// What the program has to know to tell what goes with the message and what it costs.
-    pub fn about(&self, project: &str, session: &str, shown: &Shown, chosen: Option<&str>) -> Value {
-        let is_agent = self.folder.is_some() && !self.is_plan;
-        let mode = match () {
+    /// The way of working, as the program calls it.
+    pub fn mode(&self) -> &'static str {
+        match () {
             () if self.is_plan => "plan",
-            () if is_agent => "agente",
+            () if self.folder.is_some() => "agente",
             () if self.is_audited() => "audit",
             () if self.is_council => "council",
             () => "chat",
-        };
+        }
+    }
+
+    /// Who answers, as the program remembers it.
+    pub fn choice(&self) -> Value {
+        let (auditor, auditor_model) = self.terms.auditor.clone().filter(|_| self.is_audited()).unwrap_or_default();
+        json!({"providers": self.to, "model": self.model, "auditor": auditor, "auditor_model": auditor_model})
+    }
+
+    /// Who answers is what the user wants here, whatever they chose before.
+    pub fn own(&mut self) {
+        (self.is_own, self.mode, self.unused) = (true, self.mode(), None);
+    }
+
+    /// Choose whoever the user chose the last time, if they can answer.
+    pub fn recall(&mut self, remembered: &Map<String, Value>, voices: &[Voice]) {
+        if voices.is_empty() {
+            return; // nobody is known yet
+        }
+        let mode = self.mode();
+        if self.mode != mode {
+            (self.mode, self.is_own) = (mode, false);
+        }
+        self.unused = None;
+        let Some(choice) = remembered.get(mode).filter(|_| !self.is_own && self.editing.is_none()) else { return };
+        let model = choice["model"].as_str().unwrap_or_default();
+        let names = choice["providers"].as_array().into_iter().flatten().filter_map(Value::as_str);
+        let (mut able, mut unable, mut why) = (Vec::new(), Vec::new(), "");
+        for name in names {
+            let trouble = match voices.iter().find(|voice| voice.name == name) {
+                None => Some("model_pref_offline"),
+                Some(voice) if voice.trouble.is_some() => voice.trouble,
+                Some(voice) if voice.left == Some(0.0) => Some("model_pref_quota"),
+                Some(voice) if !model.is_empty() && !voice.models.iter().any(|one| one == model) => Some("model_pref_variant"),
+                Some(voice) if self.terms.is_work() && voice.is_paid => Some("model_pref_policy"),
+                Some(_) => None,
+            };
+            match trouble {
+                None => able.push(name.to_owned()),
+                Some(trouble) => (unable.push(name.to_owned()), why = trouble).1,
+            }
+        }
+        self.is_council = able.len() > 1 && matches!(mode, "agente") || mode == "council";
+        self.model = if able.len() == 1 { model.to_owned() } else { String::new() };
+        self.to = able;
+        self.unused = Some((unable, why)).filter(|(names, _)| !names.is_empty());
+    }
+
+    /// Leave out those who cannot do what is asked.
+    pub fn fit(&mut self, voices: &[Voice]) {
+        if voices.is_empty() {
+            return;
+        }
+        if self.folder.is_some() && !self.is_plan {
+            self.to.retain(|name| voices.iter().any(|voice| voice.is_agent && voice.name == *name));
+        }
+        if self.terms.is_work() {
+            let is_local = |name: &String| voices.iter().any(|voice| !voice.is_paid && voice.name == *name);
+            self.to.retain(is_local);
+            self.terms.auditor = self.terms.auditor.take().filter(|(name, _)| is_local(name));
+        }
+    }
+
+    /// What the program has to know to tell what goes with the message and what it costs.
+    pub fn about(&self, project: &str, session: &str, shown: &Shown, chosen: Option<&str>) -> Value {
+        let mode = self.mode();
+        let is_agent = mode == "agente";
         let mut to = self.to.clone();
         if is_agent && to.is_empty() {
             to.extend(next_agent(&shown.voices, self.terms.is_work()).map(|voice| voice.name.clone()));
@@ -256,6 +328,7 @@ impl Draft {
         if !self.models(voices).contains(&self.model) {
             self.model.clear();
         }
+        self.own();
     }
 
     /// Start a message for one of them, without a plan or a folder. What was written before stays above it.
@@ -267,6 +340,7 @@ impl Draft {
         self.to = vec![to.to_owned()];
         self.model.clear();
         self.insert(text);
+        self.own();
     }
 
     pub fn stop_editing(&mut self) {
@@ -383,6 +457,8 @@ pub struct Composer<'a> {
     /// What the question will cost, when it has to be accepted before.
     pub cost: Option<(&'a str, &'a str)>,
     pub ahead: &'a Ahead,
+    /// Where the agents of the project worked the last time.
+    pub folder: Option<&'a Path>,
 }
 
 /// The field of the message, to give it the keyboard.
@@ -393,14 +469,7 @@ pub fn field() -> Id {
 impl Composer<'_> {
     pub fn show(&self, ui: &mut Ui, draft: &mut Draft) -> Option<Act> {
         let mut act = None;
-        if draft.folder.is_some() && !draft.is_plan && !self.shown.voices.is_empty() {
-            draft.to.retain(|name| self.shown.voices.iter().any(|voice| voice.is_agent && voice.name == *name));
-        }
-        if draft.terms.is_work() && !self.shown.voices.is_empty() {
-            let is_local = |name: &String| self.shown.voices.iter().any(|voice| !voice.is_paid && voice.name == *name);
-            draft.to.retain(is_local);
-            draft.terms.auditor = draft.terms.auditor.take().filter(|(name, _)| is_local(name));
-        }
+        draft.fit(&self.shown.voices);
         let is_dropping = ui.input(|input| !input.raw.hovered_files.is_empty());
         // Enter sends, and with Shift it starts a new line.
         let is_writing = ui.memory(|memory| memory.has_focus(field()));
@@ -507,6 +576,11 @@ impl Composer<'_> {
         let say = |ui: &mut Ui, said: String| {
             ui.add(Label::new(RichText::new(said).font(look::text(14.0)).color(self.sky.muted)).wrap());
         };
+        if let Some((names, why)) = &draft.unused {
+            let names: Vec<String> = names.iter().map(|name| name_of(name)).collect();
+            say(ui, self.texts.with("model_unused", &[("models", &names.join(", ")), ("reason", self.texts.get(why))]));
+            ui.add_space(4.0);
+        }
         if let Some(earlier) = self.ahead.earlier() {
             let word = |name: &str| earlier[name].as_str().unwrap_or_default();
             let who: Vec<String> = earlier["providers"].as_array().into_iter().flatten().filter_map(Value::as_str).map(name_of).collect();
@@ -737,16 +811,36 @@ impl Composer<'_> {
                 act = Some(Act::Choose(system::Wanted::Files));
             }
         }
-        let folder = draft.folder.as_ref().map(|folder| (folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy(), folder));
+        let folder = draft.folder.clone();
+        let folder = folder.as_ref().map(|folder| (folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy(), folder));
         if system::HAS_DIALOGS || folder.is_some() {
             let label = folder.as_ref().map_or(self.texts.get("choose_folder_cap").into(), |(name, _)| {
                 format!("{}: {name}", capital(self.texts.get("cmd_field_folder")))
             });
-            let choose = ui.add_enabled(system::HAS_DIALOGS, quiet(&label)).on_hover_cursor(CursorIcon::PointingHand);
             let about = self.texts.get("agent_folder_tooltip");
             let about = folder.as_ref().map_or(about.to_owned(), |(_, path)| format!("{about}\n{}", path.display()));
-            if choose.on_hover_text(about).clicked() {
-                act = Some(Act::Choose(system::Wanted::Folder));
+            // The folder where the project was the last time is one press away.
+            if let Some(known) = self.folder.filter(|_| folder.is_none()) {
+                let name = known.file_name().unwrap_or(known.as_os_str()).to_string_lossy();
+                let menus = Menus { sky: *self.sky, texts: self.texts };
+                let menu = menu_custom_button(ui, quiet(&label), |ui| {
+                    menus.wear(ui);
+                    let is_known = menus.item(ui, &self.texts.with("work_in_folder", &[("folder", &name)]), "");
+                    let is_other = system::HAS_DIALOGS && menus.item(ui, self.texts.get("choose_other_folder"), "");
+                    if is_known || is_other {
+                        ui.close_menu();
+                    }
+                    (is_known, is_other)
+                });
+                menu.response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(about);
+                let (is_known, is_other) = menu.inner.unwrap_or_default();
+                draft.folder = is_known.then(|| known.to_owned());
+                act = act.or(is_other.then_some(Act::Choose(system::Wanted::Folder)));
+            } else {
+                let choose = ui.add_enabled(system::HAS_DIALOGS, quiet(&label)).on_hover_cursor(CursorIcon::PointingHand);
+                if choose.on_hover_text(about).clicked() {
+                    act = Some(Act::Choose(system::Wanted::Folder));
+                }
             }
         }
         if folder.is_some() && self.remove(ui, self.texts.get("agent_folder")) {
@@ -1093,6 +1187,37 @@ mod tests {
     use super::{audited, field, look, moments, name_at};
 
     #[test]
+    fn a_new_message_is_for_whoever_was_chosen_last_if_they_can_answer() {
+        let voice =
+            |name: &str, trouble| Voice { name: name.into(), is_agent: true, trouble, models: vec!["m".into()], ..Voice::default() };
+        let voices = [voice("a", None), voice("b", Some("access_signed_out")), voice("c", None)];
+        let choice = |names: &[&str], model: &str| serde_json::json!({"providers": names, "model": model});
+        let kept = [
+            ("chat".to_owned(), choice(&["a"], "m")),
+            ("council".to_owned(), choice(&["a", "b", "c"], "")),
+            ("agente".to_owned(), choice(&["b"], "")),
+        ];
+        let kept = kept.into_iter().collect();
+        let mut draft = Draft::default();
+        draft.recall(&kept, &[]);
+        assert!(draft.to.is_empty());
+        draft.recall(&kept, &voices);
+        assert_eq!((draft.to.join(" "), draft.model.as_str()), ("a".into(), "m"));
+        draft.press("c");
+        draft.own();
+        draft.recall(&kept, &voices);
+        assert_eq!(draft.to, ["c"]);
+        // Another way of working has its own.
+        draft.set_council(true);
+        draft.recall(&kept, &voices);
+        assert_eq!((draft.to.join(" "), draft.unused.as_ref().map(|(names, _)| names.join(" "))), ("a c".into(), Some("b".into())));
+        draft.set_council(false);
+        draft.folder = Some("garden".into());
+        draft.recall(&kept, &voices);
+        assert!(draft.to.is_empty() && draft.unused.is_some() && !draft.is_council);
+    }
+
+    #[test]
     fn a_name_starts_with_its_sign_after_a_space() {
         assert_eq!(name_at("see @di", 7), Some((4, "di".into())));
         assert_eq!(name_at("@", 1), Some((0, String::new())));
@@ -1110,7 +1235,8 @@ mod tests {
             let mut act = None;
             let _ = ctx.run(RawInput { events, focused: true, ..RawInput::default() }, |ctx| {
                 let (sky, texts, ahead) = (&look::SKIES[0], Texts::of("en"), &Ahead::default());
-                let composer = Composer { sky, texts, shown: &shown, locals: &[], is_sending: false, notice: None, cost: None, ahead };
+                let composer =
+                    Composer { sky, texts, shown: &shown, locals: &[], is_sending: false, notice: None, cost: None, ahead, folder: None };
                 CentralPanel::default().show(ctx, |ui| act = composer.show(ui, &mut draft));
             });
             if let Some(word) = found {
@@ -1176,6 +1302,7 @@ mod tests {
                     notice: None,
                     cost: None,
                     ahead: &Ahead::default(),
+                    folder: None,
                 };
                 CentralPanel::default().show(ctx, |ui| act = composer.show(ui, &mut draft));
             });
@@ -1202,7 +1329,8 @@ mod tests {
             let output = ctx.run(RawInput { events, focused: true, ..RawInput::default() }, |ctx| {
                 let (sky, texts) = (&look::SKIES[0], Texts::of("en"));
                 let ahead = &Ahead::default();
-                let composer = Composer { sky, texts, shown: &shown, locals: &[], is_sending: false, notice: None, cost: None, ahead };
+                let composer =
+                    Composer { sky, texts, shown: &shown, locals: &[], is_sending: false, notice: None, cost: None, ahead, folder: None };
                 CentralPanel::default().show(ctx, |ui| act = composer.show(ui, &mut draft));
             });
             assert!(look::is_focus_drawn(&output));

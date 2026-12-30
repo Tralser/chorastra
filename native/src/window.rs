@@ -23,13 +23,16 @@ use crate::compaction::CompactionState;
 use crate::composer::{self, Act, Composer, Draft, audited};
 use crate::data::{Answer, Away, Chat, Later, Plan, Reader, Shown, State, Turn, Verdict, Voice};
 use crate::groups::{self, Pick};
+use crate::home;
+use crate::kept::Kept;
 use crate::look::{self, SKIES, Sky};
 use crate::menus::Menus;
 use crate::messages::Texts;
 use crate::planning::{self, Planning};
-use crate::project::{self, Page};
+use crate::project::{self, Page, View};
 use crate::quotas::{self, Quotas};
 use crate::reviews::{Decision, Review};
+use crate::settings::{self, Part, Settings};
 use crate::{prose, score, system};
 
 /// Lines longer than this tire the eye.
@@ -73,6 +76,10 @@ enum About {
     LookIn((String, String)),
     /// Something about the summary of a chat.
     Compact((String, String), String),
+    /// Something of the settings of the whole program.
+    Settings(Part),
+    /// The brief, the folder or the copy of a project, and what was being done with it.
+    Home(String, &'static str),
     Other,
 }
 
@@ -126,6 +133,7 @@ enum Filing {
 enum Hall {
     Today,
     Quotas(Quotas),
+    Settings(Box<Settings>),
 }
 
 /// What was pressed in the name of a project.
@@ -234,6 +242,9 @@ struct Window {
     /// The summary of the chat that is open.
     shrinking: ((String, String), Shrinking),
     summaries: Arc<CompactionState>,
+    kept: Kept,
+    /// A new user was already shown where to begin.
+    is_welcomed: bool,
 }
 
 pub fn open() -> eframe::Result {
@@ -247,11 +258,14 @@ pub fn open() -> eframe::Result {
     let made = move |creation: &eframe::CreationContext| -> Result<Box<dyn eframe::App>, _> {
         let ctx = creation.egui_ctx.clone();
         look::letters(&ctx);
-        let sky = SKIES[0];
+        let kept = Kept::read(&home);
+        let sky = SKIES.into_iter().find(|sky| sky.name == kept.word("sky")).unwrap_or(SKIES[0]);
         sky.wear(&ctx);
         let texts = Texts::of(crate::config::language(&home));
         let reader = Reader::start(home, move || ctx.request_repaint());
-        Ok(Box::new(Window::new(reader, texts, sky)))
+        reader.bell.tells.store(kept.is_on(settings::TELLS), Ordering::Relaxed);
+        reader.bell.sings.store(kept.is_on(settings::SINGS), Ordering::Relaxed);
+        Ok(Box::new(Window::new(reader, texts, sky, kept)))
     };
     eframe::run_native("chorastra-native", options, Box::new(made))
 }
@@ -260,6 +274,17 @@ impl eframe::App for Window {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         let shown = self.reader.shown();
         self.reader.is_hidden.store(ctx.input(|input| input.viewport().minimized.unwrap_or_default()), Ordering::Relaxed);
+        let is_here = ctx.input(|input| input.viewport().focused.unwrap_or(input.focused));
+        self.reader.bell.is_here.store(is_here, Ordering::Relaxed);
+        if is_here {
+            system::remember_window();
+        }
+        if let Some((project, session)) = self.reader.bell.answered() {
+            self.visit(&project, &session);
+        }
+        if shown.is_read && !std::mem::replace(&mut self.is_welcomed, true) && shown.chats.is_empty() && shown.away.is_empty() {
+            self.open_settings(true);
+        }
         self.hear();
         self.gather(ctx, &shown);
         let side = Frame::none().fill(self.sky.side).inner_margin(Margin { left: 14.0, right: 8.0, top: 16.0, bottom: 12.0 });
@@ -289,7 +314,7 @@ impl eframe::App for Window {
 }
 
 impl Window {
-    fn new(reader: Reader, texts: &'static Texts, sky: Sky) -> Self {
+    fn new(reader: Reader, texts: &'static Texts, sky: Sky, kept: Kept) -> Self {
         Self {
             reader,
             texts,
@@ -318,6 +343,8 @@ impl Window {
             is_ahead_open: false,
             shrinking: Default::default(),
             summaries: Arc::default(),
+            kept,
+            is_welcomed: false,
         }
     }
 
@@ -460,7 +487,10 @@ impl Window {
                     naming.receive(&word, &found);
                 }
             }
-            (Ok(Reply::Folder(folder)), About::LookIn(place)) => self.drafts.entry(place).or_default().terms.looks_in = Some(folder),
+            (Ok(Reply::Folder(folder)), About::LookIn(place)) => {
+                self.kept.keep_folder(&place.0, &folder);
+                self.drafts.entry(place).or_default().terms.looks_in = Some(folder);
+            }
             (said, About::Compact(place, action)) => {
                 let found = match said {
                     Ok(Reply::Told(found)) => Ok(found),
@@ -487,6 +517,7 @@ impl Window {
                 self.notice = Some(refused.join("\n")).filter(|refused| !refused.is_empty());
             }
             (Ok(Reply::Folder(folder)), About::Draft(place)) => {
+                self.kept.keep_folder(&place.0, &folder);
                 self.drafts.entry(place).or_default().folder = Some(folder);
                 self.notice = None;
             }
@@ -502,7 +533,6 @@ impl Window {
             }
             (Err(why), About::Review(task)) => self.reviews.entry(task).or_default().fail(why),
             (Ok(Reply::Rules(rules, refused)), About::Page(project)) => {
-                self.texts = Texts::of(rules.language);
                 if let Some(page) = self.page.as_mut().filter(|page| page.project == project) {
                     page.receive(*rules, &refused);
                 }
@@ -511,6 +541,20 @@ impl Window {
                 Some(page) => page.fail(why),
                 None => self.notice = Some(why),
             },
+            (said, About::Settings(part)) => {
+                let found = match said {
+                    Ok(Reply::Told(found)) => Ok(found),
+                    Ok(_) => return,
+                    Err(why) => Err(why),
+                };
+                if let Some(language) = found.as_ref().ok().filter(|_| part == Part::Setup).and_then(|found| found["language"].as_str()) {
+                    self.texts = Texts::of(if language == "es" { "es" } else { "en" });
+                }
+                if let Some(Hall::Settings(settings)) = &mut self.hall {
+                    settings.receive(part, found);
+                }
+            }
+            (said, About::Home(project, what)) => self.settle(&project, what, said),
             (said, About::Quotas) => {
                 if let Some(Hall::Quotas(quotas)) = &mut self.hall {
                     quotas.is_reading = false;
@@ -641,9 +685,144 @@ impl Window {
         }
         self.close_page();
         self.hall = None;
-        self.page = Some(Page::new(project));
+        let mut page = Page::new(project);
+        page.home.folder = self.kept.folder(project);
+        let has_folder = page.home.folder.is_some();
+        self.page = Some(page);
         let name = project.to_owned();
         self.act(About::Page(name.clone()), move |home| acts::rules(home, &name));
+        if has_folder {
+            self.at_home(project, home::Act::Check);
+        }
+    }
+
+    /// What came of something about the brief, the folder or the copy of a project.
+    fn settle(&mut self, project: &str, what: &'static str, said: acts::Answer) {
+        if let Ok(Reply::Folder(folder)) = &said {
+            self.kept.keep_folder(project, folder);
+        }
+        let Some(page) = self.page.as_mut().filter(|page| page.project == project) else { return };
+        match said {
+            Err(why) => page.home.fail(why),
+            Ok(Reply::Text(text)) => page.home.read(text),
+            Ok(Reply::Folder(folder)) => {
+                page.home.folder = Some(folder);
+                self.at_home(project, home::Act::Check);
+            }
+            Ok(Reply::Told(done)) => match what {
+                "bundle_exporting" => page.home.pack(done),
+                "bundle_importing" => {
+                    page.home.say(home::imported(self.texts, &done));
+                    let name = project.to_owned();
+                    self.act(About::Page(name.clone()), move |home| acts::rules(home, &name));
+                }
+                "init_applying" => {
+                    let results = done["results"].as_array().map(Vec::as_slice).unwrap_or_default();
+                    let ended = results.iter().filter(|one| one["done"] == true).count().to_string();
+                    let fields = [("done", ended.as_str()), ("total", &results.len().to_string())];
+                    page.home.say(self.texts.with("init_applied_summary", &fields));
+                    page.home.check(done["diagnosis"].clone());
+                }
+                _ => page.home.check(done),
+            },
+            Ok(Reply::Said(said)) => page.home.say(said),
+            Ok(_) => page.home.say(String::new()),
+        }
+    }
+
+    /// Do something with the brief, the folder or the copy of the project whose page is open.
+    fn at_home(&mut self, project: &str, act: home::Act) {
+        let Some(page) = self.page.as_mut().filter(|page| page.project == project) else { return };
+        let (name, folder) = (project.to_owned(), page.home.folder.clone().unwrap_or_default());
+        let what = match &act {
+            home::Act::Version(_) | home::Act::Change(_) => "loading",
+            home::Act::Choose(_) | home::Act::Check => "init_checking",
+            home::Act::Prepare(_) => "init_applying",
+            home::Act::Preview | home::Act::Export(..) => "bundle_exporting",
+            home::Act::Import(_) => "bundle_importing",
+        };
+        page.home.wait(what);
+        self.act(About::Home(name.clone(), what), move |home| match act {
+            home::Act::Change(change) => acts::change(home, &name, change),
+            home::Act::Version(version) => acts::brief_before(home, &name, &version),
+            home::Act::Choose(owner) => {
+                Ok(system::choose(system::Wanted::Folder, owner).into_iter().next().map_or(Reply::Done, Reply::Folder))
+            }
+            home::Act::Check => acts::folder(home, &folder, None),
+            home::Act::Prepare(chosen) => acts::folder(home, &folder, Some(chosen)),
+            home::Act::Preview => acts::preview(home, &name),
+            home::Act::Export(left_out, owner) => acts::pack(home, &name, &left_out, owner),
+            home::Act::Import(owner) => acts::unpack(home, &name, owner),
+        });
+    }
+
+    /// The settings of the whole program. A new user comes here first.
+    fn open_settings(&mut self, is_first: bool) {
+        self.open_hall(Hall::Settings(Box::new(Settings::new(is_first))));
+        self.set_up(None);
+        self.settle_copies(None);
+        self.check_health(None);
+    }
+
+    fn wait_in_settings(&mut self, part: Part) {
+        if let Some(Hall::Settings(settings)) = &mut self.hall {
+            settings.wait(part);
+        }
+    }
+
+    fn set_up(&mut self, change: Option<Value>) {
+        self.wait_in_settings(Part::Setup);
+        let access = Arc::clone(&self.reader.access);
+        self.act(About::Settings(Part::Setup), move |home| acts::set_up(home, &access, change));
+    }
+
+    fn settle_copies(&mut self, change: Option<Value>) {
+        self.wait_in_settings(Part::Copies);
+        self.act(About::Settings(Part::Copies), move |home| acts::copies(home, change));
+    }
+
+    fn check_health(&mut self, decided: Option<(i64, bool)>) {
+        self.wait_in_settings(Part::Health);
+        self.act(About::Settings(Part::Health), move |home| acts::health(home, decided));
+    }
+
+    fn set_program(&mut self, ctx: &egui::Context, act: settings::Act, shown: &Shown) {
+        match act {
+            settings::Act::SetUp(change) => self.set_up(change),
+            settings::Act::Copy(change) => {
+                if let Some(Hall::Settings(settings)) = &mut self.hall {
+                    settings.promise(if change["action"] == "now" { "backup_done" } else { "backup_restored" });
+                }
+                self.settle_copies(Some(change));
+            }
+            settings::Act::Health => self.check_health(None),
+            settings::Act::Memory(id, is_kept) => self.check_health(Some((id, is_kept))),
+            settings::Act::Sky(sky) => self.wear(ctx, sky),
+            settings::Act::Keep(name, is_on) => {
+                self.kept.keep(name, is_on);
+                let bell = &self.reader.bell;
+                let place = if name == settings::SINGS { &bell.sings } else { &bell.tells };
+                place.store(is_on, Ordering::Relaxed);
+                if is_on && name == settings::SINGS {
+                    system::play(crate::song::song(&[(2, 0.0)])); // so that it is known how it sounds
+                }
+            }
+            settings::Act::Browse(page) => crate::commands::app::open(&page),
+            settings::Act::Start => {
+                self.hall = None;
+                if shown.open.is_none() {
+                    self.start_chat(ctx, "general", shown);
+                }
+                look::focus(ctx, composer::field());
+            }
+            settings::Act::Close => self.hall = None,
+        }
+    }
+
+    fn wear(&mut self, ctx: &egui::Context, sky: Sky) {
+        self.sky = sky;
+        self.kept.keep("sky", sky.name);
+        sky.wear(ctx);
     }
 
     fn open_hall(&mut self, hall: Hall) {
@@ -651,7 +830,7 @@ impl Window {
         self.hall = Some(hall);
     }
 
-    /// The page of today or the one of the quotas.
+    /// The page of today, the one of the quotas or the settings.
     fn hall(&mut self, ui: &mut Ui, shown: &Shown) {
         let is_left = ui.memory(|memory| memory.focused().is_none()) && ui.input(|input| input.key_pressed(Key::Escape));
         let locals = score::locals(shown);
@@ -686,6 +865,7 @@ impl Window {
                     if let Some(place) = shown.open.clone() {
                         let draft = self.drafts.entry(place).or_default();
                         (draft.to, draft.model) = (vec![name], String::new());
+                        draft.own();
                     }
                     self.hall = None;
                     look::focus(ui.ctx(), composer::field());
@@ -693,6 +873,12 @@ impl Window {
                 Some(quotas::Act::Close) => self.hall = None,
                 None => {}
             },
+            Some(Hall::Settings(settings)) => {
+                let view = View { sky: &self.sky, texts: self.texts, shown, locals: &locals };
+                if let Some(act) = settings.show(ui, &view, |name| self.kept.is_on(name)) {
+                    self.set_program(&ui.ctx().clone(), act, shown);
+                }
+            }
             None => {}
         }
         if is_left {
@@ -766,6 +952,8 @@ impl Window {
         match act {
             Some(project::Act::Change(change)) => self.change(&project, change),
             Some(project::Act::File(chat, away)) => self.put(&chat, away),
+            Some(project::Act::Home(act)) => self.at_home(&project, act),
+            Some(project::Act::Settings) => self.open_settings(false),
             Some(project::Act::Close) => self.close_page(),
             None if is_left => self.close_page(),
             None => {}
@@ -887,6 +1075,7 @@ impl Window {
 
     fn compose(&mut self, ui: &mut Ui, shown: &Shown, project: &str, session: &str, locals: &[String]) {
         let place = (project.to_owned(), session.to_owned());
+        let folder = self.kept.folder(project);
         let composer = Composer {
             sky: &self.sky,
             texts: self.texts,
@@ -895,10 +1084,30 @@ impl Window {
             is_sending: self.pending.iter().any(|pending| matches!(pending.about, About::Question(_))),
             notice: self.notice.as_deref(),
             ahead: &self.ahead,
+            folder: folder.as_deref(),
             cost: self.cost.as_ref().filter(|cost| cost.place == place).map(|cost| (cost.title.as_str(), cost.preview.as_str())),
         };
         let draft = self.drafts.entry(place.clone()).or_default();
-        match composer.show(ui, draft) {
+        draft.recall(&shown.remembered, &shown.voices);
+        draft.fit(&shown.voices);
+        let before = (draft.mode(), draft.choice());
+        let act = composer.show(ui, draft);
+        let now = (draft.mode(), draft.choice());
+        // Whoever the user chooses is the one of the next chats too, and to leave it to Chorastra forgets them.
+        let is_chosen = if now.0 == before.0 { now.1 != before.1 } else { now.0 == "audit" };
+        if is_chosen && draft.editing.is_none() && !shown.voices.is_empty() {
+            draft.own();
+            let (mode, choice) = now;
+            let is_nobody = draft.to.is_empty();
+            let is_whole = !matches!(mode, "council" | "audit") || draft.to.len() > usize::from(mode == "council");
+            let choice = if is_nobody { Value::Null } else { choice };
+            if is_whole && shown.remembered.get(mode).unwrap_or(&Value::Null) != &choice {
+                let project = project.to_owned();
+                self.act(About::Other, move |home| acts::prefer(home, &project, mode, choice));
+            }
+        }
+        let draft = self.drafts.entry(place.clone()).or_default();
+        match act {
             Some(Act::Send) => match draft.question(project, session, &shown.voices).and_then(|one| audited(one, self.ahead.chosen())) {
                 Ok(question) => {
                     // A local model spends no quota, so there is nothing to accept.
@@ -942,6 +1151,7 @@ impl Window {
                 });
             }
             Some(Act::Name(word)) => {
+                draft.terms.looks_in = draft.terms.looks_in.take().or(folder);
                 let folder = draft.terms.looks_in.clone();
                 self.act(About::Names(place, word.clone()), move |home| acts::names(home, folder.as_deref(), &word));
             }
@@ -1098,6 +1308,14 @@ impl Window {
                 for sky in SKIES {
                     self.sky_button(ui, sky);
                 }
+                ui.add_space(6.0);
+                let is_open = self.page.is_none() && matches!(self.hall, Some(Hall::Settings(_)));
+                let color = if is_open { self.sky.ink } else { self.sky.muted };
+                let label = RichText::new(self.texts.get("settings")).font(look::text(14.5)).color(color);
+                let button = ui.add(Button::new(label).frame(false)).on_hover_cursor(CursorIcon::PointingHand);
+                if button.on_hover_text(self.texts.get("program_settings")).clicked() && !is_open {
+                    self.open_settings(false);
+                }
             });
             self.moons(ui, shown, &score::locals(shown));
             self.restore(ui);
@@ -1204,8 +1422,7 @@ impl Window {
             if worn || response.has_focus() { Stroke::new(2.0_f32, self.sky.star) } else { Stroke::new(1.0_f32, self.sky.line(0.4)) };
         painter.circle_stroke(place.center(), 11.5, edge);
         if response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(name).clicked() {
-            self.sky = sky;
-            sky.wear(ui.ctx());
+            self.wear(ui.ctx(), sky);
         }
     }
 
@@ -1432,7 +1649,12 @@ impl Window {
                 self.look_at(&task);
                 self.act(About::Other, move |home| acts::judge(home, &task, None, true));
             }
-            Some(Pick::SetTests) => self.open_page(project),
+            Some(Pick::SetTests) => {
+                self.open_page(project);
+                if let Some(page) = &mut self.page {
+                    page.show_rules();
+                }
+            }
             None => {}
         }
         for turn in group.iter().filter(|turn| !turn.is_working()) {
@@ -1590,6 +1812,7 @@ impl Window {
                 draft.to = vec![answer.provider.clone()];
                 draft.model.clear();
                 draft.text = [draft.text.trim(), self.texts.get("fix_answer_prompt")].join("\n\n").trim().to_owned();
+                draft.own();
                 look::focus(ui.ctx(), composer::field());
             }
         });
@@ -1614,7 +1837,7 @@ impl Window {
                     let fate = texts.get(if is_kept { "remembered" } else { "discarded_masc" });
                     let said = RichText::new(format!("{} ({fate})", note.text)).font(look::text(14.0)).color(sky.muted);
                     ui.add(Label::new(said).wrap().selectable(true));
-                } else if let Some(is_kept) = project::proposal(ui, &sky, texts, &note.kind, &note.text) {
+                } else if let Some(is_kept) = project::proposal(ui, &sky, texts, &project::kind_of(texts, &note.kind), &note.text) {
                     let id = note.id;
                     self.act(About::Other, move |home| acts::remember(home, id, is_kept));
                 }
@@ -2073,7 +2296,7 @@ mod tests {
     #[test]
     fn typing_after_the_shortcut_leaves_the_chats_with_every_word() {
         let home = std::env::temp_dir().join(format!("chorastra-native-{}", std::process::id()));
-        let mut window = Window::new(Reader::start(home, || {}), Texts::of("en"), SKIES[0]);
+        let mut window = Window::new(Reader::start(home, || {}), Texts::of("en"), SKIES[0], Kept::default());
         let ctx = Context::default();
         look::letters(&ctx);
         let shown = Shown { chats: vec![chat("garden", "Watering plan"), chat("choir", "Plan of concerts")], ..Shown::default() };
@@ -2101,7 +2324,7 @@ mod tests {
     fn a_title_is_written_over_the_old_one() {
         let home = std::env::temp_dir().join(format!("chorastra-native-title-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
-        let mut window = Window::new(Reader::start(home.clone(), || {}), Texts::of("en"), SKIES[0]);
+        let mut window = Window::new(Reader::start(home.clone(), || {}), Texts::of("en"), SKIES[0], Kept::default());
         let ctx = Context::default();
         look::letters(&ctx);
         let shown = Shown { chats: vec![chat("garden", "Watering plan")], ..Shown::default() };
@@ -2129,7 +2352,7 @@ mod tests {
     #[test]
     fn putting_away_the_open_chat_opens_another() {
         let home = std::env::temp_dir().join(format!("chorastra-native-away-{}", std::process::id()));
-        let mut window = Window::new(Reader::start(home, || {}), Texts::of("en"), SKIES[0]);
+        let mut window = Window::new(Reader::start(home, || {}), Texts::of("en"), SKIES[0], Kept::default());
         let chats = vec![chat("choir", "Concerts"), chat("garden", "Watering"), chat("garden", "Seeds")];
         let shown = Shown { open: Some(("garden".into(), "Watering".into())), chats, ..Shown::default() };
         window.page = Some(Page::new("garden"));
@@ -2147,7 +2370,7 @@ mod tests {
     #[test]
     fn what_was_written_in_the_page_is_kept_when_it_closes() {
         let home = std::env::temp_dir().join(format!("chorastra-native-page-{}", std::process::id()));
-        let mut window = Window::new(Reader::start(home, || {}), Texts::of("en"), SKIES[0]);
+        let mut window = Window::new(Reader::start(home, || {}), Texts::of("en"), SKIES[0], Kept::default());
         window.open_page("garden");
         let page = window.page.as_mut().unwrap();
         page.receive(project::Rules::default(), &[]);
@@ -2180,7 +2403,7 @@ mod tests {
     #[test]
     fn what_was_being_written_comes_back_when_a_message_is_changed() {
         let home = std::env::temp_dir().join(format!("chorastra-native-again-{}", std::process::id()));
-        let mut window = Window::new(Reader::start(home, || {}), Texts::of("en"), SKIES[0]);
+        let mut window = Window::new(Reader::start(home, || {}), Texts::of("en"), SKIES[0], Kept::default());
         let place = ("garden".to_owned(), "one".to_owned());
         let voices = [Voice { name: "mine".into(), ..Voice::default() }];
         let draft = window.drafts.entry(place.clone()).or_default();
@@ -2210,7 +2433,7 @@ mod tests {
     #[test]
     fn approving_the_plan_of_a_paid_agent_asks_first() {
         let home = std::env::temp_dir().join(format!("chorastra-native-plan-{}", std::process::id()));
-        let mut window = Window::new(Reader::start(home, || {}), Texts::of("en"), SKIES[0]);
+        let mut window = Window::new(Reader::start(home, || {}), Texts::of("en"), SKIES[0], Kept::default());
         let shown = Shown { open: Some(("garden".into(), "one".into())), ..Shown::default() };
         window.approve("T-1".into(), &["claude".into()], &shown);
         assert!(window.pending.is_empty() && window.cost.is_some_and(|cost| matches!(cost.asked, Asked::Approval(task) if task == "T-1")));
@@ -2231,7 +2454,7 @@ mod tests {
     fn a_question_written_in_the_window_is_answered() {
         let home = std::env::temp_dir().join(format!("chorastra-native-send-{}", std::process::id()));
         std::fs::create_dir_all(&home).unwrap();
-        let mut window = Window::new(Reader::start(home.clone(), || {}), Texts::of("en"), SKIES[0]);
+        let mut window = Window::new(Reader::start(home.clone(), || {}), Texts::of("en"), SKIES[0], Kept::default());
         let ctx = Context::default();
         look::letters(&ctx);
         let mut frame = |events: Vec<Event>| {

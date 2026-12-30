@@ -44,7 +44,7 @@ const LEFTOVER: u64 = 1024 * 1024;
 const BODY_LIMIT: usize = 100_000;
 const IMAGE_LIMIT: usize = 5_000_000;
 const ATTACH_LIMIT: usize = 200_000;
-const BUNDLE_LIMIT: usize = 5 * 1024 * 1024;
+pub const BUNDLE_LIMIT: usize = 5 * 1024 * 1024;
 
 fn body_limit(path: &str) -> usize {
     match path {

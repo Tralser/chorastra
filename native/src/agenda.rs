@@ -152,7 +152,7 @@ fn line(painter: &Painter, at: eframe::egui::Pos2, text: &str, size: f32, color:
 }
 
 /// What a thing that waits is about, in a sentence.
-fn about(texts: &Texts, need: &Need) -> String {
+pub fn about(texts: &Texts, need: &Need) -> String {
     match need {
         Need::Plan(steps) => texts.count("today_plan", *steps),
         Need::Memory(count) => texts.count("today_memory", *count),

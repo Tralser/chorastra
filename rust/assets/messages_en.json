@@ -2943,7 +2943,6 @@
   "message_options": "More message options",
   "commit_in_git": "Commit to Git",
   "project_tests_about": "Tells whether the project still works. It runs in the copy when an agent finishes, and when you ask for it. It spends no tokens.",
-  "paid_plans_about": "Use your own official subscriptions. It applies to the whole app.",
   "later_now": "Send now",
   "later_cancel": "Do not send",
   "later_retry": "Try again",
@@ -3077,5 +3076,16 @@
   "combine_with_hint": "One AI puts the answers together and explains how it settles what they disagree on.",
   "fix_answer": "Fix the answer",
   "fix_answer_hint": "Prepares the message for whoever answered. You send it.",
-  "fix_answer_prompt": "Fix your answer with what the review says. If the review is wrong about something, say so."
+  "fix_answer_prompt": "Fix your answer with what the review says. If the review is wrong about something, say so.",
+  "program_settings": "Chorastra settings",
+  "brief_waits": "A newer brief leaves out part of this one. Do you want to use it?",
+  "brief_update_about": "Adds what happened in the chats since the last time.",
+  "health_fine_one": "{count} check is fine",
+  "health_fine_other": "{count} checks are fine",
+  "notify_from_afar": "Tell me when something finishes while I use another program",
+  "work_in_folder": "Work in {folder}",
+  "model_unused": "You usually choose {models}, but not now: {reason}.",
+  "test_time_limit": "They can take",
+  "choose_other_folder": "Choose another folder…",
+  "backup_restored": "Everything is as it was then. A copy of how it was before is in the list."
 }

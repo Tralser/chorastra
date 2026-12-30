@@ -14,6 +14,10 @@ mod composer;
 mod data;
 #[path = "../../native/src/groups.rs"]
 mod groups;
+#[path = "../../native/src/home.rs"]
+mod home;
+#[path = "../../native/src/kept.rs"]
+mod kept;
 #[path = "../../native/src/look.rs"]
 mod look;
 #[path = "../../native/src/menus.rs"]
@@ -30,6 +34,10 @@ mod quotas;
 mod reviews;
 #[path = "../../native/src/score.rs"]
 mod score;
+#[path = "../../native/src/settings.rs"]
+mod settings;
+#[path = "../../native/src/song.rs"]
+mod song;
 #[path = "../../native/src/system.rs"]
 mod system;
 #[path = "../../native/src/window.rs"]

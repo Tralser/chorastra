@@ -119,7 +119,7 @@ fn complain(text: &str) -> ExitCode {
 }
 
 /// Open an address in the browser that `BROWSER` names, or in the usual one.
-fn open(address: &str) {
+pub fn open(address: &str) {
     let named = std::env::var_os("BROWSER").filter(|named| !named.is_empty());
     let mut command = match named {
         Some(named) => Command::new(named),

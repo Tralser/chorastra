@@ -9,8 +9,9 @@ use crate::compaction::CompactionState;
 use crate::data::{Template, templates_of};
 use crate::json::is_set;
 use crate::messages::Texts;
-use crate::project::{Note, Rules};
+use crate::project::{Note, Rules, Tested};
 use crate::score::name_of;
+use crate::server::access::AccessCache;
 use crate::server::commands;
 use crate::server::http::Response;
 use crate::server::later::LaterSender;
@@ -215,8 +216,6 @@ pub enum Change {
     Rules(Value),
     /// Something about its notes.
     Notes(Value),
-    /// The language of the whole program.
-    Language(&'static str),
     /// What every chat of the project has to follow.
     Instructions(String),
     /// Files that the project knows. The program keeps a copy of each one.
@@ -227,8 +226,12 @@ pub enum Change {
     Remove(String),
     /// Something about its templates.
     Template(Value),
-    /// Whether the whole program may use the paid plans.
-    Paid(bool),
+    /// The brief as the user leaves it, and the one that they were reading.
+    Brief { text: String, before: String },
+    /// Bring the brief up to date with what happened in the chats.
+    BriefUpdate,
+    /// Whether to use the brief that waits.
+    BriefProposal(bool),
 }
 
 pub type Answer = Result<Reply, String>;
@@ -593,6 +596,81 @@ fn notes(home: &Path, change: Value) -> Answer {
     outcome(home, &told(home, answer)?)
 }
 
+/// Change something of the whole program, and tell which models it can use then.
+pub fn set_up(home: &Path, access: &AccessCache, change: Option<Value>) -> Answer {
+    if let Some(change) = change {
+        told(home, api::setup::act(home, &object(change), || {}))?;
+    }
+    let session = told(home, api::open_session(home))?;
+    let found = api::setup::read(&session, home, access).ok_or_else(|| session.texts.get("setup_unavailable").to_owned())?;
+    Ok(Reply::Told(found))
+}
+
+/// The safety copies, after making one or going back to one if it is asked.
+pub fn copies(home: &Path, change: Option<Value>) -> Answer {
+    if let Some(change) = change {
+        told(home, api::copies::act(home, &object(change)))?;
+    }
+    Ok(Reply::Told(api::copies::list(home)))
+}
+
+/// Whether everything is ready, after deciding about a note that waits if it is asked. It spends no tokens.
+pub fn health(home: &Path, decided: Option<(i64, bool)>) -> Answer {
+    if let Some((id, is_kept)) = decided {
+        notes(home, json!({"id": id, "action": if is_kept { "accept" } else { "reject" }}))?;
+    }
+    let session = told(home, api::open_session(home))?;
+    let found = api::health::health(&session, home).ok_or_else(|| session.texts.get("health_check_failed").to_owned())?;
+    Ok(Reply::Told(found))
+}
+
+/// An earlier version of the brief of a project.
+pub fn brief_before(home: &Path, project: &str, version: &str) -> Answer {
+    let found = crate::brief::version(home, project, version);
+    found.map(Reply::Text).ok_or_else(|| texts(home).get("err_brief_version_missing").to_owned())
+}
+
+/// How the folder of a project is, after doing some of the suggestions if they are asked.
+pub fn folder(home: &Path, folder: &Path, chosen: Option<Vec<i64>>) -> Answer {
+    let folder = folder.to_string_lossy();
+    let Some(chosen) = chosen else { return told(home, api::init::diagnose(home, &folder)).map(Reply::Told) };
+    let done = told(home, api::init::apply(home, &object(json!({"path": folder, "approved": chosen, "confirm": true}))))?;
+    Ok(Reply::Told(done))
+}
+
+/// What a packed project would have.
+pub fn preview(home: &Path, project: &str) -> Answer {
+    told(home, api::downloads::preview(home, &|name| (name == "project").then(|| project.to_owned()))).map(Reply::Told)
+}
+
+/// Pack a project without some of its parts, in the file that the user chooses.
+pub fn pack(home: &Path, project: &str, left_out: &[&str], owner: system::Owner) -> Answer {
+    let field = |name: &str| match name {
+        "project" => Some(project.to_owned()),
+        "confirm" => Some("1".to_owned()),
+        "exclude" => Some(left_out.join(",")),
+        _ => None,
+    };
+    let made = told(home, api::downloads::answer(home, "/api/project-bundle", &field))?;
+    keep_as(home, &made, owner)
+}
+
+/// Add to a project what somebody packed.
+pub fn unpack(home: &Path, project: &str, owner: system::Owner) -> Answer {
+    let Some(path) = system::choose(system::Wanted::Bundle, owner).into_iter().next() else { return Ok(Reply::Done) };
+    let is_huge = std::fs::metadata(&path).is_ok_and(|about| about.len() > crate::server::BUNDLE_LIMIT as u64);
+    if is_huge {
+        return Err(texts(home).with("err_knowledge_size", &[("limit", &crate::server::BUNDLE_LIMIT.to_string())]));
+    }
+    let content = std::fs::read(&path).map_err(|error| error.to_string())?;
+    told(home, api::downloads::import(home, &content, Some(project))).map(Reply::Told)
+}
+
+/// Remember whom the user chose for a way of working, or forget it.
+pub fn prefer(home: &Path, project: &str, mode: &str, choice: Value) -> Answer {
+    told(home, api::settings::prefer(home, &object(json!({"project": project, "mode": mode, "selection": choice})))).map(|_| Reply::Done)
+}
+
 fn templates(home: &Path, project: &str) -> Result<Vec<Template>, String> {
     let session = told(home, api::open_session(home))?;
     told(home, api::templates::list(&session, project)).map(|list| templates_of(&list))
@@ -621,6 +699,15 @@ pub fn rules(home: &Path, project: &str) -> Answer {
         text: row[2].text().to_owned(),
         is_proposed: row[3].text() == "proposed",
     };
+    let version = |one: &Value| (word(&one["version"]), one["chars"].as_u64().unwrap_or_default());
+    let sql = "SELECT kind, COUNT(*) FROM tasks WHERE COALESCE(json_extract(meta, '$.project'), json_extract(meta, '$.proyecto'), \
+               'general')=? AND kind IN ('plan', 'agent') GROUP BY kind";
+    let jobs = session.db.query(sql, &[project.into()]).map_err(|error| error.to_string())?;
+    let count = |kind: &str| jobs.iter().find(|row| row[0].text() == kind).map_or(0, |row| row[1].int());
+    let tested = |place: &str| {
+        let ended = Some(&found["test_results"][place]).filter(|ended| ended.is_object())?;
+        Some(Tested { is_real: place == "real", code: ended["rc"].as_i64(), seconds: ended["duration"].as_f64().unwrap_or_default() })
+    };
     let allowed = &found["permisos"];
     Ok(Reply::Rules(
         Box::new(Rules {
@@ -632,13 +719,17 @@ pub fn rules(home: &Path, project: &str) -> Answer {
             helpers: names(&found["local_providers"]),
             notes: notes.iter().map(note).collect(),
             notes_size: allowed["memory_budget"].as_i64().unwrap_or(crate::send::project::NOTES_BUDGET),
-            language: crate::config::language(home),
-            version: word(&found["version"]),
+            brief: word(&about["ficha"]),
+            proposed: crate::brief::proposal(home, project).flatten(),
+            versions: about["ficha_historial"].as_array().into_iter().flatten().map(version).collect(),
+            plans: count("plan"),
+            agents: count("agent"),
             instructions: word(&about["instrucciones"]),
             files: about["conocimiento"].as_array().into_iter().flatten().map(file).collect(),
             templates: templates(home, project)?,
             tests: line_of(&names(&allowed["pruebas"])),
-            may_pay: session.settings.get("allow_commercial") == Some(&Value::Bool(true)),
+            test_time: allowed["pruebas_timeout_s"].as_u64().unwrap_or(600),
+            tested: ["copia", "real"].into_iter().filter_map(tested).collect(),
         }),
         Vec::new(),
     ))
@@ -660,10 +751,6 @@ pub fn change(home: &Path, project: &str, change: Change) -> Answer {
             change["project"] = project.into();
             notes(home, change)?;
         }
-        Change::Language(language) => {
-            let change = json!({"action": "language", "language": language});
-            told(home, api::setup::act(home, &object(change), || {}))?;
-        }
         Change::Instructions(text) => {
             told(home, api::projects::instruct(home, &object(json!({"project": project, "instrucciones": text}))))?;
         }
@@ -679,9 +766,17 @@ pub fn change(home: &Path, project: &str, change: Change) -> Answer {
             change["project"] = project.into();
             told(home, api::templates::act(home, &object(change)))?;
         }
-        Change::Paid(may_pay) => {
-            let change = json!({"action": "paid", "enabled": may_pay});
-            told(home, api::setup::act(home, &object(change), || {}))?;
+        Change::Brief { text, before } => {
+            told(home, api::write_brief(home, &object(json!({"project": project, "texto": text, "anterior": before}))))?;
+        }
+        Change::BriefUpdate | Change::BriefProposal(_) => {
+            let action = match change {
+                Change::BriefUpdate => "update",
+                Change::BriefProposal(true) => "accept",
+                _ => "discard",
+            };
+            let words = ["brief", project, action].map(str::to_owned);
+            outcome(home, &told(home, commands::run(home, &words))?)?;
         }
         Change::Remove(name) => know(home, project, &format!("--remove={name}"))?,
         Change::Choose(_) => {}
@@ -1125,7 +1220,6 @@ mod tests {
         assert_eq!((now.notes.len(), now.notes[0].text.as_str(), now.notes[0].is_proposed), (1, "Water less", false));
         assert_eq!(set(Change::Notes(json!({"action": "budget", "memory_budget": 3000}))).notes_size, 3000);
         assert!(set(Change::Notes(json!({"action": "close", "id": now.notes[0].id}))).notes.is_empty());
-        assert_eq!(set(Change::Language("es")).language, "es");
 
         assert_eq!(set(Change::Instructions("Short.\nIn Spanish.".into())).instructions, "Short.\nIn Spanish.");
         assert!(set(Change::Instructions(String::new())).instructions.is_empty());
@@ -1154,8 +1248,37 @@ mod tests {
         assert!(fill(&home, "garden", "Watering", &given("today")[..1]).is_err());
         assert!(set(Change::Template(json!({"action": "remove", "name": "Watering"}))).templates.is_empty());
 
-        assert!(!settled(rules(&home, "garden")).may_pay);
-        assert!(set(Change::Paid(true)).may_pay && !set(Change::Paid(false)).may_pay);
+        let brief = |text: &str, before: &str| Change::Brief { text: text.into(), before: before.into() };
+        let now = set(brief("## Objetivo\nGrow beans", ""));
+        assert!(now.brief.contains("Grow beans") && now.versions.is_empty() && now.proposed.is_none());
+        assert!(change(&home, "garden", brief("## Objetivo\nx", "another")).is_err());
+        let after = set(brief("## Objetivo\nGrow peas", &now.brief));
+        assert!(after.brief.contains("peas") && after.versions.len() == 1);
+        let before = brief_before(&home, "garden", &after.versions[0].0);
+        assert!(matches!(before, Ok(Reply::Text(text)) if text.contains("beans")));
+        assert!(brief_before(&home, "garden", "../ficha").is_err());
+
+        let told = |answer: Answer| match answer {
+            Ok(Reply::Told(found)) => found,
+            _ => panic!("it was refused"),
+        };
+        assert_eq!(told(preview(&home, "garden"))["brief"]["present"], true);
+        let beds = home.join("beds");
+        std::fs::create_dir_all(&beds).unwrap();
+        let first = told(folder(&home, &beds, None));
+        let one = first["proposals"][0]["n"].as_i64().unwrap();
+        let done = told(folder(&home, &beds, Some(vec![one])));
+        assert_eq!(
+            (&done["results"][0]["done"], done["diagnosis"]["proposals"].as_array().unwrap().len() + 1),
+            (&json!(true), first["proposals"].as_array().unwrap().len())
+        );
+        assert!(folder(&home, &home.join("nowhere"), None).is_err());
+        assert_eq!(told(copies(&home, Some(json!({"action": "now"})))).as_array().unwrap().len(), 1);
+        assert!(copies(&home, Some(json!({"action": "restore", "name": "x", "confirm": true}))).is_err());
+        let choice = json!({"providers": ["mine"], "model": "", "auditor": "", "auditor_model": ""});
+        assert!(prefer(&home, "garden", "chat", choice.clone()).is_ok() && prefer(&home, "garden", "council", choice).is_err());
+        assert!(prefer(&home, "garden", "chat", Value::Null).is_ok());
+
         let line = "python -m \"my tests\"";
         assert_eq!(set(Change::Rules(json!({"pruebas": words_of(line)}))).tests, line);
         assert!(set(Change::Rules(json!({"pruebas": null}))).tests.is_empty());

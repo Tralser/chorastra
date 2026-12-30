@@ -86,6 +86,12 @@ fn columns<'a>(turns: &'a [Turn], voices: &[String]) -> Vec<Column<'a>> {
     found
 }
 
+/// The line of one of the voices, which share all of them.
+pub fn line_of(voice: usize, voices: usize) -> usize {
+    let lines = voices.max(5);
+    if voices < 2 { 2 } else { (voice * (lines - 1) * 2 + voices - 1) / (2 * (voices - 1)) }
+}
+
 /// Draws the score, and gives the turn whose column was pressed.
 pub fn show(
     ui: &mut Ui,
@@ -104,7 +110,7 @@ pub fn show(
     let half = area.width() / 2.0;
     // The staff is a piece of sky: its lines bow like the path of a star.
     let height = |line: usize, x: f32| area.top() + TOP + line as f32 * gap + BOW * ((x - area.center().x) / half).powi(2);
-    let line_of = |voice: usize| if voices.len() < 2 { 2 } else { (voice * (lines - 1) * 2 + voices.len() - 1) / (2 * (voices.len() - 1)) };
+    let line_of = |voice: usize| line_of(voice, voices.len());
     let painter = ui.painter_at(area);
 
     for line in 0..lines {
@@ -201,6 +207,13 @@ fn short_date(texts: &Texts, day: i64) -> String {
     let (_, month, day) = crate::clock::date(day);
     let month = texts.get("month_names").split(' ').nth(month as usize - 1).unwrap_or_default();
     texts.with("day_of_month", &[("day", &day.to_string()), ("month", month)])
+}
+
+/// The day of the week, the day and the hour of something that happened.
+pub fn moment(texts: &Texts, at: f64) -> String {
+    let Some(moment) = crate::clock::on_calendar(at) else { return String::new() };
+    let day = format!("{} {}", weekday(texts, moment.count), short_date(texts, moment.count));
+    format!("{day}, {:02}:{:02}", moment.hour, moment.minute)
 }
 
 pub fn weekday(texts: &Texts, day: i64) -> &str {

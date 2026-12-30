@@ -2,7 +2,7 @@
 
 mod account;
 mod agent;
-mod app;
+pub mod app;
 pub mod ask;
 pub mod ask_args;
 pub mod ask_audit;
