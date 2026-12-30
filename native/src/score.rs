@@ -1,0 +1,200 @@
+//! The score: every model is a voice with its own line, and every turn is a column of notes. Filled notes are finished, open
+//! ones are working, and a cross is a failure.
+
+use std::collections::HashMap;
+
+use eframe::egui::epaint::{EllipseShape, PathShape, PathStroke, QuadraticBezierShape};
+use eframe::egui::{Align2, Color32, Pos2, Rect, Rounding, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2};
+
+use crate::data::{Answer, State, Turn};
+use crate::look::{self, Sky};
+use crate::messages::Texts;
+
+pub const HEIGHT: f32 = 184.0;
+const TOP: f32 = 28.0;
+const BOTTOM: f32 = 152.0;
+const BOW: f32 = 20.0;
+
+struct Column<'a> {
+    turn: &'a Turn,
+    notes: Vec<(usize, &'a Answer)>,
+}
+
+pub fn name_of(provider: &str) -> String {
+    let known = [
+        ("claude", "Claude"),
+        ("codex", "Codex"),
+        ("agy", "Gemini"),
+        ("agy-claude", "Agy Claude"),
+        ("ollama", "Ollama"),
+        ("qwen-4b", "Qwen 4B"),
+        ("gpt-oss", "GPT-OSS"),
+    ];
+    if let Some((_, name)) = known.iter().find(|(id, _)| *id == provider) {
+        return (*name).to_owned();
+    }
+    let mut letters = provider.chars();
+    letters.next().map(|first| first.to_uppercase().chain(letters).collect()).unwrap_or_default()
+}
+
+/// Who speaks in a chat, from the top line down: first the official clients, and then the local models.
+pub fn voices(turns: &[Turn]) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for answer in turns.iter().flat_map(|turn| &turn.answers) {
+        if !found.contains(&answer.provider) {
+            found.push(answer.provider.clone());
+        }
+    }
+    found.sort_by_key(|name| !is_client(name));
+    found
+}
+
+fn is_client(name: &str) -> bool {
+    ["claude", "codex", "agy", "agy-claude"].contains(&name)
+}
+
+pub fn locals(voices: &[String]) -> Vec<String> {
+    voices.iter().filter(|name| !is_client(name)).cloned().collect()
+}
+
+fn columns<'a>(turns: &'a [Turn], voices: &[String]) -> Vec<Column<'a>> {
+    let mut found: Vec<Column> = Vec::new();
+    let mut duels = HashMap::new();
+    for turn in turns {
+        let notes: Vec<_> =
+            turn.answers.iter().filter_map(|answer| Some((voices.iter().position(|name| *name == answer.provider)?, answer))).collect();
+        if notes.is_empty() {
+            continue;
+        }
+        if let Some(duel) = &turn.duel {
+            if let Some(&at) = duels.get(duel) {
+                let column: &mut Column = &mut found[at];
+                column.notes.extend(notes);
+                continue;
+            }
+            duels.insert(duel, found.len());
+        }
+        found.push(Column { turn, notes });
+    }
+    found
+}
+
+/// Draws the score, and gives the turn whose column was pressed.
+pub fn show(ui: &mut Ui, sky: &Sky, texts: &Texts, project: &str, turns: &[Turn], chosen: Option<&str>) -> Option<String> {
+    let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEIGHT), Sense::hover());
+    let voices = voices(turns);
+    let locals = locals(&voices);
+    let lines = voices.len().max(5);
+    let gap = (BOTTOM - TOP - BOW) / (lines - 1) as f32;
+    let left = area.left() + if area.width() < 640.0 { 104.0 } else { 150.0 };
+    let half = area.width() / 2.0;
+    // The staff is a piece of sky: its lines bow like the path of a star.
+    let height = |line: usize, x: f32| area.top() + TOP + line as f32 * gap + BOW * ((x - area.center().x) / half).powi(2);
+    let line_of = |voice: usize| if voices.len() < 2 { 2 } else { (voice * (lines - 1) * 2 + voices.len() - 1) / (2 * (voices.len() - 1)) };
+    let painter = ui.painter_at(area);
+
+    for line in 0..lines {
+        let (from, to) = (pos2(left, height(line, left)), pos2(area.right(), height(line, area.right())));
+        let slope = BOW * 2.0 * (left - area.center().x) / (half * half);
+        let points = [from, pos2((from.x + to.x) / 2.0, from.y + slope * (to.x - from.x) / 2.0), to];
+        painter.add(QuadraticBezierShape {
+            points,
+            closed: false,
+            fill: Color32::TRANSPARENT,
+            stroke: PathStroke::new(1.0_f32, sky.line(0.36)),
+        });
+    }
+    for (at, name) in voices.iter().enumerate() {
+        let place = pos2(left - 14.0, height(line_of(at), left));
+        painter.text(place, Align2::RIGHT_CENTER, name_of(name), look::strong(14.5), sky.voice(name, &locals));
+    }
+    let clef = pos2(left + 38.0, height((lines - 1) / 2, left + 38.0));
+    painter.circle_filled(clef, 30.0, sky.ground);
+    look::draw_mark(&painter, clef, 19.5, sky.ink, sky.star, sky.ground);
+
+    let first = left + 92.0;
+    let room = (area.right() - first - 24.0).max(1.0);
+    let all = columns(turns, &voices);
+    if all.is_empty() {
+        let place = Rect::from_center_size(pos2((first + area.right()) / 2.0, area.center().y), Vec2::splat(130.0));
+        look::draw_constellation(&painter, project, place, sky.muted, 0.7);
+        return None;
+    }
+    let step = (room / all.len() as f32).clamp(30.0, 76.0);
+    let latest = all.len().saturating_sub(((room / step) as usize).max(1));
+    let mut pressed = None;
+    for (at, column) in all[latest..].iter().enumerate() {
+        let x = first + at as f32 * step;
+        let hit = Rect::from_x_y_ranges(x - 14.0..=x + 14.0, area.top() + 2.0..=area.bottom() - 2.0);
+        let response = ui.interact(hit, ui.id().with(("column", &column.turn.id)), Sense::click());
+        let told = told(texts, column);
+        response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &told));
+        let near = ui.ctx().animate_bool(response.id, response.hovered() || response.has_focus());
+        let is_chosen = chosen == Some(column.turn.id.as_str());
+        if near > 0.0 || is_chosen {
+            painter.rect_filled(hit, Rounding::same(7.0), sky.line(if is_chosen { 0.13 } else { 0.1 * near }));
+        }
+        if response.has_focus() {
+            painter.rect_stroke(hit, Rounding::same(7.0), Stroke::new(1.5_f32, sky.star));
+        }
+        let heads: Vec<(Pos2, &Answer)> =
+            column.notes.iter().map(|(voice, answer)| (pos2(x, height(line_of(*voice), x)), *answer)).collect();
+        if heads.iter().any(|(_, answer)| answer.state != State::Failed) {
+            let (top, bottom) = heads.iter().fold((f32::MAX, f32::MIN), |(top, bottom), (head, _)| (top.min(head.y), bottom.max(head.y)));
+            painter.vline(x + 6.9, top - 25.0..=bottom - 2.0, Stroke::new(1.4_f32, sky.ink));
+        }
+        for (head, answer) in heads {
+            draw_note(&painter, sky, head, answer.state, sky.voice(&answer.provider, &locals), 1.0 + near * 0.18);
+        }
+        if response.on_hover_cursor(eframe::egui::CursorIcon::PointingHand).on_hover_text(&told).clicked() {
+            pressed = Some(column.turn.id.clone());
+        }
+    }
+    pressed
+}
+
+fn told(texts: &Texts, column: &Column) -> String {
+    let who = |(_, answer): &(usize, &Answer)| match answer.state {
+        State::Working => format!("{} ({})", name_of(&answer.provider), texts.get("working")),
+        State::Done => name_of(&answer.provider),
+        State::Failed => format!("{} ({})", name_of(&answer.provider), texts.get("failed_short")),
+    };
+    let who: Vec<String> = column.notes.iter().map(who).collect();
+    format!("{}, {}\n{}", who.join(", "), when(column.turn.at), column.turn.asked.chars().take(120).collect::<String>())
+}
+
+pub fn when(at: f64) -> String {
+    crate::clock::plain_minute(at).unwrap_or_default()
+}
+
+pub fn draw_note(painter: &eframe::egui::Painter, sky: &Sky, at: Pos2, state: State, color: Color32, scale: f32) {
+    match state {
+        State::Failed => {
+            let arm = 5.0 * scale;
+            for way in [vec2(arm, arm), vec2(arm, -arm)] {
+                painter.line_segment([at - way, at + way], Stroke::new(2.0_f32, sky.bad));
+            }
+        }
+        State::Done => {
+            painter.add(head(at, scale, color, Stroke::NONE));
+        }
+        State::Working => {
+            let breath = 0.5 + 0.5 * (painter.ctx().input(|input| input.time) * 2.6).sin() as f32;
+            painter.circle_filled(at, 13.0 * scale, color.gamma_multiply(0.12 + 0.2 * breath));
+            painter.add(head(at, scale, sky.ground, Stroke::new(2.0_f32, color)));
+            painter.ctx().request_repaint_after(std::time::Duration::from_millis(40));
+        }
+    }
+}
+
+/// The head of a note is an ellipse that leans.
+fn head(at: Pos2, scale: f32, fill: Color32, stroke: Stroke) -> Shape {
+    let round = EllipseShape { center: at, radius: vec2(7.6, 5.7) * scale, fill, stroke };
+    let (sin, cos) = (-20.0_f32).to_radians().sin_cos();
+    let around = (0..28).map(|part| {
+        let (up, along) = (part as f32 / 28.0 * std::f32::consts::TAU).sin_cos();
+        let (x, y) = (along * round.radius.x, up * round.radius.y);
+        at + vec2(x * cos - y * sin, x * sin + y * cos)
+    });
+    PathShape::convex_polygon(around.collect(), fill, stroke).into()
+}

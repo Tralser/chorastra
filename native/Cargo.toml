@@ -1,0 +1,24 @@
+[package]
+name = "chorastra-native"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "Apache-2.0"
+description = "A native window for Chorastra: a first screen, to try it."
+publish = false
+
+[[bin]]
+name = "chorastra-native"
+path = "../rust/src/native.rs"
+
+[dependencies]
+eframe = { version = "0.29", default-features = false, features = ["accesskit", "default_fonts", "glow"] }
+miniz_oxide = "0.9"
+regex = { version = "1", default-features = false, features = ["std", "unicode-case", "unicode-gencat", "unicode-perl"] }
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

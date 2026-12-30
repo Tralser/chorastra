@@ -1,0 +1,119 @@
+//! A native window for Chorastra: it draws its own pixels and reads the data folder with the program's own code, so there is no
+//! page, no browser and no server behind it. It is a first screen, to try how it feels: it reads chats and changes nothing.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+#[path = "../../native/src/data.rs"]
+mod data;
+#[path = "../../native/src/look.rs"]
+mod look;
+#[path = "../../native/src/prose.rs"]
+mod prose;
+#[path = "../../native/src/score.rs"]
+mod score;
+#[path = "../../native/src/window.rs"]
+mod window;
+
+// The program itself, compiled again here while this is a test: it is not a library yet, and this screen uses little of it.
+// This file is here, and the rest of the window in `native/`, so that these modules find their own files.
+#[allow(dead_code, unused_imports)]
+mod agent;
+#[allow(dead_code, unused_imports)]
+mod api;
+#[allow(dead_code, unused_imports)]
+mod asked;
+#[allow(dead_code, unused_imports)]
+mod assets;
+#[allow(dead_code, unused_imports)]
+mod assistant;
+#[allow(dead_code, unused_imports)]
+mod brief;
+#[allow(dead_code, unused_imports)]
+mod bundle;
+#[allow(dead_code, unused_imports)]
+mod chats;
+#[allow(dead_code, unused_imports)]
+mod clean;
+#[allow(dead_code, unused_imports)]
+mod clock;
+#[allow(dead_code, unused_imports)]
+mod commands;
+#[allow(dead_code, unused_imports)]
+mod compaction;
+#[allow(dead_code, unused_imports)]
+mod compaction_run;
+#[allow(dead_code, unused_imports)]
+mod compare;
+#[allow(dead_code, unused_imports)]
+mod config;
+#[allow(dead_code, unused_imports)]
+mod console;
+#[allow(dead_code, unused_imports)]
+mod context;
+#[allow(dead_code, unused_imports)]
+mod copies;
+#[allow(dead_code, unused_imports)]
+mod db;
+#[allow(dead_code, unused_imports)]
+mod disk;
+#[allow(dead_code, unused_imports)]
+mod failures;
+#[allow(dead_code, unused_imports)]
+mod help;
+#[allow(dead_code, unused_imports)]
+mod json;
+#[allow(dead_code, unused_imports)]
+mod keeper;
+#[allow(dead_code, unused_imports)]
+mod knowledge;
+#[allow(dead_code, unused_imports)]
+mod map;
+#[allow(dead_code, unused_imports)]
+mod markdown;
+#[allow(dead_code, unused_imports)]
+mod memory;
+#[allow(dead_code, unused_imports)]
+mod messages;
+#[allow(dead_code, unused_imports)]
+mod outcome;
+#[allow(dead_code, unused_imports)]
+mod permissions;
+#[allow(dead_code, unused_imports)]
+mod place;
+#[allow(dead_code, unused_imports)]
+mod plan;
+#[allow(dead_code, unused_imports)]
+mod plans;
+#[allow(dead_code, unused_imports)]
+mod preferences;
+#[allow(dead_code, unused_imports)]
+mod quality;
+#[allow(dead_code, unused_imports)]
+mod review;
+#[allow(dead_code, unused_imports)]
+mod send;
+#[allow(dead_code, unused_imports)]
+mod server;
+#[allow(dead_code, unused_imports)]
+mod session;
+#[allow(dead_code, unused_imports)]
+mod setup;
+#[allow(dead_code, unused_imports)]
+mod source;
+#[allow(dead_code, unused_imports)]
+mod statusline;
+#[allow(dead_code, unused_imports)]
+mod templates;
+#[allow(dead_code, unused_imports)]
+mod term;
+#[allow(dead_code, unused_imports)]
+mod text;
+#[allow(dead_code, unused_imports)]
+mod tui;
+#[allow(dead_code, unused_imports)]
+mod unicode_tables;
+#[allow(dead_code, unused_imports)]
+mod zip;
+
+fn main() -> eframe::Result {
+    window::open()
+}
