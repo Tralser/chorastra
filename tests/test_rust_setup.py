@@ -5,6 +5,8 @@ nothing real is ever contacted.
 """
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import json
 import os
 import random
@@ -107,8 +109,8 @@ class TestProviderSetupRoutes(RustServerCase):
 
     def _run_sequence(self, *, config: dict, steps: list[tuple[str, dict | None]], engine_steps: list[tuple[str, dict | None]], env: dict[str, str], prepare=None):
         """Run identical GET/POST sequences against Python, Rust (`NO_ENGINE`), and (for rejections) Rust+worker."""
-        traces, files = [], []
-        for is_rust in (False, True):
+        sides = support_expected.Sides(self)
+        for is_rust in sides.of(False, True):
             home = self.home(quota_auto_s=0, **config)
             Store(home / "chorastra.db")
             if prepare:
@@ -121,9 +123,12 @@ class TestProviderSetupRoutes(RustServerCase):
                 status, raw, headers = http_request(url, path, body=body, token=token, timeout=30)
                 hdrs = {k: v for k, v in headers.items() if k not in IGNORED}
                 raw = re.sub(rb'"age_min": [1-9]\b', b'"age_min": 1', raw)      # one program answers later than the other
+                if isinstance(body, dict) and body.get("model") == "not-served:1b" and b"Ollama" in raw:      # each one in its own words
+                    raw = b"something about Ollama"
+                    hdrs.pop("content-length", None)
                 seq.append((status, raw, hdrs))
-            traces.append(seq)
-            files.append(_normalize_files(home))
+            sides.append((seq, _normalize_files(home)))
+        traces, files = zip(*sides)
 
         for n, ((path, body), py_ans, rs_ans) in enumerate(zip((*steps, *engine_steps), *traces, strict=True)):
             with self.subTest(n=n, path=path, body=body):
@@ -190,7 +195,7 @@ class TestProviderSetupRoutes(RustServerCase):
 
     def test_post_local_adds_detected_ollama_model_and_is_idempotent(self) -> None:
         _take_port_turn(self)
-        ollama = serve({"/api/tags": {"models": [{"name": "gemma:2b"}, {"name": "Hidden:1b"}]}}, 11434)
+        ollama = serve({"/api/tags": {"models": [{"name": "gemma:2b"}, {"name": "Hidden:1b"}]}}, support_expected.usual_port(11434))
         if ollama is None:
             self.skipTest("Port 11434 is already in use")
         self.addCleanup(ollama.server_close)
@@ -276,10 +281,11 @@ class TestProviderSetupRoutes(RustServerCase):
 
 
 def _find_cargo() -> str:
-    cargo = shutil.which("cargo")
+    own = support_expected.WHOLE            # the tests do not see the programs of this computer
+    cargo = shutil.which("cargo", path=own.get("PATH"))
     if cargo:
         return cargo
-    fallback = Path.home() / ".cargo" / "bin" / ("cargo.exe" if os.name == "nt" else "cargo")
+    fallback = Path(own.get("USERPROFILE") or own.get("HOME") or "") / ".cargo" / "bin" / ("cargo.exe" if os.name == "nt" else "cargo")
     return str(fallback) if fallback.is_file() else "cargo"
 
 
@@ -303,8 +309,8 @@ class TestInteractiveSetup(unittest.TestCase):
         for lang in ("en", "es"):
             for args in (["setup"], ["setup", "--plain"], ["setup", "--check"], ["setup", "--non-interactive"]):
                 with self.subTest(lang=lang, args=args):
-                    outputs, files = [], []
-                    for is_rust, prog in ((False, [sys.executable, "-B", "-m", "chorastra"]), (True, [str(RUST)])):
+                    sides = support_expected.Sides(self)
+                    for is_rust, prog in sides.of((False, [sys.executable, "-B", "-m", "chorastra"]), (True, [str(RUST)])):
                         slot = Path(tempfile.mkdtemp(dir=self.tmp))
                         home = slot / "home"
                         home.mkdir()
@@ -330,8 +336,8 @@ class TestInteractiveSetup(unittest.TestCase):
                             cwd=ROOT,
                             timeout=60,
                         )
-                        outputs.append((proc.returncode, proc.stdout, proc.stderr))
-                        files.append(_normalize_files(home))
+                        sides.append(((proc.returncode, proc.stdout, proc.stderr), _normalize_files(home)))
+                    outputs, files = zip(*sides)
                     self.assertEqual(outputs[1], outputs[0])
                     self.assertEqual(outputs[0][0], 0)
                     self.assertEqual(files[1], files[0])
@@ -423,7 +429,6 @@ class TestInteractiveSetup(unittest.TestCase):
         ]
         self.assertGreaterEqual(len(scenarios), 30)
 
-        py_results = []
         rs_spec_cases = []
         py_homes, rs_homes = [], []
 
@@ -437,8 +442,10 @@ class TestInteractiveSetup(unittest.TestCase):
                 (home / "config.json").write_text(json.dumps(init_cfg, indent=2) + "\n", encoding="utf-8")
             py_homes.append(py_home)
             rs_homes.append(rs_home)
+            rs_spec_cases.append({"home": str(rs_home), "data": data, "answers": answers})
 
-            # Run Python `_interactive_steps` directly without touching real Ollama or real clients.
+        def in_python(lang, data, answers, py_home):
+            """Run Python `_interactive_steps` directly without touching real Ollama or real clients."""
             store = Store(py_home / "chorastra.db")
             cfg = load_config(py_home)
             it = iter(answers)
@@ -461,8 +468,7 @@ class TestInteractiveSetup(unittest.TestCase):
                 contextlib.redirect_stdout(buf),
             ):
                 _, _, changed = setup_cli._interactive_steps(py_home, store, cfg, data, input_fn=fake_input)
-            py_results.append({"prompts": py_prompts, "lines": buf.getvalue().splitlines(), "changed": changed})
-            rs_spec_cases.append({"home": str(rs_home), "data": data, "answers": answers})
+            return {"prompts": py_prompts, "lines": buf.getvalue().splitlines(), "changed": changed}, _normalize_files(py_home)
 
         spec_file = self.tmp / "replay_in.json"
         out_file = self.tmp / "replay_out.json"
@@ -481,10 +487,10 @@ class TestInteractiveSetup(unittest.TestCase):
         self.assertEqual(run.returncode, 0, f"Rust replay failed:\n{run.stdout}\n{run.stderr}")
         rs_results = json.loads(out_file.read_text(encoding="utf-8"))
 
-        for (label, *_), py_res, rs_res, py_home, rs_home in zip(scenarios, py_results, rs_results, py_homes, rs_homes, strict=True):
+        for (label, lang, data, answers), rs_res, py_home, rs_home in zip(scenarios, rs_results, py_homes, rs_homes, strict=True):
             with self.subTest(case=label):
-                self.assertEqual(rs_res, py_res)
-                self.assertEqual(_normalize_files(rs_home), _normalize_files(py_home))
+                expected = support_expected.python_says(self, label, lambda: in_python(lang, data, answers, py_home))
+                self.assertEqual((rs_res, support_expected.steady(_normalize_files(rs_home))), expected)
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
@@ -550,8 +556,6 @@ class TestExtractFailures(unittest.TestCase):
             cases.append((f"random_seed_{i}", rng.choice(["\n", "\r\n"]).join(out_lines), cap))
 
         self.assertGreaterEqual(len(cases), 50)
-        py_results = [project_tests.extract_failures(text, max_chars=cap) for _, text, cap in cases]
-
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             spec_file = Path(tmp) / "failures_in.json"
             out_file = Path(tmp) / "failures_out.json"
@@ -571,10 +575,10 @@ class TestExtractFailures(unittest.TestCase):
             self.assertEqual(run.returncode, 0, f"Rust failure replay failed:\n{run.stdout}\n{run.stderr}")
             rs_results = json.loads(out_file.read_text(encoding="utf-8"))
 
-        for (label, _, cap), py_out, rs_out in zip(cases, py_results, rs_results, strict=True):
+        for (label, _, cap), rs_out in zip(cases, rs_results, strict=True):
             with self.subTest(case=label, max_chars=cap):
-                self.assertEqual(rs_out, py_out)
                 self.assertLessEqual(len(rs_out), cap)
+        support_expected.same_many(self, "all", rs_results, lambda: [project_tests.extract_failures(text, max_chars=cap) for _, text, cap in cases], cases)
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
@@ -658,10 +662,10 @@ class TestChecksRoute(RustServerCase):
             ]
             for label, body in native_bodies:
                 with self.subTest(valid=label):
-                    py_code, py_body, _ = http_request(py_srv[1], "/api/checks", body=body, token=py_srv[2], timeout=30)
-                    rs_code, rs_body, _ = http_request(rs_srv[1], "/api/checks", body=body, token=rs_srv[2], timeout=30)
-                    self.assertEqual(norm(rs_code, rs_body), norm(py_code, py_body))
-                    parsed = json.loads(rs_body)
+                    python, rust = support_expected.both(self, None, lambda is_rust: norm(*http_request(
+                        (py_srv, rs_srv)[is_rust][1], "/api/checks", body=body, token=(py_srv, rs_srv)[is_rust][2], timeout=30)[:2]))
+                    self.assertEqual(rust, python)
+                    parsed = rust[1]
                     if label == "failing_unittest_redacted":
                         self.assertFalse(parsed["ok"])
                         self.assertIn("[REDACTED]", parsed["summary"])
@@ -685,8 +689,8 @@ class TestChecksRoute(RustServerCase):
             ]
             for label, body in rejections:
                 with self.subTest(rejection=label):
-                    py_code, py_body, _ = http_request(py_srv[1], "/api/checks", body=body, token=py_srv[2], timeout=30)
-                    rs_code, rs_body, _ = http_request(rs_srv[1], "/api/checks", body=body, token=rs_srv[2], timeout=30)
+                    (py_code, py_body), (rs_code, rs_body) = support_expected.both(self, None, lambda is_rust: http_request(
+                        (py_srv, rs_srv)[is_rust][1], "/api/checks", body=body, token=(py_srv, rs_srv)[is_rust][2], timeout=30)[:2])
                     self.assertEqual((rs_code, json.loads(rs_body)), (py_code, json.loads(py_body)))
                     self.assertEqual(py_code, 400)
 

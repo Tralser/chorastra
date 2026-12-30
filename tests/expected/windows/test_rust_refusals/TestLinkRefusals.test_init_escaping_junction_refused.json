@@ -1,0 +1,6 @@
+{"answers":{
+"#1":{"python":{"$t":[2,{"$b":""},{"$b":"  ✗ rejected  Path outside the folder: tests/test_loose.py\r\n"}]}},
+"#2":{"python":{"$t":[2,{"$b":""},{"$b":"  ✗ rechazado  Ruta fuera de la carpeta: tests/test_loose.py\r\n"}]}}
+},"shared":[
+
+]}

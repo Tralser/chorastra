@@ -1,6 +1,8 @@
 """An answer that a second model reviews must end the same, and be recorded the same, from the Rust program."""
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import subprocess
 import tempfile
 import time

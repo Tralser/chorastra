@@ -4,6 +4,8 @@ All official clients and local model servers are simulated using stub executable
 """
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import json
 import os
 import random
@@ -259,9 +261,8 @@ class TestCompactionApplyRestore(RustServerCase):
     """Piece 1: `apply` and `restore` answered natively by Rust without the Python worker."""
 
     def _run_sequence(self, language: str, setup_fn, requests_fn) -> None:
-        results = []
-        db_states = []
-        for is_rust in (False, True):
+        sides = support_expected.Sides(self)
+        for is_rust in sides.of(False, True):
             home = self.home(language=language, quota_auto_s=0)
             ctx = setup_fn(home)
             _, url, token = self.start(home, rust=is_rust, engine=NO_ENGINE if is_rust else sys.executable)
@@ -269,8 +270,8 @@ class TestCompactionApplyRestore(RustServerCase):
             for body in requests_fn(ctx):
                 status, raw, _ = http_request(url, "/api/compaction", body=body, token=token, timeout=30)
                 step_out.append((status, json.loads(raw)))
-            results.append(step_out)
-            db_states.append(_compaction_tables(home))
+            sides.append((step_out, _compaction_tables(home)))
+        results, db_states = zip(*sides)
         self.assertEqual(results[1], results[0], f"Response mismatch ({language})")
         self.assertEqual(db_states[1], db_states[0], f"DB mismatch ({language})")
 
@@ -359,9 +360,9 @@ class TestCompactionPreview(CompactionServerBase):
     def _compare_preview_cases(self, cases: list[dict]) -> None:
         for idx, case in enumerate(cases):
             with self.subTest(case=idx, desc=case.get("desc", "")):
-                responses = []
+                responses = support_expected.Sides(self)
                 rust_tickets: list[str] = []
-                for is_rust in (False, True):
+                for is_rust in responses.of(False, True):
                     home = self.isolated_home(**case.get("config", {}))
                     if case.get("setup"):
                         case["setup"](home)
@@ -564,8 +565,8 @@ class TestCompactionPreview(CompactionServerBase):
                         cov = min(len(good), 4 if base_id else 2)
                         _seed_draft(home, proj, sess, covered=cov, budget=budget, base=base_id, output="Seeded recent draft.")
 
-            results = []
-            for is_rust in (False, True):
+            results = support_expected.Sides(self)
+            for is_rust in results.of(False, True):
                 home = self.isolated_home(**cfg)
                 populate(home)
                 _, url, token = self.start_isolated(home, rust=is_rust, engine=NO_ENGINE if is_rust else sys.executable)
@@ -645,9 +646,8 @@ class TestCompactionGenerate(CompactionServerBase):
     def test_full_journey_preview_generate_apply_ask_restore_parity(self) -> None:
         for language, provider in (("en", "mine"), ("es", "claude")):
             with self.subTest(language=language, provider=provider):
-                journeys = []
-                dbs = []
-                for is_rust in (False, True):
+                sides = support_expected.Sides(self)
+                for is_rust in sides.of(False, True):
                     home = self.isolated_home(language=language, allow_commercial=True)
                     _seed_turns(home, "demo", "Journey ñ", n=3, data="synthetic", label="ARCHIVED DETAIL")
                     if provider == "claude":
@@ -723,14 +723,15 @@ class TestCompactionGenerate(CompactionServerBase):
                     with CompactionLocalServer.lock:
                         CompactionLocalServer.reply_text = "Short verified summary of the chat objective, decisions, and next steps."
 
-                    journeys.append((
+                    journey = (
                         _normalize_preview(prev),
                         {**draft, "task": "<task>"},
                         meta_compacted["prompt"],
                         meta_compacted["session_history"]["compaction"],
                         meta_restored["prompt"],
-                    ))
-                    dbs.append(_compaction_tables(home))
+                    )
+                    sides.append((journey, _compaction_tables(home)))
+                journeys, dbs = zip(*sides)
 
                 self.assertEqual(journeys[1], journeys[0])
                 self.assertEqual(dbs[1], dbs[0])

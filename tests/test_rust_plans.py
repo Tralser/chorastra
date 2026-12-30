@@ -2,6 +2,8 @@
 from the same folder, once for each program, and at the end the answers, the files and the database are compared."""
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import json
 import re
 import subprocess

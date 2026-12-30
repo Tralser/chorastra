@@ -1,0 +1,20 @@
+{"answers":{
+"#1":{"$":0},
+"#10":{"$":1},
+"#11":{"$":1},
+"#12":{"python":{"$t":[400,{"$b":"{\"error\": \"The test command must be a list with a program and its arguments.\"}"}]}},
+"#13":{"$":2},
+"#14":{"$":2},
+"#2":{"$":0},
+"#3":{"python":{"$t":[200,{"command":"python -c print('all green')","configured":true,"duration_s":"<duration>","ok":true,"rc":0,"summary":""}]}},
+"#4":{"python":{"$t":[200,{"command":"python fail_unittest.py","configured":true,"duration_s":"<duration>","ok":false,"rc":1,"summary":"noise 14\nFAIL: test_acento (t.T)\nTraceback (most recent call last):\n  File \"módulo.py\", line 7, in test_acento\nAssertionError: tok=[REDACTED] path=<CHORASTRA_HOME>/cfg"}]}},
+"#5":{"python":{"$t":[200,{"command":"python fail_pytest.py","configured":true,"duration_s":"<duration>","ok":false,"rc":2,"summary":"tests/test_x.py::test_uno FAILED\nAssertionError: esperado 1, recibido 2"}]}},
+"#6":{"python":{"$t":[200,{"command":"python fail_long.py","configured":true,"duration_s":"<duration>","ok":false,"rc":1,"summary":"ERROR: línea 0: áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ \nERROR: línea 1: áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ á<3500 characters, 6bf0bccecd51>ñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ \nERROR: línea 21: áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ áéíóúñ \nERROR: línea 22: á\n... [truncated]"}]}},
+"#7":{"python":{"$t":[400,{"$b":"{\"error\": \"Invalid project: 'bad project'\"}"}]}},
+"#8":{"python":{"$t":[400,{"$b":"{\"error\": \"Invalid project.\"}"}]}},
+"#9":{"python":{"$t":[400,{"$b":"{\"error\": \"Invalid project: 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'\"}"}]}}
+},"shared":[
+{"python":{"$t":[200,{"command":"","configured":false,"duration_s":"<duration>","ok":null,"rc":null,"summary":""}]}},
+{"python":{"$t":[400,{"$b":"{\"error\": \"The test folder is not available.\"}"}]}},
+{"python":{"$t":[400,{"$b":"{\"error\": \"The test time limit must be between 1 and 3600 seconds.\"}"}]}}
+]}

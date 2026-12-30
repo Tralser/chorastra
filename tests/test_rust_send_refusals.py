@@ -7,6 +7,8 @@ clients and a local HTTP test server (proving ZERO model calls are ever launched
 """
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import json
 import os
 import re
@@ -226,6 +228,32 @@ class SendRefusalBase(Sending):
             base["PATH"] = os.pathsep.join(parts)
         return base
 
+    @staticmethod
+    def settled(answer: tuple, argv: list[str]) -> tuple:
+        """What a program did, without what says nothing about the refusal or happens in any order."""
+        tr = answer[0]
+        tr.pop("calls", None)
+        tr.pop("quota_obs", None)
+        for key in ("out", "err"):
+            tr[key] = re.sub(r"D-[0-9a-f]{10}", "<D>", tr[key])
+        tr["events"] = [
+            (tid, aid, etype, re.sub(r"D-[0-9a-f]{10}", "<D>", re.sub(r'"ts": \d+(?:\.\d+)?', '"ts": <t>', data or "")))
+            for tid, aid, etype, data in tr["events"]
+        ]
+        tr["tasks"] = [
+            (tid, kind, obj, status, parent, cancel, re.sub(r"D-[0-9a-f]{10}", "<D>", re.sub(r'"ts": \d+(?:\.\d+)?', '"ts": <t>', meta or "")))
+            for tid, kind, obj, status, parent, cancel, meta in tr["tasks"]
+        ]
+        tr["attempts"] = [row[:-1] for row in tr["attempts"]]
+        if argv and argv[0] == "duel":
+            # Python's duel runs agents in a ThreadPoolExecutor, so two parallel
+            # admission-failed rows can land in either order in SQLite.
+            tr["attempts"] = sorted(tr["attempts"], key=lambda r: (r[0].startswith("<A"), r[2], r[5], r[11] or "", r[12] or ""))
+            tr["attempts"] = [["<A>" if r[0].startswith("<A") else r[0], *r[1:]] for r in tr["attempts"]]
+            tr["events"] = sorted(tr["events"], key=lambda e: (e[0], e[2], e[3]))
+            tr["events"] = [(t, "<A>" if a and a.startswith("<A") else a, et, d) for t, a, et, d in tr["events"]]
+        return answer
+
     def compare_refusals(self, cases: list[dict]) -> None:
         expanded = []
         for case in cases:
@@ -233,16 +261,14 @@ class SendRefusalBase(Sending):
                 expanded.append((case, lang))
 
         def run_pair(item):
-            case, lang = item
+            n, (case, lang) = item
             cfg = {"language": lang, **(case.get("config") or {})}
-            py_home = self.home(account=case.get("account", True), **cfg)
-            rs_home = self.home(account=case.get("account", True), **cfg)
-            py = self._run_one(PYTHON, py_home, case["argv"], before=case.get("before"), env=case.get("env"), is_rust=False)
-            rs = self._run_one([str(RUST)], rs_home, case["argv"], before=case.get("before"), env=case.get("env"), is_rust=True)
+            py, rs = support_expected.both(self, n, lambda is_rust: self.settled(self._run_one(
+                [str(RUST)] if is_rust else PYTHON, self.home(account=case.get("account", True), **cfg), case["argv"], before=case.get("before"), env=case.get("env"), is_rust=is_rust), case["argv"]))
             return case, lang, py, rs
 
         with ThreadPoolExecutor(6) as pool:
-            for case, lang, (py_trace, py_sends, py_http), (rs_trace, rs_sends, rs_http) in pool.map(run_pair, expanded):
+            for case, lang, (py_trace, py_sends, py_http), (rs_trace, rs_sends, rs_http) in pool.map(run_pair, support_expected.numbered(self, expanded)):
                 argv = case["argv"]
                 expected_code = case.get("expected_code", 2)
                 expect_zero_sends = case.get("expect_zero_sends", True)
@@ -258,28 +284,6 @@ class SendRefusalBase(Sending):
                         py_blocked = [n for n in py_sends if n.get("name") == blocked]
                         self.assertEqual(rs_blocked, [], f"Rust sent to refused provider {blocked}: {rs_blocked}")
                         self.assertEqual(py_blocked, [], f"Python sent to refused provider {blocked}: {py_blocked}")
-
-                    for tr in (py_trace, rs_trace):
-                        tr.pop("calls", None)
-                        tr.pop("quota_obs", None)
-                        for key in ("out", "err"):
-                            tr[key] = re.sub(r"D-[0-9a-f]{10}", "<D>", tr[key])
-                        tr["events"] = [
-                            (tid, aid, etype, re.sub(r"D-[0-9a-f]{10}", "<D>", re.sub(r'"ts": \d+(?:\.\d+)?', '"ts": <t>', data or "")))
-                            for tid, aid, etype, data in tr["events"]
-                        ]
-                        tr["tasks"] = [
-                            (tid, kind, obj, status, parent, cancel, re.sub(r"D-[0-9a-f]{10}", "<D>", re.sub(r'"ts": \d+(?:\.\d+)?', '"ts": <t>', meta or "")))
-                            for tid, kind, obj, status, parent, cancel, meta in tr["tasks"]
-                        ]
-                        tr["attempts"] = [row[:-1] for row in tr["attempts"]]
-                        if argv and argv[0] == "duel":
-                            # Python's duel runs agents in a ThreadPoolExecutor, so two parallel
-                            # admission-failed rows can land in either order in SQLite.
-                            tr["attempts"] = sorted(tr["attempts"], key=lambda r: (r[0].startswith("<A"), r[2], r[5], r[11] or "", r[12] or ""))
-                            tr["attempts"] = [["<A>" if r[0].startswith("<A") else r[0], *r[1:]] for r in tr["attempts"]]
-                            tr["events"] = sorted(tr["events"], key=lambda e: (e[0], e[2], e[3]))
-                            tr["events"] = [(t, "<A>" if a and a.startswith("<A") else a, et, d) for t, a, et, d in tr["events"]]
 
                     self.maxDiff = 6000
                     for part in ("code", "out", "err", "tasks", "attempts", "events", "accounts", "notes", "files", "map_exists", "orq_json"):

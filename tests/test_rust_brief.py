@@ -1,6 +1,8 @@
 """The brief of a project must be read, brought up to date and undone the same by the Rust program."""
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import json
 import os
 import random
@@ -123,8 +125,7 @@ class TestBrief(Sending):
                      + [self.brief("web", "actualizar", before=ready(text=None), **look) for look in (alone, {"config": {"ficha_resumidor": None, "language": "es"}, "env": {"COLUMNS": "40"}}, {})]
                      + [self.brief("web", "update", before=before, **alone) for before in (None, ready(*many), ready(("T-1", "ask", "Ask", GOOD), text=brief.render(brief.parse(TEXT))), ready(text=brief.render(brief.parse(TEXT + "- line\n" * 400))), ready(lock=10), ready(lock=700))])
         half = [body for body in Scribes.asked if body["model"] == "scribe"]
-        self.assertEqual(sorted(map(json.dumps, half))[::2], sorted(map(json.dumps, half))[1::2])
-        self.assertGreater(len(half), 3)
+        self.assertGreater(len(support_expected.asked_the_same(self, half)), 1)
 
     def test_plans_tell_only_what_was_applied(self):
         """Many plans at random, told in turn by each program from the same data."""
@@ -147,12 +148,14 @@ class TestBrief(Sending):
         kinds = set()
         for project, answer in zip(projects, rust):
             with self.subTest(project=project):
-                expected = actualizar_pendientes(home, store, config, project)
+                def in_python():
+                    return actualizar_pendientes(home, store, config, project), brief.leer(home, project)
+                expected, text = support_expected.python_says(self, project, in_python)
                 self.assertEqual(answer, (expected, b""))
-                texts = [brief.leer(folder, project) for folder in (home, other)]
-                self.assertEqual(*texts)
-                kinds |= {expected["estado"], *(("partial",) if "parcialmente" in texts[0] else ("steps",) if "plan: Step" in texts[0] else ("whole",) if "plan: Whole" in texts[0] else ())}
-        marks = [Store(folder / "chorastra.db").query("SELECT id, json_extract(meta,'$.ficha') AS told FROM tasks ORDER BY id") for folder in (home, other)]
+                self.assertEqual(support_expected.steady(brief.leer(other, project)), text)
+                kinds |= {expected["estado"], *(("partial",) if "parcialmente" in text else ("steps",) if "plan: Step" in text else ("whole",) if "plan: Whole" in text else ())}
+        marks = support_expected.both(self, None, lambda is_rust: [
+            tuple(row) for row in Store((home, other)[is_rust] / "chorastra.db").query("SELECT id, json_extract(meta,'$.ficha') AS told FROM tasks ORDER BY id")])
         self.assertEqual(*marks)
         self.assertEqual(kinds, {"aplicada", "sin_eventos", "partial", "steps", "whole"})
 
@@ -209,8 +212,8 @@ class TestForgetting(unittest.TestCase):
                 def later(world):
                     meta = {"project": "web", "workcopy": {"work": str(world.work)}}
                     add(world.home, [("T-3", "agent", "x", meta), ("P-2", "plan", "q", steps | way)])
-                left = []
-                for own in (True, False):
+                left = support_expected.Sides(self, name)
+                for own in left.of(False, True):
                     world = World(self.tmp / "w", after=FEW, meta={"project": "web"}, plan=steps | way, brief=text, later=later)
                     env = os.environ | {"CHORASTRA_HOME": str(world.home), "CHORASTRA_PYTHON": "no-such-python", "CHORASTRA_FICHA_AUTO": "0"}
                     self.assertEqual(subprocess.run([str(RUST), "apply", "T-1", "--yes"], env=env, capture_output=True, timeout=60).returncode, 0)
@@ -224,9 +227,9 @@ class TestForgetting(unittest.TestCase):
                     left.append([(folder / "ficha.md").read_text(encoding="utf-8"), new, Store(world.home / "chorastra.db").query("SELECT id, json_extract(meta,'$.ficha') AS told FROM tasks ORDER BY id")])
                     clean(world.root)
                 self.assertEqual(*left)
-                told = {row["id"]: row["told"] for row in left[0][2]}
+                told = {row["id"]: row["told"] for row in left[1][2]}
                 self.assertEqual(told["P-1"] is None, name in ("own", "copy", "shared"))
-                self.assertNotIn("agente", left[0][0])
+                self.assertNotIn("agente", left[1][0])
 
 
 if __name__ == "__main__":

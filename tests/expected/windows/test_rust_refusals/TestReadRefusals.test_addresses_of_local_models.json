@@ -1,0 +1,23 @@
+{"answers":{
+"cfg_url0_en ['list'] b'' {}":{"$":0},
+"cfg_url10_en ['list'] b'' {}":{"$":1},
+"cfg_url11_en ['list'] b'' {}":{"$":1},
+"cfg_url12_en ['list'] b'' {}":{"$":1},
+"cfg_url13_en ['list'] b'' {}":{"$":1},
+"cfg_url14_en ['list'] b'' {}":{"$":1},
+"cfg_url15_en ['list'] b'' {}":{"$":1},
+"cfg_url16_en ['list'] b'' {}":{"$":1},
+"cfg_url17_en ['list'] b'' {}":{"$":1},
+"cfg_url1_en ['list'] b'' {}":{"$":0},
+"cfg_url2_en ['list'] b'' {}":{"$":0},
+"cfg_url3_en ['list'] b'' {}":{"$":0},
+"cfg_url4_en ['list'] b'' {}":{"$":0},
+"cfg_url5_en ['list'] b'' {}":{"$":0},
+"cfg_url6_en ['list'] b'' {}":{"$":0},
+"cfg_url7_en ['list'] b'' {}":{"$":1},
+"cfg_url8_en ['list'] b'' {}":{"$":1},
+"cfg_url9_en ['list'] b'' {}":{"$":1}
+},"shared":[
+{"python":{"$e":[0,{"$b":"  ◉ Chorastra  ·  recent tasks                                           0 tasks\r\n\r\n  ◌ No tasks recorded yet.\r\n"},{"$b":""}]}},
+{"python":{"$e":[2,{"$b":""},{"$b":"  ✗ rejected  Use an HTTP loopback URL without credentials, query parameters,\r\n              fragments, or port 8080.\r\n"}]}}
+]}

@@ -1,0 +1,12 @@
+{"answers":{
+"copy":{"$":0},
+"elsewhere":{"$":3},
+"other":{"$":3},
+"own":{"$":0},
+"shared":{"$":0}
+},"shared":[
+{"python":["## Objetivo\n\n\n## Decisiones\n\n\n## Hecho\n- plan: aplicado parcialmente: lf.txt, crlf.txt\n- chat: p\n\n## Pendiente\n\n\n## Archivos clave\n\n\n## Reglas",[{"$":1},{"$":2},"## Objetivo\n\n\n## Decisiones\n\n\n## Hecho\n- plan: Other\n- plan: p\n- plan: q\n- plan: aplicado parcialmente: lf.txt, crlf.txt\n- plan: aplicado parcialmente: crlf.txt, data.bin, gone.txt, lf.txt, new/dir/n.txt\n- chat: p\n\n## Pendiente\n\n\n## Archivos clave\n\n\n## Reglas","## Objetivo\n\n\n## Decisiones\n\n\n## Hecho\n- plan: p\n- plan: q\n- plan: aplicado parcialmente: lf.txt, crlf.txt\n- plan: aplicado parcialmente: crlf.txt, data.bin, gone.txt, lf.txt, new/dir/n.txt\n- chat: p\n\n## Pendiente\n\n\n## Archivos clave\n\n\n## Reglas","## Objetivo\n\n\n## Decisiones\n\n\n## Hecho\n- plan: q\n- plan: aplicado parcialmente: lf.txt, crlf.txt\n- plan: aplicado parcialmente: crlf.txt, data.bin, gone.txt, lf.txt, new/dir/n.txt\n- chat: p\n\n## Pendiente\n\n\n## Archivos clave\n\n\n## Reglas","## Objetivo\n\n\n## Decisiones\n\n\n## Hecho\n- plan: q\n- plan: aplicado parcialmente: lf.txt, crlf.txt\n- chat: p\n\n## Pendiente\n\n\n## Archivos clave\n\n\n## Reglas"],[{"id":"P-1","told":null},{"id":"P-2","told":null},{"id":"T-1","told":null},{"id":"T-2","told":null},{"id":"T-3","told":null}]]},
+"## Hecho\n- agente: Árboles primero.\n- plan: Do.\n- plan: Other\n- plan: p\n- plan: q\n- plan: aplicado parcialmente: lf.txt, crlf.txt\n- plan: aplicado parcialmente: crlf.txt, data.bin, gone.txt, lf.txt, new/dir/n.txt\n- chat: p\n",
+"## Objetivo\n\n\n## Decisiones\n\n\n## Hecho\n- plan: Do.\n- plan: Other\n- plan: p\n- plan: q\n- plan: aplicado parcialmente: lf.txt, crlf.txt\n- plan: aplicado parcialmente: crlf.txt, data.bin, gone.txt, lf.txt, new/dir/n.txt\n- chat: p\n\n## Pendiente\n\n\n## Archivos clave\n\n\n## Reglas",
+{"python":[{"$":2},[{"$":1}],[{"id":"P-1","told":"{\"estado\":\"aplicada\"}"},{"id":"P-2","told":"{\"estado\":\"aplicada\"}"},{"id":"T-1","told":null},{"id":"T-2","told":null},{"id":"T-3","told":null}]]}
+]}

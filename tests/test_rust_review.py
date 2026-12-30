@@ -2,6 +2,8 @@
 from the same folder, once for each program, and at the end the answers, the files and the database are compared."""
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import json
 import os
 import re
@@ -136,8 +138,8 @@ class TestReview(unittest.TestCase):
     def both(self, n: int, steps: list, options: dict) -> tuple:
         """Run the steps with each program. A step is a command, or something that the user does meanwhile."""
         env = {k: v for k, v in os.environ.items() if k not in ("NO_COLOR", "FORCE_COLOR", "COLUMNS", "COLORTERM", "WT_SESSION", "TERM", "TERM_PROGRAM")}
-        out = []
-        for program in (PYTHON, [str(RUST)]):
+        out = support_expected.Sides(self, n)
+        for program in out.of(PYTHON, [str(RUST)]):
             world, said = World(self.tmp / f"w{n}", **options), []
             for step in steps:
                 if callable(step):
@@ -153,7 +155,7 @@ class TestReview(unittest.TestCase):
 
     def compare(self, *cases):
         with ThreadPoolExecutor(6) as pool:
-            for (python, rust), (steps, options) in zip(pool.map(lambda item: self.both(item[0], *item[1]), enumerate(cases)), cases):
+            for (python, rust), (steps, options) in zip(pool.map(lambda item: self.both(item[0], *item[1]), support_expected.numbered(self, cases)), cases):
                 with self.subTest(steps=[step for step in steps if not callable(step)], options=list(options)):
                     self.maxDiff = 3000
                     for one, other in zip(expected(python[0], rust[0]), rust[0]):

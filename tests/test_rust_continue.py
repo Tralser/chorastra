@@ -2,6 +2,8 @@
 what goes with a question, the handoff, and what the app does by itself."""
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import hashlib
 import json
 import os

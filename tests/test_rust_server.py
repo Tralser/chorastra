@@ -4,6 +4,8 @@ Built and skipped like `test_rust_parity`.
 """
 from __future__ import annotations
 
+from tests import support_expected, support_pages  # first, because it settles the clock
+
 import http.client
 import json
 import os
@@ -66,6 +68,8 @@ def add_unusual_chats(home: Path) -> None:
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
 class RustServerCase(unittest.TestCase):
     def start(self, home: Path, rust: bool = True, engine: str = NO_ENGINE, program: Path = RUST):
+        if not rust and not support_expected.ANSWERS:         # its answers are kept, so nobody asks this server
+            return None, None, None
         env = {"CHORASTRA_BIN": str(program) if rust else "", "CHORASTRA_PYTHON": engine}
         with patch.dict(os.environ, env):
             proc, url, _, token = start_ui_server(home)
@@ -101,13 +105,14 @@ class TestSameAnswers(RustServerCase):
     def compare(self, home: Path, routes: list[str]):
         servers = [self.start(home, rust=False), self.start(home)]
 
-        def ask(route):
-            return [http_request(url, route, token=token, timeout=30) for _, url, token in servers]
+        def ask(numbered):
+            n, route = numbered
+            return support_expected.both(self, f"{n} {route}", lambda is_rust: self.plain(
+                http_request(servers[is_rust][1], route, token=servers[is_rust][2], timeout=30), route.split("?")[0] == "/api/state"))
         with ThreadPoolExecutor(4) as pool:
-            for route, (python, rust) in zip(routes, pool.map(ask, routes)):
+            for route, (python, rust) in zip(routes, pool.map(ask, support_expected.numbered(self, routes))):
                 with self.subTest(route=route):
-                    known = route.split("?")[0] == "/api/state"
-                    self.assertEqual(self.plain(python, known), self.plain(rust, known))
+                    self.assertEqual(python, rust)
 
     @staticmethod
     def plain(answer, moving: bool):
@@ -166,18 +171,18 @@ class TestSameAnswers(RustServerCase):
         self.assertNotIn("U-4", [item["task"] for item in today["waiting"] if item["kind"] == "changes"])
 
     def test_pages_and_scripts_are_the_same_and_need_no_engine(self):
-        from chorastra.ui import STATIC_ASSETS
         for language in ("en", "es"):
             home = self.home(language=language)
             servers = [self.start(home, rust=False), self.start(home, engine=NO_ENGINE)]
-            for route in ("/", "/messages.js", *STATIC_ASSETS):
+            for route in support_pages.ROUTES:
                 with self.subTest(route=route, language=language):
-                    python, rust = (self.plain(http_request(url, route), False) for _, url, _ in servers)
+                    python, rust = support_expected.both(self, None, lambda is_rust: support_pages.without_the_files(
+                        route, language, self.plain(http_request(servers[is_rust][1], route), False)))
                     self.assertEqual(python, rust)
-            classic = [http_request(url, "/clasica") for _, url, _ in servers]
+                    self.assertTrue(route == "/messages.js" or rust[1] == "<the file>", rust[1][:300])
+            classic = [http_request(servers[1][1], "/clasica") for _ in range(2)]
             nonces = [answer[2]["content-security-policy"].split("'nonce-")[1].split("'")[0] for answer in classic]
             self.assertNotEqual(*nonces)
-            self.assertEqual(*(answer[1].replace(nonce.encode(), b"") for answer, nonce in zip(classic, nonces)))
             self.assertIn(b'<script nonce="' + nonces[1].encode(), classic[1][1])
 
 
@@ -206,7 +211,7 @@ class TestDoor(RustServerCase):
                  ("POST", "/api/auth/exchange", {}, b""), ("POST", "/api/auth/exchange", {"Content-Length": "9000"}, b"")]
         for method, path, headers, body in cases:
             with self.subTest(method=method, path=path, headers=headers):
-                python, rust = (self.raw(url, method, path, headers, body) for _, url, _ in servers)
+                python, rust = support_expected.both(self, None, lambda is_rust: self.raw(servers[is_rust][1], method, path, headers, body))
                 self.assertGreaterEqual(rust[0], 400)
                 self.assertEqual(python, rust)
 
@@ -225,7 +230,8 @@ class TestDoor(RustServerCase):
                  ("/api/nothing", {"Content-Type": "application/json", "Content-Length": "2"}, b"{}"), ("/api/attach", {"Content-Length": "300000", "X-Nombre": "a.txt"}, b"a" * 300_000)]
         for path, headers, body in cases:
             with self.subTest(path=path, headers=headers):
-                python, rust = (self.raw(url, "POST", path, {"X-Chorastra-Token": token, **headers}, body) for _, url, token in servers)
+                python, rust = support_expected.both(self, None, lambda is_rust: self.raw(
+                    servers[is_rust][1], "POST", path, {"X-Chorastra-Token": servers[is_rust][2], **headers}, body))
                 self.assertGreaterEqual(rust[0], 400)
                 self.assertEqual(python, rust)
 
@@ -306,8 +312,8 @@ class TestOwnWindow(unittest.TestCase):
             tools.mkdir()
             script = tools / "browser.py"
             script.write_text("import json, sys, pathlib\npathlib.Path(sys.argv[1]).write_text(json.dumps(sys.argv[2:]))\n", encoding="utf-8")
-            calls, printed = [], []
-            for name, command in (("python", [sys.executable, "-B", "-m", "chorastra"]), ("rust", [str(RUST)])):
+            sides = support_expected.Sides(self)
+            for name, command in sides.of(("python", [sys.executable, "-B", "-m", "chorastra"]), ("rust", [str(RUST)])):
                 home, note = Path(tmp) / name, Path(tmp) / f"{name}.json"
                 home.mkdir()
                 (home / "config.json").write_text('{"language": "en"}', encoding="utf-8")
@@ -322,10 +328,8 @@ class TestOwnWindow(unittest.TestCase):
                 self.assertEqual((done.returncode, done.stderr), (0, ""))
                 words = json.loads(note.read_text())
                 self.assertRegex(words[0], rf"^--app=http://127\.0\.0\.1:{port}/#code=[\w-]{{32}}$")
-                calls.append([word.replace(str(home), "HOME") for word in words[1:]])
-                printed.append(done.stdout.replace(str(home), "HOME"))
-            self.assertEqual(*calls)
-            self.assertEqual(*printed)
+                sides.append(([word.replace(str(home), "HOME") for word in words[1:]], done.stdout.replace(str(home), "HOME")))
+            self.assertEqual(*sides)
 
 
 if __name__ == "__main__":

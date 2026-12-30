@@ -1,0 +1,3 @@
+# The folder of the user for the tests, so that nothing of whoever runs them takes part.
+[init]
+	defaultBranch = master

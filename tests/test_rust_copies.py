@@ -2,6 +2,8 @@
 must be able to read what the other one wrote."""
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import hashlib
 import io
 import json
@@ -184,7 +186,10 @@ class Zipped(SameSteps):
         try:
             return repr(inside(path.read_bytes())) if path.suffix == ".zip" else path.read_bytes()
         except zipfile.BadZipFile:
-            return path.read_bytes()
+            root = self.tmp / self._testMethodName
+            number, *rest = path.relative_to(root).parts
+            before = root.joinpath(f"{number}-first", *rest)
+            return b"damaged as it was" if before.is_file() and before.read_bytes() == path.read_bytes() else path.read_bytes()
 
     def left(self, root, home, said):
         return settled(super().left(root, home, said))
@@ -227,6 +232,7 @@ class TestCopies(Zipped):
                 damaged, in_sql("INSERT INTO attempts(id,task_id,provider,status) VALUES('A-now','T-done','claude','queued')"), in_copy("PRAGMA user_version=0"), in_copy("ALTER TABLE attempts DROP COLUMN superseded_by"),
                 in_copy("DROP TABLE attempts"), add_to_copy("adjuntos.json", b"not json"))))
 
+    @support_expected.only_with_python
     def test_each_program_reads_the_copies_of_the_other(self):
         for n, (writer, reader) in enumerate((([str(RUST)], PYTHON), (PYTHON, [str(RUST)]))):
             with self.subTest(writer=writer):
@@ -301,7 +307,7 @@ class TestWindow(RustServerCase):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             keep, last = SameSteps("compare"), time.strftime("chorastra-%Y%m%d-%H%M%S.zip", time.localtime(time.time() - 60))      # recent: the app makes no other by itself
             homes = [keep.start(Path(folder).resolve() / str(n), {"config": {"quota_auto_s": 0}, "prepare": with_copy(name=last)}) for n in range(2)]
-            servers = [self.start(home, rust=n > 0, engine=NO_ENGINE if n else sys.executable) for n, home in enumerate(homes)]
+            servers = [self.start(home, rust=n > 0, engine=NO_ENGINE if n else sys.executable) if n or support_expected.ANSWERS else None for n, home in enumerate(homes)]
             asks = [("/api/export?project=web&session=one", None), ("/api/export?project=od%20d&session=nobody", None), ("/api/project-bundle/preview?project=web", None), ("/api/project-bundle/preview?project=web&exclude=chats,%20templates,odd,knowledge", None),
                     ("/api/project-bundle?project=web&confirm=1", None), ("/api/project-bundle?project=web&confirm=1&exclude=chats,templates,preferences", None), ("/api/backup", None), ("/api/project-bundle/import?project=new", zipped), ("/api/project-bundle/import", zipped),
                     ("/api/backup", {"action": "now"}), ("/api/backup", {"action": "restore", "name": last, "confirm": True}), ("/api/backup", None), ("/api/sessions", None)]
@@ -322,12 +328,12 @@ class TestWindow(RustServerCase):
                 return text
             for path, body in asks + refused:
                 with self.subTest(path=path, body=body):
-                    said = [answer(n, path, body) for n in range(2)]
+                    said = support_expected.both(self, None, lambda is_rust: answer(int(is_rust), path, body))
                     self.assertEqual(said[1], said[0])
                     self.assertEqual(said[0].startswith("[200,"), (path, body) in asks, said[0])
-            left = []
-            for n, home in enumerate(homes):
-                with closing(sqlite3.connect(home / "chorastra.db")) as c:
+            left = support_expected.Sides(self)
+            for n in left.of(0, 1):
+                with closing(sqlite3.connect(homes[n] / "chorastra.db")) as c:
                     left.append(without(n, [tables(c)[name] for name in ("tasks", "attempts", "notes", "session_meta")]))
             self.assertEqual(left[1], left[0])
 

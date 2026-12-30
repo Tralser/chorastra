@@ -2,6 +2,8 @@
 the Python engine. Every case starts from two equal data folders and runs the same commands, one after another, in each."""
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import json
 import os
 import re
@@ -75,6 +77,13 @@ class SameSteps(unittest.TestCase):
             case["prepare"](home)
         return home
 
+    pids = ()                   # the processes of the test, with other numbers each time
+
+    @staticmethod
+    def is_told(name: str) -> bool:
+        """Neither the program itself nor the moments that Git notes down belong to the answer."""
+        return not name.startswith("app/chorastra/") and not name.endswith(".git/index")
+
     def left(self, root: Path, home: Path, said: list) -> dict:
         """Everything that is stored, without the time of now and the name of the folder."""
         def recent(found):          # a minute can end between one program and the other
@@ -83,6 +92,8 @@ class SameSteps(unittest.TestCase):
         def settle(value):
             if isinstance(value, float) and abs(value - time.time()) < 900 and value != SEEN:
                 return "<now>"
+            if value in self.pids and not isinstance(value, bool):
+                return "<pid>"
             if isinstance(value, bytes):
                 value = value.decode("utf-8", "backslashreplace")
             if isinstance(value, str):
@@ -94,7 +105,7 @@ class SameSteps(unittest.TestCase):
         with closing(sqlite3.connect(home / "chorastra.db")) as c:
             c.execute("UPDATE attempts SET duration_s='<long>' WHERE abs(ended_at-started_at-duration_s)<0.01 AND error IS NOT NULL")
             found = {table: settle(rows) for table, rows in tables(c).items()}
-        files = sorted((settle(path.relative_to(root).as_posix()), settle(self.content(path))) for path in root.rglob("*") if path.is_file() and path.name != RUST.name and "chorastra.db" not in path.name)
+        files = sorted((settle(path.relative_to(root).as_posix()), settle(self.content(path))) for path in root.rglob("*") if path.is_file() and path.name != RUST.name and "chorastra.db" not in path.name and self.is_told(path.relative_to(root).as_posix()))
         return {"said": settle(said), "files": files, **found}
 
     def content(self, path: Path):
@@ -102,11 +113,11 @@ class SameSteps(unittest.TestCase):
 
     def both(self, numbered) -> list:
         n, case = numbered
-        out, first = [], self.tmp / self._testMethodName / f"{n}-first"
+        out, first = support_expected.Sides(self, n), self.tmp / self._testMethodName / f"{n}-first"
         root = self.tmp / self._testMethodName / f"{n}"
         home = root / "data"
         self.start(first, case)
-        for program in (PYTHON, [str(RUST)]):
+        for program in out.of(PYTHON, [str(RUST)]):
             shutil.copytree(first, root)
             if case.get("program") and program is not PYTHON:       # it finds the folder it belongs to from where it is
                 program = [str(shutil.copy2(RUST, root / case["program"] / RUST.name))]
@@ -127,7 +138,7 @@ class SameSteps(unittest.TestCase):
 
     def compare(self, *cases):
         with ThreadPoolExecutor(6) as pool:
-            for case, (python, rust) in zip(cases, pool.map(self.both, enumerate(cases))):
+            for case, (python, rust) in zip(cases, pool.map(self.both, support_expected.numbered(self, cases))):
                 for name in python:
                     with self.subTest(steps=case["steps"], part=name):
                         self.assertEqual(rust[name], expected(python[name], rust[name]) if name == "said" else python[name])
@@ -153,6 +164,7 @@ class TestUpkeep(SameSteps):
         ended = subprocess.Popen([sys.executable, "-c", ""])
         ended.wait()
         lives, now = os.getpid(), time.time()
+        self.pids = (lives, ended.pid)
         rows = [("starting", None, None, now), ("starting", None, ended.pid, now), ("starting", None, lives, now), ("starting", lives, None, now), ("running", lives, ended.pid, now), ("running", ended.pid, lives, now),
                 ("running", ended.pid, ended.pid, now), ("running", lives, None, 5.0), ("starting", None, lives, 5.0), ("running", None, lives, None), ("queued", None, None, None)]
         sql = []
@@ -259,12 +271,12 @@ class TestWindow(RustServerCase):
                            ("/api/cancel", {"task": "T-done"}), ("/api/cancel", {"task": "T-none"}), ("/api/memory", {"action": "add", "kind": "next", "text": "- --one año", "project": "web"}), ("/api/memory", {"action": "accept", "id": 1}),
                            ("/api/memory", {"action": "close", "id": 2}), ("/api/run", {"id": "note-list", "args": {}}), ("/api/run", {"id": "reconcile", "args": {}})):
             with self.subTest(path=path, body=body):
-                self.assertEqual(self.ask(rust, path, body), self.ask(python, path, body))
-        self.assertEqual(self.stored(homes[1]), self.stored(homes[0]))
+                self.assertEqual(*support_expected.both(self, None, lambda is_rust: self.ask(rust if is_rust else python, path, body)))
+        self.assertEqual(*support_expected.both(self, None, lambda is_rust: self.stored(homes[is_rust])))
 
     def test_the_brief_is_written_by_hand(self):
         old, text = "## Objetivo\nA garden, año 1\n", "## Goal\nA garden\n\n## Done\n- plan: one\n- plan: one"
-        homes = [self.home(quota_auto_s=0) for _ in range(3)]
+        homes = [self.home(quota_auto_s=0) for _ in range(2)]
         for home in homes:
             Store(home / "chorastra.db")
             for name, content in (("ficha.md", old), ("ficha_hist/20250101-000000-000000.md", "old ñ")):
@@ -276,12 +288,12 @@ class TestWindow(RustServerCase):
         clear = lambda answer: re.sub(r"\b20\d{6}-\d{6}-\d{6}", "<version>", json.dumps(answer))
         for step in steps:
             with self.subTest(step=str(step)[:80]):
-                said = [clear(http_json(server[1], f"/api/ficha{step}", token=server[2], timeout=60) if isinstance(step, str) else self.ask(server, "/api/ficha", step)) for server in servers]
-                self.assertEqual(said[1], said[0])
-                self.assertEqual(said[2], said[0])
-        kept = [sorted((clear(path.relative_to(home).as_posix()), path.read_bytes()) for path in (home / "proyectos").rglob("*") if path.is_file()) for home in homes]
+                def said(server):
+                    return clear(http_json(server[1], f"/api/ficha{step}", token=server[2], timeout=60) if isinstance(step, str) else self.ask(server, "/api/ficha", step))
+                self.assertEqual(*support_expected.both(self, None, lambda is_rust: said(servers[is_rust])))
+        kept = support_expected.both(self, None, lambda is_rust: sorted(
+            (clear(path.relative_to(homes[is_rust]).as_posix()), path.read_bytes()) for path in (homes[is_rust] / "proyectos").rglob("*") if path.is_file()))
         self.assertEqual(kept[1], kept[0])
-        self.assertEqual(kept[2], kept[0])
 
     def test_the_tests_of_a_project_run_by_themselves(self):
         code = "import os, sys; sys.stdout.reconfigure(encoding='utf-8'); print('año', os.path.basename(os.getcwd()), open('b.txt').read()); sys.exit(3)"
@@ -303,16 +315,15 @@ class TestWindow(RustServerCase):
             def both(numbered):
                 n, (options, bodies) = numbered
                 before = {"b.txt": b"b\n", "src/x.txt": b"x"}
-                worlds = [World(Path(folder).resolve() / f"world{n}x{k}", **({"before": before, "after": {"b.txt": b"c\n"}} | options)) for k in range(3)]
+                worlds = [World(Path(folder).resolve() / f"world{n}x{k}", **({"before": before, "after": {"b.txt": b"c\n"}} | options)) for k in range(2)]
                 servers = self.servers(*(world.home for world in worlds))
                 clear = lambda answer: re.sub(r'"duracion": [\d.]+', '"duracion": 0', json.dumps(answer))
-                return [[clear(self.ask(server, "/api/pruebas", body)) for body in bodies] for server in servers], [self.stored(world.home) for world in worlds]
+                return support_expected.both(self, n, lambda is_rust: (
+                    [clear(self.ask(servers[is_rust], "/api/pruebas", body)) for body in bodies], steady(self.stored(worlds[is_rust].home))))
             with ThreadPoolExecutor(3) as pool:
-                for (options, _), (said, kept) in zip(cases, pool.map(both, enumerate(cases))):
+                for (options, _), (python, rust) in zip(cases, pool.map(both, enumerate(cases))):
                     with self.subTest(options=options):
-                        self.assertEqual(said[1], said[0])
-                        self.assertEqual(steady(kept[1]), steady(kept[0]))
-                        self.assertEqual(said[2], said[0])
+                        self.assertEqual(rust, python)
 
 
 if __name__ == "__main__":

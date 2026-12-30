@@ -1,0 +1,12 @@
+{"answers":{
+"#1":{"python":[{"$":0},{"$t":[200,{"$b":"{\"sha256_16\": \"ba4f25bf16ba4be6\", \"mime\": \"image/jpeg\", \"bytes\": 4}"}]},{"$t":[200,{"$b":"{\"sha256_16\": \"4d4595a822e3cae9\", \"mime\": \"image/webp\", \"bytes\": 16}"}]},{"$":0},{"$":1},{"$":1},{"$t":[200,{"$b":"{\"sha256_16\": \"8ff436def1451285\", \"nombre\": \"a.py\", \"bytes\": 5}"}]},{"$t":[200,{"$b":"{\"sha256_16\": \"84144a41283d6dc3\", \"nombre\": \"%zz%.csv\", \"bytes\": 4}"}]},{"$t":[200,{"$b":"{\"sha256_16\": \"acac86c0e609ca90\", \"nombre\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.txt\", \"bytes\": 1}"}]},{"$":2},{"$":2},{"$":2},{"$":3},{"$":4},{"$":4},{"$":5},{"$":5},{"$":5},{"$":5},{"$":5},{"$":5},{"$t":[400,{"$b":"{\"error\": \"The attachment name is not valid.\"}"}]},{"$":6},{"$t":[400,{"$b":"{\"error\": \"This attachment extension is not allowed.\"}"}]},{"$":6},{"$t":[400,{"$b":"{\"error\": \"The attachment name is longer than 120 characters.\"}"}]},{"$t":[400,{"$b":"{\"error\": \"The attachment is empty.\"}"}]},{"$t":[400,{"$b":"{\"error\": \"The attachment contains null bytes.\"}"}]},{"$t":[400,{"$b":"{\"error\": \"The attachment is not valid UTF-8.\"}"}]},{"$":3},{"$t":[400,{"$b":"{\"error\": \"The attachment seems to contain a secret (API key).\"}"}]}]},
+"#2":{"python":{"adjuntos/24fbbe2445369f14/año +1.md":{"$b":"año\r\n"},"adjuntos/4d4595a822e3cae9.webp":{"$b":"RIFF\u0000\u0000\u0000\u0000WEBPVP8 "},"adjuntos/84144a41283d6dc3/%zz%.csv":{"$b":"﻿x"},"adjuntos/8ff436def1451285/a.py":{"$b":"x = 1"},"adjuntos/acac86c0e609ca90/xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.txt":{"$b":"l"},"adjuntos/ba4f25bf16ba4be6.jpg":{"$x":"/9j/4A=="},"adjuntos/d7c9363ac3aa5ee4.png":{"$x":"iVBORw0KGgp4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4"}}}
+},"shared":[
+{"$t":[200,{"$b":"{\"sha256_16\": \"d7c9363ac3aa5ee4\", \"mime\": \"image/png\", \"bytes\": 48}"}]},
+{"$t":[200,{"$b":"{\"sha256_16\": \"24fbbe2445369f14\", \"nombre\": \"año +1.md\", \"bytes\": 6}"}]},
+{"$t":[400,{"$b":"{\"error\": \"A PNG, JPEG or WebP of up to 5000000 bytes is expected.\"}"}]},
+{"$t":[413,{"$b":"{\"error\": \"Invalid Content-Length.\"}"}]},
+{"$t":[400,{"$b":"{\"error\": \"The attachment name cannot be empty.\"}"}]},
+{"$t":[400,{"$b":"{\"error\": \"The attachment name contains characters that are not allowed.\"}"}]},
+{"$t":[400,{"$b":"{\"error\": \"The attachment name belongs to a credential.\"}"}]}
+]}

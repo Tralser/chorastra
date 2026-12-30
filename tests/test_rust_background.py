@@ -4,6 +4,8 @@ and unchanged standalone Python (`chorastra ui`) behavior. No real providers or 
 """
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import json
 import os
 import tempfile
@@ -261,12 +263,12 @@ class TestChangedBackground(RustServerCase):
         home_rs, copies_rs = self._make_agent_home()
         home_att, _ = self._make_agent_home()
 
-        _, url_py, tok_py = self.start(home_py, rust=False)
+        servers = [("python", *self.start(home_py, rust=False)[1:])] if support_expected.ANSWERS else []
         _, url_rs, tok_rs = self.start(home_rs, engine=NO_ENGINE)
         srv_att = self.start(home_att)
 
         expected = {"T-edited", "T-unicode"}
-        for label, url, tok in (("python", url_py, tok_py), ("rust_no_engine", url_rs, tok_rs), ("rust_attached", srv_att[1], srv_att[2])):
+        for label, url, tok in (*servers, ("rust_no_engine", url_rs, tok_rs), ("rust_attached", srv_att[1], srv_att[2])):
             with self.subTest(server=label):
                 code, today = http_json(url, "/api/today", token=tok)
                 self.assertEqual(code, 200)
@@ -348,6 +350,8 @@ class TestLocalReadinessBackground(RustServerCase):
         self.assertEqual((ollama.count() - before_ol, openai.count() - before_oa), (1, 1))
 
         # 3) Standalone Python (`chorastra ui`) still works as before.
+        if not support_expected.ANSWERS:
+            return
         home_py = self.home(quota_auto_s=0, local_models=local_models[:3])
         Store(home_py / "chorastra.db")
         _, url_py, tok_py = self.start(home_py, rust=False)
@@ -539,9 +543,10 @@ class TestAccessAndQuotasBackground(RustServerCase):
         settled = _wait_until(lambda: (http_json(url, "/api/state", token=tok)[1].get("cuotas_auto") or {}).get("pendiente") is False, timeout=10.0)
         self.assertTrue(settled)
         # Keep heartbeating across several intervals: codex re-reads, claude stays at 1 call forever.
-        for _ in range(4):
-            time.sleep(0.16)
+        def read_again():
             http_request(url, "/api/events?since=0", token=tok)
+            return len(stubs.calls("codex", "usage")) >= 3
+        _wait_until(read_again)
         self.assertEqual(len(stubs.calls("claude", "usage")), 1, "Claude /usage must never run again after spending a turn")
         self.assertGreaterEqual(len(stubs.calls("codex", "usage")), 2)
         self.assertEqual(len(stubs.calls("agy", "usage")), 0)
@@ -558,6 +563,8 @@ class TestAccessAndQuotasBackground(RustServerCase):
         self.assertEqual(stubs_zero.calls(kind="usage"), [])
 
         # 3) Standalone Python (`chorastra ui` without Rust) still reads quotas automatically.
+        if not support_expected.ANSWERS:
+            return
         stubs_py = self._stubs({"claude": {"status": "ready", "usage": "ok"}, "codex": {"status": "ready", "usage": "ok"}, "agy": {"status": "ready", "usage": "ok"}})
         home_py = self.home(quota_auto_s=0.2)
         Store(home_py / "chorastra.db")
@@ -669,6 +676,7 @@ class TestLaterBackground(RustServerCase):
             c.execute("UPDATE scheduled SET body=? WHERE id=?", (body_ok, res_fail["id"]))
         self.assertEqual(http_json(url, "/api/later", method="POST", token=tok, body={"action": "now", "id": res_fail["id"]}), (200, {"ok": True}))
         self.assertEqual(store.query("SELECT state FROM scheduled WHERE id=?", (res_fail["id"],))[0]["state"], "sent")
+        self.assertTrue(_wait_until(lambda: any("fixed-now" in cmd for cmd in self._recorded(out))))
         self.assertEqual(sum(1 for cmd in self._recorded(out) if "fixed-now" in cmd), 1)
 
         # Calling `now` on an already-sent row returns 404 natively with NO_ENGINE.
@@ -722,6 +730,7 @@ class TestLaterBackground(RustServerCase):
         for n in range(6):
             self.assertEqual(sum(1 for cmd in cmds if f"dual-{n}" in cmd), 1)
 
+    @support_expected.only_with_python
     def test_standalone_python_still_sends_scheduled_messages(self):
         stubs = StubClients(Path(self._make_tmp()), {"claude": {"status": "ready"}, "codex": {"status": "ready"}, "agy": {"status": "ready"}})
         home = self.home(quota_auto_s=0, allow_commercial=True)
@@ -781,8 +790,8 @@ class TestLaterBackground(RustServerCase):
                  ("agent", {"provider": "fake"})]
         for language in ("en", "es"):
             for kind, body in cases:
-                reasons = []
-                for is_rust in (False, True):
+                reasons = support_expected.Sides(self)
+                for is_rust in reasons.of(False, True):
                     home = self.home(quota_auto_s=0, language=language)
                     store, number = self._scheduled(home, kind, body)
                     with patch.dict(os.environ, {"CHORASTRA_TEST_LATER_POLL_MS": "60"}):

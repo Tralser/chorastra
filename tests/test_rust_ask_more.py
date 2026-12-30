@@ -5,6 +5,8 @@ All official clients and local model servers are simulated via `Sending` so noth
 """
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import json
 import os
 import random
@@ -309,11 +311,12 @@ class TestAskContext(AskMoreBase):
     def test_map_file_written_only_when_rust_commits_and_rejections_hand_over(self) -> None:
         repo = str(self.repo)
         # 1. Verify exact bytes of maps/mapa.md match Python on a successful Rust run.
-        py_home, rs_home = self.home(), self.home()
-        self.ask(PYTHON, py_home, ["ask", "Map check", "--map", "--repo", repo, "-p", "claude"])
-        _, rs_trace = self.ask([str(RUST)], rs_home, ["ask", "Map check", "--map", "--repo", repo, "-p", "claude"])
-        self.assertEqual(rs_trace["code"], 0)
-        self.assertEqual((rs_home / "maps" / "mapa.md").read_bytes(), (py_home / "maps" / "mapa.md").read_bytes())
+        def written(is_rust):
+            home = self.home()
+            _, trace = self.ask([str(RUST)] if is_rust else PYTHON, home, ["ask", "Map check", "--map", "--repo", repo, "-p", "claude"])
+            self.assertEqual(trace["code"], 0)
+            return (home / "maps" / "mapa.md").read_bytes()
+        self.assertEqual(*support_expected.both(self, None, written))
 
         # 2. Verify maps/mapa.md is NOT written when Rust hands over on refusal (before committing).
         refused_home = self.home(allow_commercial=False)

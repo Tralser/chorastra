@@ -6,6 +6,8 @@ and refuses invalid, protected or escaping paths before writing anything.
 """
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import json
 import os
 import shutil
@@ -402,9 +404,9 @@ class TestInitCliParity(unittest.TestCase):
         extra_env: dict | None = None,
     ) -> tuple[tuple, tuple]:
         """Run the same command on identical freshly built folders at the exact same path."""
-        results = []
+        results = support_expected.Sides(self, f"{case_dir.relative_to(self.tmp)} {lang} {args_fn(Path('@'))}")
         folder = case_dir / rel_name
-        for is_rust, program in ((False, PYTHON), (True, [str(RUST)])):
+        for program in results.of(PYTHON, [str(RUST)]):
             _remove_tree(case_dir)
             case_dir.mkdir(parents=True, exist_ok=True)
             cleanup = builder(folder)
@@ -427,14 +429,13 @@ class TestInitCliParity(unittest.TestCase):
     def _check_folder_suite(self, item) -> list[tuple[str, tuple, tuple]]:
         case_id, rel_name, builder = item
         case_root = self.tmp / case_id
-        # Inspect once with Python to discover proposal numbers for one/several/all tests.
+        # Inspect once to discover proposal numbers for one/several/all tests.
         probe_dir = case_root / "probe"
         probe_folder = probe_dir / rel_name
         probe_dir.mkdir(parents=True, exist_ok=True)
         cleanup = builder(probe_folder)
         try:
-            diag = diagnosticar(probe_folder, {"language": "en"})
-            prop_nums = [p["n"] for p in diag["propuestas"]]
+            prop_nums = support_expected.python_says(self, f"{case_id} proposals", lambda: [p["n"] for p in diagnosticar(probe_folder, {"language": "en"})["propuestas"]])
         finally:
             if cleanup:
                 cleanup()
@@ -537,8 +538,7 @@ class TestInitCliParity(unittest.TestCase):
         ]
         for args in bad_invocations:
             with self.subTest(args=args):
-                py = _run_cmd(PYTHON, prot_home, args)
-                rs = _run_cmd([str(RUST)], prot_home, args)
+                py, rs = support_expected.both(self, None, lambda is_rust: _run_cmd([str(RUST)] if is_rust else PYTHON, prot_home, args))
                 self.assertNotEqual(py.returncode, 0)
                 self.assertEqual((rs.returncode, rs.stdout, rs.stderr), (py.returncode, py.stdout, py.stderr))
                 self.assertEqual(_snapshot(proj), before)
@@ -548,12 +548,10 @@ class TestInitCliParity(unittest.TestCase):
         protected.mkdir(parents=True)
         prot_before = _snapshot(protected)
 
-        py_diag = _run_cmd(PYTHON, prot_home, ["init", str(protected)])
-        rs_diag = _run_cmd([str(RUST)], prot_home, ["init", str(protected)])
+        py_diag, rs_diag = support_expected.both(self, None, lambda is_rust: _run_cmd([str(RUST)] if is_rust else PYTHON, prot_home, ["init", str(protected)]))
         self.assertEqual((rs_diag.returncode, rs_diag.stdout, rs_diag.stderr), (py_diag.returncode, py_diag.stdout, py_diag.stderr))
 
-        py_apply = _run_cmd(PYTHON, prot_home, ["init", str(protected), "--approve", "1", "--yes"])
-        rs_apply = _run_cmd([str(RUST)], prot_home, ["init", str(protected), "--approve", "1", "--yes"])
+        py_apply, rs_apply = support_expected.both(self, None, lambda is_rust: _run_cmd([str(RUST)] if is_rust else PYTHON, prot_home, ["init", str(protected), "--approve", "1", "--yes"]))
         self.assertEqual(py_apply.returncode, 2)
         self.assertEqual((rs_apply.returncode, rs_apply.stdout, rs_apply.stderr), (py_apply.returncode, py_apply.stdout, py_apply.stderr))
         self.assertEqual(_snapshot(protected), prot_before)
@@ -594,10 +592,9 @@ class TestInitLinksAndMidway(RustServerCase):
 
         # 1. Diagnose with symlinked/junctioned docs/ matches Python (and link entries are skipped by scan_tree).
         proj, outside = setup_escape(base / "diag_slot")
-        py_d = _run_cmd(PYTHON, home, ["init", str(proj)])
-        rs_d = _run_cmd([str(RUST)], home, ["init", str(proj)])
+        py_d, rs_d = support_expected.both(self, None, lambda is_rust: _run_cmd([str(RUST)] if is_rust else PYTHON, home, ["init", str(proj)]))
         self.assertEqual((rs_d.returncode, rs_d.stdout, rs_d.stderr), (py_d.returncode, py_d.stdout, py_d.stderr))
-        diag = diagnosticar(proj, {"language": "en"})
+        diag = support_expected.python_says(self, "proposals", lambda: diagnosticar(proj, {"language": "en"}))
         self.assertEqual(diag["estado"], "nueva")
         dec_n = next(p["n"] for p in diag["propuestas"] if p["ruta"] == "docs/DECISIONS.md")
         move_n = next(p["n"] for p in diag["propuestas"] if p.get("origen") == "loose.md")
@@ -605,8 +602,8 @@ class TestInitLinksAndMidway(RustServerCase):
 
         # 2. Single escaping proposal (create docs/DECISIONS.md or move loose.md -> docs/loose.md): nothing written outside.
         for bad_n in (dec_n, move_n):
-            results = []
-            for is_rust, program in ((False, PYTHON), (True, [str(RUST)])):
+            results = support_expected.Sides(self)
+            for program in results.of(PYTHON, [str(RUST)]):
                 proj, outside = setup_escape(base / f"single_{bad_n}")
                 proc = _run_cmd(program, home, ["init", str(proj), "--approve", str(bad_n), "--yes"])
                 self.assertEqual(_snapshot(outside), [], "Nothing may be written outside the folder")
@@ -616,8 +613,8 @@ class TestInitLinksAndMidway(RustServerCase):
 
         # 3. Mid-way failure in CLI: proposal 1 (AGENTS.md) writes, then proposal dec_n escapes,
         # matching Python's stdout, stderr, exit code and disk state.
-        cli_mid = []
-        for is_rust, program in ((False, PYTHON), (True, [str(RUST)])):
+        cli_mid = support_expected.Sides(self)
+        for program in cli_mid.of(PYTHON, [str(RUST)]):
             proj, outside = setup_escape(base / "cli_mid")
             proc = _run_cmd(program, home, ["init", str(proj), "--approve", f"{agents_n},{dec_n}", "--yes"])
             self.assertEqual(_snapshot(outside), [], "Nothing may be written outside the folder")
@@ -628,8 +625,8 @@ class TestInitLinksAndMidway(RustServerCase):
 
         # 4. Mid-way failure in API POST /api/project-init with NO_ENGINE: AGENTS.md is created, outside stays untouched,
         # and Rust returns the exact same 400 error JSON as Python without needing the Python worker.
-        api_mid = []
-        for srv in (py_srv, rs_srv):
+        api_mid = support_expected.Sides(self)
+        for srv in api_mid.of(py_srv, rs_srv):
             proj, outside = setup_escape(base / "api_mid")
             status, body, _ = http_request(
                 srv[1],
@@ -658,7 +655,7 @@ class TestInitLinksAndMidway(RustServerCase):
 
         py_srv = self.start(home, rust=False)
         rs_srv = self.start(home, rust=True, engine=NO_ENGINE)
-        for is_rust, srv in ((False, py_srv), (True, rs_srv)):
+        for is_rust, srv in (*([(False, py_srv)] if support_expected.ANSWERS else []), (True, rs_srv)):
             proj = setup_blocked(base / f"srv_{int(is_rust)}")
             status, body, _ = http_request(
                 srv[1],
@@ -715,8 +712,8 @@ class TestInitApiRoutes(RustServerCase):
             for name, rel_name, files in scenarios:
                 with self.subTest(lang=lang, scenario=name):
                     slot = base / f"{lang}_{name}"
-                    pair = []
-                    for srv in (py_srv, rs_srv):
+                    pair = support_expected.Sides(self)
+                    for srv in pair.of(py_srv, rs_srv):
                         _remove_tree(slot)
                         proj = slot / rel_name
                         _write_files(proj, files)
@@ -766,8 +763,8 @@ class TestInitApiRoutes(RustServerCase):
         py_srv = self.start(home, rust=False)
         rs_srv = self.start(home, rust=True, engine=NO_ENGINE)
 
-        pair = []
-        for srv in (py_srv, rs_srv):
+        pair = support_expected.Sides(self)
+        for srv in pair.of(py_srv, rs_srv):
             proj = base / "proj"
             _remove_tree(proj)
             proj.mkdir(parents=True)
@@ -840,8 +837,8 @@ class TestInitApiRoutes(RustServerCase):
 
         for route, body in bad_requests:
             with self.subTest(route=route, body=body):
-                py_st, py_body, _ = http_request(py_srv[1], route, body=body, token=py_srv[2], timeout=30)
-                alone_st, alone_body, _ = http_request(rs_alone[1], route, body=body, token=rs_alone[2], timeout=30)
+                (py_st, py_body), (alone_st, alone_body) = support_expected.both(self, None, lambda is_rust: http_request(
+                    (rs_alone if is_rust else py_srv)[1], route, body=body, token=(rs_alone if is_rust else py_srv)[2], timeout=30)[:2])
                 self.assertEqual(py_st, 400)
                 self.assertEqual((alone_st, alone_body), (py_st, py_body), "Rejection must match Python natively")
 

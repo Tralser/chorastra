@@ -1,6 +1,8 @@
 """The figures of plans, accounts and use must come out of the Rust program as they do from the Python engine."""
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import json
 import os
 import random

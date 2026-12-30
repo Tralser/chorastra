@@ -1,6 +1,8 @@
 """A question inside a chat, or without naming who answers, must reach the model the same from the Rust program."""
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import json
 import time
 import unittest

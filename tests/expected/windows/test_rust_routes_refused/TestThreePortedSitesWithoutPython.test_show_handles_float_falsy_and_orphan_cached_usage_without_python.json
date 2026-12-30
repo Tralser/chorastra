@@ -1,0 +1,7 @@
+{"answers":{
+"#1":{"python":{"$e":[0,"  ◉ Chorastra  ·  T-float                                              completed\n\n  obj\n\n  ● Claude       succeeded\n    in 1,234.5 (cached 100.0) · out 50.0 · 42\n\n  ok\n\n  ✦ 1 of 1 attempts succeeded\n",""]}},
+"#2":{"python":{"$e":[0,"  ◉ Chorastra  ·  T-falsy                                              completed\n\n  obj\n\n  ● Claude       succeeded\n\n  ok\n\n  ✦ 1 of 1 attempts succeeded\n",""]}},
+"#3":{"python":{"$e":[0,"  ◉ Chorastra  ·  T-orphan                                             completed\n\n  obj\n\n  ● Claude       succeeded\n    out 12\n\n  ok\n\n  ✦ 1 of 1 attempts succeeded\n",""]}}
+},"shared":[
+
+]}

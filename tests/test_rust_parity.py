@@ -4,6 +4,8 @@ Build it with `cargo build --release` in `rust/`, or point CHORASTRA_RUST to ano
 """
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import json
 import os
 import random
@@ -129,12 +131,14 @@ def fill_details(home: Path, seed: int) -> list[str]:
 
 class Comparing(unittest.TestCase):
     """Runs the same command with both programs."""
-    def run_both(self, home, args, stdin=b"", **env):
+    HERE = ROOT
+
+    def run_both(self, home, args, stdin=b"", key=None, **env):
         base = {k: v for k, v in os.environ.items() if k not in ("NO_COLOR", "FORCE_COLOR", "COLUMNS", "COLORTERM", "WT_SESSION", "TERM", "TERM_PROGRAM")}
         base |= {"CHORASTRA_HOME": str(home), "PYTHONPATH": str(ROOT), "CHORASTRA_PYTHON": sys.executable, **env}
         broken = base | {"CHORASTRA_PYTHON": "no-such-python"}
-        return [subprocess.run([*command, *args], input=stdin, capture_output=True, env=e, cwd=ROOT, timeout=60)
-                for command, e in ((PYTHON, base), ([str(RUST)], broken))]
+        return support_expected.both(self, key or f"{home.name} {args} {env} {stdin.decode('utf-8', 'replace')}",
+                    lambda is_rust: subprocess.run([*([str(RUST)] if is_rust else PYTHON), *args], input=stdin, capture_output=True, env=broken if is_rust else base, cwd=self.HERE, timeout=60))
 
     def same(self, case):
         home, args, kw = case
@@ -273,8 +277,8 @@ class TestParity(Comparing):
 
     def test_the_status_line_keeps_the_same_readings(self):
         text = json.dumps({"rate_limits": {"five_hour": {"used_percentage": 12.34, "resets_at": 1_798_761_599}, "seven_day": {"used_percentage": 100}}}).encode()
-        rows = []
-        for command in (PYTHON, [str(RUST)]):
+        rows = support_expected.Sides(self)
+        for command in rows.of(PYTHON, [str(RUST)]):
             with tempfile.TemporaryDirectory() as tmp:
                 for _ in range(2):                       # an unchanged reading is not repeated
                     subprocess.run([*command, "statusline", "claude"], input=text, capture_output=True, cwd=ROOT, check=True,

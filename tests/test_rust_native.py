@@ -1,6 +1,8 @@
 """What the Rust program does with the computer by itself: ports, the browser, the shortcut, the standard input, and copies that are gone."""
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import json
 import os
 import shutil
@@ -42,13 +44,13 @@ class Alone(unittest.TestCase):
 
     def both(self, args, *, before=(), language="en", **more) -> list:
         """What each program says in a data folder of its own, and what it leaves in the folder of the projects."""
-        out = []
-        for name, program in (("py", PYTHON), ("rs", [str(RUST)])):
-            home = self.home(f"{name}{time.perf_counter_ns()}", language)
-            said = [self.run_one(PYTHON, home, *step) for step in before]
+        out = support_expected.Sides(self, f"{language} {before} {args} {more}")
+        for program in out.of(PYTHON, [str(RUST)]):
+            home = self.home(f"home{time.perf_counter_ns()}", language)
+            said = [self.run_one(program, home, *step) for step in before]
             said.append(self.run_one(program, home, *args, **more))
             files = {path.relative_to(home).as_posix(): path.read_bytes() for path in sorted((home / "proyectos").rglob("*")) if path.is_file()}
-            out.append((said[-1], files, self.run_one(PYTHON, home, "template", "list")))
+            out.append((said[-1], files, self.run_one(program, home, "template", "list")))
         return out
 
     def same(self, code: int, *cases: tuple) -> None:
@@ -133,7 +135,7 @@ class TestInput(Alone):
         for language in ("en", "es"):
             home = self.home("depth", language)
             look = {"CHORASTRA_DEPTH": "1", "PATH": "C:\\nowhere" if os.name == "nt" else "/nowhere"}
-            self.assertEqual(self.run_one([str(RUST)], home, "check", **look), self.run_one(PYTHON, home, "check", **look))
+            self.assertEqual(*support_expected.both(self, None, lambda is_rust: self.run_one([str(RUST)] if is_rust else PYTHON, home, "check", **look)))
 
     @unittest.skipIf(os.name == "nt", "the arguments of Windows are always text")
     def test_an_argument_that_is_not_text_is_refused(self):

@@ -1,6 +1,8 @@
 """Refusal parity, standalone no-Python app session, deterministic fuzzing, and concurrent lazy-worker tests."""
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import http.client
 import io
 import json
@@ -141,8 +143,8 @@ class TestRouteRefusalParity(StepsCase):
             ]
             for method, path, headers, body in cases:
                 with self.subTest(language=language, method=method, path=path, headers=headers):
-                    py = _raw_http(py_srv[1], method, path, {"X-Chorastra-Token": py_srv[2], **headers}, body)
-                    rs = _raw_http(rs_srv[1], method, path, {"X-Chorastra-Token": rs_srv[2], **headers}, body)
+                    py, rs = support_expected.both(self, None, lambda is_rust: _raw_http(
+                        (py_srv, rs_srv)[is_rust][1], method, path, {"X-Chorastra-Token": (py_srv, rs_srv)[is_rust][2], **headers}, body))
                     self.assertGreaterEqual(rs[0], 400)
                     if method not in ("GET", "POST"):
                         self.assertEqual((rs[0], py[0]), (501, 501))
@@ -313,8 +315,8 @@ class TestRouteRefusalParity(StepsCase):
             rs_srv = self.start(home_rs, rust=True, engine=NO_ENGINE)
             for path, raw, headers in uploads:
                 with self.subTest(language=language, path=path, headers=headers, size=len(raw)):
-                    py = http_request(py_srv[1], path, method="POST", token=py_srv[2], body=raw, headers=headers)[:2]
-                    rs = http_request(rs_srv[1], path, method="POST", token=rs_srv[2], body=raw, headers=headers)[:2]
+                    py, rs = support_expected.both(self, None, lambda is_rust: http_request(
+                        (py_srv, rs_srv)[is_rust][1], path, method="POST", token=(py_srv, rs_srv)[is_rust][2], body=raw, headers=headers)[:2])
                     self.assertEqual(py[0], 400)
                     self.assertEqual(rs, py)
 
@@ -324,8 +326,8 @@ class TestRouteRefusalParity(StepsCase):
             (home / "chorastra.db").write_bytes(b"corrupt sqlite header bytes")
             py_srv = self.start(home, rust=False)
             rs_srv = self.start(home, rust=True, engine=NO_ENGINE)
-            py_code, py_body, _ = http_request(py_srv[1], "/api/state", token=py_srv[2])
-            rs_code, rs_body, _ = http_request(rs_srv[1], "/api/state", token=rs_srv[2])
+            (py_code, py_body), (rs_code, rs_body) = support_expected.both(self, None, lambda is_rust: http_request(
+                (py_srv, rs_srv)[is_rust][1], "/api/state", token=(py_srv, rs_srv)[is_rust][2])[:2])
             self.assertEqual((rs_code, rs_body), (py_code, py_body))
             self.assertEqual(rs_code, 400)
             self.assertEqual(http_request(rs_srv[1], "/")[0], 200)
@@ -630,8 +632,9 @@ class TestThreePortedSitesWithoutPython(unittest.TestCase):
                     )
             env = base_env(home) | {"CHORASTRA_PYTHON": NO_ENGINE}
             for tid, _ in usages:
-                py = subprocess.run([sys.executable, "-B", "-m", "chorastra", "show", tid, "--plain"], cwd=ROOT, env=base_env(home), capture_output=True, text=True, encoding="utf-8", timeout=20)
-                rs = subprocess.run([str(RUST), "show", tid, "--plain"], cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", timeout=20)
+                py, rs = support_expected.both(self, None, lambda is_rust: subprocess.run(
+                    [*([str(RUST)] if is_rust else [sys.executable, "-B", "-m", "chorastra"]), "show", tid, "--plain"], cwd=ROOT, env=env if is_rust else base_env(home),
+                    capture_output=True, text=True, encoding="utf-8", timeout=20))
                 with self.subTest(tid=tid):
                     self.assertEqual((rs.returncode, rs.stdout, rs.stderr), (py.returncode, py.stdout, py.stderr))
 

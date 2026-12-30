@@ -1,6 +1,8 @@
 """What is left of each plan, the models and the accounts must be read again the same by the Rust program."""
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import unittest
 
 from chorastra.store import Store

@@ -7,6 +7,8 @@ and real Linux PTY execution against Python's `chorastra.console`.
 """
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import json
 import os
 import re
@@ -151,8 +153,8 @@ class TestRedirectedParity(unittest.TestCase):
         seed_remembered: dict | None = None,
         extra_cfg: dict | None = None,
     ) -> tuple[dict, dict]:
-        results = []
-        for is_rust in (False, True):
+        results = support_expected.Sides(self)
+        for is_rust in results.of(False, True):
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
                 home = Path(td).resolve()
                 init_home(home, language=lang, extra_cfg=extra_cfg)
@@ -252,8 +254,8 @@ class TestRedirectedParity(unittest.TestCase):
             home = Path(td).resolve()
             init_home(home, language="en")
             env = {**os.environ, "CHORASTRA_HOME": str(home), "NO_COLOR": "1", "PYTHONUTF8": "1", "PYTHONPATH": str(ROOT)}
-            py_help = subprocess.run([*PYTHON], input=b"", capture_output=True, env=env, cwd=str(ROOT), timeout=30)
-            rust_help = subprocess.run([str(RUST)], input=b"", capture_output=True, env=env, cwd=str(ROOT), timeout=30)
+            py_help, rust_help = support_expected.both(self, None, lambda is_rust: subprocess.run(
+                [str(RUST)] if is_rust else [*PYTHON], input=b"", capture_output=True, env=env, cwd=str(ROOT), timeout=30))
             self.assertEqual(rust_help.returncode, 0)
             self.assertEqual(rust_help.stdout.decode("utf-8", "replace").replace("\r\n", "\n"),
                              py_help.stdout.decode("utf-8", "replace").replace("\r\n", "\n"))
@@ -278,8 +280,8 @@ class TestRedirectedParity(unittest.TestCase):
     def test_refusals_keep_console_open(self):
         # What cannot be done (/undo with no checkpoint, same-provider /audit) is explained and the console stays open.
         for lang in ("en", "es"):
-            results = []
-            for is_rust in (False, True):
+            results = support_expected.Sides(self)
+            for is_rust in results.of(False, True):
                 with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
                     home = Path(td).resolve()
                     init_home(home, language=lang)
@@ -570,7 +572,7 @@ class TestPosixPtyParity(unittest.TestCase):
 
     def test_real_terminal_session_matches_in_python_and_rust(self):
         for label, argv in (
-            ("python", [*PYTHON, "console", "-p", "fake"]),
+            *([("python", [*PYTHON, "console", "-p", "fake"])] if support_expected.ANSWERS else []),
             ("rust", [str(RUST), "console", "-p", "fake"]),
         ):
             with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:

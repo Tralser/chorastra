@@ -2,6 +2,8 @@
 Rust program as from the Python engine. Every case starts twice from the same folder, once for each program."""
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import json
 import sqlite3
 import subprocess

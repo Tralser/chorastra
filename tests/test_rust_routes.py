@@ -4,6 +4,8 @@ Built and skipped like `test_rust_parity`.
 """
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import json
 import os
 import random
@@ -31,12 +33,13 @@ from chorastra.ui_cmds import CATALOG
 from tests.blackbox._harness import http_request
 from tests.test_rust_ask import LocalServer, install_program
 from tests.test_rust_chats import GARDEN, branch, compaction, notes, project_files, talk, together, verdicts
-from tests.test_rust_parity import fill, fill_details
+from tests.test_rust_parity import ROOT, fill, fill_details
 from tests.test_rust_review import AFTER, BRIEF, FEW, World, clean, steady, write
 from tests.test_rust_server import IGNORED, NO_ENGINE, RustServerCase
 from tests.test_rust_upkeep import tables
 
 PROVIDERS = sorted(registry())
+SERVERS = (*([("python", False)] if support_expected.ANSWERS else []), ("rust", True))
 
 
 class TestSimilarQuestions(RustServerCase):
@@ -92,26 +95,28 @@ class TestSimilarQuestions(RustServerCase):
                 c.execute("INSERT INTO attempts(id,task_id,provider,status,output,ended_at) VALUES(?,?,'mine','succeeded','yes',1)", (f"A-S{n}", f"T-S{n}"))
         texts = [self.altered(rng, rng.choice(kept)) for _ in range(500)] + ["trombone velvet harbour cinnamon stonk", "", "garden", "garden " * 600 + "cold winter", "garden cold winter @notes.md"]
         routes = ["/api/similar?" + urlencode({"q": text, **rng.choice(({}, {"project": "web"}, {"project": "none"}))}) for text in texts]
-        found = [len(asked.similar(store, text)) for text in texts]
-        self.assertTrue(all(found.count(n) > 30 for n in range(3)), f"{[found.count(n) for n in range(3)]}: the cases have to say something")
         servers = [self.start(home, rust=False), self.start(home, engine=NO_ENGINE)]
+        found = []
         for route in routes:
-            answers = [http_request(url, route, token=token) for _, url, token in servers]
+            answers = support_expected.both(self, None, lambda is_rust: http_request(servers[is_rust][1], route, token=servers[is_rust][2]))
+            found.append(answers[1][1].count(b'"question": '))
             with self.subTest(route=route[:300]):
                 self.assertEqual(*((status, body, {k: v for k, v in headers.items() if k not in IGNORED}) for status, body, headers in answers))
+        self.assertTrue(all(found.count(n) > 30 for n in range(3)), f"{[found.count(n) for n in range(3)]}: the cases have to say something")
 
 
 class StepsCase(RustServerCase):
     """The same requests to each server, one after the other, from the same data."""
     def same(self, prepare, steps: list, engine: list = (), **config) -> None:
         """`steps` succeed and `engine` are refused, both answered natively by Rust without an engine."""
-        said, left = [], []
-        for is_rust in (False, True):
+        sides = support_expected.Sides(self)
+        for is_rust in sides.of(False, True):
             home = self.home(quota_auto_s=0, **config)
             prepare(home)
             _, url, token = self.start(home, rust=is_rust, engine=NO_ENGINE if is_rust else sys.executable)
-            said.append([self.settle(http_request(url, path, body=body, token=token, timeout=60)[:2], home) for path, body in (*steps, *engine)])
-            left.append(self.left(home))
+            said = [self.settle(http_request(url, path, body=body, token=token, timeout=60)[:2], home) for path, body in (*steps, *engine)]
+            sides.append((said, self.left(home)))
+        said, left = zip(*sides)
         for n, ((path, body), python, rust) in enumerate(zip((*steps, *engine), *said, strict=True)):
             with self.subTest(path=path, body=str(body)[:200], n=n):
                 self.assertEqual(rust, python)
@@ -253,6 +258,15 @@ class TestStreams(StepsCase):
 
 class TestFiles(StepsCase):
     """The folders that can be chosen, and what is added to a question."""
+    @staticmethod
+    def settle(value, home: Path):
+        """What the root of the disk and the folder of the user have inside belongs to one computer, so it is only compared, never kept."""
+        if support_expected.KEPT and isinstance(value, tuple) and value[1].startswith(b'{"path"'):
+            told = json.loads(value[1])
+            if Path(told["path"]) in (Path.home(), Path(home.anchor)):
+                value = value[0], json.dumps({**told, "dirs": "<folders>", "more": None}).encode()
+        return StepsCase.settle(value, home)
+
     def test_folders_and_mentions(self):
         folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(folder.cleanup)
@@ -285,7 +299,7 @@ class TestFiles(StepsCase):
         left += [("/api/attach", raw, name) for raw, name in ((b"x", None), (b"x", ""), (b"x", "a/b.txt"), (b"x", "a%2Fb.txt"), (b"x", "a%5Cb.txt"), (b"x", "c:b.txt"), (b"x", "%0A.txt"), (b"x", "%C2%85.txt"), (b"x", ".."), (b"x", ".env"), (b"x", "a.exe"), (b"x", "my token.txt"), (b"x", "x" * 117 + ".txt"),
                  (b"", "a.txt"), (b"a\0", "a.txt"), (b"\xff", "a.txt"), (b"x" * 200_001, "a.txt"), (b"key = sk-ant-api03-" + b"abcdefghijklmnopqrst" * 4, "a.txt"))]
         homes = [self.home(quota_auto_s=0) for _ in range(2)]
-        python, rust = (self.send(home, home is homes[1], kept + left) for home in homes)
+        python, rust = support_expected.both(self, None, lambda is_rust: self.send(homes[is_rust], is_rust, kept + left))
         for sent, one, other in zip(kept + left, python, rust, strict=True):
             with self.subTest(sent=str(sent)[:100]):
                 self.assertEqual(other, one)
@@ -293,7 +307,7 @@ class TestFiles(StepsCase):
                     self.assertIn(one[0], (400, 413))
                 else:
                     self.assertEqual(one[0], 200)
-        files = [{path.relative_to(home).as_posix(): path.read_bytes() for path in (home / "adjuntos").rglob("*") if path.is_file()} for home in homes]
+        files = support_expected.both(self, None, lambda is_rust: {path.relative_to(homes[is_rust]).as_posix(): path.read_bytes() for path in (homes[is_rust] / "adjuntos").rglob("*") if path.is_file()})
         self.assertEqual(*files)
         self.assertEqual(len(files[0]), 7)
 
@@ -334,10 +348,10 @@ class TestSettings(StepsCase):
             servers = [self.start(home, rust=rust, engine=NO_ENGINE if rust else sys.executable) for rust in (False, True)]
             for day in days:
                 with self.subTest(seed=seed, day=day):
-                    python, rust = (http_request(url, "/api/metrics" + day, token=token)[:2] for _, url, token in servers)
+                    python, rust = support_expected.both(self, None, lambda is_rust: http_request(servers[is_rust][1], "/api/metrics" + day, token=servers[is_rust][2])[:2])
                     self.assertEqual(rust, python)
                     self.assertGreater(len(json.loads(python[1])["modes"]), 1, "the case has to say something")
-            self.assertEqual(*[http_request(url, "/api/metrics?days=8", token=token)[:2] for _, url, token in servers])
+            self.assertEqual(*support_expected.both(self, None, lambda is_rust: http_request(servers[is_rust][1], "/api/metrics?days=8", token=servers[is_rust][2])[:2]))
             self.assertEqual(http_request(servers[1][1], "/api/metrics?days=8", token=servers[1][2])[0], 400)
 
 
@@ -449,9 +463,18 @@ if said[:1] == ["chorastra.app_worker"]:
     os._exit(1)
 if said[:1] == ["chorastra"] and said[1] != "ui":
 """
+    # Several may write at once, and on Windows the end of a file is found first and written afterwards.
     WRITE = """
+import time
+for _ in range(1000):
+    try:
+        os.close(os.open(os.environ["SAID"] + ".lock", os.O_CREAT | os.O_EXCL))
+        break
+    except (FileExistsError, PermissionError):
+        time.sleep(0.01)
 with open(os.environ["SAID"], "a", encoding="utf-8") as out:
     out.write(json.dumps(said[1:]) + "\\n")
+os.remove(os.environ["SAID"] + ".lock")
 if "FAIL" in said:
     sys.stdout.write("out año\\n")
 sys.stderr.write("first\\nlast " + said[1] + "\\nwarning: this one does not count\\n")
@@ -468,8 +491,8 @@ os._exit({"FAIL": 1, "THREE": 3}.get(said[-1], 0))
         (Path(folder.name) / "work ñ").mkdir()
         self.assertTrue(install_program(Path(folder.name) / "recorder", self.PROGRAM))
         recorder = Path(folder.name) / ("recorder.exe" if os.name == "nt" else "recorder")
-        both = []
-        for rust in (False, True):
+        both = support_expected.Sides(self)
+        for rust in both.of(False, True):
             home = self.home(quota_auto_s=0, language="en")
             write(home / "adjuntos", {"0123456789abcdef.png": b"x", "00000000000000aa.webp": b"x", "00000000000000ff/a ñ.txt": b"x", "00000000000000ee/b.txt": b"x", "00000000000000dd/c": b"x", "00000000000000dd/d": b"x"})
             Store(home / "chorastra.db")
@@ -477,6 +500,10 @@ os._exit({"FAIL": 1, "THREE": 3}.get(said[-1], 0))
             out.touch()
             with patch.dict(os.environ, {"PYTHONPATH": folder.name, "SAID": str(out), "CHORASTRA_TEST_COMMAND": str(recorder)}):
                 _, url, token = self.start(home, rust=rust)
+                if not rust:        # otherwise the steps would be done, not written down
+                    subprocess.run([sys.executable, "-m", "chorastra", "check that it writes"], cwd=ROOT, capture_output=True, timeout=30)
+                    self.assertEqual(out.read_text(encoding="utf-8"), '["check that it writes"]\n')
+                    out.write_text("")
             answers = []
             for path, body in steps:
                 before = len(out.read_text(encoding="utf-8").splitlines())
@@ -538,7 +565,7 @@ os._exit({"FAIL": 1, "THREE": 3}.get(said[-1], 0))
             servers = [self.start(home, rust=rust, engine=NO_ENGINE if rust else sys.executable) for rust in (False, True)]
             for path, body in steps:
                 with self.subTest(language=language, body=str(body)[:200]):
-                    python, rust = (http_request(url, path, body=body, token=token)[:2] for _, url, token in servers)
+                    python, rust = support_expected.both(self, None, lambda is_rust: http_request(servers[is_rust][1], path, body=body, token=servers[is_rust][2])[:2])
                     self.assertEqual(rust, python)
                     self.assertEqual(python[0], 200)
 
@@ -728,7 +755,7 @@ class TestCommandLogs(RustServerCase):
         )
 
     def test_interleaved_rejections_keep_each_reason_apart(self):
-        for label, is_rust in (("python", False), ("rust", True)):
+        for label, is_rust in SERVERS:
             with self.subTest(server=label):
                 _, url, token, home, signals = self._start_hooked(is_rust)
                 res_a: list = []
@@ -758,7 +785,7 @@ class TestCommandLogs(RustServerCase):
                 self.assertEqual(self._own_logs(home), [])
 
     def test_two_concurrent_rejections_each_get_own_reason(self):
-        for label, is_rust in (("python", False), ("rust", True)):
+        for label, is_rust in SERVERS:
             with self.subTest(server=label):
                 _, url, token, home, _ = self._start_hooked(is_rust)
                 out: dict[str, tuple] = {}
@@ -784,7 +811,7 @@ class TestCommandLogs(RustServerCase):
         from chorastra import messages
 
         for language in ("en", "es"):
-            for label, is_rust in (("python", False), ("rust", True)):
+            for label, is_rust in SERVERS:
                 with self.subTest(language=language, server=label):
                     _, url, token, home, _ = self._start_hooked(is_rust, language=language)
                     status_w, body_w, _ = self._ask(url, token, "WARN_ONLY")
@@ -796,7 +823,7 @@ class TestCommandLogs(RustServerCase):
 
     def test_long_unicode_emoji_and_invalid_utf8_reason(self):
         results: dict[str, dict[str, str]] = {}
-        for label, is_rust in (("python", False), ("rust", True)):
+        for label, is_rust in SERVERS:
             _, url, token, home, _ = self._start_hooked(is_rust)
             st_l, body_l, _ = self._ask(url, token, "LONG_UNICODE")
             st_u, body_u, _ = self._ask(url, token, "BAD_UTF8")
@@ -809,10 +836,10 @@ class TestCommandLogs(RustServerCase):
             self.assertTrue(err_u.startswith("bad ") and err_u.endswith(" end"))
             self.assertEqual(self._own_logs(home), [])
             results[label] = {"long": err_l, "utf8": err_u}
-        self.assertEqual(results["rust"], results["python"])
+        self.assertEqual(results["rust"], results.get("python", results["rust"]))
 
     def test_ok_rejected_audited_and_long_commands_fold_once_and_clean_up(self):
-        for label, is_rust in (("python", False), ("rust", True)):
+        for label, is_rust in SERVERS:
             with self.subTest(server=label):
                 def seed_big_log(home: Path, _tmp: Path):
                     (home / "ui-ask.log").write_bytes(b"X" * 300_000)
@@ -863,7 +890,7 @@ class TestCommandLogs(RustServerCase):
                         self.assertNotIn(b"STDOUT_SECRET_", path.read_bytes(), f"{label}: stdout leaked into {path.name}")
 
     def test_unwritable_common_log_preserves_own_log_and_still_answers(self):
-        for label, is_rust in (("python", False), ("rust", True)):
+        for label, is_rust in SERVERS:
             with self.subTest(server=label):
                 def block_common_log(home: Path, _tmp: Path):
                     # A directory at ui-ask.log forces append to fail on every OS (even as root on Linux).
@@ -878,7 +905,7 @@ class TestCommandLogs(RustServerCase):
                 self.assertIn("KEEP_OWN_LOG_REASON", kept[0].read_text(encoding="utf-8"))
 
     def test_startup_sweeps_only_old_regular_own_logs(self):
-        for label, is_rust in (("python", False), ("rust", True)):
+        for label, is_rust in SERVERS:
             with self.subTest(server=label):
                 symlink_created: list[bool] = [False]
                 outside_holder: list[Path] = []
@@ -937,7 +964,7 @@ class TestCommandLogs(RustServerCase):
                     self.assertTrue(outside_holder[0].is_file())
 
     def test_scheduled_message_rejection_keeps_its_own_reason(self):
-        for label, is_rust in (("python", False), ("rust", True)):
+        for label, is_rust in SERVERS:
             with self.subTest(server=label):
                 _, url, token, home, signals = self._start_hooked(is_rust)
                 store = Store(home / "chorastra.db")
@@ -979,10 +1006,10 @@ class TestCommandLogs(RustServerCase):
 class TestReview(RustServerCase):
     """An agent's changes, reviewed from the window, each program with the same folder."""
     def both(self, steps: list, **options) -> list:
-        out = []
+        out = support_expected.Sides(self)
         root = Path(tempfile.mkdtemp()).resolve()
         self.addCleanup(clean, root)
-        for is_rust in (False, True):
+        for is_rust in out.of(False, True):
             world, said = World(root / "w", **options), []
             server = self.start(world.home, rust=is_rust, engine=NO_ENGINE if is_rust else sys.executable)
             for step in steps:

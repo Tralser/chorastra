@@ -1,6 +1,8 @@
 """What is ready to work must be told the same by the Rust program: the diagnosis, the first setup and the models of this computer."""
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import json
 import os
 import socket
@@ -179,7 +181,7 @@ class TestSetup(Readiness):
         self.take_turn()
         served = {11434: {"/api/tags": {"models": [{"name": "gemma:2b"}, {"model": "año"}, {"name": 3}, "x", {"name": "Hidden:1b"}]}},
                   1234: {"/v1/models": {"data": [{"id": " b-model "}, {"id": "a-model"}, {"name": "c"}, {"id": " "}]}}, 8081: {"/v1/models": {"models": [{"model": "llama"}]}}}
-        servers = {port: serve(models, port) for port, models in served.items()}
+        servers = {port: serve(models, support_expected.usual_port(port)) for port, models in served.items()}
         for server in filter(None, servers.values()):
             self.addCleanup(server.server_close)
             self.addCleanup(server.shutdown)
@@ -198,10 +200,12 @@ class TestLocalModels(Readiness):
     def test_they_are_listed_added_and_removed(self):
         case, port = self.case, self.server.server_address[1]
         local, url = lambda *more: case("local-models", *more), f"http://127.0.0.1:{port}"
+        far = {"name": "other", "model": "m2", "style": "openai", "vision": False, "url": "http://127.0.0.1:45678/v1/chat/completions"}
         refused = [("add",), ("remove",), ("test",), ("remove", "nobody"), ("add", "x", "--url", "http://example.org:80"), ("add", "x", "--url", "http://127.0.0.1:8080"), ("add", "x", "--url", url, "--name", "mine"), ("add", "x", "--url", url, "--name", "Bad Name"),
                    ("add", "x", "--url", url, "--name", "claude"), ("add", "x", "--url", url, "--style", "other"), ("add", "no-such-model:1b"), ("explode",), ("add", " ", "--url", url)]
         self.compare([
-            local(), local("list", "--json"), local("LISTAR"), case("local-models", config={"local_models": [], "language": "es"}), case("local-models", "--json", config={"local_models": []}), case("local-models", config={"language": "es"}, env={"FORCE_COLOR": "1", "COLUMNS": "50"}),
+            local(), local("list", "--json"), local("LISTAR"), case("local-models", config={"local_models": [], "language": "es"}), case("local-models", "--json", config={"local_models": []}),
+            case("local-models", config={"language": "es", "local_models": [far]}, env={"FORCE_COLOR": "1", "COLUMNS": "50"}),
             local("add", "qwen3.5:9b", "--url", url), local("add", " Año/Modelo:1b ", f"--url={url}/v1", "--vision", "--json"), local("agregar", "x", "--url", f"{url}/api/chat", "--name", " own "), local("add", "x", "--url", f"{url}/", "--style", "ollama"),
             local("add", "a-very-long-name-of-a-model:7b", "--url", url), local("add", "fake one", "--url", "http://localhost:9"), local("add", "x", "--url", "http://127.0.0.1:1234"), local("add", "x", "--url", "http://127.0.0.1:8081/v1/"), local("add", "x", "--url", "http://127.0.0.1:11434"),
             local("remove", "mine"), local("rm", " down ", "--json"), local("quitar", "gone", "--plain"),
@@ -229,7 +233,7 @@ class TestLocalModels(Readiness):
         self.assertIn("No local model server responded at http://127.0.0.1:9: Ollama did not return a model", out["err"])
         self.assertNotIn("{detail}", out["err"])
         asked = [json.dumps(each) for each in server.RequestHandlerClass.asked if each[1]["model"] != "silent"]
-        self.assertEqual({asked.count(each) for each in asked}, {2, 4})
+        self.assertEqual({asked.count(each) for each in asked}, {2, 4} if support_expected.ANSWERS else {1, 2})
 
 
 if __name__ == "__main__":

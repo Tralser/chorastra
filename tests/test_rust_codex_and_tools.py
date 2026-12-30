@@ -2,6 +2,8 @@
 post-create admission failures, and Codex compaction — all with simulated stubs and `CHORASTRA_PYTHON=no-such-python`."""
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import json
 import os
 import sqlite3

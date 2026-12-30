@@ -6,6 +6,8 @@ and verifies that `--tui-test` does NOT exist in `--release` binaries.
 """
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import io
 import json
 import os
@@ -92,8 +94,7 @@ class TestPureParity(unittest.TestCase):
         for _ in range(2000):
             samples.append("".join(rng.choice(tokens) for _ in range(rng.randint(1, 14))))
         got = rust_tui({"op": "batch", "items": [{"op": "decode_posix", "data": s} for s in samples]})["results"]
-        for sample, item in zip(samples, got, strict=True):
-            self.assertEqual(item["keys"], tui.decode_posix(sample), f"sample={sample!r}")
+        support_expected.same_many(self, "all", [item["keys"] for item in got], lambda: [tui.decode_posix(sample) for sample in samples], samples)
 
     def test_random_edit_2000_steps(self):
         rng = random.Random(20261231)
@@ -104,18 +105,11 @@ class TestPureParity(unittest.TestCase):
             tui.RESIZE, tui.ESC,
         ]
         cases = []
-        text, cursor = "", 0
         for _ in range(2000):
-            if rng.random() < 0.15:
-                text = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 24)))
-                cursor = rng.randint(0, len(text))
-            key = rng.choice(keys)
-            cases.append((text, cursor, key))
-            text, cursor = tui.edit(text, cursor, key)
+            text = "".join(rng.choice(alphabet) for _ in range(rng.randint(0, 24)))
+            cases.append((text, rng.randint(0, len(text)), rng.choice(keys)))
         got = rust_tui({"op": "batch", "items": [{"op": "edit", "text": t, "cursor": c, "key": k} for t, c, k in cases]})["results"]
-        for (t, c, k), item in zip(cases, got, strict=True):
-            expected_t, expected_c = tui.edit(t, c, k)
-            self.assertEqual((item["text"], item["cursor"]), (expected_t, expected_c), f"({t!r}, {c}, {k!r})")
+        support_expected.same_many(self, "all", [(item["text"], item["cursor"]) for item in got], lambda: [tui.edit(*case) for case in cases], cases)
 
     def test_random_rows_of_and_move_row_1500_cases(self):
         rng = random.Random(20270101)
@@ -124,19 +118,16 @@ class TestPureParity(unittest.TestCase):
         for _ in range(1500):
             text = "".join(rng.choice(pieces) for _ in range(rng.randint(0, 12)))
             width = rng.choice([1, 2, 3, 5, 7, 10, 14, 25, 60])
+            cases.append((text, width, rng.randint(0, len(text)), rng.choice([-1, 1])))
+        rows = [item["rows"] for item in rust_tui({"op": "batch", "items": [{"op": "rows_of", "text": text, "width": width} for text, width, _, _ in cases]})["results"]]
+        moved = rust_tui({"op": "batch", "items": [{"op": "move_row", "spans": spans, "cursor": cursor, "step": step}
+                                                   for spans, (_, _, cursor, step) in zip(rows, cases)]})["results"]
+
+        def in_python(case):
+            text, width, cursor, step = case
             spans = tui._rows_of(text, width)
-            cursor = rng.randint(0, len(text))
-            step = rng.choice([-1, 1])
-            cases.append((text, width, spans, cursor, step))
-        batch_items = []
-        for text, width, spans, cursor, step in cases:
-            batch_items.append({"op": "rows_of", "text": text, "width": width})
-            batch_items.append({"op": "move_row", "spans": [list(s) for s in spans], "cursor": cursor, "step": step})
-        got = rust_tui({"op": "batch", "items": batch_items})["results"]
-        for idx, (text, width, spans, cursor, step) in enumerate(cases):
-            rust_rows = [tuple(p) for p in got[2 * idx]["rows"]]
-            self.assertEqual(rust_rows, spans, f"rows_of({text!r}, {width})")
-            self.assertEqual(got[2 * idx + 1]["cursor"], tui._move_row(spans, text, cursor, step), f"move_row({spans}, {cursor}, {step})")
+            return spans, tui._move_row(spans, text, cursor, step)
+        support_expected.same_many(self, "all", [([tuple(span) for span in spans], item["cursor"]) for spans, item in zip(rows, moved)], lambda: [in_python(case) for case in cases], cases)
 
     def test_random_menu_rows_500_cases(self):
         rng = random.Random(20270102)
@@ -156,12 +147,11 @@ class TestPureParity(unittest.TestCase):
             marks = None if rng.random() < 0.5 else [f"v{k}" for k in range(n_items) if rng.random() < 0.4]
             cases.append({"op": "menu_rows", "theme": th_spec, "items": items, "index": index, "limit": limit, "width": width, "marks": marks})
         got = rust_tui({"op": "batch", "items": cases})["results"]
-        for req, item in zip(cases, got, strict=True):
-            th = make_theme(req["theme"])
-            choices = [tui.Choice(**c) for c in req["items"]]
+
+        def in_python(req):
             marks = set(req["marks"]) if req["marks"] is not None else None
-            expected = tui._menu_rows(th, choices, req["index"], limit=req["limit"], width=req["width"], marks=marks)
-            self.assertEqual(item["rows"], expected, f"theme={req['theme']} width={req['width']}")
+            return tui._menu_rows(make_theme(req["theme"]), [tui.Choice(**c) for c in req["items"]], req["index"], limit=req["limit"], width=req["width"], marks=marks)
+        support_expected.same_many(self, "all", [item["rows"] for item in got], lambda: [in_python(req) for req in cases], cases)
 
     def test_windows_record_decoding_surrogates_dead_keys_and_paste(self):
         # UTF-16 surrogate pair for 😀 (0xD83D, 0xDE00), dead key (ch=0), Shift+Tab, Ctrl+Enter, Ctrl+Left/Right, Resize, paste.
@@ -225,14 +215,16 @@ class TestPureParity(unittest.TestCase):
                         "ansi": "\x1b[1;38;2;90;210;198mhello\x1b[0m",
                     })
         got = rust_tui({"op": "batch", "items": cases})["results"]
-        for req, item in zip(cases, got, strict=True):
+
+        def in_python(req):
             th = make_theme(req["theme"])
-            self.assertEqual(item["rule"], th.rule(req["rule_label"], indent=req["rule_indent"]))
-            self.assertEqual(item["prop_bar"], th.prop_bar(req["prop_value"], req["prop_total"], cells=req["prop_cells"], tone=req["prop_tone"]))
-            self.assertEqual(item["cursor_up"], term.cursor_up(req["up"]))
-            self.assertEqual(item["cursor_right"], term.cursor_right(req["right_n"]))
-            self.assertEqual(item["clear_screen"], th.clear_screen())
-            self.assertEqual(item["stripped"], term.strip_ansi(req["ansi"]))
+            return {"rule": th.rule(req["rule_label"], indent=req["rule_indent"]),
+                    "prop_bar": th.prop_bar(req["prop_value"], req["prop_total"], cells=req["prop_cells"], tone=req["prop_tone"]),
+                    "cursor_up": term.cursor_up(req["up"]), "cursor_right": term.cursor_right(req["right_n"]),
+                    "clear_screen": th.clear_screen(), "stripped": term.strip_ansi(req["ansi"])}
+        expected = support_expected.python_says(self, "all", lambda: [in_python(req) for req in cases])
+        for req, item, python in zip(cases, got, expected, strict=True):
+            self.assertEqual({name: item[name] for name in python}, python, req["theme"])
 
 
 @unittest.skipUnless(DEBUG_RUST.is_file(), "Debug Rust binary is not built")
@@ -340,12 +332,8 @@ class TestInteractiveParity(unittest.TestCase):
             })
         reqs = [{"op": "editor_run", **case} for case in handcrafted]
         got = rust_tui({"op": "batch", "items": reqs})["results"]
-        for idx, (req, rust_res) in enumerate(zip(reqs, got, strict=True)):
-            py_res = self._run_py_editor(req)
-            self.assertEqual(rust_res["result"], py_res["result"], f"case {idx} result mismatch")
-            self.assertEqual(rust_res["history"], py_res["history"], f"case {idx} history mismatch")
-            self.assertEqual(rust_res["backtabs"], py_res["backtabs"], f"case {idx} backtabs mismatch")
-            self.assertEqual(rust_res["stream"], py_res["stream"], f"case {idx} ANSI stream mismatch")
+        parts = ("result", "history", "backtabs", "stream")
+        support_expected.same_many(self, "all", [{part: res[part] for part in parts} for res in got], lambda: [self._run_py_editor(req) for req in reqs], reqs)
 
     def test_picker_parity_single_multi_filter_digits_and_escape(self):
         small = [{"value": f"v{n}", "label": f"Option {n}", "detail": f"det {n}"} for n in range(1, 4)]
@@ -379,7 +367,8 @@ class TestInteractiveParity(unittest.TestCase):
             for case in cases
         ]
         got = rust_tui({"op": "batch", "items": reqs})["results"]
-        for idx, (req, rust_res) in enumerate(zip(reqs, got, strict=True)):
+
+        def in_python(req):
             buf = io.StringIO()
             th = make_theme(req["theme"])
             choices = [tui.Choice(**c) for c in req["choices"]]
@@ -388,8 +377,11 @@ class TestInteractiveParity(unittest.TestCase):
                     FakeKeys(*req["keys"], tui.CTRL_D), buf, th, req["title"], choices,
                     hint=req["hint"], current=req["current"], many=req["many"],
                 )
-            self.assertEqual(rust_res["result"], py_val, f"picker case {idx}")
-            self.assertEqual(rust_res["stream"], buf.getvalue(), f"picker stream {idx}")
+            return py_val, buf.getvalue()
+        expected = support_expected.python_says(self, "all", lambda: [in_python(req) for req in reqs])
+        for idx, (rust_res, (value, stream)) in enumerate(zip(got, expected, strict=True)):
+            self.assertEqual(rust_res["result"], value, f"picker case {idx}")
+            self.assertEqual(rust_res["stream"], stream, f"picker stream {idx}")
 
     def test_live_answer_random_chunking_matches_python_and_hides_memory(self):
         answer = (
@@ -408,18 +400,20 @@ class TestInteractiveParity(unittest.TestCase):
         rng = random.Random(20270104)
         for color_mode, unicode_ok in (("24", True), ("16", True), ("none", False)):
             th_spec = {"color_mode": color_mode, "unicode_ok": unicode_ok, "width": 80}
-            th = make_theme(th_spec)
-            # Non-live Python reference.
-            py_once = io.StringIO()
-            once = tui.LiveAnswer(py_once, th, live=False)
-            once.write(answer)
-            once.finish()
-            expected_plain = term.strip_ansi(py_once.getvalue()).rstrip()
+
+            def in_python():
+                written = io.StringIO()
+                once = tui.LiveAnswer(written, make_theme(th_spec), live=False)
+                once.write(answer)
+                once.finish()
+                return written.getvalue()
+            once = support_expected.python_says(self, color_mode, in_python)
+            expected_plain = term.strip_ansi(once).rstrip()
 
             # Compare non-live Rust byte-for-byte with Python.
             rust_once = rust_tui({"op": "live_answer", "theme": th_spec, "live": False, "indent": 2, "lines": 24,
                                   "chunks": [{"chunk": answer, "status": ""}]})
-            self.assertEqual(rust_once["stream"], py_once.getvalue(), f"non-live mismatch for {color_mode}/{unicode_ok}")
+            self.assertEqual(rust_once["stream"], once, f"non-live mismatch for {color_mode}/{unicode_ok}")
 
             # 50 random chunking schedules: verify exact final screen AND zero intermediate memory leaks.
             items = []
@@ -441,12 +435,15 @@ class TestInteractiveParity(unittest.TestCase):
         th_spec = {"color_mode": "24", "unicode_ok": True, "width": 80}
         th = make_theme(th_spec)
         prefix_chunks = ["Hello\n", "  - **M", "EM", "ORIA", "(", "next): secret\n", "World"]
-        py_live_buf = io.StringIO()
-        py_live = tui.LiveAnswer(py_live_buf, th, live=True)
-        with patch("shutil.get_terminal_size", return_value=os.terminal_size((80, 24))):
-            for piece in prefix_chunks:
-                py_live.write(piece, "  working")
-            py_live.finish()
+
+        def live_in_python():
+            written = io.StringIO()
+            answering = tui.LiveAnswer(written, th, live=True)
+            with patch("shutil.get_terminal_size", return_value=os.terminal_size((80, 24))):
+                for piece in prefix_chunks:
+                    answering.write(piece, "  working")
+                answering.finish()
+            return written.getvalue()
         rust_live = rust_tui({
             "op": "live_answer",
             "theme": th_spec,
@@ -456,7 +453,7 @@ class TestInteractiveParity(unittest.TestCase):
             "chunks": [{"chunk": piece, "status": "  working"} for piece in prefix_chunks],
             "capture_frames": True,
         })
-        self.assertEqual(rust_live["stream"], py_live_buf.getvalue(), "live ANSI stream mismatch with Python")
+        self.assertEqual(rust_live["stream"], support_expected.python_says(self, "live", live_in_python), "live ANSI stream mismatch with Python")
         for frame in rust_live["frames"]:
             shown = render_screen(frame, width=80)
             self.assertNotIn("MEM", shown, "partial MEMORIA prefix flashed during streaming")
@@ -467,9 +464,9 @@ class TestInteractiveParity(unittest.TestCase):
             "  - **MEM", "  - **MEMORIA(decision)**: x", "Memoria RAM: 16 GB", "Hello world", "> `MEM",
         ]
         mem_got = rust_tui({"op": "batch", "items": [{"op": "memory_check", "line": p} for p in probes]})["results"]
-        for probe, got_item in zip(probes, mem_got, strict=True):
-            self.assertEqual(got_item["is_memory"], memory.is_memory_line(probe), f"is_memory mismatch for {probe!r}")
-            self.assertEqual(got_item["may_be_memory"], tui._may_be_memory(probe), f"may_be_memory mismatch for {probe!r}")
+        expected = support_expected.python_says(self, "memory", lambda: [(memory.is_memory_line(probe), tui._may_be_memory(probe)) for probe in probes])
+        for probe, got_item, python in zip(probes, mem_got, expected, strict=True):
+            self.assertEqual((got_item["is_memory"], got_item["may_be_memory"]), python, probe)
 
         # Verify pure markdown without memory lines AND MarkdownView.preview inside fences/tables match Python.
         clean_md = "# Heading\n\nParagraph with **bold** and `code`.\n\n```rs\nfn main() {}\n```\n\n| K | V |\n|---|---|\n| a | b |\n\nEnd"
@@ -490,18 +487,17 @@ class TestInteractiveParity(unittest.TestCase):
             "steps": steps,
             "render": clean_md,
         })
-        py_view = term.MarkdownView(th, indent=2)
-        py_fed, py_prev = [], []
-        for step in steps:
-            if "feed" in step:
-                py_fed.append(py_view.feed(step["feed"]))
-            else:
-                py_prev.append(py_view.preview(step["preview"]))
-        py_closed = py_view.close()
-        self.assertEqual(md_res["fed"], py_fed)
-        self.assertEqual(md_res["previews"], py_prev)
-        self.assertEqual(md_res["closed"], py_closed)
-        self.assertEqual(md_res["render"], th.markdown(clean_md))
+
+        def read_in_python():
+            view, said = term.MarkdownView(th, indent=2), {"fed": [], "previews": []}
+            for step in steps:
+                if "feed" in step:
+                    said["fed"].append(view.feed(step["feed"]))
+                else:
+                    said["previews"].append(view.preview(step["preview"]))
+            return {**said, "closed": view.close(), "render": th.markdown(clean_md)}
+        python = support_expected.python_says(self, "markdown", read_in_python)
+        self.assertEqual({name: md_res[name] for name in python}, python)
 
 
 if __name__ == "__main__":

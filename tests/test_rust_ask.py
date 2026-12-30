@@ -4,6 +4,8 @@ The official clients are replaced by a script that notes how it was called, so n
 """
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import io
 import json
 import os
@@ -288,23 +290,24 @@ class Sending(unittest.TestCase):
 
     def compare(self, cases, same_command=True):
         """Each case is a dictionary: what to ask, and optionally the settings, the environment and what comes before."""
-        def both(case):
-            for _ in range(self.TRIES):
-                sides = once(case)
-                if sides[0][1] == sides[1][1]:
+        def both(numbered):
+            key, case = numbered
+            for _ in range(self.TRIES if support_expected.MODE == "live" else 1):
+                sides = once(key, case)
+                if sides[0][0] == sides[1][0]:
                     break
             return sides
 
-        def once(case):
-            sides = []
-            for command in (PYTHON, [str(RUST)]):
+        def once(key, case):
+            sides = support_expected.Sides(self, key)
+            for command in sides.of(PYTHON, [str(RUST)]):
                 home, env = self.home(**case.get("config", {})), case.get("env", {})
                 env = {"CHORASTRA_PYTHON": sys.executable if command is PYTHON else "no-such-python", **env}
                 pid, trace = self.ask(command, home, [*case.get("command", ["ask"]), *case["args"]], case.get("before"), stdin_text=case.get("stdin"), **env)
-                sides.append((pid, trace, self.owner(home)))
+                sides.append((trace, self.owner(home) in ([], [(pid,)])))
             return sides
         with ThreadPoolExecutor(6) as pool:
-            for case, ((_, python, _), (pid, rust, owners)) in zip(cases, pool.map(both, cases)):
+            for case, ((python, _), (rust, is_owner)) in zip(cases, pool.map(both, support_expected.numbered(self, cases))):
                 with self.subTest(**case):
                     is_internal = case.get("local") or any(
                         name.endswith("argv.json") and ("chorastra.fake" in text or "--fake-call" in text)
@@ -320,8 +323,8 @@ class Sending(unittest.TestCase):
                     for part in python:
                         self.assertEqual(python[part], rust[part], part)
                     self.assertEqual(python["code"], case.get("code", 0), python["err"])
-                    if case.get("owned", True) and owners:
-                        self.assertEqual(owners, [(pid,)], "another process sent it")
+                    if case.get("owned", True):
+                        self.assertTrue(is_owner, "another process sent it")
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
@@ -377,10 +380,7 @@ class TestAsk(Sending):
             {"args": ["hola", "-p", "gone"], "local": True, "code": 3, "config": {"language": "es"}},
             {"args": ["hola", "-p", "mine", "-m", "special"], "local": True},
         ])
-        half = len(LocalServer.asked) // 2
-        asked = sorted(json.dumps(each) for each in LocalServer.asked)
-        self.assertGreaterEqual(half, 4)
-        self.assertEqual(asked[::2], asked[1::2])
+        self.assertGreaterEqual(len(support_expected.asked_the_same(self, LocalServer.asked)), 4)
 
     def test_a_server_that_is_down_is_said_so(self):
         home = self.home()
@@ -397,7 +397,7 @@ class TestAsk(Sending):
         ])
 
     def test_what_a_client_leaves_behind_is_ended(self):
-        for command in ([str(RUST)], *([PYTHON] if os.name == "nt" else [])):
+        for command in ([str(RUST)], *([PYTHON] if os.name == "nt" and support_expected.ANSWERS else [])):
             home = self.home()
             started = time.monotonic()
             _, trace = self.ask(command, home, ["ask", "hola", "-p", "fake:orphan", "--timeout", "2"])

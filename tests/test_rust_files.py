@@ -1,6 +1,8 @@
 """A question with files, mentions or images must reach the models the same from the Rust program and from the engine."""
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import json
 import os
 import shutil
@@ -184,8 +186,8 @@ class TestFiles(Sending):
             case("hola", images=["a.png", "b.jpg"], provider="mine", local=True),
             case("hola", images=["c.webp"], provider="other", local=True),
         ])
-        asked = sorted(json.dumps(each) for each in LocalServer.asked)
-        self.assertEqual((len(asked), asked[::2]), (4, asked[1::2]))
+        asked = support_expected.asked_the_same(self, LocalServer.asked)
+        self.assertEqual(len(asked), 2)
         self.assertTrue(all("base64," in each or '"images"' in each for each in asked), asked)
 
     def test_images_that_cannot_go_are_explained_by_the_engine(self):

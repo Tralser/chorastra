@@ -1,6 +1,8 @@
 """Verify `chorastra/cli_commands.json` stays in sync with `build_parser` and Rust help/errors match Python."""
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import contextlib
 import io
 import json
@@ -82,6 +84,11 @@ def _python_parse_in_process(argv: list[str], lang: str, theme: term.Theme) -> t
         cli_help.install_argparse_translator("en")
 
 
+def _python_says(argv: list[str], lang: str, color_mode: str, unicode_ok: bool, width: int) -> tuple[int, bytes, bytes]:
+    code, out, err = _python_parse_in_process(argv, lang, term.Theme(color_mode=color_mode, unicode_ok=unicode_ok, width=width))
+    return code, _to_platform_newlines(out), _to_platform_newlines(err)
+
+
 def _sample_valid_value(action: dict, rng: random.Random) -> str:
     if action.get("choices"):
         return rng.choice(action["choices"])
@@ -134,6 +141,7 @@ def _all_command_paths(spec: dict) -> list[tuple[list[str], dict]]:
 class TestCliCommandsData(unittest.TestCase):
     """`chorastra/cli_commands.json` must match `cli_help.build_parser` exactly."""
 
+    @support_expected.only_with_python
     def test_cli_commands_json_matches_build_parser(self) -> None:
         path = ROOT / "chorastra" / "cli_commands.json"
         self.assertTrue(path.is_file(), "chorastra/cli_commands.json is missing; run scripts/export_cli_commands.py")
@@ -209,9 +217,16 @@ class TestRustHelp(unittest.TestCase):
         env = _clean_env(self.homes[lang], extra_env, no_engine=no_engine)
         return subprocess.run([str(RUST), *argv], stdin=subprocess.DEVNULL, capture_output=True, env=env, cwd=ROOT, timeout=20)
 
+    def _each_in_rust(self, cases) -> list[tuple[int, bytes, bytes]]:
+        def ask(case):
+            done = self._run_rust(*case)
+            return done.returncode, done.stdout, done.stderr
+        with ThreadPoolExecutor(8) as pool:
+            return list(pool.map(ask, cases))
+
     def _run_python(self, lang: str, argv: list[str], extra_env: dict[str, str] | None = None):
         env = _clean_env(self.homes[lang], extra_env, no_engine=False)
-        return subprocess.run([*PYTHON, *argv], stdin=subprocess.DEVNULL, capture_output=True, env=env, cwd=ROOT, timeout=20)
+        return support_expected.python_says(self, f"{lang} {argv} {extra_env}", lambda: subprocess.run([*PYTHON, *argv], stdin=subprocess.DEVNULL, capture_output=True, env=env, cwd=ROOT, timeout=20))
 
     def test_root_and_complete_help_all_widths_colors_unicode_and_languages(self) -> None:
         root_invocations = [
@@ -246,24 +261,8 @@ class TestRustHelp(unittest.TestCase):
                     for argv in root_invocations:
                         cases.append((lang, width, label, {**style_env, "COLUMNS": str(width)}, color_mode, uni, argv))
 
-        # Compute all Python reference outputs sequentially (argparse._ and stdout redirection are process-global).
-        prepared = []
-        for lang, width, label, env, color_mode, uni, argv in cases:
-            th = term.Theme(color_mode=color_mode, unicode_ok=uni, width=width)
-            exp_rc, exp_out, exp_err = _python_parse_in_process(argv, lang, th)
-            prepared.append((lang, width, label, env, argv, exp_rc, exp_out, exp_err))
-
-        def check(item):
-            lang, width, label, env, argv, exp_rc, exp_out, exp_err = item
-            res = self._run_rust(lang, argv, env, no_engine=True)
-            ok = (res.returncode == exp_rc and res.stdout == _to_platform_newlines(exp_out) and res.stderr == _to_platform_newlines(exp_err))
-            if not ok:
-                return f"{lang} w={width} {label} {argv!r}\nRC: {res.returncode} vs {exp_rc}\nEXP: {exp_out[:400]!r}\nGOT: {res.stdout.decode('utf-8', 'replace')[:400]!r}\nERR: {res.stderr!r}"
-            return True
-
-        with ThreadPoolExecutor(8) as pool:
-            for res in pool.map(check, prepared):
-                self.assertIs(res, True, res)
+        support_expected.same_many(self, "all", self._each_in_rust((lang, argv, env) for lang, _, _, env, _, _, argv in cases), lambda: [
+            _python_says(argv, lang, color_mode, uni, width) for lang, width, _, _, color_mode, uni, argv in cases], cases)
 
     def test_every_command_and_subcommand_help_matches_python_without_engine(self) -> None:
         cmd_paths = [path for path, _ in _all_command_paths(self.spec)]
@@ -290,22 +289,8 @@ class TestRustHelp(unittest.TestCase):
                         env, cm, uni = {"COLUMNS": str(width), "PYTHONIOENCODING": enc}, "none", False
                     cases.append((lang, width, env, cm, uni, [*path, flag]))
 
-        prepared = []
-        for lang, width, env, cm, uni, argv in cases:
-            th = term.Theme(color_mode=cm, unicode_ok=uni, width=width)
-            exp_rc, exp_out, exp_err = _python_parse_in_process(argv, lang, th)
-            prepared.append((lang, width, env, argv, exp_rc, exp_out, exp_err))
-
-        def check(item):
-            lang, width, env, argv, exp_rc, exp_out, exp_err = item
-            res = self._run_rust(lang, argv, env, no_engine=True)
-            if res.returncode != exp_rc or res.stdout != _to_platform_newlines(exp_out) or res.stderr != _to_platform_newlines(exp_err):
-                return f"{lang} w={width} {argv!r}\nRC {res.returncode} vs {exp_rc}\nEXP: {exp_out[:400]!r}\nGOT: {res.stdout.decode('utf-8', 'replace')[:400]!r}\nERR: {res.stderr!r}"
-            return True
-
-        with ThreadPoolExecutor(8) as pool:
-            for res in pool.map(check, prepared):
-                self.assertIs(res, True, res)
+        support_expected.same_many(self, "all", self._each_in_rust((lang, argv, env) for lang, _, env, _, _, argv in cases), lambda: [
+            _python_says(argv, lang, cm, uni, width) for lang, width, _, cm, uni, argv in cases], cases)
 
     def test_live_python_subprocess_parity_on_help_and_version(self) -> None:
         # Compare actual Python subprocess stdout/stderr/rc directly against Rust subprocess with NO engine.
@@ -498,32 +483,12 @@ class TestRustHelp(unittest.TestCase):
 
         self.assertGreaterEqual(len(cases), 500, f"Expected >= 500 error cases, got {len(cases)}")
 
-        prepared = []
-        for lang, width, cm, uni, argv in cases:
-            th = term.Theme(color_mode=cm, unicode_ok=uni, width=width)
-            exp_rc, exp_out, exp_err = _python_parse_in_process(argv, lang, th)
-            self.assertEqual(exp_rc, 2, f"Test generator bug: {argv!r} returned {exp_rc} in Python, expected 2")
-            env = {"COLUMNS": str(width), "PYTHONIOENCODING": "utf-8" if uni else ("ascii" if lang == "en" else "cp1252")}
-            if cm == "24":
-                env |= {"FORCE_COLOR": "1", "COLORTERM": "truecolor"}
-            elif cm == "16":
-                env |= {"FORCE_COLOR": "1"}
-            prepared.append((lang, width, cm, uni, argv, env, exp_rc, exp_out, exp_err))
-
-        def check(item):
-            lang, width, cm, uni, argv, env, exp_rc, exp_out, exp_err = item
-            res = self._run_rust(lang, argv, env, no_engine=True)
-            if (res.returncode, res.stdout, res.stderr) != (exp_rc, _to_platform_newlines(exp_out), _to_platform_newlines(exp_err)):
-                return (
-                    f"{lang} w={width} cm={cm} uni={uni} {argv!r}\n"
-                    f"RC: {res.returncode} vs {exp_rc}\n"
-                    f"EXP ERR: {exp_err!r}\nGOT ERR: {res.stderr.decode('utf-8', 'replace')!r}\nGOT OUT: {res.stdout!r}"
-                )
-            return True
-
-        with ThreadPoolExecutor(8) as pool:
-            for res in pool.map(check, prepared):
-                self.assertIs(res, True, res)
+        def styled(lang, width, cm, uni):
+            return {"COLUMNS": str(width), "PYTHONIOENCODING": "utf-8" if uni else ("ascii" if lang == "en" else "cp1252"),
+                    **({"FORCE_COLOR": "1"} if cm != "none" else {}), **({"COLORTERM": "truecolor"} if cm == "24" else {})}
+        rust = self._each_in_rust((lang, argv, styled(lang, width, cm, uni)) for lang, width, cm, uni, argv in cases)
+        self.assertEqual({code for code, _, _ in rust}, {2})
+        support_expected.same_many(self, "all", rust, lambda: [_python_says(argv, lang, cm, uni, width) for lang, width, cm, uni, argv in cases], cases)
 
     def test_valid_cli_lines_never_rejected_by_help(self) -> None:
         """Generate >= 200 valid CLI lines; Rust must never reject them with a parse error."""
@@ -588,30 +553,19 @@ class TestRustHelp(unittest.TestCase):
         valid_lines.extend(extras)
         self.assertGreaterEqual(len(valid_lines), 200, f"Expected >= 200 valid lines, got {len(valid_lines)}")
 
-        # First confirm every line is accepted by Python's parser.
-        th = term.Theme(color_mode="none", unicode_ok=True, width=80)
-        for argv in valid_lines:
-            rc, _, err = _python_parse_in_process(argv, "en", th)
-            self.assertEqual(rc, 0, f"Line expected valid failed in Python: {argv!r} -> {err!r}")
+        # Every line is accepted by Python's parser.
+        accepted = support_expected.python_says(self, "accepted", lambda: [_python_says(argv, "en", "none", True, 80)[0] for argv in valid_lines])
+        self.assertEqual(accepted, [0] * len(valid_lines))
 
         # An option that does not exist goes after each valid line, so nothing runs: it is all that may be wrong with it.
         lines = []
         for argv in valid_lines:
             at = argv.index("--") if "--" in argv else len(argv)
-            line = [*argv[:at], "--not-an-option", *argv[at:]]
-            lines.append((line, *_python_parse_in_process(line, "en", th)))
-
-        def check_valid(case: tuple):
-            line, rc, _, wrong = case
-            done = self._run_rust("en", line, {"COLUMNS": "80", "NO_COLOR": "1"})
-            found = done.stderr.decode("utf-8", "replace").replace("\r\n", "\n")
-            if (rc, done.returncode) != (2, 2) or "--not-an-option" not in found or found != wrong:
-                return f"{line!r}: exit {done.returncode}\n{found}\nPython:\n{wrong}"
-            return True
-
-        with ThreadPoolExecutor(8) as pool:
-            for res in pool.map(check_valid, lines):
-                self.assertIs(res, True, res)
+            lines.append([*argv[:at], "--not-an-option", *argv[at:]])
+        rust = self._each_in_rust(("en", line, {"COLUMNS": "80", "NO_COLOR": "1"}) for line in lines)
+        for line, (code, _, wrong) in zip(lines, rust):
+            self.assertEqual((code, "--not-an-option" in wrong.decode("utf-8", "replace")), (2, True), (line, wrong))
+        support_expected.same_many(self, "refused", rust, lambda: [_python_says(line, "en", "none", True, 80) for line in lines], lines)
 
     def test_exotic_inputs_are_refused_the_same(self) -> None:
         exotic = [
@@ -658,7 +612,7 @@ class TestRetiredCommands(unittest.TestCase):
                 env_rs = _clean_env(home, {"COLUMNS": "80"}, no_engine=True)
                 for argv in self.RETIRED_ARGV:
                     with self.subTest(lang=lang, argv=argv):
-                        py = subprocess.run([*PYTHON, *argv], stdin=subprocess.DEVNULL, capture_output=True, env=env_py, timeout=20)
+                        py = support_expected.python_says(self, None, lambda: subprocess.run([*PYTHON, *argv], stdin=subprocess.DEVNULL, capture_output=True, env=env_py, timeout=20))
                         rs = subprocess.run([str(RUST), *argv], stdin=subprocess.DEVNULL, capture_output=True, env=env_rs, timeout=20)
                         self.assertEqual((rs.returncode, rs.stdout, rs.stderr), (py.returncode, py.stdout, py.stderr))
                         # Only `gh --help` prints root help because `--help` is parsed globally once `gh` is not a subcommand.
@@ -682,7 +636,7 @@ class TestRetiredCommands(unittest.TestCase):
                 env_py = _clean_env(home, {"COLUMNS": "100"}, no_engine=False)
                 env_rs = _clean_env(home, {"COLUMNS": "100"}, no_engine=True)
                 for argv in (["--help"], ["--help", "all"]):
-                    py = subprocess.run([*PYTHON, *argv], stdin=subprocess.DEVNULL, capture_output=True, env=env_py, timeout=20)
+                    py = support_expected.python_says(self, None, lambda: subprocess.run([*PYTHON, *argv], stdin=subprocess.DEVNULL, capture_output=True, env=env_py, timeout=20))
                     rs = subprocess.run([str(RUST), *argv], stdin=subprocess.DEVNULL, capture_output=True, env=env_rs, timeout=20)
                     self.assertEqual((rs.returncode, rs.stdout, rs.stderr), (py.returncode, py.stdout, py.stderr))
                     text = rs.stdout.decode("utf-8")
@@ -716,8 +670,8 @@ class TestRetiredCommands(unittest.TestCase):
                 env_rs = _clean_env(home, {"COLUMNS": "100"}, no_engine=True)
                 for tid in task_ids:
                     with self.subTest(lang=lang, task=tid):
-                        py = subprocess.run([*PYTHON, "show", tid], stdin=subprocess.DEVNULL, capture_output=True, env=env_py, timeout=20)
-                        rs = subprocess.run([str(RUST), "show", tid], stdin=subprocess.DEVNULL, capture_output=True, env=env_rs, timeout=20)
+                        py = support_expected.python_says(self, None, lambda: subprocess.run([*PYTHON, "show", tid], stdin=subprocess.DEVNULL, capture_output=True, env=env_py, timeout=20))
+                        rs = support_expected.steady(subprocess.run([str(RUST), "show", tid], stdin=subprocess.DEVNULL, capture_output=True, env=env_rs, timeout=20))
                         self.assertEqual((rs.returncode, rs.stdout, rs.stderr), (py.returncode, py.stdout, py.stderr))
                         self.assertEqual(rs.returncode, 0)
             self.assertEqual((home / "chorastra.db").read_bytes(), before_db)

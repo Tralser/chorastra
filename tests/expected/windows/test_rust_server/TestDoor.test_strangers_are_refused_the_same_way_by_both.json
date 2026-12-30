@@ -1,0 +1,22 @@
+{"answers":{
+"#1":{"$":0},
+"#10":{"$":1},
+"#11":{"python":{"$t":[403,{"$":2}]}},
+"#12":{"$":3},
+"#13":{"$":3},
+"#14":{"$":3},
+"#2":{"$":0},
+"#3":{"$":0},
+"#4":{"$":4},
+"#5":{"$":4},
+"#6":{"$":1},
+"#7":{"$":1},
+"#8":{"$":1},
+"#9":{"python":{"$t":[403,{"error":"Missing or invalid token."}]}}
+},"shared":[
+{"python":{"$t":[403,{"error":"Missing or invalid token: open the URL printed by `chorastra ui`."}]}},
+{"python":{"$t":[403,{"error":"Origin not allowed."}]}},
+{"error":"Invalid or expired sign-in code."},
+{"python":{"$t":[400,{"$":2}]}},
+{"python":{"$t":[421,{"error":"Host not allowed."}]}}
+]}

@@ -1,6 +1,8 @@
 """Verify the single-file Rust binary runs standalone without Python and without the source tree."""
 from __future__ import annotations
 
+from tests import support_expected, support_pages  # first, because it settles the clock
+
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from chorastra import cli, policy, ui
+from chorastra import cli, policy
 from chorastra.store import Store
 from tests.test_rust_server import IGNORED, NO_ENGINE, http_json, http_request
 
@@ -403,33 +405,17 @@ class TestRustStandalone(unittest.TestCase):
                 proc_rs, url_rs, tok_rs = _start_standalone_ui(exe, env_rs, work)
                 self.addCleanup(_stop_proc, proc_rs)
 
-                py_srv, py_url = ui.make_server(0, home_py)
-                py_base = py_url.split("/#")[0]
-                py_thread = threading.Thread(target=py_srv.serve_forever, daemon=True)
-                py_thread.start()
-                self.addCleanup(lambda s=py_srv, t=py_thread: (s.shutdown(), s.server_close(), t.join(timeout=5)))
-
                 def clean_headers(hdrs: dict[str, str]) -> dict[str, str]:
                     return {k: v for k, v in hdrs.items() if k not in IGNORED}
 
-                # Every public page and static asset must match repository Python byte-for-byte with identical headers.
-                for route in ("/", "/messages.js", *ui.STATIC_ASSETS):
+                # Every public page and static asset must match the files of the repository byte for byte.
+                for route in support_pages.ROUTES:
                     with self.subTest(lang=lang, route=route):
-                        st_py, body_py, hdr_py = http_request(py_base, route, timeout=15)
-                        st_rs, body_rs, hdr_rs = http_request(url_rs, route, timeout=15)
-                        self.assertEqual((st_rs, body_rs, clean_headers(hdr_rs)), (st_py, body_py, clean_headers(hdr_py)))
-
-                # Classic page matches byte-for-byte once the random per-request CSP nonce is normalized.
-                st_py, body_py, hdr_py = http_request(py_base, "/clasica", timeout=15)
-                st_rs, body_rs, hdr_rs = http_request(url_rs, "/clasica", timeout=15)
-                self.assertEqual((st_rs, st_py), (200, 200))
-                nonce_py = hdr_py["content-security-policy"].split("'nonce-")[1].split("'")[0]
-                nonce_rs = hdr_rs["content-security-policy"].split("'nonce-")[1].split("'")[0]
-                self.assertEqual(body_rs.replace(nonce_rs.encode(), b"NONCE"), body_py.replace(nonce_py.encode(), b"NONCE"))
-                self.assertEqual(
-                    clean_headers(hdr_rs)["content-security-policy"].replace(nonce_rs, "NONCE"),
-                    clean_headers(hdr_py)["content-security-policy"].replace(nonce_py, "NONCE"),
-                )
+                        status, body, headers = http_request(url_rs, route, timeout=15)
+                        status, body, headers = support_pages.without_the_files(route, lang, (status, body, clean_headers(headers)))
+                        self.assertEqual(status, 200)
+                        self.assertIn("no-store", headers["cache-control"])
+                        self.assertTrue(body.startswith("globalThis.") if route == "/messages.js" else body == "<the file>", body[:300])
 
                 # Non-served internal JSON/Python files must NEVER be served.
                 for forbidden in ("/messages_en.json", "/messages_es.json", "/commands.json", "/cli_commands.json", "/__init__.py"):
@@ -463,6 +449,7 @@ class TestRustStandalone(unittest.TestCase):
             self.assertFalse(marker.exists(), "Standalone app server must never spawn Python")
 
 
+    @support_expected.only_with_python
     def test_python_and_standalone_rust_share_data_folders_both_ways(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

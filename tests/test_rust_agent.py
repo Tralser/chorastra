@@ -4,6 +4,8 @@ twice from the same folder, once for each program, and at the end the answers, t
 The official clients are replaced by a script that changes some files and notes how it was called, so nothing real is asked."""
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import json
 import os
 import re
@@ -262,8 +264,8 @@ class Launching(unittest.TestCase):
         return found
 
     def both(self, n: int, case: dict) -> list:
-        out = []
-        for program in (PYTHON, [str(RUST)]):
+        out = support_expected.Sides(self, n)
+        for program in out.of(PYTHON, [str(RUST)]):
             key = f"model-{n}"
             Models.answers[key] = case.get("answer", self.ANSWER)
             root = self.tmp / f"{self.id().rsplit('.', 1)[-1][:12]}{n}"
@@ -284,7 +286,7 @@ class Launching(unittest.TestCase):
     def compare(self, *cases):
         """A case has the steps, and what is there before. In a step `@/` is the folder of the project and `#0` the first task."""
         with ThreadPoolExecutor(6) as pool:
-            for case, (python, rust) in zip(cases, pool.map(lambda item: self.both(*item), enumerate(cases))):
+            for case, (python, rust) in zip(cases, pool.map(lambda item: self.both(*item), support_expected.numbered(self, cases))):
                 with self.subTest(**{name: value for name, value in case.items() if name != "files"}):
                     self.maxDiff = 4000
                     for part in python:

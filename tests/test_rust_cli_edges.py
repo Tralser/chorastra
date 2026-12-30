@@ -3,6 +3,8 @@ delegate shlex splitting, setup/local-models unreachable servers, and console st
 Every Rust call runs with `CHORASTRA_PYTHON=no-such-python`."""
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import json
 import os
 import shutil
@@ -97,7 +99,7 @@ class TestCliEdgesParity(SameSteps):
                     ["usage", "--days", "nan"],
                     ["usage", "--days", "1e2"],
                     ["usage", "--by", " model "],
-                    ["context", "hello", "--budget", "-5", "--repo", str(ROOT)],
+                    ["context", "hello", "--budget", "-5", "--repo", "@/."],
                     ["memory", "brief", "--budget", "-5"],
                     ["quota", "set", "claude", "--remaining", "50", "--resets", "tomorrow"],
                     # Empty & trimmed arguments
@@ -142,8 +144,9 @@ class TestCliEdgesParity(SameSteps):
                 ["consola", "--project", ""],
             ):
                 with self.subTest(lang=lang, args=args):
-                    py = subprocess.run([os.sys.executable, "-B", "-m", "chorastra", *args], input=b"", capture_output=True, env=base_env, cwd=ROOT, timeout=30)
-                    rs = subprocess.run([str(RUST), *args], input=b"", capture_output=True, env=base_env | {"CHORASTRA_PYTHON": "no-such-python"}, cwd=ROOT, timeout=30)
+                    py, rs = support_expected.both(self, None, lambda is_rust: subprocess.run(
+                        [*([str(RUST)] if is_rust else [os.sys.executable, "-B", "-m", "chorastra"]), *args], input=b"", capture_output=True,
+                        env=base_env | ({"CHORASTRA_PYTHON": "no-such-python"} if is_rust else {}), cwd=ROOT, timeout=30))
                     self.assertEqual(rs.returncode, py.returncode)
                     self.assertEqual(rs.stdout.replace(b"\r\n", b"\n"), py.stdout.replace(b"\r\n", b"\n"))
                     self.assertEqual(rs.stderr.replace(b"\r\n", b"\n"), py.stderr.replace(b"\r\n", b"\n"))

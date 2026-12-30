@@ -7,6 +7,8 @@ does not over-answer commands or runtime errors that still belong to Python.
 """
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import json
 import os
 import re
@@ -161,10 +163,8 @@ class TestReadRefusals(Comparing):
             **env,
         }
         broken = base | {"CHORASTRA_PYTHON": "no-such-python"}
-        return [
-            subprocess.run([*command, *args], input=stdin, capture_output=True, env=e, cwd=self.tmp, timeout=60)
-            for command, e in ((PYTHON, base), ([str(RUST)], broken))
-        ]
+        return support_expected.both(self, f"{home.name} {args} {stdin} {env}", lambda is_rust: subprocess.run(
+            [*([str(RUST)] if is_rust else PYTHON), *args], input=stdin, capture_output=True, env=broken if is_rust else base, cwd=self.tmp, timeout=60))
 
     def same_refusal(self, case):
         home, args, kw = case
@@ -380,7 +380,7 @@ class TestReadRefusals(Comparing):
     def test_brief_pre_ctx_refusal_creates_no_files(self):
         """A pre-ctx brief refusal in an empty home must not create config.json or chorastra.db."""
         for lang in LANGS:
-            for is_rust in (False, True):
+            for is_rust in (False, True) if support_expected.ANSWERS else (True,):
                 empty = self.tmp / f"empty_brief_{lang}_{is_rust}"
                 empty.mkdir()
                 env = _clean_env() | {
@@ -402,7 +402,7 @@ class TestStateRefusals(SameSteps):
 
     def assert_refusal_steps(self, *cases, expected_codes: list[int] | None = None):
         with ThreadPoolExecutor(6) as pool:
-            for case, (python, rust) in zip(cases, pool.map(self.both, enumerate(cases))):
+            for case, (python, rust) in zip(cases, pool.map(self.both, support_expected.numbered(self, cases))):
                 for name in python:
                     with self.subTest(steps=case["steps"], part=name, lang=case.get("config", {}).get("language", "en")):
                         self.assertEqual(rust[name], python[name])
@@ -631,6 +631,13 @@ class TestStateRefusals(SameSteps):
             ]
         self.assert_refusal_steps(*cases)
 
+    def content(self, path: Path):
+        """A copy or a bundle says when its files were written, which is not the same every time."""
+        if not zipfile.is_zipfile(path):
+            return super().content(path)
+        with zipfile.ZipFile(path) as found:
+            return repr([(info.filename, info.file_size, info.CRC) for info in found.infolist()])
+
     def test_backup_restore_refusals(self):
         cases = []
         for lang in LANGS:
@@ -689,7 +696,7 @@ class TestStateRefusals(SameSteps):
 
     def test_setup_add_local_refusal_and_language_partial_effect(self):
         _take_port_turn(self)
-        srv = serve({"/api/tags": {"models": [{"name": "ok-model:1b"}, {"name": "banned:1b"}]}}, port=11434)
+        srv = serve({"/api/tags": {"models": [{"name": "ok-model:1b"}, {"name": "banned:1b"}]}}, port=support_expected.usual_port(11434))
         if srv is None:
             self.skipTest("Local port 11434 is already in use")
         self.addCleanup(srv.server_close)
@@ -726,8 +733,8 @@ class TestLinkRefusals(unittest.TestCase):
 
     def _run_pair(self, setup_fn, args_fn):
         for lang in LANGS:
-            results = []
-            for is_rust in (False, True):
+            results = support_expected.Sides(self)
+            for is_rust in results.of(False, True):
                 run_dir = self.tmp / "run"
                 _remove_tree(run_dir)
                 home = run_dir / "home"
@@ -802,8 +809,8 @@ class TestReviewAndCommitRefusals(unittest.TestCase):
             "XDG_DATA_HOME": str(self.iso),
             "XDG_CONFIG_HOME": str(self.iso),
         }
-        out = []
-        for program in (PYTHON, [str(RUST)]):
+        out = support_expected.Sides(self, n)
+        for program in out.of(PYTHON, [str(RUST)]):
             world = World(self.tmp / f"w{n}", **options)
             said = []
             for step in steps:
@@ -835,7 +842,7 @@ class TestReviewAndCommitRefusals(unittest.TestCase):
     def compare_refusals(self, *cases):
         with ThreadPoolExecutor(6) as pool:
             for (python, rust), (steps, options, codes) in zip(
-                pool.map(lambda item: self.both(item[0], item[1][0], item[1][1]), enumerate(cases)),
+                pool.map(lambda item: self.both(item[0], item[1][0], item[1][1]), support_expected.numbered(self, cases)),
                 cases,
             ):
                 with self.subTest(steps=[s for s in steps if not callable(s)], lang=options.get("config", {}).get("language", "en")):

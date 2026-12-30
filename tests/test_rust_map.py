@@ -1,6 +1,8 @@
 """The map of a repository must be the same from the Rust program, which reads Python code by itself."""
 from __future__ import annotations
 
+from tests import support_expected  # first, because it settles the clock
+
 import json
 import os
 import subprocess
@@ -71,7 +73,7 @@ class TestMap(Comparing):
         cls.home.mkdir()
         (cls.home / "config.json").write_text('{"language": "es"}', encoding="utf-8")
         (cls.home / "protected_paths.json").write_text('{"components": ["Taboo"]}', encoding="utf-8")
-        cls.repo = cls.folder / "My repo"
+        cls.HERE = cls.repo = cls.folder / "My repo"
         for name, text in FILES.items():
             path = cls.repo / name
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -115,8 +117,8 @@ class TestMap(Comparing):
     def test_the_map_can_be_kept_in_a_file(self):
         target = self.folder / "out" / "map.md"
         target.parent.mkdir()
-        kept = []
-        for command in (PYTHON, [str(RUST)]):
+        kept = support_expected.Sides(self)
+        for command in kept.of(PYTHON, [str(RUST)]):
             result = subprocess.run([*command, "map", "--repo", str(self.repo), "--write", f"{target.parent.as_posix()}/./map.md"], capture_output=True, cwd=ROOT,
                                     env=os.environ | {"CHORASTRA_HOME": str(self.home), "CHORASTRA_PYTHON": sys.executable if command is PYTHON else "none"}, timeout=60)
             kept.append((result.returncode, result.stdout, result.stderr, target.read_bytes()))
@@ -138,6 +140,7 @@ class TestMap(Comparing):
         self.assertEqual((refused.returncode, refused.stdout, list(nothing.iterdir())), (2, b"", []))
         self.assertTrue(refused.stderr)
 
+    @support_expected.only_live("it reads other files of the library of Python on each run")
     def test_the_library_of_python_is_read_the_same(self):
         """Real code of every kind, a part of it on each run of the tests."""
         library, repo = Path(sysconfig.get_path("stdlib")), self.folder / "library"
