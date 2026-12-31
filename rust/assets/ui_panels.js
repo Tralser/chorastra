@@ -417,7 +417,7 @@ function renderProjectNotes(p) {
     for (const n of rows.slice(0, 20)) {
       const li = el("li", "note-row");
       const meta = el("div", "note-body");
-      meta.append(el("span", "tag", NOTE_KINDS.includes(n.kind) ? uiText(`note_kind_${n.kind}`) : String(n.kind || "")), " ", el("span", null, String(n.text || "")));
+      meta.append(el("span", "tag", NOTE_KINDS.includes(n.kind) ? noteKind(n.kind) : String(n.kind || "")), " ", el("span", null, String(n.text || "")));
       const closeBtn = ghostBtn(uiText("notes_close_btn"), async () => {
         const [code, res] = await api("/api/memory", { action: "close", id: n.id });
         if (code !== 200) { showErr(res); return; }
@@ -432,7 +432,7 @@ function renderProjectNotes(p) {
   const kindSel = el("select", "notes-kind");
   kindSel.setAttribute("aria-label", uiText("notes_kind_label"));
   for (const k of NOTE_KINDS) {
-    const o = el("option", null, uiText(`note_kind_${k}`)); o.value = k; kindSel.append(o);
+    const o = el("option", null, noteKind(k)); o.value = k; kindSel.append(o);
   }
   const addIn = el("input", "notes-in");
   addIn.type = "text";
@@ -671,7 +671,8 @@ function backAt(w) {
   if (h < 20) return uiText("resets_at_time", { time: d.toLocaleTimeString(globalThis.chorastraLocale.language, { hour: "2-digit", minute: "2-digit" }) });
   return uiText("resets_on_day", { day: d.toLocaleDateString(globalThis.chorastraLocale.language, { weekday: "long" }) });
 }
-const NOTE_KINDS = ["decision", "next", "blocker", "evidence", "goal", "rule"];
+const NOTE_KINDS = ["decision", "next", "blocker", "evidence", "objective", "rule"];
+const noteKind = kind => uiText(`note_kind_${kind === "objective" ? "goal" : kind}`);
 const windowName = w => w.window === "semanal" ? uiText("window_weekly") : /5/.test(w.window) ? uiText("window_five_hours") : w.window;
 function windowRow(w) {                 // one plan window: name, bar, what is left, and when it renews
   const r = Math.round(w.remaining), row = el("div", "qwin" + (isLow(r) ? " low" : "")), bar = el("i");

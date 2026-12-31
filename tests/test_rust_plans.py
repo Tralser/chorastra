@@ -125,7 +125,7 @@ class TestPlans(Measured):
             {"steps": [plan("--chain", "claude,agy"), plan("--chain", "claude,agy", "--use-reserve")], "sql": [low]},
             {"steps": [plan("--chain", "claude,mine")], "config": {"allow_commercial": False}},
             {"steps": [plan("--chain", "claude", "--use-reserve")], "env": {"STUB_USED": "97"}},
-            {"steps": [plan("--chain", "mine,claude")], "answer": {}, "codes": [2]},
+            {"steps": [plan("--chain", "mine,claude")], "answer": {}},
             {"steps": [plan("--chain", "mine,agy,claude", "--use-reserve")], "env": {"STUB_USED": "97"}, "answer": {"plan": None}, "confirmed": 0},
             {"steps": [plan("--chain", "claude,agy,mine", "--timeout", "20", "--plain")], "env": {"STUB_FAIL_CLAUDE": LIMIT}, "confirmed": 0},
             {"steps": [plan("--chain", "claude,agy")], "env": {"STUB_FAIL_CLAUDE": LIMIT}, "confirmed": 0, "codes": [2]},

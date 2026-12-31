@@ -80,7 +80,7 @@ pub fn options(client: &str, mode: &str, tools: Option<&[&str]>) -> Option<Vec<S
         "plan" | "preguntar" | "lectura" => false,
         _ => return None,
     };
-    let words: Vec<&str> = match client {
+    let mut words: Vec<&str> = match client {
         "claude" => {
             let usual: &[&str] = if edits { &["Read", "Edit", "Write", "Glob", "Grep"] } else { &["Read", "Glob", "Grep"] };
             let chosen: Vec<&str> = usual.iter().copied().filter(|tool| tools.is_none_or(|tools| tools.contains(tool))).collect();
@@ -108,6 +108,10 @@ pub fn options(client: &str, mode: &str, tools: Option<&[&str]>) -> Option<Vec<S
             "sandbox_workspace_write.network_access=false",
         ],
     };
+    // The settings of the user are left out, and on Windows Codex only reads unless it is told how to close the folder.
+    if cfg!(windows) && words.contains(&"workspace-write") {
+        words.extend(["-c", "windows.sandbox=\"unelevated\""]);
+    }
     Some(words.into_iter().map(str::to_owned).collect())
 }
 

@@ -5,7 +5,7 @@ use std::path::Path;
 use super::given::Given;
 use super::{Session, model_name, recorded, shown};
 use crate::clock::{moment, now, on_calendar};
-use crate::db::Cell;
+use crate::db::{Cell, Row as Cells};
 use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::send::quota::read_all;
 use crate::term::{DETAIL_COLUMN, Icon, NAME_WIDTH, Row, Theme, Tone};
@@ -79,9 +79,11 @@ pub fn quota(session: &Session, theme: &Theme) -> Option<String> {
         return Some(out.join("\n"));
     }
     let now = now();
-    let mut providers = 0;
+    let (mut providers, mut count) = (0, 0);
     for windows in rows.chunk_by(|a, b| a[0] == b[0]) {
         providers += 1;
+        let windows = in_force(windows, now);
+        count += windows.len();
         let short = windows.iter().any(|row| row[2].number().is_some_and(|left| row[3].text() == "%" && left < reserve));
         let limited = windows.iter().any(|row| row[5].text() == "limited");
         let icon = theme.icon(if short || limited { Icon::Warn } else { Icon::Paid });
@@ -111,9 +113,17 @@ pub fn quota(session: &Session, theme: &Theme) -> Option<String> {
         }
     }
     out.push(String::new());
-    let (providers, windows) = (providers.to_string(), rows.len().to_string());
+    let (providers, windows) = (providers.to_string(), count.to_string());
     out.extend(theme.summary(&texts.with("cli_quota_summary", &[("providers", &providers), ("windows", &windows)]), Tone::Cream));
     Some(out.join("\n"))
+}
+
+/// The windows of a provider without the ones that a later reading left behind: they renewed since, or are more than a week old.
+fn in_force(windows: &[Cells], now: f64) -> Vec<&Cells> {
+    let seen = |row: &Cells| row[6].number().unwrap_or_default();
+    let last = windows.iter().map(seen).fold(0.0, f64::max);
+    let is_past = |row: &&Cells| now - seen(row) > 7.0 * DAY || moment(row[4].text()).is_some_and(|at| at < now);
+    windows.iter().filter(|row| seen(row) == last || !is_past(row)).collect()
 }
 
 /// The bar of a window, its name and when it renews.
@@ -160,4 +170,26 @@ pub fn reset_at(at: f64, now: f64, session: &Session) -> Option<String> {
     }
     let month = session.texts.get("cli_months_short").split(',').nth(local.month as usize - 1)?;
     Some(format!("{} {month}", local.day))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Cells, DAY, in_force};
+    use crate::db::Cell;
+
+    #[test]
+    fn a_later_reading_leaves_the_old_windows_behind() {
+        let now = 100.0 * DAY;
+        let row = |window: &str, resets: &str, at: f64| -> Cells {
+            vec!["codex".into(), window.into(), Cell::Real(1.0), "%".into(), resets.into(), "available".into(), Cell::Real(at)]
+        };
+        let old = row("said by hand", "", now - 15.0 * DAY);
+        let past = row("5h", "1970-04-10T00:00:00Z", now - 2.0 * DAY);
+        let new = row("weekly", "1970-05-01T00:00:00Z", now);
+        let all = [old.clone(), past, new.clone()];
+        let left: Vec<&str> = in_force(&all, now).iter().map(|row| row[1].text()).collect();
+        assert_eq!(left, ["weekly"]);
+        // The only reading there is stays, however old.
+        assert_eq!(in_force(&[old], now).len(), 1);
+    }
 }

@@ -436,7 +436,7 @@ impl Request<'_> {
 
 /// Whether the next one may try after an attempt that ended this way. What a provider declines is not sent to another.
 fn goes_on(row: &Cells) -> bool {
-    let classes = ["rate_limited", "provider_error", "parse_error", "auth", "no_plan", "policy", ""];
+    let classes = ["rate_limited", "provider_error", "parse_error", "auth", "no_plan", "policy", "unavailable", ""];
     matches!(row[0].text(), "rate_limited" | "timeout") || row[0].text() == "failed" && classes.contains(&row[1].text())
 }
 
@@ -479,6 +479,13 @@ mod tests {
 
     fn parse(words: &[&str]) -> Option<PlanArgs<'static>> {
         PlanArgs::parse(&typed("plan", words)?)
+    }
+
+    #[test]
+    fn the_next_one_plans_when_nobody_answers_and_not_when_it_declines() {
+        let row = |status: &str, class: &str| vec![status.into(), class.into()];
+        assert!(super::goes_on(&row("failed", "unavailable")) && super::goes_on(&row("timeout", "")));
+        assert!(!super::goes_on(&row("failed", "policy_refusal")) && !super::goes_on(&row("cancelled", "")));
     }
 
     #[test]

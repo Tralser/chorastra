@@ -405,7 +405,8 @@ function planOf(list) {            // the chat's last plan and the state of its 
     const byRec = rec && rec.task_id ? byId.get(rec.task_id) || null : null;
     const suffix = `\n\nTask:\n${s.tarea}`;
     const runs = after.filter(t => t.objective === s.tarea || (s.tarea && String(t.objective || "").endsWith(suffix)));
-    const t = byRec || runs[runs.length - 1] || null;
+    const last = runs[runs.length - 1];   // a step that is tried again counts by its last run
+    const t = byRec && last && last.created_at > byRec.created_at ? last : byRec || last || null;
     return { ...s, task: t, state: !s.valido ? "bad" : !t ? "wait" : LIVE.includes(t.status) ? "on" : DONE.includes(t.status) ? "ok" : "bad" };
   });
   const started = steps.filter(s => s.task).map(s => s.task.created_at);
