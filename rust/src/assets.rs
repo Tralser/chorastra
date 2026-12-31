@@ -75,7 +75,7 @@ mod tests {
 
     #[test]
     fn every_asset_is_bundled() {
-        let mut on_disk: Vec<String> = fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("assets"))
+        let mut on_disk: Vec<String> = fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("../rust/assets"))
             .expect("the folder of the assets")
             .filter_map(|entry| {
                 let path = entry.ok()?.path();

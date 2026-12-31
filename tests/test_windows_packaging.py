@@ -110,19 +110,20 @@ def _need_crates(build) -> None:
         cargo = build.cargo_exe()
     except SystemExit as error:
         raise unittest.SkipTest(str(error)) from None
-    known = subprocess.run([cargo, "metadata", "--offline", "--locked", "--format-version", "1", "--filter-platform", "x86_64-pc-windows-msvc",
-                            "--manifest-path", str(ROOT / "rust" / "Cargo.toml")], capture_output=True)
-    if known.returncode:
-        raise unittest.SkipTest("The crates of the Rust program are not on this computer")
+    for crate in build.CRATES:
+        known = subprocess.run([cargo, "metadata", "--offline", "--locked", "--format-version", "1", "--filter-platform", build.PLATFORM,
+                                "--manifest-path", str(ROOT / crate / "Cargo.toml")], capture_output=True)
+        if known.returncode:
+            raise unittest.SkipTest(f"The crates of {crate}/ are not on this computer")
 
 
-def _windows_crates(cargo: str) -> set[str]:
+def _windows_crates(build) -> set[str]:
     """The crates that Cargo puts in the Windows programs."""
-    tree = subprocess.run(
-        [cargo, "tree", "--offline", "--locked", "--target", "x86_64-pc-windows-msvc", "--edges", "normal", "--prefix", "none",
-         "--manifest-path", str(ROOT / "rust" / "Cargo.toml")],
-        capture_output=True, text=True, encoding="utf-8", check=True).stdout
-    return {line.split(" (")[0].replace(" v", " ") for line in tree.splitlines() if line.strip()} - {f"chorastra {_version()}"}
+    lines = [line for crate in build.CRATES for line in subprocess.run(
+        [build.cargo_exe(), "tree", "--offline", "--locked", "--target", build.PLATFORM, "--edges", "normal,no-proc-macro", "--prefix", "none",
+         "--manifest-path", str(ROOT / crate / "Cargo.toml")],
+        capture_output=True, text=True, encoding="utf-8", check=True).stdout.splitlines()]
+    return {line.split(" (")[0].replace(" v", " ") for line in lines if line.strip() and not line.startswith("chorastra")}
 
 
 def _version() -> str:
@@ -168,8 +169,9 @@ class TestWindowsInstallerMetadata(unittest.TestCase):
     def test_third_party_notices_cover_the_crates_of_windows_without_host_paths(self):
         _need_crates(self.build)
         notices = self.build.render_third_party_notices(ROOT)
-        crates = _windows_crates(self.build.cargo_exe())
-        self.assertTrue(any(crate.startswith("serde_json ") for crate in crates), crates)
+        crates = _windows_crates(self.build)
+        for name in ("serde_json ", "eframe ", "webview2-com-sys "):
+            self.assertTrue(any(crate.startswith(name) for crate in crates), crates)
         for crate in sorted(crates):
             with self.subTest(crate=crate):
                 self.assertIn(f"\n{crate}\nLicense: ", notices)
@@ -203,6 +205,7 @@ class TestWindowsInstallerMetadata(unittest.TestCase):
     def test_workflow_triggers_on_rust_pins_actions_and_checks_upgrade(self):
         yml = WORKFLOW_FILE.read_text(encoding="utf-8")
         self.assertIn("- rust/**", yml)
+        self.assertIn("- native/**", yml)
         self.assertIn("fetch-depth: 0", yml)
         self.assertIn("CHORASTRA_PYTHON = 'no-such-python'", yml)
         self.assertIn("blackbox.test_http_routes", yml)
@@ -241,10 +244,18 @@ class TestWindowsDistributionBuild(unittest.TestCase):
     def test_pe_subsystems_separate_gui_launcher_from_cli(self):
         cli_magic, cli_sub = read_pe_subsystem(self.dist_dir / "bin" / "chorastra.exe")
         gui_magic, gui_sub = read_pe_subsystem(self.dist_dir / "chorastra-app.exe")
+        window = read_pe_subsystem(self.dist_dir / "bin" / "chorastra-native.exe")
+        self.assertEqual(window, (0x20B, IMAGE_SUBSYSTEM_WINDOWS_GUI), "chorastra-native.exe must be a 64-bit GUI executable")
         self.assertEqual(cli_magic, 0x20B, "chorastra.exe must be 64-bit PE32+")
         self.assertEqual(gui_magic, 0x20B, "chorastra-app.exe must be 64-bit PE32+")
         self.assertEqual(cli_sub, IMAGE_SUBSYSTEM_WINDOWS_CUI, "chorastra.exe must be a console executable")
         self.assertEqual(gui_sub, IMAGE_SUBSYSTEM_WINDOWS_GUI, "chorastra-app.exe must be a GUI (windowless) executable")
+
+    def test_the_programs_need_nothing_that_windows_does_not_have(self):
+        for place in self.build.PROGRAMS:
+            program = (self.dist_dir / place).read_bytes().lower()
+            for library in (b"vcruntime140.dll", b"webview2loader.dll"):
+                self.assertFalse(library in program, f"{place} looks for {library.decode()}")
 
     def test_no_personal_or_host_paths_in_distributed_files(self):
         hits = _scan_personal_paths(self.dist_dir)
@@ -300,6 +311,7 @@ class TestWindowsDistributionBuild(unittest.TestCase):
         full_target = self.root_tmp / "target-full"
         full_target.mkdir()
         shutil.copy2(self.dist_dir / "bin" / "chorastra.exe", full_target / "chorastra.exe")
+        shutil.copy2(self.dist_dir / "bin" / "chorastra-native.exe", full_target / "chorastra-native.exe")
         shutil.copy2(self.dist_dir / "chorastra-app.exe", full_target / "chorastra-app.exe")
         with self.assertRaises(SystemExit) as ctx:
             self.build.build(foreign, target_dir=full_target)
@@ -315,7 +327,8 @@ class TestWindowsDistributionBuild(unittest.TestCase):
         self.build.build(legacy, target_dir=full_target)
         self.assertFalse((legacy / "runtime").exists())
         self.assertFalse((legacy / "bin" / "chorastra.cmd").exists())
-        self.assertTrue((legacy / "bin" / "chorastra.exe").is_file())
+        for place in self.build.PROGRAMS:
+            self.assertTrue((legacy / place).is_file(), place)
 
 
 if __name__ == "__main__":

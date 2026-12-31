@@ -2,9 +2,9 @@
 
     python packaging/windows/build.py [output folder] [--offline] [--skip-build]
 
-Compiles `chorastra.exe` (CLI) and `chorastra-app.exe` (windowless GUI launcher) in release mode with `--locked`,
-strips host user and workspace paths from compiled binaries via `--remap-path-prefix`, collects license notices for
-all locked Rust dependencies, and verifies the folder against a closed file allowlist.
+Compiles `chorastra.exe` (CLI), `chorastra-app.exe` (windowless launcher) and `chorastra-native.exe` (the window) in release
+mode with `--locked`, strips host user and workspace paths from compiled binaries via `--remap-path-prefix`, collects license
+notices for all locked Rust dependencies, and verifies the folder against a closed file allowlist.
 """
 from __future__ import annotations
 
@@ -18,13 +18,19 @@ import sys
 import tomllib
 
 ROOT = Path(__file__).resolve().parents[2]
-MANIFEST = ROOT / "rust" / "Cargo.toml"
 DEFAULT_OUT = ROOT / "dist" / "Chorastra"
-DEFAULT_TARGET = ROOT / "rust" / "target" / "release"
+PLATFORM = "x86_64-pc-windows-msvc"
+CRATES = ("rust", "native")             # the program and its window
+NOTICES = Path("packaging/windows/notices")     # the licenses of the crates that are published without them
 
+# Where each program goes, and the folder of the crate that makes it.
+PROGRAMS = {
+    "bin/chorastra.exe": "rust",
+    "bin/chorastra-native.exe": "native",
+    "chorastra-app.exe": "rust",
+}
 EXPECTED_FILES = frozenset({
-    "bin/chorastra.exe",
-    "chorastra-app.exe",
+    *PROGRAMS,
     "chorastra.ico",
     "LICENSE",
     "THIRD_PARTY_NOTICES.txt",
@@ -73,7 +79,8 @@ def remap_rustflags(root: Path = ROOT, env: dict[str, str] | None = None) -> str
         (repo_root, "/src"),
     ])
 
-    flags: list[str] = []
+    # With the C runtime inside, the programs also start where nobody installed the one of Visual C++.
+    flags: list[str] = ["-Ctarget-feature=+crt-static"]
     existing = env.get("CARGO_ENCODED_RUSTFLAGS", "")
     if existing:
         flags.extend(existing.split("\x1f"))
@@ -90,22 +97,23 @@ def remap_rustflags(root: Path = ROOT, env: dict[str, str] | None = None) -> str
     return "\x1f".join(flags)
 
 
-def compile_release(root: Path = ROOT, *, offline: bool = False) -> Path:
-    """Compile the Rust release binaries with `--locked` and path remapping."""
+def compile_release(root: Path = ROOT, *, offline: bool = False) -> None:
+    """Compile the release programs with `--locked` and path remapping."""
     env = os.environ.copy()
     env["CARGO_ENCODED_RUSTFLAGS"] = remap_rustflags(root, env)
     env.pop("RUSTFLAGS", None)
-    cmd = [cargo_exe(), "build", "--release", "--locked", "--manifest-path", str(root / "rust" / "Cargo.toml")]
-    if offline:
-        cmd.append("--offline")
-    res = subprocess.run(cmd, cwd=root, env=env, check=False)
-    if res.returncode != 0:
-        raise SystemExit(f"cargo build --release --locked failed with exit code {res.returncode}.")
-    return root / "rust" / "target" / "release"
+    env.pop("CARGO_TARGET_DIR", None)
+    for crate in CRATES:
+        cmd = [cargo_exe(), "build", "--release", "--locked", "--manifest-path", str(root / crate / "Cargo.toml")]
+        if offline:
+            cmd.append("--offline")
+        res = subprocess.run(cmd, cwd=root, env=env, check=False)
+        if res.returncode != 0:
+            raise SystemExit(f"cargo build --release --locked failed in {crate} with exit code {res.returncode}.")
 
 
-def render_third_party_notices(root: Path = ROOT) -> str:
-    """Collect SPDX licenses and license texts of the Rust crates inside the Windows programs (no host paths)."""
+def crates_inside(manifest: Path, platform: str = PLATFORM) -> dict[str, dict]:
+    """The crates whose code ends in a program: not the ones that only build it, nor the macros."""
     cmd = [
         cargo_exe(),
         "metadata",
@@ -114,21 +122,59 @@ def render_third_party_notices(root: Path = ROOT) -> str:
         "--format-version",
         "1",
         "--filter-platform",
-        "x86_64-pc-windows-msvc",
+        platform,
         "--manifest-path",
-        str(root / "rust" / "Cargo.toml"),
+        str(manifest),
     ]
-    res = subprocess.run(cmd, cwd=root, capture_output=True, text=True, encoding="utf-8", check=False)
+    res = subprocess.run(cmd, cwd=manifest.parent, capture_output=True, text=True, encoding="utf-8", check=False)
     if res.returncode != 0:
         detail = (res.stderr or res.stdout).strip()
         raise SystemExit(f"Could not read Rust dependency metadata: {detail}")
     meta = json.loads(res.stdout)
-    packages = sorted(
-        (pkg for pkg in meta.get("packages", []) if pkg.get("name") != "chorastra"),
-        key=lambda pkg: (pkg["name"].lower(), pkg["version"]),
-    )
-    if not packages:
-        raise SystemExit("No Rust dependency metadata found in Cargo.lock.")
+    packages = {pkg["id"]: pkg for pkg in meta["packages"]}
+    nodes = {node["id"]: node["deps"] for node in meta["resolve"]["nodes"]}
+    root = meta["resolve"]["root"]
+    found, pending = {}, [root]
+    while pending:
+        for dep in nodes[pending.pop()]:
+            pkg = packages[dep["pkg"]]
+            is_macro = any("proc-macro" in target["kind"] for target in pkg["targets"])
+            if dep["pkg"] in found or is_macro or all(kind["kind"] for kind in dep["dep_kinds"]):
+                continue
+            found[dep["pkg"]] = pkg
+            pending.append(dep["pkg"])
+    return found
+
+
+def license_texts(pkg: dict, root: Path = ROOT) -> list[tuple[str, str]]:
+    """The licenses of a crate: the files it carries, the ones kept here, or the Apache License of this program."""
+    folder = Path(pkg["manifest_path"]).parent
+    kept = root / NOTICES / f"{pkg['name']}.txt"
+    files = {p for pattern in ("LICENSE*", "COPYING*", "NOTICE*", "fonts/*.txt") for p in folder.glob(pattern) if p.is_file()}
+    if not files and kept.is_file():
+        files = {kept}
+    texts = [
+        (file.name, file.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").strip())
+        for file in sorted(files, key=lambda p: p.name)
+    ]
+    spdx = pkg.get("license") or ""
+    authors = ", ".join(author.split(" <")[0] for author in pkg.get("authors") or []) or f"the authors of {pkg['name']}"
+    has_own = any(file.parent == folder or file == kept for file in files)
+    if not has_own and "Apache-2.0" in spdx:
+        texts.insert(0, ("Apache-2.0", f"Copyright {authors}. Used under the Apache License 2.0, whose text is in the LICENSE file next to this one."))
+    elif not has_own and spdx == "BSL-1.0":
+        texts.insert(0, ("BSL-1.0", f"Copyright {authors}. Used under the Boost Software License 1.0: https://www.boost.org/LICENSE_1_0.txt"))
+    if not texts:
+        raise SystemExit(f"Missing license notice file for Rust dependency {pkg['name']} {pkg['version']}.")
+    return texts
+
+
+def render_third_party_notices(root: Path = ROOT, *, platform: str = PLATFORM) -> str:
+    """Collect SPDX licenses and license texts of the Rust crates inside the Windows programs (no host paths)."""
+    found: dict[str, dict] = {}
+    for crate in CRATES:
+        found |= crates_inside(root / crate / "Cargo.toml", platform)
+    packages = sorted(found.values(), key=lambda pkg: (pkg["name"].lower(), pkg["version"]))
 
     lines = [
         "Chorastra Third-Party Notices (Rust Dependencies)",
@@ -141,25 +187,12 @@ def render_third_party_notices(root: Path = ROOT) -> str:
         name = pkg["name"]
         ver = pkg["version"]
         spdx = pkg.get("license") or "See license text below"
-        pkg_dir = Path(pkg["manifest_path"]).parent
-        license_files = sorted(
-            {
-                p
-                for pattern in ("LICENSE*", "COPYING*", "NOTICE*")
-                for p in pkg_dir.glob(pattern)
-                if p.is_file()
-            },
-            key=lambda p: p.name,
-        )
         lines.append("-" * 72)
         lines.append(f"{name} {ver}")
         lines.append(f"License: {spdx}")
         lines.append("")
-        if not license_files:
-            raise SystemExit(f"Missing license notice file for Rust dependency {name} {ver}.")
-        for lf in license_files:
-            lines.append(f"--- {lf.name} ---")
-            text = lf.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").strip()
+        for title, text in license_texts(pkg, root):
+            lines.append(f"--- {title} ---")
             lines.append(text)
             lines.append("")
     return "\n".join(lines).rstrip() + "\n"
@@ -213,14 +246,14 @@ def build(
             raise SystemExit(f"{out} exists and is not a previous Chorastra build.")
         shutil.rmtree(out)
 
-    release_dir = target_dir if target_dir is not None else (
-        root / "rust" / "target" / "release" if skip_build else compile_release(root, offline=offline)
-    )
-    cli_exe = release_dir / "chorastra.exe"
-    gui_exe = release_dir / "chorastra-app.exe"
-    for exe in (cli_exe, gui_exe):
-        if not exe.is_file():
-            raise SystemExit(f"Missing release executable: {exe}")
+    if target_dir is None and not skip_build:
+        compile_release(root, offline=offline)
+    programs = {
+        place: (target_dir or root / crate / "target" / "release") / Path(place).name for place, crate in PROGRAMS.items()
+    }
+    missing = [str(exe) for exe in programs.values() if not exe.is_file()]
+    if missing:
+        raise SystemExit(f"Missing release executables: {', '.join(missing)}")
 
     license_file = root / "LICENSE"
     if not license_file.is_file():
@@ -229,8 +262,8 @@ def build(
     notices = render_third_party_notices(root)
 
     (out / "bin").mkdir(parents=True)
-    shutil.copy2(cli_exe, out / "bin" / "chorastra.exe")
-    shutil.copy2(gui_exe, out / "chorastra-app.exe")
+    for place, exe in programs.items():
+        shutil.copy2(exe, out / place)
     shutil.copy2(license_file, out / "LICENSE")
     (out / "THIRD_PARTY_NOTICES.txt").write_text(notices, encoding="utf-8", newline="\r\n")
 

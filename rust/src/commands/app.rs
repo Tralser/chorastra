@@ -1,7 +1,8 @@
-//! `chorastra ui`, the server of the window, and `chorastra app`, the same with a window of its own.
+//! `chorastra ui`, the server of the page, and `chorastra app`, a window of its own.
 //!
-//! The window is a browser of the Chromium family without its bars and with its own profile, so it shares nothing with
-//! the browser of the user. The server ends when the window closes.
+//! The window is the native one when it is next to this program. Without it, or when a port is asked for, it is a browser of
+//! the Chromium family without its bars and with its own profile, so it shares nothing with the browser of the user. Its
+//! server ends when the window closes.
 
 use std::io::{Write, stderr, stdout};
 use std::path::{Path, PathBuf};
@@ -30,7 +31,7 @@ pub fn ui(args: &[&str], home: &Path) -> Answer<ExitCode> {
     start(home, given.one("port"), None, given.has("open"))
 }
 
-/// `chorastra app`: the server with a window of its own, or a shortcut that opens it.
+/// `chorastra app`: the native window, or the server with a window of its own, or a shortcut that opens either.
 pub fn app(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     let known = [("--port", "port", true), ("--shortcut", "shortcut", true), ("--acceso-directo", "shortcut", true)];
     let given = Given::parse(args, 0..=0, &known).or_unexpected()?;
@@ -45,8 +46,24 @@ pub fn app(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
         out.extend(theme.summary(&texts.with("cli_shortcut_created", &[("path", &made.to_string_lossy())]), Tone::Cyan));
         return Ok(print(&out.join("\n")));
     }
+    if given.one("port").is_none() && std::env::current_exe().is_ok_and(|own| native(&own, home)) {
+        return Ok(ExitCode::SUCCESS);
+    }
     let Some(browser) = browser() else { return Ok(complain(texts.get("app_err_no_edge"))) };
     start(home, given.one("port"), Some(browser), false)
+}
+
+/// Open the native window that is next to this program, and wait until it closes. It says whether there was one that could open:
+/// a computer without OpenGL still has the page.
+fn native(own: &Path, home: &Path) -> bool {
+    let window = own.with_file_name(format!("chorastra-native{}", std::env::consts::EXE_SUFFIX));
+    if !window.is_file() {
+        return false;
+    }
+    let mut command = Command::new(window);
+    command.env("CHORASTRA_HOME", home).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    without_window(&mut command);
+    command.status().is_ok_and(|ended| ended.code() != Some(1))
 }
 
 /// Start the server, and the window if there is a browser for it.

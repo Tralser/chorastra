@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - rust/**
+      - native/**
       - packaging/windows/**
       - .github/workflows/windows-installer.yml
 
@@ -54,6 +55,9 @@ jobs:
           if ([Environment]::GetEnvironmentVariable('Path', 'User') -notlike "*$app\bin*") { throw 'PATH entry missing' }
           if (-not (Test-Path "$app\bin\chorastra.exe")) { throw 'chorastra.exe missing' }
           if (-not (Test-Path "$app\chorastra-app.exe")) { throw 'chorastra-app.exe missing' }
+          if (-not (Test-Path "$app\bin\chorastra-native.exe")) { throw 'chorastra-native.exe missing' }
+          $window = Start-Process "$app\bin\chorastra-native.exe" -ArgumentList '--version' -Wait -PassThru
+          if ($window.ExitCode) { throw "chorastra-native.exe exited with $($window.ExitCode)" }
           if (Test-Path "$app\runtime") { throw 'Fresh install must not ship a Python runtime' }
           if (Test-Path "$app\bin\chorastra.cmd") { throw 'Fresh install must not ship chorastra.cmd' }
 
@@ -142,6 +146,7 @@ jobs:
           if (Test-Path "$app\bin\chorastra.cmd") { throw 'Upgrade left the legacy chorastra.cmd behind' }
           if (-not (Test-Path "$app\bin\chorastra.exe")) { throw 'Upgrade did not install chorastra.exe' }
           if (-not (Test-Path "$app\chorastra-app.exe")) { throw 'Upgrade did not install chorastra-app.exe' }
+          if (-not (Test-Path "$app\bin\chorastra-native.exe")) { throw 'Upgrade did not install chorastra-native.exe' }
 
           $env:CHORASTRA_PYTHON = 'no-such-python'
           $notes = (& "$app\bin\chorastra.exe" note list --project upgrade-demo) -join "`n"

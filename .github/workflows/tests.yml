@@ -46,6 +46,18 @@ jobs:
           cargo build --locked
           cargo build --release --locked
 
+      # The window looks for the program next to it, and its tests talk to a simulated model through the one just built.
+      - name: Check the native window
+        if: runner.os == 'Windows'
+        working-directory: native
+        shell: bash
+        env:
+          CHORASTRA_TEST_COMMAND: ${{ github.workspace }}/rust/target/release/chorastra.exe
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked -- --include-ignored
+
       # Each answer has to be the one that tests/expected keeps for the system.
       - name: Run the tests
         env:
