@@ -141,8 +141,11 @@ pub fn turns(session: &Session, project: &str, chat: &str) -> Option<Value> {
             };
             about.insert(name.into(), value);
         }
-        if let Some(deal) = meta.get("deal") {
-            about.insert("deal".into(), deal.clone());
+        // The ones that few turns have.
+        for name in ["deal", "seal"] {
+            if let Some(value) = meta.get(name) {
+                about.insert(name.into(), value.clone());
+            }
         }
         turn.insert("orq".into(), about.into());
         let names = ["id", "provider", "model", "status", "simulated", "duration_s", "usage", "output", "error_class", "error"];

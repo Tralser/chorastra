@@ -113,7 +113,7 @@ fn note(ui: &mut Ui, sky: &Sky, said: &str) {
 }
 
 /// Some code, one press away.
-fn under(ui: &mut Ui, sky: &Sky, id: Id, name: &str, code: &str) {
+pub fn under(ui: &mut Ui, sky: &Sky, id: Id, name: &str, code: &str) {
     let state = CollapsingState::load_with_default_open(ui.ctx(), id, false);
     let header = state.show_header(ui, |ui| ui.label(RichText::new(name).font(look::text(13.5)).color(sky.muted)));
     header.body(|ui| {

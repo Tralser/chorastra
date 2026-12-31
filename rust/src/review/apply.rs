@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
+use super::clash::{merged, plain};
 use super::copy::{Work, target_checked};
 use super::diff::{File, Hunk, Status};
 use crate::clock::{compact, now};
@@ -36,17 +37,6 @@ pub struct Plan<'a> {
     steps: Vec<Step<'a>>,
     conflicts: Vec<(String, &'static str)>,
     files: usize,
-}
-
-/// With `\n` at the end of every line.
-fn plain(content: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(content.len());
-    for (at, &byte) in content.iter().enumerate() {
-        if byte != b'\r' || content.get(at + 1) != Some(&b'\n') {
-            out.push(byte);
-        }
-    }
-    out
 }
 
 pub fn for_windows(content: &[u8]) -> Vec<u8> {
@@ -78,8 +68,16 @@ fn build(base: &[u8], chosen: &[&Hunk]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Checked version of `plan` matching `workcopy.apply` validation and refusal messages.
-pub fn plan_checked<'a>(home: &Path, work: &Work, rules: &Rules, files: &'a [File], selection: &Selection) -> Answer<Plan<'a>> {
+/// Look at everything before writing anything. When it `joins`, a file that has changed meanwhile keeps both changes if they are
+/// not in the same lines.
+pub fn plan_checked<'a>(
+    home: &Path,
+    work: &Work,
+    rules: &Rules,
+    files: &'a [File],
+    selection: &Selection,
+    joins: bool,
+) -> Answer<Plan<'a>> {
     let mut chosen: Vec<(String, PathBuf, Option<Vec<i64>>)> = Vec::new();
     for (path, blocks) in selection {
         let (path, name) = target_checked(home, rules, &work.folder, path)?;
@@ -112,10 +110,12 @@ pub fn plan_checked<'a>(home: &Path, work: &Work, rules: &Rules, files: &'a [Fil
         };
         let before = if path.is_file() { Some(std::fs::read(&path).or_unexpected()?) } else { None };
         let blocks = blocks.filter(|_| file.status != Status::Deleted); // never leaves an empty file
+        let has_moved = before.as_ref().is_some_and(|before| !is_new && plain(before) != plain(&base));
+        let joins = joins && !file.is_binary && file.status != Status::Deleted;
         let problem = match &before {
             _ if is_new && path.exists() => Some("conflict_exists"),
             None if !is_new => Some("conflict_missing"),
-            Some(before) if plain(before) != plain(&base) => Some("conflict_changed"),
+            Some(_) if has_moved && !joins => Some("conflict_changed"),
             _ if file.is_binary && blocks.is_some() => Some("conflict_binary"),
             _ => None,
         };
@@ -140,6 +140,16 @@ pub fn plan_checked<'a>(home: &Path, work: &Work, rules: &Rules, files: &'a [Fil
                 };
                 (Some(ended(built)), Some(chosen))
             }
+        };
+        let after = match (&before, after) {
+            (Some(before), Some(after)) if has_moved => match merged(&base, &after, before) {
+                Some(both) => Some(ended(both)),
+                None => {
+                    plan.conflicts.push((file.path.clone(), "conflict_changed"));
+                    continue;
+                }
+            },
+            (_, after) => after,
         };
         plan.steps.push(Step { file, target: path, before, after, chosen });
     }

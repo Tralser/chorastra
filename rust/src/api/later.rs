@@ -16,6 +16,12 @@ use crate::{chats, clock, plans, send};
 const MAX_WAITING: i64 = 20;
 const MAX_AHEAD_SECONDS: f64 = 14.0 * 86_400.0;
 const MARGIN_SECONDS: f64 = 60.0;
+/// How long before a week of a plan ends its spare quota is given to the messages that wait for it.
+pub const LAST_HOURS: f64 = 24.0 * 3600.0;
+/// What the shorter windows of the plan keep for the user meanwhile, from 0 to 100.
+const KEPT_FOR_THE_USER: f64 = 50.0;
+/// When to look again at a plan that has nothing to spare for now.
+const LOOK_AGAIN: f64 = 300.0;
 
 pub fn act(home: &Path, payload: &Map<String, Value>, sender: &LaterSender) -> super::ApiAnswer<Value> {
     let session = super::open_session(home)?;
@@ -45,7 +51,7 @@ fn add(session: &Session, home: &Path, payload: &Map<String, Value>) -> super::A
     };
     let kind = payload.get("kind").and_then(Value::as_str).unwrap_or("");
     validate_command(session, home, kind, message)?;
-    let (provider, due) = resolve_due(session, home, when, now)?;
+    let Due { provider, at: due, is_spare } = resolve_due(session, home, when, now)?;
     let field = match kind {
         "ask" => "prompt",
         "plan" => "objetivo",
@@ -61,8 +67,8 @@ fn add(session: &Session, home: &Path, payload: &Map<String, Value>) -> super::A
             return Ok(None);
         }
         session.db.query(
-            "INSERT INTO scheduled(project, session, kind, body, objective, provider, due_at, first_due_at, created_at) \
-             VALUES(?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO scheduled(project, session, kind, body, objective, provider, due_at, first_due_at, created_at, spare) \
+             VALUES(?,?,?,?,?,?,?,?,?,?)",
             &[
                 Cell::from(project),
                 Cell::from(chat),
@@ -73,6 +79,7 @@ fn add(session: &Session, home: &Path, payload: &Map<String, Value>) -> super::A
                 due_cell(),
                 due_cell(),
                 Cell::Real(now),
+                Cell::Int(is_spare.into()),
             ],
         )?;
         let rows = session.db.query("SELECT last_insert_rowid()", &[])?;
@@ -108,7 +115,7 @@ fn send_now(session: &Session, home: &Path, payload: &Map<String, Value>, sender
         return Err(super::ApiErr::bad(texts, "later_err_action", &[]));
     };
     let now = clock::now();
-    let sql = "UPDATE scheduled SET state='waiting', error=NULL, provider=NULL, due_at=?, first_due_at=? \
+    let sql = "UPDATE scheduled SET state='waiting', error=NULL, provider=NULL, spare=0, due_at=?, first_due_at=? \
                WHERE id=? AND state IN ('waiting','failed')";
     let updated = send::store::change(&session.db, || {
         session.db.query(sql, &[Cell::Real(now), Cell::Real(now), Cell::Int(identifier)])?;
@@ -136,9 +143,23 @@ fn validate_command(session: &Session, home: &Path, kind: &str, message: &Map<St
     Ok(())
 }
 
-/// When it goes out: at a time, or a little after the plan of a provider renews.
-fn resolve_due<'a>(session: &Session, home: &Path, when: &'a Map<String, Value>, now: f64) -> super::ApiAnswer<(Option<&'a str>, Value)> {
+/// When a message goes out.
+struct Due<'a> {
+    provider: Option<&'a str>,
+    at: Value,
+    /// Only with what the plan of the provider would lose.
+    is_spare: bool,
+}
+
+/// When it goes out: at a time, a little after the plan of a provider renews, or before that with what it would lose.
+fn resolve_due<'a>(session: &Session, home: &Path, when: &'a Map<String, Value>, now: f64) -> super::ApiAnswer<Due<'a>> {
     let texts = session.texts;
+    if let Some(provider) = when.get("spare").and_then(Value::as_str) {
+        let Some((opens, _)) = last_hours(session, home, provider, now) else {
+            return Err(super::ApiErr::bad(texts, "later_err_no_renewal", &[]));
+        };
+        return Ok(Due { provider: Some(provider), at: json!(opens.max(now)), is_spare: true });
+    }
     if let Some(provider) = when.get("provider").filter(|value| !value.is_null()) {
         let Some(provider) = provider.as_str() else {
             return Err(super::ApiErr::bad(texts, "later_err_no_renewal", &[]));
@@ -146,7 +167,7 @@ fn resolve_due<'a>(session: &Session, home: &Path, when: &'a Map<String, Value>,
         let Some(moment) = renewal(session, home, provider, now) else {
             return Err(super::ApiErr::bad(texts, "later_err_no_renewal", &[]));
         };
-        return Ok((Some(provider), json!(moment + MARGIN_SECONDS)));
+        return Ok(Due { provider: Some(provider), at: json!(moment + MARGIN_SECONDS), is_spare: false });
     }
     let Some(at) = when.get("at").filter(|at| at.is_number()) else {
         return Err(super::ApiErr::bad(texts, "later_err_time", &[]));
@@ -154,7 +175,35 @@ fn resolve_due<'a>(session: &Session, home: &Path, when: &'a Map<String, Value>,
     if !at.as_f64().is_some_and(|at| (now - 60.0..=now + MAX_AHEAD_SECONDS).contains(&at)) {
         return Err(super::ApiErr::bad(texts, "later_err_time", &[]));
     }
-    Ok((None, at.clone()))
+    Ok(Due { provider: None, at: at.clone(), is_spare: false })
+}
+
+/// When the last hours of the week of a plan begin, and the plan itself.
+fn last_hours(session: &Session, home: &Path, name: &str, now: f64) -> Option<(f64, plans::Plan)> {
+    let providers = plans::providers(session, home)?;
+    let provider = providers.iter().find(|provider| provider.name == name && provider.commercial)?;
+    let since = plans::account(&session.db, &provider.account)?.map_or(0.0, |account| account.2);
+    let plan = plans::plan(&session.db, provider, since, now)?;
+    let week = plan.windows.iter().find(|window| window["window"] == "semanal")?;
+    let renews = clock::moment(week["resets_at"].as_str()?)?;
+    Some((renews - LAST_HOURS, plan))
+}
+
+/// When to look again at a message that only goes out with what a plan would lose, or nothing when it is now: its week is about to
+/// end with much of it unused, the shorter windows still have enough for the user, and that provider is not working.
+pub(crate) fn spare_later(session: &Session, home: &Path, name: &str, now: f64) -> Option<f64> {
+    let wait = Some(now + LOOK_AGAIN);
+    let Some((opens, plan)) = last_hours(session, home, name, now) else { return wait };
+    if now < opens {
+        return Some(opens);
+    }
+    let has_room =
+        |window: &Value| window["window"] == "semanal" || window["remaining"].as_f64().is_some_and(|left| left >= KEPT_FOR_THE_USER);
+    let is_free = || {
+        let sql = "SELECT 1 FROM attempts WHERE provider=? AND status IN ('queued','starting','running') LIMIT 1";
+        session.db.query(sql, &[name.into()]).is_ok_and(|rows| rows.is_empty())
+    };
+    if plan.left_at_reset.is_some() && plan.windows.iter().all(has_room) && is_free() { None } else { wait }
 }
 
 /// When a paid provider can answer again, or its nearest renewal when it already can.

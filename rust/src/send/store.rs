@@ -187,6 +187,17 @@ pub fn add_tests(db: &Db, task: &str, scope: &str, result: &Value) -> Result<(),
     })
 }
 
+/// Keep what was looked at in an answer, next to the ones of the others.
+pub fn add_seal(db: &Db, task: &str, attempt: &str, seal: &Value) -> Result<(), Error> {
+    change(db, || {
+        let rows = db.query("SELECT meta FROM tasks WHERE id=?", &[task.into()])?;
+        let meta = rows.first().and_then(|row| object(&row[0])).ok_or_else(|| Error::new("no task"))?;
+        let mut seals = meta.get("seal").and_then(Value::as_object).cloned().unwrap_or_default();
+        seals.insert(attempt.to_owned(), seal.clone());
+        extend_meta(db, task, &json!({ "seal": seals }))
+    })
+}
+
 fn extend_meta(db: &Db, task: &str, new: &Value) -> Result<(), Error> {
     let rows = db.query("SELECT meta FROM tasks WHERE id=?", &[task.into()])?;
     let mut meta = rows.first().and_then(|row| object(&row[0])).ok_or_else(|| Error::new("no task"))?;

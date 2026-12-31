@@ -13,6 +13,7 @@ use crate::land;
 use crate::messages::Texts;
 use crate::outcome::Stop;
 use crate::project::{Note, Rules, Tested};
+use crate::review::clash;
 use crate::score::name_of;
 use crate::server::access::AccessCache;
 use crate::server::commands;
@@ -90,6 +91,8 @@ pub enum When {
     At(f64),
     /// Once this provider has quota again.
     Renewed(String),
+    /// Only with what the plan of this provider would lose.
+    Spare(String),
 }
 
 /// To have the answers of a turn read by somebody else.
@@ -139,6 +142,17 @@ pub struct Changes {
     pub left_out: Vec<String>,
     /// What the agent did, in order.
     pub events: Vec<String>,
+    /// What other works do with the same files, and what changed in the folder meanwhile.
+    pub around: Vec<Around>,
+}
+
+/// Something to know before the changes are applied.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Around {
+    pub said: String,
+    pub is_bad: bool,
+    /// What the tests wrote when they failed.
+    pub detail: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -278,12 +292,18 @@ pub fn send(home: &Path, question: &Question, is_confirmed: bool) -> Answer {
 
 /// Leave a question to go out by itself later.
 pub fn postpone(home: &Path, question: &Question, when: &When, sender: &LaterSender) -> Answer {
-    in_its_chat(home, question, |question| {
+    let mut question = question.clone();
+    // What is lost is of one of them.
+    if let When::Spare(provider) = when {
+        question.to = vec![provider.clone()];
+    }
+    in_its_chat(home, &question, |question| {
         let (body, when) = (
             Value::Object(asked(question, false)),
             match when {
                 When::At(at) => json!({"at": at}),
                 When::Renewed(provider) => json!({"provider": provider}),
+                When::Spare(provider) => json!({"spare": provider}),
             },
         );
         let (kind, body) = body["id"].as_str().map_or(("ask", &body), |kind| (kind, &body["args"]));
@@ -377,6 +397,22 @@ fn split(home: &Path, project: &str, session: &str, turn: &str, is_included: boo
         file(home, project, &name, json!({"title": title}))?;
     }
     Ok(name)
+}
+
+/// The conversations of Codex and Claude Code in this computer.
+pub fn elsewhere(home: &Path) -> Answer {
+    let session = told(home, api::open_session(home))?;
+    let shown = |found: &crate::bring::Found| json!({"client": found.program(), "id": found.id, "title": found.title, "folder": found.folder, "at": found.at});
+    Ok(Reply::Told(crate::bring::list(&session.db).iter().map(shown).collect()))
+}
+
+/// Copy one of them as a chat of a project, which is what comes back.
+pub fn bring(home: &Path, project: &str, id: &str) -> Answer {
+    let session = told(home, api::open_session(home))?;
+    let all = crate::bring::list(&session.db);
+    let found = all.iter().find(|found| found.id == id).ok_or_else(|| texts(home).with("bring_err_unknown", &[("id", id)]))?;
+    let made = crate::bring::add(&session, home, found, project).map_err(crate::api::ApiErr::from);
+    told(home, made).map(|(chat, _)| Reply::Branch(chat))
 }
 
 /// The files and images that went with a question.
@@ -991,6 +1027,7 @@ fn read_changes(home: &Path, task: &str) -> Result<Changes, String> {
     let tests = found["pruebas"].get(scope(is_applied)).filter(|tests| tests.is_object());
     let commit = found["commit"]["sha"].as_str().map(|sha| sha.chars().take(12).collect());
     Ok(Changes {
+        around: around(texts(home), &found),
         folder: word(&found["folder"]),
         files: list(&found["files"]).iter().map(file).collect(),
         is_discarded: found["discarded"] == true,
@@ -1006,6 +1043,25 @@ fn read_changes(home: &Path, task: &str) -> Result<Changes, String> {
         left_out: list(&found["dirty"]).iter().map(word).collect(),
         events: list(&events["lines"]).iter().map(word).collect(),
     })
+}
+
+fn around(texts: &Texts, found: &Value) -> Vec<Around> {
+    let mut out = Vec::new();
+    for one in found["clashes"].as_array().into_iter().flatten() {
+        let failed = if one["tests"]["rc"] == 0 { String::new() } else { word(&one["tests"]["salida"]) };
+        let said = clash::told(one, texts);
+        let last = said.len().saturating_sub(1);
+        let detail = |at: usize| if at == last { failed.clone() } else { String::new() };
+        out.extend(said.into_iter().enumerate().map(|(at, (said, is_bad))| Around { said, is_bad, detail: detail(at) }));
+    }
+    for (joins, key) in [(false, "moved_same"), (true, "moved_joins")] {
+        let moved = found["moved"].as_array().into_iter().flatten().filter(|one| one["joins"] == joins);
+        let files = moved.map(|one| word(&one["path"])).collect::<Vec<_>>().join(", ");
+        if !files.is_empty() {
+            out.push(Around { said: texts.with(key, &[("files", &files)]), is_bad: !joins, detail: String::new() });
+        }
+    }
+    out
 }
 
 /// The name that the program gives to the place where the project is tested.
@@ -1045,7 +1101,7 @@ pub fn commit(home: &Path, task: &str, message: &str, is_confirmed: bool) -> Ans
 /// Write the chosen changes in the folder of the user. What cannot be written is told, and the rest can be undone.
 pub fn apply(home: &Path, task: &str, chosen: &Selection) -> Answer {
     let chosen: Map<String, Value> = chosen.iter().map(|(path, blocks)| (path.clone(), json!(blocks))).collect();
-    let done = told(home, api::review::apply(home, &asked_about(task, json!({"selection": chosen}))))?;
+    let done = told(home, api::review::apply(home, &asked_about(task, json!({"selection": chosen, "join": true}))))?;
     let texts = texts(home);
     let applied: Vec<String> = done["applied"].as_array().into_iter().flatten().map(word).collect();
     let first = if applied.is_empty() {

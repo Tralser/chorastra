@@ -46,6 +46,7 @@ enum Errand {
     New,
     Home,
     Rules,
+    Elsewhere,
     Away,
 }
 
@@ -278,6 +279,7 @@ impl Window {
                         match errand {
                             Errand::Rules => page.show_rules(),
                             Errand::Away => page.show_away(),
+                            Errand::Elsewhere => page.show_elsewhere(),
                             _ => page.show_home(),
                         }
                     }
@@ -320,6 +322,7 @@ impl Window {
                     }
                 };
                 item(ui, texts.get("new_chat"), "", Errand::New);
+                item(ui, texts.get("bring_chat"), texts.get("bring_hint"), Errand::Elsewhere);
                 item(ui, texts.get("project_home"), texts.get("project_home_hint"), Errand::Home);
                 item(ui, texts.get("project_settings_short"), "", Errand::Rules);
                 if away > 0 {

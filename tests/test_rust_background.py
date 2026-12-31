@@ -695,6 +695,57 @@ class TestLaterBackground(RustServerCase):
         self.assertEqual(store.query("SELECT state FROM scheduled WHERE id=?", (res["id"],))[0]["state"], "sent")
         self.assertEqual(len(LocalServer.asked), 1)
 
+    def test_a_message_waits_for_what_a_plan_would_lose(self):
+        """It only goes out on the last day of the week of the plan, with much of it unused and room left for the user."""
+        stubs = StubClients(Path(self._make_tmp()), {"claude": {"status": "ready"}, "codex": {"status": "ready"}})
+        hour = 3600
+
+        def left(ends_in: float, week: float, window: float) -> tuple[Store, Path, str, str]:
+            home = self.home(quota_auto_s=0, allow_commercial=True)
+            store = Store(home / "chorastra.db")
+            for name, share, ends in (("Weekly", week, ends_in), ("Five Hour", window, 2 * hour)):
+                store.observe_quota("claude", "ok", "test", window=f"Claude / {name} Limit Remaining", unit="%", remaining=share, resets_at=_iso(time.time() + ends))
+            _, url, token = self._start_recorded(home, home / "said.jsonl", extra_env=stubs.env())
+            return store, home / "said.jsonl", url, token
+
+        def add(url: str, token: str, text: str, provider: str = "claude"):
+            body = {"prompt": text, "providers": [provider], "data": "personal", "project": "web", "session": "s"}
+            return http_json(url, "/api/later", method="POST", token=token, body={"action": "add", "project": "web", "session": "s", "kind": "ask", "body": body, "when": {"spare": provider}})
+
+        def waits(store: Store, number: int) -> bool:
+            row = dict(store.query("SELECT state, due_at FROM scheduled WHERE id=?", (number,))[0])
+            return row["state"] == "waiting" and row["due_at"] > time.time() + 200
+
+        # Not while that provider works, and then one at a time.
+        store, out, url, token = left(10 * hour, 80, 90)
+        _, [busy] = store.create_task("ask", "busy", [{"provider": "claude", "simulated": False}], meta={"project": "web"})
+        both = [add(url, token, text)[1]["id"] for text in ("first", "second")]
+        self.assertTrue(_wait_until(lambda: all(waits(store, number) for number in both), timeout=5.0))
+        with store.tx() as c:
+            c.execute("UPDATE attempts SET status='succeeded' WHERE id=?", (busy,))
+            c.execute("UPDATE scheduled SET due_at=?", (time.time() - 1,))
+        self.assertTrue(_wait_until(lambda: self._recorded(out), timeout=5.0))
+        self.assertTrue(_wait_until(lambda: waits(store, both[1]), timeout=5.0))
+        self.assertEqual(store.query("SELECT state FROM scheduled WHERE id=?", (both[0],))[0]["state"], "sent")
+        self.assertEqual(len(self._recorded(out)), 1)
+
+        # Not when little is left over, nor when the user would be left without the shorter window.
+        for week, window in ((12, 90), (80, 30)):
+            with self.subTest(week=week, window=window):
+                store, out, url, token = left(10 * hour, week, window)
+                number = add(url, token, "not now")[1]["id"]
+                self.assertTrue(_wait_until(lambda: waits(store, number), timeout=5.0))
+                self.assertEqual(self._recorded(out), [])
+
+        # Before the last day it only waits, and it needs a plan with a known week.
+        store, out, url, token = left(72 * hour, 90, 90)
+        code, said = add(url, token, "in two days")
+        self.assertEqual(code, 200)
+        self.assertAlmostEqual(said["due_at"], time.time() + 48 * hour, delta=10)
+        self.assertEqual(add(url, token, "unknown", "codex")[0], 400)
+        code, today = http_json(url, "/api/today", token=token)
+        self.assertEqual([one.get("spare") for one in today["later"]], [True], today)
+
     def _scheduled(self, home: Path, kind: str, body: dict, age: float = 0) -> tuple[Store, int]:
         store, now = Store(home / "chorastra.db"), time.time()
         with store.tx() as c:

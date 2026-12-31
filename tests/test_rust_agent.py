@@ -381,6 +381,26 @@ class TestAgent(Launching):
             {"steps": [do], "rules": {"modo": "plan", "pruebas": ["python", "-c", "1"]}},
         )
 
+    def test_two_works_of_the_same_folder_are_seen_together(self):
+        do = lambda what: ["agent", "@/", what, "-p", "mine", "--project", "web"]
+        change = lambda old, new: f"main.py\n<<<<<<< SEARCH\n{old}\n=======\n{new}\n>>>>>>> REPLACE\n"
+        cents, size = change("    return sum(items)", "    return round(sum(items), 2)"), change("        return 0", "        return 1")
+        units = change("    return sum(items)", "    return round(sum(items))")
+        tested = lambda code: {"rules": {"pruebas": ["python", "-c", f"import sys, main; sys.exit({code})"]}}
+        apply = lambda which, *more: ["apply", which, "--yes", *more]
+        both = [do("Round total_price"), do("Count one thing")]
+        self.compare(
+            # Apart from each other, both of them fit, and what is applied last keeps what was there.
+            {"steps": [*both, ["changes", "#0"], apply("#0"), ["apply", "#1"], apply("#1"), apply("#1", "--join"), ["undo", "#1", "--yes"]], "answer": [cents, size],
+             "codes": [0, 0, 0, 0, 3, 1, 0, 0], **tested("0")},
+            # Each one passes the tests, and both do not.
+            {"steps": [*both, ["changes", "#1"]], "answer": [cents, size], **tested("main.total_price([1.234]) == 1.23 and main.Cart().size == 1")},
+            # In the same line there is no room for both.
+            {"steps": [*both, apply("#0"), ["changes", "#1"], apply("#1", "--join")], "answer": [cents, units], "codes": [0, 0, 0, 0, 1], **tested("0")},
+            # What the user has thrown away is not in the way.
+            {"steps": [do("Round total_price"), ["discard", "#0", "--yes"], do("Count one thing")], "answer": [cents, size], **tested("0")},
+        )
+
     def test_a_time_limit_that_cannot_be_is_refused_before_asking(self):
         case, key = {"rules": {"pruebas": ["python"], "pruebas_timeout_s": 0}}, "model-limit"
         home, repo = self.start(self.tmp / "limit", case, key)

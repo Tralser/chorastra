@@ -8,6 +8,7 @@ use crate::commands::review::{carry_out, scope_checked, take_back, throw_away};
 use crate::json::{is_set, object};
 use crate::outcome::{OrUnexpected, py_repr_str, py_text};
 use crate::review::apply::{Selection, is_safe, plan_checked};
+use crate::review::clash::{self, Clash};
 use crate::review::copy::{Work, project_of};
 use crate::review::diff::File;
 use crate::review::scope::{Blocked, blocked};
@@ -52,17 +53,18 @@ pub fn changes(home: &Path, task: &str) -> super::ApiAnswer<Value> {
     let copy = copy.or_unexpected()?;
     let folder = copy.get("folder").and_then(Value::as_str).unwrap_or("");
     let is_discarded = is_set(meta.get("discarded"));
-    let files = if is_discarded || !work_path.exists() {
-        Vec::new()
-    } else {
-        Work::of(&session.db, home, &rules, task).and_then(|w| w.changes()).or_unexpected()?
-    };
+    let (mut files, mut around) = (Vec::new(), Map::new());
+    if !is_discarded && work_path.exists() {
+        let work = Work::of(&session.db, home, &rules, task).or_unexpected()?;
+        files = work.changes().or_unexpected()?;
+        around = surroundings(&session, home, &rules, &work, &files);
+    }
     let (allowed, denied) = scope_checked(home, project_of(&meta).or_unexpected()?, meta.get("scope"), (&[], &[]))?;
     let out_of_reach = blocked(files.iter().map(|file| file.path.as_str()), &allowed, &denied);
     let of = |name: &str| meta.get(name).cloned().unwrap_or_default();
     let (applied, undone) = (of("applied"), Some(of("undone")).filter(Value::is_object));
     let can_undo = is_set(applied.get("checkpoint")) && !undone.as_ref().is_some_and(|undone| is_set(undone.get("undone")));
-    Ok(json!({
+    let mut out = json!({
         "task": task,
         "mode": copy.get("mode").cloned().unwrap_or_else(|| Value::String(String::new())),
         "folder": folder,
@@ -78,7 +80,27 @@ pub fn changes(home: &Path, task: &str) -> super::ApiAnswer<Value> {
         "commit": of("commit"),
         "files": files.iter().map(File::json).collect::<Vec<_>>(),
         "reiniciar": false,
-    }))
+    });
+    out.as_object_mut().or_unexpected()?.extend(around);
+    Ok(out)
+}
+
+/// What other works do with the same files, and what changed in the folder since this one began. Only what there is to tell.
+fn surroundings(session: &Session, home: &Path, rules: &Rules, work: &Work, files: &[File]) -> Map<String, Value> {
+    let mut out = Map::new();
+    let is_undone = is_set(work.meta.get("undone").and_then(|undone| undone.get("undone")));
+    if is_set(work.meta.get("applied")) && !is_undone {
+        return out;
+    }
+    let clashes: Vec<Value> = clash::find(&session.db, home, rules, work, files).iter().map(Clash::json).collect();
+    let moved = clash::moved(rules, work, files);
+    let moved: Vec<Value> = moved.iter().map(|one| json!({"path": one.path, "joins": one.joins})).collect();
+    for (name, found) in [("clashes", clashes), ("moved", moved)] {
+        if !found.is_empty() {
+            out.insert(name.into(), found.into());
+        }
+    }
+    out
 }
 
 /// The files chosen in the window: whole, or only some of their blocks.
@@ -141,7 +163,7 @@ pub fn apply(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value>
         return Err(super::ApiErr::bad(texts, "undo_err_bad_checkpoint", &[]));
     }
     let files = work.changes_checked(texts)?;
-    let plan = plan_checked(home, &work, &rules, &files, &within)?;
+    let plan = plan_checked(home, &work, &rules, &files, &within, asked.get("join") == Some(&Value::Bool(true)))?;
     let applied = carry_out(&session.db, &real(home).or_unexpected()?, &work, plan, &out_of_reach, (texts, PLACE));
     finished(&session, applied.map(|applied| applied.json()))
 }

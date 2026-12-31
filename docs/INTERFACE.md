@@ -14,7 +14,7 @@ The interface is organized into nine areas:
 | Sidebar | Projects (each with its own constellation) and their chats; New chat (`Alt+N`); search (`Ctrl+Shift+F`), which opens the exact message; Today, with the number of things that wait; New project…; messages waiting to be sent; waning moons with what is left of each plan, opening the Quotas panel; Settings (`Ctrl+,`); the sky picker; `Ctrl+K` command palette | `/api/sessions`, `/api/state`, `/api/search` |
 | Header | Chat title (the first message until you rename it) and status (for example, `plan at step 2 of 4`); `⋯` menu (rename, pin, export, classic view); Project; Panel (`Ctrl+B`) | `/api/chat`, `/api/export` |
 | Score | One line per model, one column per turn; filled note = finished, open note = working, cross = failed; Listen plays the chat; collapsible | `/api/session`, `/api/settings` |
-| Log | Timestamp on the left; live markdown responses; council cards with verdict per response and direct Compare/Critique/Synthesize buttons; plan step track; agent runs with `+N −M`; duel cards comparing several agents; messages waiting to be sent; detected memory proposals (`MEMORIA(...)` tags parsed from replies); turn actions | `/api/ask/stream`, `/api/run`, `/api/fork`, `/api/verdict`, `/api/cancel`, `/api/memory`, `/api/duel`, `/api/later` |
+| Log | Timestamp on the left; live markdown responses; council cards with verdict per response and direct Compare/Critique/Synthesize buttons; plan step track; agent runs with `+N −M`; duel cards comparing several agents; messages waiting to be sent; detected memory proposals (`MEMORIA(...)` tags parsed from replies); what was checked in each answer; turn actions | `/api/ask/stream`, `/api/run`, `/api/fork`, `/api/verdict`, `/api/cancel`, `/api/memory`, `/api/duel`, `/api/later` |
 | Composer | Mode selector, model selector, effort, data class, and history (project memory is always included); live cost estimate badge; folder picker; attach, paste, or drop files; `Enter` sends, and the clock sends later; one draft per chat; a notice when the question already has an answer | `/api/ask`, `/api/similar`, `/api/context`, `/api/run`, `/api/dirs`, `/api/image`, `/api/attach`, `/api/later` |
 | Panel | Plan track and stop, Changes diff and apply/discard, Threads (per-model summary), Context (per-layer token breakdown), and Quotas with Check now plus Usage & quality (7d/30d) | `/api/changes`, `/api/context`, `/api/metrics`, `/api/run` |
 | Today | Every project as a constellation, what waits for you with one action per row, what is working, what goes out later, and a score of the last two weeks | `/api/today` |
@@ -114,6 +114,7 @@ Legend: **yes** = directly in the interface · **palette** = in the `Ctrl+K` pal
 | `cancel` | yes | Stop button / `Esc` |
 | `dismiss` | palette | Dismiss a resolved failure from pending recovery |
 | `context` | palette | Context preview |
+| `bring` | yes | **Bring a chat**, in the menu of a project; also in the palette |
 | `search` | yes | Chat search (`Ctrl+Shift+F`) |
 | `orchestrator` | yes | Settings (`Ctrl+,`) and palette |
 | `plan` | palette | Create a plan (cost of the first orchestrator in the chain); viewed with View a task |

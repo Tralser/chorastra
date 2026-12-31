@@ -687,9 +687,20 @@ impl Composer<'_> {
             let label = self.texts.with("later_renews", &[("provider", &name_of(&voice.name))]);
             Some((label, voice.renews?, When::Renewed(voice.name.clone())))
         });
+        // The plan whose week ends first, among the ones that can answer this.
+        let spare =
+            self.shown.voices.iter().filter(is_asked).filter(|voice| voice.is_paid && voice.trouble.is_none()).filter_map(|voice| {
+                let week = voice.spans.iter().find(|span| span.name == "semanal")?;
+                Some((voice, week.renews.filter(|renews| *renews > now)? - crate::api::later::LAST_HOURS))
+            });
+        let spare = spare.min_by(|one, other| one.1.total_cmp(&other.1)).filter(|_| draft.to.len() < 2).map(|(voice, opens)| {
+            let label = self.texts.with("later_spare", &[("provider", &name_of(&voice.name))]);
+            (label, opens.max(now), When::Spare(voice.name.clone()))
+        });
         let times = moments(now).into_iter().map(|(label, at)| (self.texts.get(label).to_owned(), at, When::At(at)));
-        let choices: Vec<(String, f64, When)> = renewed.chain(times).collect();
-        let hints: Vec<String> = choices.iter().map(|(_, at, _)| coming(self.texts, *at, now)).collect();
+        let choices: Vec<(String, f64, When)> = renewed.chain(spare).chain(times).collect();
+        let hint = |at: f64| if at > now { coming(self.texts, at, now) } else { self.texts.get("later_from_now").to_owned() };
+        let hints: Vec<String> = choices.iter().map(|(_, at, _)| hint(*at)).collect();
         let shown: Vec<(&str, &str)> = choices.iter().zip(&hints).map(|((label, ..), hint)| (label.as_str(), hint.as_str())).collect();
         self.choose(ui, "later", &clock, &shown, None).map(|at| choices[at].2.clone())
     }

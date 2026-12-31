@@ -7,9 +7,11 @@ use serde_json::{Map, Value, json};
 use super::given::Given;
 use super::{Session, model_name, print};
 use crate::db::Cell;
-use crate::json::{from_cell, is_set, pretty};
+use crate::json::{from_cell, is_set, object, pretty};
 use crate::markdown;
+use crate::messages::Texts;
 use crate::outcome::{Answer, OrUnexpected, Stop};
+use crate::seal;
 use crate::term::{Icon, NAME_WIDTH, Row, Theme, Tone};
 use crate::text::{is_space, lines, thousands};
 
@@ -34,11 +36,11 @@ pub fn show_compact(id: &str, session: &Session, theme: &Theme) -> Option<String
 
 fn render_task(id: &str, session: &Session, theme: &Theme, compact: bool) -> Option<String> {
     let texts = &session.texts;
-    let task = session.db.query("SELECT status, objective FROM tasks WHERE id=?", &[id.into()]).ok()?.pop()?;
+    let task = session.db.query("SELECT status, objective, meta FROM tasks WHERE id=?", &[id.into()]).ok()?.pop()?;
     let attempts = session
         .db
         .query(
-            "SELECT provider, status, simulated, duration_s, model, native_id, usage, output, error_class, error \
+            "SELECT provider, status, simulated, duration_s, model, native_id, usage, output, error_class, error, id \
              FROM attempts WHERE task_id=? ORDER BY rowid",
             &[id.into()],
         )
@@ -49,8 +51,9 @@ fn render_task(id: &str, session: &Session, theme: &Theme, compact: bool) -> Opt
     }
     let dot = format!(" {} ", theme.separator());
     let mut succeeded = 0;
+    let seals = object(&task[2]).and_then(|mut meta| meta.remove("seal")).unwrap_or_default();
     for attempt in &attempts {
-        let [provider, status, simulated, duration, model, native, usage, output, class, error] = &attempt[..] else { return None };
+        let [provider, status, simulated, duration, model, native, usage, output, class, error, own] = &attempt[..] else { return None };
         let (provider, status, output) = (provider.text(), status.text(), output.text());
         let (mut icon, tone) = theme.status(status);
         if status == "succeeded" {
@@ -85,6 +88,7 @@ fn render_task(id: &str, session: &Session, theme: &Theme, compact: bool) -> Opt
         let answer = without_proposals(output);
         if !answer.is_empty() {
             out.extend([String::new(), markdown::render(theme, &answer)]);
+            out.extend(sealed(&seals[own.text()], texts, theme));
         }
     }
     if !compact && !attempts.is_empty() {
@@ -98,6 +102,22 @@ fn render_task(id: &str, session: &Session, theme: &Theme, compact: bool) -> Opt
         out.extend(theme.summary(&texts.with("cli_show_summary", &fields.each_ref().map(|(name, value)| (*name, value.as_str()))), tone));
     }
     Some(out.join("\n"))
+}
+
+/// What was looked at in an answer: what is wrong, and how much is right.
+fn sealed(seal: &Value, texts: &'static Texts, theme: &Theme) -> Vec<String> {
+    let (right, all) = seal::count(seal);
+    if all == 0 {
+        return Vec::new();
+    }
+    let mut out = vec![String::new()];
+    for (key, fields) in seal.as_array().into_iter().flatten().filter_map(seal::wrong) {
+        out.extend(theme.wrap(&format!("{} {}", theme.icon(Icon::Warn), texts.with(key, &fields)), 2, Tone::Warn));
+    }
+    if right > 0 {
+        out.extend(theme.wrap(&texts.count("seal_right", right as i64), 2, Tone::Muted));
+    }
+    out
 }
 
 /// Print a task.

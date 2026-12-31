@@ -22,6 +22,7 @@ use crate::config;
 use crate::db::{Db, Error};
 use crate::json::line;
 use crate::messages::Texts;
+use crate::seal;
 
 /// Set by Ctrl+C.
 pub static INTERRUPTED: AtomicBool = AtomicBool::new(false);
@@ -158,6 +159,12 @@ fn one(db: &Db, task: &Task, attempt: &Attempt) -> Result<(), Trouble> {
     };
     outcome = with_spent(outcome, &spent);
     let limited = (outcome.status == "rate_limited" && !attempt.client.is_simulated()).then(|| outcome.error.clone().unwrap_or_default());
+    if let Some(answer) = outcome.output.as_deref().filter(|_| outcome.status == "succeeded") {
+        let given = attempt.rounds.map_or_else(|| task.prompt.to_owned(), Rounds::given);
+        if let Some(seal) = seal::of_attempt(db, task.home, task.id, answer, &given) {
+            store::add_seal(db, task.id, attempt.id, &seal)?;
+        }
+    }
     close(outcome)?;
     if let Some(error) = limited {
         store::observe_limit(db, &attempt.client.provider.name, attempt.id, &error.chars().take(500).collect::<String>())?;

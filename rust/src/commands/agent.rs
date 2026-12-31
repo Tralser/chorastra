@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use super::ask::Notes;
 use super::ask_args::{EFFORTS, wait};
 use super::given::{Given, Known};
-use super::review::{Scope, approve, broken, deal_rows, scope, scope_checked, show as show_files, tested, tests, warnings};
+use super::review::{Scope, approve, around, broken, deal_rows, scope, scope_checked, show as show_files, tested, tests, warnings};
 use super::{model_name, print, show};
 use crate::agent::copy::Copy;
 use crate::agent::deal::{self, Deal};
@@ -27,6 +27,7 @@ use crate::markdown;
 use crate::outcome::{Answer, OrUnexpected, Stop, py_repr_str};
 use crate::permissions;
 use crate::plans::{self, Provider};
+use crate::review::clash;
 use crate::review::copy::{Work, resolve_best};
 use crate::review::scope::blocked;
 use crate::send::client::{self, Call, Client, Content, Kind};
@@ -476,6 +477,7 @@ impl<'a> Prepared<'a> {
             ready.agree(session, &id, &attempts[0])?;
         }
         ready.test(session, &id, &attempts[0], &folder)?;
+        ready.test_together(session, &id, &attempts[0])?;
         if let Some(deal) = &deal {
             ready.judge(session, (&id, &attempts[0]), deal, &folder, &checks)?;
         }
@@ -543,6 +545,9 @@ fn failed_before(session: &Session, task: &str) -> Option<bool> {
     let failed = matches!(row[1].text(), "no_changes" | "provider_error" | "parse_error");
     Some(failed && object(&row[0])?.contains_key("direct_edit"))
 }
+
+/// The agents of a duel may share what the tests use, so their tests go one at a time.
+static TURN: Mutex<()> = Mutex::new(());
 
 impl Ready<'_> {
     fn ended(&self, session: &Session, attempt: &str) -> Result<Ended, Error> {
@@ -637,14 +642,32 @@ impl Ready<'_> {
         )
     }
 
+    /// When the tests pass, run them again with what other agents did meanwhile in the same folder: what passes on its own may not
+    /// pass together.
+    fn test_together(&self, session: &Session, task: &str, attempt: &str) -> Result<(), Error> {
+        let (db, home) = (&session.db, self.home);
+        let Some(tests) = self.tests.as_ref().filter(|_| self.order.duel.is_none()) else { return Ok(()) };
+        let Some(work) = Work::of(db, home, &self.rules, task) else { return Ok(()) };
+        let passed = work.meta.get("pruebas").is_some_and(|tests| tests["copia"]["rc"] == 0);
+        if !passed || !work.changes().is_some_and(|files| !files.is_empty()) {
+            return Ok(());
+        }
+        let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+        let kept = run::folder(home, attempt).join("together.txt");
+        let found = clash::test(db, home, &self.rules, &work, tests, &kept, session.texts);
+        if found.is_empty() {
+            return Ok(());
+        }
+        let told: Map<String, Value> = found.iter().map(|(other, result)| (other.clone(), result["rc"].clone())).collect();
+        store::add_and_tell(db, task, "agent.together", &json!({"together": found}), told.into())
+    }
+
     /// Run the tests that the user approved for the project, if the agent did its part.
     fn test(&self, session: &Session, task: &str, attempt: &str, folder: &Path) -> Result<(), Error> {
         let Some(tests) = &self.tests else { return Ok(()) };
         if self.ended(session, attempt)?.status != "succeeded" {
             return Ok(());
         }
-        // The agents of a duel may share what the tests use, so their tests go one at a time.
-        static TURN: Mutex<()> = Mutex::new(());
         let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
         let texts = session.texts;
         let is_usable = real(folder).is_some_and(|folder| folder.is_dir() && self.rules.allows(&folder));
@@ -760,6 +783,7 @@ fn report(work: &Work, order: &Order, session: &Session, home: &Path, is_plain: 
     if edits || !files.is_empty() || output.text().is_empty() {
         out.push(String::new());
         out.extend(show_files(&files, texts, &theme));
+        out.extend(around(session, home, &Rules::read(home)?, work, &files, &theme));
         if !files.is_empty() && order.copy_of.is_none() {
             out.push(String::new());
             out.extend(theme.summary(&texts.with("cli_agent_next_apply", &[("task", &work.task)]), Tone::Cream));

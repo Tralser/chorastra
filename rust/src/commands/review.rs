@@ -18,6 +18,7 @@ use crate::messages::Texts;
 use crate::outcome::{Answer, OrUnexpected, Stop, py_repr_str};
 use crate::permissions;
 use crate::review::apply::{Applied, Plan, Selection, is_safe, plan_checked, write_all};
+use crate::review::clash;
 use crate::review::copy::Work;
 use crate::review::diff::{File, Status, shown};
 use crate::review::scope::{Blocked, blocked, normalize_checked};
@@ -37,6 +38,7 @@ struct Args<'a> {
     task: Option<&'a str>,
     json: bool,
     yes: bool,
+    join: bool,
     files: Vec<&'a str>,
     hunks: Vec<&'a str>,
     allowed: Vec<&'a str>,
@@ -50,6 +52,7 @@ impl<'a> Args<'a> {
             task: given.places.first().copied(),
             json: given.has("json"),
             yes: given.has("yes"),
+            join: given.has("join"),
             files: given.all("file").collect(),
             hunks: given.all("hunk").collect(),
             allowed: given.all("allow").collect(),
@@ -237,7 +240,32 @@ pub fn changes(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
         out.push(String::new());
     }
     out.extend(show(&files, texts, &theme));
+    out.extend(around(&session, home, &rules, &work, &files, &theme));
     Ok(print(&out.join("\n")))
+}
+
+/// What other works do with the same files, and what changed in the folder since this one began.
+pub fn around(session: &Session, home: &Path, rules: &Rules, work: &Work, files: &[File], theme: &Theme) -> Vec<String> {
+    let texts = session.texts;
+    let is_undone = is_set(work.meta.get("undone").and_then(|undone| undone.get("undone")));
+    if is_set(work.meta.get("applied")) && !is_undone {
+        return Vec::new();
+    }
+    let mut said: Vec<(String, bool)> =
+        clash::find(&session.db, home, rules, work, files).iter().flat_map(|one| clash::told(&one.json(), texts)).collect();
+    let moved = clash::moved(rules, work, files);
+    for (joins, key) in [(false, "moved_same"), (true, "moved_joins_cli")] {
+        let names: Vec<&str> = moved.iter().filter(|one| one.joins == joins).map(|one| one.path.as_str()).collect();
+        if !names.is_empty() {
+            said.push((texts.with(key, &[("files", &names.join(", "))]), !joins));
+        }
+    }
+    let line = |(said, is_bad): (String, bool)| {
+        let (icon, tone) = if is_bad { (Icon::Warn, Tone::Warn) } else { (Icon::Local, Tone::Cream) };
+        theme.wrap(&format!("{} {said}", theme.icon(icon)), 2, tone)
+    };
+    let out: Vec<String> = said.into_iter().flat_map(line).collect();
+    if out.is_empty() { out } else { [vec![String::new()], out].concat() }
 }
 
 /// What the request names, or everything that changed, matching `agent_cli._parse_selection`.
@@ -284,6 +312,7 @@ pub fn apply_code(args: &[&str], home: &Path, is_plain: bool) -> Answer<u8> {
         ("--bloque", "hunk", true),
         ("--allow-path", "allow", true),
         ("--deny-path", "deny", true),
+        ("--join", "join", false),
     ];
     let args = Args::parse(args, 1..=1, &known).or_unexpected()?;
     let (session, rules) = (Session::open_checked(home)?, Rules::read_checked(home)?);
@@ -318,6 +347,7 @@ pub fn apply_code(args: &[&str], home: &Path, is_plain: bool) -> Answer<u8> {
             let (icon, tone) = if is_blocked(path) { (Icon::Error, Tone::Error) } else { (Icon::Local, Tone::Cream) };
             out.extend(theme.row(&theme.icon(icon), "", &format!("{path}: {what}"), &plain(tone)));
         }
+        out.extend(around(&session, home, &rules, &work, &files, &theme));
         if selection.iter().any(|(path, _)| !is_blocked(path)) {
             out.push(String::new());
             out.extend(theme.summary(&texts.with("cli_apply_confirm_hint", &[("task", &work.task)]), Tone::Cream));
@@ -328,7 +358,7 @@ pub fn apply_code(args: &[&str], home: &Path, is_plain: bool) -> Answer<u8> {
     if !allowed.is_empty() && !is_safe(&work.task) {
         return Err(Stop::install(home, "undo_err_bad_checkpoint", &[]));
     }
-    let plan = plan_checked(home, &work, &rules, &files, &allowed)?;
+    let plan = plan_checked(home, &work, &rules, &files, &allowed, args.join)?;
     let own = real(home).or_unexpected()?;
     // From here on things are written: what fails is told together with what was done.
     let applied = match carry_out(&session.db, &own, &work, plan, &out_of_reach, (texts, "cli")) {

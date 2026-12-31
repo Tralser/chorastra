@@ -112,6 +112,11 @@ impl<'a> Rounds<'a> {
         Some((call, json!(names)))
     }
 
+    /// All that the model has received.
+    pub fn given(&self) -> String {
+        self.talk.lock().unwrap_or_else(PoisonError::into_inner).said.clone()
+    }
+
     /// The next call for an answer that only asks for something, and what it asks for. It goes on with the same conversation
     /// of the client when it can, which reads again for less what it already has.
     pub fn next(&self, answer: &str, conversation: Option<&str>, round: usize) -> Option<(Call, Value)> {

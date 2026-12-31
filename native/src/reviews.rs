@@ -5,6 +5,7 @@ use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{Button, Checkbox, Frame, Id, Label, Margin, RichText, Rounding, ScrollArea, TextEdit, Ui, WidgetInfo, WidgetType};
 
 use crate::acts::{self, Ask, Block, ChangedFile, Changes, Selection, Tests};
+use crate::deals::under;
 use crate::look::{self, Sky};
 use crate::messages::Texts;
 use crate::score::decimal;
@@ -117,6 +118,12 @@ impl Review {
                     let count = outside().count().to_string();
                     let files = first_ones(outside());
                     warn(ui, texts.with("scope_banner_warn", &[("count", &count), ("files", &files)]), sky.bad);
+                }
+                for (at, one) in changes.around.iter().enumerate() {
+                    warn(ui, one.said.clone(), if one.is_bad { sky.star } else { sky.muted });
+                    if !one.detail.trim().is_empty() {
+                        under(ui, sky, Id::new((task, "around", at)), texts.get("test_output"), one.detail.trim());
+                    }
                 }
                 for (at, (file, chosen)) in changes.files.iter().zip(&mut self.chosen).enumerate() {
                     show_file(ui, sky, texts, Id::new((task, "file", at)), file, chosen);

@@ -109,9 +109,12 @@ And around them:
 | **Quotas and cost** | Remaining quota and reset times for every plan, the measured overhead of each provider, live cost estimates, and usage and quality panels for the last 7 and 30 days. |
 | **Duels** | Two or three agents do the same task, each in its own copy. Your tests compare the results, Chorastra suggests the smallest change that passes, and you choose. |
 | **It's a deal** | Before an agent starts, another model writes how the result will be checked, in plain words and with code that really runs. You keep the checks that are right. The work is then checked in its copy, and tried once more if something fails. |
+| **Agents that fit together** | When two agents change the same files, Chorastra joins their work in a copy, runs your tests on both together, and tells you before you apply anything. |
+| **Checked answers** | Sums, table totals, quotes from your files, and the files and lines of a project are checked on your computer as each answer arrives, at zero tokens. You see what does not match and, for a sum, the right result. |
+| **Bring your chats** | Open a conversation that Codex or Claude Code keeps on your computer and go on with any model. The original does not change. |
 | **Quota pace** | See when a plan will run out at the current pace, or how much of it would expire unused, before it happens. |
 | **Auto that spends well** | Between equally good models, Auto starts with the plan whose quota would expire unused and saves the one that would run out early. You see its choice before sending. |
-| **Send later** | Leave a message ready for a set time or for when a plan renews. It is sent once, while Chorastra is open. |
+| **Send later** | Leave a message ready for a set time, for when a plan renews, or for the last day of its week, to use what it would lose. It is sent once, while Chorastra is open. |
 | **Safe agents** | Agents work in an isolated copy. Your project's tests run automatically when they finish, you see green or red before applying, and `undo` reverts the last applied change. |
 | **Nothing gets lost** | A verified safety copy of your chats, attached files, memory and projects every day, restored with one click. Unsent drafts stay in their chat, also after closing the app. |
 | **A browser at hand** | On Windows, links in an answer open in a panel beside the chat, with its own address bar and its own profile. It also opens the page you are building on your computer. |
@@ -452,6 +455,7 @@ Use `-p fake-a` to try the flow without a real provider. Repeat `--var FIELD=VAL
 | Project memory, quotas, usage metrics, diff review and project export/import | Working, early testing |
 | Automatic tests after an agent, undo of applied changes, commit from the app | Working, early testing |
 | Checks agreed before an agent starts (Python and JavaScript projects) | Working, early testing |
+| Checked answers, and chats brought from Codex and Claude Code | Working, early testing |
 | Context breakdown before sending and `@` mentions | Working, early testing |
 | Live quota for Claude, Codex and Antigravity | Working, early testing |
 | Duels between agents, quota pace and messages sent later | Working, early testing |

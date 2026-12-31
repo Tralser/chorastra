@@ -288,7 +288,7 @@ const SCHEMA_STATEMENTS: &[&str] = &[
         project TEXT NOT NULL, session TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, objective TEXT NOT NULL,
         provider TEXT, due_at REAL NOT NULL, first_due_at REAL NOT NULL, created_at REAL NOT NULL,
         state TEXT NOT NULL DEFAULT 'waiting',
-        error TEXT
+        error TEXT, spare INTEGER NOT NULL DEFAULT 0
     )",
     "CREATE TABLE IF NOT EXISTS notes (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -394,6 +394,7 @@ pub fn ensure_db(home: &Path) {
         ],
     );
     add_cols("session_meta", &[("estado", "estado TEXT")]);
+    add_cols("scheduled", &[("spare", "spare INTEGER NOT NULL DEFAULT 0")]);
     if let Ok(ver) = db.query("PRAGMA user_version", &[])
         && ver.first().is_some_and(|r| r[0].int() == 0)
         && db.query("SELECT 1 FROM tasks LIMIT 1", &[]).is_ok_and(|r| r.is_empty())
@@ -432,6 +433,7 @@ pub fn migrate_db(db: &Db, db_path: &Path, home: &Path) -> crate::outcome::Answe
         ],
     )?;
     add_cols("session_meta", &[("estado", "estado TEXT")])?;
+    add_cols("scheduled", &[("spare", "spare INTEGER NOT NULL DEFAULT 0")])?;
     migrate_task_metadata(db, db_path, home)
 }
 

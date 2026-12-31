@@ -131,6 +131,8 @@ pub struct Later {
     pub session: String,
     pub text: String,
     pub at: f64,
+    /// The provider whose spare quota it waits for.
+    pub spare: Option<String>,
     /// Why it could not go out. It waits until the user says what to do.
     pub trouble: Option<String>,
 }
@@ -184,6 +186,8 @@ pub struct Answer {
     pub can_pass: bool,
     /// The tokens that went in, the ones of them that were kept from before, and the ones that came out.
     pub tokens: [f64; 3],
+    /// What was looked at in it, as the program keeps it.
+    pub seal: Value,
     pub verdict: Option<Verdict>,
 }
 
@@ -798,6 +802,7 @@ fn later_of(one: &Value) -> Later {
         session: text(&one["session"]),
         text: text(&one["objective"]),
         at: one["due_at"].as_f64().unwrap_or_default(),
+        spare: (one["spare"] == true).then(|| text(&one["provider"])),
         trouble: (one["state"] == "failed").then(|| text(&one["error"])),
     }
 }
@@ -991,8 +996,44 @@ fn turns_at(list: &[Value], now: f64) -> Vec<Turn> {
     for review in turns.iter_mut().filter(|turn| turn.review.as_ref().is_some_and(|review| review.passes.is_some())) {
         review.answers.iter_mut().for_each(|answer| answer.said = without_verdict(&answer.said));
     }
+    for answer in turns.iter_mut().filter(|turn| turn.is_agent).flat_map(|turn| &mut turn.answers) {
+        if answer.state == State::Done {
+            answer.said = without_edits(&answer.said);
+        }
+    }
     follow_plans(&mut turns, list, now);
     turns
+}
+
+/// What an agent says beside its edits, which are reviewed in their own place.
+fn without_edits(said: &str) -> String {
+    let is_mark = |line: &str, mark: char, word: &str| {
+        let rest = line.trim_start_matches(mark);
+        (5..=9).contains(&(line.len() - rest.len())) && rest.trim_start().starts_with(word)
+    };
+    let is_fence = |line: &str| line.trim_start().starts_with("```");
+    let mut out: Vec<&str> = Vec::new();
+    let mut lines = said.lines().peekable();
+    while let Some(line) = lines.next() {
+        // An edit that does not end is shown as it is.
+        let ends = |line: &str| is_mark(line, '>', "REPLACE");
+        if !is_mark(line, '<', "SEARCH") || !lines.clone().any(ends) {
+            out.push(line);
+            continue;
+        }
+        let is_fenced = out.last().is_some_and(|line| is_fence(line));
+        out.truncate(out.len() - usize::from(is_fenced));
+        while out.last().is_some_and(|line| line.trim().is_empty()) {
+            out.pop();
+        }
+        // The name of the file goes above.
+        if out.last().is_some_and(|line| line.contains(['.', '/']) && !line.trim().contains(' ')) {
+            out.pop();
+        }
+        lines.by_ref().find(|line| ends(line));
+        lines.next_if(|line| is_fenced && is_fence(line));
+    }
+    out.join("\n").trim().to_owned()
 }
 
 /// The line of the verdict is shown in another way.
@@ -1114,7 +1155,7 @@ fn answers_of(turn: &Value) -> Vec<Answer> {
         let answer = answer_of(attempt);
         let own = &about["attempt_verdicts"][answer.id.as_str()];
         let given = if attempts.len() > 1 { verdict(&own["value"], &own["by"]) } else { verdict(&about["verdict"], &about["verdict_by"]) };
-        Answer { verdict: given, ..answer }
+        Answer { verdict: given, seal: about["seal"][answer.id.as_str()].clone(), ..answer }
     };
     attempts.iter().map(answer).collect()
 }
@@ -1161,6 +1202,7 @@ fn answer_of(attempt: &Value) -> Answer {
         can_pass: matches!(attempt["status"].as_str(), Some("rate_limited" | "waiting_quota"))
             || matches!(attempt["error_class"].as_str(), Some("rate_limited" | "timeout" | "provider_error")),
         tokens: ["input_total", "input_cached", "output"].map(|name| attempt["usage"][name].as_f64().unwrap_or_default()),
+        seal: Value::Null,
         verdict: None,
     }
 }
@@ -1307,5 +1349,16 @@ mod tests {
         two["attempts"].as_array_mut().unwrap().push(json!({"id": "A-2", "status": "succeeded"}));
         let verdicts: Vec<_> = answers_of(&two).into_iter().map(|answer| answer.verdict).collect();
         assert_eq!(verdicts, [Some(Verdict { is_good: false, by: None }), None]);
+    }
+
+    #[test]
+    fn the_edits_of_an_agent_are_not_in_what_it_says() {
+        let edit = "<<<<<<< SEARCH\none\n=======\ntwo\n>>>>>>> REPLACE";
+        let said = format!("I round it.\n\nsrc/a.py\n{edit}\n\n**b.txt**\n```\n{edit}\n```\nIt was wrong.");
+        assert_eq!(without_edits(&said), "I round it.\n\n\nIt was wrong.");
+        assert_eq!(without_edits(&format!("a.py\n{edit}")), "");
+        for whole in ["Nothing to do.\n\nx < 1", "a.py\n<<<<<<< SEARCH\none"] {
+            assert_eq!(without_edits(whole), whole);
+        }
     }
 }

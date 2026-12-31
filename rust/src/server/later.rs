@@ -22,6 +22,8 @@ use crate::text::first;
 const GIVE_UP_S: f64 = 86_400.0;
 const MARGIN_S: f64 = 60.0;
 const RETRY_S: f64 = 300.0;
+/// How old the reading of a plan can be to give away what it would lose.
+const FRESH_S: f64 = 900.0;
 const DEFAULT_POLL: Duration = Duration::from_secs(15);
 
 pub struct LaterSender {
@@ -113,6 +115,24 @@ fn postponed(session: &Session, home: &Path, access: &AccessCache, kind: &str, b
     None
 }
 
+/// The same for a message that only goes out with what a plan would lose. The plan is read again when what is known of it is old.
+fn spare_later(session: &Session, home: &Path, name: &str, now: f64) -> Option<f64> {
+    let next = api_later::spare_later(session, home, name, now);
+    let providers = plans::providers(session, home).unwrap_or_default();
+    let Some(provider) = providers.iter().find(|provider| provider.name == name) else { return next };
+    let since = plans::account(&session.db, &provider.account).flatten().map_or(0.0, |account| account.2);
+    let plan = plans::plan(&session.db, provider, since, now);
+    let ages = plan.iter().flat_map(|plan| &plan.windows).filter_map(|window| window["age_min"].as_f64());
+    // Before its last hours there is nothing to know.
+    if next.is_some_and(|next| next > now + RETRY_S) || ages.reduce(f64::max).is_some_and(|age| age * 60.0 <= FRESH_S) {
+        return next;
+    }
+    match send::quota::refresh_checked(session, home, provider) {
+        Ok(None) => api_later::spare_later(session, home, name, now),
+        _ => Some(now + RETRY_S),
+    }
+}
+
 /// The command that sends a message, or why it cannot be sent.
 fn argv_of(session: &Session, home: &Path, kind: &str, body: &Map<String, Value>) -> crate::api::ApiAnswer<Vec<String>> {
     if kind == "ask" {
@@ -158,12 +178,14 @@ where
     F: FnMut(&[String]) -> Result<(), String>,
 {
     let Some(session) = Session::open(home) else { return Vec::new() };
-    let sql = "SELECT id, kind, body, first_due_at FROM scheduled WHERE state='waiting' AND due_at<=? ORDER BY due_at, id";
+    let sql = "SELECT id, kind, body, first_due_at, provider, spare FROM scheduled WHERE state='waiting' AND due_at<=? ORDER BY due_at, id";
     let Ok(rows) = session.db.query(sql, &[Cell::Real(now)]) else { return Vec::new() };
     if rows.is_empty() {
         return Vec::new();
     }
     let mut sent = Vec::new();
+    // One at a time for each provider, so that what is left is known before the next one.
+    let mut spared: Vec<String> = Vec::new();
     for row in rows {
         let id = row[0].int();
         let kind = row[1].text();
@@ -172,7 +194,16 @@ where
             mark_failed(&session.db, id, "waiting", session.texts.get("err_json"));
             continue;
         };
-        if let Some(next_due) = postponed(&session, home, access, kind, &body, now)
+        let spare = (row[5].int() != 0).then(|| row[4].text());
+        if let Some(name) = spare {
+            let is_next = spared.iter().any(|other| other == name);
+            let next = if is_next { Some(now + RETRY_S) } else { spare_later(&session, home, name, now) };
+            if let Some(next) = next.or_else(|| postponed(&session, home, access, kind, &body, now)) {
+                postpone_due(&session.db, id, next);
+                continue;
+            }
+            spared.push(name.to_owned());
+        } else if let Some(next_due) = postponed(&session, home, access, kind, &body, now)
             && now - first_due_at < GIVE_UP_S
         {
             postpone_due(&session.db, id, next_due);

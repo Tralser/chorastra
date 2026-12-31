@@ -11,6 +11,7 @@ use std::sync::Arc;
 use crate::acts::{Change, words_of};
 use crate::composer::{about, capital, chip, strip};
 use crate::data::{Away, Chat, Shown, Template, Voice};
+use crate::elsewhere::{self, Elsewhere};
 use crate::home::{self, Home};
 use crate::look::{self, Sky};
 use crate::messages::Texts;
@@ -114,6 +115,8 @@ pub enum Part {
     Templates,
     Notes,
     Away,
+    /// What there is in other programs.
+    Elsewhere,
 }
 
 pub enum Act {
@@ -122,6 +125,8 @@ pub enum Act {
     File(Chat, Option<Away>),
     /// Something about its brief, its folder or its copy.
     Home(home::Act),
+    /// Something about the conversations of other programs.
+    Elsewhere(elsewhere::Act),
     /// Open one of its chats, or start one.
     Visit(String),
     Begin,
@@ -135,6 +140,7 @@ pub struct Page {
     pub next: String,
     part: Part,
     pub home: Home,
+    pub elsewhere: Elsewhere,
     rules: Option<Rules>,
     is_waiting: bool,
     trouble: Option<String>,
@@ -176,6 +182,7 @@ impl Page {
             next,
             part: Part::Home,
             home: Home::default(),
+            elsewhere: Elsewhere::default(),
             rules: None,
             is_waiting: true,
             trouble: None,
@@ -211,6 +218,11 @@ impl Page {
     /// Open it where the chats that were put away are.
     pub fn show_away(&mut self) {
         self.part = Part::Away;
+    }
+
+    /// Open it where the conversations of other programs are.
+    pub fn show_elsewhere(&mut self) {
+        self.part = Part::Elsewhere;
     }
 
     pub fn show_home(&mut self) {
@@ -260,6 +272,7 @@ impl Page {
         match self.part {
             Part::Rules => return (texts.get("settings").to_owned(), texts.with("of_project", &[("project", &self.project)])),
             Part::Program => return (texts.get("settings").to_owned(), String::new()),
+            Part::Elsewhere => return (texts.get("bring_chat").to_owned(), texts.with("of_project", &[("project", &self.project)])),
             _ => {}
         }
         let count = shown.chats.iter().filter(|chat| chat.project == self.project).count() as i64;
@@ -281,7 +294,7 @@ impl Page {
                     self.part = [Part::Rules, Part::Program][at];
                 }
             });
-        } else if self.part != Part::Home {
+        } else if !matches!(self.part, Part::Home | Part::Elsewhere) {
             Frame::none().inner_margin(Margin { left: margin, right: margin, top: 2.0, bottom: 0.0 }).show(ui, |ui| {
                 let count = shown.away.iter().filter(|chat| chat.project == self.project).count().to_string();
                 ui.horizontal_wrapped(|ui| {
@@ -305,6 +318,7 @@ impl Page {
             Part::Templates => "templates",
             Part::Notes => "notes",
             Part::Away => "away",
+            Part::Elsewhere => "elsewhere",
         };
         ScrollArea::vertical().id_salt((&self.project, part)).auto_shrink(false).show(ui, |ui| {
             Frame::none()
@@ -317,6 +331,10 @@ impl Page {
                     }
                     if self.part == Part::Away {
                         act = act.take().or(self.away(ui, view));
+                        return;
+                    }
+                    if self.part == Part::Elsewhere {
+                        act = act.take().or(self.elsewhere.show(ui, view).map(Act::Elsewhere));
                         return;
                     }
                     if self.part == Part::Program {

@@ -54,6 +54,7 @@
         "brief",
         "sessions",
         "chat",
+        "bring",
         "search",
         "memory",
         "note",
@@ -3064,6 +3065,16 @@
                   "help_key": "cli_help_deny_path",
                   "metavar": "GLOB",
                   "default": []
+                },
+                {
+                  "kind": "flag",
+                  "dest": "join",
+                  "nargs": "0",
+                  "flags": [
+                    "--join"
+                  ],
+                  "help_key": "cli_help_apply_join",
+                  "default": false
                 }
               ]
             }
@@ -4280,6 +4291,42 @@
                     7,
                     8
                   ]
+                }
+              ]
+            }
+          },
+          {
+            "name": "bring",
+            "help_key": "cli_help_bring",
+            "parser": {
+              "prog": "chorastra bring",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "id",
+                  "nargs": "?",
+                  "help_key": "cli_help_bring_id",
+                  "metavar": "ID"
+                },
+                {
+                  "kind": "store",
+                  "dest": "project",
+                  "nargs": "1",
+                  "flags": [
+                    "--project"
+                  ],
+                  "help_key": "cli_help_ask_project",
+                  "metavar": "PROJECT"
                 }
               ]
             }

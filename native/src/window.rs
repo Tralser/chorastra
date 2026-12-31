@@ -21,6 +21,7 @@ use crate::browser::{self, Browser};
 use crate::compaction::CompactionState;
 use crate::composer::{self, Act, Composer, Draft, audited};
 use crate::data::{Answer, Away, Chat, Reader, Shown, State, Turn, Voice};
+use crate::elsewhere;
 use crate::home;
 use crate::kept::Kept;
 use crate::land;
@@ -56,6 +57,8 @@ const LONG_CHAT: i64 = 8;
 const NO_SIDE: &str = "no_side";
 /// What is asked about the inside of the folder of a project.
 const LAND: &str = "land";
+/// What a page is doing while it looks for conversations of other programs, or brings one.
+const ELSEWHERE: &str = "elsewhere";
 const FOLDED: &str = "folded";
 
 /// How long what is being written may wait to be kept.
@@ -838,6 +841,18 @@ impl Window {
             self.kept.keep_folder(project, folder);
         }
         let Some(page) = self.page.as_mut().filter(|page| page.project == project) else { return };
+        if what == ELSEWHERE {
+            match said {
+                Ok(Reply::Told(found)) => page.elsewhere.receive(&found),
+                Ok(Reply::Branch(chat)) => self.visit(project, &chat),
+                Ok(_) => page.elsewhere.fail(),
+                Err(why) => {
+                    page.elsewhere.fail();
+                    page.fail(why);
+                }
+            }
+            return;
+        }
         if what == LAND {
             match said {
                 Ok(Reply::Told(known)) => page.home.land.receive(known),
@@ -1283,6 +1298,13 @@ impl Window {
                 self.start_chat_with(&ui.ctx().clone(), &project, shown, question);
             }
             Some(project::Act::Home(act)) => self.at_home(&project, act),
+            Some(project::Act::Elsewhere(act)) => {
+                let name = project.clone();
+                self.act(About::Home(project, ELSEWHERE), move |home| match act {
+                    elsewhere::Act::Look => acts::elsewhere(home),
+                    elsewhere::Act::Bring(id) => acts::bring(home, &name, &id),
+                });
+            }
             Some(project::Act::Visit(session)) => self.visit(&project, &session),
             Some(project::Act::Begin) => self.start_chat(&ui.ctx().clone(), &project, shown),
             Some(project::Act::Program(act)) => self.set_program(&ui.ctx().clone(), act, shown),

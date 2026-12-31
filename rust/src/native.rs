@@ -20,6 +20,8 @@ mod crafts;
 mod data;
 #[path = "../../native/src/deals.rs"]
 mod deals;
+#[path = "../../native/src/elsewhere.rs"]
+mod elsewhere;
 #[path = "../../native/src/groups.rs"]
 mod groups;
 #[path = "../../native/src/home.rs"]
@@ -54,6 +56,8 @@ mod quotas;
 mod reviews;
 #[path = "../../native/src/score.rs"]
 mod score;
+#[path = "../../native/src/seals.rs"]
+mod seals;
 #[path = "../../native/src/settings.rs"]
 mod settings;
 #[path = "../../native/src/song.rs"]
@@ -90,6 +94,7 @@ mod atlas;
 #[allow(dead_code, unused_imports)]
 mod brief;
 #[allow(dead_code, unused_imports)]
+mod bring;
 mod bundle;
 #[allow(dead_code, unused_imports)]
 mod chats;
@@ -155,6 +160,8 @@ mod program;
 mod quality;
 #[allow(dead_code, unused_imports)]
 mod review;
+#[allow(dead_code, unused_imports)]
+mod seal;
 #[allow(dead_code, unused_imports)]
 mod send;
 #[allow(dead_code, unused_imports)]

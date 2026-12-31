@@ -186,14 +186,7 @@ pub fn more(
 
 /// Every file of a folder that may be read, with its text. Git says which ones are part of it when it follows the folder.
 pub fn survey(rules: &Rules, folder: &Path) -> Answer<Survey> {
-    let listed = git(folder, &["ls-files", "-co", "--exclude-standard", "-z"], Duration::from_secs(60));
-    let followed: Vec<String> = listed
-        .filter(|answer| answer.code == Some(0))
-        .map(|answer| answer.output.split('\0').filter(|path| !path.is_empty()).map(str::to_owned).collect())
-        .unwrap_or_default();
-    let mut paths = if followed.is_empty() { crate::agent::message::list(rules, folder).unwrap_or_default() } else { followed };
-    paths.sort_unstable();
-    paths.dedup();
+    let paths = paths(rules, folder);
     let share = paths.len().div_ceil(threads()).max(1);
     let found: Vec<(String, Result<String, Left>)> = std::thread::scope(|scope| {
         let of = |path: &String| Some((path.clone(), read(rules, folder, path)?));
@@ -208,6 +201,24 @@ pub fn survey(rules: &Rules, folder: &Path) -> Answer<Survey> {
         }
     }
     Ok(out)
+}
+
+/// The files that a folder has, by their path in it.
+pub fn paths(rules: &Rules, folder: &Path) -> Vec<String> {
+    let listed = git(folder, &["ls-files", "-co", "--exclude-standard", "-z"], Duration::from_secs(60));
+    let followed: Vec<String> = listed
+        .filter(|answer| answer.code == Some(0))
+        .map(|answer| answer.output.split('\0').filter(|path| !path.is_empty()).map(str::to_owned).collect())
+        .unwrap_or_default();
+    let mut paths = if followed.is_empty() { crate::agent::message::list(rules, folder).unwrap_or_default() } else { followed };
+    paths.sort_unstable();
+    paths.dedup();
+    paths
+}
+
+/// The text of one of them, if it may be read.
+pub fn text(rules: &Rules, folder: &Path, path: &str) -> Option<String> {
+    read(rules, folder, path)?.ok()
 }
 
 /// How many files are read at the same time.

@@ -61,6 +61,10 @@
     {"n": "reason", "t": "text", "flag": "--reason", "label": "cmd_field_reason", "req": false}
   ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
   {"id": "sessions", "group": "cmd_group_projects", "title": "cmd_title_sessions", "argv": ["sessions"], "fields": [], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
+  {"id": "bring", "group": "cmd_group_projects", "title": "bring_chat", "argv": ["bring"], "fields": [
+    {"n": "id", "t": "text", "flag": null, "label": "cmd_field_conversation", "req": false},
+    {"n": "project", "t": "name", "flag": "--project", "label": "cmd_field_project", "req": false}
+  ], "run": "sync", "risk": null, "confirm": null, "preview": null, "help": ""},
   {"id": "search", "group": "cmd_group_projects", "title": "cmd_title_buscar", "argv": ["search"], "fields": [
     {"n": "texto", "t": "text", "flag": null, "label": "cmd_field_text", "req": true},
     {"n": "project", "t": "name", "flag": "--project", "label": "cmd_field_project", "req": false},
@@ -123,6 +127,7 @@
     {"n": "tarea", "t": "task", "flag": null, "label": "cmd_field_task", "req": true},
     {"n": "archivo", "t": "multi", "flag": "--file", "label": "cmd_field_files_only", "req": false},
     {"n": "bloque", "t": "multi", "flag": "--hunk", "label": "cmd_field_hunks_only", "req": false},
+    {"n": "join", "t": "bool", "flag": "--join", "label": "cmd_field_join", "req": false},
     {"n": "allow_path", "t": "multi", "flag": "--allow-path", "label": "cmd_field_allow_paths", "req": false},
     {"n": "deny_path", "t": "multi", "flag": "--deny-path", "label": "cmd_field_deny_paths", "req": false}
   ], "run": "sync", "risk": "irreversible", "confirm": "--yes", "preview": "dry", "help": ""},

@@ -16,7 +16,7 @@ use crate::groups::{self, Pick};
 use crate::icons::{self, Icon};
 use crate::look::{self, Sky};
 use crate::reviews::Decision;
-use crate::{planning, project, prose, score, voice};
+use crate::{planning, project, prose, score, seals, voice};
 
 /// The column of the hours.
 const HOURS: f32 = 58.0;
@@ -340,7 +340,10 @@ impl Window {
             State::Done if turn.plan.as_ref().is_some_and(|plan| !plan.steps.is_empty()) => {}
             // Neither are its checks, and their code is not for reading here.
             State::Done if turn.is_proposal && turn.deal.is_some() => {}
-            State::Done => prose::show(ui, sky, self.texts, id, &answer.said),
+            State::Done => {
+                prose::show(ui, sky, self.texts, id, &answer.said);
+                seals::show(ui, sky, self.texts, &answer.seal);
+            }
         }
         None
     }
@@ -372,7 +375,10 @@ impl Window {
             match answer.state {
                 State::Working => self.progress(ui, turn, answer, id, true),
                 State::Failed => self.trouble(ui, id, answer),
-                State::Done => self.said(ui, id, &answer.said),
+                State::Done => {
+                    self.said(ui, id, &answer.said);
+                    seals::show(ui, sky, texts, &answer.seal);
+                }
             }
             if answer.state != State::Done {
                 return;
@@ -890,11 +896,10 @@ impl Window {
                     let (place, _) = ui.allocate_exact_size(vec2(14.0, 20.0), Sense::hover());
                     look::draw_clock(ui.painter(), place.center(), 6.0, if is_failed { sky.bad } else { sky.star });
                     let when = score::coming(texts, one.at, crate::clock::now());
-                    let when =
-                        if is_failed { texts.get("later_failed").to_owned() } else { texts.with("later_goes_out", &[("when", &when)]) };
+                    let when = if is_failed { texts.get("later_failed").to_owned() } else { goes_out(texts, one, &when) };
                     let when = ui.label(RichText::new(when).font(look::strong(14.5)).color(if is_failed { sky.bad } else { sky.muted }));
                     if !is_failed {
-                        when.on_hover_text(texts.get("later_open_note"));
+                        when.on_hover_text(texts.get(if one.spare.is_some() { "later_spare_note" } else { "later_open_note" }));
                     }
                 });
                 ui.add(Label::new(RichText::new(&one.text).font(look::text(16.5))).wrap().selectable(true));
@@ -917,5 +922,13 @@ impl Window {
             let (id, sender) = (one.id, std::sync::Arc::clone(&self.reader.later));
             self.act(About::Other, move |home| acts::settle(home, id, is_wanted, &sender));
         }
+    }
+}
+
+/// When a message goes out by itself.
+fn goes_out(texts: &crate::messages::Texts, one: &Later, when: &str) -> String {
+    match &one.spare {
+        Some(provider) => texts.with("later_spare_goes", &[("provider", &score::name_of(provider)), ("when", when)]),
+        None => texts.with("later_goes_out", &[("when", when)]),
     }
 }

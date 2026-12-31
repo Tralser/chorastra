@@ -109,9 +109,18 @@ fn tasks(session: &Session, since: f64) -> Option<Vec<Task>> {
 /// Messages left for later: waiting ones, and failed ones until they are dismissed.
 pub fn later(session: &Session) -> Option<Vec<Map<String, Value>>> {
     const FIELDS: [&str; 9] = ["id", "project", "session", "kind", "objective", "provider", "due_at", "state", "error"];
-    let sql = format!("SELECT {} FROM scheduled WHERE state IN ('waiting','failed') ORDER BY due_at, id", FIELDS.join(", "));
+    let sql = format!("SELECT {}, spare FROM scheduled WHERE state IN ('waiting','failed') ORDER BY due_at, id", FIELDS.join(", "));
     let rows = session.db.query(&sql, &[]).ok()?;
-    rows.iter().map(|row| FIELDS.iter().zip(row).map(|(name, cell)| Some(((*name).to_owned(), from_cell(cell)?))).collect()).collect()
+    let show = |row: &Vec<Cell>| {
+        let mut one: Map<String, Value> =
+            FIELDS.iter().zip(row).map(|(name, cell)| Some(((*name).to_owned(), from_cell(cell)?))).collect::<Option<_>>()?;
+        // It waits for what the plan of its provider would lose.
+        if row.last()?.int() != 0 {
+            one.insert("spare".into(), true.into());
+        }
+        Some(one)
+    };
+    rows.iter().map(show).collect()
 }
 
 /// How many steps of a plan can run. Nothing when the plan does not have the form of one.

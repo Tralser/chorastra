@@ -291,33 +291,7 @@ impl Found {
             }
         }
 
-        let moment = |at: f64| one_decimal(at).to_bits();
-        let sql = format!("SELECT {SESSION}, objective, created_at FROM tasks WHERE {PROJECT}=? AND {SESSION} IS NOT NULL");
-        let mut said: HashSet<(String, String, u64)> = HashSet::new();
-        for row in db.query(&sql, &[project.into()])? {
-            let at = row[2].number().ok_or_else(|| Error::new("no moment"))?;
-            said.insert((row[0].text().to_owned(), row[1].text().to_owned(), moment(at)));
-        }
-        let (mut turns, mut turns_left) = (0, 0);
-        for chat in &self.chats {
-            if let Some(title) = &chat.title {
-                chats::rename(db, project, &chat.name, title)?;
-            }
-            if chat.is_pinned {
-                chats::pin(db, project, &chat.name, true)?;
-            }
-            if let Some(state) = &chat.state {
-                chats::put_away(db, project, &chat.name, Some(state))?;
-            }
-            for turn in &chat.turns {
-                if said.insert((chat.name.clone(), turn.objective.clone(), moment(turn.created_at))) {
-                    turn.add(db, project, &chat.name)?;
-                    turns += 1;
-                } else {
-                    turns_left += 1;
-                }
-            }
-        }
+        let (turns, turns_left) = add_chats(db, project, &self.chats)?;
 
         let mut templates = 0;
         for (name, body) in &self.templates {
@@ -365,6 +339,52 @@ impl Found {
         }
         Ok(())
     }
+}
+
+/// Add some chats without repeating what is already here. Returns how many turns were added, and how many were not.
+fn add_chats(db: &Db, project: &str, chats: &[Chat]) -> Result<(usize, usize), Error> {
+    let moment = |at: f64| one_decimal(at).to_bits();
+    let sql = format!("SELECT {SESSION}, objective, created_at FROM tasks WHERE {PROJECT}=? AND {SESSION} IS NOT NULL");
+    let mut said: HashSet<(String, String, u64)> = HashSet::new();
+    for row in db.query(&sql, &[project.into()])? {
+        let at = row[2].number().ok_or_else(|| Error::new("no moment"))?;
+        said.insert((row[0].text().to_owned(), row[1].text().to_owned(), moment(at)));
+    }
+    let (mut turns, mut turns_left) = (0, 0);
+    for chat in chats {
+        if let Some(title) = &chat.title {
+            chats::rename(db, project, &chat.name, title)?;
+        }
+        if chat.is_pinned {
+            chats::pin(db, project, &chat.name, true)?;
+        }
+        if let Some(state) = &chat.state {
+            chats::put_away(db, project, &chat.name, Some(state))?;
+        }
+        for turn in &chat.turns {
+            if said.insert((chat.name.clone(), turn.objective.clone(), moment(turn.created_at))) {
+                turn.add(db, project, &chat.name)?;
+                turns += 1;
+            } else {
+                turns_left += 1;
+            }
+        }
+    }
+    Ok((turns, turns_left))
+}
+
+/// Add a chat of another program, with the form that a bundle gives to its own. Returns how many of its turns are new.
+pub fn bring_chat(session: &Session, home: &Path, project: &str, chat: &Map<String, Value>) -> Answer<usize> {
+    check_name(home, project, "err_project")?;
+    let name = chat.get("session").and_then(Value::as_str).or_unexpected()?;
+    check_name(home, name, "err_chat")?;
+    let mut chat = Chat::read(name, chat, &mut Cleaner::new(home).or_unexpected()?).or_unexpected()?;
+    // The name that the user has given to it since stays.
+    if chats::about(&session.db, project, name).or_unexpected()?.0.is_some() {
+        chat.title = None;
+    }
+    let db = &session.db;
+    change(db, || add_chats(db, project, &[chat])).map(|(added, _)| added).map_err(|error| Stop::failed(session.texts, error))
 }
 
 impl Chat {

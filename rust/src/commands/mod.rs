@@ -10,6 +10,7 @@ mod ask_context;
 mod ask_estimate;
 mod backup;
 mod brief;
+mod bring;
 mod bundle;
 pub mod check;
 mod commit;
@@ -88,6 +89,7 @@ pub fn command(cmd: &str, args: &[&str], plain: bool) -> Answer<ExitCode> {
         "chat" => projects::chat(args, &home(), plain).map(|text| print(&text)),
         "template" => templates::template(args, &home(), plain).map(|text| print(&text)),
         "backup" => backup::backup(args, &home(), plain),
+        "bring" => bring::run(args, &home(), plain).map(|text| print(&text)),
         "brief" => brief::brief(args, &home(), plain),
         "check" => check::check(args, &home(), plain),
         "context" => context::context(args, &home(), plain),
