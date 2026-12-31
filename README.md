@@ -100,6 +100,7 @@ And around them:
 | **Context you can see** | Before sending, a breakdown shows what is attached (instructions, memory, files, history) and how many tokens each part weighs. Remove any part with one click. |
 | **Projects from zero** | Say what you are going to make, and Chorastra proposes the fewest files that run and can be tested, tells you why each one is there, and creates the ones you approve. |
 | **A folder it understands** | Chorastra reads the folder of a project on your computer and shows what it is, its parts and how to run it. Each question then carries only the lines it needs, and the model can ask for more. It works without a local model, and better with one. |
+| **The web when it matters** | A model looks something up when a good answer needs it, without being told, and links what it used. Questions that do not need it cost almost the same as before. Local models can too, on Windows. |
 | **Skills** | Ways of working written once, in the open `SKILL.md` format that Claude, Codex and Gemini share. Name one with `@skill:` and only that one is sent. |
 | **Quick mentions** | Type `@diff`, `@staged`, `@file` or `@map` in the composer to attach exactly that, resolved locally at zero tokens. |
 | **Project memory** | A living brief, notes, decisions and knowledge files per project, shared by every model. Export or import a whole project as one bundle, including its saved templates. |

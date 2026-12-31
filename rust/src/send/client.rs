@@ -12,6 +12,7 @@ use super::files::Rules;
 use super::images::Image;
 use super::local::Address;
 use super::store::{Outcome, Reading};
+use super::web::Web;
 use crate::clock::utc;
 use crate::commands::ask_args::EFFORTS;
 use crate::config;
@@ -49,13 +50,12 @@ pub const CODEX_LEAN_ARGS: [&str; 14] = [
     "-c",
     "skills.include_instructions=false",
 ];
-/// The file with what Codex has to know for a chat, in the folder of the call.
-pub const CHAT_RULES: &str = "chat_rules.md";
+/// The files with what Codex has to know for a chat, in the folder of the call: without the web, when it can ask for it, and with it.
+const CHAT_RULES: [(&str, Web); 3] =
+    [("chat_rules.md", Web::No), ("chat_rules_offered.md", Web::Offered), ("chat_rules_web.md", Web::Here)];
 /// A question has everything it needs in the message, so Codex goes without what it takes to work on a folder. It is less than
 /// a third of what it sends by itself with each message.
-const CODEX_CHAT_ARGS: [&str; 30] = [
-    "-c",
-    "model_instructions_file=\"chat_rules.md\"",
+const CODEX_CHAT_ARGS: [&str; 26] = [
     "-c",
     "include_permissions_instructions=false",
     "-c",
@@ -77,17 +77,20 @@ const CODEX_CHAT_ARGS: [&str; 30] = [
     "--disable",
     "image_generation",
     "--disable",
-    "code_mode_host",
-    "--disable",
     "browser_use",
     "--disable",
     "computer_use",
     "--disable",
     "in_app_browser",
 ];
+/// Without the web, Codex does not need the program that its tools are called through. The web does not work without it.
+const CODEX_WITHOUT_TOOLS: [&str; 2] = ["--disable", "code_mode_host"];
 /// Without it, Antigravity may try a tool, be denied and return an empty answer that is billed whole.
 const TEXT_ONLY: &str = "\n\n[Chorastra] Respond with text only. Do not call tools, run commands, or open files. \
                          Use the information in this message and state what is missing.";
+/// Antigravity always carries its search, so it does not have to ask for it.
+const TEXT_AND_WEB: &str = "\n\n[Chorastra] Answer with text, directly and without a plan. Do not run commands or open files: \
+                            use the information in this message and state what is missing.";
 /// Antigravity never pays with the credits of the user.
 const WITHOUT_CREDITS: &str = "{\"useG1Credits\": false}";
 /// The longest command line that is safe on Windows.
@@ -112,6 +115,14 @@ pub enum Kind {
 pub struct Client {
     pub provider: Provider,
     pub kind: Kind,
+}
+
+/// What goes in the file of rules that a call names, with its name.
+pub fn chat_rules(args: &[String]) -> Option<(&'static str, String)> {
+    let named = |name: &str| args.iter().any(|arg| arg.ends_with(&format!("\"{name}\"")));
+    let (name, web) = CHAT_RULES.into_iter().find(|(name, _)| named(name))?;
+    let rule = web.rule().unwrap_or_else(|| "There is no web either: do not call tools.".to_owned());
+    Some((name, include_str!("../../assets/chat_rules.md").replace("{web}", &rule)))
 }
 
 /// A program ready to start.
@@ -292,6 +303,7 @@ pub fn complete_for_provider(
 pub struct Content<'a> {
     pub text: &'a str,
     pub images: &'a [Image],
+    pub web: Web,
 }
 
 impl Client {
@@ -434,7 +446,7 @@ impl Client {
                     "-c",
                     "project_doc_max_bytes=0",
                     "-c",
-                    "web_search=\"disabled\"",
+                    "web_search=\"live\"",
                 ]);
                 if codex_lean {
                     add(&CODEX_LEAN_ARGS);
@@ -508,7 +520,13 @@ impl Client {
         {
             return Err(Stop::install(home, "err_effort", &[("value", &py_repr_str(bad))]));
         }
-        let Content { text: prompt, images } = *content;
+        let Content { text: prompt, images, .. } = *content;
+        let web = if tools.contains(&"web") { Web::Here } else { content.web };
+        let mut tools = tools.to_vec();
+        if web == Web::Here && !tools.contains(&"web") {
+            tools.push("web");
+        }
+        let tools = tools.as_slice();
         let setting = |key: &str| session.settings.get(key);
         let mut args = Vec::new();
         let mut add = |new: &[&str]| args.extend(new.iter().map(|arg| (*arg).to_owned()));
@@ -533,8 +551,8 @@ impl Client {
                     tools_flags_checked(home, r, "claude", tools)?.0
                 };
                 let has_mcp = tools.iter().any(|t| t.starts_with("mcp:"));
-                let args =
-                    claude_args(!images.is_empty(), model, effort, resume, lean, system_prompt, &tool_flags, has_mcp).or_unexpected()?;
+                let args = claude_args(!images.is_empty(), model, effort, resume, lean, system_prompt, web, &tool_flags, has_mcp)
+                    .or_unexpected()?;
                 let env = if lean { &LEAN[..] } else { &[] }.iter().map(|&(name, value)| (name.into(), value.into())).collect();
                 let input = if images.is_empty() { prompt.to_owned() } else { with_images(prompt, images) };
                 Ok(Call { program: executable_checked("claude", home)?, args, input: Some(input), env, folder: None })
@@ -547,6 +565,9 @@ impl Client {
                     return Err(Stop::install(home, "err_codex_resume_images", &[]));
                 }
                 let lean = setting("codex_lean") != Some(&Value::Bool(false));
+                // With its own instructions, it already knows how to use the web and not how to ask for it.
+                let web = if !lean && web == Web::Offered { Web::Here } else { web };
+                let tools = if web == Web::Here && tools.is_empty() { &["web"] } else { tools };
                 let tool_flags = if tools.is_empty() {
                     vec!["-c".into(), "web_search=\"disabled\"".into()]
                 } else {
@@ -560,7 +581,7 @@ impl Client {
                     };
                     tools_flags_checked(home, r, "codex", tools)?.0
                 };
-                let args = codex_args(model, effort, resume, lean, lean && tools.is_empty(), &tool_flags, images);
+                let args = codex_args(model, effort, resume, lean, web, &tool_flags, images);
                 Ok(Call {
                     program: executable_checked("codex", home)?,
                     args,
@@ -576,7 +597,7 @@ impl Client {
                 if prompt.contains('\0') {
                     return Err(Stop::install(home, "err_prompt_null", &[]));
                 }
-                let args = agy_args(prompt, model.or_unexpected()?, effort, resume).or_unexpected()?;
+                let args = agy_args(prompt, model.or_unexpected()?, effort, resume, web).or_unexpected()?;
                 let program = executable_checked("agy", home)?;
                 if command_length(&program, &args) > LONGEST_COMMAND {
                     return Err(Stop::install(home, "cli_agy_command_too_long", &[]));
@@ -658,21 +679,23 @@ fn codex_args(
     effort: Option<&str>,
     resume: Option<&str>,
     lean: bool,
-    is_chat: bool,
+    web: Web,
     tool_flags: &[String],
     images: &[Image],
 ) -> Vec<String> {
     let mut args = Vec::new();
     let mut add = |new: &[&str]| args.extend(new.iter().map(|arg| (*arg).to_owned()));
     let tool_refs: Vec<&str> = tool_flags.iter().map(String::as_str).collect();
+    let rules = CHAT_RULES.iter().find(|(_, known)| *known == web).map(|(name, _)| format!("model_instructions_file=\"{name}\""));
+    let mut chat = vec!["-c", rules.as_deref().unwrap_or_default()];
+    chat.extend(CODEX_CHAT_ARGS);
+    chat.extend(CODEX_WITHOUT_TOOLS.iter().filter(|_| web != Web::Here));
     if let Some(resume) = resume {
         add(&["exec", "resume", "--json", "--skip-git-repo-check", "--ignore-user-config"]);
         add(&tool_refs);
         if lean {
             add(&CODEX_LEAN_ARGS);
-        }
-        if is_chat {
-            add(&CODEX_CHAT_ARGS);
+            add(&chat);
         }
         add(&[resume, "-"]);
         return args;
@@ -683,9 +706,7 @@ fn codex_args(
     add(&tool_refs);
     if lean {
         add(&CODEX_LEAN_ARGS);
-    }
-    if is_chat {
-        add(&CODEX_CHAT_ARGS);
+        add(&chat);
     }
     if let Some(model) = model {
         add(&["-m", model]);
@@ -706,6 +727,7 @@ fn claude_args(
     resume: Option<&str>,
     lean: bool,
     system_prompt: Option<&str>,
+    web: Web,
     tool_flags: &[String],
     has_mcp: bool,
 ) -> Option<Vec<String>> {
@@ -738,14 +760,21 @@ fn claude_args(
             None => add(&["--exclude-dynamic-system-prompt-sections"]),
         }
     }
+    if let Some(rule) = web.rule() {
+        add(&["--append-system-prompt", &rule]);
+    }
     Some(args)
 }
 
 /// Build the Antigravity CLI argument list, including `--conversation` right after `--model` and before `--effort`.
-fn agy_args(prompt: &str, model: &str, effort: Option<&str>, resume: Option<&str>) -> Option<Vec<String>> {
+fn agy_args(prompt: &str, model: &str, effort: Option<&str>, resume: Option<&str>, web: Web) -> Option<Vec<String>> {
+    let after = match web {
+        Web::No => TEXT_ONLY.to_owned(),
+        _ => format!("{TEXT_AND_WEB} {}", Web::Here.rule()?),
+    };
     let mut args = Vec::new();
     let mut add = |new: &[&str]| args.extend(new.iter().map(|arg| (*arg).to_owned()));
-    add(&["-p", &(as_message(prompt)? + TEXT_ONLY), "--output-format", "json", "--mode", "plan", "--sandbox"]);
+    add(&["-p", &(as_message(prompt)? + &after), "--output-format", "json", "--mode", "plan", "--sandbox"]);
     add(&["--settings", WITHOUT_CREDITS, "--model", model]);
     if let Some(resume) = resume {
         if !is_plain_name(resume) {
@@ -1096,32 +1125,33 @@ mod tests {
     #[test]
     fn resume_tokens_are_validated_for_claude_and_antigravity() {
         let default_tools = vec!["--tools".into(), String::new(), "--strict-mcp-config".into()];
-        let claude = claude_args(false, Some("sonnet"), Some("high"), Some("sess-123"), true, None, &default_tools, false).unwrap();
+        let claude =
+            claude_args(false, Some("sonnet"), Some("high"), Some("sess-123"), true, None, Web::Offered, &default_tools, false).unwrap();
         let pos_effort = claude.iter().position(|arg| arg == "--effort").unwrap();
         let pos_resume = claude.iter().position(|arg| arg == "--resume").unwrap();
         let pos_lean = claude.iter().position(|arg| arg == "--disable-slash-commands").unwrap();
         assert!(pos_effort < pos_resume && pos_resume < pos_lean);
         assert_eq!(claude[pos_resume + 1], "sess-123");
-        assert!(claude_args(false, Some("sonnet"), None, Some("-bad"), true, None, &default_tools, false).is_none());
+        assert!(claude_args(false, Some("sonnet"), None, Some("-bad"), true, None, Web::No, &default_tools, false).is_none());
 
         let mcp_tools = vec!["--tools".into(), String::new(), "--strict-mcp-config".into(), "--mcp-config".into(), "a.json".into()];
-        let claude_mcp = claude_args(false, None, None, None, true, None, &mcp_tools, true).unwrap();
+        let claude_mcp = claude_args(false, None, None, None, true, None, Web::No, &mcp_tools, true).unwrap();
         let pos_mode = claude_mcp.iter().position(|arg| arg == "--permission-mode").unwrap();
         assert_eq!(claude_mcp[pos_mode + 1], "plan");
 
-        let agy = agy_args("hello", "gemini-4-hydrogen-low", Some("high"), Some("conv-456")).unwrap();
+        let agy = agy_args("hello", "gemini-4-hydrogen-low", Some("high"), Some("conv-456"), Web::Offered).unwrap();
         let pos_model = agy.iter().position(|arg| arg == "--model").unwrap();
         let pos_conv = agy.iter().position(|arg| arg == "--conversation").unwrap();
         let pos_agy_effort = agy.iter().position(|arg| arg == "--effort").unwrap();
         assert!(pos_model < pos_conv && pos_conv < pos_agy_effort);
         assert_eq!(agy[pos_conv + 1], "conv-456");
-        assert!(agy_args("hello", "gemini-4-hydrogen-low", None, Some("bad space")).is_none());
+        assert!(agy_args("hello", "gemini-4-hydrogen-low", None, Some("bad space"), Web::No).is_none());
     }
 
     #[test]
     fn codex_builds_arguments_and_parses_jsonl_events() {
         let off = vec!["-c".into(), "web_search=\"disabled\"".into()];
-        let args = codex_args(Some("gpt-5.4"), Some("max"), None, true, false, &off, &[]);
+        let args = codex_args(Some("gpt-5.4"), Some("max"), None, true, Web::No, &off, &[]);
         assert!(args.starts_with(&[
             "exec".into(),
             "--json".into(),
@@ -1135,7 +1165,7 @@ mod tests {
         assert!(args.contains(&"agents.enabled=false".into()));
         assert_eq!(args.last().map(String::as_str), Some("-"));
 
-        let chat = codex_args(None, None, Some("thr-1"), true, true, &off, &[]);
+        let chat = codex_args(None, None, Some("thr-1"), true, Web::No, &off, &[]);
         assert!(CODEX_LEAN_ARGS.iter().chain(&CODEX_CHAT_ARGS).all(|own| chat.iter().any(|arg| arg == own)));
         let call = Call { program: "codex".into(), args: chat.clone(), input: None, env: Vec::new(), folder: None };
         let flag = Client::without_unknown(&call, "Error: Unknown feature flag: goals\n").unwrap();
@@ -1146,7 +1176,7 @@ mod tests {
             Client::without_unknown(&call, "Unknown feature flag: other").is_none() && Client::without_unknown(&call, "HTTP 500").is_none()
         );
 
-        let resumed = codex_args(None, None, Some("thr-1"), false, false, &off, &[]);
+        let resumed = codex_args(None, None, Some("thr-1"), false, Web::No, &off, &[]);
         assert_eq!(
             resumed,
             ["exec", "resume", "--json", "--skip-git-repo-check", "--ignore-user-config", "-c", "web_search=\"disabled\"", "thr-1", "-"]

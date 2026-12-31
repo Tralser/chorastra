@@ -15,6 +15,7 @@ pub mod history;
 pub mod images;
 pub mod launcher;
 pub mod local;
+pub mod lookup;
 pub mod process;
 pub mod progress;
 pub mod project;
@@ -24,5 +25,6 @@ pub mod rounds;
 pub mod route;
 pub mod run;
 pub mod store;
+pub mod web;
 
 pub use proposals::keep as keep_proposals;

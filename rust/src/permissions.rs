@@ -13,6 +13,8 @@ use crate::messages::Texts;
 use crate::outcome::{Answer, Stop, py_repr_str};
 
 pub const TOOLS: [&str; 5] = ["Read", "Glob", "Grep", "Edit", "Write"];
+/// How Claude looks something up.
+const WEB: &str = "WebSearch,WebFetch";
 /// What an agent may do, as the user writes it and as it is stored.
 pub const MODES: [(&str, &str); 4] = [("ask", "preguntar"), ("read", "lectura"), ("edit", "edicion"), ("plan", "plan")];
 const KNOWN: [&str; 8] =
@@ -92,6 +94,11 @@ pub fn options(client: &str, mode: &str, tools: Option<&[&str]>) -> Option<Vec<S
                 "lectura" => "default",
                 _ => "plan",
             };
+            // Whoever chose its tools did not choose the web. What it finds only goes to a copy that the user reviews.
+            if tools.is_none() {
+                let all = chosen.join(",") + "," + WEB;
+                return Some(["--permission-mode", own, "--tools", &all, "--allowedTools", WEB].map(str::to_owned).to_vec());
+            }
             return Some(["--permission-mode", own, "--tools", &chosen.join(",")].map(str::to_owned).to_vec());
         }
         "agy" => vec!["--mode", if edits { "accept-edits" } else { "plan" }],

@@ -17,6 +17,7 @@ use super::guard::attempt_environment;
 use super::process::{self, Started};
 use super::rounds::{self, Rounds};
 use super::store::{self, Claim, Outcome};
+use super::web;
 use crate::config;
 use crate::db::{Db, Error};
 use crate::json::line;
@@ -101,6 +102,17 @@ fn one(db: &Db, task: &Task, attempt: &Attempt) -> Result<(), Trouble> {
     let mut asked: Vec<Value> = Vec::new();
     let mut spent: Vec<Map<String, Value>> = Vec::new();
     let mut next: Option<Call> = None;
+    // Whoever follows the answer sees what it is doing.
+    let looks = || drop(write(&folder, web::LOOKS, ""));
+    if let Some(rounds) = attempt.rounds.filter(|rounds| rounds.can_look_first()) {
+        // Until the first call starts, this program is the one that answers for the attempt.
+        store::running(db, task.id, attempt.id, std::process::id())?;
+        if let Some((call, things)) = rounds.first(task.texts, looks) {
+            asked.push(things);
+            store::add_to_meta(db, task.id, "ask.more", "code_rounds", &asked.clone().into())?;
+            next = Some(call);
+        }
+    }
     // What the conversation had spent before each call, as its client tells it.
     let mut told: Option<Map<String, Value>> = None;
     let mut outcome = loop {
@@ -136,6 +148,9 @@ fn one(db: &Db, task: &Task, attempt: &Attempt) -> Result<(), Trouble> {
         else {
             break outcome;
         };
+        if rounds::is_looked_up(&things) {
+            looks();
+        }
         spent.push(outcome.usage);
         asked.push(things);
         store::add_to_meta(db, task.id, "ask.more", "code_rounds", &asked.clone().into())?;
@@ -198,8 +213,8 @@ fn once(
     patience: Duration,
 ) -> Result<Result<Outcome, Outcome>, Trouble> {
     write(folder, "argv.json", &without_message(call, task.prompt))?;
-    if call.args.iter().any(|arg| arg.contains(client::CHAT_RULES)) {
-        write(folder, client::CHAT_RULES, include_str!("../../assets/chat_rules.md"))?;
+    if let Some((name, rules)) = client::chat_rules(&call.args) {
+        write(folder, name, &rules)?;
     }
     let mut command = Command::new(&call.program);
     command.args(&call.args).env_clear().envs(attempt_environment(&call.env, task.id, attempt.id));

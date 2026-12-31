@@ -33,6 +33,7 @@ use crate::send::guard::Around;
 use crate::send::progress::{self, Progress};
 use crate::send::rounds::{NEEDS, Rounds};
 use crate::send::run::{self, Attempt, Task};
+use crate::send::web::Web;
 use crate::send::{process, project, store};
 use crate::session::Session;
 use crate::skills;
@@ -344,11 +345,12 @@ impl<'a> Prepared<'a> {
             message = request.direct(ready.client.provider.max_chars).or_unexpected()?;
         }
         let codex_lean = settings.get("codex_lean") != Some(&Value::Bool(false));
+        let web = Web::of(order.task, order.data);
         let direct_call = if !is_local {
             message.as_ref().and_then(|msg| {
                 ready
                     .client
-                    .call_checked(session, home, &Content { text: &msg.text, images: &[] }, model.as_deref(), order.effort, None)
+                    .call_checked(session, home, &Content { text: &msg.text, images: &[], web }, model.as_deref(), order.effort, None)
                     .ok()
             })
         } else {
@@ -362,7 +364,7 @@ impl<'a> Prepared<'a> {
                 match ready.client.call_checked(
                     session,
                     home,
-                    &Content { text: &msg.text, images: &[] },
+                    &Content { text: &msg.text, images: &[], web: Web::No },
                     model.as_deref(),
                     order.effort,
                     None,
@@ -420,8 +422,9 @@ impl<'a> Prepared<'a> {
         let progress = Progress { theme, texts: session.texts, names, streams: true, home, attempts, work: progress::Work::Files };
         match call {
             Ok(call) => {
-                let rounds =
-                    Rounds::new(home, project, order.task, &prompt, &ready.client).with(model.as_deref(), order.effort).inside(&folder);
+                let rounds = Rounds::new(home, project, order.task, &prompt, &ready.client, Web::of(order.task, order.data))
+                    .with(model.as_deref(), order.effort)
+                    .inside(&folder);
                 let running = [Attempt { id: &attempts[0], client: &ready.client, call, rounds: is_direct.then_some(&rounds) }];
                 let task = Task { id: &id, home, prompt: &prompt, patience: order.patience, texts: session.texts };
                 progress.during(is_shown, || run::all(&task, &running));

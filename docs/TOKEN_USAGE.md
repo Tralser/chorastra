@@ -71,6 +71,22 @@ Main findings, from the first round of measurements:
 | Codex for a question | On by default with lean Codex. A question has everything it needs in the message, so Codex goes without its instructions and tools for working on a folder. If a version of Codex does not know one of these settings, the call is repeated without it, at no cost. | Measured: 8,551 → 2,564 input tokens for the shortest message (−70%). |
 | Custom Claude prompt (`claude_system_prompt`) | Off by default. Replaces Claude Code's agent prompt with a short custom prompt. | Measured: half the input tokens (2,645 → 1,297) but no lower reported cost, because the default prompt is already read from cache. |
 
+## The web only when it is needed
+
+A model that always carries its web search spends on it in every question. Chorastra tells the model that it can ask for it instead,
+and turns it on in the same conversation when it does. Nobody has to say "search": in eight questions that did not, five of them
+about things that change, Codex asked for the web in those five and answered the other three at once.
+
+| Codex, a short question | Input tokens |
+|---|---:|
+| Without the web | 2,747 |
+| Able to ask for it | 2,819 |
+| With the web always on | 4,151 |
+
+When it is needed, it is used without a limit of ours: a question about prices took 53,173 input tokens, 45,262 of them from the
+cache. Gemini always carries its search, so allowing it adds nothing. A local model first says, on your computer, what kind of
+question it is: `qwen3.5:9b` and `qwen3.5:4b` were right in 38 of 38, in less than half a second each.
+
 ## Questions about a folder
 
 When a project has a folder that Chorastra has read, a question carries the pieces of code that have to do with it and an

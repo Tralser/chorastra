@@ -31,6 +31,7 @@ use crate::send::process::without_window;
 use crate::send::route::{Route, Wish, route_checked};
 use crate::send::run::{self, Attempt, Task};
 use crate::send::store::{self};
+use crate::send::web::Web;
 use crate::session::Session;
 use crate::term::{NAME_WIDTH, Row, Theme, Tone};
 use crate::text::{is_blank, is_space, length, one_decimal};
@@ -416,7 +417,7 @@ impl Job<'_> {
             match self.client.call_checked(
                 self.session,
                 self.home,
-                &Content { text: &prompt, images: &[] },
+                &Content { text: &prompt, images: &[], web: Web::No },
                 self.model.as_deref(),
                 self.effort,
                 None,

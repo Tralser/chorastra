@@ -15,6 +15,7 @@ use crate::send::checks;
 use crate::send::client::Content;
 use crate::send::images::Image;
 use crate::send::store;
+use crate::send::web::Web;
 use crate::term::{Theme, Tone};
 use crate::text::{first, is_space};
 
@@ -90,7 +91,9 @@ impl Audit<'_> {
         }
         let title = session.texts.with("cli_review_title_audit", &[("task", id)]);
         notes.lines.extend(warnings);
-        let call = match client.call_checked(session, home, &Content { text: &prompt, images: self.images }, model, self.effort, None) {
+        let web = Web::of("", data);
+        let content = Content { text: &prompt, images: self.images, web };
+        let call = match client.call_checked(session, home, &content, model, self.effort, None) {
             Ok(call) => call,
             Err(stop) => {
                 let why = stop.why(session.texts);

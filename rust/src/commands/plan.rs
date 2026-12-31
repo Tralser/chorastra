@@ -26,7 +26,9 @@ use crate::send::guard::Around;
 use crate::send::hash;
 use crate::send::history::{Budget, history};
 use crate::send::progress::{Progress, Work};
+use crate::send::rounds::Rounds;
 use crate::send::run::{self, Attempt, Task};
+use crate::send::web::Web;
 use crate::send::{process, project, quota, store};
 use crate::session::Session;
 use crate::skills;
@@ -305,6 +307,7 @@ fn request_checked(args: &PlanArgs, home: &Path, is_plain: bool, notes: &mut Not
     let skilled = skills::apply(home, folder.as_deref(), &Rules::read_checked(home)?, texts, objective)?;
     let before = [before].into_iter().chain(skilled.said).filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n");
     let prompt = steps::request(&before, &skilled.text, &executors);
+    let web = Web::of(objective, data);
     let mut links = Vec::new();
     for (idx, provider) in usable_providers.into_iter().enumerate() {
         let model =
@@ -314,7 +317,8 @@ fn request_checked(args: &PlanArgs, home: &Path, is_plain: bool, notes: &mut Not
         } else {
             Client::new(provider, &session).or_unexpected()?
         };
-        let call = match client.call_checked(&session, home, &Content { text: &prompt, images: &[] }, model.as_deref(), None, None) {
+        let content = Content { text: &prompt, images: &[], web };
+        let call = match client.call_checked(&session, home, &content, model.as_deref(), None, None) {
             Ok(call) => Ok(call),
             Err(Stop::Refuse(why)) => Err(why),
             Err(stop) => return Err(stop),
@@ -347,7 +351,7 @@ fn request_checked(args: &PlanArgs, home: &Path, is_plain: bool, notes: &mut Not
 
     // From here on the plan is recorded, so this program sees it through.
     process::prepare();
-    let request = Request { conditions: &conditions, task: &task, prompt: &prompt, patience, is_plain };
+    let request = Request { conditions: &conditions, task: &task, prompt: &prompt, web, patience, is_plain };
     Ok(request.ask(links, attempts.pop().or_unexpected()?, roles, &executors, notes).unwrap_or_else(broken))
 }
 
@@ -356,6 +360,7 @@ struct Request<'a> {
     conditions: &'a Conditions<'a>,
     task: &'a str,
     prompt: &'a str,
+    web: Web,
     patience: Duration,
     is_plain: bool,
 }
@@ -366,7 +371,7 @@ impl Request<'_> {
         let Conditions { session, home, .. } = *self.conditions;
         let (db, texts, mut attempt) = (&session.db, session.texts, attempt);
         let mut links = links.into_iter().peekable();
-        while let Some(Link { client, call, .. }) = links.next() {
+        while let Some(Link { client, model, call }) = links.next() {
             let name = client.provider.name.as_str();
             let mut policy_failed = false;
             if client.provider.commercial && !client.is_simulated() {
@@ -394,7 +399,9 @@ impl Request<'_> {
                             work: Work::Plan,
                         };
                         let task = Task { id: self.task, home, prompt: self.prompt, patience: self.patience, texts };
-                        progress.during(true, || run::all(&task, &[Attempt { id: &attempt, client: &client, call, rounds: None }]));
+                        let rounds = Rounds::new(home, "", "", self.prompt, &client, self.web).with(model.as_deref(), None);
+                        let rounds = (self.web != Web::No).then_some(&rounds);
+                        progress.during(true, || run::all(&task, &[Attempt { id: &attempt, client: &client, call, rounds }]));
                     }
                     Err(why) => run::fail_admission(db, self.task, &attempt, why),
                 }

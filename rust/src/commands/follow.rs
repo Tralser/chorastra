@@ -19,7 +19,9 @@ use crate::send::checks;
 use crate::send::client::{Call, Client, Content, choose_model_for_provider};
 use crate::send::guard::Around;
 use crate::send::progress::{Progress, Work};
+use crate::send::rounds::Rounds;
 use crate::send::run::{self, Attempt, Task};
+use crate::send::web::Web;
 use crate::send::{process, store};
 use crate::session::Session;
 use crate::term::{Theme, Tone};
@@ -96,7 +98,8 @@ fn follow_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes) -
     let patience = patience(timeout, &session);
     let client =
         if provider.name.starts_with("fake") { Client::fake(&provider.name) } else { Client::new(provider, &session).or_unexpected()? };
-    let call_res = match client.call_checked(&session, home, &Content { text: &prompt, images: &[] }, model.as_deref(), effort, None) {
+    let content = Content { text: &prompt, images: &[], web: Web::of("", data) };
+    let call_res = match client.call_checked(&session, home, &content, model.as_deref(), effort, None) {
         Ok(call) => Ok(call),
         Err(Stop::Refuse(why)) => Err(why),
         Err(stop) => return Err(stop),
@@ -262,7 +265,12 @@ impl Review<'_> {
             attempts: &attempts,
             work: Work::Answer,
         };
-        let running = [Attempt { id: &attempts[0], client: self.client, call, rounds: None }];
+        // Whoever checks an answer may have to look something up.
+        let web = Web::of("", self.conditions.data);
+        let effort = meta["effort"].as_str();
+        let rounds = Rounds::new(home, "", self.title, self.prompt, self.client, web).with(self.model, effort);
+        let rounds = (web != Web::No).then_some(&rounds);
+        let running = [Attempt { id: &attempts[0], client: self.client, call, rounds }];
         let work = Task { id: &task, home, prompt: self.prompt, patience: self.patience, texts };
         progress.during(shows_progress, || run::all(&work, &running));
         Some(task)

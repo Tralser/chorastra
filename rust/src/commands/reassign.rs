@@ -19,7 +19,9 @@ use crate::send::client::{Client, Content, choose_model_for_provider};
 use crate::send::guard::Around;
 use crate::send::images;
 use crate::send::progress::{Progress, Work};
+use crate::send::rounds::Rounds;
 use crate::send::run::{self, Attempt, Task};
+use crate::send::web::Web;
 use crate::send::{process, store};
 use crate::session::Session;
 use crate::term::Theme;
@@ -128,18 +130,19 @@ fn reassign_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes)
     ];
     notes.lines.push(texts.with("cli_reassigned_line", &fields));
     notes.say();
-    let call_res: Result<crate::send::client::Call, String> = (|| {
-        let mut loaded = Vec::with_capacity(kept.len());
-        for item in kept {
-            loaded.push(images::read_stored_ref(home, item)?);
-        }
-        let content = Content { text: prompt, images: &loaded };
+    let web = Web::of("", data);
+    let loaded = kept.iter().map(|item| images::read_stored_ref(home, item)).collect::<Result<Vec<_>, _>>();
+    let call_res = loaded.as_ref().map_err(Clone::clone).and_then(|images| {
+        let content = Content { text: prompt, images, web };
         client.call_checked(&session, home, &content, model.as_deref(), effort, None).map_err(|stop| stop.why(texts))
-    })();
+    });
     match call_res {
         Ok(call) => {
             let theme = Theme::for_stderr(plain);
-            let running = [Attempt { id: &new, client: &client, call, rounds: None }];
+            let seen = loaded.as_deref().unwrap_or_default();
+            let rounds = Rounds::new(home, "", "", prompt, &client, web).with(model.as_deref(), effort).seeing(seen);
+            let rounds = (web != Web::No).then_some(&rounds);
+            let running = [Attempt { id: &new, client: &client, call, rounds }];
             let progress = Progress {
                 theme: &theme,
                 texts,

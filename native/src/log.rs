@@ -431,6 +431,7 @@ impl Window {
             });
             let waiting = match () {
                 () if turn.plan.is_some() => "plan_preparing_note",
+                () if answer.is_looking => "looking_up",
                 () => "thinking",
             };
             if answer.said.trim().is_empty() {

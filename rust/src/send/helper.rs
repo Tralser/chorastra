@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use super::client::local_model;
+use super::client::{Client, Kind, local_model};
 use super::local;
 use crate::config::owner_rules;
 use crate::json::is_set;
@@ -60,12 +60,28 @@ impl Helper {
         Some((!is_excluded).then(|| Helper { name: name.to_owned(), url, style, model }))
     }
 
+    /// The one that a call is for, already chosen.
+    pub fn behind(client: &Client, asked: Option<&str>) -> Option<Self> {
+        let Kind::Local { url, style, model } = &client.kind else { return None };
+        let model = asked.unwrap_or(model).to_owned();
+        Some(Helper { name: client.provider.name.clone(), url: url.clone(), style: style.clone(), model })
+    }
+
     pub fn is_up(&self) -> bool {
         local::is_up(&self.url, &self.style)
     }
 
-    /// Ask for an answer with the form of a schema. `context` and `most` are tokens: what it can read, and what it can write.
-    pub fn fill(&self, prompt: &str, schema: &Value, context: usize, most: usize, texts: &'static Texts) -> Result<Value, String> {
+    /// Ask for an answer with the form of a schema. `context` and `most` are tokens: what it can read, or what its
+    /// server always gives it, and what it can write.
+    pub fn fill(
+        &self,
+        prompt: &str,
+        schema: &Value,
+        context: impl Into<Option<usize>>,
+        most: usize,
+        texts: &'static Texts,
+    ) -> Result<Value, String> {
+        let context = context.into();
         let request = json!({
             "url": self.url, "style": self.style, "model": self.model, "prompt": prompt, "schema": schema, "context": context, "most": most,
         });

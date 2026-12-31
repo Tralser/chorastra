@@ -20,6 +20,7 @@ use crate::json::is_set;
 use crate::messages::Texts;
 use crate::permissions;
 use crate::send::files::Rules;
+use crate::send::web;
 use crate::server::access::AccessCache;
 use crate::server::later::LaterSender;
 use crate::server::live::Live;
@@ -174,6 +175,8 @@ pub struct Answer {
     pub ending: &'static str,
     pub seconds: Option<f64>,
     pub said: String,
+    /// It is reading pages of the web.
+    pub is_looking: bool,
     /// The text that says what to do about what went wrong, where it is known. What it said is then the detail.
     pub help: Option<&'static str>,
     /// Somebody else could answer it: it had no quota, or its service failed.
@@ -823,6 +826,7 @@ fn follow(home: &Path, mut turns: Vec<Turn>, steps: &mut Steps) -> Vec<Turn> {
             if let Some(answer) = turn.answers.iter_mut().find(|answer| part["id"] == answer.id.as_str() && answer.state == State::Working)
             {
                 answer.said = spoken(&text(&part["text"]));
+                answer.is_looking = home.join("runs").join(&answer.id).join(web::LOOKS).is_file();
             }
         }
     }
@@ -1101,6 +1105,7 @@ fn answer_of(attempt: &Value) -> Answer {
         },
         seconds: attempt["duration_s"].as_f64(),
         said: said.into_iter().find(|said| !said.is_empty()).unwrap_or_default(),
+        is_looking: false,
         help: match attempt["error_class"].as_str().unwrap_or_default() {
             "denied_tool" => Some("fail_denied_tool"),
             "empty_output" => Some("fail_empty_output"),

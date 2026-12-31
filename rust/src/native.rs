@@ -34,6 +34,8 @@ mod look;
 mod menus;
 #[path = "../../native/src/numerals.rs"]
 mod numerals;
+#[path = "../../native/src/pages.rs"]
+mod pages;
 #[path = "../../native/src/palette.rs"]
 mod palette;
 #[path = "../../native/src/phone.rs"]
@@ -184,6 +186,9 @@ mod zip;
 
 /// With arguments it is the program itself: a question that the window sends goes on in a process of its own.
 fn main() -> std::process::ExitCode {
+    if std::env::args_os().skip(1).eq([send::lookup::ARGUMENT]) {
+        return pages::run();
+    }
     if std::env::args_os().len() > 1 {
         return program::run();
     }

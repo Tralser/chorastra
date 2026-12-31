@@ -39,11 +39,12 @@
 - Run agents in isolated working copies, inspect file and line diffs, and apply selected changes after review.
 - Configure a project test command to run in the agent copy. Review the result before applying and run it again in the project when needed.
 - Start a duel: two or three agents do the same task in separate copies, your tests compare them, and you choose which result to apply. The project keeps count of who wins.
-- Let Codex edit its copy on Windows with its full agent, closed in that folder and without network.
+- Let Codex edit its copy on Windows with its full agent, closed in that folder, and its commands without network.
 - Undo an applied checkpoint while preserving files edited since the checkpoint. Project permissions control the agent mode and spending confirmation threshold.
 
 ### Project memory and context
 
+- Get answers about what changes, such as prices, versions or who holds a post: every model, the local ones included on Windows, looks it up on the web when it needs to, without being told, and links what it used. Agents can too.
 - Ask from an Android phone and get the answer there in a notice, also with the app closed, and reply from the notice. It works with as many computers as you use, talks to each one directly and encrypted, and nothing listens until you connect it.
 - A long reason why something was refused is shown whole.
 - Reach Chorastra from any program: it can stay beside the clock when its window is closed, and the keys you choose bring it and put it away. Opening it twice brings the window that was already there.

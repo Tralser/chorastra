@@ -28,6 +28,7 @@ use crate::send::progress::{Progress, Work};
 use crate::send::rounds::Rounds;
 use crate::send::route::{Wish, route_n_checked};
 use crate::send::run::{Attempt, Task};
+use crate::send::web::Web;
 use crate::send::{self, process, project, quota, run, store};
 use crate::session::Session;
 use crate::shorter;
@@ -44,8 +45,8 @@ const COMMAND_MARGIN: usize = 6_000;
 const IMAGE_TOKENS: usize = 1_600;
 
 /// What goes before the files.
-const FILES_RULE: &str = "\n\nUse only the attached context. Do not call tools or open files. If you need more information, request \
-    the exact file and line numbers.\n\nAttached context (verifiable references):\n";
+const FILES_RULE: &str = "\n\nWhat the person attached is below, and you cannot open their files. If you need more of them, ask for the exact \
+    file and line numbers.\n\nAttached context (verifiable references):\n";
 
 /// What a chat or a project asks the models for, at the end of the message.
 const MEMORY_RULE: &str = "\n\nProject memory: if you discover a verifiable decision, blocker, next action, or measured finding another \
@@ -603,7 +604,8 @@ fn commit_and_run(
     notes: &mut Notes,
 ) -> Answer<ExitCode> {
     let texts = session.texts;
-    let content = Content { text: &message.text, images };
+    let web = if args.tools.is_empty() { Web::of(question, conditions.data) } else { Web::No };
+    let content = Content { text: &message.text, images, web };
     let mut prepared_calls: Vec<Result<crate::send::client::Call, String>> = Vec::with_capacity(chosen.len());
     for one in &chosen {
         match one.client.call_with_tools_checked(
@@ -667,11 +669,13 @@ fn commit_and_run(
     let names: Vec<&str> = chosen.iter().map(|one| model_name(&one.client.provider.name)).collect();
     let streams = chosen.iter().any(|one| one.client.streams());
     let progress = Progress { theme: notes.theme, texts, names: names.join(", "), streams, home, attempts: &ids, work: Work::Answer };
-    // A model that sees some code of the folder can ask for more of it, in the same attempt.
-    let may_ask = message.has_code && resume.is_none() && images.is_empty() && args.tools.is_empty();
+    // A model that sees some code of the folder can ask for more of it, in the same attempt, and any of them for the web.
+    let sees_code = message.has_code && resume.is_none() && images.is_empty() && args.tools.is_empty();
+    let may_ask = sees_code || web != Web::No;
     let rounds: Vec<Rounds> = chosen
         .iter()
-        .map(|one| Rounds::new(home, args.project(), question, &message.text, &one.client).with(one.model.as_deref(), effort))
+        .map(|one| Rounds::new(home, args.project(), question, &message.text, &one.client, web).with(one.model.as_deref(), effort))
+        .map(|rounds| rounds.seeing(images).with_code(sees_code))
         .collect();
     let mut running: Vec<Attempt> = Vec::new();
     for (((attempt_id, one), call_res), rounds) in ids.iter().zip(&chosen).zip(prepared_calls).zip(&rounds) {

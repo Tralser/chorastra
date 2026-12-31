@@ -13,6 +13,10 @@ companies, and their names and trademarks belong to them.
 - **Only official clients.** Chorastra calls each provider through its official CLI (`codex`, `claude`, `agy`)
   in the documented non-interactive modes, or through local models running on your machine. It does not
   scrape web chats, automate a browser against a provider's site, or use private or reverse-engineered APIs.
+- **The web, as a person would use it.** Claude, Codex and Antigravity search with the tools of their own clients. For a local model,
+  Chorastra opens one page of search results and up to three pages in a private browser window that is not shown. It has none of your
+  sessions, keeps nothing, downloads nothing and does not open addresses of your own network. It never tries to pass a check
+  that is meant for people.
 - **Your own account, signed in by you.** Each CLI keeps its own login. Chorastra never asks for, reads,
   stores, copies or logs passwords, API keys or session tokens. It does not create accounts and does not
   manage credentials. To know whether a client can be used, it runs that client's own status command and keeps

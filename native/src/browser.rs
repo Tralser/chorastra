@@ -202,6 +202,11 @@ fn address(words: &str) -> Option<String> {
             return Some(format!("https://{host}{rest}"));
         }
     }
+    Some(searched(words))
+}
+
+/// The page that looks for some words.
+pub fn searched(words: &str) -> String {
     let mut search = SEARCH.to_owned();
     for byte in words.bytes() {
         match byte {
@@ -210,7 +215,7 @@ fn address(words: &str) -> Option<String> {
             _ => search.push_str(&format!("%{byte:02X}")),
         }
     }
-    Some(search)
+    search
 }
 
 /// Without a browser of its own, the window leaves the pages to the one of the user.

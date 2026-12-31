@@ -20,6 +20,7 @@ use crate::send::quota::{self, Access};
 use crate::send::route::short;
 use crate::send::run::{self, Attempt, Task};
 use crate::send::store::{self, NewAttempt, NewTask};
+use crate::send::web::Web;
 use crate::session::Session;
 use crate::text::length;
 
@@ -74,7 +75,7 @@ pub fn generate(
     };
     let est_tokens = (cost_total.unwrap_or(cost_prompt) + prepared.target / 4).max(0) as usize;
     pre_send_checks(session, &client, &around, est_tokens).map_err(|why| ApiErr::Http(400, why))?;
-    let content = Content { text: &prepared.prompt, images: &[] };
+    let content = Content { text: &prepared.prompt, images: &[], web: Web::No };
     let Some(call) = client.call(session, &content, model.as_deref(), None) else {
         return refused("compact_failed");
     };

@@ -100,6 +100,11 @@ pub fn midnight(count: i64) -> Option<f64> {
     from_local(count * DAY, local).map(|at| at as f64)
 }
 
+/// The day of now, as `2026-12-23`.
+pub fn today() -> String {
+    day_of(now()).map(iso_day).unwrap_or_default()
+}
+
 /// A day count as `2026-12-23`.
 pub fn iso_day(count: i64) -> String {
     let (year, month, day) = date(count);
