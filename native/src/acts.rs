@@ -647,6 +647,21 @@ pub fn set_up(home: &Path, access: &AccessCache, change: Option<Value>) -> Answe
     Ok(Reply::Told(found))
 }
 
+/// The skills, after saving one or taking it away if it is asked.
+pub fn skills(home: &Path, change: Option<Value>) -> Answer {
+    let texts = texts(home);
+    if let Some(change) = change {
+        let part = |name: &str| change[name].as_str().unwrap_or_default();
+        let done = match part("action") {
+            "remove" => crate::skills::remove(home, texts, part("name")),
+            _ => crate::skills::save(home, texts, part("name"), part("about"), part("body")),
+        };
+        told(home, done.map_err(Into::into))?;
+    }
+    let rules = told(home, crate::send::files::Rules::read_checked(home).map_err(Into::into))?;
+    Ok(Reply::Told(crate::skills::all(home, None, &rules, texts).iter().map(|one| one.told(texts)).collect()))
+}
+
 /// The safety copies, after making one or going back to one if it is asked.
 pub fn copies(home: &Path, change: Option<Value>) -> Answer {
     if let Some(change) = change {

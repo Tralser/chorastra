@@ -1104,6 +1104,11 @@ impl Window {
         self.act(About::Settings(Part::Copies), move |home| acts::copies(home, change));
     }
 
+    fn settle_skills(&mut self, change: Option<Value>) {
+        self.program.wait(Part::Skills);
+        self.act(About::Settings(Part::Skills), move |home| acts::skills(home, change));
+    }
+
     fn check_health(&mut self, decided: Option<(i64, bool)>) {
         self.program.wait(Part::Health);
         self.act(About::Settings(Part::Health), move |home| acts::health(home, decided));
@@ -1116,6 +1121,7 @@ impl Window {
                 self.program.promise(if change["action"] == "now" { "backup_done" } else { "backup_restored" });
                 self.settle_copies(Some(change));
             }
+            settings::Act::Skill(change) => self.settle_skills(Some(change)),
             settings::Act::Health => self.check_health(None),
             settings::Act::Memory(id, is_kept) => self.check_health(Some((id, is_kept))),
             settings::Act::Sky(sky) => self.wear(ctx, sky),
@@ -1192,6 +1198,7 @@ impl Window {
     fn page(&mut self, ui: &mut Ui, shown: &Shown) {
         let Some(page) = &self.page else { return };
         if page.is_of_rules() && self.program.begin() {
+            self.settle_skills(None);
             self.settle_copies(None);
             self.check_health(None);
         }

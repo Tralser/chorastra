@@ -29,6 +29,7 @@ use crate::send::route::{Wish, route_n_checked};
 use crate::send::run::{Attempt, Task};
 use crate::send::{self, process, project, quota, run, store};
 use crate::session::Session;
+use crate::skills;
 use crate::templates;
 use crate::term::{Theme, Tone};
 use crate::text::{is_blank, length};
@@ -86,13 +87,14 @@ struct Message {
 }
 
 impl Message {
-    /// `beside` is what goes right after the question, and `active_paths` are attached/mentioned file paths.
+    /// `skills` is how to answer it, `beside` is what goes right after the question, and `active_paths` are attached/mentioned file paths.
     #[allow(clippy::too_many_arguments)]
     fn new_checked(
         args: &AskArgs,
         session: &Session,
         home: &Path,
         question: &str,
+        skills: Option<&str>,
         beside: &str,
         active_paths: &[String],
         destinations: &[&Provider],
@@ -160,6 +162,7 @@ impl Message {
                 }
             }
         }
+        before.extend(skills.map(str::to_owned));
         if !before.is_empty() {
             out.text = format!("{}\n\n## Current question\n", before.join("\n\n"));
         }
@@ -432,7 +435,9 @@ fn ask_checked(
     };
     let needs_around = names[0] == "auto" || matches!(names[0].as_str(), "agy" | "agy-claude") || names.len() > 1;
     let around_len = if needs_around { around_chars(args, &session, home, &question).or_unexpected()? } else { 0 };
-    let asked = length(&question);
+    let folder = args.repo.map(PathBuf::from).or_else(|| Some(crate::atlas::Atlas::read(home, args.project())?.folder));
+    let skilled = skills::apply(home, folder.as_deref(), &rules, texts, &question)?;
+    let asked = length(&question) + skilled.said.as_deref().map_or(0, length);
     let base_room =
         settings.get("context_char_budget").map_or(Some(ROOM), |v| v.as_u64().and_then(|n| usize::try_from(n).ok())).or_unexpected()?;
     if base_room == 0 {
@@ -462,7 +467,8 @@ fn ask_checked(
         beside += &images::note(&images);
     }
     let destinations: Vec<&Provider> = providers.iter().chain(&auditor_provider).collect();
-    let message = Message::new_checked(args, &session, home, &question, &beside, &gathered.active_paths, &destinations)?;
+    let message =
+        Message::new_checked(args, &session, home, &skilled.text, skilled.said.as_deref(), &beside, &gathered.active_paths, &destinations)?;
     if !quiet {
         for text in &message.said {
             notes.add(text, Tone::Muted);

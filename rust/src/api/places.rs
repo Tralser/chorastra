@@ -5,9 +5,9 @@ use crate::config;
 use crate::messages::Texts;
 use crate::outcome::OrUnexpected;
 use crate::send::files;
+use crate::skills;
 use crate::text;
 use serde_json::{Value, json};
-use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -22,7 +22,7 @@ const BASE_MENTIONS: [(&str, &str, &str); 3] =
 pub fn folders(home: &Path, path: &str) -> super::ApiAnswer<Value> {
     config::checked(home)?;
     let texts = Texts::of(config::language(home));
-    let user = user_home().or_unexpected()?;
+    let user = skills::user_home().or_unexpected()?;
     let target = if path.is_empty() { user.clone() } else { assistant::expand_user(path) };
     let base = if target.is_dir() { files::real(&target) } else { None };
     let Some(base) = base.filter(|p| p.is_dir()) else {
@@ -68,6 +68,14 @@ pub fn mentions(home: &Path, session_texts: &Texts, folder: &str, query: &str) -
         }
     }
     let has_repository = resolved.is_some();
+    let rules = files::Rules::read_checked(home)?;
+    let folder = resolved.as_ref().map(|(folder, _)| folder.as_path());
+    for skill in skills::all(home, folder, &rules, session_texts) {
+        let value = format!("@skill:{}", skill.name);
+        if !filter.is_empty() && (skill.name.starts_with(&filter) || value[1..].starts_with(&filter)) {
+            items.push(json!({"value": value, "kind": "skill", "label": value, "desc": skill.about}));
+        }
+    }
     if let Some((repository, rules)) = resolved {
         let file_filter = if let Some(rest) = filter.strip_prefix("file:") {
             rest
@@ -83,12 +91,6 @@ pub fn mentions(home: &Path, session_texts: &Texts, folder: &str, query: &str) -
         "items": items,
         "has_repo": has_repository,
     }))
-}
-
-fn user_home() -> Option<PathBuf> {
-    let variable = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-    let value = env::var_os(variable)?;
-    (!value.is_empty()).then(|| PathBuf::from(value))
 }
 
 fn subfolders(base: &Path) -> std::io::Result<Vec<String>> {

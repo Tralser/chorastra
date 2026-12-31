@@ -8,6 +8,7 @@ use eframe::egui::{
 use serde_json::{Value, json};
 
 use crate::composer::{capital, chip, strip};
+use crate::crafts::Crafts;
 use crate::data::State;
 use crate::home::section;
 use crate::icons;
@@ -33,6 +34,8 @@ pub enum Act {
     Keep(&'static str, bool),
     /// Make a safety copy, or go back to one.
     Copy(Value),
+    /// Save a skill or take it away.
+    Skill(Value),
     Health,
     /// Whether to keep something that a model proposed.
     Memory(i64, bool),
@@ -60,6 +63,8 @@ pub struct Settings {
     is_begun: bool,
     setup: Read,
     copies: Read,
+    skills: Read,
+    crafts: Crafts,
     health: Read,
     /// The user was asked whether to use the paid plans.
     is_paying: bool,
@@ -77,6 +82,7 @@ pub struct Settings {
 pub enum Part {
     Setup,
     Copies,
+    Skills,
     Health,
 }
 
@@ -85,6 +91,7 @@ impl Settings {
         match part {
             Part::Setup => &mut self.setup,
             Part::Copies => &mut self.copies,
+            Part::Skills => &mut self.skills,
             Part::Health => &mut self.health,
         }
     }
@@ -102,6 +109,9 @@ impl Settings {
         if part == Part::Copies {
             self.said = self.promised.take().filter(|_| answer.is_ok());
         }
+        if part == Part::Skills && answer.is_ok() {
+            self.crafts.settle();
+        }
         let read = self.part(part);
         read.is_waiting = false;
         match answer {
@@ -111,7 +121,7 @@ impl Settings {
         match part {
             Part::Setup => self.is_paying = false,
             Part::Copies => self.returning = None,
-            Part::Health => {}
+            Part::Skills | Part::Health => {}
         }
     }
 
@@ -174,6 +184,10 @@ impl Settings {
         });
         ui.add_space(20.0);
         act = act.or(skies(ui, view));
+        ui.add_space(26.0);
+        let found = self.skills.found.as_ref().map(list).unwrap_or_default();
+        let change = self.crafts.show(ui, view, found, self.skills.trouble.as_deref(), !self.skills.is_waiting);
+        act = act.or(change.map(Act::Skill));
         ui.add_space(26.0);
         act = act.or(self.copies(ui, view));
         ui.add_space(26.0);

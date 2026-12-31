@@ -104,6 +104,20 @@ ask for others. Two small changes to this repository, done by Codex on the same 
 Both ways made the right changes. The full agent also corrected a test in the second one, which the single call did not, so
 let Chorastra run the tests before you accept.
 
+## Skills
+
+The official clients describe to the model every skill they know, in every conversation. Chorastra sends none until a message
+names one, and then only its text: about 100 tokens for each of the six it brings.
+
+A skill can also save. The same review of a file with four planted bugs, by Codex on 31 December 2026, once each:
+
+| | Without a skill | With `@skill:review` |
+|---|---:|---:|
+| Planted bugs found | 4 of 4 | 4 of 4 |
+| Input tokens | 2,912 | 3,006 |
+| Output tokens | 1,919 | 496 |
+| Seconds | 42 | 13 |
+
 ## How to spend less
 
 - **Use local models for bounded tasks.** `ollama` (`qwen3.5:9b`, 21 s median) and `qwen-4b` (8 s median) spend

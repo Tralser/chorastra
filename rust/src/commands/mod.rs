@@ -39,6 +39,7 @@ pub mod setup;
 mod setup_interactive;
 mod shortcut;
 pub mod show;
+mod skills;
 mod tasks;
 pub mod templates;
 pub mod today;
@@ -104,6 +105,7 @@ pub fn command(cmd: &str, args: &[&str], plain: bool) -> Answer<ExitCode> {
         "verdict" => tasks::verdict(args, &home(), plain).map(|text| print(&text)),
         "reconcile" => tasks::reconcile_cmd(args, &home(), plain).map(|text| print(&text)),
         "map" => map::map(args, &home(), plain),
+        "skills" => skills::skills(args, &home(), plain),
         "understand" => understand::understand(args, &home(), plain),
         "permissions" => permissions::permissions(args, &home(), plain),
         "approvals" => permissions::approvals(args, &home(), plain).map(|text| print(&text)),

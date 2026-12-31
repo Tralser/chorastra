@@ -80,8 +80,9 @@ class TestSources(unittest.TestCase):
         self.assertEqual(unused, [])
 
     def test_no_session_of_another_program_is_ever_read(self) -> None:
-        """Chorastra works through the official clients: it does not know where they keep who the user is."""
-        private = re.compile(r"\.credentials\.json|oauth_creds|\.codex[/\\]+auth|\.claude[/\\]|accessToken|refreshToken|open(?:claw)|consumeReset|rateLimitResetCredit", re.I)
+        """Chorastra works through the official clients: it does not know where they keep who the user is.
+        The skills are not theirs: people write them to share them among their programs."""
+        private = re.compile(r"\.credentials\.json|oauth_creds|\.codex[/\\]+auth|\.claude[/\\](?!skills\")|accessToken|refreshToken|open(?:claw)|consumeReset|rateLimitResetCredit", re.I)
         self.assertEqual([f"{name}: {found[0]}" for name, code in self.sources.items() for found in private.finditer(code)], [])
 
     def test_no_address_of_another_computer_is_ever_called(self) -> None:

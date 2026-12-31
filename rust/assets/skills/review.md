@@ -1,0 +1,1 @@
+Look for what fails, not for style. For each problem give the file and line, what makes it happen, what goes wrong and the smallest change that fixes it. Order them by harm. Follow the code before you state a problem, and leave out what you cannot follow or say what you would need to see. If there is nothing, say so in one line. Do not praise or summarise.

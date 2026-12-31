@@ -35,6 +35,7 @@ use crate::send::rounds::{NEEDS, Rounds};
 use crate::send::run::{self, Attempt, Task};
 use crate::send::{process, project, store};
 use crate::session::Session;
+use crate::skills;
 use crate::term::{Row, Theme, Tone};
 use crate::text::{is_blank, is_space, length, lines, parse_py_float};
 
@@ -242,9 +243,13 @@ impl<'a> Prepared<'a> {
         if order.provider == "codex" {
             permissions::options_checked(home, "codex", mode.1, own.get("herramientas"))?;
         }
-        let memory = project::memory(session, home, project, order.task, &[]).or_unexpected()?;
+        let skilled = skills::apply(home, Some(&order.folder), &Rules::read_checked(home)?, session.texts, order.task)?;
+        let memory = project::memory(session, home, project, &skilled.text, &[]).or_unexpected()?;
+        let memory = Some(memory).filter(|memory| !memory.is_empty()).map(|memory| format!("## Project memory\n{memory}"));
+        let memory = memory.into_iter().chain(skilled.said).collect::<Vec<_>>().join("\n\n");
         let handoff = order.handoff.map(|text| text.trim_matches(is_space)).filter(|text| !text.is_empty());
-        let task = handoff.map_or_else(|| order.task.to_owned(), |text| format!("Previous step summary:\n{text}\n\nTask:\n{}", order.task));
+        let task =
+            handoff.map_or_else(|| skilled.text.clone(), |text| format!("Previous step summary:\n{text}\n\nTask:\n{}", skilled.text));
         let note = match order.provider {
             _ if !edits => PLAN_NOTE,
             "codex" => CODEX_EDITS_NOTE,
@@ -252,7 +257,7 @@ impl<'a> Prepared<'a> {
         };
         let mut prompt = format!("{task}\n\n{note}");
         if !memory.is_empty() {
-            prompt = format!("## Project memory\n{memory}\n\n## Task\n{prompt}");
+            prompt = format!("{memory}\n\n## Task\n{prompt}");
         }
         let limit = own.get("umbral_tokens").filter(|limit| !limit.is_null()).map(|limit| limit.as_i64().or_unexpected()).transpose()?;
         let total = if provider.commercial {
@@ -288,6 +293,9 @@ impl<'a> Prepared<'a> {
         let (allowed, denied) = &scope;
         if !allowed.is_empty() || !denied.is_empty() {
             tell("scope", json!({"allow": allowed, "deny": denied}));
+        }
+        if !skilled.names.is_empty() {
+            tell("skills", json!(skilled.names));
         }
         if let Some(duel) = order.duel {
             tell("duel", duel.into());

@@ -681,6 +681,7 @@ impl Composer<'_> {
         if self.small(ui, size, texts.get("checks_attach_btn"), sky.muted).clicked() {
             act = Some(Act::Failures);
         }
+        self.skills(ui, draft, size);
         act = self.templates(ui, draft, size).or(act);
         if matches!(draft.mode(), "chat" | "council" | "audit") && system::HAS_DIALOGS {
             let clip = icons::button(ui, sky, Icon::Clip, texts.get("attach_files"));
@@ -708,28 +709,52 @@ impl Composer<'_> {
         send.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(label).clicked()
     }
 
+    /// The ways of working that the message can ask for. The chosen one is named in it.
+    fn skills(&self, ui: &mut Ui, draft: &mut Draft, size: f32) {
+        let (sky, texts, id) = (self.sky, self.texts, Id::new("skills"));
+        let button = self.small(ui, size, texts.get("skills_heading"), sky.muted).on_hover_text(texts.get("skills_choose"));
+        if button.clicked() {
+            ui.memory_mut(|memory| memory.toggle_popup(id));
+        }
+        let mut chosen = None;
+        popup_above_or_below_widget(ui, id, &button, AboveOrBelow::Above, PopupCloseBehavior::CloseOnClick, |ui| {
+            ui.set_width(360.0);
+            ui.spacing_mut().item_spacing.y = 2.0;
+            ui.spacing_mut().button_padding = vec2(8.0, 4.0);
+            ScrollArea::vertical().max_height(330.0).show(ui, |ui| {
+                for (name, about) in &self.shown.skills {
+                    let end = about.char_indices().nth(100).map_or(about.len(), |(at, _)| about[..at].rfind(' ').unwrap_or(at));
+                    let about = format!("{}{}", &about[..end], if end < about.len() { "…" } else { "" });
+                    let mut said = LayoutJob::default();
+                    said.wrap.max_width = 330.0;
+                    said.append(name, 0.0, TextFormat::simple(look::strong(15.0), sky.ink));
+                    said.append(&format!("\n{about}"), 0.0, TextFormat::simple(look::text(13.5), sky.muted));
+                    let one = ui.add(Button::new(said).frame(false).wrap().min_size(vec2(340.0, 0.0)));
+                    if one.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                        chosen = Some(name);
+                    }
+                }
+            });
+        });
+        if let Some(name) = chosen {
+            ui.memory_mut(|memory| memory.close_popup());
+            if !draft.text.contains(&format!("@skill:{name}")) {
+                draft.text.insert_str(0, &format!("@skill:{name} "));
+            }
+            to_end(ui.ctx(), &draft.text);
+            look::focus(ui.ctx(), field());
+        }
+    }
+
     /// The templates of the project. One without fields is written at once.
     fn templates(&self, ui: &mut Ui, draft: &mut Draft, size: f32) -> Option<Act> {
         let known = &self.shown.templates;
-        let button =
-            self.small(ui, size, self.texts.get("template_heading"), self.sky.muted).on_hover_text(self.texts.get("template_choose"));
+        // Without any, they are made in the page of the project.
         if known.is_empty() {
-            popup_above_or_below_widget(
-                ui,
-                Id::new("no-templates"),
-                &button,
-                AboveOrBelow::Above,
-                PopupCloseBehavior::CloseOnClick,
-                |ui| {
-                    ui.set_width(320.0);
-                    ui.add(Label::new(RichText::new(self.texts.get("template_empty")).font(look::text(14.5))).wrap());
-                },
-            );
-            if button.clicked() {
-                ui.memory_mut(|memory| memory.toggle_popup(Id::new("no-templates")));
-            }
             return None;
         }
+        let button =
+            self.small(ui, size, self.texts.get("template_heading"), self.sky.muted).on_hover_text(self.texts.get("template_choose"));
         let choices: Vec<(&str, &str)> = known.iter().map(|one| (one.name.as_str(), "")).collect();
         let one = &known[self.choose(ui, "templates", &button, &choices, None)?];
         draft.start_filling(ui.ctx(), one).then(|| Act::Fill(one.name.clone(), Vec::new()))

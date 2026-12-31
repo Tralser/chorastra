@@ -44,6 +44,7 @@ mod send;
 mod server;
 mod session;
 mod setup;
+mod skills;
 mod source;
 mod start;
 mod statusline;

@@ -2049,6 +2049,83 @@
             }
           },
           {
+            "name": "skills",
+            "help_key": "cli_help_skills",
+            "parser": {
+              "prog": "chorastra skills",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "name",
+                  "nargs": "?",
+                  "flags": [],
+                  "help_key": "cli_help_skills_name",
+                  "metavar": "NAME"
+                },
+                {
+                  "kind": "store",
+                  "dest": "folder",
+                  "nargs": "1",
+                  "flags": [
+                    "--folder"
+                  ],
+                  "help_key": "cli_help_skills_folder",
+                  "metavar": "FOLDER"
+                },
+                {
+                  "kind": "store",
+                  "dest": "save",
+                  "nargs": "1",
+                  "flags": [
+                    "--save"
+                  ],
+                  "help_key": "cli_help_skills_save",
+                  "metavar": "FILE"
+                },
+                {
+                  "kind": "store",
+                  "dest": "about",
+                  "nargs": "1",
+                  "flags": [
+                    "--about"
+                  ],
+                  "help_key": "cli_help_skills_about",
+                  "metavar": "TEXT"
+                },
+                {
+                  "kind": "store_true",
+                  "dest": "remove",
+                  "nargs": "0",
+                  "flags": [
+                    "--remove"
+                  ],
+                  "help_key": "cli_help_skills_remove",
+                  "default": false
+                },
+                {
+                  "kind": "store_true",
+                  "dest": "json",
+                  "nargs": "0",
+                  "flags": [
+                    "--json"
+                  ],
+                  "help_key": "cli_help_skills_json",
+                  "default": false
+                }
+              ]
+            }
+          },
+          {
             "name": "usage",
             "help_key": "cli_help_usage",
             "parser": {

@@ -21,6 +21,7 @@ use crate::send::history::{Budget, history};
 use crate::send::project::{knowledge_checked, memory, notes_budget};
 use crate::send::route::{Wish, route_checked};
 use crate::session::Session;
+use crate::skills;
 use crate::text::{is_space, length};
 
 /// What can be left out of a question.
@@ -180,7 +181,9 @@ pub fn context(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Value> {
         }
     }
 
-    let own = length(prompt);
+    // A skill that is still being written is not one yet.
+    let skilled = Rules::read_checked(home).and_then(|rules| skills::apply(home, asked.repo.map(Path::new), &rules, texts, prompt)).ok();
+    let own = skilled.map_or(length(prompt), |skilled| length(&skilled.text) + skilled.said.as_deref().map_or(0, length));
     let sizes = [("instructions", instructions), ("memory", about), ("knowledge", known), ("history", turns), ("files", attached)];
     let around: usize = sizes.iter().filter(|(part, _)| !is_out(part)).map(|(_, size)| size).sum();
     let show = |(part, size): (&str, usize), can_go: bool| json!({"key": part, "chars": size, "tokens": size / 4, "excluded": is_out(part), "removable": can_go});

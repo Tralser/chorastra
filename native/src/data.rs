@@ -14,10 +14,12 @@ use crate::api::{self, Surroundings, later, requests, streams};
 use crate::commands::ask_audit;
 use crate::commands::show::without_proposals;
 use crate::commands::today;
+use crate::config;
 use crate::db::Db;
 use crate::json::is_set;
 use crate::messages::Texts;
 use crate::permissions;
+use crate::send::files::Rules;
 use crate::server::access::AccessCache;
 use crate::server::later::LaterSender;
 use crate::server::live::Live;
@@ -352,6 +354,8 @@ pub struct Shown {
     pub later: Vec<Later>,
     /// The templates of the open project.
     pub templates: Vec<Template>,
+    /// The skills that a message can name, and what each one is for.
+    pub skills: Vec<(String, String)>,
     /// Whom the user chose last in the open project, for each way of working.
     pub remembered: Map<String, Value>,
     /// Who works in the open project.
@@ -601,9 +605,26 @@ fn look(around: &Around, open: &mut Option<(String, String)>, steps: &mut Steps)
     let templates = session.zip(open.as_ref()).and_then(|(session, (project, _))| api::templates::list(&session, project).ok());
     let templates = templates.map(|list| templates_of(&list)).unwrap_or_default();
     let remembered = remembered.unwrap_or_default();
+    let texts = Texts::of(config::language(&around.home));
+    let skills = Rules::read(&around.home).map(|rules| crate::skills::all(&around.home, None, &rules, texts)).unwrap_or_default();
+    let skills = skills.into_iter().map(|one| (one.name, one.about)).collect();
     let roles = open.as_ref().and_then(|(project, _)| crate::plan::roles::Roles::of(&around.home, project));
     let crew = roles.map(|roles| Crew { chain: roles.chain, executors: roles.executors }).unwrap_or_default();
-    Shown { is_read: true, chats, away, open: open.clone(), edits, turns, later, templates, remembered, crew, trouble, ..Shown::default() }
+    Shown {
+        is_read: true,
+        chats,
+        away,
+        open: open.clone(),
+        edits,
+        turns,
+        later,
+        templates,
+        skills,
+        remembered,
+        crew,
+        trouble,
+        ..Shown::default()
+    }
 }
 
 fn remembered(session: &Session, project: &str) -> Option<Map<String, Value>> {

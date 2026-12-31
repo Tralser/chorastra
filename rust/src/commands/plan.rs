@@ -21,6 +21,7 @@ use crate::plan::steps;
 use crate::plans::{self, Provider};
 use crate::review::copy::resolve_best;
 use crate::send::client::{Call, Client, Content, choose_model_for_provider};
+use crate::send::files::Rules;
 use crate::send::guard::Around;
 use crate::send::hash;
 use crate::send::history::{Budget, history};
@@ -28,6 +29,7 @@ use crate::send::progress::{Progress, Work};
 use crate::send::run::{self, Attempt, Task};
 use crate::send::{process, project, quota, store};
 use crate::session::Session;
+use crate::skills;
 use crate::term::{Icon, Row, Theme, Tone};
 use crate::text::{is_space, parse_py_amount, parse_py_float};
 
@@ -295,12 +297,14 @@ fn request_checked(args: &PlanArgs, home: &Path, is_plain: bool, notes: &mut Not
         None if memory.is_empty() => String::new(),
         None => format!("## Project memory\n{memory}"),
     };
-    let prompt = steps::request(&before, objective, &executors);
     let (first_model, _) = choose_model_for_provider(home, &session, &usable_providers[0], "plan", None, None)?;
     let folder = match args.folder.filter(|s| !s.is_empty()) {
         Some(named) => Some(folder_checked(home, named)?),
         None => None,
     };
+    let skilled = skills::apply(home, folder.as_deref(), &Rules::read_checked(home)?, texts, objective)?;
+    let before = [before].into_iter().chain(skilled.said).filter(|part| !part.is_empty()).collect::<Vec<_>>().join("\n\n");
+    let prompt = steps::request(&before, &skilled.text, &executors);
     let mut links = Vec::new();
     for (idx, provider) in usable_providers.into_iter().enumerate() {
         let model =

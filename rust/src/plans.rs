@@ -491,11 +491,16 @@ pub fn plan_was_refused(db: &Db, name: &str, now: f64) -> Option<bool> {
     Some(rows.first().is_some_and(|row| row[0].text() != "succeeded" && now - row[1].number().unwrap_or(0.0) < HOUR))
 }
 
-/// What a client adds to every call by itself: the median of what it reported beyond the text it received.
+/// How many of the last messages say what a client costs now. The clients change often, and the way of calling them too.
+const LAST: usize = 15;
+
+/// What a client adds to every call by itself: the median of what it reported beyond the text it received. A message with several
+/// calls does not count.
 pub fn fixed_cost(db: &Db, name: &str) -> Option<Value> {
     let sql = "SELECT a.prompt_chars, a.started_at, json_extract(a.usage,'$.input_total') FROM attempts a JOIN tasks t ON t.id=a.task_id \
                WHERE a.provider=? AND a.status='succeeded' AND a.simulated=0 AND t.kind!='agent' AND a.prompt_chars IS NOT NULL \
-               AND json_extract(a.usage,'$.input_total') IS NOT NULL AND json_extract(t.meta,'$.images') IS NULL";
+               AND json_extract(a.usage,'$.input_total') IS NOT NULL AND json_extract(t.meta,'$.images') IS NULL \
+               AND json_extract(t.meta,'$.code_rounds') IS NULL ORDER BY a.started_at DESC";
     let mut costs = Vec::new();
     for row in db.query(sql, &[name.into()]).ok()? {
         costs.push((row[1].number().unwrap_or(0.0), row[2].number()? - row[0].number()? / 4.0));
@@ -515,7 +520,7 @@ pub fn fixed_cost(db: &Db, name: &str) -> Option<Value> {
         regime = if any { "liviano" } else { "anterior" }.into();
         costs.retain(|cost| !any || cost.0 >= since);
     }
-    let costs: Vec<f64> = costs.into_iter().map(|cost| cost.1).collect();
+    let costs: Vec<f64> = costs.into_iter().take(LAST).map(|cost| cost.1).collect();
     Some(json!({"tokens": round(median(&costs)?), "n": costs.len(), "regime": regime}))
 }
 

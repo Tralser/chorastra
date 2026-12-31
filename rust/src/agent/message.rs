@@ -63,6 +63,7 @@ pub struct Request<'a> {
     /// The copy, or the part of it that the user chose.
     pub folder: &'a Path,
     pub task: &'a str,
+    /// What goes before everything else: what is known of the project, and how to do the task.
     pub memory: &'a str,
     pub edits: bool,
     pub home: &'a Path,
@@ -88,7 +89,7 @@ impl Request<'_> {
             // Nobody said which files: the ones that have to do with the task go, and the model can ask for others.
             let code = crate::atlas::for_task(self.home, self.project, self.rules, self.folder, self.task);
             let message = code.map(|code| {
-                let memory = if self.memory.is_empty() { String::new() } else { format!("## Project memory\n{}\n\n", self.memory) };
+                let memory = if self.memory.is_empty() { String::new() } else { format!("{}\n\n", self.memory) };
                 let rule = if self.edits { format!("{EDIT_RULE}\n{WHOLE_RULE}") } else { PLAN_RULE.to_owned() };
                 Message { text: format!("{memory}{code}\n\n## Task\n{}\n\n{rule}\n{DIRECT_RULE}", self.task), whole_files: Vec::new() }
             });
@@ -145,7 +146,7 @@ impl Request<'_> {
         }
         let mut parts = Vec::new();
         if !self.memory.is_empty() {
-            parts.push(format!("## Project memory\n{}", self.memory));
+            parts.push(self.memory.to_owned());
         }
         if !files.is_empty() {
             parts.push(format!("## Working copy files\n{}", files[..files.len().min(LISTED)].join("\n")));

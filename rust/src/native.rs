@@ -12,6 +12,8 @@ mod ahead;
 mod browser;
 #[path = "../../native/src/composer.rs"]
 mod composer;
+#[path = "../../native/src/crafts.rs"]
+mod crafts;
 #[path = "../../native/src/data.rs"]
 mod data;
 #[path = "../../native/src/groups.rs"]
@@ -149,6 +151,8 @@ mod server;
 mod session;
 #[allow(dead_code, unused_imports)]
 mod setup;
+#[allow(dead_code, unused_imports)]
+mod skills;
 #[allow(dead_code, unused_imports)]
 mod source;
 #[allow(dead_code, unused_imports)]

@@ -44,6 +44,8 @@
 
 ### Project memory and context
 
+- Say how something has to be done with a skill: choose one under the message or write `@skill:review`. Only the one you name is sent. Six come with Chorastra, you can write yours in the settings, and the ones you already have in `.agents/skills`, `.claude/skills` and `.gemini/skills` work too.
+- Estimate what a message will cost from the last ones, without counting those that needed several calls.
 - Start a project from zero: choose what you are going to make, and Chorastra shows the first files, with the reason of each one, and creates the ones you want. Also with `chorastra init <folder> --kind <kind>`. It uses no model.
 - Prepare an existing folder with fewer suggestions: no example task, and no moved documents where there is no code.
 - Let Chorastra read the folder of a project on your computer, from its page or with `chorastra understand`. Each question then carries only the code it needs, and a model that needs more asks for it. No local model is required.
