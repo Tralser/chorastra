@@ -12,6 +12,8 @@ use crate::look::{self, Sky};
 use crate::messages::Texts;
 
 pub const HEIGHT: f32 = 176.0;
+/// What the staves leave free at the right, as the rule below them does.
+const MARGIN: f32 = 28.0;
 const TOP: f32 = 26.0;
 const BOTTOM: f32 = 150.0;
 const BOW: f32 = 20.0;
@@ -219,6 +221,7 @@ pub fn show(ui: &mut Ui, score: &Score) -> Option<Act> {
     let gap = (BOTTOM - TOP - BOW) / (lines - 1) as f32;
     let is_small = area.width() < 640.0;
     let left = area.left() + if is_small { 104.0 } else { 226.0 };
+    let right = area.right() - MARGIN;
     let half = area.width() / 2.0;
     // The staff is a piece of sky: its lines bow like the path of a star.
     let height = |line: usize, x: f32| area.top() + TOP + line as f32 * gap + BOW * ((x - area.center().x) / half).powi(2);
@@ -227,7 +230,7 @@ pub fn show(ui: &mut Ui, score: &Score) -> Option<Act> {
     let mut pressed = None;
 
     for line in 0..lines {
-        let (from, to) = (pos2(left, height(line, left)), pos2(area.right(), height(line, area.right())));
+        let (from, to) = (pos2(left, height(line, left)), pos2(right, height(line, right)));
         let slope = BOW * 2.0 * (left - area.center().x) / (half * half);
         let points = [from, pos2((from.x + to.x) / 2.0, from.y + slope * (to.x - from.x) / 2.0), to];
         painter.add(QuadraticBezierShape {
@@ -276,10 +279,10 @@ pub fn show(ui: &mut Ui, score: &Score) -> Option<Act> {
     }
 
     let first = left + 92.0;
-    let room = (area.right() - first - 24.0).max(1.0);
+    let room = (right - first - 24.0).max(1.0);
     let all = columns(turns, parts);
     if all.is_empty() {
-        let place = Rect::from_center_size(pos2((first + area.right()) / 2.0, area.center().y), Vec2::splat(130.0));
+        let place = Rect::from_center_size(pos2((first + right) / 2.0, area.center().y), Vec2::splat(130.0));
         look::draw_constellation(&painter, project, place, sky.muted, 0.7);
         return pressed;
     }

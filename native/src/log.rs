@@ -21,6 +21,8 @@ use crate::{planning, project, prose, score};
 const HOURS: f32 = 58.0;
 /// The corners of what somebody says: the first one points at who says it.
 const SPOKEN: Rounding = Rounding { nw: 4.0, ne: 16.0, sw: 16.0, se: 16.0 };
+/// The narrowest card of a council.
+const CARD: f32 = 238.0;
 /// The files of an agent that are named in the chat.
 const FILES: usize = 6;
 
@@ -78,7 +80,8 @@ impl Window {
     /// What some answers cost: the tokens and the time.
     fn spent(&self, answers: &[Answer]) -> String {
         let tokens: f64 = answers.iter().map(|answer| answer.tokens[0] + answer.tokens[2]).sum();
-        let seconds: f64 = answers.iter().filter_map(|answer| answer.seconds).sum();
+        // They answer at the same time, so the slowest one says how long it took.
+        let seconds = answers.iter().filter_map(|answer| answer.seconds).fold(0.0, f64::max);
         let tokens = (tokens > 0.0).then(|| self.texts.with("tokens_count", &[("count", &score::thousands(self.texts, tokens))]));
         let seconds = (seconds > 0.0).then(|| score::duration(seconds));
         tokens.into_iter().chain(seconds).collect::<Vec<_>>().join(", ")
@@ -187,7 +190,7 @@ impl Window {
         let mut heard = None;
         if is_council {
             let gap = 10.0;
-            let columns = (((ui.available_width() + gap) / (250.0 + gap)) as usize).clamp(1, turn.answers.len());
+            let columns = (((ui.available_width() + gap) / (CARD + gap)) as usize).clamp(1, turn.answers.len());
             for (row, answers) in turn.answers.chunks(columns).enumerate() {
                 ui.spacing_mut().item_spacing.x = gap;
                 ui.columns(columns, |places| {

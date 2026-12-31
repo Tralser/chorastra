@@ -219,25 +219,30 @@ impl Settings {
             }
         });
         ui.add_space(18.0);
+        // The first steps have their number, and in the settings they are just parts.
+        let step = |number: u8, name: &str| {
+            let name = texts.get(name);
+            if is_first { format!("{number}. {name}") } else { name.to_owned() }
+        };
         ui.add_enabled_ui(!self.setup.is_waiting, |ui| {
             if is_first {
-                heading(ui, view, texts.get("language"), texts.get("welcome_step_lang_desc"));
+                heading(ui, view, &format!("1. {}", texts.get("language")), texts.get("welcome_step_lang_desc"));
                 act = act.take().or(languages(ui, view));
                 ui.add_space(24.0);
             }
-            let next = self.local(ui, view, &found);
+            let next = self.local(ui, view, &found, step(2, "welcome_step_local"));
             act = act.take().or(next);
             ui.add_space(24.0);
-            let next = self.paid(ui, view, &found);
+            let next = self.paid(ui, view, &found, step(3, "welcome_step_paid"));
             act = act.take().or(next);
         });
         act
     }
 
-    fn local(&mut self, ui: &mut Ui, view: &View, found: &Value) -> Option<Act> {
+    fn local(&mut self, ui: &mut Ui, view: &View, found: &Value, name: String) -> Option<Act> {
         let (sky, texts) = (view.sky, view.texts);
         let mut act = None;
-        heading(ui, view, texts.get("welcome_step_local"), texts.get("welcome_step_local_desc"));
+        heading(ui, view, &name, texts.get("welcome_step_local_desc"));
         let local = list(&found["local"]);
         for one in local {
             let is_ready = one["ready"] == true;
@@ -272,10 +277,10 @@ impl Settings {
         act
     }
 
-    fn paid(&mut self, ui: &mut Ui, view: &View, found: &Value) -> Option<Act> {
+    fn paid(&mut self, ui: &mut Ui, view: &View, found: &Value, name: String) -> Option<Act> {
         let (sky, texts) = (view.sky, view.texts);
         let mut act = None;
-        heading(ui, view, texts.get("welcome_step_paid"), texts.get("welcome_step_paid_desc"));
+        heading(ui, view, &name, texts.get("welcome_step_paid_desc"));
         for client in list(&found["clients"]) {
             let status = word(&client["status"]);
             let about = match status {
