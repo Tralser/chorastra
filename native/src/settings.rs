@@ -16,7 +16,7 @@ use crate::look::{self, SKIES, Sky};
 use crate::messages::Texts;
 use crate::project::{View, heading, kind_of, proposal, row, set};
 use crate::score::{decimal, draw_note, moment, name_of};
-use crate::voice;
+use crate::{tray, voice};
 
 const COLUMN: f32 = 740.0;
 const LANGUAGES: [(&str, &str); 2] = [("en", "english"), ("es", "spanish")];
@@ -27,6 +27,9 @@ const OLLAMA_PAGE: &str = "https://ollama.com/download";
 pub const TELLS: &str = "tells";
 pub const SINGS: &str = "sings";
 pub const READS: &str = "reads";
+/// Whether it stays beside the clock when it is closed, and the keys that bring it.
+pub const STAYS: &str = "stays";
+pub const KEYS: &str = "keys";
 
 pub enum Act {
     /// Change something of the program, or look again at what there is.
@@ -34,6 +37,8 @@ pub enum Act {
     Sky(Sky),
     /// Remember something that is on or off.
     Keep(&'static str, bool),
+    /// The keys that bring the window from another program.
+    Keys(&'static str),
     /// Make a safety copy, or go back to one.
     Copy(Value),
     /// Save a skill or take it away.
@@ -175,15 +180,18 @@ impl Settings {
         act
     }
 
-    /// What is the same for every project: the language, the sky, the copies and how everything is.
-    pub fn rest(&mut self, ui: &mut Ui, view: &View) -> Option<Act> {
+    /// What is the same for every project: the models, the language, the notices, the sky, the skills, the copies and how everything is.
+    pub fn rest(&mut self, ui: &mut Ui, view: &View, is_on: &impl Fn(&str) -> bool) -> Option<Act> {
         let (sky, texts) = (view.sky, view.texts);
+        let mut act = self.connect(ui, view);
+        ui.add_space(24.0);
         heading(ui, view, texts.get("settings_general"), "");
-        let mut act = set(ui, sky, texts.get("language"), |ui| languages(ui, view));
+        let next = set(ui, sky, texts.get("language"), |ui| languages(ui, view));
         set(ui, sky, texts.get("settings_version"), |ui| {
             ui.add_space(5.0);
             ui.label(RichText::new(crate::place::version()).font(look::text(15.0)).color(sky.muted));
         });
+        act = act.or(next).or(notices(ui, view, is_on)).or(afar(ui, view, is_on));
         ui.add_space(20.0);
         act = act.or(skies(ui, view));
         ui.add_space(26.0);
@@ -463,8 +471,33 @@ fn languages(ui: &mut Ui, view: &View) -> Option<Act> {
     chosen.map(|at| Act::SetUp(Some(json!({"action": "language", "language": LANGUAGES[at].0}))))
 }
 
+/// How to reach the window from other programs.
+fn afar(ui: &mut Ui, view: &View, is_on: &impl Fn(&str) -> bool) -> Option<Act> {
+    if !tray::HAS_TRAY {
+        return None;
+    }
+    let texts = view.texts;
+    let mut act = None;
+    set(ui, view.sky, texts.get("afar"), |ui| {
+        let mut stays = is_on(STAYS);
+        if look::check(ui, view.sky, &mut stays, texts.get("afar_stays")).changed() {
+            act = Some(Act::Keep(STAYS, stays));
+        }
+        ui.add_space(4.0);
+        ui.label(RichText::new(texts.get("afar_keys")).font(look::text(15.0)));
+        let choices = tray::KEYS.map(|keys| (if keys.is_empty() { texts.get("afar_no_keys") } else { keys }, ""));
+        if let Some(at) = strip(ui, view.sky, (14.0, 11.0), &choices, tray::chosen()).filter(|at| *at != tray::chosen()) {
+            act = Some(Act::Keys(tray::KEYS[at]));
+        }
+        if tray::are_taken() {
+            ui.label(RichText::new(texts.get("afar_taken")).color(view.sky.bad));
+        }
+    });
+    act
+}
+
 /// How the window tells that something ended.
-pub fn notices(ui: &mut Ui, view: &View, is_on: &impl Fn(&str) -> bool) -> Option<Act> {
+fn notices(ui: &mut Ui, view: &View, is_on: &impl Fn(&str) -> bool) -> Option<Act> {
     let texts = view.texts;
     set(ui, view.sky, texts.get("notifications"), |ui| {
         let mut act = None;
@@ -598,7 +631,9 @@ mod tests {
             let _ = ctx.run(RawInput::default(), |ctx| {
                 CentralPanel::default().show(ctx, |ui| {
                     assert!(
-                        settings.show(ui, &view).is_none() && settings.connect(ui, &view).is_none() && settings.rest(ui, &view).is_none()
+                        settings.show(ui, &view).is_none()
+                            && settings.connect(ui, &view).is_none()
+                            && settings.rest(ui, &view, &|_| false).is_none()
                     );
                 });
             });

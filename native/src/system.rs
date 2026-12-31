@@ -221,12 +221,39 @@ pub fn play(wav: Vec<u8>) {
 #[cfg(windows)]
 static WINDOW: AtomicIsize = AtomicIsize::new(0);
 
-/// Know which window is this one. It is called from the thread that draws, while the window has the keyboard.
-pub fn remember_window() {
+/// Know which window is this one, and say whether it was not known until now. It is called from the thread that draws.
+pub fn remember_window() -> bool {
     #[cfg(windows)]
     if WINDOW.load(Ordering::Relaxed) == 0 {
-        WINDOW.store(owner().0, Ordering::Relaxed);
+        WINDOW.store(own_window(), Ordering::Relaxed);
+        return WINDOW.load(Ordering::Relaxed) != 0;
     }
+    false
+}
+
+/// The window of this process that has the name of the program. It may be behind others.
+#[cfg(windows)]
+fn own_window() -> isize {
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId};
+    use windows::core::w;
+
+    let mut before = None;
+    // SAFETY: the names are fixed, and the number of the process is written in a place of its own.
+    while let Ok(window) = unsafe { FindWindowExW(None, before, None, w!("Chorastra")) } {
+        let mut process = 0;
+        unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
+        if process == std::process::id() {
+            return window.0 as isize;
+        }
+        before = Some(window);
+    }
+    0
+}
+
+/// This window, for the other threads. It is null until it was drawn.
+#[cfg(windows)]
+pub fn known_window() -> windows::Win32::Foundation::HWND {
+    windows::Win32::Foundation::HWND(WINDOW.load(Ordering::Relaxed) as *mut _)
 }
 
 /// This window, once it is known.
@@ -287,18 +314,32 @@ pub fn notify(title: String, text: String, _: impl FnOnce() + Send + 'static) {
 
 /// Bring the window to the front.
 #[cfg(windows)]
-fn come_back() {
+pub fn come_back() {
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SW_RESTORE, SetForegroundWindow, ShowWindow};
+    use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindowVisible, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow};
 
     let window = HWND(WINDOW.load(Ordering::Relaxed) as *mut _);
     // SAFETY: a window that is gone is refused by each of them.
     unsafe {
+        if !IsWindowVisible(window).as_bool() {
+            let _ = ShowWindow(window, SW_SHOW);
+        }
         if IsIconic(window).as_bool() {
             let _ = ShowWindow(window, SW_RESTORE);
         }
         let _ = SetForegroundWindow(window);
     }
+}
+
+/// Give the screen back to the program that was behind.
+#[cfg(windows)]
+pub fn go_away(is_hidden: bool) {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_MINIMIZE, ShowWindow};
+
+    let window = HWND(WINDOW.load(Ordering::Relaxed) as *mut _);
+    // SAFETY: a window that is gone is refused.
+    let _ = unsafe { ShowWindow(window, if is_hidden { SW_HIDE } else { SW_MINIMIZE }) };
 }
 
 /// Show a notice, and say whether it was pressed. It stays among those of Windows until the user comes back.

@@ -106,6 +106,8 @@ pub enum Part {
     #[default]
     Home,
     Rules,
+    /// What is the same for every project.
+    Program,
     Knowledge,
     Templates,
     Notes,
@@ -195,7 +197,7 @@ impl Page {
     }
 
     pub fn is_of_rules(&self) -> bool {
-        self.part == Part::Rules
+        matches!(self.part, Part::Rules | Part::Program)
     }
 
     pub fn is_home(&self) -> bool {
@@ -251,21 +253,31 @@ impl Page {
 
     /// The title of the page, and what is said beside it.
     pub fn title(&self, texts: &Texts, shown: &Shown) -> (String, String) {
-        if self.part == Part::Rules {
-            return (texts.get("settings").to_owned(), texts.with("of_project", &[("project", &self.project)]));
+        match self.part {
+            Part::Rules => return (texts.get("settings").to_owned(), texts.with("of_project", &[("project", &self.project)])),
+            Part::Program => return (texts.get("settings").to_owned(), String::new()),
+            _ => {}
         }
         let count = shown.chats.iter().filter(|chat| chat.project == self.project).count() as i64;
         (self.project.clone(), texts.count("project_chats", count))
     }
 
-    /// The settings of the whole program are below the ones of the project.
+    /// The settings of the whole program are beside the ones of the project.
     pub fn show(&mut self, ui: &mut Ui, view: &View, margin: f32, program: &mut Settings, is_on: impl Fn(&str) -> bool) -> Option<Act> {
         let View { sky, texts, shown, .. } = *view;
         let mut act = None;
         // What is set is read better in a narrower column.
-        let margin = if self.part == Part::Rules { margin.max((ui.available_width() - 760.0) / 2.0) } else { margin };
+        let margin = if self.is_of_rules() { margin.max((ui.available_width() - 760.0) / 2.0) } else { margin };
         // Its first page leads to the others, and there each one has the rest beside it.
-        if !matches!(self.part, Part::Home | Part::Rules) {
+        if self.is_of_rules() {
+            Frame::none().inner_margin(Margin { left: margin, right: margin, top: 2.0, bottom: 10.0 }).show(ui, |ui| {
+                let choices = [(self.project.as_str(), texts.get("settings_of_project")), ("Chorastra", texts.get("settings_of_all"))];
+                let now = usize::from(self.part == Part::Program);
+                if let Some(at) = strip(ui, sky, (15.0, 16.0), &choices, now) {
+                    self.part = [Part::Rules, Part::Program][at];
+                }
+            });
+        } else if self.part != Part::Home {
             Frame::none().inner_margin(Margin { left: margin, right: margin, top: 2.0, bottom: 0.0 }).show(ui, |ui| {
                 let count = shown.away.iter().filter(|chat| chat.project == self.project).count().to_string();
                 ui.horizontal_wrapped(|ui| {
@@ -284,6 +296,7 @@ impl Page {
         let part = match self.part {
             Part::Home => "home",
             Part::Rules => "rules",
+            Part::Program => "program",
             Part::Knowledge => "knowledge",
             Part::Templates => "templates",
             Part::Notes => "notes",
@@ -300,6 +313,10 @@ impl Page {
                     }
                     if self.part == Part::Away {
                         act = act.take().or(self.away(ui, view));
+                        return;
+                    }
+                    if self.part == Part::Program {
+                        act = act.take().or(program.rest(ui, view, &is_on).map(Act::Program));
                         return;
                     }
                     let Some(rules) = self.rules.take() else {
@@ -324,14 +341,11 @@ impl Page {
                         }));
                         return;
                     }
-                    if self.part == Part::Rules {
-                        let lead = texts.with("settings_lead", &[("project", &self.project)]);
-                        ui.add(Label::new(RichText::new(lead).font(look::text(16.0)).color(sky.muted)).wrap());
-                        ui.add_space(18.0);
+                    // Without any model there is nothing to choose below.
+                    if self.part == Part::Rules && shown.voices.is_empty() {
                         act = act.take().or(program.connect(ui, view).map(Act::Program));
                         ui.add_space(24.0);
                     }
-                    let mut said = None;
                     let change = ui
                         .add_enabled_ui(!self.is_waiting, |ui| match self.part {
                             Part::Notes => self.notes(ui, view, &rules),
@@ -339,7 +353,6 @@ impl Page {
                             Part::Templates => self.templates(ui, view, &rules),
                             _ => {
                                 let work = work(ui, view, &rules);
-                                said = settings::notices(ui, view, &is_on);
                                 let tests = self.tests(ui, view, &rules);
                                 ui.add_space(24.0);
                                 if self.template.is_none() {
@@ -351,11 +364,6 @@ impl Page {
                         .inner;
                     self.rules = Some(rules);
                     act = act.take().or(change.map(Act::Change));
-                    if self.part == Part::Rules {
-                        ui.add_space(24.0);
-                        said = said.or(program.rest(ui, view));
-                        act = act.take().or(said.map(Act::Program));
-                    }
                 });
         });
         act
@@ -749,7 +757,7 @@ fn work(ui: &mut Ui, view: &View, rules: &Rules) -> Option<Change> {
     }
 
     ui.add_space(24.0);
-    heading(ui, view, texts.get("permissions_and_notifications"), "");
+    heading(ui, view, &capital(texts.get("permissions")), "");
     ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), Stroke::new(1.0_f32, sky.line(0.14)));
     ui.add_space(12.0);
     let none = String::new();

@@ -56,6 +56,8 @@ mod starters;
 mod system;
 #[path = "../../native/src/threads.rs"]
 mod threads;
+#[path = "../../native/src/tray.rs"]
+mod tray;
 #[path = "../../native/src/voice.rs"]
 mod voice;
 #[path = "../../native/src/window.rs"]

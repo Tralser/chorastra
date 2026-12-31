@@ -36,7 +36,7 @@ use crate::score::Score;
 use crate::settings::{self, Part, Settings};
 use crate::starters;
 use crate::threads::Threads;
-use crate::{score, system};
+use crate::{score, system, tray};
 
 mod log;
 mod side;
@@ -304,6 +304,10 @@ struct Window {
 
 pub fn open() -> eframe::Result {
     let home = crate::config::home();
+    let texts = Texts::of(crate::config::language(&home));
+    if !tray::start(&home, ["tray_open", "tray_end"].map(|key| texts.get(key))) {
+        return Ok(());
+    }
     let viewport = ViewportBuilder::default()
         .with_title("Chorastra")
         .with_inner_size([1240.0, 820.0])
@@ -318,6 +322,7 @@ pub fn open() -> eframe::Result {
         sky.wear(&ctx);
         let texts = Texts::of(crate::config::language(&home));
         let reader = Reader::start(home, move || ctx.request_repaint());
+        tray::settle(kept.is_on(settings::STAYS), kept.word(settings::KEYS));
         reader.bell.tells.store(kept.is_on(settings::TELLS), Ordering::Relaxed);
         reader.bell.sings.store(kept.is_on(settings::SINGS), Ordering::Relaxed);
         reader.bell.reads.store(kept.is_on(settings::READS), Ordering::Relaxed);
@@ -330,6 +335,15 @@ impl eframe::App for Window {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         let shown = self.reader.shown();
         self.draw(ctx, &shown);
+        if ctx.input(|input| input.viewport().close_requested()) {
+            if tray::stays() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                #[cfg(windows)]
+                system::go_away(true);
+            } else {
+                tray::end();
+            }
+        }
     }
 }
 
@@ -338,8 +352,11 @@ impl Window {
         self.reader.is_hidden.store(ctx.input(|input| input.viewport().minimized.unwrap_or_default()), Ordering::Relaxed);
         let is_here = ctx.input(|input| input.viewport().focused.unwrap_or(input.focused));
         self.reader.bell.is_here.store(is_here, Ordering::Relaxed);
-        if is_here {
-            system::remember_window();
+        if system::remember_window() {
+            tray::settle(self.kept.is_on(settings::STAYS), self.kept.word(settings::KEYS)); // now it has its icon
+        }
+        if tray::arrived() && self.page.is_none() && self.hall.is_none() {
+            look::focus(ctx, composer::field());
         }
         if let Some((project, session)) = self.reader.bell.answered() {
             self.visit(&project, &session);
@@ -1128,6 +1145,14 @@ impl Window {
             settings::Act::Health => self.check_health(None),
             settings::Act::Memory(id, is_kept) => self.check_health(Some((id, is_kept))),
             settings::Act::Sky(sky) => self.wear(ctx, sky),
+            settings::Act::Keys(keys) => {
+                self.kept.keep(settings::KEYS, keys);
+                tray::settle(self.kept.is_on(settings::STAYS), keys);
+            }
+            settings::Act::Keep(settings::STAYS, is_on) => {
+                self.kept.keep(settings::STAYS, is_on);
+                tray::settle(is_on, self.kept.word(settings::KEYS));
+            }
             settings::Act::Keep(name, is_on) => {
                 self.kept.keep(name, is_on);
                 let bell = &self.reader.bell;

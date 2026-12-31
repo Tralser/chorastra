@@ -251,7 +251,7 @@ chorastra ask "Explain Git worktrees in two sentences" -p ollama
 ```
 
 With an OpenAI-compatible local server such as LM Studio or `llama.cpp`, pass `--style openai --url http://127.0.0.1:1234`.
-You can also add detected local models under **Settings → Models**, or edit `local_models` in the state directory's `config.json`
+You can also add detected local models under **Settings → Chorastra → Models**, or edit `local_models` in the state directory's `config.json`
 (see `config.example.json`; omitted keys fall back to safe defaults with paid use turned off).
 
 ### Path B — Add your paid plans (Claude / Codex / Gemini)
@@ -262,7 +262,7 @@ You can also add detected local models under **Settings → Models**, or edit `l
    [Antigravity CLI](https://antigravity.google/docs) (`agy`).
 2. Run `chorastra setup` or `chorastra check` (0 tokens) to verify what Chorastra sees.
    You can preview token overhead before sending with `chorastra ask "Explain Git worktrees" -p codex --estimate`.
-3. Enable explicit paid use in **Settings → Models** or set `"allow_commercial": true` in the state directory's `config.json`.
+3. Enable explicit paid use in **Settings → Chorastra → Models** or set `"allow_commercial": true` in the state directory's `config.json`.
 
 Illustrative examples once paid use is enabled (run `agent` inside your own project folder, not inside Chorastra's repo):
 

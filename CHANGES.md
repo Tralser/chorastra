@@ -44,6 +44,8 @@
 
 ### Project memory and context
 
+- Reach Chorastra from any program: it can stay beside the clock when its window is closed, and the keys you choose bring it and put it away. Opening it twice brings the window that was already there.
+- The settings of a project and those of all Chorastra are now apart, each in its own page.
 - Hear an answer: **Read aloud** in its menu, or every answer of the open chat with an option in the settings. Each AI has its own voice, and code is left out. The voices are those of Windows, so nothing leaves the computer and nothing is spent.
 - Attach or paste a long log and only what matters goes: the strange lines with what was around them, and of the ones that repeat, the first, the last, the highest and how many there were. A long JSON file goes without its empty space. Name some lines (`app.log:100-200`) to send them as they are.
 - Answers say each thing once: no summary at the end, no tests or alternatives that nobody asked for.
