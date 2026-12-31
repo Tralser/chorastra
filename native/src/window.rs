@@ -140,6 +140,8 @@ enum Again {
 enum Heard {
     Verdict(bool),
     Copy,
+    /// Read it aloud, or stop.
+    Aloud,
     /// Who has to read it, and with which model.
     Review(String, String),
     /// Keep it in the notes of the project.
@@ -318,6 +320,7 @@ pub fn open() -> eframe::Result {
         let reader = Reader::start(home, move || ctx.request_repaint());
         reader.bell.tells.store(kept.is_on(settings::TELLS), Ordering::Relaxed);
         reader.bell.sings.store(kept.is_on(settings::SINGS), Ordering::Relaxed);
+        reader.bell.reads.store(kept.is_on(settings::READS), Ordering::Relaxed);
         Ok(Box::new(Window::new(reader, texts, sky, kept)))
     };
     eframe::run_native("chorastra-native", options, Box::new(made))
@@ -1128,7 +1131,11 @@ impl Window {
             settings::Act::Keep(name, is_on) => {
                 self.kept.keep(name, is_on);
                 let bell = &self.reader.bell;
-                let place = if name == settings::SINGS { &bell.sings } else { &bell.tells };
+                let place = match name {
+                    settings::SINGS => &bell.sings,
+                    settings::READS => &bell.reads,
+                    _ => &bell.tells,
+                };
                 place.store(is_on, Ordering::Relaxed);
                 if is_on && name == settings::SINGS {
                     system::play(crate::song::song(&[(2, 0.0)])); // so that it is known how it sounds

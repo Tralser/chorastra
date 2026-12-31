@@ -15,7 +15,7 @@ use crate::data::{Chat, Plan, Shown, State, Turn};
 use crate::icons::{self, Icon};
 use crate::look::{self, Sky};
 use crate::messages::Texts;
-use crate::{acts, ahead, planning, quotas, score, song, system, threads};
+use crate::{acts, ahead, planning, quotas, score, song, system, threads, voice};
 
 /// What is seen beside the chat.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -269,7 +269,11 @@ impl Window {
             system::play(Vec::new());
         }
         let melody = if is_folded { Vec::new() } else { score::melody(parts, &shown.turns) };
-        if self.singing.is_some() {
+        if voice::reading().is_some() {
+            if icons::ghost(ui, &sky, Some(Icon::Stop), texts.get("read_stop"), true).clicked() {
+                voice::stop();
+            }
+        } else if self.singing.is_some() {
             ui.ctx().request_repaint_after(Duration::from_millis(40));
             if icons::ghost(ui, &sky, Some(Icon::Stop), texts.get("listen_stop"), true).clicked() {
                 self.singing = None;

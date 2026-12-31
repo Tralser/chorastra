@@ -26,6 +26,7 @@ use crate::server::live::Live;
 use crate::server::readiness::LocalReadiness;
 use crate::session::Session;
 use crate::system;
+use crate::voice;
 
 const EVERY: Duration = Duration::from_millis(1200);
 /// While somebody answers, what they write is read more often.
@@ -396,6 +397,8 @@ pub struct Bell {
     pub tells: AtomicBool,
     /// With the note of whoever answered.
     pub sings: AtomicBool,
+    /// Read the answers of the open chat aloud.
+    pub reads: AtomicBool,
     /// The window had the keyboard the last time that it was drawn, which it is not while it is minimized.
     pub is_here: AtomicBool,
     pressed: Mutex<Option<(String, String)>>,
@@ -408,7 +411,7 @@ impl Bell {
     }
 
     fn is_on(&self) -> bool {
-        self.tells.load(Ordering::Relaxed) || self.sings.load(Ordering::Relaxed)
+        [&self.tells, &self.sings, &self.reads].iter().any(|one| one.load(Ordering::Relaxed))
     }
 
     /// Tell what is not being done any more.
@@ -417,7 +420,16 @@ impl Bell {
         if ended.is_empty() {
             return;
         }
-        if self.sings.load(Ordering::Relaxed) {
+        if self.reads.load(Ordering::Relaxed) {
+            // Only what was asked in the chat that is seen, and one after another is too much: the first answer.
+            let turn = shown.turns.iter().find(|turn| turn.is_question && ended.iter().any(|one| one.task == turn.id));
+            if let Some(answer) = turn.and_then(|turn| turn.answers.iter().find(|answer| !answer.said.is_empty())) {
+                let wake = wake.clone();
+                voice::read(&answer.id, &answer.said, &answer.provider, move || wake());
+            }
+        }
+        // A note would end what is being read.
+        if self.sings.load(Ordering::Relaxed) && voice::reading().is_none() {
             let lines = crate::score::cast(texts, shown);
             let line = |who: &str| lines.iter().position(|part| part.name == who).map_or(2, |at| crate::score::line_of(at, lines.len()));
             let notes: Vec<_> = ended.iter().enumerate().map(|(at, one)| (line(&one.who), at as f32 * 0.12)).collect();

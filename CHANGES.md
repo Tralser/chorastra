@@ -44,6 +44,7 @@
 
 ### Project memory and context
 
+- Hear an answer: **Read aloud** in its menu, or every answer of the open chat with an option in the settings. Each AI has its own voice, and code is left out. The voices are those of Windows, so nothing leaves the computer and nothing is spent.
 - Attach or paste a long log and only what matters goes: the strange lines with what was around them, and of the ones that repeat, the first, the last, the highest and how many there were. A long JSON file goes without its empty space. Name some lines (`app.log:100-200`) to send them as they are.
 - Answers say each thing once: no summary at the end, no tests or alternatives that nobody asked for.
 - Say how something has to be done with a skill: choose one under the message or write `@skill:review`. Only the one you name is sent. Six come with Chorastra, you can write yours in the settings, and the ones you already have in `.agents/skills`, `.claude/skills` and `.gemini/skills` work too.

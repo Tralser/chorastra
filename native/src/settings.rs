@@ -16,6 +16,7 @@ use crate::look::{self, SKIES, Sky};
 use crate::messages::Texts;
 use crate::project::{View, heading, kind_of, proposal, row, set};
 use crate::score::{decimal, draw_note, moment, name_of};
+use crate::voice;
 
 const COLUMN: f32 = 740.0;
 const LANGUAGES: [(&str, &str); 2] = [("en", "english"), ("es", "spanish")];
@@ -25,6 +26,7 @@ const OLLAMA_PAGE: &str = "https://ollama.com/download";
 /// What the window remembers of how it tells that something ended.
 pub const TELLS: &str = "tells";
 pub const SINGS: &str = "sings";
+pub const READS: &str = "reads";
 
 pub enum Act {
     /// Change something of the program, or look again at what there is.
@@ -466,7 +468,10 @@ pub fn notices(ui: &mut Ui, view: &View, is_on: &impl Fn(&str) -> bool) -> Optio
     let texts = view.texts;
     set(ui, view.sky, texts.get("notifications"), |ui| {
         let mut act = None;
-        for (name, label) in [(TELLS, "notify_from_afar"), (SINGS, "sing_when_done")] {
+        for (name, label) in [(TELLS, "notify_from_afar"), (SINGS, "sing_when_done"), (READS, "read_when_done")] {
+            if name == READS && !voice::HAS_VOICES {
+                continue;
+            }
             let mut is_kept = is_on(name);
             if look::check(ui, view.sky, &mut is_kept, texts.get(label)).changed() {
                 act = Some(Act::Keep(name, is_kept));

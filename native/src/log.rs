@@ -15,7 +15,7 @@ use crate::groups::{self, Pick};
 use crate::icons::{self, Icon};
 use crate::look::{self, Sky};
 use crate::reviews::Decision;
-use crate::{planning, project, prose, score};
+use crate::{planning, project, prose, score, voice};
 
 /// The column of the hours.
 const HOURS: f32 = 58.0;
@@ -243,6 +243,12 @@ impl Window {
                 self.act(About::Other, move |home| acts::judge(home, &task, attempt.as_deref(), is_good));
             }
             Heard::Copy => ui.output_mut(|output| output.copied_text.clone_from(&answer.said)),
+            Heard::Aloud if voice::reading().as_ref() == Some(&answer.id) => voice::stop(),
+            Heard::Aloud => {
+                let ctx = ui.ctx().clone();
+                self.singing = None;
+                voice::read(&answer.id, &answer.said, &answer.provider, move || ctx.request_repaint());
+            }
             Heard::Review(by, model) => {
                 let is_accepted = !costs(shown, std::slice::from_ref(&by));
                 self.consult(open.clone(), Opinion { task: turn.id.clone(), by, model, is_critique: true }, is_accepted);
@@ -373,6 +379,7 @@ impl Window {
                 }
                 let more = menus.quiet(ui, Icon::Dots, texts.get("turn_options"), true, |ui| {
                     let copy = menus.item(ui, texts.get("copy_answer"), "").then_some(Heard::Copy);
+                    let copy = self.aloud(ui, answer).or(copy);
                     let implement = ui.menu_button(texts.get("implement_with"), |ui| menus.list(ui, ready, false));
                     let heard = implement.inner.flatten().map(|(by, _)| Heard::Implement(by)).or(copy);
                     if heard.is_some() {
@@ -385,6 +392,13 @@ impl Window {
         });
         ui.data_mut(|data| data.insert_temp(near, card.response.rect));
         heard
+    }
+
+    /// To hear an answer, and to make it stop.
+    fn aloud(&self, ui: &mut Ui, answer: &Answer) -> Option<Heard> {
+        let is_heard = voice::reading().as_ref() == Some(&answer.id);
+        let label = self.texts.get(if is_heard { "read_stop" } else { "read_aloud" });
+        (voice::HAS_VOICES && self.menus().item(ui, label, "")).then_some(Heard::Aloud)
     }
 
     /// What is being done, for how long, and what has been said until now.
@@ -512,11 +526,12 @@ impl Window {
                 let bad = menus.item(ui, texts.get("not_helpful"), "");
                 heard = (good || bad).then_some(Heard::Verdict(good));
             }
-            if said.is_some() {
+            if let Some(answer) = said {
                 ui.separator();
                 if menus.item(ui, texts.get("copy_answer"), "") {
                     heard = Some(Heard::Copy);
                 }
+                heard = self.aloud(ui, answer).or(heard);
                 if menus.item(ui, texts.get("promote_to_note"), "") {
                     heard = Some(Heard::Note);
                 }
