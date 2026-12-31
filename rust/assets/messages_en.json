@@ -3100,7 +3100,7 @@
   "unfold_score": "Expand the score",
   "listen": "Listen",
   "listen_stop": "Stop",
-  "listen_details": "Hear this chat as a melody: each model is a voice",
+  "listen_details": "Hear this chat as music: each model is a voice, and every chat has its own chords",
   "read_aloud": "Read aloud",
   "read_stop": "Stop reading",
   "read_when_done": "Read the answers of the open chat aloud",
@@ -3113,7 +3113,7 @@
   "sky_daylight_desc": "A pale glass plate with notes in ink",
   "sky_brass": "Brass",
   "sky_brass_desc": "The first Chorastra: gold at night",
-  "sing_when_done": "When an answer finishes, play the note of the model that wrote it",
+  "sing_when_done": "When an answer ends, play a few notes of the model that wrote it",
   "colophon": "In 1619 Johannes Kepler wrote a melody for each planet and imagined them singing together. Chorastra borrows the idea: your models are the voices and each chat is their score. Every project has its own constellation, drawn from its name.",
   "weekday_names": "Monday Tuesday Wednesday Thursday Friday Saturday Sunday",
   "month_names": "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec",
@@ -3270,5 +3270,6 @@
   "deal_accept": "It's a deal",
   "deal_accept_hint": "{who} does the work in a copy, and then Chorastra runs these checks on this computer. If any fails, {who} tries once more.",
   "deal_code": "See the code",
-  "deal_err_number": "There is no check {number} to leave out."
+  "deal_err_number": "There is no check {number} to leave out.",
+  "chat_music": "Music of the chats, with the Listen button"
 }

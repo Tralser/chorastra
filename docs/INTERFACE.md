@@ -37,7 +37,9 @@ that way:
   the buttons **Set as orchestrator** and **Answer next**.
 - **Listen** plays the chat as music. A soft choir holds a chord that changes every four turns, and each answer is a note
   of that chord, higher or lower for each model, which rings longer when the answer is long. Several answers to one
-  question open as a harp, and the end always comes home. The sound is made in the window, and nothing is downloaded.
+  question open as a harp, and the end always comes home. Every chat has its own key, chords and way of moving, so it
+  always sounds like itself. The sound is made in the window, and nothing is downloaded. **Settings → Chorastra** can take
+  the music away.
 - The **orchestrator** button under the score changes who orchestrates in one click.
 - Every project has its own constellation, drawn from its name. The same name always gives the same stars.
 

@@ -27,6 +27,8 @@ const OLLAMA_PAGE: &str = "https://ollama.com/download";
 pub const TELLS: &str = "tells";
 pub const SINGS: &str = "sings";
 pub const READS: &str = "reads";
+/// Without the music of the chats, which is there until the user takes it away.
+pub const MUTE: &str = "mute";
 /// Whether it stays beside the clock when it is closed, and the keys that bring it.
 pub const STAYS: &str = "stays";
 pub const KEYS: &str = "keys";
@@ -571,6 +573,11 @@ fn notices(ui: &mut Ui, view: &View, is_on: &impl Fn(&str) -> bool) -> Option<Ac
             if look::check(ui, view.sky, &mut is_kept, texts.get(label)).changed() {
                 act = Some(Act::Keep(name, is_kept));
             }
+        }
+        let mut has_music = !is_on(MUTE);
+        let music = look::check(ui, view.sky, &mut has_music, texts.get("chat_music"));
+        if music.on_hover_text(texts.get("listen_details")).changed() {
+            act = Some(Act::Keep(MUTE, !has_music));
         }
         act
     })

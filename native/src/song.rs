@@ -22,7 +22,7 @@ struct Chord {
     tones: [u8; 4],
 }
 
-/// In D major. The last one asks for the first one.
+/// In D major. The first one is home, and the last one asks for it.
 const CHORDS: [Chord; 8] = [
     Chord { choir: [38, 50, 57, 66], tones: [2, 4, 6, 9] },  // D with its ninth
     Chord { choir: [35, 47, 54, 62], tones: [11, 2, 6, 9] }, // B minor seventh
@@ -35,8 +35,12 @@ const CHORDS: [Chord; 8] = [
 ];
 /// The turns that a chord lasts.
 const BAR: usize = 4;
+/// The orders of the chords. All of them leave home and ask for it at the end.
+const WAYS: [[usize; 8]; 4] = [[0, 1, 2, 3, 4, 5, 6, 7], [0, 2, 1, 3, 0, 4, 5, 7], [0, 4, 2, 6, 1, 5, 6, 7], [0, 5, 4, 1, 2, 0, 6, 3]];
 /// How a voice moves around its height, in semitones: it rises and comes back, as somebody who sings.
-const PATH: [i32; 8] = [0, 4, 7, 12, 9, 5, 7, 2];
+const PATHS: [[i32; 8]; 4] = [[0, 4, 7, 12, 9, 5, 7, 2], [7, 4, 0, 5, 9, 12, 7, 4], [0, 7, 5, 9, 4, 12, 9, 2], [4, 0, 7, 9, 12, 7, 2, 5]];
+/// The keys, in semitones from D. Further away the bass would be too low, or the harp too sharp.
+const KEYS: [i32; 8] = [0, 3, -2, 5, 1, 4, -1, 2];
 /// The rolled chord that ends a song, from the bottom up.
 const LAST: [u8; 7] = [50, 57, 62, 66, 69, 76, 81];
 
@@ -45,6 +49,29 @@ const RATE: usize = 44_100;
 const TAIL: f32 = 6.0;
 /// The loudest sample of a song.
 const PEAK: f32 = 0.5;
+
+/// What makes the music of a chat its own. It comes from its name, so a chat always sounds like itself.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Mood {
+    way: usize,
+    path: usize,
+    key: i32,
+}
+
+impl Mood {
+    fn of(chat: &str) -> Self {
+        let mixed = chat.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |mixed, byte| (mixed ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3));
+        // The last letters have to change all of it, because the names of two chats may only differ there.
+        let mixed = (mixed ^ (mixed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        let mixed = (mixed ^ (mixed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        let pick = |from: u32, many: usize| (mixed >> from) as usize % many;
+        Mood { way: pick(20, WAYS.len()), path: pick(33, PATHS.len()), key: KEYS[pick(46, KEYS.len())] }
+    }
+
+    fn chord(self, bar: usize) -> &'static Chord {
+        &CHORDS[WAYS[self.way][bar % 8]]
+    }
+}
 
 /// The time between two turns, in seconds. A long chat goes a little faster.
 pub fn beat(columns: usize) -> f32 {
@@ -63,12 +90,12 @@ pub fn seconds(notes: &[Note]) -> f32 {
 }
 
 /// The height of each note, in the same order.
-fn heights(notes: &[Note]) -> Vec<u8> {
+fn heights(mood: Mood, notes: &[Note]) -> Vec<u8> {
     let mut told: Vec<(usize, u8)> = Vec::new();
     for note in notes {
         let nth = notes[..told.len()].iter().filter(|one| one.line == note.line).count();
-        let center = 76 - 5 * note.line.min(6) as i32 + PATH[nth % PATH.len()];
-        let tones = CHORDS[note.column / BAR % CHORDS.len()].tones;
+        let center = 76 - 5 * note.line.min(6) as i32 + PATHS[mood.path][nth % 8];
+        let tones = mood.chord(note.column / BAR).tones;
         let is_near = |height: u8| told.iter().any(|(column, other)| *column == note.column && other.abs_diff(height) < 3);
         let free = (45_u8..=90).filter(|height| tones.contains(&(height % 12)) && !is_near(*height));
         let height = free.min_by_key(|height| (i32::from(*height) - center).abs()).unwrap_or(62);
@@ -78,18 +105,19 @@ fn heights(notes: &[Note]) -> Vec<u8> {
 }
 
 /// The music of some notes as a WAV, with the ones of a turn together. The last chord is always the one of home.
-pub fn song(notes: &[Note]) -> Vec<u8> {
+pub fn song(chat: &str, notes: &[Note]) -> Vec<u8> {
+    let mood = Mood::of(chat);
     let columns = columns(notes);
     let beat = beat(columns);
-    let mut sound = Sound::new(seconds(notes));
+    let mut sound = Sound::new(seconds(notes), mood.key);
     let end = columns as f32 * beat;
     for (bar, start) in (0..columns).step_by(BAR).enumerate() {
-        let chord = &CHORDS[bar % CHORDS.len()];
+        let chord = mood.chord(bar);
         let start = start as f32 * beat;
         sound.pad(chord, start, (start + BAR as f32 * beat).min(end) - start);
     }
     let mut nth = 0;
-    for (at, (note, height)) in notes.iter().zip(heights(notes)).enumerate() {
+    for (at, (note, height)) in notes.iter().zip(heights(mood, notes)).enumerate() {
         nth = if at > 0 && notes[at - 1].column == note.column { nth + 1 } else { 0 };
         // The ones of a turn follow each other, as the strings of a harp. The first one of a chord is a little stronger.
         let start = note.column as f32 * beat + nth as f32 * 0.09;
@@ -111,7 +139,7 @@ pub fn song(notes: &[Note]) -> Vec<u8> {
 
 /// What is heard when somebody ends: three notes that open upwards from the height of each voice.
 pub fn chime(lines: &[usize]) -> Vec<u8> {
-    let mut sound = Sound::new(if lines.is_empty() { 0.0 } else { 3.2 + lines.len() as f32 * 0.2 });
+    let mut sound = Sound::new(if lines.is_empty() { 0.0 } else { 3.2 + lines.len() as f32 * 0.2 }, 0);
     for (at, line) in lines.iter().enumerate() {
         let tones = CHORDS[0].tones;
         let mut height = 74 - 5 * (*line).min(6) as u8;
@@ -122,10 +150,6 @@ pub fn chime(lines: &[usize]) -> Vec<u8> {
         }
     }
     sound.wav()
-}
-
-fn tone(height: u8) -> f32 {
-    440.0 * ((f32::from(height) - 69.0) / 12.0).exp2()
 }
 
 /// A pure tone, found by turning a point around a circle, which is much faster than a sine for each sample.
@@ -151,12 +175,18 @@ impl Turning {
 struct Sound {
     near: Vec<[f32; 2]>,
     hall: Vec<[f32; 2]>,
+    /// How far everything is moved, in semitones.
+    key: i32,
 }
 
 impl Sound {
-    fn new(seconds: f32) -> Self {
+    fn new(seconds: f32, key: i32) -> Self {
         let empty = vec![[0.0; 2]; (seconds * RATE as f32) as usize];
-        Sound { near: empty.clone(), hall: empty }
+        Sound { near: empty.clone(), hall: empty, key }
+    }
+
+    fn tone(&self, height: u8) -> f32 {
+        440.0 * ((i32::from(height) + self.key - 69) as f32 / 12.0).exp2()
     }
 
     fn part(&mut self, start: f32, seconds: f32) -> impl Iterator<Item = (&mut [f32; 2], &mut [f32; 2])> {
@@ -173,8 +203,8 @@ impl Sound {
         let [left, right] = [(1.0 - side) * FRAC_PI_2 / 2.0, (1.0 + side) * FRAC_PI_2 / 2.0].map(f32::sin);
         // How many times the tone, how loud and how short.
         for (times, loud, short) in [(1.0, 1.0, 1.0), (2.0, 0.28 + 0.2 * size, 1.7), (3.0, 0.1, 2.6), (4.0, 0.05, 3.6)] {
-            let mut one = Turning::new(tone(height) * times, 0.0);
-            let mut other = Turning::new(tone(height) * times * 1.0012, 1.0);
+            let mut one = Turning::new(self.tone(height) * times, 0.0);
+            let mut other = Turning::new(self.tone(height) * times * 1.0012, 1.0);
             let (mut now, fall) = (strength * loud, (-short / (life * RATE as f32)).exp());
             let whole = life * 5.0 / short;
             let samples = whole * RATE as f32;
@@ -205,7 +235,7 @@ impl Sound {
             for (away, side) in [(1.0, 0.5), (1.0023, 0.15), (0.9978, 0.85)] {
                 for (times, part) in [(1.0, 1.0), (2.0, 0.22), (3.0, 0.07)] {
                     let phase = (at as f32 * 2.4 + side * 7.0) % TAU;
-                    let mut wave = Turning::new(tone(height) * times * away, phase);
+                    let mut wave = Turning::new(self.tone(height) * times * away, phase);
                     for (sample, (near, hall)) in self.part(start, lasts + GOES).enumerate() {
                         let now = sample as f32 / RATE as f32;
                         let ease = (now / COMES).min(1.0) * ((lasts + GOES - now) / GOES).clamp(0.0, 1.0);
@@ -284,7 +314,7 @@ mod tests {
 
     #[test]
     fn a_song_is_a_whole_wav_that_is_not_too_loud() {
-        for wav in [song(&chat(&[&[0, 3], &[1]])), chime(&[2, 9])] {
+        for wav in [song("one", &chat(&[&[0, 3], &[1]])), chime(&[2, 9])] {
             let size = |at: usize| u32::from_le_bytes(wav[at..at + 4].try_into().unwrap()) as usize;
             assert_eq!((&wav[..4], size(4) + 8, size(40) + 44), (&b"RIFF"[..], wav.len(), wav.len()));
             let samples: Vec<i16> = wav[44..].chunks(2).map(|two| i16::from_le_bytes([two[0], two[1]])).collect();
@@ -293,7 +323,7 @@ mod tests {
             // It neither clicks at the start nor at the end.
             assert!(samples[0].abs() < 50 && samples.last().unwrap().abs() < 50);
         }
-        assert_eq!((song(&[]).len(), chime(&[]).len()), (44, 44));
+        assert_eq!((song("one", &[]).len(), chime(&[]).len()), (44, 44));
     }
 
     #[test]
@@ -306,30 +336,43 @@ mod tests {
         }
         let lines: Vec<&[usize]> = [&[2][..], &[2], &[0, 1, 2, 3, 4], &[4], &[2, 2, 2], &[0]].into_iter().cycle().take(90).collect();
         let notes = chat(&lines);
-        let heights = heights(&notes);
-        for (note, height) in notes.iter().zip(&heights) {
-            assert!(CHORDS[note.column / BAR % 8].tones.contains(&(height % 12)));
-        }
-        for (at, note) in notes.iter().enumerate() {
-            let same = |other: usize| notes[other].column == note.column;
-            assert!((0..at).filter(|other| same(*other)).all(|other| heights[other].abs_diff(heights[at]) > 2));
+        for (way, path) in (0..4).flat_map(|way| (0..4).map(move |path| (way, path))) {
+            let mood = Mood { way, path, key: 0 };
+            let heights = heights(mood, &notes);
+            for (at, (note, height)) in notes.iter().zip(&heights).enumerate() {
+                assert!(mood.chord(note.column / BAR).tones.contains(&(height % 12)));
+                let mut before = (0..at).filter(|other| notes[*other].column == note.column);
+                assert!(before.all(|other| heights[other].abs_diff(*height) > 2));
+            }
         }
     }
 
     #[test]
+    fn every_chat_has_its_music_and_keeps_it() {
+        let moods: Vec<Mood> = (0..40).map(|at| Mood::of(&format!("garden/chat-{at}"))).collect();
+        assert_eq!(moods[7], Mood::of("garden/chat-7"));
+        let different = moods.iter().enumerate().filter(|(at, mood)| !moods[..*at].contains(mood)).count();
+        assert!(different > 25, "{different}");
+        // They go home at the end, and do not stay in a chord.
+        assert!(WAYS.iter().all(|way| way[0] == 0 && [3, 7].contains(&way[7]) && way.windows(2).all(|two| two[0] != two[1])));
+    }
+
+    #[test]
     fn a_voice_alone_sings_and_does_not_repeat_itself() {
-        let heights = heights(&chat(&[&[2_usize][..]; 16]));
-        let repeated = heights.windows(2).filter(|two| two[0] == two[1]).count();
-        assert!(repeated <= 2, "{heights:?}");
-        // The highest line is above the lowest one.
-        let both = super::heights(&chat(&[&[0, 4]]));
-        assert!(both[0] > both[1] + 7, "{both:?}");
+        for path in 0..4 {
+            let mood = Mood { way: path, path, key: 0 };
+            let alone = heights(mood, &chat(&[&[2_usize][..]; 16]));
+            assert!(alone.windows(2).filter(|two| two[0] == two[1]).count() <= 3, "{alone:?}");
+            // The highest line is above the lowest one.
+            let both = heights(mood, &chat(&[&[0, 4]]));
+            assert!(both[0] > both[1] + 7, "{both:?}");
+        }
     }
 
     #[test]
     fn a_long_chat_goes_faster() {
         assert!(beat(1) > beat(100) && beat(100) > beat(200) && seconds(&[]) == 0.0);
         let notes = chat(&[&[2_usize][..]; 3]);
-        assert!((seconds(&notes) - (song(&notes).len() - 44) as f32 / (RATE * 4) as f32).abs() < 0.01);
+        assert!((seconds(&notes) - (song("one", &notes).len() - 44) as f32 / (RATE * 4) as f32).abs() < 0.01);
     }
 }

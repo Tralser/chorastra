@@ -1176,6 +1176,12 @@ impl Window {
                 self.kept.keep(settings::STAYS, is_on);
                 tray::settle(is_on, self.kept.word(settings::KEYS));
             }
+            settings::Act::Keep(settings::MUTE, is_on) => {
+                self.kept.keep(settings::MUTE, is_on);
+                if is_on && self.singing.take().is_some() {
+                    system::play(Vec::new());
+                }
+            }
             settings::Act::Keep(name, is_on) => {
                 self.kept.keep(name, is_on);
                 let bell = &self.reader.bell;
