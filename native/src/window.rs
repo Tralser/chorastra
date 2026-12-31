@@ -28,6 +28,7 @@ use crate::look::{self, SKIES, Sky};
 use crate::menus::Menus;
 use crate::messages::Texts;
 use crate::palette::{self, Palette};
+use crate::phone::Phones;
 use crate::planning::Planning;
 use crate::project::{self, Page, View};
 use crate::quotas::Quotas;
@@ -283,6 +284,7 @@ struct Window {
     shrinking: ((String, String), Shrinking),
     summaries: Arc<CompactionState>,
     program: Settings,
+    phones: Option<Arc<Phones>>,
     kept: Kept,
     /// What was kept of each message that is not sent, and when.
     written: HashMap<(String, String), Kepts>,
@@ -326,7 +328,9 @@ pub fn open() -> eframe::Result {
         reader.bell.tells.store(kept.is_on(settings::TELLS), Ordering::Relaxed);
         reader.bell.sings.store(kept.is_on(settings::SINGS), Ordering::Relaxed);
         reader.bell.reads.store(kept.is_on(settings::READS), Ordering::Relaxed);
-        Ok(Box::new(Window::new(reader, texts, sky, kept)))
+        let ctx = creation.egui_ctx.clone();
+        let phones = Phones::start(reader.far(), move || ctx.request_repaint());
+        Ok(Box::new(Window { phones: Some(phones), ..Window::new(reader, texts, sky, kept) }))
     };
     eframe::run_native("chorastra-native", options, Box::new(made))
 }
@@ -440,6 +444,7 @@ impl Window {
             summaries: Arc::default(),
             kept,
             program: Settings::default(),
+            phones: None,
             written: HashMap::new(),
             written_at: Instant::now(),
             sheet: None,
@@ -765,7 +770,7 @@ impl Window {
 
     /// The same with something already written.
     fn start_chat_with(&mut self, ctx: &egui::Context, project: &str, shown: &Shown, text: String) {
-        let session = free_name(&new_name(), project, shown.chats.iter().chain(&shown.away));
+        let session = new_chat(project, shown);
         self.go(ctx, project, &session);
         look::focus(ctx, composer::field());
         if !text.is_empty() {
@@ -797,7 +802,7 @@ impl Window {
         self.close_page();
         self.hall = None;
         let shown = self.reader.shown();
-        let next = free_name(&new_name(), project, shown.chats.iter().chain(&shown.away));
+        let next = new_chat(project, &shown);
         let mut page = Page::new(project, next);
         page.home.folder = self.kept.folder(project);
         let has_folder = page.home.folder.is_some();
@@ -1215,7 +1220,7 @@ impl Window {
                 None => {}
             },
             Some(Hall::Welcome) => {
-                let view = View { sky: &self.sky, texts: self.texts, shown, locals: &locals, project: "" };
+                let view = View { sky: &self.sky, texts: self.texts, shown, locals: &locals, project: "", phones: self.phones.as_ref() };
                 if let Some(act) = self.program.show(ui, &view) {
                     self.set_program(&ui.ctx().clone(), act, shown);
                 }
@@ -1245,7 +1250,7 @@ impl Window {
         let Some(page) = &mut self.page else { return };
         let margin = ((ui.available_width() - COLUMN) / 2.0).max(26.0);
         let project = page.project.clone();
-        let view = View { sky: &self.sky, texts: self.texts, shown, locals: &locals, project: &project };
+        let view = View { sky: &self.sky, texts: self.texts, shown, locals: &locals, project: &project, phones: self.phones.as_ref() };
         let act = page.show(ui, &view, margin, &mut self.program, |name| self.kept.is_on(name));
         match act {
             Some(project::Act::Change(change)) => self.change(&project, change),
@@ -1695,6 +1700,11 @@ fn readers<'a>(turn: &Turn, voices: &'a [Voice]) -> Vec<&'a Voice> {
 /// A chat is named after the moment it starts, until it has a title.
 fn new_name() -> String {
     crate::clock::plain_minute(crate::clock::now()).unwrap_or_default()
+}
+
+/// The name of a chat that starts now.
+pub fn new_chat(project: &str, shown: &Shown) -> String {
+    free_name(&new_name(), project, shown.chats.iter().chain(&shown.away))
 }
 
 /// The name, with a number when the project already has a chat with it.

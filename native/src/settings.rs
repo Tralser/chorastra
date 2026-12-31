@@ -2,8 +2,8 @@
 //! new user starts here, with what is needed to ask the first question at the top.
 
 use eframe::egui::{
-    Align, Button, CollapsingHeader, CursorIcon, Frame, Label, Layout, Margin, Painter, Rect, RichText, Rounding, ScrollArea, Sense,
-    Stroke, Ui, WidgetInfo, WidgetType, pos2, vec2,
+    Align, Button, CollapsingHeader, Color32, CursorIcon, Frame, Label, Layout, Margin, Painter, Rect, RichText, Rounding, ScrollArea,
+    Sense, Stroke, Ui, WidgetInfo, WidgetType, pos2, vec2,
 };
 use serde_json::{Value, json};
 
@@ -15,7 +15,7 @@ use crate::icons;
 use crate::look::{self, SKIES, Sky};
 use crate::messages::Texts;
 use crate::project::{View, heading, kind_of, proposal, row, set};
-use crate::score::{decimal, draw_note, moment, name_of};
+use crate::score::{ago, decimal, draw_note, moment, name_of};
 use crate::{tray, voice};
 
 const COLUMN: f32 = 740.0;
@@ -192,6 +192,7 @@ impl Settings {
             ui.label(RichText::new(crate::place::version()).font(look::text(15.0)).color(sky.muted));
         });
         act = act.or(next).or(notices(ui, view, is_on)).or(afar(ui, view, is_on));
+        phones(ui, view);
         ui.add_space(20.0);
         act = act.or(skies(ui, view));
         ui.add_space(26.0);
@@ -496,6 +497,67 @@ fn afar(ui: &mut Ui, view: &View, is_on: &impl Fn(&str) -> bool) -> Option<Act> 
     act
 }
 
+/// The phones that can call, and the code to connect another.
+fn phones(ui: &mut Ui, view: &View) {
+    let (sky, texts) = (view.sky, view.texts);
+    let Some(phones) = view.phones else { return };
+    let small = |text: String| RichText::new(text).font(look::text(13.5)).color(sky.muted);
+    set(ui, sky, texts.get("phone"), |ui| {
+        ui.label(RichText::new(texts.get("phone_about")).font(look::text(15.0)));
+        let now = crate::clock::now();
+        for phone in phones.list() {
+            row(ui, sky, |ui| {
+                if ui.add(look::pill(sky, texts.get("phone_forget"))).clicked() {
+                    phones.forget(&phone.id());
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                    ui.label(RichText::new(&phone.name).font(look::text(15.0)));
+                    ui.label(small(texts.with("phone_seen", &[("when", &ago(texts, phone.last, now))])));
+                });
+            });
+        }
+        if let Some(why) = phones.trouble() {
+            ui.label(RichText::new(why).color(sky.bad));
+        }
+        ui.add_space(6.0);
+        let Some(invite) = phones.invite() else {
+            if ui.add(look::pill(sky, texts.get("phone_connect"))).clicked() {
+                phones.open();
+            }
+            return;
+        };
+        ui.label(RichText::new(texts.get("phone_scan")).font(look::text(15.0)));
+        ui.add_space(4.0);
+        draw_code(ui, &invite.link);
+        ui.add_space(4.0);
+        ui.label(small(texts.with("phone_scan_left", &[("seconds", &invite.left().as_secs().to_string())])));
+        ui.add(Label::new(small(texts.get("phone_firewall").to_owned())).wrap());
+        if ui.add(look::pill(sky, texts.get("phone_cancel"))).clicked() {
+            phones.close();
+        }
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+    });
+}
+
+/// A code that a camera reads. It is always dark on white, whatever the sky, because some cameras read nothing else.
+fn draw_code(ui: &mut Ui, link: &str) {
+    const SIDE: f32 = 230.0;
+    let Ok(code) = qrcode::QrCode::with_error_correction_level(link, qrcode::EcLevel::M) else { return };
+    let count = code.width();
+    // Whole pixels, so that no line is left between two squares.
+    let pixels = ui.ctx().pixels_per_point();
+    let each = (SIDE * pixels / (count + 8) as f32).floor() / pixels;
+    let (place, _) = ui.allocate_exact_size(vec2(each, each) * (count + 8) as f32, Sense::hover());
+    ui.painter().rect_filled(place, Rounding::same(6.0), Color32::WHITE);
+    let from = ((place.center() - vec2(each, each) * (count as f32 / 2.0)) * pixels).round() / pixels;
+    for (at, color) in code.to_colors().into_iter().enumerate() {
+        if color == qrcode::Color::Dark {
+            let corner = from + vec2((at % count) as f32, (at / count) as f32) * each;
+            ui.painter().rect_filled(Rect::from_min_size(corner, vec2(each, each)), Rounding::ZERO, Color32::BLACK);
+        }
+    }
+}
+
 /// How the window tells that something ended.
 fn notices(ui: &mut Ui, view: &View, is_on: &impl Fn(&str) -> bool) -> Option<Act> {
     let texts = view.texts;
@@ -619,7 +681,7 @@ mod tests {
         ]);
         let mut settings = Settings { is_open: true, ..Settings::default() };
         for (language, detected) in [("en", json!([])), ("es", json!(["a", "b"]))] {
-            let view = View { sky: &SKIES[1], texts: Texts::of(language), shown: &shown, locals: &[], project: "" };
+            let view = View { sky: &SKIES[1], texts: Texts::of(language), shown: &shown, locals: &[], project: "", phones: None };
             settings.receive(
                 Part::Setup,
                 Ok(json!({"language": language, "clients": clients, "local": [], "detected": detected, "ready": []})),

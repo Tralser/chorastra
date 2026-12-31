@@ -246,7 +246,13 @@ fn texts(home: &Path) -> &'static Texts {
 }
 
 fn told<T>(home: &Path, answer: ApiAnswer<T>) -> Result<T, String> {
-    answer.map_err(|why| why.why(texts(home)))
+    answer.map_err(|why| the_reason(&why.why(texts(home))).to_owned())
+}
+
+/// Without the mark and the word that a terminal puts before it.
+fn the_reason(why: &str) -> &str {
+    let why = why.trim();
+    why.strip_prefix("✗ ").and_then(|why| why.split_once("  ")).map_or(why, |(_, reason)| reason.trim_start())
 }
 
 /// Send a question. It goes on by itself, also when the window closes; the answer here is whether it was accepted.
@@ -1182,6 +1188,13 @@ mod tests {
     }
 
     /// The steps of a plan run only once they are accepted, and an answer gets its verdict.
+    #[test]
+    fn a_reason_comes_without_the_marks_of_a_terminal() {
+        assert_eq!(the_reason("  ✗ rejected  No eligible provider: it is off"), "No eligible provider: it is off");
+        assert_eq!(the_reason("✗ it is off"), "✗ it is off");
+        assert_eq!(the_reason(" two  words "), "two  words");
+    }
+
     #[test]
     #[ignore = "CHORASTRA_TEST_COMMAND has to name the program that sends"]
     fn a_plan_waits_for_the_user_and_then_does_its_steps() {

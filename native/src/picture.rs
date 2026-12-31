@@ -15,6 +15,7 @@ use crate::data::Reader;
 use crate::kept::Kept;
 use crate::look::{self, SKIES};
 use crate::messages::Texts;
+use crate::phone::Phones;
 
 type Texture = ([usize; 2], Vec<Color32>);
 
@@ -144,8 +145,10 @@ fn draw() {
     look::letters(&ctx);
     let texts = Texts::of(crate::config::language(&home));
     SKIES[0].wear(&ctx);
+    let reader = Reader::start(home, || {});
+    let phones = Phones::start(reader.far(), || {});
     let mut screen = Screen {
-        window: Window::new(Reader::start(home, || {}), texts, SKIES[0], kept),
+        window: Window { phones: Some(phones), ..Window::new(reader, texts, SKIES[0], kept) },
         ctx,
         size: vec2(1300.0, 860.0),
         time: 0.0,

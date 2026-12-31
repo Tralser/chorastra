@@ -152,7 +152,8 @@ Agents are where it adds up, because a client resends the conversation at every 
 needs on your computer, asks for the whole edit, usually in one or two calls, and applies it to the isolated copy itself. The
 same six jobs in 38 files of real code, done twice by Codex alone and twice by Codex inside Chorastra, all came out right:
 Chorastra read 81 % fewer tokens (36 % fewer counting repeated ones at a tenth), wrote 66 % fewer and took 55 % less time.
-[Repeat it](docs/TOKEN_USAGE.md#the-same-jobs-with-codex-alone-and-with-chorastra) with your own account.
+[Repeat it](docs/TOKEN_USAGE.md#the-same-jobs-with-codex-alone-and-with-chorastra) with your own account. In
+smaller edits measured before, one call took Claude from about 26,700 input tokens to 2,400, and Gemini from about 65,600 to 14,600.
 
 Questions about a project add up the same way. On five questions about this repository, Codex working by itself read
 539,000 input tokens; through Chorastra, which sent the lines that mattered and the ones Codex asked for, it read 132,000.
@@ -189,6 +190,9 @@ Chromium or Brave, and `chorastra ui --open` uses the usual browser.
 installer on every change, installs it, tests it, and keeps it as a downloadable artifact. It needs neither Rust nor
 administrator rights. To build your own, run `python packaging/windows/build.py` and compile
 `packaging/windows/chorastra.iss` with [Inno Setup](https://jrsoftware.org/isinfo.php).
+
+**Your phone.** Ask from an [Android app](docs/PHONE.md) and get the answer on your phone, also with the app closed. Your computer does the
+work, over an encrypted connection with nobody in between. Build it with `python packaging/android/build.py`.
 
 Your data and `config.json` are stored in `%LOCALAPPDATA%\Chorastra` on Windows or `~/.local/share/chorastra` on Linux,
 where an absolute `XDG_DATA_HOME` takes precedence. Set `CHORASTRA_HOME` to choose a different folder. A program that
@@ -330,8 +334,8 @@ Existing Spanish command aliases such as `agente`, `ajustes`, and `consumo` stil
   changes can be undone.
 - **Spending has brakes.** Chorastra keeps a 5% quota reserve and allows up to 15 paid calls in 10 minutes. You can
   change both.
-- **Private by design.** There is no Chorastra server and no telemetry. The native window opens no port, the page
-  listens only on your own machine, and history stays in a local SQLite file. A prompt goes only to the provider you send it to.
+- **Private by design.** There is no Chorastra server and no telemetry. The native window opens no port until you
+  connect [your phone](docs/PHONE.md), the page listens only on your own machine, and history stays in a local SQLite file. A prompt goes only to the provider you send it to.
 - **Work data stays local.** Anything you mark as `work` is never sent to a personal paid plan.
 - **A refusal is final.** If a provider declines a request on policy or safety grounds, Chorastra stops there and
   tells you. It never sends the same request to another provider to get around it.
@@ -461,6 +465,7 @@ Use `-p fake-a` to try the flow without a real provider. Repeat `--var FIELD=VAL
 | [Native window](native/README.md) | What the window does and how to build it |
 | [App guide](docs/APP_GUIDE.md) | Using the app, panel by panel |
 | [Interface](docs/INTERFACE.md) | How the app maps to the CLI |
+| [Your phone](docs/PHONE.md) | The Android app: how to connect it, what it can do and how it is protected |
 | [Token usage](docs/TOKEN_USAGE.md) | What each mode costs and how it was measured |
 | [Provider policy](docs/PROVIDER_POLICY.md) | How Chorastra respects each provider's rules |
 

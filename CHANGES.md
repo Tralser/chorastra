@@ -44,6 +44,8 @@
 
 ### Project memory and context
 
+- Ask from an Android phone and get the answer there in a notice, also with the app closed, and reply from the notice. It works with as many computers as you use, talks to each one directly and encrypted, and nothing listens until you connect it.
+- A long reason why something was refused is shown whole.
 - Reach Chorastra from any program: it can stay beside the clock when its window is closed, and the keys you choose bring it and put it away. Opening it twice brings the window that was already there.
 - The settings of a project and those of all Chorastra are now apart, each in its own page.
 - Hear an answer: **Read aloud** in its menu, or every answer of the open chat with an option in the settings. Each AI has its own voice, and code is left out. The voices are those of Windows, so nothing leaves the computer and nothing is spent.

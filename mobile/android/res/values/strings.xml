@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Chorastra</string>
+    <string name="connect_title">Connect a computer</string>
+    <string name="connect_how">On the computer, open Chorastra, then Settings, Chorastra, From your phone, and point the camera at the code.</string>
+    <string name="connect">Connect</string>
+    <string name="connecting">Connecting…</string>
+    <string name="connect_sure">Only if the code is on the screen of your own computer now.\n\n%1$s</string>
+    <string name="connect_failed">It could not connect. The code serves for three minutes, and the phone has to be in the same network as the computer, or both in Tailscale. If Windows asked about the network, let Chorastra through.</string>
+    <string name="cancel">Cancel</string>
+    <string name="save">Save</string>
+    <string name="understood">Understood</string>
+    <string name="camera_needed">The camera reads the code of the computer. What it sees is not kept.</string>
+    <string name="camera_failed">The camera could not be opened.</string>
+    <string name="name_title">What do you call this computer?</string>
+    <string name="name_other">Another name</string>
+    <string name="at_home">Home</string>
+    <string name="at_work">Work</string>
+    <string name="rename">Change its name</string>
+    <string name="remove">Remove</string>
+    <string name="remove_title">Remove %1$s?</string>
+    <string name="remove_about">This phone forgets its key. Its chats stay on the computer.</string>
+    <string name="welcome">Your chorus, in your pocket</string>
+    <string name="welcome_about">See the chats of your computers and ask your AIs from here. Everything stays on each computer, and the phone talks to them directly.</string>
+    <string name="looking">Looking for %1$s…</string>
+    <string name="is_here">connected</string>
+    <string name="not_here">not found</string>
+    <string name="is_looked_for">looking for it</string>
+    <string name="lost">%1$s is not answering</string>
+    <string name="lost_about">Is it on, with Chorastra open? The phone has to be in the same network, or both in Tailscale. It keeps looking.</string>
+    <string name="connect_again">Connect it again</string>
+    <string name="waiting">Waiting for you</string>
+    <string name="working">Working</string>
+    <string name="chats">Chats</string>
+    <string name="back">Back</string>
+    <string name="in_computer">%1$s, on %2$s</string>
+    <string name="loading">Loading…</string>
+    <string name="ask_hint">Ask a question</string>
+    <string name="send">Send</string>
+    <string name="stop">Stop</string>
+    <string name="auto">Auto</string>
+    <string name="is_answering">answering</string>
+    <string name="seconds">%1$d s</string>
+    <string name="not_sent">The computer did not say whether it arrived. Look at the chat before you send it again.</string>
+    <string name="first">Ask anything</string>
+    <string name="first_about">Write below. Your computer answers, and the answer comes here even if you close the app.</string>
+    <string name="new_chat_in">New chat in %1$s</string>
+    <string name="project_title">Where does it go?</string>
+    <string name="computers">Your computers</string>
+    <string name="which_computer">Computer: %1$s. Touch to change it</string>
+    <string name="connect_other">Connect another</string>
+    <string name="change">Change</string>
+    <string name="notice_waits">While it waits</string>
+    <string name="notice_ready">Answers</string>
+    <string name="notice_waiting">Waiting for an answer</string>
+    <string name="notice_one">There is an answer</string>
+    <string name="notice_several">%1$d answers</string>
+    <string name="use_other">Use %1$s</string>
+    <string name="notice_reply">Reply</string>
+    <string name="notice_not_sent">It was not sent. Open the chat to send it.</string>
+    <string name="nobody">No AI can answer in %1$s now. Look at its Settings there.</string>
+    <plurals name="working_count">
+        <item quantity="one">%d at work</item>
+        <item quantity="other">%d at work</item>
+    </plurals>
+</resources>

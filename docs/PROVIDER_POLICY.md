@@ -33,7 +33,7 @@ companies, and their names and trademarks belong to them.
   dates can be observed (Antigravity), Chorastra derives a non-secret fingerprint from those dates and blocks
   sending if they change prematurely before renewal, until you confirm the account.
 - **Personal use stays personal.** The interface listens only on your own machine (loopback), behind a
-  per-session token. Chorastra does not resell, share or expose your subscriptions to other people or
+  per-session token. The [phones that you connect](PHONE.md) yourself reach it with a key of their own. Chorastra does not resell, share or expose your subscriptions to other people or
   services.
 - **Paid use is opt-in.** Commercial providers are disabled until you enable them. Routing work to them
   automatically needs a second, separate setting.

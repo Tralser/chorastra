@@ -402,6 +402,8 @@ pub struct Bell {
     /// The window had the keyboard the last time that it was drawn, which it is not while it is minimized.
     pub is_here: AtomicBool,
     pressed: Mutex<Option<(String, String)>>,
+    /// When a phone last looked, so that what it sees is not old because the window is hidden.
+    far: Mutex<Option<Instant>>,
 }
 
 impl Bell {
@@ -411,7 +413,11 @@ impl Bell {
     }
 
     fn is_on(&self) -> bool {
-        [&self.tells, &self.sings, &self.reads].iter().any(|one| one.load(Ordering::Relaxed))
+        self.is_far() || [&self.tells, &self.sings, &self.reads].iter().any(|one| one.load(Ordering::Relaxed))
+    }
+
+    fn is_far(&self) -> bool {
+        self.far.lock().is_ok_and(|at| at.is_some_and(|at| at.elapsed() < Duration::from_secs(60)))
     }
 
     /// Tell what is not being done any more.
@@ -509,6 +515,17 @@ impl Reader {
         let _ = self.asked.send(Some((project.to_owned(), session.to_owned())));
     }
 
+    /// The same for whoever looks from a phone.
+    pub fn far(&self) -> Far {
+        Far {
+            home: self.home.clone(),
+            shown: Arc::clone(&self.shown),
+            access: Arc::clone(&self.access),
+            bell: Arc::clone(&self.bell),
+            asked: self.asked.clone(),
+        }
+    }
+
     /// Do something in a thread of its own. Then the open chat is read again at once.
     pub fn act(&self, run: impl FnOnce(&Path) -> acts::Answer + Send + 'static) -> Receiver<acts::Answer> {
         let (said, answer) = channel();
@@ -520,6 +537,59 @@ impl Reader {
             wake();
         });
         answer
+    }
+}
+
+/// What a phone sees and does, which has nothing to do with the chat that the window has open.
+#[derive(Clone)]
+pub struct Far {
+    pub home: PathBuf,
+    shown: Arc<Mutex<Arc<Shown>>>,
+    access: Arc<AccessCache>,
+    bell: Arc<Bell>,
+    asked: Sender<Option<(String, String)>>,
+}
+
+impl Far {
+    pub fn shown(&self) -> Arc<Shown> {
+        if let Ok(mut far) = self.bell.far.lock() {
+            *far = Some(Instant::now());
+        }
+        self.shown.lock().map_or_else(|lock| Arc::clone(&lock.into_inner()), |now| Arc::clone(&now))
+    }
+
+    /// What was said in a chat, with what is being written now.
+    pub fn turns(&self, project: &str, session: &str, steps: &mut Steps) -> Result<Vec<Turn>, String> {
+        let field = |name: &str| match name {
+            "project" => Some(project.to_owned()),
+            "session" => Some(session.to_owned()),
+            _ => None,
+        };
+        let list = api::read(self, "/api/session", &field).map_err(|error| error.why(Texts::of(config::language(&self.home))))?;
+        Ok(follow(&self.home, turns_of(&list), steps))
+    }
+
+    /// Something was just done: the window reads it at once.
+    pub fn tell(&self) {
+        let _ = self.asked.send(None);
+    }
+}
+
+impl Surroundings for Far {
+    fn home(&self) -> &Path {
+        &self.home
+    }
+
+    fn news(&self) -> Arc<Value> {
+        Arc::default()
+    }
+
+    fn changed(&self, _: &Db, _: &str, _: f64) -> Option<bool> {
+        None
+    }
+
+    fn access(&self) -> &AccessCache {
+        &self.access
     }
 }
 
@@ -582,7 +652,7 @@ fn keep_reading(
 }
 
 /// How far the file of each agent was read, and the last things that it did.
-type Steps = HashMap<String, (String, Vec<String>)>;
+pub type Steps = HashMap<String, (String, Vec<String>)>;
 
 fn look(around: &Around, open: &mut Option<(String, String)>, steps: &mut Steps) -> Shown {
     let texts = Texts::of(crate::config::language(&around.home));
@@ -606,7 +676,7 @@ fn look(around: &Around, open: &mut Option<(String, String)>, steps: &mut Steps)
         *open = chats.first().map(|chat| (chat.project.clone(), chat.session.clone()));
     }
     let (turns, trouble) = match open.as_ref().map(|chat| ask("/api/session", chat)) {
-        Some(Ok(list)) => (follow(around, turns_of(&list), steps), None),
+        Some(Ok(list)) => (follow(&around.home, turns_of(&list), steps), None),
         Some(Err(why)) => (Vec::new(), Some(why)),
         None => (Vec::new(), None),
     };
@@ -728,17 +798,17 @@ pub fn templates_of(list: &Value) -> Vec<Template> {
 }
 
 /// The turns, with what those who are still answering have written until now.
-fn follow(around: &Around, mut turns: Vec<Turn>, steps: &mut Steps) -> Vec<Turn> {
+fn follow(home: &Path, mut turns: Vec<Turn>, steps: &mut Steps) -> Vec<Turn> {
     if !turns.iter().any(Turn::is_working) {
         steps.clear();
         return turns;
     }
-    let Ok(session) = api::open_session(&around.home) else { return turns };
+    let Ok(session) = api::open_session(home) else { return turns };
     let is_asked = |turn: &&mut Turn| turn.is_working() && turn.plan.is_none();
     for turn in turns.iter_mut().filter(is_asked) {
         if turn.is_agent {
             let (read, last) = steps.entry(turn.id.clone()).or_default();
-            if let Ok(new) = streams::agent(&session, &around.home, &turn.id, read) {
+            if let Ok(new) = streams::agent(&session, home, &turn.id, read) {
                 *read = new["offset"].to_string();
                 last.extend(new["lines"].as_array().into_iter().flatten().map(text));
                 last.drain(..last.len().saturating_sub(STEPS));
@@ -748,7 +818,7 @@ fn follow(around: &Around, mut turns: Vec<Turn>, steps: &mut Steps) -> Vec<Turn>
             }
             continue;
         }
-        let Ok(live) = streams::question(&session, &around.home, &turn.id) else { continue };
+        let Ok(live) = streams::question(&session, home, &turn.id) else { continue };
         for part in live["attempts"].as_array().map(Vec::as_slice).unwrap_or_default() {
             if let Some(answer) = turn.answers.iter_mut().find(|answer| part["id"] == answer.id.as_str() && answer.state == State::Working)
             {

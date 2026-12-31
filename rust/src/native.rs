@@ -10,6 +10,8 @@ mod agenda;
 mod ahead;
 #[path = "../../native/src/browser.rs"]
 mod browser;
+#[path = "../../native/src/channel.rs"]
+mod channel;
 #[path = "../../native/src/composer.rs"]
 mod composer;
 #[path = "../../native/src/crafts.rs"]
@@ -34,6 +36,8 @@ mod menus;
 mod numerals;
 #[path = "../../native/src/palette.rs"]
 mod palette;
+#[path = "../../native/src/phone.rs"]
+mod phone;
 #[path = "../../native/src/planning.rs"]
 mod planning;
 #[path = "../../native/src/project.rs"]

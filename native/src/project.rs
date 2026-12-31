@@ -6,6 +6,7 @@ use eframe::egui::{
     WidgetType, vec2,
 };
 use serde_json::json;
+use std::sync::Arc;
 
 use crate::acts::{Change, words_of};
 use crate::composer::{about, capital, chip, strip};
@@ -13,6 +14,7 @@ use crate::data::{Away, Chat, Shown, Template, Voice};
 use crate::home::{self, Home};
 use crate::look::{self, Sky};
 use crate::messages::Texts;
+use crate::phone::Phones;
 use crate::score::{decimal, name_of, thousands};
 use crate::settings::{self, Settings};
 use crate::system;
@@ -157,6 +159,8 @@ pub struct View<'a> {
     pub locals: &'a [String],
     /// The project of the page, if it is of one.
     pub project: &'a str,
+    /// The phones that may call. Without a window there are none.
+    pub phones: Option<&'a Arc<Phones>>,
 }
 
 /// What a kind of note is called.

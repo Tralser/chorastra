@@ -144,13 +144,11 @@ fn read_reason(own: &Path, code: i32, texts: &Texts) -> String {
 fn last_error(said: &str, label: &str) -> Option<String> {
     let said: Vec<&str> = lines(said).into_iter().filter(|line| !is_blank(line) && !line.starts_with("warning")).collect();
     let last = said.last()?;
-    let start = said.iter().rposition(|line| line.trim_start_matches(is_space).starts_with(label.trim_end_matches(is_space)));
-    Some(
-        start.map_or_else(
-            || (*last).to_owned(),
-            |at| said[at..].iter().map(|line| line.trim_matches(is_space)).collect::<Vec<_>>().join(" "),
-        ),
-    )
+    let labelled = said.iter().rposition(|line| line.trim_start_matches(is_space).starts_with(label.trim_end_matches(is_space)));
+    // A long reason goes on in lines that start under its first word.
+    let long = || said.iter().rposition(|line| !line.starts_with("      ")).filter(|at| at + 1 < said.len());
+    let whole = |at: usize| said[at..].iter().map(|line| line.trim_matches(is_space)).collect::<Vec<_>>().join(" ");
+    Some(labelled.or_else(long).map_or_else(|| (*last).to_owned(), whole))
 }
 
 /// Trim `ui-ask.log` when over limit and append `data` in a single write.
@@ -254,5 +252,10 @@ mod tests {
         assert_eq!(last_error(said, "Error: ").as_deref(), Some("Error: nothing changed. Try a larger model."));
         assert_eq!(last_error("one\ntwo\n", "Error: ").as_deref(), Some("two"));
         assert_eq!(last_error("\n", "Error: "), None);
+        let long = "asking\n  ✗ rejected  No eligible provider: codex is a\n              paid provider\n              and it is off\n";
+        assert_eq!(
+            last_error(long, "Error: ").as_deref(),
+            Some("✗ rejected  No eligible provider: codex is a paid provider and it is off")
+        );
     }
 }
