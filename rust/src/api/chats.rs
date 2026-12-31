@@ -141,6 +141,9 @@ pub fn turns(session: &Session, project: &str, chat: &str) -> Option<Value> {
             };
             about.insert(name.into(), value);
         }
+        if let Some(deal) = meta.get("deal") {
+            about.insert("deal".into(), deal.clone());
+        }
         turn.insert("orq".into(), about.into());
         let names = ["id", "provider", "model", "status", "simulated", "duration_s", "usage", "output", "error_class", "error"];
         let sql = format!("SELECT {} FROM attempts WHERE task_id=? ORDER BY started_at", names.join(", "));

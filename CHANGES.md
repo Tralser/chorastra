@@ -39,6 +39,8 @@
 - Run agents in isolated working copies, inspect file and line diffs, and apply selected changes after review.
 - Configure a project test command to run in the agent copy. Review the result before applying and run it again in the project when needed.
 - Start a duel: two or three agents do the same task in separate copies, your tests compare them, and you choose which result to apply. The project keeps count of who wins.
+- Agree first on what counts as right: another model writes the checks before an agent starts, you keep the ones that are right, and the work is tried once more when one fails. An agent can say that a check is wrong, and you decide.
+- Approve what an agent proposed, and the work keeps the folders that you allowed or left out. When it could not be done, the command says why.
 - Let Codex edit its copy on Windows with its full agent, closed in that folder, and its commands without network.
 - Undo an applied checkpoint while preserving files edited since the checkpoint. Project permissions control the agent mode and spending confirmation threshold.
 

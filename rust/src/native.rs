@@ -18,6 +18,8 @@ mod composer;
 mod crafts;
 #[path = "../../native/src/data.rs"]
 mod data;
+#[path = "../../native/src/deals.rs"]
+mod deals;
 #[path = "../../native/src/groups.rs"]
 mod groups;
 #[path = "../../native/src/home.rs"]

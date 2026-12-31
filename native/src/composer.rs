@@ -43,6 +43,8 @@ pub struct Draft {
     pub folder: Option<PathBuf>,
     /// Whether an agent writes at once or proposes first. Without a choice, as the project says.
     pub edits: Option<bool>,
+    /// Whether somebody writes first the checks that the work will have to pass.
+    pub is_deal: bool,
     /// Ask for a plan in steps. Whoever is chosen makes it, and the next one if it cannot.
     pub is_plan: bool,
     /// The model of the only one chosen, and how much to think. Empty is what is usual.
@@ -190,16 +192,30 @@ impl Draft {
         let (project, session, text) = (project.into(), session.into(), text.into());
         let instead_of = self.editing.as_ref().map(|editing| editing.turn.clone());
         let goes_on = self.goes_on.clone().filter(|_| folder.is_some() && !is_plan && !self.is_council);
+        let checks_by = self.checker(voices).filter(|_| folder.is_some()).map(|voice| voice.name.clone());
+        let goes_on = goes_on.filter(|_| checks_by.is_none());
         let mut terms = self.terms.clone();
         if !self.is_audited() {
             terms.auditor = None;
         }
-        Ok(Question { project, session, text, to, attached, folder, edits, is_plan, model, effort, instead_of, goes_on, terms })
+        Ok(Question { project, session, text, to, attached, folder, edits, checks_by, is_plan, model, effort, instead_of, goes_on, terms })
     }
 
     /// Somebody else checks the answer. Only one question to one model can be.
     fn is_audited(&self) -> bool {
         self.terms.auditor.is_some() && !self.is_plan && !self.is_council && self.folder.is_none()
+    }
+
+    /// Who writes the checks of a deal: somebody who does not do the work, if there is anybody else, and a paid one before a
+    /// small one, because a wrong check is worse than none.
+    pub fn checker<'a>(&self, voices: &'a [Voice]) -> Option<&'a Voice> {
+        if !self.is_deal || self.is_council || self.is_plan || self.mode() != "agente" {
+            return None;
+        }
+        let doer = self.to.first().cloned().or_else(|| Some(next_agent(voices, self.terms.is_work())?.name.clone()));
+        let can = |voice: &&Voice| voice.is_agent && voice.trouble.is_none() && !(self.terms.is_work() && voice.is_paid);
+        let rank = |voice: &&Voice| (doer.as_ref() == Some(&voice.name), !voice.is_paid, voice.turn.is_none());
+        voices.iter().filter(can).min_by_key(rank)
     }
 
     /// The way of working, as the program calls it.
@@ -847,6 +863,26 @@ mod tests {
 
     use super::{Act, Ahead, Attachment, Composer, Draft, Filling, Naming, Question, Shown, Terms, Texts, Voice};
     use super::{audited, field, look, moments, name_at};
+
+    #[test]
+    fn somebody_else_writes_the_checks_of_a_deal() {
+        let voice = |name: &str, is_paid| Voice { name: name.into(), is_agent: true, is_paid, ..Voice::default() };
+        let mut voices = vec![voice("mine", false), voice("claude", true), voice("codex", true)];
+        let mut draft = Draft { is_deal: true, to: vec!["claude".into()], ..Draft::default() };
+        let by = |draft: &Draft, voices: &[Voice]| draft.checker(voices).map(|voice| voice.name.clone());
+        assert_eq!(by(&draft, &voices), None); // it is a chat
+        draft.folder = Some("shop".into());
+        assert_eq!(by(&draft, &voices).as_deref(), Some("codex"));
+        draft.terms.data = "work";
+        assert_eq!(by(&draft, &voices).as_deref(), Some("mine"));
+        draft.terms.data = "";
+        voices.truncate(2);
+        assert_eq!(by(&draft, &voices).as_deref(), Some("mine"));
+        // Alone, it is better than nothing.
+        assert_eq!(by(&draft, &voices[1..]).as_deref(), Some("claude"));
+        draft.is_deal = false;
+        assert_eq!(by(&draft, &voices), None);
+    }
 
     #[test]
     fn a_new_message_is_for_whoever_was_chosen_last_if_they_can_answer() {

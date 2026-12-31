@@ -2,6 +2,7 @@
 //! tests of the project afterwards.
 
 pub mod copy;
+pub mod deal;
 pub mod edits;
 pub mod events;
 pub mod message;

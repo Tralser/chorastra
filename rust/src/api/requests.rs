@@ -175,6 +175,9 @@ pub fn approve_plan(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Vec<St
         return Err(ApiErr::bad(texts, "err_task", &[]));
     };
     let mut arguments = vec!["approve-plan".to_string(), task.to_string()];
+    for number in asked.get("without").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_u64) {
+        push_pair(&mut arguments, "--without-check", &number.to_string());
+    }
     if matches!(asked.get("confirmo_gasto"), Some(Value::Bool(true))) {
         arguments.push("--confirm-spend".to_string());
     }

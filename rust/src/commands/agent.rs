@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::Ordering;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -11,9 +12,10 @@ use serde_json::{Map, Value, json};
 use super::ask::Notes;
 use super::ask_args::{EFFORTS, wait};
 use super::given::{Given, Known};
-use super::review::{Scope, approve, broken, scope, scope_checked, show as show_files, tested, tests, warnings};
+use super::review::{Scope, approve, broken, deal_rows, scope, scope_checked, show as show_files, tested, tests, warnings};
 use super::{model_name, print, show};
 use crate::agent::copy::Copy;
+use crate::agent::deal::{self, Deal};
 use crate::agent::edits::{self, Done, Place};
 use crate::agent::events::short;
 use crate::agent::message::{LOCAL, Request};
@@ -68,11 +70,13 @@ pub struct AgentArgs<'a> {
     copy_of: Option<&'a str>,
     handoff: Option<&'a str>,
     full: bool,
+    /// Who writes the checks that the work will have to pass.
+    checks_by: Option<&'a str>,
 }
 
 impl<'a> AgentArgs<'a> {
     pub fn parse(words: &[&'a str]) -> Option<Self> {
-        let known: [Known; 19] = [
+        let known: [Known; 20] = [
             ("--confirm-spend", "confirm", false),
             ("--confirmo-gasto", "confirm", false),
             ("--full-agent", "full", false),
@@ -92,6 +96,7 @@ impl<'a> AgentArgs<'a> {
             ("--deny-path", "deny", true),
             ("--continue-copy", "copy", true),
             ("--handoff", "handoff", true),
+            ("--checks-by", "checks", true),
         ];
         let given = Given::parse(words, 2..=2, &known)?;
         let effort = match given.one("effort") {
@@ -123,6 +128,7 @@ impl<'a> AgentArgs<'a> {
             copy_of: given.one("copy"),
             handoff: given.one("handoff"),
             full: given.has("full"),
+            checks_by: given.one("checks"),
         })
     }
 
@@ -160,6 +166,12 @@ pub struct Order<'a> {
     pub handoff: Option<&'a str>,
     /// Whether the client has to read the folder by itself.
     pub full: bool,
+    /// Only the checks of the task are wanted. Inside, who will do it afterwards.
+    pub checks_for: Option<Value>,
+    /// The checks that the work has to pass.
+    pub deal: Option<&'a Deal>,
+    /// How the task is called, when it is not what the agent has to do.
+    pub title: Option<&'a str>,
 }
 
 /// Resolve an official CLI agent (`claude`, `agy`, `codex`) or a free local profile, matching `agent._resolve_agent_adapter`.
@@ -241,6 +253,10 @@ impl<'a> Prepared<'a> {
             return Err(Stop::install(home, "err_mode", &[("mode", &shown)]));
         };
         let edits = mode.0 == "edit";
+        let checks_rule = match &order.checks_for {
+            Some(_) => Some(deal::rule(session.texts).ok_or_else(|| Stop::refuse(session.texts, "deal_err_language", &[]))?),
+            None => None,
+        };
         if order.provider == "codex" {
             permissions::options_checked(home, "codex", mode.1, own.get("herramientas"))?;
         }
@@ -249,9 +265,14 @@ impl<'a> Prepared<'a> {
         let memory = Some(memory).filter(|memory| !memory.is_empty()).map(|memory| format!("## Project memory\n{memory}"));
         let memory = memory.into_iter().chain(skilled.said).collect::<Vec<_>>().join("\n\n");
         let handoff = order.handoff.map(|text| text.trim_matches(is_space)).filter(|text| !text.is_empty());
-        let task =
+        let mut task =
             handoff.map_or_else(|| skilled.text.clone(), |text| format!("Previous step summary:\n{text}\n\nTask:\n{}", skilled.text));
+        if let Some(deal) = order.deal {
+            task += "\n\n";
+            task += &deal.told();
+        }
         let note = match order.provider {
+            _ if checks_rule.is_some() => checks_rule.as_deref().unwrap_or_default(),
             _ if !edits => PLAN_NOTE,
             "codex" => CODEX_EDITS_NOTE,
             _ => EDITS_NOTE,
@@ -298,6 +319,9 @@ impl<'a> Prepared<'a> {
         if !skilled.names.is_empty() {
             tell("skills", json!(skilled.names));
         }
+        if let Some(who) = &order.checks_for {
+            tell("deal", json!({"who": who}));
+        }
         if let Some(duel) = order.duel {
             tell("duel", duel.into());
         }
@@ -332,7 +356,16 @@ impl<'a> Prepared<'a> {
         let tests = if edits { Tests::of(&own, session.texts)? } else { None };
         let ready = Ready { order, home, rules, client, edits, scope, tests };
         let model = client::complete_for_provider(home, session, &ready.client.provider, order.model, order.effort)?;
-        let request = Request { rules: &ready.rules, folder: &folder, task: &task, memory: &memory, edits, home, project };
+        let request = Request {
+            rules: &ready.rules,
+            folder: &folder,
+            task: &task,
+            memory: &memory,
+            edits,
+            rule: checks_rule.as_deref(),
+            home,
+            project,
+        };
         let may_be_direct = !is_local
             && !order.full
             && tools.is_none()
@@ -394,7 +427,7 @@ impl<'a> Prepared<'a> {
         let attempt = store::NewAttempt { provider: order.provider, model: order.model, simulated: false };
         let task = store::NewTask {
             kind: "agent",
-            objective: order.task,
+            objective: order.title.unwrap_or(order.task),
             parent: None,
             attempts: &[attempt],
             prompt: order.task,
@@ -420,6 +453,11 @@ impl<'a> Prepared<'a> {
         }
         let names = model_name(order.provider).to_owned();
         let progress = Progress { theme, texts: session.texts, names, streams: true, home, attempts, work: progress::Work::Files };
+        let checks = run::folder(home, &attempts[0]).join("checks");
+        let mut deal = order.deal.cloned();
+        if let Some(deal) = deal.as_mut().filter(|deal| !deal.is_seen() && call.is_ok()) {
+            deal.look(&folder, &checks, session.texts);
+        }
         match call {
             Ok(call) => {
                 let rounds = Rounds::new(home, project, order.task, &prompt, &ready.client, Web::of(order.task, order.data))
@@ -434,7 +472,13 @@ impl<'a> Prepared<'a> {
         if !ready.client.provider.commercial || is_direct {
             ready.finish(session, &id, &attempts[0], &folder, &whole_files)?;
         }
+        if order.checks_for.is_some() {
+            ready.agree(session, &id, &attempts[0])?;
+        }
         ready.test(session, &id, &attempts[0], &folder)?;
+        if let Some(deal) = &deal {
+            ready.judge(session, (&id, &attempts[0]), deal, &folder, &checks)?;
+        }
         Work::of(&session.db, home, &ready.rules, &id)
             .ok_or_else(|| Error::new(session.texts.with("agent_err_not_workcopy", &[("task", &id)])))
     }
@@ -540,6 +584,10 @@ impl Ready<'_> {
         if done.has_changes() && (is_local || blocked.is_empty()) {
             return Ok(());
         }
+        // Whoever only says that a check is wrong has nothing to change.
+        if self.order.deal.is_some() && blocked.is_empty() && !deal::doubts(&output).is_empty() {
+            return Ok(());
+        }
         let why = if !is_local {
             not_done(done.why())
         } else if !blocked.is_empty() {
@@ -550,6 +598,43 @@ impl Ready<'_> {
             texts.get("local_agent_no_blocks").to_owned()
         };
         store::reject(db, task, attempt, &why)
+    }
+
+    /// Keep the checks that a model wrote, for the user to accept them. An answer without any is a failure.
+    fn agree(&self, session: &Session, task: &str, attempt: &str) -> Result<(), Error> {
+        let (texts, db) = (session.texts, &session.db);
+        let Ended { status, output } = self.ended(session, attempt)?;
+        if status != "succeeded" {
+            return Ok(());
+        }
+        match Deal::read(&output) {
+            Ok((deal, left_out)) => {
+                let mut kept = deal.json();
+                (kept["who"], kept["left_out"]) = (json!(self.order.checks_for), left_out.into());
+                store::add_and_tell(db, task, "agent.deal", &json!({"deal": kept}), json!({"checks": deal.checks.len()}))
+            }
+            Err(why) => {
+                let details = if why.is_empty() { short(&output) } else { why };
+                store::reject(db, task, attempt, &texts.with("deal_err_none", &[("details", &details), ("provider", self.order.provider)]))
+            }
+        }
+    }
+
+    /// See whether the work is what was agreed.
+    fn judge(&self, session: &Session, (task, attempt): (&str, &str), deal: &Deal, folder: &Path, place: &Path) -> Result<(), Error> {
+        let Ended { status, output } = self.ended(session, attempt)?;
+        if status != "succeeded" || !real(folder).is_some_and(|folder| folder.is_dir() && self.rules.allows(&folder)) {
+            return Ok(());
+        }
+        let judged = deal.judge(folder, place, &output, session.texts);
+        let [kept, broken, doubted] = deal::count(&judged);
+        store::add_and_tell(
+            &session.db,
+            task,
+            "agent.deal",
+            &json!({"deal": judged}),
+            json!({"kept": kept, "broken": broken, "doubted": doubted}),
+        )
     }
 
     /// Run the tests that the user approved for the project, if the agent did its part.
@@ -580,18 +665,30 @@ pub fn agent(args: &AgentArgs, home: &Path, is_plain: bool) -> Answer<ExitCode> 
     {
         return Err(Stop::refuse(session.texts, "cli_err_invalid_project_or_session", &[]));
     }
+    if args.checks_by.is_some() && args.copy_of.is_some_and(|copy| !copy.is_empty()) {
+        return Err(Stop::refuse(session.texts, "deal_err_copy", &[]));
+    }
+    if args.checks_by.is_some() {
+        // Nobody writes checks for a work that could not start.
+        let (provider, _) = resolve_agent_provider(&session, home, args.provider.unwrap_or("claude"))?;
+        plans::admit_checked(&session, &provider, args.data.unwrap_or("personal"), 0, false)?;
+    }
     let theme = Theme::for_stderr(is_plain);
+    let (provider, model) = (args.provider.unwrap_or("claude"), args.model.filter(|s| !s.is_empty()));
+    // Whoever writes the checks goes first, and the one of the order does the work once the user accepts them.
+    let checks_for = args.checks_by.map(|_| json!({"provider": provider, "model": model, "effort": args.effort}));
+    let is_deal = checks_for.is_some();
     let order = Order {
         folder: args.folder.into(),
         task: args.task,
-        provider: args.provider.unwrap_or("claude"),
-        model: args.model.filter(|s| !s.is_empty()),
-        effort: args.effort,
+        provider: args.checks_by.unwrap_or(provider),
+        model: model.filter(|_| !is_deal),
+        effort: args.effort.filter(|_| !is_deal),
         data: args.data.unwrap_or("personal"),
         patience: wait(args.timeout.unwrap_or(PATIENCE)),
         project: args.project(),
         session: args.session_name(),
-        mode: args.mode,
+        mode: if is_deal { Some("preguntar") } else { args.mode },
         confirms: args.confirms,
         allowed: &args.allowed,
         denied: &args.denied,
@@ -599,6 +696,9 @@ pub fn agent(args: &AgentArgs, home: &Path, is_plain: bool) -> Answer<ExitCode> 
         copy_of: args.copy_of,
         handoff: args.handoff,
         full: args.full,
+        checks_for,
+        deal: None,
+        title: None,
     };
     Ok(match work_checked(&order, &session, home, &theme, !is_plain)? {
         Ok(work) => report(&work, &order, &session, home, is_plain)
@@ -639,6 +739,16 @@ fn report(work: &Work, order: &Order, session: &Session, home: &Path, is_plain: 
             out.extend(said[said.len().saturating_sub(10)..].iter().flat_map(|line| theme.wrap(line, 4, Tone::Muted)));
         }
     }
+    if let Some(deal) = work.meta.get("deal").filter(|deal| deal["checks"].is_array()) {
+        out.push(String::new());
+        out.extend(deal_rows(deal, texts, &theme));
+        if order.checks_for.is_some() {
+            out.push(String::new());
+            out.extend(theme.summary(&texts.with("cli_deal_next", &[("task", &work.task)]), Tone::Cream));
+            notes.say();
+            return Some(print(&out.join("\n")));
+        }
+    }
     let files = work.changes()?;
     let (allowed, denied) = scope(home, order.project, work.meta.get("scope"), (&[], &[]))?;
     let out_of_reach = blocked(files.iter().map(|file| file.path.as_str()), &allowed, &denied);
@@ -667,8 +777,8 @@ fn report(work: &Work, order: &Order, session: &Session, home: &Path, is_plain: 
 
 /// Do what an agent proposed without writing, now with leave to write.
 pub fn approve_plan(args: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCode> {
-    let given =
-        Given::parse(args, 1..=1, &[("--confirm-spend", "confirm", false), ("--confirmo-gasto", "confirm", false)]).or_unexpected()?;
+    let known = [("--confirm-spend", "confirm", false), ("--confirmo-gasto", "confirm", false), ("--without-check", "without", true)];
+    let given = Given::parse(args, 1..=1, &known).or_unexpected()?;
     let (task_id, confirms) = (given.places[0], given.has("confirm"));
     let (session, rules) = (Session::open_checked(home)?, Rules::read_checked(home)?);
     let rows = session.db.query("SELECT kind, objective, meta FROM tasks WHERE id=?", &[task_id.into()]).or_unexpected()?;
@@ -689,23 +799,52 @@ pub fn approve_plan(args: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCo
     let plan = Work::of_checked(&session.db, home, &rules, session.texts, task_id, true)?;
     let text = |name: &str| plan.meta.get(name).filter(|value| !value.is_null()).map(|value| value.as_str().ok_or(()));
     let inner = plan.meta.get("workcopy").and_then(|wc| wc.get("rel")).map_or(Some(""), Value::as_str).or_unexpected()?;
-    let objective = format!("{}\n\nApproved plan:\n{}", plan.objective, att[2].text());
+    let deal = plan.meta.get("deal").and_then(Deal::of);
+    let checks = deal.as_ref().map_or(0, |deal| deal.checks.len());
+    let mut left_out: Vec<usize> = Vec::new();
+    for number in given.all("without") {
+        let known = number.trim().parse().ok().filter(|n| (1..=checks).contains(n));
+        left_out.push(known.ok_or_else(|| Stop::refuse(session.texts, "deal_err_number", &[("number", number)]))?);
+    }
+    let deal = deal.map(|deal| deal.without(&left_out));
+    if deal.as_ref().is_some_and(|deal| deal.checks.is_empty()) {
+        return Err(Stop::refuse(session.texts, "deal_err_empty", &[]));
+    }
+    // Somebody else wrote the checks, and the one that the user chose does the work.
+    let who = deal.as_ref().and_then(|_| plan.meta.get("deal")?.get("who"));
+    let who = |name: &str| who.and_then(|who| who.get(name)).and_then(Value::as_str);
+    let objective =
+        if deal.is_some() { plan.objective.clone() } else { format!("{}\n\nApproved plan:\n{}", plan.objective, att[2].text()) };
+    let globs = |name: &str| -> Vec<&str> {
+        let named = plan.meta.get("scope").and_then(|scope| scope.get(name)).and_then(Value::as_array);
+        named.into_iter().flatten().filter_map(Value::as_str).collect()
+    };
+    let (allowed, denied) = (globs("allow"), globs("deny"));
     let order = Order {
         folder: inner.split('/').filter(|part| !part.is_empty()).fold(plan.folder.clone(), |folder, part| folder.join(part)),
         task: &objective,
-        provider: att[0].text(),
+        provider: who("provider").unwrap_or(att[0].text()),
+        model: who("model"),
+        effort: who("effort"),
         data: text("data").unwrap_or(Ok("personal")).ok().or_unexpected()?,
         patience: Duration::from_secs_f64(PATIENCE),
         project: plan.project().or_unexpected()?,
         session: text("session").transpose().ok().or_unexpected()?,
         mode: Some("edicion"),
         confirms,
+        allowed: &allowed,
+        denied: &denied,
+        deal: deal.as_ref(),
         ..Order::default()
     };
-    let new = match work_checked(&order, &session, home, &Theme::for_stderr(is_plain), !is_plain)? {
+    let aside = Theme::for_stderr(is_plain);
+    let mut new = match work_checked(&order, &session, home, &aside, !is_plain)? {
         Ok(new) => new,
         Err(error) => return Ok(broken(error)),
     };
+    if let Some(again) = second_try(&order, &new, &session, home, &aside, !is_plain)? {
+        new = again;
+    }
     // The plan did not write anything, so nobody needs its copy.
     let closed = approve(&session.db, &plan.task, "plan", "cli", json!({"nueva": new.task}))
         .and_then(|()| plan.discard().map_err(|error| Error::new(error.to_string())))
@@ -715,8 +854,46 @@ pub fn approve_plan(args: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCo
     }
     let (texts, theme) = (session.texts, Theme::for_stdout(is_plain));
     let mut out = vec![theme.header(texts.get("cli_approve_plan_title"), &plan.task), String::new()];
+    let judged = new.meta.get("deal").filter(|judged| deal::is_judged(judged));
+    if let Some(judged) = judged {
+        out.extend(deal_rows(judged, texts, &theme));
+        out.push(String::new());
+    }
     out.extend(theme.summary(&texts.with("cli_plan_approved_run", &[("task", &new.task)]), Tone::Cyan));
-    Ok(print(&out.join("\n")))
+    let sql = "SELECT error FROM attempts WHERE task_id=? AND status<>'succeeded' ORDER BY rowid DESC LIMIT 1";
+    let trouble = session.db.query(sql, &[new.task.as_str().into()]).or_unexpected()?.pop();
+    if let Some(row) = trouble.filter(|row| !row[0].text().is_empty()) {
+        out.extend(theme.wrap(&texts.with("cli_agent_error", &[("error", row[0].text())]), 2, Tone::Error));
+    }
+    let printed = print(&out.join("\n"));
+    let is_kept = judged.is_some_and(|judged| deal::pending(judged).is_none());
+    Ok(if deal.is_some() && !is_kept { ExitCode::from(1) } else { printed })
+}
+
+/// Give the agent what failed, once, to correct it in the same copy. Nothing when there is nothing to correct or it cannot go on.
+fn second_try(order: &Order, first: &Work, session: &Session, home: &Path, theme: &Theme, is_shown: bool) -> Answer<Option<Work>> {
+    let Some(judged) = first.meta.get("deal").filter(|_| order.deal.is_some() && !run::INTERRUPTED.load(Ordering::Relaxed)) else {
+        return Ok(None);
+    };
+    let (Some(pending), Some(deal)) = (deal::pending(judged).filter(|_| deal::is_judged(judged)), Deal::of(judged)) else {
+        return Ok(None);
+    };
+    let title = session.texts.with("deal_second_try", &[("failed", &deal::failed(judged).join("; "))]);
+    let again = Order {
+        folder: order.folder.clone(),
+        copy_of: Some(&first.task),
+        handoff: Some(&pending),
+        deal: Some(&deal),
+        title: Some(&title),
+        checks_for: None,
+        ..*order
+    };
+    match work_checked(&again, session, home, theme, is_shown) {
+        Ok(work) => Ok(work.ok()),
+        // Without quota or leave to spend, the first try is what there is.
+        Err(Stop::Refuse(_)) => Ok(None),
+        Err(stop) => Err(stop),
+    }
 }
 
 #[cfg(test)]

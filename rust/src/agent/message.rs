@@ -66,11 +66,17 @@ pub struct Request<'a> {
     /// What goes before everything else: what is known of the project, and how to do the task.
     pub memory: &'a str,
     pub edits: bool,
+    /// How to answer when neither changes nor a plan are wanted.
+    pub rule: Option<&'a str>,
     pub home: &'a Path,
     pub project: &'a str,
 }
 
 impl Request<'_> {
+    fn rule(&self) -> &str {
+        self.rule.unwrap_or(if self.edits { EDIT_RULE } else { PLAN_RULE })
+    }
+
     /// Nothing when the files of the folder cannot be listed.
     pub fn message(&self, size: &Size) -> Option<Message> {
         self.write(size, &list(self.rules, self.folder)?)
@@ -90,7 +96,7 @@ impl Request<'_> {
             let code = crate::atlas::for_task(self.home, self.project, self.rules, self.folder, self.task);
             let message = code.map(|code| {
                 let memory = if self.memory.is_empty() { String::new() } else { format!("{}\n\n", self.memory) };
-                let rule = if self.edits { format!("{EDIT_RULE}\n{WHOLE_RULE}") } else { PLAN_RULE.to_owned() };
+                let rule = if self.edits { format!("{EDIT_RULE}\n{WHOLE_RULE}") } else { self.rule().to_owned() };
                 Message { text: format!("{memory}{code}\n\n## Task\n{}\n\n{rule}\n{DIRECT_RULE}", self.task), whole_files: Vec::new() }
             });
             return Some(message.filter(|message| most_chars.is_none_or(|most| length(&message.text) as i64 <= most)));
@@ -155,7 +161,7 @@ impl Request<'_> {
             parts.push(format!("## Current file contents\n{}", shown.join("\n\n")));
         }
         parts.push(format!("## Task\n{}", self.task));
-        parts.push(if self.edits { EDIT_RULE } else { PLAN_RULE }.to_owned());
+        parts.push(self.rule().to_owned());
         Some(Message { text: parts.join("\n\n"), whole_files })
     }
 }

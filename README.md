@@ -108,6 +108,7 @@ And around them:
 | **Already answered** | Before you send a question you asked before, Chorastra offers the earlier answer. Reading it again costs nothing. |
 | **Quotas and cost** | Remaining quota and reset times for every plan, the measured overhead of each provider, live cost estimates, and usage and quality panels for the last 7 and 30 days. |
 | **Duels** | Two or three agents do the same task, each in its own copy. Your tests compare the results, Chorastra suggests the smallest change that passes, and you choose. |
+| **It's a deal** | Before an agent starts, another model writes how the result will be checked, in plain words and with code that really runs. You keep the checks that are right. The work is then checked in its copy, and tried once more if something fails. |
 | **Quota pace** | See when a plan will run out at the current pace, or how much of it would expire unused, before it happens. |
 | **Auto that spends well** | Between equally good models, Auto starts with the plan whose quota would expire unused and saves the one that would run out early. You see its choice before sending. |
 | **Send later** | Leave a message ready for a set time or for when a plan renews. It is sent once, while Chorastra is open. |
@@ -307,6 +308,7 @@ Existing Spanish command aliases such as `agente`, `ajustes`, and `consumo` stil
 | `chorastra skills` | See the skills that a message can name, and save yours |
 | `chorastra agent <folder> "…" -p codex --mode edit` | Run an agent in an isolated copy of a folder |
 | `chorastra duel <folder> "…" -p claude -p agy` | Give several agents the same task and compare the results |
+| `chorastra agent <folder> "…" -p codex --checks-by claude` | Agree first on how the result will be checked, then `approve-plan <task>` starts the work |
 | `chorastra changes <task>` / `apply <task>` | Review an agent's diff, then apply it |
 | `chorastra undo` | Revert the last change an agent applied |
 | `chorastra list` / `show <task>` | Recent tasks, and one task in detail |
@@ -449,6 +451,7 @@ Use `-p fake-a` to try the flow without a real provider. Repeat `--var FIELD=VAL
 | Chat, council, audit, plan and agent modes | Working, early testing |
 | Project memory, quotas, usage metrics, diff review and project export/import | Working, early testing |
 | Automatic tests after an agent, undo of applied changes, commit from the app | Working, early testing |
+| Checks agreed before an agent starts (Python and JavaScript projects) | Working, early testing |
 | Context breakdown before sending and `@` mentions | Working, early testing |
 | Live quota for Claude, Codex and Antigravity | Working, early testing |
 | Duels between agents, quota pace and messages sent later | Working, early testing |

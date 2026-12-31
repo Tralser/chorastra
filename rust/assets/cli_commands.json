@@ -161,6 +161,10 @@
       {
         "command": "chorastra agent . \"Fix timezone bug in app.py\" -p ollama --mode edit",
         "help_key": "cli_subex_agent_run"
+      },
+      {
+        "command": "chorastra agent . \"Add a discount to cart.py\" -p ollama --checks-by codex",
+        "help_key": "cli_subex_agent_deal"
       }
     ],
     "backup": [
@@ -2881,6 +2885,16 @@
                   "metavar": "TASK"
                 },
                 {
+                  "kind": "store",
+                  "dest": "checks_by",
+                  "nargs": "1",
+                  "flags": [
+                    "--checks-by"
+                  ],
+                  "help_key": "cli_help_agent_checks_by",
+                  "metavar": "PROVIDER"
+                },
+                {
                   "kind": "flag",
                   "dest": "full_agent",
                   "nargs": "0",
@@ -3200,6 +3214,18 @@
                   ],
                   "suppressed": true,
                   "default": false
+                },
+                {
+                  "kind": "append",
+                  "dest": "without_check",
+                  "nargs": "1",
+                  "flags": [
+                    "--without-check"
+                  ],
+                  "repeatable": true,
+                  "help_key": "cli_help_without_check",
+                  "metavar": "N",
+                  "default": []
                 }
               ]
             }

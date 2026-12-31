@@ -487,7 +487,14 @@ impl Composer<'_> {
             } else if !draft.is_council {
                 let mut edits = draft.edits.unwrap_or(self.shown.edits);
                 ui.add_space(4.0);
-                if look::check(ui, sky, &mut edits, texts.get("agent_edits_at_once")).on_hover_text(texts.get("perm_help_edit")).changed() {
+                look::check(ui, sky, &mut draft.is_deal, texts.get("deal_option")).on_hover_text(texts.get("deal_option_hint"));
+                ui.add_space(4.0);
+                // What was agreed is always done at once.
+                if !draft.is_deal
+                    && look::check(ui, sky, &mut edits, texts.get("agent_edits_at_once"))
+                        .on_hover_text(texts.get("perm_help_edit"))
+                        .changed()
+                {
                     draft.edits = Some(edits);
                 }
             }
@@ -768,10 +775,14 @@ impl Composer<'_> {
             let (_, chosen) = all.iter().find(|(value, _)| *value == now && !now.is_empty())?;
             Some(format!("{}: {}", texts.get(name), texts.get(chosen)))
         };
+        const DEAL: usize = 4;
         let terms = &draft.terms;
         let mut said: Vec<(usize, String)> = Vec::new();
         if draft.goes_on.is_some() && !draft.is_council && is_agent {
             said.push((0, texts.get("cmd_field_continue_copy").to_owned()));
+        }
+        if let Some(checker) = draft.checker(&self.shown.voices) {
+            said.push((DEAL, texts.with("deal_by", &[("who", &name_of(&checker.name))])));
         }
         said.extend(label("history_label", &BUDGETS, terms.budget).filter(|_| !is_agent).map(|said| (1, said)));
         said.extend(label("data_label", &DATA, terms.data).map(|said| (2, said)));
@@ -803,6 +814,7 @@ impl Composer<'_> {
         match gone.inner {
             None => {}
             Some(0) => draft.goes_on = None,
+            Some(DEAL) => draft.is_deal = false,
             Some(1) => terms.budget = "",
             Some(2) => terms.data = "",
             Some(3) => draft.effort = "",

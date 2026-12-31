@@ -103,7 +103,8 @@
     {"n": "session", "t": "name", "flag": "--session", "label": "cmd_field_chat_session", "req": false},
     {"n": "allow_path", "t": "multi", "flag": "--allow-path", "label": "cmd_field_allow_paths", "req": false},
     {"n": "deny_path", "t": "multi", "flag": "--deny-path", "label": "cmd_field_deny_paths", "req": false},
-    {"n": "continue_copy", "t": "task", "flag": "--continue-copy", "label": "cmd_field_continue_copy", "req": false}
+    {"n": "continue_copy", "t": "task", "flag": "--continue-copy", "label": "cmd_field_continue_copy", "req": false},
+    {"n": "checks_by", "t": "choice", "flag": "--checks-by", "label": "cmd_field_checks_by", "req": false, "choices": "providers"}
   ], "run": "launch", "risk": "gasto", "confirm": "--confirm-spend", "preview": "estimate", "help": "cmd_help_agente", "est": ["provider", "tarea_txt"]},
   {"id": "duel", "group": "cmd_group_agents", "title": "cmd_title_duel", "argv": ["duel"], "fields": [
     {"n": "folder", "t": "folder", "flag": null, "label": "cmd_field_folder", "req": true},

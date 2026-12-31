@@ -11,6 +11,7 @@ use super::{
 };
 use crate::acts::{self, Opinion, Question, When};
 use crate::data::{Answer, Later, Plan, Shown, State, Turn, Voice};
+use crate::deals::{self, Accepted};
 use crate::groups::{self, Pick};
 use crate::icons::{self, Icon};
 use crate::look::{self, Sky};
@@ -291,8 +292,10 @@ impl Window {
         let with = |key: &str| texts.with(key, &[("who", &who)]);
         if turn.is_agent && turn.step.is_none() {
             return with(match answer.state {
+                State::Working if turn.deal.as_ref().is_some_and(|deal| deal.checks.is_empty()) => "deal_writing",
                 State::Working => "agent_working_copy",
                 State::Failed => "agent_did_not_finish",
+                State::Done if turn.is_proposal && turn.deal.is_some() => "deal_proposes",
                 State::Done if turn.is_proposal => "agent_proposes_plan",
                 State::Done => "agent_finished_copy",
             });
@@ -335,6 +338,8 @@ impl Window {
             State::Failed => return self.failed(ui, answer, id, round),
             // The steps are below, and tell the same.
             State::Done if turn.plan.as_ref().is_some_and(|plan| !plan.steps.is_empty()) => {}
+            // Neither are its checks, and their code is not for reading here.
+            State::Done if turn.is_proposal && turn.deal.is_some() => {}
             State::Done => prose::show(ui, sky, self.texts, id, &answer.said),
         }
         None
@@ -716,12 +721,12 @@ impl Window {
         }
     }
 
-    pub(super) fn approve(&mut self, task: String, agents: &[String], shown: &Shown) {
+    pub(super) fn approve(&mut self, task: String, without: Vec<usize>, agents: &[String], shown: &Shown) {
         if costs(shown, agents) {
             let [title, preview] = ["approve_agent_plan", "approve_agent_plan_preview"].map(|key| self.texts.get(key).to_owned());
-            self.cost = Some(Cost { place: shown.open.clone().unwrap_or_default(), asked: Asked::Approval(task), title, preview });
+            self.cost = Some(Cost { place: shown.open.clone().unwrap_or_default(), asked: Asked::Approval(task, without), title, preview });
         } else {
-            self.act(About::Other, move |home| acts::approve(home, &task));
+            self.act(About::Other, move |home| acts::approve(home, &task, &without));
         }
     }
 
@@ -736,14 +741,26 @@ impl Window {
         let (sky, texts) = (self.sky, self.texts);
         let is_done = turn.answers.last().is_some_and(|answer| answer.state == State::Done);
         ui.add_space(6.0);
+        if let Some(deal) = turn.deal.as_ref().filter(|_| turn.is_proposal) {
+            let left_out = self.deals.entry(turn.id.clone()).or_default();
+            let accepted = deals::propose(ui, &sky, texts, &turn.id, deal, left_out, turn.fate.is_none());
+            if let Some(Accepted(without)) = accepted {
+                self.approve(turn.id.clone(), without, std::slice::from_ref(&deal.doer), shown);
+            }
+            return;
+        }
         if turn.is_proposal {
             if turn.fate.is_none()
                 && self.main_button(ui, "approve_agent_plan").on_hover_text(texts.get("approve_agent_plan_preview")).clicked()
             {
                 let agents: Vec<String> = turn.answers.iter().map(|answer| answer.provider.clone()).collect();
-                self.approve(turn.id.clone(), &agents, shown);
+                self.approve(turn.id.clone(), Vec::new(), &agents, shown);
             }
             return;
+        }
+        if let Some(deal) = turn.deal.as_ref().filter(|deal| is_done && deal.checks.iter().all(|check| check.mark.is_some())) {
+            deals::ended(ui, &sky, texts, &turn.id, deal);
+            ui.add_space(4.0);
         }
         if turn.fate.is_none() && is_done && !self.reviews.contains_key(&turn.id) {
             self.read_changes(&turn.id);

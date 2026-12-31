@@ -1,6 +1,6 @@
 //! The window: the chats at the left, and at the right the score of the open one with its conversation below.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -197,7 +197,7 @@ enum Asked {
     /// The same question again, in a new chat.
     Retry(Question),
     /// To do what an agent proposed.
-    Approval(String),
+    Approval(String, Vec<usize>),
     /// To run the steps of a plan.
     Run(acts::Run),
     Opinion(Opinion),
@@ -260,6 +260,8 @@ struct Window {
     reviews: HashMap<String, Review>,
     /// What is being decided about each plan.
     plans: HashMap<String, Planning>,
+    /// The checks that are left out of each deal, by their number.
+    deals: HashMap<String, HashSet<usize>>,
     /// The plan that was just sent to run, until its first step is seen.
     started: Option<(String, Instant)>,
     pasting: Pasting,
@@ -429,6 +431,7 @@ impl Window {
             cost: None,
             reviews: HashMap::new(),
             plans: HashMap::new(),
+            deals: HashMap::new(),
             started: None,
             pasting: Pasting::default(),
             naming: None,
@@ -1415,7 +1418,8 @@ impl Window {
                 Ok(question) => {
                     // A local model spends no quota, so there is nothing to accept.
                     let auditor = question.terms.auditor.iter().map(|(name, _)| name);
-                    let is_accepted = !costs(shown, &question.to.iter().chain(auditor).cloned().collect::<Vec<_>>());
+                    let is_accepted =
+                        !costs(shown, &question.to.iter().chain(auditor).chain(&question.checks_by).cloned().collect::<Vec<_>>());
                     self.send(question, is_accepted);
                     self.leave_home(project, session);
                     look::focus(ui.ctx(), composer::field());
@@ -1446,7 +1450,7 @@ impl Window {
                             self.act(About::Run(place, run.clone()), move |home| acts::run(home, &run, true));
                         }
                         Asked::Opinion(opinion) => self.consult(place, opinion, true),
-                        Asked::Approval(task) => self.act(About::Other, move |home| acts::approve(home, &task)),
+                        Asked::Approval(task, without) => self.act(About::Other, move |home| acts::approve(home, &task, &without)),
                     }
                 }
             }
@@ -2037,8 +2041,13 @@ mod tests {
         let home = std::env::temp_dir().join(format!("chorastra-native-plan-{}", std::process::id()));
         let mut window = Window::new(Reader::start(home, || {}), Texts::of("en"), SKIES[0], Kept::default());
         let shown = Shown { open: Some(("garden".into(), "one".into())), ..Shown::default() };
-        window.approve("T-1".into(), &["claude".into()], &shown);
-        assert!(window.pending.is_empty() && window.cost.is_some_and(|cost| matches!(cost.asked, Asked::Approval(task) if task == "T-1")));
+        window.approve("T-1".into(), vec![2], &["claude".into()], &shown);
+        assert!(
+            window.pending.is_empty()
+                && window
+                    .cost
+                    .is_some_and(|cost| matches!(&cost.asked, Asked::Approval(task, without) if task == "T-1" && without == &[2]))
+        );
     }
 
     #[test]

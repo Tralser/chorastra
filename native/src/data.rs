@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value};
 
 use crate::acts;
+use crate::agent::deal::Mark;
 use crate::api::{self, Surroundings, later, requests, streams};
 use crate::commands::ask_audit;
 use crate::commands::show::without_proposals;
@@ -238,6 +239,28 @@ impl Turn {
     }
 }
 
+/// The checks of a task, which somebody wrote before the work.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Deal {
+    pub checks: Vec<DealCheck>,
+    /// Who does the work once the user accepts them. Empty when it is the one of the turn.
+    pub doer: String,
+    /// The checks that Chorastra did not take.
+    pub left_out: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DealCheck {
+    pub says: String,
+    pub code: String,
+    /// How it ended, once the work was looked at.
+    pub mark: Option<Mark>,
+    /// Why whoever did the work says that the check is wrong.
+    pub doubt: Option<String>,
+    /// What it said when it failed.
+    pub said: String,
+}
+
 #[derive(Clone, PartialEq)]
 pub struct Turn {
     pub id: String,
@@ -253,6 +276,8 @@ pub struct Turn {
     pub is_agent: bool,
     /// It only proposed what to do, and waits for leave to do it.
     pub is_proposal: bool,
+    /// What the work has to fulfil. Without checks, somebody is writing them.
+    pub deal: Option<Deal>,
     /// The text for what became of its changes.
     pub fate: Option<&'static str>,
     /// The turns of one duel are one column of the score.
@@ -953,6 +978,7 @@ fn turns_at(list: &[Value], now: f64) -> Vec<Turn> {
         review: review(turn),
         is_agent: turn["kind"] == "agent",
         is_proposal: turn["kind"] == "agent" && turn["status"] == "completed" && turn["orq"]["modo"] != "edicion",
+        deal: deal_of(&turn["orq"]["deal"]),
         fate: fate_of(&turn["orq"]),
         duel: turn["orq"]["duel"].as_str().map(str::to_owned),
         plan: (turn["kind"] == "plan").then(|| plan_of(&turn["orq"])),
@@ -990,6 +1016,22 @@ fn sent_of(about: &Value) -> Sent {
         is_audit_pending: about["audit"]["status"] == "pending",
         audit_trouble: about["audit"]["error"].as_str().map(str::to_owned),
     }
+}
+
+fn deal_of(deal: &Value) -> Option<Deal> {
+    let is_judged = crate::agent::deal::is_judged(deal);
+    let check = |check: &Value| DealCheck {
+        says: text(&check["says"]),
+        code: text(&check["code"]),
+        mark: is_judged.then(|| Mark::of(check)),
+        doubt: check["doubt"].as_str().map(str::to_owned),
+        said: text(&check["said"]),
+    };
+    deal.is_object().then(|| Deal {
+        checks: deal["checks"].as_array().into_iter().flatten().map(check).collect(),
+        doer: text(&deal["who"]["provider"]),
+        left_out: deal["left_out"].as_i64().unwrap_or_default(),
+    })
 }
 
 fn proposal(note: &Value) -> Proposal {

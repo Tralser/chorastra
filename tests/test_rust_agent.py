@@ -347,6 +347,28 @@ class TestAgent(Launching):
             {"steps": [do("fix util.py")], "files": {"first.py": b"1\n", "a/util.py": b"2\n", "b/util.py": b"3\n"}, "rules": {"modo": "plan"}},
         )
 
+    def test_the_work_has_to_pass_the_checks_that_were_agreed_first(self):
+        check = lambda says, wrong: f"CHECK: {says}\n```python\nfrom main import total_price\nif {wrong}:\n    raise SystemExit('It gives ' + str(total_price([1.234])))\n```\n"
+        rounds, adds, twice = check("It rounds to cents", "total_price([1.234]) != 1.23"), check("It still adds", "total_price([1, 2]) != 3"), check("It gives the double", "total_price([1]) != 2")
+        far = "CHECK: It starts another program\n```python\nimport subprocess\n```\n"
+        deal = lambda *checks: {"env": {"STUB_ANSWER": "USES: `total_price(items)` in `main.py`\n\n" + "\n".join(checks)}}
+        do = lambda *more, by="claude": ["agent", "@/", "Round total_price in main.py", "-p", "mine", "--project", "web", "--checks-by", by, *more]
+        agree = lambda *more: ["approve-plan", "#0", "--confirm-spend", *more]
+        half = "main.py\n<<<<<<< SEARCH\n    return sum(items)\n=======\n    return round(sum(items), 1)\n>>>>>>> REPLACE\n"
+        rest = "main.py\n<<<<<<< SEARCH\n    return round(sum(items), 1)\n=======\n    return round(sum(items), 2)\n>>>>>>> REPLACE\n"
+        self.compare(
+            {"steps": [do("--deny-path", "docs/**"), agree("--without-check", "3"), ["changes", "#1"]], **deal(rounds, adds, twice, far)},
+            # What fails is told to whoever did it, who tries once more in the same copy.
+            {"steps": [do(), agree(), ["changes", "#2"]], "answer": [half, rest], **deal(rounds, adds)},
+            {"steps": [do(), agree()], "answer": [half, "I cannot."], "codes": [0, 1], **deal(rounds, adds)},
+            # A check can be wrong, and then nobody has to obey it.
+            {"steps": [do(), agree(), ["apply", "#1", "--yes"]], "answer": CHANGE + "\nWRONG CHECK 2: the task says nothing of a double", **deal(rounds, twice)},
+            {"steps": [do()], "codes": [1], "env": {"STUB_ANSWER": "NO CHECKS: it is a matter of taste"}},
+            {"steps": [do()], "codes": [1], "env": {"STUB_ANSWER": "I did it."}},
+            {"steps": [do(), agree("--without-check", "1"), agree("--without-check", "7")], "codes": [0, 2, 2], **deal(rounds)},
+            {"steps": [do(by="nobody"), do("--continue-copy", "T-old1")], "codes": [2, 2]},
+        )
+
     def test_the_project_is_tested_afterwards(self):
         do = ["agent", "@/", "Round total_price in main.py", "-p", "mine", "--project", "web"]
         known = lambda code, *more: {"rules": {"pruebas": ["python", "-c", code, *more]}}

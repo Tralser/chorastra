@@ -36,6 +36,8 @@ pub struct Question {
     pub folder: Option<PathBuf>,
     /// Whether an agent writes at once or proposes first. Without a choice, as the project says.
     pub edits: Option<bool>,
+    /// Who writes, before the work, the checks that it will have to pass.
+    pub checks_by: Option<String>,
     /// Ask for the steps of a plan, from the first one chosen who can do it.
     pub is_plan: bool,
     /// The model of the only one it goes to, and how much to think. Empty is what is usual.
@@ -413,7 +415,8 @@ fn ask(home: &Path, question: &Question, is_confirmed: bool) -> Answer {
 }
 
 fn asked(question: &Question, is_confirmed: bool) -> Map<String, Value> {
-    let Question { project, session, text, to, attached, folder, edits, is_plan, model, effort, goes_on, terms, instead_of: _ } = question;
+    let Question { project, session, text, to, attached, folder, edits, checks_by, is_plan, model, effort, goes_on, terms, instead_of: _ } =
+        question;
     let chosen = |value: &str| Some(value.to_owned()).filter(|value| !value.is_empty());
     let (model, effort) = (chosen(model), chosen(effort));
     let mode = edits.map(|edits| if edits { "edit" } else { "ask" });
@@ -442,7 +445,7 @@ fn asked(question: &Question, is_confirmed: bool) -> Map<String, Value> {
             json!({"id": "duel", "args": args, "confirm": is_confirmed})
         }
         Some(folder) => {
-            let args = json!({"carpeta": folder.to_string_lossy(), "tarea_txt": text, "provider": to.first(), "proyecto": project, "session": session, "modo": mode, "model": model, "effort": effort, "continue_copy": goes_on, "data": data, "allow_path": allow, "deny_path": deny});
+            let args = json!({"carpeta": folder.to_string_lossy(), "tarea_txt": text, "provider": to.first(), "proyecto": project, "session": session, "modo": mode, "model": model, "effort": effort, "continue_copy": goes_on, "checks_by": checks_by, "data": data, "allow_path": allow, "deny_path": deny});
             json!({"id": "agent", "args": args, "confirm": is_confirmed})
         }
     };
@@ -583,9 +586,9 @@ pub fn command(home: &Path, asked: &Value) -> Answer {
     Ok(Reply::Told(said))
 }
 
-/// Let an agent do what it proposed, in a new copy.
-pub fn approve(home: &Path, task: &str) -> Answer {
-    let words = requests::approve_plan(home, &asked_about(task, json!({})));
+/// Let an agent do what it proposed, in a new copy. A deal can go without some of its checks.
+pub fn approve(home: &Path, task: &str, without: &[usize]) -> Answer {
+    let words = requests::approve_plan(home, &asked_about(task, json!({"without": without})));
     outcome(home, &told(home, words.and_then(|words| commands::launch(home, &words)))?)
 }
 

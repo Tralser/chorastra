@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 use super::ask::Notes;
 use super::given::{Given, Known};
 use super::print;
+use crate::agent::deal::{self, Mark};
 use crate::brief::{self, Forgetting};
 use crate::chats::is_name;
 use crate::clock::now;
@@ -186,6 +187,35 @@ pub fn tests(tests: &Value, texts: &Texts, theme: &Theme) -> Option<Vec<String>>
     })
 }
 
+/// The checks of a deal, and how each one ended once the work was looked at.
+pub fn deal_rows(deal: &Value, texts: &Texts, theme: &Theme) -> Vec<String> {
+    let checks: Vec<&Value> = deal["checks"].as_array().into_iter().flatten().collect();
+    let is_judged = deal::is_judged(deal);
+    let mut out = vec![theme.section(texts.get("deal_title"))];
+    for (check, n) in checks.iter().zip(1..) {
+        let says = format!("{n}. {}", check["says"].as_str().unwrap_or_default());
+        let (icon, tone) = match Mark::of(check) {
+            _ if !is_judged => (theme.icon(Icon::Local), Tone::Cream),
+            Mark::Kept => (theme.icon_in(Icon::Local, Tone::Ok), Tone::Ok),
+            Mark::Broken => (theme.icon(Icon::Error), Tone::Error),
+            Mark::Doubted => (theme.icon(Icon::Warn), Tone::Warn),
+        };
+        out.extend(theme.row(&icon, "", &says, &plain(tone)));
+        if let Some(why) = check["doubt"].as_str() {
+            out.extend(theme.wrap(&texts.with("deal_doubt", &[("why", why)]), 4, Tone::Muted));
+        }
+    }
+    let left_out = deal["left_out"].as_i64().unwrap_or(0);
+    if left_out > 0 {
+        out.extend(theme.wrap(&texts.count("deal_left_out", left_out), 4, Tone::Muted));
+    }
+    if is_judged {
+        let [kept, ..] = deal::count(deal).map(|count| count.to_string());
+        out.extend(theme.wrap(&texts.with("deal_outcome", &[("kept", &kept), ("total", &checks.len().to_string())]), 4, Tone::Cream));
+    }
+    out
+}
+
 pub fn changes(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     let args = Args::parse(args, 1..=1, &[("--json", "json", false)]).or_unexpected()?;
     let (session, rules) = (Session::open_checked(home)?, Rules::read_checked(home)?);
@@ -200,6 +230,10 @@ pub fn changes(args: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     let out_of_reach = blocked(files.iter().map(|file| file.path.as_str()), &allowed, &denied);
     if !out_of_reach.is_empty() {
         out.extend(warnings(&out_of_reach, texts, &theme));
+        out.push(String::new());
+    }
+    if let Some(judged) = work.meta.get("deal").filter(|deal| deal::is_judged(deal)) {
+        out.extend(deal_rows(judged, texts, &theme));
         out.push(String::new());
     }
     out.extend(show(&files, texts, &theme));
