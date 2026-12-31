@@ -2,11 +2,12 @@
 //! two weeks.
 
 use eframe::egui::{
-    Align, Align2, Button, CursorIcon, Frame, Label, Layout, Margin, Painter, Rect, RichText, Rounding, ScrollArea, Sense, Stroke, Ui,
-    Vec2, WidgetInfo, WidgetType, pos2, vec2,
+    Align, Align2, CursorIcon, Frame, Label, Layout, Margin, Painter, Rect, RichText, Rounding, ScrollArea, Sense, Stroke, Ui, Vec2,
+    WidgetInfo, WidgetType, pos2, vec2,
 };
 
 use crate::data::{Need, Shown, State, Today};
+use crate::icons;
 use crate::look::{self, Sky};
 use crate::messages::Texts;
 use crate::score::{self, name_of};
@@ -27,7 +28,6 @@ pub enum Act {
     Project(String),
     /// Take these tasks out of the list. Nothing else happens to them.
     Dismiss(Vec<String>),
-    Close,
 }
 
 struct View<'a> {
@@ -40,10 +40,7 @@ struct View<'a> {
 pub fn show(ui: &mut Ui, sky: &Sky, texts: &'static Texts, shown: &Shown, locals: &[String]) -> Option<Act> {
     let view = View { sky, texts, shown, locals };
     let mut act = None;
-    let margin = ((ui.available_width() - 1000.0) / 2.0).max(26.0);
-    if head(ui, &view, texts.get("today"), margin) {
-        act = Some(Act::Close);
-    }
+    let margin = ((ui.available_width() - 1060.0) / 2.0).max(28.0);
     ScrollArea::vertical().id_salt("today").auto_shrink(false).show(ui, |ui| {
         Frame::none().inner_margin(Margin { left: margin, right: margin, top: 6.0, bottom: 40.0 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -58,27 +55,9 @@ pub fn show(ui: &mut Ui, sky: &Sky, texts: &'static Texts, shown: &Shown, locals
     act
 }
 
-/// The title of a page of the whole program, and whether the user leaves it.
-pub fn title(ui: &mut Ui, texts: &Texts, name: &str, margin: f32) -> bool {
-    let mut is_left = false;
-    Frame::none().inner_margin(Margin { left: margin, right: margin, top: 14.0, bottom: 4.0 }).show(ui, |ui| {
-        ui.allocate_ui_with_layout(vec2(ui.available_width(), 40.0), Layout::right_to_left(Align::Center), |ui| {
-            is_left = ui.button(texts.get("back_to_chat")).on_hover_cursor(CursorIcon::PointingHand).clicked();
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.add(Label::new(RichText::new(name).font(look::display(31.0))).truncate());
-            });
-        });
-    });
-    is_left
-}
-
-fn head(ui: &mut Ui, view: &View, name: &str, margin: f32) -> bool {
-    title(ui, view.texts, name, margin)
-}
-
 pub fn heading(ui: &mut Ui, text: &str) {
     ui.add_space(20.0);
-    ui.label(RichText::new(text).font(look::strong(18.0)));
+    ui.label(look::title(text, 30.0));
     ui.add_space(4.0);
 }
 
@@ -105,6 +84,7 @@ fn projects(ui: &mut Ui, view: &View) -> Option<Act> {
     let columns = known.len().div_ceil(rows).max(1);
     let (area, _) = ui.allocate_exact_size(vec2(width, 20.0 + rows as f32 * CELL), Sense::hover());
     let painter = ui.painter_at(area);
+    painter.rect_filled(area, Rounding::same(16.0), sky.side);
     let mut random = look::seeded("chorastra");
     for _ in 0..(area.area() / 3600.0) as usize {
         let place = area.min + vec2(random() as f32 * area.width(), random() as f32 * area.height());
@@ -133,9 +113,16 @@ fn projects(ui: &mut Ui, view: &View) -> Option<Act> {
         let age = now - last;
         let glow = [(1.0, 1.0), (7.0, 0.8), (30.0, 0.6)].into_iter().find(|(days, _)| age < days * DAY).map_or(0.42, |(_, glow)| glow);
         let stars = Rect::from_center_size(cell.center_top() + vec2(0.0, 54.0), Vec2::splat(92.0));
-        look::draw_constellation(&painter, name, stars, sky.star.gamma_multiply(glow), 1.0);
-        line(&painter, cell.center_top() + vec2(0.0, 116.0), name, 15.0, sky.ink, cell.width() - 20.0);
-        line(&painter, cell.center_top() + vec2(0.0, 136.0), &note, 13.0, if is_busy { sky.star } else { sky.muted }, cell.width() - 14.0);
+        look::draw_constellation(&painter, name, stars, sky.ink.gamma_multiply(glow), 1.0);
+        line(&painter, cell.center_top() + vec2(0.0, 116.0), name, look::display(24.0), sky.ink, cell.width() - 20.0);
+        line(
+            &painter,
+            cell.center_top() + vec2(0.0, 136.0),
+            &note,
+            look::text(13.5),
+            if is_busy { sky.live } else { sky.muted },
+            cell.width() - 14.0,
+        );
         if response.on_hover_cursor(CursorIcon::PointingHand).clicked() {
             act = Some(Act::Project(name.to_owned()));
         }
@@ -144,8 +131,8 @@ fn projects(ui: &mut Ui, view: &View) -> Option<Act> {
 }
 
 /// One centered line, cut where it does not fit.
-fn line(painter: &Painter, at: eframe::egui::Pos2, text: &str, size: f32, color: eframe::egui::Color32, room: f32) {
-    let mut job = eframe::egui::text::LayoutJob::simple_singleline(text.to_owned(), look::text(size), color);
+fn line(painter: &Painter, at: eframe::egui::Pos2, text: &str, font: eframe::egui::FontId, color: eframe::egui::Color32, room: f32) {
+    let mut job = eframe::egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
     job.wrap = eframe::egui::text::TextWrapping::truncate_at_width(room);
     let galley = painter.ctx().fonts(|fonts| fonts.layout_job(job));
     painter.galley(at - vec2(galley.size().x / 2.0, galley.size().y / 2.0), galley, color);
@@ -171,19 +158,26 @@ fn waiting(ui: &mut Ui, view: &View, today: &Today) -> Option<Act> {
     let tasks: Vec<String> = today.waiting.iter().filter(|todo| !todo.task.is_empty()).map(|todo| todo.task.clone()).collect();
     ui.add_space(14.0);
     ui.horizontal(|ui| {
-        ui.label(RichText::new(count(texts, today)).font(look::display(27.0)));
-        if tasks.len() > 2 && quiet(ui, sky, texts.get("today_clear"), "") {
-            act = Some(Act::Dismiss(tasks));
-        }
+        ui.label(look::title(&count(texts, today), 40.0));
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if tasks.len() > 2 && quiet(ui, sky, texts.get("today_clear"), "") {
+                act = Some(Act::Dismiss(tasks));
+            }
+        });
     });
     if today.count() == 0 {
         ui.add(Label::new(RichText::new(texts.get("today_none_desc")).color(sky.muted)).wrap());
     }
     let now = crate::clock::now();
+    let across = |ui: &Ui, edge: f32| ui.painter().hline(ui.max_rect().x_range(), edge, Stroke::new(1.0_f32, sky.line(0.16)));
+    if !today.waiting.is_empty() {
+        ui.add_space(4.0);
+        across(ui, ui.cursor().top());
+    }
+    ui.spacing_mut().item_spacing.y = 0.0;
     for todo in &today.waiting {
-        ui.add_space(8.0);
         ui.horizontal(|ui| {
-            ui.set_min_height(56.0);
+            ui.set_height(70.0);
             let (place, _) = ui.allocate_exact_size(vec2(68.0, 52.0), Sense::hover());
             figure(ui.painter(), view, place, &todo.need);
             ui.add_space(8.0);
@@ -197,21 +191,20 @@ fn waiting(ui: &mut Ui, view: &View, today: &Today) -> Option<Act> {
                     Need::Duel => ("today_choose", false),
                     _ => ("today_see", false),
                 };
-                let open = ui.add(Button::new(RichText::new(texts.get(label)).font(look::strong(14.5))));
+                let open = ui.add(look::pill(sky, texts.get(label)));
                 open.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{}: {}", texts.get(label), todo.text)));
                 if open.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                     act = Some(Act::Open { place: todo.place.clone(), task: todo.task.clone(), is_review });
                 }
                 ui.with_layout(Layout::top_down(Align::Min), |ui| {
-                    ui.add_space(6.0);
-                    ui.add(Label::new(RichText::new(&todo.text).font(look::strong(15.0))).truncate());
+                    ui.add_space(14.0);
+                    ui.add(Label::new(RichText::new(&todo.text).font(look::strong(16.5))).truncate());
                     let said = format!("{} {}, {}.", about(texts, &todo.need), todo.place.0, score::ago(texts, todo.at, now));
-                    ui.add(Label::new(RichText::new(said).font(look::text(14.0)).color(sky.muted)).wrap());
+                    ui.add(Label::new(RichText::new(said).font(look::text(14.5)).color(sky.muted)).truncate());
                 });
             });
         });
-        let edge = ui.cursor().top();
-        ui.painter().hline(ui.max_rect().x_range(), edge, Stroke::new(1.0_f32, sky.line(0.1)));
+        across(ui, ui.cursor().top());
     }
     if today.more > 0 {
         ui.label(RichText::new(texts.with("today_more", &[("count", &today.more.to_string())])).color(sky.muted));
@@ -220,7 +213,7 @@ fn waiting(ui: &mut Ui, view: &View, today: &Today) -> Option<Act> {
 }
 
 fn quiet(ui: &mut Ui, sky: &Sky, text: &str, about: &str) -> bool {
-    let button = ui.add(Button::new(RichText::new(text).font(look::text(13.5)).color(sky.muted)).frame(false));
+    let button = icons::ghost(ui, sky, None, text, false);
     let label = if about.is_empty() { text.to_owned() } else { format!("{text}: {about}") };
     button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
     button.on_hover_cursor(CursorIcon::PointingHand).clicked()
@@ -230,10 +223,11 @@ fn quiet(ui: &mut Ui, sky: &Sky, text: &str, about: &str) -> bool {
 fn figure(painter: &Painter, view: &View, place: Rect, need: &Need) {
     let sky = view.sky;
     let height = |line: f32| place.top() + 12.0 + line * 7.0;
-    for line in 0..5 {
-        painter.hline(place.x_range(), height(line as f32), Stroke::new(1.0_f32, sky.line(0.3)));
-    }
-    let note = |x: f32, line: f32, color, state| score::draw_note(painter, sky, pos2(place.left() + x, height(line)), state, color, 0.8);
+    crate::starters::staff(painter, sky, place.min);
+    let note = |x: f32, line: f32, color, state| {
+        let size = if state == State::Failed { 1.2 } else { 0.8 };
+        score::draw_note(painter, sky, pos2(place.left() + x, height(line)), state, color, size);
+    };
     let stem = |x: f32, line: f32| {
         painter.vline(place.left() + x + 5.2, height(line) - 19.0..=height(line) - 1.0, Stroke::new(1.3_f32, sky.ink));
     };
@@ -266,7 +260,7 @@ fn figure(painter: &Painter, view: &View, place: Rect, need: &Need) {
         }
         Need::Memory(_) => {
             stem(34.0, 2.0);
-            note(34.0, 2.0, sky.voices[4], State::Done);
+            note(34.0, 2.0, sky.voices[0], State::Done);
         }
     }
 }
@@ -399,7 +393,7 @@ impl Today {
 mod tests {
     use eframe::egui::{CentralPanel, Context, RawInput};
 
-    use super::{Act, about, show};
+    use super::{about, show};
     use crate::data::{Need, Shown, Today, Todo};
     use crate::look;
     use crate::messages::Texts;
@@ -425,7 +419,7 @@ mod tests {
         let output = ctx.run(RawInput::default(), |ctx| {
             CentralPanel::default().show(ctx, |ui| act = show(ui, &look::SKIES[0], texts, &shown, &[]));
         });
-        assert!(!matches!(act, Some(Act::Close)));
+        assert!(act.is_none());
         let nodes = output.platform_output.accesskit_update.map(|update| update.nodes).unwrap_or_default();
         assert!(nodes.iter().any(|(_, node)| node.name().is_some_and(|name| name.ends_with(": sing"))));
     }

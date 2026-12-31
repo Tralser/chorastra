@@ -16,12 +16,16 @@ mod data;
 mod groups;
 #[path = "../../native/src/home.rs"]
 mod home;
+#[path = "../../native/src/icons.rs"]
+mod icons;
 #[path = "../../native/src/kept.rs"]
 mod kept;
 #[path = "../../native/src/look.rs"]
 mod look;
 #[path = "../../native/src/menus.rs"]
 mod menus;
+#[path = "../../native/src/numerals.rs"]
+mod numerals;
 #[path = "../../native/src/palette.rs"]
 mod palette;
 #[path = "../../native/src/planning.rs"]

@@ -2,8 +2,8 @@
 //! window, in another one.
 
 use eframe::egui::{
-    Align, Align2, Area, Button, Checkbox, Context, CursorIcon, Frame, Id, Key, Label, Layout, Margin, Modifiers, Order, RichText,
-    Rounding, ScrollArea, Sense, Stroke, TextEdit, Ui, WidgetInfo, WidgetType, vec2,
+    Align, Align2, Area, Button, Context, CursorIcon, Frame, Id, Key, Label, Layout, Margin, Modifiers, Order, RichText, Rounding,
+    ScrollArea, Sense, Stroke, TextEdit, Ui, WidgetInfo, WidgetType, vec2,
 };
 use serde_json::{Map, Value, json};
 
@@ -529,7 +529,7 @@ impl Ask<'_> {
     fn field(&self, ui: &mut Ui, field: &Field, entry: &mut Entry) -> (bool, bool) {
         let label = if field.is_required { format!("{} *", field.label) } else { field.label.clone() };
         if let Entry::Is(is_on) = entry {
-            ui.add(Checkbox::new(is_on, RichText::new(label).font(look::text(15.0)))).on_hover_cursor(CursorIcon::PointingHand);
+            look::check(ui, self.sky, is_on, &label);
             return (false, false);
         }
         ui.label(RichText::new(label).font(look::text(14.0)).color(self.sky.muted));

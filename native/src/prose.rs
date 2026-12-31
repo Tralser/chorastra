@@ -8,7 +8,7 @@ use eframe::egui::{
 use crate::look::{self, Sky};
 use crate::messages::Texts;
 
-const SIZE: f32 = 15.5;
+const SIZE: f32 = 16.5;
 /// A block with more lines than these is closed until the user wants to read it.
 const LONG: usize = 24;
 
@@ -38,7 +38,7 @@ fn show_text(ui: &mut Ui, sky: &Sky, texts: &Texts, id: &str, said: &str) {
         let level = bare.bytes().take_while(|byte| *byte == b'#').count();
         if (1..=6).contains(&level) && bare.as_bytes().get(level) == Some(&b' ') {
             ui.add_space(6.0);
-            write(ui, inline(sky, bare[level..].trim(), if level < 3 { 19.0 } else { 16.5 }, true));
+            write(ui, if level < 3 { title(sky, bare[level..].trim()) } else { inline(sky, bare[level..].trim(), 17.0, true) });
             continue;
         }
         let deep = ((line.len() - bare.len()) as f32 * 7.0).min(84.0);
@@ -61,6 +61,11 @@ fn show_text(ui: &mut Ui, sky: &Sky, texts: &Texts, id: &str, said: &str) {
             _ => write(ui, inline(sky, bare, SIZE, false)),
         }
     }
+}
+
+fn title(sky: &Sky, said: &str) -> LayoutJob {
+    let bare = said.replace(['*', '`'], "");
+    LayoutJob::single_section(bare, TextFormat::simple(look::display(28.0), sky.ink))
 }
 
 /// The number of an item of a list and what follows it.
@@ -97,24 +102,33 @@ fn changes_of(language: &str, lines: &[&str]) -> Option<Vec<Changed>> {
 fn show_code(ui: &mut Ui, sky: &Sky, texts: &Texts, id: &str, language: &str, lines: &[&str]) {
     let name = texts.count("code_lines", lines.len() as i64);
     if let Some(changes) = changes_of(language, lines) {
-        fold(ui, sky, id, texts.get("diff_label"), Some(&changes), lines.len() <= LONG, |ui| show_changes(ui, sky, id, &changes));
+        fold(ui, sky, id, texts.get("diff_label"), Some(&changes), |ui| show_changes(ui, sky, id, &changes));
     } else if lines.len() <= LONG {
         paper(ui, sky, texts, id, &lines.join("\n"));
     } else {
-        fold(ui, sky, id, &name, None, false, |ui| paper(ui, sky, texts, id, &lines.join("\n")));
+        fold(ui, sky, id, &name, None, |ui| paper(ui, sky, texts, id, &lines.join("\n")));
     }
 }
 
 /// Something that is opened to be read, with how many lines come and go.
-fn fold(ui: &mut Ui, sky: &Sky, id: &str, name: &str, changes: Option<&[Changed]>, is_open: bool, inside: impl FnOnce(&mut Ui)) {
-    let mut title = LayoutJob::single_section(name.to_owned(), TextFormat::simple(look::strong(14.0), sky.ink));
+fn fold(ui: &mut Ui, sky: &Sky, id: &str, name: &str, changes: Option<&[Changed]>, inside: impl FnOnce(&mut Ui)) {
+    let mut title = LayoutJob::single_section(name.to_owned(), TextFormat::simple(look::text(13.5), sky.ink));
     if let Some(changes) = changes {
-        for (sign, shown, color) in [('+', "+", sky.voices[1]), ('-', "−", sky.bad)] {
+        for (sign, shown, color) in [('+', "+", sky.ok), ('-', "−", sky.bad)] {
             let count = changes.iter().filter(|(one, _)| *one == sign).count();
-            title.append(&format!("  {shown}{count}"), 0.0, TextFormat::simple(look::strong(13.0), color));
+            title.append(&format!("  {shown}{count}"), 0.0, TextFormat::simple(look::text(13.5), color));
         }
     }
-    CollapsingHeader::new(title).id_salt((id, "fold")).default_open(is_open).show(ui, inside);
+    framed(ui, sky, |ui| CollapsingHeader::new(title).id_salt((id, "fold")).show_unindented(ui, inside));
+}
+
+/// A line around something that is opened to be read.
+fn framed<R>(ui: &mut Ui, sky: &Sky, inside: impl FnOnce(&mut Ui) -> R) {
+    let frame = Frame::none().stroke(Stroke::new(1.0_f32, sky.line(0.16))).inner_margin(Margin::symmetric(9.0, 5.0));
+    frame.outer_margin(Margin::symmetric(0.0, 3.0)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        inside(ui)
+    });
 }
 
 fn paper(ui: &mut Ui, sky: &Sky, texts: &Texts, id: &str, code: &str) {
@@ -128,7 +142,7 @@ fn paper(ui: &mut Ui, sky: &Sky, texts: &Texts, id: &str, code: &str) {
     let is_copied = ui.data(|data| data.get_temp::<f64>(mark)).is_some_and(|at| now - at < 1.5);
     let label = RichText::new(texts.get(if is_copied { "copied_code" } else { "copy_code" })).font(look::text(12.5));
     let color = if is_near || is_copied { sky.muted } else { sky.faint };
-    let copy = ui.put(corner, Button::new(label.color(color)).fill(sky.side).stroke(Stroke::NONE));
+    let copy = ui.put(corner, Button::new(label.color(color)).fill(sky.well).stroke(Stroke::NONE));
     if copy.on_hover_cursor(CursorIcon::PointingHand).clicked() {
         ui.output_mut(|output| output.copied_text = code.to_owned());
         ui.data_mut(|data| data.insert_temp(mark, now));
@@ -143,7 +157,7 @@ fn show_changes(ui: &mut Ui, sky: &Sky, id: &str, changes: &[Changed]) {
     let mut job = LayoutJob::default();
     for (sign, line) in changes {
         let color = match sign {
-            '+' => sky.voices[1],
+            '+' => sky.ok,
             '-' => sky.bad,
             _ => sky.muted,
         };
@@ -154,8 +168,9 @@ fn show_changes(ui: &mut Ui, sky: &Sky, id: &str, changes: &[Changed]) {
 
 fn sheet(ui: &mut Ui, sky: &Sky, id: &str, job: LayoutJob) -> Rect {
     let frame = Frame::none()
-        .fill(sky.side)
-        .rounding(Rounding::same(7.0))
+        .fill(sky.well)
+        .stroke(Stroke::new(1.0_f32, sky.line(0.16)))
+        .rounding(Rounding::same(8.0))
         .inner_margin(Margin::symmetric(14.0, 11.0))
         .outer_margin(Margin::symmetric(0.0, 4.0));
     let drawn = frame.show(ui, |ui| {
@@ -282,12 +297,7 @@ fn compared(old: &[&str], new: &[&str]) -> Option<Vec<Changed>> {
 
 /// The files that an answer proposes, each one closed until the user wants to read it.
 fn show_files(ui: &mut Ui, sky: &Sky, texts: &Texts, id: &str, files: &[Proposed]) {
-    let frame = Frame::none().stroke(Stroke::new(1.0_f32, sky.line(0.2))).rounding(Rounding::same(10.0));
-    frame.inner_margin(Margin::symmetric(12.0, 8.0)).outer_margin(Margin::symmetric(0.0, 6.0)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        if files.len() > 1 {
-            ui.label(RichText::new(texts.count("files_count", files.len() as i64)).font(look::strong(13.5)).color(sky.muted));
-        }
+    let all = |ui: &mut Ui| {
         for file in files {
             let id = format!("{id}-{}", file.path);
             let changes: Vec<Changed> = file.pieces.iter().flatten().cloned().collect();
@@ -297,26 +307,28 @@ fn show_files(ui: &mut Ui, sky: &Sky, texts: &Texts, id: &str, files: &[Proposed
                 1 => format!("{}  {}", file.path, texts.count("full_file_lines", lines as i64)),
                 count => format!("{}  {}", file.path, texts.with("full_files_count", &[("count", &count.to_string())])),
             };
-            fold(
-                ui,
-                sky,
-                &id,
-                &name,
-                (!changes.is_empty()).then_some(&changes[..]),
-                files.len() == 1 && changes.len() + lines <= LONG,
-                |ui| {
-                    file.whole.iter().enumerate().for_each(|(at, whole)| paper(ui, sky, texts, &format!("{id}-{at}"), whole));
-                    for (at, piece) in file.pieces.iter().enumerate() {
-                        if file.pieces.len() > 1 {
-                            let fields = [("part", &*(at + 1).to_string()), ("total", &file.pieces.len().to_string())];
-                            ui.label(RichText::new(texts.with("block_of_total", &fields)).font(look::text(13.0)).color(sky.muted));
-                        }
-                        show_changes(ui, sky, &format!("{id}-piece-{at}"), piece);
+            fold(ui, sky, &id, &name, (!changes.is_empty()).then_some(&changes[..]), |ui| {
+                file.whole.iter().enumerate().for_each(|(at, whole)| paper(ui, sky, texts, &format!("{id}-{at}"), whole));
+                for (at, piece) in file.pieces.iter().enumerate() {
+                    if file.pieces.len() > 1 {
+                        let fields = [("part", &*(at + 1).to_string()), ("total", &file.pieces.len().to_string())];
+                        ui.label(RichText::new(texts.with("block_of_total", &fields)).font(look::text(13.0)).color(sky.muted));
                     }
-                },
-            );
+                    show_changes(ui, sky, &format!("{id}-piece-{at}"), piece);
+                }
+            });
         }
-    });
+    };
+    if files.len() < 2 {
+        return all(ui);
+    }
+    let changes: Vec<Changed> = files.iter().flat_map(|file| &file.pieces).flatten().cloned().collect();
+    let whole = files.iter().map(|file| file.whole.len()).sum::<usize>() as i64;
+    let mut name = texts.count("files_count", files.len() as i64);
+    if whole > 0 {
+        name = format!("{name}, {}", texts.count("complete_count", whole));
+    }
+    fold(ui, sky, id, &name, Some(&changes), all);
 }
 
 /// A line with `code`, **strong** and *slanted* pieces. A mark that nobody closes is shown as it is.
@@ -340,7 +352,7 @@ fn inline(sky: &Sky, line: &str, size: f32, heading: bool) -> LayoutJob {
         };
         job.append(&rest[..at], 0.0, plain.clone());
         let format = match mark {
-            "`" => TextFormat { font_id: look::code(size - 1.5), color: sky.star, ..plain.clone() },
+            "`" => TextFormat { font_id: look::code_inside(size - 1.5), color: sky.star, ..plain.clone() },
             "**" => TextFormat { font_id: look::strong(size), ..plain.clone() },
             _ => TextFormat { italics: true, ..plain.clone() },
         };

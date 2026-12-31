@@ -2,13 +2,12 @@
 
 use eframe::egui::collapsing_header::CollapsingState;
 use eframe::egui::text::{LayoutJob, TextFormat};
-use eframe::egui::{
-    Button, Checkbox, Frame, Id, Label, Margin, RichText, Rounding, ScrollArea, Stroke, TextEdit, Ui, WidgetInfo, WidgetType,
-};
+use eframe::egui::{Button, Checkbox, Frame, Id, Label, Margin, RichText, Rounding, ScrollArea, TextEdit, Ui, WidgetInfo, WidgetType};
 
 use crate::acts::{self, Ask, Block, ChangedFile, Changes, Selection, Tests};
 use crate::look::{self, Sky};
 use crate::messages::Texts;
+use crate::score::decimal;
 
 /// A file with more lines than these starts closed.
 const LONG: usize = 200;
@@ -37,7 +36,6 @@ pub enum Decision {
         message: String,
         is_confirmed: bool,
     },
-    Close,
 }
 
 #[derive(Default)]
@@ -82,6 +80,11 @@ impl Review {
         (self.waiting, self.is_bad, self.said) = (None, is_bad, said);
     }
 
+    /// What the agent changed, once it is read.
+    pub fn files(&self) -> &[ChangedFile] {
+        self.changes.as_ref().map(|changes| changes.files.as_slice()).unwrap_or_default()
+    }
+
     fn selection(&self) -> Selection {
         let files = self.changes.iter().flat_map(|changes| &changes.files);
         let marked = files.zip(&self.chosen).filter(|(_, blocks)| blocks.contains(&true));
@@ -95,58 +98,54 @@ impl Review {
     /// `asked` is what the agent was asked, which is a good start for the message of a commit.
     pub fn show(&mut self, ui: &mut Ui, sky: &Sky, texts: &Texts, task: &str, asked: &str) -> Option<Decision> {
         let mut decision = None;
-        Frame::none()
-            .stroke(Stroke::new(1.0_f32, sky.line(0.25)))
-            .rounding(Rounding::same(12.0))
-            .inner_margin(Margin::symmetric(16.0, 12.0))
-            .show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                if let Some(changes) = &self.changes {
-                    ui.label(RichText::new(&changes.folder).font(look::text(13.5)).color(sky.muted));
-                    if changes.files.is_empty() && !changes.is_discarded {
-                        ui.label(texts.get("workcopy_no_changes"));
-                    }
-                    let warn = |ui: &mut Ui, said: String, color| {
-                        ui.add(Label::new(RichText::new(said).font(look::text(14.0)).color(color)).wrap());
-                    };
-                    if !changes.left_out.is_empty() {
-                        let files = first_ones(changes.left_out.iter().map(String::as_str));
-                        warn(ui, texts.with("dirty_copy_warning", &[("files", &files)]), sky.star);
-                    }
-                    let outside = || changes.files.iter().filter(|file| file.is_outside).map(|file| file.path.as_str());
-                    if outside().next().is_some() {
-                        let count = outside().count().to_string();
-                        let files = first_ones(outside());
-                        warn(ui, texts.with("scope_banner_warn", &[("count", &count), ("files", &files)]), sky.bad);
-                    }
-                    for (at, (file, chosen)) in changes.files.iter().zip(&mut self.chosen).enumerate() {
-                        show_file(ui, sky, texts, Id::new((task, "file", at)), file, chosen);
-                    }
-                    if let Some(tests) = &changes.tests {
-                        show_tests(ui, sky, texts, Id::new((task, "tests")), tests, changes.is_applied);
-                    }
-                    if !changes.events.is_empty() {
-                        show_events(ui, sky, texts, Id::new((task, "events")), &changes.events);
-                    }
-                    if let Some(commit) = &changes.commit {
-                        ui.label(texts.with("cli_commit_saved", &[("sha", commit)]));
-                    }
+        ui.scope(|ui| {
+            ui.set_width(ui.available_width());
+            if let Some(changes) = &self.changes {
+                ui.label(RichText::new(&changes.folder).font(look::text(13.5)).color(sky.muted));
+                if changes.files.is_empty() && !changes.is_discarded {
+                    ui.label(texts.get("workcopy_no_changes"));
                 }
-                for said in &self.said {
-                    let color = if self.is_bad { sky.bad } else { sky.ink };
-                    ui.add(Label::new(RichText::new(said).color(color)).wrap().selectable(true));
+                let warn = |ui: &mut Ui, said: String, color| {
+                    ui.add(Label::new(RichText::new(said).font(look::text(14.0)).color(color)).wrap());
+                };
+                if !changes.left_out.is_empty() {
+                    let files = first_ones(changes.left_out.iter().map(String::as_str));
+                    warn(ui, texts.with("dirty_copy_warning", &[("files", &files)]), sky.star);
                 }
-                if let Some(doing) = self.waiting {
-                    ui.label(RichText::new(texts.get(doing)).color(sky.muted));
-                    return;
+                let outside = || changes.files.iter().filter(|file| file.is_outside).map(|file| file.path.as_str());
+                if outside().next().is_some() {
+                    let count = outside().count().to_string();
+                    let files = first_ones(outside());
+                    warn(ui, texts.with("scope_banner_warn", &[("count", &count), ("files", &files)]), sky.bad);
                 }
-                ui.add_space(4.0);
-                if self.ask.is_some() {
-                    decision = self.agree(ui, sky, texts);
-                    return;
+                for (at, (file, chosen)) in changes.files.iter().zip(&mut self.chosen).enumerate() {
+                    show_file(ui, sky, texts, Id::new((task, "file", at)), file, chosen);
                 }
-                ui.horizontal_wrapped(|ui| decision = self.decide(ui, sky, texts, task, asked));
-            });
+                if let Some(tests) = &changes.tests {
+                    show_tests(ui, sky, texts, Id::new((task, "tests")), tests, changes.is_applied);
+                }
+                if !changes.events.is_empty() {
+                    show_events(ui, sky, texts, Id::new((task, "events")), &changes.events);
+                }
+                if let Some(commit) = &changes.commit {
+                    ui.label(texts.with("cli_commit_saved", &[("sha", commit)]));
+                }
+            }
+            for said in &self.said {
+                let color = if self.is_bad { sky.bad } else { sky.ink };
+                ui.add(Label::new(RichText::new(said).color(color)).wrap().selectable(true));
+            }
+            if let Some(doing) = self.waiting {
+                ui.label(RichText::new(texts.get(doing)).color(sky.muted));
+                return;
+            }
+            ui.add_space(4.0);
+            if self.ask.is_some() {
+                decision = self.agree(ui, sky, texts);
+                return;
+            }
+            ui.horizontal_wrapped(|ui| decision = self.decide(ui, sky, texts, task, asked));
+        });
         decision
     }
 
@@ -245,7 +244,7 @@ impl Review {
                 self.is_discarding = true;
             }
         }
-        ui.add(plain(texts.get("close"))).clicked().then_some(Decision::Close)
+        None
     }
 }
 
@@ -297,7 +296,7 @@ fn show_tests(ui: &mut Ui, sky: &Sky, texts: &Texts, id: Id, tests: &Tests, is_a
         Some(code) => texts.with("project_test_failed", &[("code", &code.to_string())]),
     };
     let place = texts.get(if is_applied { "project_test_folder" } else { "project_test_copy" });
-    let seconds = format!("{:.1}", tests.seconds);
+    let seconds = decimal(texts, tests.seconds);
     let said = texts.with("project_test_outcome", &[("scope", place), ("outcome", &outcome), ("duration", &seconds)]);
     let is_good = tests.code == Some(0);
     ui.label(RichText::new(said).font(look::strong(14.0)).color(if is_good { sky.voices[1] } else { sky.bad }));
@@ -347,7 +346,7 @@ fn show_file(ui: &mut Ui, sky: &Sky, texts: &Texts, id: Id, file: &ChangedFile, 
             if total > 1 {
                 let (part, total) = ((at + 1).to_string(), total.to_string());
                 let name = texts.with("block_of_total", &[("part", &part), ("total", &total)]);
-                ui.add_enabled(!file.is_outside, Checkbox::new(chosen, RichText::new(name).font(look::text(13.5))));
+                ui.add_enabled_ui(!file.is_outside, |ui| look::check(ui, sky, chosen, &name));
             }
             show_block(ui, sky, id.with(at), block);
         }

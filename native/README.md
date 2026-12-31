@@ -10,10 +10,11 @@ cargo run --release
 ```
 
 An empty chat offers six ways to begin: a question, several opinions, an answer that somebody else checks, a plan, an agent
-that changes files in a copy, or several agents that compete. Enter sends, and Shift+Enter starts a new line. Below the message is everyone who can answer, with a moon for what is left
-of each quota: choose one, leave it to Auto, or press Council to ask several at once. With one chosen, pick also its model,
-and with a paid one how much it thinks. A question goes on by itself, also when the window closes. `+` starts a chat in a
-project, and Alt+N in the open one. What you were writing is still there the next time you open the window.
+that changes files in a copy, or several agents that compete. Enter sends, and Shift+Enter starts a new line. Below the
+message are the ways to work: Chat, Council, Audit, Plan and Agent. Beside them, a menu holds everyone who can answer, with a
+moon for what is left of each quota: choose one or leave it to Auto. With one chosen, pick also its model, and with a paid one
+how much it thinks. A question goes on by itself, also when the window closes. New chat, or Alt+N, starts one in the open
+project. What you were writing is still there the next time you open the window.
 
 Before a message goes, Context shows all that goes with it, what it takes and what it costs, and lets you leave parts out. A
 long chat can be summed up, and the summary goes in the place of its first turns. With `@` the message names files, changes
@@ -37,8 +38,8 @@ Have an answer reviewed by somebody else, who does not know who wrote it, and pr
 answers can also be put together. Edit a message that was sent, or go on from any question in another chat: both open a new
 chat, and the first one stays as it is.
 
-Press the name of a project to choose who makes its plans and who does the steps, what agents may do, and from how many
-tokens to ask first. Its instructions, the files that it knows, its templates and its notes are there too, with what the
+The first page of a project says where it stands, lists its chats and has room to begin the next one. Settings chooses who
+makes its plans and who does the steps, what agents may do, and from how many tokens to ask first. Its instructions, the files that it knows, its templates and its notes are there too, with what the
 models propose to remember, and the chats that were archived or thrown away. So is the command that tests the project, and
 whether the plans that you pay for may be used at all. The menu of a chat, also with the right button, renames it, pins
 it or puts it away.
@@ -48,11 +49,11 @@ to its turn, a name to read all that one did, and the clef to see the whole chat
 name of the orchestrator changes it. The files and changes that an answer proposes are apart from its text, closed until you
 want to read them.
 
-Today gathers what waits for you in every project. The moons at the bottom open what is left of each plan and what was spent.
-Settings has the language, the models, the notices, the copies of your data and the health of the program.
+Today gathers what waits for you in every project. The moons beside the chats open what is left of each plan and what was spent.
+The same Settings page has the language, the models, the notices, the copies of your data and the health of the program.
 
 Ctrl+K opens every command, F1 the keys, Ctrl+Shift+F searches the chats, and Ctrl with the up and down arrows goes from one to
-another. The three circles at the bottom are the skies.
+another. The half circle beside Settings chooses one of the three skies.
 
 Some tests send something to a simulated model, and need a built program and Git:
 

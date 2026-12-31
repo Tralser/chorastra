@@ -204,6 +204,8 @@ pub enum Reply {
     Rules(Box<Rules>, Vec<String>),
     /// The new chat that goes on from another one.
     Branch(String),
+    /// The messages that have what was looked for.
+    Found(Vec<Hit>),
     /// What was asked, as the program tells it.
     Told(Value),
     /// What the program says of what it did.
@@ -451,6 +453,26 @@ pub fn ahead(home: &Path, about: &Value) -> Answer {
         None
     };
     Ok(Reply::Told(json!({"context": context, "similar": similar})))
+}
+
+/// A message that has what was looked for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hit {
+    pub place: (String, String),
+    pub task: String,
+    pub text: String,
+}
+
+/// The messages of every chat that have some words, the ones of now first.
+pub fn find(home: &Path, words: &str) -> Answer {
+    let session = told(home, api::open_session(home))?;
+    let found = told(home, crate::commands::search::value_checked(&session, home, words, None).map_err(Into::into))?;
+    let hits = found.as_array().into_iter().flatten().map(|hit| Hit {
+        place: (word(&hit["project"]), word(&hit["session"])),
+        task: word(&hit["task_id"]),
+        text: word(&hit["fragmento"]),
+    });
+    Ok(Reply::Found(hits.collect()))
 }
 
 /// What can be named with an @ in a message.

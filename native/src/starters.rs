@@ -2,7 +2,9 @@
 //! figure of music.
 
 use eframe::egui::epaint::{EllipseShape, PathStroke, QuadraticBezierShape};
-use eframe::egui::{Color32, CursorIcon, Label, Painter, Pos2, RichText, Rounding, Sense, Stroke, Ui, WidgetInfo, WidgetType, pos2, vec2};
+use eframe::egui::{
+    Color32, CursorIcon, Frame, Label, Margin, Painter, Pos2, RichText, Rounding, Sense, Stroke, Ui, WidgetInfo, WidgetType, pos2, vec2,
+};
 
 use crate::data::{State, Voice};
 use crate::look::{self, Sky};
@@ -20,8 +22,12 @@ pub enum Act {
 
 pub fn show(ui: &mut Ui, sky: &Sky, texts: &Texts, voices: &[Voice]) -> Option<Act> {
     let mut act = advice(ui, sky, texts, voices);
-    ui.label(RichText::new(texts.get("starter_title")).font(look::display(28.0)));
-    let columns = if ui.available_width() > 620.0 { 3 } else { 2 };
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        ui.label(look::title(texts.get("starter_title"), 36.0));
+    });
+    ui.add_space(6.0);
+    let columns = if ui.available_width() > 612.0 { 2 } else { 1 };
     let gap = 12.0;
     let width = (ui.available_width() - gap * (columns - 1) as f32) / columns as f32;
     for row in MODES.chunks(columns) {
@@ -33,7 +39,6 @@ pub fn show(ui: &mut Ui, sky: &Sky, texts: &Texts, voices: &[Voice]) -> Option<A
                 }
             }
         });
-        ui.add_space(gap - ui.spacing().item_spacing.y);
     }
     act
 }
@@ -44,35 +49,43 @@ pub fn is_own(texts: &Texts, text: &str) -> bool {
 }
 
 fn card(ui: &mut Ui, sky: &Sky, texts: &Texts, mode: &str, width: f32) -> bool {
-    let (place, response) = ui.allocate_exact_size(vec2(width, 136.0), Sense::click());
+    let (place, response) = ui.allocate_exact_size(vec2(width, 74.0), Sense::click());
     let (name, about) = (texts.get(&format!("starter_{mode}")), texts.get(&format!("starter_{mode}_desc")));
     response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{name}. {about}")));
     let near = ui.ctx().animate_bool(response.id, response.hovered() || response.has_focus());
-    let edge = if near > 0.0 { sky.star.gamma_multiply(0.4 + 0.6 * near) } else { sky.line(0.18) };
-    ui.painter().rect(place, Rounding::same(12.0), sky.surface.gamma_multiply(0.5 + 0.4 * near), Stroke::new(1.0_f32, edge));
-    figure(&ui.painter_at(place), sky, mode, place.min + vec2(14.0, 8.0));
-    let text = |text: &str, font, color| ui.painter().layout(text.to_owned(), font, color, width - 28.0);
-    let name = text(name, look::strong(15.0), sky.ink);
-    let about = text(about, look::text(13.0), sky.muted);
-    let at = place.min + vec2(14.0, 63.0);
-    let below = at + vec2(0.0, name.size().y + 3.0);
-    let painter = ui.painter_at(place.shrink(2.0));
+    ui.painter().rect_filled(place, Rounding::same(16.0), sky.line(0.09 * near));
+    if response.has_focus() {
+        ui.painter().rect_stroke(place, Rounding::same(16.0), Stroke::new(1.5_f32, sky.star));
+    }
+    figure(&ui.painter_at(place), sky, mode, place.left_center() + vec2(12.0, -26.0));
+    let text = |text: &str, font, color| ui.painter().layout(text.to_owned(), font, color, width - 108.0);
+    let name = text(name, look::strong(17.0), sky.ink);
+    let about = text(about, look::text(15.0), sky.muted);
+    let at = place.left_center() + vec2(96.0, -(name.size().y + about.size().y) / 2.0);
+    let below = at + vec2(0.0, name.size().y);
+    let painter = ui.painter_at(place);
     painter.galley(at, name, sky.ink);
     painter.galley(below, about, sky.muted);
     response.on_hover_cursor(CursorIcon::PointingHand).clicked()
 }
 
-/// One voice, a chord, an answer, a rising phrase, a repeat, or two in canon.
-fn figure(painter: &Painter, sky: &Sky, mode: &str, from: Pos2) {
-    let y = |line: usize| from.y + 12.0 + line as f32 * 7.0;
+/// The five lines of a figure, bent like the ones of the score.
+pub fn staff(painter: &Painter, sky: &Sky, from: Pos2) {
     for line in 0..5 {
+        let y = from.y + 12.0 + line as f32 * 7.0;
         painter.add(QuadraticBezierShape {
-            points: [pos2(from.x, y(line) + 2.0), pos2(from.x + 34.0, y(line) - 2.0), pos2(from.x + 68.0, y(line) + 2.0)],
+            points: [pos2(from.x, y + 2.0), pos2(from.x + 34.0, y - 2.0), pos2(from.x + 68.0, y + 2.0)],
             closed: false,
             fill: Color32::TRANSPARENT,
             stroke: PathStroke::new(1.0_f32, sky.line(0.3)),
         });
     }
+}
+
+/// One voice, a chord, an answer, a rising phrase, a repeat, or two in canon.
+fn figure(painter: &Painter, sky: &Sky, mode: &str, from: Pos2) {
+    let y = |line: usize| from.y + 12.0 + line as f32 * 7.0;
+    staff(painter, sky, from);
     let ink = Stroke::new(1.2_f32, sky.ink);
     let notes: &[(f32, usize, usize)] = match mode {
         "council" => &[(34.0, 0, 0), (34.0, 2, 2), (34.0, 4, 1)],
@@ -129,16 +142,24 @@ fn figure(painter: &Painter, sky: &Sky, mode: &str, from: Pos2) {
 
 /// What runs out before it renews, and what would be lost without being used.
 fn advice(ui: &mut Ui, sky: &Sky, texts: &Texts, voices: &[Voice]) -> Option<Act> {
+    let known = quotas::advice(texts, voices, crate::clock::now());
+    if known.is_empty() {
+        return None;
+    }
+    let bubble = Frame::none().fill(sky.surface).rounding(look::leaf());
     let mut act = None;
-    for (said, spare) in quotas::advice(texts, voices, crate::clock::now()) {
-        ui.add(Label::new(RichText::new(said).font(look::text(14.5)).color(sky.muted)).wrap());
-        if let Some(who) = spare {
-            let name = texts.with("advice_use", &[("provider", &name_of(&who))]);
-            if ui.button(name).on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                act = Some(Act::Use(who));
+    bubble.inner_margin(Margin::symmetric(16.0, 11.0)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        for (said, spare) in known {
+            ui.add(Label::new(RichText::new(said).font(look::text(15.5))).wrap());
+            if let Some(who) = spare {
+                let name = texts.with("advice_use", &[("provider", &name_of(&who))]);
+                if ui.button(name).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                    act = Some(Act::Use(who));
+                }
             }
         }
-        ui.add_space(12.0);
-    }
+    });
+    ui.add_space(12.0);
     act
 }

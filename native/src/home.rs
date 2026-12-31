@@ -2,17 +2,20 @@
 
 use std::path::PathBuf;
 
+use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{
-    Align, Button, CollapsingHeader, CursorIcon, Frame, Label, Layout, Margin, RichText, Rounding, Stroke, TextEdit, Ui, WidgetInfo,
+    Align, Align2, Button, CollapsingHeader, CursorIcon, Frame, Label, Layout, Margin, RichText, Sense, Stroke, TextEdit, Ui, WidgetInfo,
+    WidgetType, vec2,
 };
 use serde_json::Value;
 
 use crate::acts::Change;
-use crate::data::Chat;
+use crate::data::{Chat, State};
+use crate::icons;
 use crate::look;
-use crate::project::{Rules, View, heading, row};
+use crate::project::{MODES, Part, Rules, View, row};
 use crate::prose;
-use crate::score::ago;
+use crate::score::{self, ago, name_of};
 use crate::system;
 
 /// The names of the sections as the program writes them, and their texts.
@@ -41,6 +44,11 @@ pub enum Act {
     /// Pack the project without these parts.
     Export(Vec<&'static str>, system::Owner),
     Import(system::Owner),
+    /// Open one of its chats, or start one.
+    Visit(String),
+    Begin,
+    /// See another part of the page.
+    Go(Part),
 }
 
 #[derive(Default)]
@@ -120,11 +128,88 @@ impl Home {
             ui.add(Label::new(RichText::new(said).color(color)).wrap().selectable(true));
             ui.add_space(8.0);
         }
-        let mut act = self.brief(ui, view, rules, chats);
-        ui.add_space(26.0);
-        act = act.or(self.place(ui, view));
-        ui.add_space(26.0);
-        act.or(self.bundle(ui, view))
+        // What the project is made of goes beside its chats, or below them in a narrow window.
+        const SIDE: f32 = 290.0;
+        const GAP: f32 = 36.0;
+        let width = ui.available_width();
+        if width < 620.0 {
+            let act = self.brief(ui, view, rules, chats);
+            let act = act.or(list_chats(ui, view, chats));
+            ui.add_space(26.0);
+            return act.or(self.made_of(ui, view, rules));
+        }
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let column = |ui: &mut Ui, width: f32| {
+                ui.set_width(width);
+                ui.spacing_mut().item_spacing.x = 8.0;
+            };
+            let act = ui.vertical(|ui| {
+                column(ui, width - SIDE - GAP);
+                let act = self.brief(ui, view, rules, chats);
+                act.or(list_chats(ui, view, chats))
+            });
+            ui.add_space(GAP);
+            let next = ui.vertical(|ui| {
+                column(ui, SIDE);
+                self.made_of(ui, view, rules)
+            });
+            act.inner.or(next.inner)
+        })
+        .inner
+    }
+
+    /// Its folder, what goes with every question, who works in it, and its copy.
+    fn made_of(&mut self, ui: &mut Ui, view: &View, rules: &Rules) -> Option<Act> {
+        const GAP: f32 = 20.0;
+        let (sky, texts) = (view.sky, view.texts);
+        let say = |ui: &mut Ui, said: &str| {
+            ui.add(Label::new(RichText::new(said).font(look::text(14.5)).line_height(Some(21.0)).color(sky.muted)).wrap());
+        };
+        let mut act = self.place(ui, view);
+        let mut link = |ui: &mut Ui, name: &str, label: &str, part: Part| {
+            ui.add_space(GAP);
+            section(ui, name, |ui| {
+                let button = icons::ghost(ui, sky, None, texts.get(label), false);
+                button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{name}: {}", texts.get(label))));
+                if button.clicked() {
+                    act = Some(Act::Go(part));
+                }
+            });
+        };
+        link(ui, texts.get("instructions"), "edit_lower", Part::Knowledge);
+        let first: String = rules.instructions.trim().chars().take(280).collect();
+        say(ui, if first.is_empty() { texts.get("no_instructions") } else { &first });
+        link(ui, texts.get("knowledge"), "add_lower", Part::Knowledge);
+        if rules.files.is_empty() {
+            say(ui, texts.get("no_knowledge_files"));
+        }
+        for (name, size) in &rules.files {
+            ui.horizontal(|ui| {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.label(RichText::new(weight(*size)).font(look::text(13.0)).color(sky.faint));
+                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                        ui.add(Label::new(RichText::new(name).font(look::text(14.5))).truncate());
+                    });
+                });
+            });
+        }
+        link(ui, texts.get("who_works"), "change_lower", Part::Rules);
+        crew(ui, view, rules);
+        link(ui, texts.get("template_heading"), "edit_lower", Part::Templates);
+        let names = rules.templates.iter().map(|one| one.name.as_str()).collect::<Vec<_>>().join(", ");
+        say(ui, if names.is_empty() { texts.get("template_empty") } else { &names });
+        link(ui, texts.get("notes_panel_title"), "edit_lower", Part::Notes);
+        say(ui, &if rules.notes.is_empty() { texts.get("notes_none").to_owned() } else { rules.notes.len().to_string() });
+        ui.add_space(GAP);
+        act = act.or(self.bundle(ui, view));
+        ui.add_space(14.0);
+        let away = view.shown.away.iter().filter(|chat| chat.project == view.project).count();
+        let label = texts.with("archived_and_trash", &[("count", &away.to_string())]);
+        if icons::ghost(ui, sky, None, &label, false).clicked() {
+            act = Some(Act::Go(Part::Away));
+        }
+        act
     }
 
     fn brief(&mut self, ui: &mut Ui, view: &View, rules: &Rules, chats: &[&Chat]) -> Option<Act> {
@@ -141,8 +226,21 @@ impl Home {
                 texts.with("recent_activity_summary", &[("summary", &parts.join(", ")), ("ago", &ago)])
             }
         };
-        heading(ui, view, texts.get("where_we_are"), &recent);
         let shown = told(view, &rules.brief);
+        section(ui, texts.get("where_we_are"), |ui| {
+            if self.written.is_some() {
+                return;
+            }
+            let hint = texts.get(if chats.is_empty() { "brief_no_chats_hint" } else { "brief_update_about" });
+            let update = ui.add_enabled_ui(!chats.is_empty(), |ui| icons::ghost(ui, sky, None, texts.get("update_now"), false)).inner;
+            if update.on_hover_text(hint).on_disabled_hover_text(hint).clicked() {
+                act = Some(Act::Change(Change::BriefUpdate));
+            }
+            if icons::ghost(ui, sky, None, texts.get("edit"), false).clicked() {
+                let empty = || SECTIONS.map(|(_, key)| format!("## {}", texts.get(key))).join("\n\n");
+                self.written = Some(if shown.trim().is_empty() { empty() } else { shown.clone() });
+            }
+        });
         if let Some(mut text) = self.written.take() {
             let label = texts.get("project_brief_label");
             let field = TextEdit::multiline(&mut text)
@@ -181,18 +279,10 @@ impl Home {
                 });
             });
         }
-        ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            if ui.button(texts.get("edit")).on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                let empty = || SECTIONS.map(|(_, key)| format!("## {}", texts.get(key))).join("\n\n");
-                self.written = Some(if shown.trim().is_empty() { empty() } else { shown.clone() });
-            }
-            let update = ui.add_enabled(!chats.is_empty(), Button::new(texts.get("update_now")));
-            let hint = texts.get(if chats.is_empty() { "brief_no_chats_hint" } else { "brief_update_about" });
-            if update.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(hint).on_disabled_hover_text(hint).clicked() {
-                act = Some(Act::Change(Change::BriefUpdate));
-            }
-        });
+        if !recent.is_empty() {
+            ui.add_space(8.0);
+            ui.add(Label::new(RichText::new(&recent).color(sky.muted)).wrap());
+        }
         if rules.versions.is_empty() {
             return act;
         }
@@ -220,7 +310,15 @@ impl Home {
         let (sky, texts) = (view.sky, view.texts);
         let mut act = None;
         let hint = if self.folder.is_some() { "" } else { texts.get("no_folder_linked") };
-        heading(ui, view, texts.get("project_folder_heading"), hint);
+        section(ui, texts.get("project_folder_heading"), |ui| {
+            let label = texts.get(if self.folder.is_some() { "change_lower" } else { "link_folder" });
+            if system::HAS_DIALOGS && icons::ghost(ui, sky, None, label, false).clicked() {
+                act = Some(Act::Choose(system::owner()));
+            }
+        });
+        if !hint.is_empty() {
+            ui.add(Label::new(RichText::new(hint).font(look::text(14.5)).line_height(Some(21.0)).color(sky.muted)).wrap());
+        }
         if let Some(folder) = &self.folder {
             ui.add(Label::new(RichText::new(folder.to_string_lossy()).font(look::code(14.0))).wrap().selectable(true));
         }
@@ -251,7 +349,7 @@ impl Home {
                 let mut is_picked = self.picked.contains(&number);
                 let label = format!("{} {}", word("type_label"), word("path"));
                 ui.horizontal_wrapped(|ui| {
-                    if ui.checkbox(&mut is_picked, RichText::new(label).font(look::text(15.0))).changed() {
+                    if look::check(ui, sky, &mut is_picked, &label).changed() {
                         self.picked.retain(|one| *one != number);
                         self.picked.extend(is_picked.then_some(number));
                     }
@@ -268,10 +366,6 @@ impl Home {
         }
         ui.add_space(4.0);
         ui.horizontal(|ui| {
-            let label = texts.get(if self.folder.is_some() { "change_folder" } else { "link_folder" });
-            if system::HAS_DIALOGS && ui.button(label).on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                act = Some(Act::Choose(system::owner()));
-            }
             let is_here = self.folder.is_some();
             if is_here && ui.add_enabled(self.doing.is_none(), Button::new(texts.get("check_folder"))).clicked() {
                 act = Some(Act::Check);
@@ -291,14 +385,23 @@ impl Home {
     fn bundle(&mut self, ui: &mut Ui, view: &View) -> Option<Act> {
         let (sky, texts) = (view.sky, view.texts);
         let mut act = None;
-        heading(ui, view, texts.get("bundle_heading"), texts.get("bundle_help"));
+        section(ui, texts.get("bundle_heading"), |_| {});
+        ui.add(Label::new(RichText::new(texts.get("bundle_help")).font(look::text(14.5)).color(sky.muted)).wrap());
+        ui.add_space(6.0);
         let Some(preview) = self.packing.clone() else {
             ui.horizontal(|ui| {
                 let is_free = self.doing.is_none();
-                if ui.add_enabled(is_free, Button::new(texts.get("bundle_export_btn"))).clicked() {
+                if ui.add_enabled(is_free, look::pill(sky, texts.get("bundle_export_btn"))).clicked() {
                     act = Some(Act::Preview);
                 }
-                if system::HAS_DIALOGS && ui.add_enabled(is_free, Button::new(texts.get("bundle_import_btn"))).clicked() {
+                if system::HAS_DIALOGS
+                    && ui
+                        .add_enabled(
+                            is_free,
+                            Button::new(RichText::new(texts.get("bundle_import_btn")).color(sky.muted)).stroke(Stroke::NONE),
+                        )
+                        .clicked()
+                {
                     act = Some(Act::Import(system::owner()));
                 }
                 self.busy(ui, view, &["bundle_exporting", "bundle_importing"]);
@@ -318,7 +421,7 @@ impl Home {
                             return;
                         }
                         let mut is_in = !self.left_out.contains(&part);
-                        if ui.checkbox(&mut is_in, name).changed() {
+                        if look::check(ui, sky, &mut is_in, name).changed() {
                             self.left_out.retain(|one| *one != part);
                             self.left_out.extend((!is_in).then_some(part));
                         }
@@ -344,8 +447,8 @@ impl Home {
             }
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                let keep = RichText::new(texts.get("bundle_download_btn")).font(look::strong(14.5)).color(sky.ground);
-                if !is_empty && ui.add_enabled(self.doing.is_none(), Button::new(keep).fill(sky.ink)).clicked() {
+                let keep = look::go(sky, texts.get("bundle_download_btn"));
+                if !is_empty && ui.add_enabled(self.doing.is_none(), keep).clicked() {
                     act = Some(Act::Export(self.left_out.clone(), system::owner()));
                 }
                 is_left = ui.button(texts.get("cancel")).clicked();
@@ -405,8 +508,103 @@ fn list(value: &Value) -> &[Value] {
     value.as_array().map(Vec::as_slice).unwrap_or_default()
 }
 
+/// The size of a file.
+fn weight(bytes: u64) -> String {
+    if bytes < 1024 { format!("{bytes} B") } else { format!("{} KB", bytes.div_ceil(1024)) }
+}
+
+/// The name of a part of the page, with what can be done at its right.
+pub fn section(ui: &mut Ui, name: &str, acts: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            acts(ui);
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                // A long name is written smaller, and not cut.
+                let whole = ui.painter().layout_no_wrap(name.to_owned(), look::display(30.0), ui.visuals().text_color()).size().x;
+                let size = (29.0 * (ui.available_width() - 6.0) / whole).clamp(22.0, 30.0);
+                ui.add(Label::new(look::title(name, size)).truncate());
+            });
+        });
+    });
+}
+
+/// The chats of the project, the last one first.
+fn list_chats(ui: &mut Ui, view: &View, chats: &[&Chat]) -> Option<Act> {
+    const ROW: f32 = 59.0;
+    let (sky, texts) = (view.sky, view.texts);
+    let mut act = None;
+    ui.add_space(20.0);
+    section(ui, texts.get("chats_heading"), |ui| {
+        if icons::ghost(ui, sky, None, texts.get("plus_new_chat"), false).clicked() {
+            act = Some(Act::Begin);
+        }
+    });
+    ui.add_space(2.0);
+    ui.spacing_mut().item_spacing.y = 0.0;
+    let across = |ui: &Ui| ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), Stroke::new(1.0_f32, sky.line(0.16)));
+    if !chats.is_empty() {
+        across(ui);
+    }
+    let now = crate::clock::now();
+    for chat in chats {
+        let (place, row) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+        across(ui);
+        if !ui.is_rect_visible(place) {
+            continue;
+        }
+        let (turns, when) = (texts.count("turns", chat.turns), ago(texts, chat.last, now));
+        row.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{}, {turns}, {when}", chat.title)));
+        let painter = ui.painter();
+        let end = painter.text(place.right_center() - vec2(2.0, 0.0), Align2::RIGHT_CENTER, when, look::text(13.5), sky.faint);
+        let color = if row.hovered() || row.has_focus() { sky.star } else { sky.ink };
+        for (said, font, color, y) in [(&chat.title, look::strong(16.5), color, -10.0), (&turns, look::text(14.5), sky.muted, 10.0)] {
+            let mut job = LayoutJob::simple_singleline(said.clone(), font, color);
+            job.wrap = TextWrapping::truncate_at_width(end.left() - place.left() - 16.0);
+            let said = painter.layout_job(job);
+            painter.galley(place.left_center() + vec2(2.0, y - said.size().y / 2.0), said, color);
+        }
+        if row.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+            act = Some(Act::Visit(chat.session.clone()));
+        }
+    }
+    act
+}
+
+/// Who prepares the plans, who does their steps, and what they may do.
+fn crew(ui: &mut Ui, view: &View, rules: &Rules) {
+    let (sky, texts) = (view.sky, view.texts);
+    let who = |ui: &mut Ui, name: &str| {
+        let (place, _) = ui.allocate_exact_size(vec2(15.0, 18.0), Sense::hover());
+        score::draw_note(ui.painter(), sky, place.center(), State::Done, sky.voice(name, view.locals), 0.8);
+        ui.label(RichText::new(name_of(name)).font(look::text(15.0)));
+    };
+    let line = |ui: &mut Ui, label: &str, rest: &dyn Fn(&mut Ui)| {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(7.0, 4.0);
+            let label = ui.painter().layout_no_wrap(texts.get(label).to_owned(), look::text(15.0), sky.muted);
+            let (place, _) = ui.allocate_exact_size(vec2(96.0, 20.0), Sense::hover());
+            ui.painter().galley(place.left_center() - vec2(0.0, label.size().y / 2.0), label, sky.muted);
+            rest(ui);
+        });
+    };
+    if let Some((first, rest)) = rules.chain.split_first() {
+        line(ui, "orchestrates_cap", &|ui| who(ui, first));
+        if !rest.is_empty() {
+            let names = rest.iter().map(|name| name_of(name)).collect::<Vec<_>>().join(", ");
+            let said = format!("{} {names}", texts.get("if_no_quota"));
+            ui.add(Label::new(RichText::new(said).font(look::text(15.0))).wrap());
+        }
+    }
+    line(ui, "executors_cap", &|ui| rules.executors.iter().for_each(|name| who(ui, name)));
+    let mode = MODES.iter().find(|(mode, ..)| *mode == rules.mode).map_or("", |(_, label, _)| texts.get(label));
+    line(ui, "permissions", &|ui| {
+        ui.add(Label::new(RichText::new(mode).font(look::text(15.0))).wrap());
+    });
+}
+
 fn card(ui: &mut Ui, view: &View, inside: impl FnOnce(&mut Ui)) {
-    let frame = Frame::none().stroke(Stroke::new(1.0_f32, view.sky.line(0.25))).rounding(Rounding::same(12.0));
+    let frame = Frame::none().fill(view.sky.surface).rounding(look::leaf());
     frame.inner_margin(Margin::symmetric(16.0, 12.0)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         inside(ui);
@@ -425,7 +623,7 @@ mod tests {
     #[test]
     fn a_brief_is_told_in_the_language_of_the_user_without_what_is_empty() {
         let shown = Shown::default();
-        let view = View { sky: &look::SKIES[0], texts: Texts::of("en"), shown: &shown, locals: &[] };
+        let view = View { sky: &look::SKIES[0], texts: Texts::of("en"), shown: &shown, locals: &[], project: "" };
         let brief = told(&view, "## Objetivo\nGrow\n\n## Decisiones\n\n\n## Pendiente\n- Water\n## Mine\nx");
         assert_eq!(filled(&brief), "## Goal\nGrow\n\n## Pending\n- Water\n\n## Mine\nx");
         assert!(filled(&told(&view, "## Objetivo\n\n## Hecho\n")).is_empty());
@@ -445,7 +643,7 @@ mod tests {
         let ctx = Context::default();
         look::letters(&ctx);
         let (shown, chat) = (Shown::default(), Chat { last: 5.0, ..Chat::default() });
-        let view = View { sky: &look::SKIES[0], texts: Texts::of("es"), shown: &shown, locals: &[] };
+        let view = View { sky: &look::SKIES[0], texts: Texts::of("es"), shown: &shown, locals: &[], project: "" };
         let mut home = Home { folder: Some("beds".into()), ..Home::default() };
         home.check(json!({"findings": [{"ok": true, "text": "a"}], "proposals": [{"n": 1, "type": "crear", "path": "x"}]}));
         home.pack(json!({"knowledge": [{"name": "a", "bytes": 3}], "chats": {"sessions": 1}, "redactions": {"secrets": 1}}));

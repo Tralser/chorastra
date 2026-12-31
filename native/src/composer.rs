@@ -3,25 +3,27 @@
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 
-use eframe::egui::menu::menu_custom_button;
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
 use eframe::egui::{
-    AboveOrBelow, Align, Align2, Area, Button, CursorIcon, Frame, Id, Key, KeyboardShortcut, Label, Layout, Margin, Modifiers, Order,
-    PointerButton, PopupCloseBehavior, Rect, Response, RichText, Rounding, ScrollArea, Sense, Stroke, TextEdit, Ui, Vec2, WidgetInfo,
-    WidgetType, popup_above_or_below_widget, vec2,
+    AboveOrBelow, Align, Align2, Area, Button, CursorIcon, Frame, Id, Key, Label, Layout, Margin, Modifiers, Order, PopupCloseBehavior,
+    Rect, Response, RichText, Rounding, ScrollArea, Sense, Stroke, TextEdit, Ui, Vec2, WidgetInfo, WidgetType, popup_above_or_below_widget,
+    vec2,
 };
 
 use serde_json::{Map, Value, json};
 
-use crate::acts::{Attachment, Question, SCOPES, Terms, When};
-use crate::ahead::{self, Ahead};
+use crate::acts::{Attachment, Question, Terms, When};
+use crate::ahead::Ahead;
 use crate::data::{Shown, Template, Turn, Voice};
 use crate::look::{self, Sky};
 use crate::menus::Menus;
 use crate::messages::Texts;
 use crate::score::{ago, coming, name_of};
 use crate::system;
+
+mod card;
+pub use card::strip;
 
 const IMAGES: usize = 4;
 const FILES: usize = 5;
@@ -52,6 +54,8 @@ pub struct Draft {
     /// The agent whose copy goes on, with what it already changed.
     pub goes_on: Option<String>,
     pub terms: Terms,
+    /// The way of working that was chosen, while what it needs is missing: the folder of the agents, or who audits.
+    wants: &'static str,
     /// What is being named with an @.
     pub naming: Option<Naming>,
     /// Who answers was chosen here. Until then, it is whoever the user chose last for the same way of working.
@@ -148,10 +152,16 @@ impl Draft {
         if text.is_empty() {
             return Err("ui_err_prompt_empty");
         }
+        if self.mode() == "agente" && self.folder.is_none() {
+            return Err("agent_mode_hint_folder");
+        }
+        if self.mode() == "audit" && self.terms.auditor.is_none() {
+            return Err("audit_needs_auditor");
+        }
         if self.is_plan && !self.attached.is_empty() {
             return Err("plan_takes_no_files");
         }
-        if self.is_council && self.folder.is_none() && self.to.len() < 2 {
+        if self.mode() == "council" && self.to.len() < 2 {
             return Err("model_pref_council_hint");
         }
         let mut to = self.to.clone();
@@ -196,8 +206,8 @@ impl Draft {
     pub fn mode(&self) -> &'static str {
         match () {
             () if self.is_plan => "plan",
-            () if self.folder.is_some() => "agente",
-            () if self.is_audited() => "audit",
+            () if self.folder.is_some() || self.wants == "agente" => "agente",
+            () if self.is_audited() || self.wants == "audit" => "audit",
             () if self.is_council => "council",
             () => "chat",
         }
@@ -242,7 +252,7 @@ impl Draft {
                 Some(trouble) => (unable.push(name.to_owned()), why = trouble).1,
             }
         }
-        self.is_council = able.len() > 1 && matches!(mode, "agente") || mode == "council";
+        self.is_council = able.len() > 1 && mode == "agente" || mode == "council";
         self.model = if able.len() == 1 { model.to_owned() } else { String::new() };
         self.to = able;
         self.unused = Some((unable, why)).filter(|(names, _)| !names.is_empty());
@@ -342,6 +352,11 @@ impl Draft {
         self.set_council(matches!(mode, "council" | "duel"));
         (self.terms.auditor, self.goes_on) = (None, None);
         self.folder = folder.filter(|_| matches!(mode, "agente" | "duel"));
+        self.wants = match mode {
+            "agente" | "duel" => "agente",
+            "audit" => "audit",
+            _ => "",
+        };
         let ready = |voice: &&Voice| voice.trouble.is_none() && !(self.terms.is_work() && voice.is_paid);
         match mode {
             "duel" => {
@@ -368,7 +383,7 @@ impl Draft {
     pub fn prepare(&mut self, to: &str, text: &str, data: &str) {
         self.stop_editing();
         self.set_plan(false);
-        (self.folder, self.goes_on) = (None, None);
+        (self.folder, self.goes_on, self.wants) = (None, None, "");
         (self.terms.data, self.terms.auditor) = (data_of(data), None);
         self.to = vec![to.to_owned()];
         self.model.clear();
@@ -445,6 +460,7 @@ impl Draft {
     }
 
     pub fn set_plan(&mut self, is_plan: bool) {
+        self.wants = "";
         (self.is_plan, self.is_council) = (is_plan, false);
         self.to.truncate(1);
     }
@@ -518,111 +534,6 @@ pub fn to_end(ctx: &eframe::egui::Context, text: &str) {
 }
 
 impl Composer<'_> {
-    pub fn show(&self, ui: &mut Ui, draft: &mut Draft) -> Option<Act> {
-        let mut act = None;
-        draft.fit(&self.shown.voices);
-        let is_dropping = ui.input(|input| !input.raw.hovered_files.is_empty());
-        // Enter sends, and with Shift it starts a new line.
-        let is_writing = ui.memory(|memory| memory.has_focus(field()));
-        if draft.editing.is_some() && self.cost.is_none() {
-            let is_left = ui.horizontal(|ui| {
-                ui.label(RichText::new(self.texts.get("editing_message")).font(look::text(14.0)).color(self.sky.muted));
-                let cancel = RichText::new(self.texts.get("cancel")).font(look::strong(14.0));
-                ui.add(Button::new(cancel).frame(false)).on_hover_cursor(CursorIcon::PointingHand).clicked()
-            });
-            if is_left.inner {
-                draft.stop_editing();
-            }
-            ui.add_space(4.0);
-        }
-        if self.cost.is_none() && draft.filling.is_none() {
-            act = self.notes(ui, draft);
-        }
-        if is_writing {
-            self.walk_names(ui, draft);
-        }
-        let is_enter = is_writing && ui.input_mut(|input| !input.modifiers.any() && input.consume_key(Modifiers::NONE, Key::Enter));
-        let is_back = is_writing && draft.text.is_empty();
-        if is_back && ui.input_mut(|input| !input.modifiers.any() && input.consume_key(Modifiers::NONE, Key::ArrowUp)) {
-            let last = self.shown.turns.iter().rev().find(|turn| turn.step.is_none() && turn.review.is_none());
-            draft.text = last.map(|turn| turn.asked.clone()).unwrap_or_default();
-            to_end(ui.ctx(), &draft.text);
-        }
-        let mut is_escape = false;
-        ScrollArea::vertical().id_salt("message-lines").max_height(168.0).show(ui, |ui| {
-            let hint = match (draft.is_plan, &draft.folder) {
-                (true, _) => "prompt_plan",
-                (false, Some(_)) => "prompt_agent",
-                (false, None) => "prompt_chat",
-            };
-            let hint = RichText::new(self.texts.get(hint)).color(self.sky.faint);
-            let edit = TextEdit::multiline(&mut draft.text)
-                .id(field())
-                .hint_text(hint)
-                .font(look::text(16.0))
-                .desired_rows(2)
-                .desired_width(f32::INFINITY)
-                .margin(Margin::symmetric(14.0, 10.0))
-                .return_key(KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter));
-            let edit = ui.add(edit);
-            look::take_focus(&edit);
-            edit.widget_info(|| WidgetInfo {
-                label: Some(self.texts.get("message").to_owned()),
-                ..WidgetInfo::text_edit(true, "", &draft.text)
-            });
-            // Escape takes the keyboard away from the field before anybody else sees it.
-            is_escape = edit.lost_focus() && ui.input(|input| input.key_pressed(Key::Escape));
-            if let Some(naming) = draft.naming.as_mut().filter(|naming| is_escape && naming.is_shown()) {
-                naming.is_closed = true;
-                is_escape = false;
-                look::focus(ui.ctx(), field());
-            }
-            act = act.take().or(self.names(ui, draft, edit.rect));
-            if is_dropping {
-                ui.painter().rect_stroke(edit.rect, Rounding::same(7.0), Stroke::new(2.0_f32, self.sky.star));
-            }
-        });
-        if is_escape && self.cost.is_none() {
-            draft.stop_editing();
-        }
-        if let Some((title, preview)) = self.cost {
-            return self.ask_cost(ui, title, preview).map(Act::Spend);
-        }
-        if let Some(notice) = self.notice {
-            ui.colored_label(self.sky.bad, notice);
-        }
-        if draft.filling.is_some() {
-            return self.fill(ui, draft);
-        }
-        ui.horizontal_wrapped(|ui| {
-            let next = self.around(ui, draft);
-            act = act.take().or(next);
-        });
-        ui.with_layout(Layout::right_to_left(Align::TOP), |ui| {
-            ui.allocate_ui_with_layout(vec2(212.0, 32.0), Layout::right_to_left(Align::Center), |ui| {
-                ui.set_min_width(212.0); // the names stay where they are when another button appears
-                let send = Button::new(RichText::new(self.texts.get("classic_send")).font(look::strong(15.0)).color(self.sky.ground))
-                    .fill(self.sky.ink)
-                    .min_size(vec2(84.0, 32.0));
-                let send = ui.add_enabled(!self.is_sending, send).on_hover_text(self.texts.get("send"));
-                if send.clicked() || (is_enter && !self.is_sending) {
-                    act = Some(Act::Send);
-                }
-                if !draft.text.trim().is_empty() && !self.is_sending {
-                    act = self.postpone(ui, draft).map(Act::Postpone).or(act.take());
-                }
-                if self.shown.turns.iter().any(|turn| turn.is_working()) {
-                    let stop = Button::new(RichText::new(self.texts.get("stop")).font(look::strong(15.0)).color(self.sky.bad));
-                    if ui.add(stop.min_size(vec2(84.0, 32.0))).clicked() {
-                        act = Some(Act::Stop);
-                    }
-                }
-            });
-            ui.with_layout(Layout::left_to_right(Align::TOP).with_main_wrap(true), |ui| self.who(ui, draft));
-        });
-        act
-    }
-
     /// What is worth knowing before the message goes: that it was already answered, or that it does not fit.
     fn notes(&self, ui: &mut Ui, draft: &mut Draft) -> Option<Act> {
         if draft.text.trim().is_empty() {
@@ -633,11 +544,6 @@ impl Composer<'_> {
         let say = |ui: &mut Ui, said: String| {
             ui.add(Label::new(RichText::new(said).font(look::text(14.0)).color(self.sky.muted)).wrap());
         };
-        if let Some((names, why)) = &draft.unused {
-            let names: Vec<String> = names.iter().map(|name| name_of(name)).collect();
-            say(ui, self.texts.with("model_unused", &[("models", &names.join(", ")), ("reason", self.texts.get(why))]));
-            ui.add_space(4.0);
-        }
         if let Some(earlier) = self.ahead.earlier() {
             let word = |name: &str| earlier[name].as_str().unwrap_or_default();
             let who: Vec<String> = earlier["providers"].as_array().into_iter().flatten().filter_map(Value::as_str).map(name_of).collect();
@@ -655,14 +561,6 @@ impl Composer<'_> {
                     act = Some(Act::Hush);
                 }
             });
-            ui.add_space(4.0);
-        }
-        if let Some(said) = self.ahead.too_long(self.texts).filter(|_| !draft.is_plan) {
-            say(ui, said);
-            if !draft.to.is_empty() && ui.add(quiet("too_long_auto")).on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                draft.set_council(false);
-                draft.to.clear();
-            }
             ui.add_space(4.0);
         }
         act
@@ -742,100 +640,6 @@ impl Composer<'_> {
         act
     }
 
-    /// The rest of what can be chosen for a message, behind one button, and what was chosen, to take it back.
-    fn terms(&self, ui: &mut Ui, draft: &mut Draft) -> Option<Act> {
-        let menus = Menus { sky: *self.sky, texts: self.texts };
-        let is_agent = draft.folder.is_some() && !draft.is_plan;
-        let is_chat = !is_agent && !draft.is_plan;
-        let one_of = |ui: &mut Ui, name: &str, all: &[(&'static str, &str)], now: &mut &'static str| {
-            ui.menu_button(self.texts.get(name), |ui| {
-                menus.wear(ui);
-                for (value, label) in all {
-                    if menus.choice(ui, &capital(self.texts.get(label)), "", value == now) {
-                        *now = value;
-                        ui.close_menu();
-                    }
-                }
-            });
-        };
-        let act = menus.dots(ui, "message_options", 14.0, |ui| {
-            let mut act = None;
-            if is_chat && !draft.is_council {
-                let voices: Vec<&Voice> = self.shown.voices.iter().filter(|voice| voice.trouble.is_none()).collect();
-                let voices: Vec<&Voice> = voices.into_iter().filter(|voice| !(voice.is_paid && draft.terms.is_work())).collect();
-                let audit = ui.menu_button(self.texts.get("audit"), |ui| menus.list(ui, &voices, true));
-                audit.response.on_hover_text(self.texts.get("audit_preview"));
-                draft.terms.auditor = audit.inner.flatten().or(draft.terms.auditor.take());
-            }
-            if !is_agent {
-                one_of(ui, "history_label", &BUDGETS, &mut draft.terms.budget);
-            }
-            one_of(ui, "data_label", &DATA, &mut draft.terms.data);
-            if !is_agent && !draft.is_council && !draft.terms.is_work() {
-                one_of(ui, "use_label", &POOLS, &mut draft.terms.pool);
-            }
-            if is_agent {
-                for (at, (label, ..)) in SCOPES.iter().enumerate() {
-                    if menus.choice(ui, self.texts.get(label), "", at == draft.terms.scope) {
-                        draft.terms.scope = at;
-                        ui.close_menu();
-                    }
-                }
-            }
-            if menus.item(ui, self.texts.get("checks_attach_btn"), "") {
-                act = Some(Act::Failures);
-                ui.close_menu();
-            }
-            act
-        });
-        let label = |name: &str, all: &[(&str, &str)], now: &str| {
-            let (_, chosen) = all.iter().find(|(value, _)| *value == now && !now.is_empty())?;
-            Some(format!("{}: {}", self.texts.get(name), self.texts.get(chosen)))
-        };
-        let terms = &mut draft.terms;
-        let mut said = Vec::new();
-        if let Some((name, model)) = terms.auditor.as_ref().filter(|_| is_chat) {
-            let model = if model.is_empty() { String::new() } else { format!(", {model}") };
-            said.push((0, format!("{}: {}{model}", self.texts.get("auditor"), name_of(name))));
-        }
-        said.extend(label("history_label", &BUDGETS, terms.budget).filter(|_| !is_agent).map(|said| (1, said)));
-        said.extend(label("data_label", &DATA, terms.data).map(|said| (2, said)));
-        said.extend(label("use_label", &POOLS, terms.pool).filter(|_| !is_agent).map(|said| (3, said)));
-        said.extend((is_agent && terms.scope > 0).then(|| (4, self.texts.get(SCOPES[terms.scope].0).to_owned())));
-        let folder = terms.looks_in.as_ref().filter(|_| is_chat).and_then(|folder| folder.file_name());
-        said.extend(folder.map(|folder| (5, format!("@ {}", folder.to_string_lossy()))));
-        let out = |(at, part): (usize, &String)| {
-            (6 + at, format!("{}: {}", self.texts.get("ctx_excluded_badge"), self.texts.get(&format!("ctx_part_{part}"))))
-        };
-        said.extend(terms.left_out.iter().enumerate().map(out));
-        for (what, said) in said {
-            ui.label(RichText::new(&said).font(look::strong(14.0)));
-            if self.remove(ui, &said) {
-                match what {
-                    0 => terms.auditor = None,
-                    1 => terms.budget = "",
-                    2 => terms.data = "",
-                    3 => terms.pool = "",
-                    4 => terms.scope = 0,
-                    5 => terms.looks_in = None,
-                    at => drop(terms.left_out.remove(at - 6)),
-                }
-                break;
-            }
-        }
-        act.flatten()
-    }
-
-    /// What the message will cost, which opens all that goes with it.
-    fn price(&self, ui: &mut Ui, draft: &Draft) -> Option<Act> {
-        let (cost, each) = match self.ahead.cost(self.texts).filter(|_| !draft.text.trim().is_empty()) {
-            Some(known) => known,
-            None => (self.texts.get("context").to_owned(), self.texts.get("context_preview").to_owned()),
-        };
-        let button = ui.add(Button::new(RichText::new(cost).font(look::text(14.0)).color(self.sky.muted)).frame(false));
-        button.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(each).clicked().then_some(Act::Context)
-    }
-
     fn ask_cost(&self, ui: &mut Ui, title: &str, preview: &str) -> Option<bool> {
         ui.add_space(4.0);
         ui.label(RichText::new(title).font(look::strong(15.5)));
@@ -853,94 +657,13 @@ impl Composer<'_> {
         answer.inner
     }
 
-    /// What goes with the message: files, images, and the folder where the agents will work.
-    fn around(&self, ui: &mut Ui, draft: &mut Draft) -> Option<Act> {
-        let mut act = None;
-        let quiet = |text: &str| Button::new(RichText::new(text).font(look::text(14.0)).color(self.sky.muted)).frame(false);
-        let mut is_plan = draft.is_plan;
-        let label = RichText::new(self.texts.get("plan")).font(look::text(14.0)).color(self.sky.muted);
-        if ui.checkbox(&mut is_plan, label).on_hover_text(self.texts.get("help_plan")).changed() {
-            draft.set_plan(is_plan);
-        }
-        if draft.folder.is_none() && !draft.is_plan && system::HAS_DIALOGS {
-            let attach = ui.add(quiet(self.texts.get("attach_files"))).on_hover_cursor(CursorIcon::PointingHand);
-            if attach.on_hover_text(self.texts.get("attachment_formats")).clicked() {
-                act = Some(Act::Choose(system::Wanted::Files));
-            }
-        }
-        let folder = draft.folder.clone();
-        let folder = folder.as_ref().map(|folder| (folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy(), folder));
-        if system::HAS_DIALOGS || folder.is_some() {
-            let label = folder.as_ref().map_or(self.texts.get("choose_folder_cap").into(), |(name, _)| {
-                format!("{}: {name}", capital(self.texts.get("cmd_field_folder")))
-            });
-            let about = self.texts.get("agent_folder_tooltip");
-            let about = folder.as_ref().map_or(about.to_owned(), |(_, path)| format!("{about}\n{}", path.display()));
-            // The folder where the project was the last time is one press away.
-            if let Some(known) = self.folder.filter(|_| folder.is_none()) {
-                let name = known.file_name().unwrap_or(known.as_os_str()).to_string_lossy();
-                let menus = Menus { sky: *self.sky, texts: self.texts };
-                let menu = menu_custom_button(ui, quiet(&label), |ui| {
-                    menus.wear(ui);
-                    let is_known = menus.item(ui, &self.texts.with("work_in_folder", &[("folder", &name)]), "");
-                    let is_other = system::HAS_DIALOGS && menus.item(ui, self.texts.get("choose_other_folder"), "");
-                    if is_known || is_other {
-                        ui.close_menu();
-                    }
-                    (is_known, is_other)
-                });
-                menu.response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(about);
-                let (is_known, is_other) = menu.inner.unwrap_or_default();
-                draft.folder = is_known.then(|| known.to_owned());
-                act = act.or(is_other.then_some(Act::Choose(system::Wanted::Folder)));
-            } else {
-                let choose = ui.add_enabled(system::HAS_DIALOGS, quiet(&label)).on_hover_cursor(CursorIcon::PointingHand);
-                if choose.on_hover_text(about).clicked() {
-                    act = Some(Act::Choose(system::Wanted::Folder));
-                }
-            }
-        }
-        if folder.is_some() && self.remove(ui, self.texts.get("agent_folder")) {
-            (draft.folder, draft.goes_on) = (None, None);
-        }
-        if draft.goes_on.is_some() && !draft.is_council && !draft.is_plan {
-            let label = self.texts.get("cmd_field_continue_copy");
-            ui.label(RichText::new(label).font(look::strong(14.0)));
-            if self.remove(ui, label) {
-                draft.goes_on = None;
-            }
-        }
-        if draft.folder.is_some() && !draft.is_council && !draft.is_plan {
-            let mut edits = draft.edits.unwrap_or(self.shown.edits);
-            let label = RichText::new(self.texts.get("agent_edits_at_once")).font(look::text(14.0)).color(self.sky.muted);
-            if ui.checkbox(&mut edits, label).on_hover_text(self.texts.get("perm_help_edit")).changed() {
-                draft.edits = Some(edits);
-            }
-        }
-        self.how(ui, draft);
-        act = act.or(self.templates(ui, draft));
-        act = act.or(self.terms(ui, draft));
-        act = act.or(self.price(ui, draft));
-        let mut gone = None;
-        for (at, one) in draft.attached.iter().enumerate() {
-            ui.label(RichText::new(&one.name).font(look::strong(14.0)));
-            if self.remove(ui, &one.name) {
-                gone = Some(at);
-            }
-        }
-        if let Some(gone) = gone {
-            draft.attached.remove(gone);
-        }
-        act
-    }
-
     /// The clock next to the button that sends, with the moments when the message can go out.
     fn postpone(&self, ui: &mut Ui, draft: &Draft) -> Option<When> {
         let (place, clock) = ui.allocate_exact_size(vec2(28.0, 32.0), Sense::click());
         let label = self.texts.get("later_button");
         clock.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
         let color = if clock.hovered() || clock.has_focus() { self.sky.ink } else { self.sky.muted };
-        look::draw_clock(ui.painter(), place.center(), 8.0, color);
+        look::draw_clock(ui.painter(), place.center(), 6.5, color);
         let clock = clock.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(label);
         let now = crate::clock::now();
         let is_asked = |voice: &&Voice| draft.to.is_empty() || draft.to.contains(&voice.name);
@@ -993,56 +716,6 @@ impl Composer<'_> {
         (empty.is_none() && (pressed.inner.0 || is_enter)).then_some(act)
     }
 
-    /// The templates of the project. One without fields is written at once.
-    fn templates(&self, ui: &mut Ui, draft: &mut Draft) -> Option<Act> {
-        let known = &self.shown.templates;
-        if known.is_empty() {
-            return None;
-        }
-        let label = self.texts.get("template_heading");
-        let button = Button::new(RichText::new(label).font(look::text(14.0)).color(self.sky.muted)).frame(false);
-        let button = ui.add(button).on_hover_cursor(CursorIcon::PointingHand).on_hover_text(self.texts.get("template_choose"));
-        let choices: Vec<(&str, &str)> = known.iter().map(|one| (one.name.as_str(), "")).collect();
-        let one = &known[self.choose(ui, "templates", &button, &choices, None)?];
-        draft.start_filling(ui.ctx(), one).then(|| Act::Fill(one.name.clone(), Vec::new()))
-    }
-
-    /// Which model answers, and how much it thinks.
-    fn how(&self, ui: &mut Ui, draft: &mut Draft) {
-        let voices = &self.shown.voices;
-        let models = draft.models(voices);
-        // With only one there is nothing to choose.
-        if models.len() > 1 {
-            let usual = voices.iter().find(|voice| draft.to.contains(&voice.name)).map_or("", |voice| &voice.model);
-            let usual = match usual {
-                "" => self.texts.get("client_model_option").to_owned(),
-                usual => self.texts.with("default_model_option", &[("model", usual)]),
-            };
-            let choices: Vec<&str> = std::iter::once(usual.as_str()).chain(models.iter().map(String::as_str)).collect();
-            let now = models.iter().position(|model| *model == draft.model).map_or(0, |at| at + 1);
-            if let Some(at) = self.pick(ui, "model_pref_model", &choices, now) {
-                draft.model = at.checked_sub(1).map(|at| models[at].clone()).unwrap_or_default();
-            }
-        }
-        if draft.can_think(voices) {
-            let choices = EFFORTS.map(|(_, label)| self.texts.get(label));
-            let now = EFFORTS.iter().position(|(effort, _)| *effort == draft.effort).unwrap_or_default();
-            if let Some(at) = self.pick(ui, "effort_label", &choices, now) {
-                draft.effort = EFFORTS[at].0;
-            }
-        }
-    }
-
-    /// A choice that shows what is chosen now, and opens above, where there is room.
-    fn pick(&self, ui: &mut Ui, name: &'static str, choices: &[&str], now: usize) -> Option<usize> {
-        let said = format!("{}: {}", self.texts.get(name), choices[now]);
-        let button = Button::new(RichText::new(&said).font(look::text(14.0)).color(self.sky.muted)).frame(false);
-        let button = ui.add(button).on_hover_cursor(CursorIcon::PointingHand);
-        button.widget_info(|| WidgetInfo::labeled(WidgetType::ComboBox, true, &said));
-        let choices: Vec<(&str, &str)> = choices.iter().map(|choice| (*choice, "")).collect();
-        self.choose(ui, name, &button, &choices, Some(now))
-    }
-
     /// Open some choices above a button, each one with its hint, and give the one that is pressed.
     fn choose(&self, ui: &mut Ui, name: &str, button: &Response, choices: &[(&str, &str)], now: Option<usize>) -> Option<usize> {
         let id = Id::new(name);
@@ -1079,68 +752,6 @@ impl Composer<'_> {
         let cross = ui.add(Button::new(RichText::new("×").font(look::strong(16.0)).color(self.sky.muted)).frame(false));
         cross.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
         cross.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(&label).clicked()
-    }
-
-    fn who(&self, ui: &mut Ui, draft: &mut Draft) {
-        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-        let is_agent = draft.folder.is_some() && !draft.is_plan;
-        let usual = match (draft.is_plan, is_agent, draft.terms.pool) {
-            (true, _, "commercial") => "auto_plan_paid_desc",
-            (true, _, "local") => "auto_plan_local_desc",
-            (true, ..) => "auto_plan_desc",
-            (false, true, _) => "auto_agent_desc",
-            (false, false, "commercial") => "auto_paid_desc",
-            (false, false, "local") => "auto_local_desc",
-            (false, false, _) => "auto_chat_desc",
-        };
-        // While something is written, it is known whom it would choose.
-        let is_auto = draft.to.is_empty() && !draft.is_council && !draft.is_plan;
-        let next = match is_agent {
-            true => next_agent(&self.shown.voices, draft.terms.is_work()),
-            false => self.shown.voices.iter().find(|voice| self.ahead.chosen() == Some(&voice.name)),
-        };
-        let next = next.filter(|_| is_auto && !draft.text.trim().is_empty());
-        let (auto, hint) = match next.map(|voice| (name_of(&voice.name), ahead::reason(self.texts, voice))) {
-            Some((name, reason)) => {
-                (self.texts.with("auto_pool", &[("pool", &name)]), self.texts.with("auto_why", &[("provider", &name), ("reason", &reason)]))
-            }
-            None => (self.texts.get("auto").to_owned(), self.texts.get(usual).to_owned()),
-        };
-        if self.chip(ui, None, &auto, draft.to.is_empty() && !draft.is_council, &hint) {
-            draft.set_council(false);
-            draft.to.clear();
-        }
-        let is_work = draft.terms.is_work();
-        for voice in self.shown.voices.iter().filter(|voice| (voice.is_agent || !is_agent) && !(is_work && voice.is_paid)) {
-            let place = draft.to.iter().position(|name| *name == voice.name);
-            let is_chosen = place.is_some();
-            // In a plan, the next one is only asked when the one before cannot answer.
-            let name = match place.filter(|_| draft.is_plan && draft.to.len() > 1) {
-                Some(place) => format!("{}. {}", place + 1, name_of(&voice.name)),
-                None => name_of(&voice.name),
-            };
-            if self.chip(ui, Some(voice), &name, is_chosen, &about(self.texts, voice)) && (voice.trouble.is_none() || is_chosen) {
-                draft.press(&voice.name);
-            }
-        }
-        if self.shown.voices.len() > 1 && !draft.is_plan {
-            let (label, about) =
-                if is_agent { ("duel_several", "duel_hint") } else { ("console_mode_council", "console_mode_council_detail") };
-            let label = self.texts.get(label);
-            let label = capital(label);
-            if self.chip(ui, None, &label, draft.is_council, self.texts.get(about)) {
-                draft.set_council(!draft.is_council);
-            }
-        }
-    }
-
-    /// The name of someone to ask. Pressing it leaves the keyboard in the message, because the next thing is to write.
-    fn chip(&self, ui: &mut Ui, voice: Option<&Voice>, name: &str, is_chosen: bool, about: &str) -> bool {
-        let response = chip(ui, (self.sky, self.locals), voice, name, is_chosen, about);
-        if response.clicked_by(PointerButton::Primary) {
-            look::focus(ui.ctx(), field());
-        }
-        response.clicked()
     }
 }
 
@@ -1196,35 +807,35 @@ pub fn about(texts: &Texts, voice: &Voice) -> String {
 pub fn chip(ui: &mut Ui, (sky, locals): (&Sky, &[String]), voice: Option<&Voice>, name: &str, is_chosen: bool, about: &str) -> Response {
     let is_away = voice.is_some_and(|voice| voice.trouble.is_some());
     let color = match voice {
+        _ if is_chosen => sky.on_accent,
         Some(_) if is_away => sky.faint,
         Some(voice) => sky.voice(&voice.name, locals),
-        None => sky.ink,
+        None => sky.muted,
     };
-    let name_size = ui.painter().layout_no_wrap(name.to_owned(), look::strong(14.5), color).size();
+    let name_size = ui.painter().layout_no_wrap(name.to_owned(), look::text(15.0), color).size();
     let sign = if voice.is_some() { 22.0 } else { 0.0 };
-    let (place, response) = ui.allocate_exact_size(vec2(name_size.x + sign + 24.0, 32.0), Sense::click());
+    let (place, response) = ui.allocate_exact_size(vec2(name_size.x + sign + 26.0, 30.0), Sense::click());
     response.widget_info(|| {
         WidgetInfo::selected(WidgetType::Checkbox, !is_away, is_chosen, [name, about].join(if about.is_empty() { "" } else { ", " }))
     });
     let painter = ui.painter();
     let near = ui.ctx().animate_bool(response.id, response.hovered() && !is_away);
-    let strength = if is_chosen { 0.16 } else { 0.08 * near };
-    let edge = if is_chosen { Stroke::new(1.5_f32, color) } else { Stroke::new(1.0_f32, sky.line(0.18)) };
-    painter.rect(place, Rounding::same(16.0), sky.line(strength), edge);
+    let (fill, edge) = if is_chosen { (sky.accent, sky.accent) } else { (sky.line(0.08 * near), sky.line(0.32)) };
+    painter.rect(place, Rounding::same(15.0), fill, Stroke::new(1.0_f32, edge));
     if response.has_focus() {
         painter.rect_stroke(place.expand(2.0), Rounding::same(18.0), Stroke::new(1.5_f32, sky.star));
     }
-    let mut at = place.left_center() + Vec2::new(12.0, 0.0);
+    let mut at = place.left_center() + Vec2::new(13.0, 0.0);
     if let Some(voice) = voice {
         let sign = at + Vec2::new(7.0, 0.0);
         if voice.is_paid {
-            look::draw_moon(painter, sign, 7.0, voice.left.filter(|_| !is_away), color);
+            look::draw_moon(painter, sky, sign, 7.0, voice.left.filter(|_| !is_away), 1.0);
         } else {
             painter.circle_filled(sign, 3.5, color);
         }
         at.x += 22.0;
     }
-    painter.text(at, Align2::LEFT_CENTER, name, look::strong(14.5), color);
+    painter.text(at, Align2::LEFT_CENTER, name, look::text(15.0), color);
     let cursor = if is_away && !is_chosen { CursorIcon::NotAllowed } else { CursorIcon::PointingHand };
     let response = response.on_hover_cursor(cursor);
     if about.is_empty() { response } else { response.on_hover_text(about) }

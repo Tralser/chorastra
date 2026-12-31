@@ -1,6 +1,6 @@
 //! What each model did in the open chat, beside it: the whole chat, or only one of the voices.
 
-use eframe::egui::{Button, CollapsingHeader, CursorIcon, Frame, Label, Margin, RichText, Rounding, ScrollArea, Ui, vec2};
+use eframe::egui::{Button, CollapsingHeader, CursorIcon, Frame, Label, Margin, RichText, Rounding, Ui, vec2};
 
 use crate::composer::{capital, chip};
 use crate::data::{Answer, Shown, State, Turn};
@@ -16,7 +16,6 @@ pub struct Threads {
 }
 
 pub enum Act {
-    Close,
     /// Bring a turn into view.
     GoTo(String),
     Orchestrate(String),
@@ -35,52 +34,39 @@ impl Threads {
         parts: &[Part],
     ) -> Option<Act> {
         let mut act = None;
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(texts.get("threads")).font(look::display(25.0)));
-            ui.with_layout(eframe::egui::Layout::right_to_left(eframe::egui::Align::Center), |ui| {
-                let close = Button::new(RichText::new(texts.get("close")).font(look::text(13.5)).color(sky.muted)).frame(false);
-                if ui.add(close).on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                    act = Some(Act::Close);
-                }
-            });
-        });
         let all: Vec<(&Turn, &Answer)> =
             shown.turns.iter().flat_map(|turn| turn.answers.iter().map(move |answer| (turn, answer))).collect();
-        ScrollArea::vertical().id_salt("threads").auto_shrink(false).show(ui, |ui| {
-            ui.set_width(ui.available_width() - 10.0);
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                let mut pick = |ui: &mut Ui, who: Option<&str>, name: &str| {
-                    let voice = who.and_then(|who| shown.voices.iter().find(|voice| voice.name == who));
-                    let is_chosen = self.who.as_deref() == who;
-                    if chip(ui, (sky, locals), voice, name, is_chosen, "").on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                        self.who = who.map(str::to_owned);
-                    }
-                };
-                pick(ui, None, texts.get("all"));
-                parts.iter().for_each(|part| pick(ui, Some(&part.name), &name_of(&part.name)));
-            });
-            ui.add_space(10.0);
-            let next = match &self.who {
-                Some(who) => one(ui, (sky, texts, locals), shown, who),
-                None => whole(ui, (sky, texts), shown, &all),
-            };
-            act = act.take().or(next);
-            ui.add_space(8.0);
-            let rows: Vec<_> = all.iter().rev().filter(|(_, answer)| self.who.as_ref().is_none_or(|who| answer.provider == *who)).collect();
-            if rows.is_empty() {
-                let said = self.who.as_ref().map_or_else(
-                    || texts.get("chat_no_answers_yet").to_owned(),
-                    |who| texts.with("provider_no_work_yet", &[("provider", &name_of(who))]),
-                );
-                ui.add(Label::new(RichText::new(said).color(sky.muted)).wrap());
-            }
-            for (turn, answer) in rows {
-                if row(ui, (sky, texts, locals), turn, answer, self.who.is_none()) {
-                    act = Some(Act::GoTo(turn.id.clone()));
+        ui.horizontal_wrapped(|ui| {
+            let mut pick = |ui: &mut Ui, who: Option<&str>, name: &str| {
+                let voice = who.and_then(|who| shown.voices.iter().find(|voice| voice.name == who));
+                let is_chosen = self.who.as_deref() == who;
+                if chip(ui, (sky, locals), voice, name, is_chosen, "").on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                    self.who = who.map(str::to_owned);
                 }
-            }
+            };
+            pick(ui, None, texts.get("all"));
+            parts.iter().for_each(|part| pick(ui, Some(&part.name), &name_of(&part.name)));
         });
+        ui.add_space(10.0);
+        let next = match &self.who {
+            Some(who) => one(ui, (sky, texts, locals), shown, who),
+            None => whole(ui, (sky, texts), shown, &all),
+        };
+        act = act.take().or(next);
+        ui.add_space(8.0);
+        let rows: Vec<_> = all.iter().rev().filter(|(_, answer)| self.who.as_ref().is_none_or(|who| answer.provider == *who)).collect();
+        if rows.is_empty() {
+            let said = self.who.as_ref().map_or_else(
+                || texts.get("chat_no_answers_yet").to_owned(),
+                |who| texts.with("provider_no_work_yet", &[("provider", &name_of(who))]),
+            );
+            ui.add(Label::new(RichText::new(said).color(sky.muted)).wrap());
+        }
+        for (turn, answer) in rows {
+            if row(ui, (sky, texts, locals), turn, answer, self.who.is_none()) {
+                act = Some(Act::GoTo(turn.id.clone()));
+            }
+        }
         act
     }
 }
@@ -97,7 +83,7 @@ fn whole(ui: &mut Ui, (sky, texts): (&Sky, &Texts), shown: &Shown, all: &[(&Turn
         RichText::new(format!("{}, {}", texts.count("turns", turns), texts.count("answers", all.len() as i64))).font(look::strong(15.0)),
     );
     let spent = if tokens > 0.0 {
-        texts.with("tokens_count", &[("count", &thousands(tokens))])
+        texts.with("tokens_count", &[("count", &thousands(texts, tokens))])
     } else {
         texts.get("no_measured_tokens").to_owned()
     };
@@ -128,12 +114,12 @@ fn one(ui: &mut Ui, (sky, texts, locals): (&Sky, &Texts, &[String]), shown: &Sho
         None => texts.get("role_not_in_crew").to_owned(),
     };
     ui.horizontal(|ui| {
-        let (moon, _) = ui.allocate_exact_size(vec2(34.0, 34.0), eframe::egui::Sense::hover());
+        let (moon, _) = ui.allocate_exact_size(vec2(64.0, 56.0), eframe::egui::Sense::hover());
         let left = voice.and_then(|voice| voice.known_left());
         if is_local {
             ui.painter().circle_filled(moon.center(), 5.0, sky.voice(who, locals)); // without a quota there is no moon
         } else {
-            look::draw_moon(ui.painter(), moon.center(), 13.0, left, sky.voice(who, locals));
+            look::draw_moon(ui.painter(), sky, moon.center(), 25.0, left, 1.0);
         }
         ui.vertical(|ui| {
             ui.label(RichText::new(capital(&role)).font(look::strong(14.5)));

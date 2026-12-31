@@ -3,11 +3,11 @@
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
-    Align, Button, CollapsingHeader, CursorIcon, Label, Layout, Margin, Rect, RichText, Rounding, ScrollArea, Sense, Ui, WidgetInfo,
-    WidgetType, vec2,
+    Align, Button, CollapsingHeader, CursorIcon, Label, Layout, Margin, Rect, RichText, Rounding, Sense, Ui, WidgetInfo, WidgetType, vec2,
 };
 use serde_json::{Value, json};
 
+use crate::composer::chip;
 use crate::data::Voice;
 use crate::look::{self, Sky};
 use crate::messages::Texts;
@@ -22,7 +22,6 @@ pub enum Act {
     GoTo(String),
     /// Something about the summary of the chat, as the program names it.
     Compact(Value),
-    Close,
 }
 
 /// What was last asked about the message that is being written.
@@ -94,13 +93,18 @@ impl Ahead {
         let told = self.told();
         let row = rows(told).iter().find(|row| row["max_chars"].is_number())?;
         let all = told["chars"].as_f64().unwrap_or_default() + told["prompt_chars"].as_f64().unwrap_or_default();
-        let limit = thousands(row["max_chars"].as_f64().unwrap_or_default());
+        let limit = thousands(texts, row["max_chars"].as_f64().unwrap_or_default());
         let who = name_of(row["provider"].as_str().unwrap_or_default());
-        Some(texts.with("too_long_hint", &[("provider", &who), ("limit", &limit), ("chars", &thousands(all))]))
+        Some(texts.with("too_long_hint", &[("provider", &who), ("limit", &limit), ("chars", &thousands(texts, all))]))
     }
 
-    /// The cost in a few words, and the one of each who answers.
-    pub fn cost(&self, texts: &Texts) -> Option<(String, String)> {
+    /// How much goes around the message, in letters.
+    pub fn size(&self) -> Option<f64> {
+        self.told()["chars"].as_f64()
+    }
+
+    /// The cost in a few words, the one of each who answers, and whether it spends no quota.
+    pub fn cost(&self, texts: &Texts) -> Option<(String, String, bool)> {
         let rows = rows(self.told());
         if rows.is_empty() {
             return None;
@@ -116,38 +120,27 @@ impl Ahead {
         };
         let each: Vec<String> =
             rows.iter().map(|row| format!("{}: {}", name_of(row["provider"].as_str().unwrap_or_default()), line(texts, row))).collect();
-        Some((texts.with(key, &[("tokens", &thousands(tokens))]), each.join("\n")))
+        Some((texts.with(key, &[("tokens", &thousands(texts, tokens))]), each.join("\n"), paid.is_empty()))
     }
 
     /// The whole of it: each part and how much it takes, what it costs, and why it goes to whom it goes.
     pub fn show(&self, ui: &mut Ui, sky: &Sky, texts: &Texts, shrinking: &mut Shrinking, turns: usize) -> Option<Act> {
         let mut act = None;
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(texts.get("context")).font(look::display(26.0)));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.button(texts.get("close")).on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                    act = Some(Act::Close);
-                }
-            });
-        });
-        ScrollArea::vertical().id_salt("ahead").auto_shrink(false).show(ui, |ui| {
-            ui.set_width(ui.available_width() - 8.0);
-            let say = |ui: &mut Ui, said: &str, color| {
-                ui.add(Label::new(RichText::new(said).font(look::text(14.0)).color(color)).wrap());
-            };
-            match &self.found {
-                None => say(ui, texts.get(if self.asked.is_some() { "computing_preview" } else { "cost_est_empty" }), sky.muted),
-                Some(Err(why)) => say(ui, why, sky.bad),
-                Some(Ok(_)) => {
-                    let next = parts(ui, sky, texts, self.told());
-                    act = act.take().or(next);
-                }
+        let say = |ui: &mut Ui, said: &str, color| {
+            ui.add(Label::new(RichText::new(said).font(look::text(14.0)).color(color)).wrap());
+        };
+        match &self.found {
+            None => say(ui, texts.get(if self.asked.is_some() { "computing_preview" } else { "cost_est_empty" }), sky.muted),
+            Some(Err(why)) => say(ui, why, sky.bad),
+            Some(Ok(_)) => {
+                let next = parts(ui, sky, texts, self.told());
+                act = act.take().or(next);
             }
-            if turns > 1 {
-                let next = shrinking.show(ui, sky, texts);
-                act = act.take().or(next.map(Act::Compact));
-            }
-        });
+        }
+        if turns > 1 {
+            let next = shrinking.show(ui, sky, texts);
+            act = act.take().or(next.map(Act::Compact));
+        }
         act
     }
 }
@@ -157,7 +150,7 @@ fn rows(told: &Value) -> &[Value] {
 }
 
 fn line(texts: &Texts, row: &Value) -> String {
-    let count = |name: &str| thousands(row[name].as_f64().unwrap_or_default());
+    let count = |name: &str| thousands(texts, row[name].as_f64().unwrap_or_default());
     let fields = [("prompt", count("prompt")), ("total", count("total")), ("fixed", count("fixed"))];
     let fields = fields.each_ref().map(|(name, value)| (*name, value.as_str()));
     if row["commercial"] != true {
@@ -192,7 +185,7 @@ fn parts(ui: &mut Ui, sky: &Sky, texts: &Texts, told: &Value) -> Option<Act> {
     };
     let all = told["chars"].as_f64().unwrap_or_default();
     if all > 0.0 {
-        say(ui, &texts.with("context_summary", &[("chars", &thousands(all)), ("tokens", &thousands(all / 4.0))]), sky.muted);
+        say(ui, &texts.with("context_summary", &[("chars", &thousands(texts, all)), ("tokens", &thousands(texts, all / 4.0))]), sky.muted);
     } else {
         say(ui, texts.get("context_empty"), sky.muted);
     }
@@ -217,7 +210,7 @@ fn parts(ui: &mut Ui, sky: &Sky, texts: &Texts, told: &Value) -> Option<Act> {
                         act = Some(Act::Toggle(key.to_owned()));
                     }
                 }
-                let tokens = thousands(part["tokens"].as_f64().unwrap_or_default());
+                let tokens = thousands(texts, part["tokens"].as_f64().unwrap_or_default());
                 let size = if is_out {
                     texts.get("ctx_excluded_badge").to_owned()
                 } else {
@@ -243,7 +236,7 @@ fn parts(ui: &mut Ui, sky: &Sky, texts: &Texts, told: &Value) -> Option<Act> {
             } else if one["empty"] == true {
                 say(ui, &texts.with("mention_empty", &[("raw", raw)]), sky.muted);
             } else {
-                let tokens = thousands(one["tokens"].as_f64().unwrap_or_default());
+                let tokens = thousands(texts, one["tokens"].as_f64().unwrap_or_default());
                 say(ui, &format!("{raw}  {}", texts.with("ctx_tokens_short", &[("tokens", &tokens)])), sky.ink);
             }
         }
@@ -258,7 +251,7 @@ fn parts(ui: &mut Ui, sky: &Sky, texts: &Texts, told: &Value) -> Option<Act> {
     }
     let paid: Vec<f64> = rows(told).iter().filter(|row| row["commercial"] == true).filter_map(|row| row["total"].as_f64()).collect();
     if paid.len() > 1 {
-        say(ui, &texts.with("cost_est_total_paid", &[("total", &thousands(paid.iter().sum()))]), sky.ink);
+        say(ui, &texts.with("cost_est_total_paid", &[("total", &thousands(texts, paid.iter().sum()))]), sky.ink);
     }
     if told["compaction"].is_object() {
         say(ui, &savings(texts, &told["compaction"]), sky.muted);
@@ -308,7 +301,7 @@ fn parts(ui: &mut Ui, sky: &Sky, texts: &Texts, told: &Value) -> Option<Act> {
 }
 
 fn savings(texts: &Texts, saved: &Value) -> String {
-    let [before, after, saved] = ["before", "after", "saved"].map(|name| thousands(saved[name].as_f64().unwrap_or_default()));
+    let [before, after, saved] = ["before", "after", "saved"].map(|name| thousands(texts, saved[name].as_f64().unwrap_or_default()));
     texts.with("compact_savings", &[("before", &before), ("after", &after), ("saved", &saved)])
 }
 
@@ -402,7 +395,7 @@ impl Shrinking {
         ui.horizontal_wrapped(|ui| {
             for (at, option) in options.iter().enumerate() {
                 let name = name_of(option["provider"].as_str().unwrap_or_default());
-                if ui.selectable_label(at == self.chosen, name).on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                if chip(ui, (sky, &[]), None, &name, at == self.chosen, "").clicked() {
                     self.chosen = at;
                 }
             }
@@ -411,7 +404,7 @@ impl Shrinking {
         let is_paid = cost["commercial"] == true;
         say(ui, texts.get(if is_paid { "compact_paid_cost" } else { "compact_local_cost" }), sky.muted);
         let input = cost["total"].as_f64().or(cost["prompt"].as_f64()).unwrap_or_default();
-        let fields = [("input", thousands(input)), ("output", thousands(option["output"].as_f64().unwrap_or_default()))];
+        let fields = [("input", thousands(texts, input)), ("output", thousands(texts, option["output"].as_f64().unwrap_or_default()))];
         let key = if cost["total"].is_null() { "compact_cost_unknown" } else { "compact_cost" };
         say(ui, &texts.with(key, &fields.each_ref().map(|(name, count)| (*name, count.as_str()))), sky.muted);
         let [covered, total] = [&option["covered"], &offer["turns"]].map(Value::to_string);
@@ -442,8 +435,8 @@ mod tests {
         ahead.receive(&json!({"prompt": "how"}), Ok(json!({"similar": [1], "context": context})));
         assert!(ahead.earlier().is_some());
         let texts = Texts::of("en");
-        let (cost, each) = ahead.cost(texts).unwrap();
-        assert!(cost.contains("1.0 K") && each.lines().count() == 2 && !each.contains('{'), "{cost} {each}");
+        let (cost, each, is_free) = ahead.cost(texts).unwrap();
+        assert!(!is_free && cost.contains("1 K") && each.lines().count() == 2 && !each.contains('{'), "{cost} {each}");
         assert!(ahead.too_long(texts).unwrap().contains("Claude"));
         assert_eq!(ahead.chosen(), Some("claude"));
         ahead.hush();

@@ -11,9 +11,9 @@ use crate::data::{Answer, Shown, State, Turn};
 use crate::look::{self, Sky};
 use crate::messages::Texts;
 
-pub const HEIGHT: f32 = 184.0;
-const TOP: f32 = 28.0;
-const BOTTOM: f32 = 152.0;
+pub const HEIGHT: f32 = 176.0;
+const TOP: f32 = 26.0;
+const BOTTOM: f32 = 150.0;
 const BOW: f32 = 20.0;
 /// The time between two turns when the chat is heard, in seconds.
 pub const BEAT: f32 = 0.33;
@@ -76,6 +76,9 @@ pub struct Part {
     pub doing: String,
 }
 
+/// The line of the free models while none of them has answered.
+const ANY_LOCAL: &str = "local";
+
 /// Who is in the chat, from the top line down: whoever orchestrates, whoever answered, and the ones that would execute.
 pub fn cast(texts: &Texts, shown: &Shown) -> Vec<Part> {
     let known = |name: &str| shown.voices.iter().find(|voice| voice.name == name);
@@ -107,7 +110,7 @@ pub fn cast(texts: &Texts, shown: &Shown) -> Vec<Part> {
             Some((turn, answer)) if answer.state == State::Working => {
                 step("voice_step_working", turn).unwrap_or_else(|| plain(if turn.plan.is_some() { "voice_planning" } else { "working" }))
             }
-            _ if let Some(trouble) = voice.and_then(|voice| voice.trouble) => plain(trouble),
+            _ if let Some(trouble) = voice.filter(|voice| voice.is_away()).and_then(|voice| voice.trouble) => plain(trouble),
             Some((turn, answer)) if answer.state == State::Done => match () {
                 () if turn.plan.is_some() => plain("voice_planned"),
                 () if turn.step.is_some() => step("voice_step_done", turn).unwrap_or_default(),
@@ -133,6 +136,10 @@ pub fn cast(texts: &Texts, shown: &Shown) -> Vec<Part> {
         Some(Part { name: name.clone(), rank, state: last.map(|(_, answer)| answer.state), doing })
     };
     let mut parts: Vec<Part> = names.into_iter().filter_map(part).collect();
+    // The free voices are always there to answer, even when none of them did.
+    if !parts.iter().any(|part| part.rank == 2) && shown.voices.iter().any(|voice| !voice.is_paid && !voice.is_away()) {
+        parts.push(Part { name: ANY_LOCAL.into(), rank: 2, state: None, doing: texts.get("free").to_owned() });
+    }
     parts.sort_by_key(|part| part.rank);
     parts
 }
@@ -227,9 +234,10 @@ pub fn show(ui: &mut Ui, score: &Score) -> Option<Act> {
             points,
             closed: false,
             fill: Color32::TRANSPARENT,
-            stroke: PathStroke::new(1.0_f32, sky.line(0.36)),
+            stroke: PathStroke::new(1.0_f32, sky.line(0.3)),
         });
     }
+    let color_of = |name: &str| if name == ANY_LOCAL { sky.muted } else { sky.voice(name, locals) };
     for (at, part) in parts.iter().enumerate() {
         let y = height(line_of(at), left);
         let hit = Rect::from_x_y_ranges(area.left() + 6.0..=left - 5.0, y - 11.0..=y + 11.0);
@@ -239,10 +247,10 @@ pub fn show(ui: &mut Ui, score: &Score) -> Option<Act> {
         let near = ui.ctx().animate_bool(response.id, response.hovered() || response.has_focus());
         painter.rect_filled(hit, Rounding::same(7.0), sky.line(0.1 * near));
         let mut end = pos2(left - 14.0, y);
-        let mut room = end.x - hit.left() - painter.layout_no_wrap(name.clone(), look::strong(14.5), sky.ink).size().x - 16.0;
+        let mut room = end.x - hit.left() - painter.layout_no_wrap(name.clone(), look::strong(16.0), sky.ink).size().x - 16.0;
         if !is_small && room > 30.0 {
             let color = if part.state == Some(State::Failed) { sky.bad } else { sky.muted };
-            let mut doing = LayoutJob::simple_singleline(part.doing.clone(), look::text(12.5), color);
+            let mut doing = LayoutJob::simple_singleline(part.doing.clone(), look::text(13.0), color);
             room = room.min(140.0);
             doing.wrap = TextWrapping::truncate_at_width(room);
             let doing = painter.layout_job(doing);
@@ -250,10 +258,10 @@ pub fn show(ui: &mut Ui, score: &Score) -> Option<Act> {
             painter.galley(end - vec2(size.x, size.y / 2.0 - 0.5), doing, color);
             end.x -= size.x + 8.0;
         }
-        painter.text(end, Align2::RIGHT_CENTER, &name, look::strong(14.5), sky.voice(&part.name, locals));
+        painter.text(end, Align2::RIGHT_CENTER, &name, look::strong(16.0), color_of(&part.name));
         let told = format!("{name}: {}", part.doing);
         if response.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(told).clicked() {
-            pressed = Some(Act::Voice(part.name.clone()));
+            pressed = Some(if part.name == ANY_LOCAL { Act::All } else { Act::Voice(part.name.clone()) });
         }
     }
     let clef = pos2(left + 38.0, height((lines - 1) / 2, left + 38.0));
@@ -262,7 +270,7 @@ pub fn show(ui: &mut Ui, score: &Score) -> Option<Act> {
     let near = ui.ctx().animate_bool(whole.id, whole.hovered() || whole.has_focus());
     painter.circle_filled(clef, 30.0, sky.ground);
     painter.circle_filled(clef, 27.0, sky.line(0.1 * near));
-    look::draw_mark(&painter, clef, 19.5, sky.ink, sky.star, sky.ground);
+    look::draw_mark(&painter, clef, 19.5, sky.ink, sky.star);
     if whole.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(texts.get("chat_summary_details")).clicked() {
         pressed = Some(Act::All);
     }
@@ -365,10 +373,22 @@ fn short_date(texts: &Texts, day: i64) -> String {
     texts.with("day_of_month", &[("day", &day.to_string()), ("month", month)])
 }
 
+/// The day of the week, the day and the month.
+pub fn day(texts: &Texts, day: i64) -> String {
+    format!("{} {}", weekday(texts, day), short_date(texts, day))
+}
+
+/// The same with the whole name of the month.
+pub fn long_day(texts: &Texts, day: i64) -> String {
+    let (_, month, number) = crate::clock::date(day);
+    let month = texts.get("month_names_long").split(' ').nth(month as usize - 1).unwrap_or_default();
+    texts.with("long_date", &[("weekday", weekday(texts, day)), ("day", &number.to_string()), ("month", month)])
+}
+
 /// The day of the week, the day and the hour of something that happened.
 pub fn moment(texts: &Texts, at: f64) -> String {
     let Some(moment) = crate::clock::on_calendar(at) else { return String::new() };
-    let day = format!("{} {}", weekday(texts, moment.count), short_date(texts, moment.count));
+    let day = day(texts, moment.count);
     format!("{day}, {:02}:{:02}", moment.hour, moment.minute)
 }
 
@@ -387,12 +407,21 @@ pub fn duration(seconds: f64) -> String {
 }
 
 /// A number of tokens, without more detail than it needs.
-pub fn thousands(count: f64) -> String {
+pub fn thousands(texts: &Texts, count: f64) -> String {
     match count {
         ..1000.0 => format!("{count:.0}"),
-        ..10_000.0 => format!("{:.1} K", count / 1000.0),
+        ..10_000.0 => {
+            let number = decimal(texts, count / 1000.0);
+            format!("{} K", number.strip_suffix(",0").or(number.strip_suffix(".0")).unwrap_or(&number))
+        }
         _ => format!("{:.0} K", count / 1000.0),
     }
+}
+
+/// A number with one decimal, marked with whatever the language does not put between its thousands.
+pub fn decimal(texts: &Texts, value: f64) -> String {
+    let number = format!("{value:.1}");
+    if texts.number(1000).contains('.') { number.replace('.', ",") } else { number }
 }
 
 /// When something is going to happen, in the words of today and tomorrow.
@@ -420,10 +449,19 @@ pub fn draw_note(painter: &eframe::egui::Painter, sky: &Sky, at: Pos2, state: St
         State::Working => {
             let breath = 0.5 + 0.5 * (painter.ctx().input(|input| input.time) * 2.6).sin() as f32;
             painter.circle_filled(at, 13.0 * scale, color.gamma_multiply(0.12 + 0.2 * breath));
-            painter.add(head(at, scale, sky.ground, Stroke::new(2.0_f32, color)));
+            draw_still(painter, sky, at, state, color, scale);
             painter.ctx().request_repaint_after(std::time::Duration::from_millis(40));
         }
     }
+}
+
+/// A note that does not move, as in the key of the score.
+pub fn draw_still(painter: &eframe::egui::Painter, sky: &Sky, at: Pos2, state: State, color: Color32, scale: f32) {
+    let shape = match state {
+        State::Working => head(at, scale, sky.ground, Stroke::new(2.0_f32, color)),
+        _ => head(at, scale, color, Stroke::NONE),
+    };
+    painter.add(shape);
 }
 
 /// The head of a note is an ellipse that leans.

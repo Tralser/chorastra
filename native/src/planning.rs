@@ -2,7 +2,9 @@
 
 use std::collections::HashSet;
 
-use eframe::egui::{Button, CursorIcon, Frame, Label, Margin, RichText, Rounding, Sense, Stroke, TextEdit, Ui, WidgetInfo, vec2};
+use eframe::egui::{
+    Align2, Button, Color32, CursorIcon, Frame, Label, Margin, RichText, Sense, Stroke, TextEdit, Ui, WidgetInfo, pos2, vec2,
+};
 
 use crate::data::{Plan, State, Step};
 use crate::look::{self, Sky};
@@ -45,16 +47,38 @@ impl Planning {
         let Card { sky, texts, plan, .. } = *card;
         let can_choose = card.is_open && plan.approved_at.is_none();
         let mut decision = None;
-        let frame = Frame::none().stroke(Stroke::new(1.0_f32, sky.line(0.25))).rounding(Rounding::same(12.0));
-        frame.inner_margin(Margin::symmetric(16.0, 12.0)).show(ui, |ui| {
+        // The steps hang from one line, each one with its dot.
+        let steps = Frame::none().inner_margin(Margin { left: 20.0, right: 0.0, top: 4.0, bottom: 4.0 }).show(ui, |ui| {
             ui.set_width(ui.available_width());
+            let mut dots = Vec::new();
             for step in &plan.steps {
+                dots.push(ui.cursor().top() + 11.0);
                 ui.horizontal_top(|ui| {
                     let next = self.step(ui, card, step, can_choose);
                     decision = decision.take().or(next);
                 });
                 ui.add_space(6.0);
             }
+            dots
+        });
+        let place = steps.response.rect;
+        let x = place.left() + 5.5;
+        ui.painter().vline(x, place.y_range(), Stroke::new(1.0_f32, sky.line(0.32)));
+        for (step, y) in plan.steps.iter().zip(steps.inner) {
+            let is_bad = step.trouble.is_some() || step.state == Some(State::Failed);
+            let (fill, edge) = match step.state {
+                _ if is_bad => (sky.ground, sky.bad),
+                Some(State::Done) => (sky.voice(&step.executor, card.locals), sky.voice(&step.executor, card.locals)),
+                Some(_) => (sky.ground, sky.live),
+                None => (sky.ground, sky.muted),
+            };
+            if step.state == Some(State::Working) {
+                ui.painter().circle_filled(pos2(x, y), 9.0, sky.live.gamma_multiply(0.22));
+            }
+            ui.painter().circle(pos2(x, y), 5.0, fill, Stroke::new(1.5_f32, edge));
+        }
+        ui.vertical(|ui| {
+            ui.set_width(ui.available_width());
             let quiet = |text: &str| RichText::new(text).font(look::text(13.5)).color(sky.muted);
             if !plan.risks.is_empty() {
                 ui.add(Label::new(quiet(&texts.with("plan_risks", &[("risks", &plan.risks)]))).wrap());
@@ -82,7 +106,7 @@ impl Planning {
                 (false, _) if failed.len() == chosen.len() => texts.with("plan_retry_failed", &[("count", &count)]),
                 (false, _) => texts.with("plan_run_remaining", &[("count", &count)]),
             };
-            let run = Button::new(RichText::new(label).font(look::strong(14.5)).color(sky.ground)).fill(sky.ink);
+            let run = look::go(sky, &label);
             if ui.add_enabled(!chosen.is_empty() && self.writing.is_none(), run).clicked() {
                 decision = Some(Decision::Run(chosen));
             }
@@ -92,21 +116,13 @@ impl Planning {
 
     fn step(&mut self, ui: &mut Ui, card: &Card, step: &Step, can_choose: bool) -> Option<Decision> {
         let Card { sky, texts, .. } = *card;
-        let color = sky.voice(&step.executor, card.locals);
         let number = step.n.to_string();
         if can_choose && step.trouble.is_none() {
             let mut is_in = !self.left_out.contains(&step.n);
-            let check = ui.checkbox(&mut is_in, "");
+            let check = look::check(ui, sky, &mut is_in, "");
             check.widget_info(|| WidgetInfo::selected(eframe::egui::WidgetType::Checkbox, true, is_in, &step.task));
             if check.changed() && !self.left_out.remove(&step.n) {
                 self.left_out.insert(step.n);
-            }
-        } else {
-            let (place, _) = ui.allocate_exact_size(vec2(18.0, 22.0), Sense::hover());
-            if step.trouble.is_some() {
-                score::draw_note(ui.painter(), sky, place.center(), State::Failed, sky.bad, 0.7);
-            } else if let Some(state) = step.state {
-                score::draw_note(ui.painter(), sky, place.center(), state, color, 0.8);
             }
         }
         ui.vertical(|ui| {
@@ -140,12 +156,7 @@ impl Planning {
             return None;
         }
         let name = score::name_of(&step.executor);
-        let who = match step.state {
-            Some(State::Working) => texts.with("executor_working", &[("who", &name)]),
-            Some(State::Done) => texts.with("executor_done", &[("who", &name)]),
-            Some(State::Failed) => texts.with("executor_failed", &[("who", &name)]),
-            None => name,
-        };
+        let who = going(texts, &name, step.state);
         ui.label(small(&who, sky.voice(&step.executor, card.locals)));
         let kind = texts.get(if step.edits { "plan_step_type_edit" } else { "plan_step_type_text" });
         if !can_choose {
@@ -171,5 +182,53 @@ impl Planning {
             self.writing = Some((step.n, step.task.clone()));
         }
         None
+    }
+}
+
+/// The steps of a plan one under another, joined by the way they go: who does each one, and how it went.
+pub fn track(ui: &mut Ui, sky: &Sky, texts: &Texts, plan: &Plan, locals: &[String]) {
+    let mut before = None;
+    for step in &plan.steps {
+        let color = sky.voice(&step.executor, locals);
+        let row = ui.horizontal_top(|ui| {
+            let (place, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 1.0;
+                let task = if step.task.is_empty() { texts.get("no_task_label") } else { &step.task };
+                ui.add(Label::new(RichText::new(task).font(look::text(15.5))).wrap());
+                let (about, is_bad) = match (&step.trouble, step.state) {
+                    (Some(why), _) => (texts.with("step_invalid", &[("reason", why)]), true),
+                    (None, state) => (going(texts, &score::name_of(&step.executor), state), state == Some(State::Failed)),
+                };
+                let color = if is_bad { sky.bad } else { color };
+                ui.add(Label::new(RichText::new(about).font(look::text(14.0)).color(color)).wrap());
+            });
+            place.center_top() + vec2(0.0, 13.0)
+        });
+        let center = row.inner;
+        if let Some(before) = before {
+            ui.painter().line_segment([before + vec2(0.0, 13.0), center - vec2(0.0, 13.0)], Stroke::new(1.0_f32, sky.line(0.3)));
+        }
+        let is_bad = step.trouble.is_some() || step.state == Some(State::Failed);
+        let (fill, ink, line) = match step.state {
+            _ if is_bad => (Color32::TRANSPARENT, sky.bad, sky.bad),
+            Some(State::Done) => (color, sky.side, color),
+            Some(_) => (Color32::TRANSPARENT, color, color),
+            None => (Color32::TRANSPARENT, sky.muted, sky.line(0.32)),
+        };
+        ui.painter().circle(center, 12.0, fill, Stroke::new(1.5_f32, line));
+        ui.painter().text(center, Align2::CENTER_CENTER, step.n, look::strong(13.5), ink);
+        before = Some(center);
+        ui.add_space(12.0);
+    }
+}
+
+/// Who does a step, and how it goes.
+fn going(texts: &Texts, name: &str, state: Option<State>) -> String {
+    match state {
+        Some(State::Working) => texts.with("executor_working", &[("who", name)]),
+        Some(State::Done) => texts.with("executor_done", &[("who", name)]),
+        Some(State::Failed) => texts.with("executor_failed", &[("who", name)]),
+        None => name.to_owned(),
     }
 }

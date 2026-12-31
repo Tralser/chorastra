@@ -1,6 +1,6 @@
 //! Several answers to the same thing: what sets the ones of a council apart, and the facts that decide a duel.
 
-use eframe::egui::{Align, Button, CursorIcon, Frame, Label, Layout, Margin, RichText, Rounding, Sense, Stroke, Ui, vec2};
+use eframe::egui::{Align, Button, CursorIcon, Frame, Label, Layout, Margin, RichText, Sense, Stroke, Ui, vec2};
 use serde_json::Value;
 
 use crate::data::{Answer, State, Turn};
@@ -34,9 +34,8 @@ fn word(value: &Value) -> &str {
 /// How much the answers look alike and which places of the code each one names. It judges nothing.
 pub fn compared(ui: &mut Ui, view: &View, found: Option<&Result<Value, String>>) {
     let View { sky, texts, .. } = *view;
-    let frame = Frame::none().stroke(Stroke::new(1.0_f32, sky.line(0.2))).rounding(Rounding::same(12.0));
-    let margin = Margin { left: 28.0, top: 4.0, bottom: 6.0, right: 0.0 };
-    frame.inner_margin(Margin::symmetric(14.0, 10.0)).outer_margin(margin).show(ui, |ui| {
+    let frame = Frame::none().fill(sky.surface).rounding(look::leaf());
+    frame.inner_margin(Margin::symmetric(16.0, 11.0)).outer_margin(Margin::symmetric(0.0, 5.0)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let mut say = |text: &str, color| {
             ui.add(Label::new(RichText::new(text).font(look::text(14.0)).color(color)).wrap().selectable(true));
@@ -125,8 +124,8 @@ fn one(ui: &mut Ui, view: &View, turn: &Turn, row: Option<&Value>, is_suggested:
     let is_mine = is_chosen(turn);
     let is_ahead = is_mine || is_suggested && !is_decided;
     let mut picked = None;
-    let edge = if is_ahead { Stroke::new(1.5_f32, sky.star) } else { Stroke::new(1.0_f32, sky.line(0.2)) };
-    Frame::none().stroke(edge).rounding(Rounding::same(12.0)).inner_margin(Margin::symmetric(14.0, 11.0)).show(ui, |ui| {
+    let edge = if is_ahead { Stroke::new(1.5_f32, sky.star) } else { Stroke::NONE };
+    Frame::none().fill(sky.surface).stroke(edge).rounding(look::leaf()).inner_margin(Margin::symmetric(16.0, 12.0)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.set_min_height(150.0);
         ui.horizontal(|ui| {
@@ -193,7 +192,7 @@ fn facts<'a>(texts: &'a Texts, row: &Value) -> Vec<(&'a str, String, Option<bool
         (texts.get("duel_fact_files"), row["files"].to_string(), None),
         (texts.get("duel_fact_lines"), lines, None),
     ];
-    found.extend(count("tokens").map(|count| (texts.get("duel_fact_tokens"), thousands(count), None)));
+    found.extend(count("tokens").map(|count| (texts.get("duel_fact_tokens"), thousands(texts, count), None)));
     found.extend(count("duration_s").map(|count| (texts.get("duel_fact_time"), score::duration(count), None)));
     found
 }

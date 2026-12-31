@@ -1,18 +1,18 @@
 //! The page of the quotas: what is left of each plan, how fast it goes, and what was spent on what.
 
 use eframe::egui::{
-    Align, Button, CursorIcon, Frame, Label, Layout, Margin, Rect, RichText, Rounding, ScrollArea, Sense, Stroke, Ui, Vec2, WidgetInfo,
-    WidgetType, pos2, vec2,
+    Align, Button, CursorIcon, Frame, Label, Layout, Margin, Rect, RichText, Rounding, Sense, Stroke, Ui, Vec2, WidgetInfo, WidgetType,
+    pos2, vec2,
 };
 use serde_json::{Value, json};
 
-use crate::agenda::{heading, title};
+use crate::agenda::heading;
+use crate::composer::chip;
 use crate::data::{Shown, Span, Voice};
 use crate::look::{self, Sky};
 use crate::messages::Texts;
 use crate::score::{self, name_of, thousands};
 
-const COLUMN: f32 = 740.0;
 /// Below this part, a quota is about to end.
 const LOW: f64 = 10.0;
 /// Between one number and the next.
@@ -30,7 +30,6 @@ pub enum Act {
     Use(String),
     /// Read what was spent in the last days.
     Read(u32),
-    Close,
 }
 
 #[derive(Default)]
@@ -57,20 +56,10 @@ impl Quotas {
             self.days = DAYS[0].0;
             act = Some(Act::Read(self.days));
         }
-        let margin = ((ui.available_width() - COLUMN) / 2.0).max(26.0);
-        if title(ui, texts, texts.get("quotas"), margin) {
-            act = Some(Act::Close);
-        }
-        ScrollArea::vertical().id_salt("quotas").auto_shrink(false).show(ui, |ui| {
-            Frame::none().inner_margin(Margin { left: margin, right: margin, top: 6.0, bottom: 40.0 }).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                let next = self.plans(ui, &view);
-                act = act.take().or(next);
-                let next = self.spent(ui, &view);
-                act = act.take().or(next);
-            });
-        });
-        act
+        let next = self.plans(ui, &view);
+        act = act.or(next);
+        let next = self.spent(ui, &view);
+        act.or(next)
     }
 
     fn plans(&mut self, ui: &mut Ui, view: &View) -> Option<Act> {
@@ -127,8 +116,7 @@ impl Quotas {
         ui.horizontal(|ui| {
             for (days, name) in DAYS {
                 let is_chosen = self.days == days;
-                let tab = ui.selectable_label(is_chosen, texts.get(name)).on_hover_cursor(CursorIcon::PointingHand);
-                if tab.clicked() && !is_chosen {
+                if chip(ui, (sky, locals), None, texts.get(name), is_chosen, "").clicked() && !is_chosen {
                     (self.days, self.spent) = (days, None);
                     act = Some(Act::Read(days));
                 }
@@ -151,8 +139,8 @@ impl Quotas {
             ui.label(RichText::new(texts.with("metrics_empty", &[("days", &self.days.to_string())])).color(sky.muted));
             return act;
         }
-        let width = (ui.available_width() - 2.0 * GAP) / 3.0;
-        for row in figures(texts, spent).chunks(3) {
+        let width = (ui.available_width() - GAP) / 2.0;
+        for row in figures(texts, spent).chunks(2) {
             ui.horizontal_top(|ui| {
                 ui.spacing_mut().item_spacing.x = GAP;
                 for (name, value, about) in row {
@@ -170,7 +158,7 @@ impl Quotas {
             for row in list("providers") {
                 let (name, tokens) = (word(&row["name"]), row["total_tokens"].as_f64().unwrap_or_default());
                 let kind = texts.get(if row["commercial"] == true { "metrics_kind_paid" } else { "metrics_kind_local" });
-                let fields = [("calls", calls(&row["attempts"])), ("tokens", thousands(tokens)), ("kind", kind.to_owned())];
+                let fields = [("calls", calls(&row["attempts"])), ("tokens", thousands(texts, tokens)), ("kind", kind.to_owned())];
                 let fields = fields.each_ref().map(|(name, value)| (*name, value.as_str()));
                 line(ui, sky, &name_of(&name), &texts.with("metrics_provider_row", &fields));
                 let (place, _) = ui.allocate_exact_size(vec2(ui.available_width(), 5.0), Sense::hover());
@@ -180,7 +168,7 @@ impl Quotas {
         if !is_empty("modes") {
             part(ui, sky, texts.get("metrics_by_mode"));
             for row in list("modes") {
-                let [median, out] = ["input_median", "output_sum"].map(|name| thousands(row[name].as_f64().unwrap_or_default()));
+                let [median, out] = ["input_median", "output_sum"].map(|name| thousands(texts, row[name].as_f64().unwrap_or_default()));
                 let about = texts.with("metrics_mode_row", &[("calls", &calls(&row["n"])), ("med", &median), ("out", &out)]);
                 line(ui, sky, &format!("{}, {}", word(&row["mode_label"]), name_of(&word(&row["provider"]))), &about);
             }
@@ -188,7 +176,7 @@ impl Quotas {
         if !is_empty("fixed_costs") {
             part(ui, sky, texts.get("metrics_fixed_cost"));
             for row in list("fixed_costs") {
-                let tokens = thousands(row["tokens"].as_f64().unwrap_or_default());
+                let tokens = thousands(texts, row["tokens"].as_f64().unwrap_or_default());
                 let about = texts.count_with("metrics_fixed_row", row["n"].as_i64().unwrap_or_default(), &[("tokens", &tokens)]);
                 line(ui, sky, &name_of(&word(&row["provider"])), &about);
             }
@@ -202,7 +190,7 @@ fn figures<'a>(texts: &'a Texts, spent: &Value) -> Vec<(&'a str, String, String)
     let (quality, balance, saved) = (&spent["quality"], &spent["balance"], &spent["context_savings"]);
     let part = |value: &Value| value.as_f64().map_or("—".to_owned(), |value| format!("{value:.0} %"));
     let count = |value: &Value| value.as_i64().unwrap_or_default().to_string();
-    let tokens = |value: &Value| thousands(value.as_f64().unwrap_or_default());
+    let tokens = |value: &Value| thousands(texts, value.as_f64().unwrap_or_default());
     let judged = if quality["judged"].as_i64().unwrap_or_default() > 0 {
         texts.with("metrics_reviewed", &[("accepted", &count(&quality["accepted"])), ("judged", &count(&quality["judged"]))])
     } else {
@@ -281,7 +269,8 @@ fn plan(ui: &mut Ui, view: &View, voice: &Voice, asked: &mut Vec<String>) -> Opt
     ui.horizontal_top(|ui| {
         let (place, moon) = ui.allocate_exact_size(vec2(64.0, 76.0), Sense::hover());
         let color = if voice.is_away() { sky.faint } else { sky.voice(&voice.name, locals) };
-        look::draw_moon(ui.painter(), pos2(place.center().x, place.top() + 28.0), 24.0, left, color);
+        let strength = if voice.is_away() { 0.45 } else { 1.0 };
+        look::draw_moon(ui.painter(), sky, pos2(place.center().x, place.top() + 28.0), 25.0, left, strength);
         let part = left.map_or("—".to_owned(), |left| format!("{left:.0} %"));
         moon.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, format!("{}: {part}", name_of(&voice.name))));
         let font = look::strong(14.5);
@@ -289,10 +278,10 @@ fn plan(ui: &mut Ui, view: &View, voice: &Voice, asked: &mut Vec<String>) -> Opt
         ui.painter().text(under, eframe::egui::Align2::CENTER_CENTER, part, font, if is_low { sky.bad } else { sky.ink });
         ui.vertical(|ui| {
             ui.set_width(ui.available_width());
-            let name = ui.label(RichText::new(name_of(&voice.name)).font(look::strong(16.0)).color(color));
+            let name = ui.label(RichText::new(name_of(&voice.name)).font(look::strong(18.0)).color(color));
             let mut about = texts.count("usage_week_calls", voice.calls);
             if let Some(fixed) = voice.fixed {
-                about += &texts.with("fixed_tokens_per_call", &[("tokens", &thousands(fixed))]);
+                about += &texts.with("fixed_tokens_per_call", &[("tokens", &thousands(texts, fixed))]);
             }
             name.on_hover_text(about);
             let mut say = |text: &str, is_bad: bool| {
@@ -389,7 +378,7 @@ fn quota(ui: &mut Ui, view: &View, span: &Span, color: eframe::egui::Color32, no
             ui.label(RichText::new(back(texts, at, now)).font(look::text(13.5)).color(sky.muted));
         }
     });
-    let (place, track) = ui.allocate_exact_size(vec2(ui.available_width().min(420.0), 10.0), Sense::hover());
+    let (place, track) = ui.allocate_exact_size(vec2(ui.available_width(), 10.0), Sense::hover());
     let track_place = Rect::from_center_size(place.center(), Vec2::new(place.width(), 6.0));
     bar(ui, sky, track_place, span.left / 100.0, if is_low { sky.bad } else { color });
     // Where an even pace would be now: a bar that is short of the mark goes fast.

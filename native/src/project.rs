@@ -8,15 +8,16 @@ use eframe::egui::{
 use serde_json::json;
 
 use crate::acts::{Change, words_of};
-use crate::composer::{about, capital, chip};
+use crate::composer::{about, capital, chip, strip};
 use crate::data::{Away, Chat, Shown, Template, Voice};
 use crate::home::{self, Home};
 use crate::look::{self, Sky};
 use crate::messages::Texts;
-use crate::score::name_of;
+use crate::score::{decimal, name_of, thousands};
+use crate::settings::{self, Settings};
 use crate::system;
 
-const MODES: [(&str, &str, &str); 4] = [
+pub const MODES: [(&str, &str, &str); 4] = [
     ("preguntar", "perm_ask", "perm_help_ask"),
     ("lectura", "perm_read", "perm_help_read"),
     ("edicion", "perm_edit", "perm_help_edit"),
@@ -101,7 +102,7 @@ pub struct Note {
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
-enum Part {
+pub enum Part {
     #[default]
     Home,
     Rules,
@@ -117,13 +118,17 @@ pub enum Act {
     File(Chat, Option<Away>),
     /// Something about its brief, its folder or its copy.
     Home(home::Act),
-    /// Go to the settings of the whole program.
-    Settings,
-    Close,
+    /// Open one of its chats, or start one.
+    Visit(String),
+    Begin,
+    /// Something of the whole program, which is set in the same page.
+    Program(settings::Act),
 }
 
 pub struct Page {
     pub project: String,
+    /// The name of its next chat, which can be begun here.
+    pub next: String,
     part: Part,
     pub home: Home,
     rules: Option<Rules>,
@@ -148,6 +153,8 @@ pub struct View<'a> {
     pub texts: &'static Texts,
     pub shown: &'a Shown,
     pub locals: &'a [String],
+    /// The project of the page, if it is of one.
+    pub project: &'a str,
 }
 
 /// What a kind of note is called.
@@ -157,9 +164,10 @@ pub fn kind_of(texts: &Texts, kind: &str) -> String {
 }
 
 impl Page {
-    pub fn new(project: &str) -> Self {
+    pub fn new(project: &str, next: String) -> Self {
         Self {
             project: project.to_owned(),
+            next,
             part: Part::Home,
             home: Home::default(),
             rules: None,
@@ -184,6 +192,23 @@ impl Page {
     /// Open it where the rules are.
     pub fn show_rules(&mut self) {
         self.part = Part::Rules;
+    }
+
+    pub fn is_of_rules(&self) -> bool {
+        self.part == Part::Rules
+    }
+
+    pub fn is_home(&self) -> bool {
+        self.part == Part::Home
+    }
+
+    /// Open it where the chats that were put away are.
+    pub fn show_away(&mut self) {
+        self.part = Part::Away;
+    }
+
+    pub fn show_home(&mut self) {
+        self.part = Part::Home;
     }
 
     /// What was written and not kept yet, so that leaving the page loses nothing.
@@ -224,37 +249,38 @@ impl Page {
         (self.is_waiting, self.trouble) = (false, Some(why));
     }
 
-    pub fn show(&mut self, ui: &mut Ui, sky: &Sky, texts: &'static Texts, shown: &Shown, locals: &[String], margin: f32) -> Option<Act> {
-        let view = View { sky, texts, shown, locals };
+    /// The title of the page, and what is said beside it.
+    pub fn title(&self, texts: &Texts, shown: &Shown) -> (String, String) {
+        if self.part == Part::Rules {
+            return (texts.get("settings").to_owned(), texts.with("of_project", &[("project", &self.project)]));
+        }
+        let count = shown.chats.iter().filter(|chat| chat.project == self.project).count() as i64;
+        (self.project.clone(), texts.count("project_chats", count))
+    }
+
+    /// The settings of the whole program are below the ones of the project.
+    pub fn show(&mut self, ui: &mut Ui, view: &View, margin: f32, program: &mut Settings, is_on: impl Fn(&str) -> bool) -> Option<Act> {
+        let View { sky, texts, shown, .. } = *view;
         let mut act = None;
-        Frame::none().inner_margin(Margin { left: margin, right: margin, top: 14.0, bottom: 0.0 }).show(ui, |ui| {
-            ui.horizontal(|ui| {
-                let (place, _) = ui.allocate_exact_size(vec2(34.0, 40.0), Sense::hover());
-                let place = eframe::egui::Rect::from_center_size(place.center(), vec2(30.0, 30.0));
-                look::draw_constellation(ui.painter(), &self.project, place, sky.star, 1.0);
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if ui.button(texts.get("back_to_chat")).on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                        act = Some(Act::Close);
-                    }
-                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                        ui.add(Label::new(RichText::new(&self.project).font(look::display(31.0))).truncate());
-                    });
+        // What is set is read better in a narrower column.
+        let margin = if self.part == Part::Rules { margin.max((ui.available_width() - 760.0) / 2.0) } else { margin };
+        // Its first page leads to the others, and there each one has the rest beside it.
+        if !matches!(self.part, Part::Home | Part::Rules) {
+            Frame::none().inner_margin(Margin { left: margin, right: margin, top: 2.0, bottom: 0.0 }).show(ui, |ui| {
+                let count = shown.away.iter().filter(|chat| chat.project == self.project).count().to_string();
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 22.0;
+                    self.tab(ui, sky, Part::Home, texts.get("project"));
+                    self.tab(ui, sky, Part::Rules, texts.get("settings"));
+                    self.tab(ui, sky, Part::Knowledge, texts.get("instructions"));
+                    self.tab(ui, sky, Part::Templates, texts.get("template_heading"));
+                    self.tab(ui, sky, Part::Notes, texts.get("notes_panel_title"));
+                    self.tab(ui, sky, Part::Away, &texts.with("archived_and_trash", &[("count", &count)]));
                 });
             });
-            ui.add_space(6.0);
-            let count = shown.away.iter().filter(|chat| chat.project == self.project).count().to_string();
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 22.0;
-                self.tab(ui, sky, Part::Home, texts.get("where_we_are"));
-                self.tab(ui, sky, Part::Rules, texts.get("settings"));
-                self.tab(ui, sky, Part::Knowledge, texts.get("instructions"));
-                self.tab(ui, sky, Part::Templates, texts.get("template_heading"));
-                self.tab(ui, sky, Part::Notes, texts.get("notes_panel_title"));
-                self.tab(ui, sky, Part::Away, &texts.with("archived_and_trash", &[("count", &count)]));
-            });
-        });
-        let edge = ui.cursor().top();
-        ui.painter().hline(ui.max_rect().x_range(), edge, Stroke::new(1.0_f32, sky.line(0.12)));
+            let edge = ui.cursor().top();
+            ui.painter().hline(ui.max_rect().x_range(), edge, Stroke::new(1.0_f32, sky.line(0.14)));
+        }
         let part = match self.part {
             Part::Home => "home",
             Part::Rules => "rules",
@@ -264,50 +290,73 @@ impl Page {
             Part::Away => "away",
         };
         ScrollArea::vertical().id_salt((&self.project, part)).auto_shrink(false).show(ui, |ui| {
-            Frame::none().inner_margin(Margin { left: margin, right: margin, top: 20.0, bottom: 40.0 }).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                if let Some(why) = &self.trouble {
-                    ui.add(Label::new(RichText::new(why).color(sky.bad)).wrap().selectable(true));
-                    ui.add_space(8.0);
-                }
-                if self.part == Part::Away {
-                    act = act.take().or(self.away(ui, &view));
-                    return;
-                }
-                let Some(rules) = self.rules.take() else {
-                    if self.is_waiting {
-                        ui.label(RichText::new(texts.get("reading_settings")).color(sky.muted));
+            Frame::none()
+                .inner_margin(Margin { left: margin, right: margin, top: if self.part == Part::Home { 0.0 } else { 6.0 }, bottom: 40.0 })
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    if let Some(why) = &self.trouble {
+                        ui.add(Label::new(RichText::new(why).color(sky.bad)).wrap().selectable(true));
+                        ui.add_space(8.0);
                     }
-                    return;
-                };
-                if self.part == Part::Home {
-                    let own: Vec<&Chat> = shown.chats.iter().filter(|chat| chat.project == self.project).collect();
-                    let next = ui.add_enabled_ui(!self.is_waiting, |ui| self.home.show(ui, &view, &rules, &own)).inner;
+                    if self.part == Part::Away {
+                        act = act.take().or(self.away(ui, view));
+                        return;
+                    }
+                    let Some(rules) = self.rules.take() else {
+                        if self.is_waiting {
+                            ui.label(RichText::new(texts.get("reading_settings")).color(sky.muted));
+                        }
+                        return;
+                    };
+                    if self.part == Part::Home {
+                        let own: Vec<&Chat> = shown.chats.iter().filter(|chat| chat.project == self.project).collect();
+                        let next = ui.add_enabled_ui(!self.is_waiting, |ui| self.home.show(ui, view, &rules, &own)).inner;
+                        self.rules = Some(rules);
+                        act = act.take().or(next.and_then(|next| match next {
+                            home::Act::Change(change) => Some(Act::Change(change)),
+                            home::Act::Visit(session) => Some(Act::Visit(session)),
+                            home::Act::Begin => Some(Act::Begin),
+                            home::Act::Go(part) => {
+                                self.part = part;
+                                None
+                            }
+                            other => Some(Act::Home(other)),
+                        }));
+                        return;
+                    }
+                    if self.part == Part::Rules {
+                        let lead = texts.with("settings_lead", &[("project", &self.project)]);
+                        ui.add(Label::new(RichText::new(lead).font(look::text(16.0)).color(sky.muted)).wrap());
+                        ui.add_space(18.0);
+                        act = act.take().or(program.connect(ui, view).map(Act::Program));
+                        ui.add_space(24.0);
+                    }
+                    let mut said = None;
+                    let change = ui
+                        .add_enabled_ui(!self.is_waiting, |ui| match self.part {
+                            Part::Notes => self.notes(ui, view, &rules),
+                            Part::Knowledge => self.knowledge(ui, view, &rules),
+                            Part::Templates => self.templates(ui, view, &rules),
+                            _ => {
+                                let work = work(ui, view, &rules);
+                                said = settings::notices(ui, view, &is_on);
+                                let tests = self.tests(ui, view, &rules);
+                                ui.add_space(24.0);
+                                if self.template.is_none() {
+                                    heading(ui, view, texts.get("template_heading"), "");
+                                }
+                                work.or(tests).or(self.templates(ui, view, &rules))
+                            }
+                        })
+                        .inner;
                     self.rules = Some(rules);
-                    act = act.take().or(next.map(|next| match next {
-                        home::Act::Change(change) => Act::Change(change),
-                        other => Act::Home(other),
-                    }));
-                    return;
-                }
-                let change = ui
-                    .add_enabled_ui(!self.is_waiting, |ui| match self.part {
-                        Part::Notes => self.notes(ui, &view, &rules),
-                        Part::Knowledge => self.knowledge(ui, &view, &rules),
-                        Part::Templates => self.templates(ui, &view, &rules),
-                        _ => self.settings(ui, &view, &rules),
-                    })
-                    .inner;
-                self.rules = Some(rules);
-                act = act.take().or(change.map(Act::Change));
-                if self.part == Part::Rules {
-                    ui.add_space(24.0);
-                    heading(ui, &view, texts.get("program_settings"), texts.get("settings_models_desc"));
-                    if ui.button(texts.get("configure_models")).on_hover_cursor(CursorIcon::PointingHand).clicked() {
-                        act = Some(Act::Settings);
+                    act = act.take().or(change.map(Act::Change));
+                    if self.part == Part::Rules {
+                        ui.add_space(24.0);
+                        said = said.or(program.rest(ui, view));
+                        act = act.take().or(said.map(Act::Program));
                     }
-                }
-            });
+                });
         });
         act
     }
@@ -569,11 +618,6 @@ impl Page {
         act
     }
 
-    fn settings(&mut self, ui: &mut Ui, view: &View, rules: &Rules) -> Option<Change> {
-        let work = work(ui, view, rules);
-        self.tests(ui, view, rules).or(work)
-    }
-
     /// The command that says whether the project still works.
     fn tests(&mut self, ui: &mut Ui, view: &View, rules: &Rules) -> Option<Change> {
         let View { sky, texts, .. } = *view;
@@ -597,7 +641,7 @@ impl Page {
             }
             self.tests = is_new.then_some(line);
         });
-        ui.horizontal_wrapped(|ui| {
+        chips(ui, |ui| {
             ui.label(RichText::new(capital(texts.get("test_time_limit"))).font(look::text(14.0)).color(sky.muted));
             let own = Some(rules.test_time).filter(|time| !PATIENCES.contains(time));
             for time in PATIENCES.into_iter().chain(own) {
@@ -615,7 +659,7 @@ impl Page {
                 Some(code) => texts.with("project_test_failed", &[("code", &code.to_string())]),
             };
             let place = texts.get(if one.is_real { "project_test_folder" } else { "project_test_copy" });
-            let said = format!("{place}: {outcome}, {:.1} s", one.seconds);
+            let said = format!("{place}: {outcome}, {} s", decimal(texts, one.seconds));
             let color = if one.code == Some(0) { sky.muted } else { sky.bad };
             ui.label(RichText::new(said).font(look::text(14.0)).color(color));
         }
@@ -630,43 +674,56 @@ fn tests_change(line: &str) -> Change {
 
 /// Who does what in the project, and what they may do and spend.
 fn work(ui: &mut Ui, view: &View, rules: &Rules) -> Option<Change> {
-    let View { sky, texts, shown, locals } = *view;
+    let View { sky, texts, shown, locals, .. } = *view;
     let mut change = None;
     let voice = |name: &str| shown.voices.iter().find(|voice| voice.name == name);
     let known = |name: &str| voice(name).map(|voice| about(texts, voice)).unwrap_or_default();
 
-    heading(ui, view, texts.get("who_orchestrates"), texts.get("orchestrator_order"));
-    for (at, name) in rules.chain.iter().enumerate() {
-        row(ui, sky, |ui| {
+    heading(ui, view, texts.get("who_orchestrates"), texts.get("orchestrator_desc"));
+    let first = rules.chain.first().map(String::as_str).unwrap_or_default();
+    let all = in_order(&shown.voices);
+    if let Some(name) = leaders(ui, view, &all, first) {
+        let rest = without(&rules.chain, &name);
+        change = Some(json!({"cadena": std::iter::once(name).chain(rest).collect::<Vec<_>>()}));
+    }
+
+    ui.add_space(24.0);
+    heading(ui, view, texts.get("if_out_of_quota"), texts.get("relay_desc"));
+    if rules.chain.len() < 2 {
+        ui.label(RichText::new(texts.get("no_relay")).font(look::text(15.0)).color(sky.muted));
+    }
+    for (at, name) in rules.chain.iter().enumerate().skip(1) {
+        ui.horizontal(|ui| {
+            ui.set_min_height(28.0);
+            ui.label(RichText::new(format!("{}.", at + 1)).font(look::text(13.0)).color(sky.faint));
+            let is_away = voice(name).is_none_or(Voice::is_away);
+            let label = ui.painter().layout_no_wrap(name_of(name), look::strong(15.0), if is_away { sky.faint } else { sky.ink });
+            let (place, whole) = ui.allocate_exact_size(vec2(label.size().x.max(124.0), 22.0), Sense::hover());
+            whole.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, name_of(name)));
+            ui.painter().galley(place.left_center() - vec2(0.0, label.size().y / 2.0), label, sky.ink);
+            whole.on_hover_text(known(name));
             let mut press = |key: &str| {
-                let button = ui.add(Button::new(RichText::new(capital(texts.get(key))).font(look::text(13.5)).color(sky.muted)));
-                let button = button.on_hover_cursor(CursorIcon::PointingHand);
+                let button = ui.add(Button::new(RichText::new(texts.get(key)).font(look::text(13.5)).color(sky.muted)).frame(false));
                 button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{}: {}", texts.get(key), name_of(name))));
-                button.clicked()
+                button.on_hover_cursor(CursorIcon::PointingHand).clicked()
             };
-            if rules.chain.len() > 1 && press("remove_lower") {
-                change = Some(json!({"cadena": without(&rules.chain, name)}));
-            }
-            if at > 0 && press("move_up") {
+            if at > 1 && press("move_up") {
                 let mut chain = rules.chain.clone();
                 chain.swap(at - 1, at);
                 change = Some(json!({"cadena": chain}));
             }
-            let is_away = voice(name).is_none_or(|voice| voice.trouble.is_some());
-            let color = if is_away { sky.faint } else { sky.voice(name, locals) };
-            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-                ui.label(RichText::new(format!("{}. {}", at + 1, name_of(name))).font(look::strong(15.0)).color(color));
-                ui.add(Label::new(RichText::new(known(name)).font(look::text(13.5)).color(sky.muted)).truncate());
-            });
+            if press("remove_lower") {
+                change = Some(json!({"cadena": without(&rules.chain, name)}));
+            }
         });
     }
-    let others: Vec<&Voice> = shown.voices.iter().filter(|voice| !rules.chain.contains(&voice.name)).collect();
+    let others: Vec<&&Voice> = all.iter().filter(|voice| !rules.chain.contains(&voice.name)).collect();
     if !others.is_empty() {
         ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(capital(texts.get("add_colon"))).color(sky.muted));
+        chips(ui, |ui| {
+            ui.label(RichText::new(texts.get("add_colon")).font(look::text(15.0)).color(sky.muted));
             for voice in others {
-                if chip(ui, (sky, locals), Some(voice), &name_of(&voice.name), false, &about(texts, voice)).clicked() {
+                if chip(ui, (sky, locals), None, &format!("+ {}", name_of(&voice.name)), false, &about(texts, voice)).clicked() {
                     change = Some(json!({"cadena": with(&rules.chain, &voice.name)}));
                 }
             }
@@ -676,9 +733,9 @@ fn work(ui: &mut Ui, view: &View, rules: &Rules) -> Option<Change> {
     ui.add_space(24.0);
     heading(ui, view, texts.get("who_executes_steps"), texts.get("executors_desc"));
     ui.horizontal_wrapped(|ui| {
-        for voice in &shown.voices {
+        for voice in &all {
             let is_in = rules.executors.contains(&voice.name);
-            if chip(ui, (sky, locals), Some(voice), &name_of(&voice.name), is_in, &about(texts, voice)).clicked() {
+            if chip(ui, (sky, locals), None, &name_of(&voice.name), is_in, &about(texts, voice)).clicked() {
                 let next = if is_in { without(&rules.executors, &voice.name) } else { with(&rules.executors, &voice.name) };
                 // Somebody has to do the steps.
                 if !next.is_empty() {
@@ -692,48 +749,123 @@ fn work(ui: &mut Ui, view: &View, rules: &Rules) -> Option<Change> {
     }
 
     ui.add_space(24.0);
-    heading(ui, view, texts.get("permissions"), "");
-    for (mode, label, help) in MODES {
-        let is_chosen = rules.mode == mode;
-        let label = capital(texts.get(label));
-        ui.horizontal_wrapped(|ui| {
-            if ui.radio(is_chosen, RichText::new(label).font(look::text(15.0))).clicked() && !is_chosen {
-                change = Some(json!({"modo": mode}));
-            }
-            ui.label(RichText::new(texts.get(help)).font(look::text(13.5)).color(sky.muted));
-        });
+    heading(ui, view, texts.get("permissions_and_notifications"), "");
+    ui.painter().hline(ui.max_rect().x_range(), ui.cursor().top(), Stroke::new(1.0_f32, sky.line(0.14)));
+    ui.add_space(12.0);
+    let none = String::new();
+    let names: Vec<&String> = std::iter::once(&none).chain(&rules.helpers).collect();
+    let labels: Vec<String> =
+        names.iter().map(|name| if name.is_empty() { texts.get("auxiliary_model_none").to_owned() } else { name_of(name) }).collect();
+    let now = names.iter().position(|name| **name == rules.helper);
+    if let Some(at) = pick(ui, view, "auxiliary_model_label", texts.get("auxiliary_model_help"), &labels, now) {
+        change = Some(json!({"auxiliary_model": names[at]}));
+    }
+    let now = MODES.iter().position(|(mode, ..)| *mode == rules.mode);
+    let help = now.map_or("", |at| texts.get(MODES[at].2));
+    if let Some(at) = pick(ui, view, "permissions", help, &MODES.map(|(_, label, _)| texts.get(label).to_owned()), now) {
+        change = Some(json!({"modo": MODES[at].0}));
+    }
+    // One that was chosen elsewhere is shown too.
+    let limits: Vec<Option<u64>> = LIMITS.into_iter().chain(Some(rules.limit).filter(|limit| !LIMITS.contains(limit))).collect();
+    let label = |limit: &Option<u64>| limit.map_or(texts.get("no_threshold").to_owned(), |limit| thousands(texts, limit as f64));
+    let labels: Vec<String> = limits.iter().map(label).collect();
+    let now = limits.iter().position(|limit| *limit == rules.limit);
+    if let Some(at) = pick(ui, view, "spend_threshold", texts.get("threshold_help"), &labels, now) {
+        change = Some(json!({"umbral_tokens": limits[at]}));
     }
 
-    ui.add_space(24.0);
-    heading(ui, view, texts.get("spend_threshold"), texts.get("threshold_help"));
-    ui.horizontal_wrapped(|ui| {
-        // One that was chosen elsewhere is shown too.
-        let own = Some(rules.limit).filter(|limit| !LIMITS.contains(limit));
-        for limit in LIMITS.into_iter().chain(own) {
-            let label = match limit {
-                None => capital(texts.get("no_threshold")),
-                Some(limit) if limit % 1000 == 0 => texts.with("tokens_count", &[("count", &format!("{}k", limit / 1000))]),
-                Some(limit) => texts.with("tokens_count", &[("count", &limit.to_string())]),
-            };
-            if chip(ui, (sky, locals), None, &label, rules.limit == limit, "").clicked() && rules.limit != limit {
-                change = Some(json!({"umbral_tokens": limit}));
-            }
-        }
-    });
-
-    ui.add_space(24.0);
-    heading(ui, view, texts.get("auxiliary_model_label"), texts.get("auxiliary_model_help"));
-    ui.horizontal_wrapped(|ui| {
-        let none = String::new();
-        for name in std::iter::once(&none).chain(&rules.helpers) {
-            let label = if name.is_empty() { texts.get("auxiliary_model_none").to_owned() } else { name_of(name) };
-            if chip(ui, (sky, locals), voice(name), &label, rules.helper == *name, &known(name)).clicked() && rules.helper != *name {
-                change = Some(json!({"auxiliary_model": name}));
-            }
-        }
-    });
-
     change.map(Change::Rules)
+}
+
+/// Some choices after what they are for, all in the same line while they fit.
+fn chips(ui: &mut Ui, show: impl FnOnce(&mut Ui)) {
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = 30.0;
+        ui.horizontal_wrapped(show);
+    });
+}
+
+/// A choice of the project with its name at the left, and what it means below. It gives the one that is pressed.
+fn pick(ui: &mut Ui, view: &View, name: &str, help: &str, labels: &[String], now: Option<usize>) -> Option<usize> {
+    let choices: Vec<(&str, &str)> = labels.iter().map(|label| (label.as_str(), "")).collect();
+    set(ui, view.sky, view.texts.get(name), |ui| {
+        let chosen = ui.push_id(name, |ui| strip(ui, view.sky, (15.0, 11.0), &choices, now.unwrap_or(usize::MAX))).inner;
+        if !help.is_empty() {
+            ui.add(Label::new(RichText::new(help).font(look::text(13.5)).color(view.sky.faint)).wrap());
+        }
+        chosen.filter(|at| Some(*at) != now)
+    })
+}
+
+/// Something that can be set, with its name at the left.
+pub fn set<R>(ui: &mut Ui, sky: &Sky, name: &str, show: impl FnOnce(&mut Ui) -> R) -> R {
+    let set = ui.horizontal_top(|ui| {
+        ui.allocate_ui_with_layout(vec2(150.0, 28.0), Layout::top_down(Align::Min), |ui| {
+            ui.set_width(150.0);
+            ui.add_space(5.0);
+            ui.add(Label::new(RichText::new(name).font(look::text(15.0)).color(sky.muted)).wrap());
+        });
+        ui.add_space(10.0);
+        ui.vertical(show).inner
+    });
+    ui.add_space(8.0);
+    set.inner
+}
+
+/// The paid models first, and among them the ones with more left.
+fn in_order(voices: &[Voice]) -> Vec<&Voice> {
+    let mut all: Vec<&Voice> = voices.iter().collect();
+    let left = |voice: &Voice| voice.known_left().unwrap_or(-1.0);
+    all.sort_by(|one, other| {
+        let by_left = left(other).total_cmp(&left(one));
+        other.is_paid.cmp(&one.is_paid).then(by_left).then_with(|| name_of(&one.name).cmp(&name_of(&other.name)))
+    });
+    all
+}
+
+/// One card for each model, with what is left of it. A click makes it the one that prepares the plans.
+fn leaders(ui: &mut Ui, view: &View, all: &[&Voice], first: &str) -> Option<String> {
+    const GAP: f32 = 8.0;
+    let View { sky, texts, locals, .. } = *view;
+    let columns = (((ui.available_width() + GAP) / (170.0 + GAP)) as usize).max(1);
+    let width = (ui.available_width() - GAP * (columns - 1) as f32) / columns as f32;
+    let mut chosen = None;
+    for voices in all.chunks(columns) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            for voice in voices {
+                let (place, card) = ui.allocate_exact_size(vec2(width, 58.0), Sense::click());
+                let (is_first, is_away, name) = (voice.name == first, voice.is_away(), name_of(&voice.name));
+                let about = match voice.known_left() {
+                    _ if is_away => texts.get(voice.trouble.unwrap_or_default()).to_owned(),
+                    _ if is_first => texts.get("orchestrating_now").to_owned(),
+                    _ if !voice.is_paid => texts.get("local_no_quota").to_owned(),
+                    Some(left) => texts.with("quota_percent_inline", &[("remaining", &format!("{left:.0}"))]),
+                    None => texts.get("paid").to_owned(),
+                };
+                card.widget_info(|| WidgetInfo::selected(WidgetType::RadioButton, !is_away, is_first, format!("{name}, {about}")));
+                let near = card.hovered() || card.has_focus();
+                let edge = if is_first || near { sky.accent } else { sky.line(0.32) };
+                let fill = sky.line(if is_first { 0.08 } else { 0.0 });
+                ui.painter().rect(place, Rounding::same(16.0), fill, Stroke::new(1.0_f32, edge));
+                let moon = place.left_center() + vec2(31.0, 0.0);
+                look::draw_moon(ui.painter(), sky, moon, 14.0, voice.known_left(), if is_away { 0.45 } else { 1.0 });
+                let color = if is_away { sky.faint } else { sky.voice(&voice.name, locals) };
+                let below = if is_first { sky.star } else { sky.muted };
+                for (said, font, color, y) in [(name, look::strong(16.0), color, -9.0), (about, look::text(13.5), below, 9.0)] {
+                    let mut job = eframe::egui::text::LayoutJob::simple_singleline(said, font, color);
+                    job.wrap = eframe::egui::text::TextWrapping::truncate_at_width(width - 68.0);
+                    let said = ui.painter().layout_job(job);
+                    ui.painter().galley(place.left_center() + vec2(57.0, y - said.size().y / 2.0), said, color);
+                }
+                if card.on_hover_cursor(CursorIcon::PointingHand).clicked() && !is_first {
+                    chosen = Some(voice.name.clone());
+                }
+            }
+        });
+        ui.add_space(GAP - ui.spacing().item_spacing.y);
+    }
+    chosen
 }
 
 fn with(names: &[String], name: &str) -> Vec<String> {
@@ -745,9 +877,9 @@ fn without(names: &[String], name: &str) -> Vec<String> {
 }
 
 pub fn heading(ui: &mut Ui, view: &View, name: &str, about: &str) {
-    ui.label(RichText::new(name).font(look::strong(18.0)));
+    ui.label(look::title(name, 30.0));
     if !about.is_empty() {
-        ui.add(Label::new(RichText::new(about).font(look::text(14.0)).color(view.sky.muted)).wrap());
+        ui.add(Label::new(RichText::new(about).font(look::text(16.0)).line_height(Some(24.0)).color(view.sky.muted)).wrap());
     }
     ui.add_space(4.0);
 }
@@ -759,7 +891,7 @@ pub fn row(ui: &mut Ui, sky: &Sky, inside: impl FnOnce(&mut Ui)) {
         ui.with_layout(Layout::right_to_left(Align::Center), inside);
     });
     let edge = ui.cursor().top() - ui.spacing().item_spacing.y / 2.0;
-    ui.painter().hline(ui.max_rect().x_range(), edge, Stroke::new(1.0_f32, sky.line(0.1)));
+    ui.painter().hline(ui.max_rect().x_range(), edge, Stroke::new(1.0_f32, sky.line(0.16)));
 }
 
 fn described(ui: &mut Ui, sky: &Sky, text: &str, about: &str) {
@@ -772,14 +904,14 @@ fn described(ui: &mut Ui, sky: &Sky, text: &str, about: &str) {
 /// Something that a model wants to be remembered, and whether the user has just accepted it.
 pub fn proposal(ui: &mut Ui, sky: &Sky, texts: &Texts, about: &str, text: &str) -> Option<bool> {
     let mut decided = None;
-    let frame = Frame::none().stroke(Stroke::new(1.0_f32, sky.line(0.25))).rounding(Rounding::same(12.0));
-    frame.inner_margin(Margin::symmetric(14.0, 10.0)).show(ui, |ui| {
+    let frame = Frame::none().fill(sky.surface).rounding(look::leaf());
+    frame.inner_margin(Margin::symmetric(16.0, 11.0)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.add(Label::new(RichText::new(text).font(look::text(15.0))).wrap().selectable(true));
         ui.horizontal(|ui| {
             ui.label(RichText::new(about).font(look::text(13.0)).color(sky.muted));
             for (key, is_kept) in [("remember", true), ("discard", false)] {
-                let button = ui.add(Button::new(RichText::new(texts.get(key)).font(look::text(13.5))));
+                let button = ui.add(Button::new(RichText::new(texts.get(key)).font(look::text(14.0))));
                 button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, format!("{}: {text}", texts.get(key))));
                 if button.on_hover_cursor(CursorIcon::PointingHand).clicked() {
                     decided = Some(is_kept);
@@ -797,7 +929,7 @@ mod tests {
     #[test]
     fn leaving_the_page_keeps_what_was_written() {
         let rules = |text: &str| Rules { instructions: text.into(), ..Rules::default() };
-        let mut page = Page::new("garden");
+        let mut page = Page::new("garden", String::new());
         page.receive(rules("old"), &[]);
         assert!(page.unkept().is_empty());
         page.written = Some("new".into());
@@ -812,7 +944,7 @@ mod tests {
 
     #[test]
     fn a_template_waits_for_its_name() {
-        let mut page = Page::new("garden");
+        let mut page = Page::new("garden", String::new());
         page.receive(Rules::default(), &[]);
         page.write_template("water {{what}}");
         assert!(page.template.as_ref().unwrap().change().is_none());

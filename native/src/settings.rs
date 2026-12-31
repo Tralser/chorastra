@@ -7,12 +7,14 @@ use eframe::egui::{
 };
 use serde_json::{Value, json};
 
-use crate::agenda::title;
-use crate::composer::{capital, chip};
+use crate::composer::{capital, chip, strip};
 use crate::data::State;
+use crate::home::section;
+use crate::icons;
 use crate::look::{self, SKIES, Sky};
-use crate::project::{View, heading, kind_of, proposal, row};
-use crate::score::{draw_note, moment, name_of};
+use crate::messages::Texts;
+use crate::project::{View, heading, kind_of, proposal, row, set};
+use crate::score::{decimal, draw_note, moment, name_of};
 
 const COLUMN: f32 = 740.0;
 const LANGUAGES: [(&str, &str); 2] = [("en", "english"), ("es", "spanish")];
@@ -38,7 +40,8 @@ pub enum Act {
     Browse(String),
     /// Go to a chat to write in it.
     Start,
-    Close,
+    /// Go through the first steps again.
+    Guide,
 }
 
 /// Something that is read from the program, which takes a moment.
@@ -51,7 +54,10 @@ struct Read {
 
 #[derive(Default)]
 pub struct Settings {
-    pub is_first: bool,
+    /// The models that can be used are in sight.
+    is_open: bool,
+    /// What it shows was asked of the program.
+    is_begun: bool,
     setup: Read,
     copies: Read,
     health: Read,
@@ -109,8 +115,9 @@ impl Settings {
         }
     }
 
-    pub fn new(is_first: bool) -> Self {
-        Self { is_first, ..Self::default() }
+    /// Whether what it shows has to be read now, because it is seen for the first time.
+    pub fn begin(&mut self) -> bool {
+        !std::mem::replace(&mut self.is_begun, true)
     }
 
     /// Say this when what is about to be asked of the copies is done.
@@ -118,44 +125,66 @@ impl Settings {
         self.promised = Some(key);
     }
 
-    pub fn show(&mut self, ui: &mut Ui, view: &View, is_on: impl Fn(&str) -> bool) -> Option<Act> {
+    /// The first steps of somebody new.
+    pub fn show(&mut self, ui: &mut Ui, view: &View) -> Option<Act> {
         let texts = view.texts;
         let mut act = None;
         let margin = ((ui.available_width() - COLUMN) / 2.0).max(26.0);
-        if title(ui, texts, texts.get(if self.is_first { "welcome_title" } else { "program_settings" }), margin) {
-            act = Some(Act::Close);
-        }
         ScrollArea::vertical().id_salt("settings").auto_shrink(false).show(ui, |ui| {
             Frame::none().inner_margin(Margin { left: margin, right: margin, top: 6.0, bottom: 40.0 }).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                if self.is_first {
-                    ui.add(Label::new(RichText::new(texts.get("welcome_subtitle")).color(view.sky.muted)).wrap());
-                    ui.add_space(12.0);
-                }
-                let next = self.models(ui, view);
+                ui.add(Label::new(RichText::new(texts.get("welcome_subtitle")).color(view.sky.muted)).wrap());
+                ui.add_space(12.0);
+                let next = self.models(ui, view, true);
                 act = act.take().or(next);
-                ui.add_space(26.0);
-                let next = skies(ui, view);
-                act = act.take().or(next);
-                ui.add_space(26.0);
-                let next = notices(ui, view, &is_on);
-                act = act.take().or(next);
-                ui.add_space(26.0);
-                let next = self.copies(ui, view);
-                act = act.take().or(next);
-                ui.add_space(26.0);
-                let next = self.health(ui, view);
-                act = act.take().or(next);
-                ui.add_space(26.0);
-                ui.label(RichText::new(format!("Chorastra {}", crate::place::version())).font(look::strong(14.5)));
-                ui.add(Label::new(RichText::new(texts.get("colophon")).font(look::text(14.0)).color(view.sky.muted)).wrap());
             });
         });
         act
     }
 
-    /// The language, the free models and the paid plans: all that a first question needs.
-    fn models(&mut self, ui: &mut Ui, view: &View) -> Option<Act> {
+    /// The way to the models that can be used.
+    pub fn connect(&mut self, ui: &mut Ui, view: &View) -> Option<Act> {
+        let (sky, texts) = (view.sky, view.texts);
+        let mut act = None;
+        section(ui, texts.get("model_settings"), |ui| {
+            if icons::ghost(ui, sky, None, texts.get("configure_models"), self.is_open).clicked() {
+                self.is_open = !self.is_open;
+                act = self.is_open.then_some(Act::SetUp(None));
+            }
+            if icons::ghost(ui, sky, None, texts.get("setup_guide"), false).clicked() {
+                act = Some(Act::Guide);
+            }
+        });
+        ui.add(Label::new(RichText::new(texts.get("settings_models_desc")).font(look::text(16.0)).color(sky.muted)).wrap());
+        if self.is_open {
+            ui.add_space(12.0);
+            act = act.or(self.models(ui, view, false));
+        }
+        act
+    }
+
+    /// What is the same for every project: the language, the sky, the copies and how everything is.
+    pub fn rest(&mut self, ui: &mut Ui, view: &View) -> Option<Act> {
+        let (sky, texts) = (view.sky, view.texts);
+        heading(ui, view, texts.get("settings_general"), "");
+        let mut act = set(ui, sky, texts.get("language"), |ui| languages(ui, view));
+        set(ui, sky, texts.get("settings_version"), |ui| {
+            ui.add_space(5.0);
+            ui.label(RichText::new(crate::place::version()).font(look::text(15.0)).color(sky.muted));
+        });
+        ui.add_space(20.0);
+        act = act.or(skies(ui, view));
+        ui.add_space(26.0);
+        act = act.or(self.copies(ui, view));
+        ui.add_space(26.0);
+        act = act.or(self.health(ui, view));
+        ui.add_space(26.0);
+        ui.add(Label::new(RichText::new(texts.get("colophon")).font(look::text(14.0)).color(sky.muted)).wrap());
+        act
+    }
+
+    /// The free models and the paid plans: all that a first question needs. Somebody new chooses the language too.
+    fn models(&mut self, ui: &mut Ui, view: &View, is_first: bool) -> Option<Act> {
         let (sky, texts) = (view.sky, view.texts);
         let mut act = None;
         let Some(found) = self.setup.found.clone() else {
@@ -178,9 +207,9 @@ impl Settings {
             ui.add(Label::new(RichText::new(why).color(sky.bad)).wrap().selectable(true));
         }
         ui.horizontal(|ui| {
-            if self.is_first {
-                let start = RichText::new(texts.get("welcome_start_chat")).font(look::strong(14.5)).color(sky.ground);
-                if ui.add_enabled(ready > 0, Button::new(start).fill(sky.ink)).clicked() {
+            if is_first {
+                let start = look::go(sky, texts.get("welcome_start_chat"));
+                if ui.add_enabled(ready > 0, start).clicked() {
                     act = Some(Act::Start);
                 }
             }
@@ -191,16 +220,11 @@ impl Settings {
         });
         ui.add_space(18.0);
         ui.add_enabled_ui(!self.setup.is_waiting, |ui| {
-            heading(ui, view, texts.get("language"), texts.get("welcome_step_lang_desc"));
-            ui.horizontal_wrapped(|ui| {
-                for (name, label) in LANGUAGES {
-                    let is_now = found["language"] == name;
-                    if chip(ui, (sky, view.locals), None, texts.get(label), is_now, "").clicked() && !is_now {
-                        act = Some(Act::SetUp(Some(json!({"action": "language", "language": name}))));
-                    }
-                }
-            });
-            ui.add_space(24.0);
+            if is_first {
+                heading(ui, view, texts.get("language"), texts.get("welcome_step_lang_desc"));
+                act = act.take().or(languages(ui, view));
+                ui.add_space(24.0);
+            }
             let next = self.local(ui, view, &found);
             act = act.take().or(next);
             ui.add_space(24.0);
@@ -219,7 +243,7 @@ impl Settings {
             let is_ready = one["ready"] == true;
             line(ui, view, &name_of(word(&one["name"])), word(&one["model"]), |ui| {
                 let said = texts.get(if is_ready { "ready" } else { "unavailable" });
-                ui.label(RichText::new(said).color(if is_ready { sky.muted } else { sky.star }));
+                ui.label(RichText::new(said).font(look::text(15.0)).color(if is_ready { sky.muted } else { sky.star }));
             });
         }
         let is_added = |model: &&Value| local.iter().any(|one| one["style"] == "ollama" && one["model"] == **model);
@@ -277,8 +301,8 @@ impl Settings {
         if self.is_paying {
             ui.add(Label::new(texts.get("confirm_paid")).wrap());
             ui.horizontal(|ui| {
-                let agree = RichText::new(texts.get("confirm")).font(look::strong(14.5)).color(sky.ground);
-                if ui.add(Button::new(agree).fill(sky.ink)).clicked() {
+                let agree = look::go(sky, texts.get("confirm"));
+                if ui.add(agree).clicked() {
                     act = Some(Act::SetUp(Some(json!({"action": "paid", "enabled": true}))));
                 }
                 if ui.button(texts.get("cancel")).clicked() {
@@ -288,7 +312,7 @@ impl Settings {
             return act;
         }
         let mut may_pay = found["allow_commercial"] == true;
-        if ui.checkbox(&mut may_pay, RichText::new(texts.get("allow_paid")).font(look::text(15.0))).clicked() {
+        if look::check(ui, sky, &mut may_pay, texts.get("allow_paid")).clicked() {
             if may_pay {
                 self.is_paying = true;
             } else {
@@ -335,7 +359,7 @@ impl Settings {
         for one in copies {
             let (name, bytes) = (word(&one["name"]), one["bytes"].as_f64().unwrap_or_default());
             let is_leaving = self.returning.as_deref() == Some(name);
-            let mut about = size(bytes);
+            let mut about = size(texts, bytes);
             if one["before_restore"] == true {
                 about += &format!(", {}", texts.get("backup_before_restore"));
             }
@@ -351,8 +375,8 @@ impl Settings {
             if is_leaving {
                 ui.add(Label::new(texts.get("backup_restore_preview")).wrap());
                 ui.horizontal(|ui| {
-                    let agree = RichText::new(texts.get("backup_restore_yes")).font(look::strong(14.5)).color(sky.ground);
-                    if ui.add_enabled(!self.copies.is_waiting, Button::new(agree).fill(sky.ink)).clicked() {
+                    let agree = look::go(sky, texts.get("backup_restore_yes"));
+                    if ui.add_enabled(!self.copies.is_waiting, agree).clicked() {
                         act = Some(Act::Copy(json!({"action": "restore", "name": name, "confirm": true})));
                     }
                     if ui.button(texts.get("cancel")).clicked() {
@@ -411,18 +435,26 @@ impl Settings {
     }
 }
 
+fn languages(ui: &mut Ui, view: &View) -> Option<Act> {
+    let choices = LANGUAGES.map(|(_, label)| (view.texts.get(label), ""));
+    let now = LANGUAGES.iter().position(|(name, _)| std::ptr::eq(Texts::of(name), view.texts)).unwrap_or_default();
+    let chosen = strip(ui, view.sky, (15.0, 13.0), &choices, now).filter(|at| *at != now);
+    chosen.map(|at| Act::SetUp(Some(json!({"action": "language", "language": LANGUAGES[at].0}))))
+}
+
 /// How the window tells that something ended.
-fn notices(ui: &mut Ui, view: &View, is_on: &impl Fn(&str) -> bool) -> Option<Act> {
+pub fn notices(ui: &mut Ui, view: &View, is_on: &impl Fn(&str) -> bool) -> Option<Act> {
     let texts = view.texts;
-    let mut act = None;
-    heading(ui, view, texts.get("notifications"), "");
-    for (name, label) in [(TELLS, "notify_from_afar"), (SINGS, "sing_when_done")] {
-        let mut is_kept = is_on(name);
-        if ui.checkbox(&mut is_kept, RichText::new(texts.get(label)).font(look::text(15.0))).changed() {
-            act = Some(Act::Keep(name, is_kept));
+    set(ui, view.sky, texts.get("notifications"), |ui| {
+        let mut act = None;
+        for (name, label) in [(TELLS, "notify_from_afar"), (SINGS, "sing_when_done")] {
+            let mut is_kept = is_on(name);
+            if look::check(ui, view.sky, &mut is_kept, texts.get(label)).changed() {
+                act = Some(Act::Keep(name, is_kept));
+            }
         }
-    }
-    act
+        act
+    })
 }
 
 /// A picture of each sky, painted with its own colors.
@@ -483,9 +515,9 @@ fn line(ui: &mut Ui, view: &View, name: &str, about: &str, act: impl FnOnce(&mut
     });
 }
 
-fn size(bytes: f64) -> String {
+fn size(texts: &Texts, bytes: f64) -> String {
     const MEGA: f64 = 1_048_576.0;
-    if bytes >= MEGA { format!("{:.1} MB", bytes / MEGA) } else { format!("{:.0} KB", (bytes / 1024.0).max(1.0)) }
+    if bytes >= MEGA { format!("{} MB", decimal(texts, bytes / MEGA)) } else { format!("{:.0} KB", (bytes / 1024.0).max(1.0)) }
 }
 
 fn word(value: &Value) -> &str {
@@ -514,7 +546,8 @@ mod tests {
         assert!(!settings.is_paying && settings.setup.trouble.is_some() && settings.setup.found.is_some());
         settings.wait(Part::Setup);
         assert!(settings.setup.trouble.is_none() && settings.setup.is_waiting);
-        assert_eq!((size(10.0), size(3_300_000.0)), ("1 KB".into(), "3.1 MB".into()));
+        let texts = Texts::of("es");
+        assert_eq!((size(texts, 10.0), size(texts, 3_300_000.0)), ("1 KB".into(), "3,1 MB".into()));
     }
 
     #[test]
@@ -527,9 +560,9 @@ mod tests {
             {"name": "codex", "status": "missing", "install": "https://example.com"},
             {"name": "agy", "status": "ready", "enabled": true},
         ]);
-        let mut settings = Settings { is_first: true, ..Settings::default() };
+        let mut settings = Settings { is_open: true, ..Settings::default() };
         for (language, detected) in [("en", json!([])), ("es", json!(["a", "b"]))] {
-            let view = View { sky: &SKIES[1], texts: Texts::of(language), shown: &shown, locals: &[] };
+            let view = View { sky: &SKIES[1], texts: Texts::of(language), shown: &shown, locals: &[], project: "" };
             settings.receive(
                 Part::Setup,
                 Ok(json!({"language": language, "clients": clients, "local": [], "detected": detected, "ready": []})),
@@ -539,7 +572,11 @@ mod tests {
             let checks = json!([{"s": "ok", "what": "a", "detail": "b"}, {"s": "fallo", "what": "a", "detail": "b"}]);
             settings.receive(Part::Health, Ok(json!({"checks": checks, "pending": [{"id": 1, "kind": "goal", "text": "t"}]})));
             let _ = ctx.run(RawInput::default(), |ctx| {
-                CentralPanel::default().show(ctx, |ui| assert!(settings.show(ui, &view, |_| false).is_none()));
+                CentralPanel::default().show(ctx, |ui| {
+                    assert!(
+                        settings.show(ui, &view).is_none() && settings.connect(ui, &view).is_none() && settings.rest(ui, &view).is_none()
+                    );
+                });
             });
             settings.is_paying = true;
         }
