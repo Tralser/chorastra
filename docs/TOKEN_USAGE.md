@@ -104,6 +104,30 @@ ask for others. Two small changes to this repository, done by Codex on the same 
 Both ways made the right changes. The full agent also corrected a test in the second one, which the single call did not, so
 let Chorastra run the tests before you accept.
 
+## The same jobs, with Codex alone and with Chorastra
+
+Six jobs in a project of 38 files of real code: two faults to correct, three things to add and a change in two files. No job says
+where to look. Each one starts from a clean copy, and a check that no model sees says whether it was done and nothing else broke.
+On 31 December 2026 each job was done twice by the Codex client alone and twice by the same Codex inside Chorastra:
+
+| | Codex alone | Codex in Chorastra | |
+|---|---:|---:|---:|
+| Jobs done right | 12 of 12 | 12 of 12 | |
+| Input tokens | 1,108,056 | 214,966 | −81 % |
+| Input tokens, counting at a tenth those that were read before | 185,805 | 118,710 | −36 % |
+| Output tokens | 9,834 | 3,335 | −66 % |
+| Seconds, one job after another | 373 | 167 | −55 % |
+
+The client looks for the code by itself, with one call for each step, and every call reads again all that came before. Chorastra
+finds the code on this computer, sends it with the job and applies what comes back, usually with one or two calls. In long jobs that
+need to run programs while they are done, the client alone may do better: `--full-agent` leaves the work to it.
+
+You can repeat it with your own account, and it spends some 25 calls of your plan:
+
+```
+python scripts/compare.py --chorastra rust/target/release/chorastra.exe
+```
+
 ## Logs and data
 
 Programs repeat themselves, and a model reads every line. Before a long log leaves this computer, Chorastra keeps the lines

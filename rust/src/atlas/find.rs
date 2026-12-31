@@ -62,7 +62,7 @@ pub struct Found {
 /// The names that a line of code declares, and what its comments say.
 fn parts(text: &Text) -> (String, String) {
     let names = code::definitions(&text.path, &text.text).iter().map(|one| one.name.to_owned()).collect::<Vec<_>>().join(" ");
-    let marks = ["//", "#", "*", "/*", "--", "<!--"];
+    let marks = ["//", "#", "*", "/*", "--", "<!--", "\"\"\""];
     let said = |line: &str| {
         let bare = line.trim_start();
         if marks.iter().any(|mark| bare.starts_with(mark)) {
@@ -129,6 +129,15 @@ impl Rarity {
             known += usize::from(best > 0.0);
         }
         (out, known)
+    }
+
+    /// What a name is worth when the question says all of it, which is how people speak of a part that they know.
+    fn name(&self, wanted: &[Wanted], name: &str) -> f64 {
+        let of = |root: &String| {
+            let share = wanted.iter().flatten().filter(|(form, _)| form == root).map(|(_, share)| *share).reduce(f64::max)?;
+            Some(share * self.0.get(root).copied().unwrap_or_default())
+        };
+        roots(name).iter().map(of).sum::<Option<f64>>().unwrap_or_default()
     }
 
     /// How much of a question a text has, from 0 to 1: a word that is everywhere counts little, and one that is nowhere, a lot.
@@ -204,6 +213,8 @@ fn best_pieces<'a>(files: &[(f64, &'a Text)], rarity: &Rarity, wanted: &[Wanted]
     let (mut all, mut more): (Vec<Piece>, Vec<Piece>) = (Vec::new(), Vec::new());
     for &(score, file) in files.iter().take(FILES) {
         let text = lines(&file.text);
+        let names: Vec<(usize, f64)> =
+            code::definitions(&file.path, &file.text).iter().map(|one| (one.first_line, rarity.name(wanted, one.name))).collect();
         let mut own: Vec<Piece> = pieces(file)
             .into_iter()
             .filter_map(|(from, to)| {
@@ -213,6 +224,8 @@ fn best_pieces<'a>(files: &[(f64, &'a Text)], rarity: &Rarity, wanted: &[Wanted]
                     *times.entry(root).or_default() += 1.0;
                 }
                 let (own, known) = rarity.score(wanted, |root| times.get(root).copied().unwrap_or_default());
+                let named = names.iter().filter(|(at, _)| (from..=to).contains(at)).map(|(_, worth)| *worth).fold(0.0, f64::max);
+                let (own, known) = (own + named, known + usize::from(named > 0.0));
                 (known >= least).then(|| Piece { path: &file.path, first: from, last: to, text, score: own * (0.5 + score / best) })
             })
             .collect();
@@ -221,6 +234,7 @@ fn best_pieces<'a>(files: &[(f64, &'a Text)], rarity: &Rarity, wanted: &[Wanted]
         all.extend(own.next());
         more.extend(own);
     }
+    all.sort_by(|a, b| b.score.total_cmp(&a.score));
     more.sort_by(|a, b| b.score.total_cmp(&a.score));
     all.extend(more);
     all

@@ -47,6 +47,8 @@
 - Reach Chorastra from any program: it can stay beside the clock when its window is closed, and the keys you choose bring it and put it away. Opening it twice brings the window that was already there.
 - The settings of a project and those of all Chorastra are now apart, each in its own page.
 - Hear an answer: **Read aloud** in its menu, or every answer of the open chat with an option in the settings. Each AI has its own voice, and code is left out. The voices are those of Windows, so nothing leaves the computer and nothing is spent.
+- Find the code of a question better: a function whose name is in the question goes first, and the explanations of Python functions count.
+- Repeat the comparison between Codex alone and Codex inside Chorastra with `scripts/compare.py`.
 - Attach or paste a long log and only what matters goes: the strange lines with what was around them, and of the ones that repeat, the first, the last, the highest and how many there were. A long JSON file goes without its empty space. Name some lines (`app.log:100-200`) to send them as they are.
 - Answers say each thing once: no summary at the end, no tests or alternatives that nobody asked for.
 - Say how something has to be done with a skill: choose one under the message or write `@skill:review`. Only the one you name is sent. Six come with Chorastra, you can write yours in the settings, and the ones you already have in `.agents/skills`, `.claude/skills` and `.gemini/skills` work too.

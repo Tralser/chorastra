@@ -148,11 +148,11 @@ These are medians from one machine in December 2026. Some samples are small, and
 `chorastra models` to see the figures for your own calls. [Token usage](docs/TOKEN_USAGE.md) explains
 how they are measured and what Chorastra does to lower them.
 
-Agents are where it adds up, because a client resends the conversation at every step. When the files a task needs fit
-in one message, Chorastra asks for the whole edit in a single call and applies it to the isolated copy itself. On the
-same small edits, all of them correct, that took Claude from about 26,700 input tokens per task to 2,400, Gemini
-from about 65,600 to 14,600, and Codex, in a single trial, from about 46,400 to 9,000. Larger tasks still use the client's
-full agent.
+Agents are where it adds up, because a client resends the conversation at every step. Chorastra finds the code that a task
+needs on your computer, asks for the whole edit, usually in one or two calls, and applies it to the isolated copy itself. The
+same six jobs in 38 files of real code, done twice by Codex alone and twice by Codex inside Chorastra, all came out right:
+Chorastra read 81 % fewer tokens (36 % fewer counting repeated ones at a tenth), wrote 66 % fewer and took 55 % less time.
+[Repeat it](docs/TOKEN_USAGE.md#the-same-jobs-with-codex-alone-and-with-chorastra) with your own account.
 
 Questions about a project add up the same way. On five questions about this repository, Codex working by itself read
 539,000 input tokens; through Chorastra, which sent the lines that mattered and the ones Codex asked for, it read 132,000.
