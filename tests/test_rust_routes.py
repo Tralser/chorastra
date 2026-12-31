@@ -987,7 +987,7 @@ class TestReview(RustServerCase):
                 said.append((step, status, steady(answer)))
             self.stop(server[0])
             left = world.left()
-            left["files"] = [file for file in left["files"] if not file[0].endswith(".zip")]      # the daily safety copy
+            left["files"] = [file for file in left["files"] if "backups/copies/" not in file[0].replace("\\", "/")]      # the daily safety copy, that may be half made
             out.append((said, left))
             clean(world.root)
         return out
