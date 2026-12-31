@@ -148,6 +148,8 @@ impl Sky {
         look.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, self.accent);
         look.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, self.line(0.14));
         look.widgets.active.bg_stroke = Stroke::new(1.5_f32, self.star);
+        // What is disabled fades to this color. Towards a transparent one, it is not drawn at all.
+        look.widgets.noninteractive.weak_bg_fill = self.ground;
         let mut style = Style { visuals: look, ..Style::default() };
         style.spacing.item_spacing = Vec2::new(8.0, 6.0);
         style.spacing.button_padding = Vec2::new(16.0, 5.0);
@@ -415,7 +417,19 @@ pub fn draw_mark(painter: &Painter, center: Pos2, radius: f32, ink: Color32, moo
 
 #[cfg(test)]
 mod tests {
-    use super::constellation;
+    use eframe::egui::{Color32, Context};
+
+    use super::{SKIES, constellation};
+
+    #[test]
+    fn what_is_disabled_can_still_be_seen() {
+        for sky in SKIES {
+            let ctx = Context::default();
+            sky.wear(&ctx);
+            let faded = ctx.style().visuals.fade_out_to_color();
+            assert!(faded != Color32::TRANSPARENT && ctx.style().visuals.gray_out(sky.ink) != faded);
+        }
+    }
 
     #[test]
     fn a_project_has_the_same_stars_as_in_the_pages() {

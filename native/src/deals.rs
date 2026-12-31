@@ -28,8 +28,13 @@ pub fn propose(
     is_open: bool,
 ) -> Option<Accepted> {
     for (check, n) in deal.checks.iter().zip(1..) {
+        // Once it is decided there is nothing to choose, and the work tells how each one ended.
+        if !is_open {
+            note(ui, sky, &format!("{n}. {}", check.says));
+            continue;
+        }
         let mut is_in = !left_out.contains(&n);
-        if ui.add_enabled_ui(is_open, |ui| look::check(ui, sky, &mut is_in, &check.says)).inner.changed() {
+        if look::check(ui, sky, &mut is_in, &check.says).changed() {
             if is_in {
                 left_out.remove(&n)
             } else {
