@@ -1,4 +1,5 @@
 """The Android app: its texts, what it may do on a phone, and the part that runs without one."""
+import os
 import re
 import shutil
 import subprocess
@@ -10,6 +11,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 APP = ROOT / "mobile" / "android"
 NAME = "{http://schemas.android.com/apk/res/android}"
+# Other tests leave few programs within reach, so the place of the JDK is found before them.
+JAVAC = shutil.which("javac")
 
 
 def texts(folder: str) -> dict[str, str]:
@@ -36,10 +39,11 @@ class TestAndroidApp(unittest.TestCase):
         self.assertEqual(asked, {"INTERNET", "CAMERA", "POST_NOTIFICATIONS", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC"})
         self.assertEqual(manifest.find("application").get(f"{NAME}allowBackup"), "false")
 
-    @unittest.skipUnless(shutil.which("javac"), "it needs a JDK")
+    @unittest.skipUnless(JAVAC, "it needs a JDK")
     def test_codes_and_keys(self):
         build = [sys.executable, "-B", str(ROOT / "packaging" / "android" / "build.py"), "--check"]
-        done = subprocess.run(build, capture_output=True, text=True, encoding="utf-8", timeout=120)
+        around = os.environ | {"PATH": os.pathsep.join([str(Path(JAVAC).parent), os.environ["PATH"]])}
+        done = subprocess.run(build, env=around, capture_output=True, text=True, encoding="utf-8", timeout=120)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
 
