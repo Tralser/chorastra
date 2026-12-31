@@ -2,9 +2,9 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use eframe::egui::{
@@ -300,10 +300,25 @@ struct Window {
     /// The agent whose changes are beside the chat.
     under_review: Option<String>,
     found: Found,
-    /// The chat that is heard, since when, and how many columns it has.
-    singing: Option<((String, String), Instant, usize)>,
+    /// The chat that is heard.
+    singing: Option<Singing>,
     /// A new user was already shown where to begin.
     is_welcomed: bool,
+}
+
+/// The music of a chat, while it is heard.
+struct Singing {
+    place: (String, String),
+    /// When it began, once it is composed.
+    since: Arc<OnceLock<Instant>>,
+    seconds: f32,
+    beat: f32,
+}
+
+impl Singing {
+    fn at(&self) -> Option<f32> {
+        self.since.get().map(|since| since.elapsed().as_secs_f32())
+    }
 }
 
 pub fn open() -> eframe::Result {
@@ -1171,7 +1186,7 @@ impl Window {
                 };
                 place.store(is_on, Ordering::Relaxed);
                 if is_on && name == settings::SINGS {
-                    system::play(crate::song::song(&[(2, 0.0)])); // so that it is known how it sounds
+                    system::play(crate::song::chime(&[2])); // so that it is known how it sounds
                 }
             }
             settings::Act::Browse(page) => crate::commands::app::open(&page),
@@ -1516,7 +1531,7 @@ impl Window {
         self.head(ui, shown, project, known);
         // In a low window the conversation needs the room more than the score.
         let has_room = !is_folded && ui.available_height() > 2.0 * score::HEIGHT;
-        let sung = self.singing.as_ref().map(|(_, since, _)| (since.elapsed().as_secs_f32() / score::BEAT) as usize);
+        let sung = self.singing.as_ref().and_then(|song| Some((song.at()? / song.beat) as usize));
         let (turns, chosen) = (&shown.turns[..], self.marked.as_deref());
         let score = Score { sky: &self.sky, texts: self.texts, project, parts: &parts, turns, locals: &locals, chosen, sung };
         match has_room.then(|| score::show(ui, &score)).flatten() {

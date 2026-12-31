@@ -259,7 +259,7 @@ mod tests {
     fn each_language_has_its_voice() {
         assert_eq!(language("La causa es que el grupo de conexiones se queda sin sitio"), "es");
         assert_eq!(language("The cause is that the pool of connections is empty"), "en");
-        assert_eq!(seconds(&crate::song::song(&[(0, 0.8)])).round(), 2.0);
+        assert_eq!(seconds(&crate::song::chime(&[0])).round(), 3.0);
     }
 
     /// It does not play anything.

@@ -464,10 +464,10 @@ impl Bell {
         }
         // A note would end what is being read.
         if self.sings.load(Ordering::Relaxed) && voice::reading().is_none() {
-            let lines = crate::score::cast(texts, shown);
-            let line = |who: &str| lines.iter().position(|part| part.name == who).map_or(2, |at| crate::score::line_of(at, lines.len()));
-            let notes: Vec<_> = ended.iter().enumerate().map(|(at, one)| (line(&one.who), at as f32 * 0.12)).collect();
-            system::play(crate::song::song(&notes));
+            let parts = crate::score::cast(texts, shown);
+            let line = |who: &str| parts.iter().position(|part| part.name == who).map_or(2, |at| crate::score::line_of(at, parts.len()));
+            let lines: Vec<_> = ended.iter().map(|one| line(&one.who)).collect();
+            system::play(crate::song::chime(&lines));
         }
         let is_away = system::is_elsewhere(self.is_here.load(Ordering::Relaxed));
         if !self.tells.load(Ordering::Relaxed) || !is_away {

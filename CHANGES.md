@@ -11,7 +11,7 @@
 - Chorastra backs up saved agent and plan history before updating the metadata.
 - Run `chorastra` alone for an interactive console with menus, live formatted answers, file mentions, and change review.
 - Build a Windows installer that needs no administrator rights.
-- See each chat as a musical score: every model is a voice with its own line and color, and every turn is a column of notes. Click a note to go to its turn, or listen to the whole chat.
+- See each chat as a musical score: every model is a voice with its own line and color, and every turn is a column of notes. Click a note to go to its turn, or listen to the whole chat as music, where every answer belongs to the chord of its moment.
 - Choose your sky: Cyanotype, Daylight, or Brass. Quotas appear as waning moons, and each project has its own constellation.
 - Start a chat by picking what you want to do. Chats take their title from the first message.
 - Open Today (`Alt+T`) to see what waits for you in every project, what is working, and which models answered in the last two weeks.

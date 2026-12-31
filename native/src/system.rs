@@ -2,9 +2,11 @@
 //! notices that are seen from other programs.
 
 use std::path::PathBuf;
-use std::sync::Mutex;
 #[cfg(windows)]
-use std::sync::atomic::{AtomicIsize, Ordering};
+use std::sync::atomic::AtomicIsize;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Instant;
 
 /// Elsewhere files and folders are dropped on the window.
 pub const HAS_DIALOGS: bool = cfg!(windows);
@@ -178,9 +180,33 @@ unsafe fn copied(format: u32) -> Option<Vec<u8>> {
 /// The sound that is playing. Windows reads it from here until it ends.
 static PLAYING: Mutex<Vec<u8>> = Mutex::new(Vec::new());
 
+/// How many sounds were asked for, to know which one is the last.
+static ASKED: AtomicUsize = AtomicUsize::new(0);
+
 /// Play a WAV, in place of the one before. Without a sound, there is silence.
-#[cfg(windows)]
 pub fn play(wav: Vec<u8>) {
+    ASKED.fetch_add(1, Ordering::SeqCst);
+    sound(wav);
+}
+
+/// Play what takes a while to make, unless something else is asked for meanwhile. It tells when it begins.
+pub fn play_later(make: impl FnOnce() -> Vec<u8> + Send + 'static) -> Arc<OnceLock<Instant>> {
+    play(Vec::new());
+    let own = ASKED.load(Ordering::SeqCst);
+    let began = Arc::new(OnceLock::new());
+    let tell = Arc::clone(&began);
+    std::thread::spawn(move || {
+        let wav = make();
+        if ASKED.load(Ordering::SeqCst) == own {
+            sound(wav);
+            let _ = tell.set(Instant::now());
+        }
+    });
+    began
+}
+
+#[cfg(windows)]
+fn sound(wav: Vec<u8>) {
     use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
     use windows::core::PCWSTR;
 
@@ -197,7 +223,7 @@ pub fn play(wav: Vec<u8>) {
 
 /// The player of the system reads the sound from a file. The one before is stopped with its process.
 #[cfg(not(windows))]
-pub fn play(wav: Vec<u8>) {
+fn sound(wav: Vec<u8>) {
     static PLAYER: Mutex<Option<std::process::Child>> = Mutex::new(None);
     let mut player = PLAYER.lock().unwrap_or_else(|lock| lock.into_inner());
     if let Some(mut before) = player.take() {
@@ -430,6 +456,26 @@ fn to_png(bitmap: &[u8]) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
+    /// Without any sound, so nothing is heard.
+    #[test]
+    fn what_takes_a_while_to_make_does_not_begin_after_it_was_stopped() {
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let stopped = super::play_later(move || {
+            let _ = wait.recv();
+            Vec::new()
+        });
+        super::play(Vec::new());
+        drop(go);
+        let last = super::play_later(Vec::new);
+        for _ in 0..200 {
+            if last.get().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(last.get().is_some() && stopped.get().is_none());
+    }
+
     #[test]
     fn a_copied_bitmap_keeps_its_colors() {
         // Two pixels, blue and red, in the order of a bitmap and without transparency.

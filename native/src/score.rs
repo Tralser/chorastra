@@ -10,6 +10,7 @@ use eframe::egui::{Align2, Color32, CursorIcon, Pos2, Rect, Rounding, Sense, Sha
 use crate::data::{Answer, Shown, State, Turn};
 use crate::look::{self, Sky};
 use crate::messages::Texts;
+use crate::song::Note;
 
 pub const HEIGHT: f32 = 176.0;
 /// What the staves leave free at the right, as the rule below them does.
@@ -17,8 +18,6 @@ const MARGIN: f32 = 28.0;
 const TOP: f32 = 26.0;
 const BOTTOM: f32 = 150.0;
 const BOW: f32 = 20.0;
-/// The time between two turns when the chat is heard, in seconds.
-pub const BEAT: f32 = 0.33;
 
 /// What was pressed in the score.
 pub enum Act {
@@ -146,17 +145,14 @@ pub fn cast(texts: &Texts, shown: &Shown) -> Vec<Part> {
     parts
 }
 
-/// How many columns there are to be heard, and the voices that work now.
-pub fn length(melody: &[(usize, f32)]) -> usize {
-    melody.last().map_or(0, |(_, at)| (at / BEAT) as usize + 1)
-}
-
-/// When the note of each turn sounds, each one with its line: the melody of the chat.
-pub fn melody(parts: &[Part], turns: &[Turn]) -> Vec<(usize, f32)> {
+/// The notes of a chat as they are heard, one for each answer.
+pub fn melody(parts: &[Part], turns: &[Turn]) -> Vec<Note> {
+    // From a few words to some pages.
+    let size = |answer: &Answer| ((answer.said.len().max(1) as f32).log10() / 2.0 - 1.0).clamp(0.0, 1.0);
     let columns = columns(turns, parts);
     let notes = columns.iter().enumerate().flat_map(|(at, column)| {
-        let line = |voice: usize| line_of(voice, parts.len());
-        column.notes.iter().enumerate().map(move |(nth, (voice, _))| (line(*voice), at as f32 * BEAT + nth as f32 * 0.05))
+        let note = move |(voice, answer): &(usize, &Answer)| Note { line: line_of(*voice, parts.len()), column: at, size: size(answer) };
+        column.notes.iter().map(note)
     });
     notes.collect()
 }
@@ -504,6 +500,7 @@ mod tests {
         assert_eq!(names(&parts), "claude codex mine");
         assert_eq!((parts[0].doing.as_str(), parts[1].doing.as_str()), (texts.get("orchestrates"), texts.get("free")));
         assert_eq!(parts[2].doing, texts.count("answers", 2));
-        assert_eq!(melody(&parts, &shown.turns), [(4, 0.0), (4, BEAT)]);
+        let heard: Vec<_> = melody(&parts, &shown.turns).iter().map(|note| (note.line, note.column)).collect();
+        assert_eq!(heard, [(4, 0), (4, 1)]);
     }
 }

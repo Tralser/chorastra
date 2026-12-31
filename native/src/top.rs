@@ -1,6 +1,6 @@
 //! What is over and beside a chat: its title, who conducts it, and the panel with its plan, its threads and the quotas.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use eframe::egui::text::{CCursor, CCursorRange, LayoutJob};
 use eframe::egui::text_edit::TextEditState;
@@ -9,7 +9,7 @@ use eframe::egui::{
     WidgetInfo, WidgetType, vec2,
 };
 
-use super::{About, FOLDED, Filing, LONG_CHAT, Window, composer};
+use super::{About, FOLDED, Filing, LONG_CHAT, Singing, Window, composer};
 use crate::browser::HAS_BROWSER;
 use crate::data::{Chat, Plan, Shown, State, Turn};
 use crate::icons::{self, Icon};
@@ -258,13 +258,10 @@ impl Window {
     fn listen(&mut self, ui: &mut Ui, shown: &Shown, parts: &[score::Part], is_folded: bool) {
         let (sky, texts) = (self.sky, self.texts);
         let place = shown.open.clone().unwrap_or_default();
-        // It goes on for a moment after its last column.
-        let is_over = |(own, since, count): &((String, String), Instant, usize)| {
-            *own != place || since.elapsed().as_secs_f32() > *count as f32 * score::BEAT
-        };
+        let is_over = |song: &Singing| song.place != place || song.at().is_some_and(|at| at > song.seconds);
         if self.singing.as_ref().is_some_and(is_over)
-            && let Some((own, ..)) = self.singing.take()
-            && own != place
+            && let Some(song) = self.singing.take()
+            && song.place != place
         {
             system::play(Vec::new());
         }
@@ -282,8 +279,8 @@ impl Window {
         } else if !melody.is_empty() {
             let listen = icons::ghost(ui, &sky, Some(Icon::Play), texts.get("listen"), false);
             if listen.on_hover_text(texts.get("listen_details")).clicked() {
-                self.singing = Some((place, Instant::now(), score::length(&melody)));
-                system::play(song::song(&melody));
+                let (seconds, beat) = (song::seconds(&melody), song::beat(song::columns(&melody)));
+                self.singing = Some(Singing { place, since: system::play_later(move || song::song(&melody)), seconds, beat });
             }
         }
     }

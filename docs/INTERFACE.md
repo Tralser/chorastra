@@ -35,7 +35,9 @@ that way:
   the steps of a plan.
 - Click a note to go to its turn. Click a voice to open **Threads** with what that model did in the chat, its quota, and
   the buttons **Set as orchestrator** and **Answer next**.
-- **Listen** plays the chat, one note per answer. The sound is generated in the window, and nothing is downloaded.
+- **Listen** plays the chat as music. A soft choir holds a chord that changes every four turns, and each answer is a note
+  of that chord, higher or lower for each model, which rings longer when the answer is long. Several answers to one
+  question open as a harp, and the end always comes home. The sound is made in the window, and nothing is downloaded.
 - The **orchestrator** button under the score changes who orchestrates in one click.
 - Every project has its own constellation, drawn from its name. The same name always gives the same stars.
 
