@@ -1,10 +1,15 @@
 //! The text of an answer: headings, lists, quotes and code, with bold, italics and code inside a line.
 
+use std::ops::Range;
+use std::sync::Arc;
+
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{
-    Button, CollapsingHeader, CursorIcon, Frame, Id, Label, Margin, Rect, RichText, Rounding, ScrollArea, Stroke, Ui, vec2,
+    Button, CollapsingHeader, CursorIcon, Frame, Id, Label, Margin, OpenUrl, Rect, RichText, Rounding, ScrollArea, Sense, Stroke, Ui,
+    WidgetInfo, WidgetType, vec2,
 };
 
+use crate::browser::is_web;
 use crate::look::{self, Sky};
 use crate::messages::Texts;
 
@@ -38,7 +43,7 @@ fn show_text(ui: &mut Ui, sky: &Sky, texts: &Texts, id: &str, said: &str) {
         let level = bare.bytes().take_while(|byte| *byte == b'#').count();
         if (1..=6).contains(&level) && bare.as_bytes().get(level) == Some(&b' ') {
             ui.add_space(6.0);
-            write(ui, if level < 3 { title(sky, bare[level..].trim()) } else { inline(sky, bare[level..].trim(), 17.0, true) });
+            write(ui, if level < 3 { title(sky, bare[level..].trim()).into() } else { inline(sky, bare[level..].trim(), 17.0, true) });
             continue;
         }
         let deep = ((line.len() - bare.len()) as f32 * 7.0).min(84.0);
@@ -75,8 +80,111 @@ fn numbered(line: &str) -> Option<(&str, &str)> {
     ((1..=3).contains(&digits) && (rest.starts_with(". ") || rest.starts_with(") "))).then(|| (&line[..=digits], rest[2..].trim_start()))
 }
 
-fn write(ui: &mut Ui, job: LayoutJob) {
-    ui.add(Label::new(job).wrap().selectable(true));
+/// A line of text, and the addresses of some of its letters.
+struct Line {
+    job: LayoutJob,
+    links: Vec<(Range<usize>, String)>,
+}
+
+impl From<LayoutJob> for Line {
+    fn from(job: LayoutJob) -> Self {
+        Self { job, links: Vec::new() }
+    }
+}
+
+fn write(ui: &mut Ui, line: impl Into<Line>) {
+    let Line { mut job, links } = line.into();
+    job.wrap.max_width = ui.available_width();
+    // A card gives its whole width to what it holds, and a label would spread the words of each row over it.
+    job.justify = false;
+    let galley = ui.fonts(|fonts| fonts.layout_job(job));
+    let whole = ui.add(Label::new(Arc::clone(&galley)).selectable(true));
+    let corner = whole.rect.min.to_vec2();
+    for (n, (letters, address)) in links.iter().enumerate() {
+        let mut start = 0;
+        for (at, row) in galley.rows.iter().enumerate() {
+            let count = row.char_count_excluding_newline();
+            let inside = letters.start.max(start) - start..letters.end.min(start + count).max(start) - start;
+            start += count + usize::from(row.ends_with_newline);
+            if inside.is_empty() {
+                continue;
+            }
+            let ends = row.x_offset(inside.start)..=row.x_offset(inside.end);
+            let link =
+                ui.interact(Rect::from_x_y_ranges(ends, row.rect.y_range()).translate(corner), whole.id.with((n, at)), Sense::click());
+            link.widget_info(|| WidgetInfo::labeled(WidgetType::Link, true, address));
+            if link.has_focus() {
+                ui.painter().rect_stroke(link.rect.expand(1.0), Rounding::same(3.0), Stroke::new(1.5_f32, ui.visuals().hyperlink_color));
+            }
+            // Where it leads is seen before it is opened.
+            if link.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(address).clicked() {
+                ui.ctx().open_url(OpenUrl::same_tab(address));
+            }
+        }
+    }
+}
+
+/// A link inside a line: where it begins and ends, what is read, and its address.
+struct Link<'a> {
+    whole: Range<usize>,
+    said: &'a str,
+    address: &'a str,
+}
+
+/// The first link of a text, written as `[words](address)`, `<address>` or the address alone. Only those of the web are links.
+fn next_link(text: &str) -> Option<Link<'_>> {
+    text.match_indices(['[', '<', 'h', 'H']).find_map(|(at, mark)| {
+        let rest = &text[at..];
+        match mark {
+            "[" => {
+                let middle = rest.find("](")?;
+                let said = &rest[1..middle];
+                let inside = &rest[middle + 2..];
+                let mut deep = 0;
+                let end = inside.find(|letter| {
+                    deep += i32::from(letter == '(') - i32::from(letter == ')');
+                    deep < 0
+                })?;
+                let address = inside[..end].split_whitespace().next()?.trim_matches(['<', '>']);
+                let is_link = is_web(address) && !said.is_empty() && !said.contains('[');
+                is_link.then_some(Link { whole: at..at + middle + 3 + end, said, address })
+            }
+            "<" => {
+                let address = &rest[1..rest.find('>')?];
+                let is_link = is_web(address) && !address.contains(char::is_whitespace);
+                is_link.then_some(Link { whole: at..at + address.len() + 2, said: address, address })
+            }
+            _ => {
+                let is_inside = text[..at].ends_with(char::is_alphanumeric);
+                let long = rest.find(|letter: char| letter.is_whitespace() || "<>\"`*|".contains(letter)).unwrap_or(rest.len());
+                let mut address = rest[..long].trim_end_matches(['.', ',', ';', ':', '!', '?', '\'', '…']);
+                while address.ends_with(')') && address.matches(')').count() > address.matches('(').count() {
+                    address = address[..address.len() - 1].trim_end_matches(['.', ',', ';', ':', '!', '?', '\'']);
+                }
+                (!is_inside && is_web(address)).then_some(Link { whole: at..at + address.len(), said: address, address })
+            }
+        }
+    })
+}
+
+impl Line {
+    /// Add some words, with what they link to.
+    fn add(&mut self, sky: &Sky, words: &str, format: &TextFormat) {
+        let mut rest = words;
+        while let Some(link) = next_link(rest) {
+            self.job.append(&rest[..link.whole.start], 0.0, format.clone());
+            self.link(sky, &link, format);
+            rest = &rest[link.whole.end..];
+        }
+        self.job.append(rest, 0.0, format.clone());
+    }
+
+    fn link(&mut self, sky: &Sky, link: &Link, format: &TextFormat) {
+        let start = self.job.text.chars().count();
+        let format = TextFormat { color: sky.star, underline: Stroke::new(1.0_f32, sky.star), ..format.clone() };
+        self.job.append(&link.said.replace(['*', '`'], ""), 0.0, format);
+        self.links.push((start..self.job.text.chars().count(), link.address.to_owned()));
+    }
 }
 
 fn fence(line: &str) -> Option<&'static str> {
@@ -332,40 +440,72 @@ fn show_files(ui: &mut Ui, sky: &Sky, texts: &Texts, id: &str, files: &[Proposed
 }
 
 /// A line with `code`, **strong** and *slanted* pieces. A mark that nobody closes is shown as it is.
-fn inline(sky: &Sky, line: &str, size: f32, heading: bool) -> LayoutJob {
+fn inline(sky: &Sky, line: &str, size: f32, heading: bool) -> Line {
     let plain = TextFormat {
         line_height: Some(size * 1.5),
         ..TextFormat::simple(if heading { look::strong(size) } else { look::text(size) }, sky.ink)
     };
-    let mut job = LayoutJob::default();
-    let mut rest = line;
+    let (mut rest, mut line) = (line, Line::from(LayoutJob::default()));
     while !rest.is_empty() {
         let next =
             ["`", "**", "*"].iter().filter_map(|mark| rest.find(mark).map(|at| (at, *mark))).min_by_key(|(at, mark)| (*at, 3 - mark.len()));
+        // An address may have marks inside, and they are its own.
+        if let Some(link) = next_link(rest).filter(|link| next.is_none_or(|(at, _)| link.whole.start < at)) {
+            line.job.append(&rest[..link.whole.start], 0.0, plain.clone());
+            line.link(sky, &link, &plain);
+            rest = &rest[link.whole.end..];
+            continue;
+        }
         let Some((at, mark)) = next else { break };
         let inside = &rest[at + mark.len()..];
         let end = inside.find(mark).filter(|end| *end > 0 && (mark == "`" || !inside.starts_with(' ') && !inside[..*end].ends_with(' ')));
         let Some(end) = end else {
-            job.append(&rest[..at + mark.len()], 0.0, plain.clone());
+            line.job.append(&rest[..at + mark.len()], 0.0, plain.clone());
             rest = inside;
             continue;
         };
-        job.append(&rest[..at], 0.0, plain.clone());
+        line.job.append(&rest[..at], 0.0, plain.clone());
         let format = match mark {
             "`" => TextFormat { font_id: look::code_inside(size - 1.5), color: sky.star, ..plain.clone() },
             "**" => TextFormat { font_id: look::strong(size), ..plain.clone() },
             _ => TextFormat { italics: true, ..plain.clone() },
         };
-        job.append(&inside[..end], 0.0, format);
+        if mark == "`" {
+            line.job.append(&inside[..end], 0.0, format);
+        } else {
+            line.add(sky, &inside[..end], &format);
+        }
         rest = &inside[end + mark.len()..];
     }
-    job.append(rest, 0.0, plain);
-    job
+    line.job.append(rest, 0.0, plain);
+    line
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_links_of_a_line_are_only_those_of_the_web() {
+        let sky = &look::SKIES[0];
+        let of = |said: &str| {
+            let Line { job, links } = inline(sky, said, SIZE, false);
+            let letters: Vec<char> = job.text.chars().collect();
+            let links: Vec<(String, String)> = links.into_iter().map(|(at, to)| (letters[at].iter().collect(), to)).collect();
+            (job.text, links)
+        };
+        let link = |said: &str, to: &str| (said.to_owned(), to.to_owned());
+        let (text, links) = of("Ñandú: see [the **guide**](https://a.org/b_(c)) or **https://b.org/x.** End");
+        assert_eq!(text, "Ñandú: see the guide or https://b.org/x. End");
+        assert_eq!(links, [link("the guide", "https://a.org/b_(c)"), link("https://b.org/x", "https://b.org/x")]);
+        assert_eq!(
+            of("(<https://a.org>, http://b.org/c).").1,
+            [link("https://a.org", "https://a.org"), link("http://b.org/c", "http://b.org/c")]
+        );
+        for said in ["[a](file:///C:/x)", "[a](javascript:x)", "`https://a.org`", "xhttps://a.org", "[a] (https:)", "[](https://)"] {
+            assert_eq!(of(said).1, [], "{said}");
+        }
+    }
 
     #[test]
     fn the_files_of_an_answer_are_set_apart_from_its_text() {

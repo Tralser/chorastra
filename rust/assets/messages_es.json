@@ -3086,5 +3086,14 @@
   "model_unused": "Sueles elegir {models}, pero ahora no se puede: {reason}.",
   "test_time_limit": "Pueden tardar",
   "choose_other_folder": "Elegir otra carpeta…",
-  "backup_restored": "Todo está como en ese momento. En la lista queda una copia de cómo estaba antes."
+  "backup_restored": "Todo está como en ese momento. En la lista queda una copia de cómo estaba antes.",
+  "web_tab": "Web",
+  "web_address": "Dirección o búsqueda",
+  "web_back": "Atrás",
+  "web_forward": "Adelante",
+  "web_reload": "Recargar",
+  "web_outside": "Abrir en tu navegador",
+  "web_empty": "Lee una página junto al chat. Lo que guarden las páginas se queda aquí, aparte de tu navegador.",
+  "web_failed": "No se pudo abrir la página.",
+  "web_missing": "Windows no tiene WebView2, que muestra las páginas. Los enlaces se pueden abrir en tu navegador."
 }

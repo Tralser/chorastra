@@ -58,7 +58,7 @@ pub fn choose(wanted: Wanted, owner: Owner) -> Vec<PathBuf> {
             if wanted == Wanted::Bundle {
                 dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: windows::core::w!(".zip"), pszSpec: windows::core::w!("*.zip") }])?;
             }
-            dialog.Show(HWND(owner.0 as *mut _))?;
+            dialog.Show(Some(HWND(owner.0 as *mut _)))?;
             let chosen = dialog.GetResults()?;
             let mut paths = Vec::new();
             for at in 0..chosen.GetCount()? {
@@ -99,7 +99,7 @@ pub fn save(name: &str, owner: Owner) -> Option<PathBuf> {
             if let Some((_, ending)) = name.rsplit_once('.') {
                 dialog.SetDefaultExtension(&HSTRING::from(ending))?;
             }
-            dialog.Show(HWND(owner.0 as *mut _))?;
+            dialog.Show(Some(HWND(owner.0 as *mut _)))?;
             let chosen = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
             let path = chosen.to_string().map(PathBuf::from).unwrap_or_default();
             CoTaskMemFree(Some(chosen.0.cast()));
@@ -229,6 +229,13 @@ pub fn remember_window() {
     }
 }
 
+/// This window, once it is known.
+#[cfg(windows)]
+pub fn window() -> Option<isize> {
+    remember_window();
+    Some(WINDOW.load(Ordering::Relaxed)).filter(|window| *window != 0)
+}
+
 /// Whether the user is in another program. A window that was never in front has nothing to tell.
 #[cfg(windows)]
 pub fn is_elsewhere(_: bool) -> bool {
@@ -339,8 +346,10 @@ fn toast(title: &str, text: &str) -> windows::core::Result<bool> {
             WNDCLASSW { lpfnWndProc: Some(hear), hInstance: program.into(), lpszClassName: w!("ChorastraNotice"), ..Default::default() };
         RegisterClassW(&class); // the second time it is already there
         let (style, plain) = (WINDOW_EX_STYLE::default(), WINDOW_STYLE::default());
-        let window = CreateWindowExW(style, class.lpszClassName, w!(""), plain, 0, 0, 0, 0, HWND_MESSAGE, None, program, None)?;
-        let own = SendMessageW(HWND(WINDOW.load(Ordering::Relaxed) as *mut _), WM_GETICON, WPARAM(ICON_BIG as usize), LPARAM(0));
+        let window =
+            CreateWindowExW(style, class.lpszClassName, w!(""), plain, 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(program.into()), None)?;
+        let own =
+            SendMessageW(HWND(WINDOW.load(Ordering::Relaxed) as *mut _), WM_GETICON, Some(WPARAM(ICON_BIG as usize)), Some(LPARAM(0)));
         let icon = if own.0 == 0 { LoadIconW(None, IDI_APPLICATION)? } else { HICON(own.0 as *mut _) };
         let mut notice = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
@@ -357,7 +366,7 @@ fn toast(title: &str, text: &str) -> windows::core::Result<bool> {
         write(&mut notice.szInfo, text);
         let mut said = MSG::default();
         if Shell_NotifyIconW(NIM_ADD, &notice).as_bool() {
-            SetTimer(window, 1, EVERY, None);
+            SetTimer(Some(window), 1, EVERY, None);
             while GetMessageW(&mut said, None, 0, 0).0 > 0 {
                 DispatchMessageW(&said);
             }

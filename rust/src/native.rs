@@ -8,6 +8,8 @@ mod acts;
 mod agenda;
 #[path = "../../native/src/ahead.rs"]
 mod ahead;
+#[path = "../../native/src/browser.rs"]
+mod browser;
 #[path = "../../native/src/composer.rs"]
 mod composer;
 #[path = "../../native/src/data.rs"]

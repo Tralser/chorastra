@@ -10,6 +10,7 @@ use eframe::egui::{
 };
 
 use super::{About, FOLDED, Filing, LONG_CHAT, Window, composer};
+use crate::browser::HAS_BROWSER;
 use crate::data::{Chat, Plan, Shown, State, Turn};
 use crate::icons::{self, Icon};
 use crate::look::{self, Sky};
@@ -24,10 +25,17 @@ pub enum Tab {
     Changes,
     Context,
     Quotas,
+    Web,
 }
 
-const TABS: [(Tab, &str); 5] =
-    [(Tab::Plan, "plan"), (Tab::Threads, "threads"), (Tab::Changes, "changes"), (Tab::Context, "context"), (Tab::Quotas, "quotas")];
+const TABS: [(Tab, &str); 6] = [
+    (Tab::Plan, "plan"),
+    (Tab::Threads, "threads"),
+    (Tab::Changes, "changes"),
+    (Tab::Context, "context"),
+    (Tab::Quotas, "quotas"),
+    (Tab::Web, "web_tab"),
+];
 
 /// The space beside the title, the score and what is below it.
 pub const GUTTER: f32 = 28.0;
@@ -306,14 +314,19 @@ impl Window {
         let Some(tab) = self.panel else { return };
         let sky = self.sky;
         let whole = ctx.screen_rect().width();
-        let width = (whole * 0.34).clamp(380.0, 540.0) + if tab == Tab::Changes { 80.0 } else { 0.0 };
-        let width = width.min(whole * 0.5);
-        let panel = SidePanel::right(if tab == Tab::Changes { "changes" } else { "panel" })
-            .frame(Frame::none().fill(sky.side))
-            .show_separator_line(false);
+        let (name, more) = match tab {
+            Tab::Changes => ("changes", 80.0),
+            Tab::Web => ("web", 180.0),
+            _ => ("panel", 0.0),
+        };
+        let width = ((whole * 0.34).clamp(380.0, 540.0) + more).min(whole * 0.5);
+        let panel = SidePanel::right(name).frame(Frame::none().fill(sky.side)).show_separator_line(false);
         panel.default_width(width).width_range(340.0..=(whole * 0.62).max(341.0)).show(ctx, |ui| {
             ui.painter().vline(ui.max_rect().left(), ui.max_rect().y_range(), Stroke::new(1.0_f32, sky.line(0.14)));
             self.tabs(ui, tab, shown);
+            if tab == Tab::Web {
+                return self.browser.show(ui, &sky, self.texts, self.reader.home());
+            }
             ScrollArea::vertical().id_salt(("panel", tab as u8)).auto_shrink(false).show(ui, |ui| {
                 Frame::none().inner_margin(Margin { left: 20.0, right: 20.0, top: 16.0, bottom: 28.0 }).show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -323,6 +336,7 @@ impl Window {
                         Tab::Changes => self.changes_beside(ui, shown),
                         Tab::Context => self.around(ui, shown),
                         Tab::Quotas => self.quotas(ui, shown),
+                        Tab::Web => {}
                     }
                 });
             });
@@ -334,7 +348,7 @@ impl Window {
         let row = Frame::none().inner_margin(Margin { left: 18.0, right: 14.0, top: 12.0, bottom: 0.0 }).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 14.0;
-                for (tab, name) in TABS {
+                for (tab, name) in TABS.into_iter().filter(|(tab, _)| HAS_BROWSER || *tab != Tab::Web) {
                     let name = texts.get(name);
                     let color = if tab == now { sky.ink } else { sky.muted };
                     let text = ui.painter().layout_no_wrap(name.to_owned(), look::strong(14.5), color);

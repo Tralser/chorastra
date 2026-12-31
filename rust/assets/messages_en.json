@@ -3086,5 +3086,14 @@
   "model_unused": "You usually choose {models}, but not now: {reason}.",
   "test_time_limit": "They can take",
   "choose_other_folder": "Choose another folder…",
-  "backup_restored": "Everything is as it was then. A copy of how it was before is in the list."
+  "backup_restored": "Everything is as it was then. A copy of how it was before is in the list.",
+  "web_tab": "Web",
+  "web_address": "Address or search",
+  "web_back": "Go back",
+  "web_forward": "Go forward",
+  "web_reload": "Reload",
+  "web_outside": "Open in your browser",
+  "web_empty": "Read a page beside the chat. What the pages keep stays here, apart from your browser.",
+  "web_failed": "The page could not be opened.",
+  "web_missing": "Windows does not have WebView2, which shows the pages. Links can still be opened in your browser."
 }

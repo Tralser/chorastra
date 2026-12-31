@@ -464,6 +464,10 @@ impl Drop for Reader {
 }
 
 impl Reader {
+    pub fn home(&self) -> &Path {
+        &self.home
+    }
+
     pub fn start(home: PathBuf, wake: impl Fn() + Send + Sync + 'static) -> Self {
         let shown = Arc::new(Mutex::new(Arc::new(Shown::default())));
         let (sender, asked) = channel();

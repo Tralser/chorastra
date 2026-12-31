@@ -17,6 +17,7 @@ use serde_json::Value;
 use crate::acts::{self, Change, Opinion, Question, Reply, Terms, When};
 use crate::agenda;
 use crate::ahead::{Ahead, Shrinking};
+use crate::browser::{self, Browser};
 use crate::compaction::CompactionState;
 use crate::composer::{self, Act, Composer, Draft, audited};
 use crate::data::{Answer, Away, Chat, Reader, Shown, State, Turn, Voice};
@@ -284,6 +285,7 @@ struct Window {
     sheet: Option<Sheet>,
     /// What is beside the chat, and what is seen in each part of it.
     panel: Option<Tab>,
+    browser: Browser,
     threads: Threads,
     quotas: Quotas,
     /// The agent whose changes are beside the chat.
@@ -368,6 +370,21 @@ impl Window {
             self.stop(shown);
         }
         self.tell(ctx);
+        // What is linked is read beside the chat.
+        if let Some(link) = ctx.output_mut(|output| output.open_url.take()) {
+            self.browse(&link.url);
+        }
+        self.browser.settle(ctx, &self.sky);
+    }
+
+    fn browse(&mut self, address: &str) {
+        if !browser::is_web(address) {
+            return;
+        }
+        if browser::HAS_BROWSER {
+            self.panel = Some(Tab::Web);
+        }
+        self.browser.go(self.reader.home(), address);
     }
 
     fn new(reader: Reader, texts: &'static Texts, sky: Sky, kept: Kept) -> Self {
@@ -404,6 +421,7 @@ impl Window {
             written_at: Instant::now(),
             sheet: None,
             panel: None,
+            browser: Browser::default(),
             threads: Threads::default(),
             quotas: Quotas::default(),
             under_review: None,

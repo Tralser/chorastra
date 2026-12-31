@@ -20,6 +20,9 @@ pub enum Icon {
     Close,
     Dots,
     Back,
+    Forward,
+    Reload,
+    Outside,
     Today,
     Play,
     Stop,
@@ -83,6 +86,23 @@ pub fn draw(painter: &Painter, icon: Icon, center: Pos2, size: f32, color: Color
         Icon::Back => {
             line(&[(19.0, 12.0), (5.0, 12.0)]);
             line(&[(11.0, 6.0), (5.0, 12.0), (11.0, 18.0)]);
+        }
+        Icon::Forward => {
+            line(&[(5.0, 12.0), (19.0, 12.0)]);
+            line(&[(13.0, 6.0), (19.0, 12.0), (13.0, 18.0)]);
+        }
+        Icon::Reload => {
+            let around = (0..=24).map(|part| {
+                let (up, along) = (0.5 + part as f32 / 24.0 * 5.0_f32).sin_cos();
+                at(12.0 + 7.5 * along, 12.0 + 7.5 * up)
+            });
+            painter.add(Shape::line(around.collect(), stroke));
+            line(&[(20.0, 3.5), (18.0, 7.6), (13.6, 6.6)]);
+        }
+        Icon::Outside => {
+            line(&[(11.0, 5.0), (5.0, 5.0), (5.0, 19.0), (19.0, 19.0), (19.0, 13.0)]);
+            line(&[(14.0, 4.5), (19.5, 4.5), (19.5, 10.0)]);
+            line(&[(11.0, 13.0), (19.0, 5.0)]);
         }
         Icon::Today => {
             line(&[(3.0, 17.5), (21.0, 17.5)]);
