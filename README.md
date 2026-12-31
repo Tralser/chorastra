@@ -25,8 +25,9 @@
 each piece of work to Claude, Codex, Gemini or a model on your own machine. It keeps the project's memory across
 all of them, and it estimates what a call will cost before you send it.
 
-It runs on your computer, uses each provider's official client with your own sign-in, and needs no API keys. It is
-one native program written in Rust, with nothing else to install.
+It runs on your computer, uses each provider's official client with your own sign-in, and needs no API keys. It
+is written in Rust. On Windows its window is native too: it draws itself, with no page or web framework inside, and there is
+nothing else to install.
 
 ## Our goal
 
@@ -75,7 +76,7 @@ things we haven't found together in one place:
 | **Cost before you send** | You see the overhead of each provider and the size of your context before a single token is spent. |
 | **Coordination at zero tokens** | Routing, memory selection and diffs are plain code. Models are used only for the work itself. |
 | **Rules first** | Respecting each provider's terms and limits is a design rule, not an afterthought. |
-| **Small and local** | No server and no telemetry: one native program of about 7 MB and one folder with your data. |
+| **Small and local** | No server and no telemetry: a program of about 7 MB, its window of about 13 MB, and one folder with your data. |
 
 ## Features
 
@@ -108,7 +109,8 @@ And around them:
 | **Send later** | Leave a message ready for a set time or for when a plan renews. It is sent once, while Chorastra is open. |
 | **Safe agents** | Agents work in an isolated copy. Your project's tests run automatically when they finish, you see green or red before applying, and `undo` reverts the last applied change. |
 | **Nothing gets lost** | A verified safety copy of your chats, attached files, memory and projects every day, restored with one click. Unsent drafts stay in their chat, also after closing the app. |
-| **App and CLI** | A desktop app with a full English and Spanish interface, and a CLI with the same features, a guided setup and `--json` output for scripts. |
+| **A browser at hand** | On Windows, links in an answer open in a panel beside the chat, with its own address bar and its own profile. It also opens the page you are building on your computer. |
+| **App and CLI** | A native desktop app on Windows with a full English and Spanish interface, and a CLI with the same features, a guided setup and `--json` output for scripts. |
 
 ## How it works
 
@@ -145,17 +147,18 @@ how they are measured and what Chorastra does to lower them.
 
 Agents are where it adds up, because a client resends the conversation at every step. When the files a task needs fit
 in one message, Chorastra asks for the whole edit in a single call and applies it to the isolated copy itself. On the
-same small edits, all of them correct, that took Claude from about 26,700 input tokens per task to 2,400, and Gemini
-from about 65,600 to 14,600. Larger tasks still use the client's full agent.
+same small edits, all of them correct, that took Claude from about 26,700 input tokens per task to 2,400, Gemini
+from about 65,600 to 14,600, and Codex, in a single trial, from about 46,400 to 9,000. Larger tasks still use the client's
+full agent.
 
 ## Quick start
 
-Chorastra is one native program. Build it from source with [Rust](https://rustup.rs) 1.88 or later and Git.
+Chorastra is a native program and, on Windows, a native window. Build them from source with [Rust](https://rustup.rs) 1.88 or later and Git.
 
 **Windows (PowerShell)**
 
 ```powershell
-cargo install --locked --git https://github.com/Tralser/chorastra
+cargo install --locked --git https://github.com/Tralser/chorastra chorastra chorastra-native
 chorastra setup
 chorastra app --shortcut   # optional: adds a desktop shortcut
 chorastra app
@@ -165,10 +168,13 @@ chorastra app
 
 ```bash
 sudo apt install libsqlite3-dev   # the only library it needs, under this name on Debian and Ubuntu
-cargo install --locked --git https://github.com/Tralser/chorastra
+cargo install --locked --git https://github.com/Tralser/chorastra chorastra
 chorastra setup
-chorastra ui --open
+chorastra app
 ```
+
+On Linux the app is the same workspace drawn by your browser: `chorastra app` gives it a window of its own with Edge, Chrome,
+Chromium or Brave, and `chorastra ui --open` uses the usual browser.
 
 **Windows installer.** The
 [Windows installer workflow](https://github.com/Tralser/chorastra/actions/workflows/windows-installer.yml) builds an
@@ -192,9 +198,14 @@ features included in each version.
 <p align="center"><em>Council: three models answer the same question on their own, and you pick the best. The score above shows who has spoken in the chat.</em></p>
 
 <p align="center">
-  <img src="docs/assets/app-today.png" alt="The Today page: six projects drawn as constellations, four things waiting for the user with one button each, a message that goes out later, and a score with the models that answered on each of the last two weeks (example data)." width="100%">
+  <img src="docs/assets/app-today.png" alt="The Today page: five projects drawn as constellations, three things waiting for the user with one button each, a message that goes out later, and a score with the models that answered on each of the last two weeks (example data)." width="100%">
 </p>
 <p align="center"><em>Today: every project in one sky, what waits for you, and who has answered in the last two weeks.</em></p>
+
+<p align="center">
+  <img src="docs/assets/app-web.png" alt="A chat where Claude links to the page it has just made, and the page open in the Web panel beside it (example data)." width="100%">
+</p>
+<p align="center"><em>Web: a link in an answer opens beside the chat, here a page served by your own computer.</em></p>
 
 <p align="center">
   <img src="docs/assets/app-duel.png" alt="A duel between Claude, Gemini and a local Qwen model: one card per agent with tests, files, lines, tokens and time, and the suggested result highlighted, in the Daylight look (example data)." width="100%">
@@ -256,7 +267,8 @@ chorastra agent /path/to/your-project "Add a parser test" -p agy --mode edit
 <summary><strong>Troubleshooting</strong></summary>
 
 - **`chorastra` is not found:** open a new terminal, or add `~/.cargo/bin` to your PATH.
-- **`msedge.exe` was not found:** run `chorastra ui --open` to open Chorastra in your default browser.
+- **The window does not open:** it needs OpenGL, and `chorastra app` uses Edge or Chrome without it. Run
+  `chorastra ui --open` to open Chorastra in your default browser.
 - **Ollama is not detected:** start it first (`ollama serve`) and rerun `chorastra local-models discover`.
 - **A paid provider shows as signed out or without a plan:** sign in with its official client. Chorastra skips it
   meanwhile and uses it again by itself, with your project settings unchanged.
@@ -308,8 +320,8 @@ Existing Spanish command aliases such as `agente`, `ajustes`, and `consumo` stil
   changes can be undone.
 - **Spending has brakes.** Chorastra keeps a 5% quota reserve and allows up to 15 paid calls in 10 minutes. You can
   change both.
-- **Private by design.** There is no Chorastra server and no telemetry. The app listens only on your own machine, and
-  history stays in a local SQLite file. A prompt goes only to the provider you send it to.
+- **Private by design.** There is no Chorastra server and no telemetry. The native window opens no port, the page
+  listens only on your own machine, and history stays in a local SQLite file. A prompt goes only to the provider you send it to.
 - **Work data stays local.** Anything you mark as `work` is never sent to a personal paid plan.
 - **A refusal is final.** If a provider declines a request on policy or safety grounds, Chorastra stops there and
   tells you. It never sends the same request to another provider to get around it.
@@ -358,8 +370,8 @@ works around a limit. Terms differ by plan and can change, so check them for you
 <details>
 <summary><strong>Which systems does it run on?</strong></summary>
 
-Windows 11 is the main platform. The tests also run on Linux in CI, where the app opens in your browser with
-`chorastra ui --open`. macOS has not been tested yet.
+Windows 11 is the main platform, and the only one with the native window for now. The tests also run on Linux in CI, where
+the app opens in your browser with `chorastra ui --open`. macOS has not been tested yet.
 </details>
 
 ## About this project
@@ -425,6 +437,7 @@ Use `-p fake-a` to try the flow without a real provider. Repeat `--var FIELD=VAL
 | Context breakdown before sending and `@` mentions | Working, early testing |
 | Live quota for Claude, Codex and Antigravity | Working, early testing |
 | Duels between agents, quota pace and messages sent later | Working, early testing |
+| Native window on Windows | Working, early testing; it needs nothing else, and the built-in browser uses the WebView2 that Windows 11 includes |
 | English and Spanish interface | Complete |
 | Guided first run and local models (Ollama, LM Studio, llama.cpp) | Working, early testing |
 | Windows installer | Builds and passes its tests on every change; not signed or published as a release yet |
@@ -435,6 +448,7 @@ Use `-p fake-a` to try the flow without a real provider. Repeat `--var FIELD=VAL
 
 | Guide | What it covers |
 |---|---|
+| [Native window](native/README.md) | What the window does and how to build it |
 | [App guide](docs/APP_GUIDE.md) | Using the app, panel by panel |
 | [Interface](docs/INTERFACE.md) | How the app maps to the CLI |
 | [Token usage](docs/TOKEN_USAGE.md) | What each mode costs and how it was measured |

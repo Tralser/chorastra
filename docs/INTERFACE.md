@@ -1,6 +1,7 @@
 # Interface
 
-`chorastra app` (or `chorastra ui`) opens the web interface (`rust/assets/ui_v2.html` and its scripts),
+On Windows `chorastra app` opens the [native window](../native/README.md), which has the same areas and draws them itself.
+Elsewhere, and with `chorastra ui`, it is the web interface that this page describes (`rust/assets/ui_v2.html` and its scripts),
 where you can run chats, councils, plans, agents, and project settings without a terminal. The previous
 Console (`Consola`) view remains available at `/clasica` via the chat `⋯` menu under Open classic view (`Abrir la vista clásica`).
 

@@ -1,13 +1,15 @@
 # The native window
 
-Chorastra without a page, a browser or a server: it draws its own pixels with [egui](https://github.com/emilk/egui) and works
-on the data folder with the program's own code. It shows the chats, the score and the conversation, sends questions, and
-writes each answer as it arrives.
+The window that `chorastra app` opens on Windows, without a page or a server: it draws its own pixels with
+[egui](https://github.com/emilk/egui) and works on the data folder with the program's own code. It shows the chats, the score
+and the conversation, sends questions, and writes each answer as it arrives.
 
 ```
 cd native
 cargo run --release
 ```
+
+`chorastra app` finds `chorastra-native` in the folder of `chorastra`, where `cargo install` and the installer leave both.
 
 An empty chat offers six ways to begin: a question, several opinions, an answer that somebody else checks, a plan, an agent
 that changes files in a copy, or several agents that compete. Enter sends, and Shift+Enter starts a new line. Below the
@@ -26,6 +28,11 @@ changes, block by block. Nothing reaches the folder until you apply it, and what
 the project on the copy or on the folder, and commit to Git only what the agent changed. The buttons that choose files and
 folders, and pasting images, are only on Windows; dropping them works everywhere.
 
+A link in an answer opens in the Web panel, beside the chat. It has back, forward, reload and an address bar, which takes an
+address, a local one such as `localhost:3000`, or words to look for. Its pages keep their own profile inside the data folder,
+apart from the browser of the user, and cannot open files of the computer. It uses the WebView2 of Windows; on other systems a
+link opens in the usual browser.
+
 The clock beside Send keeps a message for later, or until the quota of whoever you chose starts again. It waits in its chat,
 where it can go at once or not at all. It leaves while the window is open; if the window was closed at that time, it leaves
 the next time you open it. A question that you ask often can be a template, with fields such as `{{plant}}` to fill in.
@@ -39,10 +46,10 @@ answers can also be put together. Edit a message that was sent, or go on from an
 chat, and the first one stays as it is.
 
 The first page of a project says where it stands, lists its chats and has room to begin the next one. Settings chooses who
-makes its plans and who does the steps, what agents may do, and from how many tokens to ask first. Its instructions, the files that it knows, its templates and its notes are there too, with what the
-models propose to remember, and the chats that were archived or thrown away. So is the command that tests the project, and
-whether the plans that you pay for may be used at all. The menu of a chat, also with the right button, renames it, pins
-it or puts it away.
+makes its plans and who does the steps, what agents may do, and from how many tokens to ask first. Its instructions, the files that it knows, its templates and its notes
+are there too, with what the models propose to remember, and the chats that were archived or thrown away. So is the command
+that tests the project, and whether the plans that you pay for may be used at all. The menu of a chat, also with the right
+button, renames it, pins it or puts it away.
 
 In the score each voice is a line: whoever orchestrates is above, and beside each name is what it is doing. Press a note to go
 to its turn, a name to read all that one did, and the clef to see the whole chat. The score can be heard and folded, and the

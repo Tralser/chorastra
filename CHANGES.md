@@ -5,7 +5,8 @@
 ### Installation and interface
 
 - Chorastra is one native program written in Rust: it starts at once and needs no Python. Install it from GitHub with `cargo install`.
-- Open the app in a browser on Windows or Linux, or use the Edge desktop window on Windows. The app and CLI offer English and Spanish, with a language selector and guided provider setup.
+- Use a native window on Windows, which draws itself and needs no browser and no server. Elsewhere the app opens in a browser. The app and CLI offer English and Spanish, with a language selector and guided provider setup.
+- Open links and local pages beside the chat, in the built-in browser of the native window.
 - Create a desktop shortcut with `chorastra app --shortcut`.
 - Chorastra backs up saved agent and plan history before updating the metadata.
 - Run `chorastra` alone for an interactive console with menus, live formatted answers, file mentions, and change review.
@@ -30,7 +31,7 @@
 - Read the earlier answer, at no cost, when you are about to ask something you already asked.
 - Leave a message half written: each chat keeps its own draft, also after closing the app. Press ↑ in an empty message to bring back the last one.
 - See a turn as interrupted, instead of working forever, when the computer turned off in the middle of an answer.
-- Generate a plan with a project-specific orchestrator and executor list. Review the steps before execution. A rate limit can advance to the next provider in the configured chain. A provider's policy refusal ends the attempt chain.
+- Generate a plan with a project-specific orchestrator and executor list. Review the steps before execution. A rate limit, or a model that does not answer, can advance to the next provider in the configured chain. A provider's policy refusal ends the attempt chain.
 
 ### Agents and change review
 
@@ -38,6 +39,7 @@
 - Run agents in isolated working copies, inspect file and line diffs, and apply selected changes after review.
 - Configure a project test command to run in the agent copy. Review the result before applying and run it again in the project when needed.
 - Start a duel: two or three agents do the same task in separate copies, your tests compare them, and you choose which result to apply. The project keeps count of who wins.
+- Let Codex edit its copy on Windows with its full agent, closed in that folder and without network.
 - Undo an applied checkpoint while preserving files edited since the checkpoint. Project permissions control the agent mode and spending confirmation threshold.
 
 ### Project memory and context

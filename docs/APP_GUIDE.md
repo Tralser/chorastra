@@ -1,6 +1,6 @@
 # Chorastra App Quick Guide
 
-[Install Chorastra](../README.md#quick-start) and run `chorastra app`. On systems without Microsoft Edge, run `chorastra ui --open` to open Chorastra in your browser. You can switch between English and Spanish in **Settings → Language and version** or via `chorastra settings language en|es`.
+[Install Chorastra](../README.md#quick-start) and run `chorastra app`. On Windows it opens the native window. Elsewhere, or when a port is asked for with `--port`, it opens the same workspace with Edge, Chrome, Chromium or Brave, and `chorastra ui --open` opens it in your usual browser. You can switch between English and Spanish in **Settings → Language and version** or via `chorastra settings language en|es`.
 
 The sidebar brings together projects and chats. Each project has its own brief, instructions, and memory shared across its chats. A new chat offers four starting points (ask, compare opinions, plan, or change files) and takes its title from your first message; use **Rename** in the `⋯` menu to change it. In a narrow window, open the sidebar with the menu button next to the title.
 
