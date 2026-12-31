@@ -24,6 +24,7 @@ use crate::send::guard::Around;
 use crate::send::history::{Budget, History, history};
 use crate::send::images::{self, Image};
 use crate::send::progress::{Progress, Work};
+use crate::send::rounds::Rounds;
 use crate::send::route::{Wish, route_n_checked};
 use crate::send::run::{Attempt, Task};
 use crate::send::{self, process, project, quota, run, store};
@@ -71,6 +72,8 @@ struct Message {
     text: String,
     history: Option<History>,
     excerpts: Vec<Value>,
+    /// Whether some code of the project folder goes with it.
+    has_code: bool,
     /// The notes of the memory that were attached.
     notes: Value,
     /// What to say about each part (suppressed in console quiet mode).
@@ -99,6 +102,7 @@ impl Message {
             text: String::new(),
             history: None,
             excerpts: Vec::new(),
+            has_code: false,
             notes: Value::Null,
             said: Vec::new(),
             inst_chars: 0,
@@ -147,6 +151,7 @@ impl Message {
             if args.has("knowledge") {
                 let found = project::knowledge_checked(session, home, project, question, active_paths)?;
                 out.kn_chars = length(&found.text);
+                out.has_code = found.has_code;
                 if !found.text.is_empty() {
                     let (count, chars) = (found.excerpts.len() as i64, length(&found.text).to_string());
                     out.said.push(texts.count_with("cli_project_knowledge_attached", count, &[("chars", &chars)]));
@@ -654,10 +659,16 @@ fn commit_and_run(
     let names: Vec<&str> = chosen.iter().map(|one| model_name(&one.client.provider.name)).collect();
     let streams = chosen.iter().any(|one| one.client.streams());
     let progress = Progress { theme: notes.theme, texts, names: names.join(", "), streams, home, attempts: &ids, work: Work::Answer };
+    // A model that sees some code of the folder can ask for more of it, in the same attempt.
+    let may_ask = message.has_code && resume.is_none() && images.is_empty() && args.tools.is_empty();
+    let rounds: Vec<Rounds> = chosen
+        .iter()
+        .map(|one| Rounds::new(home, args.project(), question, &message.text, &one.client).with(one.model.as_deref(), effort))
+        .collect();
     let mut running: Vec<Attempt> = Vec::new();
-    for ((attempt_id, one), call_res) in ids.iter().zip(&chosen).zip(prepared_calls) {
+    for (((attempt_id, one), call_res), rounds) in ids.iter().zip(&chosen).zip(prepared_calls).zip(&rounds) {
         match call_res {
-            Ok(call) => running.push(Attempt { id: attempt_id, client: &one.client, call }),
+            Ok(call) => running.push(Attempt { id: attempt_id, client: &one.client, call, rounds: may_ask.then_some(rounds) }),
             Err(why) => run::fail_admission(&session.db, &id, attempt_id, why),
         }
     }

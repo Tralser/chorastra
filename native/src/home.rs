@@ -12,6 +12,7 @@ use serde_json::Value;
 use crate::acts::Change;
 use crate::data::{Chat, State};
 use crate::icons;
+use crate::land::{self, Land};
 use crate::look;
 use crate::project::{MODES, Part, Rules, View, row};
 use crate::prose;
@@ -49,11 +50,14 @@ pub enum Act {
     Begin,
     /// See another part of the page.
     Go(Part),
+    /// Something about what the folder has inside.
+    Land(land::Act),
 }
 
 #[derive(Default)]
 pub struct Home {
     pub folder: Option<PathBuf>,
+    pub land: Land,
     /// The brief that is being written.
     pub written: Option<String>,
     /// The earlier version that is open, and its text once it was read.
@@ -134,6 +138,7 @@ impl Home {
         let width = ui.available_width();
         if width < 620.0 {
             let act = self.brief(ui, view, rules, chats);
+            let act = act.or(self.inside(ui, view));
             let act = act.or(list_chats(ui, view, chats));
             ui.add_space(26.0);
             return act.or(self.made_of(ui, view, rules));
@@ -147,6 +152,7 @@ impl Home {
             let act = ui.vertical(|ui| {
                 column(ui, width - SIDE - GAP);
                 let act = self.brief(ui, view, rules, chats);
+                let act = act.or(self.inside(ui, view));
                 act.or(list_chats(ui, view, chats))
             });
             ui.add_space(GAP);
@@ -157,6 +163,12 @@ impl Home {
             act.inner.or(next.inner)
         })
         .inner
+    }
+
+    /// What its folder has, once it has one.
+    fn inside(&mut self, ui: &mut Ui, view: &View) -> Option<Act> {
+        self.folder.as_ref()?;
+        self.land.show(ui, view).map(Act::Land)
     }
 
     /// Its folder, what goes with every question, who works in it, and its copy.
@@ -645,6 +657,7 @@ mod tests {
         let (shown, chat) = (Shown::default(), Chat { last: 5.0, ..Chat::default() });
         let view = View { sky: &look::SKIES[0], texts: Texts::of("es"), shown: &shown, locals: &[], project: "" };
         let mut home = Home { folder: Some("beds".into()), ..Home::default() };
+        home.land.receive(json!({"portrait": null}));
         home.check(json!({"findings": [{"ok": true, "text": "a"}], "proposals": [{"n": 1, "type": "crear", "path": "x"}]}));
         home.pack(json!({"knowledge": [{"name": "a", "bytes": 3}], "chats": {"sessions": 1}, "redactions": {"secrets": 1}}));
         let brief = "## Objetivo\nRegar".to_owned();

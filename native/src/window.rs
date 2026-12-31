@@ -23,6 +23,7 @@ use crate::composer::{self, Act, Composer, Draft, audited};
 use crate::data::{Answer, Away, Chat, Reader, Shown, State, Turn, Voice};
 use crate::home;
 use crate::kept::Kept;
+use crate::land;
 use crate::look::{self, SKIES, Sky};
 use crate::menus::Menus;
 use crate::messages::Texts;
@@ -52,6 +53,8 @@ const LONG_CHAT: i64 = 8;
 
 /// How the window keeps that the side or the score are folded.
 const NO_SIDE: &str = "no_side";
+/// What is asked about the inside of the folder of a project.
+const LAND: &str = "land";
 const FOLDED: &str = "folded";
 
 /// How long what is being written may wait to be kept.
@@ -737,9 +740,17 @@ impl Window {
 
     /// A chat exists once something is sent in it. Until then only the window knows it.
     fn start_chat(&mut self, ctx: &egui::Context, project: &str, shown: &Shown) {
+        self.start_chat_with(ctx, project, shown, String::new());
+    }
+
+    /// The same with something already written.
+    fn start_chat_with(&mut self, ctx: &egui::Context, project: &str, shown: &Shown, text: String) {
         let session = free_name(&new_name(), project, shown.chats.iter().chain(&shown.away));
         self.go(ctx, project, &session);
         look::focus(ctx, composer::field());
+        if !text.is_empty() {
+            self.drafts.entry((project.to_owned(), session)).or_default().text = text;
+        }
     }
 
     fn change(&mut self, project: &str, change: Change) {
@@ -784,11 +795,23 @@ impl Window {
             self.kept.keep_folder(project, folder);
         }
         let Some(page) = self.page.as_mut().filter(|page| page.project == project) else { return };
+        if what == LAND {
+            match said {
+                Ok(Reply::Told(known)) => page.home.land.receive(known),
+                Ok(_) => page.home.land.fail(),
+                Err(why) => {
+                    page.home.land.fail();
+                    page.home.fail(why);
+                }
+            }
+            return;
+        }
         match said {
             Err(why) => page.home.fail(why),
             Ok(Reply::Text(text)) => page.home.read(text),
             Ok(Reply::Folder(folder)) => {
                 page.home.folder = Some(folder);
+                page.home.land.forget();
                 self.at_home(project, home::Act::Check);
             }
             Ok(Reply::Told(done)) => match what {
@@ -816,13 +839,21 @@ impl Window {
     fn at_home(&mut self, project: &str, act: home::Act) {
         let Some(page) = self.page.as_mut().filter(|page| page.project == project) else { return };
         let (name, folder) = (project.to_owned(), page.home.folder.clone().unwrap_or_default());
+        let act = match act {
+            // This does not make the rest of the page wait.
+            home::Act::Land(act) => {
+                self.act(About::Home(name.clone(), LAND), move |home| acts::land(home, &name, &folder, &act));
+                return;
+            }
+            other => other,
+        };
         let what = match &act {
             home::Act::Version(_) | home::Act::Change(_) => "loading",
             home::Act::Choose(_) | home::Act::Check => "init_checking",
             home::Act::Prepare(_) => "init_applying",
             home::Act::Preview | home::Act::Export(..) => "bundle_exporting",
             home::Act::Import(_) => "bundle_importing",
-            home::Act::Visit(_) | home::Act::Begin | home::Act::Go(_) => return,
+            home::Act::Visit(_) | home::Act::Begin | home::Act::Go(_) | home::Act::Land(_) => return,
         };
         page.home.wait(what);
         self.act(About::Home(name.clone(), what), move |home| match act {
@@ -836,7 +867,7 @@ impl Window {
             home::Act::Preview => acts::preview(home, &name),
             home::Act::Export(left_out, owner) => acts::pack(home, &name, &left_out, owner),
             home::Act::Import(owner) => acts::unpack(home, &name, owner),
-            home::Act::Visit(_) | home::Act::Begin | home::Act::Go(_) => Ok(Reply::Done),
+            home::Act::Visit(_) | home::Act::Begin | home::Act::Go(_) | home::Act::Land(_) => Ok(Reply::Done),
         });
     }
 
@@ -1176,6 +1207,9 @@ impl Window {
         match act {
             Some(project::Act::Change(change)) => self.change(&project, change),
             Some(project::Act::File(chat, away)) => self.put(&chat, away),
+            Some(project::Act::Home(home::Act::Land(land::Act::Ask(question)))) => {
+                self.start_chat_with(&ui.ctx().clone(), &project, shown, question);
+            }
             Some(project::Act::Home(act)) => self.at_home(&project, act),
             Some(project::Act::Visit(session)) => self.visit(&project, &session),
             Some(project::Act::Begin) => self.start_chat(&ui.ctx().clone(), &project, shown),
@@ -1660,6 +1694,10 @@ fn icon() -> Arc<IconData> {
     }
     Arc::new(IconData { rgba, width: SIZE, height: SIZE })
 }
+
+#[cfg(test)]
+#[path = "picture.rs"]
+mod picture;
 
 #[cfg(test)]
 mod tests {

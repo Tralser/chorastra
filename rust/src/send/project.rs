@@ -132,6 +132,8 @@ pub struct Knowledge {
     pub text: String,
     /// Which lines of which files, for the record.
     pub excerpts: Vec<Value>,
+    /// Whether some of it is code of the folder of the project.
+    pub has_code: bool,
 }
 
 struct Excerpt {
@@ -153,8 +155,21 @@ pub fn knowledge(session: &Session, home: &Path, project: &str, question: &str, 
     knowledge_checked(session, home, project, question, active_paths).ok()
 }
 
-/// Checked version of `knowledge` that propagates symlink refusals from `knowledge_folder_checked`.
+/// Checked version of `knowledge` that propagates symlink refusals from `knowledge_folder_checked`. The code of the folder
+/// of the project goes after the files that the user gave it.
 pub fn knowledge_checked(session: &Session, home: &Path, project: &str, question: &str, active_paths: &[String]) -> Answer<Knowledge> {
+    let mut out = given_checked(session, home, project, question, active_paths)?;
+    if let Some(found) = crate::atlas::about(home, project, question)? {
+        let between = if out.text.is_empty() { "" } else { "\n\n" };
+        out.text = format!("{}{between}{}", out.text, found.text);
+        out.has_code = !found.excerpts.is_empty();
+        out.excerpts.extend(found.excerpts);
+    }
+    Ok(out)
+}
+
+/// What the files that the user gave to a project have to say about a question.
+fn given_checked(session: &Session, home: &Path, project: &str, question: &str, active_paths: &[String]) -> Answer<Knowledge> {
     let budget = match session.settings.get("knowledge_char_budget") {
         None => 4000.0,
         Some(v) => v.as_f64().or_unexpected()?,
@@ -208,7 +223,7 @@ pub fn knowledge_checked(session: &Session, home: &Path, project: &str, question
     found.sort_by(|a, b| (&a.file, a.first).cmp(&(&b.file, b.first)));
     let shown: Vec<String> = found.iter().map(Excerpt::show).collect();
     let record = |excerpt: &Excerpt| json!({"nombre": excerpt.file, "ini": excerpt.first, "fin": excerpt.last, "puntos": excerpt.score});
-    Ok(Knowledge { text: format!("{EXCERPTS}\n\n{}", shown.join("\n\n")), excerpts: found.iter().map(record).collect() })
+    Ok(Knowledge { text: format!("{EXCERPTS}\n\n{}", shown.join("\n\n")), excerpts: found.iter().map(record).collect(), has_code: false })
 }
 
 /// Extract an optional glob scope directive from the first five lines and return `(patterns, cleaned_text)`.

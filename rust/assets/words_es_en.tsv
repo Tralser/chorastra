@@ -1,0 +1,529 @@
+abrir	open
+acceso	access login
+aceptar	accept approve
+acortar	shorten truncate trim
+actividad	activity
+actual	current
+actualizar	update refresh upgrade
+adaptar	adapt fit
+adjuntar	attach attachment
+advertencia	warning
+agente	agent
+agregar	add append
+aguja	needle pointer
+ahorrar	save reduce
+aislar	isolate sandbox
+ajustar	adjust settings fit wrap
+alerta	alert warning
+alinear	align
+almacenar	store storage cache
+alto	height high
+ancho	width wide
+animar	animate animation
+anotar	note annotate
+anterior	previous before
+apagar	off disable shutdown stop
+aparecer	appear show display
+aplicar	apply
+aprobar	approve approval
+archivar	archive
+archivo	file
+arrancar	start launch boot
+arrastrar	drag
+arreglar	fix repair
+asignar	assign allocate
+asistente	assistant wizard setup
+atajo	shortcut hotkey
+aumentar	increase grow
+autor	author owner
+aviso	notice notification alert
+ayuda	help
+azar	random
+azul	blue
+añadir	add append insert
+barra	bar
+base	base database
+basura	trash garbage
+bloque	block
+bloquear	block lock
+bolsa	bag cart
+borde	border edge
+borrado	delete remove clear
+borrador	draft
+borrar	delete remove erase clear
+botón	button
+brillo	brightness glow
+buscar	search find lookup
+búsqueda	search query
+cabecera	header head
+cadena	string chain
+caja	box
+calcular	compute calculate
+calendario	calendar
+calidad	quality
+cambiar	change switch modify
+cambio	change diff modify edit
+camino	path route
+campo	field
+canal	channel
+cancelar	cancel abort
+cantidad	amount count quantity
+capa	layer
+capital	uppercase
+capturar	capture catch
+cargar	load upload charge
+carpeta	folder directory
+carrito	cart
+carácter	character char
+cerrar	close shut
+certificado	certificate tls
+cielo	sky theme
+cifrar	encrypt cipher crypto
+cita	quote citation
+clase	class kind
+clave	key password secret
+clic	click
+cliente	client customer
+cola	queue tail
+colgar	hang stuck
+colocar	place put layout
+color	color colour
+columna	column
+comando	command
+comentario	comment
+comenzar	start begin
+comparar	compare
+compartir	share
+compilar	compile build
+completar	complete
+componer	compose
+comprar	buy purchase order
+comprimir	compress zip
+comprobar	check verify validate
+conectar	connect connection
+conexión	connection
+configuración	config settings
+configurar	configure config settings setup
+confirmar	confirm
+conflicto	conflict
+conjunto	set
+consejo	council advice tip
+conservar	keep retain preserve
+consola	console terminal
+consulta	query
+consumo	usage consumption
+contar	count
+contenido	content body
+contexto	context
+contraseña	password credential secret
+controlar	control handle
+conversación	conversation chat session
+convertir	convert transform parse
+copia	copy backup clone
+copiar	copy clone
+corregir	fix correct
+correo	mail email
+cortar	cut trim truncate split
+costar	cost price
+crear	create new make
+credencial	credential secret
+cuenta	account count
+cuota	quota limit
+cursor	cursor caret
+código	code
+dato	data
+dañar	corrupt damage broken
+deber	must
+decidir	decide choose
+decodificar	decode
+defecto	default
+dejar	leave let handoff
+delegar	delegate
+demora	delay timeout
+dependencia	dependency
+depurar	debug
+derecha	right
+desactivar	disable off
+descargar	download
+descartar	discard reject
+descomprimir	decompress inflate unzip
+desconectar	disconnect
+desde	from since
+deshacer	undo revert rollback
+deslizar	scroll slide slider
+despertar	wake
+desplazar	scroll move offset
+desplegar	deploy expand dropdown
+detectar	detect
+detener	stop halt
+dibujar	draw paint render
+diferencia	diff difference
+dinero	money amount
+dirección	address direction url
+disco	disk
+diseño	design layout
+disponible	available
+dispositivo	device
+dividir	split divide
+doble	double
+documento	document doc
+duelo	duel
+dueño	owner
+duración	duration time
+día	day date
+editar	edit
+ejecutar	run execute
+ejemplo	example sample
+elegir	choose select pick
+elemento	item element
+eliminar	delete remove drop
+empaquetar	pack bundle package
+empezar	start begin
+encargo	task job
+encender	on enable start
+encontrar	find found
+enlace	link url
+entender	understand parse
+entrada	input entry
+enviar	send submit
+equipo	team computer
+error	error failure
+escoger	pick choose
+escribir	write type
+escritorio	desktop
+escritura	write
+esfuerzo	effort
+espacio	space
+espera	wait delay
+esperar	wait timeout
+estado	state status
+estilo	style
+estimar	estimate
+estrella	star
+etiqueta	label tag
+evento	event
+evitar	avoid prevent skip
+examinar	examine inspect
+excluir	exclude ignore
+existir	exist
+expirar	expire
+explicar	explain describe
+exportar	export
+extraer	extract
+fallar	fail error
+fallo	failure error bug
+fecha	date
+ficha	card brief
+fila	row
+filtro	filter
+firma	signature sign
+flecha	arrow
+flotante	floating
+fondo	background bottom
+forma	shape form
+formato	format
+formulario	form
+foto	photo image
+fracaso	failure
+fuente	font source
+función	function
+fusionar	merge combine synthesize
+ganar	win gain
+gastar	spend usage consume
+gasto	usage spend cost expense
+gesto	gesture
+girar	rotate turn
+grabar	record save
+grande	large big
+gratis	free
+grupo	group
+gráfico	chart graph graphics
+guardar	save store keep persist
+guion	script
+hablar	speak voice speech
+hallar	find
+herramienta	tool
+hilo	thread
+historial	history
+hoja	sheet page
+hora	hour time clock
+horario	schedule timezone
+huso	timezone
+icono	icon
+identidad	identity auth
+idioma	language locale
+imagen	image picture
+impedir	prevent block guard
+importar	import
+imprimir	print
+incluir	include
+informe	report
+iniciar	start init
+inicio	home start
+insertar	insert
+instalar	install installer setup
+instrucción	instruction prompt
+intentar	try attempt retry
+intento	attempt retry
+interfaz	interface ui
+interrumpir	interrupt abort
+invitar	invite
+izquierda	left
+juego	game
+jugador	player
+juntar	join merge
+lanzar	launch throw spawn
+lateral	side sidebar
+lector	reader
+lectura	read
+leer	read load
+lengua	language
+lento	slow
+letra	letter font
+liberar	release free
+limpiar	clean clear
+lista	list
+listo	ready done
+llamar	call invoke
+llave	key brace
+llegar	arrive receive
+llenar	fill full
+local	local
+luna	moon
+luz	light
+límite	limit cap
+línea	line
+mandar	send
+manejar	handle manage
+mapa	map
+marca	mark brand
+marcar	mark flag
+mayúscula	uppercase capital
+medio	half middle
+medir	measure
+mejorar	improve
+memoria	memory
+mensaje	message
+menú	menu
+mes	month
+mezclar	mix merge blend
+mitad	half
+modelo	model
+modo	mode
+moneda	currency coin
+mostrar	show display render
+motor	engine
+mover	move
+muestra	sample
+multa	penalty
+máximo	max maximum
+mínimo	min minimum
+navegador	browser
+navegar	navigate browse
+negrita	bold
+nivel	level
+nombre	name
+nota	note
+noticia	news
+nube	cloud
+nuevo	new
+número	number
+objetivo	goal target objective
+obtener	get fetch
+ocultar	hide hidden
+ocupar	busy occupy
+oferta	offer
+olvidar	forget
+opción	option choice
+opinión	review
+orden	order sort command
+ordenar	sort order
+origen	origin source
+oscuro	dark
+padre	parent
+pagar	pay payment
+pago	payment paid
+palabra	word
+panel	panel pane
+pantalla	screen display
+papelera	trash
+paquete	package packet bundle
+parar	stop
+pared	wall
+parte	part piece
+partir	split
+paso	step
+pedido	order request
+pedir	ask request
+pegar	paste
+peligro	danger risk
+pendiente	pending slope
+pequeño	small
+perder	lose loss
+permiso	permission
+permitir	allow
+persona	person user personal
+personal	personal private
+pestaña	tab
+petición	request
+pieza	piece part
+pintar	paint draw color
+plan	plan subscription
+plantilla	template
+plazo	deadline
+poner	put set
+portada	cover home
+portapapeles	clipboard
+precio	price cost pricing
+pregunta	question ask prompt
+prevenir	prevent
+principal	main
+prioridad	priority
+privado	private
+probar	test try
+problema	problem issue
+proceso	process
+producto	product
+programa	program app
+programar	schedule program
+progreso	progress
+prohibir	forbid deny
+prometer	promise
+propio	own
+proteger	protect guard security
+proveedor	provider vendor
+proyecto	project
+prueba	test
+próximo	next
+publicar	publish release
+puerto	port
+puntero	pointer
+punto	point dot
+página	page
+quedar	remain left remaining
+quitar	remove strip
+rama	branch
+ratón	mouse
+razón	reason
+recargar	reload refresh
+rechazar	reject refuse deny
+recibir	receive
+reciente	recent
+reconocer	recognize detect
+recordar	remember memory remind
+recorrer	walk iterate traverse
+recortar	crop trim truncate clip
+recuadro	frame rectangle
+recuperar	recover restore
+red	network net
+reducir	reduce shrink
+reemplazar	replace
+registrar	register log record
+registro	log record registry
+regla	rule
+reiniciar	restart reset
+relación	relation ratio
+rellenar	fill padding
+reloj	clock
+rendimiento	performance
+reparar	repair fix
+reparto	split dispatch
+repetir	repeat retry duplicate
+reproducir	play
+requisito	requirement
+reserva	reservation booking
+respaldo	backup fallback
+responder	answer reply respond
+respuesta	answer response reply
+restante	remaining left
+restaurar	restore
+resto	rest remaining remainder
+resultado	result outcome
+resumen	summary
+resumir	summarize summary compact
+retomar	resume
+revisar	review check audit
+revisión	review
+ritmo	pace rate rhythm
+rojo	red
+romano	roman numerals
+romper	break
+ruta	path route
+rápido	fast quick
+saber	know
+sacar	take extract
+salida	output exit
+saltar	skip jump
+salud	health
+secreto	secret
+seguir	follow continue
+seguridad	security safety
+seleccionar	select
+selección	selection
+semana	week
+sensor	sensor
+separar	separate split
+servicio	service
+servidor	server
+sesión	session
+señal	signal
+siguiente	next
+silencio	silence mute
+sincronizar	sync synchronize
+sistema	system
+sitio	site place
+sobrar	left excess
+soltar	drop release
+sombra	shadow
+sonar	sound play ring
+sonido	sound audio
+subir	upload raise
+suma	sum total
+suscripción	subscription plan
+sustituir	replace substitute
+símbolo	symbol
+tabla	table
+tamaño	size
+tarea	task job
+tarjeta	card
+tecla	key
+teclado	keyboard key
+tejido	mesh
+teléfono	phone
+tema	theme topic
+temporal	temporary temp
+terminar	finish end done
+texto	text
+tiempo	time
+tienda	shop store
+tipo	type kind
+tocar	touch
+tomar	take
+trabajo	work job task
+traducir	translate locale messages
+transparente	transparent alpha
+tubería	pipe pipeline
+título	title heading
+unir	join merge
+usar	use
+uso	usage use
+usuario	user
+vaciar	clear empty
+vacío	empty
+validar	validate
+valor	value
+varios	several multiple many
+velocidad	speed velocity
+venta	sale
+ventana	window
+ver	view see show
+verificar	verify check
+versión	version
+viejo	old stale
+vigilar	watch monitor
+visor	viewer
+vista	view preview
+volver	return back
+voz	voice speech
+índice	index
+último	last latest

@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use crate::code;
 use crate::context::tracked;
 use crate::json::{nonfinite_repr, parse_python_json};
 use crate::outcome::{Answer, OrUnexpected};
@@ -14,7 +15,10 @@ use crate::send::files::{Rules, git, real};
 use crate::source::{Outline, outline};
 use crate::text::{expand_tabs, first, is_space, length, lines};
 
-const TEXTS: [&str; 13] = [".py", ".md", ".json", ".toml", ".txt", ".yml", ".yaml", ".js", ".ts", ".ps1", ".sh", ".cfg", ".ini"];
+const TEXTS: [&str; 20] = [
+    ".py", ".md", ".json", ".toml", ".txt", ".yml", ".yaml", ".cfg", ".ini", ".html", ".css", ".sql", ".xml", ".csv", ".rb", ".lua",
+    ".bat", ".cmd", ".iss", ".svg",
+];
 const FILE_MAX: u64 = 2_000_000;
 const SYMBOLS: usize = 14;
 
@@ -50,8 +54,8 @@ pub fn map(rules: &Rules, folder: &Path) -> Answer<String> {
         let ending = ending(name);
         let size = path.metadata().or_unexpected()?.len();
         let is_small = (ending.is_empty() || name.starts_with('.')) && size < 65_536;
-        if !(TEXTS.contains(&ending.to_lowercase().as_str()) || is_small) || size > FILE_MAX {
-            out.push(format!("- {name} (binario o grande, {size} B)"));
+        if !(TEXTS.contains(&ending.to_lowercase().as_str()) || code::is_known(name) || is_small) || size > FILE_MAX {
+            out.push(format!("- {name} (binary or large, {size} B)"));
             continue;
         }
         let Ok(text) = String::from_utf8(std::fs::read(&path).or_unexpected()?) else {
@@ -60,8 +64,10 @@ pub fn map(rules: &Rules, folder: &Path) -> Answer<String> {
         };
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
         let (purpose, symbols) = describe(ending, &text);
-        let purpose = if purpose.is_empty() { "s/d" } else { first(&purpose, 110) };
-        let mut line = format!("- {name} ({}) — {purpose}", lines(&text).len());
+        let mut line = format!("- {name} ({})", lines(&text).len());
+        if !purpose.is_empty() {
+            line += &format!(" — {}", first(&purpose, 110));
+        }
         if !symbols.is_empty() {
             line += &format!(" · {}", symbols[..symbols.len().min(SYMBOLS)].join(", "));
             if symbols.len() > SYMBOLS {
@@ -74,13 +80,13 @@ pub fn map(rules: &Rules, folder: &Path) -> Answer<String> {
 }
 
 /// The last part of a name from its point. Points at the start do not count.
-fn ending(name: &str) -> &str {
+pub fn ending(name: &str) -> &str {
     let name = name.trim_start_matches('.');
     name.rfind('.').map_or("", |at| &name[at..])
 }
 
 /// What a file is for, and its parts.
-fn describe(ending: &str, text: &str) -> (String, Vec<String>) {
+pub fn describe(ending: &str, text: &str) -> (String, Vec<String>) {
     let title = |line: &str| line.trim_start_matches(['#', ' ']).trim_matches(is_space).to_owned();
     match ending {
         ".py" => match outline(text) {
@@ -97,8 +103,19 @@ fn describe(ending: &str, text: &str) -> (String, Vec<String>) {
             (purpose, parts.take(12).map(|(n, line)| format!("{}:{}", title(line), n + 1)).collect())
         }
         ".json" => (summary(text), Vec::new()),
+        _ if code::is_known(ending) => (opening(text), code::outline(ending, text)),
         _ => (lines(text).first().map(|line| first(line.trim_matches(is_space), 80).to_owned()).unwrap_or_default(), Vec::new()),
     }
+}
+
+/// What the comment at the start of a file says of it.
+fn opening(text: &str) -> String {
+    let said =
+        lines(text).into_iter().map(|line| line.trim_matches(is_space)).filter(|line| !line.is_empty() && !line.starts_with("#!")).take(4);
+    let about = said.take_while(|line| ["//", "/*", "*", "#", "<!--"].iter().any(|mark| line.starts_with(mark)));
+    let bare = about
+        .map(|line| line.trim_start_matches(['/', '*', '#', '!', '<', '-']).trim_end_matches(['*', '/', '-', '>']).trim_matches(is_space));
+    bare.into_iter().find(|line| !line.is_empty()).unwrap_or_default().to_owned()
 }
 
 /// The first names of a JSON file, or how much it has.

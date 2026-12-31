@@ -423,7 +423,7 @@ impl Job<'_> {
             ) {
                 Ok(call) => {
                     let one = Task { id: task, home: self.home, prompt: &prompt, patience: ATTEMPT, texts: self.session.texts };
-                    run::all(&one, &[Attempt { id: &attempt, client: &self.client, call }]);
+                    run::all(&one, &[Attempt { id: &attempt, client: &self.client, call, rounds: None }]);
                 }
                 Err(stop) => run::fail_admission(db, task, &attempt, stop.why(self.session.texts)),
             }

@@ -93,7 +93,7 @@ pub fn generate(
     let timeout_s = session.settings.get("timeout_s").and_then(Value::as_f64).unwrap_or(600.0).clamp(0.001, MAX_TIMEOUT_S);
     let patience = Duration::from_secs_f64(timeout_s);
     let task = Task { id: &tid, home, prompt: &prepared.prompt, patience, texts };
-    let running_attempt = [Attempt { id: &ids[0], client: &client, call }];
+    let running_attempt = [Attempt { id: &ids[0], client: &client, call, rounds: None }];
     run::all(&task, &running_attempt);
 
     let draft = match read_draft(&session.db, &tid) {

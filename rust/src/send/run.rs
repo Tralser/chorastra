@@ -10,11 +10,12 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
-use super::client::{Call, Client};
+use super::client::{self, Call, Client};
 use super::guard::attempt_environment;
 use super::process::{self, Started};
+use super::rounds::{self, Rounds};
 use super::store::{self, Claim, Outcome};
 use crate::config;
 use crate::db::{Db, Error};
@@ -39,6 +40,8 @@ pub struct Attempt<'a> {
     pub id: &'a str,
     pub client: &'a Client,
     pub call: Call,
+    /// What it can ask to see, if it can.
+    pub rounds: Option<&'a Rounds<'a>>,
 }
 
 /// The folder with what a client wrote.
@@ -94,29 +97,128 @@ fn one(db: &Db, task: &Task, attempt: &Attempt) -> Result<(), Trouble> {
     }
     let folder = folder(task.home, attempt.id);
     create_private_folder(&folder)?;
-    write(&folder, "argv.json", &without_message(&attempt.call, task.prompt))?;
-    let mut command = Command::new(&attempt.call.program);
-    command.args(&attempt.call.args).env_clear().envs(attempt_environment(&attempt.call.env, task.id, attempt.id));
-    command
-        .current_dir(attempt.call.folder.as_ref().unwrap_or(&folder))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    let begun = Instant::now();
+    let mut asked: Vec<Value> = Vec::new();
+    let mut spent: Vec<Map<String, Value>> = Vec::new();
+    let mut next: Option<Call> = None;
+    // What the conversation had spent before each call, as its client tells it.
+    let mut told: Option<Map<String, Value>> = None;
+    let mut outcome = loop {
+        let call = next.as_ref().unwrap_or(&attempt.call);
+        let patience = task.patience.saturating_sub(begun.elapsed());
+        let outcome = match once(db, task, attempt, call, &folder, patience)? {
+            Ok(mut outcome) => {
+                if let Some(lighter) = Client::without_unknown(call, outcome.error.as_deref().unwrap_or_default()) {
+                    next = Some(lighter);
+                    continue;
+                }
+                if attempt.client.provider.client == Some("codex") && call.args.iter().any(|arg| arg == "resume") {
+                    let before = match told.take() {
+                        Some(before) => Some(before),
+                        None => outcome.native_id.as_deref().map(|id| store::spent_by(db, id)).transpose()?.flatten(),
+                    };
+                    told = outcome.usage.get("raw").and_then(Value::as_object).cloned();
+                    without_before(&mut outcome.usage, before.as_ref());
+                } else {
+                    told = outcome.usage.get("raw").and_then(Value::as_object).cloned();
+                }
+                outcome
+            }
+            Err(stopped) => return close(with_spent(stopped, &spent)),
+        };
+        let answer = outcome.output.as_deref().filter(|_| outcome.status == "succeeded" && asked.len() < rounds::MOST);
+        // Until the next call starts, this program is the one that answers for it.
+        if attempt.rounds.is_some() && answer.is_some_and(rounds::is_request) {
+            store::running(db, task.id, attempt.id, std::process::id())?;
+        }
+        let Some((call, things)) =
+            attempt.rounds.zip(answer).and_then(|(rounds, answer)| rounds.next(answer, outcome.native_id.as_deref(), asked.len() + 1))
+        else {
+            break outcome;
+        };
+        spent.push(outcome.usage);
+        asked.push(things);
+        store::add_to_meta(db, task.id, "ask.more", "code_rounds", &asked.clone().into())?;
+        next = Some(call);
+    };
+    outcome = with_spent(outcome, &spent);
+    let limited = (outcome.status == "rate_limited" && !attempt.client.is_simulated()).then(|| outcome.error.clone().unwrap_or_default());
+    close(outcome)?;
+    if let Some(error) = limited {
+        store::observe_limit(db, &attempt.client.provider.name, attempt.id, &error.chars().take(500).collect::<String>())?;
+    }
+    Ok(())
+}
+
+/// Codex tells what the whole conversation has spent. This leaves what the last message did.
+fn without_before(usage: &mut Map<String, Value>, before: Option<&Map<String, Value>>) {
+    let Some(before) = before else { return };
+    let was = |name: &str| before.get(name).and_then(Value::as_i64).unwrap_or_default();
+    let names = [
+        ("input_total", "input_tokens"),
+        ("input_cached", "cached_input_tokens"),
+        ("cache_write", "cache_write_input_tokens"),
+        ("output", "output_tokens"),
+        ("reasoning", "reasoning_output_tokens"),
+    ];
+    let now = |usage: &Map<String, Value>, name: &str| usage.get(name).and_then(Value::as_i64);
+    // A version that tells only what is new would say less than before.
+    if names.iter().any(|(name, raw)| now(usage, name).is_some_and(|now| now < was(raw))) {
+        return;
+    }
+    for (name, raw) in names {
+        if let Some(all) = now(usage, name) {
+            usage.insert(name.into(), (all - was(raw)).into());
+        }
+    }
+    if let (Some(all), Some(cached)) = (now(usage, "input_total"), now(usage, "input_cached")) {
+        usage.insert("input_uncached".into(), (all - cached).into());
+    }
+}
+
+/// The outcome of the last call with what the ones before it spent.
+fn with_spent(mut outcome: Outcome, spent: &[Map<String, Value>]) -> Outcome {
+    for (name, value) in spent.iter().flatten().filter(|(_, value)| value.is_number()) {
+        let sum = match (value.as_i64(), outcome.usage.get(name).map_or(Some(0), Value::as_i64)) {
+            (Some(one), Some(other)) => Value::from(one + other),
+            _ => Value::from(value.as_f64().unwrap_or_default() + outcome.usage.get(name).and_then(Value::as_f64).unwrap_or_default()),
+        };
+        outcome.usage.insert(name.clone(), sum);
+    }
+    outcome
+}
+
+/// Call a client once. An outcome apart when it could not start or did not end by itself.
+fn once(
+    db: &Db,
+    task: &Task,
+    attempt: &Attempt,
+    call: &Call,
+    folder: &Path,
+    patience: Duration,
+) -> Result<Result<Outcome, Outcome>, Trouble> {
+    write(folder, "argv.json", &without_message(call, task.prompt))?;
+    if call.args.iter().any(|arg| arg.contains(client::CHAT_RULES)) {
+        write(folder, client::CHAT_RULES, include_str!("../../assets/chat_rules.md"))?;
+    }
+    let mut command = Command::new(&call.program);
+    command.args(&call.args).env_clear().envs(attempt_environment(&call.env, task.id, attempt.id));
+    command.current_dir(call.folder.as_deref().unwrap_or(folder)).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut started = match process::start(&mut command, true) {
         Ok(started) => started,
-        Err(error) => return close(Outcome::failed("unavailable", error.to_string())),
+        Err(error) => return Ok(Err(Outcome::failed("unavailable", error.to_string()))),
     };
-    let ended = follow(db, task, attempt, &folder, &mut started);
+    let ended = follow(db, task, attempt.id, call, folder, patience, &mut started);
     if ended.is_err() {
         started.end();
     }
     let Ended { output, errors, code, stopped } = ended?;
-    write(&folder, "stdout.txt", &output)?;
-    write(&folder, "stderr.txt", &errors)?;
+    write(folder, "stdout.txt", &output)?;
+    write(folder, "stderr.txt", &errors)?;
     if let Some(reason) = stopped {
         let fields = [("reason", reason), ("pid", &started.child.id().to_string()), ("detail", &errors)];
         let error = task.texts.with("err_attempt_stopped", &fields).chars().take(2000).collect();
-        return close(Outcome { status: reason, exit_code: code, ..Outcome::failed(reason, error) });
+        return Ok(Err(Outcome { status: reason, exit_code: code, ..Outcome::failed(reason, error) }));
     }
     let client = attempt.client;
     let (mut outcome, readings) = client.read(&output, &errors, code.unwrap_or(-1), task.texts.get("err_empty_output"));
@@ -126,12 +228,7 @@ fn one(db: &Db, task: &Task, attempt: &Attempt) -> Result<(), Trouble> {
             store::observe(db, &client.provider.account, &format!("{} rate_limit_event", client.provider.name), reading)?;
         }
     }
-    let limited = (outcome.status == "rate_limited" && !client.is_simulated()).then(|| outcome.error.clone().unwrap_or_default());
-    close(outcome)?;
-    if let Some(error) = limited {
-        store::observe_limit(db, &client.provider.name, attempt.id, &error.chars().take(500).collect::<String>())?;
-    }
-    Ok(())
+    Ok(Ok(outcome))
 }
 
 struct Ended {
@@ -144,14 +241,22 @@ struct Ended {
 
 /// Let the program run until it ends and closes what it writes to, or until it has to be stopped. A program that it
 /// left behind with its output open counts as part of it.
-fn follow(db: &Db, task: &Task, attempt: &Attempt, folder: &Path, started: &mut Started) -> Result<Ended, Trouble> {
-    store::running(db, task.id, attempt.id, started.child.id())?;
+fn follow(
+    db: &Db,
+    task: &Task,
+    attempt: &str,
+    call: &Call,
+    folder: &Path,
+    patience: Duration,
+    started: &mut Started,
+) -> Result<Ended, Trouble> {
+    store::running(db, task.id, attempt, started.child.id())?;
     if !started.resume() {
         return Err(Trouble(task.texts.get("err_resume").into()));
     }
     if let Some(mut input) = started.child.stdin.take() {
         // The program may never read it, and that must not stop this one.
-        let message = attempt.call.input.clone().unwrap_or_default();
+        let message = call.input.clone().unwrap_or_default();
         std::thread::spawn(move || input.write_all(message.as_bytes()));
     }
     let (output, errors) = (Arc::new(Mutex::new(String::new())), Arc::new(Mutex::new(String::new())));
@@ -160,7 +265,7 @@ fn follow(db: &Db, task: &Task, attempt: &Attempt, folder: &Path, started: &mut 
     read_aside(started.child.stdout.take(), Arc::clone(&output), Some(live), tell.clone());
     read_aside(started.child.stderr.take(), Arc::clone(&errors), None, tell);
     let (begun, mut looked, mut open, mut stopped, mut status) = (Instant::now(), Instant::now(), 2, None, None);
-    if task.patience.is_zero() {
+    if patience.is_zero() {
         stopped = Some("timeout");
         started.end();
     }
@@ -181,7 +286,7 @@ fn follow(db: &Db, task: &Task, attempt: &Attempt, folder: &Path, started: &mut 
         looked = Instant::now();
         if INTERRUPTED.load(Ordering::Relaxed) || store::cancel_requested(db, task.id) {
             stopped = Some("cancelled");
-        } else if begun.elapsed() > task.patience {
+        } else if begun.elapsed() > patience {
             stopped = Some("timeout");
         }
         if stopped.is_some() {
@@ -268,7 +373,22 @@ fn write(folder: &Path, name: &str, text: &str) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
+
+    #[test]
+    fn only_what_the_last_message_spent_counts() {
+        let map = |value: Value| value.as_object().unwrap().clone();
+        let told = json!({"input_total": 300, "input_cached": 180, "input_uncached": 120, "output": 25});
+        let mut usage = map(told.clone());
+        without_before(&mut usage, Some(&map(json!({"input_tokens": 100, "cached_input_tokens": 40, "output_tokens": 5}))));
+        assert_eq!(Value::Object(usage), json!({"input_total": 200, "input_cached": 140, "input_uncached": 60, "output": 20}));
+        // Less than before: this version of the client only tells what is new.
+        let mut usage = map(told.clone());
+        without_before(&mut usage, Some(&map(json!({"input_tokens": 100, "output_tokens": 50}))));
+        assert_eq!(Value::Object(usage), told);
+    }
 
     #[test]
     fn the_recorded_command_has_no_message() {

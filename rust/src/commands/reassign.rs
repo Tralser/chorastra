@@ -139,7 +139,7 @@ fn reassign_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes)
     match call_res {
         Ok(call) => {
             let theme = Theme::for_stderr(plain);
-            let running = [Attempt { id: &new, client: &client, call }];
+            let running = [Attempt { id: &new, client: &client, call, rounds: None }];
             let progress = Progress {
                 theme: &theme,
                 texts,

@@ -98,6 +98,7 @@ And around them:
 | Area | What you get |
 |---|---|
 | **Context you can see** | Before sending, a breakdown shows what is attached (instructions, memory, files, history) and how many tokens each part weighs. Remove any part with one click. |
+| **A folder it understands** | Chorastra reads the folder of a project on your computer and shows what it is, its parts and how to run it. Each question then carries only the lines it needs, and the model can ask for more. It works without a local model, and better with one. |
 | **Quick mentions** | Type `@diff`, `@staged`, `@file` or `@map` in the composer to attach exactly that, resolved locally at zero tokens. |
 | **Project memory** | A living brief, notes, decisions and knowledge files per project, shared by every model. Export or import a whole project as one bundle, including its saved templates. |
 | **Today** | One page for all your projects: plans to approve, changes to review, duels to decide and answers that failed, with what is working now and which models answered in the last two weeks. |
@@ -138,7 +139,7 @@ calls as reported input tokens minus the estimated prompt:
 |---|---:|---:|
 | Local models | ~0 | 30 |
 | Claude | ~2,000 | 2 |
-| Codex | ~8,700 | 9 |
+| Codex | ~2,600 | 4 |
 | Gemini, through Antigravity | ~13,300 | 49 |
 
 These are medians from one machine in December 2026. Some samples are small, and clients change. Run
@@ -150,6 +151,11 @@ in one message, Chorastra asks for the whole edit in a single call and applies i
 same small edits, all of them correct, that took Claude from about 26,700 input tokens per task to 2,400, Gemini
 from about 65,600 to 14,600, and Codex, in a single trial, from about 46,400 to 9,000. Larger tasks still use the client's
 full agent.
+
+Questions about a project add up the same way. On five questions about this repository, Codex working by itself read
+539,000 input tokens; through Chorastra, which sent the lines that mattered and the ones Codex asked for, it read 132,000.
+Most of what a client reads by itself comes from its cache, which costs less, so the fair figure is smaller: counting cached
+tokens at a tenth, it is 39% less. The answers were comparable, and arrived in 7 to 20 seconds instead of 18 to 33.
 
 ## Quick start
 
@@ -290,6 +296,7 @@ Existing Spanish command aliases such as `agente`, `ajustes`, and `consumo` stil
 | `chorastra console` | Open the interactive terminal console (also opens when running `chorastra` in a terminal). `/` lists the commands, `Shift+Tab` changes mode, `@` mentions files, and `Esc` stops an answer |
 | `chorastra ask "…" -p auto` | Ask the best available model; repeat `-p` for a council |
 | `chorastra ask "…" -p codex --estimate` | Preview what a call would cost, without sending it |
+| `chorastra understand <folder> --project <name>` | Read a folder on your computer, so that questions of the project carry the code they need |
 | `chorastra agent <folder> "…" -p codex --mode edit` | Run an agent in an isolated copy of a folder |
 | `chorastra duel <folder> "…" -p claude -p agy` | Give several agents the same task and compare the results |
 | `chorastra changes <task>` / `apply <task>` | Review an agent's diff, then apply it |

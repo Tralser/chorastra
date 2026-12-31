@@ -47,6 +47,34 @@ static FOLDERS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
 /// The first folders end at a character of their own. After the others there must be one of these, or nothing.
 const FREE_END: usize = 3;
 
+/// A text without the secrets inside, with the same lines. Nothing when some may be left.
+pub fn without_secrets(text: &str) -> Option<String> {
+    const TAKEN: &str = "[...]";
+    let is_key = |line: &str| {
+        let bare = line.trim_matches(|ch: char| ch.is_whitespace() || "\"',\\".contains(ch));
+        bare.len() >= 16 && bare.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"+/=".contains(&byte))
+    };
+    let mut in_key = false;
+    let mut out: Vec<String> = Vec::new();
+    for line in text.split('\n') {
+        if let Some(at) = line.find("-----BEGIN ").filter(|&at| line[at..].contains("PRIVATE KEY")) {
+            in_key = true;
+            out.push(format!("{}{TAKEN}", &line[..at]));
+        } else if in_key && is_key(line) {
+            out.push(String::new());
+        } else {
+            in_key = in_key && line.trim().is_empty();
+            out.push(line.to_owned());
+        }
+    }
+    let mut out = out.join("\n");
+    for (kind, instead) in &*SECRETS {
+        let instead = if *instead == HIDDEN { TAKEN } else { "${1}[...]${3}" };
+        out = kind.replace_all(&out, instead).into_owned();
+    }
+    (!crate::send::files::has_secret(&out)).then_some(out)
+}
+
 fn ends(rest: &str) -> bool {
     rest.chars().next().is_none_or(|ch| crate::text::is_space(ch) || "/'\":;,)]".contains(ch))
 }
@@ -131,6 +159,18 @@ fn any_case(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_file_keeps_its_lines_without_its_secrets() {
+        let kind = "PRIVATE KEY";
+        let key = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC";
+        let text =
+            format!("a\nkey = \"-----BEGIN RSA {kind}-----\n{key}\n{key}\n-----END RSA {kind}-----\npassword = 'correcthorse'\nb = 1");
+        let clean = without_secrets(&text).unwrap();
+        assert!(!clean.contains("MII") && clean.contains("a\nkey = \"[...]") && clean.ends_with("password = '[...]'\nb = 1"), "{clean}");
+        assert_eq!(clean.lines().count(), text.lines().count());
+        assert_eq!(without_secrets("nothing here").as_deref(), Some("nothing here"));
+    }
 
     #[test]
     fn secrets_and_folders_are_taken_out() {

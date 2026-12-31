@@ -1962,6 +1962,93 @@
             }
           },
           {
+            "name": "understand",
+            "help_key": "cli_help_understand",
+            "parser": {
+              "prog": "chorastra understand",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "folder",
+                  "nargs": "?",
+                  "flags": [],
+                  "help_key": "cli_help_understand_folder",
+                  "metavar": "FOLDER"
+                },
+                {
+                  "kind": "store",
+                  "dest": "project",
+                  "nargs": "1",
+                  "flags": [
+                    "--project"
+                  ],
+                  "help_key": "cli_help_understand_project",
+                  "metavar": "NAME"
+                },
+                {
+                  "kind": "store",
+                  "dest": "question",
+                  "nargs": "1",
+                  "flags": [
+                    "--question"
+                  ],
+                  "help_key": "cli_help_understand_question",
+                  "metavar": "TEXT"
+                },
+                {
+                  "kind": "store",
+                  "dest": "model",
+                  "nargs": "1",
+                  "flags": [
+                    "--model"
+                  ],
+                  "help_key": "cli_help_understand_model",
+                  "metavar": "NAME"
+                },
+                {
+                  "kind": "store_true",
+                  "dest": "no_model",
+                  "nargs": "0",
+                  "flags": [
+                    "--no-model"
+                  ],
+                  "help_key": "cli_help_understand_no_model",
+                  "default": false
+                },
+                {
+                  "kind": "store_true",
+                  "dest": "stop",
+                  "nargs": "0",
+                  "flags": [
+                    "--stop"
+                  ],
+                  "help_key": "cli_help_understand_stop",
+                  "default": false
+                },
+                {
+                  "kind": "store_true",
+                  "dest": "json",
+                  "nargs": "0",
+                  "flags": [
+                    "--json"
+                  ],
+                  "help_key": "cli_help_understand_json",
+                  "default": false
+                }
+              ]
+            }
+          },
+          {
             "name": "usage",
             "help_key": "cli_help_usage",
             "parser": {

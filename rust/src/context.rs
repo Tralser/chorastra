@@ -9,11 +9,11 @@ use std::time::Duration;
 use regex::Regex;
 use serde_json::Value;
 
+use crate::code::{self, definitions};
 use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::plans;
 use crate::send::files::{FILE_MAX, Rules, git, git_command, real};
 use crate::send::quota::wait_for;
-use crate::source::definitions;
 use crate::text::{fold, is_blank, is_space, length, lines};
 
 /// The lines around a match that is not inside a function or a class.
@@ -207,7 +207,7 @@ fn names_in(text: &str) -> Vec<&str> {
     static NAME: LazyLock<Regex> = LazyLock::new(|| {
         let word = r"[\p{L}\p{N}_]";
         pattern(&format!(
-            r"\b(?:[A-Za-z_]{word}*_{word}*|[a-z]+[A-Z]{word}*|[A-Z][a-z]+[A-Z]{word}*|(?:{word}|-)+\.(?:py|md|json|js|ts|toml|ya?ml))\b"
+            r"\b(?:[A-Za-z_]{word}*_{word}*|[a-z]+[A-Z]{word}*|[A-Z][a-z]+[A-Z]{word}*|(?:{word}|-)+\.(?:py|md|json|jsx?|tsx?|toml|ya?ml|rs|go|java|cs|kt|swift|c|h|cpp|hpp|php|html|css|sql|ps1|sh))\b"
         ))
     });
     let quoted = QUOTED.captures_iter(text).filter_map(|found| Some(found.get(1)?.as_str()));
@@ -255,10 +255,10 @@ struct Symbol {
 
 fn index(rules: &Rules, repo: &Path) -> Answer<Vec<Symbol>> {
     let mut out = Vec::new();
-    for file in tracked(rules, repo)?.into_iter().filter(|file| file.ends_with(".py") && !is_test(file)) {
-        let Some(text) = std::fs::read(repo.join(file)).ok().and_then(|raw| String::from_utf8(raw).ok()) else { continue };
+    for file in tracked(rules, repo)?.into_iter().filter(|file| code::is_known(file) && !is_test(file)) {
+        let Some(text) = std::fs::read(repo.join(&file)).ok().and_then(|raw| String::from_utf8(raw).ok()) else { continue };
         let text = text.replace("\r\n", "\n").replace('\r', "\n");
-        for found in definitions(&text).into_iter().filter(|found| !found.name.starts_with("__")) {
+        for found in definitions(&file, &text).into_iter().filter(|found| !found.name.starts_with("__")) {
             let roots = words(&found.purpose, 4).iter().map(|word| root(word).to_owned()).collect();
             out.push(Symbol { name: found.name.to_owned(), parts: parts(found.name), roots });
         }
@@ -316,9 +316,10 @@ fn symbols(rules: &Rules, repo: &Path, request: &str) -> Answer<Vec<(String, usi
     Ok(if is_clear { ranked.into_iter().map(|(name, score, _)| (name.to_owned(), score)).collect() } else { Vec::new() })
 }
 
-fn is_test(path: &str) -> bool {
+pub fn is_test(path: &str) -> bool {
     let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
-    folders.split('/').any(|folder| folder == "tests") || name.starts_with("test_")
+    let is_named = name.starts_with("test_") || ["_test.", ".test.", ".spec."].iter().any(|mark| name.contains(mark));
+    is_named || folders.split('/').any(|folder| matches!(folder, "tests" | "test" | "__tests__"))
 }
 
 /// The files that Git follows.
@@ -391,9 +392,9 @@ pub fn choose(rules: &Rules, repo: &Path, terms: &[String], budget: usize) -> An
             if !known.contains_key(&path) {
                 let file = if tracked.contains(&path) { read(rules, repo, &path) } else { None };
                 let file = match file.map(|text| lines(&text).join("\n")) {
-                    Some(text) if path.ends_with(".py") => {
+                    Some(text) if code::is_known(&path) => {
                         let found =
-                            definitions(&text).into_iter().map(|one| (one.first_line, one.last_line, one.name.to_owned())).collect();
+                            definitions(&path, &text).into_iter().map(|one| (one.first_line, one.last_line, one.name.to_owned())).collect();
                         Some((text, found))
                     }
                     other => other.map(|text| (text, Vec::new())),

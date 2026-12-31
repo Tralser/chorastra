@@ -49,6 +49,42 @@ pub const CODEX_LEAN_ARGS: [&str; 14] = [
     "-c",
     "skills.include_instructions=false",
 ];
+/// The file with what Codex has to know for a chat, in the folder of the call.
+pub const CHAT_RULES: &str = "chat_rules.md";
+/// A question has everything it needs in the message, so Codex goes without what it takes to work on a folder. It is less than
+/// a third of what it sends by itself with each message.
+const CODEX_CHAT_ARGS: [&str; 30] = [
+    "-c",
+    "model_instructions_file=\"chat_rules.md\"",
+    "-c",
+    "include_permissions_instructions=false",
+    "-c",
+    "include_environment_context=false",
+    "-c",
+    "include_apps_instructions=false",
+    "-c",
+    "include_collaboration_mode_instructions=false",
+    "--disable",
+    "shell_tool",
+    "--disable",
+    "unified_exec",
+    "--disable",
+    "multi_agent",
+    "--disable",
+    "goals",
+    "--disable",
+    "view_image",
+    "--disable",
+    "image_generation",
+    "--disable",
+    "code_mode_host",
+    "--disable",
+    "browser_use",
+    "--disable",
+    "computer_use",
+    "--disable",
+    "in_app_browser",
+];
 /// Without it, Antigravity may try a tool, be denied and return an empty answer that is billed whole.
 const TEXT_ONLY: &str = "\n\n[Chorastra] Respond with text only. Do not call tools, run commands, or open files. \
                          Use the information in this message and state what is missing.";
@@ -524,7 +560,7 @@ impl Client {
                     };
                     tools_flags_checked(home, r, "codex", tools)?.0
                 };
-                let args = codex_args(model, effort, resume, lean, &tool_flags, images);
+                let args = codex_args(model, effort, resume, lean, lean && tools.is_empty(), &tool_flags, images);
                 Ok(Call {
                     program: executable_checked("codex", home)?,
                     args,
@@ -576,6 +612,23 @@ impl Client {
         }
     }
 
+    /// The same call without the setting that this version of the client does not know, when it stopped because of it.
+    pub fn without_unknown(call: &Call, errors: &str) -> Option<Call> {
+        let after = |mark: &str| errors.split_once(mark).map(|(_, rest)| rest.trim_start());
+        let is_name = |ch: char| ch.is_ascii_alphanumeric() || "._-".contains(ch);
+        let flag = after("Unknown feature flag:").map(|rest| rest.split(|ch| !is_name(ch)).next().unwrap_or_default());
+        let field = after("unknown configuration field `").and_then(|rest| rest.split('`').next());
+        let name = flag.or(field).filter(|name| !name.is_empty())?;
+        let is_it = |pair: &[String]| match pair {
+            [mark, value] if mark == "--disable" => value == name,
+            [mark, value] if mark == "-c" => value.split('=').next() == Some(name),
+            _ => false,
+        };
+        let at = call.args.windows(2).position(is_it)?;
+        let args = [&call.args[..at], &call.args[at + 2..]].concat();
+        Some(Call { args, program: call.program.clone(), input: call.input.clone(), env: call.env.clone(), folder: call.folder.clone() })
+    }
+
     /// What the client answered. The quota it reported on the way comes apart.
     pub fn read(&self, output: &str, errors: &str, code: i32, nothing: &str) -> (Outcome, Vec<Reading>) {
         match &self.kind {
@@ -605,6 +658,7 @@ fn codex_args(
     effort: Option<&str>,
     resume: Option<&str>,
     lean: bool,
+    is_chat: bool,
     tool_flags: &[String],
     images: &[Image],
 ) -> Vec<String> {
@@ -614,6 +668,12 @@ fn codex_args(
     if let Some(resume) = resume {
         add(&["exec", "resume", "--json", "--skip-git-repo-check", "--ignore-user-config"]);
         add(&tool_refs);
+        if lean {
+            add(&CODEX_LEAN_ARGS);
+        }
+        if is_chat {
+            add(&CODEX_CHAT_ARGS);
+        }
         add(&[resume, "-"]);
         return args;
     }
@@ -623,6 +683,9 @@ fn codex_args(
     add(&tool_refs);
     if lean {
         add(&CODEX_LEAN_ARGS);
+    }
+    if is_chat {
+        add(&CODEX_CHAT_ARGS);
     }
     if let Some(model) = model {
         add(&["-m", model]);
@@ -1058,7 +1121,7 @@ mod tests {
     #[test]
     fn codex_builds_arguments_and_parses_jsonl_events() {
         let off = vec!["-c".into(), "web_search=\"disabled\"".into()];
-        let args = codex_args(Some("gpt-5.4"), Some("max"), None, true, &off, &[]);
+        let args = codex_args(Some("gpt-5.4"), Some("max"), None, true, false, &off, &[]);
         assert!(args.starts_with(&[
             "exec".into(),
             "--json".into(),
@@ -1072,7 +1135,18 @@ mod tests {
         assert!(args.contains(&"agents.enabled=false".into()));
         assert_eq!(args.last().map(String::as_str), Some("-"));
 
-        let resumed = codex_args(None, None, Some("thr-1"), true, &off, &[]);
+        let chat = codex_args(None, None, Some("thr-1"), true, true, &off, &[]);
+        assert!(CODEX_LEAN_ARGS.iter().chain(&CODEX_CHAT_ARGS).all(|own| chat.iter().any(|arg| arg == own)));
+        let call = Call { program: "codex".into(), args: chat.clone(), input: None, env: Vec::new(), folder: None };
+        let flag = Client::without_unknown(&call, "Error: Unknown feature flag: goals\n").unwrap();
+        assert!(flag.args.len() + 2 == chat.len() && !flag.args.contains(&"goals".into()));
+        let field = "Error: unknown configuration field `include_apps_instructions` for -c/--config.";
+        assert_eq!(Client::without_unknown(&flag, field).unwrap().args.len() + 4, chat.len());
+        assert!(
+            Client::without_unknown(&call, "Unknown feature flag: other").is_none() && Client::without_unknown(&call, "HTTP 500").is_none()
+        );
+
+        let resumed = codex_args(None, None, Some("thr-1"), false, false, &off, &[]);
         assert_eq!(
             resumed,
             ["exec", "resume", "--json", "--skip-git-repo-check", "--ignore-user-config", "-c", "web_search=\"disabled\"", "thr-1", "-"]

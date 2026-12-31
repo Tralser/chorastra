@@ -31,6 +31,10 @@ impl Texts {
         self.entries.get(key).and_then(Value::as_str).unwrap_or_default()
     }
 
+    pub fn is_spanish(&self) -> bool {
+        self.spanish
+    }
+
     /// The singular or plural text for a number, which is also its `count` field.
     pub fn count(&self, key: &str, count: i64) -> String {
         self.count_with(key, count, &[])

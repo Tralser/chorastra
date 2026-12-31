@@ -76,6 +76,18 @@ pub fn ask(request: &Value, texts: &Texts, told: impl FnMut(&str)) -> Result<Val
     } else {
         body["stream_options"] = json!({"include_usage": true});
     }
+    // An answer with the form of a schema.
+    if request["schema"].is_object() {
+        let (schema, most) = (&request["schema"], &request["most"]);
+        if ollama {
+            body["format"] = schema.clone();
+            body["options"] = json!({"num_ctx": request["context"], "num_predict": most, "temperature": 0});
+        } else {
+            body["response_format"] = json!({"type": "json_schema", "json_schema": {"name": "answer", "strict": true, "schema": schema}});
+            body["max_tokens"] = most.clone();
+            body["temperature"] = 0.into();
+        }
+    }
     let failed = |error: io::Error| match error.kind() {
         ErrorKind::InvalidData | ErrorKind::UnexpectedEof => {
             let kind = format!("{:?}", error.kind());

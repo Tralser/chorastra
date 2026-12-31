@@ -390,7 +390,7 @@ impl Request<'_> {
                             work: Work::Plan,
                         };
                         let task = Task { id: self.task, home, prompt: self.prompt, patience: self.patience, texts };
-                        progress.during(true, || run::all(&task, &[Attempt { id: &attempt, client: &client, call }]));
+                        progress.during(true, || run::all(&task, &[Attempt { id: &attempt, client: &client, call, rounds: None }]));
                     }
                     Err(why) => run::fail_admission(db, self.task, &attempt, why),
                 }

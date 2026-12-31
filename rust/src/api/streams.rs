@@ -10,6 +10,7 @@ use crate::agent::events;
 use crate::json::from_cell;
 use crate::outcome::OrUnexpected;
 use crate::plans;
+use crate::send::rounds::NEEDS;
 use crate::session::Session;
 use crate::text::is_blank;
 
@@ -94,7 +95,13 @@ pub fn partial_output(session: &Session, home: &Path, provider: &str, attempt: &
         return String::new();
     };
     let path = home.join("runs").join(attempt).join("stream.jsonl");
-    last_part(&path).map_or_else(|_| String::new(), |part| text(&kind, &part))
+    last_part(&path).map_or_else(|_| String::new(), |part| told(text(&kind, &part)))
+}
+
+/// What a model writes to ask for more code is not an answer, so nobody sees it.
+fn told(said: String) -> String {
+    let start = said.trim_start_matches([' ', '\n', '-', '*', '`']);
+    if start.starts_with(NEEDS) || NEEDS.starts_with(start) { String::new() } else { said }
 }
 
 /// The text of every attempt of a question: what is written until now, or the answer when it has ended.
@@ -117,7 +124,8 @@ pub fn question(session: &Session, home: &Path, task: &str) -> super::ApiAnswer<
             let writing = writing(session, home, provider).unwrap_or(Writing::AtOnce);
             comes_in_pieces = !matches!(writing, Writing::AtOnce);
             // Without a file there is nothing written yet.
-            said = last_part(&home.join("runs").join(id).join("stream.jsonl")).map_or_else(|_| String::new(), |part| text(&writing, &part));
+            said = last_part(&home.join("runs").join(id).join("stream.jsonl"))
+                .map_or_else(|_| String::new(), |part| told(text(&writing, &part)));
         }
         attempts.push(json!({
             "id": id, "provider": provider, "status": status, "live": is_live,

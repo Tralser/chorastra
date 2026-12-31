@@ -12,11 +12,9 @@ use serde_json::{Value, json};
 
 use super::news::{self, Event, News};
 use super::{DONE, MAX, Saved, comparable, lost, parse, propose, render, save, section, told};
-use crate::config::owner_rules;
 use crate::db::{Db, Error};
 use crate::disk::unique;
-use crate::json::is_set;
-use crate::send::client::local_model;
+use crate::send::helper::Helper;
 use crate::send::local;
 use crate::send::project::{folder, read};
 use crate::send::store::{add_to_meta, change};
@@ -89,40 +87,22 @@ impl Drop for Lock<'_> {
 }
 
 /// The model of this computer that writes briefs, when the settings have one.
-struct Writer {
-    name: String,
-    url: String,
-    style: String,
-    model: String,
-}
+struct Writer(Helper);
 
 impl Writer {
-    /// Nothing for settings that cannot be right.
-    fn of(session: &Session, home: &Path) -> Option<Option<Self>> {
-        let setting = ["ficha_resumidor", "session_summarizer"].iter().find_map(|name| session.settings.get(*name));
-        let Some(name) =
-            setting.map_or(Some(Some("qwen-4b")), |name| if is_set(Some(name)) { name.as_str().map(Some) } else { Some(None) })?
-        else {
-            return Some(None);
-        };
-        let Some((url, style, model)) = local_model(session, name) else { return Some(None) };
-        let is_excluded = owner_rules(home, "excluded_local_models")?.contains(&model.to_lowercase());
-        Some((!is_excluded).then(|| Writer { name: name.to_owned(), url, style, model }))
-    }
-
     fn write(self, before: &str, events: &[&Event], session: &Session) -> Result<String, String> {
         let texts = session.texts;
         let told = |event: &&Event| format!("[{}] {}\nResult: {}", event.kind, first(&event.objective, PART), first(&event.result, PART));
         let turns = events.iter().map(told).collect::<Vec<_>>().join("\n\n");
         let before = if before.is_empty() { "(empty)" } else { before };
         let prompt = format!("{REQUEST} {MAX} characters.\n\nPrevious brief:\n{before}\n\nTurns:\n{turns}");
-        let request = json!({"url": self.url, "style": self.style, "model": self.model, "prompt": prompt});
+        let request = json!({"url": self.0.url, "style": self.0.style, "model": self.0.model, "prompt": prompt});
         let (told, answers) = channel();
         // A server that never ends must not keep the brief for itself: the call ends with this program.
         std::thread::spawn(move || told.send(local::ask(&request, texts, |_| ())));
         let late = || local::Failure { class: "unavailable", text: texts.with("err_http_down", &[("detail", "timed out")]) };
         let answer = answers.recv_timeout(PATIENCE).unwrap_or_else(|_| Err(late()));
-        let answer = answer.map_err(|failure| format!("{}: {} {}", self.name, failure.class, first(&failure.text, 200)))?;
+        let answer = answer.map_err(|failure| format!("{}: {} {}", self.0.name, failure.class, first(&failure.text, 200)))?;
         static THOUGHTS: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"(?s)<think>.*?</think>").expect("the pattern is checked by the tests"));
         let sections = parse(&THOUGHTS.replace_all(answer["output"].as_str().unwrap_or_default(), ""));
@@ -152,7 +132,7 @@ fn extended(before: &str, events: &[&Event]) -> String {
 pub fn update(session: &Session, home: &Path, project: &str) -> Option<Result<Value, Error>> {
     let nothing = || json!({"estado": "sin_eventos", "eventos": 0});
     let folder = folder(home, project);
-    let writer = Writer::of(session, home)?;
+    let writer = Helper::of(session, home)?.map(Writer);
     let before = read(&folder.join("ficha.md"))?.unwrap_or_default();
     if news::of(&session.db, project)?.is_empty() {
         return Some(Ok(nothing()));
@@ -165,7 +145,7 @@ pub fn update(session: &Session, home: &Path, project: &str) -> Option<Result<Va
         return Some(Ok(nothing()));
     }
     let events: Vec<&Event> = news.iter().flat_map(|news: &News| &news.events).collect();
-    let source = writer.as_ref().map(|writer| format!("local:{}", writer.name));
+    let source = writer.as_ref().map(|writer| format!("local:{}", writer.0.name));
     let written = writer.map(|writer| writer.write(&before, &events, session)).transpose();
     let (text, source, error) = match written {
         Ok(Some(text)) => (text, source.unwrap_or_default(), None),

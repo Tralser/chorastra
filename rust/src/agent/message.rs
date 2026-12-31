@@ -61,6 +61,8 @@ pub struct Request<'a> {
     pub task: &'a str,
     pub memory: &'a str,
     pub edits: bool,
+    pub home: &'a Path,
+    pub project: &'a str,
 }
 
 impl Request<'_> {
@@ -79,7 +81,14 @@ impl Request<'_> {
         }
         wanted.retain(|file| !is_binary(&self.folder.join(file)));
         if wanted.is_empty() {
-            return Some(None);
+            // Nobody said which files: the ones that have to do with the task go, and the model can ask for others.
+            let code = crate::atlas::for_task(self.home, self.project, self.rules, self.folder, self.task);
+            let message = code.map(|code| {
+                let memory = if self.memory.is_empty() { String::new() } else { format!("## Project memory\n{}\n\n", self.memory) };
+                let rule = if self.edits { EDIT_RULE } else { PLAN_RULE };
+                Message { text: format!("{memory}{code}\n\n## Task\n{}\n\n{rule}\n{DIRECT_RULE}", self.task), whole_files: Vec::new() }
+            });
+            return Some(message.filter(|message| most_chars.is_none_or(|most| length(&message.text) as i64 <= most)));
         }
         let mut message = self.write(&DIRECT, &files)?;
         message.text += "\n";
@@ -192,7 +201,7 @@ fn excerpt(text: &str, parts: &[(usize, usize)], size: usize) -> Option<String> 
 }
 
 /// Every file of a folder that a model may see, the ones of each folder before the ones inside its folders.
-fn list(rules: &Rules, folder: &Path) -> Option<Vec<String>> {
+pub fn list(rules: &Rules, folder: &Path) -> Option<Vec<String>> {
     let (mut out, mut waiting) = (Vec::new(), vec![String::new()]);
     while let Some(inner) = waiting.pop() {
         let (mut files, mut folders) = (Vec::new(), Vec::new());

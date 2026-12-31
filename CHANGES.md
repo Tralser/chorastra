@@ -35,7 +35,7 @@
 
 ### Agents and change review
 
-- Get small plans and edits from Claude, Codex and Gemini in a single call when the needed files fit in one message, for a fraction of the tokens.
+- Get small plans and edits from Claude, Codex and Gemini in a single call when the needed files fit in one message, for a fraction of the tokens. You do not have to name the files: Chorastra finds them, and the model can ask for others.
 - Run agents in isolated working copies, inspect file and line diffs, and apply selected changes after review.
 - Configure a project test command to run in the agent copy. Review the result before applying and run it again in the project when needed.
 - Start a duel: two or three agents do the same task in separate copies, your tests compare them, and you choose which result to apply. The project keeps count of who wins.
@@ -44,6 +44,9 @@
 
 ### Project memory and context
 
+- Let Chorastra read the folder of a project on your computer, from its page or with `chorastra understand`. Each question then carries only the code it needs, and a model that needs more asks for it. No local model is required.
+- Send questions to Codex without the instructions and tools it only needs to work on a folder: about 6,000 fewer input tokens in each one.
+- See what each message really spent when a conversation of Codex goes on, instead of the sum of all of it.
 - Keep chats, instructions, notes, project briefs, and knowledge files in local project state. Search chat history and export or import project bundles with secret and personal-path filtering.
 - Save project prompt templates with fields, reuse them in the app or CLI, and include them in project transfers.
 - Compact a long chat on request and preview the per-message token estimate. A local model can summarize the history. The original turns stay available.

@@ -22,6 +22,8 @@ mod home;
 mod icons;
 #[path = "../../native/src/kept.rs"]
 mod kept;
+#[path = "../../native/src/land.rs"]
+mod land;
 #[path = "../../native/src/look.rs"]
 mod look;
 #[path = "../../native/src/menus.rs"]
@@ -68,6 +70,8 @@ mod assets;
 #[allow(dead_code, unused_imports)]
 mod assistant;
 #[allow(dead_code, unused_imports)]
+mod atlas;
+#[allow(dead_code, unused_imports)]
 mod brief;
 #[allow(dead_code, unused_imports)]
 mod bundle;
@@ -77,6 +81,8 @@ mod chats;
 mod clean;
 #[allow(dead_code, unused_imports)]
 mod clock;
+#[allow(dead_code, unused_imports)]
+mod code;
 #[allow(dead_code, unused_imports)]
 mod commands;
 #[allow(dead_code, unused_imports)]

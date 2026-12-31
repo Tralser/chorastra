@@ -262,7 +262,7 @@ impl Review<'_> {
             attempts: &attempts,
             work: Work::Answer,
         };
-        let running = [Attempt { id: &attempts[0], client: self.client, call }];
+        let running = [Attempt { id: &attempts[0], client: self.client, call, rounds: None }];
         let work = Task { id: &task, home, prompt: self.prompt, patience: self.patience, texts };
         progress.during(shows_progress, || run::all(&work, &running));
         Some(task)

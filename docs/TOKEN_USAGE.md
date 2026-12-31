@@ -68,7 +68,29 @@ Main findings, from the first round of measurements:
 | Claude lean mode (`claude_lean`) | On by default. Disables slash commands, dynamic system prompt sections, `CLAUDE.md` files, auto memory, git instructions, bundled skills, and the Claude API skill per call. | Measured (1 sample): fixed cost drops from ~5,430 to ~2,640 (−51%), with 649 tokens read from cache. |
 | Codex without `AGENTS.md` | Passes `-c project_doc_max_bytes=0` so `codex` does not load repo instructions or explore the repo. | Calculated: ~1K per call minimum; up to ~50K in the council that explored the repo. |
 | Lean Codex (`CODEX_LEAN_ARGS`) | On by default. Disables plugins, apps, tool suggestions, sleep tool, subagents, and bundled/system skills per call while keeping shell, images, and reasoning. | Measured locally (0 tokens): prompt drops 18% without user config (47.9K → 39.2K characters) and 30% with it (70.8K → 49.5K), roughly 2–4K tokens per call. |
+| Codex for a question | On by default with lean Codex. A question has everything it needs in the message, so Codex goes without its instructions and tools for working on a folder. If a version of Codex does not know one of these settings, the call is repeated without it, at no cost. | Measured: 8,551 → 2,564 input tokens for the shortest message (−70%). |
 | Custom Claude prompt (`claude_system_prompt`) | Off by default. Replaces Claude Code's agent prompt with a short custom prompt. | Measured: half the input tokens (2,645 → 1,297) but no lower reported cost, because the default prompt is already read from cache. |
+
+## Questions about a folder
+
+When a project has a folder that Chorastra has read, a question carries the pieces of code that have to do with it and an
+index of the parts of those files. A model that needs something else answers with what it wants to see, and gets just that in
+the same attempt, up to three times.
+
+Five questions about this repository, asked to Codex on 31 December 2026, by itself and through Chorastra without any local
+model:
+
+| | Codex by itself | Through Chorastra |
+|---|---:|---:|
+| Input tokens, all five | 538,867 | 131,873 |
+| Of them, read from the cache | 489,924 | 80,067 |
+| Input, counting cached tokens at a tenth | 97,935 | 59,813 |
+| Output tokens | 2,874 | 942 |
+| Seconds per question | 18 to 33 | 7 to 20 |
+
+It is a small sample, judged by hand: the answers were comparable, and the ones of Codex by itself cited somewhat more
+detail in two of them. Without a local model, the right file is in the message or named in it in 40 of 48 questions of our own
+test, and with descriptions written once by `qwen3.5:9b`, in 44.
 
 ## How to spend less
 

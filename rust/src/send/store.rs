@@ -221,11 +221,19 @@ pub fn claim(db: &Db, task: &str, attempt: &str) -> Result<Claim, Error> {
     })
 }
 
+/// What a conversation of a client had spent the last time, in the words of the client.
+pub fn spent_by(db: &Db, native_id: &str) -> Result<Option<Map<String, Value>>, Error> {
+    let sql = "SELECT usage FROM attempts WHERE native_id=? AND usage IS NOT NULL ORDER BY rowid DESC LIMIT 1";
+    let rows = db.query(sql, &[native_id.into()])?;
+    let usage = rows.first().and_then(|row| serde_json::from_str::<Value>(row[0].text()).ok());
+    Ok(usage.and_then(|usage| usage["raw"].as_object().cloned()))
+}
+
 pub fn running(db: &Db, task: &str, attempt: &str, process: u32) -> Result<(), Error> {
     let process = i64::from(process);
     change(db, || {
         db.query(
-            "UPDATE attempts SET status='running', pid=?, started_at=COALESCE(started_at, ?) WHERE id=? AND status IN ('queued','starting')",
+            "UPDATE attempts SET status='running', pid=?, started_at=COALESCE(started_at, ?) WHERE id=? AND status IN ('queued','starting','running')",
             &[Cell::Int(process), Cell::Real(now()), attempt.into()],
         )?;
         let cells = [Cell::Real(now()), task.into()];
@@ -234,7 +242,6 @@ pub fn running(db: &Db, task: &str, attempt: &str, process: u32) -> Result<(), E
     })
 }
 
-/// Ask whoever runs a task to stop.
 /// Ask a task to stop. Whether there is one with that name.
 pub fn request_cancel(db: &Db, task: &str) -> Result<bool, Error> {
     change(db, || {

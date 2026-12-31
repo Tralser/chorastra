@@ -31,6 +31,7 @@ use crate::send::client::{self, Call, Client, Content, Kind};
 use crate::send::files::{Rules, real};
 use crate::send::guard::Around;
 use crate::send::progress::{self, Progress};
+use crate::send::rounds::{NEEDS, Rounds};
 use crate::send::run::{self, Attempt, Task};
 use crate::send::{process, project, store};
 use crate::session::Session;
@@ -41,8 +42,6 @@ use crate::text::{is_blank, is_space, length, lines, parse_py_float};
 const EDITS_NOTE: &str = "You are working in a temporary copy. Edit files only within this folder. Do not run terminal commands. \
     Chorastra runs the tests afterwards, and the client rejects terminal commands and ends the turn. Do not commit.";
 const PLAN_NOTE: &str = "Do not edit files. Return a concrete plan listing files and proposed changes.";
-/// How a model says that it needs to see something else.
-const NEEDS: &str = "NEED:";
 /// The longest that an agent works, in seconds, if nobody says otherwise.
 pub const PATIENCE: f64 = 1800.0;
 
@@ -203,6 +202,8 @@ pub struct Prepared<'a> {
     whole_files: Vec<String>,
     call: Result<Call, String>,
     is_direct: bool,
+    model: Option<String>,
+    project: &'a str,
     /// What the user has accepted to spend, over the limit.
     spent: Option<Value>,
 }
@@ -315,7 +316,7 @@ impl<'a> Prepared<'a> {
         let tests = if edits { Tests::of(&own, session.texts)? } else { None };
         let ready = Ready { order, home, rules, client, edits, scope, tests };
         let model = client::complete_for_provider(home, session, &ready.client.provider, order.model, order.effort)?;
-        let request = Request { rules: &ready.rules, folder: &folder, task: &task, memory: &memory, edits };
+        let request = Request { rules: &ready.rules, folder: &folder, task: &task, memory: &memory, edits, home, project };
         let may_be_direct = !is_local
             && !order.full
             && tools.is_none()
@@ -367,7 +368,7 @@ impl<'a> Prepared<'a> {
             }
         };
         let (prompt, whole_files) = message.map_or((prompt, Vec::new()), |message| (message.text, message.whole_files));
-        Ok(Prepared { ready, id, new, folder, about, meta, prompt, whole_files, call, is_direct, spent })
+        Ok(Prepared { ready, id, new, folder, about, meta, prompt, whole_files, call, is_direct, model, project, spent })
     }
 
     /// Write the task down, with its only attempt.
@@ -391,7 +392,7 @@ impl<'a> Prepared<'a> {
 
     /// Let it work and look at what it did. The database is the one of the thread where it runs.
     pub fn run(self, session: &Session, attempts: &[String], theme: &Theme, is_shown: bool) -> Result<Work, Error> {
-        let Prepared { ready, id, folder, about, prompt, whole_files, call, is_direct, spent, .. } = self;
+        let Prepared { ready, id, folder, about, prompt, whole_files, call, is_direct, model, project, spent, .. } = self;
         let (order, home) = (ready.order, ready.home);
         if let Some(spent) = spent {
             approve(&session.db, &id, "gasto", "cli", spent)?;
@@ -404,7 +405,9 @@ impl<'a> Prepared<'a> {
         let progress = Progress { theme, texts: session.texts, names, streams: true, home, attempts, work: progress::Work::Files };
         match call {
             Ok(call) => {
-                let running = [Attempt { id: &attempts[0], client: &ready.client, call }];
+                let rounds =
+                    Rounds::new(home, project, order.task, &prompt, &ready.client).with(model.as_deref(), order.effort).inside(&folder);
+                let running = [Attempt { id: &attempts[0], client: &ready.client, call, rounds: is_direct.then_some(&rounds) }];
                 let task = Task { id: &id, home, prompt: &prompt, patience: order.patience, texts: session.texts };
                 progress.during(is_shown, || run::all(&task, &running));
             }

@@ -5,10 +5,13 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 
 use crate::api::{self, ApiAnswer, commands as listed, requests, uploads};
+use crate::atlas::learn;
 use crate::compaction::CompactionState;
 use crate::data::{Template, templates_of};
 use crate::json::is_set;
+use crate::land;
 use crate::messages::Texts;
+use crate::outcome::Stop;
 use crate::project::{Note, Rules, Tested};
 use crate::score::name_of;
 use crate::server::access::AccessCache;
@@ -674,6 +677,25 @@ pub fn folder(home: &Path, folder: &Path, chosen: Option<Vec<i64>>) -> Answer {
     let Some(chosen) = chosen else { return told(home, api::init::diagnose(home, &folder)).map(Reply::Told) };
     let done = told(home, api::init::apply(home, &object(json!({"path": folder, "approved": chosen, "confirm": true}))))?;
     Ok(Reply::Told(done))
+}
+
+/// What the program knows of what a folder has inside, after reading it or stopping if it is asked.
+pub fn land(home: &Path, project: &str, folder: &Path, act: &land::Act) -> Answer {
+    let failed = |stop| match stop {
+        Stop::Refuse(why) => why,
+        _ => texts(home).get("err_unexpected_short").to_owned(),
+    };
+    match act {
+        land::Act::Learn => {
+            let args = ["understand", "--project", project, "--", &folder.to_string_lossy()].map(str::to_owned);
+            crate::server::commands::start(home, &args, false)?;
+        }
+        land::Act::Stop => {
+            learn::stop(home, project);
+        }
+        land::Act::Look | land::Act::Ask(_) => {}
+    }
+    land::state(home, project, folder).map(Reply::Told).map_err(failed)
 }
 
 /// What a packed project would have.
