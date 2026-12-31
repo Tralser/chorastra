@@ -50,7 +50,7 @@ pub fn understand(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> 
     if let Some(question) = given.one("question") {
         let survey = atlas::survey(&rules, &folder)?;
         let atlas = before.filter(|before| before.folder == folder).unwrap_or_default();
-        let found = find::find(&survey.texts, &atlas, question, find::CODE);
+        let found = find::find(&survey.texts, &atlas, question, find::CODE, false);
         if given.has("json") {
             return Ok(print(&pretty(&json!({"text": found.text, "excerpts": found.excerpts, "others": found.others}))));
         }

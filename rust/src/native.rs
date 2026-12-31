@@ -56,6 +56,8 @@ mod system;
 mod threads;
 #[path = "../../native/src/window.rs"]
 mod window;
+#[path = "../../native/src/zero.rs"]
+mod zero;
 
 // The program itself, compiled again here while this is a test: it is not a library yet, and this screen uses little of it.
 // This file is here, and the rest of the window in `native/`, so that these modules find their own files.
@@ -149,6 +151,8 @@ mod session;
 mod setup;
 #[allow(dead_code, unused_imports)]
 mod source;
+#[allow(dead_code, unused_imports)]
+mod start;
 #[allow(dead_code, unused_imports)]
 mod statusline;
 #[allow(dead_code, unused_imports)]

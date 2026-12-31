@@ -8,9 +8,6 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
-use serde_json::json;
-
-use crate::json::pretty;
 use crate::messages::Texts;
 use crate::plans;
 use crate::send::files::{Rules, real};
@@ -27,7 +24,7 @@ const MAX_AGENTS_LINES: usize = 60;
 /// More links in a row than this go around in circles.
 const MAX_LINKS: usize = 40;
 const GIT_TIMEOUT: Duration = Duration::from_secs(15);
-const GITIGNORE_TEMPLATE: &str = ".state/\n.env\n__pycache__/\n*.pyc\n.venv/\n";
+pub const GITIGNORE_TEMPLATE: &str = ".state/\n.env\n__pycache__/\n*.pyc\n.venv/\n";
 
 #[derive(Debug, PartialEq)]
 pub struct Finding {
@@ -285,36 +282,43 @@ fn line_count(path: &Path) -> usize {
     fs::read(path).map_or(0, |bytes| text::lines(&String::from_utf8_lossy(&bytes)).len())
 }
 
-fn example_task(texts: &Texts) -> String {
-    let task = json!({
-        "id": texts.get("scaffold_task_id"),
-        "objetivo": texts.get("scaffold_task_objective"),
-        "alcance": texts.get("scaffold_task_scope"),
-        "archivos": ["AGENTS.md", format!("docs/{}", texts.get("scaffold_decisions_file"))],
-        "aceptacion": [texts.get("scaffold_task_acceptance")],
-        "permisos": {"leer": true, "escribir": true, "ejecutar": false},
-        "proximo_paso": texts.get("scaffold_task_next"),
-    });
-    pretty(&task) + "\n"
+/// The instructions for the models in a folder that has none: what it is, and the commands that its own files declare.
+fn instructions(root: &Path, rules: Option<&Rules>, texts: &Texts) -> String {
+    let portrait = rules.filter(|rules| rules.allows(root)).and_then(|rules| crate::atlas::glance(rules, root).ok()).unwrap_or_default();
+    let name = root.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    let what = portrait["what"].as_str().filter(|what| !what.is_empty()).unwrap_or_else(|| texts.get("start_about_missing"));
+    let commands: Vec<String> =
+        portrait["runs"].as_array().into_iter().flatten().filter_map(|one| Some(format!("- `{}`\n", one.as_str()?))).collect();
+    format!("# {name}\n\n{what}\n\n{}- {}\n", commands.concat(), texts.get("start_rule_other"))
 }
 
-fn has_json_task(tasks_dir: &Path) -> Option<bool> {
-    if !tasks_dir.is_dir() {
-        return Some(false);
+/// What someone wants to make in a folder that is still empty.
+#[derive(Clone, Copy)]
+pub struct Start<'a> {
+    pub kind: &'a str,
+    pub about: &'a str,
+}
+
+/// The same as `diagnose`, with the files of a new project of that kind as the only suggestions. Nothing for an unknown kind.
+pub fn begin(root: &Path, texts: &Texts, start: Start) -> Option<Diagnosis> {
+    let mut diagnosis = diagnose(root, None, texts)?;
+    let name = root.file_name()?.to_str()?;
+    let pieces = crate::start::pieces(start.kind, name, start.about, texts)?;
+    let missing = pieces.into_iter().filter(|piece| !root.join(&piece.path).exists());
+    let mut all: Vec<(ProposalKind, String, &str)> =
+        missing.map(|piece| (ProposalKind::Create { content: piece.content }, piece.path, piece.why)).collect();
+    if !root.join(".git").exists() {
+        all.push((ProposalKind::GitInit, ".git".into(), "start_why_git"));
     }
-    for item in fs::read_dir(tasks_dir).ok()? {
-        let entry = item.ok()?;
-        let name = entry.file_name().into_string().ok()?;
-        if entry.path().is_file() && stem_and_suffix(&name).1.eq_ignore_ascii_case(".json") {
-            return Some(true);
-        }
-    }
-    Some(false)
+    let numbered = all.into_iter().zip(1..);
+    diagnosis.proposals = numbered.map(|((kind, path, why), n)| Proposal { n, kind, path, reason: texts.get(why).into() }).collect();
+    Some(diagnosis)
 }
 
 /// Inspect `root` without modifying anything and return findings and numbered proposals.
-/// `root` must already be resolved. Returns `None` if an unreadable file or non-UTF-8 name needs Python.
-pub fn diagnose(root: &Path, texts: &Texts) -> Option<Diagnosis> {
+/// `root` must already be resolved. With `rules`, what is suggested also uses what its files say. Returns `None` when a file or a
+/// name cannot be read.
+pub fn diagnose(root: &Path, rules: Option<&Rules>, texts: &Texts) -> Option<Diagnosis> {
     let folder = root.to_str()?.to_owned();
     let exists = root.is_dir();
     let files = if exists { scan_tree(root)? } else { Vec::new() };
@@ -335,12 +339,14 @@ pub fn diagnose(root: &Path, texts: &Texts) -> Option<Diagnosis> {
     let has_gitignore = gitignore_path.is_file();
     let has_docs = root.join("docs").is_dir();
     let has_decisions = DECISION_LOGS.iter().any(|name| root.join("docs").join(name).is_file());
-    let has_tasks_json = has_json_task(&root.join("tasks"))?;
-    let has_tests = root.join("tests").is_dir();
+    // A folder of documents has them at the top, and has nothing to test.
+    let has_code = files.iter().filter_map(|file| file.to_str()).any(crate::code::is_known);
+    let has_tests = root.join("tests").is_dir() || root.join("test").is_dir();
 
     let loose_md: Vec<&str> = root_files
         .iter()
         .map(String::as_str)
+        .filter(|_| has_code)
         .filter(|name| {
             let (stem, suffix) = stem_and_suffix(name);
             suffix.eq_ignore_ascii_case(".md") && !ALLOWED_ROOT_MD.contains(&stem.to_uppercase().as_str())
@@ -356,7 +362,7 @@ pub fn diagnose(root: &Path, texts: &Texts) -> Option<Diagnosis> {
 
     let status = if !exists || (visible_count <= 3 && !has_agents) {
         "nueva"
-    } else if has_agents && agents_lines <= MAX_AGENTS_LINES && has_git && has_gitignore && has_docs && !has_mess {
+    } else if has_agents && agents_lines <= MAX_AGENTS_LINES && has_git && has_gitignore && !has_mess {
         "ordenada"
     } else {
         "desordenada"
@@ -389,9 +395,12 @@ pub fn diagnose(root: &Path, texts: &Texts) -> Option<Diagnosis> {
             finding(false, texts.with("init_find_gitignore_incomplete", &[("missing", &missing.join(", "))]));
         }
     }
-    finding(has_decisions, texts.get(if has_decisions { "init_find_decisions_ok" } else { "init_find_decisions_missing" }).to_owned());
-    finding(has_tasks_json, texts.get(if has_tasks_json { "init_find_tasks_ok" } else { "init_find_tasks_missing" }).to_owned());
-    finding(has_tests, texts.get(if has_tests { "init_find_tests_ok" } else { "init_find_tests_missing" }).to_owned());
+    if has_docs {
+        finding(has_decisions, texts.get(if has_decisions { "init_find_decisions_ok" } else { "init_find_decisions_missing" }).to_owned());
+    }
+    if has_code {
+        finding(has_tests, texts.get(if has_tests { "init_find_tests_ok" } else { "init_find_tests_missing" }).to_owned());
+    }
     if has_mess {
         let mut details = Vec::new();
         if too_many_root {
@@ -413,27 +422,16 @@ pub fn diagnose(root: &Path, texts: &Texts) -> Option<Diagnosis> {
         proposals.push(Proposal { n: proposals.len() + 1, kind, path, reason });
     };
     if !has_agents {
-        add(
-            ProposalKind::Create { content: texts.get("scaffold_agents").into() },
-            "AGENTS.md".into(),
-            texts.get("init_prop_agents").into(),
-        );
+        add(ProposalKind::Create { content: instructions(root, rules, texts) }, "AGENTS.md".into(), texts.get("init_prop_agents").into());
     }
     if !has_gitignore {
         add(ProposalKind::Create { content: GITIGNORE_TEMPLATE.into() }, ".gitignore".into(), texts.get("init_prop_gitignore").into());
     }
-    if !has_decisions {
+    if has_docs && !has_decisions {
         add(
             ProposalKind::Create { content: texts.get("scaffold_decisions").into() },
             format!("docs/{}", texts.get("scaffold_decisions_file")),
             texts.get("init_prop_decisions").into(),
-        );
-    }
-    if !has_tasks_json {
-        add(
-            ProposalKind::Create { content: example_task(texts) },
-            format!("tasks/{}.json", texts.get("scaffold_task_id")),
-            texts.get("init_prop_example_task").into(),
         );
     }
     if !has_git {
@@ -590,7 +588,7 @@ mod tests {
         let texts = Texts::of("en");
         let rules = Rules::read(&home).unwrap();
 
-        let diag = diagnose(&proj, texts).unwrap();
+        let diag = diagnose(&proj, None, texts).unwrap();
         assert_eq!(diag.status, "nueva");
         assert_eq!(diag.proposals[0].path, "AGENTS.md");
 

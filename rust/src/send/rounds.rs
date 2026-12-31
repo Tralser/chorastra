@@ -16,9 +16,11 @@ use crate::text::length;
 pub const MOST: usize = 3;
 /// How a model says that it needs to see something else.
 pub const NEEDS: &str = "NEED:";
+/// The same for an agent, whose message starts with more code.
+const MOST_AGENT: usize = 2;
 /// How many things it can ask for at once.
 const THINGS: usize = 8;
-/// The most code that goes each time, in characters.
+/// The most code that goes the first time, in characters. Each time after it, half of the one before.
 const CODE: usize = 24_000;
 
 pub struct Rounds<'a> {
@@ -66,10 +68,12 @@ impl<'a> Rounds<'a> {
         // What it already has, or what is not there, will not be there the next time either.
         let fresh: Vec<String> = wanted.iter().filter(|one| talk.asked.insert((*one).clone())).cloned().collect();
         let most = self.client.provider.max_chars.and_then(|most| usize::try_from(most).ok()).unwrap_or(usize::MAX);
-        let room = CODE.min(most.saturating_sub(length(&talk.said) + 600));
-        let code =
-            atlas::more(self.home, self.project, self.folder, self.question, &fresh, room).ok().flatten().filter(|_| !fresh.is_empty());
-        talk.is_over = round == MOST || code.is_none();
+        let room = (CODE >> (round - 1)).min(most.saturating_sub(length(&talk.said) + 600));
+        let code = atlas::more(self.home, self.project, self.folder, self.question, &fresh, (room, &talk.said))
+            .ok()
+            .flatten()
+            .filter(|_| !fresh.is_empty());
+        talk.is_over = round >= if self.folder.is_some() { MOST_AGENT } else { MOST } || code.is_none();
         let code = code.unwrap_or_else(|| "Nothing in the folder matches that.".to_owned());
         let last = if talk.is_over {
             "This is all the code there is for this question: answer now, and say what you could not see."

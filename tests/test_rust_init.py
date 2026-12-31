@@ -13,6 +13,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
@@ -582,6 +583,7 @@ class TestInitLinksAndMidway(RustServerCase):
             outside.mkdir(parents=True)
             proj.mkdir(parents=True)
             (proj / "loose.md").write_text("# loose\n", encoding="utf-8")
+            (proj / "app.py").write_text("pass\n", encoding="utf-8")
             self.assertTrue(_make_dir_link(proj / "docs", outside))
             # A second link to a folder full of files must be skipped by tree scanning (stays "nueva").
             busy = slot / "busy_outside"
@@ -648,11 +650,13 @@ class TestInitLinksAndMidway(RustServerCase):
         self.addCleanup(_remove_tree, base)
         home = self.home(language="en")
 
-        # Proposal 1 creates AGENTS.md, proposal 3 tries docs/DECISIONS.md while `docs` is a regular file.
+        # Proposal 1 creates AGENTS.md, proposal 4 moves a text into docs/ while `docs` is a regular file.
         def setup_blocked(slot: Path) -> Path:
             _remove_tree(slot)
             slot.mkdir(parents=True)
             (slot / "docs").write_text("file blocking dir\n", encoding="utf-8")
+            (slot / "app.py").write_text("pass\n", encoding="utf-8")
+            (slot / "loose.md").write_text("# loose\n", encoding="utf-8")
             return slot
 
         srv = self.start(home)
@@ -660,7 +664,7 @@ class TestInitLinksAndMidway(RustServerCase):
         status, body, _ = http_request(
             srv[1],
             "/api/project-init",
-            body={"path": str(proj), "approved": [1, 3], "confirm": True},
+            body={"path": str(proj), "approved": [1, 4], "confirm": True},
             token=srv[2],
             timeout=30,
         )
@@ -668,6 +672,47 @@ class TestInitLinksAndMidway(RustServerCase):
         self.assertIn("error", json.loads(body))
         self.assertTrue((proj / "AGENTS.md").is_file())
         self.assertEqual((proj / "docs").read_text(encoding="utf-8"), "file blocking dir\n")
+
+
+@unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
+class TestStartFromZero(RustServerCase):
+    """`init --kind`: the first files of a new project, which run and never replace what is there."""
+
+    def start_one(self, kind: str, *extra: str, folder: str = "Mi café") -> tuple[Path, subprocess.CompletedProcess]:
+        base = Path(tempfile.mkdtemp(prefix="chorastra_zero_")).resolve()
+        self.addCleanup(_remove_tree, base)
+        place = base / folder
+        place.mkdir()
+        return place, _run_cmd([str(RUST)], self.home(language="en"), ["init", str(place), "--kind", kind, *extra])
+
+    def test_nothing_is_written_until_it_is_approved(self) -> None:
+        place, done = self.start_one("web")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(b"index.html", done.stdout)
+        self.assertEqual(_snapshot(place), [])
+
+    def test_a_python_project_runs_and_passes_its_test(self) -> None:
+        place, done = self.start_one("python", "--about", "Counts <coins>", "--approve", "all", "--yes")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        for words in (["-m", "mi_cafe"], ["-m", "unittest", "discover", "tests"]):
+            ran = subprocess.run([sys.executable, "-B", *words], cwd=place, capture_output=True, timeout=60)
+            self.assertEqual(ran.returncode, 0, ran.stderr)
+        self.assertIn("Counts <coins>", (place / "AGENTS.md").read_text(encoding="utf-8"))
+        self.assertTrue((place / ".git").is_dir())
+
+    def test_what_is_there_stays(self) -> None:
+        place, _ = self.start_one("other")
+        (place / "README.md").write_text("mine", encoding="utf-8")
+        done = _run_cmd([str(RUST)], self.home(language="en"), ["init", str(place), "--kind", "other", "--approve", "all", "--yes"])
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual((place / "README.md").read_text(encoding="utf-8"), "mine")
+        self.assertTrue((place / "AGENTS.md").is_file())
+
+    def test_an_unknown_kind_is_refused(self) -> None:
+        place, done = self.start_one("spaceship", "--approve", "all", "--yes")
+        self.assertEqual(done.returncode, 2)
+        self.assertIn(b"spaceship", done.stderr)
+        self.assertEqual(_snapshot(place), [])
 
 
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")

@@ -92,6 +92,18 @@ It is a small sample, judged by hand: the answers were comparable, and the ones 
 detail in two of them. Without a local model, the right file is in the message or named in it in 40 of 48 questions of our own
 test, and with descriptions written once by `qwen3.5:9b`, in 44.
 
+Agents work the same way: when a task does not say which files it is about, they get the ones that have to do with it, and can
+ask for others. Two small changes to this repository, done by Codex on the same day:
+
+| | Full agent | Single call |
+|---|---:|---:|
+| Input, counting cached tokens at a tenth: first change | 16,149 | 6,969 |
+| Second change, which also touches the documentation | 17,036 | 12,328 |
+| Seconds | 22 and 32 | 9 and 20 |
+
+Both ways made the right changes. The full agent also corrected a test in the second one, which the single call did not, so
+let Chorastra run the tests before you accept.
+
 ## How to spend less
 
 - **Use local models for bounded tasks.** `ollama` (`qwen3.5:9b`, 21 s median) and `qwen-4b` (8 s median) spend

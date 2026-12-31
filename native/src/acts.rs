@@ -671,11 +671,17 @@ pub fn brief_before(home: &Path, project: &str, version: &str) -> Answer {
     found.map(Reply::Text).ok_or_else(|| texts(home).get("err_brief_version_missing").to_owned())
 }
 
-/// How the folder of a project is, after doing some of the suggestions if they are asked.
-pub fn folder(home: &Path, folder: &Path, chosen: Option<Vec<i64>>) -> Answer {
+/// How the folder of a project is, after doing some of the suggestions if they are asked. `start` is what somebody wants to make
+/// in a new one, and what it is for.
+pub fn folder(home: &Path, folder: &Path, start: Option<(String, String)>, chosen: Option<Vec<i64>>) -> Answer {
     let folder = folder.to_string_lossy();
-    let Some(chosen) = chosen else { return told(home, api::init::diagnose(home, &folder)).map(Reply::Told) };
-    let done = told(home, api::init::apply(home, &object(json!({"path": folder, "approved": chosen, "confirm": true}))))?;
+    let (kind, about) = start.unwrap_or_default();
+    let Some(chosen) = chosen else {
+        let start = Some(crate::assistant::Start { kind: &kind, about: &about }).filter(|start| !start.kind.is_empty());
+        return told(home, api::init::diagnose(home, &folder, start)).map(Reply::Told);
+    };
+    let asked = object(json!({"path": folder, "approved": chosen, "confirm": true, "kind": kind, "about": about}));
+    let done = told(home, api::init::apply(home, &asked))?;
     Ok(Reply::Told(done))
 }
 
@@ -1325,14 +1331,14 @@ mod tests {
         assert_eq!(told(preview(&home, "garden"))["brief"]["present"], true);
         let beds = home.join("beds");
         std::fs::create_dir_all(&beds).unwrap();
-        let first = told(folder(&home, &beds, None));
+        let first = told(folder(&home, &beds, None, None));
         let one = first["proposals"][0]["n"].as_i64().unwrap();
-        let done = told(folder(&home, &beds, Some(vec![one])));
+        let done = told(folder(&home, &beds, None, Some(vec![one])));
         assert_eq!(
             (&done["results"][0]["done"], done["diagnosis"]["proposals"].as_array().unwrap().len() + 1),
             (&json!(true), first["proposals"].as_array().unwrap().len())
         );
-        assert!(folder(&home, &home.join("nowhere"), None).is_err());
+        assert!(folder(&home, &home.join("nowhere"), None, None).is_err());
         assert_eq!(told(copies(&home, Some(json!({"action": "now"})))).as_array().unwrap().len(), 1);
         assert!(copies(&home, Some(json!({"action": "restore", "name": "x", "confirm": true}))).is_err());
         let choice = json!({"providers": ["mine"], "model": "", "auditor": "", "auditor_model": ""});

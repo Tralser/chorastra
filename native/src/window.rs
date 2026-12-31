@@ -812,6 +812,7 @@ impl Window {
             Ok(Reply::Folder(folder)) => {
                 page.home.folder = Some(folder);
                 page.home.land.forget();
+                page.home.zero = Default::default();
                 self.at_home(project, home::Act::Check);
             }
             Ok(Reply::Told(done)) => match what {
@@ -827,6 +828,8 @@ impl Window {
                     let fields = [("done", ended.as_str()), ("total", &results.len().to_string())];
                     page.home.say(self.texts.with("init_applied_summary", &fields));
                     page.home.check(done["diagnosis"].clone());
+                    page.home.zero = Default::default();
+                    page.home.land.forget();
                 }
                 _ => page.home.check(done),
             },
@@ -839,6 +842,7 @@ impl Window {
     fn at_home(&mut self, project: &str, act: home::Act) {
         let Some(page) = self.page.as_mut().filter(|page| page.project == project) else { return };
         let (name, folder) = (project.to_owned(), page.home.folder.clone().unwrap_or_default());
+        let start = page.home.zero.chosen();
         let act = match act {
             // This does not make the rest of the page wait.
             home::Act::Land(act) => {
@@ -862,8 +866,8 @@ impl Window {
             home::Act::Choose(owner) => {
                 Ok(system::choose(system::Wanted::Folder, owner).into_iter().next().map_or(Reply::Done, Reply::Folder))
             }
-            home::Act::Check => acts::folder(home, &folder, None),
-            home::Act::Prepare(chosen) => acts::folder(home, &folder, Some(chosen)),
+            home::Act::Check => acts::folder(home, &folder, start, None),
+            home::Act::Prepare(chosen) => acts::folder(home, &folder, start, Some(chosen)),
             home::Act::Preview => acts::preview(home, &name),
             home::Act::Export(left_out, owner) => acts::pack(home, &name, &left_out, owner),
             home::Act::Import(owner) => acts::unpack(home, &name, owner),

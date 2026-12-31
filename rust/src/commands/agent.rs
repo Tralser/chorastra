@@ -41,6 +41,9 @@ use crate::text::{is_blank, is_space, length, lines, parse_py_float};
 /// What an agent with tools of its own has to know about its place.
 const EDITS_NOTE: &str = "You are working in a temporary copy. Edit files only within this folder. Do not run terminal commands. \
     Chorastra runs the tests afterwards, and the client rejects terminal commands and ends the turn. Do not commit.";
+/// Codex looks at files with commands, and works closed in the folder and without network.
+const CODEX_EDITS_NOTE: &str = "You are working in a temporary copy. Edit files only within this folder. Use the terminal only to find and \
+    read files: do not build, run tests or commit. Chorastra runs the tests afterwards.";
 const PLAN_NOTE: &str = "Do not edit files. Return a concrete plan listing files and proposed changes.";
 /// The longest that an agent works, in seconds, if nobody says otherwise.
 pub const PATIENCE: f64 = 1800.0;
@@ -242,7 +245,11 @@ impl<'a> Prepared<'a> {
         let memory = project::memory(session, home, project, order.task, &[]).or_unexpected()?;
         let handoff = order.handoff.map(|text| text.trim_matches(is_space)).filter(|text| !text.is_empty());
         let task = handoff.map_or_else(|| order.task.to_owned(), |text| format!("Previous step summary:\n{text}\n\nTask:\n{}", order.task));
-        let note = if edits { EDITS_NOTE } else { PLAN_NOTE };
+        let note = match order.provider {
+            _ if !edits => PLAN_NOTE,
+            "codex" => CODEX_EDITS_NOTE,
+            _ => EDITS_NOTE,
+        };
         let mut prompt = format!("{task}\n\n{note}");
         if !memory.is_empty() {
             prompt = format!("## Project memory\n{memory}\n\n## Task\n{prompt}");

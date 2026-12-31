@@ -6,25 +6,44 @@ use std::process::ExitCode;
 
 use super::given::{Given, Known};
 use super::print;
-use crate::assistant::{ApplyError, Diagnosis, Outcome, apply, diagnose, resolve_folder};
+use crate::assistant::{ApplyError, Diagnosis, Outcome, Start, apply, begin, diagnose, resolve_folder};
 use crate::config;
 use crate::messages::Texts;
 use crate::outcome::{Answer, OrUnexpected, Stop, py_repr_str};
 use crate::send::files::Rules;
+use crate::start::KINDS;
 use crate::term::{Icon, Row, Theme, Tone};
 use crate::text::is_space;
 
-const KNOWN: [Known; 4] = [("--approve", "approve", true), ("--aprobar", "approve", true), ("--yes", "yes", false), ("--si", "yes", false)];
+const KNOWN: [Known; 6] = [
+    ("--kind", "kind", true),
+    ("--about", "about", true),
+    ("--approve", "approve", true),
+    ("--aprobar", "approve", true),
+    ("--yes", "yes", false),
+    ("--si", "yes", false),
+];
 
 pub fn init(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     let given = Given::parse(words, 1..=1, &KNOWN).or_unexpected()?;
     config::checked(home)?;
     let texts = Texts::of(config::language(home));
     let root = resolve_folder(Path::new(given.places[0])).or_unexpected()?;
-    let diag = diagnose(&root, texts).or_unexpected()?;
+    let rules = Rules::read_checked(home).ok();
+    let start = given.one("kind").map(|kind| Start { kind, about: given.one("about").unwrap_or_default() });
+    if let Some(start) = start.filter(|start| !KINDS.contains(&start.kind)) {
+        let fields = [("kind", start.kind), ("known", &KINDS.join(", "))];
+        return Err(Stop::refuse(texts, "start_err_kind", &fields));
+    }
+    let look = || match start {
+        Some(start) => begin(&root, texts, start),
+        None => diagnose(&root, rules.as_ref(), texts),
+    };
+    let diag = look().or_unexpected()?;
 
     let raw_approve = given.one("approve").filter(|s| !s.is_empty());
     let approved_tokens = match raw_approve {
+        Some("all") => diag.proposals.iter().map(|one| one.n.to_string()).collect(),
         Some(raw) => parse_approve_tokens(raw, texts)?,
         None => Vec::new(),
     };
@@ -33,7 +52,7 @@ pub fn init(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
     let confirmed = given.has("yes");
     let outcomes = if confirmed && !approved.is_empty() {
         // Re-diagnose immediately before writing so proposals reflect the folder's current state.
-        let fresh = diagnose(&root, texts).or_unexpected()?;
+        let fresh = look().or_unexpected()?;
         let approved = check_known_tokens(&approved_tokens, &fresh, texts)?;
         let rules = Rules::read_checked(home)?;
         match apply(&root, &fresh, &approved, &rules, texts) {
@@ -47,6 +66,10 @@ pub fn init(words: &[&str], home: &Path, plain: bool) -> Answer<ExitCode> {
 
     let theme = Theme::for_stdout(plain);
     let mut out = render(&diag, texts, &theme);
+    if start.is_none() && diag.status == "nueva" {
+        out.push(String::new());
+        out.extend(theme.wrap(&texts.with("start_cli_hint", &[("known", &KINDS.join(", "))]), 2, Tone::Muted));
+    }
     if confirmed && approved.is_empty() {
         out.push(String::new());
         out.extend(theme.wrap(texts.get("cli_new_warn_yes_no_approve"), 2, Tone::Warn));

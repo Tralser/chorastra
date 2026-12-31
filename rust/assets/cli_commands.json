@@ -4327,6 +4327,24 @@
                 },
                 {
                   "kind": "store",
+                  "dest": "tipo",
+                  "nargs": "1",
+                  "flags": [
+                    "--kind"
+                  ],
+                  "help_key": "start_help_kind"
+                },
+                {
+                  "kind": "store",
+                  "dest": "sobre",
+                  "nargs": "1",
+                  "flags": [
+                    "--about"
+                  ],
+                  "help_key": "start_help_about"
+                },
+                {
+                  "kind": "store",
                   "dest": "aprobar",
                   "nargs": "1",
                   "flags": [

@@ -44,6 +44,8 @@
 
 ### Project memory and context
 
+- Start a project from zero: choose what you are going to make, and Chorastra shows the first files, with the reason of each one, and creates the ones you want. Also with `chorastra init <folder> --kind <kind>`. It uses no model.
+- Prepare an existing folder with fewer suggestions: no example task, and no moved documents where there is no code.
 - Let Chorastra read the folder of a project on your computer, from its page or with `chorastra understand`. Each question then carries only the code it needs, and a model that needs more asks for it. No local model is required.
 - Send questions to Codex without the instructions and tools it only needs to work on a folder: about 6,000 fewer input tokens in each one.
 - See what each message really spent when a conversation of Codex goes on, instead of the sum of all of it.

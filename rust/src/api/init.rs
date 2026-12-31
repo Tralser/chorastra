@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
-use crate::assistant::{self, ApplyError, Diagnosis};
+use crate::assistant::{self, ApplyError, Diagnosis, Start};
 use crate::config;
 use crate::messages::Texts;
 use crate::outcome::OrUnexpected;
@@ -13,11 +13,12 @@ use crate::send::files::{Rules, real};
 use crate::text::is_space;
 
 /// GET `/api/project-init?path=...`: diagnose an existing, non-protected folder.
-pub fn diagnose(home: &Path, folder: &str) -> super::ApiAnswer<Value> {
+/// With `start`, what to create for a new project of that kind.
+pub fn diagnose(home: &Path, folder: &str, start: Option<Start>) -> super::ApiAnswer<Value> {
     config::checked(home)?;
     let texts = Texts::of(config::language(home));
-    let (root, _rules) = allowed_folder_checked(home, folder, texts)?;
-    let diag = assistant::diagnose(&root, texts).or_unexpected()?;
+    let (root, rules) = allowed_folder_checked(home, folder, texts)?;
+    let diag = suggested(&root, &rules, texts, start).or_unexpected()?;
     Ok(payload(&diag, texts))
 }
 
@@ -38,7 +39,9 @@ pub fn apply(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value>
     };
 
     // Never trust proposals sent by the client: diagnose fresh right before writing.
-    let diag = assistant::diagnose(&root, texts).or_unexpected()?;
+    let word = |name: &str| asked.get(name).and_then(Value::as_str).unwrap_or_default();
+    let start = Some(Start { kind: word("kind"), about: word("about") }).filter(|start| !start.kind.is_empty());
+    let diag = suggested(&root, &rules, texts, start).or_unexpected()?;
     if approved.iter().any(|n| !diag.proposals.iter().any(|prop| prop.n == *n)) {
         return Err(super::ApiErr::bad(texts, "init_err_approved", &[]));
     }
@@ -50,10 +53,14 @@ pub fn apply(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value>
     };
 
     let results: Vec<Value> = outcomes.iter().map(|r| json!({"n": r.n, "done": r.done, "detail": r.detail})).collect();
-    let Some(fresh) = assistant::diagnose(&root, texts) else {
+    let Some(fresh) = assistant::diagnose(&root, Some(&rules), texts) else {
         return Err(super::ApiErr::unexpected(texts, "diagnosis failed"));
     };
     Ok(json!({"results": results, "diagnosis": payload(&fresh, texts)}))
+}
+
+fn suggested(root: &Path, rules: &Rules, texts: &Texts, start: Option<Start>) -> Option<Diagnosis> {
+    start.map_or_else(|| assistant::diagnose(root, Some(rules), texts), |start| assistant::begin(root, texts, start))
 }
 
 fn allowed_folder_checked(home: &Path, folder: &str, texts: &Texts) -> super::ApiAnswer<(PathBuf, Rules)> {

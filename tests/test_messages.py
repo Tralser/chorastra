@@ -314,7 +314,7 @@ class TestMessages(unittest.TestCase):
             metrics_kind_local metrics_provider_row mode_worktree model_pref_problem model_pref_variant_label
             no panel panel_shortcut perm_col_via plan plans_count_one project_test_outcome provider_name_agy
             provider_name_claude provider_name_codex provider_name_llamacpp provider_name_lmstudio
-            provider_name_ollama quota_label_personal report_col_ok risk_irreversible tokens_count web_tab welcome_ollama_cmd
+            provider_name_ollama quota_label_personal report_col_ok risk_irreversible start_kind_node start_kind_python start_kind_rust tokens_count web_tab welcome_ollama_cmd
         """.split())
         english, spanish = texts("en"), texts("es")
         self.assertEqual({key for key, text in english.items() if text == spanish.get(key)}, shared)

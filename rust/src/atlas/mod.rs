@@ -126,7 +126,7 @@ pub fn about(home: &Path, project: &str, question: &str) -> Answer<Option<find::
     if !rules.allows(&atlas.folder) {
         return Ok(None);
     }
-    let mut found = find::find(&recent(&rules, &atlas.folder)?.texts, &atlas, question, find::CODE);
+    let mut found = find::find(&recent(&rules, &atlas.folder)?.texts, &atlas, question, find::CODE, false);
     if words::is_general(question) {
         let whole = portrait::text(&atlas.portrait, PORTRAIT);
         if !whole.is_empty() {
@@ -140,13 +140,27 @@ pub fn about(home: &Path, project: &str, question: &str) -> Answer<Option<find::
 /// The code of a folder that goes with a task, whether or not its project was read before.
 pub fn for_task(home: &Path, project: &str, rules: &Rules, folder: &Path, task: &str) -> Option<String> {
     let atlas = Atlas::read(home, project).unwrap_or_default();
-    let found = find::find(&survey(rules, folder).ok()?.texts, &atlas, task, find::TASK_CODE);
+    let found = find::find(&survey(rules, folder).ok()?.texts, &atlas, task, find::TASK_CODE, true);
     Some(found.text).filter(|text| !text.is_empty())
 }
 
+/// What can be told of a folder at once, without a model and without keeping anything.
+pub fn glance(rules: &Rules, folder: &Path) -> Answer<Value> {
+    let survey = recent(rules, folder)?;
+    Ok(portrait::plain(&survey.texts, &BTreeMap::new()))
+}
+
 /// What a model asked to see of the folder of a project.
-/// `folder` is the copy where an agent works, if it is not the one of the project.
-pub fn more(home: &Path, project: &str, folder: Option<&Path>, question: &str, things: &[String], room: usize) -> Answer<Option<String>> {
+/// `folder` is the copy where an agent works, if it is not the one of the project. `room` is how much fits, and `said` is what
+/// it has already received, which does not go again.
+pub fn more(
+    home: &Path,
+    project: &str,
+    folder: Option<&Path>,
+    question: &str,
+    things: &[String],
+    (room, said): (usize, &str),
+) -> Answer<Option<String>> {
     let mut atlas = Atlas::read(home, project).unwrap_or_default();
     if let Some(folder) = folder {
         atlas.folder = folder.to_path_buf();
@@ -166,7 +180,7 @@ pub fn more(home: &Path, project: &str, folder: Option<&Path>, question: &str, t
         .filter(|(path, _)| is_asked(path))
         .map(|(path, _)| format!("{path} is not sent: it is private, too large or not text."))
         .collect();
-    let found = find::more(&survey.texts, &atlas, question, things, room);
+    let found = find::more(&survey.texts, &atlas, question, things, room, said);
     Ok(found.into_iter().chain(kept).reduce(|all, one| format!("{all}\n\n{one}")))
 }
 

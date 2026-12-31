@@ -12,7 +12,7 @@ use crate::text::{first, length, lines};
 
 /// How much code goes with a question, in characters.
 pub const CODE: usize = 7000;
-/// A question that shares less than this with every piece is about something else. Measured with questions of both kinds.
+/// A question that shares less than this with the best pieces is about something else. Measured with questions of both kinds.
 const RELATED: f64 = 0.2;
 /// The same for a task that changes the files.
 pub const TASK_CODE: usize = 18_000;
@@ -236,14 +236,17 @@ fn pieces_for<'a>(texts: &'a [Text], atlas: &Atlas, wanted: &[Wanted], least: us
 
 /// The code that goes with a question, and the names of other files that may matter. Nothing for a question that has little
 /// to do with the folder.
-pub fn find(texts: &[Text], atlas: &Atlas, asked: &str, room: usize) -> Found {
+pub fn find(texts: &[Text], atlas: &Atlas, asked: &str, room: usize, is_sure: bool) -> Found {
     let wanted = question(asked);
     if wanted.len() < 2 {
         return Found::default();
     }
     let (files, rarity) = ranked(texts, atlas, &wanted);
-    let mut all = best_pieces(&files, &rarity, &wanted, 2.max(wanted.len().div_ceil(3)));
-    if all.iter().all(|piece| rarity.share(&wanted, &piece.text) < RELATED) {
+    let mut all = best_pieces(&files, &rarity, &wanted, wanted.len().div_ceil(3).clamp(2, 3));
+    // In a long message each piece has only some of it.
+    let together = all.iter().take(4).map(|piece| piece.text.as_str()).collect::<Vec<_>>().join("\n");
+    let is_related = |text: &str| rarity.share(&wanted, text) >= RELATED;
+    if !is_sure && !is_related(&together) && !all.iter().any(|piece| is_related(&piece.text)) {
         return Found::default();
     }
     let mut used = 0;
@@ -309,9 +312,12 @@ fn index(file: &Text, most: usize) -> String {
 }
 
 /// What a model asked for: some lines, a file, or what has to do with some words. Nothing when there is none of it.
-pub fn more(texts: &[Text], atlas: &Atlas, asked: &str, things: &[String], room: usize) -> Option<String> {
-    let (mut out, mut used) = (Vec::new(), 0);
+pub fn more(texts: &[Text], atlas: &Atlas, asked: &str, things: &[String], room: usize, said: &str) -> Option<String> {
+    let (mut out, mut used) = (Vec::<String>::new(), 0);
     let mut add = |path: &str, from: usize, to: usize, text: String| {
+        if said.contains(&text) || out.iter().any(|one| one.contains(&text)) {
+            return;
+        }
         let text = format!("### {path}:{from}-{to}\n{text}");
         if used + length(&text) <= room {
             used += length(&text) + 2;

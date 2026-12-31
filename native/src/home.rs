@@ -18,6 +18,7 @@ use crate::project::{MODES, Part, Rules, View, row};
 use crate::prose;
 use crate::score::{self, ago, name_of};
 use crate::system;
+use crate::zero::{self, Zero};
 
 /// The names of the sections as the program writes them, and their texts.
 const SECTIONS: [(&str, &str); 6] = [
@@ -58,6 +59,7 @@ pub enum Act {
 pub struct Home {
     pub folder: Option<PathBuf>,
     pub land: Land,
+    pub zero: Zero,
     /// The brief that is being written.
     pub written: Option<String>,
     /// The earlier version that is open, and its text once it was read.
@@ -80,6 +82,10 @@ fn told(view: &View, brief: &str) -> String {
         known.map_or(line.to_owned(), |(_, key)| format!("## {}", view.texts.get(key)))
     };
     brief.lines().map(name).collect::<Vec<_>>().join("\n")
+}
+
+fn is_new(found: &Value) -> bool {
+    found["status"] == "nueva"
 }
 
 /// The sections that say something.
@@ -168,6 +174,14 @@ impl Home {
     /// What its folder has, once it has one.
     fn inside(&mut self, ui: &mut Ui, view: &View) -> Option<Act> {
         self.folder.as_ref()?;
+        if let Some(found) = self.checked.as_ref().filter(|found| is_new(found)) {
+            let act = self.zero.show(ui, view, list(&found["proposals"]), &mut self.picked, self.doing.is_none());
+            ui.add_space(26.0);
+            return act.map(|act| match act {
+                zero::Act::Look => Act::Check,
+                zero::Act::Create => Act::Prepare(self.picked.clone()),
+            });
+        }
         self.land.show(ui, view).map(Act::Land)
     }
 
@@ -334,7 +348,8 @@ impl Home {
         if let Some(folder) = &self.folder {
             ui.add(Label::new(RichText::new(folder.to_string_lossy()).font(look::code(14.0))).wrap().selectable(true));
         }
-        let found = self.checked.as_ref();
+        // What a new folder needs depends on what it is for, and is asked at its side.
+        let found = self.checked.as_ref().filter(|found| !is_new(found));
         if let Some(found) = found {
             let findings = list(&found["findings"]);
             let ok = findings.iter().filter(|one| one["ok"] == true).count();
@@ -648,6 +663,20 @@ mod tests {
         home.wait("init_checking");
         home.check(json!({"proposals": [{"n": 1, "type": "crear"}, {"n": 2, "type": "mover"}, {"n": 3, "type": "git_init"}]}));
         assert_eq!((home.picked, home.doing), (vec![1, 3], None));
+    }
+
+    #[test]
+    fn a_new_folder_asks_what_to_make() {
+        let ctx = Context::default();
+        look::letters(&ctx);
+        let shown = Shown::default();
+        let view = View { sky: &look::SKIES[0], texts: Texts::of("en"), shown: &shown, locals: &[], project: "" };
+        let mut home = Home { folder: Some("beds".into()), ..Home::default() };
+        home.check(json!({"status": "nueva", "proposals": [{"n": 1, "type": "crear", "path": "README.md", "reason": "why"}]}));
+        assert_eq!(home.zero.chosen(), None);
+        let _ = ctx.run(RawInput::default(), |ctx| {
+            CentralPanel::default().show(ctx, |ui| assert!(home.show(ui, &view, &Rules::default(), &[]).is_none()));
+        });
     }
 
     #[test]

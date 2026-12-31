@@ -45,6 +45,7 @@ mod server;
 mod session;
 mod setup;
 mod source;
+mod start;
 mod statusline;
 mod templates;
 mod term;

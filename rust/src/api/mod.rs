@@ -170,7 +170,7 @@ pub fn read(around: &impl Surroundings, path: &str, field: &dyn Fn(&str) -> Opti
         "/api/similar" => opt(asked::similar(&open_session(home)?.db, &text("q"), field("project").as_deref(), 2)),
         "/api/ficha" => read_brief(home, &text("project"), &text("version")),
         "/api/compare" => compared(&open_session(home)?, &text("task")),
-        "/api/project-init" => init::diagnose(home, &text("path")),
+        "/api/project-init" => init::diagnose(home, &text("path"), None),
         _ if path.starts_with("/api/task/") => {
             let id = path.rsplit('/').next().unwrap_or("");
             chats::task(&open_session(home)?, id)

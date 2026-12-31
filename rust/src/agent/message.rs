@@ -45,6 +45,10 @@ To create a file, leave SEARCH empty.
 To delete a file, write <<<DELETE: example.py>>>
 Use the relative paths listed above. After the blocks, add a summary of one or two lines.";
 const PLAN_RULE: &str = "Do not output edit blocks. Return a concrete plan listing files and proposed changes.";
+/// A model that sees only some pieces forgets what depends on them.
+const WHOLE_RULE: &str = "You see only some parts of the project, and the change has to be complete: when it makes an existing test, \
+    comment or document wrong, change that too. Ask with NEED: for the ones you cannot see, all at once, by the path of a file with lines \
+    or by words such as the name of what you change and the word test. Do not add anything that the task does not need.";
 const DIRECT_RULE: &str = "This call has no tools: do not run commands, read files or test anything. If the task needs a file whose \
     contents are not shown, answer only with NEED: and its path.";
 
@@ -85,7 +89,7 @@ impl Request<'_> {
             let code = crate::atlas::for_task(self.home, self.project, self.rules, self.folder, self.task);
             let message = code.map(|code| {
                 let memory = if self.memory.is_empty() { String::new() } else { format!("## Project memory\n{}\n\n", self.memory) };
-                let rule = if self.edits { EDIT_RULE } else { PLAN_RULE };
+                let rule = if self.edits { format!("{EDIT_RULE}\n{WHOLE_RULE}") } else { PLAN_RULE.to_owned() };
                 Message { text: format!("{memory}{code}\n\n## Task\n{}\n\n{rule}\n{DIRECT_RULE}", self.task), whole_files: Vec::new() }
             });
             return Some(message.filter(|message| most_chars.is_none_or(|most| length(&message.text) as i64 <= most)));
