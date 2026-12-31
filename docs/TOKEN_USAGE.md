@@ -104,6 +104,27 @@ ask for others. Two small changes to this repository, done by Codex on the same 
 Both ways made the right changes. The full agent also corrected a test in the second one, which the single call did not, so
 let Chorastra run the tests before you accept.
 
+## Logs and data
+
+Programs repeat themselves, and a model reads every line. Before a long log leaves this computer, Chorastra keeps the lines
+that are strange, with the three before and after each one, and of every line that repeats only the first, the last and those
+with the highest numbers, with the count of all of them. A long JSON file goes without the space between its parts. No model
+takes part. A CSV file, code and short texts are not touched, and lines named by their numbers go as they are.
+
+The same question to Codex with the whole file and with what Chorastra sends, on 31 December 2026, once each. Both files were
+made for this, so the right answers were known, and the four answers were right:
+
+| | Whole | Sent now | |
+|---|---:|---:|---:|
+| Find the cause of a failure and the slowest request in a log of 853 lines | 27,869 | 4,728 | −83 % |
+| Look for three things in a JSON file of 160 sensors | 12,932 | 8,516 | −34 % |
+
+## Answers without repetition
+
+What a model writes costs more than what it reads. The rules that go with a chat ask it to say each thing once and to stop. Five
+questions to Codex on the same day, before and after that change: 3,580 output tokens against 2,007 (−44 %), and 92 seconds
+against 61. We read the answers of both: the review still found the four planted bugs, and nothing that was asked was missing.
+
 ## Skills
 
 The official clients describe to the model every skill they know, in every conversation. Chorastra sends none until a message

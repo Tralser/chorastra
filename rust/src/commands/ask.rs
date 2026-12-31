@@ -1,6 +1,7 @@
 //! A question to one model or to several at once, alone or as part of a chat.
 //! Every pre-send safety barrier runs in a fixed order before any task is created or client launched.
 
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::io::{Write, stderr};
 use std::path::{Path, PathBuf};
@@ -29,6 +30,7 @@ use crate::send::route::{Wish, route_n_checked};
 use crate::send::run::{Attempt, Task};
 use crate::send::{self, process, project, quota, run, store};
 use crate::session::Session;
+use crate::shorter;
 use crate::skills;
 use crate::templates;
 use crate::term::{Theme, Tone};
@@ -169,7 +171,7 @@ impl Message {
         if let Some(handoff) = args.handoff() {
             out.text += &format!("Previous step summary:\n{handoff}\n\nTask:\n");
         }
-        out.text += question;
+        out.text += &shorter::message(question).map_or(Cow::Borrowed(question), Cow::Owned);
         out.text += beside;
         let budget = session.settings.get("memory_char_budget").map_or(Some(3000), Value::as_i64).or_unexpected()?;
         match args.memory.filter(|m| !m.is_empty()) {

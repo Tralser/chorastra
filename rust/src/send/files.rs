@@ -18,6 +18,7 @@ use crate::outcome::{self, OrUnexpected, Stop};
 use crate::plans;
 use crate::review::copy::{resolve_best, target_checked};
 use crate::send::process::without_window;
+use crate::shorter;
 use crate::text::{is_space, length, lines};
 
 pub const FILE_MAX: u64 = 2_000_000;
@@ -205,6 +206,7 @@ pub fn attach_file_checked(
     if has_secret(&body) {
         return Err(Stop::install(home, "sec_secret_content_rejected", &[("name", name)]));
     }
+    let body = if range.is_none() { shorter::file(name, &body).unwrap_or(body) } else { body };
     let block = format!("--- {name} (lines {from}-{to}, sha256:{print}) ---\n{body}");
     *running_total += length(&block) + 2;
     if *running_total > budget {
@@ -263,6 +265,7 @@ fn see(home: &Path, rules: &Rules, texts: &Texts, repo: &Path, (raw, kind, name)
             if has_secret(&body) {
                 return refuse("mention_err_secret");
             }
+            let body = if range.is_none() { shorter::file(&name, &body).unwrap_or(body) } else { body };
             Ok((format!("--- {name} (lines {from}-{to}, sha256:{print}) ---\n{body}"), Some(name)))
         }
     }

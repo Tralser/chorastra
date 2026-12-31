@@ -152,6 +152,8 @@ mod session;
 #[allow(dead_code, unused_imports)]
 mod setup;
 #[allow(dead_code, unused_imports)]
+mod shorter;
+#[allow(dead_code, unused_imports)]
 mod skills;
 #[allow(dead_code, unused_imports)]
 mod source;
