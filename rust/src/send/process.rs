@@ -188,7 +188,11 @@ mod system {
     }
 
     pub fn ancestors() -> io::Result<Vec<super::Process>> {
-        super::chain(processes()?, std::process::id())
+        // Windows gives the number of a program that has ended to another one, which is then not the parent: it started later.
+        let start = |id| started(id).flatten();
+        super::chain(processes()?, std::process::id(), |parent, child| {
+            start(parent).zip(start(child)).is_none_or(|(parent, child)| parent <= child)
+        })
     }
 
     /// Nothing for a process that has ended. Inside, when it started, if the system tells.
@@ -290,7 +294,8 @@ mod system {
             let Some(parent) = rest.split_whitespace().nth(1).and_then(|parent| parent.parse().ok()) else { continue };
             out.push(super::Process { id, parent, name: name.to_lowercase() });
         }
-        super::chain(out, std::process::id())
+        // Here a program whose parent has ended is given another one.
+        super::chain(out, std::process::id(), |_, _| true)
     }
 
     /// Nothing for a process that has ended. Inside, when it started, if the system tells.
@@ -331,13 +336,15 @@ pub struct Process {
     pub name: String,
 }
 
-/// The programs above one, the nearest first. Numbers are reused, so a loop ends the chain.
-fn chain(all: Vec<Process>, from: u32) -> io::Result<Vec<Process>> {
+/// The programs above one, the nearest first. Numbers are reused, so a loop ends the chain, and so does a parent that cannot be
+/// the one of its child.
+fn chain(all: Vec<Process>, from: u32, may_be_parent: impl Fn(u32, u32) -> bool) -> io::Result<Vec<Process>> {
     let find = |id: u32| all.iter().find(|process| process.id == id);
     let mut out: Vec<Process> = Vec::new();
     let mut parent = find(from).map(|process| process.parent);
     while let Some(process) = parent.and_then(find) {
-        if process.id == from || out.iter().any(|known| known.id == process.id) {
+        let child = out.last().map_or(from, |process| process.id);
+        if process.id == from || out.iter().any(|known| known.id == process.id) || !may_be_parent(process.id, child) {
             break;
         }
         if out.len() >= 256 {
@@ -368,11 +375,15 @@ mod tests {
     #[test]
     fn the_chain_ends_at_the_top_or_in_a_loop() {
         let all = |pairs: &[(u32, u32)]| pairs.iter().map(|&(id, parent)| Process { id, parent, name: String::new() }).collect::<Vec<_>>();
-        let ids = |pairs, from| chain(all(pairs), from).unwrap().iter().map(|process| process.id).collect::<Vec<_>>();
+        let ids = |pairs, from| {
+            chain(all(pairs), from, |parent, child| (parent, child) != (8, 4)).unwrap().iter().map(|process| process.id).collect::<Vec<_>>()
+        };
         assert_eq!(ids(&[(1, 0), (2, 1), (3, 2), (9, 1)], 3), [2, 1]);
         assert_eq!(ids(&[(1, 3), (2, 1), (3, 2)], 3), [2, 1]);
         assert_eq!(ids(&[(0, 0), (5, 0)], 5), [0]);
         assert!(ids(&[(1, 0)], 7).is_empty());
+        // The number of the parent of 4 belongs to another program now.
+        assert_eq!(ids(&[(1, 0), (8, 1), (4, 8), (5, 4)], 5), [4]);
     }
 
     #[test]
