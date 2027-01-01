@@ -185,7 +185,7 @@ fn read_brief(home: &Path, project: &str, version: &str) -> ApiAnswer<Value> {
         return Err(ApiErr::bad(texts, "err_brief_version", &[]));
     }
     check_name(home, project, "err_project")?;
-    let path = home.join("proyectos").join(project).join("ficha_hist").join(format!("{version}.md"));
+    let path = crate::send::project::folder(home, project).join("ficha_hist").join(format!("{version}.md"));
     match std::fs::read_to_string(&path) {
         Ok(text) => Ok(json!({"texto": text})),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(ApiErr::not_found(texts, "err_brief_version_missing", &[])),

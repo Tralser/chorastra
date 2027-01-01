@@ -272,7 +272,7 @@ class TestRouteRefusals(StepsCase):
             ("/api/discard", {"task": "T-missing"}),
             ("/api/pruebas", {"task": "T-missing", "scope": "copia"}),
             ("/api/pruebas", {"task": "T-ask1", "scope": "bad"}),
-            ("/api/checks", {"project": "bad project", "repo": str(ROOT)}),
+            ("/api/checks", {"project": "bad/project", "repo": str(ROOT)}),
             ("/api/checks", {"project": "web", "repo": missing_dir}),
             ("/api/project-init", {"path": missing_dir, "approved": [1], "confirm": True}),
             ("/api/project-init", {"path": str(ROOT), "approved": [1], "confirm": False}),

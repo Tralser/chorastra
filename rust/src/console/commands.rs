@@ -737,8 +737,9 @@ impl<K: KeySource, W: Write> Console<K, W> {
                 let mut dirs: Vec<String> =
                     entries.flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
                 dirs.sort();
+                let known: Vec<PathBuf> = names.iter().map(|name| crate::send::project::folder(&self.home, name)).collect();
                 for dir in dirs {
-                    if !names.contains(&dir) {
+                    if !known.contains(&folder.join(&dir)) {
                         names.push(dir);
                     }
                 }

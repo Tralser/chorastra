@@ -57,9 +57,8 @@ pub fn read(path: &Path) -> Option<Option<String>> {
 
 /// How much the notes may take, as the project decides. Non-numeric values fall back to `NOTES_BUDGET`.
 pub fn notes_budget(home: &Path, project: &str) -> Option<i64> {
-    let named = length(project) <= 40 && project.chars().all(|ch| is_letter(ch) || matches!(ch, '.' | '-'));
     let rules = std::fs::read(home.join("permisos.json")).ok().and_then(|raw| serde_json::from_slice::<Value>(&raw).ok());
-    let val = rules.as_ref().and_then(|rules| rules.get(project)?.get("memory_budget")).filter(|budget| named && is_set(Some(budget)));
+    let val = rules.as_ref().and_then(|rules| rules.get(project)?.get("memory_budget")).filter(|budget| is_set(Some(budget)));
     Some(match val {
         Some(budget) => budget.as_i64().or_else(|| budget.as_f64().map(|f| f as i64)).unwrap_or(NOTES_BUDGET),
         None => NOTES_BUDGET,

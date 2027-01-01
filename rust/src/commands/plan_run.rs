@@ -187,7 +187,7 @@ pub fn spend_warnings_for(session: &Session, home: &Path, task: &str, chosen: Op
     };
     let project = meta.get("project").and_then(Value::as_str).unwrap_or("general");
     let Some(perm_all) = permissions::read(home) else { return Vec::new() };
-    let own = permissions::of(&perm_all, permissions::name(project).unwrap_or("general"));
+    let own = permissions::of(&perm_all, project);
     let limit = own.get("umbral_tokens").and_then(Value::as_i64);
     let Some(known) = plans::providers(session, home) else { return Vec::new() };
     let texts = session.texts;

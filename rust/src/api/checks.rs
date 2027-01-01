@@ -8,7 +8,6 @@ use crate::assistant::expand_user;
 use crate::chats::is_name;
 use crate::failures::{CheckRun, run_project_checks_checked};
 use crate::outcome::py_text;
-use crate::permissions;
 use crate::place;
 use crate::send::files::Rules;
 use crate::text::is_space;
@@ -27,14 +26,6 @@ pub fn run(home: &Path, asked: &Map<String, Value>) -> super::ApiAnswer<Value> {
         place => expand_user(place),
     };
     let rules = Rules::read_checked(home)?;
-    if permissions::name(project).is_none() {
-        // The folder is checked before the permissions.
-        let resolved = crate::send::files::real(&folder);
-        if resolved.as_ref().is_none_or(|p| !p.is_dir() || !rules.allows(p)) {
-            return Err(super::ApiErr::bad(session.texts, "err_tests_folder", &[]));
-        }
-    }
-    permissions::check_project(home, project)?;
     let check_run = run_project_checks_checked(home, project, &folder, session.texts, &rules)?;
     let payload = match check_run {
         CheckRun::Unconfigured => json!({

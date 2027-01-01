@@ -477,7 +477,7 @@ class TestAskWithChecks(AskMoreBase):
             # Missing repo
             {"args": ["Fix", "--with-checks", "--project", "pok", "--repo", str(self.tmp / "missing_repo"), "-p", "claude"], **refused},
             # Invalid project name for permissions
-            {"args": ["Fix", "--with-checks", "--project", "bad project", "--repo", repo, "-p", "claude"], **refused},
+            {"args": ["Fix", "--with-checks", "--project", "bad/project", "--repo", repo, "-p", "claude"], **refused},
             # Invalid raw permisos entries (`pruebas: []` and `pruebas_timeout_s: 0` with `pruebas: null`)
             {"args": ["Fix", "--with-checks", "--project", "pempty", "--repo", repo, "-p", "claude"], **refused},
             {"args": ["Fix", "--with-checks", "--project", "pbadto", "--repo", repo, "-p", "claude"], **refused},

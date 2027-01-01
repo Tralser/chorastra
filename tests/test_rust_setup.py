@@ -637,9 +637,9 @@ class TestChecksRoute(RustServerCase):
                         self.assertTrue(parsed["summary"].endswith("[truncated]"))
 
             rejections = [
-                ("invalid_project_space", {"project": "bad project", "repo": str(repo)}),
+                ("invalid_project_slash", {"project": "bad/project", "repo": str(repo)}),
                 ("invalid_project_dot", {"project": ".hidden", "repo": str(repo)}),
-                ("invalid_project_long", {"project": "x" * 45, "repo": str(repo)}),
+                ("invalid_project_long", {"project": "x" * 61, "repo": str(repo)}),
                 ("missing_repo", {"project": "pok", "repo": str(missing_repo)}),
                 ("protected_repo", {"project": "pok", "repo": str(protected_repo)}),
                 ("empty_argv", {"project": "pempty", "repo": str(repo)}),

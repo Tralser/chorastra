@@ -76,7 +76,8 @@ pub fn run(words: &[&str], home: &Path, plain: bool) -> Answer<String> {
     }
     out.push(String::new());
     for known in ready {
-        let fields = [("label", known.label), ("name", known.name), ("project", project)];
+        let project = if project.contains(' ') { format!("\"{project}\"") } else { project.to_owned() };
+        let fields = [("label", known.label), ("name", known.name), ("project", project.as_str())];
         out.extend(theme.summary(&texts.with("connection_ready", &fields), Tone::Cream));
         out.extend(theme.wrap(texts.get(known.help), 4, Tone::Muted));
     }

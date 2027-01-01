@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
-use crate::chats::is_letter;
+use crate::chats::check_name;
 use crate::config;
 use crate::disk;
 use crate::json::{parse_python_json, pretty};
@@ -40,19 +40,9 @@ pub fn read_checked(home: &Path) -> Answer<Map<String, Value>> {
     }
 }
 
-/// A project that can have rules, by its name.
-pub fn name(project: &str) -> Option<&str> {
-    let fits = |ch| is_letter(ch) || matches!(ch, '.' | '-');
-    ((1..=40).contains(&project.chars().count()) && project.chars().all(fits)).then_some(project)
-}
-
-/// Refuse a project that cannot have rules.
+/// Refuse what is not the name of a project. Any project can have rules.
 pub fn check_project<'a>(home: &Path, project: &'a str) -> Answer<&'a str> {
-    let Some(project) = name(project) else {
-        let shown = py_repr_str(project);
-        return Err(Stop::install(home, "err_project", &[("name", &shown)]));
-    };
-    Ok(project)
+    check_name(home, project, "err_project").map(|()| project)
 }
 
 /// The rules of one project, with the usual ones for what it does not say.
@@ -170,4 +160,20 @@ pub fn check_spend(home: &Path, commercial: bool, total: Option<i64>, threshold:
         return Err(Stop::install(home, "perm_err_spend", &[("estimated", &estimated), ("threshold", &limit.to_string())]));
     }
     Ok(over)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn any_project_can_have_rules() {
+        let long = "a".repeat(60);
+        for name in ["my game", "web", "a.b:c-d", "juego ñandú", &long] {
+            assert_eq!(check_project(Path::new("nowhere"), name).ok(), Some(name));
+        }
+        for name in ["", " web", "a/b", "..", &"a".repeat(61)] {
+            assert!(check_project(Path::new("nowhere"), name).is_err(), "{name}");
+        }
+    }
 }
