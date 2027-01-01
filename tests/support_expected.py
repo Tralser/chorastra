@@ -288,7 +288,9 @@ def steady(value, ids: dict | None = None):
     if isinstance(value, float) and NOON - 60 < value < NOON + 1800:
         return float(NOON)
     if isinstance(value, dict):
-        return {steady(name, ids): steady(item, ids) for name, item in value.items()}
+        # Another number may be the same as the one of this process by chance.
+        is_plain = lambda name, item: isinstance(item, int) and "pid" not in str(name)
+        return {steady(name, ids): item if is_plain(name, item) else steady(item, ids) for name, item in value.items()}
     if isinstance(value, (list, tuple, set, frozenset, Counter)):
         return type(value)(steady(item, ids) for item in value)
     if isinstance(value, Path):
