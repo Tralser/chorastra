@@ -5,12 +5,10 @@
 //! What a model changes in one of these programs is done there at once: no copy is reviewed first. So every use is recorded.
 
 pub mod antigravity;
+pub mod hands;
+mod session;
 
-use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::mpsc::{RecvTimeoutError, channel};
-use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
 
@@ -22,28 +20,23 @@ use crate::messages::Texts;
 use crate::permissions::check_project;
 use crate::plans::program;
 use crate::send::hash;
-use crate::send::process;
 use crate::text::{first, length, line_of};
+use session::Session;
 
 /// How long a program may take to say what it offers. One that is not installed may be brought first.
-const PATIENCE: Duration = Duration::from_secs(90);
-/// The same for the clients, and how long a tool may work.
 const START_S: u32 = 90;
+/// How long a tool may work.
 const WORK_S: u32 = 900;
-const PROTOCOL: &str = "2025-06-18";
 const LONGEST_NAME: usize = 32;
 const MOST_TOOLS: usize = 400;
 /// The uses of one answer that are kept.
 const MOST_CALLS: usize = 300;
 /// The clients that can use a connection. Antigravity starts only the programs of its own settings, which are for the whole
 /// computer, and each call says which of their tools it may use.
-const CLIENTS: [&str; 3] = ["claude", "codex", ANTIGRAVITY];
+const CLIENTS: [&str; 4] = ["claude", "codex", ANTIGRAVITY, LOCAL];
 const ANTIGRAVITY: &str = "agy";
-
-/// Whether somebody can use them. Two providers go through Antigravity.
-pub fn can(provider: &str) -> bool {
-    CLIENTS.contains(&provider) || provider == "agy-claude"
-}
+/// A model of this computer has no client: Chorastra uses the tools for it.
+pub const LOCAL: &str = "local";
 
 /// Something that a program can do for a model.
 #[derive(Clone, Debug, PartialEq)]
@@ -152,7 +145,7 @@ impl Connection {
         (is_name(&found.name) && is_command(&found.command)).then_some(found)
     }
 
-    fn stored(&self) -> Value {
+    pub fn stored(&self) -> Value {
         let tool = |tool: &Tool| json!({"name": tool.name, "title": tool.title, "reads": tool.reads, "size": tool.size});
         json!({
             "name": self.name, "label": self.label, "command": self.command, "changes": self.changes, "chosen": self.chosen,
@@ -314,7 +307,7 @@ pub fn change(home: &Path, project: &str, change: Change) -> Result<Vec<Connecti
 /// Whether a client can use all of these on this computer.
 pub fn reach(chosen: &[Connection], client: &str) -> bool {
     let known = if client == ANTIGRAVITY { antigravity::servers() } else { Vec::new() };
-    can(client) && (client != ANTIGRAVITY || chosen.iter().all(|one| antigravity::name_of(one, &known).is_some()))
+    CLIENTS.contains(&client) && (client != ANTIGRAVITY || chosen.iter().all(|one| antigravity::name_of(one, &known).is_some()))
 }
 
 /// Whether a message can go out with these connections to this many models, and the reason when it cannot.
@@ -338,6 +331,19 @@ pub fn check(chosen: &[Connection], clients: &[Option<&str>], texts: &Texts) -> 
         return Err(texts.with("connection_err_several", &[("name", &one.label)]));
     }
     Ok(())
+}
+
+/// The ones of a project that somebody names.
+pub fn named_in(home: &Path, project: &str, names: &[&str], texts: &Texts) -> Result<Vec<Connection>, String> {
+    if names.is_empty() {
+        return Ok(Vec::new());
+    }
+    let own = list(home, project)?;
+    let find = |name: &&str| {
+        let found = own.iter().find(|one| one.name == *name).cloned();
+        found.ok_or_else(|| texts.with("connection_err_unknown", &[("name", name), ("project", project)]))
+    };
+    names.iter().map(find).collect()
 }
 
 /// What a model is told about them.
@@ -398,11 +404,12 @@ pub fn is_in(args: &[String]) -> bool {
     args.iter().any(is_one)
 }
 
-/// What Antigravity needs: the rules of the call, which are never saved, and what its model is told.
-pub fn for_antigravity(chosen: &[Connection]) -> Option<(Value, String)> {
+/// What Antigravity needs: the rules of the call, which are never saved, and what its model is told. One that `edits` can write
+/// in its folder.
+pub fn for_antigravity(chosen: &[Connection], edits: bool) -> Option<(Value, String)> {
     let known = antigravity::servers();
     let (mut allowed, mut told) = (Vec::new(), rule(chosen)?);
-    let mut denied = ["command(*)", "write_file(*)"].map(str::to_owned).to_vec();
+    let mut denied = if edits { Vec::new() } else { ["command(*)", "write_file(*)"].map(str::to_owned).to_vec() };
     for one in chosen {
         let server = antigravity::name_of(one, &known)?;
         let tools: Vec<&str> = one.offered().map(|tool| tool.name.as_str()).collect();
@@ -420,6 +427,13 @@ pub fn for_antigravity(chosen: &[Connection]) -> Option<(Value, String)> {
 
 /// The options that give them to Claude Code for one call, whose own tools are these. What starts each program goes in a file.
 pub fn for_claude(home: &Path, chosen: &[Connection], own: &[&str]) -> std::io::Result<Vec<String>> {
+    let mut args = ["--tools", &own.join(","), "--strict-mcp-config"].map(str::to_owned).to_vec();
+    args.extend(given_to_claude(home, chosen, own)?);
+    Ok(args)
+}
+
+/// The same for an agent, which already has the tools for its folder. `own` are the ones that it uses without asking.
+pub fn given_to_claude(home: &Path, chosen: &[Connection], own: &[&str]) -> std::io::Result<Vec<String>> {
     let start = |one: &Connection| {
         let (program, rest) = (one.command.first(), one.command.iter().skip(1).collect::<Vec<_>>());
         (one.name.clone(), json!({"type": "stdio", "command": program, "args": rest, "timeout": WORK_S * 1000}))
@@ -436,8 +450,7 @@ pub fn for_claude(home: &Path, chosen: &[Connection], own: &[&str]) -> std::io::
             if is_offered { &mut allowed } else { &mut denied }.push(format!("mcp__{}__{}", one.name, tool.name));
         }
     }
-    let mut args = ["--tools", &own.join(","), "--strict-mcp-config", "--mcp-config"].map(str::to_owned).to_vec();
-    args.extend([path.to_string_lossy().into_owned(), "--allowedTools".to_owned(), allowed.join(",")]);
+    let mut args = vec!["--mcp-config".to_owned(), path.to_string_lossy().into_owned(), "--allowedTools".to_owned(), allowed.join(",")];
     if !denied.is_empty() {
         args.extend(["--disallowedTools".to_owned(), denied.join(",")]);
     }
@@ -550,82 +563,16 @@ pub fn told(calls: &[Value], taken: &Value, texts: &Texts) -> Vec<String> {
 
 /// Start a program, and ask it what it is called and what it offers. It is ended as soon as it says so.
 fn ask(command: &[String], texts: &Texts) -> Result<(String, Vec<Tool>), String> {
-    let (program, rest) = command.split_first().ok_or_else(|| texts.get("connection_err_command").to_owned())?;
     let whole = command.join(" ");
-    let shown = first(&whole, 200);
-    let trouble = |why: &str| texts.with("connection_err_start", &[("command", shown), ("detail", why)]);
-    let mut start = Command::new(program);
-    start.args(rest).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    let mut started = process::start(&mut start, false).map_err(|why| trouble(&why.to_string()))?;
-    let told = if started.resume() { talk(&mut started.child) } else { Err(String::new()) };
-    started.end();
-    let _ = started.child.wait();
-    told.map_err(|why| trouble(&why))
-}
-
-fn talk(child: &mut std::process::Child) -> Result<(String, Vec<Tool>), String> {
-    let (Some(mut input), Some(output), Some(errors)) = (child.stdin.take(), child.stdout.take(), child.stderr.take()) else {
-        return Err(String::new());
-    };
-    let (tell, told) = channel::<Result<Value, String>>();
-    let complaints = std::thread::spawn(move || {
-        let mut said = Vec::new();
-        let _ = BufReader::new(errors).read_to_end(&mut said);
-        String::from_utf8_lossy(&said).into_owned()
-    });
-    std::thread::spawn(move || {
-        for line in BufReader::new(output).split(b'\n').map_while(Result::ok) {
-            if let Ok(message) = serde_json::from_slice::<Value>(&line)
-                && tell.send(Ok(message)).is_err()
-            {
-                return;
-            }
-        }
-        // What it says of its troubles only matters when it ends without an answer.
-        let _ = tell.send(Err(complaints.join().unwrap_or_default()));
-    });
-    let until = Instant::now() + PATIENCE;
-    let mut say = |message: Value| input.write_all((line(&message) + "\n").as_bytes()).and_then(|()| input.flush());
-    let answer = |id: u32| loop {
-        match told.recv_timeout(until.saturating_duration_since(Instant::now())) {
-            Ok(Ok(message)) if message["id"] == id => {
-                return match message.get("result") {
-                    Some(result) => Ok(result.clone()),
-                    None => Err(message["error"]["message"].as_str().unwrap_or_default().to_owned()),
-                };
-            }
-            Ok(Ok(_)) => {}
-            Ok(Err(said)) => {
-                let said = said.trim();
-                return Err(said.chars().skip(length(said).saturating_sub(400)).collect());
-            }
-            Err(RecvTimeoutError::Timeout) => return Err(format!("{} s", PATIENCE.as_secs())),
-            Err(RecvTimeoutError::Disconnected) => return Err(String::new()),
-        }
-    };
-    let about =
-        json!({"protocolVersion": PROTOCOL, "capabilities": {}, "clientInfo": {"name": "chorastra", "version": env!("CARGO_PKG_VERSION")}});
-    // If it has already ended, the reason is in what it wrote.
-    let _ = say(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": about}));
-    let hello = answer(1)?;
-    let label = ["title", "name"].iter().find_map(|name| hello["serverInfo"][*name].as_str()).unwrap_or_default();
-    let label: String = first(label.trim(), 40).chars().filter(|ch| !ch.is_control()).collect();
-    let _ = say(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}));
-    let (mut tools, mut next, mut id) = (Vec::new(), None, 2);
-    loop {
-        let params = next.as_ref().map_or(json!({}), |cursor: &Value| json!({"cursor": cursor}));
-        let _ = say(json!({"jsonrpc": "2.0", "id": id, "method": "tools/list", "params": params}));
-        let page = answer(id)?;
-        tools.extend(page["tools"].as_array().into_iter().flatten().filter_map(tool_of));
-        next = page.get("nextCursor").filter(|cursor| cursor.is_string()).cloned();
-        id += 1;
-        if next.is_none() || tools.len() >= MOST_TOOLS {
-            break;
-        }
+    if whole.trim().is_empty() {
+        return Err(texts.get("connection_err_command").to_owned());
     }
+    let trouble = |why: String| texts.with("connection_err_start", &[("command", first(&whole, 200)), ("detail", &why)]);
+    let mut open = Session::open(command).map_err(trouble)?;
+    let mut tools: Vec<Tool> = open.tools().map_err(trouble)?.iter().filter_map(tool_of).collect();
     tools.truncate(MOST_TOOLS);
     tools.sort_by(|one, other| other.reads.cmp(&one.reads).then_with(|| one.name.cmp(&other.name)));
-    Ok((if label.is_empty() { "MCP".to_owned() } else { label }, tools))
+    Ok((open.label.clone(), tools))
 }
 
 fn tool_of(tool: &Value) -> Option<Tool> {
@@ -704,7 +651,7 @@ mod tests {
         assert!(check(&[studio(true)], &[codex], texts).is_ok());
         assert!(check(&[studio(true)], &[claude, codex], texts).is_err());
         assert!(check(&[studio(false)], &[gemini], texts).is_err(), "Antigravity does not have it");
-        assert!(can("agy-claude") && can("codex") && !can("ollama"));
+        assert!(check(&[studio(false)], &[Some(LOCAL)], texts).is_ok());
         assert!(check(&[studio(false)], &[None], texts).is_err());
         assert!(check(&[Connection { chosen: Vec::new(), ..studio(true) }], &[codex], texts).is_err());
         assert!(check(&[], &[None, gemini], texts).is_ok());

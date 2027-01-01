@@ -239,7 +239,8 @@ fn once(
     write(folder, "stdout.txt", &output)?;
     write(folder, "stderr.txt", &errors)?;
     // Whatever became of the answer, what it did in other programs is already done.
-    let calls = if connections::is_in(&call.args) { connections::calls(&output) } else { Vec::new() };
+    let calls =
+        if connections::is_in(&call.args) || call.args == [super::local::ARGUMENT] { connections::calls(&output) } else { Vec::new() };
     if !calls.is_empty() {
         store::add_of_attempt(db, task.id, "connection_calls", attempt.id, &calls.into())?;
     }

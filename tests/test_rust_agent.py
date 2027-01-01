@@ -313,6 +313,8 @@ class TestAgent(Launching):
             # They do not fit whole in one call.
             {"steps": [do(provider="agy", task="Change big.py")], "files": {"big.py": b"x = 1\n" * 4780}, "env": {"STUB_FILES": '{"big.py": "x"}'}},
             {"steps": [do(task="Change a.py and b.py")], "files": {"a.py": b"x = 1\n", "b.py": b"x = 1\n" * 5100}, "env": {"STUB_FILES": '{"b.py": "x"}'}},
+            # What it proposes over the work of another task is done in the same copy.
+            {"steps": [do(), do("--mode", "plan", "--continue-copy", "#0"), ["approve-plan", "#1", "--confirm-spend"], ["changes", "#2"]], **answer(CHANGE)},
         )
 
     def test_a_client_works_by_itself(self):

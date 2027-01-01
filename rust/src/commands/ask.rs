@@ -290,7 +290,8 @@ fn resolve_providers_checked(
     let known = if args.connections.is_empty() || names[0] != "auto" {
         known
     } else {
-        able = known.iter().filter(|one| one.client.is_some_and(|client| connections::reach(&args.connections, client))).cloned().collect();
+        let is_able = |one: &&Provider| one.may_take(&args.connections, args.prefer.unwrap_or("auto"));
+        able = known.iter().filter(is_able).cloned().collect();
         &able
     };
     let providers: Vec<Provider> = if names[0] == "auto" {
@@ -335,7 +336,7 @@ fn resolve_providers_checked(
             notes.lines.extend(notice.lines().map(str::to_owned));
         }
     }
-    let clients: Vec<Option<&str>> = providers.iter().map(|provider| provider.client).collect();
+    let clients: Vec<Option<&str>> = providers.iter().map(Provider::hands).collect();
     connections::check(&args.connections, &clients, texts).map_err(Stop::Refuse)?;
     // Antigravity only reads the tools when it is going to use them.
     let is_told = !quiet && clients.iter().any(|client| *client != Some("agy"));

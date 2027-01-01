@@ -9,8 +9,10 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from contextlib import closing
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from tests.example_data import catalog
@@ -98,6 +100,40 @@ else:
 '''
 
 
+class Model(BaseHTTPRequestHandler):
+    """A server of models that asks for two tools, one that it does not have, and answers when it knows what they said."""
+    asked: list[dict] = []
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.asked.append(body)
+        is_ollama = self.path.startswith("/api/")
+        if body["messages"][-1]["role"] == "tool" or "tools" not in body:
+            pieces = [{"content": "All "}, {"content": "done."}]
+        else:
+            given = {"name": "Door"}
+            names = ("list_scripts", "script_write")
+            if is_ollama:
+                pieces = [{"content": "", "tool_calls": [{"function": {"name": name, "arguments": given}} for name in names]}]
+            else:
+                start = lambda at, name: {"index": at, "id": f"c{at}", "function": {"name": name, "arguments": json.dumps(given)[:5]}}
+                pieces = [{"tool_calls": [start(at, name)]} for at, name in enumerate(names)]
+                pieces += [{"tool_calls": [{"index": at, "function": {"arguments": json.dumps(given)[5:]}}]} for at in range(2)]
+        if is_ollama:
+            lines = [json.dumps({"message": piece}) for piece in pieces] + [json.dumps({"done": True, "prompt_eval_count": 50, "eval_count": 5})]
+        else:
+            lines = [f"data: {json.dumps({'choices': [{'delta': piece}]})}\n" for piece in pieces]
+            lines += [f"data: {json.dumps({'choices': [], 'usage': {'prompt_tokens': 50, 'completion_tokens': 5}})}\n", "data: [DONE]\n"]
+        raw = "".join(line + "\n" for line in lines).encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def log_message(self, *args):
+        pass
+
+
 @unittest.skipUnless(RUST.is_file(), "The Rust program is not built")
 class TestConnections(RustServerCase):
     @classmethod
@@ -109,10 +145,17 @@ class TestConnections(RustServerCase):
         if not all([install_program(cls.clients / name, CLIENT) for name in ("claude", "codex", "agy")]):
             raise unittest.SkipTest("There is no launcher for the simulated clients")
 
+        cls.models = ThreadingHTTPServer(("127.0.0.1", 0), Model)
+        cls.addClassCleanup(cls.models.server_close)
+        cls.addClassCleanup(cls.models.shutdown)
+        threading.Thread(target=cls.models.serve_forever, daemon=True).start()
+
     def project(self, language="en") -> Path:
         every = {"enabled": True, "data": ["personal", "public"]}
         home = self.home(language=language, quota_auto_s=0, account_check=False, allow_commercial=True, auto_commercial=True,
-                         providers={name: every for name in ("claude", "codex", "agy")})
+                         providers={name: every for name in ("claude", "codex", "agy")},
+                         local_models=[{"name": name, "model": "m", "style": style, "vision": False, "url": f"http://127.0.0.1:{self.models.server_port}{path}"}
+                                       for name, style, path in (("mine", "ollama", "/api/chat"), ("other", "openai", "/v1/chat/completions"))])
         (home / "toy.py").write_text(SERVER, encoding="utf-8")
         return home
 
@@ -210,6 +253,59 @@ class TestConnections(RustServerCase):
                 # Without naming it, a message does not take it.
                 self.assertEqual(self.run_one(home, "ask", "Nothing", "-p", who)[0], 0)
                 self.assertNotIn("toy-studio", json.dumps(self.called(home)))
+
+    def test_an_agent_takes_them_and_one_that_proposes_only_looks(self):
+        for who in ("codex", "claude", "agy", "mine"):
+            with self.subTest(who=who):
+                home = self.project()
+                self.add(home, "--changes")
+                self.give_to_antigravity(home)
+                folder = home.parent / "game"
+                folder.mkdir()
+                (folder / "notes.txt").write_text("one\n", encoding="utf-8")
+                used = home / "used.txt"
+                agent = lambda *more: self.run_one(home, "agent", str(folder), "Look at it", "-p", who, "--confirm-spend", *more)
+                with closing(sqlite3.connect(home / "chorastra.db")) as c:
+                    said = agent("--mode", "plan", "--tool", "toy-studio")
+                    self.assertTrue(used.exists(), said)
+                    self.assertNotIn("script_write", used.read_text(encoding="utf-8").split())
+                    self.assertIn("list_scripts", used.read_text(encoding="utf-8").split())
+                    used.unlink()
+                    agent("--mode", "edit", "--tool", "toy-studio")
+                    self.assertIn("script_write", used.read_text(encoding="utf-8").split())
+                    metas = [json.loads(meta) for (meta,) in c.execute("SELECT meta FROM tasks")]
+                self.assertEqual([[one["name"] for one in meta["connections"]] for meta in metas], [["toy-studio"]] * 2)
+                used.unlink()
+                # Without naming it, the agent does not take it.
+                agent("--mode", "edit")
+                self.assertFalse(used.exists())
+                code, said = agent("--tool", "nothing")
+                self.assertEqual((code, "nothing" in said), (2, True), said)
+
+    def test_a_model_of_this_computer_uses_them_through_chorastra(self):
+        for who in ("mine", "other"):
+            with self.subTest(who=who):
+                home = self.project()
+                self.add(home)
+                Model.asked.clear()
+                code, said = self.run_one(home, "ask", "Look", "-p", who, "--tool", "toy-studio")
+                self.assertEqual(code, 0, said)
+                self.assertIn("Used Toy Studio: list_scripts", said)
+                self.assertIn("All done.", said)
+                # It asked to write, and nobody let it.
+                self.assertEqual((home / "used.txt").read_text(encoding="utf-8").split(), ["list_scripts"])
+                first, last = Model.asked
+                self.assertEqual([tool["function"]["name"] for tool in first["tools"]], ["list_scripts", "read_log"])
+                self.assertIn("only look", first["messages"][0]["content"])
+                allowed, refused = last["messages"][-2:]
+                self.assertEqual(allowed["content"], "done")
+                self.assertIn("There is no tool called script_write", refused["content"])
+                with closing(sqlite3.connect(home / "chorastra.db")) as c:
+                    (usage,) = c.execute("SELECT usage FROM attempts").fetchone()
+                self.assertEqual([json.loads(usage)[name] for name in ("input_total", "output")], [100, 10])
+                self.run_one(home, "connections", "toy-studio", "--changes")
+                code, said = self.run_one(home, "ask", "Write", "-p", who, "--tool", "toy-studio")
+                self.assertIn("Used Toy Studio: list_scripts, script_write", said)
 
     def test_what_was_done_before_a_failure_is_told(self):
         home = self.project()

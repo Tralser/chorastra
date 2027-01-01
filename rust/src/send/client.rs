@@ -26,6 +26,8 @@ use crate::session::Session;
 use crate::text::{is_space, one_decimal};
 
 /// What lightens a call of Claude Code without tools: nothing of its own around the message, and a cache of five minutes.
+/// How long Claude Code waits for the programs of a call to start, which may have to be brought first.
+const PATIENT: [(&str, &str); 1] = [("MCP_TIMEOUT", "90000")];
 pub const LEAN: [(&str, &str); 6] = [
     ("CLAUDE_CODE_DISABLE_CLAUDE_MDS", "1"),
     ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
@@ -145,6 +147,8 @@ pub struct Work<'a> {
     pub mode: &'a str,
     /// The only tools it may have, or all the usual ones.
     pub tools: Option<&'a [&'a str]>,
+    /// The programs of this computer that it can use.
+    pub connections: &'a [Connection],
 }
 
 /// The length of a command line on Windows, with the marks that some arguments need.
@@ -410,7 +414,17 @@ impl Client {
         match &self.kind {
             Kind::Claude => {
                 add(&["-p", "--output-format", "stream-json", "--verbose"]);
-                add(&limits);
+                let unexpected = |_| Stop::unexpected();
+                if work.connections.is_empty() {
+                    add(&limits);
+                } else {
+                    let (own, free) = limits.split_at(limits.iter().position(|limit| *limit == "--allowedTools").unwrap_or(limits.len()));
+                    let free: Vec<&str> = free.get(1).into_iter().flat_map(|all| all.split(',')).collect();
+                    add(own);
+                    let given = connections::given_to_claude(home, work.connections, &free).map_err(unexpected)?;
+                    add(&given.iter().map(String::as_str).collect::<Vec<_>>());
+                    add(&["--append-system-prompt", &connections::rule(work.connections).unwrap_or_default()]);
+                }
                 add(&["--strict-mcp-config"]);
                 if let Some(model) = model {
                     add(&["--model", model]);
@@ -419,15 +433,26 @@ impl Client {
                     add(&["--effort", if effort == "none" { "low" } else { effort }]);
                 }
                 let program = executable_checked("claude", home)?;
-                Ok(Call { program, args, input: Some(prompt.to_owned()), env: Vec::new(), folder: Some(work.folder.to_owned()) })
+                let env =
+                    PATIENT.iter().filter(|_| !work.connections.is_empty()).map(|&(name, value)| (name.into(), value.into())).collect();
+                Ok(Call { program, args, input: Some(prompt.to_owned()), env, folder: Some(work.folder.to_owned()) })
             }
             Kind::Antigravity => {
                 if prompt.contains('\0') {
                     return Err(Stop::install(home, "cli_agent_null_prompt", &[]));
                 }
-                add(&["-p", &as_message(prompt).or_unexpected()?, "--output-format", "stream-json"]);
-                add(&limits);
-                add(&["--sandbox", "--settings", WITHOUT_CREDITS]);
+                let (mut said, mut settings) = (as_message(prompt).or_unexpected()?, WITHOUT_CREDITS.to_owned());
+                let edits = work.mode == "edicion";
+                if !work.connections.is_empty() {
+                    let (permissions, rule) = connections::for_antigravity(work.connections, edits).or_unexpected()?;
+                    (settings, said) = (with_permissions(permissions).or_unexpected()?, format!("{said}\n\n[Chorastra] {rule}"));
+                }
+                add(&["-p", &said, "--output-format", "stream-json"]);
+                // In its mode of plans it would only plan to use them.
+                if edits || work.connections.is_empty() {
+                    add(&limits);
+                }
+                add(&["--sandbox", "--settings", &settings]);
                 if let Some(model) = model {
                     add(&["--model", model]);
                 }
@@ -460,6 +485,7 @@ impl Client {
                 if let Some(model) = model {
                     add(&["-m", model]);
                 }
+                add(&connections::for_codex(work.connections).iter().map(String::as_str).collect::<Vec<_>>());
                 add(&["-"]);
                 let program = executable_checked("codex", home)?;
                 Ok(Call { program, args, input: Some(prompt.to_owned()), env: Vec::new(), folder: Some(work.folder.to_owned()) })
@@ -570,8 +596,7 @@ impl Client {
                 let args =
                     claude_args(!images.is_empty(), model, effort, resume, lean, system_prompt, &rules.join("\n"), &tool_flags, has_mcp)
                         .or_unexpected()?;
-                let patient = [("MCP_TIMEOUT", "90000")];
-                let env = if lean { &LEAN[..] } else { &[] }.iter().chain(patient.iter().filter(|_| !connections.is_empty()));
+                let env = if lean { &LEAN[..] } else { &[] }.iter().chain(PATIENT.iter().filter(|_| !connections.is_empty()));
                 let env = env.map(|&(name, value)| (name.into(), value.into())).collect();
                 let input = if images.is_empty() { prompt.to_owned() } else { with_images(prompt, images) };
                 Ok(Call { program: executable_checked("claude", home)?, args, input: Some(input), env, folder: None })
@@ -627,6 +652,10 @@ impl Client {
             Kind::Local { url, style, .. } => {
                 add(&[super::local::ARGUMENT]);
                 let mut request = json!({"url": url, "style": style, "model": model.or_unexpected()?, "prompt": prompt, "stream": true});
+                if !connections.is_empty() {
+                    request["connections"] = connections.iter().map(Connection::stored).collect();
+                    request["rule"] = connections::rule(connections).into();
+                }
                 if !images.is_empty() {
                     request["images"] = images.iter().map(|image| json!({"mime": image.kind, "b64": image.base64()})).collect();
                 }
@@ -798,10 +827,8 @@ fn agy_args(prompt: &str, model: &str, effort: Option<&str>, resume: Option<&str
     let mut settings = WITHOUT_CREDITS.to_owned();
     let mut way = &["json", "--mode", "plan", "--sandbox"][..];
     if !chosen.is_empty() {
-        let (permissions, rule) = connections::for_antigravity(chosen)?;
-        let mut own = object(WITHOUT_CREDITS)?;
-        own.insert("permissions".to_owned(), permissions);
-        (settings, way) = (line(&Value::Object(own)), &["stream-json", "--sandbox"]);
+        let (permissions, rule) = connections::for_antigravity(chosen, false)?;
+        (settings, way) = (with_permissions(permissions)?, &["stream-json", "--sandbox"]);
         if web == Web::No {
             after = TEXT_AND_WEB.to_owned();
         }
@@ -820,6 +847,13 @@ fn agy_args(prompt: &str, model: &str, effort: Option<&str>, resume: Option<&str
         add(&["--effort", effort]);
     }
     Some(args)
+}
+
+/// The settings of a call of Antigravity that has rules of its own.
+fn with_permissions(permissions: Value) -> Option<String> {
+    let mut own = object(WITHOUT_CREDITS)?;
+    own.insert("permissions".to_owned(), permissions);
+    Some(line(&Value::Object(own)))
 }
 
 /// The message as an argument of Antigravity. One that starts like a command or an option would be taken for one.

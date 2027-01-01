@@ -2897,6 +2897,17 @@
                   "metavar": "PROVIDER"
                 },
                 {
+                  "kind": "append",
+                  "dest": "tool",
+                  "nargs": "1",
+                  "flags": [
+                    "--tool"
+                  ],
+                  "repeatable": true,
+                  "help_key": "cli_help_agent_tool",
+                  "metavar": "NAME"
+                },
+                {
                   "kind": "flag",
                   "dest": "full_agent",
                   "nargs": "0",

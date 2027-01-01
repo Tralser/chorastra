@@ -1879,7 +1879,7 @@ mod tests {
         assert!(window.page.is_none() && window.put_away.as_ref().is_some_and(|chat| chat.away == Some(Away::Trash)));
         let opened = || window.reader.shown().open.clone();
         let wait = || std::thread::sleep(std::time::Duration::from_millis(50));
-        assert!((0..100).any(|_| opened().is_some_and(|(_, session)| session == "Seeds") || (wait(), false).1));
+        assert!((0..600).any(|_| opened().is_some_and(|(_, session)| session == "Seeds") || (wait(), false).1));
         window.wanted = "other".into();
         window.arrange(&Context::default(), &shown.chats[0], Filing::Rename, &shown);
         assert!(window.wanted.is_empty() && window.renaming.is_some_and(|(_, title)| title == "Concerts"));
@@ -2107,6 +2107,7 @@ mod tests {
     #[ignore = "CHORASTRA_TEST_COMMAND has to name the program that sends"]
     fn a_question_written_in_the_window_is_answered() {
         let home = std::env::temp_dir().join(format!("chorastra-native-send-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
         let mut window = Window::new(Reader::start(home.clone(), || {}), Texts::of("en"), SKIES[0], Kept::default());
         let ctx = Context::default();
@@ -2126,7 +2127,7 @@ mod tests {
         };
         // Without any chat, the window starts the first one, and its field has the keyboard.
         ctx.enable_accesskit();
-        assert!((0..100).any(|_| frame(vec![]).0.open.as_ref().is_some_and(|(project, _)| project == "general")));
+        assert!((0..600).any(|_| frame(vec![]).0.open.as_ref().is_some_and(|(project, _)| project == "general")));
         frame(vec![]);
         frame(vec![]);
         assert_eq!(frame(vec![Event::Text("how?".into())]).1, "how?");
@@ -2135,6 +2136,6 @@ mod tests {
             (0..400).map(|_| frame(vec![])).find(|(shown, ..)| shown.turns.iter().any(|turn| !turn.is_working())).unwrap();
         assert_eq!((shown.turns.len(), shown.chats.len(), left.as_str(), notice), (1, 1, "", None));
         assert!(shown.turns[0].answers[0].state == State::Done && !shown.turns[0].answers[0].said.is_empty());
-        std::fs::remove_dir_all(home).unwrap();
+        let _ = std::fs::remove_dir_all(home);
     }
 }

@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 
 use crate::clock::moment;
+use crate::connections::{self, Connection};
 use crate::db::{Cell, Db};
 use crate::json::{from_cell, is_set};
 use crate::outcome::{Answer, OrUnexpected, Stop, py_repr_str};
@@ -37,6 +38,17 @@ impl Provider {
     fn paid(name: &str, client: &'static str, vision: bool, family: Option<&'static str>, models: &'static [&'static str]) -> Self {
         let max_chars = (client == "agy").then_some(24_000);
         Provider { name: name.into(), commercial: true, vision, family, account: client.into(), models, max_chars, client: Some(client) }
+    }
+
+    /// What lets it use the programs of the computer: its client, or Chorastra for a model of this computer.
+    pub fn hands(&self) -> Option<&str> {
+        self.client.or_else(|| (!self.name.starts_with("fake")).then_some(connections::LOCAL))
+    }
+
+    /// Whether it can be chosen for a message that takes these. Not every model of a computer knows how to use tools, so the
+    /// user has to ask for one.
+    pub fn may_take(&self, taken: &[Connection], prefer: &str) -> bool {
+        (self.client.is_some() || prefer == "local") && self.hands().is_some_and(|hands| connections::reach(taken, hands))
     }
 
     /// One without an account: a model on this computer or a simulated one.

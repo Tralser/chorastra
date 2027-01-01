@@ -21,6 +21,7 @@ use crate::agent::events::short;
 use crate::agent::message::{LOCAL, Request};
 use crate::agent::tests::Tests;
 use crate::chats::is_name;
+use crate::connections::{self, Connection};
 use crate::db::Error;
 use crate::json::{is_set, object};
 use crate::markdown;
@@ -73,11 +74,13 @@ pub struct AgentArgs<'a> {
     full: bool,
     /// Who writes the checks that the work will have to pass.
     checks_by: Option<&'a str>,
+    /// The programs of the project that it can use.
+    tools: Vec<&'a str>,
 }
 
 impl<'a> AgentArgs<'a> {
     pub fn parse(words: &[&'a str]) -> Option<Self> {
-        let known: [Known; 20] = [
+        let known: [Known; 21] = [
             ("--confirm-spend", "confirm", false),
             ("--confirmo-gasto", "confirm", false),
             ("--full-agent", "full", false),
@@ -98,6 +101,7 @@ impl<'a> AgentArgs<'a> {
             ("--continue-copy", "copy", true),
             ("--handoff", "handoff", true),
             ("--checks-by", "checks", true),
+            ("--tool", "tool", true),
         ];
         let given = Given::parse(words, 2..=2, &known)?;
         let effort = match given.one("effort") {
@@ -130,6 +134,7 @@ impl<'a> AgentArgs<'a> {
             handoff: given.one("handoff"),
             full: given.has("full"),
             checks_by: given.one("checks"),
+            tools: given.all("tool").collect(),
         })
     }
 
@@ -169,6 +174,8 @@ pub struct Order<'a> {
     pub full: bool,
     /// Only the checks of the task are wanted. Inside, who will do it afterwards.
     pub checks_for: Option<Value>,
+    /// The programs of this computer that it can use. What it does in them is not in its copy.
+    pub connections: &'a [Connection],
     /// The checks that the work has to pass.
     pub deal: Option<&'a Deal>,
     /// How the task is called, when it is not what the agent has to do.
@@ -254,6 +261,10 @@ impl<'a> Prepared<'a> {
             return Err(Stop::install(home, "err_mode", &[("mode", &shown)]));
         };
         let edits = mode.0 == "edit";
+        // One that proposes does not change anything there either, and nobody needs them to write the checks.
+        let mut taken = if order.checks_for.is_some() { Vec::new() } else { order.connections.to_vec() };
+        taken.iter_mut().for_each(|one| one.changes &= edits);
+        connections::check(&taken, &[provider.hands()], session.texts).map_err(Stop::Refuse)?;
         let checks_rule = match &order.checks_for {
             Some(_) => Some(deal::rule(session.texts).ok_or_else(|| Stop::refuse(session.texts, "deal_err_language", &[]))?),
             None => None,
@@ -323,6 +334,9 @@ impl<'a> Prepared<'a> {
         if let Some(who) = &order.checks_for {
             tell("deal", json!({"who": who}));
         }
+        if !order.connections.is_empty() {
+            tell("connections", order.connections.iter().map(Connection::record).collect());
+        }
         if let Some(duel) = order.duel {
             tell("duel", duel.into());
         }
@@ -369,6 +383,7 @@ impl<'a> Prepared<'a> {
         };
         let may_be_direct = !is_local
             && !order.full
+            && taken.is_empty()
             && tools.is_none()
             && settings.get("agent_direct") != Some(&Value::Bool(false))
             && !failed_before(session, order.task).or_unexpected()?;
@@ -405,7 +420,7 @@ impl<'a> Prepared<'a> {
                 match ready.client.call_checked(
                     session,
                     home,
-                    &Content { text: &msg.text, images: &[], web: Web::No, connections: &[] },
+                    &Content { text: &msg.text, images: &[], web: Web::No, connections: &taken },
                     model.as_deref(),
                     order.effort,
                     None,
@@ -417,7 +432,7 @@ impl<'a> Prepared<'a> {
             }
             None => {
                 message = None;
-                let place = client::Work { folder: &folder, mode: mode.1, tools: tools.as_deref() };
+                let place = client::Work { folder: &folder, mode: mode.1, tools: tools.as_deref(), connections: &taken };
                 match ready.client.work_checked(home, codex_lean, &prompt, model.as_deref(), order.effort, &place) {
                     Ok(call) => Ok(call),
                     Err(Stop::Refuse(why)) => Err(why),
@@ -708,6 +723,7 @@ pub fn agent(args: &AgentArgs, home: &Path, is_plain: bool) -> Answer<ExitCode> 
     // Whoever writes the checks goes first, and the one of the order does the work once the user accepts them.
     let checks_for = args.checks_by.map(|_| json!({"provider": provider, "model": model, "effort": args.effort}));
     let is_deal = checks_for.is_some();
+    let connections = connections::named_in(home, args.project(), &args.tools, session.texts).map_err(Stop::Refuse)?;
     let order = Order {
         folder: args.folder.into(),
         task: args.task,
@@ -727,6 +743,7 @@ pub fn agent(args: &AgentArgs, home: &Path, is_plain: bool) -> Answer<ExitCode> 
         handoff: args.handoff,
         full: args.full,
         checks_for,
+        connections: &connections,
         deal: None,
         title: None,
     };
@@ -851,7 +868,19 @@ pub fn approve_plan(args: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCo
         named.into_iter().flatten().filter_map(Value::as_str).collect()
     };
     let (allowed, denied) = (globs("allow"), globs("deny"));
+    // It was proposed over the work of another task, so it is done there. What was applied is already in the folder.
+    let shared = text("continued_from").transpose().ok().or_unexpected()?;
+    let goes_on = |task: &&str| {
+        let rows = session.db.query("SELECT meta FROM tasks WHERE id=?", &[(*task).into()]).unwrap_or_default();
+        rows.first().and_then(|row| object(&row[0])).is_some_and(|meta| !is_set(meta.get("applied")))
+    };
+    let project = plan.project().or_unexpected()?;
+    let named = plan.meta.get("connections").and_then(Value::as_array).into_iter().flatten();
+    let named: Vec<&str> = named.filter_map(|one| one["name"].as_str()).collect();
+    let connections = connections::named_in(home, project, &named, session.texts).map_err(Stop::Refuse)?;
     let order = Order {
+        copy_of: shared.filter(goes_on),
+        connections: &connections,
         folder: inner.split('/').filter(|part| !part.is_empty()).fold(plan.folder.clone(), |folder, part| folder.join(part)),
         task: &objective,
         provider: who("provider").unwrap_or(att[0].text()),
@@ -859,7 +888,7 @@ pub fn approve_plan(args: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCo
         effort: who("effort"),
         data: text("data").unwrap_or(Ok("personal")).ok().or_unexpected()?,
         patience: Duration::from_secs_f64(PATIENCE),
-        project: plan.project().or_unexpected()?,
+        project,
         session: text("session").transpose().ok().or_unexpected()?,
         mode: Some("edicion"),
         confirms,
@@ -878,7 +907,7 @@ pub fn approve_plan(args: &[&str], home: &Path, is_plain: bool) -> Answer<ExitCo
     }
     // The plan did not write anything, so nobody needs its copy.
     let closed = approve(&session.db, &plan.task, "plan", "cli", json!({"nueva": new.task}))
-        .and_then(|()| plan.discard().map_err(|error| Error::new(error.to_string())))
+        .and_then(|()| if shared.is_some() { Ok(()) } else { plan.discard().map_err(|error| Error::new(error.to_string())) })
         .and_then(|()| store::add_to_meta(&session.db, &plan.task, "agent.discarded", "discarded", &true.into()));
     if let Err(error) = closed {
         return Ok(broken(error));

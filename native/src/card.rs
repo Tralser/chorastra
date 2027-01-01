@@ -11,7 +11,7 @@ use serde_json::Value;
 use super::{Act, BUDGETS, Composer, DATA, Draft, EFFORTS, POOLS, field, next_agent, to_end};
 use crate::acts::SCOPES;
 use crate::ahead;
-use crate::connections::{self, Connection};
+use crate::connections::Connection;
 use crate::data::Voice;
 use crate::icons::{self, Icon};
 use crate::look::{self, Sky};
@@ -438,11 +438,7 @@ impl Composer<'_> {
             };
             self.title(ui, heading);
             let is_work = draft.terms.is_work();
-            let is_connected = draft.is_connected();
-            let can = |voice: &&Voice| {
-                let is_able = !is_connected || connections::can(&voice.name);
-                is_able && (voice.is_agent || !is_agent) && !(is_work && voice.is_paid)
-            };
+            let can = |voice: &&Voice| (voice.is_agent || !is_agent) && !(is_work && voice.is_paid);
             for is_paid in [true, false] {
                 let mut voices: Vec<&Voice> = self.shown.voices.iter().filter(can).filter(|voice| voice.is_paid == is_paid).collect();
                 voices.sort_by_key(|voice| CLIENTS.iter().position(|name| *name == voice.name).unwrap_or(CLIENTS.len()));

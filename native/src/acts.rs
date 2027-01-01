@@ -487,7 +487,7 @@ fn asked(question: &Question, is_confirmed: bool) -> Map<String, Value> {
             json!({"id": "duel", "args": args, "confirm": is_confirmed})
         }
         Some(folder) => {
-            let args = json!({"carpeta": folder.to_string_lossy(), "tarea_txt": text, "provider": to.first(), "proyecto": project, "session": session, "modo": mode, "model": model, "effort": effort, "continue_copy": goes_on, "checks_by": checks_by, "data": data, "allow_path": allow, "deny_path": deny});
+            let args = json!({"carpeta": folder.to_string_lossy(), "tarea_txt": text, "provider": to.first(), "proyecto": project, "session": session, "modo": mode, "model": model, "effort": effort, "continue_copy": goes_on, "checks_by": checks_by, "data": data, "allow_path": allow, "deny_path": deny, "tool": terms.connections});
             json!({"id": "agent", "args": args, "confirm": is_confirmed})
         }
     };
@@ -1200,6 +1200,8 @@ mod tests {
     fn start(name: &str) -> (PathBuf, PathBuf, PathBuf) {
         let place = std::env::temp_dir().join(format!("chorastra-native-{name}-{}", std::process::id()));
         let (home, folder) = (place.join("home"), place.join("folder"));
+        // Another run that had this number may have left its own.
+        let _ = std::fs::remove_dir_all(&place);
         std::fs::create_dir_all(&home).unwrap();
         std::fs::create_dir_all(&folder).unwrap();
         let mine = json!({"name": "mine", "model": "mine", "style": "ollama", "vision": false, "url": model()});
@@ -1224,7 +1226,12 @@ mod tests {
         (0..300).find_map(|_| read().or_else(|| (wait(), None).1)).unwrap()
     }
 
-    /// The steps of a plan run only once they are accepted, and an answer gets its verdict.
+    /// Take the folders away. A program that has just told its answer may still be closing its files.
+    fn leave(place: &Path) {
+        let is_gone = || std::fs::remove_dir_all(place).is_ok() || !place.exists();
+        assert!((0..100).any(|_| is_gone() || (std::thread::sleep(std::time::Duration::from_millis(100)), false).1), "{}", place.display());
+    }
+
     #[test]
     fn a_reason_comes_without_the_marks_of_a_terminal() {
         assert_eq!(the_reason("  ✗ rejected  No eligible provider: it is off"), "No eligible provider: it is off");
@@ -1232,6 +1239,7 @@ mod tests {
         assert_eq!(the_reason(" two  words "), "two  words");
     }
 
+    /// The steps of a plan run only once they are accepted, and an answer gets its verdict.
     #[test]
     #[ignore = "CHORASTRA_TEST_COMMAND has to name the program that sends"]
     fn a_plan_waits_for_the_user_and_then_does_its_steps() {
@@ -1258,7 +1266,7 @@ mod tests {
         let first = wait_for(&home, "SELECT id FROM tasks WHERE objective='Say two'");
         assert!(matches!(judge(&home, &first, None, false), Ok(Reply::Done)));
         assert_eq!(count("SELECT id FROM tasks WHERE json_extract(meta, '$.verdict')='rechazada'"), 1);
-        std::fs::remove_dir_all(place).unwrap();
+        leave(&place);
     }
 
     /// Another model reads an answer, and a message that is written again goes on in a chat of its own with its file.
@@ -1309,7 +1317,7 @@ mod tests {
         let db = crate::db::Db::open(&home.join("chorastra.db"), 1000).unwrap();
         assert_eq!(db.query("SELECT session FROM session_meta WHERE estado='eliminado'", &[]).unwrap().len(), 1);
         drop(db);
-        std::fs::remove_dir_all(place).unwrap();
+        leave(&place);
     }
 
     #[test]
@@ -1418,7 +1426,7 @@ mod tests {
             assert!(file(&home, "garden", "one", json!({"estado": state})).is_ok());
         }
         assert!(file(&home, "garden", "one", json!({"title": ""})).is_err());
-        std::fs::remove_dir_all(place).unwrap();
+        leave(&place);
     }
 
     /// A message that waits goes out when its time comes, at once, or never.
@@ -1465,7 +1473,7 @@ mod tests {
         let Ok(Reply::Branch(session)) = postpone(&home, &again, &tomorrow, &sender) else { panic!("not left") };
         assert_eq!(wait_for(&home, "SELECT session FROM scheduled WHERE state='waiting'"), session);
         sender.stop();
-        std::fs::remove_dir_all(place).unwrap();
+        leave(&place);
     }
 
     /// The project is tested in the copy and in the folder, and Git keeps only what was applied.
@@ -1504,7 +1512,7 @@ mod tests {
         assert_eq!((kept.commit, kept.can_commit), (Some(git(&["rev-parse", "HEAD"])[..12].to_owned()), false));
         assert_eq!(git(&["status", "--short"]).trim(), "?? b.txt");
         assert_eq!(git(&["log", "-1", "--format=%s"]).trim(), "Change a");
-        std::fs::remove_dir_all(place).unwrap();
+        leave(&place);
     }
 
     /// An agent changes a copy, and its change is applied, taken back and discarded.
@@ -1537,6 +1545,6 @@ mod tests {
         assert_eq!(now(), "one\n");
         assert_eq!(decided(discard(&home, &task)), (false, false, true, 1));
         assert_eq!(now(), "one\n");
-        std::fs::remove_dir_all(place).unwrap();
+        leave(&place);
     }
 }

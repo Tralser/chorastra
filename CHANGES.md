@@ -36,6 +36,7 @@
 ### Agents and change review
 
 - Get small plans and edits from Claude, Codex and Gemini in a single call when the needed files fit in one message, for a fraction of the tokens. You do not have to name the files: Chorastra finds them, and the model can ask for others.
+- Do a plan that was proposed over the work of an agent in that same copy, and keep which files can be run on Linux and macOS.
 - Run agents in isolated working copies, inspect file and line diffs, and apply selected changes after review.
 - Configure a project test command to run in the agent copy. Review the result before applying and run it again in the project when needed.
 - Start a duel: two or three agents do the same task in separate copies, your tests compare them, and you choose which result to apply. The project keeps count of who wins.
@@ -52,7 +53,7 @@
 - Bring a conversation of Codex or Claude Code into a project and go on with any model, from the menu of the project or with `chorastra bring`.
 - Get answers about what changes, such as prices, versions or who holds a post: every model, the local ones included on Windows, looks it up on the web when it needs to, without being told, and links what it used. Agents can too.
 - Ask from an Android phone and get the answer there in a notice, also with the app closed, and reply from the notice. It works with as many computers as you use, talks to each one directly and encrypted, and nothing listens until you connect it.
-- From the phone, also see Today and the quotas, find and bring chats, send pictures, councils, plans and messages for later, listen to a chat, and keep the moons on the home screen. With your leave on the computer, send agents, review their changes and apply them with your fingerprint.
+- From the phone, also see Today and the quotas, find and bring chats, send pictures and see them in the chat, let an answer use a program of the computer, send councils, plans and messages for later, listen to a chat, and keep the moons on the home screen. With your leave on the computer, send agents, review their changes and apply them with your fingerprint.
 - A long reason why something was refused is shown whole.
 - Reach Chorastra from any program: it can stay beside the clock when its window is closed, and the keys you choose bring it and put it away. Opening it twice brings the window that was already there.
 - The settings of a project and those of all Chorastra are now apart, each in its own page.
@@ -61,7 +62,7 @@
 - Repeat the comparison between Codex alone and Codex inside Chorastra with `scripts/compare.py`.
 - Attach or paste a long log and only what matters goes: the strange lines with what was around them, and of the ones that repeat, the first, the last, the highest and how many there were. A long JSON file goes without its empty space. Name some lines (`app.log:100-200`) to send them as they are.
 - Answers say each thing once: no summary at the end, no tests or alternatives that nobody asked for.
-- Let Claude, Codex and Gemini use a program of your computer while they answer, through its MCP server: Roblox Studio with one click, or any other by its command, also with `chorastra connections`. They only look until you let them change things, they get only the tools you choose, and every answer records what it used.
+- Let Claude, Codex, Gemini, your local models and agents use a program of your computer, through its MCP server: Roblox Studio with one click, or any other by its command, also with `chorastra connections`. They only look until you let them change things, they get only the tools you choose, and every answer records what it used.
 - Say how something has to be done with a skill: choose one under the message or write `@skill:review`. Only the one you name is sent. Six come with Chorastra, you can write yours in the settings, and the ones you already have in `.agents/skills`, `.claude/skills` and `.gemini/skills` work too.
 - Estimate what a message will cost from the last ones, without counting those that needed several calls.
 - Start a project from zero: choose what you are going to make, and Chorastra shows the first files, with the reason of each one, and creates the ones you want. Also with `chorastra init <folder> --kind <kind>`. It uses no model.

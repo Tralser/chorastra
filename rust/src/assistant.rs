@@ -530,7 +530,7 @@ pub fn apply(root: &Path, diag: &Diagnosis, approved: &BTreeSet<usize>, rules: &
                         let raw = if !answer.errors.is_empty() { &answer.errors } else { &answer.output };
                         (false, texts.with("init_res_git_fail", &[("error", raw.trim_matches(text::is_space))]))
                     }
-                    None => (false, texts.with("init_res_git_err", &[("error", "git init timed out or failed to start")])),
+                    None => (false, texts.with("init_res_git_err", &[("error", texts.get("init_git_silent"))])),
                 };
                 outcomes.push(Outcome { n: prop.n, done, detail });
             }

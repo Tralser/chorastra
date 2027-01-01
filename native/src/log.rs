@@ -10,7 +10,6 @@ use super::{
     About, Again, Asked, Cost, Heard, Round, STARTING, Tab, Window, again, asked_to, composer, costs, decided, is_decided, readers, ready,
 };
 use crate::acts::{self, Opinion, Question, When};
-use crate::connections;
 use crate::data::{Answer, Later, Plan, Shown, State, Turn, Voice};
 use crate::deals::{self, Accepted};
 use crate::groups::{self, Pick};
@@ -141,6 +140,12 @@ impl Window {
                     is_kept = kept == Some(true);
                 });
                 ui.add(Label::new(RichText::new(&turn.asked).font(look::text(16.5))).wrap().selectable(true));
+                let pictures: Vec<&str> = turn.sent.pictures.iter().filter_map(|picture| picture["name"].as_str()).collect();
+                if !pictures.is_empty() {
+                    let said = texts.with("with_pictures", &[("names", &pictures.join(", "))]);
+                    ui.add_space(4.0);
+                    ui.add(Label::new(RichText::new(said).font(look::text(14.0)).color(sky.muted)).wrap());
+                }
             })
         });
         if is_kept {
@@ -269,9 +274,7 @@ impl Window {
             Heard::Pass(to) => {
                 let draft = self.drafts.entry(open.clone()).or_default();
                 draft.prepare(&to, &turn.asked, &turn.sent.data);
-                // Somebody who cannot use those programs goes on without them.
-                let can = connections::can(&to);
-                draft.terms.connections = if can { composer::taken(&turn.sent) } else { Vec::new() };
+                draft.terms.connections = composer::taken(&turn.sent);
                 look::focus(ui.ctx(), composer::field());
             }
             Heard::Wait(who) => {

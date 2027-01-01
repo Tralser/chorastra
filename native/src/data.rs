@@ -316,6 +316,8 @@ pub struct Sent {
     pub audit_trouble: Option<String>,
     /// The programs that the answer could use, or nothing.
     pub connections: Value,
+    /// Where each picture is kept, with its name.
+    pub pictures: Vec<Value>,
 }
 
 /// What a model did with the answers of a turn.
@@ -1091,6 +1093,7 @@ fn sent_of(about: &Value) -> Sent {
         is_audit_pending: about["audit"]["status"] == "pending",
         audit_trouble: about["audit"]["error"].as_str().map(str::to_owned),
         connections: about["connections"].clone(),
+        pictures: about["images"].as_array().cloned().unwrap_or_default(),
     }
 }
 

@@ -119,7 +119,7 @@ fn reassign_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes)
         about.get("connections").and_then(Value::as_array).into_iter().flatten().filter_map(|one| one["name"].as_str()).collect();
     let mut own = if taken.is_empty() { Vec::new() } else { connections::list(home, project).map_err(Stop::Refuse)? };
     own.retain(|one| taken.contains(&one.name.as_str()));
-    connections::check(&own, &[client.provider.client], texts).map_err(Stop::Refuse)?;
+    connections::check(&own, &[client.provider.hands()], texts).map_err(Stop::Refuse)?;
     let patience = patience_with(timeout, &session, &own);
 
     let name = client.provider.name.as_str();

@@ -15,7 +15,6 @@ use serde_json::{Map, Value, json};
 
 use crate::acts::{Attachment, Question, Terms, When};
 use crate::ahead::Ahead;
-use crate::connections;
 use crate::data::{Sent, Shown, Template, Turn, Voice};
 use crate::look::{self, Sky};
 use crate::menus::Menus;
@@ -210,9 +209,13 @@ impl Draft {
         Ok(Question { project, session, text, to, attached, folder, edits, checks_by, is_plan, model, effort, instead_of, goes_on, terms })
     }
 
-    /// Whether the message can use other programs. Agents work in a copy of a folder, and those programs have none.
+    /// Whether the message can use other programs. Those of a duel would get in the way of each other there.
     pub fn can_connect(&self) -> bool {
-        matches!(self.mode(), "chat" | "council" | "audit") && self.folder.is_none() && !self.terms.is_work()
+        let is_fit = match self.mode() {
+            "agente" => !self.is_council,
+            mode => mode != "plan" && self.folder.is_none(),
+        };
+        is_fit && !self.terms.is_work()
     }
 
     /// Whether only the ones who can use other programs can answer.
@@ -300,9 +303,6 @@ impl Draft {
         }
         if self.folder.is_some() && !self.is_plan {
             self.to.retain(|name| voices.iter().any(|voice| voice.is_agent && voice.name == *name));
-        }
-        if self.is_connected() {
-            self.to.retain(|name| connections::can(name));
         }
         if self.terms.is_work() {
             let is_local = |name: &String| voices.iter().any(|voice| !voice.is_paid && voice.name == *name);
@@ -1019,19 +1019,19 @@ mod tests {
     }
 
     #[test]
-    fn only_a_question_takes_other_programs_and_only_to_who_can_use_them() {
+    fn other_programs_are_not_for_a_duel_nor_for_the_data_of_the_job() {
         let voice = |name: &str| Voice { name: name.into(), is_paid: true, turn: Some(0.0), is_agent: true, ..Voice::default() };
         let voices = ["claude", "mine", "codex"].map(voice);
         let terms = Terms { connections: vec!["roblox-studio".into()], ..Terms::default() };
-        let mut draft = Draft { text: "look".into(), to: vec!["mine".into(), "agy".into()], terms, ..Draft::default() };
-        draft.fit(&voices);
-        assert_eq!((&draft.to[..], draft.is_connected()), (&["agy".to_owned()][..], true));
-        draft.to.clear();
+        let mut draft = Draft { text: "look".into(), terms, ..Draft::default() };
+        assert!(draft.is_connected());
         assert_eq!(draft.question("p", "s", &voices).unwrap().terms.connections, ["roblox-studio"]);
-        // An agent works in a copy of a folder, and the data of the job stays in this computer.
         draft.folder = Some("folder".into());
-        assert!(draft.question("p", "s", &voices).unwrap().terms.connections.is_empty());
-        (draft.folder, draft.terms.data) = (None, "work");
+        assert_eq!(draft.question("p", "s", &voices).unwrap().terms.connections, ["roblox-studio"]);
+        // Two agents at once would get in the way of each other, and the data of the job stays in this computer.
+        draft.is_council = true;
+        assert!(!draft.is_connected());
+        (draft.folder, draft.is_council, draft.terms.data) = (None, false, "work");
         assert!(!draft.is_connected());
     }
 

@@ -208,7 +208,7 @@ pub fn context(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Value> {
     };
     let mut providers = plans::providers_checked(&session, home)?;
     if !taken.is_empty() {
-        providers.retain(|provider| provider.client.is_some_and(|client| connections::reach(&taken, client)));
+        providers.retain(|provider| provider.may_take(&taken, wish.prefer));
     }
     // Nobody can answer: the window says why, and shows the sizes all the same.
     let (chosen, reasons) = match route_checked(&session, home, &providers, &wish) {

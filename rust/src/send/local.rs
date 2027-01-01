@@ -11,9 +11,10 @@ use serde_json::{Map, Value, json};
 
 use super::store::three_decimals;
 use crate::config;
+use crate::connections::hands::Hands;
 use crate::json::line;
 use crate::messages::Texts;
-use crate::text::is_space;
+use crate::text::{is_space, length};
 
 /// The only argument of the process that makes the call. The question comes through its input.
 pub const ARGUMENT: &str = "--local-call";
@@ -21,6 +22,11 @@ const PATIENCE: Duration = Duration::from_secs(600);
 /// A server on this computer accepts at once, or is not there.
 const REACH: Duration = Duration::from_millis(500);
 const PROBE: Duration = Duration::from_millis(1500);
+/// How many times a model can ask for tools before it has to answer.
+const MOST_STEPS: usize = 16;
+/// The tokens for what the tools say and for the answer, and the most that is asked for.
+const STEPS_ROOM: usize = 12_000;
+const MOST_CONTEXT: usize = 32_768;
 
 pub struct Failure {
     pub class: &'static str,
@@ -31,7 +37,11 @@ pub fn run() -> ExitCode {
     let texts = Texts::of(config::language(&config::home()));
     let mut input = String::new();
     let request = stdin().read_to_string(&mut input).ok().and_then(|_| serde_json::from_str::<Value>(&input).ok()).unwrap_or_default();
-    match ask(&request, texts, |piece| say(&json!({ "delta": piece }))) {
+    let tell = |told: Told| match told {
+        Told::Piece(piece) => say(&json!({ "delta": piece })),
+        Told::Used(event) => say(event),
+    };
+    match ask(&request, texts, tell) {
         Ok(answer) => {
             say(&answer);
             ExitCode::SUCCESS
@@ -41,6 +51,12 @@ pub fn run() -> ExitCode {
             ExitCode::from(1)
         }
     }
+}
+
+/// What a call tells while it goes on: a piece of the answer, or that a tool is used.
+pub enum Told<'a> {
+    Piece(&'a str),
+    Used(&'a Value),
 }
 
 /// Each piece goes out at once, on a line of its own, so that it can be shown as it arrives.
@@ -66,7 +82,7 @@ fn message(request: &Value, ollama: bool) -> Value {
 }
 
 /// `told` receives each piece of the answer when it arrives.
-pub fn ask(request: &Value, texts: &Texts, told: impl FnMut(&str)) -> Result<Value, Failure> {
+pub fn ask(request: &Value, texts: &Texts, mut told: impl FnMut(Told)) -> Result<Value, Failure> {
     let field = |key: &str| request[key].as_str().unwrap_or_default();
     let started = Instant::now();
     let ollama = field("style") == "ollama";
@@ -88,6 +104,78 @@ pub fn ask(request: &Value, texts: &Texts, told: impl FnMut(&str)) -> Result<Val
             body["temperature"] = 0.into();
         }
     }
+    let mut hands = Hands::open(&request["connections"]).map_err(|(command, why)| {
+        let text = texts.with("connection_err_start", &[("command", &command), ("detail", &why)]);
+        Failure { class: "provider_error", text }
+    })?;
+    if !hands.is_empty() {
+        let tools = hands.told();
+        body["messages"].as_array_mut().into_iter().for_each(|all| all.insert(0, json!({"role": "system", "content": request["rule"]})));
+        if ollama {
+            // What does not fit is left out without a word, and its usual size is smaller than some lists of tools.
+            let own = (length(&line(&tools)) + length(field("prompt"))) / 3;
+            body["options"] = json!({"num_ctx": (own + STEPS_ROOM).next_multiple_of(4096).min(MOST_CONTEXT)});
+        }
+        body["tools"] = tools;
+    }
+    let (mut said, mut used) = (Vec::<String>::new(), [None::<i64>; 2]);
+    let mut coverage = "none";
+    for step in 1.. {
+        // At the end it has to answer with what it has.
+        if step == MOST_STEPS {
+            body.as_object_mut().map(|body| body.remove("tools"));
+        }
+        if said.last().is_some_and(|text| !text.is_empty()) {
+            told(Told::Piece("\n\n"));
+        }
+        let Step { text, calls, last } = one_step(field("url"), &body, ollama, texts, &mut told)?;
+        let counts = if ollama { Some(&last) } else { last.get("usage").and_then(Value::as_object) };
+        let (read, written) = if ollama { ("prompt_eval_count", "eval_count") } else { ("prompt_tokens", "completion_tokens") };
+        for (all, key) in used.iter_mut().zip([read, written]) {
+            *all = counts.and_then(|counts| counts.get(key)?.as_i64()).map(|new| new + all.unwrap_or(0)).or(*all);
+        }
+        if counts.is_some_and(|counts| ollama || !counts.is_empty()) {
+            coverage = "native";
+        }
+        let wanted = if hands.is_empty() || step == MOST_STEPS { Vec::new() } else { calls };
+        if !wanted.is_empty() {
+            let Some(messages) = body["messages"].as_array_mut() else { break };
+            messages.push(json!({"role": "assistant", "content": text, "tool_calls": wanted}));
+            for call in &wanted {
+                let (name, given) = (call["function"]["name"].as_str().unwrap_or_default(), &call["function"]["arguments"]);
+                // Ollama writes them as an object, and the others as the text of one.
+                let given = given.as_str().map_or_else(|| given.clone(), |text| serde_json::from_str(text).unwrap_or_else(|_| json!({})));
+                let content = hands.take(name, &given, |event| told(Told::Used(event)));
+                messages.push(if ollama {
+                    json!({"role": "tool", "tool_name": name, "content": content})
+                } else {
+                    json!({"role": "tool", "tool_call_id": call["id"], "content": content})
+                });
+            }
+        }
+        let is_last = wanted.is_empty();
+        said.push(text);
+        if is_last {
+            break;
+        }
+    }
+    said.retain(|text| !text.is_empty());
+    let seconds = three_decimals(started.elapsed().as_secs_f64());
+    let usage = json!({"input_total": used[0], "output": used[1], "local_seconds": seconds, "coverage": coverage});
+    Ok(json!({"output": said.join("\n\n"), "usage": usage}))
+}
+
+/// What a server answers once.
+#[derive(Default)]
+struct Step {
+    text: String,
+    /// The tools that the model asks for, as they have to be told back.
+    calls: Vec<Value>,
+    /// The last object, which has the usage.
+    last: Map<String, Value>,
+}
+
+fn one_step(url: &str, body: &Value, ollama: bool, texts: &Texts, told: &mut impl FnMut(Told)) -> Result<Step, Failure> {
     let failed = |error: io::Error| match error.kind() {
         ErrorKind::InvalidData | ErrorKind::UnexpectedEof => {
             let kind = format!("{:?}", error.kind());
@@ -95,29 +183,21 @@ pub fn ask(request: &Value, texts: &Texts, told: impl FnMut(&str)) -> Result<Val
         }
         _ => Failure { class: "unavailable", text: texts.with("err_http_down", &[("detail", &error.to_string())]) },
     };
-    let (status, mut answer) = post(field("url"), &body.to_string(), PATIENCE).map_err(failed)?;
+    let (status, mut answer) = post(url, &body.to_string(), PATIENCE).map_err(failed)?;
     if !(200..300).contains(&status) {
         let mut start = Vec::new();
         let _ = answer.take(500).read_to_end(&mut start);
         let class = if status == 429 { "rate_limited" } else { "provider_error" };
         return Err(Failure { class, text: format!("HTTP {status}: {}", String::from_utf8_lossy(&start)) });
     }
-    let (text, last) = read_pieces(&mut answer, ollama, told).map_err(|error| match error {
+    read_pieces(&mut answer, ollama, |piece| told(Told::Piece(piece))).map_err(|error| match error {
         Interrupted::Reading(error) => failed(error),
         Interrupted::Server(detail) => {
             let detail = texts.with("err_http_server", &[("detail", &detail)]);
             let text = texts.with("err_http_answer", &[("kind", "HTTPException"), ("detail", &detail)]);
             Failure { class: "parse_error", text }
         }
-    })?;
-    let used = if ollama { Some(&last) } else { last.get("usage").and_then(Value::as_object) };
-    let count = |key: &str| used.and_then(|used| used.get(key)).cloned().unwrap_or_default();
-    let (read, written) = if ollama { ("prompt_eval_count", "eval_count") } else { ("prompt_tokens", "completion_tokens") };
-    let coverage = if used.is_some_and(|used| ollama || !used.is_empty()) { "native" } else { "none" };
-    let seconds = three_decimals(started.elapsed().as_secs_f64());
-    Ok(
-        json!({"output": text, "usage": {"input_total": count(read), "output": count(written), "local_seconds": seconds, "coverage": coverage}}),
-    )
+    })
 }
 
 /// Whether a server of models answers at the address where the questions go.
@@ -298,9 +378,9 @@ enum Interrupted {
     Server(String),
 }
 
-/// The whole text and the last object, which has the usage. Ollama sends one object per line; the others, events.
-fn read_pieces(input: &mut dyn BufRead, ollama: bool, mut arrived: impl FnMut(&str)) -> Result<(String, Map<String, Value>), Interrupted> {
-    let (mut text, mut last, mut raw) = (String::new(), Map::new(), Vec::new());
+/// Ollama sends one object per line; the others, events.
+fn read_pieces(input: &mut dyn BufRead, ollama: bool, mut arrived: impl FnMut(&str)) -> Result<Step, Interrupted> {
+    let (mut out, mut raw) = (Step::default(), Vec::new());
     loop {
         raw.clear();
         if input.read_until(b'\n', &mut raw).map_err(Interrupted::Reading)? == 0 {
@@ -325,16 +405,38 @@ fn read_pieces(input: &mut dyn BufRead, ollama: bool, mut arrived: impl FnMut(&s
             return Err(Interrupted::Server(detail.chars().take(300).collect()));
         }
         let message = if ollama { event.get("message") } else { event.get("choices").and_then(|all| all.get(0)?.get("delta")) };
+        for call in message.and_then(|message| message.get("tool_calls")?.as_array()).into_iter().flatten() {
+            add_call(&mut out.calls, call, ollama);
+        }
         let piece = message.and_then(|message| message.get("content")?.as_str()).unwrap_or_default().to_owned();
         if crate::json::is_set(event.get(if ollama { "done" } else { "usage" })) {
-            last = event;
+            out.last = event;
         }
         if !piece.is_empty() {
-            text += &piece;
+            out.text += &piece;
             arrived(&piece);
         }
     }
-    Ok((text, last))
+    Ok(out)
+}
+
+/// Ollama sends each call whole. The others send its start, and then its arguments in pieces.
+fn add_call(calls: &mut Vec<Value>, call: &Value, ollama: bool) {
+    let asked = &call["function"];
+    if ollama {
+        calls.push(json!({"function": {"name": asked["name"], "arguments": asked["arguments"]}}));
+        return;
+    }
+    let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let known = calls.iter_mut().find(|one| !call["index"].is_null() && one["index"] == call["index"]);
+    match known {
+        Some(one) => one["function"]["arguments"] = (text(&one["function"]["arguments"]) + &text(&asked["arguments"])).into(),
+        None => {
+            let id = call["id"].as_str().map_or_else(|| format!("call-{}", calls.len()), str::to_owned);
+            let asked = json!({"name": asked["name"], "arguments": text(&asked["arguments"])});
+            calls.push(json!({"index": call["index"], "id": id, "type": "function", "function": asked}));
+        }
+    }
 }
 
 #[cfg(test)]
@@ -365,7 +467,7 @@ mod tests {
         let read = |text: &'static str, ollama| {
             let mut pieces = Vec::new();
             let result = read_pieces(&mut text.as_bytes(), ollama, |piece| pieces.push(piece.to_owned()));
-            result.map(|(text, last)| (text, last, pieces))
+            result.map(|step| (step.text, step.last, pieces))
         };
         let (text, last, pieces) =
             read("{\"message\":{\"content\":\"a\"}}\n\n{\"message\":{\"content\":\"ñ\"},\"done\":true,\"eval_count\":2}\n", true).unwrap();
@@ -374,6 +476,10 @@ mod tests {
         let (text, last, _) = read(events, false).unwrap();
         assert_eq!((text.as_str(), &last["usage"]["prompt_tokens"]), ("x", &json!(1)));
         assert!(matches!(read("{\"error\":\"no model\"}\n", true), Err(Interrupted::Server(why)) if why == "no model"));
+        let asks = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\",\"function\":{\"name\":\"look\",\"arguments\":\"{\\\"p\"}}]}}]}\n\
+                    data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\":1}\"}}]}}]}\n";
+        let step = read_pieces(&mut asks.as_bytes(), false, |_| ()).unwrap();
+        assert_eq!((step.calls.len(), &step.calls[0]["function"]), (1, &json!({"name": "look", "arguments": "{\"p\":1}"})));
         assert!(matches!(read("{\"mess", true), Err(Interrupted::Reading(_))));
     }
 
