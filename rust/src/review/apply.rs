@@ -188,11 +188,15 @@ impl Checkpoint {
                 disk::replace(&blobs.join(name), before)?;
             }
         }
-        self.entries.push(json!({
+        let mut entry = json!({
             "path": step.file.path, "existed_before": step.before.is_some(), "before_sha256": name,
             "before_blob": name.as_ref().map(|name| format!("blobs/{name}")),
             "after_exists": step.after.is_some(), "after_sha256": step.after.as_ref().map(hash::whole),
-        }));
+        });
+        if step.before.is_some() && step.file.runs.is_some() {
+            entry["before_runs"] = disk::runs(&step.target).into();
+        }
+        self.entries.push(entry);
         self.new_folders.extend(new_folders);
         Ok(())
     }
@@ -211,7 +215,8 @@ impl Checkpoint {
 fn write(step: &Step) -> io::Result<()> {
     let Some(after) = &step.after else { return std::fs::remove_file(&step.target) };
     std::fs::create_dir_all(step.target.parent().unwrap_or(&step.target))?;
-    std::fs::write(&step.target, after)
+    std::fs::write(&step.target, after)?;
+    step.file.runs.map_or(Ok(()), |runs| disk::let_run(&step.target, runs))
 }
 
 /// What was applied, for the record of the task.

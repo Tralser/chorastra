@@ -45,6 +45,8 @@ pub struct Item {
     pub reason: &'static str,
     target: PathBuf,
     before: Option<Vec<u8>>,
+    /// Whether it could be run, when that was changed.
+    runs: Option<bool>,
 }
 
 pub struct Undo {
@@ -163,7 +165,14 @@ impl Undo {
             let before = if existed_before { entry_obj.get("before_sha256").and_then(Value::as_str) } else { None };
             let after = if after_exists { entry_obj.get("after_sha256").and_then(Value::as_str) } else { None };
             if path.is_dir() {
-                items.push(Item { path: name, action: Action::Conflict, reason: "replaced_with_dir", target: path, before: None });
+                items.push(Item {
+                    path: name,
+                    action: Action::Conflict,
+                    reason: "replaced_with_dir",
+                    target: path,
+                    before: None,
+                    runs: None,
+                });
                 continue;
             }
             let present = if path.exists() { Some(hash::whole(std::fs::read(&path).or_unexpected()?)) } else { None };
@@ -178,7 +187,8 @@ impl Undo {
                 present.as_deref(),
                 || backup.is_some(),
             );
-            items.push(Item { path: name, action, reason, target: path, before: backup });
+            let runs = entry_obj.get("before_runs").and_then(Value::as_bool);
+            items.push(Item { path: name, action, reason, target: path, before: backup, runs });
         }
         let folders = manifest.get("created_dirs").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
         let new_folders = folders.filter_map(|name| Some(target(rules, &work.folder, name)?.0)).collect();
@@ -233,7 +243,8 @@ impl Undo {
                 }
                 (Action::Restore | Action::Recreate, Some(before)) => {
                     let parent = item.target.parent().unwrap_or(&item.target);
-                    std::fs::create_dir_all(parent).and_then(|()| std::fs::write(&item.target, before))
+                    let written = std::fs::create_dir_all(parent).and_then(|()| std::fs::write(&item.target, before));
+                    written.and_then(|()| item.runs.map_or(Ok(()), |runs| disk::let_run(&item.target, runs)))
                 }
             };
             match written {

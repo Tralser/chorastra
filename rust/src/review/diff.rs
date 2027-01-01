@@ -46,6 +46,8 @@ pub struct File {
     pub is_link: bool,
     /// Another repository inside this one.
     pub is_module: bool,
+    /// Whether it can be run from now on, when that changes.
+    pub runs: Option<bool>,
     pub hunks: Vec<Hunk>,
 }
 
@@ -57,6 +59,9 @@ impl File {
     fn mode(&mut self, line: &[u8]) {
         self.is_link |= line.ends_with(b" 120000");
         self.is_module |= line.ends_with(b" 160000");
+        if line.starts_with(b"new ") {
+            self.runs = Some(line.ends_with(b" 100755")).filter(|runs| *runs || line.starts_with(b"new mode 100644"));
+        }
     }
 
     pub fn json(&self) -> Value {
@@ -116,7 +121,15 @@ pub fn parse(diff: &[u8]) -> Option<Vec<File>> {
             // Without renames both halves name the same file.
             let path = name(names.get(names.len() / 2 + 1..)?)?;
             let path = path.strip_prefix("b/").map_or(path.clone(), str::to_owned);
-            files.push(File { path, status: Status::Modified, is_binary: false, is_link: false, is_module: false, hunks: Vec::new() });
+            files.push(File {
+                path,
+                status: Status::Modified,
+                is_binary: false,
+                is_link: false,
+                is_module: false,
+                runs: None,
+                hunks: Vec::new(),
+            });
             in_hunk = false;
             continue;
         }
@@ -165,6 +178,15 @@ mod tests {
         assert_eq!(read("b/two words").as_deref(), Some("b/two words"));
         assert_eq!(read(r#""b/a\"\\\t\001ñ""#).as_deref(), Some("b/a\"\\\t\u{1}ñ"));
         assert_eq!((read("\"").as_deref(), name(b"b/\xff")), (Some("\""), None));
+    }
+
+    #[test]
+    fn a_file_that_can_be_run_is_known() {
+        let text = "diff --git a/a b/a\nold mode 100644\nnew mode 100755\ndiff --git a/b b/b\nold mode 100755\nnew mode 100644\n\
+                    diff --git a/c b/c\nnew file mode 100755\nindex 0..1\ndiff --git a/d b/d\nnew file mode 100644\nindex 0..1\n\
+                    diff --git a/e b/e\nindex 1..2 100755\n";
+        let files = parse(text.as_bytes()).unwrap();
+        assert_eq!(files.iter().map(|file| file.runs).collect::<Vec<_>>(), [Some(true), Some(false), Some(true), None, None]);
     }
 
     #[test]

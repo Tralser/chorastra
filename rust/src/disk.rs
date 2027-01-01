@@ -66,6 +66,34 @@ pub fn patiently(mut work: impl FnMut() -> io::Result<()>) -> io::Result<()> {
     work()
 }
 
+/// Whether a file can be run as a program. Windows decides it by its name.
+pub fn runs(path: &Path) -> bool {
+    #[cfg(unix)]
+    return std::fs::metadata(path).is_ok_and(|about| std::os::unix::fs::PermissionsExt::mode(&about.permissions()) & 0o111 != 0);
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+/// Let a file be run by whoever can read it, or by nobody.
+pub fn let_run(path: &Path, runs: bool) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mut about = std::fs::metadata(path)?.permissions();
+        let mode = about.mode();
+        about.set_mode(if runs { mode | (mode & 0o444) >> 2 } else { mode & !0o111 });
+        std::fs::set_permissions(path, about)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (path, runs);
+        Ok(())
+    }
+}
+
 /// Keep a folder of the data for its owner. Windows already does.
 pub fn keep_private(folder: &Path) {
     #[cfg(unix)]
