@@ -2711,7 +2711,6 @@
   "working_summary": "{providers} trabajando",
   "yes": "Sí",
   "you": "Tú",
-  "err_codex_resume_images": "Codex no adjunta imágenes al reanudar un hilo; haz una consulta nueva.",
   "err_prompt_null": "El prompt contiene un byte nulo.",
   "err_agy_claude_model": "agy-claude solo usa modelos Claude de Antigravity (pediste {model}); usa -p agy.",
   "err_empty_output": "salida vacía",

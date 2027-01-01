@@ -130,6 +130,25 @@ class TestUnderstand(unittest.TestCase):
         self.assertIn(".env is not sent", second)
         self.assertNotIn("TOKEN=1", second)
 
+    def test_a_model_is_told_which_images_it_cannot_see(self):
+        self.learn("--no-model")
+        Model.answers = ["NEED: README.md\nNEED: logo.png", "A garden."]
+        self.assertIn("A garden.", self.ask("How do I open a valve of the pump?"))
+        self.assertIn("# Garden", Model.asked[1])
+        self.assertIn("you cannot see images", Model.asked[1])
+
+    def test_a_small_model_gets_the_files_that_the_question_names(self):
+        self.learn("--no-model")
+        Model.answers = ["It waters.", "Snow falls."]
+        self.ask("What does the readme say?")
+        self.assertIn("### README.md\n# Garden", Model.asked[0])
+        self.assertIn("1 images that you did not receive", Model.asked[0])
+        self.ask("Write a poem about winter mornings in Lisbon")
+        self.assertNotIn("project folder", Model.asked[1])
+
+    def ask(self, question):
+        return self.run_it("ask", question, "--project", "web", "--session", "s", "-p", "mine")
+
     def test_a_model_that_only_asks_is_stopped(self):
         self.learn("--no-model")
         Model.answers = ["NEED: something nowhere"] * 5

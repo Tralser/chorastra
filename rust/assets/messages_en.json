@@ -2711,7 +2711,6 @@
   "working_summary": "{providers} working",
   "yes": "Yes",
   "you": "You",
-  "err_codex_resume_images": "Codex does not attach images when it resumes a thread. Start a new question.",
   "err_prompt_null": "The prompt contains a null byte.",
   "err_agy_claude_model": "agy-claude only uses Antigravity's Claude models (you asked for {model}). Use -p agy.",
   "err_empty_output": "empty output",

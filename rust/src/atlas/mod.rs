@@ -18,12 +18,15 @@ use crate::json::parse_python_json;
 use crate::map;
 use crate::outcome::Answer;
 use crate::send::files::{FILE_MAX, Rules, git, has_secret, real};
+use crate::send::images::{self, Image};
 use crate::send::project;
 use crate::text::lines;
 
 const NAME: &str = "atlas.json";
 /// How much of the portrait goes with a question about the whole folder, in characters.
 const PORTRAIT: usize = 1800;
+/// How many images are read at once for a model.
+const MOST_PICTURES: usize = 8;
 
 /// A file that can be read.
 pub struct Text {
@@ -44,6 +47,17 @@ pub enum Left {
 pub struct Survey {
     pub texts: Vec<Text>,
     pub left: Vec<(String, Left)>,
+}
+
+impl Survey {
+    /// The images, by their path. They are not text, and only go when a model asks for them.
+    pub fn pictures(&self) -> Vec<&str> {
+        let is_picture = |path: &str| {
+            let end = path.rsplit('.').next().unwrap_or_default().to_lowercase();
+            ["png", "jpg", "jpeg", "webp"].contains(&end.as_str())
+        };
+        self.left.iter().filter(|(path, why)| *why != Left::Private && is_picture(path)).map(|(path, _)| path.as_str()).collect()
+    }
 }
 
 /// What is known of a file.
@@ -119,14 +133,29 @@ fn recent(rules: &Rules, folder: &Path) -> Answer<Arc<Survey>> {
     Ok(survey)
 }
 
-/// What goes with a question of a project from its folder. Nothing until the user asks to understand it.
-pub fn about(home: &Path, project: &str, question: &str) -> Answer<Option<find::Found>> {
+/// What goes with a question of a project from its folder, if it has one that was read.
+/// `asks` is whether the model can be trusted to ask for what it needs. A small one answers from the names alone, so it receives
+/// the files that the question names.
+pub fn about(home: &Path, project: &str, question: &str, asks: bool) -> Answer<Option<find::Found>> {
     let Some(atlas) = Atlas::read(home, project).filter(|atlas| atlas.folder.is_dir()) else { return Ok(None) };
     let rules = Rules::read_checked(home)?;
     if !rules.allows(&atlas.folder) {
         return Ok(None);
     }
-    let mut found = find::find(&recent(&rules, &atlas.folder)?.texts, &atlas, question, find::CODE, false);
+    let survey = recent(&rules, &atlas.folder)?;
+    let mut found = find::find(&survey.texts, &atlas, question, find::CODE, false);
+    let begin: Vec<&str> = atlas.portrait["start"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    if found.text.is_empty() {
+        let text = if asks {
+            find::listed(&survey.texts, &atlas, &begin)
+        } else {
+            find::handed(&survey.texts, question, words::is_general(question), survey.pictures().len())
+        };
+        found.text = text.unwrap_or_default();
+    }
+    if let Some(pictures) = find::pictures(&survey.pictures()).filter(|_| asks) {
+        found.text = if found.text.is_empty() { format!("{}\n{pictures}", find::LINKED) } else { format!("{}\n\n{pictures}", found.text) };
+    }
     if words::is_general(question) {
         let whole = portrait::text(&atlas.portrait, PORTRAIT);
         if !whole.is_empty() {
@@ -148,6 +177,22 @@ pub fn for_task(home: &Path, project: &str, rules: &Rules, folder: &Path, task: 
 pub fn glance(rules: &Rules, folder: &Path) -> Answer<Value> {
     let survey = recent(rules, folder)?;
     Ok(portrait::plain(&survey.texts, &BTreeMap::new()))
+}
+
+/// The images that a model asked for, by their path, their name or the folder where they are. The ones that cannot be sent come
+/// without their content.
+pub fn pictures(home: &Path, project: &str, folder: Option<&Path>, things: &[String]) -> Option<Vec<(String, Option<Image>)>> {
+    let folder = folder.map(Path::to_path_buf).or_else(|| Some(Atlas::read(home, project)?.folder)).filter(|folder| folder.is_dir())?;
+    let rules = Rules::read_checked(home).ok().filter(|rules| rules.allows(&folder))?;
+    let survey = recent(&rules, &folder).ok()?;
+    let is_asked = |path: &str| {
+        things.iter().map(|thing| thing.replace('\\', "/")).any(|thing| {
+            let thing = thing.trim_start_matches("./").trim_end_matches('/');
+            path == thing || path.ends_with(&format!("/{thing}")) || path.starts_with(&format!("{thing}/"))
+        })
+    };
+    let asked = survey.pictures().into_iter().filter(|path| is_asked(path)).take(MOST_PICTURES);
+    Some(asked.map(|path| (path.to_owned(), images::of_folder(&rules, &folder, path))).collect())
 }
 
 /// What a model asked to see of the folder of a project.
@@ -174,10 +219,11 @@ pub fn more(
     }
     let survey = recent(&rules, &atlas.folder)?;
     let is_asked = |path: &str| things.iter().any(|thing| thing.starts_with(path));
+    let pictures = survey.pictures();
     let kept: Vec<String> = survey
         .left
         .iter()
-        .filter(|(path, _)| is_asked(path))
+        .filter(|(path, _)| is_asked(path) && !pictures.contains(&path.as_str()))
         .map(|(path, _)| format!("{path} is not sent: it is private, too large or not text."))
         .collect();
     let found = find::more(&survey.texts, &atlas, question, things, room, said);

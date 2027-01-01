@@ -9,10 +9,11 @@ use serde_json::{Value, json};
 
 use super::client::{Call, Client, Content, Kind};
 use super::helper::Helper;
-use super::images::Image;
+use super::images::{self, Image};
 use super::lookup;
 use super::web::{self, Web};
 use crate::atlas;
+use crate::connections::Connection;
 use crate::messages::Texts;
 use crate::session::Session;
 use crate::text::length;
@@ -29,6 +30,8 @@ const MOST_AGENT: usize = 2;
 const THINGS: usize = 8;
 /// The most code that goes the first time, in characters. Each time after it, half of the one before.
 const CODE: usize = 24_000;
+/// How many images go with a question, with those that the user attached.
+const PICTURES: usize = 4;
 
 pub struct Rounds<'a> {
     home: &'a Path,
@@ -40,6 +43,8 @@ pub struct Rounds<'a> {
     model: Option<&'a str>,
     effort: Option<&'a str>,
     images: &'a [Image],
+    /// The programs that it can use, which go with every call.
+    connections: &'a [Connection],
     /// Without the code of a folder, it can only ask for the web.
     has_code: bool,
     has_web: bool,
@@ -50,6 +55,8 @@ pub struct Rounds<'a> {
 struct Talk {
     said: String,
     asked: HashSet<String>,
+    /// The images of the folder that it asked for.
+    seen: Vec<Image>,
     /// It was told that there is no more.
     is_over: bool,
     web: Web,
@@ -57,7 +64,7 @@ struct Talk {
 
 impl<'a> Rounds<'a> {
     pub fn new(home: &'a Path, project: &'a str, question: &'a str, message: &str, client: &'a Client, web: Web) -> Self {
-        let talk = Talk { said: message.to_owned(), asked: HashSet::new(), is_over: false, web };
+        let talk = Talk { said: message.to_owned(), asked: HashSet::new(), seen: Vec::new(), is_over: false, web };
         let talk = Mutex::new(talk);
         Rounds {
             home,
@@ -68,6 +75,7 @@ impl<'a> Rounds<'a> {
             model: None,
             effort: None,
             images: &[],
+            connections: &[],
             has_code: false,
             has_web: web != Web::No,
             talk,
@@ -77,6 +85,10 @@ impl<'a> Rounds<'a> {
     /// The images of the question, which go again when the conversation cannot go on.
     pub fn seeing(self, images: &'a [Image]) -> Self {
         Rounds { images, ..self }
+    }
+
+    pub fn using(self, connections: &'a [Connection]) -> Self {
+        Rounds { connections, ..self }
     }
 
     pub fn with_code(self, has_code: bool) -> Self {
@@ -126,7 +138,7 @@ impl<'a> Rounds<'a> {
             return None;
         }
         let (looks_up, code): (Vec<String>, Vec<String>) = wanted.iter().cloned().partition(|one| is_web(one));
-        let mut new = String::new();
+        let (mut new, had) = (String::new(), talk.seen.len());
         if !looks_up.is_empty() {
             // Whoever asks for what it already has would go on asking.
             let has_web = talk.web == Web::Offered;
@@ -145,9 +157,10 @@ impl<'a> Rounds<'a> {
         talk.said += "\n\n";
         talk.said += &new;
         let conversation = conversation.filter(|_| matches!(self.client.provider.client, Some("codex" | "claude")));
+        let all: Vec<Image> = self.images.iter().chain(&talk.seen).cloned().collect();
         let session = Session::open(self.home)?;
-        let (text, images) = if conversation.is_some() { (&new, &[][..]) } else { (&talk.said, self.images) };
-        let content = Content { text, images, web: talk.web, connections: &[] };
+        let (text, images) = if conversation.is_some() { (&new, &talk.seen[had..]) } else { (&talk.said, &all[..]) };
+        let content = Content { text, images, web: talk.web, connections: self.connections };
         let call = self.client.call_with_resume(&session, &content, self.model, self.effort, conversation)?;
         Some((call, json!(wanted)))
     }
@@ -163,7 +176,9 @@ impl<'a> Rounds<'a> {
         } else {
             None
         };
-        let is_over = round >= if self.folder.is_some() { MOST_AGENT } else { MOST } || code.is_none();
+        let seen = self.pictures(talk, &fresh);
+        let is_over = round >= if self.folder.is_some() { MOST_AGENT } else { MOST } || code.is_none() && seen.is_none();
+        let code = [code, seen].into_iter().flatten().reduce(|all, one| format!("{all}\n\n{one}"));
         let code = code.unwrap_or_else(|| "Nothing in the folder matches that.".to_owned());
         let last = if is_over {
             "This is all the code there is for this question: answer now, and say what you could not see."
@@ -171,6 +186,37 @@ impl<'a> Rounds<'a> {
             "If this is enough, answer the question. If something is still missing for a complete answer, ask for all of it at once, in the same way."
         };
         (format!("## You asked for: {}\n{code}\n\n{last}", wanted.join("; ")), is_over)
+    }
+}
+
+impl Rounds<'_> {
+    /// Keep the images that were asked for, and say which ones go.
+    fn pictures(&self, talk: &mut Talk, fresh: &[String]) -> Option<String> {
+        let room = PICTURES.saturating_sub(self.images.len() + talk.seen.len());
+        if !self.has_code || fresh.is_empty() {
+            return None;
+        }
+        let asked = atlas::pictures(self.home, self.project, self.folder, fresh)?;
+        if asked.is_empty() {
+            return None;
+        }
+        if !self.client.provider.vision {
+            return Some("The images are there, but you cannot see images. Say so, and that another model can.".to_owned());
+        }
+        let mut told = Vec::new();
+        let mut found = Vec::new();
+        for (path, image) in asked {
+            match image {
+                Some(image) if found.len() < room => found.push(image),
+                Some(_) => told.push(format!("{path} is not sent: no more than {PICTURES} images go with a question.")),
+                None => told.push(format!("{path} is not sent: it is too large or not an image.")),
+            }
+        }
+        if !found.is_empty() {
+            told.insert(0, images::note(&found).trim().to_owned());
+        }
+        talk.seen.extend(found);
+        Some(told.join("\n"))
     }
 }
 

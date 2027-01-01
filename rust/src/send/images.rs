@@ -9,6 +9,7 @@ use super::hash;
 use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::session::Session;
 
+#[derive(Clone)]
 pub struct Image {
     pub kind: &'static str,
     pub raw: Vec<u8>,
@@ -66,6 +67,18 @@ pub fn load_checked(session: &Session, home: &Path, rules: &Rules, paths: &[&str
         out.push(Image { kind: mime, raw, path: shown.to_owned(), name: name.to_owned(), print });
     }
     Ok(out)
+}
+
+/// An image of a folder that may be read, if it is one and not too large.
+pub fn of_folder(rules: &Rules, folder: &Path, inner: &str) -> Option<Image> {
+    const MOST: u64 = 5_000_000;
+    let path = real(&folder.join(inner))?;
+    if !path.starts_with(real(folder)?) || !rules.allows(&path) || rules.is_private(&path) || path.metadata().ok()?.len() > MOST {
+        return None;
+    }
+    let raw = std::fs::read(&path).ok()?;
+    let (kind, print) = (kind(&raw)?, hash::short(&raw));
+    Some(Image { kind, raw, path: path.to_str()?.to_owned(), name: path.file_name()?.to_str()?.to_owned(), print })
 }
 
 impl Image {

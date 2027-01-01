@@ -156,7 +156,8 @@ impl Message {
                 before.push(memory);
             }
             if args.has("knowledge") {
-                let found = project::knowledge_checked(session, home, project, question, active_paths)?;
+                let found =
+                    project::knowledge_for(session, home, project, question, active_paths, destinations.iter().any(|one| one.commercial))?;
                 out.kn_chars = length(&found.text);
                 out.has_code = found.has_code;
                 if !found.text.is_empty() {
@@ -706,13 +707,12 @@ fn commit_and_run(
     let streams = chosen.iter().any(|one| one.client.streams());
     let progress = Progress { theme: notes.theme, texts, names: names.join(", "), streams, home, attempts: &ids, work: Work::Answer };
     // A model that sees some code of the folder can ask for more of it, in the same attempt, and any of them for the web.
-    let sees_code = message.has_code && resume.is_none() && images.is_empty() && args.tools.is_empty();
-    let sees_code = sees_code && connections.is_empty();
+    let sees_code = message.has_code && resume.is_none() && args.tools.is_empty();
     let may_ask = sees_code || web != Web::No && connections.is_empty();
     let rounds: Vec<Rounds> = chosen
         .iter()
         .map(|one| Rounds::new(home, args.project(), question, &message.text, &one.client, web).with(one.model.as_deref(), effort))
-        .map(|rounds| rounds.seeing(images).with_code(sees_code))
+        .map(|rounds| rounds.seeing(images).using(connections).with_code(sees_code))
         .collect();
     let mut running: Vec<Attempt> = Vec::new();
     for (((attempt_id, one), call_res), rounds) in ids.iter().zip(&chosen).zip(prepared_calls).zip(&rounds) {

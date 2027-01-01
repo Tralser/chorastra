@@ -40,6 +40,14 @@ fn show_text(ui: &mut Ui, sky: &Sky, texts: &Texts, id: &str, said: &str) {
             ui.add_space(3.0);
             continue;
         }
+        if let Some(columns) = columns(bare, lines.clone().next()) {
+            lines.next();
+            let count = lines.clone().take_while(|line| line.trim_start().starts_with('|')).count();
+            let rows: Vec<Vec<String>> = lines.by_ref().take(count).map(split_cells).collect();
+            blocks += 1;
+            show_table(ui, sky, &columns, &rows);
+            continue;
+        }
         let level = bare.bytes().take_while(|byte| *byte == b'#').count();
         if (1..=6).contains(&level) && bare.as_bytes().get(level) == Some(&b' ') {
             ui.add_space(6.0);
@@ -66,6 +74,79 @@ fn show_text(ui: &mut Ui, sky: &Sky, texts: &Texts, id: &str, said: &str) {
             _ => write(ui, inline(sky, bare, SIZE, false)),
         }
     }
+}
+
+/// The cells of a row of a table. A bar after a backslash is part of the text.
+fn split_cells(row: &str) -> Vec<String> {
+    let row = row.trim();
+    let row = row.strip_prefix('|').unwrap_or(row);
+    let (mut out, mut cell, mut letters) = (Vec::new(), String::new(), row.chars().peekable());
+    while let Some(letter) = letters.next() {
+        match letter {
+            '\\' if letters.peek() == Some(&'|') => cell.extend(letters.next()),
+            '|' => out.push(std::mem::take(&mut cell).trim().to_owned()),
+            _ => cell.push(letter),
+        }
+    }
+    if !cell.trim().is_empty() {
+        out.push(cell.trim().to_owned());
+    }
+    out
+}
+
+/// The names of the columns, when a line begins a table: the next one only has the marks that set them apart.
+fn columns(line: &str, next: Option<&str>) -> Option<Vec<String>> {
+    let marks = split_cells(next.filter(|next| line.starts_with('|') && next.trim_start().starts_with('|'))?);
+    let is_mark = |cell: &String| cell.contains('-') && cell.chars().all(|letter| "-: ".contains(letter));
+    let names = split_cells(line);
+    (!marks.is_empty() && marks.iter().all(is_mark) && names.len() == marks.len()).then_some(names)
+}
+
+/// How wide each column is. The ones that fit in an equal share keep their width, and the others share the rest.
+fn widths(natural: &[f32], room: f32) -> Vec<f32> {
+    let (mut out, mut room) = (natural.to_vec(), room);
+    let mut waiting: Vec<usize> = (0..natural.len()).collect();
+    while !waiting.is_empty() {
+        let share = (room / waiting.len() as f32).max(40.0);
+        let (fit, long): (Vec<usize>, Vec<usize>) = waiting.iter().partition(|at| natural[**at] <= share);
+        if fit.is_empty() {
+            long.iter().for_each(|at| out[*at] = share);
+            break;
+        }
+        room -= fit.iter().map(|at| natural[*at]).sum::<f32>();
+        waiting = long;
+    }
+    out
+}
+
+fn show_table(ui: &mut Ui, sky: &Sky, names: &[String], rows: &[Vec<String>]) {
+    const GAP: f32 = 22.0;
+    let cell = |said: &str, is_name: bool| inline(sky, said, SIZE - 1.0, is_name);
+    let wide = |ui: &Ui, said: &str, is_name: bool| ui.fonts(|fonts| fonts.layout_job(cell(said, is_name).job)).size().x + 2.0;
+    let natural: Vec<f32> = (0..names.len())
+        .map(|at| rows.iter().filter_map(|row| row.get(at)).map(|said| wide(ui, said, false)).fold(wide(ui, &names[at], true), f32::max))
+        .collect();
+    let widths = widths(&natural, ui.available_width() - GAP * (names.len() - 1) as f32);
+    let whole = widths.iter().sum::<f32>() + GAP * (names.len() - 1) as f32;
+    let row = |ui: &mut Ui, cells: &[String], is_name: bool| {
+        let shown = ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            for (at, width) in widths.iter().enumerate() {
+                ui.vertical(|ui| {
+                    ui.set_width(*width);
+                    write(ui, cell(cells.get(at).map_or("", String::as_str), is_name));
+                });
+            }
+        });
+        let place = shown.response.rect;
+        let line = Stroke::new(1.0_f32, sky.line(if is_name { 0.35 } else { 0.12 }));
+        ui.painter().hline(place.left()..=place.left() + whole, place.bottom() + 2.0, line);
+        ui.add_space(2.0);
+    };
+    ui.add_space(4.0);
+    row(ui, names, true);
+    rows.iter().for_each(|cells| row(ui, cells, false));
+    ui.add_space(6.0);
 }
 
 fn title(sky: &Sky, said: &str) -> LayoutJob {
@@ -465,13 +546,19 @@ fn inline(sky: &Sky, line: &str, size: f32, heading: bool) -> Line {
             continue;
         };
         line.job.append(&rest[..at], 0.0, plain.clone());
+        let code = TextFormat { font_id: look::code_inside(size - 1.5), color: sky.star, ..plain.clone() };
         let format = match mark {
-            "`" => TextFormat { font_id: look::code_inside(size - 1.5), color: sky.star, ..plain.clone() },
+            "`" => code.clone(),
             "**" => TextFormat { font_id: look::strong(size), ..plain.clone() },
             _ => TextFormat { italics: true, ..plain.clone() },
         };
         if mark == "`" {
             line.job.append(&inside[..end], 0.0, format);
+        } else if inside[..end].matches('`').count() % 2 == 0 {
+            // There may be code in what is strong.
+            for (at, part) in inside[..end].split('`').enumerate() {
+                if at % 2 == 1 { line.job.append(part, 0.0, code.clone()) } else { line.add(sky, part, &format) }
+            }
         } else {
             line.add(sky, &inside[..end], &format);
         }
@@ -505,6 +592,18 @@ mod tests {
         for said in ["[a](file:///C:/x)", "[a](javascript:x)", "`https://a.org`", "xhttps://a.org", "[a] (https:)", "[](https://)"] {
             assert_eq!(of(said).1, [], "{said}");
         }
+    }
+
+    #[test]
+    fn a_table_is_told_by_its_marks() {
+        let of = |line: &str, next: &str| columns(line, Some(next));
+        assert_eq!(of("| Part | State |", "|---|:-:|"), Some(vec!["Part".into(), "State".into()]));
+        assert_eq!((of("| a | b |", "| c | d |"), of("a | b", "|---|---|"), of("| a |", "|---|---|")), (None, None, None));
+        assert_eq!(split_cells("| `a\\|b` |  | c |"), ["`a|b`", "", "c"]);
+        assert_eq!(widths(&[50.0, 60.0], 400.0), [50.0, 60.0]);
+        assert_eq!(widths(&[50.0, 900.0, 300.0], 450.0), [50.0, 200.0, 200.0]);
+        let sky = &look::SKIES[0];
+        assert_eq!(inline(sky, "As **`a.zip` now**.", SIZE, false).job.text, "As a.zip now.");
     }
 
     #[test]

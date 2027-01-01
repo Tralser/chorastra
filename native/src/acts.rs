@@ -5,12 +5,13 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 
 use crate::api::{self, ApiAnswer, commands as listed, requests, uploads};
-use crate::atlas::learn;
+use crate::atlas::{Atlas, learn};
 use crate::compaction::CompactionState;
 use crate::connections;
 use crate::data::{Template, templates_of};
 use crate::deals::Better;
 use crate::json::is_set;
+use crate::kept::Kept;
 use crate::land;
 use crate::messages::Texts;
 use crate::outcome::Stop;
@@ -465,9 +466,19 @@ fn ask(home: &Path, question: &Question, is_confirmed: bool) -> Answer {
     let answer = if question.folder.is_some() || question.is_plan {
         listed::run(home, &asked)
     } else {
+        read_folder(home, &question.project);
         requests::ask(home, &asked).and_then(|words| commands::launch(home, &words))
     };
     outcome(home, &told(home, answer)?)
+}
+
+/// The folder that the user linked to a project goes with its chats. The first time its files are read here, without a model.
+fn read_folder(home: &Path, project: &str) {
+    let Some(folder) = Kept::read(home).folder(project).filter(|folder| folder.is_dir()) else { return };
+    if Atlas::read(home, project).is_none_or(|known| known.folder != folder) {
+        // Without it the question goes as before.
+        let _ = learn::learn(home, project, &folder, None, texts(home), &|_, _, _| {});
+    }
 }
 
 fn asked(question: &Question, is_confirmed: bool) -> Map<String, Value> {
@@ -1590,5 +1601,21 @@ mod tests {
         assert_eq!(decided(discard(&home, &task)), (false, false, true, 1));
         assert_eq!(now(), "one\n");
         leave(&place);
+    }
+
+    #[test]
+    fn the_folder_of_a_project_is_read_when_it_is_first_needed() {
+        let place = std::env::temp_dir().join(format!("chorastra-native-folder-{}", std::process::id()));
+        let (home, folder) = (place.join("home"), place.join("game"));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("Plan.md"), "# The plan\n").unwrap();
+        read_folder(&home, "game");
+        assert!(Atlas::read(&home, "game").is_none());
+        Kept::read(&home).keep_folder("game", &folder);
+        read_folder(&home, "game");
+        let known = Atlas::read(&home, "game").unwrap();
+        assert!(known.folder == folder && known.cards.contains_key("Plan.md") && known.model.is_empty());
+        std::fs::remove_dir_all(&place).unwrap();
     }
 }

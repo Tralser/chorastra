@@ -605,9 +605,6 @@ impl Client {
                 for image in images {
                     image.verify_current(home).map_err(Stop::Refuse)?;
                 }
-                if resume.is_some() && !images.is_empty() {
-                    return Err(Stop::install(home, "err_codex_resume_images", &[]));
-                }
                 let lean = setting("codex_lean") != Some(&Value::Bool(false));
                 // With its own instructions, it already knows how to use the web and not how to ask for it.
                 let web = if !lean && web == Web::Offered { Web::Here } else { web };
@@ -741,6 +738,9 @@ fn codex_args(
     chat.extend(CODEX_WITHOUT_TOOLS.iter().filter(|_| web != Web::Here && !connections::is_in(tool_flags)));
     if let Some(resume) = resume {
         add(&["exec", "resume", "--json", "--skip-git-repo-check", "--ignore-user-config"]);
+        for image in images {
+            add(&["-i", image.path()]);
+        }
         add(&tool_refs);
         if lean {
             add(&CODEX_LEAN_ARGS);

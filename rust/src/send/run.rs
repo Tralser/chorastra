@@ -247,7 +247,8 @@ fn once(
     let calls =
         if connections::is_in(&call.args) || call.args == [super::local::ARGUMENT] { connections::calls(&output) } else { Vec::new() };
     if !calls.is_empty() {
-        store::add_of_attempt(db, task.id, "connection_calls", attempt.id, &calls.into())?;
+        // An attempt that asked for something has more than one call, and each of them may have done things.
+        store::more_of_attempt(db, task.id, "connection_calls", attempt.id, calls)?;
     }
     if let Some(reason) = stopped {
         let fields = [("reason", reason), ("pid", &started.child.id().to_string()), ("detail", &errors)];

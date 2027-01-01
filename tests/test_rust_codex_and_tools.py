@@ -73,13 +73,13 @@ class TestCodexAndToolsAsk(Sending):
             {"args": ["¿Qué hace Codex?", "-p", "codex"], "config": codex_cfg},
             {"args": ["hola codex", "-p", "codex", "-m", "gpt-5.4", "--effort", "max", "--json"], "config": codex_cfg | {"language": "es"}},
             {"args": ["lean off", "-p", "codex", "--effort", "none"], "config": codex_cfg | {"codex_lean": False}},
-            # Codex with --tool web, --image, --continue (succeeded and failed with native_id), and --continue + --image admission failure
+            # Codex with --tool web, --image, --continue (succeeded and failed with native_id), and --continue + --image of the same conversation
             {"args": ["busca web", "-p", "codex", "--tool", "web"], "config": codex_cfg},
             {"args": ["busca web es", "-p", "codex", "--tool", "web"], "config": codex_cfg | {"language": "es"}},
             {"args": ["mira imagen", "-p", "codex", "--image", str(img)], "config": codex_cfg},
             {"args": ["sigue", "--continue", "A-old-c"], "before": prev_codex_attempt("succeeded"), "config": codex_cfg},
             {"args": ["sigue fallido", "--continue", "A-old-c"], "before": prev_codex_attempt("failed"), "config": codex_cfg},
-            {"args": ["sigue img", "--continue", "A-old-c", "--image", str(img)], "before": prev_codex_attempt("succeeded"), "config": codex_cfg, "code": 3},
+            {"args": ["sigue img", "--continue", "A-old-c", "--image", str(img)], "before": prev_codex_attempt("succeeded"), "config": codex_cfg, "code": 0},
             # Codex failure parsing (turn.failed and missing turn.completed)
             {"args": ["falla codex", "-p", "codex"], "config": codex_cfg, "env": {"STUB_MODE": "codex-fail"}, "code": 3},
             {"args": ["vacio codex", "-p", "codex"], "config": codex_cfg, "env": {"STUB_MODE": "codex-empty"}, "code": 3},

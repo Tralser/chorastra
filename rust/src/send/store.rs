@@ -198,6 +198,14 @@ pub fn add_of_attempt(db: &Db, task: &str, name: &str, attempt: &str, value: &Va
     })
 }
 
+/// Add something to the list that an attempt has in its task.
+pub fn more_of_attempt(db: &Db, task: &str, name: &str, attempt: &str, new: Vec<Value>) -> Result<(), Error> {
+    let rows = db.query("SELECT meta FROM tasks WHERE id=?", &[task.into()])?;
+    let meta = rows.first().and_then(|row| object(&row[0])).ok_or_else(|| Error::new("no task"))?;
+    let known = meta.get(name).and_then(|all| all.get(attempt)).and_then(Value::as_array).cloned().unwrap_or_default();
+    add_of_attempt(db, task, name, attempt, &known.into_iter().chain(new).collect())
+}
+
 fn extend_meta(db: &Db, task: &str, new: &Value) -> Result<(), Error> {
     let rows = db.query("SELECT meta FROM tasks WHERE id=?", &[task.into()])?;
     let mut meta = rows.first().and_then(|row| object(&row[0])).ok_or_else(|| Error::new("no task"))?;

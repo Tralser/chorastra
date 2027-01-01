@@ -157,11 +157,23 @@ pub fn knowledge(session: &Session, home: &Path, project: &str, question: &str, 
 /// Checked version of `knowledge` that propagates symlink refusals from `knowledge_folder_checked`. The code of the folder
 /// of the project goes after the files that the user gave it.
 pub fn knowledge_checked(session: &Session, home: &Path, project: &str, question: &str, active_paths: &[String]) -> Answer<Knowledge> {
+    knowledge_for(session, home, project, question, active_paths, true)
+}
+
+/// The same for a model that may not ask for the files it needs.
+pub fn knowledge_for(
+    session: &Session,
+    home: &Path,
+    project: &str,
+    question: &str,
+    active_paths: &[String],
+    asks: bool,
+) -> Answer<Knowledge> {
     let mut out = given_checked(session, home, project, question, active_paths)?;
-    if let Some(found) = crate::atlas::about(home, project, question)? {
+    if let Some(found) = crate::atlas::about(home, project, question, asks)? {
         let between = if out.text.is_empty() { "" } else { "\n\n" };
         out.text = format!("{}{between}{}", out.text, found.text);
-        out.has_code = !found.excerpts.is_empty();
+        out.has_code = true;
         out.excerpts.extend(found.excerpts);
     }
     Ok(out)

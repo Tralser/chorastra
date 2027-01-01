@@ -23,11 +23,25 @@ const FILES: usize = 10;
 /// How many other files are only named.
 const NAMED: usize = 12;
 const HEAD: &str = "## Code of the project folder, chosen for this question
-Cite it as path:line. If it is not enough for a complete answer, do not guess and do not use tools or commands: answer only with \
-up to 8 lines like these, and you will receive what you ask for.
+Cite it as path:line. If it is not enough for a complete answer, do not guess and do not look for it with tools or commands: answer \
+only with up to 8 lines like these, and you will receive what you ask for.
 NEED: path:first-last
 NEED: path
 NEED: words to look for in the folder";
+/// The same when nothing of it was chosen. Without it, a model says that it cannot see the folder.
+pub const LINKED: &str = "## The project folder
+The person linked this folder to the project, and you can read it. Until now you only have the names of its files: you have not seen \
+what is in any of them, and a name does not tell it. When the question is about them, or its answer depends on them, your first answer \
+is only up to 8 lines like these, and you will receive what you ask for, images too. Never describe a file or an image that you did not \
+receive, never say that you cannot see the folder, and do not ask the person to attach its files or look for them with tools.
+NEED: path
+NEED: path:first-last
+NEED: words to look for in the folder";
+/// How much the names of the files of a folder may take, and up to how many of them say what each one is for.
+const NAMES: usize = 1200;
+const TOLD: usize = 12;
+/// How much text a model that does not ask receives at once, in characters.
+const HANDED: usize = 14_000;
 /// How much of the index of a file goes with the ones that are only named, and with the ones that are shown in part.
 const INDEX: usize = 260;
 const OWN_INDEX: usize = 500;
@@ -309,6 +323,66 @@ pub fn find(texts: &[Text], atlas: &Atlas, asked: &str, room: usize, is_sure: bo
     }
 }
 
+/// What a folder has, for a question that says nothing of it. `first` are the files where somebody would start to read.
+pub fn listed(texts: &[Text], atlas: &Atlas, begin: &[&str]) -> Option<String> {
+    let mut files: Vec<&Text> = super::portrait::worth(texts);
+    files.sort_by_key(|file| (begin.iter().position(|path| *path == file.path).unwrap_or(usize::MAX), file.path.matches('/').count()));
+    let is_few = files.len() <= TOLD;
+    let (mut out, mut used, mut count) = (String::new(), 0, 0);
+    for file in &files {
+        let said = atlas.cards.get(&file.path).map(|card| first(&card.purpose, 90)).filter(|said| is_few && !said.is_empty());
+        let line = format!("\n- {}{}", file.path, said.map(|said| format!(": {said}")).unwrap_or_default());
+        used += length(&line);
+        if used > NAMES {
+            break;
+        }
+        out += &line;
+        count += 1;
+    }
+    if count < files.len() {
+        out += &format!("\n- and {} more, which you can look for with words", files.len() - count);
+    }
+    (!out.is_empty()).then(|| format!("{LINKED}\nIts files:{out}"))
+}
+
+/// The files that a question names, or all of a small folder when it is about the whole of it, for a model that does not ask.
+pub fn handed(texts: &[Text], asked: &str, is_general: bool, images: usize) -> Option<String> {
+    let wanted = question(asked);
+    let is_named = |file: &&Text| {
+        let of_path = roots(file.path.rsplit_once('.').map_or(&file.path, |(path, _)| path));
+        wanted.iter().flatten().any(|(form, _)| of_path.contains(form))
+    };
+    let all = super::portrait::worth(texts);
+    let size = |files: &[&Text]| files.iter().map(|file| length(&file.text)).sum::<usize>();
+    let named: Vec<&Text> = all.iter().copied().filter(is_named).collect();
+    let fit = |files: &[&Text]| !files.is_empty() && size(files) <= HANDED;
+    let files = [all, named].into_iter().enumerate().find(|(n, files)| (*n == 1 || is_general) && fit(files))?.1;
+    let mut out = vec!["## Files of the project folder".to_owned()];
+    out.extend(files.iter().map(|file| format!("### {}\n{}", file.path, file.text.trim())));
+    if images > 0 {
+        out.push(format!(
+            "The folder also has {images} images that you did not receive. If they matter for the answer, say that you have not seen them."
+        ));
+    }
+    Some(out.join("\n\n"))
+}
+
+/// The images of a folder, which a model can ask for too.
+pub fn pictures(names: &[&str]) -> Option<String> {
+    let (mut out, mut used) = (Vec::new(), 0);
+    for name in names {
+        used += length(name) + 2;
+        if used > NAMES / 2 {
+            out.push("…");
+            break;
+        }
+        out.push(name);
+    }
+    (!out.is_empty()).then(|| {
+        format!("Images of the folder, which you have not seen yet and can ask for in the same way, each with its path: {}", out.join("; "))
+    })
+}
+
 /// The parts of a file with their lines, as many as fit.
 fn index(file: &Text, most: usize) -> String {
     let (mut out, mut parts) = (String::new(), super::parts(file).into_iter().peekable());
@@ -370,4 +444,21 @@ pub fn more(texts: &[Text], atlas: &Atlas, asked: &str, things: &[String], room:
         }
     }
     (!out.is_empty()).then(|| out.join("\n\n"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_model_that_can_ask_is_told_what_there_is() {
+        let file = |path: &str| Text { path: path.into(), text: "# Something\n".into() };
+        let few = [file("docs/Plan.md"), file("README.md"), file("data.json")];
+        let told = listed(&few, &Atlas::default(), &["docs/Plan.md"]).unwrap();
+        assert!(told.ends_with("Its files:\n- docs/Plan.md\n- README.md"), "{told}");
+        let many: Vec<Text> = (0..500).map(|n| file(&format!("src/part_{n}.rs"))).collect();
+        let told = listed(&many, &Atlas::default(), &[]).unwrap();
+        assert!(length(&told) < length(LINKED) + NAMES + 100 && told.contains("more, which you can look for with words"));
+        assert_eq!((listed(&[], &Atlas::default(), &[]), pictures(&[])), (None, None));
+    }
 }
