@@ -3317,7 +3317,7 @@
   "phone_test_command": "Todavía no se ha elegido cómo probar este proyecto. Chorastra propone: {command}",
   "phone_discard_about": "Lo que cambió el agente se pierde. Tu carpeta no se toca.",
   "connections": "Conexiones",
-  "connections_desc": "Programas de este ordenador que Claude y Codex pueden usar mientras responden. En cada mensaje eliges si los lleva.",
+  "connections_desc": "Programas de este ordenador que Claude, Codex y Gemini pueden usar mientras responden. En cada mensaje eliges si los lleva.",
   "connection_help_roblox": "En Roblox Studio, abre Assistant, luego … y Manage MCP Servers, y activa Studio como servidor MCP.",
   "connection_looks": "Solo mira",
   "connection_changes": "Mira y cambia",
@@ -3344,7 +3344,7 @@
   "connection_err_tool": "{name} no tiene una herramienta llamada {tool}.",
   "connection_err_which": "Di qué conexión: chorastra connections NOMBRE",
   "connection_err_empty": "{name} no tiene ninguna herramienta que dar. Elige alguna en los ajustes del proyecto.",
-  "connection_err_client": "Solo Claude y Codex pueden usar {name}.",
+  "connection_err_client": "Solo Claude, Codex y Gemini pueden usar {name}.",
   "connection_err_several": "{name} puede cambiar cosas, así que solo puede usarlo un modelo a la vez.",
   "connection_err_mcp": "Usa las conexiones del proyecto o un archivo mcp:, no las dos cosas.",
   "connection_err_later": "Un mensaje que usa otro programa sale ahora: ese programa tiene que estar abierto.",
@@ -3363,5 +3363,6 @@
   "connections_take": "Programas que puede usar este mensaje",
   "connection_take": "{name}: {level}. Añade unos {tokens:,} tokens a cada paso de la respuesta.",
   "ctx_part_connections": "Conexiones",
-  "connections_empty": "Programas de este ordenador que los modelos pueden usar, como Roblox Studio."
+  "connections_empty": "Programas de este ordenador que los modelos pueden usar, como Roblox Studio.",
+  "connection_err_antigravity": "Antigravity aún no tiene {name}, y Gemini responde a través de él. Usa Claude o Codex, o añádelo ahí: {command}"
 }

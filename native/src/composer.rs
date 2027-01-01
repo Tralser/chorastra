@@ -302,7 +302,7 @@ impl Draft {
             self.to.retain(|name| voices.iter().any(|voice| voice.is_agent && voice.name == *name));
         }
         if self.is_connected() {
-            self.to.retain(|name| connections::CLIENTS.contains(&name.as_str()));
+            self.to.retain(|name| connections::can(name));
         }
         if self.terms.is_work() {
             let is_local = |name: &String| voices.iter().any(|voice| !voice.is_paid && voice.name == *name);
@@ -1021,11 +1021,12 @@ mod tests {
     #[test]
     fn only_a_question_takes_other_programs_and_only_to_who_can_use_them() {
         let voice = |name: &str| Voice { name: name.into(), is_paid: true, turn: Some(0.0), is_agent: true, ..Voice::default() };
-        let voices = ["claude", "agy", "codex"].map(voice);
+        let voices = ["claude", "mine", "codex"].map(voice);
         let terms = Terms { connections: vec!["roblox-studio".into()], ..Terms::default() };
-        let mut draft = Draft { text: "look".into(), to: vec!["agy".into()], terms, ..Draft::default() };
+        let mut draft = Draft { text: "look".into(), to: vec!["mine".into(), "agy".into()], terms, ..Draft::default() };
         draft.fit(&voices);
-        assert_eq!((draft.to.len(), draft.is_connected()), (0, true));
+        assert_eq!((&draft.to[..], draft.is_connected()), (&["agy".to_owned()][..], true));
+        draft.to.clear();
         assert_eq!(draft.question("p", "s", &voices).unwrap().terms.connections, ["roblox-studio"]);
         // An agent works in a copy of a folder, and the data of the job stays in this computer.
         draft.folder = Some("folder".into());

@@ -44,9 +44,10 @@ for line in sys.stdin:
 CLIENT = r'''
 import json, os, subprocess, sys
 name, args = os.path.basename(sys.argv[0]).split(".")[0], sys.argv[1:]
-if "app-server" in args or "status" in args or "/usage" in args or "usage" in args:
+if "app-server" in args or "status" in args or "--status" in args or "/usage" in args or "usage" in args:
     print("someone@example.org"); sys.exit()
-sys.stdin.buffer.read()
+if name != "agy":
+    sys.stdin.buffer.read()
 with open(os.environ["STUB_ARGS"], "w", encoding="utf-8") as f:
     json.dump({"args": args, "patience": os.environ.get("MCP_TIMEOUT")}, f)
 after = lambda option: args[args.index(option) + 1]
@@ -61,8 +62,13 @@ elif "--mcp-config" in args:
     with open(after("--mcp-config"), encoding="utf-8") as f:
         given = json.load(f)["mcpServers"]
     may = [tuple(tool.split("__")[1:]) for tool in after("--allowedTools").split(",") if tool.startswith("mcp__")]
+elif name == "agy" and "permissions" in (rules := json.loads(after("--settings"))):
+    with open(os.path.join(os.path.expanduser("~"), ".gemini", "config", "mcp_config.json"), encoding="utf-8") as f:
+        given = json.load(f)["mcpServers"]
+    may = [tuple(rule[4:-1].split("/")) for rule in rules["permissions"]["allow"]]
 say = lambda **event: print(json.dumps(event), flush=True)
-say(type="thread.started", thread_id="t") if name == "codex" else say(type="system", subtype="init")
+if name != "agy":
+    say(type="thread.started", thread_id="t") if name == "codex" else say(type="system", subtype="init")
 for at, (of, tool) in enumerate(may if given else []):
     told = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": {}}}
     done = subprocess.run([given[of]["command"], *given[of]["args"]], input=json.dumps(told) + "\n", capture_output=True, text=True)
@@ -71,6 +77,11 @@ for at, (of, tool) in enumerate(may if given else []):
         item = {"id": f"i{at}", "type": "mcp_tool_call", "server": of, "tool": tool, "arguments": {"name": "Door"}}
         say(type="item.started", item={**item, "status": "in_progress"})
         say(type="item.completed", item={**item, "status": "completed" if is_well else "failed", "error": None if is_well else {"message": "x"}})
+    elif name == "agy":
+        step = {"step_index": at, "step_type": "tool", "tool_name": "call_mcp_tool"}
+        step["tool_info"] = {"parameters": {"ServerName": of, "ToolName": tool, "Arguments": {"name": "Door"}}}
+        say(event="step_update", step_update={**step, "state": "ACTIVE"})
+        say(event="step_update", step_update={**step, "state": "DONE" if is_well else "ERROR"})
     else:
         say(type="assistant", message={"content": [{"type": "tool_use", "id": f"u{at}", "name": f"mcp__{of}__{tool}", "input": {"name": "Door"}}]})
         say(type="user", message={"content": [{"type": "tool_result", "tool_use_id": f"u{at}", "is_error": not is_well, "content": "x"}]})
@@ -79,6 +90,9 @@ if os.environ.get("STUB_MODE") == "fails":
 if name == "codex":
     say(type="item.completed", item={"type": "agent_message", "text": "All done."})
     say(type="turn.completed", usage={"input_tokens": 9, "output_tokens": 2})
+elif name == "agy":
+    answer = {"status": "SUCCESS", "response": "All done.", "conversation_id": "c", "usage": {"input_tokens": 9, "output_tokens": 2}}
+    say(event="result", result=answer) if given else say(**answer)
 else:
     say(type="result", subtype="success", is_error=False, result="All done.", session_id="s", num_turns=1, usage={"input_tokens": 9, "output_tokens": 2})
 '''
@@ -97,7 +111,8 @@ class TestConnections(RustServerCase):
 
     def project(self, language="en") -> Path:
         every = {"enabled": True, "data": ["personal", "public"]}
-        home = self.home(language=language, quota_auto_s=0, allow_commercial=True, providers={name: every for name in ("claude", "codex", "agy")})
+        home = self.home(language=language, quota_auto_s=0, account_check=False, allow_commercial=True, auto_commercial=True,
+                         providers={name: every for name in ("claude", "codex", "agy")})
         (home / "toy.py").write_text(SERVER, encoding="utf-8")
         return home
 
@@ -106,7 +121,7 @@ class TestConnections(RustServerCase):
         env = {name: value for name, value in os.environ.items() if not name.upper().startswith(ours)}
         # Whatever this computer has is not a part of the test.
         return env | {"PATH": f"{self.clients}{os.pathsep}{env['PATH']}", "CHORASTRA_HOME": str(home), "CHORASTRA_PYTHON": "no-such-python", "COLUMNS": "300",
-                      "STUB_ARGS": str(home / "args.json"), "LOCALAPPDATA": str(home)} | more
+                      "STUB_ARGS": str(home / "args.json"), "LOCALAPPDATA": str(home), "HOME": str(home), "USERPROFILE": str(home)} | more
 
     def run_one(self, home: Path, *args: str, **more) -> tuple[int, str]:
         done = subprocess.run([str(RUST), *args], stdin=subprocess.DEVNULL, capture_output=True, env=self.environment(home, **more), cwd=ROOT, timeout=60)
@@ -122,6 +137,14 @@ class TestConnections(RustServerCase):
     @staticmethod
     def kept(home: Path) -> dict:
         return json.loads((home / "connections.json").read_text(encoding="utf-8"))
+
+    @staticmethod
+    def give_to_antigravity(home: Path, **more) -> None:
+        """Its own settings know the same program, by another name."""
+        folder = home / ".gemini" / "config"
+        folder.mkdir(parents=True, exist_ok=True)
+        server = {"command": sys.executable, "args": [str(home / "toy.py"), str(home / "used.txt")], **more}
+        (folder / "mcp_config.json").write_text(json.dumps({"mcpServers": {"My_Toys": server}}), encoding="utf-8")
 
     def called(self, home: Path) -> dict:
         return json.loads((home / "args.json").read_text(encoding="utf-8"))
@@ -160,19 +183,26 @@ class TestConnections(RustServerCase):
             self.assertEqual(self.kept(home), before)
 
     def test_a_model_gets_only_what_was_chosen_and_what_it_does_is_kept(self):
-        for who in ("codex", "claude"):
+        for who in ("codex", "claude", "agy"):
             with self.subTest(who=who):
                 home = self.project()
                 self.add(home)
+                self.give_to_antigravity(home)
                 code, said = self.run_one(home, "ask", "Look", "-p", who, "--tool", "toy-studio")
                 self.assertEqual(code, 0, said)
                 self.assertIn("Used Toy Studio: list_scripts, read_log (1 failed)", said)
                 self.assertEqual((home / "used.txt").read_text(encoding="utf-8").split(), ["list_scripts", "read_log"])
                 told = self.called(home)
-                self.assertNotIn("script_write", " ".join(arg for arg in told["args"] if "disallowed" not in arg and "mcp__toy-studio__script_write" != arg))
+                elsewhere = [arg for arg in told["args"] if arg != "mcp__toy-studio__script_write" and '"deny"' not in arg]
+                self.assertNotIn("script_write", " ".join(elsewhere))
                 if who == "claude":
                     denied = told["args"][told["args"].index("--disallowedTools") + 1]
                     self.assertEqual((denied, told["patience"]), ("mcp__toy-studio__script_write", "90000"))
+                if who == "agy":
+                    rules = json.loads(told["args"][told["args"].index("--settings") + 1])
+                    self.assertEqual(rules["permissions"]["allow"], ["mcp(My_Toys/list_scripts)", "mcp(My_Toys/read_log)"])
+                    self.assertEqual((rules["useG1Credits"], rules["permissions"]["deny"]), (False, ["command(*)", "write_file(*)", "mcp(My_Toys/script_write)"]))
+                    self.assertIn("--sandbox", told["args"])
                 self.run_one(home, "connections", "toy-studio", "--changes", "--keep", "read_log")
                 code, said = self.run_one(home, "ask", "Write", "-p", who, "--tool", "toy-studio")
                 self.assertEqual(code, 0, said)
@@ -201,7 +231,11 @@ class TestConnections(RustServerCase):
         texts, home = catalog("en"), self.project()
         self.add(home, "--changes")
         (home / "own.json").write_text('{"mcpServers": {}}', encoding="utf-8")
-        for args, key in ((("-p", "agy"), "connection_err_client"), (("-p", "codex", "-p", "claude"), "connection_err_several"),
+        self.give_to_antigravity(home, disabled=True)
+        code, said = self.run_one(home, "ask", "x", "--tool", "toy-studio", "-p", "agy")
+        self.assertNotEqual(code, 0)
+        self.assertIn("agy mcp add toy-studio -- ", " ".join(said.split()))
+        for args, key in ((("-p", "fake"), "connection_err_client"), (("-p", "codex", "-p", "claude"), "connection_err_several"),
                           (("-p", "claude", "--tool", f"mcp:{home / 'own.json'}"), "connection_err_mcp")):
             with self.subTest(args=args):
                 code, said = self.run_one(home, "ask", "x", "--tool", "toy-studio", *args)
@@ -216,6 +250,10 @@ class TestConnections(RustServerCase):
         code, said = self.run_one(home, "ask", "x", "-p", "codex", "-p", "claude", "--tool", "toy-studio")
         self.assertEqual(code, 0, said)
         self.assertEqual(said.count("Used Toy Studio"), 2)
+        for is_there in (False, True):
+            self.give_to_antigravity(home, disabled=not is_there)
+            code, said = self.run_one(home, "ask", "y", "-p", "auto", "--tool", "toy-studio")
+            self.assertEqual((code, "not chosen: agy" in said), (0, is_there), said)
 
     def test_the_window_asks_with_them_but_never_later(self):
         home = self.project()

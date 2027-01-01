@@ -4,6 +4,8 @@
 //!
 //! What a model changes in one of these programs is done there at once: no copy is reviewed first. So every use is recorded.
 
+pub mod antigravity;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -21,7 +23,7 @@ use crate::permissions::check_project;
 use crate::plans::program;
 use crate::send::hash;
 use crate::send::process;
-use crate::text::{first, length};
+use crate::text::{first, length, line_of};
 
 /// How long a program may take to say what it offers. One that is not installed may be brought first.
 const PATIENCE: Duration = Duration::from_secs(90);
@@ -33,8 +35,15 @@ const LONGEST_NAME: usize = 32;
 const MOST_TOOLS: usize = 400;
 /// The uses of one answer that are kept.
 const MOST_CALLS: usize = 300;
-/// The clients that take a connection for one message. The one of Gemini only takes it for the whole computer.
-pub const CLIENTS: [&str; 2] = ["claude", "codex"];
+/// The clients that can use a connection. Antigravity starts only the programs of its own settings, which are for the whole
+/// computer, and each call says which of their tools it may use.
+const CLIENTS: [&str; 3] = ["claude", "codex", ANTIGRAVITY];
+const ANTIGRAVITY: &str = "agy";
+
+/// Whether somebody can use them. Two providers go through Antigravity.
+pub fn can(provider: &str) -> bool {
+    CLIENTS.contains(&provider) || provider == "agy-claude"
+}
 
 /// Something that a program can do for a model.
 #[derive(Clone, Debug, PartialEq)]
@@ -302,6 +311,12 @@ pub fn change(home: &Path, project: &str, change: Change) -> Result<Vec<Connecti
     Ok(own)
 }
 
+/// Whether a client can use all of these on this computer.
+pub fn reach(chosen: &[Connection], client: &str) -> bool {
+    let known = if client == ANTIGRAVITY { antigravity::servers() } else { Vec::new() };
+    can(client) && (client != ANTIGRAVITY || chosen.iter().all(|one| antigravity::name_of(one, &known).is_some()))
+}
+
 /// Whether a message can go out with these connections to this many models, and the reason when it cannot.
 pub fn check(chosen: &[Connection], clients: &[Option<&str>], texts: &Texts) -> Result<(), String> {
     let Some(first) = chosen.first() else { return Ok(()) };
@@ -310,6 +325,13 @@ pub fn check(chosen: &[Connection], clients: &[Option<&str>], texts: &Texts) -> 
     }
     if !clients.iter().all(|client| client.is_some_and(|client| CLIENTS.contains(&client))) {
         return Err(texts.with("connection_err_client", &[("name", &first.label)]));
+    }
+    if clients.contains(&Some(ANTIGRAVITY)) {
+        let known = antigravity::servers();
+        if let Some(one) = chosen.iter().find(|one| antigravity::name_of(one, &known).is_none()) {
+            let add = format!("agy mcp add {} -- {}", one.name, line_of(&one.command));
+            return Err(texts.with("connection_err_antigravity", &[("name", &one.label), ("command", &add)]));
+        }
     }
     // Two models that change the same place at once would undo each other.
     if let Some(one) = chosen.iter().find(|one| one.changes).filter(|_| clients.len() > 1) {
@@ -372,7 +394,28 @@ pub fn for_codex(chosen: &[Connection]) -> Vec<String> {
 
 /// Whether a call of Codex has any.
 pub fn is_in(args: &[String]) -> bool {
-    args.iter().any(|arg| arg.starts_with("mcp_servers.") || arg == "--mcp-config")
+    let is_one = |arg: &String| arg.starts_with("mcp_servers.") || arg == "--mcp-config" || arg.starts_with('{') && arg.contains("\"mcp(");
+    args.iter().any(is_one)
+}
+
+/// What Antigravity needs: the rules of the call, which are never saved, and what its model is told.
+pub fn for_antigravity(chosen: &[Connection]) -> Option<(Value, String)> {
+    let known = antigravity::servers();
+    let (mut allowed, mut told) = (Vec::new(), rule(chosen)?);
+    let mut denied = ["command(*)", "write_file(*)"].map(str::to_owned).to_vec();
+    for one in chosen {
+        let server = antigravity::name_of(one, &known)?;
+        let tools: Vec<&str> = one.offered().map(|tool| tool.name.as_str()).collect();
+        allowed.extend(tools.iter().map(|tool| format!("mcp({server}/{tool})")));
+        // The user may allow more in Antigravity, and this message does not.
+        let rest = one.tools.iter().map(|tool| tool.name.as_str()).filter(|name| !tools.contains(name));
+        denied.extend(rest.map(|tool| format!("mcp({server}/{tool})")));
+        // A tool that is denied ends the call without an answer.
+        let tools = tools.join(", ");
+        told +=
+            &format!("\nThe ones of {} are in the MCP server {server}. Calling any other than these ends your answer: {tools}.", one.label);
+    }
+    Some((json!({"allow": allowed, "deny": denied}), told))
 }
 
 /// The options that give them to Claude Code for one call, whose own tools are these. What starts each program goes in a file.
@@ -418,6 +461,16 @@ pub fn target(given: &Value) -> String {
 pub fn calls(output: &str) -> Vec<Value> {
     let mut found: Vec<Value> = Vec::new();
     for event in output.lines().filter_map(|line| serde_json::from_str::<Value>(line).ok()) {
+        let step = &event["step_update"];
+        if let Some((server, tool, given)) = antigravity::used(step) {
+            let is_well = step["state"] == "DONE";
+            match found.iter_mut().rfind(|one| one["id"] == step["step_index"]) {
+                Some(one) => one["ok"] = is_well.into(),
+                None => found.push(json!({
+                    "id": step["step_index"], "connection": name_from(server), "tool": tool, "on": target(given), "ok": is_well,
+                })),
+            }
+        }
         let parts = event["message"]["content"].as_array().map(Vec::as_slice).unwrap_or_default();
         match event["type"].as_str() {
             Some("item.started" | "item.completed") if event["item"]["type"] == "mcp_tool_call" => {
@@ -479,7 +532,10 @@ fn summary(calls: &[Value]) -> Vec<(&str, Vec<Used<'_>>)> {
 /// The same in words, for each program.
 pub fn told(calls: &[Value], taken: &Value, texts: &Texts) -> Vec<String> {
     let label = |name: &str| {
-        let known = taken.as_array().into_iter().flatten().find(|one| one["name"] == name);
+        let taken = taken.as_array().map(Vec::as_slice).unwrap_or_default();
+        // Antigravity calls them by the name that its own settings give them.
+        let only = || if let [one] = taken { Some(one) } else { None };
+        let known = taken.iter().find(|one| one["name"] == name).or_else(only);
         known.and_then(|one| one["label"].as_str()).unwrap_or(name).to_owned()
     };
     let one = |&(tool, times, wrong): &Used| {
@@ -647,7 +703,8 @@ mod tests {
         assert!(check(&[studio(false)], &[claude, codex], texts).is_ok());
         assert!(check(&[studio(true)], &[codex], texts).is_ok());
         assert!(check(&[studio(true)], &[claude, codex], texts).is_err());
-        assert!(check(&[studio(false)], &[gemini], texts).is_err());
+        assert!(check(&[studio(false)], &[gemini], texts).is_err(), "Antigravity does not have it");
+        assert!(can("agy-claude") && can("codex") && !can("ollama"));
         assert!(check(&[studio(false)], &[None], texts).is_err());
         assert!(check(&[Connection { chosen: Vec::new(), ..studio(true) }], &[codex], texts).is_err());
         assert!(check(&[], &[None, gemini], texts).is_ok());

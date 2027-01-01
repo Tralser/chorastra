@@ -617,7 +617,7 @@ impl Client {
                 if prompt.contains('\0') {
                     return Err(Stop::install(home, "err_prompt_null", &[]));
                 }
-                let args = agy_args(prompt, model.or_unexpected()?, effort, resume, web).or_unexpected()?;
+                let args = agy_args(prompt, model.or_unexpected()?, effort, resume, web, connections).or_unexpected()?;
                 let program = executable_checked("agy", home)?;
                 if command_length(&program, &args) > LONGEST_COMMAND {
                     return Err(Stop::install(home, "cli_agy_command_too_long", &[]));
@@ -787,15 +787,29 @@ fn claude_args(
 }
 
 /// Build the Antigravity CLI argument list, including `--conversation` right after `--model` and before `--effort`.
-fn agy_args(prompt: &str, model: &str, effort: Option<&str>, resume: Option<&str>, web: Web) -> Option<Vec<String>> {
-    let after = match web {
+fn agy_args(prompt: &str, model: &str, effort: Option<&str>, resume: Option<&str>, web: Web, chosen: &[Connection]) -> Option<Vec<String>> {
+    let mut after = match web {
         Web::No => TEXT_ONLY.to_owned(),
         _ => format!("{TEXT_AND_WEB} {}", Web::Here.rule()?),
     };
     let mut args = Vec::new();
     let mut add = |new: &[&str]| args.extend(new.iter().map(|arg| (*arg).to_owned()));
-    add(&["-p", &(as_message(prompt)? + &after), "--output-format", "json", "--mode", "plan", "--sandbox"]);
-    add(&["--settings", WITHOUT_CREDITS, "--model", model]);
+    // With the tools of other programs it tells every step, and it would only plan to use them in its mode of plans.
+    let mut settings = WITHOUT_CREDITS.to_owned();
+    let mut way = &["json", "--mode", "plan", "--sandbox"][..];
+    if !chosen.is_empty() {
+        let (permissions, rule) = connections::for_antigravity(chosen)?;
+        let mut own = object(WITHOUT_CREDITS)?;
+        own.insert("permissions".to_owned(), permissions);
+        (settings, way) = (line(&Value::Object(own)), &["stream-json", "--sandbox"]);
+        if web == Web::No {
+            after = TEXT_AND_WEB.to_owned();
+        }
+        after = format!("{after}\n{rule}");
+    }
+    add(&["-p", &(as_message(prompt)? + &after), "--output-format"]);
+    add(way);
+    add(&["--settings", &settings, "--model", model]);
     if let Some(resume) = resume {
         if !is_plain_name(resume) {
             return None;
@@ -1169,13 +1183,13 @@ mod tests {
         let pos_mode = claude_mcp.iter().position(|arg| arg == "--permission-mode").unwrap();
         assert_eq!(claude_mcp[pos_mode + 1], "plan");
 
-        let agy = agy_args("hello", "gemini-4-hydrogen-low", Some("high"), Some("conv-456"), Web::Offered).unwrap();
+        let agy = agy_args("hello", "gemini-4-hydrogen-low", Some("high"), Some("conv-456"), Web::Offered, &[]).unwrap();
         let pos_model = agy.iter().position(|arg| arg == "--model").unwrap();
         let pos_conv = agy.iter().position(|arg| arg == "--conversation").unwrap();
         let pos_agy_effort = agy.iter().position(|arg| arg == "--effort").unwrap();
         assert!(pos_model < pos_conv && pos_conv < pos_agy_effort);
         assert_eq!(agy[pos_conv + 1], "conv-456");
-        assert!(agy_args("hello", "gemini-4-hydrogen-low", None, Some("bad space"), Web::No).is_none());
+        assert!(agy_args("hello", "gemini-4-hydrogen-low", None, Some("bad space"), Web::No, &[]).is_none());
     }
 
     #[test]

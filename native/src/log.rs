@@ -270,7 +270,7 @@ impl Window {
                 let draft = self.drafts.entry(open.clone()).or_default();
                 draft.prepare(&to, &turn.asked, &turn.sent.data);
                 // Somebody who cannot use those programs goes on without them.
-                let can = connections::CLIENTS.contains(&to.as_str());
+                let can = connections::can(&to);
                 draft.terms.connections = if can { composer::taken(&turn.sent) } else { Vec::new() };
                 look::focus(ui.ctx(), composer::field());
             }

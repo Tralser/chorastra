@@ -3317,7 +3317,7 @@
   "phone_test_command": "Nobody has chosen how to test this project yet. Chorastra suggests: {command}",
   "phone_discard_about": "What the agent changed is lost. Your folder is not touched.",
   "connections": "Connections",
-  "connections_desc": "Programs of this computer that Claude and Codex can use while they answer. You choose in each message whether it takes them.",
+  "connections_desc": "Programs of this computer that Claude, Codex and Gemini can use while they answer. You choose in each message whether it takes them.",
   "connection_help_roblox": "In Roblox Studio, open Assistant, then … and Manage MCP Servers, and turn on Studio as MCP server.",
   "connection_looks": "Only looks",
   "connection_changes": "Looks and changes",
@@ -3344,7 +3344,7 @@
   "connection_err_tool": "{name} has no tool called {tool}.",
   "connection_err_which": "Say which connection: chorastra connections NAME",
   "connection_err_empty": "{name} has no tool to give. Choose some in the settings of the project.",
-  "connection_err_client": "Only Claude and Codex can use {name}.",
+  "connection_err_client": "Only Claude, Codex and Gemini can use {name}.",
   "connection_err_several": "{name} can change things, so only one model can use it at a time.",
   "connection_err_mcp": "Use the connections of the project or an mcp: file, not both.",
   "connection_err_later": "A message that uses another program goes out now: that program has to be open.",
@@ -3363,5 +3363,6 @@
   "connections_take": "Programs that this message can use",
   "connection_take": "{name}: {level}. It adds about {tokens:,} tokens to each step of the answer.",
   "ctx_part_connections": "Connections",
-  "connections_empty": "Programs of this computer that the models can use, such as Roblox Studio."
+  "connections_empty": "Programs of this computer that the models can use, such as Roblox Studio.",
+  "connection_err_antigravity": "Antigravity does not have {name} yet, and Gemini answers through it. Use Claude or Codex, or add it there: {command}"
 }

@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
-use crate::connections::{named, target};
+use crate::connections::{antigravity, named, target};
 use crate::json::is_set;
 use crate::term::Theme;
 use crate::text::{first, length, squeeze};
@@ -122,6 +122,9 @@ fn about(event: &Map<String, Value>) -> Option<String> {
             let is_error = step.get("state")? == "ERROR";
             if step.get("step_type")? != "tool" || !is_error && step.get("state")? != "ACTIVE" {
                 return None;
+            }
+            if let Some((_, tool, given)) = antigravity::used(step) {
+                return Some(short(&format!("{} {tool} {}", if is_error { "✖" } else { "🔧" }, target(given))));
             }
             let about = step.get("tool_info").and_then(|tool| tool.get("parameters"));
             let target = text(about, &["Path", "TargetFile", "AbsolutePath", "CommandLine"]).unwrap_or_default();

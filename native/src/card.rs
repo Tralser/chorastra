@@ -440,7 +440,7 @@ impl Composer<'_> {
             let is_work = draft.terms.is_work();
             let is_connected = draft.is_connected();
             let can = |voice: &&Voice| {
-                let is_able = !is_connected || connections::CLIENTS.contains(&voice.name.as_str());
+                let is_able = !is_connected || connections::can(&voice.name);
                 is_able && (voice.is_agent || !is_agent) && !(is_work && voice.is_paid)
             };
             for is_paid in [true, false] {
