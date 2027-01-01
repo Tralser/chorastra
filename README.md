@@ -7,7 +7,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-c9a45c" alt="License: Apache-2.0"></a>
   <img src="https://img.shields.io/badge/built%20with-Rust-5ad2c6" alt="Built with Rust">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20Linux-8a93a6" alt="Windows and Linux">
-  <img src="https://img.shields.io/badge/status-early-f0b046" alt="Status: early">
+  <img src="https://img.shields.io/badge/version-0.1.0-f0b046" alt="Version 0.1.0">
 </p>
 
 <p align="center">
@@ -401,21 +401,18 @@ works around a limit. Terms differ by plan and can change, so check them for you
 <details>
 <summary><strong>Which systems does it run on?</strong></summary>
 
-Windows 11 is the main platform, and the only one with the native window for now. The tests also run on Linux in CI, where
+Windows 11 is the main platform, and the only one with the native window. The tests also run on Linux in CI, where
 the app opens in your browser with `chorastra ui --open`. macOS has not been tested yet.
 </details>
 
 ## About this project
 
-Chorastra is an independent side project, built with the help of the same AIs it coordinates. Claude, Codex and Gemini
-write, review and test much of its code. Since the app became usable, that work runs through Chorastra itself: it plans
-its own changes, makes them in an isolated copy and tests them before they are applied. Every improvement to Chorastra
-is also a test of Chorastra.
+Chorastra is an independent product in active development, designed and maintained by its author,
+[Tralser](https://github.com/Tralser). It is developed with Chorastra itself: changes are planned in it, made in an
+isolated copy, and tested and reviewed before they are applied. Every improvement to Chorastra is also a test of Chorastra.
 
-It is still very early. Parts of it change from week to week, and some of what this page describes is still evolving.
-We know there are other options, and more will appear. Chorastra isn't here to compete with them. It's here to add
-something that may not exist yet, and it's built for the simple joy of creating something we care about. It's made
-with love and care, and we will see it through.
+Its direction is set out in [Our goal](#our-goal), and [Project status](#project-status) says what is ready. The token
+figures on this page come from real measurements, and [Token usage](docs/TOKEN_USAGE.md) explains the method.
 
 ## Compact a long chat
 
@@ -460,19 +457,22 @@ Use `-p fake-a` to try the flow without a real provider. Repeat `--var FIELD=VAL
 
 ## Project status
 
+Chorastra is at version 0.1.0. The automated tests run on Windows and Linux on every change to `main`. Commands and screens
+can still change before version 1.0.
+
 | Area | Status |
 |---|---|
-| Chat, council, audit, plan and agent modes | Working, early testing |
-| Project memory, quotas, usage metrics, diff review and project export/import | Working, early testing |
-| Automatic tests after an agent, undo of applied changes, commit from the app | Working, early testing |
-| Checks agreed before an agent starts (Python and JavaScript projects) | Working, early testing |
-| Checked answers, and chats brought from Codex and Claude Code | Working, early testing |
-| Context breakdown before sending and `@` mentions | Working, early testing |
-| Live quota for Claude, Codex and Antigravity | Working, early testing |
-| Duels between agents, quota pace and messages sent later | Working, early testing |
-| Native window on Windows | Working, early testing; it needs nothing else, and the built-in browser uses the WebView2 that Windows 11 includes |
+| Chat, council, audit, plan and agent modes | Working |
+| Project memory, quotas, usage metrics, diff review and project export/import | Working |
+| Automatic tests after an agent, undo of applied changes, commit from the app | Working |
+| Checks agreed before an agent starts (Python and JavaScript projects) | Working |
+| Checked answers, and chats brought from Codex and Claude Code | Working |
+| Context breakdown before sending and `@` mentions | Working |
+| Live quota for Claude, Codex and Antigravity | Working |
+| Duels between agents, quota pace and messages sent later | Working |
+| Native window on Windows | Working; it needs nothing else, and the built-in browser uses the WebView2 that Windows 11 includes |
 | English and Spanish interface | Complete |
-| Guided first run and local models (Ollama, LM Studio, llama.cpp) | Working, early testing |
+| Guided first run and local models (Ollama, LM Studio, llama.cpp) | Working |
 | Windows installer | Builds and passes its tests on every change; not signed or published as a release yet |
 | Linux | Tests pass in CI; app in the browser via `chorastra ui` and app window/launcher via `chorastra app` (Edge/Chrome/Chromium/Brave) |
 | macOS | Browser discovery and `.command` launcher supported; not manually tested on macOS hardware yet |
@@ -490,9 +490,9 @@ Use `-p fake-a` to try the flow without a real provider. Repeat `--var FIELD=VAL
 
 ## Contributions
 
-Chorastra is open source so that anyone can download it, use it and read how it works. It is developed by its author
-alone, so pull requests and other code contributions are not accepted. If something doesn't work or you have an
-idea, you're welcome to [open an issue](https://github.com/Tralser/chorastra/issues).
+Chorastra is open source: anyone can download it, use it and study how it works. Its development is led by its author, and
+pull requests and other code contributions are not accepted. Bug reports and ideas are welcome: please
+[open an issue](https://github.com/Tralser/chorastra/issues).
 
 ## License
 
