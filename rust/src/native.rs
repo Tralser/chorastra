@@ -4,6 +4,8 @@
 
 #[path = "../../native/src/acts.rs"]
 mod acts;
+#[path = "../../native/src/afar.rs"]
+mod afar;
 #[path = "../../native/src/agenda.rs"]
 mod agenda;
 #[path = "../../native/src/ahead.rs"]

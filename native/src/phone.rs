@@ -1,8 +1,7 @@
 //! Chorastra from the user's own phone. Nobody else is in between: the phone calls this computer in the same network, or from
 //! outside through a private one like Tailscale. Until the user connects a phone, nothing listens.
 //!
-//! A phone can see the chats, ask in them and stop what it sees working. It cannot read files, change the settings, set agents to
-//! work or run anything.
+//! What a phone can do is in `afar.rs`. It never gets a file, a setting or a command that is not there.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io;
@@ -14,12 +13,10 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::acts::{self, Question, Reply};
+use crate::afar::Desk;
 use crate::channel::{Channel, Key, Name};
-use crate::config;
-use crate::data::{Chat, Far, State, Steps, Turn};
+use crate::data::{Far, Steps};
 use crate::messages::Texts;
-use crate::score::name_of;
 use crate::server::socket::random;
 use crate::text::first;
 
@@ -30,10 +27,6 @@ const FILE: &str = "phones.json";
 const OPEN: Duration = Duration::from_secs(180);
 const PHONES_MAX: usize = 8;
 const CALLS_MAX: usize = 8;
-/// What a phone gets of a chat, and the longest message that it can send.
-const TURNS: usize = 30;
-const SAID_MAX: usize = 60_000;
-const ASKED_MAX: usize = 20_000;
 /// The last questions that arrived, so that one that is sent again because the answer was lost does not go out twice.
 const REMEMBERED: usize = 32;
 
@@ -43,6 +36,8 @@ pub struct Phone {
     pub name: String,
     pub since: f64,
     pub last: f64,
+    /// It can set agents to work and change the files of a folder.
+    pub directs: bool,
 }
 
 impl Phone {
@@ -77,7 +72,7 @@ struct Known {
 }
 
 pub struct Phones {
-    far: Far,
+    desk: Desk,
     known: Mutex<Known>,
     calls: AtomicUsize,
     wake: Box<dyn Fn() + Send + Sync>,
@@ -88,7 +83,7 @@ impl Phones {
     pub fn start(far: Far, wake: impl Fn() + Send + Sync + 'static) -> Arc<Self> {
         let (phones, port) = read(&far.home.join(FILE));
         let known = Mutex::new(Known { phones, port, ..Known::default() });
-        let own = Arc::new(Self { far, known, calls: AtomicUsize::new(0), wake: Box::new(wake) });
+        let own = Arc::new(Self { desk: Desk::new(far), known, calls: AtomicUsize::new(0), wake: Box::new(wake) });
         if !own.known().phones.is_empty() {
             own.listen();
         }
@@ -148,14 +143,26 @@ impl Phones {
     pub fn forget(&self, id: &Name) {
         let mut known = self.known();
         known.phones.retain(|phone| phone.id() != *id);
-        let written = write(&self.far.home.join(FILE), &known);
+        let written = write(&self.file(), &known);
         known.trouble = written.err().map(|error| error.to_string());
         drop(known);
         self.rest();
     }
 
+    /// Give a phone the leave to direct agents, or take it away. It counts from its next word.
+    pub fn allow(&self, id: &Name, directs: bool) {
+        let mut known = self.known();
+        known.phones.iter_mut().filter(|phone| phone.id() == *id).for_each(|phone| phone.directs = directs);
+        let written = write(&self.file(), &known);
+        known.trouble = written.err().map(|error| error.to_string());
+    }
+
+    fn file(&self) -> std::path::PathBuf {
+        self.desk.far.home.join(FILE)
+    }
+
     fn texts(&self) -> &'static Texts {
-        Texts::of(config::language(&self.far.home))
+        self.desk.texts()
     }
 
     fn is_wanted(&self) -> bool {
@@ -236,11 +243,11 @@ impl Phones {
         loop {
             let heard = channel.hear()?;
             let asked: Value = serde_json::from_slice(&heard)?;
-            if !self.is_seen(&key) {
+            let Some(directs) = self.seen(&key) else {
                 // The code of the screen only serves to get a key, and only once.
                 return channel.say(self.connect(&key, &asked)?.to_string().as_bytes());
-            }
-            let mut answer = self.told(&asked, &mut steps);
+            };
+            let mut answer = self.told(&asked, directs, &mut steps);
             let seen = print_of(&answer);
             if asked["seen"] == seen.as_str() {
                 answer = json!({"same": true});
@@ -251,16 +258,17 @@ impl Phones {
         }
     }
 
-    /// Whether the key is of a phone, which has just called.
-    fn is_seen(&self, key: &Key) -> bool {
+    /// Whether the phone of this key, which has just called, can direct agents. Nothing when it is of no phone.
+    fn seen(&self, key: &Key) -> Option<bool> {
         let mut known = self.known();
-        let Some(phone) = known.phones.iter_mut().find(|phone| phone.key == *key) else { return false };
+        let phone = known.phones.iter_mut().find(|phone| phone.key == *key)?;
+        let directs = phone.directs;
         let now = crate::clock::now();
         let is_new = now - std::mem::replace(&mut phone.last, now) > 600.0;
         if is_new {
-            let _ = write(&self.far.home.join(FILE), &known); // it only tells when it was here
+            let _ = write(&self.file(), &known); // it only tells when it was here
         }
-        true
+        Some(directs)
     }
 
     /// Give a phone its own key.
@@ -275,8 +283,8 @@ impl Phones {
         let name = line(&asked["name"]);
         let name = if name.is_empty() { self.texts().get("phone_unnamed") } else { first(&name, 40) }.to_owned();
         let now = crate::clock::now();
-        known.phones.push(Phone { key: own.clone(), name, since: now, last: now });
-        if let Err(error) = write(&self.far.home.join(FILE), &known) {
+        known.phones.push(Phone { key: own.clone(), name, since: now, last: now, directs: false });
+        if let Err(error) = write(&self.file(), &known) {
             known.phones.pop();
             known.trouble = Some(error.to_string());
             return Err(error);
@@ -286,53 +294,20 @@ impl Phones {
         Ok(json!({"key": hex(own.bytes()), "computer": computer()}))
     }
 
-    /// What a phone gets for each thing that it can ask.
-    fn told(&self, asked: &Value, steps: &mut Steps) -> Value {
-        let word = |name: &str| asked[name].as_str().unwrap_or_default();
-        let answer = match word("do") {
+    /// What a phone gets for each thing that it can ask. What it sends with a number is done once.
+    fn told(&self, asked: &Value, directs: bool, steps: &mut Steps) -> Value {
+        let answer = match asked["do"].as_str().unwrap_or_default() {
             "here" => Ok(json!({"here": true})),
-            "today" => Ok(self.today()),
-            "chat" => self.chat(word("project"), word("session"), steps),
-            "ask" => self.once(asked),
-            "stop" => self.stop(word("project"), word("session"), word("turn")),
-            _ => Err(self.texts().get("phone_unknown").to_owned()),
+            // Its addresses go along, so that a phone finds it when it changes of network.
+            "today" => Ok(self.desk.today(&computer(), &addresses(), directs)),
+            _ if asked["number"].is_string() => self.once(asked, directs, steps),
+            _ => self.desk.told(asked, directs, steps),
         };
         answer.unwrap_or_else(|why| json!({"error": why}))
     }
 
-    fn today(&self) -> Value {
-        let shown = self.far.shown();
-        // So that a phone finds it when it changes of network.
-        let places: Vec<String> = addresses().iter().map(Ipv4Addr::to_string).collect();
-        let chats = shown.chats.iter().take(200).map(|chat| {
-            let is_busy = shown.today.working.iter().any(|one| one.place.0 == chat.project && one.place.1 == chat.session);
-            json!({"project": chat.project, "session": chat.session, "title": chat.title, "last": chat.last, "pinned": chat.pinned, "busy": is_busy})
-        });
-        let waiting = shown.today.waiting.iter().map(|one| json!({"project": one.place.0, "session": one.place.1, "text": one.text}));
-        let working =
-            shown.today.working.iter().map(|one| json!({"project": one.place.0, "session": one.place.1, "text": one.text, "who": one.who}));
-        let voices = shown.voices.iter().map(|voice| {
-            json!({
-                "name": voice.name, "shown": name_of(&voice.name), "left": voice.known_left().map(f64::round),
-                "renews": voice.renews, "can": voice.trouble.is_none(),
-            })
-        });
-        json!({
-            "computer": computer(), "addresses": places, "ready": shown.is_read, "chats": chats.collect::<Vec<_>>(), "waiting": waiting.collect::<Vec<_>>(),
-            "working": working.collect::<Vec<_>>(), "voices": voices.collect::<Vec<_>>(),
-        })
-    }
-
-    fn chat(&self, project: &str, session: &str, steps: &mut Steps) -> Result<Value, String> {
-        self.far.shown(); // so that the window knows that somebody looks
-        let turns = self.far.turns(project, session, steps)?;
-        let before = turns.len().saturating_sub(TURNS);
-        let told: Vec<Value> = turns[before..].iter().map(|turn| told_turn(self.texts(), turn)).collect();
-        Ok(json!({"before": before, "turns": told}))
-    }
-
-    /// A question that arrives twice has the same number, and is asked once.
-    fn once(&self, asked: &Value) -> Result<Value, String> {
+    /// What arrives twice has the same number, and is done once.
+    fn once(&self, asked: &Value, directs: bool, steps: &mut Steps) -> Result<Value, String> {
         let number = format!("{} {}", first(&line(&asked["number"]), 64), asked["confirmed"] == true);
         let mut known = self.known();
         if let Some((_, answer)) = known.asked.iter().find(|(one, _)| *one == number) {
@@ -342,77 +317,15 @@ impl Phones {
         known.asked.drain(..old);
         known.asked.push((number.clone(), json!({"error": self.texts().get("phone_on_its_way")})));
         drop(known);
-        let answer = self.ask(asked);
+        let answer = self.desk.told(asked, directs, steps);
         let mut known = self.known();
         match (&answer, known.asked.iter().position(|(one, _)| *one == number)) {
             (Ok(answer), Some(at)) => known.asked[at].1 = answer.clone(),
-            (Err(_), Some(at)) => drop(known.asked.remove(at)), // nothing went out
+            (Err(_), Some(at)) => drop(known.asked.remove(at)), // nothing was done
             _ => {}
         }
         answer
     }
-
-    fn ask(&self, asked: &Value) -> Result<Value, String> {
-        let (texts, shown) = (self.texts(), self.far.shown());
-        let word = |name: &str| asked[name].as_str().unwrap_or_default().trim().to_owned();
-        let (text, project) = (word("text"), word("project"));
-        if text.is_empty() || text.chars().count() > ASKED_MAX {
-            return Err(texts.with("phone_too_long", &[("most", &ASKED_MAX.to_string())]));
-        }
-        let asked_in = word("session");
-        if !can_ask(&shown.chats, &project, &asked_in) {
-            return Err(texts.get("phone_no_chat").to_owned());
-        }
-        let session = if asked_in.is_empty() { crate::window::new_chat(&project, &shown) } else { asked_in };
-        let to: Vec<String> = asked["to"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
-        if to.len() > 3 || !to.iter().all(|name| shown.voices.iter().any(|voice| voice.name == *name)) {
-            return Err(texts.get("phone_unknown").to_owned());
-        }
-        let question = Question { project, session: session.clone(), text, to, ..Question::default() };
-        let reply = acts::send(&self.far.home, &question, asked["confirmed"] == true)?;
-        self.far.tell();
-        Ok(match reply {
-            Reply::Confirm { title, preview, .. } => json!({"confirm": {"title": title, "preview": preview}}),
-            _ => json!({"session": session}),
-        })
-    }
-
-    /// Only what is working in that chat, so a phone cannot name anything else.
-    fn stop(&self, project: &str, session: &str, turn: &str) -> Result<Value, String> {
-        let turns = self.far.turns(project, session, &mut Steps::new())?;
-        let working: Vec<String> = turns.iter().filter(|one| one.id == turn && one.is_working()).map(|one| one.id.clone()).collect();
-        acts::stop(&self.far.home, &working)?;
-        self.far.tell();
-        Ok(json!({"stopped": working.len()}))
-    }
-}
-
-/// A phone writes where there is already something, or starts a chat of no project. New projects, with their rules, are made at the
-/// computer.
-fn can_ask(chats: &[Chat], project: &str, session: &str) -> bool {
-    let is_there = |chat: &Chat| chat.project == project && (session.is_empty() || chat.session == session);
-    project == "general" && session.is_empty() || chats.iter().any(is_there)
-}
-
-fn told_turn(texts: &Texts, turn: &Turn) -> Value {
-    let answers = turn.answers.iter().map(|answer| {
-        let state = match answer.state {
-            State::Working => "working",
-            State::Done => "done",
-            State::Failed => "failed",
-        };
-        // What the program says of an answer that the user stopped is of no use to them.
-        let said = match answer.help {
-            _ if answer.ending == "stopped" && state == "failed" => "",
-            Some(help) => texts.get(help),
-            None => first(&answer.said, SAID_MAX),
-        };
-        json!({
-            "who": name_of(&answer.provider), "provider": answer.provider, "model": answer.model, "state": state,
-            "ending": texts.get(answer.ending), "said": said, "seconds": answer.seconds,
-        })
-    });
-    json!({"id": turn.id, "at": turn.at, "asked": first(&turn.asked, SAID_MAX), "agent": turn.is_agent, "answers": answers.collect::<Vec<_>>()})
 }
 
 /// A text in one line, without anything that is not seen.
@@ -482,7 +395,7 @@ fn read(path: &Path) -> (Vec<Phone>, u16) {
     let phone = |one: &Value| {
         let key = Key::from(&guard::open(&from_hex(one["key"].as_str()?)?)?)?;
         let time = |name: &str| one[name].as_f64().unwrap_or_default();
-        Some(Phone { key, name: line(&one["name"]), since: time("since"), last: time("last") })
+        Some(Phone { key, name: line(&one["name"]), since: time("since"), last: time("last"), directs: one["directs"] == true })
     };
     let phones = kept["phones"].as_array().into_iter().flatten().filter_map(phone).take(PHONES_MAX).collect();
     (phones, kept["port"].as_u64().and_then(|port| u16::try_from(port).ok()).unwrap_or_default())
@@ -490,7 +403,9 @@ fn read(path: &Path) -> (Vec<Phone>, u16) {
 
 fn write(path: &Path, known: &Known) -> io::Result<()> {
     let phone = |one: &Phone| -> io::Result<Value> {
-        Ok(json!({"name": one.name, "key": hex(&guard::close(one.key.bytes())?), "since": one.since, "last": one.last}))
+        Ok(
+            json!({"name": one.name, "key": hex(&guard::close(one.key.bytes())?), "since": one.since, "last": one.last, "directs": one.directs}),
+        )
     };
     let phones = known.phones.iter().map(phone).collect::<io::Result<Vec<_>>>()?;
     crate::disk::replace(path, json!({"port": known.port, "phones": phones}).to_string().as_bytes())
@@ -598,14 +513,6 @@ mod tests {
     }
 
     #[test]
-    fn a_phone_writes_only_where_there_is_something() {
-        let chats = [Chat { project: "Garden".into(), session: "one".into(), ..Chat::default() }];
-        let asked = [("general", ""), ("Garden", ""), ("Garden", "one"), ("Garden", "two"), ("general", "one"), ("Kitchen", "")];
-        assert_eq!(asked.map(|(project, session)| can_ask(&chats, project, session)), [true, true, true, false, false, false]);
-        assert!(can_ask(&[], "general", ""), "the first question of a new computer");
-    }
-
-    #[test]
     fn a_phone_gets_its_own_key_and_the_code_serves_once() {
         let place = place("once");
         assert!(!place.phones.known().is_listening); // nobody can call before the user wants it
@@ -666,6 +573,45 @@ mod tests {
             let told = ask(&mut open, &asked).unwrap();
             assert!(told["error"].is_string(), "{asked} {told}");
         }
+    }
+
+    #[test]
+    fn a_phone_directs_only_with_leave() {
+        let place = place("directs");
+        let key = connect(&place.phones, "One");
+        let mut open = call(&place.phones, &key).unwrap();
+        let mut told = |asked: &Value| ask(&mut open, asked).unwrap()["error"].as_str().unwrap_or_default().to_owned();
+        let texts = place.phones.texts();
+        let refused = texts.get("phone_only_asks");
+        let acts = ["approve", "run", "apply", "discard", "test", "undo"].map(|does| json!({"do": does, "task": "0", "confirmed": true}));
+        let agents = ["agent", "duel"].map(|mode| json!({"do": "ask", "project": "general", "text": "hi", "mode": mode, "number": mode}));
+        for asked in acts.iter().chain(&agents) {
+            assert_eq!(told(asked), refused, "{asked}");
+        }
+        place.phones.allow(&key.name(), true);
+        // Now it is told why that work cannot be done, and no folder means no agent.
+        for asked in &acts {
+            assert!(!["", refused].contains(&told(asked).as_str()), "{asked}");
+        }
+        assert!(agents.iter().all(|asked| told(asked) == texts.get("phone_no_folder")));
+        assert!(read(&place.home.join(FILE)).0[0].directs, "it is there the next time");
+        place.phones.allow(&key.name(), false);
+        assert_eq!(told(&acts[0]), refused);
+    }
+
+    #[test]
+    fn a_picture_is_kept_once_and_only_a_picture() {
+        let place = place("picture");
+        let key = connect(&place.phones, "One");
+        let mut open = call(&place.phones, &key).unwrap();
+        ask(&mut open, &json!({"do": "here"})).unwrap(); // whoever says something long has to be known first
+        let mut told =
+            |content: &[u8]| ask(&mut open, &json!({"do": "picture", "content": crate::send::images::to_base64(content)})).unwrap();
+        let picture = [&b"\x89PNG\r\n\x1a\n"[..], &[7; 400_000]].concat();
+        let kept = told(&picture);
+        assert_eq!(kept["picture"].as_str().map(str::len), Some(16), "{kept}");
+        assert_eq!(told(&picture), kept);
+        assert!(told(b"#!/bin/sh")["error"].is_string());
     }
 
     #[test]
@@ -735,9 +681,10 @@ mod tests {
     #[ignore = "CHORASTRA_PHONE has to say where to write the code"]
     fn serve() {
         let Some(file) = std::env::var_os("CHORASTRA_PHONE") else { return };
-        let reader = Reader::start(config::home(), || {});
+        let reader = Reader::start(crate::config::home(), || {});
         let phones = Phones::start(reader.far(), || {});
         loop {
+            phones.list().iter().filter(|phone| !phone.directs).for_each(|phone| phones.allow(&phone.id(), true));
             if phones.invite().is_none() {
                 phones.open();
                 let invite = phones.invite().expect("a network");

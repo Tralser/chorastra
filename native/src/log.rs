@@ -277,60 +277,13 @@ impl Window {
         }
     }
 
-    /// What a turn is called, from who answers it and how it goes.
-    fn title(&self, turn: &Turn, answer: &Answer) -> String {
-        let texts = self.texts;
-        let mut who = score::name_of(&answer.provider);
-        if let Some(review) = &turn.review {
-            let role = texts.get(match (review.is_critique, review.passes) {
-                (true, Some(_)) => "role_audit",
-                (true, None) => "role_critique",
-                (false, _) => "role_synthesize",
-            });
-            who = format!("{role} · {who}");
-        }
-        let with = |key: &str| texts.with(key, &[("who", &who)]);
-        if turn.is_agent && turn.step.is_none() {
-            return with(match answer.state {
-                State::Working if turn.deal.as_ref().is_some_and(|deal| deal.checks.is_empty()) => "deal_writing",
-                State::Working => "agent_working_copy",
-                State::Failed => "agent_did_not_finish",
-                State::Done if turn.is_proposal && turn.deal.is_some() => "deal_proposes",
-                State::Done if turn.is_proposal => "agent_proposes_plan",
-                State::Done => "agent_finished_copy",
-            });
-        }
-        if let Some(plan) = &turn.plan {
-            return with(match answer.state {
-                State::Working => "who_preparing_plan",
-                State::Done if !plan.steps.is_empty() => "who_proposes_plan",
-                _ => "who_no_steps",
-            });
-        }
-        if let Some((step, _)) = turn.step {
-            let key = match answer.state {
-                State::Working => "step_running",
-                State::Done => "step_done",
-                State::Failed => "step_failed",
-            };
-            return texts.with(key, &[("who", &who), ("step", &step.to_string())]);
-        }
-        match answer.state {
-            State::Working => with("provider_answering"),
-            State::Done => who,
-            State::Failed if answer.ending == "out_of_quota" => with("provider_out_of_quota"),
-            State::Failed if answer.ending == "stopped" => with("provider_stopped"),
-            State::Failed => with("provider_failed"),
-        }
-    }
-
     /// The only answer of a turn.
     fn answer(&self, ui: &mut Ui, answer: &Answer, id: &str, round: &Round) -> Option<Heard> {
         let Round { turn, locals, .. } = *round;
         let sky = &self.sky;
         let color = if answer.state == State::Failed { sky.bad } else { sky.voice(&answer.provider, locals) };
         let cost = if answer.state == State::Working { String::new() } else { self.spent(std::slice::from_ref(answer)) };
-        let title = by(ui, sky, &self.title(turn, answer), color, Some(answer.state), &cost);
+        let title = by(ui, sky, &score::title(self.texts, turn, answer), color, Some(answer.state), &cost);
         let model = if answer.model.is_empty() { String::new() } else { format!("{}\n", answer.model) };
         title.on_hover_text(format!("{model}{}", decided(self.texts, turn)).trim());
         match answer.state {
@@ -896,7 +849,7 @@ impl Window {
                     let (place, _) = ui.allocate_exact_size(vec2(14.0, 20.0), Sense::hover());
                     look::draw_clock(ui.painter(), place.center(), 6.0, if is_failed { sky.bad } else { sky.star });
                     let when = score::coming(texts, one.at, crate::clock::now());
-                    let when = if is_failed { texts.get("later_failed").to_owned() } else { goes_out(texts, one, &when) };
+                    let when = if is_failed { texts.get("later_failed").to_owned() } else { score::goes_out(texts, one, &when) };
                     let when = ui.label(RichText::new(when).font(look::strong(14.5)).color(if is_failed { sky.bad } else { sky.muted }));
                     if !is_failed {
                         when.on_hover_text(texts.get(if one.spare.is_some() { "later_spare_note" } else { "later_open_note" }));
@@ -922,13 +875,5 @@ impl Window {
             let (id, sender) = (one.id, std::sync::Arc::clone(&self.reader.later));
             self.act(About::Other, move |home| acts::settle(home, id, is_wanted, &sender));
         }
-    }
-}
-
-/// When a message goes out by itself.
-fn goes_out(texts: &crate::messages::Texts, one: &Later, when: &str) -> String {
-    match &one.spare {
-        Some(provider) => texts.with("later_spare_goes", &[("provider", &score::name_of(provider)), ("when", when)]),
-        None => texts.with("later_goes_out", &[("when", when)]),
     }
 }

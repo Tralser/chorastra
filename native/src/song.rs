@@ -45,6 +45,8 @@ const KEYS: [i32; 8] = [0, 3, -2, 5, 1, 4, -1, 2];
 const LAST: [u8; 7] = [50, 57, 62, 66, 69, 76, 81];
 
 const RATE: usize = 44_100;
+/// The bytes of a WAV before its sound.
+const HEAD: usize = 44;
 /// How long the end takes to fade, in seconds.
 const TAIL: f32 = 6.0;
 /// The loudest sample of a song.
@@ -135,6 +137,36 @@ pub fn song(chat: &str, notes: &[Note]) -> Vec<u8> {
         }
     }
     sound.wav()
+}
+
+/// The same sound in one channel and with half of the samples: a quarter of its size, to send it to a phone.
+pub fn lighter(wav: &[u8]) -> Vec<u8> {
+    let sample = |two: &[u8; 2]| i32::from(i16::from_le_bytes(*two));
+    let four = wav[HEAD..].as_chunks::<8>().0.iter();
+    let samples = four.map(|four| (four.as_chunks::<2>().0.iter().map(sample).sum::<i32>() / 4) as i16);
+    let data: Vec<u8> = samples.flat_map(i16::to_le_bytes).collect();
+    let mut light = head(data.len() as u32, 1, RATE as u32 / 2);
+    light.extend(data);
+    light
+}
+
+/// The start of a WAV with plain samples.
+fn head(data: u32, channels: u16, rate: u32) -> Vec<u8> {
+    let each = channels * 2;
+    let mut wav = Vec::with_capacity(HEAD + data as usize);
+    wav.extend(b"RIFF");
+    wav.extend((36 + data).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16_u32.to_le_bytes());
+    wav.extend(1_u16.to_le_bytes());
+    wav.extend(channels.to_le_bytes());
+    wav.extend(rate.to_le_bytes());
+    wav.extend((rate * u32::from(each)).to_le_bytes());
+    wav.extend(each.to_le_bytes());
+    wav.extend(16_u16.to_le_bytes());
+    wav.extend(b"data");
+    wav.extend(data.to_le_bytes());
+    wav
 }
 
 /// What is heard when somebody ends: three notes that open upwards from the height of each voice.
@@ -278,20 +310,7 @@ impl Sound {
         let gain = if loudest > 0.0 { PEAK / loudest } else { 0.0 };
         let (whole, fade) = (self.near.len(), 1.5 * RATE as f32);
         let data = whole as u32 * 4;
-        let mut wav = Vec::with_capacity(44 + data as usize);
-        wav.extend(b"RIFF");
-        wav.extend((36 + data).to_le_bytes());
-        wav.extend(b"WAVEfmt ");
-        wav.extend(16_u32.to_le_bytes());
-        // Plain samples, in two channels.
-        wav.extend(1_u16.to_le_bytes());
-        wav.extend(2_u16.to_le_bytes());
-        wav.extend((RATE as u32).to_le_bytes());
-        wav.extend((RATE as u32 * 4).to_le_bytes());
-        wav.extend(4_u16.to_le_bytes());
-        wav.extend(16_u16.to_le_bytes());
-        wav.extend(b"data");
-        wav.extend(data.to_le_bytes());
+        let mut wav = head(data, 2, RATE as u32);
         for (at, both) in self.near.iter().enumerate() {
             let left = ((whole - at) as f32 / fade).min(1.0);
             for sample in both {
@@ -324,6 +343,17 @@ mod tests {
             assert!(samples[0].abs() < 50 && samples.last().unwrap().abs() < 50);
         }
         assert_eq!((song("one", &[]).len(), chime(&[]).len()), (44, 44));
+    }
+
+    #[test]
+    fn the_sound_of_a_phone_is_a_quarter() {
+        let wav = song("one", &chat(&[&[0, 3]]));
+        let light = lighter(&wav);
+        let size = |wav: &[u8], from: usize| u32::from_le_bytes(wav[from..from + 4].try_into().unwrap());
+        assert_eq!((light.len() - 44, size(&light, 40) as usize + 44), ((wav.len() - 44) / 8 * 2, light.len()));
+        // It lasts the same.
+        assert_eq!((size(&light, 24), size(&light, 28)), (RATE as u32 / 2, RATE as u32));
+        assert_eq!(lighter(&song("one", &[])).len(), 44);
     }
 
     #[test]

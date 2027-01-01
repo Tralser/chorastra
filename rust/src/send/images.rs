@@ -89,16 +89,22 @@ impl Image {
 
     /// Its content in letters and digits.
     pub fn base64(&self) -> String {
-        const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        let mut out = String::with_capacity(self.raw.len().div_ceil(3) * 4);
-        for three in self.raw.chunks(3) {
-            let bits = three.iter().fold(0u32, |bits, &byte| bits << 8 | u32::from(byte)) << (8 * (3 - three.len()));
-            for n in 0..4 {
-                out.push(if n <= three.len() { char::from(DIGITS[(bits >> (18 - 6 * n)) as usize & 63]) } else { '=' });
-            }
-        }
-        out
+        to_base64(&self.raw)
     }
+}
+
+/// The letters and digits that stand for six bits each.
+pub const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+
+pub fn to_base64(raw: &[u8]) -> String {
+    let mut out = String::with_capacity(raw.len().div_ceil(3) * 4);
+    for three in raw.chunks(3) {
+        let bits = three.iter().fold(0u32, |bits, &byte| bits << 8 | u32::from(byte)) << (8 * (3 - three.len()));
+        for n in 0..4 {
+            out.push(if n <= three.len() { char::from(DIGITS[(bits >> (18 - 6 * n)) as usize & 63]) } else { '=' });
+        }
+    }
+    out
 }
 
 /// Re-read a stored image reference (from `tasks.meta.images`) and verify its SHA-256 prefix, matching `images.read_image`.

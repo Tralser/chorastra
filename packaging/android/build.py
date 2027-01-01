@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "mobile" / "android"
 DEFAULT_OUT = ROOT / "dist" / "Chorastra.apk"
 MIN_SDK, TARGET_SDK = 33, 36            # 33 is the first one with the X25519 keys of the channel
-PLAIN = ("Channel.java", "CodeReader.java")     # what runs in any Java
+PLAIN = ("Channel.java", "CodeReader.java", "Constellation.java")     # what runs in any Java
 
 
 def run(*command: object, cwd: Path = ROOT) -> None:

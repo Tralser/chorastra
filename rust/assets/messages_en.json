@@ -3215,7 +3215,7 @@
   "afar_no_keys": "None",
   "afar_taken": "Another program already uses those keys. Choose others.",
   "phone": "From your phone",
-  "phone_about": "Ask from your phone and get the answer there. It talks to this computer and to nobody else, always encrypted.",
+  "phone_about": "Ask from your phone, follow what happens here and get the answers there. It talks to this computer and to nobody else, always encrypted.",
   "phone_connect": "Connect a phone",
   "phone_scan": "Open Chorastra on the phone and point it at this code",
   "phone_scan_left": "It serves for one phone, for {seconds} more seconds",
@@ -3307,5 +3307,13 @@
   "later_spare": "With what {provider} would lose",
   "later_spare_goes": "Goes out with the quota that {provider} would lose, from {when}",
   "later_spare_note": "On the last day of the week of its plan, if a quarter or more is left over. They go out one at a time and leave half of the 5 hour window free. Chorastra has to be open.",
-  "later_from_now": "from now on"
+  "later_from_now": "from now on",
+  "phone_directs": "It directs agents and applies changes",
+  "phone_directs_hint": "Without this, the phone looks, asks and puts the chats in order. With it, it also sets agents to work in the folders of your projects, approves plans, and applies or takes back changes.",
+  "phone_only_asks": "This phone cannot direct agents yet. On the computer, open Settings, Chorastra, From your phone, and tick \"It directs agents and applies changes\".",
+  "phone_no_folder": "Choose once, on the computer, the folder where the agents of this project work.",
+  "phone_no_song": "There is nothing to listen to here yet.",
+  "phone_picture": "photo.jpg",
+  "phone_test_command": "Nobody has chosen how to test this project yet. Chorastra suggests: {command}",
+  "phone_discard_about": "What the agent changed is lost. Your folder is not touched."
 }

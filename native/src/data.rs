@@ -555,6 +555,7 @@ impl Reader {
             access: Arc::clone(&self.access),
             bell: Arc::clone(&self.bell),
             asked: self.asked.clone(),
+            later: Arc::clone(&self.later),
         }
     }
 
@@ -580,6 +581,7 @@ pub struct Far {
     access: Arc<AccessCache>,
     bell: Arc<Bell>,
     asked: Sender<Option<(String, String)>>,
+    pub later: Arc<LaterSender>,
 }
 
 impl Far {
@@ -599,6 +601,11 @@ impl Far {
         };
         let list = api::read(self, "/api/session", &field).map_err(|error| error.why(Texts::of(config::language(&self.home))))?;
         Ok(follow(&self.home, turns_of(&list), steps))
+    }
+
+    /// Who works in a project, among the ones that can.
+    pub fn crew(&self, project: &str, voices: &[Voice]) -> Crew {
+        crew_of(&self.home, project).able(voices)
     }
 
     /// Something was just done: the window reads it at once.
@@ -722,8 +729,7 @@ fn look(around: &Around, open: &mut Option<(String, String)>, steps: &mut Steps)
     let texts = Texts::of(config::language(&around.home));
     let skills = Rules::read(&around.home).map(|rules| crate::skills::all(&around.home, None, &rules, texts)).unwrap_or_default();
     let skills = skills.into_iter().map(|one| (one.name, one.about)).collect();
-    let roles = open.as_ref().and_then(|(project, _)| crate::plan::roles::Roles::of(&around.home, project));
-    let crew = roles.map(|roles| Crew { chain: roles.chain, executors: roles.executors }).unwrap_or_default();
+    let crew = open.as_ref().map(|(project, _)| crew_of(&around.home, project)).unwrap_or_default();
     Shown {
         is_read: true,
         chats,
@@ -739,6 +745,11 @@ fn look(around: &Around, open: &mut Option<(String, String)>, steps: &mut Steps)
         trouble,
         ..Shown::default()
     }
+}
+
+fn crew_of(home: &Path, project: &str) -> Crew {
+    let roles = crate::plan::roles::Roles::of(home, project);
+    roles.map(|roles| Crew { chain: roles.chain, executors: roles.executors }).unwrap_or_default()
 }
 
 fn remembered(session: &Session, project: &str) -> Option<Map<String, Value>> {

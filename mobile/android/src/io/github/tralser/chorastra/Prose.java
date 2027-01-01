@@ -8,6 +8,9 @@ import android.text.style.LeadingMarginSpan;
 import android.text.style.RelativeSizeSpan;
 import android.text.style.StyleSpan;
 import android.text.style.TypefaceSpan;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -18,20 +21,55 @@ final class Prose {
 
     private Prose() {}
 
-    static CharSequence of(String said, Look look) {
-        SpannableStringBuilder out = new SpannableStringBuilder();
+    /** An answer, with its code and its tables apart, where a long line can be moved to the side. */
+    static LinearLayout view(Main main, String said) {
+        LinearLayout all = Look.column(main);
+        StringBuilder part = new StringBuilder();
         boolean isCode = false;
         for (String line : said.strip().split("\n", -1)) {
-            if (line.stripLeading().startsWith("```")) {
+            boolean isFence = line.stripLeading().startsWith("```");
+            boolean isTable = !isCode && line.stripLeading().startsWith("|");
+            boolean wasTable = !isCode && part.toString().stripLeading().startsWith("|");
+            if (isFence || isTable != wasTable) {
+                add(main, all, part, isCode || wasTable);
+            }
+            if (isFence) {
                 isCode = !isCode;
-                continue;
+            } else {
+                part.append(line).append('\n');
             }
+        }
+        add(main, all, part, isCode || part.toString().stripLeading().startsWith("|"));
+        return all;
+    }
+
+    private static void add(Main main, LinearLayout all, StringBuilder part, boolean isCode) {
+        String said = isCode ? part.toString().stripTrailing() : part.toString().strip();
+        part.setLength(0);
+        if (said.isBlank()) {
+            return;
+        }
+        Look look = main.look;
+        TextView words = look.text(main, isCode ? said : of(said, look), isCode ? 13.5f : 16.5f, look.ink);
+        words.setTextIsSelectable(true);
+        if (!isCode) {
+            all.addView(words, look.wide(0, 6));
+            return;
+        }
+        words.setTypeface(Typeface.MONOSPACE);
+        words.setPadding(look.dp(14), look.dp(11), look.dp(14), look.dp(12));
+        HorizontalScrollView slide = new HorizontalScrollView(main);
+        slide.setHorizontalScrollBarEnabled(false);
+        slide.addView(words);
+        slide.setBackground(look.plate(look.side, 0, 12));
+        slide.setClipToOutline(true);
+        all.addView(slide, look.wide(4, 10));
+    }
+
+    static CharSequence of(String said, Look look) {
+        SpannableStringBuilder out = new SpannableStringBuilder();
+        for (String line : said.split("\n", -1)) {
             int from = out.length();
-            if (isCode) {
-                out.append(line).append('\n');
-                mark(out, from, new TypefaceSpan("monospace"), new RelativeSizeSpan(0.86f), new BackgroundColorSpan(look.side));
-                continue;
-            }
             int level = 0;
             while (level < line.length() && level < 6 && line.charAt(level) == '#') {
                 level++;

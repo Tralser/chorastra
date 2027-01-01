@@ -30,13 +30,15 @@ class TestAndroidApp(unittest.TestCase):
         for name, text in english.items():
             self.assertEqual(set(re.findall(r"%\d\$[sd]", text)), set(re.findall(r"%\d\$[sd]", spanish[name])), name)
         code = "\n".join(path.read_text(encoding="utf-8") for path in (APP / "src").rglob("*.java"))
-        used = set(re.findall(r"R\.(?:string|plurals)\.(\w+)", code))
+        named = "\n".join(path.read_text(encoding="utf-8") for path in [APP / "AndroidManifest.xml", *(APP / "res").rglob("*.xml")])
+        used = set(re.findall(r"R\.(?:string|plurals)\.(\w+)", code)) | set(re.findall(r"@string/(\w+)", named)) - {"app_name"}
         self.assertEqual(used, set(english))
 
     def test_it_asks_the_phone_for_very_little(self):
         manifest = ET.parse(APP / "AndroidManifest.xml").getroot()
         asked = {one.get(f"{NAME}name").rsplit(".", 1)[1] for one in manifest.iter("uses-permission")}
-        self.assertEqual(asked, {"INTERNET", "CAMERA", "POST_NOTIFICATIONS", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC"})
+        self.assertEqual(asked, {"INTERNET", "CAMERA", "POST_NOTIFICATIONS", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC",
+                                 "USE_BIOMETRIC"})
         self.assertEqual(manifest.find("application").get(f"{NAME}allowBackup"), "false")
 
     @unittest.skipUnless(JAVAC, "it needs a JDK")

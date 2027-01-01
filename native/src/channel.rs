@@ -23,8 +23,8 @@ const TAG: usize = 16;
 const GREETING: Duration = Duration::from_secs(6);
 /// How long a phone may be quiet, and an answer may take to go out.
 const QUIET: Duration = Duration::from_secs(75);
-/// A phone sends little: a message, and the names of whom it is for.
-const HEARD_MAX: usize = 128 * 1024;
+/// The most that a phone sends at once is a picture, which it makes smaller first.
+const HEARD_MAX: usize = 3 * 1024 * 1024;
 
 /// What a phone and this computer both know, and nobody else.
 #[derive(Clone, PartialEq, Eq)]

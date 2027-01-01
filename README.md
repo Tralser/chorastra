@@ -196,8 +196,9 @@ installer on every change, installs it, tests it, and keeps it as a downloadable
 administrator rights. To build your own, run `python packaging/windows/build.py` and compile
 `packaging/windows/chorastra.iss` with [Inno Setup](https://jrsoftware.org/isinfo.php).
 
-**Your phone.** Ask from an [Android app](docs/PHONE.md) and get the answer on your phone, also with the app closed. Your computer does the
-work, over an encrypted connection with nobody in between. Build it with `python packaging/android/build.py`.
+**Your phone.** Ask from an [Android app](docs/PHONE.md) and get the answer on your phone, also with the app closed. See what waits for
+you and what is left of each plan, and with your leave send agents, read their changes line by line and apply them. Your computer does
+the work, over an encrypted connection with nobody in between. Build it with `python packaging/android/build.py`.
 
 Your data and `config.json` are stored in `%LOCALAPPDATA%\Chorastra` on Windows or `~/.local/share/chorastra` on Linux,
 where an absolute `XDG_DATA_HOME` takes precedence. Set `CHORASTRA_HOME` to choose a different folder. A program that
@@ -233,6 +234,11 @@ features included in each version.
   <img src="docs/assets/app-quotas.png" alt="A new chat with advice about which plan runs out early and which would expire unused, next to the Quotas panel with a pace mark on every bar (example data)." width="100%">
 </p>
 <p align="center"><em>Quota pace: which plan runs out early, and which one would expire unused.</em></p>
+
+<p align="center">
+  <img src="docs/assets/phone.png" alt="Four pages of the Android app: Ask, with the quotas as moons on a musical staff; a chat; Today, with what waits for the user; and Quotas (example data)." width="100%">
+</p>
+<p align="center"><em>The Android app: ask, go on with a chat, and see what waits for you.</em></p>
 
 <p align="center">
   <img src="docs/assets/cli-console.png" alt="The interactive Chorastra console: the orbit banner with local and paid models, a question answered by a local Qwen model, and the input box with the current mode (example data)." width="82%">

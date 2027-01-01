@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/whole"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/plate"
+    android:gravity="center"
+    android:orientation="vertical"
+    android:padding="14dp">
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content">
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center_vertical">
+            <ImageView
+                android:id="@+id/moon1"
+                android:src="@drawable/moon"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:contentDescription="@null" />
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="7dp"
+                android:orientation="vertical">
+                <TextView
+                    android:id="@+id/name1"
+                    style="@style/WidgetName"
+                    android:text="Codex"
+                    android:textColor="@color/ink" />
+                <TextView
+                    android:id="@+id/left1"
+                    style="@style/WidgetLeft" />
+            </LinearLayout>
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center_vertical">
+            <ImageView
+                android:id="@+id/moon2"
+                android:src="@drawable/moon"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:contentDescription="@null" />
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="7dp"
+                android:orientation="vertical">
+                <TextView
+                    android:id="@+id/name2"
+                    style="@style/WidgetName"
+                    android:text="Gemini"
+                    android:textColor="@color/ink" />
+                <TextView
+                    android:id="@+id/left2"
+                    style="@style/WidgetLeft" />
+            </LinearLayout>
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="center_vertical">
+            <ImageView
+                android:id="@+id/moon3"
+                android:src="@drawable/moon"
+                android:layout_width="38dp"
+                android:layout_height="38dp"
+                android:contentDescription="@null" />
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="7dp"
+                android:orientation="vertical">
+                <TextView
+                    android:id="@+id/name3"
+                    style="@style/WidgetName"
+                    android:text="Claude"
+                    android:textColor="@color/ink" />
+                <TextView
+                    android:id="@+id/left3"
+                    style="@style/WidgetLeft" />
+            </LinearLayout>
+        </LinearLayout>
+    </LinearLayout>
+    <TextView
+        android:id="@+id/ask"
+        android:layout_width="match_parent"
+        android:layout_height="40dp"
+        android:layout_marginTop="12dp"
+        android:background="@drawable/plate"
+        android:backgroundTint="@color/side"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="16dp"
+        android:singleLine="true"
+        android:text="@string/ask_hint"
+        android:textColor="@color/ink"
+        android:textSize="15sp" />
+</LinearLayout>

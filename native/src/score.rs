@@ -7,7 +7,7 @@ use eframe::egui::epaint::{EllipseShape, PathShape, PathStroke, QuadraticBezierS
 use eframe::egui::text::{LayoutJob, TextWrapping};
 use eframe::egui::{Align2, Color32, CursorIcon, Pos2, Rect, Rounding, Sense, Shape, Stroke, Ui, Vec2, WidgetInfo, WidgetType, pos2, vec2};
 
-use crate::data::{Answer, Shown, State, Turn};
+use crate::data::{Answer, Later, Shown, State, Turn};
 use crate::look::{self, Sky};
 use crate::messages::Texts;
 use crate::song::Note;
@@ -473,6 +473,60 @@ fn head(at: Pos2, scale: f32, fill: Color32, stroke: Stroke) -> Shape {
         at + vec2(x * cos - y * sin, x * sin + y * cos)
     });
     PathShape::convex_polygon(around.collect(), fill, stroke).into()
+}
+
+/// What a turn is called, from who answers it and how it goes.
+pub fn title(texts: &Texts, turn: &Turn, answer: &Answer) -> String {
+    let mut who = name_of(&answer.provider);
+    if let Some(review) = &turn.review {
+        let role = texts.get(match (review.is_critique, review.passes) {
+            (true, Some(_)) => "role_audit",
+            (true, None) => "role_critique",
+            (false, _) => "role_synthesize",
+        });
+        who = format!("{role} · {who}");
+    }
+    let with = |key: &str| texts.with(key, &[("who", &who)]);
+    if turn.is_agent && turn.step.is_none() {
+        return with(match answer.state {
+            State::Working if turn.deal.as_ref().is_some_and(|deal| deal.checks.is_empty()) => "deal_writing",
+            State::Working => "agent_working_copy",
+            State::Failed => "agent_did_not_finish",
+            State::Done if turn.is_proposal && turn.deal.is_some() => "deal_proposes",
+            State::Done if turn.is_proposal => "agent_proposes_plan",
+            State::Done => "agent_finished_copy",
+        });
+    }
+    if let Some(plan) = &turn.plan {
+        return with(match answer.state {
+            State::Working => "who_preparing_plan",
+            State::Done if !plan.steps.is_empty() => "who_proposes_plan",
+            _ => "who_no_steps",
+        });
+    }
+    if let Some((step, _)) = turn.step {
+        let key = match answer.state {
+            State::Working => "step_running",
+            State::Done => "step_done",
+            State::Failed => "step_failed",
+        };
+        return texts.with(key, &[("who", &who), ("step", &step.to_string())]);
+    }
+    match answer.state {
+        State::Working => with("provider_answering"),
+        State::Done => who,
+        State::Failed if answer.ending == "out_of_quota" => with("provider_out_of_quota"),
+        State::Failed if answer.ending == "stopped" => with("provider_stopped"),
+        State::Failed => with("provider_failed"),
+    }
+}
+
+/// When a message goes out by itself.
+pub fn goes_out(texts: &Texts, one: &Later, when: &str) -> String {
+    match &one.spare {
+        Some(provider) => texts.with("later_spare_goes", &[("provider", &name_of(provider)), ("when", when)]),
+        None => texts.with("later_goes_out", &[("when", when)]),
+    }
 }
 
 #[cfg(test)]

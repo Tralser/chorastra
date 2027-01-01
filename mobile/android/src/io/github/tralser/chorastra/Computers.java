@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.KeyStore;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -69,6 +70,15 @@ final class Computers {
         }
         keep();
         choose(computer);
+    }
+
+    /** A code connects once, and Android can bring the last one again. Its secret is not kept, only its print. */
+    void use(Line.Invite invite) {
+        place.edit().putInt("used", Arrays.hashCode(invite.secret)).apply();
+    }
+
+    boolean isUsed(Line.Invite invite) {
+        return place.contains("used") && place.getInt("used", 0) == Arrays.hashCode(invite.secret);
     }
 
     void remove(Computer computer) {

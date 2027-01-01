@@ -517,6 +517,11 @@ fn phones(ui: &mut Ui, view: &View) {
                     ui.label(small(texts.with("phone_seen", &[("when", &ago(texts, phone.last, now))])));
                 });
             });
+            let mut directs = phone.directs;
+            if look::check(ui, sky, &mut directs, texts.get("phone_directs")).on_hover_text(texts.get("phone_directs_hint")).changed() {
+                phones.allow(&phone.id(), directs);
+            }
+            ui.add_space(6.0);
         }
         if let Some(why) = phones.trouble() {
             ui.label(RichText::new(why).color(sky.bad));

@@ -1,8 +1,6 @@
 package io.github.tralser.chorastra;
 
-import android.graphics.Typeface;
 import android.text.TextUtils;
-import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
@@ -28,6 +26,11 @@ final class ChatPage implements Main.Page {
     /** What is drawn of each turn, so that only what changes is drawn again. */
     private final Map<String, View> drawn = new LinkedHashMap<>();
     private final Map<String, String> known = new LinkedHashMap<>();
+    private final Score score;
+    private final Singer singer;
+    private final Turns turns;
+    private final Look.Sign play;
+    private String title;
     /** The last thing that was said stays in sight, also when the keyboard comes, unless the user went up to read. */
     private boolean isAtEnd = true;
 
@@ -37,24 +40,29 @@ final class ChatPage implements Main.Page {
         this.computer = computer;
         this.project = project;
         this.session = session;
+        this.title = title;
+        singer = new Singer(main, this::showSound);
+        turns = new Turns(this, singer);
         all = Look.column(main);
         LinearLayout top = Look.row(main);
-        top.setPadding(look.dp(6), look.dp(6), look.dp(20), look.dp(4));
-        TextView back = look.text(main, "‹", 34, look.ink);
-        back.setGravity(Gravity.CENTER);
-        back.setContentDescription(main.getString(R.string.back));
-        back.setOnClickListener(view -> main.home());
-        top.addView(back, new LinearLayout.LayoutParams(look.dp(48), look.dp(48)));
+        top.setPadding(look.dp(6), look.dp(6), look.dp(6), look.dp(2));
+        top.addView(look.sign(main, Icon.BACK, look.ink, main.getString(R.string.back), view -> main.back()));
         LinearLayout names = Look.column(main);
-        TextView name = look.title(main, title, 21);
+        TextView name = look.title(main, title.strip().lines().findFirst().orElse(""), 21);
         name.setSingleLine();
         name.setEllipsize(TextUtils.TruncateAt.END);
         names.addView(name);
         // With several computers it is always clear where this is.
         String place = main.computers.all.size() > 1 ? main.getString(R.string.in_computer, project, computer.called) : project;
         names.addView(look.text(main, place, 13, look.muted));
-        top.addView(names, look.place(0, 1, 0, 0, 0, 0));
+        top.addView(names, look.place(0, 1, 6, 0, 0, 0));
+        play = look.sign(main, Icon.PLAY, look.ink, main.getString(R.string.listen), view -> listen());
+        play.setVisibility(View.GONE);
+        top.addView(play);
+        top.addView(look.sign(main, Icon.DOTS, look.ink, main.getString(R.string.more), view -> more()));
         all.addView(top);
+        score = new Score(main, look, this::find);
+        all.addView(score);
 
         said = Look.column(main);
         said.setPadding(look.dp(20), look.dp(8), look.dp(20), look.dp(20));
@@ -87,7 +95,7 @@ final class ChatPage implements Main.Page {
                 scroll.scrollTo(0, said.getHeight());
                 main.hurry();
             }
-        });
+        }, main.draft(computer, project, session));
         all.addView(composer.view);
         said.addView(look.text(main, main.getString(R.string.loading), 16, look.muted));
     }
@@ -97,6 +105,91 @@ final class ChatPage implements Main.Page {
         if (composer.isWorking()) {
             Watch.start(main, computer, project, session, false);
         }
+    }
+
+    Composer composer() {
+        return composer;
+    }
+
+    Main main() {
+        return main;
+    }
+
+    Computer computer() {
+        return computer;
+    }
+
+    String project() {
+        return project;
+    }
+
+    String session() {
+        return session;
+    }
+
+    /** The page of the changes comes back to this chat. */
+    void review(String task, String asked) {
+        main.go(new ReviewPage(main, computer, task, asked), () -> main.go(new ChatPage(main, computer, project, session, title)));
+    }
+
+    /** Take a question to the screen. */
+    private void find(String turn) {
+        View found = drawn.get(turn);
+        if (found != null) {
+            isAtEnd = false;
+            scroll.smoothScrollTo(0, found.getTop());
+        }
+    }
+
+    private void more() {
+        JSONObject chat = Main.with(Main.with(new JSONObject(), "project", project), "session", session);
+        Main.with(chat, "title", title);
+        for (JSONObject one : DayPage.list(main.day(computer), "chats")) {
+            if (one.optString("project").equals(project) && one.optString("session").equals(session)) {
+                chat = one;
+                title = one.optString("title");
+            }
+        }
+        ChatsPage.manage(main, computer, chat);
+    }
+
+    private void listen() {
+        if (singer.isSinging()) {
+            singer.silence();
+            return;
+        }
+        main.say(main.getString(R.string.composing));
+        JSONObject asked = Main.with(Main.with(Main.asked("song"), "project", project), "session", session);
+        main.line(computer).ask(asked, answer -> {
+            if (!main.isShowing(this)) {
+                return;
+            }
+            if (answer == null || answer.has("error")) {
+                main.tell(answer == null ? main.getString(R.string.lost, computer.called) : answer.optString("error"));
+                return;
+            }
+            singer.sing(answer.optString("wav"), answer.optDouble("beat"), answer.optInt("columns"));
+        });
+    }
+
+    /** Something begins to sound, or ends. */
+    private void showSound() {
+        play.show(singer.isSinging() ? Icon.STOP : Icon.PLAY);
+        play.setContentDescription(main.getString(singer.isSinging() ? R.string.stop : R.string.listen));
+        turns.showReading();
+        follow();
+    }
+
+    private void follow() {
+        score.sing(singer.now());
+        if (singer.isSinging()) {
+            all.postDelayed(this::follow, 60);
+        }
+    }
+
+    @Override
+    public void left() {
+        singer.end();
     }
 
     /** Which chat it is, for the notices of what is ready. */
@@ -121,13 +214,15 @@ final class ChatPage implements Main.Page {
             return;
         }
         composer.tell(null);
-        JSONArray turns = answer.optJSONArray("turns");
+        JSONArray told = answer.optJSONArray("turns");
+        score.show(answer);
+        play.setVisibility(told == null || told.length() == 0 ? View.GONE : View.VISIBLE);
         if (known.isEmpty()) {
             said.removeAllViews();
         }
         String working = null;
-        for (int at = 0; turns != null && at < turns.length(); at++) {
-            JSONObject turn = turns.optJSONObject(at);
+        for (int at = 0; told != null && at < told.length(); at++) {
+            JSONObject turn = told.optJSONObject(at);
             String id = turn.optString("id");
             String now = turn.toString();
             if (isWorking(turn)) {
@@ -137,7 +232,7 @@ final class ChatPage implements Main.Page {
                 continue;
             }
             View old = drawn.get(id);
-            View next = turn(turn);
+            View next = turns.draw(turn);
             drawn.put(id, next);
             if (old == null) {
                 said.addView(next);
@@ -158,40 +253,6 @@ final class ChatPage implements Main.Page {
             }
         }
         return false;
-    }
-
-    private View turn(JSONObject turn) {
-        LinearLayout all = Look.column(main);
-        TextView asked = look.text(main, turn.optString("asked"), 16, look.ink);
-        asked.setTextIsSelectable(true);
-        asked.setBackground(look.plate(look.surface, 0, 16));
-        asked.setPadding(look.dp(15), look.dp(10), look.dp(15), look.dp(11));
-        LinearLayout.LayoutParams right = look.place(ViewGroup.LayoutParams.WRAP_CONTENT, 0, 44, 18, 0, 6);
-        right.gravity = Gravity.END;
-        all.addView(asked, right);
-        JSONArray answers = turn.optJSONArray("answers");
-        for (int at = 0; at < answers.length(); at++) {
-            JSONObject answer = answers.optJSONObject(at);
-            String state = answer.optString("state");
-            int color = look.voice(answer.optString("provider"));
-            LinearLayout head = Look.row(main);
-            head.addView(look.new Note(main, color, "working".equals(state)), look.small(8));
-            TextView who = look.text(main, answer.optString("who"), 14, color);
-            who.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-            head.addView(who, look.small(10));
-            String how = "working".equals(state) ? main.getString(R.string.is_answering)
-                : "failed".equals(state) ? answer.optString("ending")
-                : answer.isNull("seconds") ? "" : main.getString(R.string.seconds, Math.round(answer.optDouble("seconds")));
-            head.addView(look.text(main, how, 13, "failed".equals(state) ? look.bad : look.muted));
-            all.addView(head, look.wide(12, 2));
-            String text = answer.optString("said");
-            if (!text.isBlank()) {
-                TextView prose = look.text(main, Prose.of(text, look), 16.5f, look.ink);
-                prose.setTextIsSelectable(true);
-                all.addView(prose, look.wide(0, 4));
-            }
-        }
-        return all;
     }
 
     @Override

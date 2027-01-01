@@ -681,27 +681,8 @@ impl Composer<'_> {
         let color = if clock.hovered() || clock.has_focus() { self.sky.ink } else { self.sky.muted };
         look::draw_clock(ui.painter(), place.center(), 6.5, color);
         let clock = clock.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(label);
-        let now = crate::clock::now();
-        let is_asked = |voice: &&Voice| draft.to.is_empty() || draft.to.contains(&voice.name);
-        let renewed = self.shown.voices.iter().filter(is_asked).filter_map(|voice| {
-            let label = self.texts.with("later_renews", &[("provider", &name_of(&voice.name))]);
-            Some((label, voice.renews?, When::Renewed(voice.name.clone())))
-        });
-        // The plan whose week ends first, among the ones that can answer this.
-        let spare =
-            self.shown.voices.iter().filter(is_asked).filter(|voice| voice.is_paid && voice.trouble.is_none()).filter_map(|voice| {
-                let week = voice.spans.iter().find(|span| span.name == "semanal")?;
-                Some((voice, week.renews.filter(|renews| *renews > now)? - crate::api::later::LAST_HOURS))
-            });
-        let spare = spare.min_by(|one, other| one.1.total_cmp(&other.1)).filter(|_| draft.to.len() < 2).map(|(voice, opens)| {
-            let label = self.texts.with("later_spare", &[("provider", &name_of(&voice.name))]);
-            (label, opens.max(now), When::Spare(voice.name.clone()))
-        });
-        let times = moments(now).into_iter().map(|(label, at)| (self.texts.get(label).to_owned(), at, When::At(at)));
-        let choices: Vec<(String, f64, When)> = renewed.chain(spare).chain(times).collect();
-        let hint = |at: f64| if at > now { coming(self.texts, at, now) } else { self.texts.get("later_from_now").to_owned() };
-        let hints: Vec<String> = choices.iter().map(|(_, at, _)| hint(*at)).collect();
-        let shown: Vec<(&str, &str)> = choices.iter().zip(&hints).map(|((label, ..), hint)| (label.as_str(), hint.as_str())).collect();
+        let choices = moments_of(self.texts, &self.shown.voices, &draft.to, crate::clock::now());
+        let shown: Vec<(&str, &str)> = choices.iter().map(|(label, hint, _)| (label.as_str(), hint.as_str())).collect();
         self.choose(ui, "later", &clock, &shown, None).map(|at| choices[at].2.clone())
     }
 
@@ -812,6 +793,27 @@ pub fn audited(mut question: Question, chosen: Option<&str>) -> Result<Question,
 }
 
 /// The moments to choose from, with their text: in an hour, tonight at ten and tomorrow at eight.
+/// When a message for some of them can go out, each moment with its name and its hour. Nobody is Chorastra's own choice.
+pub fn moments_of(texts: &Texts, voices: &[Voice], to: &[String], now: f64) -> Vec<(String, String, When)> {
+    let is_asked = |voice: &&Voice| to.is_empty() || to.contains(&voice.name);
+    let renewed = voices.iter().filter(is_asked).filter_map(|voice| {
+        let label = texts.with("later_renews", &[("provider", &name_of(&voice.name))]);
+        Some((label, voice.renews?, When::Renewed(voice.name.clone())))
+    });
+    // The plan whose week ends first, among the ones that can answer this.
+    let spare = voices.iter().filter(is_asked).filter(|voice| voice.is_paid && voice.trouble.is_none()).filter_map(|voice| {
+        let week = voice.spans.iter().find(|span| span.name == "semanal")?;
+        Some((voice, week.renews.filter(|renews| *renews > now)? - crate::api::later::LAST_HOURS))
+    });
+    let spare = spare.min_by(|one, other| one.1.total_cmp(&other.1)).filter(|_| to.len() < 2).map(|(voice, opens)| {
+        let label = texts.with("later_spare", &[("provider", &name_of(&voice.name))]);
+        (label, opens.max(now), When::Spare(voice.name.clone()))
+    });
+    let times = moments(now).into_iter().map(|(label, at)| (texts.get(label).to_owned(), at, When::At(at)));
+    let hint = |at: f64| if at > now { coming(texts, at, now) } else { texts.get("later_from_now").to_owned() };
+    renewed.chain(spare).chain(times).map(|(label, at, when)| (label, hint(at), when)).collect()
+}
+
 fn moments(now: f64) -> Vec<(&'static str, f64)> {
     let next_day = crate::clock::day_of(now).and_then(|day| crate::clock::midnight(day + 1)).unwrap_or(now + 86_400.0);
     let tonight = Some(("later_tonight", next_day - 7_200.0)).filter(|(_, at)| at - now > 3600.0);

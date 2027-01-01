@@ -2,4 +2,7 @@
 <resources>
     <color name="ground">#e3ebea</color>
     <color name="icon">#0c2b41</color>
+    <color name="side">#d3dfdf</color>
+    <color name="ink">#0f3047</color>
+    <color name="moon">#fffef6</color>
 </resources>

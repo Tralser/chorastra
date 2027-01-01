@@ -3215,7 +3215,7 @@
   "afar_no_keys": "Ninguna",
   "afar_taken": "Otro programa ya usa esas teclas. Elige otras.",
   "phone": "Desde tu móvil",
-  "phone_about": "Pregunta desde el móvil y recibe allí la respuesta. Habla con este ordenador y con nadie más, siempre cifrado.",
+  "phone_about": "Pregunta desde el móvil, sigue lo que pasa aquí y recibe allí las respuestas. Habla con este ordenador y con nadie más, siempre cifrado.",
   "phone_connect": "Conectar un móvil",
   "phone_scan": "Abre Chorastra en el móvil y apunta a este código",
   "phone_scan_left": "Sirve para un móvil, durante {seconds} segundos más",
@@ -3307,5 +3307,13 @@
   "later_spare": "Con lo que {provider} iba a perder",
   "later_spare_goes": "Sale con la cuota que {provider} vaya a perder, desde {when}",
   "later_spare_note": "El último día de la semana de su plan, si sobra una cuarta parte o más. Salen de uno en uno y dejan libre la mitad de la ventana de 5 horas. Chorastra debe estar abierta.",
-  "later_from_now": "desde ahora"
+  "later_from_now": "desde ahora",
+  "phone_directs": "Dirige agentes y aplica cambios",
+  "phone_directs_hint": "Sin esto, el móvil mira, pregunta y ordena los chats. Con esto también pone agentes a trabajar en las carpetas de tus proyectos, aprueba planes y aplica o deshace cambios.",
+  "phone_only_asks": "Este móvil todavía no puede dirigir agentes. En el ordenador, abre Ajustes, Chorastra, Desde el móvil, y marca «Dirige agentes y aplica cambios».",
+  "phone_no_folder": "Elige una vez en el ordenador la carpeta donde trabajan los agentes de este proyecto.",
+  "phone_no_song": "Aquí todavía no hay nada que escuchar.",
+  "phone_picture": "foto.jpg",
+  "phone_test_command": "Todavía no se ha elegido cómo probar este proyecto. Chorastra propone: {command}",
+  "phone_discard_about": "Lo que cambió el agente se pierde. Tu carpeta no se toca."
 }

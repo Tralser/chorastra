@@ -52,6 +52,7 @@
 - Bring a conversation of Codex or Claude Code into a project and go on with any model, from the menu of the project or with `chorastra bring`.
 - Get answers about what changes, such as prices, versions or who holds a post: every model, the local ones included on Windows, looks it up on the web when it needs to, without being told, and links what it used. Agents can too.
 - Ask from an Android phone and get the answer there in a notice, also with the app closed, and reply from the notice. It works with as many computers as you use, talks to each one directly and encrypted, and nothing listens until you connect it.
+- From the phone, also see Today and the quotas, find and bring chats, send pictures, councils, plans and messages for later, listen to a chat, and keep the moons on the home screen. With your leave on the computer, send agents, review their changes and apply them with your fingerprint.
 - A long reason why something was refused is shown whole.
 - Reach Chorastra from any program: it can stay beside the clock when its window is closed, and the keys you choose bring it and put it away. Opening it twice brings the window that was already there.
 - The settings of a project and those of all Chorastra are now apart, each in its own page.

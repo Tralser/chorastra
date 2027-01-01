@@ -5,4 +5,15 @@
         <item name="android:windowActionBar">false</item>
         <item name="android:windowBackground">@color/ground</item>
     </style>
+    <style name="WidgetName">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:singleLine">true</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+    <style name="WidgetLeft" parent="WidgetName">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:textSize">14sp</item>
+    </style>
 </resources>

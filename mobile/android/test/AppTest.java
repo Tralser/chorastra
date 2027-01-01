@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.Random;
 
 /** What the app does without a phone: the codes are read as a hand holds the phone, and the keys are the ones of the computer. */
@@ -19,6 +20,11 @@ final class AppTest {
         byte[] key = Channel.keyOf(Channel.fromHex("07".repeat(16)));
         check(Arrays.equals(key, Channel.fromHex("5a3094e63d3a2cb1adeb2aa8c7c7ad82430349736287abb0d4b4d024feda3a57")), "a key");
         check(Arrays.equals(Channel.name(key), Channel.fromHex("ed9e87a0a528776a3761d8b098262f99")), "the name of a key");
+        // The same stars are in the tests of `native/src/look.rs`.
+        check(stars("coro").equals("5.76 21.42 1.35, 6.74 6.96 1.62, 9.76 13.15 2.50, 14.72 17.24 1.51, 15.20 4.57 1.67, 20.08 20.60 1.25, "
+            + "20.96 10.61 1.70 [0-1, 1-2, 2-3, 1-4, 3-5, 4-6]"), "the stars of a project: " + stars("coro"));
+        check(stars("a\u00f1o \ud83d\ude00").equals("3.78 11.52 1.30, 5.77 3.78 1.31, 9.82 13.21 1.35, 12.11 5.36 1.66, 20.04 19.79 2.50 "
+            + "[0-1, 0-2, 1-3, 2-4]"), "the stars of another");
         List<String> lines = Files.readAllLines(Path.of(args[0]), StandardCharsets.UTF_8);
         int codes = 0;
         int seen = 0;
@@ -59,6 +65,12 @@ final class AppTest {
         check(CodeReader.read(noise, 960, 960, 720) == null, "an image without a code");
         System.out.println(codes + " codes, " + seen + " of " + tries + " photos read");
         check(codes > 0 && seen >= tries * 0.9, "most photos are read, and the camera takes many");
+    }
+
+    private static String stars(String name) {
+        Constellation found = new Constellation(name);
+        List<String> stars = found.stars.stream().map(star -> String.format(Locale.ROOT, "%.2f %.2f %.2f", star[0], star[1], star[2])).toList();
+        return String.join(", ", stars) + " " + found.links.stream().map(link -> link[0] + "-" + link[1]).toList();
     }
 
     private static void check(boolean isRight, String what) {

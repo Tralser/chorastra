@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:icon="@drawable/to_ask"
+        android:shortcutId="ask"
+        android:shortcutShortLabel="@string/section_ask">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="io.github.tralser.chorastra.Main"
+            android:targetPackage="io.github.tralser.chorastra">
+            <extra
+                android:name="section"
+                android:value="ASK" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:icon="@drawable/to_today"
+        android:shortcutId="today"
+        android:shortcutShortLabel="@string/today_title">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="io.github.tralser.chorastra.Main"
+            android:targetPackage="io.github.tralser.chorastra">
+            <extra
+                android:name="section"
+                android:value="TODAY" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:icon="@drawable/to_chats"
+        android:shortcutId="chats"
+        android:shortcutShortLabel="@string/chats">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetClass="io.github.tralser.chorastra.Main"
+            android:targetPackage="io.github.tralser.chorastra">
+            <extra
+                android:name="section"
+                android:value="CHATS" />
+        </intent>
+    </shortcut>
+</shortcuts>

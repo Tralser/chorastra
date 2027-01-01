@@ -356,7 +356,7 @@ fn plan(ui: &mut Ui, view: &View, voice: &Voice, asked: &mut Vec<String>) -> Opt
     act
 }
 
-fn name_of_span(texts: &Texts, span: &Span) -> String {
+pub fn name_of_span(texts: &Texts, span: &Span) -> String {
     match span.name.as_str() {
         "semanal" => texts.get("window_weekly").to_owned(),
         name if name.contains('5') => texts.get("window_five_hours").to_owned(),
@@ -387,18 +387,21 @@ fn quota(ui: &mut Ui, view: &View, span: &Span, color: eframe::egui::Color32, no
         ui.painter().vline(x, place.y_range(), Stroke::new(2.0_f32, sky.ink));
         track.on_hover_text(texts.get("pace_mark"));
     }
-    let pace = if let Some(at) = span.out_at {
-        texts.with("pace_out", &[("when", &score::coming(texts, at, now))])
-    } else if let Some(left) = span.spare.filter(|left| span.name == "semanal" && *left >= 25.0) {
-        texts.with("pace_left", &[("pct", &format!("{left:.0} %"))])
-    } else {
-        return;
-    };
+    let Some(pace) = pace(texts, span, now) else { return };
     ui.add(Label::new(RichText::new(pace).font(look::text(13.5)).color(if span.out_at.is_some() { sky.bad } else { sky.muted })).wrap());
 }
 
+/// That it ends too soon at this pace, or how much of it would be lost.
+pub fn pace(texts: &Texts, span: &Span, now: f64) -> Option<String> {
+    if let Some(at) = span.out_at {
+        return Some(texts.with("pace_out", &[("when", &score::coming(texts, at, now))]));
+    }
+    let left = span.spare.filter(|left| span.name == "semanal" && *left >= 25.0)?;
+    Some(texts.with("pace_left", &[("pct", &format!("{left:.0} %"))]))
+}
+
 /// When a window starts again: the time if it is soon, and else the day.
-fn back(texts: &Texts, at: f64, now: f64) -> String {
+pub fn back(texts: &Texts, at: f64, now: f64) -> String {
     let Some(moment) = crate::clock::on_calendar(at) else { return String::new() };
     if at - now < 20.0 * 3600.0 {
         return texts.with("resets_at_time", &[("time", &format!("{:02}:{:02}", moment.hour, moment.minute))]);
