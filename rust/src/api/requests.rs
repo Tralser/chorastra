@@ -27,7 +27,8 @@ const PROVIDER_LIMIT: usize = 6;
 const GROUPED_LIMIT: usize = 8;
 const IMAGE_LIMIT: usize = 4;
 const FILE_LIMIT: usize = 5;
-const PROMPT_LIMIT: usize = 20_000;
+/// The most characters of a message. It travels on a command line.
+pub const PROMPT_LIMIT: usize = 20_000;
 const QUESTION_LIMIT: usize = 4_000;
 const NOTE_LIMIT: usize = 2_000;
 const TASK_LIMIT: usize = 40;

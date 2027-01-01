@@ -15,6 +15,7 @@ use serde_json::{Map, Value, json};
 
 use crate::acts::{Attachment, Question, Terms, When};
 use crate::ahead::Ahead;
+use crate::api::requests::PROMPT_LIMIT;
 use crate::data::{Sent, Shown, Template, Turn, Voice};
 use crate::look::{self, Sky};
 use crate::menus::Menus;
@@ -60,6 +61,8 @@ pub struct Draft {
     pub terms: Terms,
     /// The way of working that was chosen, while what it needs is missing: the folder of the agents, or who audits.
     wants: &'static str,
+    /// A text that was too long and is being kept as a file, or that could not be.
+    shortening: String,
     /// What is being named with an @.
     pub naming: Option<Naming>,
     /// Who answers was chosen here. Until then, it is whoever the user chose last for the same way of working.
@@ -341,7 +344,8 @@ impl Draft {
     /// Whom each part of what is written is not for any more, now that it was sent.
     pub fn sent(&mut self) {
         self.text.clear();
-        self.attached.clear();
+        // What the next messages are about goes with them, until the user removes it.
+        self.attached.retain(Attachment::is_message);
         self.terms.left_out.clear();
         self.goes_on = None;
     }
@@ -469,6 +473,27 @@ impl Draft {
     /// Whether the question that was sent is the one that is still written here.
     pub fn is_same(&self, sent: &Question) -> bool {
         self.text.trim() == sent.text && self.attached == sent.attached
+    }
+
+    /// The text, when it is too long for a message and can go as a file. Each one is given only once.
+    pub fn too_long(&mut self) -> Option<String> {
+        let takes_files = !self.is_plan && self.folder.is_none() && self.mode() != "agente";
+        let is_full = self.attached.iter().filter(|one| !one.is_image).count() >= FILES;
+        // A letter has one byte or more, so most texts do not have to be counted.
+        let is_long = self.text.len() > PROMPT_LIMIT && self.text.trim().chars().count() > PROMPT_LIMIT;
+        if !is_long || !takes_files || is_full || self.shortening == self.text {
+            return None;
+        }
+        self.shortening.clone_from(&self.text);
+        Some(self.text.clone())
+    }
+
+    /// Write the short one in the place of the long one. What was added after it stays.
+    pub fn shorten(&mut self, was: &str, now: &str, file: Attachment) {
+        let Some(rest) = self.text.strip_prefix(was) else { return };
+        self.text = format!("{now}{rest}");
+        self.shortening.clear();
+        self.attach(vec![file]);
     }
 
     /// Add what was kept. When there are too many, the text that says so.
@@ -1145,6 +1170,25 @@ mod tests {
         let morning = at(9.0);
         assert_eq!(morning.iter().map(|(label, _)| *label).collect::<Vec<_>>(), ["later_hour", "later_tonight", "later_tomorrow"]);
         assert!(morning.windows(2).all(|two| two[0].1 < two[1].1) && at(21.5).len() == 2);
+    }
+
+    #[test]
+    fn a_message_that_is_too_long_becomes_a_file() {
+        let file = Attachment { id: "1".into(), name: "message.md".into(), is_image: false };
+        let long = "ñ".repeat(super::PROMPT_LIMIT + 1);
+        let mut draft = Draft { text: "ñ".repeat(super::PROMPT_LIMIT), ..Draft::default() };
+        assert_eq!(draft.too_long(), None);
+        draft.text.clone_from(&long);
+        assert_eq!((draft.too_long(), draft.too_long()), (Some(long.clone()), None));
+        draft.text += " more";
+        draft.shorten(&long, "short", file.clone());
+        assert_eq!((draft.text.as_str(), draft.attached.as_slice()), ("short more", [file.clone()].as_slice()));
+        // It goes with the next ones too, and the other files do not.
+        draft.attach(vec![Attachment { id: "2".into(), name: "a.md".into(), is_image: false }]);
+        draft.sent();
+        assert_eq!((draft.text.as_str(), draft.attached.as_slice()), ("", [file].as_slice()));
+        let mut plan = Draft { text: long, is_plan: true, ..Draft::default() };
+        assert_eq!(plan.too_long(), None);
     }
 
     #[test]

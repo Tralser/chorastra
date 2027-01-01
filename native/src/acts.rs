@@ -129,6 +129,13 @@ pub struct Attachment {
     pub is_image: bool,
 }
 
+impl Attachment {
+    /// Whether it is what the user wrote, which was too long for a message.
+    pub fn is_message(&self) -> bool {
+        !self.is_image && self.name == uploads::MESSAGE
+    }
+}
+
 /// What an agent changed in its copy.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Changes {
@@ -222,6 +229,12 @@ pub enum Reply {
         now: Changes,
     },
     Asked(Ask),
+    /// A message that was too long, what is written now in its place, and the file that has it whole.
+    Shortened {
+        was: String,
+        now: String,
+        file: Attachment,
+    },
     /// Something to write in the message.
     Text(String),
     /// How a project works, as it is now, and why something was refused.
@@ -983,6 +996,17 @@ fn keep(home: &Path, path: &Path, name: &str) -> Result<Attachment, String> {
 fn keep_image(home: &Path, content: &[u8], name: &str) -> Result<Attachment, String> {
     let kept = told(home, uploads::image(home, content))?;
     Ok(Attachment { id: word(&kept["sha256_16"]), name: name.to_owned(), is_image: true })
+}
+
+/// Keep a message that is too long as a file that goes with it. What stays begins as it did, which gives the chat its title.
+pub fn shorten(home: &Path, text: &str) -> Answer {
+    const TITLE: usize = 80;
+    let kept = told(home, uploads::attach(home, Some(uploads::MESSAGE), None, text.trim().as_bytes()))?;
+    let first = text.lines().map(|line| line.trim_start_matches('#').trim()).find(|line| !line.is_empty()).unwrap_or_default();
+    let title: String = first.chars().take(TITLE).collect();
+    let now = format!("{title}\n\n{}", texts(home).get("long_message"));
+    let file = Attachment { id: word(&kept["sha256_16"]), name: word(&kept["nombre"]), is_image: false };
+    Ok(Reply::Shortened { was: text.to_owned(), now, file })
 }
 
 /// Keep the image in the clipboard, if there is one.

@@ -658,6 +658,11 @@ impl Window {
                 refused.extend(trouble.map(|key| self.texts.get(key).to_owned()));
                 self.notice = Some(refused.join("\n")).filter(|refused| !refused.is_empty());
             }
+            (Ok(Reply::Shortened { was, now, file }), About::Draft(place)) => {
+                self.drafts.entry(place).or_default().shorten(&was, &now, file);
+                self.notice = None;
+                self.say(self.texts.get("long_message_done"));
+            }
             (Ok(Reply::Folder(folder)), About::Draft(place)) => {
                 self.kept.keep_folder(&place.0, &folder);
                 self.drafts.entry(place).or_default().folder = Some(folder);
@@ -1495,6 +1500,7 @@ impl Window {
         let before = (draft.mode(), draft.choice());
         let act = composer.show(ui, draft);
         let now = (draft.mode(), draft.choice());
+        let too_long = draft.too_long();
         // Whoever the user chooses is the one of the next chats too, and to leave it to Chorastra forgets them. Another way of
         // working has its own.
         let is_chosen = now.0 == before.0 && now.1 != before.1;
@@ -1508,6 +1514,9 @@ impl Window {
                 let project = project.to_owned();
                 self.act(About::Other, move |home| acts::prefer(home, &project, mode, choice));
             }
+        }
+        if let Some(text) = too_long {
+            self.act(About::Draft(place.clone()), move |home| acts::shorten(home, &text));
         }
         let draft = self.drafts.entry(place.clone()).or_default();
         match act {

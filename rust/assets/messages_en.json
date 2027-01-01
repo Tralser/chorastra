@@ -3416,5 +3416,8 @@
   "voices_unpacking": "The voices are almost ready…",
   "voices_ready": "The natural voices are ready. Choose Read aloud in the menu of an answer.",
   "voices_not_removed": "The voices could not be removed. Stop what is being read and try again.",
-  "voices_remove": "Remove them"
+  "voices_remove": "Remove them",
+  "long_message": "My whole message is in the attached file message.md. Read it to the end and do what it asks.",
+  "long_message_kept": "Your long message, in the whole chat",
+  "long_message_done": "Your message was very long, so it now goes as an attached file."
 }

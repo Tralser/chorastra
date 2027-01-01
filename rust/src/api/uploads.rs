@@ -20,6 +20,8 @@ use crate::text;
 const MAX_IMAGE_BYTES: usize = 5_000_000;
 const MAX_ATTACHMENT_BYTES: usize = 200_000;
 const MAX_NAME_CHARACTERS: usize = 120;
+/// The name of a message that was too long to be one, and is kept as a file.
+pub const MESSAGE: &str = "message.md";
 
 const ATTACH_SECRETS: [(&str, &str); 5] = [
     ("secret_pem", r"-----BEGIN [^\r\n]*PRIVATE KEY"),
@@ -72,6 +74,12 @@ pub fn attach(home: &Path, name: Option<&str>, project_name: Option<&str>, body:
         payload["conocimiento"] = add_to_knowledge(home, proj, &folder.join(&saved_name), body, texts)?;
     }
     Ok(payload)
+}
+
+/// Whether an attached file is what the user wrote, and not something to consult.
+pub fn is_message(home: &Path, file: &str) -> bool {
+    let file = Path::new(file);
+    file.file_name().is_some_and(|name| name == MESSAGE) && file.ancestors().nth(2) == Some(&home.join("adjuntos"))
 }
 
 fn validate_name(name: &str, texts: &Texts) -> Result<(), String> {

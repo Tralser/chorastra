@@ -14,6 +14,7 @@ use super::ask_audit::Audit;
 use super::ask_context::{self, Gathered};
 use super::ask_estimate::{self, BreakdownRow};
 use super::{model_name, print, show};
+use crate::api::uploads;
 use crate::chats::is_name;
 use crate::connections::{self, Connection};
 use crate::memory;
@@ -506,7 +507,9 @@ fn ask_checked(
             notes.add(text, Tone::Muted);
         }
     }
-    let is_eased = args.effort.is_none() && !gathered.text.is_empty() && providers.iter().any(|p| p.commercial);
+    // A file to consult needs less thought. One that is the message itself needs what any message does.
+    let is_message = args.files.iter().any(|file| uploads::is_message(home, file));
+    let is_eased = args.effort.is_none() && !gathered.text.is_empty() && !is_message && providers.iter().any(|p| p.commercial);
     let effort = if is_eased {
         let usual = settings.get("context_effort").map_or(Some("low"), Value::as_str);
         let Some(usual) = usual.filter(|effort| EFFORTS.contains(effort)) else {

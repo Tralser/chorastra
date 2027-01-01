@@ -914,7 +914,13 @@ impl Composer<'_> {
         };
         said.extend(terms.left_out.iter().enumerate().map(out));
         const FILES: usize = 1000;
-        said.extend(draft.attached.iter().enumerate().map(|(at, one)| (FILES + at, one.name.clone())));
+        said.extend(
+            draft
+                .attached
+                .iter()
+                .enumerate()
+                .map(|(at, one)| (FILES + at, if one.is_message() { texts.get("long_message_kept").to_owned() } else { one.name.clone() })),
+        );
         if said.is_empty() {
             return;
         }
