@@ -11,6 +11,7 @@ use crate::connections::{self, Connection};
 use crate::db::{Cell, Db};
 use crate::json::{from_cell, is_set};
 use crate::outcome::{Answer, OrUnexpected, Stop, py_repr_str};
+use crate::send::codex;
 use crate::send::files::{Rules, real};
 use crate::session::Session;
 use crate::text::{is_space, median};
@@ -29,14 +30,15 @@ pub struct Provider {
     pub family: Option<&'static str>,
     /// Providers of the same client share the account and its plan.
     pub account: String,
-    pub models: &'static [&'static str],
+    pub models: Vec<String>,
     pub max_chars: Option<i64>,
     pub client: Option<&'static str>,
 }
 
 impl Provider {
-    fn paid(name: &str, client: &'static str, vision: bool, family: Option<&'static str>, models: &'static [&'static str]) -> Self {
+    fn paid(name: &str, client: &'static str, vision: bool, family: Option<&'static str>, models: &[&str]) -> Self {
         let max_chars = (client == "agy").then_some(24_000);
+        let models = models.iter().map(|model| (*model).to_owned()).collect();
         Provider { name: name.into(), commercial: true, vision, family, account: client.into(), models, max_chars, client: Some(client) }
     }
 
@@ -53,7 +55,7 @@ impl Provider {
 
     /// One without an account: a model on this computer or a simulated one.
     pub fn unpaid(name: &str, vision: bool) -> Self {
-        let (family, models, max_chars, client) = (None, &[][..], None, None);
+        let (family, models, max_chars, client) = (None, Vec::new(), None, None);
         Provider { name: name.into(), commercial: false, vision, family, account: name.into(), models, max_chars, client }
     }
 }
@@ -66,7 +68,7 @@ pub fn providers(session: &Session, home: &Path) -> Option<Vec<Provider>> {
 /// Checked version of `providers` that refuses invalid `protected_paths.json` schemas.
 pub fn providers_checked(session: &Session, home: &Path) -> Answer<Vec<Provider>> {
     let mut out = vec![
-        Provider::paid("codex", "codex", true, None, &[]),
+        Provider { models: codex::models(), ..Provider::paid("codex", "codex", true, None, &[]) },
         Provider::paid("agy", "agy", false, Some("Gemini Models"), &["gemini-4-carbon", "gemini-4-hydrogen", "gemini-4-neon"]),
         Provider::paid("agy-claude", "agy", false, Some("Claude and GPT models"), &["claude-opus-5-5", "claude-sonnet-5-5"]),
         Provider::paid("claude", "claude", true, None, &["sonnet", "opus", "haiku"]),

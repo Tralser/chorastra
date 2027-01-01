@@ -38,7 +38,7 @@ fn check(known: &[Provider], project: &str, mode: &str, choice: &Value) -> Optio
     holds(mode != "agente" || providers.iter().all(|one| !one.commercial || ["agy", "claude", "codex"].contains(&one.name.as_str())))?;
     let text = |field: &str| choice.get(field).map_or(Some(""), Value::as_str);
     let (model, auditor, auditor_model) = (text("model")?, text("auditor")?, text("auditor_model")?);
-    let has = |provider: &Provider, model: &str| model.is_empty() || provider.models.contains(&model);
+    let has = |provider: &Provider, model: &str| model.is_empty() || provider.models.iter().any(|one| one == model);
     holds(model.is_empty() || matches!(mode, "chat" | "audit" | "agente") && providers.len() == 1 && has(providers[0], model))?;
     if mode != "audit" {
         return holds(auditor.is_empty() && auditor_model.is_empty());

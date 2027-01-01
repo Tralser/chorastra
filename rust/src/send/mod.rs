@@ -4,7 +4,7 @@
 pub mod antigravity;
 pub mod checks;
 pub mod client;
-mod codex;
+pub mod codex;
 mod failure;
 pub mod fake;
 pub mod files;

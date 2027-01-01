@@ -332,7 +332,7 @@ mod tests {
             commercial: true,
             vision: true,
             max_chars: None,
-            models: &[],
+            models: Vec::new(),
         };
         assert!(matches!(around.check_self_with(&home, &codex, false, true, &mut |_| Some("YES".into())), Err(Stop::Refuse(_))));
         assert!(matches!(around.check_self_with(&home, &codex, true, false, &mut |_| Some("YES".into())), Err(Stop::Refuse(_))));

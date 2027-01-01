@@ -1,9 +1,11 @@
 //! What Codex says about its plan. Its own server answers it, without a model or tokens.
 
 use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::channel;
-use std::time::{Duration, Instant};
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Map, Value, json};
 
@@ -125,9 +127,41 @@ fn readings(answer: &Value) -> Vec<Reading> {
     limits.iter().flat_map(limit).flatten().collect()
 }
 
+/// The models that Codex offers to choose, the best one first. Its client keeps the list and renews it by itself; without one, it
+/// decides which model answers.
+pub fn models() -> Vec<String> {
+    type Kept = Option<(PathBuf, SystemTime, Vec<String>)>;
+    static KEPT: Mutex<Kept> = Mutex::new(None);
+    let Some(list) = crate::bring::place("CODEX_HOME", ".codex").map(|codex| codex.join("models_cache.json")) else { return Vec::new() };
+    let Ok(at) = list.metadata().and_then(|about| about.modified()) else { return Vec::new() };
+    let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((_, _, names)) = kept.as_ref().filter(|(of, was, _)| *of == list && *was == at) {
+        return names.clone();
+    }
+    let names = std::fs::read(&list).ok().and_then(|raw| serde_json::from_slice(&raw).ok()).map(|all| offered(&all)).unwrap_or_default();
+    *kept = Some((list, at, names.clone()));
+    names
+}
+
+/// The ones that its own menu shows, in its order.
+fn offered(all: &Value) -> Vec<String> {
+    let is_name = |name: &&str| !name.starts_with('-') && name.chars().all(|ch| ch.is_ascii_alphanumeric() || "._-".contains(ch));
+    let mut shown: Vec<&Value> = all["models"].as_array().into_iter().flatten().filter(|model| model["visibility"] == "list").collect();
+    shown.sort_by_key(|model| model["priority"].as_i64().unwrap_or(i64::MAX));
+    shown.iter().filter_map(|model| model["slug"].as_str()).filter(is_name).map(str::to_owned).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_models_to_choose_are_those_of_its_menu() {
+        let model = |slug: &str, seen: &str, priority: i64| json!({"slug": slug, "visibility": seen, "priority": priority});
+        let all = json!({"models": [model("gpt-sol", "list", 3), model("gpt-astra", "list", 1), model("review", "hide", 2), model("-c", "list", 4)]});
+        assert_eq!(offered(&all), ["gpt-astra", "gpt-sol"]);
+        assert!(offered(&json!({"models": "?"})).is_empty() && offered(&Value::Null).is_empty());
+    }
 
     #[test]
     fn every_limit_has_its_windows() {

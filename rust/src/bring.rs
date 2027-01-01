@@ -62,7 +62,7 @@ struct Said {
 }
 
 /// Where a client keeps its things, unless the user has moved them.
-fn place(named: &str, usual: &str) -> Option<PathBuf> {
+pub fn place(named: &str, usual: &str) -> Option<PathBuf> {
     let named = std::env::var_os(named).filter(|named| !named.is_empty()).map(PathBuf::from);
     named.or_else(|| Some(std::env::home_dir()?.join(usual)))
 }
