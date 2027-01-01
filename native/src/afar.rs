@@ -3,7 +3,7 @@
 //! Any phone of the user can look, ask, and put its chats in order. Setting agents to work and changing the files of a folder needs
 //! a leave that is given on this computer, for each phone.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -14,6 +14,7 @@ use crate::agenda;
 use crate::agent::deal::Mark;
 use crate::composer::{self, Draft};
 use crate::config;
+use crate::connections::{self, Connection};
 use crate::data::{Answer, Chat, Deal, Far, Later, Need, Plan, Shown, State, Steps, Turn, Voice};
 use crate::kept::Kept;
 use crate::messages::Texts;
@@ -33,7 +34,10 @@ const LINES_OF_FILE: usize = 600;
 const LINES_MAX: usize = 3000;
 /// The turns that are heard. A longer song takes too long to arrive.
 const SUNG: usize = 48;
-/// What a phone may ask for without the leave of this computer. The rest is in `DIRECTS`.
+/// The bytes of a picture that travels as it is, and the side of the ones that are made smaller.
+const SEEN_MAX: usize = 1_500_000;
+const SEEN_SIDE: u32 = 1000;
+/// What a phone may only ask for with the leave of this computer.
 const DIRECTS: [&str; 6] = ["approve", "run", "apply", "discard", "test", "undo"];
 
 /// The tests that a phone asked for: nothing while they run, and then why they could not, and whether a yes is all they need.
@@ -69,6 +73,12 @@ impl Desk {
             })
         });
         let chats: Vec<Value> = chats.collect();
+        let projects: BTreeSet<&str> = shown.chats.iter().map(|chat| chat.project.as_str()).collect();
+        let programs = projects.into_iter().filter_map(|project| {
+            let own = connections::list(&self.far.home, project).ok().filter(|own| !own.is_empty())?;
+            Some((project.to_owned(), own.iter().map(Connection::record).collect()))
+        });
+        let programs: Map<String, Value> = programs.collect();
         let waiting = shown.today.waiting.iter().map(|one| {
             json!({
                 "project": one.place.0, "session": one.place.1, "task": one.task, "text": one.text, "about": agenda::about(texts, &one.need),
@@ -85,7 +95,7 @@ impl Desk {
         let advice = quotas::advice(texts, &shown.voices, now).into_iter().map(|(said, _)| said);
         json!({
             "computer": computer, "addresses": places.iter().map(Ipv4Addr::to_string).collect::<Vec<_>>(), "ready": shown.is_read,
-            "does": 2, "directs": directs, "chats": chats, "folders": folders, "waiting": waiting.collect::<Vec<_>>(),
+            "does": 2, "directs": directs, "chats": chats, "folders": folders, "programs": programs, "waiting": waiting.collect::<Vec<_>>(),
             "working": working.collect::<Vec<_>>(), "later": later.collect::<Vec<_>>(), "whens": whens.collect::<Vec<_>>(),
             "voices": shown.voices.iter().map(|voice| told_voice(texts, voice, now)).collect::<Vec<_>>(),
             "days": days.collect::<Vec<_>>(), "advice": advice.collect::<Vec<_>>(),
@@ -109,8 +119,9 @@ impl Desk {
             "song" => return self.song(project, session),
             "find" => acts::find(home, first(word("words"), 200)),
             "elsewhere" => acts::elsewhere(home),
-            "ask" => return self.ask(asked),
+            "ask" => return self.ask(asked, directs),
             "picture" => return self.picture(word("content")),
+            "see" => return self.see(project, session, word("picture")),
             "stop" => return self.stop(project, session, word("turn")),
             "settle" => acts::settle(home, asked["id"].as_i64().unwrap_or_default(), asked["wanted"] == true, &self.far.later),
             "bring" => acts::bring(home, project, word("id")),
@@ -184,7 +195,7 @@ impl Desk {
         Ok(json!({"wav": content, "beat": song::beat(columns), "columns": columns}))
     }
 
-    fn ask(&self, asked: &Value) -> Result<Value, String> {
+    fn ask(&self, asked: &Value, directs: bool) -> Result<Value, String> {
         let (texts, shown) = (self.texts(), self.far.shown());
         let word = |name: &str| asked[name].as_str().unwrap_or_default().trim().to_owned();
         let (text, project) = (word("text"), word("project"));
@@ -196,6 +207,11 @@ impl Desk {
             return Err(texts.get("phone_no_chat").to_owned());
         }
         let session = if asked_in.is_empty() { crate::window::new_chat(&project, &shown) } else { asked_in };
+        let programs: Vec<&str> = asked["programs"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let programs = connections::named_in(&self.far.home, &project, &programs, texts)?;
+        if !directs && programs.iter().any(|one| one.changes) {
+            return Err(texts.get("phone_only_asks").to_owned());
+        }
         let to: Vec<String> = asked["to"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_owned).collect();
         if to.len() > 3 || !to.iter().all(|name| shown.voices.iter().any(|voice| voice.name == *name)) {
             return Err(texts.get("phone_unknown").to_owned());
@@ -218,6 +234,7 @@ impl Desk {
         }
         draft.text = text;
         draft.is_deal = asked["deal"] == true;
+        draft.terms.connections = programs.into_iter().map(|one| one.name).collect();
         let pictures = asked["pictures"].as_array().into_iter().flatten().filter_map(Value::as_str);
         let is_kept = |id: &&str| id.len() == 16 && id.bytes().all(|byte| byte.is_ascii_hexdigit());
         let name = texts.get("phone_picture");
@@ -240,6 +257,16 @@ impl Desk {
         let content = from_base64(content).ok_or_else(|| self.texts().get("phone_unknown"))?;
         let kept = crate::api::uploads::image(&self.far.home, &content).map_err(|error| error.why(self.texts()))?;
         Ok(json!({"picture": kept["sha256_16"]}))
+    }
+
+    /// A picture that went with a question of that chat. A phone cannot name any other file.
+    fn see(&self, project: &str, session: &str, print: &str) -> Result<Value, String> {
+        let turns = self.far.turns(project, session, &mut Steps::new())?;
+        let kept = turns.iter().flat_map(|turn| &turn.sent.pictures).find(|picture| picture["sha256_16"] == print);
+        let picture = images::read_stored_ref(&self.far.home, kept.ok_or_else(|| self.texts().get("phone_unknown"))?)?;
+        let raw = picture.verify_current(&self.far.home)?;
+        let raw = smaller(raw).ok_or_else(|| self.texts().get("phone_picture_big"))?;
+        Ok(json!({"picture": images::to_base64(&raw)}))
     }
 
     /// Only what is working in that chat, so a phone cannot name anything else.
@@ -292,6 +319,17 @@ impl Desk {
         });
         Ok(json!({"done": true}))
     }
+}
+
+/// A picture that travels soon: one of a screen is made smaller. Nothing when it is too big and has another format.
+fn smaller(raw: Vec<u8>) -> Option<Vec<u8>> {
+    if raw.len() <= SEEN_MAX {
+        return Some(raw);
+    }
+    let mut out = Vec::new();
+    let small = image::load_from_memory(&raw).ok()?.thumbnail(SEEN_SIDE, SEEN_SIDE);
+    small.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).ok()?;
+    Some(out)
 }
 
 /// The picture that a phone writes with letters and digits, or nothing when they are not well written.
@@ -436,8 +474,9 @@ fn told_deal(deal: &Deal) -> Value {
 
 fn told_turn(texts: &Texts, turn: &Turn) -> Value {
     let proposals = turn.proposals.iter().map(|one| json!({"id": one.id, "text": one.text, "kept": one.is_kept}));
+    let pictures = turn.sent.pictures.iter().filter_map(|picture| picture["sha256_16"].as_str());
     json!({
-        "id": turn.id, "at": turn.at, "asked": first(&turn.asked, SAID_MAX), "question": turn.is_question, "agent": turn.is_agent,
+        "id": turn.id, "at": turn.at, "asked": first(&turn.asked, SAID_MAX), "pictures": pictures.collect::<Vec<_>>(), "question": turn.is_question, "agent": turn.is_agent,
         "proposal": turn.is_proposal, "fate": turn.fate.map(|key| texts.get(key)), "duel": turn.duel, "step": turn.step,
         "plan": turn.plan.as_ref().map(told_plan), "deal": turn.deal.as_ref().map(told_deal), "own": turn.step.is_none() && turn.review.is_none(),
         "proposals": proposals.collect::<Vec<_>>(),
@@ -519,6 +558,18 @@ mod tests {
             assert_eq!(when_of(&told_when(&when)), Some(when));
         }
         assert_eq!(when_of(&Value::Null), None);
+    }
+
+    #[test]
+    fn a_big_picture_is_made_smaller() {
+        assert_eq!(smaller(vec![7; 10]), Some(vec![7; 10]));
+        assert_eq!(smaller(vec![7; SEEN_MAX + 1]), None);
+        let noise = image::RgbImage::from_fn(1200, 900, |x, y| image::Rgb([x * y, x * 7 + y * 13, x ^ y].map(|n| (n * 31 % 251) as u8)));
+        let mut raw = Vec::new();
+        noise.write_to(&mut std::io::Cursor::new(&mut raw), image::ImageFormat::Png).unwrap();
+        raw.resize(raw.len().max(SEEN_MAX + 1), 0);
+        let small = image::load_from_memory(&smaller(raw).unwrap()).unwrap();
+        assert_eq!((small.width(), small.height()), (1000, 750));
     }
 
     #[test]

@@ -49,6 +49,8 @@ final class Composer {
         /** Nobody chosen is Chorastra's own choice. */
         private final Set<String> to = new LinkedHashSet<>();
         private boolean isDeal;
+        /** The programs of the computer that the answer can use. */
+        private final Set<String> programs = new LinkedHashSet<>();
         private final List<Picture> pictures = new ArrayList<>();
     }
 
@@ -140,6 +142,14 @@ final class Composer {
         return voice.optBoolean("can") && (!draft.mode.equals(AGENT) || voice.optBoolean("agent"));
     }
 
+    /** The programs that this message can take. Two agents would get in the way of each other there. */
+    private List<JSONObject> programs() {
+        JSONObject day = main.day(computer);
+        JSONObject all = day == null ? null : day.optJSONObject("programs");
+        boolean isDuel = draft.mode.equals(AGENT) && draft.to.size() > 1;
+        return all == null || isDuel || draft.mode.equals(PLAN) ? List.of() : DayPage.list(all, place.project());
+    }
+
     private int most() {
         return draft.mode.isEmpty() || draft.mode.equals(PLAN) ? 1 : VOICES_MAX;
     }
@@ -151,7 +161,8 @@ final class Composer {
         if (main.day(computer) != null) {
             draft.to.removeIf(name -> can.stream().noneMatch(voice -> voice.optString("name").equals(name)));
         }
-        StringBuilder print = new StringBuilder(draft.mode + draft.to + draft.isDeal);
+        List<JSONObject> programs = programs();
+        StringBuilder print = new StringBuilder(draft.mode + draft.to + draft.isDeal + draft.programs + programs);
         can.forEach(voice -> print.append('|').append(voice.optString("name")));
         if (options.getChildCount() > 0 && known.contentEquals(print)) {
             return;
@@ -160,11 +171,12 @@ final class Composer {
         options.removeAllViews();
         if (!draft.mode.isEmpty()) {
             int name = draft.mode.equals(COUNCIL) ? R.string.way_council : draft.mode.equals(PLAN) ? R.string.way_plan : R.string.way_agent;
-            TextView mode = look.chip(main, main.getString(name) + "  ×", false, view -> begin(""));
-            mode.setTextColor(look.star);
-            mode.setContentDescription(main.getString(R.string.leave_way, main.getString(name)));
-            mode.setBackground(look.plate(0, look.star, 22));
-            options.addView(mode, look.small(10));
+            leaving(main.getString(name), main.getString(name), view -> begin(""));
+        }
+        for (JSONObject program : programs) {
+            if (draft.programs.contains(program.optString("name"))) {
+                leaving(level(program), program.optString("label"), view -> take(program));
+            }
         }
         if (!draft.mode.equals(COUNCIL)) {
             options.addView(look.chip(main, main.getString(R.string.auto), draft.to.isEmpty(), view -> {
@@ -184,6 +196,28 @@ final class Composer {
             options.addView(deal, look.small(6));
         }
         tell(!can.isEmpty() || main.day(computer) == null ? null : main.getString(R.string.nobody, computer.called));
+    }
+
+    /** What the message has of its own, which goes away when it is pressed. */
+    private void leaving(String said, String name, View.OnClickListener leave) {
+        TextView chip = look.chip(main, said + "  ×", false, leave);
+        chip.setTextColor(look.star);
+        chip.setContentDescription(main.getString(R.string.leave_way, name));
+        chip.setBackground(look.plate(0, look.star, 22));
+        options.addView(chip, look.small(10));
+    }
+
+    private String level(JSONObject program) {
+        return main.getString(program.optBoolean("changes") ? R.string.program_changes : R.string.program_looks, program.optString("label"));
+    }
+
+    /** Take a program with the message, or leave it. */
+    private void take(JSONObject program) {
+        String name = program.optString("name");
+        if (!draft.programs.remove(name)) {
+            draft.programs.add(name);
+        }
+        showOptions();
     }
 
     private void choose(String name) {
@@ -227,6 +261,11 @@ final class Composer {
         if (draft.mode.isEmpty() || draft.mode.equals(COUNCIL)) {
             sheet.choice(Icon.IMAGE, main.getString(R.string.picture), null, main::pickPicture);
             sheet.choice(Icon.CAMERA, main.getString(R.string.photo), main.getString(R.string.photo_about), main::takePicture);
+        }
+        for (JSONObject program : programs()) {
+            if (!draft.programs.contains(program.optString("name"))) {
+                sheet.choice(Icon.PLUG, level(program), main.getString(R.string.program_about), () -> take(program));
+            }
         }
         sheet.choice(Icon.CHORD, main.getString(R.string.way_council), main.getString(R.string.way_council_about), () -> begin(COUNCIL));
         sheet.choice(Icon.STEPS, main.getString(R.string.way_plan), main.getString(R.string.way_plan_about), () -> begin(PLAN));
@@ -343,6 +382,9 @@ final class Composer {
         Main.with(asked, "pictures", ids);
         Main.with(asked, "mode", draft.mode.equals(AGENT) && draft.to.size() > 1 ? "duel" : draft.mode);
         Main.with(asked, "deal", draft.isDeal && draft.to.size() < 2);
+        JSONArray programs = new JSONArray();
+        programs().stream().map(one -> one.optString("name")).filter(draft.programs::contains).forEach(programs::put);
+        Main.with(asked, "programs", programs);
         if (when != null) {
             Main.with(asked, "when", when);
         }

@@ -84,6 +84,7 @@
     <string name="picture">A picture of the phone</string>
     <string name="photo">Take a photo</string>
     <string name="photo_about">An error on a screen, a sheet of paper. It is not kept in the gallery.</string>
+    <string name="sent_picture">Picture that went with the message</string>
     <string name="remove_picture">Remove the picture</string>
     <string name="too_many_pictures">At most %1$d pictures go with a message.</string>
     <string name="not_a_picture">It could not be read as a picture.</string>
@@ -195,4 +196,7 @@
         <item quantity="one">%1$d file changes in %2$s. You can undo it later.</item>
         <item quantity="other">%1$d files change in %2$s. You can undo it later.</item>
     </plurals>
+    <string name="program_changes">%1$s: looks and changes</string>
+    <string name="program_looks">%1$s: only looks</string>
+    <string name="program_about">A program of the computer that the answer can use</string>
 </resources>

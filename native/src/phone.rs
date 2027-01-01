@@ -588,6 +588,17 @@ mod tests {
         for asked in acts.iter().chain(&agents) {
             assert_eq!(told(asked), refused, "{asked}");
         }
+        // One that changes things in a program of the computer is as much as an agent, and one that looks is a question.
+        let keep = |changes: bool| {
+            let one = json!({"name": "toy", "label": "Toy", "command": ["toy"], "changes": changes, "chosen": ["draw"],
+                "tools": [{"name": "draw", "title": "", "size": 9, "reads": true}]});
+            std::fs::write(place.home.join("connections.json"), json!({"general": [one]}).to_string()).unwrap();
+        };
+        let program = |number: &str| json!({"do": "ask", "project": "general", "text": "hi", "to": ["nobody"], "programs": ["toy"], "number": number});
+        keep(true);
+        assert_eq!(told(&program("a")), refused);
+        keep(false);
+        assert!(!["", refused].contains(&told(&program("b")).as_str()));
         place.phones.allow(&key.name(), true);
         // Now it is told why that work cannot be done, and no folder means no agent.
         for asked in &acts {
@@ -612,6 +623,9 @@ mod tests {
         assert_eq!(kept["picture"].as_str().map(str::len), Some(16), "{kept}");
         assert_eq!(told(&picture), kept);
         assert!(told(b"#!/bin/sh")["error"].is_string());
+        // Only the ones that went in that chat are shown.
+        let see = json!({"do": "see", "project": "a", "session": "b", "picture": kept["picture"]});
+        assert!(ask(&mut open, &see).unwrap()["error"].is_string());
     }
 
     #[test]

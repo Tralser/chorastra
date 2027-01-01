@@ -10,6 +10,7 @@ import android.util.Base64;
 import android.util.Size;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.util.function.Consumer;
 
 /** The pictures that go with a question. They are made smaller here, and only the computer of the user gets them. */
@@ -58,6 +59,20 @@ final class Pictures {
         if (photo != null) {
             main.getContentResolver().delete(photo, null, null);
             photo = null;
+        }
+    }
+
+    /** A picture that came from the computer, no longer than `side`, or null. */
+    static Bitmap open(String content, int side) {
+        try {
+            ByteBuffer raw = ByteBuffer.wrap(Base64.decode(content, Base64.NO_WRAP));
+            return ImageDecoder.decodeBitmap(ImageDecoder.createSource(raw), (decoder, info, source) -> {
+                Size size = info.getSize();
+                double part = Math.min(1, (double) side / Math.max(size.getWidth(), size.getHeight()));
+                decoder.setTargetSize(Math.max(1, (int) (size.getWidth() * part)), Math.max(1, (int) (size.getHeight() * part)));
+            });
+        } catch (IOException | RuntimeException notOne) {
+            return null;
         }
     }
 

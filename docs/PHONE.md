@@ -27,7 +27,9 @@ whoever runs it before you connect a phone.
 - Ask as soon as it opens, in a new chat or in one that you had. Choose who answers, or leave it to Chorastra, and stop an answer.
 - Ask several at once in a council, or for a plan in steps. Send a message later, at an hour or when a quota comes back.
 - Send a picture of the phone or a photo that you take then. From another app, share a text or an image, or select some words, and
-  ask about it.
+  ask about it. The pictures stay in the chat; press one to see it whole.
+- Let the answer use a program of the computer that its project already has, such as Roblox Studio: it is under **+**. One that can
+  change things needs the leave below.
 - Get the answer in a notice, also with the app closed, and reply from that notice.
 - Get the answer of what you asked at the computer, when it was still at work the last time you looked at the app.
 - Find a chat by any word said in it, pin it, rename it, put it away, or bring one from Codex or Claude Code.
@@ -43,6 +45,7 @@ A phone that you connect can ask and look. To direct agents from it, tick **It d
 **Settings → Chorastra → From your phone**. Then it can also:
 
 - Send an agent to the folder that its project already has, and agree before on what is right.
+- Let an answer change things in a program of the computer, if you allowed that in **Project → Connections**.
 - Approve the plan of an agent, or run the steps of a plan.
 - Read each change line by line, with the tests and with what clashes with another agent, and then test, apply, discard or undo it.
 

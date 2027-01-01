@@ -1,5 +1,6 @@
 package io.github.tralser.chorastra;
 
+import android.graphics.Bitmap;
 import android.text.TextUtils;
 import android.view.View;
 import android.view.ViewGroup;
@@ -8,6 +9,7 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.Consumer;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
@@ -151,6 +153,18 @@ final class ChatPage implements Main.Page {
             }
         }
         ChatsPage.manage(main, computer, chat);
+    }
+
+    /** A picture that went with a question of this chat, no longer than `side`, or null. */
+    void see(String picture, int side, Consumer<Bitmap> done) {
+        JSONObject asked = Main.with(Main.with(Main.asked("see"), "project", project), "session", session);
+        main.line(computer).ask(Main.with(asked, "picture", picture), answer -> {
+            String content = answer == null ? "" : answer.optString("picture");
+            new Thread(() -> {
+                Bitmap opened = Pictures.open(content, side);
+                main.runOnUiThread(() -> done.accept(opened));
+            }).start();
+        });
     }
 
     private void listen() {

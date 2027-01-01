@@ -3,12 +3,16 @@ package io.github.tralser.chorastra;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Intent;
+import android.app.Dialog;
+import android.graphics.Bitmap;
 import android.text.format.DateUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -31,11 +35,65 @@ final class Turns {
     /** The checks and the steps that the user takes out, which stay out when the turn is drawn again. */
     private final Map<String, Set<Integer>> left = new HashMap<>();
 
+    /** The side of a picture that is seen whole. */
+    private static final int WHOLE = 2000;
+    /** The pictures that arrived, null when one cannot be seen, and where the others are going to be. */
+    private final Map<String, Bitmap> seen = new HashMap<>();
+    private final Map<String, List<ImageView>> waiting = new HashMap<>();
+
     Turns(ChatPage page, Singer singer) {
         this.page = page;
         this.singer = singer;
         main = page.main();
         look = main.look;
+    }
+
+    /** What went with the question. Each one is asked for once, and the turn can be drawn again meanwhile. */
+    private void pictures(LinearLayout all, JSONArray names) {
+        if (names == null || names.length() == 0) {
+            return;
+        }
+        LinearLayout row = new LinearLayout(main);
+        LinearLayout.LayoutParams right = look.place(ViewGroup.LayoutParams.WRAP_CONTENT, 0, 0, 0, 0, 6);
+        right.gravity = Gravity.END;
+        all.addView(row, right);
+        for (int at = 0; at < names.length(); at++) {
+            String name = names.optString(at);
+            ImageView view = new ImageView(main);
+            view.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            view.setBackground(look.plate(look.surface, 0, 14));
+            view.setClipToOutline(true);
+            view.setContentDescription(main.getString(R.string.sent_picture));
+            LinearLayout.LayoutParams room = new LinearLayout.LayoutParams(look.dp(84), look.dp(84));
+            room.setMargins(look.dp(6), 0, 0, 0);
+            Look.press(view, pressed -> page.see(name, WHOLE, this::whole));
+            row.addView(view, room);
+            if (seen.containsKey(name)) {
+                view.setImageBitmap(seen.get(name));
+                continue;
+            }
+            waiting.computeIfAbsent(name, any -> new ArrayList<>()).add(view);
+            if (waiting.get(name).size() == 1) {
+                page.see(name, 2 * look.dp(84), picture -> {
+                    seen.put(name, picture);
+                    waiting.remove(name).forEach(one -> one.setImageBitmap(picture));
+                });
+            }
+        }
+    }
+
+    /** A picture over the whole screen, until it is pressed. */
+    private void whole(Bitmap picture) {
+        if (picture == null || main.isFinishing()) {
+            return;
+        }
+        Dialog dialog = new Dialog(main, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
+        ImageView view = new ImageView(main);
+        view.setImageBitmap(picture);
+        view.setContentDescription(main.getString(R.string.sent_picture));
+        Look.press(view, pressed -> dialog.dismiss());
+        dialog.setContentView(view);
+        dialog.show();
     }
 
     View draw(JSONObject turn) {
@@ -48,6 +106,7 @@ final class Turns {
             LinearLayout.LayoutParams right = look.place(ViewGroup.LayoutParams.WRAP_CONTENT, 0, 44, 18, 0, 6);
             right.gravity = Gravity.END;
             all.addView(asked, right);
+            pictures(all, turn.optJSONArray("pictures"));
         }
         for (JSONObject answer : DayPage.list(turn, "answers")) {
             answer(all, turn, answer);

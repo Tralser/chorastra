@@ -112,7 +112,7 @@ final class Prose {
                 out.append(found.group(1));
                 mark(out, from, new TypefaceSpan("monospace"), new RelativeSizeSpan(0.9f), new BackgroundColorSpan(look.side));
             } else if (found.group(2) != null) {
-                out.append(found.group(2));
+                inside(out, found.group(2), look);
                 mark(out, from, new StyleSpan(Typeface.BOLD));
             } else {
                 out.append(found.group(3)).append(" (").append(found.group(4)).append(")");

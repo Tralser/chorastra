@@ -83,6 +83,7 @@
     <string name="picture">Una imagen del móvil</string>
     <string name="photo">Hacer una foto</string>
     <string name="photo_about">Un error en una pantalla, una hoja de papel. No se queda en la galería.</string>
+    <string name="sent_picture">Imagen que iba con el mensaje</string>
     <string name="remove_picture">Quitar la imagen</string>
     <string name="too_many_pictures">Con un mensaje van como mucho %1$d imágenes.</string>
     <string name="not_a_picture">No se pudo leer como imagen.</string>
@@ -200,4 +201,7 @@
         <item quantity="many">Cambian %1$d archivos en %2$s. Después puedes deshacerlo.</item>
         <item quantity="other">Cambian %1$d archivos en %2$s. Después puedes deshacerlo.</item>
     </plurals>
+    <string name="program_changes">%1$s: mira y cambia</string>
+    <string name="program_looks">%1$s: solo mira</string>
+    <string name="program_about">Un programa del ordenador que la respuesta puede usar</string>
 </resources>
