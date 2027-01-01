@@ -653,7 +653,8 @@ mod tests {
     #[test]
     fn a_brief_is_told_in_the_language_of_the_user_without_what_is_empty() {
         let shown = Shown::default();
-        let view = View { sky: &look::SKIES[0], texts: Texts::of("en"), shown: &shown, locals: &[], project: "", phones: None };
+        let view =
+            View { sky: &look::SKIES[0], texts: Texts::of("en"), shown: &shown, locals: &[], project: "", phones: None, can_hear: false };
         let brief = told(&view, "## Objetivo\nGrow\n\n## Decisiones\n\n\n## Pendiente\n- Water\n## Mine\nx");
         assert_eq!(filled(&brief), "## Goal\nGrow\n\n## Pending\n- Water\n\n## Mine\nx");
         assert!(filled(&told(&view, "## Objetivo\n\n## Hecho\n")).is_empty());
@@ -673,7 +674,8 @@ mod tests {
         let ctx = Context::default();
         look::letters(&ctx);
         let shown = Shown::default();
-        let view = View { sky: &look::SKIES[0], texts: Texts::of("en"), shown: &shown, locals: &[], project: "", phones: None };
+        let view =
+            View { sky: &look::SKIES[0], texts: Texts::of("en"), shown: &shown, locals: &[], project: "", phones: None, can_hear: false };
         let mut home = Home { folder: Some("beds".into()), ..Home::default() };
         home.check(json!({"status": "nueva", "proposals": [{"n": 1, "type": "crear", "path": "README.md", "reason": "why"}]}));
         assert_eq!(home.zero.chosen(), None);
@@ -687,7 +689,8 @@ mod tests {
         let ctx = Context::default();
         look::letters(&ctx);
         let (shown, chat) = (Shown::default(), Chat { last: 5.0, ..Chat::default() });
-        let view = View { sky: &look::SKIES[0], texts: Texts::of("es"), shown: &shown, locals: &[], project: "", phones: None };
+        let view =
+            View { sky: &look::SKIES[0], texts: Texts::of("es"), shown: &shown, locals: &[], project: "", phones: None, can_hear: false };
         let mut home = Home { folder: Some("beds".into()), ..Home::default() };
         home.land.receive(json!({"portrait": null}));
         home.check(json!({"findings": [{"ok": true, "text": "a"}], "proposals": [{"n": 1, "type": "crear", "path": "x"}]}));

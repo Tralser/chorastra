@@ -1,5 +1,7 @@
 //! The card where a message is written: the way of working, who answers, and what goes with it.
 
+use std::time::Duration;
+
 use eframe::egui::text::LayoutJob;
 use eframe::egui::{
     self, AboveOrBelow, Align, Button, CursorIcon, Frame, Id, Key, KeyboardShortcut, Label, Layout, Margin, Modifiers, PopupCloseBehavior,
@@ -13,10 +15,12 @@ use crate::acts::SCOPES;
 use crate::ahead;
 use crate::connections::Connection;
 use crate::data::Voice;
+use crate::ear;
 use crate::icons::{self, Icon};
 use crate::look::{self, Sky};
 use crate::menus::Menus;
 use crate::score::name_of;
+use crate::settings::size;
 use crate::system;
 
 /// The ways of working, as the program calls them, with their name, when each one is worth it, and what it does.
@@ -202,7 +206,15 @@ impl Composer<'_> {
             draft.stop_editing();
         }
         if let Some((title, preview)) = self.cost {
-            return self.ask_cost(ui, title, preview).map(Act::Spend);
+            return self.ask(ui, title, preview, "confirm_and_spend").map(Act::Spend);
+        }
+        if draft.is_deaf {
+            let sizes = [("size", ear::weight()), ("room", ear::NEEDS)].map(|(name, bytes)| (name, size(self.texts, bytes as f64)));
+            let about = self.texts.with("ear_offer", &sizes.each_ref().map(|(name, size)| (*name, size.as_str())));
+            return self.ask(ui, self.texts.get("ear_dictate"), &about, "ear_download").map(Act::Fetch);
+        }
+        if let ear::State::Fetching(share) = ear::state() {
+            self.fetching(ui, share);
         }
         if let Some(notice) = self.notice {
             ui.add(Label::new(RichText::new(notice).font(look::text(14.5)).color(self.sky.bad)).wrap());
@@ -699,7 +711,60 @@ impl Composer<'_> {
                 act = Some(Act::Choose(system::Wanted::Files));
             }
         }
+        if ear::HAS_EARS && self.microphone(ui) {
+            act = Some(Act::Listen);
+        }
         (act, right - ui.min_rect().left())
+    }
+
+    /// How much of what dictating needs is already here.
+    fn fetching(&self, ui: &mut Ui, share: f32) {
+        ui.ctx().request_repaint_after(Duration::from_millis(250));
+        ui.horizontal(|ui| {
+            let share = format!("{:.0}", share * 100.0);
+            let said = self.texts.with(if share == "100" { "ear_unpacking" } else { "ear_fetching" }, &[("share", &share)]);
+            ui.label(RichText::new(said).font(look::text(14.0)).color(self.sky.muted));
+            if share != "100" && self.quiet(ui, self.texts.get("cancel"), self.sky.ink).clicked() {
+                ear::cancel();
+            }
+        });
+    }
+
+    /// The microphone. While it listens it is a red button that ends it, as loud as what it hears.
+    fn microphone(&self, ui: &mut Ui) -> bool {
+        let (sky, texts, state) = (self.sky, self.texts, ear::state());
+        let is_pressed = ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::D));
+        match state {
+            ear::State::Idle => {
+                let button = icons::button(ui, sky, Icon::Microphone, texts.get("ear_dictate"));
+                button.on_hover_text(texts.get("ear_about")).clicked() || is_pressed
+            }
+            ear::State::Fetching(_) => false,
+            ear::State::Writing => {
+                ui.ctx().request_repaint_after(Duration::from_millis(100));
+                ui.label(RichText::new(texts.get("ear_writing")).font(look::text(14.0)).color(sky.muted));
+                false
+            }
+            ear::State::Listening(since, loud) => {
+                ui.ctx().request_repaint_after(Duration::from_millis(50));
+                let (place, button) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
+                let label = texts.get("ear_finish");
+                button.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, label));
+                let loud = ui.ctx().animate_value_with_time(button.id, loud.sqrt(), 0.1);
+                ui.painter().circle_filled(place.center(), 9.0 + 6.0 * loud, sky.bad.gamma_multiply(0.25));
+                ui.painter().circle_stroke(place.center(), 9.0 + 6.0 * loud, Stroke::new(1.2_f32, sky.bad));
+                icons::draw(ui.painter(), Icon::Stop, place.center(), 14.0, sky.bad);
+                if button.has_focus() {
+                    ui.painter().circle_stroke(place.center(), 17.0, Stroke::new(1.5_f32, sky.star));
+                }
+                let time = since.elapsed().as_secs();
+                ui.label(RichText::new(format!("{}:{:02}", time / 60, time % 60)).font(look::text(14.0)).color(sky.bad));
+                if ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape)) {
+                    ear::cancel();
+                }
+                button.on_hover_cursor(CursorIcon::PointingHand).on_hover_text(label).clicked() || is_pressed
+            }
+        }
     }
 
     /// The round button with the mark of the program.

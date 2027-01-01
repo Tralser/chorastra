@@ -45,6 +45,8 @@ pub enum Act {
     Copy(Value),
     /// Save a skill or take it away.
     Skill(Value),
+    /// Take what dictating needs away from this computer.
+    Deafen,
     Health,
     /// Whether to keep something that a model proposed.
     Memory(i64, bool),
@@ -193,7 +195,7 @@ impl Settings {
             ui.add_space(5.0);
             ui.label(RichText::new(crate::place::version()).font(look::text(15.0)).color(sky.muted));
         });
-        act = act.or(next).or(notices(ui, view, is_on)).or(afar(ui, view, is_on));
+        act = act.or(next).or(notices(ui, view, is_on)).or(afar(ui, view, is_on)).or(dictation(ui, view));
         phones(ui, view);
         ui.add_space(20.0);
         act = act.or(skies(ui, view));
@@ -588,6 +590,19 @@ fn notices(ui: &mut Ui, view: &View, is_on: &impl Fn(&str) -> bool) -> Option<Ac
     })
 }
 
+/// What dictating needs, once it is here.
+fn dictation(ui: &mut Ui, view: &View) -> Option<Act> {
+    let texts = view.texts;
+    let remove = view.can_hear.then(|| {
+        set(ui, view.sky, texts.get("ear_dictate"), |ui| {
+            let about = texts.with("ear_installed", &[("size", &size(texts, crate::ear::NEEDS as f64))]);
+            ui.label(RichText::new(about).font(look::text(15.0)));
+            ui.add(look::pill(view.sky, texts.get("ear_remove"))).clicked()
+        })
+    });
+    remove.unwrap_or_default().then_some(Act::Deafen)
+}
+
 /// A picture of each sky, painted with its own colors.
 fn skies(ui: &mut Ui, view: &View) -> Option<Act> {
     let texts = view.texts;
@@ -646,7 +661,7 @@ fn line(ui: &mut Ui, view: &View, name: &str, about: &str, act: impl FnOnce(&mut
     });
 }
 
-fn size(texts: &Texts, bytes: f64) -> String {
+pub fn size(texts: &Texts, bytes: f64) -> String {
     const MEGA: f64 = 1_048_576.0;
     if bytes >= MEGA { format!("{} MB", decimal(texts, bytes / MEGA)) } else { format!("{:.0} KB", (bytes / 1024.0).max(1.0)) }
 }
@@ -693,7 +708,8 @@ mod tests {
         ]);
         let mut settings = Settings { is_open: true, ..Settings::default() };
         for (language, detected) in [("en", json!([])), ("es", json!(["a", "b"]))] {
-            let view = View { sky: &SKIES[1], texts: Texts::of(language), shown: &shown, locals: &[], project: "", phones: None };
+            let view =
+                View { sky: &SKIES[1], texts: Texts::of(language), shown: &shown, locals: &[], project: "", phones: None, can_hear: true };
             settings.receive(
                 Part::Setup,
                 Ok(json!({"language": language, "clients": clients, "local": [], "detected": detected, "ready": []})),

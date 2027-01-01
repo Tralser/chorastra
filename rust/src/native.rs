@@ -22,6 +22,8 @@ mod crafts;
 mod data;
 #[path = "../../native/src/deals.rs"]
 mod deals;
+#[path = "../../native/src/ear.rs"]
+mod ear;
 #[path = "../../native/src/elsewhere.rs"]
 mod elsewhere;
 #[path = "../../native/src/groups.rs"]

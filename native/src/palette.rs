@@ -16,13 +16,14 @@ use crate::score::name_of;
 
 const WIDTH: f32 = 640.0;
 /// The keys that the window knows, each one with the text of what it does.
-const KEYS: [(&str, &str); 11] = [
+const KEYS: [(&str, &str); 12] = [
     ("Enter", "key_send"),
     ("Esc", "key_esc"),
     ("Ctrl K", "key_palette"),
     ("Alt N", "key_new_chat"),
     ("Alt T", "today_title"),
     ("↑", "key_last_message"),
+    ("Ctrl D", "ear_dictate"),
     ("Ctrl ↑ ↓", "key_other_chat"),
     ("Ctrl Shift F", "key_search"),
     ("Ctrl B", "key_panel"),

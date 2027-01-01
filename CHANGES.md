@@ -57,6 +57,7 @@
 - A long reason why something was refused is shown whole.
 - Reach Chorastra from any program: it can stay beside the clock when its window is closed, and the keys you choose bring it and put it away. Opening it twice brings the window that was already there.
 - The settings of a project and those of all Chorastra are now apart, each in its own page.
+- Dictate a message on Windows, with a free speech model that runs on the computer: nothing you say leaves it and no quota is spent.
 - Hear an answer: **Read aloud** in its menu, or every answer of the open chat with an option in the settings. Each AI has its own voice, and code is left out. The voices are those of Windows, so nothing leaves the computer and nothing is spent.
 - Find the code of a question better: a function whose name is in the question goes first, and the explanations of Python functions count.
 - Repeat the comparison between Codex alone and Codex inside Chorastra with `scripts/compare.py`.

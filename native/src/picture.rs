@@ -1,9 +1,9 @@
 //! The window drawn into an image, to look at a page where there is no screen. `CHORASTRA_PICTURE` says what to do, one thing
 //! per line: `size W H`, `sky N`, `page PROJECT`, `chat PROJECT SESSION`, `click X Y`, `move X Y`, `wheel X Y AMOUNT`,
-//! `wait MILLISECONDS` and `shot FILE`.
+//! `ear listening|writing|fetching|idle`, `wait MILLISECONDS` and `shot FILE`.
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui::epaint::{Color32, ImageData, Mesh, Primitive};
 use eframe::egui::{
@@ -12,6 +12,7 @@ use eframe::egui::{
 
 use super::Window;
 use crate::data::Reader;
+use crate::ear;
 use crate::kept::Kept;
 use crate::look::{self, SKIES};
 use crate::messages::Texts;
@@ -182,6 +183,12 @@ fn draw() {
                 let delta = vec2(0.0, number(3));
                 screen.frame(vec![Event::MouseWheel { unit: MouseWheelUnit::Point, delta, modifiers: Modifiers::NONE }]);
             }
+            "ear" => ear::pretend(match words[1] {
+                "listening" => ear::State::Listening(Instant::now() - Duration::from_secs(67), 0.4),
+                "writing" => ear::State::Writing,
+                "fetching" => ear::State::Fetching(0.37),
+                _ => ear::State::Idle,
+            }),
             "wait" => screen.settle(number(1) as u64),
             "shot" => {
                 screen.settle(700);

@@ -16,6 +16,7 @@ pub enum Icon {
     Panel,
     Folder,
     Clip,
+    Microphone,
     Clock,
     Close,
     Dots,
@@ -69,6 +70,12 @@ pub fn draw(painter: &Painter, icon: Icon, center: Pos2, size: f32, color: Color
             line(&[(17.9, 9.3), (10.1, 17.1)]);
             curve([(10.1, 17.1), (8.4, 18.4), (6.6, 16.4), (7.9, 14.9)]);
             line(&[(7.9, 14.9), (14.9, 7.9)]);
+        }
+        Icon::Microphone => {
+            painter.rect_stroke(Rect::from_min_max(at(9.0, 3.0), at(15.0, 14.0)), Rounding::same(3.0 * scale), stroke);
+            curve([(5.5, 11.0), (5.5, 19.5), (18.5, 19.5), (18.5, 11.0)]);
+            line(&[(12.0, 17.4), (12.0, 21.0)]);
+            line(&[(8.5, 21.0), (15.5, 21.0)]);
         }
         Icon::Clock => {
             painter.circle_stroke(center, 8.2 * scale, stroke);

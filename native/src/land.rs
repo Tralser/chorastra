@@ -391,7 +391,15 @@ mod tests {
         let ctx = Context::default();
         look::letters(&ctx);
         let shown = Shown::default();
-        let view = View { sky: &look::SKIES[0], texts: Texts::of("es"), shown: &shown, locals: &[], project: "garden", phones: None };
+        let view = View {
+            sky: &look::SKIES[0],
+            texts: Texts::of("es"),
+            shown: &shown,
+            locals: &[],
+            project: "garden",
+            phones: None,
+            can_hear: false,
+        };
         let mut land = Land::default();
         let draw = |land: &mut Land| {
             let mut act = None;

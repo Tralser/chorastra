@@ -53,6 +53,8 @@ pub struct Draft {
     /// The message that was sent and is being written again.
     pub editing: Option<Editing>,
     pub filling: Option<Filling>,
+    /// The user wants to dictate, and what that needs is not here yet.
+    pub is_deaf: bool,
     /// The agent whose copy goes on, with what it already changed.
     pub goes_on: Option<String>,
     pub terms: Terms,
@@ -453,6 +455,17 @@ impl Draft {
         self.filling = None;
     }
 
+    /// Write what was said where the cursor is, or at the end, and say where the cursor goes.
+    pub fn hear(&mut self, said: &str, cursor: Option<usize>) -> usize {
+        let letters: Vec<char> = self.text.chars().collect();
+        let (before, after) = letters.split_at(cursor.unwrap_or(letters.len()).min(letters.len()));
+        let is_apart = |letter: Option<&char>| letter.is_none_or(|letter| letter.is_whitespace());
+        let before = before.iter().collect::<String>() + if is_apart(before.last()) { "" } else { " " } + said;
+        let cursor = before.chars().count();
+        self.text = before + if is_apart(after.first()) { "" } else { " " } + &after.iter().collect::<String>();
+        cursor
+    }
+
     /// Whether the question that was sent is the one that is still written here.
     pub fn is_same(&self, sent: &Question) -> bool {
         self.text.trim() == sent.text && self.attached == sent.attached
@@ -530,6 +543,10 @@ pub enum Act {
     Fill(String, Vec<(String, String)>),
     Stop,
     Choose(system::Wanted),
+    /// Write what the user says, or stop listening and write it.
+    Listen,
+    /// Whether to download what dictating needs.
+    Fetch(bool),
     /// Look for what can be named with these letters.
     Name(String),
     /// Choose the folder of the files that the message names.
@@ -565,10 +582,19 @@ pub fn field() -> Id {
     Id::new("message")
 }
 
+/// Where the cursor is in the message.
+pub fn cursor(ctx: &eframe::egui::Context) -> Option<usize> {
+    TextEditState::load(ctx, field())?.cursor.char_range().map(|range| range.primary.index)
+}
+
 /// Leave the cursor after the last letter.
 pub fn to_end(ctx: &eframe::egui::Context, text: &str) {
+    put_cursor(ctx, text.chars().count());
+}
+
+pub fn put_cursor(ctx: &eframe::egui::Context, at: usize) {
     let mut state = TextEditState::load(ctx, field()).unwrap_or_default();
-    state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(text.chars().count()))));
+    state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(at))));
     state.store(ctx, field());
 }
 
@@ -679,7 +705,8 @@ impl Composer<'_> {
         act
     }
 
-    fn ask_cost(&self, ui: &mut Ui, title: &str, preview: &str) -> Option<bool> {
+    /// Something to accept before it is done, with the name of what accepts it.
+    fn ask(&self, ui: &mut Ui, title: &str, preview: &str, accept: &str) -> Option<bool> {
         ui.add_space(4.0);
         ui.label(RichText::new(title).font(look::strong(15.5)));
         ScrollArea::vertical().id_salt("cost").max_height(150.0).show(ui, |ui| {
@@ -687,11 +714,11 @@ impl Composer<'_> {
         });
         ui.add_space(4.0);
         let answer = ui.horizontal(|ui| {
-            let spend = RichText::new(self.texts.get("confirm_and_spend")).font(look::strong(15.0)).color(self.sky.ground);
-            let spend = ui.add_enabled(!self.is_sending, Button::new(spend).fill(self.sky.ink).min_size(vec2(84.0, 32.0)));
+            let accept = RichText::new(self.texts.get(accept)).font(look::strong(15.0)).color(self.sky.ground);
+            let accept = ui.add_enabled(!self.is_sending, Button::new(accept).fill(self.sky.ink).min_size(vec2(84.0, 32.0)));
             let cancel = ui.add(Button::new(RichText::new(self.texts.get("cancel")).font(look::strong(15.0))).min_size(vec2(84.0, 32.0)));
             let is_escape = ui.input(|input| input.key_pressed(Key::Escape));
-            if spend.clicked() { Some(true) } else { (cancel.clicked() || is_escape).then_some(false) }
+            if accept.clicked() { Some(true) } else { (cancel.clicked() || is_escape).then_some(false) }
         });
         answer.inner
     }
@@ -949,6 +976,17 @@ mod tests {
         draft.folder = Some("garden".into());
         draft.recall(&kept, &voices);
         assert!(draft.to.is_empty() && draft.unused.is_some() && !draft.is_council);
+    }
+
+    #[test]
+    fn what_is_said_goes_where_the_cursor_is() {
+        let mut draft = Draft::default();
+        assert_eq!((draft.hear("Riega el huerto.", None), draft.text.as_str()), (16, "Riega el huerto."));
+        assert_eq!((draft.hear("Y las flores.", None), draft.text.as_str()), (30, "Riega el huerto. Y las flores."));
+        assert_eq!((draft.hear("pequeño", Some(16)), draft.text.as_str()), (24, "Riega el huerto. pequeño Y las flores."));
+        draft.text = "uno dos".into();
+        assert_eq!((draft.hear("y", Some(3)), draft.text.as_str()), (5, "uno y dos"));
+        assert_eq!((draft.hear("fin", Some(90)), draft.text.as_str()), (13, "uno y dos fin"));
     }
 
     #[test]

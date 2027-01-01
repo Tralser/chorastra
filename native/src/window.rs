@@ -21,6 +21,7 @@ use crate::browser::{self, Browser};
 use crate::compaction::CompactionState;
 use crate::composer::{self, Act, Composer, Draft, audited};
 use crate::data::{Answer, Away, Chat, Reader, Shown, State, Turn, Voice};
+use crate::ear;
 use crate::elsewhere;
 use crate::home;
 use crate::kept::Kept;
@@ -74,6 +75,8 @@ enum About {
     Question(Box<Question>),
     /// What goes with the message of a chat.
     Draft((String, String)),
+    /// What is said for the message of a chat, or what that needs.
+    Said((String, String)),
     /// The messages of every chat that have what is being looked for.
     Found(String),
     /// The changes of an agent.
@@ -388,7 +391,7 @@ impl Window {
         if shown.is_read && !std::mem::replace(&mut self.is_welcomed, true) && shown.chats.is_empty() && shown.away.is_empty() {
             self.welcome();
         }
-        self.hear(shown);
+        self.hear(ctx, shown);
         self.gather(ctx, shown);
         self.keep_drafts(ctx, shown);
         self.sheet(ctx, shown);
@@ -524,11 +527,11 @@ impl Window {
     }
 
     /// Take the answers that have come. A question that was accepted leaves the field; a refused one stays there.
-    fn hear(&mut self, shown: &Shown) {
+    fn hear(&mut self, ctx: &egui::Context, shown: &Shown) {
         let mut waiting = Vec::new();
         for Pending { answer, about } in std::mem::take(&mut self.pending) {
             match answer.try_recv() {
-                Ok(said) => self.take(said, about, shown),
+                Ok(said) => self.take(ctx, said, about, shown),
                 Err(TryRecvError::Empty) => waiting.push(Pending { answer, about }),
                 Err(TryRecvError::Disconnected) => {}
             }
@@ -536,7 +539,7 @@ impl Window {
         self.pending.append(&mut waiting);
     }
 
-    fn take(&mut self, said: acts::Answer, about: About, shown: &Shown) {
+    fn take(&mut self, ctx: &egui::Context, said: acts::Answer, about: About, shown: &Shown) {
         match (said, about) {
             (said, About::Commands | About::Command | About::CommandFolder) if !matches!(self.sheet, Some(Sheet::Palette(_))) => {
                 drop(said); // it was closed before
@@ -609,7 +612,7 @@ impl Window {
             (Ok(Reply::Told(standing)), About::Duel(duel)) => {
                 self.duels.entry(duel).and_modify(|known| known.1 = Some(standing));
             }
-            (Ok(Reply::Said(said)), About::Other | About::Draft(_)) => self.say(said),
+            (Ok(Reply::Said(said)), About::Other | About::Draft(_) | About::Said(_)) => self.say(said),
             (said, About::Ahead(asked)) => {
                 let found = match said {
                     Ok(Reply::Told(found)) => Ok(found),
@@ -667,6 +670,17 @@ impl Window {
                 self.drafts.entry(place).or_default().insert(&text);
                 self.notice = None;
             }
+            (Ok(Reply::Text(text)), About::Said(place)) => {
+                let is_here = self.writing(shown).as_ref() == Some(&place);
+                let cursor = composer::cursor(ctx).filter(|_| is_here);
+                let cursor = self.drafts.entry(place).or_default().hear(&text, cursor);
+                if is_here {
+                    composer::put_cursor(ctx, cursor);
+                    look::focus(ctx, composer::field());
+                }
+                self.notice = None;
+            }
+            (Err(key), About::Said(_)) => self.notice = Some(self.texts.get(&key).to_owned()),
             (Err(why), About::Review(task)) => self.reviews.entry(task).or_default().fail(why),
             (Ok(Reply::Rules(rules, refused)), About::Page(project)) => {
                 if let Some(page) = self.page.as_mut().filter(|page| page.project == project) {
@@ -979,7 +993,8 @@ impl Window {
         let focused = ctx.memory(|memory| memory.focused());
         let is_free = self.sheet.is_none() && self.page.is_none() && self.hall.is_none() && self.cost.is_none() && !has_popup;
         let is_pressed = ctx.input(|input| input.key_pressed(Key::Escape));
-        if !is_free || !is_pressed || focused.is_some_and(|id| id != composer::field()) {
+        if matches!(ear::state(), ear::State::Listening(..)) || !is_free || !is_pressed || focused.is_some_and(|id| id != composer::field())
+        {
             return false;
         }
         if focused.is_none() && self.panel.is_some() {
@@ -1180,6 +1195,10 @@ impl Window {
                 self.settle_copies(Some(change));
             }
             settings::Act::Skill(change) => self.settle_skills(Some(change)),
+            settings::Act::Deafen => {
+                let failed = self.texts.get("ear_not_removed");
+                self.act(About::Other, move |home| ear::forget(home).map(|()| Reply::Done).map_err(|_| failed.to_owned()));
+            }
             settings::Act::Health => self.check_health(None),
             settings::Act::Memory(id, is_kept) => self.check_health(Some((id, is_kept))),
             settings::Act::Sky(sky) => self.wear(ctx, sky),
@@ -1236,7 +1255,7 @@ impl Window {
     /// The page of today, the one of the quotas or the settings.
     fn hall(&mut self, ui: &mut Ui, shown: &Shown) {
         let is_escape = ui.memory(|memory| memory.focused().is_none()) && ui.input(|input| input.key_pressed(Key::Escape));
-        let locals = score::locals(shown);
+        let (locals, can_hear) = (score::locals(shown), ear::is_ready(self.reader.home()));
         let (name, place) = match &self.hall {
             Some(Hall::Welcome) => ("welcome_title", String::new()),
             _ => ("today", score::long_day(self.texts, crate::clock::day_of(crate::clock::now()).unwrap_or_default())),
@@ -1259,7 +1278,8 @@ impl Window {
                 None => {}
             },
             Some(Hall::Welcome) => {
-                let view = View { sky: &self.sky, texts: self.texts, shown, locals: &locals, project: "", phones: self.phones.as_ref() };
+                let view =
+                    View { sky: &self.sky, texts: self.texts, shown, locals: &locals, project: "", phones: self.phones.as_ref(), can_hear };
                 if let Some(act) = self.program.show(ui, &view) {
                     self.set_program(&ui.ctx().clone(), act, shown);
                 }
@@ -1288,8 +1308,9 @@ impl Window {
         let is_left = self.page_title(ui, &name, &place, shown) || is_escape;
         let Some(page) = &mut self.page else { return };
         let margin = ((ui.available_width() - COLUMN) / 2.0).max(26.0);
-        let project = page.project.clone();
-        let view = View { sky: &self.sky, texts: self.texts, shown, locals: &locals, project: &project, phones: self.phones.as_ref() };
+        let (project, can_hear) = (page.project.clone(), ear::is_ready(self.reader.home()));
+        let view =
+            View { sky: &self.sky, texts: self.texts, shown, locals: &locals, project: &project, phones: self.phones.as_ref(), can_hear };
         let act = page.show(ui, &view, margin, &mut self.program, |name| self.kept.is_on(name));
         match act {
             Some(project::Act::Change(change)) => self.change(&project, change),
@@ -1503,6 +1524,23 @@ impl Window {
                     chosen if chosen.is_empty() => Ok(Reply::Done),
                     chosen => acts::attach(home, &chosen),
                 });
+            }
+            Some(Act::Listen) => {
+                self.notice = None;
+                if matches!(ear::state(), ear::State::Listening(..)) {
+                    ear::finish();
+                } else if ear::is_ready(self.reader.home()) {
+                    self.act(About::Said(place), |home| Ok(ear::listen(home)?.map_or(Reply::Done, Reply::Text)));
+                } else {
+                    draft.is_deaf = true;
+                }
+            }
+            Some(Act::Fetch(is_wanted)) => {
+                draft.is_deaf = false;
+                if is_wanted {
+                    let ready = self.texts.get("ear_ready").to_owned();
+                    self.act(About::Said(place), move |home| Ok(if ear::fetch(home)? { Reply::Said(ready) } else { Reply::Done }));
+                }
             }
             Some(Act::Name(word)) => {
                 draft.terms.looks_in = draft.terms.looks_in.take().or(folder);
@@ -1934,7 +1972,7 @@ mod tests {
         draft.stop_editing();
         assert_eq!((draft.text.as_str(), draft.to.len()), ("half a thought", 0));
         draft.edit(&crate::data::one_turn("mine"), &voices);
-        window.take(Ok(Reply::Branch("one-r2".into())), About::Question(Box::new(question)), &Shown::default());
+        window.take(&egui::Context::default(), Ok(Reply::Branch("one-r2".into())), About::Question(Box::new(question)), &Shown::default());
         let new = &window.drafts[&("garden".to_owned(), "one-r2".to_owned())];
         assert_eq!((new.text.as_str(), new.to.len(), new.editing.is_none()), ("", 1, true));
         assert_eq!(window.drafts[&place].text, "half a thought");
@@ -1961,7 +1999,7 @@ mod tests {
         draft.text = "mine".into();
         window.begin(&ctx, "plan", &shown);
         assert_eq!((window.drafts[&place].mode(), window.drafts[&place].text.as_str()), ("plan", "mine"));
-        window.take(Ok(Reply::Folder("field".into())), About::Begin(place.clone(), "duel"), &shown);
+        window.take(&egui::Context::default(), Ok(Reply::Folder("field".into())), About::Begin(place.clone(), "duel"), &shown);
         assert_eq!((window.drafts[&place].mode(), window.drafts[&place].to.len()), ("agente", 2));
         window.answer_with(&ctx, "mine".into(), &shown);
         assert_eq!((window.drafts[&place].mode(), window.drafts[&place].to.as_slice()), ("chat", ["mine".to_owned()].as_slice()));
@@ -2115,7 +2153,7 @@ mod tests {
         let mut frame = |events: Vec<Event>| {
             std::thread::sleep(std::time::Duration::from_millis(50));
             let shown = window.reader.shown();
-            window.hear(&shown);
+            window.hear(&ctx, &shown);
             let place = shown.open.clone().unwrap_or_default();
             window.drafts.entry(place.clone()).or_default().to = vec!["fake".into()];
             let screen_rect = Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(900.0, 700.0)));

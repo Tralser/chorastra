@@ -176,6 +176,8 @@ pub struct View<'a> {
     pub project: &'a str,
     /// The phones that may call. Without a window there are none.
     pub phones: Option<&'a Arc<Phones>>,
+    /// What dictating needs is on this computer.
+    pub can_hear: bool,
 }
 
 /// What a kind of note is called.
