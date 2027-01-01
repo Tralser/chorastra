@@ -15,7 +15,8 @@ use serde_json::{Map, Value, json};
 
 use crate::acts::{Attachment, Question, Terms, When};
 use crate::ahead::Ahead;
-use crate::data::{Shown, Template, Turn, Voice};
+use crate::connections;
+use crate::data::{Sent, Shown, Template, Turn, Voice};
 use crate::look::{self, Sky};
 use crate::menus::Menus;
 use crate::messages::Texts;
@@ -134,6 +135,11 @@ const BUDGETS: [(&str, &str); 4] =
     [("", "console_model_default"), ("economico", "budget_economic"), ("normal", "budget_normal"), ("profundo", "budget_deep")];
 const POOLS: [(&str, &str); 3] = [("", "pool_all_opt"), ("commercial", "pool_paid_opt"), ("local", "pool_local_opt")];
 
+/// The programs that a message could use, by their names.
+pub fn taken(sent: &Sent) -> Vec<String> {
+    sent.connections.as_array().into_iter().flatten().filter_map(|one| one["name"].as_str()).map(str::to_owned).collect()
+}
+
 /// The name that the program gives to a kind of data.
 pub fn data_of(name: &str) -> &'static str {
     DATA.iter().find(|(known, _)| *known == name).map_or("", |(known, _)| known)
@@ -198,7 +204,20 @@ impl Draft {
         if !self.is_audited() {
             terms.auditor = None;
         }
+        if !self.can_connect() {
+            terms.connections.clear();
+        }
         Ok(Question { project, session, text, to, attached, folder, edits, checks_by, is_plan, model, effort, instead_of, goes_on, terms })
+    }
+
+    /// Whether the message can use other programs. Agents work in a copy of a folder, and those programs have none.
+    pub fn can_connect(&self) -> bool {
+        matches!(self.mode(), "chat" | "council" | "audit") && self.folder.is_none() && !self.terms.is_work()
+    }
+
+    /// Whether only the ones who can use other programs can answer.
+    pub fn is_connected(&self) -> bool {
+        self.can_connect() && !self.terms.connections.is_empty()
     }
 
     /// Somebody else checks the answer. Only one question to one model can be.
@@ -282,6 +301,9 @@ impl Draft {
         if self.folder.is_some() && !self.is_plan {
             self.to.retain(|name| voices.iter().any(|voice| voice.is_agent && voice.name == *name));
         }
+        if self.is_connected() {
+            self.to.retain(|name| connections::CLIENTS.contains(&name.as_str()));
+        }
         if self.terms.is_work() {
             let is_local = |name: &String| voices.iter().any(|voice| !voice.is_paid && voice.name == *name);
             self.to.retain(is_local);
@@ -308,6 +330,7 @@ impl Draft {
             "project": project, "session": self.editing.is_none().then_some(session), "prompt": self.text.trim(), "mode": mode,
             "budget": chosen(self.terms.budget), "providers": to, "data": chosen(self.terms.data), "prefer": chosen(self.terms.pool),
             "images": self.attached.len() - files.len(), "files": files, "exclude": self.terms.left_out,
+            "connections": if self.can_connect() { self.terms.connections.as_slice() } else { &[] },
             "repo": self.folder.as_ref().or(self.terms.looks_in.as_ref()).map(|folder| folder.to_string_lossy()),
             "answered": answered, // the same message has something else around it once there is another answer
         })
@@ -349,7 +372,7 @@ impl Draft {
         let model = turn.answers.first().map(|answer| answer.model.clone()).unwrap_or_default();
         let before = Box::new(std::mem::take(self));
         let editing = Some(Editing { turn: turn.id.clone(), before });
-        let terms = Terms { data: data_of(&turn.sent.data), ..Terms::default() };
+        let terms = Terms { data: data_of(&turn.sent.data), connections: taken(&turn.sent), ..Terms::default() };
         *self = Self { terms, text: turn.asked.clone(), is_council: to.len() > 1, to, model, editing, ..Self::default() };
         if !self.models(voices).contains(&self.model) {
             self.model.clear();
@@ -993,6 +1016,22 @@ mod tests {
         let terms = Terms { pool: "local", ..Terms::default() };
         let draft = Draft { text: "build".into(), is_plan: true, terms, ..Draft::default() };
         assert_eq!(draft.question("p", "s", &voices).unwrap().to, ["mine"]);
+    }
+
+    #[test]
+    fn only_a_question_takes_other_programs_and_only_to_who_can_use_them() {
+        let voice = |name: &str| Voice { name: name.into(), is_paid: true, turn: Some(0.0), is_agent: true, ..Voice::default() };
+        let voices = ["claude", "agy", "codex"].map(voice);
+        let terms = Terms { connections: vec!["roblox-studio".into()], ..Terms::default() };
+        let mut draft = Draft { text: "look".into(), to: vec!["agy".into()], terms, ..Draft::default() };
+        draft.fit(&voices);
+        assert_eq!((draft.to.len(), draft.is_connected()), (0, true));
+        assert_eq!(draft.question("p", "s", &voices).unwrap().terms.connections, ["roblox-studio"]);
+        // An agent works in a copy of a folder, and the data of the job stays in this computer.
+        draft.folder = Some("folder".into());
+        assert!(draft.question("p", "s", &voices).unwrap().terms.connections.is_empty());
+        (draft.folder, draft.terms.data) = (None, "work");
+        assert!(!draft.is_connected());
     }
 
     #[test]

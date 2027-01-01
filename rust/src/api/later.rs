@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 
 use super::{commands, requests};
 use crate::db::Cell;
-use crate::json::line;
+use crate::json::{is_set, line};
 use crate::outcome::OrUnexpected;
 use crate::outcome::py_text;
 use crate::server::later::LaterSender;
@@ -131,6 +131,9 @@ fn send_now(session: &Session, home: &Path, payload: &Map<String, Value>, sender
 
 fn validate_command(session: &Session, home: &Path, kind: &str, message: &Map<String, Value>) -> super::ApiAnswer<()> {
     if kind == "ask" {
+        if is_set(message.get("connections")) {
+            return Err(super::ApiErr::bad(session.texts, "connection_err_later", &[]));
+        }
         requests::ask(home, message)?;
         return Ok(());
     }

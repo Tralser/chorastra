@@ -7,6 +7,7 @@ use serde_json::{Map, Value, json};
 use crate::api::{self, ApiAnswer, commands as listed, requests, uploads};
 use crate::atlas::learn;
 use crate::compaction::CompactionState;
+use crate::connections;
 use crate::data::{Template, templates_of};
 use crate::json::is_set;
 use crate::land;
@@ -20,6 +21,7 @@ use crate::server::commands;
 use crate::server::http::Response;
 use crate::server::later::LaterSender;
 use crate::system;
+use crate::text::line_of;
 
 const IMAGE_MAX: u64 = 5_000_000;
 const TEXT_MAX: u64 = 200_000;
@@ -68,6 +70,8 @@ pub struct Terms {
     pub left_out: Vec<String>,
     /// Where the files that the message names are.
     pub looks_in: Option<PathBuf>,
+    /// The programs of the project that the answer can use.
+    pub connections: Vec<String>,
 }
 
 impl Terms {
@@ -245,6 +249,8 @@ pub enum Change {
     Choose(system::Owner),
     /// Remove the copy of a file.
     Remove(String),
+    /// Something about the programs that its models can use.
+    Connection(connections::Change),
     /// Something about its templates.
     Template(Value),
     /// The brief as the user leaves it, and the one that they were reading.
@@ -473,7 +479,7 @@ fn asked(question: &Question, is_confirmed: bool) -> Map<String, Value> {
             json!({
                 "prompt": text, "providers": to, "project": project, "session": session, "images": of(true), "files": of(false),
                 "model": model, "effort": effort, "data": data, "presupuesto": budget, "prefer": prefer, "exclude": terms.left_out,
-                "repo": looks_in, "auditor": auditor, "auditor_model": auditor_model.filter(|model| !model.is_empty()),
+                "repo": looks_in, "connections": terms.connections, "auditor": auditor, "auditor_model": auditor_model.filter(|model| !model.is_empty()),
             })
         }
         Some(folder) if to.len() > 1 => {
@@ -855,6 +861,7 @@ pub fn rules(home: &Path, project: &str) -> Answer {
             templates: templates(home, project)?,
             tests: line_of(&names(&allowed["pruebas"])),
             test_time: allowed["pruebas_timeout_s"].as_u64().unwrap_or(600),
+            connections: connections::list(home, project)?,
             tested: ["copia", "real"].into_iter().filter_map(tested).collect(),
         }),
         Vec::new(),
@@ -888,6 +895,7 @@ pub fn change(home: &Path, project: &str, change: Change) -> Answer {
                 }
             }
         }
+        Change::Connection(change) => drop(connections::change(home, project, change)?),
         Change::Template(mut change) => {
             change["project"] = project.into();
             told(home, api::templates::act(home, &object(change)))?;
@@ -911,37 +919,6 @@ pub fn change(home: &Path, project: &str, change: Change) -> Answer {
         Reply::Rules(rules, _) => Ok(Reply::Rules(rules, refused)),
         other => Ok(other),
     }
-}
-
-/// The words of a command. Quotes keep together the ones of a name with spaces.
-pub fn words_of(line: &str) -> Vec<String> {
-    let (mut words, mut is_quoted, mut is_word) = (vec![String::new()], false, false);
-    for letter in line.chars() {
-        match letter {
-            '"' => (is_quoted, is_word) = (!is_quoted, true),
-            letter if letter.is_whitespace() && !is_quoted => {
-                if std::mem::take(&mut is_word) {
-                    words.push(String::new());
-                }
-            }
-            letter => {
-                is_word = true;
-                words.last_mut().unwrap_or(&mut String::new()).push(letter);
-            }
-        }
-    }
-    if !is_word {
-        words.pop();
-    }
-    words
-}
-
-pub fn line_of(words: &[String]) -> String {
-    let quoted = |word: &String| {
-        let is_plain = !word.is_empty() && !word.contains(char::is_whitespace);
-        if is_plain { word.clone() } else { format!("\"{word}\"") }
-    };
-    words.iter().map(quoted).collect::<Vec<_>>().join(" ")
 }
 
 /// Change what a project knows, with the command that checks each file.
@@ -1188,6 +1165,7 @@ mod tests {
     use std::process::Command;
 
     use super::*;
+    use crate::text::words_of;
 
     const PLAN: &str = "STEP 1 | mine | text | Say one\nSTEP 2 | mine | edit | Change it\nRISKS: none";
     const CHANGE: &str = "a.txt\n<<<<<<< SEARCH\none\n=======\ntwo\n>>>>>>> REPLACE\n\nDone.";
@@ -1527,15 +1505,6 @@ mod tests {
         assert_eq!(git(&["status", "--short"]).trim(), "?? b.txt");
         assert_eq!(git(&["log", "-1", "--format=%s"]).trim(), "Change a");
         std::fs::remove_dir_all(place).unwrap();
-    }
-
-    #[test]
-    fn a_command_is_written_as_in_a_terminal() {
-        for line in ["", "python -m unittest", "\"C:\\My tools\\run.exe\" --fast \"\""] {
-            assert_eq!(line_of(&words_of(line)), line);
-        }
-        assert_eq!(words_of("  a   \"b c\"d "), ["a", "b cd"]);
-        assert!(words_of("  ").is_empty());
     }
 
     /// An agent changes a copy, and its change is applied, taken back and discarded.

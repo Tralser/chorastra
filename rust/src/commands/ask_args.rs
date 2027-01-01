@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use super::given::{Given, Known};
+use crate::connections::Connection;
 use crate::json::number;
 use crate::send::history::Budget;
 use crate::session::Session;
@@ -14,6 +15,8 @@ pub const EFFORTS: [&str; 6] = ["none", "low", "medium", "high", "xhigh", "max"]
 const FOREVER: f64 = 1e9;
 /// How long an answer is waited for, in seconds, if the settings do not say.
 const USUAL: f64 = 600.0;
+/// The least when a model works in another program, where stopping halfway leaves things half done.
+const AT_WORK: f64 = 1800.0;
 
 /// How long to wait. A time that has already passed ends at once, and one that is not a number never comes.
 pub fn wait(seconds: f64) -> Duration {
@@ -26,7 +29,13 @@ pub fn patience(asked: Option<f64>, session: &Session) -> Duration {
     wait(asked.filter(|&seconds| seconds != 0.0).unwrap_or_else(usual))
 }
 
-#[derive(Default, Debug, PartialEq)]
+/// The same for an answer that may work in other programs.
+pub fn patience_with(asked: Option<f64>, session: &Session, connections: &[Connection]) -> Duration {
+    let usual = patience(asked, session);
+    if connections.is_empty() || asked.is_some_and(|seconds| seconds != 0.0) { usual } else { usual.max(wait(AT_WORK)) }
+}
+
+#[derive(Clone, Default, Debug, PartialEq)]
 pub struct AskArgs<'a> {
     pub prompt: Option<&'a str>,
     pub template: Option<&'a str>,
@@ -52,6 +61,8 @@ pub struct AskArgs<'a> {
     pub history: Option<Budget>,
     pub files: Vec<&'a str>,
     pub tools: Vec<&'a str>,
+    /// The ones of those that are programs of the project, once they are known.
+    pub connections: Vec<Connection>,
     pub images: Vec<&'a str>,
     pub map: bool,
     pub find: Option<&'a str>,

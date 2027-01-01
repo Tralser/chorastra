@@ -11,6 +11,7 @@ use serde_json::Value;
 use super::{Act, BUDGETS, Composer, DATA, Draft, EFFORTS, POOLS, field, next_agent, to_end};
 use crate::acts::SCOPES;
 use crate::ahead;
+use crate::connections::{self, Connection};
 use crate::data::Voice;
 use crate::icons::{self, Icon};
 use crate::look::{self, Sky};
@@ -437,7 +438,11 @@ impl Composer<'_> {
             };
             self.title(ui, heading);
             let is_work = draft.terms.is_work();
-            let can = |voice: &&Voice| (voice.is_agent || !is_agent) && !(is_work && voice.is_paid);
+            let is_connected = draft.is_connected();
+            let can = |voice: &&Voice| {
+                let is_able = !is_connected || connections::CLIENTS.contains(&voice.name.as_str());
+                is_able && (voice.is_agent || !is_agent) && !(is_work && voice.is_paid)
+            };
             for is_paid in [true, false] {
                 let mut voices: Vec<&Voice> = self.shown.voices.iter().filter(can).filter(|voice| voice.is_paid == is_paid).collect();
                 voices.sort_by_key(|voice| CLIENTS.iter().position(|name| *name == voice.name).unwrap_or(CLIENTS.len()));
@@ -671,7 +676,8 @@ impl Composer<'_> {
                 }
             });
         }
-        if !self.is_sending {
+        // What uses another program goes out while that program is open.
+        if !self.is_sending && !draft.is_connected() {
             act = self.postpone(ui, draft).map(Act::Postpone).or(act);
         }
         if let Some((cost, each, is_free)) = self.ahead.cost(texts) {
@@ -689,6 +695,7 @@ impl Composer<'_> {
             act = Some(Act::Failures);
         }
         self.skills(ui, draft, size);
+        self.programs(ui, draft, size);
         act = self.templates(ui, draft, size).or(act);
         if matches!(draft.mode(), "chat" | "council" | "audit") && system::HAS_DIALOGS {
             let clip = icons::button(ui, sky, Icon::Clip, texts.get("attach_files"));
@@ -753,6 +760,51 @@ impl Composer<'_> {
         }
     }
 
+    /// The programs that the answer can use. What the model does there counts at once, so each message shows which ones it takes.
+    fn programs(&self, ui: &mut Ui, draft: &mut Draft, size: f32) {
+        let (sky, texts, known) = (self.sky, self.texts, &self.shown.connections);
+        if known.is_empty() || !draft.can_connect() {
+            return;
+        }
+        let about = |one: &Connection| {
+            let level = texts.get(if one.changes { "connection_changes" } else { "connection_looks" });
+            let tokens = crate::score::thousands(texts, one.tokens() as f64);
+            texts.with("connection_take", &[("name", &one.label), ("level", &level.to_lowercase()), ("tokens:,", &tokens)])
+        };
+        let taken = &mut draft.terms.connections;
+        // One that is no longer in the project cannot be taken.
+        taken.retain(|name| known.iter().any(|one| one.name == *name));
+        let mut pressed = None;
+        if let [only] = known.as_slice() {
+            let is_taken = !taken.is_empty();
+            let button = self.small(ui, size, &only.label, if is_taken { sky.star } else { sky.muted });
+            button.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, true, is_taken, &only.label));
+            pressed = button.on_hover_text(about(only)).clicked().then(|| only.name.clone());
+        } else {
+            let color = if taken.is_empty() { sky.muted } else { sky.star };
+            let id = Id::new("programs");
+            let button = self.small(ui, size, texts.get("connections"), color).on_hover_text(texts.get("connections_take"));
+            if button.clicked() {
+                ui.memory_mut(|memory| memory.toggle_popup(id));
+            }
+            popup_above_or_below_widget(ui, id, &button, AboveOrBelow::Above, PopupCloseBehavior::CloseOnClickOutside, |ui| {
+                ui.set_min_width(220.0);
+                for one in known {
+                    let mut is_taken = taken.contains(&one.name);
+                    if look::check(ui, sky, &mut is_taken, &one.label).on_hover_text(about(one)).changed() {
+                        pressed = Some(one.name.clone());
+                    }
+                }
+            });
+        }
+        if let Some(name) = pressed {
+            match taken.iter().position(|one| *one == name) {
+                Some(at) => drop(taken.remove(at)),
+                None => taken.push(name),
+            }
+        }
+    }
+
     /// The templates of the project. One without fields is written at once.
     fn templates(&self, ui: &mut Ui, draft: &mut Draft, size: f32) -> Option<Act> {
         let known = &self.shown.templates;
@@ -789,6 +841,13 @@ impl Composer<'_> {
         said.extend(label("effort_label", &EFFORTS, draft.effort).filter(|_| draft.can_think(&self.shown.voices)).map(|said| (3, said)));
         let folder = terms.looks_in.as_ref().filter(|_| !is_agent && !draft.is_plan).and_then(|folder| folder.file_name());
         said.extend(folder.map(|folder| (5, format!("@ {}", folder.to_string_lossy()))));
+        const PROGRAMS: usize = 500;
+        let program = |(at, name): (usize, &String)| {
+            let one = self.shown.connections.iter().find(|one| one.name == *name)?;
+            let level = texts.get(if one.changes { "connection_changes" } else { "connection_looks" });
+            Some((PROGRAMS + at, format!("{}: {}", one.label, level.to_lowercase())))
+        };
+        said.extend(terms.connections.iter().enumerate().filter(|_| draft.can_connect()).filter_map(program));
         let out = |(at, part): (usize, &String)| {
             (6 + at, format!("{}: {}", texts.get("ctx_excluded_badge"), texts.get(&format!("ctx_part_{part}"))))
         };
@@ -819,6 +878,7 @@ impl Composer<'_> {
             Some(2) => terms.data = "",
             Some(3) => draft.effort = "",
             Some(5) => terms.looks_in = None,
+            Some(at @ PROGRAMS..FILES) => drop(terms.connections.remove(at - PROGRAMS)),
             Some(at @ FILES..) => drop(draft.attached.remove(at - FILES)),
             Some(at) => drop(terms.left_out.remove(at - 6)),
         }

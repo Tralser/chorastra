@@ -107,7 +107,7 @@ impl<'a> Rounds<'a> {
         let (names, found) = lookup::look_up(self.home, &helper, self.question, before.trim(), texts, begins)?;
         talk.said += "\n\n";
         talk.said += &found;
-        let content = Content { text: &talk.said, images: self.images, web: Web::No };
+        let content = Content { text: &talk.said, images: self.images, web: Web::No, connections: &[] };
         let call = self.client.call_with_resume(&Session::open(self.home)?, &content, self.model, self.effort, None)?;
         Some((call, json!(names)))
     }
@@ -147,7 +147,7 @@ impl<'a> Rounds<'a> {
         let conversation = conversation.filter(|_| matches!(self.client.provider.client, Some("codex" | "claude")));
         let session = Session::open(self.home)?;
         let (text, images) = if conversation.is_some() { (&new, &[][..]) } else { (&talk.said, self.images) };
-        let content = Content { text, images, web: talk.web };
+        let content = Content { text, images, web: talk.web, connections: &[] };
         let call = self.client.call_with_resume(&session, &content, self.model, self.effort, conversation)?;
         Some((call, json!(wanted)))
     }

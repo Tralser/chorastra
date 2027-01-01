@@ -9,12 +9,13 @@ use std::process::ExitCode;
 
 use serde_json::{Map, Value, json};
 
-use super::ask_args::{AskArgs, EFFORTS, patience};
+use super::ask_args::{AskArgs, EFFORTS, patience_with};
 use super::ask_audit::Audit;
 use super::ask_context::{self, Gathered};
 use super::ask_estimate::{self, BreakdownRow};
 use super::{model_name, print, show};
 use crate::chats::is_name;
+use crate::connections::{self, Connection};
 use crate::memory;
 use crate::outcome::{Answer, OrUnexpected, Stop, py_repr_value};
 use crate::plans::{self, Provider};
@@ -284,6 +285,14 @@ fn resolve_providers_checked(
 ) -> Answer<(Vec<Provider>, Value)> {
     let (texts, settings) = (session.texts, &session.settings);
     let mut route = Value::Null;
+    // Chorastra chooses among those who can use what the message takes.
+    let able: Vec<Provider>;
+    let known = if args.connections.is_empty() || names[0] != "auto" {
+        known
+    } else {
+        able = known.iter().filter(|one| one.client.is_some_and(|client| connections::CLIENTS.contains(&client))).cloned().collect();
+        &able
+    };
     let providers: Vec<Provider> = if names[0] == "auto" {
         let n = names.get(1).and_then(|s| s.bytes().all(|b| b.is_ascii_digit()).then(|| s.parse::<usize>().ok()).flatten()).unwrap_or(1);
         if settings.get("auto_commercial") == Some(&Value::Bool(true)) {
@@ -325,6 +334,11 @@ fn resolve_providers_checked(
             let notice = checks::tools_checked(home, rules, &provider.name, &args.tools)?;
             notes.lines.extend(notice.lines().map(str::to_owned));
         }
+    }
+    let clients: Vec<Option<&str>> = providers.iter().map(|provider| provider.client).collect();
+    connections::check(&args.connections, &clients, texts).map_err(Stop::Refuse)?;
+    for one in args.connections.iter().filter(|_| !quiet) {
+        notes.add(&texts.with("connection_cost", &[("name", &one.label), ("tokens:,", &texts.number(one.tokens() as i64))]), Tone::Muted);
     }
     let planned = providers.iter().filter(|p| p.commercial).count();
     let est_tokens = (length(question) + ROOM) / 4 + IMAGE_TOKENS * images.len();
@@ -381,6 +395,17 @@ pub fn ask_with(args: &AskArgs, home: &Path, plain: bool, quiet: bool, stream_ru
     done
 }
 
+/// The tools that are programs of the project, apart from the ones that every client has.
+fn with_connections<'a>(args: &AskArgs<'a>, home: &Path) -> Result<AskArgs<'a>, String> {
+    let mut args = args.clone();
+    if args.tools.iter().any(|tool| *tool != "web" && !tool.starts_with("mcp:")) {
+        args.connections = connections::list(home, args.project())?;
+        args.connections.retain(|one| args.tools.contains(&one.name.as_str()));
+        args.tools.retain(|tool| !args.connections.iter().any(|one| one.name == *tool));
+    }
+    Ok(args)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn ask_checked(
     args: &AskArgs,
@@ -399,6 +424,7 @@ fn ask_checked(
     if !args.more.is_empty() && !quiet {
         notes.add(&texts.with("cli_grouped_questions", &[("count", &(args.more.len() + 1).to_string())]), Tone::Muted);
     }
+    let args = &with_connections(args, home).map_err(Stop::Refuse)?;
     let (names, resume) = resolve_continue_checked(args, &session, notes)?;
     if names.is_empty() {
         return Err(Stop::refuse(texts, "cli_err_choose_provider", &[]));
@@ -605,7 +631,8 @@ fn commit_and_run(
 ) -> Answer<ExitCode> {
     let texts = session.texts;
     let web = if args.tools.is_empty() { Web::of(question, conditions.data) } else { Web::No };
-    let content = Content { text: &message.text, images, web };
+    let connections = &args.connections;
+    let content = Content { text: &message.text, images, web, connections };
     let mut prepared_calls: Vec<Result<crate::send::client::Call, String>> = Vec::with_capacity(chosen.len());
     for one in &chosen {
         match one.client.call_with_tools_checked(
@@ -638,13 +665,16 @@ fn commit_and_run(
         "project": args.session_name().map(|_| args.project()), "session": args.session_name(),
         "session_history": message.history.as_ref().map(|history| history.record(message.excerpts.clone())), "herramientas": tools_meta,
     });
+    if !connections.is_empty() {
+        meta["connections"] = connections.iter().map(Connection::record).collect();
+    }
     if let Some(handoff) = args.handoff() {
         meta["handoff"] = handoff.into();
     }
     if let Some(Chosen { client, model, .. }) = &auditor {
         meta["audit"] = json!({"provider": client.provider.name, "model": model, "status": "pending"});
     }
-    let patience = patience(args.timeout, session);
+    let patience = patience_with(args.timeout, session, connections);
     let attempts: Vec<_> = chosen
         .iter()
         .map(|one| store::NewAttempt {
@@ -671,7 +701,8 @@ fn commit_and_run(
     let progress = Progress { theme: notes.theme, texts, names: names.join(", "), streams, home, attempts: &ids, work: Work::Answer };
     // A model that sees some code of the folder can ask for more of it, in the same attempt, and any of them for the web.
     let sees_code = message.has_code && resume.is_none() && images.is_empty() && args.tools.is_empty();
-    let may_ask = sees_code || web != Web::No;
+    let sees_code = sees_code && connections.is_empty();
+    let may_ask = sees_code || web != Web::No && connections.is_empty();
     let rounds: Vec<Rounds> = chosen
         .iter()
         .map(|one| Rounds::new(home, args.project(), question, &message.text, &one.client, web).with(one.model.as_deref(), effort))

@@ -225,6 +225,9 @@ impl Home {
         link(ui, texts.get("template_heading"), "edit_lower", Part::Templates);
         let names = rules.templates.iter().map(|one| one.name.as_str()).collect::<Vec<_>>().join(", ");
         say(ui, if names.is_empty() { texts.get("template_empty") } else { &names });
+        link(ui, texts.get("connections"), if rules.connections.is_empty() { "add_lower" } else { "edit_lower" }, Part::Connections);
+        let names = rules.connections.iter().map(|one| one.label.as_str()).collect::<Vec<_>>().join(", ");
+        say(ui, if names.is_empty() { texts.get("connections_empty") } else { &names });
         link(ui, texts.get("notes_panel_title"), "edit_lower", Part::Notes);
         say(ui, &if rules.notes.is_empty() { texts.get("notes_none").to_owned() } else { rules.notes.len().to_string() });
         ui.add_space(GAP);

@@ -98,7 +98,7 @@ fn follow_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes) -
     let patience = patience(timeout, &session);
     let client =
         if provider.name.starts_with("fake") { Client::fake(&provider.name) } else { Client::new(provider, &session).or_unexpected()? };
-    let content = Content { text: &prompt, images: &[], web: Web::of("", data) };
+    let content = Content { text: &prompt, images: &[], web: Web::of("", data), connections: &[] };
     let call_res = match client.call_checked(&session, home, &content, model.as_deref(), effort, None) {
         Ok(call) => Ok(call),
         Err(Stop::Refuse(why)) => Err(why),

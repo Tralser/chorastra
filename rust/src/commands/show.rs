@@ -6,6 +6,7 @@ use serde_json::{Map, Value, json};
 
 use super::given::Given;
 use super::{Session, model_name, print};
+use crate::connections;
 use crate::db::Cell;
 use crate::json::{from_cell, is_set, object, pretty};
 use crate::markdown;
@@ -51,7 +52,9 @@ fn render_task(id: &str, session: &Session, theme: &Theme, compact: bool) -> Opt
     }
     let dot = format!(" {} ", theme.separator());
     let mut succeeded = 0;
-    let seals = object(&task[2]).and_then(|mut meta| meta.remove("seal")).unwrap_or_default();
+    let mut meta = object(&task[2]).unwrap_or_default();
+    let mut of = |name: &str| meta.remove(name).unwrap_or_default();
+    let (seals, calls, taken) = (of("seal"), of("connection_calls"), of("connections"));
     for attempt in &attempts {
         let [provider, status, simulated, duration, model, native, usage, output, class, error, own] = &attempt[..] else { return None };
         let (provider, status, output) = (provider.text(), status.text(), output.text());
@@ -74,6 +77,10 @@ fn render_task(id: &str, session: &Session, theme: &Theme, compact: bool) -> Opt
         let usage_line = used(usage.text(), session, &dot)?;
         if !usage_line.is_empty() {
             out.extend(theme.wrap(&usage_line, 4, Tone::Muted));
+        }
+        let calls = calls[own.text()].as_array().map(Vec::as_slice).unwrap_or_default();
+        for used in connections::told(calls, &taken, texts) {
+            out.extend(theme.wrap(&used, 4, Tone::Brass));
         }
         if output.is_empty() {
             match hint(id, provider, class.text(), error.text(), session) {

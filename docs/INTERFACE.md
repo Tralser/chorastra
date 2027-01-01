@@ -115,6 +115,7 @@ Legend: **yes** = directly in the interface · **palette** = in the `Ctrl+K` pal
 | `dismiss` | palette | Dismiss a resolved failure from pending recovery |
 | `context` | palette | Context preview |
 | `bring` | yes | **Bring a chat**, in the menu of a project; also in the palette |
+| `connections` | yes | **Connections**, in the page of a project, and its button under the message (native window) |
 | `search` | yes | Chat search (`Ctrl+Shift+F`) |
 | `orchestrator` | yes | Settings (`Ctrl+,`) and palette |
 | `plan` | palette | Create a plan (cost of the first orchestrator in the chain); viewed with View a task |

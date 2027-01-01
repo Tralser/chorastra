@@ -48,6 +48,8 @@ mod palette;
 mod phone;
 #[path = "../../native/src/planning.rs"]
 mod planning;
+#[path = "../../native/src/programs.rs"]
+mod programs;
 #[path = "../../native/src/project.rs"]
 mod project;
 #[path = "../../native/src/prose.rs"]
@@ -116,6 +118,8 @@ mod compaction_run;
 mod compare;
 #[allow(dead_code, unused_imports)]
 mod config;
+#[allow(dead_code, unused_imports)]
+mod connections;
 #[allow(dead_code, unused_imports)]
 mod console;
 #[allow(dead_code, unused_imports)]

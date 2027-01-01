@@ -7,10 +7,11 @@ use std::process::ExitCode;
 use serde_json::Value;
 
 use super::ask::Notes;
-use super::ask_args::patience;
+use super::ask_args::patience_with;
 use super::follow::ended;
 use super::given::Given;
 use super::model_name;
+use crate::connections;
 use crate::json::{is_set, object};
 use crate::outcome::{Answer, OrUnexpected, Stop};
 use crate::plans;
@@ -113,7 +114,13 @@ fn reassign_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes)
 
     let client =
         if provider.name.starts_with("fake") { Client::fake(&provider.name) } else { Client::new(provider, &session).or_unexpected()? };
-    let patience = patience(timeout, &session);
+    let project = about.get("project").and_then(Value::as_str).unwrap_or("general");
+    let taken: Vec<&str> =
+        about.get("connections").and_then(Value::as_array).into_iter().flatten().filter_map(|one| one["name"].as_str()).collect();
+    let mut own = if taken.is_empty() { Vec::new() } else { connections::list(home, project).map_err(Stop::Refuse)? };
+    own.retain(|one| taken.contains(&one.name.as_str()));
+    connections::check(&own, &[client.provider.client], texts).map_err(Stop::Refuse)?;
+    let patience = patience_with(timeout, &session, &own);
 
     let name = client.provider.name.as_str();
     let attempt = store::NewAttempt { provider: name, model: model.as_deref(), simulated: client.is_simulated() };
@@ -133,7 +140,7 @@ fn reassign_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes)
     let web = Web::of("", data);
     let loaded = kept.iter().map(|item| images::read_stored_ref(home, item)).collect::<Result<Vec<_>, _>>();
     let call_res = loaded.as_ref().map_err(Clone::clone).and_then(|images| {
-        let content = Content { text: prompt, images, web };
+        let content = Content { text: prompt, images, web, connections: &own };
         client.call_checked(&session, home, &content, model.as_deref(), effort, None).map_err(|stop| stop.why(texts))
     });
     match call_res {
@@ -141,7 +148,7 @@ fn reassign_checked(words: &[&str], home: &Path, plain: bool, notes: &mut Notes)
             let theme = Theme::for_stderr(plain);
             let seen = loaded.as_deref().unwrap_or_default();
             let rounds = Rounds::new(home, "", "", prompt, &client, web).with(model.as_deref(), effort).seeing(seen);
-            let rounds = (web != Web::No).then_some(&rounds);
+            let rounds = (web != Web::No && own.is_empty()).then_some(&rounds);
             let running = [Attempt { id: &new, client: &client, call, rounds }];
             let progress = Progress {
                 theme: &theme,

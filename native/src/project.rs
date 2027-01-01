@@ -8,17 +8,20 @@ use eframe::egui::{
 use serde_json::json;
 use std::sync::Arc;
 
-use crate::acts::{Change, words_of};
+use crate::acts::Change;
 use crate::composer::{about, capital, chip, strip};
+use crate::connections::Connection;
 use crate::data::{Away, Chat, Shown, Template, Voice};
 use crate::elsewhere::{self, Elsewhere};
 use crate::home::{self, Home};
 use crate::look::{self, Sky};
 use crate::messages::Texts;
 use crate::phone::Phones;
+use crate::programs;
 use crate::score::{decimal, name_of, thousands};
 use crate::settings::{self, Settings};
 use crate::system;
+use crate::text::words_of;
 
 pub const MODES: [(&str, &str, &str); 4] = [
     ("preguntar", "perm_ask", "perm_help_ask"),
@@ -67,6 +70,8 @@ pub struct Rules {
     pub test_time: u64,
     /// How it ended the last time.
     pub tested: Vec<Tested>,
+    /// The programs of this computer that its models can use.
+    pub connections: Vec<Connection>,
 }
 
 /// How the tests ended in the copy of an agent or in the folder of the user.
@@ -113,6 +118,8 @@ pub enum Part {
     Program,
     Knowledge,
     Templates,
+    /// The programs that its models can use.
+    Connections,
     Notes,
     Away,
     /// What there is in other programs.
@@ -155,6 +162,8 @@ pub struct Page {
     template: Option<Writing>,
     /// The command to test the project that is being written, until it is kept.
     tests: Option<String>,
+    /// The command of a program that is being added.
+    program: String,
 }
 
 #[derive(Clone, Copy)]
@@ -193,6 +202,7 @@ impl Page {
             leaving: None,
             template: None,
             tests: None,
+            program: String::new(),
         }
     }
 
@@ -247,6 +257,10 @@ impl Page {
     pub fn receive(&mut self, rules: Rules, refused: &[String]) {
         if self.written.as_ref() == Some(&rules.instructions) {
             self.written = None;
+        }
+        let known = self.rules.as_ref().map_or(0, |rules| rules.connections.len());
+        if rules.connections.len() > known {
+            self.program.clear();
         }
         let is_kept = |template: &Writing| rules.templates.iter().any(|one| one.name == template.name.trim() && one.body == template.body);
         self.template = self.template.take().filter(|template| !is_kept(template));
@@ -303,6 +317,7 @@ impl Page {
                     self.tab(ui, sky, Part::Rules, texts.get("settings"));
                     self.tab(ui, sky, Part::Knowledge, texts.get("instructions"));
                     self.tab(ui, sky, Part::Templates, texts.get("template_heading"));
+                    self.tab(ui, sky, Part::Connections, texts.get("connections"));
                     self.tab(ui, sky, Part::Notes, texts.get("notes_panel_title"));
                     self.tab(ui, sky, Part::Away, &texts.with("archived_and_trash", &[("count", &count)]));
                 });
@@ -316,6 +331,7 @@ impl Page {
             Part::Program => "program",
             Part::Knowledge => "knowledge",
             Part::Templates => "templates",
+            Part::Connections => "connections",
             Part::Notes => "notes",
             Part::Away => "away",
             Part::Elsewhere => "elsewhere",
@@ -373,14 +389,17 @@ impl Page {
                             Part::Notes => self.notes(ui, view, &rules),
                             Part::Knowledge => self.knowledge(ui, view, &rules),
                             Part::Templates => self.templates(ui, view, &rules),
+                            Part::Connections => programs::show(ui, view, &rules.connections, &mut self.program),
                             _ => {
                                 let work = work(ui, view, &rules);
                                 let tests = self.tests(ui, view, &rules);
                                 ui.add_space(24.0);
+                                let program = programs::show(ui, view, &rules.connections, &mut self.program);
+                                ui.add_space(24.0);
                                 if self.template.is_none() {
                                     heading(ui, view, texts.get("template_heading"), "");
                                 }
-                                work.or(tests).or(self.templates(ui, view, &rules))
+                                work.or(tests).or(program).or(self.templates(ui, view, &rules))
                             }
                         })
                         .inner;

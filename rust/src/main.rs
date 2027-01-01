@@ -18,6 +18,7 @@ mod compaction;
 mod compaction_run;
 mod compare;
 mod config;
+mod connections;
 mod console;
 mod context;
 mod copies;

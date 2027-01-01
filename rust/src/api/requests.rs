@@ -9,6 +9,7 @@ use super::context::PARTS;
 use super::{ApiAnswer, ApiErr, open_session};
 use crate::chats;
 use crate::config;
+use crate::connections;
 use crate::json;
 use crate::messages::Texts;
 use crate::outcome::{OrUnexpected, py_text};
@@ -50,6 +51,7 @@ pub fn ask(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Vec<String>> {
     if providers.is_empty() || providers.len() > PROVIDER_LIMIT || !providers.iter().all(|name| is_provider(name)) {
         return Err(ApiErr::bad(texts, "err_providers", &[]));
     }
+    let project = asked.get("project").and_then(Value::as_str).unwrap_or("general");
     let mut arguments = vec!["ask".to_string(), "--json".to_string()];
     for provider in &providers {
         push_pair(&mut arguments, "-p", provider);
@@ -93,6 +95,13 @@ pub fn ask(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Vec<String>> {
             return Err(ApiErr::bad(texts, "err_model", &[]));
         };
         push_pair(&mut arguments, "--model", model);
+    }
+    for name in asked.get("connections").and_then(Value::as_array).into_iter().flatten() {
+        // The ones of the project are the only names that mean a program here.
+        let known = name.as_str().filter(|name| connections::list(home, project).is_ok_and(|own| own.iter().any(|one| one.name == *name)));
+        let fields = [("name", name.as_str().unwrap_or_default()), ("project", project)];
+        let name = known.ok_or_else(|| ApiErr::bad(texts, "connection_err_unknown", &fields))?;
+        push_pair(&mut arguments, "--tool", name);
     }
     add_auditor(asked, &providers, &mut arguments, texts)?;
     add_grouped(asked, &mut arguments, texts)?;

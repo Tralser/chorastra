@@ -10,13 +10,14 @@ use super::{
     About, Again, Asked, Cost, Heard, Round, STARTING, Tab, Window, again, asked_to, composer, costs, decided, is_decided, readers, ready,
 };
 use crate::acts::{self, Opinion, Question, When};
+use crate::connections;
 use crate::data::{Answer, Later, Plan, Shown, State, Turn, Voice};
 use crate::deals::{self, Accepted};
 use crate::groups::{self, Pick};
 use crate::icons::{self, Icon};
 use crate::look::{self, Sky};
 use crate::reviews::Decision;
-use crate::{planning, project, prose, score, seals, voice};
+use crate::{planning, programs, project, prose, score, seals, voice};
 
 /// The column of the hours.
 const HOURS: f32 = 58.0;
@@ -266,7 +267,11 @@ impl Window {
                 look::focus(ui.ctx(), composer::field());
             }
             Heard::Pass(to) => {
-                self.drafts.entry(open.clone()).or_default().prepare(&to, &turn.asked, &turn.sent.data);
+                let draft = self.drafts.entry(open.clone()).or_default();
+                draft.prepare(&to, &turn.asked, &turn.sent.data);
+                // Somebody who cannot use those programs goes on without them.
+                let can = connections::CLIENTS.contains(&to.as_str());
+                draft.terms.connections = if can { composer::taken(&turn.sent) } else { Vec::new() };
                 look::focus(ui.ctx(), composer::field());
             }
             Heard::Wait(who) => {
@@ -296,6 +301,7 @@ impl Window {
             State::Done => {
                 prose::show(ui, sky, self.texts, id, &answer.said);
                 seals::show(ui, sky, self.texts, &answer.seal);
+                programs::used(ui, sky, self.texts, &answer.calls, &turn.sent.connections);
             }
         }
         None
@@ -327,10 +333,14 @@ impl Window {
             by(ui, sky, &score::name_of(&answer.provider), color, Some(answer.state), &about).on_hover_text(&answer.model);
             match answer.state {
                 State::Working => self.progress(ui, turn, answer, id, true),
-                State::Failed => self.trouble(ui, id, answer),
+                State::Failed => {
+                    self.trouble(ui, id, answer);
+                    programs::used(ui, sky, texts, &answer.calls, &turn.sent.connections);
+                }
                 State::Done => {
                     self.said(ui, id, &answer.said);
                     seals::show(ui, sky, texts, &answer.seal);
+                    programs::used(ui, sky, texts, &answer.calls, &turn.sent.connections);
                 }
             }
             if answer.state != State::Done {
@@ -412,6 +422,8 @@ impl Window {
         if answer.ending != "stopped" {
             self.trouble(ui, id, answer); // when it was stopped, the user knows why
         }
+        // What it did before it failed is done all the same.
+        programs::used(ui, &self.sky, self.texts, &answer.calls, &turn.sent.connections);
         if !turn.is_question {
             return None;
         }
@@ -427,7 +439,8 @@ impl Window {
             let known = self.reader.shown();
             let own = known.voices.iter().find(|voice| voice.name == answer.provider && voice.is_paid);
             let label = self.texts.with("later_renews", &[("provider", &score::name_of(&answer.provider))]);
-            let back = own.and_then(|voice| voice.renews).filter(|_| answer.ending == "out_of_quota");
+            let back =
+                own.and_then(|voice| voice.renews).filter(|_| answer.ending == "out_of_quota" && composer::taken(&turn.sent).is_empty());
             let wait = back.is_some_and(|at| {
                 let when = score::coming(self.texts, at, crate::clock::now());
                 icons::ghost(ui, &self.sky, Some(Icon::Clock), &label, false).on_hover_text(when).clicked()

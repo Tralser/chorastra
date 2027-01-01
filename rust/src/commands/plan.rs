@@ -317,7 +317,7 @@ fn request_checked(args: &PlanArgs, home: &Path, is_plain: bool, notes: &mut Not
         } else {
             Client::new(provider, &session).or_unexpected()?
         };
-        let content = Content { text: &prompt, images: &[], web };
+        let content = Content { text: &prompt, images: &[], web, connections: &[] };
         let call = match client.call_checked(&session, home, &content, model.as_deref(), None, None) {
             Ok(call) => Ok(call),
             Err(Stop::Refuse(why)) => Err(why),

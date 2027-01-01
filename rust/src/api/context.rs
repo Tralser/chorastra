@@ -11,6 +11,7 @@ use crate::assistant::expand_user;
 use crate::chats::is_name;
 use crate::commands::usage::estimate;
 use crate::config;
+use crate::connections;
 use crate::json::is_set;
 use crate::messages::Texts;
 use crate::outcome::{OrUnexpected, Stop, py_repr_str};
@@ -42,6 +43,8 @@ struct Asked<'a> {
     left_out: BTreeSet<&'a str>,
     files: Vec<&'a str>,
     repo: Option<&'a str>,
+    /// The programs of the project that the answer can use.
+    connections: Vec<&'a str>,
 }
 
 impl<'a> Asked<'a> {
@@ -114,7 +117,8 @@ impl<'a> Asked<'a> {
             Some(Value::String(folder)) => Some(folder.as_str()).filter(|folder| !folder.is_empty()),
             _ => return Err(ApiErr::bad(texts, "err_repo", &[])),
         };
-        Ok(Asked { project, chat, prompt, mode, budget_raw, providers, images, left_out, files, repo })
+        let connections = body.get("connections").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
+        Ok(Asked { project, chat, prompt, mode, budget_raw, providers, images, left_out, files, repo, connections })
     }
 }
 
@@ -185,9 +189,13 @@ pub fn context(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Value> {
     let skilled = Rules::read_checked(home).and_then(|rules| skills::apply(home, asked.repo.map(Path::new), &rules, texts, prompt)).ok();
     let own = skilled.map_or(length(prompt), |skilled| length(&skilled.text) + skilled.said.as_deref().map_or(0, length));
     let sizes = [("instructions", instructions), ("memory", about), ("knowledge", known), ("history", turns), ("files", attached)];
-    let around: usize = sizes.iter().filter(|(part, _)| !is_out(part)).map(|(_, size)| size).sum();
+    let taken = if asked.connections.is_empty() { Vec::new() } else { connections::list(home, project).unwrap_or_default() };
+    let taken: Vec<_> = taken.into_iter().filter(|one| asked.connections.contains(&one.name.as_str())).collect();
+    let tools = taken.iter().map(|one| one.tokens() * 4).sum::<usize>();
+    let around = sizes.iter().filter(|(part, _)| !is_out(part)).map(|(_, size)| size).sum::<usize>() + tools;
     let show = |(part, size): (&str, usize), can_go: bool| json!({"key": part, "chars": size, "tokens": size / 4, "excluded": is_out(part), "removable": can_go});
     let mut breakdown = sizes.map(|size| show(size, true)).to_vec();
+    breakdown.extend((tools > 0).then(|| show(("connections", tools), false)));
     breakdown.push(show(("prompt", own), false));
 
     let one_of = |name: &str, known: &[&'static str]| known.iter().copied().find(|one| body.get(name).is_some_and(|value| value == one));
@@ -198,7 +206,10 @@ pub fn context(home: &Path, asked: &Map<String, Value>) -> ApiAnswer<Value> {
         length: own + around,
         has_images: asked.images > 0,
     };
-    let providers = plans::providers_checked(&session, home)?;
+    let mut providers = plans::providers_checked(&session, home)?;
+    if !taken.is_empty() {
+        providers.retain(|provider| provider.client.is_some_and(|client| connections::CLIENTS.contains(&client)));
+    }
     // Nobody can answer: the window says why, and shows the sizes all the same.
     let (chosen, reasons) = match route_checked(&session, home, &providers, &wish) {
         Ok(route) => (Some(route.name), route.reasons),

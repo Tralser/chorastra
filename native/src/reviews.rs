@@ -4,11 +4,12 @@ use eframe::egui::collapsing_header::CollapsingState;
 use eframe::egui::text::{LayoutJob, TextFormat};
 use eframe::egui::{Button, Checkbox, Frame, Id, Label, Margin, RichText, Rounding, ScrollArea, TextEdit, Ui, WidgetInfo, WidgetType};
 
-use crate::acts::{self, Ask, Block, ChangedFile, Changes, Selection, Tests};
+use crate::acts::{Ask, Block, ChangedFile, Changes, Selection, Tests};
 use crate::deals::under;
 use crate::look::{self, Sky};
 use crate::messages::Texts;
 use crate::score::decimal;
+use crate::text::line_of;
 
 /// A file with more lines than these starts closed.
 const LONG: usize = 200;
@@ -161,7 +162,7 @@ impl Review {
         let ask = self.ask.as_mut()?;
         let action = match ask {
             Ask::Tests { project, words } => {
-                let question = texts.with("confirm_test_command", &[("project", project), ("command", &acts::line_of(words))]);
+                let question = texts.with("confirm_test_command", &[("project", project), ("command", &line_of(words))]);
                 ui.add(Label::new(question).wrap());
                 "save"
             }

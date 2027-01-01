@@ -92,7 +92,7 @@ impl Audit<'_> {
         let title = session.texts.with("cli_review_title_audit", &[("task", id)]);
         notes.lines.extend(warnings);
         let web = Web::of("", data);
-        let content = Content { text: &prompt, images: self.images, web };
+        let content = Content { text: &prompt, images: self.images, web, connections: &[] };
         let call = match client.call_checked(session, home, &content, model, self.effort, None) {
             Ok(call) => call,
             Err(stop) => {

@@ -16,6 +16,7 @@ use super::web::Web;
 use crate::clock::utc;
 use crate::commands::ask_args::EFFORTS;
 use crate::config;
+use crate::connections::{self, Connection};
 use crate::json::{is_set, line};
 use crate::messages::Texts;
 use crate::outcome::{Answer, OrUnexpected, Stop, py_repr_str};
@@ -121,7 +122,10 @@ pub struct Client {
 pub fn chat_rules(args: &[String]) -> Option<(&'static str, String)> {
     let named = |name: &str| args.iter().any(|arg| arg.ends_with(&format!("\"{name}\"")));
     let (name, web) = CHAT_RULES.into_iter().find(|(name, _)| named(name))?;
-    let rule = web.rule().unwrap_or_else(|| "There is no web either: do not call tools.".to_owned());
+    let rule = web.rule().unwrap_or_else(|| {
+        let has_tools = connections::is_in(args);
+        if has_tools { "There is no web either." } else { "There is no web either: do not call tools." }.to_owned()
+    });
     Some((name, include_str!("../../assets/chat_rules.md").replace("{web}", &rule)))
 }
 
@@ -304,6 +308,8 @@ pub struct Content<'a> {
     pub text: &'a str,
     pub images: &'a [Image],
     pub web: Web,
+    /// The programs of this computer that it can use while it answers.
+    pub connections: &'a [Connection],
 }
 
 impl Client {
@@ -520,8 +526,10 @@ impl Client {
         {
             return Err(Stop::install(home, "err_effort", &[("value", &py_repr_str(bad))]));
         }
-        let Content { text: prompt, images, .. } = *content;
-        let web = if tools.contains(&"web") { Web::Here } else { content.web };
+        let Content { text: prompt, images, connections, .. } = *content;
+        // Asking for the web is for who has nothing else to call.
+        let is_offered = content.web == Web::Offered && !connections.is_empty();
+        let web = if tools.contains(&"web") || is_offered { Web::Here } else { content.web };
         let mut tools = tools.to_vec();
         if web == Web::Here && !tools.contains(&"web") {
             tools.push("web");
@@ -537,7 +545,15 @@ impl Client {
                     Some(own) => Some(own.as_str().or_unexpected()?),
                     None => None,
                 };
-                let tool_flags = if tools.is_empty() {
+                let has_mcp = tools.iter().any(|t| t.starts_with("mcp:"));
+                let tool_flags = if !connections.is_empty() {
+                    if has_mcp {
+                        return Err(Stop::install(home, "connection_err_mcp", &[]));
+                    }
+                    let own: &[&str] = if web == Web::Here { &["WebSearch", "WebFetch"] } else { &[] };
+                    connections::for_claude(home, connections, own)
+                        .map_err(|why| Stop::install(home, "err_unexpected", &[("detail", &why.to_string())]))?
+                } else if tools.is_empty() {
                     vec!["--tools".into(), String::new(), "--strict-mcp-config".into()]
                 } else {
                     let owned_rules;
@@ -550,10 +566,13 @@ impl Client {
                     };
                     tools_flags_checked(home, r, "claude", tools)?.0
                 };
-                let has_mcp = tools.iter().any(|t| t.starts_with("mcp:"));
-                let args = claude_args(!images.is_empty(), model, effort, resume, lean, system_prompt, web, &tool_flags, has_mcp)
-                    .or_unexpected()?;
-                let env = if lean { &LEAN[..] } else { &[] }.iter().map(|&(name, value)| (name.into(), value.into())).collect();
+                let rules: Vec<String> = web.rule().into_iter().chain(connections::rule(connections)).collect();
+                let args =
+                    claude_args(!images.is_empty(), model, effort, resume, lean, system_prompt, &rules.join("\n"), &tool_flags, has_mcp)
+                        .or_unexpected()?;
+                let patient = [("MCP_TIMEOUT", "90000")];
+                let env = if lean { &LEAN[..] } else { &[] }.iter().chain(patient.iter().filter(|_| !connections.is_empty()));
+                let env = env.map(|&(name, value)| (name.into(), value.into())).collect();
                 let input = if images.is_empty() { prompt.to_owned() } else { with_images(prompt, images) };
                 Ok(Call { program: executable_checked("claude", home)?, args, input: Some(input), env, folder: None })
             }
@@ -581,6 +600,7 @@ impl Client {
                     };
                     tools_flags_checked(home, r, "codex", tools)?.0
                 };
+                let tool_flags = [tool_flags, connections::for_codex(connections)].concat();
                 let args = codex_args(model, effort, resume, lean, web, &tool_flags, images);
                 Ok(Call {
                     program: executable_checked("codex", home)?,
@@ -689,7 +709,7 @@ fn codex_args(
     let rules = CHAT_RULES.iter().find(|(_, known)| *known == web).map(|(name, _)| format!("model_instructions_file=\"{name}\""));
     let mut chat = vec!["-c", rules.as_deref().unwrap_or_default()];
     chat.extend(CODEX_CHAT_ARGS);
-    chat.extend(CODEX_WITHOUT_TOOLS.iter().filter(|_| web != Web::Here));
+    chat.extend(CODEX_WITHOUT_TOOLS.iter().filter(|_| web != Web::Here && !connections::is_in(tool_flags)));
     if let Some(resume) = resume {
         add(&["exec", "resume", "--json", "--skip-git-repo-check", "--ignore-user-config"]);
         add(&tool_refs);
@@ -727,7 +747,7 @@ fn claude_args(
     resume: Option<&str>,
     lean: bool,
     system_prompt: Option<&str>,
-    web: Web,
+    rules: &str,
     tool_flags: &[String],
     has_mcp: bool,
 ) -> Option<Vec<String>> {
@@ -760,8 +780,8 @@ fn claude_args(
             None => add(&["--exclude-dynamic-system-prompt-sections"]),
         }
     }
-    if let Some(rule) = web.rule() {
-        add(&["--append-system-prompt", &rule]);
+    if !rules.is_empty() {
+        add(&["--append-system-prompt", rules]);
     }
     Some(args)
 }
@@ -1125,17 +1145,27 @@ mod tests {
     #[test]
     fn resume_tokens_are_validated_for_claude_and_antigravity() {
         let default_tools = vec!["--tools".into(), String::new(), "--strict-mcp-config".into()];
-        let claude =
-            claude_args(false, Some("sonnet"), Some("high"), Some("sess-123"), true, None, Web::Offered, &default_tools, false).unwrap();
+        let claude = claude_args(
+            false,
+            Some("sonnet"),
+            Some("high"),
+            Some("sess-123"),
+            true,
+            None,
+            &Web::Offered.rule().unwrap(),
+            &default_tools,
+            false,
+        )
+        .unwrap();
         let pos_effort = claude.iter().position(|arg| arg == "--effort").unwrap();
         let pos_resume = claude.iter().position(|arg| arg == "--resume").unwrap();
         let pos_lean = claude.iter().position(|arg| arg == "--disable-slash-commands").unwrap();
         assert!(pos_effort < pos_resume && pos_resume < pos_lean);
         assert_eq!(claude[pos_resume + 1], "sess-123");
-        assert!(claude_args(false, Some("sonnet"), None, Some("-bad"), true, None, Web::No, &default_tools, false).is_none());
+        assert!(claude_args(false, Some("sonnet"), None, Some("-bad"), true, None, "", &default_tools, false).is_none());
 
         let mcp_tools = vec!["--tools".into(), String::new(), "--strict-mcp-config".into(), "--mcp-config".into(), "a.json".into()];
-        let claude_mcp = claude_args(false, None, None, None, true, None, Web::No, &mcp_tools, true).unwrap();
+        let claude_mcp = claude_args(false, None, None, None, true, None, "", &mcp_tools, true).unwrap();
         let pos_mode = claude_mcp.iter().position(|arg| arg == "--permission-mode").unwrap();
         assert_eq!(claude_mcp[pos_mode + 1], "plan");
 

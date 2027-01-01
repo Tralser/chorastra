@@ -14,6 +14,7 @@ mod bring;
 mod bundle;
 pub mod check;
 mod commit;
+mod connections;
 mod context;
 pub mod delegate;
 pub mod duel;
@@ -92,6 +93,7 @@ pub fn command(cmd: &str, args: &[&str], plain: bool) -> Answer<ExitCode> {
         "bring" => bring::run(args, &home(), plain).map(|text| print(&text)),
         "brief" => brief::brief(args, &home(), plain),
         "check" => check::check(args, &home(), plain),
+        "connections" => connections::run(args, &home(), plain).map(|text| print(&text)),
         "context" => context::context(args, &home(), plain),
         "follow" => follow::follow(args, &home(), plain),
         "handoff" => handoff::handoff(args, &home(), plain),

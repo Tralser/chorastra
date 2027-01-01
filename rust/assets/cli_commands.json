@@ -55,6 +55,7 @@
         "sessions",
         "chat",
         "bring",
+        "connections",
         "search",
         "memory",
         "note",
@@ -4327,6 +4328,124 @@
                   ],
                   "help_key": "cli_help_ask_project",
                   "metavar": "PROJECT"
+                }
+              ]
+            }
+          },
+          {
+            "name": "connections",
+            "help_key": "cli_help_connections",
+            "parser": {
+              "prog": "chorastra connections",
+              "actions": [
+                {
+                  "kind": "help",
+                  "dest": "help",
+                  "nargs": "0",
+                  "flags": [
+                    "-h",
+                    "--help"
+                  ],
+                  "help_literal": "show this help message and exit"
+                },
+                {
+                  "kind": "store",
+                  "dest": "name",
+                  "nargs": "?",
+                  "help_key": "cli_help_connections_name",
+                  "metavar": "NAME"
+                },
+                {
+                  "kind": "store",
+                  "dest": "project",
+                  "nargs": "1",
+                  "flags": [
+                    "--project"
+                  ],
+                  "help_key": "cli_help_ask_project",
+                  "metavar": "PROJECT"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "add",
+                  "nargs": "0",
+                  "flags": [
+                    "--add"
+                  ],
+                  "help_key": "cli_help_connections_add",
+                  "default": false
+                },
+                {
+                  "kind": "store",
+                  "dest": "command",
+                  "nargs": "1",
+                  "flags": [
+                    "--command"
+                  ],
+                  "help_key": "cli_help_connections_command",
+                  "metavar": "LINE"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "changes",
+                  "nargs": "0",
+                  "flags": [
+                    "--changes"
+                  ],
+                  "help_key": "cli_help_connections_changes",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "looks",
+                  "nargs": "0",
+                  "flags": [
+                    "--looks"
+                  ],
+                  "help_key": "cli_help_connections_looks",
+                  "default": false
+                },
+                {
+                  "kind": "append",
+                  "dest": "give",
+                  "nargs": "1",
+                  "flags": [
+                    "--give"
+                  ],
+                  "repeatable": true,
+                  "help_key": "cli_help_connections_give",
+                  "metavar": "TOOL"
+                },
+                {
+                  "kind": "append",
+                  "dest": "keep",
+                  "nargs": "1",
+                  "flags": [
+                    "--keep"
+                  ],
+                  "repeatable": true,
+                  "help_key": "cli_help_connections_keep",
+                  "metavar": "TOOL"
+                },
+                {
+                  "kind": "flag",
+                  "dest": "renew",
+                  "nargs": "0",
+                  "flags": [
+                    "--renew"
+                  ],
+                  "help_key": "cli_help_connections_renew",
+                  "default": false
+                },
+                {
+                  "kind": "flag",
+                  "dest": "remove",
+                  "nargs": "0",
+                  "flags": [
+                    "--remove"
+                  ],
+                  "help_key": "cli_help_connections_remove",
+                  "default": false
                 }
               ]
             }

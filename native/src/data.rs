@@ -11,11 +11,13 @@ use serde_json::{Map, Value};
 
 use crate::acts;
 use crate::agent::deal::Mark;
+use crate::agent::events;
 use crate::api::{self, Surroundings, later, requests, streams};
 use crate::commands::ask_audit;
 use crate::commands::show::without_proposals;
 use crate::commands::today;
 use crate::config;
+use crate::connections::{self, Connection};
 use crate::db::Db;
 use crate::json::is_set;
 use crate::messages::Texts;
@@ -188,6 +190,8 @@ pub struct Answer {
     pub tokens: [f64; 3],
     /// What was looked at in it, as the program keeps it.
     pub seal: Value,
+    /// What it did in other programs, in order.
+    pub calls: Value,
     pub verdict: Option<Verdict>,
 }
 
@@ -310,6 +314,8 @@ pub struct Sent {
     pub is_audit_pending: bool,
     /// Why nobody could check it.
     pub audit_trouble: Option<String>,
+    /// The programs that the answer could use, or nothing.
+    pub connections: Value,
 }
 
 /// What a model did with the answers of a turn.
@@ -393,6 +399,8 @@ pub struct Shown {
     pub remembered: Map<String, Value>,
     /// Who works in the open project.
     pub crew: Crew,
+    /// The programs that a message of the open project can use.
+    pub connections: Vec<Connection>,
     pub trouble: Option<String>,
 }
 
@@ -729,6 +737,7 @@ fn look(around: &Around, open: &mut Option<(String, String)>, steps: &mut Steps)
     let texts = Texts::of(config::language(&around.home));
     let skills = Rules::read(&around.home).map(|rules| crate::skills::all(&around.home, None, &rules, texts)).unwrap_or_default();
     let skills = skills.into_iter().map(|one| (one.name, one.about)).collect();
+    let connections = open.as_ref().and_then(|(project, _)| connections::list(&around.home, project).ok()).unwrap_or_default();
     let crew = open.as_ref().map(|(project, _)| crew_of(&around.home, project)).unwrap_or_default();
     Shown {
         is_read: true,
@@ -742,6 +751,7 @@ fn look(around: &Around, open: &mut Option<(String, String)>, steps: &mut Steps)
         skills,
         remembered,
         crew,
+        connections,
         trouble,
         ..Shown::default()
     }
@@ -858,6 +868,19 @@ fn follow(home: &Path, mut turns: Vec<Turn>, steps: &mut Steps) -> Vec<Turn> {
                 last.drain(..last.len().saturating_sub(STEPS));
             }
             if let Some(answer) = turn.answers.iter_mut().rfind(|answer| answer.state == State::Working) {
+                answer.said = last.join("\n");
+            }
+            continue;
+        }
+        // What it does in another program matters more than what it says meanwhile.
+        if turn.sent.connections.is_array() {
+            for answer in turn.answers.iter_mut().filter(|answer| answer.state == State::Working) {
+                let (read, last) = steps.entry(answer.id.clone()).or_default();
+                let path = home.join("runs").join(&answer.id).join("stream.jsonl");
+                let (new, next) = events::since(&path, read.parse().unwrap_or_default());
+                *read = next.to_string();
+                last.extend(new);
+                last.drain(..last.len().saturating_sub(STEPS));
                 answer.said = last.join("\n");
             }
             continue;
@@ -1067,6 +1090,7 @@ fn sent_of(about: &Value) -> Sent {
         effort: text(&about["effort"]),
         is_audit_pending: about["audit"]["status"] == "pending",
         audit_trouble: about["audit"]["error"].as_str().map(str::to_owned),
+        connections: about["connections"].clone(),
     }
 }
 
@@ -1166,7 +1190,8 @@ fn answers_of(turn: &Value) -> Vec<Answer> {
         let answer = answer_of(attempt);
         let own = &about["attempt_verdicts"][answer.id.as_str()];
         let given = if attempts.len() > 1 { verdict(&own["value"], &own["by"]) } else { verdict(&about["verdict"], &about["verdict_by"]) };
-        Answer { verdict: given, seal: about["seal"][answer.id.as_str()].clone(), ..answer }
+        let of = |name: &str| about[name][answer.id.as_str()].clone();
+        Answer { verdict: given, seal: of("seal"), calls: of("connection_calls"), ..answer }
     };
     attempts.iter().map(answer).collect()
 }
@@ -1214,6 +1239,7 @@ fn answer_of(attempt: &Value) -> Answer {
             || matches!(attempt["error_class"].as_str(), Some("rate_limited" | "timeout" | "provider_error")),
         tokens: ["input_total", "input_cached", "output"].map(|name| attempt["usage"][name].as_f64().unwrap_or_default()),
         seal: Value::Null,
+        calls: Value::Null,
         verdict: None,
     }
 }
@@ -1360,6 +1386,19 @@ mod tests {
         two["attempts"].as_array_mut().unwrap().push(json!({"id": "A-2", "status": "succeeded"}));
         let verdicts: Vec<_> = answers_of(&two).into_iter().map(|answer| answer.verdict).collect();
         assert_eq!(verdicts, [Some(Verdict { is_good: false, by: None }), None]);
+    }
+
+    #[test]
+    fn what_an_answer_did_in_other_programs_is_known() {
+        let about = json!({
+            "connections": [{"name": "toy", "label": "Toy Studio", "changes": true}],
+            "connection_calls": {"A-T": [{"connection": "toy", "tool": "write", "on": "Door", "ok": false}]},
+        });
+        let one = turn("T", "ask", "how", 1.0, "failed", about);
+        let calls = &answers_of(&one)[0].calls;
+        assert_eq!(calls[0]["tool"], "write");
+        let told = connections::told(calls.as_array().unwrap(), &sent_of(&one["orq"]).connections, Texts::of("en"));
+        assert_eq!(told, ["Used Toy Studio: write (1 failed)"]);
     }
 
     #[test]

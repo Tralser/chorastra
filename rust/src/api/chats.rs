@@ -142,7 +142,7 @@ pub fn turns(session: &Session, project: &str, chat: &str) -> Option<Value> {
             about.insert(name.into(), value);
         }
         // The ones that few turns have.
-        for name in ["deal", "seal"] {
+        for name in ["deal", "seal", "connections", "connection_calls"] {
             if let Some(value) = meta.get(name) {
                 about.insert(name.into(), value.clone());
             }

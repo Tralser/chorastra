@@ -22,7 +22,7 @@ use crate::score::{self, name_of};
 use crate::seal;
 use crate::send::images;
 use crate::song;
-use crate::text::first;
+use crate::text::{first, line_of};
 
 /// What a phone gets of a chat, and the longest message that it can send.
 const TURNS: usize = 30;
@@ -279,7 +279,7 @@ impl Desk {
             let trouble = match said {
                 Err(why) => Some((why, false)),
                 Ok(Reply::Asked(Ask::Tests { words, .. })) => {
-                    Some((texts.with("phone_test_command", &[("command", &acts::line_of(&words))]), true))
+                    Some((texts.with("phone_test_command", &[("command", &line_of(&words))]), true))
                 }
                 Ok(_) => None,
             };

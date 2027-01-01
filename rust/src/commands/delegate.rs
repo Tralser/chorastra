@@ -417,7 +417,7 @@ impl Job<'_> {
             match self.client.call_checked(
                 self.session,
                 self.home,
-                &Content { text: &prompt, images: &[], web: Web::No },
+                &Content { text: &prompt, images: &[], web: Web::No, connections: &[] },
                 self.model.as_deref(),
                 self.effort,
                 None,

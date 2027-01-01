@@ -328,6 +328,38 @@ pub fn thousands(value: i64) -> String {
     out
 }
 
+/// The words of a command. Quotes keep together the ones of a name with spaces.
+pub fn words_of(line: &str) -> Vec<String> {
+    let (mut words, mut is_quoted, mut is_word) = (vec![String::new()], false, false);
+    for letter in line.chars() {
+        match letter {
+            '"' => (is_quoted, is_word) = (!is_quoted, true),
+            letter if letter.is_whitespace() && !is_quoted => {
+                if std::mem::take(&mut is_word) {
+                    words.push(String::new());
+                }
+            }
+            letter => {
+                is_word = true;
+                words.last_mut().unwrap_or(&mut String::new()).push(letter);
+            }
+        }
+    }
+    if !is_word {
+        words.pop();
+    }
+    words
+}
+
+/// The command that has those words.
+pub fn line_of(words: &[String]) -> String {
+    let quoted = |word: &String| {
+        let is_plain = !word.is_empty() && !word.contains(char::is_whitespace);
+        if is_plain { word.clone() } else { format!("\"{word}\"") }
+    };
+    words.iter().map(quoted).collect::<Vec<_>>().join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,5 +407,14 @@ mod tests {
         assert_eq!(lines("a\r\nb\rc\u{2028}d\n"), ["a", "b", "c", "d"]);
         assert_eq!(lines("\n\n"), ["", ""]);
         assert!(lines("").is_empty());
+    }
+
+    #[test]
+    fn a_command_is_written_as_in_a_terminal() {
+        for line in ["", "python -m unittest", "\"C:\\My tools\\run.exe\" --fast \"\""] {
+            assert_eq!(line_of(&words_of(line)), line);
+        }
+        assert_eq!(words_of("  a   \"b c\"d "), ["a", "b cd"]);
+        assert!(words_of("  ").is_empty());
     }
 }

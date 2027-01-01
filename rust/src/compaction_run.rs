@@ -75,7 +75,7 @@ pub fn generate(
     };
     let est_tokens = (cost_total.unwrap_or(cost_prompt) + prepared.target / 4).max(0) as usize;
     pre_send_checks(session, &client, &around, est_tokens).map_err(|why| ApiErr::Http(400, why))?;
-    let content = Content { text: &prepared.prompt, images: &[], web: Web::No };
+    let content = Content { text: &prepared.prompt, images: &[], web: Web::No, connections: &[] };
     let Some(call) = client.call(session, &content, model.as_deref(), None) else {
         return refused("compact_failed");
     };

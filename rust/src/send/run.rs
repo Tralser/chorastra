@@ -19,6 +19,7 @@ use super::rounds::{self, Rounds};
 use super::store::{self, Claim, Outcome};
 use super::web;
 use crate::config;
+use crate::connections;
 use crate::db::{Db, Error};
 use crate::json::line;
 use crate::messages::Texts;
@@ -162,7 +163,7 @@ fn one(db: &Db, task: &Task, attempt: &Attempt) -> Result<(), Trouble> {
     if let Some(answer) = outcome.output.as_deref().filter(|_| outcome.status == "succeeded") {
         let given = attempt.rounds.map_or_else(|| task.prompt.to_owned(), Rounds::given);
         if let Some(seal) = seal::of_attempt(db, task.home, task.id, answer, &given) {
-            store::add_seal(db, task.id, attempt.id, &seal)?;
+            store::add_of_attempt(db, task.id, "seal", attempt.id, &seal)?;
         }
     }
     close(outcome)?;
@@ -237,6 +238,11 @@ fn once(
     let Ended { output, errors, code, stopped } = ended?;
     write(folder, "stdout.txt", &output)?;
     write(folder, "stderr.txt", &errors)?;
+    // Whatever became of the answer, what it did in other programs is already done.
+    let calls = if connections::is_in(&call.args) { connections::calls(&output) } else { Vec::new() };
+    if !calls.is_empty() {
+        store::add_of_attempt(db, task.id, "connection_calls", attempt.id, &calls.into())?;
+    }
     if let Some(reason) = stopped {
         let fields = [("reason", reason), ("pid", &started.child.id().to_string()), ("detail", &errors)];
         let error = task.texts.with("err_attempt_stopped", &fields).chars().take(2000).collect();

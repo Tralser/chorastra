@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
+use crate::connections::{named, target};
 use crate::json::is_set;
 use crate::term::Theme;
 use crate::text::{first, length, squeeze};
@@ -78,8 +79,12 @@ fn about(event: &Map<String, Value>) -> Option<String> {
             let parts = event.get("message")?.get("content")?.as_array()?.iter().filter_map(|part| match part.get("type")?.as_str()? {
                 "text" => Some(format!("💬 {}", text(Some(part), &["text"])?)),
                 "tool_use" => {
+                    let name = text(Some(part), &["name"]).unwrap_or("?");
+                    if let Some((_, tool)) = named(name) {
+                        return Some(format!("🔧 {tool} {}", target(part.get("input")?)));
+                    }
                     let target = text(part.get("input"), &["file_path", "path", "pattern"]).unwrap_or_default();
-                    Some(format!("🔧 {} {target}", text(Some(part), &["name"]).unwrap_or("?")))
+                    Some(format!("🔧 {name} {target}"))
                 }
                 _ => None,
             });
@@ -102,6 +107,10 @@ fn about(event: &Map<String, Value>) -> Option<String> {
                 }
                 _ => None,
             };
+        }
+        Some("item.started") => {
+            let item = event.get("item").filter(|item| item["type"] == "mcp_tool_call")?;
+            return Some(short(&format!("🔧 {} {}", text(Some(item), &["tool"])?, target(&item["arguments"]))));
         }
         Some(kind @ ("turn.completed" | "turn.failed")) => return ended(kind == "turn.completed"),
         Some(_) => return None,
@@ -147,6 +156,12 @@ mod tests {
                 Some("💬 I look at it | 🔧 Read a.py"),
             ),
             (r#"{"type":"assistant","message":{"content":[{"type":"tool_use","input":{}}]}}"#, Some("🔧 ?")),
+            (
+                r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__studio__read","input":{"path":"game.Lamp"}}]}}"#,
+                Some("🔧 read game.Lamp"),
+            ),
+            (r#"{"type":"item.started","item":{"type":"mcp_tool_call","tool":"run","arguments":{"code":"a\nb"}}}"#, Some("🔧 run a b")),
+            (r#"{"type":"item.started","item":{"type":"command_execution"}}"#, None),
             (r#"{"type":"assistant","message":{"content":[]}}"#, None),
             (r#"{"type":"system"}"#, None),
             (r#"{"type":"result","subtype":"success","is_error":false}"#, Some("✔ fin")),

@@ -61,6 +61,7 @@
 - Repeat the comparison between Codex alone and Codex inside Chorastra with `scripts/compare.py`.
 - Attach or paste a long log and only what matters goes: the strange lines with what was around them, and of the ones that repeat, the first, the last, the highest and how many there were. A long JSON file goes without its empty space. Name some lines (`app.log:100-200`) to send them as they are.
 - Answers say each thing once: no summary at the end, no tests or alternatives that nobody asked for.
+- Let Claude and Codex use a program of your computer while they answer, through its MCP server: Roblox Studio with one click, or any other by its command, also with `chorastra connections`. They only look until you let them change things, they get only the tools you choose, and every answer records what it used.
 - Say how something has to be done with a skill: choose one under the message or write `@skill:review`. Only the one you name is sent. Six come with Chorastra, you can write yours in the settings, and the ones you already have in `.agents/skills`, `.claude/skills` and `.gemini/skills` work too.
 - Estimate what a message will cost from the last ones, without counting those that needed several calls.
 - Start a project from zero: choose what you are going to make, and Chorastra shows the first files, with the reason of each one, and creates the ones you want. Also with `chorastra init <folder> --kind <kind>`. It uses no model.

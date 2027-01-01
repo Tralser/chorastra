@@ -384,7 +384,14 @@ impl<'a> Prepared<'a> {
             message.as_ref().and_then(|msg| {
                 ready
                     .client
-                    .call_checked(session, home, &Content { text: &msg.text, images: &[], web }, model.as_deref(), order.effort, None)
+                    .call_checked(
+                        session,
+                        home,
+                        &Content { text: &msg.text, images: &[], web, connections: &[] },
+                        model.as_deref(),
+                        order.effort,
+                        None,
+                    )
                     .ok()
             })
         } else {
@@ -398,7 +405,7 @@ impl<'a> Prepared<'a> {
                 match ready.client.call_checked(
                     session,
                     home,
-                    &Content { text: &msg.text, images: &[], web: Web::No },
+                    &Content { text: &msg.text, images: &[], web: Web::No, connections: &[] },
                     model.as_deref(),
                     order.effort,
                     None,

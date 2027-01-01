@@ -1696,7 +1696,7 @@ fn again(turn: &Turn, to: Vec<String>, (project, session): &(String, String)) ->
         text: turn.asked.clone(),
         to,
         effort: composer::effort_of(&turn.sent.effort),
-        terms: Terms { data: composer::data_of(&turn.sent.data), ..Terms::default() },
+        terms: Terms { data: composer::data_of(&turn.sent.data), connections: composer::taken(&turn.sent), ..Terms::default() },
         instead_of: Some(turn.id.clone()),
         ..Question::default()
     }

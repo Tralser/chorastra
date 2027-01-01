@@ -102,6 +102,7 @@ And around them:
 | **A folder it understands** | Chorastra reads the folder of a project on your computer and shows what it is, its parts and how to run it. Each question then carries only the lines it needs, and the model can ask for more. It works without a local model, and better with one. |
 | **The web when it matters** | A model looks something up when a good answer needs it, without being told, and links what it used. Questions that do not need it cost almost the same as before. Local models can too, on Windows. |
 | **Skills** | Ways of working written once, in the open `SKILL.md` format that Claude, Codex and Gemini share. Name one with `@skill:` and only that one is sent. |
+| **Programs they can use** | Give Claude and Codex the tools of a program on your computer that speaks MCP, such as Roblox Studio, which takes one click. At first they only look, each message says whether it takes them, and every answer records what it used. Only the tools you choose are sent: for Roblox Studio, about 7,400 tokens in each step instead of 29,000. |
 | **Quick mentions** | Type `@diff`, `@staged`, `@file` or `@map` in the composer to attach exactly that, resolved locally at zero tokens. |
 | **Project memory** | A living brief, notes, decisions and knowledge files per project, shared by every model. Export or import a whole project as one bundle, including its saved templates. |
 | **Today** | One page for all your projects: plans to approve, changes to review, duels to decide and answers that failed, with what is working now and which models answered in the last two weeks. |
@@ -315,6 +316,7 @@ Existing Spanish command aliases such as `agente`, `ajustes`, and `consumo` stil
 | `chorastra ask "…" -p codex --estimate` | Preview what a call would cost, without sending it |
 | `chorastra understand <folder> --project <name>` | Read a folder on your computer, so that questions of the project carry the code they need |
 | `chorastra skills` | See the skills that a message can name, and save yours |
+| `chorastra connections` | See, add and limit the programs that the models of a project can use |
 | `chorastra agent <folder> "…" -p codex --mode edit` | Run an agent in an isolated copy of a folder |
 | `chorastra duel <folder> "…" -p claude -p agy` | Give several agents the same task and compare the results |
 | `chorastra agent <folder> "…" -p codex --checks-by claude` | Agree first on how the result will be checked, then `approve-plan <task>` starts the work |
@@ -344,6 +346,9 @@ Existing Spanish command aliases such as `agente`, `ajustes`, and `consumo` stil
   plan you signed in to.
 - **Your files stay yours.** Agents work in a copy, and nothing reaches your folder until you apply it. Applied
   changes can be undone.
+- **Other programs, only if you say so.** A model reaches a program such as Roblox Studio only when you add it to the
+  project and the message takes it, and it only looks until you let it change things. Those changes are made there at
+  once, without a copy to review, so keep one of what matters.
 - **Spending has brakes.** Chorastra keeps a 5% quota reserve and allows up to 15 paid calls in 10 minutes. You can
   change both.
 - **Private by design.** There is no Chorastra server and no telemetry. The native window opens no port until you
