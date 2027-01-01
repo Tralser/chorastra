@@ -256,7 +256,7 @@ impl Window {
             Heard::Aloud => {
                 let ctx = ui.ctx().clone();
                 self.singing = None;
-                voice::read(&answer.id, &answer.said, &answer.provider, move || ctx.request_repaint());
+                voice::read(self.reader.home(), &answer.id, &answer.said, &answer.provider, move || ctx.request_repaint());
             }
             Heard::Review(by, model) => {
                 let is_accepted = !costs(shown, std::slice::from_ref(&by));

@@ -3117,9 +3117,9 @@
   "ear_no_microphone": "No microphone can be used. Connect one, or let desktop apps use it in the privacy settings of Windows.",
   "ear_nothing": "Nothing was heard. Check in Windows which microphone is in use.",
   "ear_failed": "What you said could not be written. Try again.",
-  "ear_no_download": "The download stopped. Press the microphone to go on from where it was.",
-  "ear_damaged": "What was downloaded is not what was expected, so it was thrown away. Try again.",
-  "ear_not_saved": "Dictation could not be saved in the data folder. Check that there is free space.",
+  "kit_cut": "The download stopped. Ask for it again to go on from where it was.",
+  "kit_damaged": "What was downloaded is not what was expected, so it was thrown away. Try again.",
+  "kit_not_saved": "It could not be saved in the data folder. Check that there is free space.",
   "ear_installed": "On this computer, {size}. It works without internet and spends no quota.",
   "ear_remove": "Remove it",
   "ear_not_removed": "Dictation could not be removed. Close whatever is using it and try again.",
@@ -3408,5 +3408,13 @@
   "cli_settings_links_on": "The links of the answers will be checked. Your computer visits each page to see that it is there.",
   "cli_settings_links_off": "The links of the answers will not be checked.",
   "cli_settings_err_links": "Unsupported value: {value}. Choose 'on' or 'off'.",
-  "cli_again_done": "tried again in {task}"
+  "cli_again_done": "tried again in {task}",
+  "voices_title": "Reading aloud",
+  "voices_offer": "The voices of Windows read the answers. There are more natural ones, free and in Spanish and English: Supertonic 3, by Supertone (OpenRAIL-M, which forbids imitating a person without permission), with sherpa-onnx (Apache 2.0). They come from github.com/k2-fsa/sherpa-onnx: {size} to download, {room} once here. Then they work without internet, nothing that is read leaves this computer and no quota is spent.",
+  "voices_installed": "With natural voices on this computer, {room}. They work without internet and spend no quota.",
+  "voices_fetching": "Getting the voices ready: {share}%",
+  "voices_unpacking": "The voices are almost ready…",
+  "voices_ready": "The natural voices are ready. Choose Read aloud in the menu of an answer.",
+  "voices_not_removed": "The voices could not be removed. Stop what is being read and try again.",
+  "voices_remove": "Remove them"
 }

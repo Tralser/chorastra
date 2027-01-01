@@ -40,7 +40,7 @@ use crate::score::Score;
 use crate::settings::{self, Part, Settings};
 use crate::starters;
 use crate::threads::Threads;
-use crate::{score, system, tray};
+use crate::{natural, score, system, tray};
 
 mod log;
 mod side;
@@ -1199,6 +1199,17 @@ impl Window {
                 self.settle_copies(Some(change));
             }
             settings::Act::Skill(change) => self.settle_skills(Some(change)),
+            settings::Act::Voices(is_wanted) => {
+                let texts = self.texts;
+                let done = texts.get("voices_ready").to_owned();
+                self.act(About::Other, move |home| {
+                    match is_wanted {
+                        true => natural::fetch(home).map(|is_done| if is_done { Reply::Said(done) } else { Reply::Done }),
+                        false => natural::KIT.forget(home).map(|()| Reply::Done),
+                    }
+                    .map_err(|why| texts.get(if is_wanted { why } else { "voices_not_removed" }).to_owned())
+                });
+            }
             settings::Act::Deafen => {
                 let failed = self.texts.get("ear_not_removed");
                 self.act(About::Other, move |home| ear::forget(home).map(|()| Reply::Done).map_err(|_| failed.to_owned()));
@@ -1260,6 +1271,7 @@ impl Window {
     fn hall(&mut self, ui: &mut Ui, shown: &Shown) {
         let is_escape = ui.memory(|memory| memory.focused().is_none()) && ui.input(|input| input.key_pressed(Key::Escape));
         let (locals, can_hear) = (score::locals(shown), ear::is_ready(self.reader.home()));
+        let has_voices = natural::KIT.is_ready(self.reader.home());
         let (name, place) = match &self.hall {
             Some(Hall::Welcome) => ("welcome_title", String::new()),
             _ => ("today", score::long_day(self.texts, crate::clock::day_of(crate::clock::now()).unwrap_or_default())),
@@ -1282,8 +1294,16 @@ impl Window {
                 None => {}
             },
             Some(Hall::Welcome) => {
-                let view =
-                    View { sky: &self.sky, texts: self.texts, shown, locals: &locals, project: "", phones: self.phones.as_ref(), can_hear };
+                let view = View {
+                    sky: &self.sky,
+                    texts: self.texts,
+                    shown,
+                    locals: &locals,
+                    project: "",
+                    phones: self.phones.as_ref(),
+                    can_hear,
+                    has_voices,
+                };
                 if let Some(act) = self.program.show(ui, &view) {
                     self.set_program(&ui.ctx().clone(), act, shown);
                 }
@@ -1313,8 +1333,17 @@ impl Window {
         let Some(page) = &mut self.page else { return };
         let margin = ((ui.available_width() - COLUMN) / 2.0).max(26.0);
         let (project, can_hear) = (page.project.clone(), ear::is_ready(self.reader.home()));
-        let view =
-            View { sky: &self.sky, texts: self.texts, shown, locals: &locals, project: &project, phones: self.phones.as_ref(), can_hear };
+        let has_voices = natural::KIT.is_ready(self.reader.home());
+        let view = View {
+            sky: &self.sky,
+            texts: self.texts,
+            shown,
+            locals: &locals,
+            project: &project,
+            phones: self.phones.as_ref(),
+            can_hear,
+            has_voices,
+        };
         let act = page.show(ui, &view, margin, &mut self.program, |name| self.kept.is_on(name));
         match act {
             Some(project::Act::Change(change)) => self.change(&project, change),

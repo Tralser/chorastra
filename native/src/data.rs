@@ -467,7 +467,8 @@ impl Bell {
     }
 
     /// Tell what is not being done any more.
-    fn ring(self: &Arc<Self>, texts: &'static Texts, before: &[Busy], shown: &Shown, wake: &Arc<dyn Fn() + Send + Sync>) {
+    fn ring(self: &Arc<Self>, home: &Path, before: &[Busy], shown: &Shown, wake: &Arc<dyn Fn() + Send + Sync>) {
+        let texts = Texts::of(crate::config::language(home));
         let ended: Vec<&Busy> = before.iter().filter(|one| !shown.today.working.iter().any(|now| now.task == one.task)).collect();
         if ended.is_empty() {
             return;
@@ -477,7 +478,7 @@ impl Bell {
             let turn = shown.turns.iter().find(|turn| turn.is_question && ended.iter().any(|one| one.task == turn.id));
             if let Some(answer) = turn.and_then(|turn| turn.answers.iter().find(|answer| !answer.said.is_empty())) {
                 let wake = wake.clone();
-                voice::read(&answer.id, &answer.said, &answer.provider, move || wake());
+                voice::read(home, &answer.id, &answer.said, &answer.provider, move || wake());
             }
         }
         // A note would end what is being read.
@@ -673,7 +674,7 @@ fn keep_reading(
         now.crew = now.crew.able(&voices);
         if bell.is_on() && now.is_read {
             let before = last.as_ref().map(|last| last.today.working.as_slice()).unwrap_or_default();
-            bell.ring(Texts::of(crate::config::language(&around.home)), before, &now, wake);
+            bell.ring(&around.home, before, &now, wake);
         }
         let is_first = last.is_none();
         let is_lively = now.turns.iter().any(Turn::is_working);

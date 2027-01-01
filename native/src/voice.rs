@@ -1,9 +1,11 @@
-//! Answers that are heard. The voices are those of the system, so nothing leaves this computer and no model takes part. Each AI
-//! has its own, as in a chorus.
+//! Answers that are heard. The voices are those of the system, or better ones that the user can bring to this computer, so nothing
+//! leaves it. Each AI has its own, as in a chorus.
 
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::natural;
 use crate::text::{first, length};
 
 /// Elsewhere there are no voices yet.
@@ -18,21 +20,21 @@ static TURN: AtomicU64 = AtomicU64::new(0);
 static READING: Mutex<Option<String>> = Mutex::new(None);
 
 /// Read an answer aloud, with the voice of who gave it.
-pub fn read(id: &str, said: &str, provider: &str, wake: impl Fn() + Send + 'static) {
+pub fn read(home: &Path, id: &str, said: &str, provider: &str, wake: impl Fn() + Send + 'static) {
     stop();
     let breaths = breaths(said);
     if !HAS_VOICES || breaths.is_empty() {
         return;
     }
-    let line = line_of(provider);
+    let (home, line) = (home.to_owned(), line_of(provider));
     let turn = TURN.load(Ordering::SeqCst);
     let is_mine = move || TURN.load(Ordering::SeqCst) == turn;
     set(Some(id.to_owned()));
     std::thread::spawn(move || {
         #[cfg(windows)]
-        let _ = tell(&breaths, line, &is_mine);
+        let _ = tell(home, &breaths, line, &is_mine);
         #[cfg(not(windows))]
-        let _ = line;
+        let _ = (home, line);
         if is_mine() {
             set(None);
         }
@@ -61,6 +63,34 @@ fn line_of(provider: &str) -> usize {
 
 fn set(what: Option<String>) {
     *READING.lock().unwrap_or_else(|lock| lock.into_inner()) = what;
+}
+
+/// Who reads: a natural voice if it is here, and one of Windows if not.
+#[cfg(windows)]
+struct Reader {
+    home: PathBuf,
+    language: &'static str,
+    line: usize,
+    is_natural: bool,
+    usual: Option<Speaker>,
+}
+
+#[cfg(windows)]
+impl Reader {
+    fn say(&mut self, text: &str) -> windows::core::Result<Vec<u8>> {
+        if self.is_natural {
+            if let Ok(wav) = natural::say(&self.home, text, self.language, self.line) {
+                return Ok(wav);
+            }
+            // The rest is read with one voice, and not with two that take turns.
+            self.is_natural = false;
+        }
+        let speaker = match self.usual.take() {
+            Some(speaker) => speaker,
+            None => Speaker::new(self.language, self.line)?,
+        };
+        self.usual.insert(speaker).say(text)
+    }
 }
 
 /// One of the voices of Windows.
@@ -102,16 +132,17 @@ impl Speaker {
 
 /// Say one breath after another. The next one is prepared while the one before is heard, so there is no silence between them.
 #[cfg(windows)]
-fn tell(breaths: &[String], line: usize, is_mine: &impl Fn() -> bool) -> windows::core::Result<()> {
+fn tell(home: PathBuf, breaths: &[String], line: usize, is_mine: &impl Fn() -> bool) -> windows::core::Result<()> {
     use std::time::{Duration, Instant};
 
-    let speaker = Speaker::new(language(&breaths.join(" ")), line)?;
+    let is_natural = natural::KIT.is_ready(&home);
+    let mut reader = Reader { home, language: language(&breaths.join(" ")), line, is_natural, usual: None };
     let mut ends = Instant::now();
     for text in breaths {
         if !is_mine() {
             return Ok(());
         }
-        let wav = speaker.say(text)?;
+        let wav = reader.say(text)?;
         while Instant::now() < ends {
             if !is_mine() {
                 return Ok(());
@@ -131,7 +162,7 @@ fn tell(breaths: &[String], line: usize, is_mine: &impl Fn() -> bool) -> windows
 }
 
 /// How long a WAV is.
-fn seconds(wav: &[u8]) -> f64 {
+pub fn seconds(wav: &[u8]) -> f64 {
     let rate = wav.get(28..32).and_then(|rate| rate.try_into().ok()).map_or(0, u32::from_le_bytes);
     if rate == 0 { 0.0 } else { wav.len().saturating_sub(44) as f64 / f64::from(rate) }
 }

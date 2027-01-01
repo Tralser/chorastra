@@ -209,7 +209,7 @@ impl Composer<'_> {
             return self.ask(ui, title, preview, "confirm_and_spend").map(Act::Spend);
         }
         if draft.is_deaf {
-            let sizes = [("size", ear::weight()), ("room", ear::NEEDS)].map(|(name, bytes)| (name, size(self.texts, bytes as f64)));
+            let sizes = [("size", ear::KIT.weight()), ("room", ear::KIT.needs)].map(|(name, bytes)| (name, size(self.texts, bytes as f64)));
             let about = self.texts.with("ear_offer", &sizes.each_ref().map(|(name, size)| (*name, size.as_str())));
             return self.ask(ui, self.texts.get("ear_dictate"), &about, "ear_download").map(Act::Fetch);
         }

@@ -399,6 +399,7 @@ mod tests {
             project: "garden",
             phones: None,
             can_hear: false,
+            has_voices: false,
         };
         let mut land = Land::default();
         let draw = |land: &mut Land| {

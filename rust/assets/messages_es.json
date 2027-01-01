@@ -3117,9 +3117,9 @@
   "ear_no_microphone": "No se puede usar ningún micrófono. Conecta uno, o deja que las aplicaciones de escritorio lo usen en la privacidad de Windows.",
   "ear_nothing": "No se oyó nada. Mira en Windows qué micrófono se está usando.",
   "ear_failed": "No se pudo escribir lo que dijiste. Prueba de nuevo.",
-  "ear_no_download": "La descarga se cortó. Pulsa el micrófono para seguir desde donde estaba.",
-  "ear_damaged": "Lo descargado no es lo que se esperaba, así que se ha borrado. Prueba de nuevo.",
-  "ear_not_saved": "El dictado no se pudo guardar en la carpeta de datos. Mira si queda espacio libre.",
+  "kit_cut": "La descarga se cortó. Pídela de nuevo para seguir desde donde estaba.",
+  "kit_damaged": "Lo descargado no es lo que se esperaba, así que se ha borrado. Prueba de nuevo.",
+  "kit_not_saved": "No se pudo guardar en la carpeta de datos. Mira si queda espacio libre.",
   "ear_installed": "En este ordenador, {size}. Funciona sin internet y no gasta cuota.",
   "ear_remove": "Quitarlo",
   "ear_not_removed": "No se pudo quitar el dictado. Cierra lo que lo esté usando y prueba de nuevo.",
@@ -3408,5 +3408,13 @@
   "cli_settings_links_on": "Se comprobarán los enlaces de las respuestas. Tu ordenador visita cada página para ver que existe.",
   "cli_settings_links_off": "No se comprobarán los enlaces de las respuestas.",
   "cli_settings_err_links": "Valor no admitido: {value}. Elige 'on' u 'off'.",
-  "cli_again_done": "otro intento hecho en {task}"
+  "cli_again_done": "otro intento hecho en {task}",
+  "voices_title": "Lectura en voz alta",
+  "voices_offer": "Las respuestas se leen con las voces de Windows. Hay otras más naturales, gratuitas, en español y en inglés: Supertonic 3, de Supertone (OpenRAIL-M, que prohíbe imitar a una persona sin su permiso), con sherpa-onnx (Apache 2.0). Vienen de github.com/k2-fsa/sherpa-onnx: {size} de descarga, {room} una vez aquí. Después funcionan sin internet, lo que se lee nunca sale de este ordenador y no gastan cuota.",
+  "voices_installed": "Con voces naturales en este ordenador, {room}. Funcionan sin internet y no gastan cuota.",
+  "voices_fetching": "Preparando las voces: {share} %",
+  "voices_unpacking": "Las voces están casi listas…",
+  "voices_ready": "Las voces naturales están listas. Elige Leer en voz alta en el menú de una respuesta.",
+  "voices_not_removed": "No se pudieron quitar las voces. Para lo que se esté leyendo y prueba de nuevo.",
+  "voices_remove": "Quitarlas"
 }

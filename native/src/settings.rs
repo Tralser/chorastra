@@ -1,6 +1,8 @@
 //! The settings of the whole program: which models it can use, how it looks and sounds, its safety copies and its health. A
 //! new user starts here, with what is needed to ask the first question at the top.
 
+use std::time::Duration;
+
 use eframe::egui::{
     Align, Button, CollapsingHeader, Color32, CursorIcon, Frame, Label, Layout, Margin, Painter, Rect, RichText, Rounding, ScrollArea,
     Sense, Stroke, Ui, WidgetInfo, WidgetType, pos2, vec2,
@@ -16,7 +18,7 @@ use crate::look::{self, SKIES, Sky};
 use crate::messages::Texts;
 use crate::project::{View, heading, kind_of, proposal, row, set};
 use crate::score::{ago, decimal, draw_note, moment, name_of};
-use crate::{tray, voice};
+use crate::{natural, tray, voice};
 
 const COLUMN: f32 = 740.0;
 const LANGUAGES: [(&str, &str); 2] = [("en", "english"), ("es", "spanish")];
@@ -41,6 +43,8 @@ pub enum Act {
     Sky(Sky),
     /// Remember something that is on or off.
     Keep(&'static str, bool),
+    /// Bring the natural voices, or take them away from this computer.
+    Voices(bool),
     /// The keys that bring the window from another program.
     Keys(&'static str),
     /// Make a safety copy, or go back to one.
@@ -197,7 +201,13 @@ impl Settings {
             ui.add_space(5.0);
             ui.label(RichText::new(crate::place::version()).font(look::text(15.0)).color(sky.muted));
         });
-        act = act.or(next).or(links(ui, view)).or(notices(ui, view, is_on)).or(afar(ui, view, is_on)).or(dictation(ui, view));
+        act = act
+            .or(next)
+            .or(links(ui, view))
+            .or(notices(ui, view, is_on))
+            .or(voices(ui, view))
+            .or(afar(ui, view, is_on))
+            .or(dictation(ui, view));
         phones(ui, view);
         ui.add_space(20.0);
         act = act.or(skies(ui, view));
@@ -603,12 +613,37 @@ fn notices(ui: &mut Ui, view: &View, is_on: &impl Fn(&str) -> bool) -> Option<Ac
     })
 }
 
+/// The voices that read an answer, which can be better than those of the system.
+fn voices(ui: &mut Ui, view: &View) -> Option<Act> {
+    if !voice::HAS_VOICES {
+        return None;
+    }
+    let (sky, texts) = (view.sky, view.texts);
+    set(ui, sky, texts.get("voices_title"), |ui| {
+        let tell = |ui: &mut Ui, said: String| ui.add(Label::new(RichText::new(said).font(look::text(15.0))).wrap());
+        if let Some(share) = natural::fetching() {
+            ui.ctx().request_repaint_after(Duration::from_millis(250));
+            let share = format!("{:.0}", share * 100.0);
+            tell(ui, texts.with(if share == "100" { "voices_unpacking" } else { "voices_fetching" }, &[("share", &share)]));
+            if share != "100" && ui.add(look::pill(sky, texts.get("cancel"))).clicked() {
+                natural::cancel();
+            }
+            return None;
+        }
+        let [weight, needs] = [natural::KIT.weight(), natural::KIT.needs].map(|bytes| size(texts, bytes as f64));
+        let about = if view.has_voices { "voices_installed" } else { "voices_offer" };
+        tell(ui, texts.with(about, &[("size", &weight), ("room", &needs)]));
+        let name = if view.has_voices { "voices_remove" } else { "ear_download" };
+        ui.add(look::pill(sky, texts.get(name))).clicked().then_some(Act::Voices(!view.has_voices))
+    })
+}
+
 /// What dictating needs, once it is here.
 fn dictation(ui: &mut Ui, view: &View) -> Option<Act> {
     let texts = view.texts;
     let remove = view.can_hear.then(|| {
         set(ui, view.sky, texts.get("ear_dictate"), |ui| {
-            let about = texts.with("ear_installed", &[("size", &size(texts, crate::ear::NEEDS as f64))]);
+            let about = texts.with("ear_installed", &[("size", &size(texts, crate::ear::KIT.needs as f64))]);
             ui.label(RichText::new(about).font(look::text(15.0)));
             ui.add(look::pill(view.sky, texts.get("ear_remove"))).clicked()
         })
@@ -721,8 +756,16 @@ mod tests {
         ]);
         let mut settings = Settings { is_open: true, ..Settings::default() };
         for (language, detected) in [("en", json!([])), ("es", json!(["a", "b"]))] {
-            let view =
-                View { sky: &SKIES[1], texts: Texts::of(language), shown: &shown, locals: &[], project: "", phones: None, can_hear: true };
+            let view = View {
+                sky: &SKIES[1],
+                texts: Texts::of(language),
+                shown: &shown,
+                locals: &[],
+                project: "",
+                phones: None,
+                can_hear: true,
+                has_voices: true,
+            };
             settings.receive(
                 Part::Setup,
                 Ok(json!({"language": language, "clients": clients, "local": [], "detected": detected, "ready": []})),

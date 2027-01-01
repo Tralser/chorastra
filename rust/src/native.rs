@@ -34,12 +34,16 @@ mod home;
 mod icons;
 #[path = "../../native/src/kept.rs"]
 mod kept;
+#[path = "../../native/src/kit.rs"]
+mod kit;
 #[path = "../../native/src/land.rs"]
 mod land;
 #[path = "../../native/src/look.rs"]
 mod look;
 #[path = "../../native/src/menus.rs"]
 mod menus;
+#[path = "../../native/src/natural.rs"]
+mod natural;
 #[path = "../../native/src/numerals.rs"]
 mod numerals;
 #[path = "../../native/src/pages.rs"]

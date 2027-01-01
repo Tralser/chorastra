@@ -178,6 +178,8 @@ pub struct View<'a> {
     pub phones: Option<&'a Arc<Phones>>,
     /// What dictating needs is on this computer.
     pub can_hear: bool,
+    /// Whether the natural voices are on this computer.
+    pub has_voices: bool,
 }
 
 /// What a kind of note is called.
