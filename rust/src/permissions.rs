@@ -115,8 +115,9 @@ pub fn options(client: &str, mode: &str, tools: Option<&[&str]>) -> Option<Vec<S
             "sandbox_workspace_write.network_access=false",
         ],
     };
-    // The settings of the user are left out, and on Windows Codex only reads unless it is told how to close the folder.
-    if cfg!(windows) && words.contains(&"workspace-write") {
+    // The settings of the user are left out, and on Windows Codex runs no command, not even to read, unless it is told how to
+    // close the folder.
+    if cfg!(windows) && client == "codex" {
         words.extend(["-c", "windows.sandbox=\"unelevated\""]);
     }
     Some(words.into_iter().map(str::to_owned).collect())
